@@ -118,6 +118,16 @@ describe('Files image viewer', () => {
     expect((within(tools).getByLabelText('Width') as HTMLInputElement).value).toBe('256');
     expect((within(tools).getByLabelText('Height') as HTMLInputElement).value).toBe('192');
     expect(within(tools).getByLabelText('File name')).toHaveProperty('value', 'photo.ico');
+
+    // The kept aspect ratio still follows a later crop (no stretched result).
+    fireEvent.change(within(tools).getByLabelText('Save as'), { target: { value: 'webp' } });
+    fireEvent.change(within(tools).getByLabelText('Aspect ratio'), { target: { value: '1:1' } });
+    expect((within(tools).getByLabelText('Width') as HTMLInputElement).value).toBe('256');
+    expect((within(tools).getByLabelText('Height') as HTMLInputElement).value).toBe('256');
+    fireEvent.click(within(tools).getByRole('button', { name: '50%' }));
+    fireEvent.change(within(tools).getByLabelText('Aspect ratio'), { target: { value: '16:9' } });
+    expect((within(tools).getByLabelText('Width') as HTMLInputElement).value).toBe('1500');
+    expect((within(tools).getByLabelText('Height') as HTMLInputElement).value).toBe('844');
   });
 
   it('crops with numbers and an aspect ratio, and draws SVG through <img> (never inline markup)', async () => {

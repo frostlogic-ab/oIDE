@@ -8,7 +8,7 @@
  */
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { Button, Checkbox, Icon, Select, Spinner, TextField } from '@oide/ui';
-import { ipcErrorMessage, oide } from '../../lib/bridge';
+import { ipcErrorCode, ipcErrorMessage, oide } from '../../lib/bridge';
 import { trackImageEdited } from '../../lib/telemetry';
 import { toast } from '../../stores/ui';
 import { MAX_IMAGE_BYTES } from '@oide/protocol';
@@ -514,11 +514,7 @@ function ImageTools({
 
   let width: number;
   let height: number;
-  if (lock && outW !== null && outH !== null) {
-    // Both set by a fit or a preset (already in proportion): no second rounding.
-    width = outW;
-    height = outH;
-  } else if (lock) {
+  if (lock) {
     width = outW ?? (outH !== null ? keepAspect(outH, region.h, region.w) : region.w);
     height = outW === null && outH !== null ? outH : keepAspect(width, region.w, region.h);
   } else {
@@ -596,8 +592,18 @@ function ImageTools({
   };
   const fitTo = (max: number) => {
     const f = fitWithin(width, height, max);
-    setOutW(f.w);
-    setOutH(f.h);
+    // With the aspect kept, pin the long side: the short one, derived from it, can never exceed `max`
+    // and still follows a later crop.
+    if (!lock) {
+      setOutW(f.w);
+      setOutH(f.h);
+    } else if (height > width) {
+      setOutH(f.h);
+      setOutW(null);
+    } else {
+      setOutW(f.w);
+      setOutH(null);
+    }
   };
   const pickFormat = (f: ImageFormat) => {
     setFormat(f);
@@ -646,7 +652,7 @@ function ImageTools({
           try {
             r = await write(p);
           } catch (err) {
-            if (!/already exists/.test(ipcErrorMessage(err)) || taken.has(p) || taken.size >= 50) throw err;
+            if (ipcErrorCode(err) !== 'conflict' || taken.has(p) || taken.size >= 50) throw err;
             taken.add(p);
           }
         }
@@ -765,7 +771,7 @@ function ImageTools({
               type="button"
               onClick={() => {
                 setOutW(Math.max(1, Math.round(region.w * f)));
-                setOutH(Math.max(1, Math.round(region.h * f)));
+                setOutH(lock ? null : Math.max(1, Math.round(region.h * f)));
               }}
               className="h-6 px-2 rounded-sm border border-line-2 bg-card text-ink-2 text-[11.5px] cursor-pointer hover:text-ink"
             >

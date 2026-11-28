@@ -10,7 +10,7 @@ import type { Services } from '../services/index.js';
 
 // Not node:fs: in Electron it treats `*.asar` files as folders and keeps them open (@oide/git plain-fs).
 const { existsSync } = plainFs;
-const { cp, lstat, mkdir, readdir, readFile, rename, rm, stat, writeFile } = plainFs.promises;
+const { chmod, cp, lstat, mkdir, readdir, readFile, rename, rm, stat, writeFile } = plainFs.promises;
 
 const MAX_READ = 5 * 1024 * 1024;
 const toPosix = (p: string) => p.split('\\').join('/');
@@ -147,10 +147,12 @@ export function registerFileHandlers(router: IpcRouter, s: Services, ctx: MainCo
       else {
         // A new file beside it, renamed over the original: the rename replaces whatever entry is
         // there (even a link swapped in meanwhile) and never writes through it.
-        const tmp = join(e.parent, `.${e.name}.oide-${process.pid}-${Date.now().toString(36)}.tmp`);
+        // It keeps the original's permissions (POSIX; a no-op on Windows).
+        const tmp = join(e.parent, `.oide-${process.pid.toString(36)}${Date.now().toString(36)}.tmp`);
         await writeFile(tmp, buf, { flag: 'wx' });
         try {
-          await rename(tmp, e.abs);
+          await chmod(tmp, st.mode & 0o7777).catch(() => undefined);
+          await renameRetrying(tmp, e.abs);
         } catch (err) {
           await rm(tmp, { force: true }).catch(() => undefined);
           throw err;
@@ -399,6 +401,22 @@ export function registerFileHandlers(router: IpcRouter, s: Services, ctx: MainCo
     }
     return out;
   });
+}
+
+/**
+ * rename(), retried briefly on Windows: antivirus and the search indexer hold a just-written file
+ * (and viewers the target) open for a moment, and MoveFileEx then fails with EPERM / EACCES / EBUSY.
+ */
+export async function renameRetrying(from: string, to: string, tries = process.platform === 'win32' ? 6 : 1): Promise<void> {
+  for (let i = 1; ; i++) {
+    try {
+      return await plainFs.promises.rename(from, to);
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (i >= tries || (code !== 'EPERM' && code !== 'EACCES' && code !== 'EBUSY')) throw err;
+      await new Promise((r) => setTimeout(r, 40 * i));
+    }
+  }
 }
 
 /** "name copy.ext", then "name copy 2.ext"... (as file managers name a pasted duplicate). */
