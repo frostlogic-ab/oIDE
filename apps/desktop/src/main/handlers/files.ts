@@ -1,15 +1,16 @@
 import { basename, dirname, extname, join, relative } from 'node:path';
 import { checkoutChanges, discardCheckoutChanges, fileHistory, ignoredPaths, originalContent, isInside as gitIsInside, plainFs, samePath } from '@oide/git';
-import { buildSearchRegExp, type ArtifactMeta, type FileNode } from '@oide/protocol';
+import { buildSearchRegExp, MAX_IMAGE_BYTES, type ArtifactMeta, type FileNode } from '@oide/protocol';
 import type { MainContext } from '../context.js';
 import { IpcError, type IpcRouter } from '../ipc/router.js';
 import { assertInside, isInside } from '../security/paths.js';
 import { ContentSearch, FileIndex, replaceInFiles, type ReplaceTarget } from '../services/file-search.js';
+import { decodeBase64, imageExt, matchesImageExt, READABLE_IMAGE_EXTS, WRITABLE_IMAGE_EXTS } from '../services/image-files.js';
 import type { Services } from '../services/index.js';
 
 // Not node:fs: in Electron it treats `*.asar` files as folders and keeps them open (@oide/git plain-fs).
 const { existsSync } = plainFs;
-const { cp, lstat, mkdir, readdir, readFile, rename, rm, stat, writeFile } = plainFs.promises;
+const { chmod, cp, lstat, mkdir, readdir, readFile, rename, rm, stat, writeFile } = plainFs.promises;
 
 const MAX_READ = 5 * 1024 * 1024;
 const toPosix = (p: string) => p.split('\\').join('/');
@@ -118,6 +119,51 @@ export function registerFileHandlers(router: IpcRouter, s: Services, ctx: MainCo
     if (co) s.git.changed(co.projectId);
   };
   const fsError = (what: string, err: unknown) => new IpcError(`${what}: ${(err as Error).message}`, 'internal');
+
+  // ---------------------------------------------------------------- image viewer and image tools
+  router.register('files.readImage', async ({ root, path }) => {
+    if (!READABLE_IMAGE_EXTS.has(imageExt(path))) throw new IpcError(`Not an image oIDE can show: ${path}`, 'invalid_input');
+    const { abs } = inRoot(root, path);
+    const st = await stat(abs).catch(() => undefined);
+    if (!st?.isFile()) throw new IpcError(`Not a file: ${path}`, 'not_found');
+    if (st.size > MAX_IMAGE_BYTES) throw new IpcError(`${basename(path)} is too large to show (over ${MAX_IMAGE_BYTES / 1024 / 1024} MB)`, 'invalid_input');
+    const buf = await readFile(abs);
+    return { base64: buf.toString('base64'), size: buf.length };
+  });
+
+  router.register('files.writeImage', async ({ root, path, base64, overwrite }) => {
+    const e = entryIn(root, path);
+    const ext = imageExt(e.name);
+    if (!WRITABLE_IMAGE_EXTS.has(ext)) throw new IpcError(`The image tools save .png, .jpg, .webp or .ico files, not ${e.name}`, 'invalid_input');
+    const buf = decodeBase64(base64);
+    if (!buf || buf.length > MAX_IMAGE_BYTES || !matchesImageExt(ext, buf)) throw new IpcError(`The image data does not match ${e.name}`, 'invalid_input');
+    const st = await lstat(e.abs).catch(() => undefined);
+    if (st && !overwrite) throw new IpcError(`A file or folder named ${e.name} already exists here`, 'conflict');
+    // Replacing writes the file itself: never through a link (it could point out of the checkout).
+    if (st && !st.isFile()) throw new IpcError(`${e.rel} is not a plain file`, 'conflict');
+    try {
+      await mkdir(e.parent, { recursive: true });
+      if (!st) await writeFile(e.abs, buf, { flag: 'wx' });
+      else {
+        // A new file beside it, renamed over the original: the rename replaces whatever entry is
+        // there (even a link swapped in meanwhile) and never writes through it.
+        // It keeps the original's permissions (POSIX; a no-op on Windows).
+        const tmp = join(e.parent, `.oide-${process.pid.toString(36)}${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}.tmp`);
+        await writeFile(tmp, buf, { flag: 'wx' });
+        try {
+          await chmod(tmp, st.mode & 0o7777).catch(() => undefined);
+          await renameRetrying(tmp, e.abs);
+        } catch (err) {
+          await rm(tmp, { force: true }).catch(() => undefined);
+          throw err;
+        }
+      }
+    } catch (err) {
+      throw fsError(`Couldn't save ${e.rel}`, err);
+    }
+    touched(e.root, e.abs);
+    return { path: e.rel };
+  });
 
   router.register('files.create', async ({ root, path, kind }) => {
     const e = entryIn(root, path);
@@ -355,6 +401,22 @@ export function registerFileHandlers(router: IpcRouter, s: Services, ctx: MainCo
     }
     return out;
   });
+}
+
+/**
+ * rename(), retried briefly on Windows: antivirus and the search indexer hold a just-written file
+ * (and viewers the target) open for a moment, and MoveFileEx then fails with EPERM / EACCES / EBUSY.
+ */
+export async function renameRetrying(from: string, to: string, tries = process.platform === 'win32' ? 6 : 1): Promise<void> {
+  for (let i = 1; ; i++) {
+    try {
+      return await plainFs.promises.rename(from, to);
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (i >= tries || (code !== 'EPERM' && code !== 'EACCES' && code !== 'EBUSY')) throw err;
+      await new Promise((r) => setTimeout(r, 40 * i));
+    }
+  }
 }
 
 /** "name copy.ext", then "name copy 2.ext"... (as file managers name a pasted duplicate). */

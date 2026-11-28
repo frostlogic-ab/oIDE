@@ -103,10 +103,32 @@ export function trackArtifactAgentMessage(kind: ArtifactKind, feedback: number, 
   send({ type: 'event', name: 'artifact_agent_message', props: { kind, feedback: Math.max(0, Math.min(10_000, Math.round(feedback))), has_text: hasText } });
 }
 
-/** A Markdown tab in Files switched between its preview and editing beside it. Never the file. */
-export function trackMarkdownView(view: 'preview' | 'edit', via: 'button' | 'shortcut'): void {
+/** A Markdown or SVG tab in Files switched between its preview and editing beside it. Never the file. */
+export function trackMarkdownView(view: 'preview' | 'edit', via: 'button' | 'shortcut', file: 'markdown' | 'svg' = 'markdown'): void {
   if (!usageOn()) return;
-  send({ type: 'event', name: 'files_markdown_view', props: { view, via } });
+  send({ type: 'event', name: 'files_markdown_view', props: { view, via, file } });
+}
+
+export type ImageTelemetryFormat = 'png' | 'jpeg' | 'gif' | 'webp' | 'avif' | 'bmp' | 'ico' | 'svg';
+
+/** An image opened in the Files viewer: its format only (from a fixed list), never the file. */
+export function trackImageOpened(format: ImageTelemetryFormat): void {
+  if (!usageOn()) return;
+  send({ type: 'event', name: 'files_image_opened', props: { format } });
+}
+
+/** The Files image tools saved an image: which tools changed it and the output format. Never the file or its name. */
+export function trackImageEdited(props: {
+  source: 'raster' | 'svg';
+  format: 'png' | 'jpeg' | 'webp' | 'ico';
+  cropped: boolean;
+  resized: boolean;
+  converted: boolean;
+  optimized: boolean;
+  target: 'copy' | 'replace';
+}): void {
+  if (!usageOn()) return;
+  send({ type: 'event', name: 'files_image_edited', props });
 }
 
 /** Install or No for a language server that is not installed (the Files toast, or the tab bar's server menu). Never the server or its command. */
