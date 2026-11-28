@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Starts every bundled language server from a staged folder (stage.mjs) with this Node.js and checks
-// that it works: each answers `initialize`; TypeScript reports a type error (so tsserver ran) and
+// that it works: each answers `initialize`; TypeScript reports exactly the expected type error (so
+// tsserver ran with its standard library: a missing lib.*.d.ts adds errors) and
 // HTML completes inside <script> (its JavaScript mode, on its own TypeScript, answered). Catches a pruned file a server needs.
 // Usage: node packages/language-servers/smoke.mjs <staged folder>
 import { spawn } from 'node:child_process';

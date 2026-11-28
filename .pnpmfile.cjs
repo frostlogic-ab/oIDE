@@ -15,7 +15,10 @@
 // Drop the typescript-eslint part once typescript-eslint supports TypeScript 7 (typescript-eslint
 // issue 10940).
 
-/** The TypeScript 6 compiler API, for tools that import `typescript`. */
+/**
+ * The TypeScript 6 compiler API, for tools that import `typescript`. The package pulls in
+ * `typescript@^6`; typescript-eslint 8.74 supports up to 6.0.x (a 6.1 would only warn).
+ */
 const TS_API = 'npm:@typescript/typescript6@^6.0.2';
 /**
  * The TypeScript whose tsserver oIDE's bundled typescript-language-server runs: the range

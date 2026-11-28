@@ -242,7 +242,7 @@ header Update button ([desktop-shell](desktop-shell.md)).
   everything they need from the installed `node_modules` (pinned by the lockfile, no network) to
   `apps/desktop/release/language-servers`, pruning what never loads (other TypeScript entry points
   and translations, prettier plugins other than estree/yaml, source maps, `.d.ts` outside
-  TypeScript's `lib.*.d.ts`): about 51 MB on disk. `extraResources` ships it as
+  TypeScript's `lib.*.d.ts`): about 49 MB on disk. `extraResources` ships it as
   `resources/language-servers`, outside the asar so the user's Node.js can run it (the `runAsNode`
   fuse is off, so Electron itself cannot). The workspace root's TypeScript is 7 (no tsserver), so
   `.pnpmfile.cjs` gives `typescript-language-server` its own TypeScript 5.9 and `stage.mjs` stages

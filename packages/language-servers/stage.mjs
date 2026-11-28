@@ -31,6 +31,13 @@ const tsForServer = locate('typescript', serverDir);
 if (!tsForServer || !existsSync(join(tsForServer, 'lib', 'tsserver.js'))) {
   throw new Error(`stage: typescript-language-server resolves ${tsForServer ? relative(root, tsForServer) : 'no typescript'}, which has no lib/tsserver.js; run pnpm install`);
 }
+// The hook's range comes from this package.json, but pnpm re-resolves the server only when its
+// lockfile entry changes: make sure the copy shipped is the version declared here (and in notices).
+const versionOf = (dir) => JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')).version;
+const tsDeclared = locate('typescript', here);
+if (!tsDeclared || versionOf(tsDeclared) !== versionOf(tsForServer)) {
+  throw new Error(`stage: typescript-language-server resolves TypeScript ${versionOf(tsForServer)} but @oide/language-servers installs ${tsDeclared ? versionOf(tsDeclared) : 'none'}; run pnpm update typescript --recursive`);
+}
 const seen = new Set();
 const queue = Object.keys(pkg.dependencies).map((name) => ({ name, from: name === 'typescript' ? serverDir : here, optional: false }));
 while (queue.length) {
@@ -68,8 +75,7 @@ function walk(dir, fn) {
     const p = join(dir, name);
     if (statSync(p).isDirectory()) {
       if (name !== 'node_modules') walk(p, fn);
-    }
-    else fn(p, name);
+    } else fn(p, name);
   }
 }
 for (const src of seen) {
@@ -88,7 +94,8 @@ for (const src of seen) {
     for (const f of readdirSync(join(dir, 'plugins'))) if (!/^(estree|yaml)\.(js|mjs)$/.test(f)) drop(join(dir, 'plugins', f));
   }
   walk(dir, (p, f) => {
-    if (name === 'typescript' && /^lib\..*\.d\.ts$/.test(f)) return; // the standard library declarations
+    // tsserver's standard library declarations (the HTML server's TypeScript never reads its own).
+    if (src === tsForServer && /^lib\..*\.d\.ts$/.test(f)) return;
     if (/\.(map|d\.ts|d\.mts|d\.cts|tsbuildinfo)$/.test(f) || /^(CHANGELOG|CONTRIBUTING|README)(\.md)?$/i.test(f) || f === 'Dockerfile') drop(p);
   });
   if (basename(dir) === 'yaml-language-server') for (const f of ['scripts', 'lib']) drop(join(dir, f));

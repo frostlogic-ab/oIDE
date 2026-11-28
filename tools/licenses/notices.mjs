@@ -286,8 +286,11 @@ for (const dep of Object.keys(desktopPkg.dependencies ?? {}).sort()) {
 // 1b. Language servers shipped as files in <resources>/language-servers (packages/language-servers,
 //     ADR 0020): its dependencies and everything they need.
 const LANGUAGE_SERVERS = join(ROOT, 'packages', 'language-servers');
+// The TypeScript that ships is the one typescript-language-server resolves from its own folder
+// (.pnpmfile.cjs, stage.mjs; ADR 0023), not this package's own copy.
+const TS_SERVER_FROM = resolvePackage('typescript-language-server', LANGUAGE_SERVERS) ?? LANGUAGE_SERVERS;
 for (const dep of Object.keys(readJson(join(LANGUAGE_SERVERS, 'package.json')).dependencies ?? {}).sort()) {
-  const dir = resolvePackage(dep, LANGUAGE_SERVERS);
+  const dir = resolvePackage(dep, dep === 'typescript' ? TS_SERVER_FROM : LANGUAGE_SERVERS);
   if (dir) record(dir, 'language-server');
   else missing.push(`${dep} (packages/language-servers dependency)`);
 }
