@@ -68,6 +68,12 @@ describe('files opened from outside the app', () => {
     expect(await h.fails('files.read', { root: dotGit, path: 'config' })).toBe('forbidden_path');
     expect(await h.fails('files.write', { root: dotGit, path: 'hooks/pre-commit', content: '#!/bin/sh\n' })).toBe('forbidden_path');
     expect(await h.fails('files.tree', { root: join(dotGit, 'hooks'), dir: '' })).toBe('forbidden_path');
+    // Root-only commands refuse it as a root too (quick open, search, changes, the diff's original).
+    expect(await h.fails('files.findByName', { roots: [dotGit], query: 'config' })).toBe('forbidden_path');
+    expect(await h.fails('files.searchContent', { searchId: 's1', roots: [dotGit], query: 'url' })).toBe('forbidden_path');
+    expect(await h.fails('files.changes', { root: dotGit })).toBe('forbidden_path');
+    expect(await h.fails('files.original', { root: dotGit, path: 'config' })).toBe('forbidden_path');
+    expect(await h.fails('files.copy', { fromRoot: repo, from: 'README.md', toRoot: dotGit, toDir: 'hooks' })).toBe('forbidden_path');
 
     writeFileSync(join(dotGit, 'COMMIT_EDITMSG'), 'msg\n');
     const [req] = await h.services.openFiles.resolve([join(dotGit, 'COMMIT_EDITMSG')], 'shell');

@@ -30,11 +30,12 @@ export interface CheckoutSources {
 
 /**
  * The project (and checkout root, as stored) a path belongs to: an agent worktree first, then a
- * project folder. Roots are compared by their real path too, so a project opened through a symlink,
- * a junction or a `subst` drive still owns the real paths of its files.
+ * project folder. With `real`, roots are compared by their real path too, so a project opened through
+ * a symlink, a junction or a `subst` drive still owns the real paths of its files (a realpath per
+ * root: only for files opened from outside, not on every Files call).
  */
-export function checkoutOf(s: CheckoutSources, abs: string): { root: string; projectId: string } | undefined {
-  const under = (root: string) => gitIsInside(root, abs) || gitIsInside(resolveReal(root), abs);
+export function checkoutOf(s: CheckoutSources, abs: string, opts: { real?: boolean } = {}): { root: string; projectId: string } | undefined {
+  const under = (root: string) => gitIsInside(root, abs) || (opts.real === true && gitIsInside(resolveReal(root), abs));
   for (const a of s.agents.list()) {
     if (a.worktreePath && under(a.worktreePath)) {
       const p = s.projects.get(a.projectId);
@@ -138,7 +139,7 @@ export class OpenFiles {
   }
 
   private inCheckout(real: string): OpenFileRequest | undefined {
-    const co = checkoutOf(this.deps.checkouts, real);
+    const co = checkoutOf(this.deps.checkouts, real) ?? checkoutOf(this.deps.checkouts, real, { real: true });
     if (!co || !isInside(co.root, real)) return undefined;
     const rel = relative(resolveReal(co.root), real).split('\\').join('/');
     // The Files screen never opens `.git` (git's own files, such as COMMIT_EDITMSG): those open alone.

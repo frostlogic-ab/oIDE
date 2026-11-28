@@ -22,6 +22,12 @@ export const checkoutOf = (s: Services, abs: string): { root: string; projectId:
 /** files.* — every path goes through ctx.roots (project, worktree or artifact folders). */
 export function registerFileHandlers(router: IpcRouter, s: Services, ctx: MainContext): void {
   const rootOf = (root: string) => ctx.roots.assertAllowed(root, ['project', 'worktree', 'artifact']);
+  /** A project or worktree folder as a root (search, changes, paste target…), never `.git` or a folder in it. */
+  const checkoutRoot = (root: string) => {
+    const { root: base, path } = ctx.roots.resolve(root, ['project', 'worktree']);
+    if (toPosix(relative(resolveReal(base), path)).split('/').includes('.git')) throw new IpcError('The .git folder is not available here', 'forbidden_path');
+    return path;
+  };
   const inRoot = (root: string, rel: string) => {
     const r = rootOf(root);
     const abs = assertInside(r, rel || '.');
@@ -124,7 +130,7 @@ export function registerFileHandlers(router: IpcRouter, s: Services, ctx: MainCo
   // Checkouts only (never the artifact store). The entry itself is not resolved: renaming or deleting
   // a symlink acts on the link, never on what it points to; its parent folder goes through the guard.
   const entryIn = (root: string, rel: string) => {
-    const r = ctx.roots.assertAllowed(root, ['project', 'worktree']);
+    const r = checkoutRoot(root);
     const parts = toPosix(rel).split('/').filter((x) => x && x !== '.');
     const name = parts.pop();
     if (!name || name === '..' || parts.includes('..')) throw new IpcError('A file or folder name is required', 'invalid_input');
@@ -178,7 +184,7 @@ export function registerFileHandlers(router: IpcRouter, s: Services, ctx: MainCo
 
   router.register('files.copy', async ({ fromRoot, from, toRoot, toDir, move }) => {
     const src = entryIn(fromRoot, from);
-    const r = ctx.roots.assertAllowed(toRoot, ['project', 'worktree']);
+    const r = checkoutRoot(toRoot);
     const { abs: dir } = inRoot(r, toDir);
     const st = await lstat(src.abs).catch(() => undefined);
     if (!st) throw new IpcError(`${src.rel} no longer exists`, 'not_found');
@@ -231,7 +237,7 @@ export function registerFileHandlers(router: IpcRouter, s: Services, ctx: MainCo
     const seen = new Set<string>();
     const out: Array<{ root: string; real: string }> = [];
     for (const root of roots) {
-      const real = ctx.roots.assertAllowed(root, ['project', 'worktree']);
+      const real = checkoutRoot(root);
       const key = process.platform === 'win32' || process.platform === 'darwin' ? real.toLowerCase() : real;
       if (seen.has(key)) continue;
       seen.add(key);
@@ -268,7 +274,7 @@ export function registerFileHandlers(router: IpcRouter, s: Services, ctx: MainCo
     regexOf({ query, isRegex, matchCase, wholeWord });
     // Guard every path before touching any file: one bad path refuses the whole request.
     const targets: ReplaceTarget[] = files.map((f) => {
-      ctx.roots.assertAllowed(f.root, ['project', 'worktree']);
+      checkoutRoot(f.root);
       const { abs } = inRoot(f.root, f.path);
       if (!f.path) throw new IpcError('A file path is required', 'invalid_input');
       return { root: f.root, path: f.path, abs, hash: f.hash, matches: f.matches };
@@ -299,7 +305,7 @@ export function registerFileHandlers(router: IpcRouter, s: Services, ctx: MainCo
   const gitFailed = (err: unknown) => new IpcError((err as Error).message, 'git_failed');
 
   router.register('files.changes', async ({ root }) => {
-    const r = ctx.roots.assertAllowed(root, ['project', 'worktree']);
+    const r = checkoutRoot(root);
     const base = changesBase(r);
     try {
       const { changes, truncated } = await checkoutChanges(r, base);
@@ -312,7 +318,7 @@ export function registerFileHandlers(router: IpcRouter, s: Services, ctx: MainCo
   });
 
   router.register('files.discardChanges', async ({ root, paths }) => {
-    const r = ctx.roots.assertAllowed(root, ['project', 'worktree']);
+    const r = checkoutRoot(root);
     const rels = paths.map((p) => {
       const rel = toPosix(p).replace(/^\.\/+/, '');
       const parts = rel.split('/');
@@ -332,7 +338,7 @@ export function registerFileHandlers(router: IpcRouter, s: Services, ctx: MainCo
   });
 
   router.register('files.original', async ({ root, path, oldPath }) => {
-    const r = ctx.roots.assertAllowed(root, ['project', 'worktree']);
+    const r = checkoutRoot(root);
     const { abs } = inRoot(r, oldPath ?? path);
     const rel = toPosix(relative(r, abs));
     if (!rel || rel.startsWith('..')) throw new IpcError(`Not a path in this checkout: ${oldPath ?? path}`, 'forbidden_path');

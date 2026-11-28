@@ -30,7 +30,7 @@ The assisted NSIS installer (`build/installer.nsh`, `nsis.include` in
 - **Make oIDE the default editor for .js, .ts, .html, .css and .md files** (off by default): sets each
   extension's default ProgID to oIDE's, after saving the one it replaces in `.ext` › `oIDE.Previous`.
   Windows keeps a user's own pick for an extension (`UserChoice`, protected: no installer may write
-  it) above that default, so after an interactive install with the box ticked the installer opens
+  it) above that default, so after an interactive install in which the box was just ticked the installer opens
   **Settings › Default apps** on oIDE (`ms-settings:defaultapps?registeredAppUser=oIDE`, or
   `registeredAppMachine` for an all-users install) for the user to confirm.
 - Unticking it on a later install, or uninstalling oIDE, puts `oIDE.Previous` back where the default
@@ -41,7 +41,8 @@ The assisted NSIS installer (`build/installer.nsh`, `nsis.include` in
 - Keys go to the install mode's hive (`SHELL_CONTEXT`: HKCU for "Only for me", HKLM for all users).
   Moving an install from "Only for me" to all users removes the per-user keys first: the per-user
   uninstall step runs as an update and keeps them, and HKCU would win over HKLM.
-- `--default-editor` must be the bare switch (NSIS `GetOptions` matches a prefix).
+- `--default-editor` must be the bare switch (NSIS `GetOptions` matches a prefix, so
+  `--default-editor=0` is ignored); it may come before or after `/S` and `/D=…`.
 
 electron-builder's own `fileAssociations` is not used on Windows: it always makes the app the default,
 with no way to decline.

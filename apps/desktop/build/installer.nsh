@@ -8,7 +8,7 @@
 ;   and put back when the box is unticked later or oIDE is uninstalled.
 ; - Updates (silent, by electron-updater) keep the last choice (HKCU\Software\oIDE DefaultEditor).
 ; - Windows keeps a user's own pick (UserChoice) above any installer: after an interactive install
-;   with the box ticked, Settings > Default apps opens on oIDE so the user can confirm it.
+;   when the box was just ticked, Settings > Default apps opens on oIDE so the user can confirm it.
 ;
 ; Keep the extension list (oideForEachType) in sync with src/main/file-associations.ts:
 ; src/main/file-associations.test.ts checks it.
@@ -88,6 +88,8 @@
   ; "1" when oIDE should be the default editor for the associated types.
   Var oideDefaultEditor
   Var oideDefaultEditorBox
+  ; The choice before this install ("1" when oIDE already was the default editor).
+  Var oideWasDefaultEditor
 
   ; "Open with" for one extension, and the default app when the user chose it. Uses $R9.
   !macro oideRegisterType EXT ID
@@ -110,17 +112,23 @@
     Push $R0
     Push $R1
     StrCpy $oideDefaultEditor "0"
+    StrCpy $oideWasDefaultEditor "0"
     ReadRegStr $R0 HKCU "${OIDE_KEY}" "DefaultEditor"
     ${If} $R0 == "1"
       StrCpy $oideDefaultEditor "1"
+      StrCpy $oideWasDefaultEditor "1"
     ${EndIf}
     ${GetParameters} $R0
     ClearErrors
     ${GetOptions} $R0 "--default-editor" $R1
-    ; Exactly the switch: GetOptions matches a prefix, so "--default-editor=0" is not it.
+    ; The bare switch: GetOptions matches a prefix ("--default-editor=0" is not it), and its value
+    ; runs to the next "-", so a following "/S" or "/D=…" shows up as the value.
     ${IfNot} ${Errors}
-    ${AndIf} $R1 == ""
-      StrCpy $oideDefaultEditor "1"
+      StrCpy $R0 $R1 1
+      ${If} $R1 == ""
+      ${OrIf} $R0 == "/"
+        StrCpy $oideDefaultEditor "1"
+      ${EndIf}
     ${EndIf}
     Pop $R1
     Pop $R0
@@ -188,6 +196,7 @@
     ; Windows keeps the user's own pick per extension (UserChoice) above any installer's default: when
     ; the box was ticked in an interactive install, open Default apps on oIDE so they can confirm it.
     ${If} $oideDefaultEditor == "1"
+    ${AndIf} $oideWasDefaultEditor != "1"
     ${AndIfNot} ${Silent}
     ${AndIfNot} ${isUpdated}
       ${If} $installMode == "all"
