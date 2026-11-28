@@ -62,6 +62,10 @@ rules in [constraints](constraints.md). Where things live: [desktop-shell](deskt
   the right kind; `files.*` also refuse anything inside `.git`, and the tree hides symlinks pointing
   out of the checkout. On Windows a UNC or device path (`\\host\share`, `\\?\…`) under a local root
   is refused before it is resolved, since resolving it would connect to that host (SEC-39).
+- A file opened from outside the app while it is in no project (file manager, command line, Files ›
+  Open file…) is a `file` root: it matches that exact file only, never its folder, a neighbour or a
+  path under it, and only `files.read` / `files.write` / `shell.revealPath` accept it. Only main adds
+  one, from the OS or the native picker ([file associations](file-associations.md), ADR 0023).
 - `terminal.create` takes no command (interactive shell only) and only a `project` or `worktree`
   root as cwd. The sign-in terminal (`cli.openSignIn`) is started by main itself.
 - `terminal.runScript` (Files › Run) takes a script **id**, not a command: main re-reads the

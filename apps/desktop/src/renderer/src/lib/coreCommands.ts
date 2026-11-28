@@ -9,6 +9,7 @@ import { commands, type Command } from './commands';
 import { keymap } from './keymap';
 import { extensionUiCommands } from '../extensions/commands';
 import { useSearch } from '../screens/Files/searchStore';
+import { openFileDialog } from '../screens/Files/filesStore';
 import { isOnSomewhere } from '../extensions/model';
 import { openNewProject } from '../stores/newProject';
 import { openNewWindow } from './windows';
@@ -78,6 +79,13 @@ export function registerCoreCommands(): () => void {
     },
     { id: 'oide.go.artifacts', title: 'Go to Artifacts', group: 'Go to', keywords: ['designs', 'docs', 'whiteboards'], run: () => navigate('artifacts', {}) },
     { id: 'oide.go.files', title: 'Go to Files', group: 'Go to', keywords: ['editor', 'tree'], run: () => navigate('files', {}) },
+    {
+      id: 'oide.files.open',
+      title: 'Open file…',
+      group: 'Files',
+      keywords: ['open', 'file', 'edit', 'outside', 'browse', 'disk'],
+      run: () => void openFileDialog(),
+    },
     {
       id: 'oide.files.search',
       title: 'Search in files',

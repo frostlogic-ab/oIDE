@@ -1,6 +1,8 @@
 import { create } from 'zustand';
-import type { FileChange, FileNode } from '@oide/protocol';
+import type { FileChange, FileNode, OpenFileRequest } from '@oide/protocol';
 import { ipcErrorMessage, oide } from '../../lib/bridge';
+import { navigate } from '../../stores/router';
+import { toast } from '../../stores/ui';
 import { useChanges } from './changesStore';
 import { loadDiffLayout, saveDiffLayout, type DiffLayout, type DiffView } from './diffView';
 import type { MarkdownView } from './markdownLinks';
@@ -14,9 +16,16 @@ import { isUnder, joinRel, parentDir, remapPath } from './treeOps';
 export interface FileTab {
   /** `${root}::${path}` */
   id: string;
+  /** `''` for a file outside every project (`external`). */
   projectId: string;
   root: string;
   path: string;
+  /**
+   * A file opened from outside the app (or Files › Open file…) that is in no project: `root` is its
+   * folder, `path` its name, and only this file is readable and writable. No tree, git colours,
+   * history, language server or agents for it.
+   */
+  external?: true;
 }
 
 type PerRoot<T> = Record<string, Record<string, T>>;
@@ -120,6 +129,11 @@ interface FilesState {
   recent: RecentFile[];
   /** Waiting to be opened by the Files screen. */
   pending?: OpenRequest;
+  /**
+   * Files opened from outside the app or with Open file… (`files.takeOpenRequests`), waiting for the
+   * Files screen: project files wait until their project or worktree is known in this window.
+   */
+  outside: OpenFileRequest[];
   /** Row the tree should scroll to and focus once it is visible. */
   revealTarget?: { root: string; path: string; nonce: number };
   /** The tree's inline name field (New file, New folder, Rename). */
@@ -133,6 +147,8 @@ interface FilesState {
   setExpanded(root: string, dir: string, open: boolean, load?: boolean): Promise<void>;
   expandMany(root: string, dirs: string[]): void;
   openFile(projectId: string, root: string, path: string): void;
+  /** A file outside every project (`FileTab.external`); not added to the recent files. */
+  openExternal(root: string, path: string): void;
   closeTab(id: string): void;
   /** Close several tabs at once. The active tab stays if it is kept, else the kept tab nearest its place. */
   closeTabs(ids: string[]): void;
@@ -144,6 +160,9 @@ interface FilesState {
   markRevealed(key: string): void;
   /** Open a file (and reveal it in the tree) from anywhere; switch to Files separately. */
   requestOpen(req: Omit<OpenRequest, 'nonce'>): void;
+  /** Queue files opened from outside the app for the Files screen (it opens them; switch to Files separately). */
+  queueOutside(reqs: OpenFileRequest[]): void;
+  setOutside(reqs: OpenFileRequest[]): void;
   clearPending(nonce: number): void;
   /** Expand the folders above `path` and scroll the tree to it. */
   revealPath(root: string, path: string): void;
@@ -200,6 +219,7 @@ export const useFiles = create<FilesState>()((set, get) => ({
   revealed: {},
   recent: loadRecent(),
   pending: undefined,
+  outside: [],
   revealTarget: undefined,
   edit: undefined,
   clipboard: undefined,
@@ -252,6 +272,11 @@ export const useFiles = create<FilesState>()((set, get) => ({
     saveRecent(recent);
     set({ tabs, active: id, recent });
   },
+  openExternal: (root, path) => {
+    const id = tabId(root, path);
+    const tabs = get().tabs.some((t) => t.id === id) ? get().tabs : [...get().tabs, { id, projectId: '', root, path, external: true as const }];
+    set({ tabs, active: id });
+  },
   closeTab: (id) => get().closeTabs([id]),
   closeTabs: (ids) => {
     const gone = new Set(ids);
@@ -286,6 +311,10 @@ export const useFiles = create<FilesState>()((set, get) => ({
   markRevealed: (key) => set({ revealed: { ...get().revealed, [key]: true } }),
 
   requestOpen: (req) => set({ pending: { ...req, nonce: Date.now() + Math.random() } }),
+  queueOutside: (reqs) => {
+    if (reqs.length) set({ outside: [...get().outside, ...reqs] });
+  },
+  setOutside: (outside) => set({ outside }),
   clearPending: (nonce) => {
     if (get().pending?.nonce === nonce) set({ pending: undefined });
   },
@@ -416,6 +445,39 @@ export const useFiles = create<FilesState>()((set, get) => ({
     return {};
   },
 }));
+
+/** Files opened from outside the app: queue them and show Files. */
+function showOutside(reqs: OpenFileRequest[]): void {
+  if (!reqs.length) return;
+  useFiles.getState().queueOutside(reqs);
+  navigate('files', {});
+}
+
+/**
+ * Files the file manager, the command line or the macOS Dock asked oIDE to open (main queues them,
+ * services/open-files.ts): taken at start and whenever main says more wait. Returns an unsubscribe.
+ */
+export function connectOpenFiles(): () => void {
+  const take = () =>
+    oide
+      .invoke('files.takeOpenRequests', undefined)
+      .then(showOutside)
+      .catch(() => {
+        /* the browser mock, or main is gone */
+      });
+  const off = oide.on('files.openRequested', () => void take());
+  void take();
+  return off;
+}
+
+/** Files › Open file…: the native picker; picked files open in their project, or alone. */
+export async function openFileDialog(): Promise<void> {
+  try {
+    showOutside(await oide.invoke('files.openDialog', undefined));
+  } catch (err) {
+    toast(`Couldn't open the file: ${ipcErrorMessage(err)}`, 'error');
+  }
+}
 
 /** Reload `from` and the loaded folders between it and `to` (a folder under `from`), so new entries show. */
 async function refreshChain(root: string, from: string, to: string): Promise<void> {

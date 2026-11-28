@@ -1,0 +1,71 @@
+import { readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { cleanup, makeRepo, startHarness, tempDir, type Harness } from './harness.js';
+
+/** Files opened from outside the app (file manager, command line, Open file…): docs/wiki/pages/file-associations.md. */
+const open: Harness[] = [];
+const dirs: string[] = [];
+afterEach(async () => {
+  while (open.length) await open.pop()!.close().catch(() => undefined);
+  cleanup(...dirs.splice(0));
+});
+
+async function harness(opts: Parameters<typeof startHarness>[0] = {}): Promise<Harness> {
+  const h = await startHarness(opts);
+  open.push(h);
+  dirs.push(h.userData);
+  return h;
+}
+
+describe('files opened from outside the app', () => {
+  it('opens a project file in its project, and a loose file alone: only that file is readable and writable', async () => {
+    const repo = makeRepo();
+    const loose = realpathSync.native(tempDir('oide-int-loose-'));
+    dirs.push(repo, loose);
+    writeFileSync(join(loose, 'page.html'), '<p>hi</p>\n');
+    writeFileSync(join(loose, 'secret.txt'), 'private\n');
+    const h = await harness();
+    h.allowOpen(repo);
+    const project = (await h.call('projects.open', { path: repo }))!;
+
+    expect(await h.services.openFiles.enqueue([join(repo, 'README.md'), join(loose, 'page.html'), loose], 'shell')).toBe(2);
+    expect(h.eventsOf('files.openRequested')).toEqual([{ count: 2 }]);
+    const reqs = await h.call('files.takeOpenRequests', undefined);
+    expect(reqs).toEqual([
+      { root: project.path, path: 'README.md', external: false },
+      { root: loose, path: 'page.html', external: true },
+    ]);
+    expect(await h.call('files.takeOpenRequests', undefined)).toEqual([]);
+
+    // The loose file reads and saves in place.
+    expect(await h.call('files.read', { root: loose, path: 'page.html' })).toEqual({ content: '<p>hi</p>\n', binary: false });
+    await h.call('files.write', { root: loose, path: 'page.html', content: '<p>bye</p>\n' });
+    expect(readFileSync(join(loose, 'page.html'), 'utf8')).toBe('<p>bye</p>\n');
+
+    // Nothing else in (or under, or above) its folder.
+    expect(await h.fails('files.read', { root: loose, path: 'secret.txt' })).toBe('forbidden_path');
+    expect(await h.fails('files.read', { root: join(loose, 'sub'), path: '../secret.txt' })).toBe('forbidden_path');
+    expect(await h.fails('files.write', { root: loose, path: 'new.txt', content: 'x' })).toBe('forbidden_path');
+    expect(await h.fails('files.write', { root: loose, path: 'page.html/x', content: 'x' })).toBe('forbidden_path');
+    expect(await h.fails('files.tree', { root: loose, dir: '' })).toBe('forbidden_path');
+    expect(await h.fails('files.delete', { root: loose, path: 'page.html' })).toBe('forbidden_path');
+    expect(await h.fails('files.rename', { root: loose, from: 'page.html', to: 'other.html' })).toBe('forbidden_path');
+    expect(await h.fails('files.read', { root: join(loose, 'page.html'), path: '' })).toBe('forbidden_path');
+
+    // Once gone from disk, it is no longer a file to read.
+    rmSync(join(loose, 'page.html'));
+    expect(await h.fails('files.read', { root: loose, path: 'page.html' })).toBe('not_found');
+  });
+
+  it('Files › Open file… resolves the picked files the same way', async () => {
+    const loose = realpathSync.native(tempDir('oide-int-pick-'));
+    dirs.push(loose);
+    writeFileSync(join(loose, 'style.css'), 'a{}\n');
+    const h = await harness({ platform: { pickFiles: async () => [join(loose, 'style.css'), join(loose, 'gone.css')] } });
+    expect(await h.call('files.openDialog', undefined)).toEqual([{ root: loose, path: 'style.css', external: true }]);
+    expect((await h.call('files.read', { root: loose, path: 'style.css' })).content).toBe('a{}\n');
+    // Picks open at once: nothing waits in the queue.
+    expect(await h.call('files.takeOpenRequests', undefined)).toEqual([]);
+  });
+});

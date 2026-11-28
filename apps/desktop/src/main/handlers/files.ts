@@ -1,10 +1,12 @@
-import { basename, dirname, extname, join, relative } from 'node:path';
+import { basename, dirname, extname, isAbsolute, join, relative } from 'node:path';
 import { checkoutChanges, discardCheckoutChanges, fileHistory, ignoredPaths, originalContent, isInside as gitIsInside, plainFs, samePath } from '@oide/git';
 import { buildSearchRegExp, type ArtifactMeta, type FileNode } from '@oide/protocol';
 import type { MainContext } from '../context.js';
 import { IpcError, type IpcRouter } from '../ipc/router.js';
 import { assertInside, isInside } from '../security/paths.js';
+import { openDialogFilters } from '../file-associations.js';
 import { ContentSearch, FileIndex, replaceInFiles, type ReplaceTarget } from '../services/file-search.js';
+import { checkoutOf as checkoutIn } from '../services/open-files.js';
 import type { Services } from '../services/index.js';
 
 // Not node:fs: in Electron it treats `*.asar` files as folders and keeps them open (@oide/git plain-fs).
@@ -15,17 +17,7 @@ const MAX_READ = 5 * 1024 * 1024;
 const toPosix = (p: string) => p.split('\\').join('/');
 
 /** The project (and checkout root) a path belongs to: a project folder or an agent worktree. */
-export function checkoutOf(s: Services, abs: string): { root: string; projectId: string } | undefined {
-  for (const a of s.agents.list()) {
-    if (a.worktreePath && gitIsInside(a.worktreePath, abs)) {
-      const p = s.projects.get(a.projectId);
-      if (p && samePath(p.path, a.worktreePath)) continue;
-      return { root: a.worktreePath, projectId: a.projectId };
-    }
-  }
-  for (const p of s.projects.list()) if (gitIsInside(p.path, abs)) return { root: p.path, projectId: p.id };
-  return undefined;
-}
+export const checkoutOf = (s: Services, abs: string): { root: string; projectId: string } | undefined => checkoutIn(s, abs);
 
 /** files.* — every path goes through ctx.roots (project, worktree or artifact folders). */
 export function registerFileHandlers(router: IpcRouter, s: Services, ctx: MainContext): void {
@@ -35,6 +27,23 @@ export function registerFileHandlers(router: IpcRouter, s: Services, ctx: MainCo
     const abs = assertInside(r, rel || '.');
     if (toPosix(relative(r, abs)).split('/').includes('.git')) throw new IpcError('The .git folder is not available here', 'forbidden_path');
     return { root: r, abs };
+  };
+  /**
+   * `files.read` / `files.write` only: a checkout path as above, or else exactly one file the user
+   * opened from outside its projects (a `file` root, services/open-files.ts). `root` is then the
+   * file's folder and `rel` its name; the folder itself and every other file in it stay refused.
+   */
+  const fileIn = (root: string, rel: string): { root?: string; abs: string } => {
+    try {
+      return inRoot(root, rel);
+    } catch (err) {
+      if (!rel || typeof root !== 'string' || !isAbsolute(root)) throw err;
+      try {
+        return { abs: ctx.roots.assertAllowed(join(root, rel), ['file']) };
+      } catch {
+        throw err;
+      }
+    }
   };
 
   // Quick-open index and content search (services/file-search.ts), fed by the checkout watchers.
@@ -73,7 +82,7 @@ export function registerFileHandlers(router: IpcRouter, s: Services, ctx: MainCo
   });
 
   router.register('files.read', async ({ root, path }) => {
-    const { abs } = inRoot(root, path);
+    const { abs } = fileIn(root, path);
     const st = await stat(abs).catch(() => undefined);
     if (!st?.isFile()) throw new IpcError(`Not a file: ${path}`, 'not_found');
     if (st.size > MAX_READ) return { content: '', binary: true };
@@ -83,8 +92,13 @@ export function registerFileHandlers(router: IpcRouter, s: Services, ctx: MainCo
   });
 
   router.register('files.write', async ({ root, path, content }) => {
-    const { root: r, abs } = inRoot(root, path);
     if (!path) throw new IpcError('A file path is required', 'invalid_input');
+    const { root: r, abs } = fileIn(root, path);
+    if (!r) {
+      // A file opened on its own: written in place (its folder exists; nothing to index or tell a server).
+      await writeFile(abs, content, 'utf8');
+      return { ok: true as const };
+    }
     await mkdir(dirname(abs), { recursive: true });
     await writeFile(abs, content, 'utf8');
     index.invalidate(r);
@@ -93,6 +107,15 @@ export function registerFileHandlers(router: IpcRouter, s: Services, ctx: MainCo
     // An open document's language server hears about the save (some lint or type-check on save).
     s.lsp?.saved(r, toPosix(relative(r, abs)));
     return { ok: true as const };
+  });
+
+  // ---------------------------------------------------------------- files opened from outside the app
+  // The file manager, the command line, the macOS Dock (main/index.ts) and Files › Open file….
+  router.register('files.takeOpenRequests', () => s.openFiles.take());
+  router.register('files.openDialog', async () => {
+    const { platform } = s;
+    const paths = platform.pickFiles ? await platform.pickFiles('Open file', openDialogFilters()) : [await platform.pickFile('Open file', openDialogFilters())].filter((p): p is string => !!p);
+    return s.openFiles.resolve(paths, 'dialog');
   });
 
   // ---------------------------------------------------------------- tree: new, rename, copy, move, delete

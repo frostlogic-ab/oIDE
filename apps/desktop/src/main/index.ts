@@ -16,7 +16,8 @@ import { createAgentEventBatcher, createEmitter } from './ipc/emit.js';
 import { attachRouter, IpcRouter, type Logger } from './ipc/router.js';
 import { attachDropChannel } from './handlers/dialog.js';
 import { registerAllHandlers } from './handlers/index.js';
-import { createServices } from './services/index.js';
+import { createServices, type Services } from './services/index.js';
+import { filesFromArgv } from './services/open-files.js';
 import { registerArtifactScheme } from './services/electron-platform.js';
 import { isAllowedExternalUrl } from './security/external.js';
 import { hardenApp } from './security/hardening.js';
@@ -198,8 +199,43 @@ async function start(): Promise<void> {
   };
   const roots = new AllowedRoots();
 
+  // Files to open from outside the app (docs/wiki/pages/file-associations.md): the command line of this
+  // launch (a double-click in the file manager starts `oide <file>`), a second launch's command line,
+  // and macOS `open-file` (Finder, the Dock). Held here until the services exist, then queued for the
+  // window (services/open-files.ts). A dev run's `electron .` passes the app folder: never a file to open.
+  const live: { services?: Services } = {};
+  const earlyFiles: string[] = [];
+  const argvFiles = (argv: readonly string[], cwd: string) => filesFromArgv(argv, { cwd, ...(process.defaultApp ? { ignoreUnder: [app.getAppPath()] } : {}) });
+  earlyFiles.push(...argvFiles(process.argv, process.cwd()));
+  const openFromShell = (paths: string[]): Promise<number> => {
+    if (!paths.length) return Promise.resolve(0);
+    if (!live.services) {
+      earlyFiles.push(...paths);
+      return Promise.resolve(paths.length);
+    }
+    return live.services.openFiles.enqueue(paths, 'shell').catch((err: unknown) => {
+      log.warn('could not open files from the file manager', err);
+      return 0;
+    });
+  };
+  app.on('open-file', (e, path) => {
+    e.preventDefault();
+    void openFromShell([path]);
+  });
+
   // oIDE started again (Start menu, a shortcut, the taskbar "New window" task, `pnpm dev`): another window.
-  app.on('second-instance', (_e, argv) => {
+  // Started with files (a double-click while oIDE runs): they open in the window used last instead.
+  app.on('second-instance', (_e, argv, workingDirectory) => {
+    const paths = argvFiles(argv, workingDirectory || process.cwd());
+    if (paths.length) {
+      void openFromShell(paths).then((opened) => {
+        if (opened === 0) relaunched(argv);
+      });
+      return;
+    }
+    relaunched(argv);
+  });
+  const relaunched = (argv: readonly string[]) => {
     if (openAnotherWindow) {
       openAnotherWindow(argv.includes(NEW_WINDOW_ARG) ? 'taskbar' : 'relaunch');
       return;
@@ -208,7 +244,7 @@ async function start(): Promise<void> {
     if (!w) return;
     if (w.isMinimized()) w.restore();
     w.focus();
-  });
+  };
 
   // before-quit: from here on the window is never reloaded after a crash. will-quit: flush the
   // last agent events, run the quit hooks in order (each capped), close the logs, exit.
@@ -373,6 +409,8 @@ async function start(): Promise<void> {
   attachRouter(router, ipcMain, isAppUrl);
   // Paths of files dropped or pasted on a prompt input, sent only by preload (webUtils.getPathForFile).
   attachDropChannel(ipcMain, services, isAppUrl);
+  live.services = services;
+  void openFromShell(earlyFiles.splice(0));
 
   const loadApp = (win: BrowserWindow): Promise<void> => (devServerUrl ? win.loadURL(devServerUrl) : win.loadFile(join(rendererDir, 'index.html')));
   /**

@@ -169,3 +169,17 @@ export const FileNode = z.object({
   ignored: z.boolean().optional(),
 });
 export type FileNode = z.infer<typeof FileNode>;
+
+/**
+ * A file the user asked oIDE to open from outside the app (double-click or Open with in the file
+ * manager, `oide <file>` on the command line, a macOS Dock drop) or through Files › Open file….
+ * Inside a known project or agent worktree it is `{ root, path }` of that checkout; anywhere else
+ * `external` is set, `root` is the file's folder and `path` its name, and only that one file is
+ * readable and writable (a `file` root in main, never its folder).
+ */
+export const OpenFileRequest = z.object({
+  root: z.string(),
+  path: z.string(),
+  external: z.boolean().default(false),
+});
+export type OpenFileRequest = z.infer<typeof OpenFileRequest>;

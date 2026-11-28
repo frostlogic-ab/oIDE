@@ -24,6 +24,13 @@ because the hoisted `node_modules` layout keeps electron-builder from reading it
 with the `electron` devDependency. `tslib` is an explicit devDependency because pnpm's hoisted linker
 otherwise skips it (it is only reachable through optional wasm packages) and electron-builder needs it.
 
+## File associations
+
+`nsis.include: build/installer.nsh` adds the Windows installer's "Default editor" page (oIDE as the
+default app for .js/.ts/.html/.css/.md, off by default; Open with always) and its uninstall steps.
+`mac.fileAssociations` / `linux.fileAssociations` register oIDE as an alternate editor. Details:
+[file associations](file-associations.md).
+
 ## Targets
 
 | OS | Artifacts | Signing |

@@ -23,7 +23,7 @@ import { useChanges, useCheckoutChanges } from './changesStore';
 import { upgradeGoal, type UpgradeRequest } from './dependencies';
 import { effectiveDiffView, type DiffView } from './diffView';
 import type { EditorActions, EditorPaneProps, EditorStatus, SelectionInfo } from './EditorPane';
-import { joinPath, tabId, useFiles, type FileTab } from './filesStore';
+import { joinPath, openFileDialog, tabId, useFiles, type FileTab } from './filesStore';
 import { ensureInstallPrompts, installLanguageServer } from './lspInstall';
 import { LspStatusControl } from './LspStatus';
 import { docKey, ensureLspEvents, useLsp } from './lspStore';
@@ -111,6 +111,37 @@ export default function FilesScreen() {
     files.revealPath(pending.root, pending.path);
   }, [pending, allProjects, agents, git, files, setReveal]);
 
+  // Files opened from outside the app (file manager, command line, Dock) or Open file…: a file in no
+  // project opens alone; a project file opens in its checkout once this window knows the project.
+  const outside = files.outside;
+  useEffect(() => {
+    if (!outside.length) return;
+    const left: typeof outside = [];
+    let last: { root: string; path: string; external: boolean } | undefined;
+    for (const r of outside) {
+      if (r.external) {
+        files.openExternal(r.root, r.path);
+        last = r;
+        continue;
+      }
+      const projectId = projectForRoot(r.root, allProjects, agents, git);
+      if (!projectId) {
+        left.push(r);
+        continue;
+      }
+      files.setProjectOpen(projectId, true);
+      files.setCheckout(projectId, r.root);
+      files.openFile(projectId, r.root, r.path);
+      last = r;
+    }
+    if (left.length === outside.length) return;
+    files.setOutside(left);
+    if (!last) return;
+    files.setActive(tabId(last.root, last.path));
+    useSearch.getState().setOpen(false);
+    if (!last.external) files.revealPath(last.root, last.path);
+  }, [outside, allProjects, agents, git, files]);
+
   // Files › Search (header button, Ctrl/Cmd+Shift+F).
   const searchOpen = useSearch((st) => st.open);
   const showSearch = useSearch((st) => st.show);
@@ -184,7 +215,7 @@ export default function FilesScreen() {
   // Markdown files open on their rendered page; Edit shows the source beside it.
   // A changed file (git colours of the tree) opens on its changes, unified or side by side; the
   // active tab's checkout is kept loaded even when the tree shows another one.
-  useCheckoutChanges(active ? [{ projectId: active.projectId, root: active.root }] : []);
+  useCheckoutChanges(active && !active.external ? [{ projectId: active.projectId, root: active.root }] : []);
   const activeChanges = useChanges((st) => (active ? st.byRoot[active.root] : undefined));
   const change = active ? activeChanges?.byPath.get(active.path) : undefined;
   const diffView: DiffView = active ? effectiveDiffView(files.diffView[active.id], files.diffLayout, change) : 'off';
@@ -222,6 +253,10 @@ export default function FilesScreen() {
 
   const ask = (sel: SelectionInfo) => {
     if (!active) return;
+    if (active.external) {
+      toast('This file is in none of your projects. Open its folder as a project to ask an agent about it.');
+      return;
+    }
     const base = active.path.split('/').pop() ?? active.path;
     const range = sel.endLine > sel.startLine ? `${sel.startLine}-${sel.endLine}` : `${sel.startLine}`;
     navigate('spawn', {
@@ -232,7 +267,7 @@ export default function FilesScreen() {
 
   // package.json › a newer version's hint: Spawn opens with the upgrade goal, to start or edit first.
   const upgradeDependency = (u: UpgradeRequest, via: 'click' | 'menu') => {
-    if (!active) return;
+    if (!active || active.external) return;
     trackDependencyUpgrade(u.bump, via);
     navigate('spawn', {
       projectId: active.projectId,
@@ -275,6 +310,7 @@ export default function FilesScreen() {
   // Tabs show the file name only; a dim hint (project·checkout, folder) only when names clash.
   const labels = tabLabels(
     files.tabs.map((t) => {
+      if (t.external) return { id: t.id, path: t.path, context: t.root };
       const co = checkoutLabel(t);
       const pName = allProjects.find((p) => p.id === t.projectId)?.name ?? t.projectId;
       return { id: t.id, path: t.path, context: `${pName}${co !== 'main' ? `·${co}` : ''}` };
@@ -404,14 +440,28 @@ export default function FilesScreen() {
                 saveRef={saveRef}
                 mdView={mdView}
                 diff={diffView === 'off' ? undefined : { layout: diffView, ...(change?.oldPath ? { oldPath: change.oldPath } : {}), refresh: activeChanges }}
-                onOpenFile={(path) => files.openFile(active.projectId, active.root, path)}
+                onOpenFile={(path) =>
+                  active.external
+                    ? toast('Links between files work inside a project. Open this folder as a project to follow them.')
+                    : files.openFile(active.projectId, active.root, path)
+                }
                 onOpenLocation={openLocation}
                 actionsRef={actionsRef}
                 onUpgradeDependency={upgradeDependency}
               />
             </Suspense>
           ) : (
-            <EmptyState icon="file" title="Pick a file" description="Choose a file in the tree. A dot marks files an agent is changing." className="flex-1" />
+            <EmptyState
+              icon="file"
+              title="Pick a file"
+              description="Choose a file in the tree. A dot marks files an agent is changing."
+              action={
+                <Button variant="secondary" size={28} icon="file" onClick={() => void openFileDialog()}>
+                  Open a file…
+                </Button>
+              }
+              className="flex-1"
+            />
           )}
         </div>
         {active && (
@@ -502,7 +552,12 @@ export default function FilesScreen() {
         )}
         <h2 className={`m-0 ${SECTION_LABEL}`}>This file's history</h2>
         {!active && <span className="text-[12.5px] text-ink-3">Open a file to see who changed it.</span>}
-        {active && (
+        {active?.external && (
+          <span className="text-[12.5px] text-ink-3 leading-normal">
+            This file is in none of your projects, so it has no history, agents or mentions here. Open its folder as a project for those.
+          </span>
+        )}
+        {active && !active.external && (
           <ul className="list-none m-0 p-0 flex flex-col gap-2.5 text-[12.5px] text-ink-2">
             {editingAgents.map((a) => {
               const w = (git[a.projectId]?.worktrees ?? []).find((x) => x.agentId === a.id);
@@ -537,7 +592,7 @@ export default function FilesScreen() {
             {!info.loading && !info.history.length && !editingAgents.length && <li className="text-ink-3">No commits touch this file yet.</li>}
           </ul>
         )}
-        {active && (
+        {active && !active.external && (
           <>
             <h2 className={`m-0 mt-2 ${SECTION_LABEL}`}>Mentioned in</h2>
             {info.mentions.length === 0 ? (
@@ -695,6 +750,10 @@ function useFileInfo(tab: FileTab | undefined) {
   });
   useEffect(() => {
     if (!tab) return;
+    if (tab.external) {
+      setState({ history: [], editing: [], mentions: [], loading: false });
+      return;
+    }
     let cancelled = false;
     setState((s) => ({ ...s, loading: true, history: [], editing: [], mentions: [] }));
     void Promise.all([

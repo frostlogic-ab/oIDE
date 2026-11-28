@@ -5,7 +5,7 @@ import { BoardOps, KanbanBoard } from './board.js';
 import { AgentEvent } from './events.js';
 import { CustomServer, ExtensionSettingField, ExtensionSettingValue, ExtensionUpdate, InstalledExtension, MarketplaceEntry } from './extensions.js';
 import { CloneProgress, CloneUrl, FolderName, GithubRepo } from './newProject.js';
-import { CommitInfo, FileChanges, FileDiff, FileNode, MergePrediction, OverlapWarning, Project, ReviewComment, SyncState, WorktreeInfo } from './project.js';
+import { CommitInfo, FileChanges, FileDiff, FileNode, MergePrediction, OpenFileRequest, OverlapWarning, Project, ReviewComment, SyncState, WorktreeInfo } from './project.js';
 import { CliInfo, CustomModel, FocusPreset, Settings, Technique } from './settings.js';
 import { AccountId, AccountKey, AccountLabel, AccountUsage, ClaudeAccount } from './accounts.js';
 import { UpdateInstallTrigger, UpdateStatus } from './updates.js';
@@ -357,6 +357,13 @@ export const Commands = {
   'files.cancelSearch': cmd(z.object({ searchId: z.string().min(1).max(64) }), Ok),
   /** Files › Search › Replace: replaces exactly the confirmed matches; files changed since the search are refused. */
   'files.replace': cmd(ReplaceInput, ReplaceOutput),
+  /**
+   * Files opened from outside the app (file manager, command line, macOS Dock) that wait for a window.
+   * Returns them and empties the queue; a window calls it at start and on `files.openRequested`.
+   */
+  'files.takeOpenRequests': cmd(Void, z.array(OpenFileRequest)),
+  /** Files › Open file…: the native picker (several files). Each picked file opens in its project, or alone when it is in none. */
+  'files.openDialog': cmd(Void, z.array(OpenFileRequest)),
 
   // Language servers (ADR 0019): the Files editor's open documents and the features it asks for.
   // Only for project / worktree checkouts of trusted projects; every path goes through the guard.
@@ -708,6 +715,8 @@ export const Events = {
   'menu.run': z.object({ item: AppMenuWindowItem }),
   /** A batch of `files.searchContent` results (the last one has `done: true`). */
   'files.searchResults': SearchResultsEvent,
+  /** Files were opened from outside the app: the window the user used last calls `files.takeOpenRequests`. */
+  'files.openRequested': z.object({ count: z.number().int().nonnegative() }),
   'updates.changed': UpdateStatus,
   /** A language server published diagnostics for a file of a checkout (an empty list clears them). */
   'lsp.diagnostics': LspDiagnosticsEvent,

@@ -19,6 +19,7 @@ import { LanguageServerService, lspLanguageBucket, type LanguageServerDef } from
 import { GitService, parcelWatch, type WatchFn } from './git.js';
 import { bundledServerScript } from '@oide/language-servers';
 import { NpmRegistryService } from './npm-registry.js';
+import { OpenFiles } from './open-files.js';
 import type { Platform } from './platform.js';
 import { ProjectsService } from './projects.js';
 import type { TerminalService } from './terminals.js';
@@ -62,6 +63,8 @@ export interface Services {
    * these skip the CLI path confirmation, once each; picks for other purposes never count.
    */
   pickedCli: Set<string>;
+  /** Files opened from outside the app (file manager, command line, Dock) or Files › Open file…. */
+  openFiles: OpenFiles;
   /** Notices raised before the window could show them (sent after load). */
   notices: Array<{ level: 'info' | 'warning' | 'error'; message: string }>;
   flushNotices(): void;
@@ -555,6 +558,21 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     mcpPort: () => mcpPort,
     picked,
     pickedCli,
+    openFiles: new OpenFiles({
+      roots: ctx.roots,
+      checkouts: { agents, projects },
+      log: ctx.log,
+      notify: (count) => {
+        (ctx.emitActive ?? ctx.emit)('files.openRequested', { count });
+        const w = ctx.getWindow();
+        if (w && !w.isDestroyed()) {
+          if (w.isMinimized()) w.restore();
+          w.show();
+          w.focus();
+        }
+      },
+      track: (props) => ctx.telemetry?.service.track('files_opened_from_outside', props),
+    }),
     notices,
     flushNotices() {
       for (const n of notices.splice(0)) ctx.emit('notify', n);

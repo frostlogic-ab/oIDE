@@ -131,9 +131,9 @@ export function electronPlatform(ctx: MainContext, terminals: TerminalService): 
       const r = w ? await dialog.showOpenDialog(w, options) : await dialog.showOpenDialog(options);
       return r.canceled ? null : (r.filePaths[0] ?? null);
     },
-    pickFiles: async (title) => {
+    pickFiles: async (title, filters) => {
       const w = win();
-      const options: Electron.OpenDialogOptions = { title: title ?? 'Attach files', properties: ['openFile', 'multiSelections'] };
+      const options: Electron.OpenDialogOptions = { title: title ?? 'Attach files', properties: ['openFile', 'multiSelections'], ...(filters?.length ? { filters } : {}) };
       const r = w ? await dialog.showOpenDialog(w, options) : await dialog.showOpenDialog(options);
       return r.canceled ? [] : r.filePaths;
     },
