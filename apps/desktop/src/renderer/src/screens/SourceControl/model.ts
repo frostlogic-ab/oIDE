@@ -21,13 +21,33 @@ export interface SyncView {
   label: string;
   color: string;
   action: SyncAction;
+  /** Ahead and behind at once: a fast-forward Pull can't work, so Pull opens the rebase/merge dialog. */
+  diverged?: boolean;
+}
+
+/** Ahead and behind its upstream at once ("Not possible to fast-forward"). */
+export function isDiverged(s: Pick<SyncState, 'ahead' | 'behind' | 'upstream'> | undefined): boolean {
+  return !!s?.upstream && s.ahead > 0 && s.behind > 0;
+}
+
+/** git's refusal to pull a diverged branch fast-forward (any git version's wording). */
+export function isDivergedPullError(message: string): boolean {
+  return /not possible to fast-forward|diverging branches|have diverged/i.test(message);
+}
+
+export type DivergedStrategy = 'rebase' | 'merge';
+
+/** Button copy for the diverged dialog: "Rebase and push" / "Rebasing…". */
+export function divergedCopy(strategy: DivergedStrategy, push: boolean): { action: string; busy: string } {
+  const verb = strategy === 'rebase' ? 'Rebase' : 'Merge';
+  return { action: push ? `${verb} and push` : verb, busy: `${strategy === 'rebase' ? 'Rebasing' : 'Merging'}…` };
 }
 
 /** "2 behind origin" + Pull, "1 to push" + Push, "Up to date" + Fetch. */
 export function syncView(s: SyncState): SyncView {
   const remote = s.upstream?.split('/')[0] ?? 'origin';
   if (!s.upstream) return { label: 'Not on a remote yet', color: C.ink3, action: 'Push' };
-  if (s.behind > 0 && s.ahead > 0) return { label: `${s.behind} behind ${remote} · ${s.ahead} to push`, color: C.warn, action: 'Pull' };
+  if (s.behind > 0 && s.ahead > 0) return { label: `${s.behind} behind ${remote} · ${s.ahead} to push`, color: C.warn, action: 'Pull', diverged: true };
   if (s.behind > 0) return { label: `${s.behind} behind ${remote}`, color: C.warn, action: 'Pull' };
   if (s.ahead > 0) return { label: `${s.ahead} to push`, color: C.warn, action: 'Push' };
   return { label: 'Up to date', color: C.ok, action: 'Fetch' };

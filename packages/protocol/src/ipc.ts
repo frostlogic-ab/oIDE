@@ -214,6 +214,21 @@ export const Commands = {
   /** `git pull --ff-only` in the main checkout. `from` says where it was clicked (telemetry only). */
   'git.pull': cmd(z.object({ projectId: Id, from: z.enum(['sidebar', 'source-control']).optional() }), SyncState),
   'git.push': cmd(z.object({ projectId: Id }), SyncState),
+  /**
+   * The way out of a diverged main checkout ("2 behind origin · 1 to push", where `git.pull` can't
+   * fast-forward). `rebase` replays the local commits on top of the upstream, `merge` makes a merge
+   * commit; uncommitted files are stashed and put back. `push: true` pushes once the pull worked
+   * (`pushError` when only that failed). A conflict aborts and changes nothing: `conflicts` lists the files.
+   */
+  'git.pullDiverged': cmd(
+    z.object({ projectId: Id, strategy: z.enum(['rebase', 'merge']), push: z.boolean().default(false), from: z.enum(['sidebar', 'source-control']).optional() }),
+    z.object({ sync: SyncState, conflicts: z.array(z.string()).default([]), pushed: z.boolean(), pushError: z.string().optional() }),
+  ),
+  /**
+   * When `git.pullDiverged` conflicts: an agent on a new worktree from the local branch merges the
+   * upstream in and resolves the conflicts there. Merging its branch back brings both sides to the main checkout.
+   */
+  'git.resolveDiverged': cmd(z.object({ projectId: Id, conflicts: z.array(z.string().max(4096)).max(500).default([]) }), z.array(AgentSummary)),
   'git.commit': cmd(z.object({ projectId: Id, message: z.string().min(1), files: z.array(z.string()).optional() }), CommitInfo),
   /**
    * Revert uncommitted changes in the main checkout: tracked files go back to HEAD, untracked files are

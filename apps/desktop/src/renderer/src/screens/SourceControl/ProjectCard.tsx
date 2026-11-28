@@ -67,8 +67,16 @@ export function ProjectCard({ project, git, agents, open, onToggle, logOpen, onT
             <span className="text-[12px]" style={{ color: sync.color }}>
               {sync.label}
             </span>
-            <Button variant="secondary" size={28} disabled={busy} onClick={() => void doSync()} aria-label={`${sync.action} ${project.name}`}>
-              {busy ? `${sync.action === 'Fetch' ? 'Fetching' : sync.action === 'Pull' ? 'Pulling' : 'Pushing'}…` : sync.action}
+            <Button
+              variant="secondary"
+              size={28}
+              disabled={busy}
+              onClick={() => void doSync()}
+              aria-label={sync.diverged ? `Rebase or merge ${branch} in ${project.name}` : `${sync.action} ${project.name}`}
+              aria-haspopup={sync.diverged ? 'dialog' : undefined}
+              title={sync.diverged ? `${branch} and its upstream have diverged. Rebase your commits on top, or merge.` : undefined}
+            >
+              {busy ? `${sync.action === 'Fetch' ? 'Fetching' : sync.action === 'Pull' ? 'Pulling' : 'Pushing'}…` : sync.diverged ? 'Pull…' : sync.action}
             </Button>
           </>
         ) : (
