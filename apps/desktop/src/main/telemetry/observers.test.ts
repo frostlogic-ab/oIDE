@@ -415,6 +415,19 @@ describe('archived agents and the PR lifecycle', () => {
     expect(JSON.stringify(events)).not.toMatch(/p1/);
   });
 
+  it('diverged_pulled reports strategy, outcome and push; diverged_sent_to_agent buckets the files; never paths or names', () => {
+    const { o, events } = make();
+    o.command('git.pullDiverged', { projectId: 'p1', strategy: 'rebase', push: true, from: 'sidebar' }, { sync: {}, conflicts: [], pushed: true });
+    o.command('git.pullDiverged', { projectId: 'p1', strategy: 'merge', push: false }, { sync: {}, conflicts: ['src/secret.ts'], pushed: false });
+    o.command('git.resolveDiverged', { projectId: 'p1', conflicts: ['src/secret.ts', 'b.ts'] }, []);
+    expect(events).toEqual([
+      { name: 'diverged_pulled', props: { strategy: 'rebase', outcome: 'ok', pushed: true, from: 'sidebar' } },
+      { name: 'diverged_pulled', props: { strategy: 'merge', outcome: 'conflict', pushed: false, from: 'source_control' } },
+      { name: 'diverged_sent_to_agent', props: { files: '2-5' } },
+    ]);
+    expect(JSON.stringify(events)).not.toMatch(/p1|secret/);
+  });
+
   it('pr_pushed buckets the commits sent to an open PR and says whether oIDE committed files first, never the URL', () => {
     const { o, events } = make();
     o.command('git.pushToPr', { agentId: 'a1' }, { url: 'https://github.com/acme/private/pull/13', number: 13, state: 'open', committed: true, pushed: 3 });

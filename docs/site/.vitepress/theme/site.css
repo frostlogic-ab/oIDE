@@ -169,7 +169,7 @@
 .usage{display:flex;flex-direction:column;gap:10px;margin-top:10px;padding-top:18px;border-top:1px solid var(--line)}
 .usage .shot{border-radius:7px;box-shadow:none;max-width:504px}
 
-/* Backlog concept: drawn in CSS in the app's dark palette, so it looks the same in both themes */
+/* Board drawing: drawn in CSS in the app's dark palette, so it looks the same in both themes */
 .mock{--m-panel:#14181D;--m-line:#232932;--m-fg:#E8EAED;--m-fg2:#A9B1BC;--m-fg3:#7A8390;container-type:inline-size;color:var(--m-fg);font:13px/1.4 var(--f-body)}
 .shot.mock{border:1px dashed color-mix(in srgb,var(--hold) 60%,transparent);box-shadow:none}
 .mock-bar{display:flex;align-items:center;gap:10px;padding:13px 16px;border-bottom:1px solid var(--m-line);background:var(--m-panel)}

@@ -484,6 +484,16 @@ export const TELEMETRY_EVENTS = {
     question: 'Do people bring a project up to date from the Pull button in the Projects sidebar (after a background fetch) or from Source control?',
     props: z.object({ from: z.enum(['sidebar', 'source_control']) }),
   }),
+  diverged_pulled: def({
+    from: 'main',
+    question: 'When main and its upstream have diverged, do people rebase or merge from oIDE, does it go through or conflict, and do they push straight after?',
+    props: z.object({ strategy: z.enum(['rebase', 'merge']), outcome: z.enum(['ok', 'conflict']), pushed: z.boolean(), from: z.enum(['sidebar', 'source_control']) }),
+  }),
+  diverged_sent_to_agent: def({
+    from: 'main',
+    question: 'When combining a diverged main with its upstream conflicts, do people hand the conflicts to an agent, and how many files?',
+    props: z.object({ files: CountBucket }),
+  }),
   pr_view_opened: def({
     from: 'main',
     question: 'Do people follow the pull request of an agent from oIDE (View PR)?',

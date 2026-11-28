@@ -241,6 +241,20 @@ export class TelemetryObservers {
       case 'git.pull':
         this.sink.track('project_pulled', { from: (input as { from?: string }).from === 'sidebar' ? 'sidebar' : 'source_control' });
         return;
+      case 'git.pullDiverged': {
+        const i = input as { strategy: 'rebase' | 'merge'; from?: string };
+        const o = output as { conflicts: string[]; pushed: boolean };
+        this.sink.track('diverged_pulled', {
+          strategy: i.strategy,
+          outcome: o.conflicts.length ? 'conflict' : 'ok',
+          pushed: !!o.pushed,
+          from: i.from === 'sidebar' ? 'sidebar' : 'source_control',
+        });
+        return;
+      }
+      case 'git.resolveDiverged':
+        this.sink.track('diverged_sent_to_agent', { files: countBucket((input as { conflicts?: string[] }).conflicts?.length ?? 0) });
+        return;
       case 'git.pushToPr': {
         const o = output as { pushed: number; committed: boolean };
         this.sink.track('pr_pushed', { commits: countBucket(o.pushed), committed: !!o.committed });
