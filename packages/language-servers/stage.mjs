@@ -22,8 +22,17 @@ function locate(name, fromDir) {
 }
 
 const root = resolve(here, '..', '..');
+// typescript-language-server runs the tsserver.js of the TypeScript it resolves from its own folder.
+// The workspace root's TypeScript is 7 (native, no tsserver), so .pnpmfile.cjs gives the server its
+// own copy of the TypeScript declared here (ADR 0023): stage that copy, where the server loads it.
+const serverDir = locate('typescript-language-server', here);
+if (!serverDir) throw new Error('stage: typescript-language-server is not installed; run pnpm install');
+const tsForServer = locate('typescript', serverDir);
+if (!tsForServer || !existsSync(join(tsForServer, 'lib', 'tsserver.js'))) {
+  throw new Error(`stage: typescript-language-server resolves ${tsForServer ? relative(root, tsForServer) : 'no typescript'}, which has no lib/tsserver.js; run pnpm install`);
+}
 const seen = new Set();
-const queue = Object.keys(pkg.dependencies).map((name) => ({ name, from: here, optional: false }));
+const queue = Object.keys(pkg.dependencies).map((name) => ({ name, from: name === 'typescript' ? serverDir : here, optional: false }));
 while (queue.length) {
   const { name, from, optional } = queue.shift();
   const dir = locate(name, from);
@@ -52,12 +61,14 @@ for (const dir of seen) {
 // server library builds, or the translated messages. yaml-language-server formats with
 // prettier/standalone and its estree and yaml plugins only.
 const LOCALES = new Set(['cs', 'de', 'es', 'fr', 'it', 'ja', 'ko', 'pl', 'pt-br', 'ru', 'tr', 'zh-cn', 'zh-tw']);
-const tsForServer = locate('typescript', locate('typescript-language-server', here));
 const drop = (p) => rmSync(p, { recursive: true, force: true });
+/** Every file of one staged package; nested node_modules are staged (and pruned) as packages of their own. */
 function walk(dir, fn) {
   for (const name of readdirSync(dir)) {
     const p = join(dir, name);
-    if (statSync(p).isDirectory()) walk(p, fn);
+    if (statSync(p).isDirectory()) {
+      if (name !== 'node_modules') walk(p, fn);
+    }
     else fn(p, name);
   }
 }

@@ -59,5 +59,7 @@ export default tseslint.config(
   {
     files: ['**/*.cjs'],
     languageOptions: { sourceType: 'commonjs' },
+    // CommonJS files (such as .pnpmfile.cjs) load modules with require().
+    rules: { '@typescript-eslint/no-require-imports': 'off' },
   },
 );

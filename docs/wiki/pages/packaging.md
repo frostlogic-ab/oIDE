@@ -242,10 +242,15 @@ header Update button ([desktop-shell](desktop-shell.md)).
   everything they need from the installed `node_modules` (pinned by the lockfile, no network) to
   `apps/desktop/release/language-servers`, pruning what never loads (other TypeScript entry points
   and translations, prettier plugins other than estree/yaml, source maps, `.d.ts` outside
-  TypeScript's `lib.*.d.ts`): about 49 MB on disk. `extraResources` ships it as
+  TypeScript's `lib.*.d.ts`): about 51 MB on disk. `extraResources` ships it as
   `resources/language-servers`, outside the asar so the user's Node.js can run it (the `runAsNode`
-  fuse is off, so Electron itself cannot). `packages/language-servers/smoke.mjs` starts each staged
-  server and checks it answers (TypeScript reports a type error, HTML completes inside `<script>`).
+  fuse is off, so Electron itself cannot). The workspace root's TypeScript is 7 (no tsserver), so
+  `.pnpmfile.cjs` gives `typescript-language-server` its own TypeScript 5.9 and `stage.mjs` stages
+  that copy, nested under the server, and stops if it has no `lib/tsserver.js`
+  ([ADR 0023](../../adr/0023-typescript-7-with-typescript-6-api-for-tools.md)).
+  `packages/language-servers/smoke.mjs` starts each staged server and checks it answers (TypeScript
+  reports exactly the expected type error on a document that needs its standard library, HTML
+  completes inside `<script>`).
 - Licences: `pnpm licenses:notices` (`tools/licenses/notices.mjs`) writes `THIRD_PARTY_NOTICES.md` for
   everything a packaged build ships (desktop `dependencies`, the bundled language servers, libraries
   bundled into `out/`, Electron);
