@@ -148,11 +148,16 @@ that is not lexically inside the folder is refused before the file system is tou
 realpath of `\\host\share` is an SMB connection carrying the user's NTLM hash). Then
 `..` segments, `.versions/`, `artifact.json` (compared case-insensitively, trailing dots and spaces
 ignored, checked again on the real path) and symlinks that resolve outside the folder answer 404.
-Every response carries `Content-Security-Policy: default-src 'none'; script-src 'unsafe-inline' 'self'; …;
+Every response carries `Content-Security-Policy: sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' 'self'; …;
 connect-src 'none'; frame-src 'none'; worker-src 'none'; form-action 'none'` (no network at all;
 `'self'` so one artifact cannot load another's scripts), `nosniff` and
 `no-store`. The renderer shows it in `<iframe sandbox="allow-scripts">` (no `allow-same-origin`), so
-the page has an opaque origin and no access to `window.oide`.
+the page has an opaque origin and no access to `window.oide`. The CSP `sandbox allow-scripts` repeats
+that sandbox on the page itself, so the one place that loads it as a top-level document (the hidden,
+offscreen window that snapshots grid thumbnails, `snapshotArtifactPage` in
+`services/electron-platform.ts`: same web preferences as the app window, no preload, default session
+with its no-network proxy, destroyed after the capture or 15 s) is just as confined: opaque origin, no
+dialogs, popups, forms or top navigation, and hardening.ts blocks its navigation and `window.open`.
 
 React designs ([ADR 0013](../../adr/0013-react-designs-with-a-bundled-offline-runtime.md)) go through
 `resolveArtifactRequest` (`services/artifact-preview.ts`) first: `__oide/` is oIDE's namespace (first

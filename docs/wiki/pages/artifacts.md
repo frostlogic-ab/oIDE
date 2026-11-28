@@ -229,7 +229,7 @@ roots are registered with `ctx.roots` like the other handlers.
 
 ## Preview (`services/artifact-preview.ts`, `services/core.ts`)
 
-`artifacts.previewUrl` is `previewUrlOf(meta)`: `oide-artifact://<id>/<entry>` with each path segment
+`artifacts.previewUrl` is `previewUrlOf(meta)` (meta from the index; no file is read): `oide-artifact://<id>/<entry>` with each path segment
 encoded, so relative links in the page (`site.css`, `shots/home.png`, other pages) resolve against its
 folder. A React design (any `.jsx` / `.tsx` entry, `isReactDesign`) opens on `index.html`, where
 `resolveArtifactRequest` answers with the generated page (ADR 0013): the entry's source as JSON in
@@ -255,6 +255,28 @@ on }`; then it outlines the hovered element, swallows pointer and click events, 
 (selector, tag, text, page, rect, viewport), `oide-pick-cancel` (Esc) and, on each load,
 `oide-picker-ready`. `{ type: 'oide-pins', pins: [{ n, selector }] }` draws numbered markers. It listens
 only to `window.parent` and posts only to it; the renderer parses everything with `PreviewPickerMessage`.
+
+## Grid thumbnails (`services/artifact-thumbnails.ts`)
+
+The Artifacts grid and the Wall's Artifacts aside used to mount the real preview in every card: one
+live sandboxed page per design (a React design compiled its JSX in each) and every doc, board and
+whiteboard read whole, each time the screen opened. `artifacts.thumbnail` (`ArtifactThumbnails`) sends
+each card only what it needs:
+
+- **design**: a JPEG of the page's first screen. Main loads `previewUrlOf(meta)` in a hidden, offscreen
+  window (`Platform.snapshotPage` = `snapshotArtifactPage`, 1280x800, ~0.9 s settle after load for React
+  and fonts, 15 s timeout), resizes the capture to 640px wide and writes
+  `<userData>/artifact-thumbnails/<sha256(id)[:20]>-<version>-<updatedAt>.jpg`, removing the
+  artifact's older files (and all of them on delete; at most 500 files, oldest first). Snapshots run
+  one at a time; cards asking for the same one share it; one that fails or times out is not retried for
+  that version until oIDE restarts (the card keeps its placeholder). The card gets a `data:image/jpeg`
+  URL (the app CSP allows `data:` images).
+- **doc**: the first 6 KB of the entry (`ArtifactStore.readHead`, cut at the last whole line).
+- **board, whiteboard**: the JSON, unless the file is over 1 MB (a whiteboard with embedded images):
+  then the placeholder.
+
+Plain Node (tests) has no `snapshotPage`: designs answer `none`. Telemetry:
+`artifact_thumbnail_rendered` (outcome, duration, React or not) per snapshot taken.
 
 ## MCP tools and agents
 

@@ -679,6 +679,11 @@ export const TELEMETRY_EVENTS = {
       files: CountBucket,
     }),
   }),
+  artifact_thumbnail_rendered: def({
+    from: 'main',
+    question: 'How long does main take to snapshot a design for its Artifacts card (once per version), and how often does the snapshot fail or time out?',
+    props: z.object({ outcome: z.enum(['ok', 'failed', 'timeout']), duration_ms: Ms, react: z.boolean() }),
+  }),
   board_changed: def({
     from: 'main',
     question:

@@ -49,6 +49,7 @@ export function registerArtifactHandlers(router: IpcRouter, s: Services, ctx: Ma
     // A running retrieval stops first, so its agent does not hand files to an artifact that is gone.
     if (metaOf(id).retrieval?.status === 'retrieving') await s.retrieval.cancel(id).catch(() => undefined);
     if (!(await wrap(a.delete(id)))) throw new IpcError(`Unknown artifact ${id}`, 'not_found');
+    void s.thumbnails.forget(id);
     // Its artifact agent has nothing left to edit: stop it and archive it with its folder.
     for (const agent of s.agents.list().filter((x) => x.artifactId === id)) {
       await s.agents.supervisor.stop(agent.id).catch(() => undefined);
@@ -90,10 +91,13 @@ export function registerArtifactHandlers(router: IpcRouter, s: Services, ctx: Ma
     for (const id of ids) out[id] = a.uses(id);
     return out;
   });
-  router.register('artifacts.previewUrl', async ({ id }) => {
-    const { meta } = await wrap(a.get(id));
-    // Each path segment encoded, so relative links resolve; a React design opens on the generated page.
-    return { url: previewUrlOf(meta) };
+  // Meta from the index only: building the URL never reads the artifact's files.
+  // Each path segment encoded, so relative links resolve; a React design opens on the generated page.
+  router.register('artifacts.previewUrl', ({ id }) => ({ url: previewUrlOf(metaOf(id)) }));
+  // Grid cards: a cached snapshot of a design, the start of a doc (artifact-thumbnails.ts).
+  router.register('artifacts.thumbnail', ({ id }) => {
+    metaOf(id);
+    return wrap(s.thumbnails.get(id));
   });
 
   // ------------------------------------------------------------ multi-file artifacts (ADR 0014)

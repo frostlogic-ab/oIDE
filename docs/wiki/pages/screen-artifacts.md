@@ -15,12 +15,17 @@ Code: `apps/desktop/src/renderer/src/screens/Artifacts/`.
   The search field sits in the header's actions slot (`<HeaderSlot name="actions">`), because a
   fifth control would wrap the designed toolbar at 1440px.
 - **Grid**: `repeat(auto-fill, minmax(220px, 1fr))`, 12px gap. Each card is a `<button>` with a
-  live thumbnail (`ArtifactThumbnail`, `Thumbnail.tsx`): the real design in the same sandboxed,
-  network-less `oide-artifact://` frame as the detail pane, scaled from 1280px and without a
-  scrollbar; the rendered doc; the whiteboard drawing. It is decorative (`aria-hidden`, no pointer
-  events, `tabindex=-1`), mounts when the card nears the viewport (IntersectionObserver) and falls
-  back to the design's stylised kind blocks for version-0 cards, a running or failed retrieval, a
-  broken import, or when main serves no preview URL (dev:web). Then the title,
+  thumbnail (`ArtifactThumbnail`, `Thumbnail.tsx`) from `artifacts.thumbnail`: for a design, a JPEG
+  snapshot that main rendered once for this version (a hidden, offscreen, sandboxed window on the
+  same network-less `oide-artifact://` page, 1280x800 scaled to 640px wide, cached under
+  `<userData>/artifact-thumbnails/`, see [artifacts](artifacts.md#grid-thumbnails-servicesartifact-thumbnailsts)),
+  shown as an `<img>`, so no card runs a live page; for a doc, the first 6 KB of its Markdown,
+  rendered; for a board or whiteboard, the drawing from its JSON (up to 1 MB). The renderer keeps
+  what it got per artifact, version and update time for the session (the Wall aside reuses it).
+  It is decorative (`aria-hidden`, no pointer events), loads when the card nears the viewport
+  (IntersectionObserver) and falls back to the design's stylised kind blocks for version-0 cards, a
+  running or failed retrieval, a broken import, while the first snapshot is being taken, or when
+  main has none (the snapshot failed or timed out, dev:web). Then the title,
   "Kind · project" and a third line. Normally the use line: "Being written by an agent" (green),
   "Written by an agent · 1h ago", "Read by 2 agents", "Not used by agents". While a retrieval runs:
   a running-green dot that pulses (`motion-safe:animate-pulse`, still under prefers-reduced-motion)

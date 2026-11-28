@@ -252,3 +252,48 @@ test('point and comment: pick an element in the design preview and queue the com
   await expect(page.getByRole('button', { name: 'Send 1 to agent' })).toBeVisible();
   await page.screenshot({ path: join(shots, 'artifact-point-and-comment.png') });
 });
+
+test('grid cards show a design as a snapshot main took once, not a live frame', async () => {
+  const { page } = ctx;
+  await openArtifacts(page);
+  const thumb = await page.evaluate(async () => {
+    const oide = (window as unknown as { oide: { invoke: Invoke } }).oide;
+    const meta = (await oide.invoke('artifacts.create', {
+      title: 'E2E snapshot',
+      kind: 'design',
+      location: 'app-data',
+      content: '<!doctype html><html><body style="margin:0;background:rgb(220,30,30)"><h1>Snapshot me</h1></body></html>',
+    })) as { id: string };
+    const t0 = performance.now();
+    const first = (await oide.invoke('artifacts.thumbnail', { id: meta.id })) as { type: string; url?: string };
+    const took = performance.now() - t0;
+    const t1 = performance.now();
+    await oide.invoke('artifacts.thumbnail', { id: meta.id });
+    const cached = performance.now() - t1;
+    // A pixel near the bottom-right corner: the page's red background, so the page really rendered.
+    let pixel: number[] = [];
+    let width = 0;
+    if (first.url) {
+      const img = new Image();
+      img.src = first.url;
+      await img.decode();
+      const c = document.createElement('canvas');
+      c.width = img.naturalWidth;
+      c.height = img.naturalHeight;
+      const g = c.getContext('2d')!;
+      g.drawImage(img, 0, 0);
+      width = img.naturalWidth;
+      pixel = [...g.getImageData(c.width - 4, c.height - 4, 1, 1).data.slice(0, 3)];
+    }
+    return { type: first.type, width, pixel, took, cached };
+  });
+  expect(thumb.type).toBe('image');
+  expect(thumb.width).toBe(640);
+  expect(thumb.pixel[0]).toBeGreaterThan(180);
+  expect(thumb.pixel[1]).toBeLessThan(80);
+  expect(thumb.cached).toBeLessThan(thumb.took);
+  const card = page.getByRole('button', { name: /E2E snapshot/ }).first();
+  await expect(card.locator('img')).toHaveCount(1);
+  await expect(card.locator('iframe')).toHaveCount(0);
+  await page.screenshot({ path: join(shots, 'artifact-grid-snapshots.png') });
+});
