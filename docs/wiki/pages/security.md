@@ -157,7 +157,9 @@ that sandbox on the page itself, so the one place that loads it as a top-level d
 offscreen window that snapshots grid thumbnails, `snapshotArtifactPage` in
 `services/electron-platform.ts`: same web preferences as the app window, no preload, default session
 with its no-network proxy, destroyed after the capture or 15 s) is just as confined: opaque origin, no
-dialogs, popups, forms or top navigation, and hardening.ts blocks its navigation and `window.open`.
+dialogs, popups, forms or top navigation. Its own navigation and `window.open` are refused, and it is
+marked with `blockExternalOpen` (hardening.ts), so a script setting `location` to an allow-listed https
+link never reaches `shell.openExternal` (the app window opens those links in the system browser).
 
 React designs ([ADR 0013](../../adr/0013-react-designs-with-a-bundled-offline-runtime.md)) go through
 `resolveArtifactRequest` (`services/artifact-preview.ts`) first: `__oide/` is oIDE's namespace (first

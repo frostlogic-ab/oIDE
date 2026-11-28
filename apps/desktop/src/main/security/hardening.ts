@@ -19,12 +19,22 @@ import { permissionAllowed } from './permissions.js';
  */
 export const NO_NETWORK_PROXY = { mode: 'fixed_servers', proxyRules: 'http://127.0.0.1:9', proxyBypassRules: '' } as const;
 
-export async function hardenApp(opts: { isAppUrl: (url: string) => boolean; dev: boolean }): Promise<void> {
-  const openIfAllowed = (url: string) => {
-    if (isAllowedExternalUrl(url)) void shell.openExternal(url);
-  };
+/**
+ * webContents that never open anything in the system browser: the hidden windows that snapshot
+ * artifact pages for grid thumbnails load the page as their top-level document, so a script setting
+ * `location` there would otherwise reach `openExternal` with no user gesture. Their navigation and
+ * window.open are still refused.
+ */
+const noExternalOpen = new WeakSet<WebContents>();
+export function blockExternalOpen(contents: WebContents): void {
+  noExternalOpen.add(contents);
+}
 
+export async function hardenApp(opts: { isAppUrl: (url: string) => boolean; dev: boolean }): Promise<void> {
   const guard = (contents: WebContents) => {
+    const openIfAllowed = (url: string) => {
+      if (!noExternalOpen.has(contents) && isAllowedExternalUrl(url)) void shell.openExternal(url);
+    };
     // SEC-18: CSP's connect-src does not cover WebRTC; an artifact preview could otherwise leak
     // data to a STUN/TURN host. oIDE uses no WebRTC, so UDP and non-proxied candidates are off.
     contents.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');

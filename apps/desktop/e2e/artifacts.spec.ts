@@ -297,3 +297,26 @@ test('grid cards show a design as a snapshot main took once, not a live frame', 
   await expect(card.locator('iframe')).toHaveCount(0);
   await page.screenshot({ path: join(shots, 'artifact-grid-snapshots.png') });
 });
+
+test('a design that navigates while it is snapshotted opens nothing in the system browser', async () => {
+  const { app, page } = ctx;
+  await app.evaluate(({ shell }) => {
+    const g = globalThis as unknown as { __opened: string[] };
+    g.__opened = [];
+    shell.openExternal = async (url: string) => {
+      g.__opened.push(url);
+    };
+  });
+  const thumb = await page.evaluate(async () => {
+    const oide = (window as unknown as { oide: { invoke: Invoke } }).oide;
+    const meta = (await oide.invoke('artifacts.create', {
+      title: 'E2E navigator',
+      kind: 'design',
+      location: 'app-data',
+      content: '<!doctype html><html><body style="background:#fff"><h1>Bye</h1><script>location.href = "https://github.com/"; window.open("https://github.com/");</script></body></html>',
+    })) as { id: string };
+    return (await oide.invoke('artifacts.thumbnail', { id: meta.id })) as { type: string };
+  });
+  expect(thumb.type).toBe('image');
+  expect(await app.evaluate(() => (globalThis as unknown as { __opened: string[] }).__opened)).toEqual([]);
+});

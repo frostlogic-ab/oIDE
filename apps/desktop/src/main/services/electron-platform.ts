@@ -6,6 +6,7 @@ import { utilityProcessFork } from '@oide/extension-host';
 import type { ArtifactStore } from '@oide/store';
 import type { MainContext } from '../context.js';
 import { trustPromptText } from '../security/confirm.js';
+import { blockExternalOpen } from '../security/hardening.js';
 import { resolveArtifactRequest } from './artifact-preview.js';
 import type { SnapshotOutcome } from './artifact-thumbnails.js';
 import { ARTIFACT_CSP, ARTIFACT_SCHEME } from './core.js';
@@ -132,6 +133,12 @@ export function snapshotArtifactPage(url: string): Promise<SnapshotOutcome> {
     };
     const timer = setTimeout(() => finish({ ok: false, reason: 'timeout' }), SNAPSHOT_TIMEOUT_MS);
     const wc = win.webContents;
+    // The page is this window's top-level document: it may not navigate, open windows, or reach the
+    // system browser (hardening.ts would otherwise open an allow-listed https link on navigation).
+    blockExternalOpen(wc);
+    wc.setWindowOpenHandler(() => ({ action: 'deny' }));
+    wc.on('will-navigate', (e) => e.preventDefault());
+    wc.on('will-redirect', (e) => e.preventDefault());
     wc.setAudioMuted(true);
     wc.on('render-process-gone', () => finish({ ok: false, reason: 'failed' }));
     wc.on('did-fail-load', (_e, code, _desc, _url, isMainFrame) => {
