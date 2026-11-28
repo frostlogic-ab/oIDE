@@ -109,12 +109,14 @@ function ProjectGroup({ project, selected, first }: { project: Project; selected
 
 /**
  * "Pull N" next to a project whose main checkout is behind its upstream (after the background
- * fetch). Runs `git pull --ff-only`; failures (diverged, local changes in the way) toast git's reason.
+ * fetch). Runs `git pull --ff-only`; when the branch also has unpushed commits (diverged) it opens the
+ * rebase-or-merge dialog instead. Other failures (local changes in the way) toast git's reason.
  */
 function PullButton({ project }: { project: Project }) {
   const behind = useGit((s) => s.byProject[project.id]?.sync?.behind ?? 0);
   const upstream = useGit((s) => s.byProject[project.id]?.sync?.upstream);
   const branch = useGit((s) => s.byProject[project.id]?.sync?.branch);
+  const ahead = useGit((s) => s.byProject[project.id]?.sync?.ahead ?? 0);
   const [busy, setBusy] = useState(false);
   if (behind <= 0 && !busy) return null;
   const commits = `${behind} new ${behind === 1 ? 'commit' : 'commits'}`;
@@ -129,7 +131,12 @@ function PullButton({ project }: { project: Project }) {
       onClick={() => void pull()}
       disabled={busy}
       aria-label={`Pull ${commits} into ${project.name}`}
-      title={`${branch ?? 'This branch'} is ${behind} behind ${upstream ?? 'its upstream'}. Pull ${commits} (fast-forward only).`}
+      aria-haspopup={ahead > 0 ? 'dialog' : undefined}
+      title={
+        ahead > 0
+          ? `${branch ?? 'This branch'} has diverged from ${upstream ?? 'its upstream'} (${behind} behind, ${ahead} to push). Rebase or merge to combine them.`
+          : `${branch ?? 'This branch'} is ${behind} behind ${upstream ?? 'its upstream'}. Pull ${commits} (fast-forward only).`
+      }
       className="shrink-0 inline-flex items-center gap-1 h-[22px] px-1.5 rounded-sm border border-warn-line bg-transparent text-warn text-[11.5px] font-semibold hover:bg-warn-bg-2 disabled:opacity-60"
     >
       {busy ? <Spinner size={12} label={`Pulling ${project.name}`} /> : <Icon name="arrow-down" size={12} />}

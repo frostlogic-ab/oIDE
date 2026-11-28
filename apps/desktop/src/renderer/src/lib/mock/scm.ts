@@ -666,10 +666,31 @@ export function createScmHandlers({ agents, emit, fallbackDiffs = {}, artifacts 
     'git.sync': ({ projectId }) => syncOf(projectId),
     'git.fetch': ({ projectId }) => ({ ...syncOf(projectId), lastFetchAt: Date.now() }),
     'git.pull': ({ projectId }) => {
-      const s = (state.sync[projectId] = { ...syncOf(projectId), behind: 0, lastFetchAt: Date.now() });
+      const before = syncOf(projectId);
+      if (before.ahead > 0 && before.behind > 0) throw new Error('[git_failed] git pull failed: fatal: Not possible to fast-forward, aborting.');
+      const s = (state.sync[projectId] = { ...before, behind: 0, lastFetchAt: Date.now() });
       emit('notify', { level: 'info', message: `Pulled ${projectId} (fast-forward).` });
       changed(projectId);
       return s;
+    },
+    'git.pullDiverged': ({ projectId, strategy, push = false }) => {
+      const before = syncOf(projectId);
+      // A local file named in the mock's dirty list that upstream also touched would conflict; keep it simple: never.
+      const ahead = strategy === 'merge' ? before.ahead + 1 : before.ahead;
+      const s = (state.sync[projectId] = { ...before, behind: 0, ahead: push ? 0 : ahead });
+      changed(projectId);
+      return { sync: s, conflicts: [], pushed: push };
+    },
+    'git.resolveDiverged': ({ projectId }) => {
+      const s = syncOf(projectId);
+      const id = `a-diverged-${nextId++}`;
+      const summary = AgentSummary.parse({
+        id, projectId, title: `Combine ${s.branch} with ${s.upstream ?? 'origin'}`, status: 'starting', mode: 'auto', model: 'opus',
+        branch: `oide/combine-${s.branch}-${nextId}`, baseRef: s.branch, createdAt: Date.now(), updatedAt: Date.now(),
+      });
+      agents.set(id, summary);
+      emit('agents.summary', summary);
+      return [summary];
     },
     'git.push': ({ projectId }) => {
       const s = (state.sync[projectId] = { ...syncOf(projectId), ahead: 0 });

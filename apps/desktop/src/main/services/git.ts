@@ -9,6 +9,7 @@ import {
   fileDiffs,
   gitFetch,
   gitPull,
+  gitPullDiverged,
   gitPush,
   log as gitLog,
   autoStashNote,
@@ -21,6 +22,8 @@ import {
   isInside,
   samePath,
   syncState,
+  type DivergedPullResult,
+  type DivergedStrategy,
   type LiveWorktree,
   type MergeForecast,
   type PrInfo,
@@ -235,6 +238,29 @@ export class GitService {
     await this.remote(() => gitPull(p.path));
     this.changed(projectId);
     return this.sync(projectId);
+  }
+
+  /** Diverged main checkout: rebase on (or merge) the upstream, then optionally push. Conflicts abort (see `pullDiverged`). */
+  async pullDiverged(
+    projectId: string,
+    strategy: DivergedStrategy,
+    push: boolean,
+  ): Promise<{ sync: SyncState; conflicts: string[]; pushed: boolean; pushError?: string }> {
+    const p = this.project(projectId);
+    let result: DivergedPullResult | undefined;
+    await this.remote(async () => {
+      result = await gitPullDiverged(p.path, strategy);
+    });
+    this.changed(projectId);
+    if (!result!.ok) return { sync: await this.sync(projectId), conflicts: result!.conflicts, pushed: false };
+    if (!push) return { sync: await this.sync(projectId), conflicts: [], pushed: false };
+    try {
+      await gitPush(p.path);
+      this.changed(projectId);
+      return { sync: await this.sync(projectId), conflicts: [], pushed: true };
+    } catch (err) {
+      return { sync: await this.sync(projectId), conflicts: [], pushed: false, pushError: (err as Error).message };
+    }
   }
 
   async push(projectId: string): Promise<SyncState> {

@@ -4,7 +4,10 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { useScope } from '../../stores/scope';
 import SourceControlScreen from './index';
 import { ProjectCard } from './ProjectCard';
-import { baseLabel, commitAuthor, prView, syncView } from './model';
+import { SyncState } from '@oide/protocol';
+import { DivergedDialog, openDiverged } from './DivergedDialog';
+import { useGit } from './gitStore';
+import { baseLabel, commitAuthor, divergedCopy, isDiverged, isDivergedPullError, prView, syncView } from './model';
 import { setupMockApp } from './testing';
 
 afterEach(cleanup);
@@ -37,6 +40,51 @@ describe('Source control screen', () => {
     // the heads-up about oide is out of scope now
     expect(screen.queryByText('Two worktrees change the same file')).toBeNull();
     expect(invoke).toHaveBeenCalledWith('scope.set', { scope: 'billing-api' });
+  });
+
+  it('a diverged main opens the rebase-or-merge dialog instead of a failing pull, then rebases and pushes', async () => {
+    const { invoke } = await setupMockApp({ screen: 'source-control', params: {} });
+    render(<><SourceControlScreen /><DivergedDialog /></>);
+    const docs = await screen.findByRole('region', { name: 'docs-site' });
+    await within(docs).findByText('1 to push');
+    // origin moved on while main has an unpushed commit
+    act(() => useGit.getState().patch('docs-site', { sync: SyncState.parse({ branch: 'main', upstream: 'origin/main', ahead: 1, behind: 2 }) }));
+    invoke.mockClear();
+    fireEvent.click(await within(docs).findByRole('button', { name: 'Rebase or merge main in docs-site' }));
+    const dialog = await screen.findByRole('dialog', { name: 'main and origin/main have diverged' });
+    expect(invoke).not.toHaveBeenCalledWith('git.pull', expect.anything());
+    expect(within(dialog).getByRole('radio', { name: /Rebase my commits on top/ })).toHaveProperty('checked', true);
+    expect(within(dialog).getByRole('checkbox', { name: 'Push to origin/main when done' })).toHaveProperty('checked', true);
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Rebase and push' }));
+    });
+    expect(invoke).toHaveBeenCalledWith('git.pullDiverged', { projectId: 'docs-site', strategy: 'rebase', push: true, from: 'source-control' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('a conflicting rebase changes nothing and offers to hand the files to an agent', async () => {
+    const { invoke, real } = await setupMockApp({ screen: 'source-control', params: {} });
+    invoke.mockImplementation(async (name: string, input: unknown) => {
+      if (name === 'git.pullDiverged') return { sync: SyncState.parse({ branch: 'main', upstream: 'origin/main', ahead: 1, behind: 2 }), conflicts: ['src/app.ts'], pushed: false };
+      return (real as (n: string, i: unknown) => Promise<unknown>)(name, input);
+    });
+    useGit.getState().patch('docs-site', { sync: SyncState.parse({ branch: 'main', upstream: 'origin/main', ahead: 1, behind: 2 }) });
+    render(<DivergedDialog />);
+    act(() => openDiverged('docs-site', 'sidebar'));
+    const dialog = await screen.findByRole('dialog', { name: 'main and origin/main have diverged' });
+    fireEvent.click(within(dialog).getByRole('radio', { name: /^Merge/ }));
+    fireEvent.click(within(dialog).getByRole('checkbox', { name: 'Push to origin/main when done' }));
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Merge' }));
+    });
+    const conflict = await screen.findByRole('dialog', { name: 'Merging conflicts in 1 file' });
+    expect(within(conflict).getByText('src/app.ts')).toBeTruthy();
+    expect(within(conflict).getByText(/Nothing was changed/)).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(within(conflict).getByRole('button', { name: 'Ask an agent to resolve' }));
+    });
+    expect(invoke).toHaveBeenCalledWith('git.resolveDiverged', { projectId: 'docs-site', conflicts: ['src/app.ts'] });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
 
   it('reverts the uncommitted main-checkout files after a confirmation', async () => {
@@ -102,6 +150,13 @@ describe('Source control while git state loads (m2)', () => {
 describe('Source control labels', () => {
   it('maps sync state to the label and action from the canvas', () => {
     expect(syncView({ branch: 'main', upstream: 'origin/main', ahead: 0, behind: 2, dirtyFiles: [] })).toMatchObject({ label: '2 behind origin', action: 'Pull' });
+    expect(syncView({ branch: 'main', upstream: 'origin/main', ahead: 1, behind: 2, dirtyFiles: [] })).toMatchObject({ label: '2 behind origin · 1 to push', action: 'Pull', diverged: true });
+    expect(isDiverged({ upstream: 'origin/main', ahead: 1, behind: 1 })).toBe(true);
+    expect(isDiverged({ upstream: undefined, ahead: 1, behind: 1 })).toBe(false);
+    expect(isDivergedPullError('git pull failed: fatal: Not possible to fast-forward, aborting.')).toBe(true);
+    expect(isDivergedPullError('fatal: Need to specify how to reconcile divergent branches.')).toBe(false);
+    expect(divergedCopy('rebase', true)).toEqual({ action: 'Rebase and push', busy: 'Rebasing…' });
+    expect(divergedCopy('merge', false)).toEqual({ action: 'Merge', busy: 'Merging…' });
     expect(syncView({ branch: 'main', upstream: 'origin/main', ahead: 1, behind: 0, dirtyFiles: [] })).toMatchObject({ label: '1 to push', action: 'Push' });
     expect(syncView({ branch: 'main', upstream: 'origin/main', ahead: 0, behind: 0, dirtyFiles: [] })).toMatchObject({ label: 'Up to date', action: 'Fetch' });
   });

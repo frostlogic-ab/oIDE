@@ -118,6 +118,11 @@ holders ([reliability](reliability.md#windows)).
 - `fetch(repo, { remote, prune, all })`, `pull(repo)` (`--ff-only`), `push(repo)` (sets upstream
   on first push). Also exported as `gitFetch/gitPull/gitPush` and `remote.*`. These are the only
   remote commands; only fetch runs without a click.
+- `pullDiverged(repo, 'rebase' | 'merge')` (`gitPullDiverged`): the way out when `pull` can't
+  fast-forward. `git pull --rebase --autostash` or `git pull --no-rebase --no-ff --no-edit --autostash`;
+  on a conflict it lists the unmerged files, runs `rebase --abort` / `merge --abort` and returns
+  `{ ok: false, conflicts }`, so the checkout is never left half-way. Other failures throw `GitError`.
+- `GitError` messages drop git's `hint:` advice lines, so a toast shows the actual `fatal:` reason.
 - PR lookups (the PR watcher and Source control's PR state) run only for projects with a git remote:
   main checks `git remote` once per project, caches it (refreshed on every fetch, and after 10
   minutes), and a local-only repo is skipped quietly; gh's "no git remotes found" corrects the cache

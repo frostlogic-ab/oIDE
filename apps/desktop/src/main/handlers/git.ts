@@ -11,6 +11,7 @@ export function registerGitHandlers(router: IpcRouter, s: Services, _ctx: MainCo
   router.register('git.fetch', ({ projectId }) => g.fetch(projectId));
   router.register('git.pull', ({ projectId }) => g.pull(projectId));
   router.register('git.push', ({ projectId }) => g.push(projectId));
+  router.register('git.pullDiverged', ({ projectId, strategy, push }) => g.pullDiverged(projectId, strategy, push));
   router.register('git.commit', ({ projectId, message, files }) => g.commit(projectId, message, files));
   router.register('git.discard', ({ projectId, files }) => g.discard(projectId, files));
   router.register('git.log', ({ projectId, ref, limit }) => g.log(projectId, ref, limit));
@@ -27,6 +28,31 @@ export function registerGitHandlers(router: IpcRouter, s: Services, _ctx: MainCo
     return g.prAvailable(p.path);
   });
   router.register('git.pruneOrphans', ({ projectId }) => g.pruneOrphans(projectId));
+
+  // Diverged main checkout whose rebase/merge conflicted: an agent combines the two sides on a worktree.
+  router.register('git.resolveDiverged', async ({ projectId, conflicts }) => {
+    const p = s.projects.require(projectId);
+    const sync = await g.sync(projectId);
+    if (!sync.branch || !sync.upstream) throw new IpcError(`${p.name} has no upstream branch to combine with.`, 'conflict');
+    if (!(sync.ahead > 0 && sync.behind > 0)) throw new IpcError(`${sync.branch} and ${sync.upstream} have not diverged any more. Pull or push instead.`, 'conflict');
+    const files = conflicts.length ? conflicts.map((f) => `- ${f}`).join('\n') : '- (git will tell you when you merge)';
+    const settings = s.store.settings.get();
+    const goal = [
+      `The user's ${sync.branch} and ${sync.upstream} have diverged: ${sync.ahead} local ${sync.ahead === 1 ? 'commit is' : 'commits are'} not on ${sync.upstream}, and ${sync.upstream} has ${sync.behind} ${sync.behind === 1 ? 'commit' : 'commits'} that ${sync.branch} lacks. Combining them in the main checkout conflicts.`,
+      `Your worktree starts from the local ${sync.branch}. Run \`git fetch\`, then \`git merge ${sync.upstream}\`, and resolve each conflict keeping the intent of both sides.`,
+      `Files that conflicted:\n${files}`,
+      `Run the project checks, commit the merge, and call submit_for_review when done. Do not push. Once the user merges your branch into ${sync.branch}, it holds both sides and is ready to push.`,
+    ].join('\n\n');
+    return s.agents.spawn({
+      projectId,
+      title: `Combine ${sync.branch} with ${sync.upstream}`.slice(0, 200),
+      goal,
+      workIn: 'worktree-from-main',
+      baseRef: sync.branch,
+      mode: settings.claude.defaultMode === 'bypassPermissions' && !settings.claude.allowBypass ? 'auto' : settings.claude.defaultMode,
+      strategy: s.store.settings.strategyFor(),
+    });
+  });
 
   // "Ask an agent to reconcile": a new worktree from the first branch, both branches and the overlap in the goal.
   router.register('git.reconcile', async ({ projectId, agentIds }) => {

@@ -2,7 +2,8 @@ import type { OverlapWarning } from '@oide/protocol';
 import { ipcErrorMessage, oide } from '../../lib/bridge';
 import { useAgents } from '../../stores/agents';
 import { toast } from '../../stores/ui';
-import type { SyncAction } from './model';
+import { openDiverged } from './DivergedDialog';
+import { isDiverged, isDivergedPullError, type SyncAction } from './model';
 import { useGit } from './gitStore';
 
 /**
@@ -10,6 +11,11 @@ import { useGit } from './gitStore';
  * `from` tells main where Pull was clicked (Projects sidebar or Source control, telemetry only).
  */
 export async function runSync(projectId: string, action: SyncAction, from: 'sidebar' | 'source-control' = 'source-control'): Promise<void> {
+  // Diverged: a fast-forward pull would only fail; ask how to combine them instead.
+  if (action === 'Pull' && isDiverged(useGit.getState().byProject[projectId]?.sync)) {
+    openDiverged(projectId, from);
+    return;
+  }
   try {
     const before = useGit.getState().byProject[projectId]?.sync?.behind ?? 0;
     const sync =
@@ -25,7 +31,17 @@ export async function runSync(projectId: string, action: SyncAction, from: 'side
     if (action === 'Push') toast(`Pushed ${sync.branch}`, 'success');
     void useGit.getState().load(projectId);
   } catch (err) {
-    toast(`${action} failed: ${ipcErrorMessage(err)}`, 'error');
+    const message = ipcErrorMessage(err);
+    if (action === 'Pull' && isDivergedPullError(message)) {
+      // The sync state was stale (no fetch yet): same way out as above, offered from the toast.
+      void useGit.getState().load(projectId);
+      toast("Pull failed: your branch and its upstream have diverged, so it can't fast-forward.", 'error', {
+        key: `pull-diverged:${projectId}`,
+        action: { label: 'Rebase or merge…', run: () => openDiverged(projectId, from) },
+      });
+      return;
+    }
+    toast(`${action} failed: ${message}`, 'error');
   }
 }
 

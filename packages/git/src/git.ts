@@ -278,7 +278,8 @@ export class Git {
             }
             const timedOut = !!e.killed && e.signal === 'SIGTERM';
             const code = typeof e.code === 'number' ? e.code : null;
-            const first = errText.trim().split(/\r?\n/).filter(Boolean).slice(-3).join(' ') || e.message;
+            // git's `hint:` lines (advice) crowd out the actual error in a toast.
+            const first = errText.trim().split(/\r?\n/).filter((l) => l && !/^hint:/.test(l)).slice(-3).join(' ') || e.message;
             reject(new GitError(`git ${args[0] ?? ''} failed${timedOut ? ' (timed out)' : ''}: ${first}`, args, code, errText, out, timedOut));
             return;
           }
