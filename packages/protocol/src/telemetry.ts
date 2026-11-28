@@ -595,6 +595,11 @@ export const TELEMETRY_EVENTS = {
     question: 'When a changed file opens on its changes in Files, do people read them unified, side by side, or switch to the plain editor?',
     props: z.object({ view: z.enum(['off', 'unified', 'split']) }),
   }),
+  files_opened_from_outside: def({
+    from: 'main',
+    question: 'Do people open files in oIDE from the file manager or Files › Open file…, which kinds, and are they inside a project or loose files?',
+    props: z.object({ source: z.enum(['shell', 'dialog']), kind: z.enum(['javascript', 'typescript', 'html', 'css', 'markdown', 'other']), in_project: z.boolean() }),
+  }),
   files_dependency_upgrade: def({
     from: 'renderer',
     question: 'Do people use the newer-version hints in package.json to start an upgrade agent, and for which size of upgrade?',

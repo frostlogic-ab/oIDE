@@ -98,6 +98,10 @@ nsis:
   allowToChangeInstallationDirectory: true
   createDesktopShortcut: true
   shortcutName: oIDE
+  # Open with for .js/.ts/.html/.css/.md (and their variants), and a "Default editor" page whose box
+  # makes oIDE their default app (docs/wiki/pages/file-associations.md). Not `fileAssociations`:
+  # electron-builder would always make oIDE the default on Windows, with no way to say no.
+  include: build/installer.nsh
 
 mac:
   target:
@@ -108,6 +112,15 @@ mac:
   category: public.app-category.developer-tools
   artifactName: ${productName}-${version}-mac-${arch}.${ext}
   hardenedRuntime: true
+  # Registered as an alternate editor: listed in Finder's Open With, never taking over a type on its
+  # own. Make it the default with Get Info › Open with › Change All. Kept in sync with
+  # src/main/file-associations.ts by file-associations.test.ts (Linux reuses this list).
+  fileAssociations: &fileAssociations
+    - { ext: [js, mjs, cjs, jsx], name: JavaScript, description: JavaScript file, mimeType: text/javascript, role: Editor, rank: Alternate }
+    - { ext: [ts, mts, cts, tsx], name: TypeScript, description: TypeScript file, mimeType: application/x-typescript, role: Editor, rank: Alternate }
+    - { ext: [html, htm], name: HTML, description: HTML file, mimeType: text/html, role: Editor, rank: Alternate }
+    - { ext: [css], name: CSS, description: CSS file, mimeType: text/css, role: Editor, rank: Alternate }
+    - { ext: [md, markdown], name: Markdown, description: Markdown file, mimeType: text/markdown, role: Editor, rank: Alternate }
   # Unsigned by default (local `pnpm dist` and CI without secrets). With CSC_LINK + the
   # MAC_SIGNING_IDENTITY variable, release.yml overrides -c.mac.identity and turns on notarization.
   identity: null
@@ -124,6 +137,9 @@ linux:
     - target: rpm
       arch: [x64, arm64]
   category: Development
+  # MimeType= of the desktop entry: oIDE shows under Open With; make it the default in the desktop's
+  # default-apps settings or with `xdg-mime default oide.desktop text/markdown` (and so on).
+  fileAssociations: *fileAssociations
   # PNG set from tools/icons/build-icons.mjs (Windows uses build/icon.ico, macOS build/icon.icns).
   icon: build/icons
   # BrowserWindow icon on Linux (main/app-icon.ts reads <resources>/icon.png); Windows/macOS use the exe/bundle icon.

@@ -226,6 +226,9 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
       return { ok: true as const };
     },
     'dialog.pickFolder': () => null,
+    // Files opened from outside the app: the browser mock has no file manager or disk.
+    'files.takeOpenRequests': () => [],
+    'files.openDialog': () => [],
     // Attach file: the mock has no files on disk; it returns one pretend file.
     'dialog.pickFiles': () => ({ attachments: [{ kind: 'file' as const, path: '/Users/you/Downloads/requirements.pdf', name: 'requirements.pdf', size: 248_000 }], rejected: [] }),
     // Focus: Terminal tab shell, Stop subagent (lib/mock/focus.ts).

@@ -40,11 +40,60 @@ vi.mock('./EditorPane', () => ({
 
 afterEach(cleanup);
 beforeEach(() => {
-  useFiles.setState({ openProjects: {}, checkout: {}, expanded: {}, nodes: {}, loading: {}, errors: {}, tabs: [], active: undefined, dirty: {}, mdView: {}, diffView: {}, diffLayout: 'unified', revealed: {}, pending: undefined, revealTarget: undefined });
+  useFiles.setState({ openProjects: {}, checkout: {}, expanded: {}, nodes: {}, loading: {}, errors: {}, tabs: [], active: undefined, dirty: {}, mdView: {}, diffView: {}, diffLayout: 'unified', revealed: {}, pending: undefined, outside: [], revealTarget: undefined });
   useSearch.setState({ open: false, query: '', replacement: '', replaceOpen: false, isRegex: false, matchCase: false, wholeWord: false, include: '', exclude: '', filtersOpen: false, scope: 'all', status: 'idle', files: [], searchId: undefined, ran: undefined });
 });
 
 const OIDE = '/Users/you/code/oide';
+
+describe('Files opened from outside the app', () => {
+  it('opens a loose file alone (no history, agents or links) and a project file in its project', async () => {
+    const { invoke } = await setupMockApp({ screen: 'files', params: {} });
+    useFiles.getState().queueOutside([
+      { root: '/Users/you/Downloads', path: 'notes.md', external: true },
+      { root: OIDE, path: 'README.md', external: false },
+    ]);
+    render(<FilesScreen />);
+
+    const readme = await screen.findByRole('tab', { name: /README\.md/ });
+    expect(readme.getAttribute('aria-selected')).toBe('true');
+    expect(useFiles.getState().outside).toEqual([]);
+    const notes = screen.getByRole('tab', { name: /notes\.md/ });
+    expect(notes.getAttribute('title')).toBe('/Users/you/Downloads/notes.md');
+    expect(useFiles.getState().tabs.find((t) => t.path === 'notes.md')).toMatchObject({ projectId: '', external: true });
+
+    fireEvent.click(notes);
+    expect(await screen.findByText(/This file is in none of your projects/)).toBeTruthy();
+    expect(screen.queryByRole('heading', { name: 'Mentioned in' })).toBeNull();
+    for (const cmd of ['files.history', 'files.mentionedIn', 'files.editingAgents', 'files.changes'])
+      expect(invoke.mock.calls.some(([c, input]) => c === cmd && JSON.stringify(input).includes('Downloads'))).toBe(false);
+    // A relative link in a loose Markdown file opens nothing: its neighbours are not readable.
+    fireEvent.click(screen.getByRole('button', { name: 'Follow a link' }));
+    expect(useFiles.getState().tabs).toHaveLength(2);
+  });
+
+  it('drops a project file whose checkout this window cannot find, once its projects and agents loaded', async () => {
+    await setupMockApp({ screen: 'files', params: {} });
+    const keep = { root: OIDE, path: 'README.md', external: false };
+    useFiles.getState().queueOutside([{ root: '/Users/you/code/not-a-project', path: 'src/a.ts', external: false }]);
+    render(<FilesScreen />);
+    await screen.findByRole('tree', { name: 'oide (main)' });
+    await waitFor(() => expect(useFiles.getState().outside).toEqual([]));
+    expect(useFiles.getState().tabs).toEqual([]);
+    expect(useUi.getState().toasts.some((t) => /Couldn't open a\.ts: its checkout is not shown in this window/.test(t.message))).toBe(true);
+    // Requests queued meanwhile are not lost when handled ones are removed.
+    useFiles.getState().queueOutside([keep]);
+    useFiles.getState().doneOutside([]);
+    expect(await screen.findByRole('tab', { name: /README\.md/ })).toBeTruthy();
+  });
+
+  it('offers Open a file… when no file is open', async () => {
+    const { invoke } = await setupMockApp({ screen: 'files', params: {} });
+    render(<FilesScreen />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Open a file…' }));
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('files.openDialog', undefined));
+  });
+});
 
 describe('Files tree', () => {
   it('lists one tree per project, expands folders lazily and marks files agents are changing', async () => {

@@ -1,11 +1,13 @@
-import { basename, dirname, extname, join, relative } from 'node:path';
+import { basename, dirname, extname, isAbsolute, join, relative } from 'node:path';
 import { checkoutChanges, discardCheckoutChanges, fileHistory, ignoredPaths, originalContent, isInside as gitIsInside, plainFs, samePath } from '@oide/git';
 import { buildSearchRegExp, MAX_IMAGE_BYTES, type ArtifactMeta, type FileNode } from '@oide/protocol';
 import type { MainContext } from '../context.js';
 import { IpcError, type IpcRouter } from '../ipc/router.js';
-import { assertInside, isInside } from '../security/paths.js';
+import { assertInside, isInside, resolveReal } from '../security/paths.js';
+import { openDialogFilters } from '../file-associations.js';
 import { ContentSearch, FileIndex, replaceInFiles, type ReplaceTarget } from '../services/file-search.js';
 import { decodeBase64, imageExt, matchesImageExt, READABLE_IMAGE_EXTS, WRITABLE_IMAGE_EXTS } from '../services/image-files.js';
+import { checkoutOf as checkoutIn } from '../services/open-files.js';
 import type { Services } from '../services/index.js';
 
 // Not node:fs: in Electron it treats `*.asar` files as folders and keeps them open (@oide/git plain-fs).
@@ -16,26 +18,41 @@ const MAX_READ = 5 * 1024 * 1024;
 const toPosix = (p: string) => p.split('\\').join('/');
 
 /** The project (and checkout root) a path belongs to: a project folder or an agent worktree. */
-export function checkoutOf(s: Services, abs: string): { root: string; projectId: string } | undefined {
-  for (const a of s.agents.list()) {
-    if (a.worktreePath && gitIsInside(a.worktreePath, abs)) {
-      const p = s.projects.get(a.projectId);
-      if (p && samePath(p.path, a.worktreePath)) continue;
-      return { root: a.worktreePath, projectId: a.projectId };
-    }
-  }
-  for (const p of s.projects.list()) if (gitIsInside(p.path, abs)) return { root: p.path, projectId: p.id };
-  return undefined;
-}
+export const checkoutOf = (s: Services, abs: string): { root: string; projectId: string } | undefined => checkoutIn(s, abs);
 
 /** files.* — every path goes through ctx.roots (project, worktree or artifact folders). */
 export function registerFileHandlers(router: IpcRouter, s: Services, ctx: MainContext): void {
   const rootOf = (root: string) => ctx.roots.assertAllowed(root, ['project', 'worktree', 'artifact']);
+  /** A project or worktree folder as a root (search, changes, paste target…), never `.git` or a folder in it. */
+  const checkoutRoot = (root: string) => {
+    const { root: base, path } = ctx.roots.resolve(root, ['project', 'worktree']);
+    if (toPosix(relative(resolveReal(base), path)).split('/').includes('.git')) throw new IpcError('The .git folder is not available here', 'forbidden_path');
+    return path;
+  };
   const inRoot = (root: string, rel: string) => {
     const r = rootOf(root);
     const abs = assertInside(r, rel || '.');
-    if (toPosix(relative(r, abs)).split('/').includes('.git')) throw new IpcError('The .git folder is not available here', 'forbidden_path');
+    // Measured from the registered checkout, not from `root`: a root of `<project>/.git` is refused too.
+    const base = ctx.roots.resolve(root, ['project', 'worktree', 'artifact']).root;
+    if (toPosix(relative(resolveReal(base), abs)).split('/').includes('.git')) throw new IpcError('The .git folder is not available here', 'forbidden_path');
     return { root: r, abs };
+  };
+  /**
+   * `files.read` / `files.write` only: a checkout path as above, or else exactly one file the user
+   * opened from outside its projects (a `file` root, services/open-files.ts). `root` is then the
+   * file's folder and `rel` its name; the folder itself and every other file in it stay refused.
+   */
+  const fileIn = (root: string, rel: string): { root?: string; abs: string } => {
+    try {
+      return inRoot(root, rel);
+    } catch (err) {
+      if (!rel || typeof root !== 'string' || !isAbsolute(root)) throw err;
+      try {
+        return { abs: ctx.roots.assertAllowed(join(root, rel), ['file']) };
+      } catch {
+        throw err;
+      }
+    }
   };
 
   // Quick-open index and content search (services/file-search.ts), fed by the checkout watchers.
@@ -74,7 +91,7 @@ export function registerFileHandlers(router: IpcRouter, s: Services, ctx: MainCo
   });
 
   router.register('files.read', async ({ root, path }) => {
-    const { abs } = inRoot(root, path);
+    const { abs } = fileIn(root, path);
     const st = await stat(abs).catch(() => undefined);
     if (!st?.isFile()) throw new IpcError(`Not a file: ${path}`, 'not_found');
     if (st.size > MAX_READ) return { content: '', binary: true };
@@ -84,8 +101,13 @@ export function registerFileHandlers(router: IpcRouter, s: Services, ctx: MainCo
   });
 
   router.register('files.write', async ({ root, path, content }) => {
-    const { root: r, abs } = inRoot(root, path);
     if (!path) throw new IpcError('A file path is required', 'invalid_input');
+    const { root: r, abs } = fileIn(root, path);
+    if (!r) {
+      // A file opened on its own: written in place (its folder exists; nothing to index or tell a server).
+      await writeFile(abs, content, 'utf8');
+      return { ok: true as const };
+    }
     await mkdir(dirname(abs), { recursive: true });
     await writeFile(abs, content, 'utf8');
     index.invalidate(r);
@@ -96,11 +118,20 @@ export function registerFileHandlers(router: IpcRouter, s: Services, ctx: MainCo
     return { ok: true as const };
   });
 
+  // ---------------------------------------------------------------- files opened from outside the app
+  // The file manager, the command line, the macOS Dock (main/index.ts) and Files › Open file….
+  router.register('files.takeOpenRequests', () => s.openFiles.take());
+  router.register('files.openDialog', async () => {
+    const { platform } = s;
+    const paths = platform.pickFiles ? await platform.pickFiles('Open file', openDialogFilters()) : [await platform.pickFile('Open file', openDialogFilters())].filter((p): p is string => !!p);
+    return s.openFiles.resolve(paths, 'dialog');
+  });
+
   // ---------------------------------------------------------------- tree: new, rename, copy, move, delete
   // Checkouts only (never the artifact store). The entry itself is not resolved: renaming or deleting
   // a symlink acts on the link, never on what it points to; its parent folder goes through the guard.
   const entryIn = (root: string, rel: string) => {
-    const r = ctx.roots.assertAllowed(root, ['project', 'worktree']);
+    const r = checkoutRoot(root);
     const parts = toPosix(rel).split('/').filter((x) => x && x !== '.');
     const name = parts.pop();
     if (!name || name === '..' || parts.includes('..')) throw new IpcError('A file or folder name is required', 'invalid_input');
@@ -123,7 +154,8 @@ export function registerFileHandlers(router: IpcRouter, s: Services, ctx: MainCo
   // ---------------------------------------------------------------- image viewer and image tools
   router.register('files.readImage', async ({ root, path }) => {
     if (!READABLE_IMAGE_EXTS.has(imageExt(path))) throw new IpcError(`Not an image oIDE can show: ${path}`, 'invalid_input');
-    const { abs } = inRoot(root, path);
+    // A checkout image, or one image opened from outside its projects (a `file` root).
+    const { abs } = fileIn(root, path);
     const st = await stat(abs).catch(() => undefined);
     if (!st?.isFile()) throw new IpcError(`Not a file: ${path}`, 'not_found');
     if (st.size > MAX_IMAGE_BYTES) throw new IpcError(`${basename(path)} is too large to show (over ${MAX_IMAGE_BYTES / 1024 / 1024} MB)`, 'invalid_input');
@@ -132,6 +164,8 @@ export function registerFileHandlers(router: IpcRouter, s: Services, ctx: MainCo
   });
 
   router.register('files.writeImage', async ({ root, path, base64, overwrite }) => {
+    const loose = looseImage(root, path, overwrite);
+    if (loose) return loose(base64);
     const e = entryIn(root, path);
     const ext = imageExt(e.name);
     if (!WRITABLE_IMAGE_EXTS.has(ext)) throw new IpcError(`The image tools save .png, .jpg, .webp or .ico files, not ${e.name}`, 'invalid_input');
@@ -164,6 +198,36 @@ export function registerFileHandlers(router: IpcRouter, s: Services, ctx: MainCo
     touched(e.root, e.abs);
     return { path: e.rel };
   });
+
+  /**
+   * An image opened from outside its projects: the tools may replace it in place (exactly that file,
+   * a `file` root); saving a new file beside it is refused like any other path in its folder.
+   * Undefined when `root`/`path` is not such a file, so the checkout path above applies.
+   */
+  function looseImage(root: string, path: string, overwrite: boolean) {
+    if (!overwrite || !path || typeof root !== 'string' || !isAbsolute(root)) return undefined;
+    let abs: string;
+    try {
+      abs = ctx.roots.assertAllowed(join(root, path), ['file']);
+    } catch {
+      return undefined;
+    }
+    return async (base64: string) => {
+      const name = basename(abs);
+      const ext = imageExt(name);
+      if (!WRITABLE_IMAGE_EXTS.has(ext)) throw new IpcError(`The image tools save .png, .jpg, .webp or .ico files, not ${name}`, 'invalid_input');
+      const buf = decodeBase64(base64);
+      if (!buf || buf.length > MAX_IMAGE_BYTES || !matchesImageExt(ext, buf)) throw new IpcError(`The image data does not match ${name}`, 'invalid_input');
+      const st = await lstat(abs).catch(() => undefined);
+      if (!st?.isFile()) throw new IpcError(`${name} is not a plain file`, 'conflict');
+      try {
+        await writeFile(abs, buf);
+      } catch (err) {
+        throw fsError(`Couldn't save ${name}`, err);
+      }
+      return { path };
+    };
+  }
 
   router.register('files.create', async ({ root, path, kind }) => {
     const e = entryIn(root, path);
@@ -199,7 +263,7 @@ export function registerFileHandlers(router: IpcRouter, s: Services, ctx: MainCo
 
   router.register('files.copy', async ({ fromRoot, from, toRoot, toDir, move }) => {
     const src = entryIn(fromRoot, from);
-    const r = ctx.roots.assertAllowed(toRoot, ['project', 'worktree']);
+    const r = checkoutRoot(toRoot);
     const { abs: dir } = inRoot(r, toDir);
     const st = await lstat(src.abs).catch(() => undefined);
     if (!st) throw new IpcError(`${src.rel} no longer exists`, 'not_found');
@@ -252,7 +316,7 @@ export function registerFileHandlers(router: IpcRouter, s: Services, ctx: MainCo
     const seen = new Set<string>();
     const out: Array<{ root: string; real: string }> = [];
     for (const root of roots) {
-      const real = ctx.roots.assertAllowed(root, ['project', 'worktree']);
+      const real = checkoutRoot(root);
       const key = process.platform === 'win32' || process.platform === 'darwin' ? real.toLowerCase() : real;
       if (seen.has(key)) continue;
       seen.add(key);
@@ -289,7 +353,7 @@ export function registerFileHandlers(router: IpcRouter, s: Services, ctx: MainCo
     regexOf({ query, isRegex, matchCase, wholeWord });
     // Guard every path before touching any file: one bad path refuses the whole request.
     const targets: ReplaceTarget[] = files.map((f) => {
-      ctx.roots.assertAllowed(f.root, ['project', 'worktree']);
+      checkoutRoot(f.root);
       const { abs } = inRoot(f.root, f.path);
       if (!f.path) throw new IpcError('A file path is required', 'invalid_input');
       return { root: f.root, path: f.path, abs, hash: f.hash, matches: f.matches };
@@ -320,7 +384,7 @@ export function registerFileHandlers(router: IpcRouter, s: Services, ctx: MainCo
   const gitFailed = (err: unknown) => new IpcError((err as Error).message, 'git_failed');
 
   router.register('files.changes', async ({ root }) => {
-    const r = ctx.roots.assertAllowed(root, ['project', 'worktree']);
+    const r = checkoutRoot(root);
     const base = changesBase(r);
     try {
       const { changes, truncated } = await checkoutChanges(r, base);
@@ -333,7 +397,7 @@ export function registerFileHandlers(router: IpcRouter, s: Services, ctx: MainCo
   });
 
   router.register('files.discardChanges', async ({ root, paths }) => {
-    const r = ctx.roots.assertAllowed(root, ['project', 'worktree']);
+    const r = checkoutRoot(root);
     const rels = paths.map((p) => {
       const rel = toPosix(p).replace(/^\.\/+/, '');
       const parts = rel.split('/');
@@ -353,7 +417,7 @@ export function registerFileHandlers(router: IpcRouter, s: Services, ctx: MainCo
   });
 
   router.register('files.original', async ({ root, path, oldPath }) => {
-    const r = ctx.roots.assertAllowed(root, ['project', 'worktree']);
+    const r = checkoutRoot(root);
     const { abs } = inRoot(r, oldPath ?? path);
     const rel = toPosix(relative(r, abs));
     if (!rel || rel.startsWith('..')) throw new IpcError(`Not a path in this checkout: ${oldPath ?? path}`, 'forbidden_path');

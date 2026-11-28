@@ -376,7 +376,8 @@ export default function EditorPane({ tabs, active, reveal, onStatus, onDirty, on
         const model = (!owned && existing) || monaco.editor.createModel(content, languageFor(active.path), uri);
         const e: Entry = { model, saved: model.getAlternativeVersionId(), readOnly: content.length > 5_000_000 };
         entries.set(active.id, e);
-        lspAttach(model, active.root, active.path, e.readOnly);
+        // A file outside every project has no workspace for a language server (they run for trusted projects).
+        if (!active.external) lspAttach(model, active.root, active.path, e.readOnly);
         if (isSvgPath(active.path)) seenImage(active.id, active.path);
         show(e);
       })

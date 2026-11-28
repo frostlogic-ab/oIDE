@@ -443,6 +443,13 @@ so it never holds the index lock an agent's git needs.
   "<trailer> agent"; the oldest reads "created").
 - Mentioned in: `files.mentionedIn { root, path }` (protocol addition) → artifact links.
 
+## Files opened from outside the app
+
+A file double-clicked in the file manager, passed on the command line or picked with **Open file…**
+(command bar, the empty editor's "Open a file…") opens here: in its project and checkout when it is in
+one, else alone as a loose tab (`external`) that reads and saves but has no tree, git, history,
+agents or language server. See [file associations](file-associations.md).
+
 ## Unsaved edits and load errors
 - Each tab's unsaved state lives in the `useFiles` store (`dirty`, `setDirty`), and `EditorPane` reports
   it again from its models when it mounts and when it shows a tab. The tab dot, the Save button and the
