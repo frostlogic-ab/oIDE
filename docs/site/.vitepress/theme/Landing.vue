@@ -150,11 +150,15 @@ const compare: { row: string; cells: [Cell, Cell, Cell, Cell] }[] = [
 const faq = [
   {
     q: 'What is a Developer Cowork?',
-    a: 'It is our name for a workspace that you share with coding agents. An AI code editor helps you write code. oIDE also holds the work around the code: the designs and docs your agents work from, the sessions that do the work, and the review before anything merges.',
+    a: 'It is our name for a workspace that you share with coding agents. An AI code editor helps you write code. oIDE also holds the work around the code: the boards, designs and docs your agents work from, the sessions that do the work, and the review before anything merges.',
   },
   {
-    q: 'Is the backlog available yet?',
-    a: 'Not yet. The shared backlog and PM agents are in development. Today you plan with artifacts: write a doc or a design, then give it to an agent as its spec. The release notes will say when the backlog lands.',
+    q: 'What is a board?',
+    a: 'A board is the project backlog as an oIDE artifact. You and your agents add items, link the design or doc behind each one and keep them in order. When an item is ready, start an agent on it with the item and its spec as the goal.',
+  },
+  {
+    q: 'Can I use more than one Claude subscription?',
+    a: 'Yes. oIDE can use several Claude subscriptions at the same time. When you spawn an agent, you choose which subscription it runs on, and its usage counts against that one.',
   },
   {
     q: 'Do I need an Anthropic API key?',
@@ -182,13 +186,13 @@ const faq = [
   },
 ];
 
-// The backlog concept drawing in Plan (not a screenshot: the backlog is in development).
-const backlog = [
+// The board drawing in Plan (drawn in CSS, not a screenshot).
+const board = [
   { id: 142, title: 'Add proration to plan changes', from: 'Doc: Proration rules · added by you', st: 'go', status: 'Ready', act: 'Start agent', next: true },
-  { id: 147, title: 'Export invoices as CSV', from: 'Design: Invoice page · written up by PM agent', st: 'go', status: 'Ready', act: 'Start agent' },
+  { id: 147, title: 'Export invoices as CSV', from: 'Design: Invoice page · written up by an agent', st: 'go', status: 'Ready', act: 'Start agent' },
   { id: 143, title: 'Fix the flaky invoice test', from: 'Agent working · asked a question 2 min ago', st: 'hold', status: 'Has a question', act: 'Answer' },
   { id: 139, title: 'Retry failed Stripe webhooks', from: 'Agent finished · 8 files changed', st: 'review', status: 'Ready for review', act: 'Review diff' },
-  { id: 150, title: 'Refunds fail for zero-amount invoices', from: 'From issue #212 · PM agent is writing it up', st: '', status: 'Needs a spec' },
+  { id: 150, title: 'Refunds fail for zero-amount invoices', from: 'From issue #212 · an agent is writing it up', st: '', status: 'Needs a spec' },
 ];
 
 const img = (name: string) => withBase(`/shots/${name}`);
@@ -239,8 +243,8 @@ const img = (name: string) => withBase(`/shots/${name}`);
           <h1><span>Your agents</span> <span>work here.</span> <span class="punch">So do you.</span></h1>
           <div class="hero-row">
             <p class="lede">
-              oIDE is a Developer Cowork: one desktop workspace for you and a team of coding agents. Plan in shared designs and
-              docs, run many Claude Code sessions side by side across all your repos, and review every change,
+              oIDE is a Developer Cowork: one desktop workspace for you and a team of coding agents. Plan on shared boards,
+              designs and docs, run many Claude Code sessions side by side across all your repos, and review every change,
               <b>on the Claude plan you already have</b>.
             </p>
             <div class="cta">
@@ -268,9 +272,9 @@ const img = (name: string) => withBase(`/shots/${name}`);
 
           <ol class="moat">
             <li><i class="pin" aria-hidden="true">1</i><b>Many sessions, one window</b><span>Agents from all your repos on one wall, each working in its own git worktree.</span></li>
-            <li><i class="pin" aria-hidden="true">2</i><b>Artifacts you both work in</b><span>Designs, docs and whiteboards that you and your agents read and write.</span></li>
+            <li><i class="pin" aria-hidden="true">2</i><b>Artifacts you both work in</b><span>Boards, designs, docs and whiteboards that you and your agents read and write.</span></li>
             <li><i class="pin" aria-hidden="true">3</i><b>A marketplace of agent tools</b><span>Extensions give agents new abilities. Any MCP server works too, listed or not.</span></li>
-            <li><i class="pin" aria-hidden="true">4</i><b>Runs on your Claude plan</b><span>oIDE drives your own signed-in <span class="mono">claude</span> CLI. No API key, and it never sees your credentials.</span></li>
+            <li><i class="pin" aria-hidden="true">4</i><b>Runs on your Claude plan</b><span>oIDE drives your own signed-in <span class="mono">claude</span> CLI. Have more than one subscription? Pick one per agent. It never sees your credentials.</span></li>
           </ol>
         </div>
 
@@ -295,7 +299,7 @@ const img = (name: string) => withBase(`/shots/${name}`);
             <p>Writing the code is one part of shipping it. Someone has to decide what gets built, and someone has to check the result. oIDE keeps all three in one window, and your agents take part in each.</p>
           </div>
           <div class="doors">
-            <a href="#plan"><em class="step">01 · Plan</em><b>Decide what gets built</b><span>Write the spec as a design, a doc or a whiteboard that your agents read and write. A shared backlog, kept by you and PM agents, is coming next.</span><code>Plan in oIDE →</code></a>
+            <a href="#plan"><em class="step">01 · Plan</em><b>Decide what gets built</b><span>Keep the work on a board and write the spec as a design, a doc or a whiteboard. Your agents read and write all of them.</span><code>Plan in oIDE →</code></a>
             <a href="#direct"><em class="step">02 · Direct</em><b>Hand it to an agent</b><span>Start a session for each task, across all your repos. The wall shows who is working and who needs you.</span><code>The agent wall →</code></a>
             <a href="#review"><em class="step">03 · Review</em><b>Check it, then merge</b><span>Each agent works in its own worktree. Comment on the diff, the agent fixes it, and nothing reaches main until you say so.</span><code>Review and merge →</code></a>
           </div>
@@ -308,7 +312,7 @@ const img = (name: string) => withBase(`/shots/${name}`);
           <div class="sec-head">
             <span class="label"><i></i>Plan</span>
             <h2>Give every agent a plan to work from.</h2>
-            <p>An agent does its best work from a clear brief. In oIDE the brief sits next to the code, as designs, docs and whiteboards that you and your agents both edit. A shared backlog is next.</p>
+            <p>An agent does its best work from a clear brief. In oIDE the brief sits next to the code, as boards, designs, docs and whiteboards that you and your agents both edit.</p>
           </div>
 
           <article class="feat">
@@ -331,27 +335,27 @@ const img = (name: string) => withBase(`/shots/${name}`);
 
           <article class="feat split">
             <div class="feat-copy">
-              <span class="label soon"><i></i>Backlog · coming next</span>
-              <h3><span class="s">One backlog,</span> <span class="s">kept by you and your agents</span></h3>
-              <p>The project backlog is moving into oIDE. You and your agents both add items and keep them in order, and PM agents do the upkeep. When an item is ready, you start an agent on it from the list.</p>
+              <span class="label go"><i></i>Boards · new</span>
+              <h3><span class="s">One board,</span> <span class="s">kept by you and your agents</span></h3>
+              <p>The project backlog lives in oIDE now, as a board. You and your agents both add items and keep them in order, and agents do the upkeep. When an item is ready, you start an agent on it from the board.</p>
               <ul class="ticks">
-                <li>PM agents write up new items and link the design or doc that describes them.</li>
+                <li>Agents write up new items and link the design or doc that describes them.</li>
                 <li>You decide what goes in and what comes first.</li>
                 <li>Start an agent session from any item, with the item and its spec as the goal.</li>
               </ul>
             </div>
             <figure class="fig">
-              <div class="shot mock" role="img" aria-label="Concept drawing of the oIDE backlog for the project billing-api. Five items, each with a number, a title, where it came from and a status. Two are ready and have a Start agent button. One has an agent working on it that asked a question, one is ready for review, and one is being written up by a PM agent.">
-                <div class="mock-bar"><b>Backlog</b><span class="proj">billing-api</span><span class="mock-pm"><i></i>PM agent sorted 3 items · 12 min ago</span></div>
+              <div class="shot mock" role="img" aria-label="Drawing of an oIDE board for the project billing-api. Five items, each with a number, a title, where it came from and a status. Two are ready and have a Start agent button. One has an agent working on it that asked a question, one is ready for review, and one is being written up by an agent.">
+                <div class="mock-bar"><b>Board</b><span class="proj">billing-api</span><span class="mock-pm"><i></i>An agent sorted 3 items · 12 min ago</span></div>
                 <ul class="mock-rows">
-                  <li v-for="b in backlog" :key="b.id" :class="{ next: b.next }">
+                  <li v-for="b in board" :key="b.id" :class="{ next: b.next }">
                     <span class="id">#{{ b.id }}</span>
                     <div class="what"><b>{{ b.title }}</b><small>{{ b.from }}</small></div>
                     <div class="do"><span class="st" :class="b.st"><i></i>{{ b.status }}</span><span v-if="b.act" class="act" :class="{ primary: b.next }">{{ b.act }}</span></div>
                   </li>
                 </ul>
               </div>
-              <figcaption><b>Concept.</b> A drawing, not a screenshot. The backlog and PM agents are in development.</figcaption>
+              <figcaption><b>Boards.</b> Start an agent from any ready item, and its status follows the agent.</figcaption>
             </figure>
           </article>
         </div>
@@ -403,6 +407,7 @@ const img = (name: string) => withBase(`/shots/${name}`);
                 <li>Every Claude Code permission mode, from Manual to Bypass. Auto is the default.</li>
                 <li>Cheap, Balanced or Quality decides which model leads and which ones do the subagent work.</li>
                 <li>Run the same goal as several parallel attempts and keep the best one.</li>
+                <li>Signed in to more than one Claude subscription? Choose which one this agent runs on.</li>
               </ul>
             </div>
             <figure class="fig">
@@ -543,7 +548,7 @@ const img = (name: string) => withBase(`/shots/${name}`);
               <span class="yours-tag">Your side: sign-in and tokens stay here</span>
               <div class="node"><span class="who">Your <code>claude</code> CLI</span><b>Does the work</b><p>The official CLI, unmodified, with its own permission modes, hooks and settings.</p></div>
               <div class="link">your sign-in</div>
-              <div class="node"><span class="who">Anthropic</span><b>Your Claude plan</b><p>Usage counts against your account the same way it does in a terminal.</p></div>
+              <div class="node"><span class="who">Anthropic</span><b>Your Claude plans</b><p>Usage counts against the subscription each agent runs on, the same way it does in a terminal.</p></div>
             </div>
           </div>
           <ul class="facts">
@@ -608,7 +613,7 @@ const img = (name: string) => withBase(`/shots/${name}`);
           </div>
           <p class="need">
             <i aria-hidden="true"></i>
-            <span><b>You also need Claude Code.</b> oIDE uses the Claude Code CLI that you install and sign in to yourself, with a Claude Pro or Max plan or your own API key. On first launch oIDE looks for it and points you to Anthropic's install guide if it is missing. <a :href="withBase('/guide/getting-started')">Getting started</a></span>
+            <span><b>You also need Claude Code.</b> oIDE uses the Claude Code CLI that you install and sign in to yourself, with a Claude Pro or Max plan or your own API key. Have more than one subscription? oIDE can use them side by side. On first launch oIDE looks for it and points you to Anthropic's install guide if it is missing. <a :href="withBase('/guide/getting-started')">Getting started</a></span>
           </p>
         </div>
       </section>

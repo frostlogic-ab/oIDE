@@ -19,18 +19,20 @@ told as the loop Plan, Direct, Review. Keep new copy in that frame.
 | `docs/site/index.md` | Only frontmatter: `layout: landing`, title and description. The copy lives in `Landing.vue`. |
 | `.vitepress/theme/index.ts` | Extends the default theme, swaps in `Layout.vue`, imports the self-hosted fonts and `custom.css`. |
 | `.vitepress/theme/Layout.vue` | `layout: landing` gets `Landing.vue`; every other page gets `DefaultTheme.Layout`, with the brand lockup in its `nav-bar-title-after` slot (`siteTitle: false` in `config.ts`). |
-| `.vitepress/theme/Landing.vue` | The home page from the design: nav, hero with the four numbered claims pinned on the wall screenshot and the Product Hunt badge, the Developer Cowork loop (Plan, Direct, Review doors), Plan (artifacts and the backlog concept), Direct, Review, Extend, How it works, Compare, Download, Open source, FAQ, close, footer. |
+| `.vitepress/theme/Landing.vue` | The home page from the design: nav, hero with the four numbered claims pinned on the wall screenshot and the Product Hunt badge, the Developer Cowork loop (Plan, Direct, Review doors), Plan (artifacts and the board), Direct, Review, Extend, How it works, Compare, Download, Open source, FAQ, close, footer. |
 | `.vitepress/theme/site.css` | The design's `site.css`, loaded as `<style scoped>` by `Landing.vue` so its generic class names (`.link`, `.btn`, `.wrap`) cannot reach VitePress's own components. |
 | `.vitepress/theme/custom.css` | Global: VitePress variables restyled to the design's tokens for doc pages, Archivo headings, the home page's light tokens and the `on-dark` / `on-light` switch. |
 | `docs/site/public/shots/` | The design's screenshots (wall, tiles, spawn, focus, source control, review, marketplace, add custom, artifacts, models, status bar). |
 
 ## Decisions
 
-- **Backlog is a concept, not a feature.** The Plan section shows the shared backlog and PM agents
-  as "coming next", with a hollow amber `label soon` marker and a CSS drawing (the `backlog` array
-  in `Landing.vue`), captioned as a drawing, not a screenshot. The FAQ says it is not available yet.
-  When the backlog ships, replace the drawing with a screenshot and drop the "coming next" wording
-  here, in the loop doors and in the FAQ.
+- **Boards are shipped.** Since artifact version 13 the Plan section shows boards as "Boards · new"
+  (green `label go` marker) rather than a "coming next" backlog, and "PM agents" became plain
+  "agents". The board picture is still a CSS drawing (the `board` array in `Landing.vue`), now
+  captioned as the feature; swap it for a screenshot when one exists. The FAQ explains what a board is.
+- **Several Claude subscriptions.** The hero claim, the Spawn ticks, the How it works node, the
+  "You also need Claude Code" note and the FAQ say an agent can run on any of the user's signed-in
+  subscriptions (see the accounts service in `apps/desktop/src/main/services/accounts.ts`).
 - **Product Hunt badge is self-hosted** (`public/product-hunt-dark.svg`, `product-hunt-light.svg`).
   The design embeds Product Hunt's live badge image from `api.producthunt.com`, which would be the
   site's only third-party request and leaks each visitor's IP to Product Hunt. The local copies are
