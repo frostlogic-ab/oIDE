@@ -29,14 +29,19 @@ The assisted NSIS installer (`build/installer.nsh`, `nsis.include` in
   with oIDE's icon and `"oide.exe" "%1"` as its open command.
 - **Make oIDE the default editor for .js, .ts, .html, .css and .md files** (off by default): sets each
   extension's default ProgID to oIDE's, after saving the one it replaces in `.ext` › `oIDE.Previous`.
-  Windows can still ask once ("How do you want to open this file?") when another app holds the user's
-  choice for that extension; that choice is protected and no installer may overwrite it.
+  Windows keeps a user's own pick for an extension (`UserChoice`, protected: no installer may write
+  it) above that default, so after an interactive install with the box ticked the installer opens
+  **Settings › Default apps** on oIDE (`ms-settings:defaultapps?registeredAppUser=oIDE`, or
+  `registeredAppMachine` for an all-users install) for the user to confirm.
 - Unticking it on a later install, or uninstalling oIDE, puts `oIDE.Previous` back where the default
   is still oIDE's, and uninstalling removes every key above.
 - The choice is kept in `HKCU\Software\oIDE` › `DefaultEditor`. Silent updates (electron-updater runs
   the installer with `/S`) skip the page and keep it; the uninstall step of an update leaves the
   associations alone. A silent first install takes `--default-editor` to tick the box.
 - Keys go to the install mode's hive (`SHELL_CONTEXT`: HKCU for "Only for me", HKLM for all users).
+  Moving an install from "Only for me" to all users removes the per-user keys first: the per-user
+  uninstall step runs as an update and keeps them, and HKCU would win over HKLM.
+- `--default-editor` must be the bare switch (NSIS `GetOptions` matches a prefix).
 
 electron-builder's own `fileAssociations` is not used on Windows: it always makes the app the default,
 with no way to decline.
@@ -53,7 +58,8 @@ There is no installer step to ask in, so oIDE registers as an editor that does n
 ## How a file reaches the window
 
 `apps/desktop/src/main/index.ts` collects files from three places: the launch's own command line
-(a double-click starts `oide.exe "<file>"`), the command line of a second launch while oIDE runs
+(a double-click starts `oide.exe "<file>"`; Linux desktop entries pass `file://` URLs, which become
+paths, other URLs are dropped), the command line of a second launch while oIDE runs
 (`second-instance`; with files it opens them in the window used last instead of a new window), and
 macOS `open-file` (Finder, a drop on the Dock icon). `filesFromArgv` skips switches and, in a dev run,
 the app's own folder. Until the services exist they wait in `earlyFiles`.
@@ -62,8 +68,10 @@ the app's own folder. Until the services exist they wait in `earlyFiles`.
 
 - Not a regular file (a folder, missing), a relative path, a duplicate, or on Windows a UNC path
   (SEC-39: never connect to a share) is skipped.
-- Inside a project or an agent worktree (`checkoutOf`, worktrees first): `{ root, path }` of that
-  checkout. Files under `.git` (git's `COMMIT_EDITMSG`) never open as a checkout path.
+- Inside a project or an agent worktree (`checkoutOf`, worktrees first, roots compared as stored and
+  as real paths, so a project opened through a symlink, junction or `subst` drive matches):
+  `{ root, path }` of that checkout. Files under `.git` (git's `COMMIT_EDITMSG`) never open as a
+  checkout path: they open alone.
 - Anywhere else: the file's real path is added to `ctx.roots` as a **`file` root** and the request is
   `{ root: <folder>, path: <name>, external: true }`.
 
@@ -78,7 +86,9 @@ and the Files empty state's "Open a file…") calls `files.openDialog`: the nati
 The renderer queues the requests (`useFiles.outside`) and switches to [Files](screen-files.md):
 
 - A project file opens like a quick-open result: its project and checkout open, the tab opens, the tree
-  reveals it. It waits in the queue until this window knows its project or worktree.
+  reveals it. It waits in the queue until this window knows its project or worktree; once projects and
+  agents have loaded and it still has no place, a toast says so and it is dropped. Handled requests
+  leave the queue by identity (`doneOutside`), so requests queued meanwhile are kept.
 - A loose file opens a tab with `external: true` and `projectId: ''`. Its tooltip is the full path; its
   dim hint (when names clash) is the folder. It reads and saves like any tab. It has no tree, git
   colours or changes view, history, editing agents, Mentioned in, language server (they run for trusted
@@ -88,12 +98,14 @@ The renderer queues the requests (`useFiles.outside`) and switches to [Files](sc
 
 ## Security
 
-A `file` root matches **only that exact file** (`AllowedRoots.assertAllowed`: the candidate inside the
-file and the file inside the candidate), never a path under it, its folder or a neighbour. Only
+A `file` root matches **only that exact file** (`AllowedRoots.resolve`: the candidate's real path
+equals the real path stored when it was opened, which is never resolved again, so a file later
+swapped for a symlink leads nowhere else), never a path under it, its folder or a neighbour. Only
 `files.read` and `files.write` (and `shell.revealPath`, which takes any root) accept it: `files.tree`,
 create, rename, copy, delete, search, changes and history refuse it (`forbidden_path`). A loose file is
 added only by main, from the OS or the native picker; no renderer command can add one. File roots last
-until oIDE quits. See [security](security.md#path-guards).
+until oIDE quits. The `.git` refusal of `files.*` is measured from the registered checkout root, so a
+renderer naming `<project>/.git` as the root is refused too. See [security](security.md#path-guards).
 
 ## Telemetry
 
@@ -103,10 +115,11 @@ main ([telemetry](telemetry.md)). Never the path, the name or the content.
 ## Tests
 
 `main/file-associations.test.ts` (the three lists agree, the default is off, updates keep it),
-`main/services/open-files.test.ts` (argv parsing, project / worktree / loose resolution, `.git` files,
-skips, exact-file roots, the queue), `test/integration/open-files.test.ts` (IPC: take, read and write a
-loose file, every other path in its folder refused, Open file…), `Files.test.tsx` (loose and project
-files from the queue, waiting for an unknown project, Open a file…).
+`main/services/open-files.test.ts` (argv parsing with `file://` URLs, project / worktree / loose
+resolution, a project opened through a link, `.git` files, skips, exact-file roots, the queue),
+`test/integration/open-files.test.ts` (IPC: take, read and write a loose file, every other path in its
+folder refused, `.git` as a root refused, a git file opened alone, Open file…), `Files.test.tsx` (loose
+and project files from the queue, an unknown checkout dropped with a toast, Open a file…).
 
 The installer script was checked by building a real NSIS installer and uninstaller with
 electron-builder (`-WX`, warnings are errors); the page itself is checked by hand on Windows.

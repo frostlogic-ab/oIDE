@@ -113,34 +113,43 @@ export default function FilesScreen() {
 
   // Files opened from outside the app (file manager, command line, Dock) or Open file…: a file in no
   // project opens alone; a project file opens in its checkout once this window knows the project.
+  // Main placed a project file in a checkout this window cannot find once its projects and agents
+  // have loaded (an agent this window does not list): it is said so and dropped, never kept waiting.
   const outside = files.outside;
+  const projectsLoaded = useProjects((s) => s.loaded);
+  const agentsLoaded = useAgents((s) => s.loaded);
   useEffect(() => {
     if (!outside.length) return;
-    const left: typeof outside = [];
+    const done: typeof outside = [];
     let last: { root: string; path: string; external: boolean } | undefined;
     for (const r of outside) {
       if (r.external) {
         files.openExternal(r.root, r.path);
+        done.push(r);
         last = r;
         continue;
       }
       const projectId = projectForRoot(r.root, allProjects, agents, git);
       if (!projectId) {
-        left.push(r);
+        if (projectsLoaded && agentsLoaded) {
+          toast(`Couldn't open ${r.path.split('/').pop() ?? r.path}: its checkout is not shown in this window.`, 'error');
+          done.push(r);
+        }
         continue;
       }
       files.setProjectOpen(projectId, true);
       files.setCheckout(projectId, r.root);
       files.openFile(projectId, r.root, r.path);
+      done.push(r);
       last = r;
     }
-    if (left.length === outside.length) return;
-    files.setOutside(left);
+    if (!done.length) return;
+    files.doneOutside(done);
     if (!last) return;
     files.setActive(tabId(last.root, last.path));
     useSearch.getState().setOpen(false);
     if (!last.external) files.revealPath(last.root, last.path);
-  }, [outside, allProjects, agents, git, files]);
+  }, [outside, allProjects, agents, git, files, projectsLoaded, agentsLoaded]);
 
   // Files › Search (header button, Ctrl/Cmd+Shift+F).
   const searchOpen = useSearch((st) => st.open);

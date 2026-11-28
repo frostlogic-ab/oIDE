@@ -30,7 +30,7 @@ folder.
 ## Consequences
 - Double-clicking an associated file while oIDE runs opens it in the window used last instead of a new
   window; a file inside a project opens in that project.
-- Windows may still ask the user to confirm once per extension when another app holds their protected
-  choice; no installer can set that choice.
+- Windows keeps the user's own pick per extension (UserChoice) above any installer's default; no
+  installer can set it, so the installer opens Settings › Default apps on oIDE for the user to confirm.
 - File roots are never removed while oIDE runs (a closed tab can be reopened); they are gone on quit.
 - `files_opened_from_outside` (source, kind, in project) tells us whether the feature is used.

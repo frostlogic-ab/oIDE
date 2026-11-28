@@ -42,6 +42,8 @@ describe('file associations', () => {
     const init = nsh.slice(nsh.indexOf('!macro customInit'), nsh.indexOf('!macroend', nsh.indexOf('!macro customInit')));
     expect(init).toMatch(/StrCpy \$oideDefaultEditor "0"/);
     expect(init).toMatch(/"--default-editor"/);
+    // GetOptions matches a prefix: only the bare switch counts.
+    expect(init).toMatch(/\$\{AndIf\} \$R1 == ""/);
     // An update keeps the choice: the uninstall step of an update leaves every association alone.
     const un = nsh.slice(nsh.indexOf('!macro customUnInstall'));
     expect(un).toMatch(/\$\{IfNot\} \$\{isUpdated\}/);

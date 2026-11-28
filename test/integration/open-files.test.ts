@@ -58,6 +58,24 @@ describe('files opened from outside the app', () => {
     expect(await h.fails('files.read', { root: loose, path: 'page.html' })).toBe('not_found');
   });
 
+  it('never reaches into .git, not even with .git as the root; a git file opened from outside is that file only', async () => {
+    const repo = makeRepo();
+    dirs.push(repo);
+    const h = await harness();
+    h.allowOpen(repo);
+    await h.call('projects.open', { path: repo });
+    const dotGit = join(repo, '.git');
+    expect(await h.fails('files.read', { root: dotGit, path: 'config' })).toBe('forbidden_path');
+    expect(await h.fails('files.write', { root: dotGit, path: 'hooks/pre-commit', content: '#!/bin/sh\n' })).toBe('forbidden_path');
+    expect(await h.fails('files.tree', { root: join(dotGit, 'hooks'), dir: '' })).toBe('forbidden_path');
+
+    writeFileSync(join(dotGit, 'COMMIT_EDITMSG'), 'msg\n');
+    const [req] = await h.services.openFiles.resolve([join(dotGit, 'COMMIT_EDITMSG')], 'shell');
+    expect(req).toMatchObject({ path: 'COMMIT_EDITMSG', external: true });
+    expect((await h.call('files.read', { root: req!.root, path: req!.path })).content).toBe('msg\n');
+    expect(await h.fails('files.read', { root: req!.root, path: 'config' })).toBe('forbidden_path');
+  });
+
   it('Files › Open file… resolves the picked files the same way', async () => {
     const loose = realpathSync.native(tempDir('oide-int-pick-'));
     dirs.push(loose);

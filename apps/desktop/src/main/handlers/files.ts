@@ -3,7 +3,7 @@ import { checkoutChanges, discardCheckoutChanges, fileHistory, ignoredPaths, ori
 import { buildSearchRegExp, type ArtifactMeta, type FileNode } from '@oide/protocol';
 import type { MainContext } from '../context.js';
 import { IpcError, type IpcRouter } from '../ipc/router.js';
-import { assertInside, isInside } from '../security/paths.js';
+import { assertInside, isInside, resolveReal } from '../security/paths.js';
 import { openDialogFilters } from '../file-associations.js';
 import { ContentSearch, FileIndex, replaceInFiles, type ReplaceTarget } from '../services/file-search.js';
 import { checkoutOf as checkoutIn } from '../services/open-files.js';
@@ -25,7 +25,9 @@ export function registerFileHandlers(router: IpcRouter, s: Services, ctx: MainCo
   const inRoot = (root: string, rel: string) => {
     const r = rootOf(root);
     const abs = assertInside(r, rel || '.');
-    if (toPosix(relative(r, abs)).split('/').includes('.git')) throw new IpcError('The .git folder is not available here', 'forbidden_path');
+    // Measured from the registered checkout, not from `root`: a root of `<project>/.git` is refused too.
+    const base = ctx.roots.resolve(root, ['project', 'worktree', 'artifact']).root;
+    if (toPosix(relative(resolveReal(base), abs)).split('/').includes('.git')) throw new IpcError('The .git folder is not available here', 'forbidden_path');
     return { root: r, abs };
   };
   /**

@@ -162,7 +162,8 @@ interface FilesState {
   requestOpen(req: Omit<OpenRequest, 'nonce'>): void;
   /** Queue files opened from outside the app for the Files screen (it opens them; switch to Files separately). */
   queueOutside(reqs: OpenFileRequest[]): void;
-  setOutside(reqs: OpenFileRequest[]): void;
+  /** Drop these requests (opened, or given up on); requests queued meanwhile stay. */
+  doneOutside(reqs: readonly OpenFileRequest[]): void;
   clearPending(nonce: number): void;
   /** Expand the folders above `path` and scroll the tree to it. */
   revealPath(root: string, path: string): void;
@@ -314,7 +315,10 @@ export const useFiles = create<FilesState>()((set, get) => ({
   queueOutside: (reqs) => {
     if (reqs.length) set({ outside: [...get().outside, ...reqs] });
   },
-  setOutside: (outside) => set({ outside }),
+  doneOutside: (reqs) => {
+    const done = new Set(reqs);
+    if (done.size) set({ outside: get().outside.filter((r) => !done.has(r)) });
+  },
   clearPending: (nonce) => {
     if (get().pending?.nonce === nonce) set({ pending: undefined });
   },

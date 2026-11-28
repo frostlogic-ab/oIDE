@@ -7,6 +7,8 @@
 ;   silent install): oIDE becomes the default app for those extensions. The previous default is kept
 ;   and put back when the box is unticked later or oIDE is uninstalled.
 ; - Updates (silent, by electron-updater) keep the last choice (HKCU\Software\oIDE DefaultEditor).
+; - Windows keeps a user's own pick (UserChoice) above any installer: after an interactive install
+;   with the box ticked, Settings > Default apps opens on oIDE so the user can confirm it.
 ;
 ; Keep the extension list (oideForEachType) in sync with src/main/file-associations.ts:
 ; src/main/file-associations.test.ts checks it.
@@ -115,7 +117,9 @@
     ${GetParameters} $R0
     ClearErrors
     ${GetOptions} $R0 "--default-editor" $R1
+    ; Exactly the switch: GetOptions matches a prefix, so "--default-editor=0" is not it.
     ${IfNot} ${Errors}
+    ${AndIf} $R1 == ""
       StrCpy $oideDefaultEditor "1"
     ${EndIf}
     Pop $R1
@@ -143,7 +147,7 @@
       ${If} $oideDefaultEditor == "1"
         ${NSD_Check} $oideDefaultEditorBox
       ${EndIf}
-      ${NSD_CreateLabel} 0 56u 100% 30u "Also .mjs, .cjs, .jsx, .mts, .cts, .tsx, .htm and .markdown. Windows may ask you once to confirm when another app is the default. Run the installer again to change this; uninstalling oIDE puts the previous defaults back."
+      ${NSD_CreateLabel} 0 56u 100% 30u "Also .mjs, .cjs, .jsx, .mts, .cts, .tsx, .htm and .markdown. If you picked another app for one of these, Windows keeps it: Default apps opens on oIDE after the install so you can confirm. Run the installer again to change this; uninstalling oIDE puts the previous defaults back."
       Pop $0
       nsDialogs::Show
     FunctionEnd
@@ -160,6 +164,17 @@
 
   !macro customInstall
     Push $R9
+    ; Moving from "Only for me" to "Anyone": the per-user install's uninstall step ran as an update and
+    ; left its keys, which would win over these (HKCU over HKLM) and point at the removed oide.exe.
+    ${If} $installMode == "all"
+      SetShellVarContext current
+      !insertmacro oideForEachType oideRemoveType
+      !insertmacro oideForEachProgId oideRemoveProgId
+      DeleteRegKey SHELL_CONTEXT "Software\Classes\Applications\${APP_EXECUTABLE_FILENAME}"
+      DeleteRegValue SHELL_CONTEXT "Software\RegisteredApplications" "oIDE"
+      DeleteRegKey SHELL_CONTEXT "${OIDE_CAPABILITIES}"
+      SetShellVarContext all
+    ${EndIf}
     !insertmacro oideForEachProgId oideProgId
     !insertmacro oideForEachType oideRegisterType
     ; Open with › oIDE for these types, and Settings › Apps › Default apps › oIDE.
@@ -170,6 +185,17 @@
     WriteRegStr SHELL_CONTEXT "Software\RegisteredApplications" "oIDE" "${OIDE_CAPABILITIES}"
     WriteRegStr HKCU "${OIDE_KEY}" "DefaultEditor" "$oideDefaultEditor"
     !insertmacro oideNotifyShell
+    ; Windows keeps the user's own pick per extension (UserChoice) above any installer's default: when
+    ; the box was ticked in an interactive install, open Default apps on oIDE so they can confirm it.
+    ${If} $oideDefaultEditor == "1"
+    ${AndIfNot} ${Silent}
+    ${AndIfNot} ${isUpdated}
+      ${If} $installMode == "all"
+        ${StdUtils.ExecShellAsUser} $R9 "ms-settings:defaultapps?registeredAppMachine=oIDE" "open" ""
+      ${Else}
+        ${StdUtils.ExecShellAsUser} $R9 "ms-settings:defaultapps?registeredAppUser=oIDE" "open" ""
+      ${EndIf}
+    ${EndIf}
     Pop $R9
   !macroend
 !endif

@@ -64,7 +64,8 @@ rules in [constraints](constraints.md). Where things live: [desktop-shell](deskt
   is refused before it is resolved, since resolving it would connect to that host (SEC-39).
 - A file opened from outside the app while it is in no project (file manager, command line, Files ›
   Open file…) is a `file` root: it matches that exact file only, never its folder, a neighbour or a
-  path under it, and only `files.read` / `files.write` / `shell.revealPath` accept it. Only main adds
+  path under it, and only `files.read` / `files.write` / `shell.revealPath` accept it. The `.git`
+  refusal is measured from the registered checkout root, so naming `<project>/.git` as the root fails. Only main adds
   one, from the OS or the native picker ([file associations](file-associations.md), ADR 0023).
 - `terminal.create` takes no command (interactive shell only) and only a `project` or `worktree`
   root as cwd. The sign-in terminal (`cli.openSignIn`) is started by main itself.

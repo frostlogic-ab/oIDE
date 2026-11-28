@@ -1,6 +1,7 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { AllowedRoots } from '../security/roots';
 import { filesFromArgv, MAX_FILES_PER_OPEN, OpenFiles, type CheckoutSources } from './open-files';
@@ -54,6 +55,11 @@ describe('filesFromArgv', () => {
     expect(filesFromArgv(['electron.exe', app, join(app, 'out', 'main', 'index.js'), join(loose, 'notes.md')], { cwd: base, ignoreUnder: [app] })).toEqual([join(loose, 'notes.md')]);
   });
 
+  it('turns file:// URLs (Linux desktop entries pass %U) into paths and drops other URLs', () => {
+    const md = join(loose, 'notes.md');
+    expect(filesFromArgv(['oide', pathToFileURL(md).href, 'https://example.com/a.ts', 'vscode://x'], { cwd: base })).toEqual([md]);
+  });
+
   it('opens at most MAX_FILES_PER_OPEN files', () => {
     const many = Array.from({ length: 50 }, (_, i) => join(loose, `${i}.ts`));
     expect(filesFromArgv(['oide', ...many], { cwd: base })).toHaveLength(MAX_FILES_PER_OPEN);
@@ -87,6 +93,17 @@ describe('OpenFiles', () => {
     expect(() => roots.assertAllowed('notes.md', ['file'])).toThrow(/outside the allowed folder/);
     // Folder kinds are unchanged.
     expect(roots.assertAllowed(join(project, 'src', 'new.ts'), ['project'])).toBe(join(project, 'src', 'new.ts'));
+  });
+
+  it('finds the project of a file when the project was opened through a link to its folder', async () => {
+    const link = join(base, 'project-link');
+    symlinkSync(project, link, process.platform === 'win32' ? 'junction' : 'dir');
+    const roots = new AllowedRoots();
+    const log = { debug() {}, info() {}, warn() {}, error() {} };
+    const linked: CheckoutSources = { agents: { list: () => [] }, projects: { get: () => ({ path: link }), list: () => [{ id: 'p1', path: link }] } };
+    const open = new OpenFiles({ roots, checkouts: linked, log, notify: () => {} });
+    expect(await open.resolve([join(project, 'src', 'app.ts')], 'shell')).toEqual([{ root: link, path: 'src/app.ts', external: false }]);
+    expect(roots.list('file')).toEqual([]);
   });
 
   it("opens git's own files alone, never as a path into .git", async () => {

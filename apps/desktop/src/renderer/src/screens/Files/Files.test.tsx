@@ -72,13 +72,19 @@ describe('Files opened from outside the app', () => {
     expect(useFiles.getState().tabs).toHaveLength(2);
   });
 
-  it('keeps a project file waiting until its project is known in this window', async () => {
+  it('drops a project file whose checkout this window cannot find, once its projects and agents loaded', async () => {
     await setupMockApp({ screen: 'files', params: {} });
-    useFiles.getState().queueOutside([{ root: '/Users/you/code/not-a-project', path: 'a.ts', external: false }]);
+    const keep = { root: OIDE, path: 'README.md', external: false };
+    useFiles.getState().queueOutside([{ root: '/Users/you/code/not-a-project', path: 'src/a.ts', external: false }]);
     render(<FilesScreen />);
     await screen.findByRole('tree', { name: 'oide (main)' });
+    await waitFor(() => expect(useFiles.getState().outside).toEqual([]));
     expect(useFiles.getState().tabs).toEqual([]);
-    expect(useFiles.getState().outside).toHaveLength(1);
+    expect(useUi.getState().toasts.some((t) => /Couldn't open a\.ts: its checkout is not shown in this window/.test(t.message))).toBe(true);
+    // Requests queued meanwhile are not lost when handled ones are removed.
+    useFiles.getState().queueOutside([keep]);
+    useFiles.getState().doneOutside([]);
+    expect(await screen.findByRole('tab', { name: /README\.md/ })).toBeTruthy();
   });
 
   it('offers Open a file… when no file is open', async () => {

@@ -1,4 +1,5 @@
 import { basename, dirname, isAbsolute, relative, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { isInside as gitIsInside, plainFs, samePath } from '@oide/git';
 import type { OpenFileRequest } from '@oide/protocol';
 import type { Logger } from '../ipc/router.js';
@@ -27,22 +28,28 @@ export interface CheckoutSources {
   projects: { get(id: string): { path: string } | undefined; list(): ReadonlyArray<{ id: string; path: string }> };
 }
 
-/** The project (and checkout root) a path belongs to: an agent worktree first, then a project folder. */
+/**
+ * The project (and checkout root, as stored) a path belongs to: an agent worktree first, then a
+ * project folder. Roots are compared by their real path too, so a project opened through a symlink,
+ * a junction or a `subst` drive still owns the real paths of its files.
+ */
 export function checkoutOf(s: CheckoutSources, abs: string): { root: string; projectId: string } | undefined {
+  const under = (root: string) => gitIsInside(root, abs) || gitIsInside(resolveReal(root), abs);
   for (const a of s.agents.list()) {
-    if (a.worktreePath && gitIsInside(a.worktreePath, abs)) {
+    if (a.worktreePath && under(a.worktreePath)) {
       const p = s.projects.get(a.projectId);
       if (p && samePath(p.path, a.worktreePath)) continue;
       return { root: a.worktreePath, projectId: a.projectId };
     }
   }
-  for (const p of s.projects.list()) if (gitIsInside(p.path, abs)) return { root: p.path, projectId: p.id };
+  for (const p of s.projects.list()) if (under(p.path)) return { root: p.path, projectId: p.id };
   return undefined;
 }
 
 /**
  * The file arguments of a command line (`process.argv`, or the argv of a second instance). Switches
- * (`--flag`, `-x`) are skipped, relative paths resolve against `cwd`, and anything under `ignoreUnder`
+ * (`--flag`, `-x`) are skipped, `file://` URLs (Linux desktop entries pass `%U`) become paths, other
+ * URLs are dropped, relative paths resolve against `cwd`, and anything under `ignoreUnder`
  * (the app's own folder: a dev run's `electron .` passes it) is dropped. Whether each one is a file
  * is checked later, by `OpenFiles`.
  */
@@ -51,7 +58,16 @@ export function filesFromArgv(argv: readonly string[], opts: { cwd: string; igno
   // argv[0] is the executable.
   for (const arg of argv.slice(1)) {
     if (!arg || arg.startsWith('-') || arg.includes('\0')) continue;
-    const abs = isAbsolute(arg) ? arg : resolve(opts.cwd, arg);
+    let path = arg;
+    if (/^[a-z][a-z0-9+.-]+:\/\//i.test(arg)) {
+      if (!/^file:\/\//i.test(arg)) continue;
+      try {
+        path = fileURLToPath(arg);
+      } catch {
+        continue; // a file URL with a host (a network share) or a malformed one
+      }
+    }
+    const abs = isAbsolute(path) ? path : resolve(opts.cwd, path);
     if (opts.ignoreUnder?.some((dir) => dir && gitIsInside(dir, abs))) continue;
     out.push(abs);
     if (out.length >= MAX_FILES_PER_OPEN) break;
