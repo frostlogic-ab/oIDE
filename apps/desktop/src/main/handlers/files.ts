@@ -148,7 +148,7 @@ export function registerFileHandlers(router: IpcRouter, s: Services, ctx: MainCo
         // A new file beside it, renamed over the original: the rename replaces whatever entry is
         // there (even a link swapped in meanwhile) and never writes through it.
         // It keeps the original's permissions (POSIX; a no-op on Windows).
-        const tmp = join(e.parent, `.oide-${process.pid.toString(36)}${Date.now().toString(36)}.tmp`);
+        const tmp = join(e.parent, `.oide-${process.pid.toString(36)}${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}.tmp`);
         await writeFile(tmp, buf, { flag: 'wx' });
         try {
           await chmod(tmp, st.mode & 0o7777).catch(() => undefined);
