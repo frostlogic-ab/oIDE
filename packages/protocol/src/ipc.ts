@@ -48,6 +48,10 @@ const cmd = <I extends z.ZodType, O extends z.ZodType>(input: I, output: O) => (
 const Void = z.void().or(z.undefined()).or(z.null());
 const Ok = z.object({ ok: z.literal(true) });
 
+/** Largest image file the Files image viewer reads or its tools write (bytes). */
+export const MAX_IMAGE_BYTES = 25 * 1024 * 1024;
+const MAX_IMAGE_BASE64 = Math.ceil(MAX_IMAGE_BYTES / 3) * 4;
+
 /** One row of Settings › Diagnostics. Values are redacted (home folder → `~`, no tokens). */
 export const DiagnosticCheck = z.object({
   id: z.string(),
@@ -296,6 +300,19 @@ export const Commands = {
   'files.tree': cmd(z.object({ root: z.string(), dir: z.string().default('') }), z.array(FileNode)),
   'files.read': cmd(z.object({ root: z.string(), path: z.string() }), z.object({ content: z.string(), binary: z.boolean() })),
   'files.write': cmd(z.object({ root: z.string(), path: z.string(), content: z.string() }), Ok),
+  /**
+   * Files › image viewer: an image file (png, jpg, gif, webp, avif, bmp, ico) as base64, up to
+   * MAX_IMAGE_BYTES. Other extensions are refused; SVG is text and goes through `files.read`.
+   */
+  'files.readImage': cmd(z.object({ root: z.string(), path: z.string().min(1).max(4096) }), z.object({ base64: z.string(), size: z.number().int().min(0) })),
+  /**
+   * Files › image tools: writes an edited image (png, jpg, webp or ico, checked against its bytes).
+   * Refuses an existing file unless `overwrite`. Returns the checkout-relative path written.
+   */
+  'files.writeImage': cmd(
+    z.object({ root: z.string(), path: z.string().min(1).max(1024), base64: z.string().min(1).max(MAX_IMAGE_BASE64), overwrite: z.boolean().default(false) }),
+    z.object({ path: z.string() }),
+  ),
   /** Files tree › New file / New folder: `path` may hold `/` (missing folders are created); refuses an existing path. */
   'files.create': cmd(z.object({ root: z.string(), path: z.string().min(1).max(1024), kind: z.enum(['file', 'dir']) }), Ok),
   /** Files tree › Rename: `to` is the new relative path in the same checkout; refuses an existing target. */

@@ -573,3 +573,21 @@ describe('Files tree legend', () => {
     expect(screen.queryByRole('note', { name: 'File tree legend' })).toBeNull();
   });
 });
+
+describe('Files images', () => {
+  it('opens an SVG on its rendered image with Preview / Edit, and a raster image with no changes view', async () => {
+    await setupMockApp({ screen: 'files', params: {} });
+    useFiles.getState().openFile('oide', OIDE, 'assets/logo.svg');
+    render(<FilesScreen />);
+    expect((await screen.findByLabelText('Pane view')).textContent).toBe('preview');
+    const svg = screen.getByRole('group', { name: 'SVG view' });
+    expect(within(svg).getByRole('button', { name: 'Preview' }).getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(within(svg).getByRole('button', { name: 'Edit' }));
+    expect(screen.getByLabelText('Pane view').textContent).toBe('edit');
+
+    useFiles.getState().openFile('oide', OIDE, 'assets/icon.png');
+    await waitFor(() => expect(screen.getByLabelText('Pane view').textContent).toBe('source'));
+    expect(screen.queryByRole('group', { name: /view$/ })).toBeNull();
+    expect(screen.getByLabelText('Changes shown').textContent).toBe('off');
+  });
+});

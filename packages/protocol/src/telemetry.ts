@@ -555,7 +555,30 @@ export const TELEMETRY_EVENTS = {
   files_markdown_view: def({
     from: 'renderer',
     question: 'Do people read Markdown files in the Files preview or switch to editing them beside it, and with the button or the shortcut?',
-    props: z.object({ view: z.enum(['preview', 'edit']), via: z.enum(['button', 'shortcut']) }),
+    props: z.object({
+      view: z.enum(['preview', 'edit']),
+      via: z.enum(['button', 'shortcut']),
+      /** Which kind of previewed file (absent before SVG previews existed: Markdown). */
+      file: z.enum(['markdown', 'svg']).optional(),
+    }),
+  }),
+  files_image_opened: def({
+    from: 'renderer',
+    question: 'Do people open images in the Files viewer, and which formats?',
+    props: z.object({ format: z.enum(['png', 'jpeg', 'gif', 'webp', 'avif', 'bmp', 'ico', 'svg']) }),
+  }),
+  files_image_edited: def({
+    from: 'renderer',
+    question: 'Are the Files image tools used (crop, resize, convert, optimize for web), to which format, and do people save a copy or replace the original?',
+    props: z.object({
+      source: z.enum(['raster', 'svg']),
+      format: z.enum(['png', 'jpeg', 'webp', 'ico']),
+      cropped: z.boolean(),
+      resized: z.boolean(),
+      converted: z.boolean(),
+      optimized: z.boolean(),
+      target: z.enum(['copy', 'replace']),
+    }),
   }),
   files_diff_view: def({
     from: 'renderer',

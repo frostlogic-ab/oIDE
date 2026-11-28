@@ -306,6 +306,35 @@ const P = {
       <path d="M15 12h3M16.5 10.5v3" />
     </>
   ),
+  /** Extra. Files image viewer: Edit image. */
+  image: (
+    <>
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <circle cx="9" cy="9.5" r="1.6" />
+      <path d="M21 16l-5-5-9 9" />
+    </>
+  ),
+  /** Extra. Files image tools: Crop. */
+  crop: (
+    <>
+      <path d="M6 2v14a2 2 0 0 0 2 2h14" />
+      <path d="M18 22V8a2 2 0 0 0-2-2H2" />
+    </>
+  ),
+  /** Extra. Files image viewer: zoom in. */
+  'zoom-in': (
+    <>
+      <circle cx="11" cy="11" r="7" />
+      <path d="M20 20l-4-4M8 11h6M11 8v6" />
+    </>
+  ),
+  /** Extra. Files image viewer: zoom out. */
+  'zoom-out': (
+    <>
+      <circle cx="11" cy="11" r="7" />
+      <path d="M20 20l-4-4M8 11h6" />
+    </>
+  ),
 } satisfies Record<string, ReactNode>;
 
 export type IconName = keyof typeof P;

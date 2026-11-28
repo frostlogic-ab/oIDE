@@ -404,6 +404,9 @@ export function StatusBar() {
 }
 `;
 
+/** Prefix of a mock file held as base64 (an image): `files.read` calls it binary, `files.readImage` returns it. */
+const MOCK_BINARY = 'base64:';
+
 const OIDE_FILES: Record<string, string> = {
   'src/main/cli/SessionHost.ts': "import { spawn } from 'node:child_process';\n\nexport class SessionHost {\n  start(worktree: string) {\n    return spawn('claude', ['--output-format', 'stream-json'], { cwd: worktree });\n  }\n}\n",
   'src/main/cli/parser.ts': "export function parseLine(line: string) {\n  try {\n    return JSON.parse(line);\n  } catch {\n    return undefined;\n  }\n}\n",
@@ -416,6 +419,8 @@ const OIDE_FILES: Record<string, string> = {
   'docs/rfc/extension-manifest.md': '# Extension manifest\n\nEvery extension ships an `oide.json` next to its `package.json`.\n',
   'package.json': '{\n  "name": "oide",\n  "version": "0.1.0",\n  "private": true,\n  "scripts": {\n    "dev": "electron-vite dev",\n    "typecheck": "tsc --noEmit"\n  }\n}\n',
   'CLAUDE.md': '# oIDE: instructions for Claude Code\n\nRun `pnpm test` before you submit for review.\n',
+  'assets/logo.svg': '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64"><rect width="64" height="64" rx="12" fill="#15181D"/><circle cx="32" cy="32" r="16" fill="none" stroke="#7AA2F7" stroke-width="6"/></svg>\n',
+  'assets/icon.png': `${MOCK_BINARY}iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFklEQVR4nGP4z8DwHwyBNAMQMPxnYAAAn3oJ9xmfv+sAAAAASUVORK5CYII=`,
 };
 
 const BILLING_FILES: Record<string, string> = {
@@ -842,7 +847,21 @@ export function createScmHandlers({ agents, emit, fallbackDiffs = {}, artifacts 
     'files.read': ({ root, path }) => {
       const content = files.get(root)?.get(path);
       if (content === undefined) throw new Error(`[not_found] ${path}`);
+      if (content.startsWith(MOCK_BINARY)) return { content: '', binary: true };
       return { content, binary: false };
+    },
+    'files.readImage': ({ root, path }) => {
+      const content = files.get(root)?.get(path);
+      if (content === undefined) throw new Error(`[not_found] ${path}`);
+      if (!content.startsWith(MOCK_BINARY)) throw new Error(`[invalid_input] Not an image oIDE can show: ${path}`);
+      const base64 = content.slice(MOCK_BINARY.length);
+      return { base64, size: Math.floor((base64.length * 3) / 4) - (base64.endsWith('==') ? 2 : base64.endsWith('=') ? 1 : 0) };
+    },
+    'files.writeImage': ({ root, path, base64, overwrite = false }) => {
+      const tree = need(files.get(root), `[forbidden_path] ${root}`);
+      if (tree.has(path) && !overwrite) throw new Error(`[conflict] A file or folder named ${path.split('/').pop()} already exists here`);
+      tree.set(path, `${MOCK_BINARY}${base64}`);
+      return { path };
     },
     'files.write': ({ root, path, content }) => {
       const tree = need(files.get(root), `[forbidden_path] ${root}`);

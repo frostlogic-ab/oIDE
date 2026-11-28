@@ -1,7 +1,9 @@
 /**
  * The single live Monaco editor of the Files screen (lazy chunk: Monaco loads only when a file is
  * opened). One model per open tab, view state kept per tab, Ctrl/Cmd+S saves through files.write.
- * Markdown tabs show the rendered page alone (`mdView` preview) or the source beside it (edit).
+ * Markdown tabs show the rendered page alone (`mdView` preview) or the source beside it (edit);
+ * SVG tabs do the same with the rendered image. Raster images (png, jpg, webp, ico...) have no
+ * model: they open in the image viewer, with its crop / resize / convert tools.
  * A changed file (`diff`) shows a Monaco diff editor instead: the version `files.changes` compares
  * against on the left (or above, unified), the tab's own model on the right, still editable (the
  * same model, so unsaved edits, the dirty dot and Ctrl/Cmd+S work in both views).
@@ -13,7 +15,10 @@ import { toast } from '../../stores/ui';
 import type { DiffLayout } from './diffView';
 import { onTabsMoved, onTabsReloaded, useFiles, type FileTab } from './filesStore';
 import type { UpgradeRequest } from './dependencies';
+import { RasterImage, ImageView } from './ImageViewer';
+import { extOf, isRasterImagePath, isSvgPath, svgDataUrl } from './imageFiles';
 import { MarkdownPreview } from './MarkdownPreview';
+import { trackImageOpened, type ImageTelemetryFormat } from '../../lib/telemetry';
 import type { MarkdownView } from './markdownLinks';
 import { adoptPeekModel, lspAttach, lspDetach, modelUri, setLspOpenHandler } from './monaco/lsp';
 import { attachNpmVersions } from './monaco/npmVersions';
@@ -35,6 +40,8 @@ export interface EditorStatus {
   readOnly: boolean;
   /** Set while the changes show: what they are measured against (HEAD, or the branch's base). */
   against?: 'head' | 'branch';
+  /** A raster image tab (no cursor, nothing to save). */
+  image?: boolean;
 }
 
 interface Entry {
@@ -103,7 +110,16 @@ function disposeClosed(open: Set<string>): void {
   }
 }
 type OriginalState = 'loading' | 'ready' | 'binary' | 'error';
-type LoadState = { state: 'loading' } | { state: 'ready' } | { state: 'binary' } | { state: 'error'; message: string };
+type LoadState = { state: 'loading' } | { state: 'ready' } | { state: 'binary' } | { state: 'image' } | { state: 'error'; message: string };
+
+/** Tabs whose image was reported opened (once per tab, not per switch back to it). */
+const imagesSeen = new Set<string>();
+function seenImage(tabId: string, path: string): void {
+  if (imagesSeen.has(tabId)) return;
+  imagesSeen.add(tabId);
+  const ext = extOf(path);
+  trackImageOpened((ext === 'jpg' ? 'jpeg' : ext) as ImageTelemetryFormat);
+}
 
 export interface EditorPaneProps {
   tabs: FileTab[];
@@ -118,7 +134,7 @@ export interface EditorPaneProps {
   sendTo?: { label: string; run(sel: SelectionInfo): void };
   /** Imperative save hook for the tab bar's Save button. */
   saveRef?: { current: (() => Promise<void>) | null };
-  /** Set for a Markdown tab: the rendered page alone, or the source and the page side by side. */
+  /** Set for a Markdown or SVG tab: the rendered page alone, or the source and the page side by side. */
   mdView?: MarkdownView;
   /** A relative link in the Markdown preview: open this path of the active tab's checkout. */
   onOpenFile?(path: string): void;
@@ -156,6 +172,10 @@ export default function EditorPane({ tabs, active, reveal, onStatus, onDirty, on
   const activeRef = useRef(active);
   activeRef.current = active;
   const [load, setLoad] = useState<LoadState>({ state: 'loading' });
+  // Bumped when the image tools replace the open image: the viewer reads it again.
+  const [imageReload, setImageReload] = useState(0);
+  // Discard changes rewrote the open image: show what is on disk now.
+  useEffect(() => onTabsReloaded((ids) => ids.includes(activeRef.current.id) && isRasterImagePath(activeRef.current.path) && setImageReload((n) => n + 1)), []);
   const [selection, setSelection] = useState<(SelectionInfo & { top: number; left: number }) | null>(null);
   const [saving, setSaving] = useState(false);
   const cb = useRef({ onStatus, onDirty, onAsk, onOpenLocation, onUpgradeDependency });
@@ -177,6 +197,11 @@ export default function EditorPane({ tabs, active, reveal, onStatus, onDirty, on
   const current = (): monaco.editor.ICodeEditor | null => (diffActive.current && diffRef.current ? diffRef.current.getModifiedEditor() : editorRef.current);
 
   const status = (overrides: Partial<EditorStatus> = {}) => {
+    if (isRasterImagePath(activeRef.current.path)) {
+      const ext = extOf(activeRef.current.path);
+      cb.current.onStatus({ line: 1, column: 1, language: `${ext === 'jpg' ? 'JPEG' : ext.toUpperCase()} image`, dirty: false, saving: false, readOnly: false, image: true });
+      return;
+    }
     const ed = current();
     const e = entries.get(activeRef.current.id);
     const pos = ed?.getPosition();
@@ -318,6 +343,15 @@ export default function EditorPane({ tabs, active, reveal, onStatus, onDirty, on
       cb.current.onDirty(active.id, isDirty(e));
       status();
     };
+    // A raster image: the viewer reads it (files.readImage), no model.
+    if (isRasterImagePath(active.path)) {
+      ed.setModel(null);
+      setLoad({ state: 'image' });
+      cb.current.onDirty(active.id, false);
+      status();
+      seenImage(active.id, active.path);
+      return;
+    }
     const have = entries.get(active.id);
     if (have) {
       show(have);
@@ -344,6 +378,7 @@ export default function EditorPane({ tabs, active, reveal, onStatus, onDirty, on
         const e: Entry = { model, saved: model.getAlternativeVersionId(), readOnly: content.length > 5_000_000 };
         entries.set(active.id, e);
         lspAttach(model, active.root, active.path, e.readOnly);
+        if (isSvgPath(active.path)) seenImage(active.id, active.path);
         show(e);
       })
       .catch((err: unknown) => !cancelled && setLoad({ state: 'error', message: ipcErrorMessage(err) }));
@@ -506,7 +541,19 @@ export default function EditorPane({ tabs, active, reveal, onStatus, onDirty, on
           {original === 'binary' ? 'The changes to this file cannot be shown (binary or too large).' : 'The changes to this file could not be read.'}
         </div>
       )}
-      {mdView && !showDiff && load.state === 'ready' && (
+      {mdView && !showDiff && load.state === 'ready' && isSvgPath(active.path) && (
+        <ImageView
+          src={svgDataUrl(previewSource)}
+          svgSource={previewSource}
+          bytes={new TextEncoder().encode(previewSource).length}
+          path={active.path}
+          root={active.root}
+          source="svg"
+          onSaved={(p: string) => onOpenFile?.(p)}
+          className={`flex-1 min-w-0 ${mdView === 'edit' ? 'border-l border-line' : ''}`}
+        />
+      )}
+      {mdView && !showDiff && load.state === 'ready' && !isSvgPath(active.path) && (
         <MarkdownPreview
           source={previewSource}
           path={active.path}
@@ -519,6 +566,9 @@ export default function EditorPane({ tabs, active, reveal, onStatus, onDirty, on
         <div className="absolute inset-0 flex items-center justify-center">
           <Spinner label={`Opening ${active.path}`} />
         </div>
+      )}
+      {load.state === 'image' && (
+        <RasterImage root={active.root} path={active.path} reload={imageReload} onSaved={(p: string, replaced: boolean) => (replaced ? setImageReload((n) => n + 1) : onOpenFile?.(p))} />
       )}
       {load.state === 'binary' && <div className="absolute inset-0 px-5 py-6 text-[12.5px] text-ink-3">This is a binary file. oIDE does not edit binary files.</div>}
       {load.state === 'error' && (
