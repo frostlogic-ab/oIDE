@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Starts every bundled language server from a staged folder (stage.mjs) with this Node.js and checks
-// that it works: each answers `initialize`; TypeScript reports a type error (so tsserver ran) and
+// that it works: each answers `initialize`; TypeScript reports exactly the expected type error (so
+// tsserver ran with its standard library: a missing lib.*.d.ts adds errors) and
 // HTML completes inside <script> (its JavaScript mode, on its own TypeScript, answered). Catches a pruned file a server needs.
 // Usage: node packages/language-servers/smoke.mjs <staged folder>
 import { spawn } from 'node:child_process';
@@ -19,11 +20,25 @@ function doc(name, languageId, lines) {
   writeFileSync(join(scratch, name), text);
   return { uri: pathToFileURL(join(scratch, name)).href, languageId, version: 1, text };
 }
-const TS_DOC = doc('a.ts', 'typescript', ["const n: number = 'x';", 'export {};', '']);
+// The second line type-checks only with TypeScript's standard library (lib.*.d.ts) staged.
+const TS_DOC = doc('a.ts', 'typescript', ["export const n: number = 'x';", 'export const m: string[] = [1].map(String);', '']);
+/** TS2322 ("not assignable") on line 1 and nothing else: tsserver ran with its standard library. */
+const TS_WANTED = 2322;
 const HTML_DOC = doc('a.html', 'html', ['<script>', 'const s = "x";', 's.', '</script>', '']);
 
 const SERVERS = [
-  ['typescript-language-server', 'lib/cli.mjs', { doc: TS_DOC, until: (m) => m.method === 'textDocument/publishDiagnostics' && m.params?.diagnostics?.length > 0 }],
+  [
+    'typescript-language-server',
+    'lib/cli.mjs',
+    {
+      doc: TS_DOC,
+      until: (m) => m.method === 'textDocument/publishDiagnostics' && m.params?.diagnostics?.length > 0,
+      wrong: (m) => {
+        const codes = m.params.diagnostics.map((d) => d.code);
+        return codes.length === 1 && codes[0] === TS_WANTED ? undefined : `expected only TS${TS_WANTED}, got ${JSON.stringify(m.params.diagnostics.map((d) => `TS${d.code}: ${d.message}`))}`;
+      },
+    },
+  ],
   ['vscode-langservers-extracted', 'bin/vscode-css-language-server'],
   [
     'vscode-langservers-extracted',
@@ -93,7 +108,17 @@ function check(pkg, script, deep) {
           // Requests to the client (workspace/configuration, progress…): answer with nothing.
           child.stdin.write(frame({ id: m.id, result: m.method === 'workspace/configuration' ? (m.params?.items ?? []).map(() => null) : null }));
         }
-        if (deep?.until(m)) ok = true;
+        if (deep?.until(m)) {
+          const wrong = deep.wrong?.(m);
+          if (wrong) {
+            finished = true;
+            clearTimeout(timer);
+            child.kill();
+            fail(new Error(`${script}: ${wrong}`));
+            return;
+          }
+          ok = true;
+        }
       }
       if (!ok || finished) return;
       finished = true;

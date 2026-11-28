@@ -3,6 +3,18 @@
 How oIDE is tested. Each section is owned by the package that needs it; add a section rather than
 rewriting others. Related: [agent-supervisor](agent-supervisor.md), [cli-integration](cli-integration.md).
 
+## Typecheck and lint
+
+- `pnpm typecheck` (turbo) runs every package's `tsc --noEmit` on TypeScript 7 (the native compiler,
+  root devDependency `typescript`). `packages/language-servers` calls the root `tsc` by path, because
+  its own `node_modules/.bin/tsc` is the TypeScript 5.9 it ships for tsserver.
+- `pnpm lint` (ESLint with typescript-eslint, untyped `recommended` rules) needs the TypeScript
+  compiler API, which TypeScript 7 does not ship. `.pnpmfile.cjs` gives typescript-eslint's packages
+  TypeScript 6 (`@typescript/typescript6`) of their own
+  ([ADR 0023](../../adr/0023-typescript-7-with-typescript-6-api-for-tools.md)).
+- Editors: the workspace's TypeScript 7 has no tsserver, so editors use their bundled TypeScript or
+  TypeScript 7's own language server (VS Code's "TypeScript Native Preview" extension).
+
 ## Unit and integration tests (Vitest)
 
 - `pnpm test` (root `vitest.config.ts`): co-located `packages/*/src/**/*.test.ts`, plus `packages/*/test`,
