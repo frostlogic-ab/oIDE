@@ -51,5 +51,5 @@ would still find no `tsserver.js` (the compatibility package has none).
 - Editors cannot use the workspace's TypeScript 7 as a tsserver. VS Code falls back to its
   bundled TypeScript, or the "TypeScript Native Preview" extension provides TS 7's own LSP server.
 - Bumping the bundled server's TypeScript is one edit in `packages/language-servers/package.json`
-  followed by `pnpm update typescript --recursive`, so pnpm re-resolves the server's copy too.
-  `stage.mjs` fails if the two copies differ.
+  and a `pnpm install`, which re-resolves the server's copy too (the hook reads the same range).
+  `stage.mjs` fails if the two copies ever differ.

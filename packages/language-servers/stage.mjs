@@ -36,7 +36,7 @@ if (!tsForServer || !existsSync(join(tsForServer, 'lib', 'tsserver.js'))) {
 const versionOf = (dir) => JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')).version;
 const tsDeclared = locate('typescript', here);
 if (!tsDeclared || versionOf(tsDeclared) !== versionOf(tsForServer)) {
-  throw new Error(`stage: typescript-language-server resolves TypeScript ${versionOf(tsForServer)} but @oide/language-servers installs ${tsDeclared ? versionOf(tsDeclared) : 'none'}; run pnpm update typescript --recursive`);
+  throw new Error(`stage: typescript-language-server resolves TypeScript ${versionOf(tsForServer)} but @oide/language-servers installs ${tsDeclared ? versionOf(tsDeclared) : 'none'}; run pnpm install`);
 }
 const seen = new Set();
 const queue = Object.keys(pkg.dependencies).map((name) => ({ name, from: name === 'typescript' ? serverDir : here, optional: false }));
