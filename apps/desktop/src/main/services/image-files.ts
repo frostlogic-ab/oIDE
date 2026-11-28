@@ -14,7 +14,8 @@ export const WRITABLE_IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'webp', 'ico']
 /** Lower-case extension without the dot (`''` when there is none). */
 export const imageExt = (path: string): string => extname(path).slice(1).toLowerCase();
 
-const startsWith = (buf: Uint8Array, bytes: readonly number[], at = 0) => buf.length >= at + bytes.length && bytes.every((b, i) => buf[at + i] === b);
+const startsWith = (buf: Uint8Array, bytes: readonly number[], at = 0) =>
+  buf.length >= at + bytes.length && bytes.every((b, i) => buf[at + i] === b);
 
 /** True when `buf` holds an image of the kind its extension `ext` names. */
 export function matchesImageExt(ext: string, buf: Uint8Array): boolean {

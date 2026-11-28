@@ -18,7 +18,8 @@ import { previewKindOf } from './markdownLinks';
 
 describe('image files', () => {
   it('knows which files open as images and which have a rendered view', () => {
-    for (const p of ['a.png', 'b/C.JPG', 'x.jpeg', 'x.gif', 'x.webp', 'x.avif', 'x.bmp', 'favicon.ico']) expect(isRasterImagePath(p)).toBe(true);
+    for (const p of ['a.png', 'b/C.JPG', 'x.jpeg', 'x.gif', 'x.webp', 'x.avif', 'x.bmp', 'favicon.ico'])
+      expect(isRasterImagePath(p)).toBe(true);
     expect(isRasterImagePath('logo.svg')).toBe(false);
     expect(isRasterImagePath('png.ts')).toBe(false);
     expect(isSvgPath('assets/Logo.SVG')).toBe(true);

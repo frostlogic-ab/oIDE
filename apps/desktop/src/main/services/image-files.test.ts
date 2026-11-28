@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { decodeBase64, imageExt, matchesImageExt, READABLE_IMAGE_EXTS, WRITABLE_IMAGE_EXTS } from './image-files.js';
+import {
+  decodeBase64,
+  imageExt,
+  matchesImageExt,
+  READABLE_IMAGE_EXTS,
+  WRITABLE_IMAGE_EXTS,
+} from './image-files.js';
 
 const PNG = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]);
 const JPEG = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 0, 16]);
@@ -24,7 +30,9 @@ describe('image files', () => {
     expect(matchesImageExt('ico', ICO)).toBe(true);
     expect(matchesImageExt('png', JPEG)).toBe(false);
     expect(matchesImageExt('ico', Uint8Array.from([0, 0, 1, 0, 0, 0]))).toBe(false);
-    expect(matchesImageExt('webp', Uint8Array.from([0x52, 0x49, 0x46, 0x46, 1, 0, 0, 0, 0x41, 0x56, 0x49, 0x20]))).toBe(false);
+    expect(
+      matchesImageExt('webp', Uint8Array.from([0x52, 0x49, 0x46, 0x46, 1, 0, 0, 0, 0x41, 0x56, 0x49, 0x20])),
+    ).toBe(false);
     expect(matchesImageExt('js', new TextEncoder().encode('alert(1)'))).toBe(false);
     expect(matchesImageExt('png', new Uint8Array())).toBe(false);
   });

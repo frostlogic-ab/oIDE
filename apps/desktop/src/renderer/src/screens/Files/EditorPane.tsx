@@ -112,7 +112,7 @@ function disposeClosed(open: Set<string>): void {
 type OriginalState = 'loading' | 'ready' | 'binary' | 'error';
 type LoadState = { state: 'loading' } | { state: 'ready' } | { state: 'binary' } | { state: 'image' } | { state: 'error'; message: string };
 
-/** Tabs whose image was reported opened (once per tab, not per switch back to it). */
+/** Open tabs whose image was reported opened (once per tab, not per switch back to it; closing forgets). */
 const imagesSeen = new Set<string>();
 function seenImage(tabId: string, path: string): void {
   if (imagesSeen.has(tabId)) return;
@@ -349,7 +349,6 @@ export default function EditorPane({ tabs, active, reveal, onStatus, onDirty, on
       setLoad({ state: 'image' });
       cb.current.onDirty(active.id, false);
       status();
-      seenImage(active.id, active.path);
       return;
     }
     const have = entries.get(active.id);
@@ -510,6 +509,7 @@ export default function EditorPane({ tabs, active, reveal, onStatus, onDirty, on
   useEffect(() => {
     const open = new Set(openIds.split('\n'));
     disposeClosed(open);
+    for (const id of imagesSeen) if (!open.has(id)) imagesSeen.delete(id);
     for (const id of open) {
       const e = entries.get(id);
       cb.current.onDirty(id, e ? isDirty(e) : false);
@@ -543,6 +543,7 @@ export default function EditorPane({ tabs, active, reveal, onStatus, onDirty, on
       )}
       {mdView && !showDiff && load.state === 'ready' && isSvgPath(active.path) && (
         <ImageView
+          key={active.id}
           src={svgDataUrl(previewSource)}
           svgSource={previewSource}
           bytes={new TextEncoder().encode(previewSource).length}
@@ -568,7 +569,7 @@ export default function EditorPane({ tabs, active, reveal, onStatus, onDirty, on
         </div>
       )}
       {load.state === 'image' && (
-        <RasterImage root={active.root} path={active.path} reload={imageReload} onSaved={(p: string, replaced: boolean) => (replaced ? setImageReload((n) => n + 1) : onOpenFile?.(p))} />
+        <RasterImage root={active.root} path={active.path} reload={imageReload} onOpened={() => seenImage(active.id, active.path)} onSaved={(p: string, replaced: boolean) => (replaced ? setImageReload((n) => n + 1) : onOpenFile?.(p))} />
       )}
       {load.state === 'binary' && <div className="absolute inset-0 px-5 py-6 text-[12.5px] text-ink-3">This is a binary file. oIDE does not edit binary files.</div>}
       {load.state === 'error' && (

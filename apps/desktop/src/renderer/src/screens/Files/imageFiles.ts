@@ -27,13 +27,15 @@ const MIME: Record<string, string> = {
 export const extOf = (path: string): string => /\.([a-z0-9]+)$/i.exec(path)?.[1]?.toLowerCase() ?? '';
 
 /** A data: URL for base64 image bytes (the renderer CSP allows data: images). */
-export const imageDataUrl = (path: string, base64: string): string => `data:${MIME[extOf(path)] ?? 'application/octet-stream'};base64,${base64}`;
+export const imageDataUrl = (path: string, base64: string): string =>
+  `data:${MIME[extOf(path)] ?? 'application/octet-stream'};base64,${base64}`;
 
 /**
  * A data: URL for SVG source. Shown through `<img>`, so its scripts never run and it loads nothing
  * from the network: an image document is sandboxed by the browser.
  */
-export const svgDataUrl = (source: string): string => `data:image/svg+xml;charset=utf-8,${encodeURIComponent(source)}`;
+export const svgDataUrl = (source: string): string =>
+  `data:image/svg+xml;charset=utf-8,${encodeURIComponent(source)}`;
 
 /** What the image tools write. */
 export type ImageFormat = 'png' | 'jpeg' | 'webp' | 'ico';
@@ -44,7 +46,12 @@ export const IMAGE_FORMATS: ReadonlyArray<{ format: ImageFormat; label: string; 
   { format: 'ico', label: 'ICO', lossy: false },
 ];
 export const FORMAT_EXT: Record<ImageFormat, string> = { png: 'png', jpeg: 'jpg', webp: 'webp', ico: 'ico' };
-export const FORMAT_MIME: Record<ImageFormat, string> = { png: 'image/png', jpeg: 'image/jpeg', webp: 'image/webp', ico: 'image/png' /* wrapped */ };
+export const FORMAT_MIME: Record<ImageFormat, string> = {
+  png: 'image/png',
+  jpeg: 'image/jpeg',
+  webp: 'image/webp',
+  ico: 'image/png' /* wrapped */,
+};
 
 /** The format of a file the tools can write back to, or undefined (gif, avif, bmp, svg...). */
 export function formatOfPath(path: string): ImageFormat | undefined {
@@ -83,7 +90,12 @@ export function fitAspect(r: Rect, aspect: number): Rect {
     h = r.h;
     w = Math.round(h * aspect);
   }
-  return { x: Math.round(r.x + (r.w - w) / 2), y: Math.round(r.y + (r.h - h) / 2), w: Math.max(1, w), h: Math.max(1, h) };
+  return {
+    x: Math.round(r.x + (r.w - w) / 2),
+    y: Math.round(r.y + (r.h - h) / 2),
+    w: Math.max(1, w),
+    h: Math.max(1, h),
+  };
 }
 
 /** `w` × `h` scaled down (never up) so its longest side is at most `max`. */
@@ -93,13 +105,18 @@ export function fitWithin(w: number, h: number, max: number): { w: number; h: nu
 }
 
 /** The other side of a resize that keeps the aspect ratio `w0` : `h0`. */
-export const keepAspect = (value: number, from: number, to: number): number => Math.max(1, Math.round((value * to) / from));
+export const keepAspect = (value: number, from: number, to: number): number =>
+  Math.max(1, Math.round((value * to) / from));
 
 /**
  * The default name for an edited copy: `logo.png` → `logo-edited.png`, or `logo.webp` when only the
  * format changes. `taken` names are skipped (`logo-edited-2.png`...).
  */
-export function outputName(path: string, format: ImageFormat, taken: (path: string) => boolean = () => false): string {
+export function outputName(
+  path: string,
+  format: ImageFormat,
+  taken: (path: string) => boolean = () => false,
+): string {
   const slash = path.lastIndexOf('/');
   const dir = slash >= 0 ? path.slice(0, slash + 1) : '';
   const name = path.slice(slash + 1);
@@ -125,7 +142,8 @@ export function formatBytes(n: number): string {
 
 /** An ICO file holding one PNG image of `width` × `height` (each 1-256). */
 export function encodeIco(png: Uint8Array, width: number, height: number): Uint8Array {
-  if (width < 1 || height < 1 || width > ICO_MAX || height > ICO_MAX) throw new Error(`An icon is at most ${ICO_MAX} × ${ICO_MAX} pixels`);
+  if (width < 1 || height < 1 || width > ICO_MAX || height > ICO_MAX)
+    throw new Error(`An icon is at most ${ICO_MAX} × ${ICO_MAX} pixels`);
   const out = new Uint8Array(6 + 16 + png.length);
   const v = new DataView(out.buffer);
   v.setUint16(0, 0, true); // reserved

@@ -56,7 +56,8 @@ function sourceCanvas(src: SourceImage, scale: number): { from: CanvasImageSourc
 /** Draws the plan onto a canvas of the output size. */
 export function draw(src: SourceImage, plan: EncodePlan): HTMLCanvasElement {
   const { crop, width, height } = plan;
-  if (width < 1 || height < 1 || width > MAX_SIDE || height > MAX_SIDE) throw new Error(`The size must be between 1 and ${MAX_SIDE} pixels a side.`);
+  if (width < 1 || height < 1 || width > MAX_SIDE || height > MAX_SIDE)
+    throw new Error(`The size must be between 1 and ${MAX_SIDE} pixels a side.`);
   const { from, k } = sourceCanvas(src, Math.max(width / crop.w, height / crop.h));
   let cur: CanvasImageSource = from;
   let sx = crop.x * k;
@@ -89,7 +90,11 @@ function toBlob(c: HTMLCanvasElement, mime: string, quality?: number): Promise<B
       c.toBlob((b) => (b ? resolve(b) : reject(new Error('The image could not be encoded.'))), mime, quality);
     } catch (err) {
       // A tainted canvas (an SVG with <foreignObject>) refuses to export.
-      reject(err instanceof Error && err.name === 'SecurityError' ? new Error('This image cannot be exported (it embeds HTML content).') : err);
+      reject(
+        err instanceof Error && err.name === 'SecurityError'
+          ? new Error('This image cannot be exported (it embeds HTML content).')
+          : err,
+      );
     }
   });
 }
@@ -98,8 +103,13 @@ function toBlob(c: HTMLCanvasElement, mime: string, quality?: number): Promise<B
 export async function encodeImage(src: SourceImage, plan: EncodePlan): Promise<Uint8Array> {
   const c = draw(src, plan);
   const lossy = plan.format === 'jpeg' || plan.format === 'webp';
-  const blob = await toBlob(c, FORMAT_MIME[plan.format], lossy ? Math.min(1, Math.max(0.01, plan.quality / 100)) : undefined);
-  if (blob.type && blob.type !== FORMAT_MIME[plan.format]) throw new Error(`This system cannot write ${plan.format.toUpperCase()} images.`);
+  const blob = await toBlob(
+    c,
+    FORMAT_MIME[plan.format],
+    lossy ? Math.min(1, Math.max(0.01, plan.quality / 100)) : undefined,
+  );
+  if (blob.type && blob.type !== FORMAT_MIME[plan.format])
+    throw new Error(`This system cannot write ${plan.format.toUpperCase()} images.`);
   const bytes = new Uint8Array(await blob.arrayBuffer());
   return plan.format === 'ico' ? encodeIco(bytes, plan.width, plan.height) : bytes;
 }
@@ -109,7 +119,8 @@ export function intrinsicSize(img: HTMLImageElement, svgSource?: string): { widt
   // The root <svg> tag: without its own width and height the browser's natural size is a guess.
   const root = svgSource ? (/<svg\b[^>]*>/i.exec(svgSource)?.[0] ?? '') : '';
   const sized = !svgSource || (/\swidth\s*=/i.test(root) && /\sheight\s*=/i.test(root));
-  if (sized && img.naturalWidth > 0 && img.naturalHeight > 0) return { width: img.naturalWidth, height: img.naturalHeight };
+  if (sized && img.naturalWidth > 0 && img.naturalHeight > 0)
+    return { width: img.naturalWidth, height: img.naturalHeight };
   const vb = /viewBox\s*=\s*["']\s*[-\d.e]+[\s,]+[-\d.e]+[\s,]+([\d.e]+)[\s,]+([\d.e]+)\s*["']/i.exec(root);
   const w = vb ? Number(vb[1]) : 1;
   const h = vb ? Number(vb[2]) : 1;

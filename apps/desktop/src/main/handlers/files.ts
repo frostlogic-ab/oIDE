@@ -143,7 +143,19 @@ export function registerFileHandlers(router: IpcRouter, s: Services, ctx: MainCo
     if (st && !st.isFile()) throw new IpcError(`${e.rel} is not a plain file`, 'conflict');
     try {
       await mkdir(e.parent, { recursive: true });
-      await writeFile(e.abs, buf, { flag: st ? 'w' : 'wx' });
+      if (!st) await writeFile(e.abs, buf, { flag: 'wx' });
+      else {
+        // A new file beside it, renamed over the original: the rename replaces whatever entry is
+        // there (even a link swapped in meanwhile) and never writes through it.
+        const tmp = join(e.parent, `.${e.name}.oide-${process.pid}-${Date.now().toString(36)}.tmp`);
+        await writeFile(tmp, buf, { flag: 'wx' });
+        try {
+          await rename(tmp, e.abs);
+        } catch (err) {
+          await rm(tmp, { force: true }).catch(() => undefined);
+          throw err;
+        }
+      }
     } catch (err) {
       throw fsError(`Couldn't save ${e.rel}`, err);
     }
