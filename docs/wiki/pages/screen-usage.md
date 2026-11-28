@@ -39,3 +39,11 @@ is sent anywhere (only the `/usage` pageview, if telemetry is on; see [telemetry
 - **Sessions** are `agents` rows by `created_at`, so archived agents count; deleted agents do not.
 - **Days** are local calendar days. The rollup uses the UTC offset at the time it runs, so a day
   next to a daylight-saving change can be off by an hour at its edges.
+
+## Layout
+
+The page scrolls inside its own scroller, under the header and above the status bar. That scroller
+is `relative` because the screen-reader-only heading and chart/meter tables are absolutely
+positioned: without a positioned ancestor inside it they escaped, stretched the document past the
+window and scrolled the whole app instead of the page. The app frame (`AppFrame`) is `relative` too,
+so an escaped absolute element on any screen is clipped by the frame rather than scrolling the window.

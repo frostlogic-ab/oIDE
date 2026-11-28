@@ -45,7 +45,10 @@ export default function UsageScreen() {
   const stale = loading || (!!stats && stats.range !== range);
 
   return (
-    <div className="flex-1 min-w-0 h-full overflow-y-auto bg-ground">
+    // `relative`: the screen-reader-only heading and tables are absolutely positioned. Without a
+    // positioned ancestor inside this scroller they escape it, stretch the document past the window
+    // and scroll the whole app (header and status bar included) instead of this page.
+    <div className="relative flex-1 min-w-0 h-full overflow-y-auto bg-ground" data-testid="usage-scroll">
       <div className="max-w-[1120px] mx-auto px-6 py-5 flex flex-col gap-4">
         <div className="flex items-center gap-3 flex-wrap">
           <SegmentedControl label="Time range" options={RANGES} value={range} onChange={setRange} variant="inset" size={28} />
