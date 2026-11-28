@@ -612,6 +612,11 @@ export const TELEMETRY_EVENTS = {
     question: 'When a language server is not installed, do people let oIDE install it (from the prompt or the server menu), or say No?',
     props: z.object({ choice: z.enum(['install', 'declined']), via: z.enum(['prompt', 'menu']) }),
   }),
+  artifact_created: def({
+    from: 'main',
+    question: 'Do people make artifacts in oIDE (New artifact › Create) more than they import them, which kinds, and do they keep them in the repo or personal?',
+    props: z.object({ kind: ArtifactKind, location: z.enum(['repo', 'app_data']) }),
+  }),
   artifact_imported: def({
     from: 'main',
     question:

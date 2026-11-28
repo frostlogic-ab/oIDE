@@ -157,7 +157,8 @@ describe('New artifact dialog', () => {
 
   const repo = () => screen.getByRole('radio', { name: /In the project's repo/ }) as HTMLInputElement;
   const personal = () => screen.getByRole('radio', { name: /Personal/ }) as HTMLInputElement;
-  const startFrom = (name: 'A link' | 'Files' | 'Blank') => fireEvent.click(screen.getByRole('radio', { name }));
+  /** Import is the secondary path: a quiet button under the create form, then a radio between sources. */
+  const importFrom = (name: 'A claude.ai link' | 'Files') => fireEvent.click(screen.queryByRole('button', { name }) ?? screen.getByRole('radio', { name }));
   const button = (name: string) => screen.getByRole('button', { name }) as HTMLButtonElement;
   const linkField = () => screen.getByRole('textbox', { name: 'Link' }) as HTMLInputElement;
   /** The primary button is disabled with its reason as its description. */
@@ -189,19 +190,31 @@ describe('New artifact dialog', () => {
     return { onCreated, ...utils };
   }
 
-  it('offers one "Start from" choice as a radio group with arrow keys', async () => {
+  it('opens on creating a new artifact, with importing as a secondary choice', async () => {
     await open();
-    const group = screen.getByRole('radiogroup', { name: 'Start from' });
-    expect(within(group).getAllByRole('radio').map((r) => r.textContent)).toEqual(['A link', 'Files', 'Blank']);
-    expect(within(group).getByRole('radio', { name: 'A link' }).getAttribute('aria-checked')).toBe('true');
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Title' })));
+    expect(screen.queryByRole('radiogroup', { name: 'Import from' })).toBeNull();
+    expect(screen.getByText('Already have one? Import it from')).toBeTruthy();
+    expect(button('Create')).toBeTruthy();
+
+    fireEvent.click(button('A claude.ai link'));
+    await waitFor(() => expect(document.activeElement).toBe(linkField()));
+    const group = screen.getByRole('radiogroup', { name: 'Import from' });
+    expect(within(group).getAllByRole('radio').map((r) => r.textContent)).toEqual(['A claude.ai link', 'Files']);
+    expect(within(group).getByRole('radio', { name: 'A claude.ai link' }).getAttribute('aria-checked')).toBe('true');
     fireEvent.keyDown(group, { key: 'ArrowRight' });
     expect(within(group).getByRole('radio', { name: 'Files' }).getAttribute('aria-checked')).toBe('true');
     expect(document.activeElement).toBe(within(group).getByRole('radio', { name: 'Files' }));
     expect(button('Choose files…')).toBeTruthy();
+
+    fireEvent.click(button('Create a new one instead'));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Title' })));
+    expect(screen.queryByRole('radiogroup', { name: 'Import from' })).toBeNull();
   });
 
   it('A link: checks the link live and starts an agent in the project, with no paste box or steps', async () => {
     const { onCreated } = await open();
+    importFrom('A claude.ai link');
     await waitFor(() => expect(document.activeElement).toBe(linkField()));
     expectReason('Retrieve', 'Paste a claude.ai link first.');
     expect(screen.getByText(/An agent opens the link with your Claude Code CLI and copies its files here/)).toBeTruthy();
@@ -225,6 +238,7 @@ describe('New artifact dialog', () => {
 
   it('A link: refuses other hosts, needs a project, and sends a chosen title and kind', async () => {
     const { onCreated } = await open({ defaultProjectId: undefined });
+    importFrom('A claude.ai link');
     fireEvent.change(linkField(), { target: { value: 'https://example.com/a' } });
     expect(screen.getByRole('alert').textContent).toBe('Only https links on claude.ai can be imported.');
     fireEvent.change(linkField(), { target: { value: url } });
@@ -240,14 +254,15 @@ describe('New artifact dialog', () => {
 
   it('A link: says to add a project when there is none', async () => {
     await open({ defaultProjectId: undefined, projects: [] });
+    importFrom('A claude.ai link');
     fireEvent.change(linkField(), { target: { value: url } });
     expectReason('Retrieve', 'Add a project first: the agent runs in one.');
   });
 
   it('Files: picks files, lists them, asks which page it opens on, and imports them with the link', async () => {
     const { onCreated } = await open();
-    startFrom('Files');
-    expectReason('Create', 'Choose or drop files first.');
+    importFrom('Files');
+    expectReason('Import', 'Choose or drop files first.');
     fireEvent.click(button('Choose files…'));
     expect(await screen.findByText('3 files')).toBeTruthy();
     expect(invoke).toHaveBeenCalledWith('dialog.pickArtifactFiles', { folder: false });
@@ -262,20 +277,20 @@ describe('New artifact dialog', () => {
     expect(screen.getByText('2 files')).toBeTruthy();
     const cameFrom = screen.getByRole('textbox', { name: 'Came from (optional)' });
     fireEvent.change(cameFrom, { target: { value: 'https://claude.ai/chat/0b6c3f2a-1111-4222-8333-444455556666' } });
-    expectReason('Create', 'Fix the link it came from, or clear it.');
+    expectReason('Import', 'Fix the link it came from, or clear it.');
     fireEvent.change(cameFrom, { target: { value: url } });
-    fireEvent.click(button('Create'));
+    fireEvent.click(button('Import'));
     await waitFor(() => expect(onCreated).toHaveBeenCalledWith(fromFiles));
     expect(invoke).toHaveBeenCalledWith('artifacts.importFiles', { filePaths: picked.slice(0, 2), entry: 'pricing.html', url, projectId: 'oide', location: 'app-data' });
   });
 
   it('Files: imports a whole folder', async () => {
     const { onCreated } = await open();
-    startFrom('Files');
+    importFrom('Files');
     fireEvent.click(button('Choose a folder…'));
     expect(await screen.findByText('A folder: every file in it, keeping its subfolders.')).toBeTruthy();
     expect(screen.queryByRole('combobox', { name: 'Opens on' })).toBeNull();
-    fireEvent.click(button('Create'));
+    fireEvent.click(button('Import'));
     await waitFor(() => expect(onCreated).toHaveBeenCalled());
     expect(invoke).toHaveBeenCalledWith('artifacts.importFiles', { filePaths: [], folderPath: 'C:\\Downloads\\site', projectId: 'oide', location: 'app-data' });
   });
@@ -290,12 +305,12 @@ describe('New artifact dialog', () => {
     }));
     const { onCreated } = await open();
     (window as { oide?: unknown }).oide = { ...bridge, attachDropped };
-    // A drop on the link choice switches to Files.
-    dropOn(linkField().closest('form')!, [new File(['x'], 'index.html'), new File(['y'], 'hero.png'), new File([''], 'shots')]);
+    // A drop on the create form switches to the Files import.
+    dropOn(screen.getByRole('textbox', { name: 'Title' }).closest('form')!, [new File(['x'], 'index.html'), new File(['y'], 'hero.png'), new File([''], 'shots')]);
     expect(await screen.findByText('2 files')).toBeTruthy();
     expect(screen.getByRole('radio', { name: 'Files' }).getAttribute('aria-checked')).toBe('true');
     expect(screen.getByRole('alert').textContent).toBe("shots: folders can't be dropped. Use Choose a folder… instead.");
-    fireEvent.click(button('Create'));
+    fireEvent.click(button('Import'));
     await waitFor(() => expect(onCreated).toHaveBeenCalledWith({ ...fromFiles, version: 2, fileCount: 4 }));
     expect(invoke).toHaveBeenCalledWith('artifacts.importFiles', { filePaths: ['C:\\Downloads\\index.html'], projectId: 'oide', location: 'app-data' });
     expect(invoke).toHaveBeenCalledWith('artifacts.writeFiles', { id: 'a-files', files: [{ path: 'hero.png', encoding: 'base64', data: 'iVBORw0K' }], baseVersion: 1, note: 'Added the dropped images' });
@@ -304,20 +319,19 @@ describe('New artifact dialog', () => {
   it('Files: dropped images alone need another file, and the dev build says to use Choose files', async () => {
     const attachDropped = vi.fn(async () => ({ attachments: [{ kind: 'image' as const, mediaType: 'image/png' as const, dataBase64: 'AAAA', name: 'a.png' }], rejected: [] }));
     await open();
-    startFrom('Files');
+    importFrom('Files');
     const zone = button('Choose files…').closest('form')!;
     dropOn(zone, [new File(['x'], 'a.png')]);
     expect((await screen.findByRole('alert')).textContent).toBe('Dropping files needs the desktop app. Use Choose files… instead.');
     (window as { oide?: unknown }).oide = { ...bridge, attachDropped };
     dropOn(zone, [new File(['x'], 'a.png')]);
     expect(await screen.findByText('1 file')).toBeTruthy();
-    expect(button('Create').disabled).toBe(true);
+    expect(button('Import').disabled).toBe(true);
     expect(screen.getByText(/doesn't give oIDE an image's file path/)).toBeTruthy();
   });
 
   it('Blank: needs a title, takes a kind, and creates it in the repo by default', async () => {
     const { onCreated } = await open();
-    startFrom('Blank');
     expectReason('Create', 'Give it a title first.');
     expect(repo().checked).toBe(true);
     fireEvent.change(screen.getByRole('textbox', { name: 'Title' }), { target: { value: 'Checkout flow' } });
@@ -331,21 +345,21 @@ describe('New artifact dialog', () => {
     const { NewArtifactDialog } = await import('./Dialogs');
     const props = { onClose: () => {}, projects, defaultProjectId: 'oide', onCreated: () => {} };
     const { rerender } = render(<NewArtifactDialog open {...props} />);
-    startFrom('Blank');
     expect(repo().checked).toBe(true);
     fireEvent.click(personal());
     expect(personal().checked).toBe(true);
+    importFrom('Files');
     rerender(<NewArtifactDialog open={false} {...props} />);
     rerender(<NewArtifactDialog open {...props} />);
-    // The "Start from" choice is remembered; where it lives starts again from the default.
+    // Each use opens on creating a new artifact, in the repo, whatever the last use picked.
     await waitFor(() => expect(repo().checked).toBe(true));
-    expect(screen.getByRole('radio', { name: 'Blank' }).getAttribute('aria-checked')).toBe('true');
+    expect(screen.queryByRole('radiogroup', { name: 'Import from' })).toBeNull();
+    expect(button('Create')).toBeTruthy();
   });
 
   it('defaults to the repo when a project is picked after "No project"', async () => {
     const { NewArtifactDialog } = await import('./Dialogs');
     render(<NewArtifactDialog open onClose={() => {}} projects={projects} onCreated={() => {}} />);
-    startFrom('Blank');
     expect(personal().checked).toBe(true);
     fireEvent.change(screen.getByRole('combobox', { name: 'Project' }), { target: { value: 'billing-api' } });
     expect(repo().checked).toBe(true);
@@ -356,7 +370,7 @@ describe('New artifact from files dropped on the grid', () => {
   const base = invoke.getMockImplementation()!;
   afterEach(() => invoke.mockImplementation(base));
 
-  it('opens the dialog on Files with the dropped files chosen', async () => {
+  it('opens the dialog on the Files import with the dropped files chosen', async () => {
     const attachDropped = vi.fn(async () => ({
       attachments: [
         { kind: 'file' as const, path: '/Users/you/Downloads/pricing.html', name: 'pricing.html', size: 10 },
@@ -376,7 +390,7 @@ describe('New artifact from files dropped on the grid', () => {
     const dialog = await screen.findByRole('dialog', { name: 'New artifact' }, slow);
     await waitFor(() => expect(within(dialog).getByRole('radio', { name: 'Files' }).getAttribute('aria-checked')).toBe('true'), slow);
     expect(await within(dialog).findByText('2 files', {}, slow)).toBeTruthy();
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Create' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Import' }));
     await waitFor(() => expect(invoke).toHaveBeenCalledWith('artifacts.importFiles', expect.objectContaining({ filePaths: ['/Users/you/Downloads/pricing.html', '/Users/you/Downloads/site.css'] })), slow);
     await waitFor(() => expect(useRouter.getState().route).toEqual({ screen: 'artifacts', params: { artifactId: 'a-new' } }), slow);
   });

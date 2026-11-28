@@ -1,15 +1,15 @@
 /**
- * New artifact (one dialog, three starting points; it ends with the new artifact selected) and the
- * Rename and Delete confirms.
+ * New artifact (one dialog; it ends with the new artifact selected) and the Rename and Delete confirms.
  *
- * Start from:
- * - A link: oIDE never downloads claude.ai content. `artifacts.importLink` creates the artifact with
+ * Artifacts are mostly made in oIDE, so the dialog opens on creating one (`artifacts.create`): a
+ * title, a kind, where it lives. Importing is the secondary path, behind "Import it from" at the
+ * bottom, with two sources:
+ * - A claude.ai link: oIDE never downloads claude.ai content. `artifacts.importLink` creates the artifact with
  *   no files yet and starts an agent (the user's own `claude` CLI, in the chosen project) that reads
  *   the link with its claude.ai tools and hands the files back (ADR 0014).
  * - Files: picked files or a folder (`dialog.pickArtifactFiles`) or dropped files, through
  *   `artifacts.importFiles`; dropped images (the drop bridge gives no path for them) are added with
- *   `artifacts.writeFiles` right after.
- * - Blank: `artifacts.create`.
+ *   `artifacts.writeFiles` right after. Files dropped on the dialog (or the grid) open the import.
  * The primary button stays disabled until the choice can go, with the reason beside it as its
  * `aria-describedby`.
  */
@@ -22,12 +22,13 @@ import { useFileDrop, type DropResult, type DroppedFiles, type DroppedImage } fr
 import { KIND_LABEL, baseName, entryCandidates, kindFromFiles, validateTitle } from './model';
 
 type Location = 'repo' | 'app-data';
+/** 'blank' is creating a new artifact in oIDE (the default); 'link' and 'files' are the imports. */
 export type StartFrom = 'link' | 'files' | 'blank';
+type ImportFrom = Exclude<StartFrom, 'blank'>;
 
-const START_OPTIONS: ReadonlyArray<{ value: StartFrom; label: string }> = [
-  { value: 'link', label: 'A link' },
+const IMPORT_OPTIONS: ReadonlyArray<{ value: ImportFrom; label: string }> = [
+  { value: 'link', label: 'A claude.ai link' },
   { value: 'files', label: 'Files' },
-  { value: 'blank', label: 'Blank' },
 ];
 const KIND_OPTIONS = (['design', 'doc', 'whiteboard', 'board'] as const).map((k) => ({ value: k, label: KIND_LABEL[k] }));
 /** A claude.ai link is never a kanban board (boards are oIDE's own, ADR 0022). */
@@ -104,7 +105,7 @@ export interface NewArtifactDialogProps {
 }
 
 export function NewArtifactDialog({ open, onClose, projects, defaultProjectId, onCreated, initialDrop }: NewArtifactDialogProps) {
-  const [from, setFrom] = useState<StartFrom>('link');
+  const [from, setFrom] = useState<StartFrom>('blank');
   const [url, setUrl] = useState('');
   const [urlTouched, setUrlTouched] = useState(false);
   const [cameFrom, setCameFrom] = useState('');
@@ -123,29 +124,36 @@ export function NewArtifactDialog({ open, onClose, projects, defaultProjectId, o
   const [busy, setBusy] = useState(false);
   /** The first field of the current choice (one stable ref, so switching choices doesn't move focus). */
   const firstField = useRef<HTMLElement | null>(null);
+  /** Set when the user moves between creating and importing: the button they pressed goes away. */
+  const focusFirst = useRef(false);
   const reasonId = useId();
   const listId = useId();
 
   const linkCheck = useLinkCheck(url, urlTouched);
   const cameFromCheck = useLinkCheck(cameFrom, cameFromTouched);
 
-  // Start each use from the current scope (the dialog stays mounted between uses). The last
-  // "Start from" choice is kept: someone making several blank docs doesn't pick it each time.
-  // A layout effect, so a drop opens straight on Files instead of flashing the last choice first.
+  // Start each use from the current scope (the dialog stays mounted between uses), on creating a
+  // new artifact: importing is the exception. A layout effect, so a drop opens straight on the
+  // Files import instead of flashing the create form first.
   useLayoutEffect(() => {
     if (!open) return;
     const p = defaultProjectId ?? '';
+    const start: StartFrom = initialDrop ? 'files' : 'blank';
+    setFrom(start);
     setProjectId(p);
     setLocationPicked(false);
-    setLocation(defaultLocation(initialDrop ? 'files' : from, p));
+    setLocation(defaultLocation(start, p));
     if (initialDrop) {
-      setFrom('files');
       setChosen((c) => withFiles(c, initialDrop.files, initialDrop.images));
       setProblems(initialDrop.problems);
     }
-    // Only opening (and a new drop) matters; `from` is read when it runs.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, defaultProjectId, initialDrop]);
+
+  useEffect(() => {
+    if (!focusFirst.current) return;
+    focusFirst.current = false;
+    firstField.current?.focus();
+  }, [from]);
 
   const reset = () => {
     setUrl('');
@@ -170,6 +178,12 @@ export function NewArtifactDialog({ open, onClose, projects, defaultProjectId, o
     setError(null);
     if (!locationPicked) setLocation(defaultLocation(f, projectId));
   };
+  /** Between creating and importing: focus moves to the first field of the other form. */
+  const changeMode = (f: StartFrom) => {
+    focusFirst.current = true;
+    switchTo(f);
+  };
+  const importing = from !== 'blank';
 
   // A stray click on the scrim only closes a pristine form; once anything is typed, chosen or
   // attached it would throw that away (Esc, the × and Cancel still close).
@@ -334,7 +348,9 @@ export function NewArtifactDialog({ open, onClose, projects, defaultProjectId, o
       open={open}
       onClose={close}
       title="New artifact"
-      description="A design, doc, whiteboard or kanban board that you and your agents can read and edit."
+      description={
+        importing ? 'Bring in a design, doc or whiteboard you already have, from claude.ai or from files.' : 'A design, doc, whiteboard or kanban board that you and your agents can read and edit.'
+      }
       width={560}
       showClose
       dismissOnScrim={pristine && !busy}
@@ -350,7 +366,7 @@ export function NewArtifactDialog({ open, onClose, projects, defaultProjectId, o
             Cancel
           </Button>
           <Button size={32} variant="primary" onClick={() => void submit()} disabled={busy || Boolean(reason)} aria-describedby={reason ? reasonId : undefined}>
-            {from === 'link' ? (busy ? 'Starting…' : 'Retrieve') : busy ? 'Creating…' : 'Create'}
+            {from === 'link' ? (busy ? 'Starting…' : 'Retrieve') : from === 'files' ? (busy ? 'Importing…' : 'Import') : busy ? 'Creating…' : 'Create'}
           </Button>
         </>
       }
@@ -368,12 +384,14 @@ export function NewArtifactDialog({ open, onClose, projects, defaultProjectId, o
             Drop the files to add them
           </div>
         )}
-        <div className="flex flex-col gap-2">
-          <span className="text-[12px] font-semibold text-ink-2" aria-hidden="true">
-            Start from
-          </span>
-          <SegmentedControl label="Start from" variant="inset" size={28} options={START_OPTIONS} value={from} onChange={switchTo} className="self-start" />
-        </div>
+        {importing && (
+          <div className="flex flex-col gap-2">
+            <span className="text-[12px] font-semibold text-ink-2" aria-hidden="true">
+              Import from
+            </span>
+            <SegmentedControl label="Import from" variant="inset" size={28} options={IMPORT_OPTIONS} value={from} onChange={switchTo} className="self-start" />
+          </div>
+        )}
 
         {from === 'link' && (
           <>
@@ -476,9 +494,36 @@ export function NewArtifactDialog({ open, onClose, projects, defaultProjectId, o
           hasProject={Boolean(projectId)}
         />
         {error && <ErrorLine>{error}</ErrorLine>}
+        <ModeSwitch importing={importing} disabled={busy} onChange={changeMode} />
         <button type="submit" hidden />
       </form>
     </Dialog>
+  );
+}
+
+/**
+ * The secondary path, at the bottom of the form: import from the create form, and the way back
+ * from an import. Quiet ghost buttons, so creating stays the obvious choice.
+ */
+function ModeSwitch({ importing, disabled, onChange }: { importing: boolean; disabled: boolean; onChange: (f: StartFrom) => void }) {
+  return (
+    <div className="flex items-center gap-1 flex-wrap border-t border-line-2 pt-3">
+      {importing ? (
+        <Button variant="ghost" size={28} icon="chevron-left" disabled={disabled} onClick={() => onChange('blank')} className="-ml-2.5">
+          Create a new one instead
+        </Button>
+      ) : (
+        <>
+          <span className="text-[12px] text-ink-3 mr-1">Already have one? Import it from</span>
+          <Button variant="ghost" size={28} icon="link" disabled={disabled} onClick={() => onChange('link')}>
+            A claude.ai link
+          </Button>
+          <Button variant="ghost" size={28} icon="file" disabled={disabled} onClick={() => onChange('files')}>
+            Files
+          </Button>
+        </>
+      )}
+    </div>
   );
 }
 
