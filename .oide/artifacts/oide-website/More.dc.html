@@ -36,7 +36,7 @@ body{margin:0}
           <span class="yours-tag">Your side: sign-in and tokens stay here</span>
           <div class="node"><span class="who">Your <code>claude</code> CLI</span><b>Does the work</b><p>The official CLI, unmodified, with its own permission modes, hooks and settings.</p></div>
           <div class="link">your sign-in</div>
-          <div class="node"><span class="who">Anthropic</span><b>Your Claude plan</b><p>Usage counts against your account the same way it does in a terminal.</p></div>
+          <div class="node"><span class="who">Anthropic</span><b>Your Claude plans</b><p>Usage counts against the subscription each agent runs on, the same way it does in a terminal.</p></div>
         </div>
       </div>
       <ul class="facts">
@@ -99,7 +99,7 @@ body{margin:0}
           <p class="os-req">Ubuntu 22.04, Fedora 39 or newer.</p>
         </div>
       </div>
-      <p class="need"><i aria-hidden="true"></i><span><b>You also need Claude Code.</b> oIDE uses the Claude Code CLI that you install and sign in to yourself, with a Claude Pro or Max plan or your own API key. On first launch oIDE looks for it and points you to Anthropic's install guide if it is missing. <a href="#open">Getting started</a></span></p>
+      <p class="need"><i aria-hidden="true"></i><span><b>You also need Claude Code.</b> oIDE uses the Claude Code CLI that you install and sign in to yourself, with a Claude Pro or Max plan or your own API key. Have more than one subscription? oIDE can use them side by side. On first launch oIDE looks for it and points you to Anthropic's install guide if it is missing. <a href="#open">Getting started</a></span></p>
     </div>
   </section>
 
@@ -124,8 +124,9 @@ body{margin:0}
     <div class="wrap faq-grid">
       <div class="sec-head"><span class="label"><i></i>FAQ</span><h2>Questions people ask first</h2></div>
       <div class="faq">
-        <details open="open"><summary>What is a Developer Cowork?</summary><p>It is our name for a workspace that you share with coding agents. An AI code editor helps you write code. oIDE also holds the work around the code: the designs and docs your agents work from, the sessions that do the work, and the review before anything merges.</p></details>
-        <details><summary>Is the backlog available yet?</summary><p>Not yet. The shared backlog and PM agents are in development. Today you plan with artifacts: write a doc or a design, then give it to an agent as its spec. The release notes will say when the backlog lands.</p></details>
+        <details open="open"><summary>What is a Developer Cowork?</summary><p>It is our name for a workspace that you share with coding agents. An AI code editor helps you write code. oIDE also holds the work around the code: the boards, designs and docs your agents work from, the sessions that do the work, and the review before anything merges.</p></details>
+        <details><summary>What is a board?</summary><p>A board is the project backlog as an oIDE artifact. You and your agents add items, link the design or doc behind each one and keep them in order. When an item is ready, start an agent on it with the item and its spec as the goal.</p></details>
+        <details><summary>Can I use more than one Claude subscription?</summary><p>Yes. oIDE can use several Claude subscriptions at the same time. When you spawn an agent, you choose which subscription it runs on, and its usage counts against that one.</p></details>
         <details><summary>Do I need an Anthropic API key?</summary><p>No. oIDE runs the Claude Code CLI you already use, so it works with whatever that CLI is signed in to: a Claude Pro or Max plan, or an API key if you prefer one. Usage counts against that account the same way it does in your terminal.</p></details>
         <details><summary>Can oIDE see my credentials?</summary><p>No. You sign in through Anthropic's own flow in the CLI. oIDE starts the CLI and reads its event stream. It does not touch tokens and it does not modify the CLI.</p></details>
         <details><summary>Is oIDE made by Anthropic?</summary><p>No. oIDE is an independent open-source project that works with Claude Code. It is not affiliated with or endorsed by Anthropic.</p></details>

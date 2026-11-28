@@ -82,5 +82,12 @@
     "author": "user",
     "note": "Opens on Main.dc.html",
     "entry": "Main.dc.html"
+  },
+  {
+    "version": 13,
+    "ts": 1795873356002,
+    "author": "agent:agt-cb19fd4e-ca80-471d-98f3-bb45630437c1",
+    "note": "Boards are live; multiple Claude subscriptions per agent",
+    "entry": "Main.dc.html"
   }
 ]
