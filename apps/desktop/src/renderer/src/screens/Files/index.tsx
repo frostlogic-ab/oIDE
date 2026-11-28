@@ -27,7 +27,8 @@ import { joinPath, openFileDialog, tabId, useFiles, type FileTab } from './files
 import { ensureInstallPrompts, installLanguageServer } from './lspInstall';
 import { LspStatusControl } from './LspStatus';
 import { docKey, ensureLspEvents, useLsp } from './lspStore';
-import { isMarkdownPath, type MarkdownView } from './markdownLinks';
+import { isRasterImagePath } from './imageFiles';
+import { previewKindOf, type MarkdownView } from './markdownLinks';
 import { SearchPanel, type SearchCheckout } from './SearchPanel';
 import { useSearch } from './searchStore';
 import { TreePanel, type Marker, type ProjectTreeInfo } from './TreePanel';
@@ -76,10 +77,10 @@ export default function FilesScreen() {
   const params = useMemo<{ root?: string; path?: string; line?: number }>(() => (route.screen === 'files' ? route.params : {}), [route]);
   const applied = useRef<string>('');
   const [reveal, setRevealState] = useState<EditorPaneProps['reveal']>();
-  // Jumping to a line of a Markdown file shows its source (beside the preview).
+  // Jumping to a line of a Markdown or SVG file shows its source (beside the preview).
   const setReveal = useCallback((r: EditorPaneProps['reveal']) => {
     setRevealState(r);
-    if (r && isMarkdownPath(r.tabId.slice(r.tabId.indexOf('::') + 2))) useFiles.getState().setMdView(r.tabId, 'edit');
+    if (r && previewKindOf(r.tabId.slice(r.tabId.indexOf('::') + 2))) useFiles.getState().setMdView(r.tabId, 'edit');
   }, []);
   useEffect(() => {
     const key = JSON.stringify(params);
@@ -227,14 +228,18 @@ export default function FilesScreen() {
   useCheckoutChanges(active && !active.external ? [{ projectId: active.projectId, root: active.root }] : []);
   const activeChanges = useChanges((st) => (active ? st.byRoot[active.root] : undefined));
   const change = active ? activeChanges?.byPath.get(active.path) : undefined;
-  const diffView: DiffView = active ? effectiveDiffView(files.diffView[active.id], files.diffLayout, change) : 'off';
-  const canDiff = Boolean(active && effectiveDiffView(undefined, files.diffLayout, change) !== 'off');
+  // A raster image has no text to compare: it always opens in the image viewer.
+  const raster = Boolean(active && isRasterImagePath(active.path));
+  const diffView: DiffView = active && !raster ? effectiveDiffView(files.diffView[active.id], files.diffLayout, change) : 'off';
+  const canDiff = Boolean(active && !raster && effectiveDiffView(undefined, files.diffLayout, change) !== 'off');
   const pickDiffView = (view: DiffView) => {
     if (!active || view === diffView) return;
     files.setDiffView(active.id, view);
     trackDiffView(view);
   };
-  const markdown = active && isMarkdownPath(active.path) ? (files.mdView[active.id] ?? 'preview') : undefined;
+  // Markdown and SVG open on their rendered view ("markdown" names the view state of both).
+  const previewKind = active ? previewKindOf(active.path) : undefined;
+  const markdown = active && previewKind ? (files.mdView[active.id] ?? 'preview') : undefined;
   // While the changes show, the Markdown view buttons are not pressed; picking one leaves the changes.
   const mdView: MarkdownView | undefined = diffView === 'off' ? markdown : undefined;
   const toggleMdView = (target: EventTarget | null) => {
@@ -244,7 +249,7 @@ export default function FilesScreen() {
     const next = diffView !== 'off' ? markdown : markdown === 'preview' ? 'edit' : 'preview';
     if (diffView !== 'off') pickDiffView('off');
     files.setMdView(active.id, next);
-    trackMarkdownView(next, 'shortcut');
+    trackMarkdownView(next, 'shortcut', previewKind);
   };
   useKeymapScope('files', { 'files.search': () => showSearch(), 'files.terminal': toggleTerminal, 'files.togglePreview': (e) => toggleMdView(e.target) });
   const previewKey = keymap.label('files.togglePreview');
@@ -494,11 +499,11 @@ export default function FilesScreen() {
               </div>
             )}
             {markdown && (
-              <div role="group" aria-label="Markdown view" className="flex items-center gap-0.5 p-[2px] rounded-md border border-line-2 bg-card shrink-0">
+              <div role="group" aria-label={previewKind === 'svg' ? 'SVG view' : 'Markdown view'} className="flex items-center gap-0.5 p-[2px] rounded-md border border-line-2 bg-card shrink-0">
                 {(
                   [
-                    { view: 'preview', label: 'Preview', icon: 'eye', title: 'Show the rendered page' },
-                    { view: 'edit', label: 'Edit', icon: 'pencil', title: 'Edit the source beside the rendered page' },
+                    { view: 'preview', label: 'Preview', icon: 'eye', title: previewKind === 'svg' ? 'Show the image' : 'Show the rendered page' },
+                    { view: 'edit', label: 'Edit', icon: 'pencil', title: previewKind === 'svg' ? 'Edit the source beside the image' : 'Edit the source beside the rendered page' },
                   ] as const
                 ).map((o) => (
                   <button
@@ -511,7 +516,7 @@ export default function FilesScreen() {
                       if (mdView === o.view) return;
                       if (diffView !== 'off') pickDiffView('off');
                       files.setMdView(active.id, o.view);
-                      trackMarkdownView(o.view, 'button');
+                      trackMarkdownView(o.view, 'button', previewKind);
                     }}
                     className={`inline-flex items-center gap-1.5 h-6 px-2 rounded-sm border-0 text-[11.5px] cursor-pointer ${mdView === o.view ? 'bg-selected text-ink' : 'bg-transparent text-ink-3 hover:text-ink-2'}`}
                   >
@@ -526,8 +531,8 @@ export default function FilesScreen() {
                 <LspStatusControl status={lspStatus} problems={problems} onNextProblem={() => actionsRef.current?.nextProblem()} onRestart={restartLsp} onInstall={installLsp} />
                 {status.readOnly && <span>Read only</span>}
                 <span className="font-mono">
-                  {mdView !== 'preview' && `Ln ${status.line}, Col ${status.column}`}
-                  {status.language ? `${mdView !== 'preview' ? ' · ' : ''}${active.path.endsWith('.json') ? 'JSON' : status.language}` : ''}
+                  {mdView !== 'preview' && !status.image && `Ln ${status.line}, Col ${status.column}`}
+                  {status.language ? `${mdView !== 'preview' && !status.image ? ' · ' : ''}${active.path.endsWith('.json') ? 'JSON' : status.language}` : ''}
                 </span>
                 {diffView !== 'off' && status.against && (
                   <span title={status.against === 'head' ? 'Uncommitted changes, against the last commit' : 'Everything this branch changed, against where it left its base branch'}>

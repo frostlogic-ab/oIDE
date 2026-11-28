@@ -565,7 +565,30 @@ export const TELEMETRY_EVENTS = {
   files_markdown_view: def({
     from: 'renderer',
     question: 'Do people read Markdown files in the Files preview or switch to editing them beside it, and with the button or the shortcut?',
-    props: z.object({ view: z.enum(['preview', 'edit']), via: z.enum(['button', 'shortcut']) }),
+    props: z.object({
+      view: z.enum(['preview', 'edit']),
+      via: z.enum(['button', 'shortcut']),
+      /** Which kind of previewed file (absent before SVG previews existed: Markdown). */
+      file: z.enum(['markdown', 'svg']).optional(),
+    }),
+  }),
+  files_image_opened: def({
+    from: 'renderer',
+    question: 'Do people open images in the Files viewer, and which formats?',
+    props: z.object({ format: z.enum(['png', 'jpeg', 'gif', 'webp', 'avif', 'bmp', 'ico', 'svg']) }),
+  }),
+  files_image_edited: def({
+    from: 'renderer',
+    question: 'Are the Files image tools used (crop, resize, convert, optimize for web), to which format, and do people save a copy or replace the original?',
+    props: z.object({
+      source: z.enum(['raster', 'svg']),
+      format: z.enum(['png', 'jpeg', 'webp', 'ico']),
+      cropped: z.boolean(),
+      resized: z.boolean(),
+      converted: z.boolean(),
+      optimized: z.boolean(),
+      target: z.enum(['copy', 'replace']),
+    }),
   }),
   files_diff_view: def({
     from: 'renderer',
@@ -616,6 +639,11 @@ export const TELEMETRY_EVENTS = {
     from: 'renderer',
     question: 'When a language server is not installed, do people let oIDE install it (from the prompt or the server menu), or say No?',
     props: z.object({ choice: z.enum(['install', 'declined']), via: z.enum(['prompt', 'menu']) }),
+  }),
+  artifact_created: def({
+    from: 'main',
+    question: 'Do people make artifacts in oIDE (New artifact › Create) more than they import them, which kinds, and do they keep them in the repo or personal?',
+    props: z.object({ kind: ArtifactKind, location: z.enum(['repo', 'app_data']) }),
   }),
   artifact_imported: def({
     from: 'main',

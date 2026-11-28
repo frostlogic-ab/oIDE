@@ -102,7 +102,9 @@ The renderer queues the requests (`useFiles.outside`) and switches to [Files](sc
 A `file` root matches **only that exact file** (`AllowedRoots.resolve`: the candidate's real path
 equals the real path stored when it was opened, which is never resolved again, so a file later
 swapped for a symlink leads nowhere else), never a path under it, its folder or a neighbour. Only
-`files.read` and `files.write` (and `shell.revealPath`, which takes any root) accept it: `files.tree`,
+`files.read`, `files.write`, `files.readImage`, `files.writeImage` with `overwrite` (the image tools
+replacing it in place; saving a new file beside it is refused) and `shell.revealPath` (which takes any
+root) accept it: `files.tree`,
 create, rename, copy, delete, search, changes and history refuse it (`forbidden_path`). A loose file is
 added only by main, from the OS or the native picker; no renderer command can add one. File roots last
 until oIDE quits. The `.git` refusal of `files.*` is measured from the registered checkout root, so a

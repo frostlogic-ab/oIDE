@@ -327,6 +327,14 @@ export class TelemetryObservers {
         this.sink.track('project_added', { method, ...(name === 'projects.clone' ? { source: source === 'github' ? 'github' : 'url' } : {}) });
         return;
       }
+      case 'artifacts.create': {
+        // Never the title: the kind and where it lives only.
+        const out = output as { kind?: unknown; location?: unknown };
+        const kind = out.kind;
+        if (kind !== 'design' && kind !== 'doc' && kind !== 'whiteboard' && kind !== 'board') return;
+        this.sink.track('artifact_created', { kind, location: out.location === 'repo' ? 'repo' : 'app_data' });
+        return;
+      }
       case 'artifacts.import': {
         // Never the link, title or content: how it came in, the kind and the format only.
         const i = input as { url?: string; content?: string; filePath?: string };

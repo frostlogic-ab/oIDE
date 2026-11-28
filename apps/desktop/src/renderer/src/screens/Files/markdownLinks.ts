@@ -2,6 +2,7 @@
  * Pure helpers for the Markdown preview of the Files editor: which files get it, and where a link in
  * a rendered file goes. Paths are relative to the checkout root with `/` separators.
  */
+import { isSvgPath } from './imageFiles';
 import { parentDir } from './treeOps';
 
 /** How a Markdown tab shows: the rendered page alone, or the source and the page side by side. */
@@ -12,6 +13,10 @@ const MARKDOWN_EXT = /\.(md|markdown|mdown|mkd|mkdn)$/i;
 
 /** True for files the editor opens in the Markdown preview by default. */
 export const isMarkdownPath = (path: string): boolean => MARKDOWN_EXT.test(path);
+
+/** Files with a rendered view (Preview, or Edit beside it): Markdown pages and SVG images. */
+export type PreviewKind = 'markdown' | 'svg';
+export const previewKindOf = (path: string): PreviewKind | undefined => (isMarkdownPath(path) ? 'markdown' : isSvgPath(path) ? 'svg' : undefined);
 
 export type MarkdownLink =
   /** An https link: the system browser. */

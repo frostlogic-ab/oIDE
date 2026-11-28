@@ -82,6 +82,24 @@ describe('files opened from outside the app', () => {
     expect(await h.fails('files.read', { root: req!.root, path: 'config' })).toBe('forbidden_path');
   });
 
+  it('shows a loose image and lets the image tools replace it, but never save a new file beside it', async () => {
+    const loose = realpathSync.native(tempDir('oide-int-img-'));
+    dirs.push(loose);
+    // The smallest PNG: signature, IHDR, IDAT, IEND (1×1).
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+    writeFileSync(join(loose, 'logo.png'), png);
+    writeFileSync(join(loose, 'other.png'), png);
+    const h = await harness();
+    await h.services.openFiles.resolve([join(loose, 'logo.png')], 'shell');
+    expect(await h.call('files.readImage', { root: loose, path: 'logo.png' })).toEqual({ base64: png.toString('base64'), size: png.length });
+    expect(await h.fails('files.readImage', { root: loose, path: 'other.png' })).toBe('forbidden_path');
+    const base64 = png.toString('base64');
+    expect(await h.call('files.writeImage', { root: loose, path: 'logo.png', base64, overwrite: true })).toEqual({ path: 'logo.png' });
+    expect(await h.fails('files.writeImage', { root: loose, path: 'logo-edited.png', base64 })).toBe('forbidden_path');
+    expect(await h.fails('files.writeImage', { root: loose, path: 'other.png', base64, overwrite: true })).toBe('forbidden_path');
+    expect(await h.fails('files.writeImage', { root: loose, path: 'logo.png', base64: Buffer.from('not a png').toString('base64'), overwrite: true })).toBe('invalid_input');
+  });
+
   it('Files › Open file… resolves the picked files the same way', async () => {
     const loose = realpathSync.native(tempDir('oide-int-pick-'));
     dirs.push(loose);

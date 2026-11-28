@@ -187,7 +187,8 @@ Like the VS Code explorer's git decorations, each shown checkout marks what it c
   scroll. Themed from the tokens (editor ground, soft `#9AA3AE` slider, accent selection, amber find
   matches). Diff editors and artifact source editors keep `BASE_OPTIONS`' minimap off.
 - At most one live editor; one model per tab with saved view state; models of closed tabs are disposed.
-- Ctrl/Cmd+S or Save → `files.write`. Files over 5 MB open read only; binary files show a notice.
+- Ctrl/Cmd+S or Save → `files.write`. Files over 5 MB open read only; binary files other than
+  images show a notice.
 - Cut / Copy / Paste work from the keyboard and Monaco's context menu (Paste reads the system
   clipboard, which main allows for the app page only; see [security](security.md)).
 - The context menu is an opaque card (`menu.*` colours in `oide-dark`: `#15181D` card, `#343A44`
@@ -216,6 +217,35 @@ Like the VS Code explorer's git decorations, each shown checkout marks what it c
   slug, a relative or `/`-rooted link opens that file of the same checkout in a tab (links that climb
   out of the checkout and other schemes do nothing). Relative images do not load (the page has no
   file URL).
+- SVG preview (`ImageViewer.tsx`, `imageFiles.ts`): `.svg` files work like Markdown: they open on the
+  rendered image, **Edit** shows the Monaco source beside the live image (redrawn 150 ms after the
+  last keystroke), the status bar group is "SVG view", Ctrl/Cmd+Shift+V toggles, a jump to a line
+  switches to Edit, and a changed SVG opens on its changes. The image is drawn through `<img>` from a
+  `data:image/svg+xml` URL, never inlined into the page, so its scripts and event handlers never run
+  and it loads nothing from the network. A broken SVG shows a note in place of the image.
+- Image viewer (`ImageViewer.tsx`): png, jpg/jpeg, gif, webp, avif, bmp and ico tabs have no model;
+  `files.readImage { root, path }` returns the bytes as base64 (image extensions only, path guard, at
+  most `MAX_IMAGE_BYTES` = 25 MB) and the viewer shows them as a `data:` URL on a checkerboard
+  (`.oide-checker`, `ImageViewer.css`) with the file name, pixel size and weight. **Fit** (never
+  enlarges), **100%**, zoom out / in (10%-1600%, also Ctrl/Cmd + wheel); 200% and up draws pixels
+  crisp. Raster images never open on their changes (no text to compare). Discard changes reloads the
+  image.
+- Image tools (**Edit image**, a 272px panel beside the viewer; also for SVG previews): **Crop**
+  (drag on the image to pick the part to keep, drag inside to move, a corner handle to resize; X / Y /
+  W / H fields; aspect ratio Free, 1:1, 4:3, 3:2, 16:9, 9:16), **Resize** (width / height, Keep aspect
+  ratio, 25-100% presets), **Format** (PNG, JPEG, WebP, ICO; quality for JPEG / WebP; ICO is capped at
+  256 × 256 and wraps a PNG), **Optimize for web** (WebP at 80%, at most 1920 px on the long side).
+  The Result line shows the output size and weight against the original (encoded 350 ms after the
+  last change). Encoding is a canvas in the renderer (`imageEncode.ts`): large reductions halve step
+  by step, JPEG gets a white ground, re-encoding drops metadata (EXIF, GPS), an SVG is rasterised at
+  the output's scale so it stays sharp. **Save copy** writes `<name>-edited.<ext>` (or `<name>.<ext>`
+  when the format changes; editable, a path in the checkout) and opens it; **Replace original**
+  (same format, raster only, asks once more) overwrites the file and reloads it.
+  `files.writeImage { root, path, base64, overwrite }` (main, `services/image-files.ts`): project or
+  worktree only, never inside `.git`, extension png / jpg / jpeg / webp / ico, strict base64 whose
+  magic bytes match the extension, refuses an existing path unless `overwrite`, and never writes
+  through a symlink. Telemetry: `files_image_opened { format }` once per tab, `files_image_edited`
+  on a save.
 - Changes view (`diffView.ts`, `EditorPane.tsx`): a file the tree colours as modified, renamed or
   conflicted (`useChanges` for the tab's checkout, kept loaded by the screen even when the tree shows
   another checkout) opens on its changes in Monaco's diff editor, against the same version as the
@@ -436,11 +466,18 @@ click and ←/→, opening another project, switching to a worktree checkout; to
 Expand loaded / Expand to depth, the per-project menu (absent with one project in scope), `*` and `-`,
 Reveal active file, quick-open requests; the Markdown view toggle (preview by default, button and
 Ctrl+Shift+V, forgotten on close, Edit when jumping to a line, linked files open; no toggle for other
-files); the Changes view (changed files open unified, Split / File per tab, the last layout for the
+files; an SVG opens on its image with "SVG view", a raster image has no toggle or Changes view); the Changes view (changed files open unified, Split / File per tab, the last layout for the
 next changed file, none for unchanged files, Markdown leaves it through Preview); search (sections, highlight, regex error, open at a match)
 and replace (one match through the preview, stale refusal after an outside change); `visibleRows` /
 `ancestorDirs` model. `markdownLinks.test.ts` (Markdown extensions, link resolution, checkout
 escape, heading slugs) and `MarkdownPreview.test.tsx` (sanitising, task boxes, link routing).
+`ImageViewer.test.tsx` (raster image read and size, zoom, resize with the aspect kept, Save copy, a
+taken name refused, Replace original confirmation; Optimize for web and the ICO cap; numeric crop with
+an aspect ratio; SVG drawn through `<img>` with no inline script, viewBox-only default size),
+`imageFiles.test.ts` (extensions, data URLs, crop / fit maths, output names, the ICO container,
+base64), `main/services/image-files.test.ts` (readable / writable extensions, magic bytes, strict
+base64), `test/integration/files-images.test.ts` (IPC: read and write through the path guard, image
+extensions only, mismatched bytes, conflicts, overwrite, no write through a symlink).
 `packages/protocol/src/search.test.ts` (ranking, regex, replace, globs),
 `apps/desktop/src/main/services/file-search.test.ts` (index, 100k-path query, git grep argument
 safety, regex vs text, untracked / ignored / binary, cap, cancel, non-git scan, replace safety),

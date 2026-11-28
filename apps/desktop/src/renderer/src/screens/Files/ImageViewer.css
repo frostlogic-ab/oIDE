@@ -1,0 +1,19 @@
+/* Files image viewer (ImageViewer.tsx): a checkerboard behind the image shows its transparency. */
+.oide-checker {
+  background-color: #15181d;
+  background-image:
+    linear-gradient(45deg, #1e2430 25%, transparent 25%),
+    linear-gradient(-45deg, #1e2430 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #1e2430 75%),
+    linear-gradient(-45deg, transparent 75%, #1e2430 75%);
+  background-size: 16px 16px;
+  background-position:
+    0 0,
+    0 8px,
+    8px -8px,
+    -8px 0;
+  box-shadow: 0 0 0 1px #262b33;
+}
+.oide-image-quality {
+  accent-color: var(--color-accent);
+}
