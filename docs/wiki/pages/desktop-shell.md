@@ -98,7 +98,9 @@ returned real path for the actual file operation.
 Every command in the contract has a handler (see "Services and handlers" below);
 `shell.openExternal` (https + allow-list) and `shell.revealPath` (allowed roots only) are the
 Electron-only ones, in `handlers/shell.ts`. `TerminalService` coalesces pty output per ~8 ms into `terminal.data` and emits
-`terminal.exit`; it is also the place for the sign-in terminal (`create({ cwd, command: 'claude' })`).
+`terminal.exit`; it is also the place for the sign-in terminal (`create({ cwd, command: 'claude' })`),
+which the renderer's sign-in dialog (`components/terminal/SignInDialog.tsx`, `useTerminals` group
+`signin`) starts and draws like any other terminal.
 
 ### Services and handlers (main-process wiring)
 
@@ -169,7 +171,8 @@ Behaviour worth knowing:
   worktree. Details: [screen-focus](screen-focus.md#attachments).
 - `settings.saveCustomModel({ apiKey })` stores the key in the secret store; `settings.get` reports
   `hasKey` only. `settings.testCustomModel` refuses Anthropic hosts.
-- `cli.openSignIn` opens a terminal (in userData) running the detected `claude`.
+- `cli.openSignIn { cols?, rows? }` opens a terminal (in userData) running the detected `claude`;
+  only the sign-in dialog's xterm calls it, so the pty always has a view.
 
 **Events**: `agents.summary` / `agents.removed` / `agents.batch` (supervisor + sink), `projects.changed`,
 `git.changed { projectId }` (watchers,
@@ -228,7 +231,7 @@ commands reject with `[not_implemented]` exactly like main.
 | `useProjects` | `list`, `loaded` | `load`, `open(path?)`, `remove`; `projectName(list, id)` |
 | `useScope` | `scope` (`'all'` or project id) | `load`, `setScope` (saves via `scope.set`; per window, not broadcast; back to `all` when the project is removed) |
 | `useSettings` | `settings` (null until loaded) | `load`, `update(patch)`; `useSetting(select, fallback)`; applies the accent colour |
-| `useCli` | `info`, `detected`, `usage` | `detect`, `refreshUsage` (on agent/project events, see below), `openSignIn`; `cliHealth(info)` |
+| `useCli` | `info`, `detected`, `usage` | `detect`, `refreshUsage` (on agent/project events, see below); `cliHealth(info)` |
 | `useUi` | `toasts`, `commandBar`, `headerSlots` | `pushToast` / `toast(msg, level)`, `dismissToast`, `holdToast` / `releaseToast`, `retireStaleToasts(byId)`, `openCommandBar(mode?)`, `closeCommandBar` |
 
 `lib/boot.ts` subscribes every store to its events (`agents.*`, `projects.changed`,

@@ -4,6 +4,7 @@ import { Button, Dialog, cn } from '@oide/ui';
 import { ipcErrorMessage } from '../../lib/bridge';
 import { useAccounts } from '../../stores/accounts';
 import { useCli } from '../../stores/cli';
+import { useTerminals } from '../../stores/terminals';
 import { toast } from '../../stores/ui';
 import { Rd, inpSm, outlineBtn, savePatch } from './ui';
 
@@ -25,13 +26,9 @@ export function AccountsList({ settings }: { settings: Settings }) {
   const spawnDefault = spawnDefaultAccount(accounts);
   const byKey = new Map(usage.map((u) => [u.accountId, u]));
 
-  const signIn = async (id: AccountKey) => {
-    try {
-      await useAccounts.getState().openSignIn(id);
-      toast('A terminal running claude opened. Sign in there; oIDE never sees your credentials.', 'info');
-    } catch (err) {
-      toast(`Could not open the sign-in terminal: ${ipcErrorMessage(err)}`, 'error');
-    }
+  // Opens the sign-in dialog (components/terminal/SignInDialog.tsx), which starts `claude` for this account.
+  const signIn = (id: AccountKey, label = accountLabel(accounts, id)) => {
+    useTerminals.getState().openSignIn(id, label);
   };
   const remove = async (id: string, label: string) => {
     setConfirmRemove(null);
@@ -77,7 +74,7 @@ export function AccountsList({ settings }: { settings: Settings }) {
                 />
                 Default for new agents
               </label>
-              <button type="button" className={smallBtn} onClick={() => void signIn(key)} aria-label={`Sign in to ${label}`}>
+              <button type="button" className={smallBtn} onClick={() => signIn(key)} aria-label={`Sign in to ${label}`}>
                 {signedIn === 'yes' ? 'Sign in again' : 'Sign in'}
               </button>
               {key !== DEFAULT_ACCOUNT && (
@@ -89,7 +86,7 @@ export function AccountsList({ settings }: { settings: Settings }) {
           );
         })}
       </ul>
-      {adding && <AddAccountForm onClose={() => setAdding(false)} onAdded={(id) => void signIn(id)} />}
+      {adding && <AddAccountForm onClose={() => setAdding(false)} onAdded={(id, label) => signIn(id, label)} />}
 
       <Dialog
         open={Boolean(confirmRemove)}
@@ -151,7 +148,7 @@ function LabelInput({ value, accountKey }: { value: string; accountKey: AccountK
   );
 }
 
-function AddAccountForm({ onClose, onAdded }: { onClose: () => void; onAdded: (id: AccountKey) => void }) {
+function AddAccountForm({ onClose, onAdded }: { onClose: () => void; onAdded: (id: AccountKey, label: string) => void }) {
   const [label, setLabel] = useState('');
   const [busy, setBusy] = useState(false);
   const submit = async () => {
@@ -161,7 +158,8 @@ function AddAccountForm({ onClose, onAdded }: { onClose: () => void; onAdded: (i
     try {
       const a = await useAccounts.getState().add(v);
       onClose();
-      onAdded(a.id);
+      // The settings broadcast may not have reached this list yet: pass the name along.
+      onAdded(a.id, a.label);
     } catch (err) {
       toast(`Could not add the account: ${ipcErrorMessage(err)}`, 'error');
     } finally {

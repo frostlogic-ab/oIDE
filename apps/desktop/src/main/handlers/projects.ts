@@ -38,7 +38,9 @@ export function registerProjectHandlers(router: IpcRouter, s: Services, _ctx: Ma
 export function registerCliHandlers(router: IpcRouter, s: Services, ctx: MainContext): void {
   router.register('cli.detect', () => s.cli.detect());
   // Sign-in only through Anthropic's own flow: a terminal running the user's `claude`.
-  router.register('cli.openSignIn', async () => s.platform.terminals.create({ cwd: ctx.userDataDir, command: signInCommand(await s.cli.ensure(), ctx.platform) }));
+  router.register('cli.openSignIn', async (size) =>
+    s.platform.terminals.create({ cwd: ctx.userDataDir, command: signInCommand(await s.cli.ensure(), ctx.platform), cols: size?.cols, rows: size?.rows }),
+  );
 }
 
 /** The user's `claude`, quoted for their shell (PowerShell on Windows, a POSIX shell elsewhere); no other input. */
@@ -60,9 +62,9 @@ export function registerAccountHandlers(router: IpcRouter, s: Services, ctx: Mai
   });
   // Same flow as cli.openSignIn, with the account's CLAUDE_CONFIG_DIR. oIDE never reads what the
   // CLI writes in that folder.
-  router.register('accounts.openSignIn', async ({ id }) => {
+  router.register('accounts.openSignIn', async ({ id, cols, rows }) => {
     const env = s.accounts.signInEnv(id);
-    return s.platform.terminals.create({ cwd: ctx.userDataDir, command: signInCommand(await s.cli.ensure(), ctx.platform), env });
+    return s.platform.terminals.create({ cwd: ctx.userDataDir, command: signInCommand(await s.cli.ensure(), ctx.platform), cols, rows, env });
   });
   router.register('accounts.usage', () => s.accounts.snapshot());
 }

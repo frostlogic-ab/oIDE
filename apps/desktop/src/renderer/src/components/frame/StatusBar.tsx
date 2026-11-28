@@ -3,13 +3,12 @@ import { StatusDot, Tooltip } from '@oide/ui';
 import { cliHealth, useCli } from '../../stores/cli';
 import { countAgents, useAgents } from '../../stores/agents';
 import { useProjects } from '../../stores/projects';
-import { toast } from '../../stores/ui';
 import { navigate } from '../../stores/router';
-import { ipcErrorMessage } from '../../lib/bridge';
 import { formatResetTime, formatTokens, plural } from '../../lib/format';
 import { PlanUsageMeter, latestPlanUsage } from './PlanUsage';
 import { AccountsUsage } from './AccountsUsage';
 import { useAccounts } from '../../stores/accounts';
+import { useTerminals } from '../../stores/terminals';
 import { useSettings } from '../../stores/settings';
 
 /**
@@ -82,12 +81,12 @@ export function StatusBar() {
 }
 
 function CliStatus({ health, version }: { health: ReturnType<typeof cliHealth>; version?: string }) {
-  const openSignIn = useCli((s) => s.openSignIn);
+  const openSignIn = useTerminals((s) => s.openSignIn);
   if (health === 'sign-in') {
     return (
       <button
         type="button"
-        onClick={() => openSignIn().catch((err: unknown) => toast(ipcErrorMessage(err), 'error'))}
+        onClick={() => openSignIn()}
         className="flex items-center gap-1.5 shrink-0 border-0 bg-transparent p-0 text-warn text-[11.5px] hover:underline"
       >
         <StatusDot color="var(--color-warn)" size={6} />

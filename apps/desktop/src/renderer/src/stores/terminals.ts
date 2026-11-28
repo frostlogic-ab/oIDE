@@ -1,11 +1,11 @@
 import { create } from 'zustand';
-import type { ProjectScript } from '@oide/protocol';
+import type { AccountKey, ProjectScript } from '@oide/protocol';
 import { oide } from '../lib/bridge';
 import { useAgents } from './agents';
 
 /**
- * Terminal sessions, grouped by where they show: `files` (the Files screen's Terminal panel) and
- * `agent:<id>` (Focus › Inspector › Terminal). A session outlives the view that shows it, so a dev
+ * Terminal sessions, grouped by where they show: `files` (the Files screen's Terminal panel),
+ * `agent:<id>` (Focus › Inspector › Terminal) and `signin` (the sign-in dialog, SignInDialog.tsx). A session outlives the view that shows it, so a dev
  * server keeps running when you switch screens or agents; it ends when its tab is closed, or when
  * the agent whose worktree it runs in is archived or removed (a shell would hold the folder open).
  *
@@ -23,7 +23,7 @@ export interface TermSession {
   title: string;
   /** Shown before the title, dimmed (the project and checkout in Files). */
   context?: string;
-  kind: 'shell' | 'script' | 'install';
+  kind: 'shell' | 'script' | 'install' | 'signin';
   /** For `kind: 'script'`: what main runs (it finds the script again by id). */
   script?: Pick<ProjectScript, 'id' | 'name' | 'command' | 'runner'>;
   /**
@@ -31,6 +31,11 @@ export interface TermSession {
    * the server's install command itself (`lsp.install`), so only the document goes over IPC.
    */
   install?: { root: string; path: string };
+  /**
+   * For `kind: 'signin'`: the account to sign in to (`accounts.openSignIn`), or none for the CLI's
+   * own sign-in (`cli.openSignIn`). Main starts the user's `claude`; oIDE keeps nothing it shows.
+   */
+  account?: AccountKey;
   terminalId?: string;
   status: TermStatus;
   exitCode?: number | null;
@@ -61,6 +66,11 @@ interface TerminalsState {
   runScript(group: string, cwd: string, script: ProjectScript, opts?: OpenOptions): string;
   /** A new terminal in the document's checkout that installs its language server (`lsp.install`). */
   installServer(group: string, doc: { root: string; path: string }, title: string, opts?: OpenOptions): string;
+  /**
+   * The sign-in dialog's terminal, running the user's `claude` (for `account`, or the CLI's own
+   * sign-in). Only one at a time: an earlier sign-in terminal is closed first.
+   */
+  openSignIn(account?: AccountKey, title?: string): string;
   /** Kills the session's process and drops its tab; the neighbour tab becomes active. */
   close(key: string): void;
   closeWhere(pred: (s: TermSession) => boolean): void;
@@ -72,6 +82,9 @@ interface TerminalsState {
   failed(key: string, error: string): void;
   exited(terminalId: string, code: number | null): void;
 }
+
+/** The group the sign-in dialog shows. */
+export const SIGN_IN_GROUP = 'signin';
 
 let nextKey = 0;
 const disposers = new Map<string, () => void>();
@@ -112,6 +125,10 @@ export const useTerminals = create<TerminalsState>((set, get) => {
       })),
     installServer: (group, doc, title, opts) =>
       add(group, () => ({ cwd: doc.root, kind: 'install', title, install: { root: doc.root, path: doc.path }, ...(opts?.context ? { context: opts.context } : {}) })),
+    openSignIn: (account, title) => {
+      get().closeWhere((s) => s.group === SIGN_IN_GROUP);
+      return add(SIGN_IN_GROUP, () => ({ cwd: '', kind: 'signin', title: title ?? 'Claude Code', ...(account ? { account } : {}) }));
+    },
     close: (key) => {
       const s = get().sessions[key];
       if (!s) return;

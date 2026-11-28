@@ -15,7 +15,6 @@ interface AccountsState {
   rename(id: AccountKey, label: string): Promise<void>;
   remove(id: ClaudeAccount['id']): Promise<void>;
   /** A terminal running `claude` with this account's config folder, for Anthropic's own sign-in. */
-  openSignIn(id: AccountKey): Promise<string>;
 }
 
 export const useAccounts = create<AccountsState>()((set) => ({
@@ -25,7 +24,6 @@ export const useAccounts = create<AccountsState>()((set) => ({
   add: (label) => oide.invoke('accounts.add', { label }),
   rename: async (id, label) => void (await oide.invoke('accounts.rename', { id, label })),
   remove: async (id) => void (await oide.invoke('accounts.remove', { id })),
-  openSignIn: async (id) => (await oide.invoke('accounts.openSignIn', { id })).terminalId,
 }));
 
 export function connectAccounts(): () => void {
