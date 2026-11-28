@@ -8,6 +8,7 @@ import { Header } from './Header';
 import { Rail } from './Rail';
 import { StatusBar } from './StatusBar';
 import { Toasts } from './Toasts';
+import { SignInDialog } from '../terminal/SignInDialog';
 
 /**
  * The app frame from the canvas: 44px header, 56px rail, screen, 26px status bar. Screens fill
@@ -41,6 +42,7 @@ export function AppFrame() {
       </div>
       <StatusBar />
       <CommandBar />
+      <SignInDialog />
       <Toasts />
     </div>
   );

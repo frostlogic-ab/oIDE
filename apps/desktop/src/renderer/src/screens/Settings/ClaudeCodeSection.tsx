@@ -3,6 +3,7 @@ import { TESTED_CLI_RANGE, type PermissionMode, type Settings } from '@oide/prot
 import { cn } from '@oide/ui';
 import { ipcErrorMessage, oide } from '../../lib/bridge';
 import { cliHealth, useCli } from '../../stores/cli';
+import { useTerminals } from '../../stores/terminals';
 import { toast } from '../../stores/ui';
 import { AccountsList } from './AccountsList';
 import { H1, Rd, Row, Sec, describedBy, inp, inpSm, outlineBtn, savePatch } from './ui';
@@ -21,13 +22,8 @@ export function ClaudeCodeSection({ settings, goModels }: { settings: Settings; 
   const health = cliHealth(info, detected);
   const [checking, setChecking] = useState(false);
 
-  const signIn = async () => {
-    try {
-      await useCli.getState().openSignIn();
-      toast('A terminal running claude opened. Sign in there; oIDE never sees your credentials.', 'info');
-    } catch (err) {
-      toast(`Could not open the sign-in terminal: ${ipcErrorMessage(err)}`, 'error');
-    }
+  const signIn = () => {
+    useTerminals.getState().openSignIn();
   };
   const check = async () => {
     setChecking(true);

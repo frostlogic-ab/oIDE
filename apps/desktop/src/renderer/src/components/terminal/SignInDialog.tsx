@@ -1,0 +1,64 @@
+import { Suspense, lazy } from 'react';
+import { Button, Dialog, Spinner } from '@oide/ui';
+import { useAccounts } from '../../stores/accounts';
+import { useCli } from '../../stores/cli';
+import { SIGN_IN_GROUP, useTerminals } from '../../stores/terminals';
+
+const TerminalView = lazy(() => import('./TerminalView'));
+
+/**
+ * The sign-in terminal (hard rule 2: Anthropic's own flow). "Sign in" in Settings › Claude Code,
+ * on an account row or in the status bar opens this dialog, which runs the user's own `claude` (with
+ * the account's CLAUDE_CONFIG_DIR) in an xterm. The user signs in there; oIDE passes the keys to the
+ * pty and keeps nothing. Closing the dialog ends the terminal and re-checks the CLI.
+ */
+export function SignInDialog() {
+  const group = useTerminals((s) => s.groups[SIGN_IN_GROUP]);
+  const session = useTerminals((s) => (group?.active ? s.sessions[group.active] : undefined));
+  if (!session) return null;
+
+  const close = () => {
+    useTerminals.getState().close(session.key);
+    void useCli.getState().detect();
+    void useAccounts.getState().refresh();
+  };
+  const exited = session.status === 'exited' || session.status === 'error';
+
+  return (
+    <Dialog
+      open
+      onClose={close}
+      position="top"
+      width={760}
+      dismissOnScrim={false}
+      showClose={false}
+      title={`Sign in to ${session.title}`}
+      description={
+        <>
+          This is the Claude Code CLI. If it does not ask you to sign in, type <code className="font-mono text-ink-2">/login</code>. oIDE never sees your credentials.
+        </>
+      }
+    >
+      {/* Keys stay in the terminal: Esc and Tab belong to claude, not to the dialog. */}
+      <div className="flex flex-col h-[440px] px-5 pt-3 pb-2" onKeyDown={(e) => e.stopPropagation()}>
+        <Suspense
+          fallback={
+            <div className="flex-1 grid place-items-center">
+              <Spinner />
+            </div>
+          }
+        >
+          <TerminalView session={session} visible label={`Sign-in terminal for ${session.title}`} />
+        </Suspense>
+      </div>
+      <div className="flex items-center gap-3 px-5 py-3 border-t border-line">
+        <span className="flex-1 text-[12px] text-ink-3" role="status">
+          {exited ? 'claude has exited. You can close this window.' : 'When claude says you are signed in, type /exit or close this window.'}
+        </span>
+        <Button variant={exited ? 'primary' : 'secondary'} onClick={close}>
+          {exited ? 'Done' : 'Close'}
+        </Button>
+      </div>
+    </Dialog>
+  );
+}

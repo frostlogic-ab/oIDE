@@ -22,9 +22,12 @@ transcripts there. oIDE only chooses the folder and never reads what the CLI wri
   `buildLaunch` sets `env.CLAUDE_CONFIG_DIR` after extension env, so an extension cannot pick another
   sign-in ([agent-supervisor](agent-supervisor.md)). A removed account fails spawn and resume with a
   clear error and never falls back to the default sign-in.
-- **Sign-in:** `accounts.openSignIn { id }` opens the same sign-in terminal as `cli.openSignIn`,
-  running the user's `claude`, with `CLAUDE_CONFIG_DIR` in the terminal env. The user signs in there
-  through Anthropic's own flow.
+- **Sign-in:** "Sign in" opens the sign-in dialog (`components/terminal/SignInDialog.tsx`, mounted
+  in the app frame). Its xterm calls `accounts.openSignIn { id, cols, rows }` (or `cli.openSignIn`
+  for the status bar and the Claude Code card), which starts the user's `claude` in a pty with the
+  account's `CLAUDE_CONFIG_DIR` in the env. The user signs in there through Anthropic's own flow
+  (`/login` if `claude` does not ask). Closing the dialog kills the pty and re-runs `cli.detect` and
+  `accounts.usage`. Before this dialog the pty was started with no view, so nothing showed it.
 - **Remove:** `accounts.remove` forgets the account. It is refused while agents on the Wall use it.
   The folder stays on disk, because oIDE never deletes credentials. The dialog suggests `/logout` in
   its terminal first.
@@ -57,7 +60,7 @@ reset time has passed is hidden (`liveWindows`). oIDE has no other source: no AP
 - **Settings › Claude Code › Accounts** ([screen-settings](screen-settings.md)), in
   `screens/Settings/AccountsList.tsx`. Each row has the name (renamed on blur), sign-in state, a
   "Default for new agents" radio, Sign in (or Sign in again) and Remove (extra accounts only).
-  "+ Add account" asks for a name, then opens the sign-in terminal.
+  "+ Add account" asks for a name, then opens the sign-in dialog.
 - **Spawn** ([screen-spawn](screen-spawn.md)): an **Account** select below Project and Work in. It
   shows only with two or more accounts and not when the lead is a custom model. Options read
   `Work · Session 42%`, `Client (not signed in)` (disabled) or `Personal · rate limited`

@@ -7,6 +7,7 @@ import { builtInPresets, builtInTechniques, seedLibrarySettings } from '../../li
 import { useRouter } from '../../stores/router';
 import { useSettings } from '../../stores/settings';
 import { useCli } from '../../stores/cli';
+import { useTerminals } from '../../stores/terminals';
 import SettingsScreen from './index';
 
 function deepMerge(base: unknown, patch: unknown): unknown {
@@ -34,8 +35,6 @@ const invoke = vi.fn(async (command: string, input: unknown): Promise<unknown> =
       useSettings.getState().apply(current);
       return account;
     }
-    case 'accounts.openSignIn':
-      return { terminalId: 'term-1' };
     case 'settings.saveCustomModel': {
       const { model, apiKey } = input as { model: CustomModel; apiKey?: string };
       const saved = CustomModel.parse({ ...model, hasKey: Boolean(apiKey) });
@@ -162,7 +161,9 @@ describe('Settings › Claude Code › Accounts', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Add and sign in' }));
     });
     expect(invoke).toHaveBeenCalledWith('accounts.add', { label: 'Work' });
-    await waitFor(() => expect(invoke).toHaveBeenCalledWith('accounts.openSignIn', { id: 'acc-new001' }));
+    // The sign-in dialog (mounted in the app frame) shows a terminal running claude for the new account.
+    const signin = useTerminals.getState().groups.signin;
+    expect(useTerminals.getState().sessions[signin!.active!]).toMatchObject({ kind: 'signin', account: 'acc-new001', title: 'Work' });
     expect(screen.getByRole('list', { name: 'Claude Code accounts' }).querySelectorAll('li')).toHaveLength(2);
     expect(screen.getByRole('button', { name: 'Remove Work' })).toBeTruthy();
     // The default account cannot be removed.

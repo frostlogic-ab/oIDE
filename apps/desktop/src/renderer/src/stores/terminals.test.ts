@@ -54,6 +54,21 @@ describe('terminals store', () => {
     expect(Object.keys(useTerminals.getState().sessions)).toEqual([keep]);
   });
 
+  it('keeps one sign-in terminal at a time, killing the earlier one', () => {
+    const kill = vi.spyOn(oide, 'invoke').mockResolvedValue({ ok: true } as never);
+    const t = useTerminals.getState();
+    const a = t.openSignIn('acc-work01', 'Work');
+    t.started(a, 'pty-a');
+    const b = t.openSignIn();
+    const st = useTerminals.getState();
+    expect(kill).toHaveBeenCalledWith('terminal.kill', { terminalId: 'pty-a' });
+    expect(st.sessions[a]).toBeUndefined();
+    expect(st.groups.signin).toMatchObject({ order: [b], active: b });
+    expect(st.sessions[b]).toMatchObject({ kind: 'signin', title: 'Claude Code', status: 'starting' });
+    expect(st.sessions[b]!.account).toBeUndefined();
+    kill.mockRestore();
+  });
+
   it('isInside compares folders, not prefixes', () => {
     expect(isInside('C:\\w\\a', 'c:/w/a/')).toBe(true);
     expect(isInside('/w/ab', '/w/a')).toBe(false);

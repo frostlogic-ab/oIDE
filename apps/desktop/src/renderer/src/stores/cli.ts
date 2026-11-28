@@ -16,7 +16,6 @@ interface CliState {
   refreshUsage(): Promise<void>;
   apply(info: CliInfo): void;
   /** Opens a terminal running `claude` so the user signs in through Anthropic's own flow. */
-  openSignIn(): Promise<string | null>;
 }
 
 export const useCli = create<CliState>()((set) => ({
@@ -30,10 +29,6 @@ export const useCli = create<CliState>()((set) => ({
     set({ usage: await invokeOr('usage.summary', undefined, null) });
   },
   apply: (info) => set({ info, detected: true }),
-  openSignIn: async () => {
-    const { terminalId } = await oide.invoke('cli.openSignIn', undefined);
-    return terminalId;
-  },
 }));
 
 export function cliHealth(info: CliInfo | null, detected = true): CliHealth {

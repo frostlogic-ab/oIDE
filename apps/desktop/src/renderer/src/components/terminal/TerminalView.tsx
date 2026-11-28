@@ -13,7 +13,7 @@ import { terminalKeyAction } from './clipboardKeys';
  * own xterm, which lives on while the session does: the view only moves the xterm's element into
  * its host, so switching tabs, agents or screens keeps the scrollback and the running process.
  * The pty is started here, once xterm has measured the host (`terminal.create` for a shell,
- * `terminal.runScript` for a script).
+ * `terminal.runScript` for a script, `accounts.openSignIn` / `cli.openSignIn` for sign-in).
  *
  * Copy and paste: the keys in `clipboardKeys.ts` (Ctrl+C with a selection, Ctrl+Shift+C, Ctrl+V,
  * Ctrl+Shift+V, Ctrl+Insert, Shift+Insert; Cmd+C / Cmd+V on macOS through the Edit menu), plus a
@@ -83,7 +83,7 @@ function routeEvents(): void {
       inst.term.write(data);
       return;
     }
-    // Not ours yet (or another terminal, such as sign-in): hold a little, bounded.
+    // Not ours yet (its start call has not returned): hold a little, bounded.
     const prev = early.get(terminalId) ?? '';
     early.set(terminalId, (prev + data).slice(-EARLY_MAX_CHARS));
     if (early.size > EARLY_MAX_IDS) early.delete(early.keys().next().value!);
@@ -160,7 +160,9 @@ function start(session: TermSession, inst: Instance): void {
       ? oide.invoke('terminal.runScript', { cwd: session.cwd, scriptId: session.script.id, cols, rows }).then((r) => r.terminalId)
       : session.kind === 'install' && session.install
         ? oide.invoke('lsp.install', { ...session.install, cols, rows }).then((r) => r.terminalId)
-        : oide.invoke('terminal.create', { cwd: session.cwd, cols, rows }).then((r) => r.terminalId);
+        : session.kind === 'signin'
+          ? (session.account ? oide.invoke('accounts.openSignIn', { id: session.account, cols, rows }) : oide.invoke('cli.openSignIn', { cols, rows })).then((r) => r.terminalId)
+          : oide.invoke('terminal.create', { cwd: session.cwd, cols, rows }).then((r) => r.terminalId);
   req.then(
     (terminalId) => {
       if (!instances.has(session.key)) {

@@ -127,7 +127,8 @@ export const Commands = {
   /** The first-run question: `shown` when it appears, then `accept` / `decline` / `later` (closed without a choice). */
   'telemetry.consent': cmd(TelemetryConsentInput, TelemetryStatus),
   'cli.detect': cmd(Void, CliInfo),
-  'cli.openSignIn': cmd(Void, z.object({ terminalId: Id })),
+  /** Starts `claude` in a pty for the sign-in dialog, which draws it (the size is the dialog's xterm). */
+  'cli.openSignIn': cmd(z.object({ cols: z.number().int().optional(), rows: z.number().int().optional() }).optional(), z.object({ terminalId: Id })),
 
   // Claude Code accounts (ADR 0021). Main makes the id and the config folder; no path crosses IPC.
   'accounts.add': cmd(z.object({ label: AccountLabel }), ClaudeAccount),
@@ -135,7 +136,7 @@ export const Commands = {
   /** Removes it from oIDE only: its folder (and the CLI's sign-in inside it) stays on disk. Refused while agents use it. */
   'accounts.remove': cmd(z.object({ id: AccountId }), Ok),
   /** A terminal running `claude` with this account's CLAUDE_CONFIG_DIR, for Anthropic's own sign-in. */
-  'accounts.openSignIn': cmd(z.object({ id: AccountKey }), z.object({ terminalId: Id })),
+  'accounts.openSignIn': cmd(z.object({ id: AccountKey, cols: z.number().int().optional(), rows: z.number().int().optional() }), z.object({ terminalId: Id })),
   /** Plan usage, sign-in state and tokens today per account (status bar). */
   'accounts.usage': cmd(Void, z.array(AccountUsage)),
 
