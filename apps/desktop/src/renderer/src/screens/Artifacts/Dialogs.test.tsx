@@ -37,7 +37,6 @@ describe('NewArtifactDialog scrim dismissal', () => {
 
   it('keeps the dialog open on a scrim click once a name is typed, and Esc, x and Cancel still close', () => {
     const { onClose } = setup();
-    fireEvent.click(screen.getByRole('radio', { name: 'Blank' }));
     fireEvent.change(screen.getByRole('textbox', { name: /Title/ }), { target: { value: 'Checkout flow' } });
     fireEvent.mouseDown(scrim());
     expect(onClose).not.toHaveBeenCalled();
@@ -63,9 +62,17 @@ describe('NewArtifactDialog scrim dismissal', () => {
 
   it('keeps the dialog open on a scrim click after a link is typed', () => {
     const { onClose } = setup();
+    fireEvent.click(screen.getByRole('button', { name: 'A claude.ai link' }));
     fireEvent.change(screen.getByRole('textbox', { name: 'Link' }), { target: { value: 'https://claude.ai/public/artifacts/abc' } });
     fireEvent.mouseDown(scrim());
     expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('still closes on a scrim click when only the import was opened', () => {
+    const { onClose } = setup();
+    fireEvent.click(screen.getByRole('button', { name: 'Files' }));
+    fireEvent.mouseDown(scrim());
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 
   it('keeps the dialog open on a scrim click when files were dropped in', () => {

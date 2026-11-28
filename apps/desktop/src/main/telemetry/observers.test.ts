@@ -426,6 +426,18 @@ describe('archived agents and the PR lifecycle', () => {
     expect(JSON.stringify(events)).not.toMatch(/acme|github/);
   });
 
+  it('artifact_created gives the kind and where it lives, never the title or project', () => {
+    const { o, events } = make();
+    o.command('artifacts.create', { title: 'Secret plan', kind: 'doc', projectId: 'acme', location: 'repo' }, { kind: 'doc', location: 'repo', title: 'Secret plan', projectId: 'acme' });
+    o.command('artifacts.create', { title: 'Secret board', kind: 'board', location: 'app-data' }, { kind: 'board', location: 'app-data', title: 'Secret board' });
+    o.command('artifacts.create', { title: 'x', kind: 'doc' }, { kind: 'bogus' });
+    expect(events).toEqual([
+      { name: 'artifact_created', props: { kind: 'doc', location: 'repo' } },
+      { name: 'artifact_created', props: { kind: 'board', location: 'app_data' } },
+    ]);
+    expect(JSON.stringify(events)).not.toMatch(/Secret|acme/);
+  });
+
   it('artifact_imported says how it came in, the kind and the format, never the link, title or content', () => {
     const { o, events } = make();
     const url = 'https://claude.ai/artifact/SecretId';

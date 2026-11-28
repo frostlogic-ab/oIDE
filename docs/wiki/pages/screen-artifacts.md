@@ -11,7 +11,7 @@ Code: `apps/desktop/src/renderer/src/screens/Artifacts/`.
 
 - **Toolbar**: "Artifacts" (18px), kind tabs All / Designs / Docs / Whiteboards (28px pills,
   `role="tab"`, arrow keys), Project select, and one accent **+ New artifact** (the design's
-  "Import from claude.ai" button is gone: creating from a link is a choice inside New artifact).
+  "Import from claude.ai" button is gone: importing is a secondary path inside New artifact).
   The search field sits in the header's actions slot (`<HeaderSlot name="actions">`), because a
   fifth control would wrap the designed toolbar at 1440px.
 - **Grid**: `repeat(auto-fill, minmax(220px, 1fr))`, 12px gap. Each card is a `<button>` with a
@@ -28,7 +28,8 @@ Code: `apps/desktop/src/renderer/src/screens/Artifacts/`.
   files yet) or "Update failed" (the current version stays). A **broken import**
   (`meta.brokenImport`: a link-only import made by an older oIDE) shows a red `Import has no
   content` badge. Icon plus text everywhere, never colour alone. Selected card = accent border.
-  Double-click opens it. Dropping files on the grid opens New artifact on Files with them chosen.
+  Double-click opens it. Dropping files on the grid opens New artifact on the Files import with
+  them chosen.
 - **Detail pane** (320–380px, `panel`): 190px live preview, title with Rename and Delete (trash
   icon) beside it, "Kind · project · origin" (origin "from claude.ai" for a claude.ai link), Open,
   Give to an agent, **Update** (refresh icon, accessible name "Update from claude.ai"; only for a
@@ -50,35 +51,41 @@ Code: `apps/desktop/src/renderer/src/screens/Artifacts/`.
     on an update, **Retry**, **Open agent**, and **Delete** when there are no files.
   - *Needs a project*: when `artifacts.refresh` answers `needs_project` (the artifact has no
     project), "Run the agent in" (a project select) with Update / Retry and Cancel, inline.
-- **New artifact dialog** (`Dialogs.tsx`, 560px): a **Start from** radio group (the shared
-  `SegmentedControl`: roving tabindex, arrow keys, Home / End): **A link** | **Files** | **Blank**.
-  The last choice is kept between uses; Project and "Where it lives" are reset from the scope each
-  time. The primary button stays disabled until the choice can go, with the reason beside it as
-  its `aria-describedby`; focus starts on the first field of the choice; Esc, × and Cancel close.
-  A press on the scrim closes it only while the form is untouched (no link, title or kind typed or
-  chosen, no files picked or dropped, Project and "Where it lives" still the defaults; switching
-  "Start from" alone doesn't count) and never while a create is in flight, so a stray click does
-  not throw away what was entered.
-  - *A link*: "Link" (mono) checked live with `classifyClaudeLink` (reason inline, `role="alert"`,
+- **New artifact dialog** (`Dialogs.tsx`, 560px). Artifacts are mostly made in oIDE, so it always
+  opens on **creating** one (below); importing is the secondary path. Under the form, past a
+  divider, "Already have one? Import it from" with two quiet ghost buttons, **A claude.ai link**
+  and **Files**. They open the import, with the description "Bring in a design, doc or whiteboard
+  you already have, from claude.ai or from files.", an **Import from** radio group (the shared
+  `SegmentedControl`: roving tabindex, arrow keys, Home / End): **A claude.ai link** | **Files**,
+  and **Create a new one instead** (chevron) in the same place to go back. Moving between creating
+  and importing puts focus on the first field of the other form. A drop on the dialog (or the grid)
+  opens the Files import. Each use starts on creating, with Project and "Where it lives" reset from
+  the scope. The primary button stays disabled until the choice can go, with the reason beside it
+  as its `aria-describedby`; focus starts on Title; Esc, × and Cancel close. A press on the scrim
+  closes it only while the form is untouched (no link, title or kind typed or chosen, no files
+  picked or dropped, Project and "Where it lives" still the defaults; moving to an import alone
+  doesn't count) and never while a create is in flight, so a stray click does not throw away what
+  was entered.
+  - *Create* (the default): Title (required), Kind (Design / Doc / Whiteboard / Board).
+    **Create**. Reason "Give it a title first."
+  - *Import from a claude.ai link*: "Link" (mono) checked live with `classifyClaudeLink` (reason inline, `role="alert"`,
     `aria-invalid`; a half-typed link waits for blur), hint "An agent opens the link with your
     Claude Code CLI and copies its files here. You can follow it on the Wall; the artifact fills in
     when it's done.", Title (optional, "Uses the artifact's own title"), Kind (Detect, Design, Doc,
     Whiteboard). Project is required (no "No project"; hint "The agent runs in this project.").
     **Retrieve**. Reasons: "Paste a claude.ai link first.", "Fix the link first.", "Choose the
     project the agent runs in.", "Add a project first: the agent runs in one."
-  - *Files*: a dashed zone with **Choose files…**, **Choose a folder…** and "or drop files here"
-    (the whole dialog takes a drop, and a drop on another choice switches to Files); the chosen
+  - *Import from files*: a dashed zone with **Choose files…**, **Choose a folder…** and "or drop
+    files here" (the whole dialog takes a drop, and a drop elsewhere switches to Files); the chosen
     files listed by name (mono, 132px scroll, a Remove button each, count in a live region); refused
     drops as alert lines; **Opens on** (a select) when a design has several pages; Title (optional),
     Kind ("Detect (Design)" from the names, `kindFromFiles`), **Came from** (optional claude.ai link,
-    checked like the link field). **Create**. Reasons: "Choose or drop files first.", "Fix the link
+    checked like the link field). **Import**. Reasons: "Choose or drop files first.", "Fix the link
     it came from, or clear it.", and for dropped images alone "Add a page or another file too, or use
     Choose files… for images: a drop doesn't give oIDE an image's file path."
-  - *Blank*: Title (required), Kind (Design / Doc / Whiteboard). **Create**. Reason "Give it a
-    title first."
   - Shared, at the bottom: Project and "Where it lives" ("In the project's repo", `.oide/artifacts/`,
-    needs a project; or "Personal"). Default: the repo for a blank artifact with a project, Personal
-    for a link or files, until the user picks.
+    needs a project; or "Personal"). Default: the repo for a new artifact with a project, Personal
+    for an import, until the user picks.
 - **Open (Viewer.tsx)**: back button, title, "Kind · project · vN" (plus "· 9 files" for several
   files, "no files yet" at version 0), Unsaved changes badge, Save, and a "More actions" menu
   (Rename, Delete). Below it, left to right: the **Agent panel** (`AgentPanel.tsx`, below), the
@@ -207,7 +214,7 @@ Model, operations and agent tools: [kanban-boards.md](kanban-boards.md). Code: `
 - **Grid and detail pane**: a **Boards** kind tab; the thumbnail and the 190px preview are
   `BoardMini` (each column's coloured label and count over its first cards; the preview is a
   `role="img"` "Board: <title>, N columns, M cards"); `KindThumb` draws four lanes for version 0.
-  New artifact › Blank offers **Board** (and Files detects a `board.json`); a claude.ai link never
+  New artifact (create) offers **Board** (and Files detects a `board.json`); a claude.ai link never
   makes a board.
 - **Open (`BoardViewer.tsx`)** in place of the Viewer: back button, title, "Board · project · vN ·
   N cards · last change by <you / agent> <time>", **Search cards** (title, description and property
@@ -273,9 +280,9 @@ Model, operations and agent tools: [kanban-boards.md](kanban-boards.md). Code: `
 | Agents using it | Uses grouped per agent: "writes" if it ever wrote or created, else "reads"; status dot and title from the agents store; click → Focus |
 | History | `versions` newest first: "v4 · edited by you · 11:20", "v3 · Window shell layout agent · added a focus view · 10:52". Click a past version → `artifacts.readVersion` → previewed with "Viewing v2 (current is v4)", **Restore** (`artifacts.restore({ id, version, baseVersion })`: the whole snapshot, every file and the entry it had, becomes a new version noted "Restored v2"; toast "Restored v2 as v5") and **Back to latest**. Compare and the preview still use the entry's text (`readVersion`) |
 | Fix a broken import | `FixImportPanel`: **Retrieve with an agent** → `artifacts.refresh` (as above). **Choose files…** → `dialog.pickArtifactFiles({ folder: false })`, then `artifacts.importFiles({ filePaths, url: importedFrom (only a link `classifyClaudeLink` accepts), title, projectId, location })`, then `artifacts.get` and `artifacts.delete` of the empty import only if it is still the same broken version (an agent may have written it meanwhile); the new artifact is selected |
-| New artifact › A link | `artifacts.importLink({ url, title?, kind?, projectId, location })`. Main creates the artifact at version 0 with `retrieval.status: 'retrieving'` and starts an ordinary agent in the project (on the Wall, queued behind Max running); oIDE never downloads claude.ai content itself. The dialog closes, the new artifact is selected and shows its retrieving state, and a toast says "Retrieving <title> with an agent. You can follow it on the Wall." |
-| New artifact › Files | `dialog.pickArtifactFiles({ folder: false })` (several files, any type) or `({ folder: true })` (one folder); main registers the picks. Dropped files go through the preload drop bridge (`window.oide.attachDropped`, `drop.ts`, at most 50): non-image files come back by path (main registers them as picked); images come back inline with no path, so they are added right after the import with `artifacts.writeFiles({ id, files: [{ path: name, encoding: 'base64', data }], baseVersion, note: 'Added the dropped images' })`; a dropped folder is refused ("Use Choose a folder… instead"). Then `artifacts.importFiles({ filePaths, folderPath?, entry? (Opens on, when there are several pages), url? (Came from), title?, kind?, projectId?, location })`. Outside the desktop app (dev mock) a drop says "Dropping files needs the desktop app. Use Choose files… instead." |
-| New artifact › Blank | `artifacts.create({ title, kind, projectId?, location })` |
+| New artifact › Import from a claude.ai link | `artifacts.importLink({ url, title?, kind?, projectId, location })`. Main creates the artifact at version 0 with `retrieval.status: 'retrieving'` and starts an ordinary agent in the project (on the Wall, queued behind Max running); oIDE never downloads claude.ai content itself. The dialog closes, the new artifact is selected and shows its retrieving state, and a toast says "Retrieving <title> with an agent. You can follow it on the Wall." |
+| New artifact › Import from files | `dialog.pickArtifactFiles({ folder: false })` (several files, any type) or `({ folder: true })` (one folder); main registers the picks. Dropped files go through the preload drop bridge (`window.oide.attachDropped`, `drop.ts`, at most 50): non-image files come back by path (main registers them as picked); images come back inline with no path, so they are added right after the import with `artifacts.writeFiles({ id, files: [{ path: name, encoding: 'base64', data }], baseVersion, note: 'Added the dropped images' })`; a dropped folder is refused ("Use Choose a folder… instead"). Then `artifacts.importFiles({ filePaths, folderPath?, entry? (Opens on, when there are several pages), url? (Came from), title?, kind?, projectId?, location })`. Outside the desktop app (dev mock) a drop says "Dropping files needs the desktop app. Use Choose files… instead." |
+| New artifact › Create | `artifacts.create({ title, kind, projectId?, location })` |
 | Agent panel | The agent from the agents store (`summary.artifactId`). First message → `artifacts.startAgent({ id, text, mode, model: { model, effort? }, projectId? (after needs_project), attachments? })` → the `AgentSummary` (applied to the store at once; `agents.summary` follows). Main starts it with `workIn: 'artifact-folder'`, title "Edit <title>", queued behind Max running; it edits only this artifact through oIDE's MCP artifact tools, so each change is a new version that reaches the Viewer as an ordinary agent write (`artifacts.changed`). Errors: `needs_project` (inline project select), `busy` (it already has a live agent, or a retrieval is writing it), `not_found`. Later messages: Focus's `Composer` → `agents.send`. Transcript: `agents.events` (500 newest, older on scroll) plus the live tail. Model / effort → `agents.setModel({ agentId, model, effort? })` (applies from the next message; main emits `model-changed`, so the summary's `model` / `effort` update at once; `conflict` for a custom model). Mode → `agents.setMode`. Compact → `agents.compact`. Stop → `agents.stop`. New conversation → `agents.archive` (`archiveAgent`). Open in Focus → `navigate('focus', { agentId })` |
 | Point and comment (design) | Every HTML page main serves loads `/__oide/picker.js`. Screen → frame, `contentWindow.postMessage(msg, '*')` (the frame is an opaque origin): `{ type: 'oide-pick-mode', on }` and `{ type: 'oide-pins', pins: [{ n, selector }] }` (that page's pins, at most 100, selectors at most 500 characters). Frame → screen: `oide-picked` (selector, tag, text, page, rect, viewport), `oide-pick-cancel` (Esc), `oide-picker-ready` (each load; the screen sends mode and pins again). A message counts only when `event.source` is the preview frame's own window and it parses with `PreviewPickerMessage` (`@oide/protocol`); its text only fills the note the user writes and chooses to send |
 | Feedback message | `buildFeedbackMessage` (`model.ts`): "Feedback on the preview of <title> (v5):", a blank line, the ticked pins in marker order numbered 1..N ("1. index.html › \`main > h2\` ("Pricing that scales"): Make this heading smaller."; docs 'Under "Limits" › list item ("Five attempts"): Say three.'), the composer's text, then "Change the artifact to address each point." (one pin: "this point"). Plain text: comments and snippets are sent as written, quotes in snippets become apostrophes and backticks in selectors too. With an agent `agents.send({ kind: 'text' })` and the composer draft is cleared; without, `artifacts.startAgent` |
@@ -329,9 +336,11 @@ message) and `has_text` (whether the user typed text), never the text or the com
 ## Deviations from the design
 
 - Search is in the header (see Layout); the design has no search.
-- One **+ New artifact** button with a "Start from" choice (A link, Files, Blank) instead of the
-  design's two buttons ("Import from claude.ai" and "+ New artifact"). The design has no dialog for
-  either; this one is drawn with the design-system fields, segmented control and dashed drop zone.
+- One **+ New artifact** button instead of the design's two ("Import from claude.ai" and
+  "+ New artifact"): it opens on creating an artifact in oIDE, with importing from a claude.ai link
+  or files as a secondary path inside the dialog (artifacts are now mostly made in oIDE). The design
+  has no dialog for either; this one is drawn with the design-system fields, segmented control,
+  ghost buttons and dashed drop zone.
 - A link starts an agent that retrieves the files (ADR 0014) instead of a copy pasted by hand. The
   retrieving and failed states (card line, detail-pane block, open view) and the Update button are
   additions; so are the Files panel and "Open on this page".
@@ -383,13 +392,14 @@ project, a typed link or a dropped file keep it open; Esc, × and Cancel still c
 URLs and pages, front matter, whiteboard validation, `liveDecision`, author labels, diff text, rename
 titles), `Artifacts.test.tsx` (kind / scope / search filtering, one creation button, Give to an agent
 route with the context chip, Open in claude.ai only for claude.ai imports, DOMPurify strips scripts;
-**New artifact**: the "Start from" radio group with arrow keys; A link: live check with the chat-link
+**New artifact**: opens on create with Title focused, import behind the secondary buttons, the
+"Import from" radio group with arrow keys, and back to create with focus following; A link: live check with the chat-link
 reason and `aria-invalid`, each disabled reason as `aria-describedby`, no paste box or steps,
 `importLink` with the project (and title, kind, location when chosen), no projects; Files: picked
 files listed and removable, "Opens on", "Came from" check, `importFiles` with `entry` and `url`, a
 folder by `folderPath`, several dropped files with the folder refusal, dropped images added with
-`writeFiles` and `baseVersion`, images alone refused, the dev build's drop message; Blank: title
-required, kind, repo default; scope reset and the kept choice; files dropped on the grid open Files;
+`writeFiles` and `baseVersion`, images alone refused, the dev build's drop message; Create: title
+required, kind, repo default; scope reset and reopening on create; files dropped on the grid open the Files import;
 **retrieval**: retrieving and failed card lines with icon and text, the retrieving block with the
 agent's status, activity and queued line, Cancel, Open agent, the failed block with its reason,
 Retry and Delete (no-files copy), Update with "Retrieved 2h ago", `needs_project` answered with the
@@ -407,8 +417,8 @@ reload and Use theirs, an image as a data URL, Open on this page; a first retrie
 open), `lib/mock/library.test.ts` (the dev mock's retrieval: an /artifact/ link fails with the
 reason, a claude.ai/design link becomes nine files, `busy`, `needs_project`, cancel, files read and
 written, `conflict`), `excalidraw-env.test.ts` (asset path, CDN sources dropped). E2E
-`apps/desktop/e2e/artifacts.spec.ts`: the dialog opens on "A link", a chat link is refused there,
-then Blank creates a doc that is edited in Monaco and saved as v2; draw on a whiteboard in the
+`apps/desktop/e2e/artifacts.spec.ts`: the dialog opens on create, a chat link is refused in the
+claude.ai link import, then back on create it makes a doc that is edited in Monaco and saved as v2; draw on a whiteboard in the
 packaged-CSP build and save v2 with bundled fonts and no CSP violations.
 
 ## Gaps
