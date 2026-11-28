@@ -84,6 +84,18 @@ describe('UsageScreen', () => {
     expect(screen.queryByText('No agent sessions in this range')).toBeNull();
   });
 
+  it('keeps its screen-reader-only content inside its own scroller', async () => {
+    // sr-only elements are absolutely positioned: with no positioned ancestor inside the scroller
+    // they escape it and scroll the whole window instead of the page.
+    install(async (_c, { range }) => stats(range));
+    const { container } = render(<UsageScreen />);
+    await screen.findByRole('heading', { level: 1, name: /Usage, last 7 days/ });
+    const scroller = screen.getByTestId('usage-scroll');
+    expect(scroller.className).toMatch(/\brelative\b/);
+    expect(container.querySelectorAll('.sr-only').length).toBeGreaterThan(0);
+    for (const el of container.querySelectorAll('.sr-only')) expect(scroller.contains(el)).toBe(true);
+  });
+
   it('renders one bar per day for 7 days', async () => {
     install(async (_c, { range }) => stats(range));
     render(<UsageScreen />);

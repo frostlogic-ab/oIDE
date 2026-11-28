@@ -24,7 +24,9 @@ export function AppFrame() {
   }, [route.screen, def.title]);
 
   return (
-    <div className="h-full flex flex-col bg-ground text-ink overflow-hidden">
+    // `relative` so the frame clips any absolutely positioned descendant that escapes its screen
+    // (e.g. a `sr-only` element with no positioned ancestor): the window itself never scrolls.
+    <div className="relative h-full flex flex-col bg-ground text-ink overflow-hidden">
       <Header def={def} />
       <div className="flex-1 min-h-0 flex">
         <Rail active={def.rail} />
