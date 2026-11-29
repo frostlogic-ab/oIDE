@@ -19,6 +19,7 @@ import { CommitArtifactButton, repoStateText, useArtifactRepoState } from '../..
 import { AttachFileButton, AttachmentTray, useAttachments } from '../../components/Attachments';
 import { ResizableAside } from '../../components/ResizableAside';
 import { invokeOr, ipcErrorCode, ipcErrorMessage, oide } from '../../lib/bridge';
+import { plural } from '../../lib/format';
 import { PANELS } from '../../lib/panels';
 import { trackArtifactAgentMessage } from '../../lib/telemetry';
 import { useAgents } from '../../stores/agents';
@@ -203,7 +204,11 @@ export function FeedbackTray({ artifactId, pins, onSend, sending, disabledReason
                 <span className="sr-only">Comment {p.n} on </span>
                 {pinWhere(p)}
               </span>
-              {p.text && <span className="text-ink-3 truncate">&ldquo;{p.text}&rdquo;</span>}
+              {p.text && (
+                <span className="text-ink-3 truncate" title={p.text}>
+                  &ldquo;{p.text}&rdquo;
+                </span>
+              )}
               {editing?.id === p.id ? (
                 <div className="flex flex-col gap-1.5 mt-1">
                   <label className="sr-only" htmlFor={`${titleId}-${p.id}`}>
@@ -217,9 +222,16 @@ export function FeedbackTray({ artifactId, pins, onSend, sending, disabledReason
                     value={editing.text}
                     onChange={(e) => setEditing({ id: p.id, text: e.target.value })}
                     onKeyDown={(e) => {
+                      if (isImeComposing(e)) return;
                       if (e.key === 'Escape') {
                         e.preventDefault();
                         e.stopPropagation();
+                        setEditing(null);
+                      } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+                        // Ctrl/Cmd+Enter saves, as it adds a new comment.
+                        e.preventDefault();
+                        if (!editing.text.trim()) return;
+                        store().update(artifactId, p.id, { comment: editing.text.trim() });
                         setEditing(null);
                       }
                     }}
@@ -309,7 +321,7 @@ export function AgentPanelStrip({ meta, onExpand }: { meta: ArtifactMeta; onExpa
         </span>
       )}
       {pins.length > 0 && (
-        <span className="text-[10.5px] text-ink-3" title={`${pins.length} comments not sent`}>
+        <span className="text-[10.5px] text-ink-3" title={`${plural(pins.length, 'comment')} not sent`}>
           {pins.length}
         </span>
       )}
