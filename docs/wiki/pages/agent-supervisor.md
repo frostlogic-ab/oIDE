@@ -77,7 +77,10 @@ Injected interfaces (`ports.ts`):
   broker (writes `mcp.json`), `buildLaunch`, `driver.start` (sends the first message), status `running`.
   A launch the user stopped, archived or removed (or the app quit) during one of these steps is
   abandoned: no process starts (one that just started is disposed) and a stale broker registration is
-  undone, so nothing runs outside Max running (2026-11-29).
+  undone, so nothing runs outside Max running (2026-11-29). Each launch carries a token that Stop
+  bumps; a Resume pressed while the cancelled launch still unwinds waits in the queue until it ends
+  (never two launches of one agent), and a worktree made for an agent archived or removed meanwhile
+  is removed again.
 - The first launch uses `--session-id <uuid>` (generated at spawn, shown on the tile at once). Every later
   launch of the same agent uses `--resume <sessionId>` (stop → resume, crash → resume, mode fallback, restart).
 - Rate limit: status `rate-limited` with `rateLimitResetAt`; the supervisor never retries by itself.

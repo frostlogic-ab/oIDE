@@ -3,7 +3,7 @@ import { checkoutChanges, discardCheckoutChanges, fileHistory, ignoredPaths, ori
 import { buildSearchRegExp, MAX_IMAGE_BYTES, type ArtifactMeta, type FileNode } from '@oide/protocol';
 import type { MainContext } from '../context.js';
 import { IpcError, type IpcRouter } from '../ipc/router.js';
-import { assertInside, isInside, resolveReal } from '../security/paths.js';
+import { assertInside, isGitDirName, isInside, resolveReal } from '../security/paths.js';
 import { openDialogFilters } from '../file-associations.js';
 import { ContentSearch, FileIndex, replaceInFiles, type ReplaceTarget } from '../services/file-search.js';
 import { decodeBase64, imageExt, matchesImageExt, READABLE_IMAGE_EXTS, WRITABLE_IMAGE_EXTS } from '../services/image-files.js';
@@ -17,18 +17,6 @@ const { chmod, cp, lstat, mkdir, readdir, readFile, rename, rm, stat, writeFile 
 const MAX_READ = 5 * 1024 * 1024;
 const toPosix = (p: string) => p.split('\\').join('/');
 
-/**
- * True for a path segment that names the repository's `.git` folder. Windows and macOS file systems
- * are case-insensitive (`.GIT` is the same folder). Windows also ignores trailing dots and spaces and
- * opens `.git::$INDEX_ALLOCATION` (an NTFS stream spec) as the folder itself. 8.3 short names
- * (`GIT~1`) are caught by resolving the entry (realpath returns the long name), see `entryIn`.
- */
-export const isGitDirName = (seg: string, platform: NodeJS.Platform = process.platform): boolean => {
-  if (platform !== 'win32' && platform !== 'darwin') return seg === '.git';
-  let folded = seg.toLowerCase();
-  if (platform === 'win32') folded = folded.split(':')[0]!.replace(/[. ]+$/, '');
-  return folded === '.git';
-};
 const hasGitDir = (parts: string[]) => parts.some((seg) => isGitDirName(seg));
 
 /** The project (and checkout root) a path belongs to: a project folder or an agent worktree. */

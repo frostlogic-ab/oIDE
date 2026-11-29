@@ -59,6 +59,14 @@ describe('assertInside', () => {
     expect(isInside(root, join(root, 'dangling-out'))).toBe(false);
     expect(isInside(root, join(root, 'dangling-out', 'x.desktop'))).toBe(false);
     expect(isInside(root, join(root, 'dangling-in', 'x.ts'))).toBe(true);
+    // A relative dangling link under a symlinked parent climbs from the parent's real folder.
+    if (process.platform !== 'win32') {
+      mkdirSync(join(root, 'x', 'y'), { recursive: true });
+      mkdirSync(join(root, 'dir'));
+      symlinkSync('../../dir', join(root, 'x', 'y', 'a'));
+      symlinkSync('../../evil', join(root, 'dir', 'link'));
+      expect(isInside(root, join(root, 'x', 'y', 'a', 'link'))).toBe(false);
+    }
     // A link cycle neither hangs nor escapes.
     symlinkSync(join(root, 'loop-b'), join(root, 'loop-a'), kind);
     symlinkSync(join(root, 'loop-a'), join(root, 'loop-b'), kind);

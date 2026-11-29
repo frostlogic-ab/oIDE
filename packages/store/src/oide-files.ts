@@ -101,6 +101,9 @@ export async function writeOideFile<K extends OideFileKind>(repo: string, kind: 
   const p = oideFilePath(repo, kind);
   let schemaRef: unknown;
   try {
+    // Same limits as readOideFile: the file being replaced may be a FIFO or a huge file.
+    const st = await stat(p);
+    if (!st.isFile() || st.size > MAX_OIDE_FILE_BYTES) throw new Error('not a small regular file');
     schemaRef = (JSON.parse(stripBom(await readFile(p, 'utf8'))) as { $schema?: unknown }).$schema;
   } catch {
     schemaRef = undefined;

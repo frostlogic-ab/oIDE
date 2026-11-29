@@ -1,8 +1,7 @@
 import { basename, relative } from 'node:path';
 import type { MainContext } from '../context.js';
 import { IpcError, type IpcRouter } from '../ipc/router.js';
-import { assertInside } from '../security/paths.js';
-import { isGitDirName } from './files.js';
+import { assertInside, isGitDirName } from '../security/paths.js';
 import type { Services } from '../services/index.js';
 
 const toPosix = (p: string) => p.split('\\').join('/');

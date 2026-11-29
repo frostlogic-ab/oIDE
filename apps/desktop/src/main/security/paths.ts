@@ -37,7 +37,9 @@ const MAX_LINK_HOPS = 40;
 function linkTarget(p: string): string | undefined {
   try {
     if (!lstatSync(p).isSymbolicLink()) return undefined;
-    const target = resolve(dirname(p), readlinkSync(p));
+    // A relative target is relative to the link's real folder (the kernel's view), not its lexical
+    // one: under a symlinked parent, `..` climbs from where the folder really is.
+    const target = resolve(realpathSync.native(dirname(p)), readlinkSync(p));
     // A junction's target can carry the `\\?\` long-path prefix; compare it like any other path.
     return /^\\\\\?\\[A-Za-z]:/.test(target) ? target.slice(4) : target;
   } catch {
@@ -76,6 +78,20 @@ export function resolveReal(p: string): string {
     abs = next;
   }
 }
+
+/**
+ * True for a path segment that names the repository's `.git` folder. Windows and macOS file systems
+ * are case-insensitive (`.GIT` is the same folder). Windows also ignores trailing dots and spaces and
+ * opens `.git::$INDEX_ALLOCATION` (an NTFS stream spec) as the folder itself. 8.3 short names
+ * (`GIT~1`) are caught by resolving the entry (realpath returns the
+ * long name), see `entryIn` in handlers/files.ts.
+ */
+export const isGitDirName = (seg: string, platform: NodeJS.Platform = process.platform): boolean => {
+  if (platform !== 'win32' && platform !== 'darwin') return seg === '.git';
+  let folded = seg.toLowerCase();
+  if (platform === 'win32') folded = folded.split(':')[0]!.replace(/[. ]+$/, '');
+  return folded === '.git';
+};
 
 function normalizeForCompare(p: string, platform: NodeJS.Platform): string {
   let out = p;

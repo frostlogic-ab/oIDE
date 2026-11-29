@@ -62,7 +62,8 @@ rules in [constraints](constraints.md). Where things live: [desktop-shell](deskt
 - `files.*`, `terminal.create`, `shell.revealPath` resolve the path (`..`, symlinks via realpath of the
   longest existing prefix, case-insensitive on Windows/macOS) and require it inside an allowed root of
   the right kind. A dangling symlink in the path is followed to its target (writing through it would
-  create that file), so a link to a missing file outside the checkout is refused (2026-11-29).
+  create that file), so a link to a missing file outside the checkout is refused; its relative
+  target is resolved from the link's real folder, as the kernel does (2026-11-29).
   `files.*` also refuse anything inside `.git` (`isGitDirName`: case-insensitive on Windows/macOS;
   on Windows also `.git.`, `.git::$INDEX_ALLOCATION` and an 8.3 short name such as `GIT~1`), and
   the tree hides symlinks pointing out of the checkout. On Windows a UNC or device path (`\\host\share`, `\\?\…`) under a local root

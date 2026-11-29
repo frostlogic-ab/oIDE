@@ -238,6 +238,9 @@ describe('.oide files', () => {
     mkdirSync(join(repo, '.oide'));
     writeFileSync(join(repo, '.oide', 'config.json'), `{"version":1,"setup":"${'x'.repeat(1024 * 1024)}"}`);
     expect((await readOideFile(repo, 'config')).errors.join('\n')).toMatch(/config.json: larger than/);
+    // Saving replaces it without reading the oversized file for its $schema.
+    await writeOideFile(repo, 'config', { setup: 'pnpm install' });
+    expect((await readOideFile(repo, 'config')).value.setup).toBe('pnpm install');
     const elsewhere = tempDir();
     const linked = tempDir();
     try {

@@ -78,6 +78,8 @@ interface AgentRecord {
   seq: number;
   handle?: AgentHandle;
   launching: boolean;
+  /** Bumped by every launch and every Stop: a launch whose token changed was cancelled. */
+  launchToken: number;
   /** True once a CLI session exists for this agent (later launches use --resume). */
   started: boolean;
   sessionId: string;
@@ -278,6 +280,7 @@ export class Supervisor {
       reducer: new AgentReducer(summary, { tiers: subagentTiers(spec.strategy), windows: this.contextWindows }),
       seq,
       launching: false,
+      launchToken: 0,
       started,
       sessionId: summary.sessionId ?? randomUUID(),
       ...(summary.worktreePath ? { worktree: { path: summary.worktreePath, ...(summary.branch ? { branch: summary.branch } : {}), ...(summary.baseRef ? { baseRef: summary.baseRef } : {}) } } : {}),
@@ -300,10 +303,17 @@ export class Supervisor {
       do {
         this.pumpAgain = false;
         const max = (await this.deps.settings.get()).agents.maxRunning;
+        // Resumed while its cancelled launch is still unwinding (Stop, then Resume during setup):
+        // it waits for that launch to end (whose `finally` pumps again), never two launches at once.
+        const deferred: QueueEntry[] = [];
         while (this.queue.length && this.runningCount() < max) {
           const entry = this.queue.shift()!;
           const rec = this.agents.get(entry.id);
           if (!rec || rec.reducer.summary.status !== 'queued') continue;
+          if (rec.launching) {
+            deferred.push(entry);
+            continue;
+          }
           if (rec.handle?.alive) {
             // An idle process that waited for a slot (wake()): hand it its messages, no relaunch.
             if (rec.held.length) this.flushHeld(rec);
@@ -313,6 +323,7 @@ export class Supervisor {
           rec.launching = true;
           void this.launch(rec, entry.resume);
         }
+        this.queue.unshift(...deferred);
       } while (this.pumpAgain);
     } catch (err) {
       // Every caller fires and forgets: log instead of an unhandled rejection. The next event pumps again.
@@ -326,8 +337,8 @@ export class Supervisor {
    * A launch is abandoned when, during one of its awaits, the agent was stopped, archived or removed
    * (a new record or none under its id) or the app quit. It must not go on to spawn a process.
    */
-  private launchAbandoned(rec: AgentRecord): boolean {
-    return this.closed || this.agents.get(rec.id) !== rec || rec.reducer.summary.status === 'stopped';
+  private launchAbandoned(rec: AgentRecord, token: number): boolean {
+    return this.closed || this.agents.get(rec.id) !== rec || rec.launchToken !== token || rec.reducer.summary.status === 'stopped';
   }
 
   /** An abandoned launch re-registered an agent that archive / remove already unregistered: undo that. */
@@ -338,6 +349,7 @@ export class Supervisor {
 
   private async launch(rec: AgentRecord, resume: boolean): Promise<void> {
     rec.launching = true;
+    const token = ++rec.launchToken;
     try {
       this.emitDraft(rec, { type: 'status', status: 'starting', ...(resume ? { detail: 'resume' } : {}) });
       const settings = await this.deps.settings.get();
@@ -345,6 +357,16 @@ export class Supervisor {
       if (!rec.worktree) {
         const slug = slugify(rec.spec.title);
         rec.worktree = await this.deps.worktrees.create({ agentId: rec.id, slug, spec: rec.spec });
+        if (this.agents.get(rec.id) !== rec || this.closed) {
+          // Archived or removed while its worktree was being made: nobody will ever remove it otherwise.
+          if (this.deps.worktrees.remove) {
+            const wt = rec.worktree;
+            await this.deps.worktrees
+              .remove({ agentId: rec.id, path: wt.path, projectId: rec.spec.projectId, ...(wt.branch ? { branch: wt.branch } : {}) })
+              .catch((err) => this.deps.log?.('removing the worktree of an abandoned launch failed', err));
+          }
+          return;
+        }
         const s = rec.reducer.summary;
         s.worktreePath = rec.worktree.path;
         if (rec.worktree.branch) s.branch = rec.worktree.branch;
@@ -366,7 +388,7 @@ export class Supervisor {
           }
         }
       }
-      if (this.launchAbandoned(rec)) return;
+      if (this.launchAbandoned(rec, token)) return;
       // Every launch: the broker writes fresh one-time launch nonces and returns the env the
       // agent needs for its mcp.json placeholders (no secret is written to the file).
       const extra = (await this.deps.settings.extraMcpServers?.(rec.spec, rec.id)) ?? {};
@@ -426,7 +448,7 @@ export class Supervisor {
       });
       rec.askRules = plan.askRules;
       for (const w of plan.warnings) this.emitDraft(rec, { type: 'stderr', text: `[oide] ${w}` });
-      if (this.launchAbandoned(rec)) {
+      if (this.launchAbandoned(rec, token)) {
         await this.dropAbandonedRegistration(rec);
         return;
       }
@@ -440,7 +462,7 @@ export class Supervisor {
         ...(this.deps.sink.appendRaw ? { onRawLine: (line: string) => void this.deps.sink.appendRaw!(rec.id, line) } : {}),
         ...(this.deps.log ? { log: this.deps.log } : {}),
       });
-      if (this.launchAbandoned(rec)) {
+      if (this.launchAbandoned(rec, token)) {
         // Stopped, archived, removed or quit while the process started: end it before it does any work.
         await handle.dispose();
         await this.dropAbandonedRegistration(rec);
@@ -797,6 +819,7 @@ export class Supervisor {
   async stop(agentId: string): Promise<void> {
     const rec = this.require(agentId);
     this.dropFromQueue(agentId);
+    rec.launchToken++; // a launch in progress stops at its next step
     rec.held = [];
     this.emitDraft(rec, { type: 'status', status: 'stopped' });
     for (const [id] of rec.pendingPermissions) this.deps.broker.answer(id, { requestId: id, behavior: 'deny', message: 'Stopped by user' });
