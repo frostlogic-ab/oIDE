@@ -365,6 +365,14 @@ export const AgentPrChecks = z.object({
   completed: z.number().int().nonnegative().max(10_000),
   /** Finished checks that failed (failure, error, cancelled, timed out, action required). */
   failed: z.number().int().nonnegative().max(10_000),
+  /**
+   * The failed checks by name (workflow / job, or status context) with their details page, so a
+   * CI-failure message can point the agent at the logs. Names come from the repository: data only.
+   */
+  failing: z
+    .array(z.object({ name: z.string().min(1).max(200), url: z.string().url().max(2000).optional() }))
+    .max(20)
+    .optional(),
 });
 export type AgentPrChecks = z.infer<typeof AgentPrChecks>;
 
@@ -376,10 +384,37 @@ export const AgentPrInfo = z.object({
   mergeCommit: z.string().optional(),
   /** CI checks on the PR's head commit; absent when the PR has none (or gh is too old to say). */
   checks: AgentPrChecks.optional(),
+  /**
+   * Whether GitHub can merge the PR into its base (`conflicting` = merge conflicts on the forge).
+   * `unknown` while GitHub is still computing it. Open and draft PRs only.
+   */
+  mergeable: z.enum(['mergeable', 'conflicting', 'unknown']).optional(),
+  /** The PR's head commit (what its checks ran on). */
+  headSha: z.string().regex(/^[0-9a-f]{7,64}$/).optional(),
+  /** The branch the PR merges into, e.g. `main`. */
+  baseBranch: z.string().min(1).max(255).optional(),
   /** When oIDE last saw this state. */
   checkedAt: z.number().optional(),
 });
 export type AgentPrInfo = z.infer<typeof AgentPrInfo>;
+
+/**
+ * Set while the agent fixes its pull request on its own (Settings › Agents › Fix pull requests):
+ * oIDE saw the PR conflict with its base, or its CI fail, and sent the agent the problem. When the
+ * agent submits for review again oIDE pushes its branch to the PR and clears this.
+ */
+export const AgentPrFix = z.object({
+  kind: z.enum(['conflicts', 'ci']),
+  pr: z.number().int().positive(),
+  /** The PR head the problem was seen on. */
+  headSha: z.string().regex(/^[0-9a-f]{7,64}$/),
+  sentAt: z.number(),
+  /** 1-based: how many fixes of this kind in a row oIDE sent for this PR. */
+  attempt: z.number().int().positive().max(100),
+  /** The agent submitted for review: oIDE pushes once it stops working. */
+  submitted: z.boolean().default(false),
+});
+export type AgentPrFix = z.infer<typeof AgentPrFix>;
 
 /**
  * Set while the agent is resolving merge conflicts that oIDE sent it ("Ask <agent> to resolve" in
@@ -455,6 +490,8 @@ export const AgentSummary = z.object({
   pr: AgentPrInfo.optional(),
   /** Resolving merge conflicts oIDE sent it (tile badge "Resolving merge conflicts"). */
   mergeConflict: AgentMergeConflict.optional(),
+  /** Fixing its PR's conflicts or failing CI on its own (tile badge "Fixing CI" / "Fixing PR conflicts"). */
+  prFix: AgentPrFix.optional(),
   /** Cost the CLI reported (`total_cost_usd`), summed over the agent's processes. */
   costUsd: z.number().nonnegative().optional(),
   /** Latest plan usage window from the CLI's `rate_limit_event` (utilization is 0..1 when reported). */
@@ -547,8 +584,29 @@ export const MergeConflictsMessage = z.object({
   files: z.array(z.string()).max(1000).default([]),
   binary: z.array(z.string()).max(1000).default([]),
   submodules: z.array(z.string()).max(1000).default([]),
+  /**
+   * Set when the conflicts are the pull request's on GitHub (oIDE saw them on its own, not a merge
+   * the user started): the wording says so, and oIDE pushes the branch to the PR after the agent submits.
+   */
+  pr: z.number().int().positive().optional(),
 });
 export type MergeConflictsMessage = z.infer<typeof MergeConflictsMessage>;
+
+/**
+ * CI failed on the agent's pull request (Settings › Agents › Fix pull requests). Built in main only,
+ * like MergeConflictsMessage: `agents.send` refuses it.
+ */
+export const CiFailureMessage = z.object({
+  kind: z.literal('ci-failure'),
+  pr: z.number().int().positive(),
+  url: z.string().url(),
+  headSha: z.string().regex(/^[0-9a-f]{7,64}$/),
+  /** Failed checks (names from the repository, treated as data). */
+  failed: z.array(z.object({ name: z.string().min(1).max(200), url: z.string().url().max(2000).optional() })).max(20).default([]),
+  /** How many checks failed in all (may be more than `failed` lists). */
+  failedCount: z.number().int().nonnegative().max(10_000).default(0),
+});
+export type CiFailureMessage = z.infer<typeof CiFailureMessage>;
 
 /** User → agent messages, delivered as stream-json user messages. */
 export const UserMessage = z.discriminatedUnion('kind', [
@@ -561,5 +619,6 @@ export const UserMessage = z.discriminatedUnion('kind', [
   }),
   z.object({ kind: z.literal('artifact'), artifactId: Id, note: z.string().optional(), attachments: MessageAttachments.optional() }),
   MergeConflictsMessage,
+  CiFailureMessage,
 ]);
 export type UserMessage = z.infer<typeof UserMessage>;

@@ -167,7 +167,10 @@ Like the VS Code explorer's git decorations, each shown checkout marks what it c
   (play icon for scripts, "project › Terminal N" for shells, "exited N" / "failed" once over), a
   close × per tab that kills its process (Delete on a focused tab), ←/→/Home/End between tabs,
   "New terminal" (in the active file's checkout, else the first project's), and Hide (terminals keep
-  running). Top edge drags (and ↑/↓ on the focused separator) between 120px and 70% of the window;
+  running). A checkout whose worktree is gone (its agent merged, discarded or cleaned up while one of
+  its files stayed open, or the tree still showed it) falls back to the project folder once git's
+  worktree list has loaded (`liveCheckout.ts`); the tree, Run and Search use the same rule, so none of
+  them asks main for a folder it no longer allows. Top edge drags (and ↑/↓ on the focused separator) between 120px and 70% of the window;
   closing the last tab hides the panel; showing it with none open starts a shell. Closing a tab (× or Delete) moves focus to the neighbouring tab, or to New terminal when none remain.
 - Sessions (`stores/terminals.ts`) are grouped (`files`, `agent:<id>` for Focus) and outlive their
   view: each keeps its own xterm (`TerminalView.tsx` moves the xterm element into whichever host

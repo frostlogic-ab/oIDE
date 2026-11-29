@@ -23,7 +23,7 @@ import { askRuleCovers, buildLaunch, cliPermissionMode, editStaysInside, request
 import { ClaudeCliDriver, rawJsonOf, type AgentDriver, type AgentHandle } from './driver.js';
 import { ContextWindowBook } from './context-window.js';
 import { AgentReducer, createSummary } from './reducer.js';
-import { mergeConflictsText, messageText } from './messages.js';
+import { ciFailureText, isOideMessage, mergeConflictsText, messageText } from './messages.js';
 import type { AttachmentProvider, EventSink, PermissionBroker, SecretProvider, SettingsProvider, TitleResult, WorktreeProvider, WorktreeResult } from './ports.js';
 
 /**
@@ -796,10 +796,12 @@ export class Supervisor {
             ? `Review feedback (${msg.comments.length} comments)`
             : msg.kind === 'merge-conflicts'
               ? mergeConflictsText(msg)
-              : `Artifact ${msg.artifactId}`;
+              : msg.kind === 'ci-failure'
+                ? ciFailureText(msg)
+                : `Artifact ${msg.artifactId}`;
     const attachments = msg.kind === 'text' || msg.kind === 'artifact' ? msg.attachments : undefined;
-    // Merge conflicts are written by oIDE: the transcript shows the whole message, marked "Sent by oIDE".
-    this.emitDraft(rec, { type: 'user-text', text, ...(attachments?.length ? { attachments } : {}), ...(msg.kind === 'merge-conflicts' ? { origin: 'oide' as const } : {}) });
+    // Merge conflicts and CI failures are written by oIDE: the transcript shows the whole message, marked "Sent by oIDE".
+    this.emitDraft(rec, { type: 'user-text', text, ...(attachments?.length ? { attachments } : {}), ...(isOideMessage(msg) ? { origin: 'oide' as const } : {}) });
     this.emitDraft(rec, { type: 'status', status: 'running', ...(isCompact ? { detail: 'compact' } : {}) });
   }
 
@@ -958,8 +960,15 @@ export class Supervisor {
     const rec = this.agents.get(agentId);
     if (!rec) return;
     const cur = rec.reducer.summary.pr;
-    const sameChecks = cur?.checks?.state === pr?.checks?.state && cur?.checks?.total === pr?.checks?.total && cur?.checks?.completed === pr?.checks?.completed && cur?.checks?.failed === pr?.checks?.failed;
-    if (cur?.number === pr?.number && cur?.state === pr?.state && cur?.url === pr?.url && cur?.mergeCommit === pr?.mergeCommit && sameChecks) return;
+    const sameChecks =
+      cur?.checks?.state === pr?.checks?.state &&
+      cur?.checks?.total === pr?.checks?.total &&
+      cur?.checks?.completed === pr?.checks?.completed &&
+      cur?.checks?.failed === pr?.checks?.failed &&
+      JSON.stringify(cur?.checks?.failing ?? []) === JSON.stringify(pr?.checks?.failing ?? []);
+    const same = cur?.number === pr?.number && cur?.state === pr?.state && cur?.url === pr?.url && cur?.mergeCommit === pr?.mergeCommit;
+    const sameMerge = cur?.mergeable === pr?.mergeable && cur?.headSha === pr?.headSha && cur?.baseBranch === pr?.baseBranch;
+    if (same && sameChecks && sameMerge) return;
     if (pr) rec.reducer.summary.pr = pr;
     else delete rec.reducer.summary.pr;
     this.publishSummary(rec);
@@ -972,6 +981,16 @@ export class Supervisor {
     if (!info && !rec.reducer.summary.mergeConflict) return;
     if (info) rec.reducer.summary.mergeConflict = info;
     else delete rec.reducer.summary.mergeConflict;
+    this.publishSummary(rec);
+  }
+
+  /** "Fixing CI" / "Fixing PR conflicts" (main sets and clears it: PR auto-fix in the git service). */
+  setPrFix(agentId: string, fix: AgentSummary['prFix']): void {
+    const rec = this.agents.get(agentId);
+    if (!rec) return;
+    if (!fix && !rec.reducer.summary.prFix) return;
+    if (fix) rec.reducer.summary.prFix = fix;
+    else delete rec.reducer.summary.prFix;
     this.publishSummary(rec);
   }
 

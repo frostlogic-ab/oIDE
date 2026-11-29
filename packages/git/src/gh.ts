@@ -16,6 +16,12 @@ export interface PrInfo {
   mergeCommit?: string;
   /** CI checks on the head commit, counted; absent when there are none. */
   checks?: PrChecks;
+  /** GitHub's `mergeable`, lower-cased: `mergeable`, `conflicting` or `unknown` (still computing). */
+  mergeable?: 'mergeable' | 'conflicting' | 'unknown';
+  /** The PR's head commit. */
+  headSha?: string;
+  /** The branch the PR merges into. */
+  baseBranch?: string;
 }
 
 /** GitHub's status check rollup (check runs + commit statuses), counted. */
@@ -27,7 +33,12 @@ export interface PrChecks {
   completed: number;
   /** Finished checks that failed. */
   failed: number;
+  /** The failed checks by name, with their details page (at most MAX_FAILING). */
+  failing?: Array<{ name: string; url?: string }>;
 }
+
+/** How many failed checks a lookup names (the rest are only counted). */
+export const MAX_FAILING = 20;
 
 /** A lookup that tells "no PR for this branch" (`pr` undefined, no error) from a gh failure (`error`). */
 export interface PrLookup {
@@ -38,6 +49,8 @@ export interface PrLookup {
 }
 
 const PR_FIELDS = 'state,number,url,isDraft,mergeCommit';
+/** Asked for alongside the basics; a gh that rejects one of them gets the basics only. */
+const EXTRA_FIELDS = 'statusCheckRollup,mergeable,headRefOid,baseRefName';
 /** gh's message for a `--json` field it does not know. */
 const UNKNOWN_FIELD = /unknown json field/i;
 
@@ -54,7 +67,7 @@ export class GhCli {
   private readonly bin: string;
   private readonly timeoutMs: number;
   private availableCache: Promise<boolean> | undefined;
-  /** gh rejected `statusCheckRollup` (older gh): PR lookups go without CI checks. */
+  /** gh rejected one of EXTRA_FIELDS (older gh): PR lookups go without CI checks or mergeability. */
   private noRollup = false;
 
   constructor(opts: { ghBinary?: string; timeoutMs?: number } = {}) {
@@ -117,9 +130,9 @@ export class GhCli {
   /** PR for a branch, telling "none" apart from a failure (for backoff). */
   async prLookup(cwd: string, branch: string): Promise<PrLookup> {
     if (!(await this.available())) return { unavailable: true };
-    let r = await this.run(['pr', 'view', branch, '--json', this.noRollup ? PR_FIELDS : `${PR_FIELDS},statusCheckRollup`], cwd);
+    let r = await this.run(['pr', 'view', branch, '--json', this.noRollup ? PR_FIELDS : `${PR_FIELDS},${EXTRA_FIELDS}`], cwd);
     if (r.code !== 0 && !this.noRollup && UNKNOWN_FIELD.test(r.stderr || r.stdout)) {
-      // A gh too old for statusCheckRollup: ask without it from now on (no CI indicator).
+      // A gh too old for these fields: ask without them from now on (no CI indicator, no auto-fix).
       this.noRollup = true;
       r = await this.run(['pr', 'view', branch, '--json', PR_FIELDS], cwd);
     }
@@ -148,11 +161,34 @@ export class GhCli {
 
 export function parsePrView(json: string): PrInfo | undefined {
   try {
-    const v = JSON.parse(json) as { state?: string; number?: number; url?: string; isDraft?: boolean; mergeCommit?: { oid?: string } | null; statusCheckRollup?: unknown };
+    const v = JSON.parse(json) as {
+      state?: string;
+      number?: number;
+      url?: string;
+      isDraft?: boolean;
+      mergeCommit?: { oid?: string } | null;
+      statusCheckRollup?: unknown;
+      mergeable?: unknown;
+      headRefOid?: unknown;
+      baseRefName?: unknown;
+    };
     if (!v.state) return undefined;
     const state = v.isDraft && v.state === 'OPEN' ? 'draft' : v.state.toLowerCase();
     const checks = summarizeChecks(v.statusCheckRollup);
-    return { state, number: v.number, url: v.url, ...(v.mergeCommit?.oid ? { mergeCommit: v.mergeCommit.oid } : {}), ...(checks ? { checks } : {}) };
+    const m = typeof v.mergeable === 'string' ? v.mergeable.toLowerCase() : '';
+    const mergeable = m === 'mergeable' || m === 'conflicting' || m === 'unknown' ? m : undefined;
+    const headSha = typeof v.headRefOid === 'string' && /^[0-9a-f]{7,64}$/i.test(v.headRefOid) ? v.headRefOid.toLowerCase() : undefined;
+    const baseBranch = typeof v.baseRefName === 'string' && v.baseRefName.length > 0 && v.baseRefName.length <= 255 ? v.baseRefName : undefined;
+    return {
+      state,
+      number: v.number,
+      url: v.url,
+      ...(v.mergeCommit?.oid ? { mergeCommit: v.mergeCommit.oid } : {}),
+      ...(checks ? { checks } : {}),
+      ...(mergeable ? { mergeable } : {}),
+      ...(headSha ? { headSha } : {}),
+      ...(baseBranch ? { baseBranch } : {}),
+    };
   } catch {
     return undefined;
   }
@@ -171,26 +207,47 @@ export function summarizeChecks(rollup: unknown): PrChecks | undefined {
   let total = 0;
   let completed = 0;
   let failed = 0;
+  const failing: Array<{ name: string; url?: string }> = [];
+  const str = (x: unknown) => (typeof x === 'string' ? x : '');
+  const note = (name: string, url: string) => {
+    if (failing.length >= MAX_FAILING) return;
+    // Control characters (newlines included) become spaces: a check name stays on one line.
+    const n = [...name]
+      .map((ch) => (ch.charCodeAt(0) < 32 || ch.charCodeAt(0) === 127 ? ' ' : ch))
+      .join('')
+      .trim()
+      .slice(0, 200);
+    if (!n) return;
+    failing.push({ name: n, ...(/^https:\/\/\S{1,1990}$/.test(url) ? { url } : {}) });
+  };
   for (const raw of rollup) {
     if (!raw || typeof raw !== 'object') continue;
-    const c = raw as { __typename?: unknown; status?: unknown; conclusion?: unknown; state?: unknown };
+    const c = raw as { __typename?: unknown; status?: unknown; conclusion?: unknown; state?: unknown; name?: unknown; workflowName?: unknown; context?: unknown; detailsUrl?: unknown; targetUrl?: unknown };
     const up = (x: unknown) => (typeof x === 'string' ? x.toUpperCase() : '');
     if (c.__typename === 'StatusContext' || (c.status === undefined && typeof c.state === 'string')) {
       const st = up(c.state);
       total++;
       if (st === 'PENDING' || st === 'EXPECTED' || !st) continue;
       completed++;
-      if (FAILED.has(st)) failed++;
+      if (FAILED.has(st)) {
+        failed++;
+        note(str(c.context), str(c.targetUrl));
+      }
     } else {
       total++;
       if (up(c.status) !== 'COMPLETED') continue;
       completed++;
-      if (FAILED.has(up(c.conclusion))) failed++;
+      if (FAILED.has(up(c.conclusion))) {
+        failed++;
+        const wf = str(c.workflowName);
+        const name = str(c.name);
+        note(wf && name && wf !== name ? `${wf} / ${name}` : name || wf, str(c.detailsUrl));
+      }
     }
   }
   if (!total) return undefined;
   const state = completed < total ? 'pending' : failed ? 'failure' : 'success';
-  return { state, total, completed, failed };
+  return { state, total, completed, failed, ...(failing.length ? { failing } : {}) };
 }
 
 export interface GhRepo {

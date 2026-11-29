@@ -116,6 +116,31 @@ export function AgentsSection({ settings }: { settings: Settings }) {
         onSave={(n) => void savePatch({ agents: { fetchIntervalMinutes: n } })}
       />
       <Row
+        title="Fix pull requests on their own"
+        desc="When an agent's open pull request conflicts with its base branch or fails CI, oIDE sends the agent the problem and pushes its fix to the PR once it submits. At most 3 tries in a row per PR."
+      >
+        {({ titleId }) => (
+          <fieldset aria-labelledby={titleId} className="m-0 p-0 border-0 flex flex-col gap-1.5">
+            {(
+              [
+                ['conflicts', 'Resolve merge conflicts'],
+                ['ci', 'Fix failing CI'],
+              ] as const
+            ).map(([key, label]) => (
+              <label key={key} className="flex gap-2 items-center cursor-pointer">
+                <input
+                  type="checkbox"
+                  className="accent-accent"
+                  checked={a.autoFixPrs[key]}
+                  onChange={(e) => void savePatch({ agents: { autoFixPrs: { [key]: e.target.checked } } })}
+                />
+                {label}
+              </label>
+            ))}
+          </fieldset>
+        )}
+      </Row>
+      <Row
         title="Agents can start agents"
         desc={`When you ask, an agent (an artifact or board agent too) can start new agents in its own project: each in its own worktree, queued behind Max running, never in Bypass or a mode looser than its own, at most ${AGENT_START_LIMITS.live} at a time. Agents it starts cannot start more.`}
       >

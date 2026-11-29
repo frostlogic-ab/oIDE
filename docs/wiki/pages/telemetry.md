@@ -129,6 +129,7 @@ The source of truth is `TELEMETRY_EVENTS` in `packages/protocol/src/telemetry.ts
 | `diverged_sent_to_agent` | main | `files` (count bucket), from `git.resolveDiverged` | When combining a diverged main conflicts, do people hand it to an agent, and how many files? Never the paths. |
 | `pr_view_opened` | main | none (the URL is never sent) | Do people follow an agent's PR from oIDE? |
 | `pr_merged_detected` | main | none | How often does oIDE see an agent's PR merged? |
+| `pr_autofix` | main | `kind` [conflicts, ci], `outcome` [sent, pushed, push_failed, gave_up], `attempt` (count bucket) | When an agent's PR conflicts or fails CI, how often does oIDE hand it back on its own, is the fix pushed, and how often does it give up after 3 tries? Never check names, files, branches or PR numbers. |
 | `pr_checks_finished` | main | `result` [success, failure] | Do agents' PRs pass CI? Sent once per CI run, when the checks oIDE watched running finish. Never the check names. |
 | `pr_checks_opened` | main | none (the URL is never sent) | Do people open a PR's CI checks from the tile's CI indicator? |
 | `worktree_delete_failed` | main | `holder` [docker, editor, terminal, node, unknown] | How often can a worktree folder not be deleted, and what kind of program holds it? Never the program's name or any path. |

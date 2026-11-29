@@ -110,6 +110,16 @@ export const Settings = z.object({
     }),
     ),
     fetchIntervalMinutes: z.number().int().min(0).default(10),
+    /**
+     * Fix pull requests on their own: when an agent's open PR conflicts with its base branch, or its
+     * CI fails, oIDE sends the agent the problem, and pushes its fix to the PR once it submits again.
+     */
+    autoFixPrs: z
+      .object({
+        conflicts: z.boolean().default(true),
+        ci: z.boolean().default(true),
+      })
+      .default({ conflicts: true, ci: true }),
   }),
   techniques: z.array(Technique).default([]),
   /** Settings › Claude Code › Accounts: extra Claude Code sign-ins, each its own CLAUDE_CONFIG_DIR (ADR 0021). */
