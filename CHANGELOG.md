@@ -9,6 +9,21 @@ Conventional Commit titles of merged pull requests, in the release pull request 
 `main`. Do not add entries by hand; give your pull request a good title instead. The pipeline is
 described in [docs/wiki/pages/release-pipeline.md](docs/wiki/pages/release-pipeline.md).
 
+## [0.10.0](https://github.com/frostlogic-ab/oIDE/compare/v0.9.0...v0.10.0) (2026-11-29)
+
+
+### Added
+
+* **focus:** suggest the tile's review actions above the composer ([#111](https://github.com/frostlogic-ab/oIDE/issues/111)) ([d4c24f0](https://github.com/frostlogic-ab/oIDE/commit/d4c24f0305f75cb862a1b42eab7258c99ebfaf42))
+* **spawn:** let the goal textarea be resized for long prompts ([#112](https://github.com/frostlogic-ab/oIDE/issues/112)) ([7ecd035](https://github.com/frostlogic-ab/oIDE/commit/7ecd035268b2461ec5c43c30d327c44c570d0e3e))
+
+
+### Fixed
+
+* **git:** ten fixes to the automated pull, merge, push and PR flows ([#108](https://github.com/frostlogic-ab/oIDE/issues/108)) ([68e3991](https://github.com/frostlogic-ab/oIDE/commit/68e3991d1ffd7b695b66663aeed9292474b71f5b))
+* **lsp:** fall back to oIDE's TypeScript 5.9 when the workspace has TypeScript 7 ([#110](https://github.com/frostlogic-ab/oIDE/issues/110)) ([d9d91d0](https://github.com/frostlogic-ab/oIDE/commit/d9d91d02183826d756441276340d9bf714b226db))
+* ten usability fixes across the header, command bar, Spawn, Files, Artifacts, Marketplace and web mode ([#113](https://github.com/frostlogic-ab/oIDE/issues/113)) ([d6810ba](https://github.com/frostlogic-ab/oIDE/commit/d6810ba58d429dcf08677fd0f6d20daa04226b50))
+
 ## [0.9.0](https://github.com/frostlogic-ab/oIDE/compare/v0.8.0...v0.9.0) (2026-11-29)
 
 
