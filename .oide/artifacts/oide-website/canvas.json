@@ -15,26 +15,26 @@
       "x": 0,
       "y": 4201,
       "w": 1440,
-      "h": 2768,
-      "title": "Home, upper middle: Direct",
+      "h": 3226,
+      "title": "Home, upper middle: Direct and Files",
       "expand": "fill"
     },
     {
       "file": "Features.dc.html",
       "x": 0,
-      "y": 7089,
+      "y": 7547,
       "w": 1440,
-      "h": 4093,
+      "h": 4179,
       "title": "Home, lower middle: Review and Extend",
       "expand": "fill"
     },
     {
       "file": "More.dc.html",
       "x": 0,
-      "y": 11302,
+      "y": 11846,
       "w": 1440,
-      "h": 4905,
-      "title": "Home, bottom: how it works to footer",
+      "h": 6600,
+      "title": "Home, bottom: teams, how it works to footer",
       "expand": "fill",
       "is_interactive": true
     },
