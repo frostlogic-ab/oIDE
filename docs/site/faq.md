@@ -59,6 +59,13 @@ Claude Code CLI as the agent runtime.
 As many as you like in the queue; **Max running** (Settings > Agents, default 3) caps how many run at
 once on each Claude Code account: with two accounts and Max running 3, up to 6 run, 3 on each. Subagents add to your usage; Focus > Subagents shows their share of tokens.
 
+## Can my team share one oIDE?
+
+Yes. Run oIDE on a server with Docker Compose, behind a user name and password, and use it from a web
+browser. Everyone who signs in shares the same Wall, boards and artifacts. Each teammate adds their
+own Claude Code account in Settings > Claude Code > Accounts and picks the account for each agent in
+Spawn. See [Run oIDE on a server](/guide/run-on-a-server).
+
 ## Why is the installer unsigned? Is it safe?
 
 The project does not have code-signing accounts yet. Download only from the project's

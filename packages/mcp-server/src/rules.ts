@@ -73,7 +73,7 @@ export function suggestRule(toolName: string, input: unknown): string | undefine
         return undefined;
       }
     }
-    // oIDE asks before every agent it starts (ADR 0026): never offer "Always".
+    // oIDE asks before every agent it starts (ADR 0027): never offer "Always".
     case 'mcp__oide__agents_start':
       return undefined;
     default:

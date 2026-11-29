@@ -54,7 +54,7 @@ export interface LaunchContext {
   agentName?: string;
   resolveArtifact?: ArtifactResolver;
   /**
-   * The agent may start agents (`mcp__oide__agents_start`, ADR 0026): main's own check, which also
+   * The agent may start agents (`mcp__oide__agents_start`, ADR 0027): main's own check, which also
    * knows retrieval agents. Default: Settings › Agents › "Agents can start agents" and no `startedBy`.
    */
   startAgents?: boolean;
@@ -495,7 +495,7 @@ export function prContract(opts: { branch?: string }): string[] {
 }
 
 /**
- * How an agent starts other agents (ADR 0026), for agents that may: Settings › Agents › "Agents can
+ * How an agent starts other agents (ADR 0027), for agents that may: Settings › Agents › "Agents can
  * start agents" is on and the agent was not itself started by an agent. A board's artifact agent is
  * also told how to link a started agent to its card.
  */
@@ -655,7 +655,7 @@ function uniq(xs: string[]): string[] {
 
 const OIDE_READ_TOOLS = ['mcp__oide__submit_for_review', 'mcp__oide__set_title', 'mcp__oide__artifacts_list', 'mcp__oide__artifacts_read', 'mcp__oide__board_read', 'mcp__oide__agents_list'];
 /**
- * oIDE tools that ask the user themselves, in every mode (ADR 0026: oIDE prompts before each agent it
+ * oIDE tools that ask the user themselves, in every mode (ADR 0027: oIDE prompts before each agent it
  * starts). The CLI must not ask too, or skip asking in Auto and Bypass, so it is pre-allowed.
  */
 const OIDE_SELF_ASKING_TOOLS = ['mcp__oide__agents_start'];
@@ -830,7 +830,7 @@ export function buildLaunch(spec: AgentSpec, ctx: LaunchContext): LaunchPlan {
   const picked = (ctx.techniques ?? []).filter((t) => spec.techniques.includes(t.id));
   const routed = spec.strategy.kind === 'routed';
   const agentName = ctx.agentName ?? spec.title;
-  // ADR 0026: one level only (an agent started by an agent does not start agents).
+  // ADR 0027: one level only (an agent started by an agent does not start agents).
   const startAgents = ctx.startAgents ?? (ctx.settings.agents.agentsCanStartAgents !== false && !spec.startedBy);
   const systemParts = [
     spec.artifactId

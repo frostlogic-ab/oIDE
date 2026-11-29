@@ -77,7 +77,9 @@ describe('mock artifacts: retrieval and files', () => {
     const { meta, content } = await call('artifacts.get', { id: doc.id });
     expect(meta.version).toBe(2);
     expect(content).toContain('Changed by the artifact agent: Add a summary');
-    expect(agents.get(a.id)?.status).toBe('done');
+    expect(agents.get(a.id)?.status).toBe('ready-for-review');
+    // An app-data artifact is not in a repository: nothing to commit.
+    expect(await call('artifacts.repoState', { id: doc.id })).toMatchObject({ committable: false, changes: 0 });
     // Archived (gone from the Wall): the next message starts a new one.
     agents.delete(a.id);
     await expect(call('artifacts.startAgent', { id: doc.id, text: 'Next' })).resolves.toMatchObject({ artifactId: doc.id });

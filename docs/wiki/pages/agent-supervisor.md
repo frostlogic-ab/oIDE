@@ -198,7 +198,7 @@ not name a protected path. This matters because the saved rule for edits is the 
 
 ## Agents started by agents
 
-[ADR 0026](../../adr/0026-agents-start-agents.md). An agent can start agents with the oIDE MCP tool
+[ADR 0027](../../adr/0027-agents-start-agents.md). An agent can start agents with the oIDE MCP tool
 `agents_start` ([mcp-server](mcp-server.md)); main's `AgentStarterService` (`apps/desktop/src/main/services/agent-starter.ts`)
 turns the request into an ordinary `AgentSpec` and calls `AgentsService.spawn(spec, { byAgent: true })`.
 The MCP server asks the user before every start, in every mode (`check` first, then oIDE's own prompt,

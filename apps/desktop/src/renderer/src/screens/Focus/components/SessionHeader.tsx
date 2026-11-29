@@ -200,7 +200,7 @@ function MoreMenu({ agent, onCopyTranscript, onWorktreeAction }: { agent: AgentS
   );
 }
 
-/** "started by <agent>" for an agent another agent started (ADR 0026); the id when that one is gone. */
+/** "started by <agent>" for an agent another agent started (ADR 0027); the id when that one is gone. */
 function StartedBy({ id }: { id: string }) {
   const title = useAgents((s) => s.byId[id]?.title);
   return (

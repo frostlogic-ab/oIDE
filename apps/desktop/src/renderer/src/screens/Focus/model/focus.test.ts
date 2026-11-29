@@ -119,7 +119,7 @@ describe('subagents', () => {
     const req = { requestId: 'r', agentId: 'a', toolName: 'Bash', input: { command: 'npm install node-pty' }, summary: 'Run npm install', createdAt: 0 };
     expect(permissionCopy(req)).toEqual({ verb: 'wants to run a command', detail: 'npm install node-pty' });
     expect(permissionCopy({ ...req, toolName: 'Write', input: { file_path: 'a.ts' } })).toEqual({ verb: 'wants to write a file', detail: 'a.ts' });
-    // ADR 0026: oIDE's own prompt before an agent starts another one shows what would start.
+    // ADR 0027: oIDE's own prompt before an agent starts another one shows what would start.
     const start = { ...req, toolName: 'mcp__oide__agents_start', summary: 'Start an agent: Fix login', input: { title: 'Fix login', goal: 'Fix the login test.', mode: 'acceptEdits', base: 'mine', card: { boardId: 'b', cardId: 'c' } } };
     expect(permissionCopy(start)).toEqual({
       verb: 'wants to start a new agent',

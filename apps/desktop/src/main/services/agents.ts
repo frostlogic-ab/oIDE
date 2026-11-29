@@ -141,7 +141,7 @@ export class AgentsService {
   private readonly leftoverChecks = new Set<string>();
   extensions: ExtensionsService | undefined;
   git: GitService | undefined;
-  /** Set by core once AgentStarterService exists: may this agent start agents (ADR 0026)? */
+  /** Set by core once AgentStarterService exists: may this agent start agents (ADR 0027)? */
   canStartAgents: ((agentId: string) => boolean) | undefined;
   /** Let go of a worktree folder before it is deleted (language servers running in it). */
   releaseFolder: ((path: string) => Promise<void>) | undefined;
@@ -581,7 +581,8 @@ export class AgentsService {
       desktop(`${s.title} needs permission`, what, focus);
     } else if (s.status === 'ready-for-review' && n.readyForReview) {
       this.o.ctx.emit('notify', { level: 'info', message: `${s.title} is ready for review`, agentId: s.id, kind: 'ready-for-review' });
-      desktop(`${s.title} is ready for review`, s.review?.summary.slice(0, 200) ?? '', focus);
+      // An artifact agent never submits: its report of the turn is the body.
+      desktop(`${s.title} is ready for review`, (s.review?.summary ?? s.lastMessage ?? '').slice(0, 200), focus);
     } else if (s.status === 'error' && n.error) {
       this.o.ctx.emit('notify', { level: 'error', message: `${s.title} stopped with an error${s.error ? `: ${s.error}` : ''}`, agentId: s.id, kind: 'agent-error' });
       desktop(`${s.title} stopped with an error`, s.error ?? '', focus);
@@ -612,7 +613,7 @@ export class AgentsService {
    */
   async spawn(input: AgentSpecInput, opts: { artifactAgent?: boolean; byAgent?: boolean } = {}): Promise<AgentSummary[]> {
     const p = this.o.projects.require(input.projectId);
-    // `startedBy` is set only by main for `mcp__oide__agents_start` (ADR 0026), never from Spawn.
+    // `startedBy` is set only by main for `mcp__oide__agents_start` (ADR 0027), never from Spawn.
     if (input.startedBy !== undefined && !opts.byAgent) throw new IpcError('Only oIDE marks an agent as started by another agent.', 'forbidden');
     if (opts.byAgent && (input.startedBy === undefined || input.workIn === 'artifact-folder' || input.workIn === 'project-folder' || input.artifactId !== undefined || input.mode === 'bypassPermissions')) {
       throw new IpcError('An agent started by an agent works in its own worktree, never in Bypass.', 'invalid_input');

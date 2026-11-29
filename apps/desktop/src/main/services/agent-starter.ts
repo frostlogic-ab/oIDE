@@ -2,7 +2,7 @@ import { AGENT_START_LIMITS, cleanAgentTitle, type AgentSpec, type AgentSpecInpu
 import type { AgentsBackend, ArtifactContext, StartAgentRequest, StartApproval, StartedAgentInfo } from '@oide/mcp-server';
 
 /**
- * Agents starting agents (ADR 0026): main's side of `mcp__oide__agents_start` and `agents_list`.
+ * Agents starting agents (ADR 0027): main's side of `mcp__oide__agents_start` and `agents_list`.
  * A started agent is an ordinary oIDE agent (the user's own `claude` CLI, its own worktree, queued
  * behind Max running, asking the user for permissions). The MCP server asks the user before every
  * start (after `check`), whatever the caller's mode. The rules, all checked here:

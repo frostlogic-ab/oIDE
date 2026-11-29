@@ -1,4 +1,4 @@
-# ADR 0026: Agents can start other agents (one level, on request)
+# ADR 0027: Agents can start other agents (one level, on request)
 
 - Status: accepted
 - Date: 2026-11-29

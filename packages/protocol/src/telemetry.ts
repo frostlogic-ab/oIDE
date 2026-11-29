@@ -388,7 +388,7 @@ export const TELEMETRY_EVENTS = {
   agent_started_by_agent: def({
     from: 'main',
     question:
-      'Do agents start other agents (ADR 0026), from which kind of agent, in which mode, for a board card, and how often is it refused (and why) or declined by the user?',
+      'Do agents start other agents (ADR 0027), from which kind of agent, in which mode, for a board card, and how often is it refused (and why) or declined by the user?',
     props: z.object({
       /** The kind of agent that asked: an artifact agent of a board, of another artifact, or a worktree/folder agent. */
       by: z.enum(['board', 'artifact', 'agent']),
@@ -722,6 +722,11 @@ export const TELEMETRY_EVENTS = {
     from: 'main',
     question: 'Do people work on artifacts with an agent in the open view, on which kinds, and in which permission mode?',
     props: z.object({ kind: ArtifactKind, mode: PermissionMode }),
+  }),
+  artifact_committed: def({
+    from: 'main',
+    question: 'Do people commit the work of an artifact agent on a repo artifact, and how many files go in one commit?',
+    props: z.object({ kind: ArtifactKind, files: CountBucket, with_agent: z.boolean() }),
   }),
   artifact_agent_message: def({
     from: 'renderer',

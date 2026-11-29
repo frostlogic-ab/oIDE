@@ -1,0 +1,119 @@
+# Run oIDE on a server
+
+oIDE can run on a server and be used from a web browser. A team can share one instance. The setup is
+one `docker compose up` behind a user name and password.
+
+This is web mode. The desktop app is the same code with a different shell: the screens, agents and
+git worktrees work the same way, and agents still run on the server with your own Claude Code CLI.
+
+## Quick start
+
+You need Docker with Compose 2.17 or later.
+
+```sh
+git clone https://github.com/frostlogic-ab/oIDE.git
+cd oIDE
+cp .env.example .env            # set OIDE_WEB_PASSWORD
+docker compose up -d --build
+```
+
+Open `http://localhost:8080` and sign in with HTTP basic auth: the user is `oide` by default and the
+password is `OIDE_WEB_PASSWORD`. The `web` container does not start while auth is on and the password
+is empty.
+
+Compose starts two services:
+
+| Service | What it does |
+| --- | --- |
+| `web` | nginx. The only published port (8080). Asks for the user name and password and passes requests on to `oide`. |
+| `oide` | The oIDE web server, with git, ripgrep and the Claude Code CLI. Reachable only through `web`. |
+
+The Claude Code CLI is installed from npm, unmodified, when you build the image. The project does not
+publish an image.
+
+## First steps in the browser
+
+1. **Sign in to Claude Code.** Open a terminal in oIDE and run `claude` once. Sign in through
+   Anthropic's own flow. The sign-in stays in the CLI's own folder in the home volume, and oIDE never
+   reads it.
+2. **Add more accounts, if you want them.** Each person can add their own Claude Code account in
+   Settings > Claude Code > Accounts and pick the account for each agent in Spawn. See
+   [Spawn](/guide/screens/spawn) and [Settings](/guide/screens/settings#claude-code).
+3. **Set your git identity** in the same terminal:
+   `git config --global user.name "Your Name"` and `git config --global user.email you@example.com`.
+4. **Add projects.** Clone or create them under `/workspace`.
+
+Two Docker volumes keep your data: `oide-home` (the Claude Code sign-in, git and ssh config, and
+oIDE's profile) and `oide-workspace` (`/workspace`, your projects).
+
+## Settings
+
+Set these in `.env` next to `docker-compose.yml`.
+
+| Variable | Default | What it does |
+| --- | --- | --- |
+| `OIDE_WEB_AUTH` | `true` | HTTP basic auth on or off. When off, anyone who reaches the port controls oIDE. |
+| `OIDE_WEB_USER` | `oide` | The basic auth user name. It cannot contain `:`. |
+| `OIDE_WEB_PASSWORD` | empty | The basic auth password. Required while auth is on. Put it in single quotes if it contains `$`. |
+| `OIDE_WEB_BIND` | `0.0.0.0` | The host address the port is published on. Use `127.0.0.1` to keep it local. |
+| `OIDE_WEB_PORT` | `8080` | The host port. |
+| `OIDE_WEB_ALLOWED_HOSTS` | empty | Comma-separated `host[:port]` names the browser may use, for example `oide.example.com,localhost:8080`. Other names get a 421 error. |
+| `OIDE_WEB_BROWSE_ROOT` | `/workspace` | The folder the file and folder pickers cannot leave. `/` opens the whole container. |
+| `OIDE_INSTALL_CLAUDE_CLI` | `true` | Build option: install the Claude Code CLI from npm. |
+| `OIDE_CLAUDE_CLI_VERSION` | `latest` | Build option: the CLI version to install. |
+| `OIDE_INSTALL_GH` | `false` | Build option: install the GitHub CLI, for pull requests. |
+
+## Security
+
+- Basic auth sends the password with every request. Over the internet, put HTTPS in front of the
+  `web` service, with a proxy that terminates TLS and passes the `Host` header through.
+- With `OIDE_WEB_AUTH=false`, anyone who reaches the port controls oIDE and can run commands in the
+  container. With auth off and `OIDE_WEB_ALLOWED_HOSTS` empty, only `localhost`, `127.0.0.1` and
+  `[::1]` are accepted as host names. Set `OIDE_WEB_ALLOWED_HOSTS` to reach oIDE from another machine.
+- Anyone who signs in controls oIDE and can run commands in the container, as you can on your own
+  computer.
+- The pickers stay inside `OIDE_WEB_BROWSE_ROOT` (`/workspace` by default). Setting it to `/` opens
+  the home folder, which holds the Claude Code sign-in.
+- Confirmations and pickers are answered in the browser. They guard against mistakes, not against a
+  compromised browser page.
+
+See also [Security model](/guide/security-model).
+
+## One server, one profile
+
+A server has one oIDE profile. Every browser tab is a window on it, as in the desktop app, so
+everyone shares the same Wall, boards and artifacts. A dialog shows in every open tab and the first
+answer wins. If no tab is open, or nobody answers within 15 minutes, the dialog is cancelled.
+
+If the connection drops, a banner says so. The page never reloads by itself, so unsaved editor text
+is kept. When the server restarts, the banner offers **Reload**.
+
+## Not available in web mode
+
+- Desktop notifications.
+- Reveal in file manager and Open logs folder.
+- Dropping files from your computer onto a prompt. Use Attach file, which picks a file on the server.
+- Grid thumbnails of designs.
+- Automatic updates. Rebuild the image to update.
+- Telemetry and crash reports. Nothing is started, asked or sent.
+- Loopback dev servers in the Browser preview extension. They would be your browser's localhost, not
+  the server's.
+
+Secrets are kept in an encrypted file in the server's profile instead of the OS keychain. Links
+opened by the server itself open in your browser, and popup blockers often stop them. Links you click
+work.
+
+## Run without Docker
+
+```sh
+pnpm --filter @oide/desktop web
+```
+
+This builds the renderer and the server, and starts it on `http://127.0.0.1:8317`. It has no login of
+its own: keep it on loopback, or put a proxy that asks for a login in front of it.
+
+On Windows the pickers start at the home drive (`C:\`). Set `OIDE_WEB_BROWSE_ROOT` to use folders on
+another drive. Network shares are never browsed or picked.
+
+Details: [web-mode](https://github.com/frostlogic-ab/oIDE/blob/main/docs/wiki/pages/web-mode.md) and
+[ADR 0025](https://github.com/frostlogic-ab/oIDE/blob/main/docs/adr/0025-web-mode.md).

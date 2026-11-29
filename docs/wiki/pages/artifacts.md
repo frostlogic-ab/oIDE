@@ -40,7 +40,9 @@ waiting for its first retrieval: no files, `versions.json` is `[]`, `fileCount` 
 every write and rescan. `artifact.json` may also hold `oideInternal: { autoTitle?, autoKind? }`: the
 title and kind are still oIDE's guesses for a link import, so the first retrieval may replace them (a
 rename makes the title the user's). The folder is the source of truth; SQLite (`artifacts`,
-`artifact_uses`) is an index plus the uses log. oIDE never commits artifacts.
+`artifact_uses`) is an index plus the uses log. oIDE never commits artifacts on its own: a repo
+artifact's folder is committed only when the user asks (`artifacts.commit`, the artifact agent's Wall
+tile or Agent panel; only that folder, in the project folder, [ADR 0026](../../adr/0026-artifact-agents-end-ready-for-review.md)).
 
 ### Paths and limits
 
@@ -291,7 +293,7 @@ artifact is described as not retrieved yet.
 agent write only its own artifact and create none, and always shows it its own artifact (also a repo
 artifact of an untrusted project). Its folder is `<userData>/artifact-agents/<agentId>` (empty, no
 git); its contract is agent-core's `artifactContract`. When the user asks, it can start ordinary worktree
-agents of its project with `agents_start` (a board agent links them to cards; [ADR 0026](../../adr/0026-agents-start-agents.md)). `artifacts_write` `edits` (search and replace)
+agents of its project with `agents_start` (a board agent links them to cards; [ADR 0027](../../adr/0027-agents-start-agents.md)). `artifacts_write` `edits` (search and replace)
 keep its changes small.
 
 Tests: `packages/store/test/artifacts-multifile.test.ts`, `packages/store/test/artifacts-editing.test.ts`,

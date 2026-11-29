@@ -84,7 +84,7 @@ export const Settings = z.object({
     worktreeLocation: z.enum(['app-data', 'sibling']).default('app-data'),
     cleanup: z.enum(['after-7-days', 'right-away', 'never']).default('after-7-days'),
     /**
-     * Agents may start other agents with `mcp__oide__agents_start` (ADR 0026): in their own project,
+     * Agents may start other agents with `mcp__oide__agents_start` (ADR 0027): in their own project,
      * queued behind Max running, never in Bypass, at most AGENT_START_LIMITS.live at a time each.
      */
     agentsCanStartAgents: z.boolean().default(true),

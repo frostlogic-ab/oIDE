@@ -111,7 +111,7 @@ const CreateInput = z
   .refine((c) => c.content !== undefined || !!c.files?.length || c.kind === 'board', 'Give content or files');
 const BoardReadInput = z.object({ id: z.string().min(1), cardId: z.string().min(1).max(64).optional(), column: z.string().min(1).max(200).optional() });
 const BoardUpdateInput = z.object({ id: z.string().min(1), ops: BoardOps });
-/** `agents_start` (ADR 0026). `custom:` model slots are Settings-only: an agent names a Claude model. */
+/** `agents_start` (ADR 0027). `custom:` model slots are Settings-only: an agent names a Claude model. */
 const StartAgentInput = z.object({
   goal: z.string().trim().min(1).max(AGENT_START_LIMITS.goal),
   // One clean line (no control, bidi or line-break characters), like a set_title title.
@@ -915,7 +915,7 @@ export class OideMcpServer {
     return this.opts.artifacts?.isRetrievalAgent?.(agent.agentId) ?? false;
   }
 
-  /** `agents_start` / `agents_list` are offered when main says this agent may start agents (ADR 0026). */
+  /** `agents_start` / `agents_list` are offered when main says this agent may start agents (ADR 0027). */
   private agentToolsFor(agent: AgentEntry): boolean {
     const b = this.opts.agents;
     // A retrieval agent does one job; it never starts agents.
@@ -929,7 +929,7 @@ export class OideMcpServer {
   }
 
   /**
-   * `agents_start` (ADR 0026): validate, let main check every rule, then ask the user in oIDE (always,
+   * `agents_start` (ADR 0027): validate, let main check every rule, then ask the user in oIDE (always,
    * whatever the agent's mode: the CLI pre-allows this tool, so this is the one prompt), then start.
    */
   private async agentsStart(agent: AgentEntry, args: unknown, toolUseId: string | undefined, signal?: AbortSignal): Promise<ToolResult> {

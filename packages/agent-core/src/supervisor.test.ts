@@ -75,7 +75,7 @@ const spec = (patch: Partial<AgentSpecInput> = {}): AgentSpecInput => ({
 const status = (h: Harness, id: string, s: string, ms = 10_000) => waitFor(() => h.get(id).status === s && h.get(id), ms, `${id} → ${s} (now ${h.get(id)?.status})`);
 
 describe('Supervisor with fake-claude and the oIDE MCP server', () => {
-  it('pausing a turn denies its pending prompts: a late Allow does nothing (ADR 0026)', async () => {
+  it('pausing a turn denies its pending prompts: a late Allow does nothing (ADR 0027)', async () => {
     const h = await harness({ extraFlags: '--fake-scenario permission' });
     const [a] = await h.sup.spawn(spec());
     const s = await status(h, a!.id, 'needs-permission');

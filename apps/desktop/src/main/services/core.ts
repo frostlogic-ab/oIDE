@@ -1,7 +1,7 @@
 import { existsSync, realpathSync, statSync } from 'node:fs';
 import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { AgentDriver } from '@oide/agent-core';
-import { WorktreeManager, isInside, resolveTool, samePath, setRepoTrustResolver, type GhCli } from '@oide/git';
+import { Git, WorktreeManager, commit as gitCommit, isInside, resolveTool, samePath, setRepoTrustResolver, status as gitStatus, type GhCli } from '@oide/git';
 import { OideMcpServer, type ArtifactsBackend as McpArtifactsBackend } from '@oide/mcp-server';
 import { boardOpsArea, countBucket, parseBoard, resolveModel, serializeBoard, type AgentArtifactFileInput, type ArtifactMeta, type BoardOp, type ModelStrategy, type PermissionMode } from '@oide/protocol';
 import { ArtifactStore, SqliteSecretStore, openStore, type Store } from '@oide/store';
@@ -50,7 +50,7 @@ export interface Services {
   retrieval: ArtifactRetrievalService;
   /** Artifact agents: an agent that edits one artifact from its open view. */
   artifactAgents: ArtifactAgentService;
-  /** Agents starting agents through `mcp__oide__agents_start` (ADR 0026). */
+  /** Agents starting agents through `mcp__oide__agents_start` (ADR 0027). */
   agentStarter: AgentStarterService;
   /** Artifacts grid thumbnails: cached design snapshots, doc excerpts (artifact-thumbnails.ts). */
   thumbnails: ArtifactThumbnails;
@@ -278,7 +278,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   const mcp = new OideMcpServer({
     appDataDir: ctx.userDataDir,
     artifacts: agentArtifacts,
-    // Agents starting agents (ADR 0026); the service is created with the agents, below.
+    // Agents starting agents (ADR 0027); the service is created with the agents, below.
     agents: {
       canStart: (agentId) => late.starter?.canStart(agentId) ?? false,
       check: (c, request) => (late.starter ? late.starter.check(c, request) : Promise.reject(new Error('oIDE is still starting. Try again in a moment.'))),
@@ -448,6 +448,22 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     hasProject: (id) => !!projects.get(id),
     defaults: agentDefaults,
     track: (name, props) => void ctx.telemetry?.service.track(name, props),
+    repo: {
+      projectPath: (id) => projects.get(id)?.path,
+      dirOf: (id) => artifacts.dirOf(id),
+      git: {
+        status: (cwd, paths) => gitStatus(cwd, { paths }),
+        commit: (cwd, opts) => gitCommit(cwd, opts),
+        ignoredFiles: async (cwd, folder) => {
+          const out = await new Git({ cwd }).out(['--literal-pathspecs', 'ls-files', '--others', '--ignored', '--exclude-standard', '-z', '--', folder], {
+            env: { GIT_OPTIONAL_LOCKS: '0' },
+          });
+          return out.split('\0').filter(Boolean).length;
+        },
+      },
+      lock: (id, fn) => artifacts.whileLocked(id, fn),
+      changed: (projectId) => git.changed(projectId),
+    },
   });
   const agentStarter = new AgentStarterService({
     settings: () => settings.get(),

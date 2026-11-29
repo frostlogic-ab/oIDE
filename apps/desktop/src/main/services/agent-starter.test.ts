@@ -49,7 +49,7 @@ function harness(opts: { mode?: PermissionMode; defaultMode?: PermissionMode; sp
 
 const CTX = { agentId: 'caller', projectId: 'p1' };
 
-describe('AgentStarterService (ADR 0026)', () => {
+describe('AgentStarterService (ADR 0027)', () => {
   it('starts an ordinary worktree agent in the caller project, marked as started by it', async () => {
     const h = harness({ spec: { accountId: 'acc-abcdef' } });
     const out = await h.svc.start(CTX, { goal: 'Fix the login test\nmore detail' });

@@ -477,7 +477,7 @@ describe('board tools (ADR 0022)', () => {
   });
 });
 
-describe('agent tools (ADR 0026)', () => {
+describe('agent tools (ADR 0027)', () => {
   async function withAgents(canStart: (agentId: string) => boolean, retrievalAgent?: string) {
     const calls: Array<{ op: string; agentId: string; projectId?: string; request: StartAgentRequest }> = [];
     const approvals: unknown[] = [];

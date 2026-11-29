@@ -23,6 +23,8 @@ import { SubagentTracker } from './subagents.js';
  * Error (non-zero exit, auth error), Paused by plan limit (rate-limit event; no auto retry).
  * One refinement (ADR 0016): a follow-up turn on an agent that already submitted for review goes back
  * to Ready for review when its last message asks the user nothing (a status report, "CI is green").
+ * Artifact agents never call submit_for_review (their contract ends a turn with a short report of
+ * what changed): a turn of theirs that asks the user nothing is Ready for review too (ADR 0026).
  */
 
 export interface ReducerOptions {
@@ -194,6 +196,8 @@ export class AgentReducer {
   private readonly activityLimit: number;
   private readonly seenUsage = new Set<string>();
   private reviewSinceSend = false;
+  /** An artifact agent's last turn ended with a report, not a question (it never submits for review). */
+  private artifactTurnDone = false;
   private readonly windows: ContextWindowBook;
   private lastStderr = '';
   private leadUsage: TokenUsage = { input: 0, output: 0, cacheRead: 0, cacheCreation: 0 };
@@ -211,6 +215,7 @@ export class AgentReducer {
     this.tracker = new SubagentTracker(initial.id, { ...(opts.tiers ? { tiers: opts.tiers } : {}), windowFor: (m) => this.windows.get(m) });
     this.activityLimit = opts.activityLimit ?? 6;
     if (initial.review) this.reviewSinceSend = initial.status === 'ready-for-review';
+    this.artifactTurnDone = Boolean(initial.artifactId) && initial.status === 'ready-for-review';
   }
 
   /**
@@ -235,9 +240,12 @@ export class AgentReducer {
     return largest;
   }
 
-  /** It submitted for review and no message was sent since: the submitted work is what it last left. */
+  /**
+   * It submitted for review and no message was sent since: the submitted work is what it last left.
+   * An artifact agent whose last turn reported back (no question) stands the same way.
+   */
   get reviewStands(): boolean {
-    return this.reviewSinceSend && Boolean(this.summary.review);
+    return (this.reviewSinceSend && Boolean(this.summary.review)) || this.artifactTurnDone;
   }
 
   /** Tokens of the lead only (subagents excluded), for the token share. */
@@ -274,6 +282,7 @@ export class AgentReducer {
         s.status = e.status;
         if (e.status === 'running' && e.detail !== 'compact' && e.detail !== 'resume') {
           this.reviewSinceSend = false;
+          this.artifactTurnDone = false;
           delete s.error;
         }
         if (e.status === 'starting' && e.detail) pushActivity(clip(e.detail));
@@ -376,6 +385,7 @@ export class AgentReducer {
         }
         dropEphemeral();
         s.status = this.statusAfterResult(s, e);
+        this.artifactTurnDone = Boolean(s.artifactId) && s.status === 'ready-for-review';
         if (s.status === 'error' && e.isError && e.text) s.error = e.text;
         break;
       case 'background-tasks':
@@ -489,6 +499,9 @@ export class AgentReducer {
     // A follow-up turn after an earlier submit_for_review that only reports back (no question) leaves
     // the submitted work standing: it is ready for review again, not waiting on an answer.
     if (s.review && !e.isError && !asksUser(e.text ?? s.lastMessage)) return 'ready-for-review';
+    // An artifact agent ends every turn with a short report instead of submit_for_review: its changes
+    // are already versions of the artifact, so a turn that asks nothing leaves them ready for review.
+    if (s.artifactId && !e.isError && !asksUser(e.text ?? s.lastMessage)) return 'ready-for-review';
     return 'has-question';
   }
 }

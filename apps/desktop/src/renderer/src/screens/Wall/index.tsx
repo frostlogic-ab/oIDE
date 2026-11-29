@@ -370,7 +370,7 @@ function answerFocused(choice: 'allow' | 'deny'): boolean | void {
   const agent = id ? useAgents.getState().byId[id] : undefined;
   const req = agent?.status === 'needs-permission' ? agent.pendingPermission : undefined;
   if (!agent || !req) return false;
-  // An agent start is allowed only where its whole goal is shown (ADR 0026).
+  // An agent start is allowed only where its whole goal is shown (ADR 0027).
   if (choice === 'allow' && !allowedFromTile(req)) return false;
   void answerPermission(agent.id, req.requestId, choice);
 }

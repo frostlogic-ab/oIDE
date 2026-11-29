@@ -160,7 +160,7 @@ function oneLine(v: string): string {
 }
 
 /**
- * What an `agents_start` prompt shows (ADR 0026): labelled fields (title, mode, where it starts,
+ * What an `agents_start` prompt shows (ADR 0027): labelled fields (title, mode, where it starts,
  * model, card), each in its own row so a crafted title cannot pose as another field, and the whole
  * goal, which the prompt shows in a scrollable box. Undefined when the input is not a start request.
  */

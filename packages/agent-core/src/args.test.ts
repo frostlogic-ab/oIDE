@@ -106,7 +106,7 @@ describe('buildLaunch', () => {
     for (const p of [given, auto]) expect(flagValue(p.args, '--allowedTools')!.split(',')).toContain('mcp__oide__set_title');
   });
 
-  it('tells agents how to start agents only when Settings allows it and they were not started by an agent (ADR 0026)', () => {
+  it('tells agents how to start agents only when Settings allows it and they were not started by an agent (ADR 0027)', () => {
     const worktree = buildLaunch(spec(), ctx());
     expect(worktree.appendSystemPrompt).toMatch(/call mcp__oide__agents_start once per agent/);
     expect(worktree.appendSystemPrompt).not.toMatch(/card: \{ boardId/);

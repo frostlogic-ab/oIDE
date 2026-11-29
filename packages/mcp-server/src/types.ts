@@ -72,7 +72,7 @@ export interface ArtifactsBackend {
   retrievalFinish?(ctx: ArtifactContext, id: string, result: RetrievalResult): Promise<{ status: 'ready' | 'failed'; version: number; entry?: string; error?: string }>;
 }
 
-/** What an agent gives `agents_start` (ADR 0026); main decides everything else. */
+/** What an agent gives `agents_start` (ADR 0027); main decides everything else. */
 export interface StartAgentRequest {
   goal: string;
   title?: string;
@@ -107,7 +107,7 @@ export interface StartedAgentInfo {
 }
 
 /**
- * Implemented in main (`services/agent-starter.ts`): agents starting agents (ADR 0026). Main checks
+ * Implemented in main (`services/agent-starter.ts`): agents starting agents (ADR 0027). Main checks
  * the setting, the one-level rule, the caller's project, the live limit, the mode cap and the card.
  */
 export interface AgentsBackend {

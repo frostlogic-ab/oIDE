@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { cleanup, makeRepo, startHarness, waitFor, type Harness } from './harness.js';
 
 /**
- * Agents starting agents (ADR 0026) through the real services, with tools/fake-claude as the agents:
+ * Agents starting agents (ADR 0027) through the real services, with tools/fake-claude as the agents:
  * a board's artifact agent starts an agent linked to a card; the new agent is an ordinary worktree
  * agent of the same project marked `startedBy`; it cannot start agents itself; Spawn cannot forge
  * `startedBy`; Settings › Agents turns it off at once.
