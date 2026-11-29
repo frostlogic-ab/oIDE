@@ -324,6 +324,8 @@ export default function SpawnScreen() {
               id={goalId}
               label="Goal"
               rows={3}
+              resizable
+              className="max-h-[60vh]"
               value={form.goal}
               placeholder={atts.dragging ? 'Drop to attach' : 'What should the agent do? For example: Add a usage panel that opens from the status bar.'}
               onChange={(e) => update({ goal: e.target.value })}
