@@ -125,6 +125,29 @@ holders ([reliability](reliability.md#windows)).
 - `fetch(repo, { remote, prune, all })`, `pull(repo)` (`--ff-only`), `push(repo)` (sets upstream
   on first push). Also exported as `gitFetch/gitPull/gitPush` and `remote.*`. These are the only
   remote commands; only fetch runs without a click.
+- `pushRemote(repo, branch?)` (2026-11-29): the remote a push that sets the upstream goes to (no
+  upstream yet, or a named branch, as every Open pull request and Push to PR push is), as git would
+  pick it: `branch.<name>.pushRemote`, `remote.pushDefault`, `branch.<name>.remote` only when the
+  branch tracks its own name there (an agent branch made from `upstream/main` tracks its *base*, so it
+  still pushes to `origin`), else `origin`, else the only remote. It used to hard-code `origin`, so a
+  repo whose one remote is `github` could not push at all. Remote names from repo config that fail
+  `isSafeRef` (e.g. `--receive-pack=<cmd>`) are never returned, `push` refuses such a `remote` and puts
+  `--end-of-options` before the remote (SEC-21: a hostile `.git/config` could otherwise run a command).
+- A push git refuses as non-fast-forward throws `GitError` with `PUSH_REJECTED` ("git push rejected:
+  the remote branch has commits that are not in yours…") in place of git's hint-only tail.
+  `isPushRejected(err)` matches only that message or git's per-ref line `! [rejected] a -> b (fetch
+  first | non-fast-forward)`: never a hook or branch-protection refusal (`[remote rejected]`), nor a
+  branch or URL that merely contains the words.
+- `mergeRemoteBranch(repo, remote, branch, { agent })`: fetch `remote/branch` (explicit refspec) and
+  merge it into `branch`, which must be checked out (`merge --ff --no-edit`, never a rebase; `--ff`
+  overrides a user's `merge.ff=only`; message `Merge <remote>/<branch> into <branch>` plus the
+  `Oide-Agent` trailer). A rewritten remote branch (a force-push, "Update with rebase") is refused,
+  since merging it would duplicate every commit: an earlier tip of the tracking ref (its reflog,
+  so a background fetch that already moved it does not hide the rewrite) that HEAD contains but the
+  remote branch no longer does, or the same change on both sides as different commits
+  (`rev-list --cherry-mark`). A conflict runs `merge --abort` and returns `{ ok: false,
+  conflicts }`; `merged: false` means there was nothing new. Push to PR uses it when the PR branch
+  moved on the forge (see [screen-review](screen-review.md)).
 - `pullDiverged(repo, 'rebase' | 'merge')` (`gitPullDiverged`): the way out when `pull` can't
   fast-forward. `git pull --rebase --autostash` or `git pull --no-rebase --no-ff --no-edit --autostash`;
   on a conflict it lists the unmerged files, runs `rebase --abort` / `merge --abort` and returns

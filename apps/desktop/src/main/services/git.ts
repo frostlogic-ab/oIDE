@@ -11,6 +11,9 @@ import {
   gitPull,
   gitPullDiverged,
   gitPush,
+  isPushRejected,
+  mergeRemoteBranch,
+  pushRemote,
   log as gitLog,
   autoStashNote,
   branchSubjects,
@@ -117,6 +120,8 @@ async function gitState(worktreePath: string, branch: string | undefined): Promi
 }
 
 const MERGED_KEY = (agentId: string) => `merged:${agentId}`;
+/** `prCache` key: the project and the branch (branch names repeat across projects). */
+const prKey = (projectId: string, branch: string) => `${projectId}\0${branch}`;
 const AUTOFIX_KEY = (agentId: string) => `prfix:${agentId}`;
 /** Fixes of one kind oIDE sends in a row for one PR before it leaves the PR to the user. */
 export const MAX_AUTO_FIXES = 3;
@@ -138,6 +143,8 @@ const WORKING: ReadonlySet<AgentStatus> = new Set(['queued', 'starting', 'runnin
 /** The agent's turn ended: push a submitted fix, or drop one it did not submit. */
 const FIX_OVER: ReadonlySet<AgentStatus> = new Set(['ready-for-review', 'done', 'stopped', 'error', 'has-question']);
 const REMOTE_TTL_MS = 10 * 60_000;
+/** A project fetched this recently has a fresh `origin/<base>`: the PR-conflict fix does not fetch it again. */
+const BASE_FRESH_MS = 2 * 60_000;
 /** First background fetch after launch, so the Projects sidebar can offer Pull without waiting a full interval. */
 export const STARTUP_FETCH_MS = 15_000;
 /** A focused window fetches again when the last background round is at least this old. */
@@ -278,7 +285,8 @@ export class GitService {
     const p = this.project(projectId);
     await this.remote(() => gitFetch(p.path, { prune: true }));
     this.lastFetchAt.set(projectId, Date.now());
-    this.prCache.clear();
+    // Only this project's PR states are stale now; other projects keep their lookups.
+    for (const key of [...this.prCache.keys()]) if (key.startsWith(`${projectId}\0`)) this.prCache.delete(key);
     await this.hasRemote(projectId, true);
     this.changed(projectId);
     return this.sync(projectId);
@@ -369,7 +377,7 @@ export class GitService {
     const out = await Promise.all(
       agents.map(async (a) => {
         const info = await this.o.worktrees.info({ projectId, path: a.worktreePath, branch: a.branch, baseRef: a.baseRef, agentId: a.id });
-        const pr = prOk && !info.orphaned ? await this.prFor(a.worktreePath, a.branch) : undefined;
+        const pr = prOk && !info.orphaned ? await this.prFor(projectId, a.worktreePath, a.branch) : undefined;
         // The same lookup puts the PR on the agent (tile "View PR #12"), also for PRs opened outside oIDE.
         const agentPr = toAgentPr(pr, Date.now());
         if (agentPr && agentPr.state !== 'merged') this.o.agents.setPr?.(a.id, agentPr);
@@ -383,12 +391,16 @@ export class GitService {
     return out;
   }
 
-  /** PR state per branch, cached until the next fetch (or 5 minutes). */
-  private async prFor(cwd: string, branch: string): Promise<PrInfo | undefined> {
-    const hit = this.prCache.get(branch);
+  /**
+   * PR state per project and branch, cached until the project's next fetch (or 5 minutes). Keyed by
+   * project too: two projects can both have an `oide/fix-tests` branch, with different PRs.
+   */
+  private async prFor(projectId: string, cwd: string, branch: string): Promise<PrInfo | undefined> {
+    const key = prKey(projectId, branch);
+    const hit = this.prCache.get(key);
     if (hit && Date.now() - hit.at < 5 * 60_000) return hit.pr;
     const pr = await this.gh.prView(cwd, branch).catch(() => undefined);
-    this.prCache.set(branch, { at: Date.now(), pr });
+    this.prCache.set(key, { at: Date.now(), pr });
     return pr;
   }
 
@@ -430,8 +442,16 @@ export class GitService {
     const p = this.project(a.projectId);
     if (!a.branch || !a.worktreePath || samePath(a.worktreePath, p.path)) throw new IpcError('This agent works in the project folder; there is no branch to merge.', 'conflict');
     // Review shows committed AND uncommitted changes, so Merge merges both: pending worktree
-    // changes are committed first, on the agent's behalf (Oide-Agent trailer).
-    if (existsSync(a.worktreePath)) await this.commitPending(a, a.worktreePath, 'uncommitted work', 'merging');
+    // changes are committed first, on the agent's behalf (Oide-Agent trailer). Not under a working
+    // agent: the commit would race its own git commands and catch half-written files.
+    const worktree = a.worktreePath;
+    if (existsSync(worktree)) {
+      // After any Push to PR still committing or merging in the same worktree.
+      await this.serialPush(a.id, async () => {
+        await this.refuseWhileWorking(a, worktree, 'Merge');
+        await this.commitPending(a, worktree, 'uncommitted work', 'merging');
+      });
+    }
     const r = await gitMergeLocal(p.path, a.branch, { message: `Merge ${a.branch} (${a.title})` });
     if (r.error && !r.conflicts.length) throw new IpcError(r.error, r.blockedBy ? 'conflict' : 'git_failed');
     // Remembered for "Ask <agent> to resolve" when the prediction could not see these conflicts.
@@ -602,11 +622,15 @@ export class GitService {
       const at = this.o.store.ui.kv.get<number>(key);
       const agentId = key.slice('merged:'.length);
       if (typeof at === 'number' && now - at < 7 * DAY) continue;
+      let done: boolean;
+      try {
+        done = await this.o.removeWorktreeOf(agentId);
+      } catch (err) {
+        // Kept for the next sweep: a file held open (Windows) or a busy disk clears up later.
+        this.o.ctx.log.warn('cleanup failed; trying again on the next start', err);
+        continue;
+      }
       this.o.store.ui.kv.delete(key);
-      const done = await this.o.removeWorktreeOf(agentId).catch((err) => {
-        this.o.ctx.log.warn('cleanup failed', err);
-        return false;
-      });
       if (done) removed.push(agentId);
     }
     return removed;
@@ -616,11 +640,16 @@ export class GitService {
    * Push the branch and open a PR. Idempotent: when the branch already has an open or draft PR
    * (opened before, or outside oIDE), that one is returned (`existing: true`) instead of failing.
    */
-  async openPr(
+  openPr(
     agentId: string,
     title?: string,
     body?: string,
   ): Promise<{ url: string; number?: number; state?: 'open' | 'draft' | 'merged' | 'closed'; existing?: boolean; draft?: 'agent' | 'template' | 'plain' | 'given' }> {
+    // One at a time per agent with Push to PR (both commit and push in the worktree).
+    return this.serialPush(agentId, () => this.openPrNow(agentId, title, body));
+  }
+
+  private async openPrNow(agentId: string, title?: string, body?: string): Promise<Awaited<ReturnType<GitService['openPr']>>> {
     const a = this.agent(agentId);
     if (!a.branch || !a.worktreePath) throw new IpcError('This agent has no branch to open a pull request for.', 'conflict');
     if (!(await this.gh.available())) throw new IpcError('The GitHub CLI (gh) is not installed or not signed in.', 'unavailable');
@@ -632,8 +661,15 @@ export class GitService {
       return pr && (pr.state === 'open' || pr.state === 'draft') ? pr : undefined;
     };
     const known = await existing();
+    // Review shows (and Merge merges) the worktree's uncommitted files too, so the PR gets them:
+    // committed first on the agent's behalf, never under a working agent, never in the project folder.
+    // With a PR already open, a working agent's files wait for Push to PR: its commits still go up.
+    const ownWorktree = existsSync(cwd) && !samePath(cwd, this.project(a.projectId).path);
+    const working = ownWorktree && (await this.workingWithChanges(a, cwd));
+    if (working && !known) this.refuseWorking(a, 'Open the pull request');
+    if (ownWorktree && !working) await this.commitPending(a, cwd, 'uncommitted work', 'opening the pull request');
     // New commits still go up, so the existing PR shows them.
-    await this.remote(() => gitPush(cwd, { branch, setUpstream: true }));
+    await this.pushBranch(a, cwd, branch, ownWorktree);
     if (known) return this.notePr(a, known, true);
     const base = a.baseRef && !/^[0-9a-f]{40}$/.test(a.baseRef) ? a.baseRef.replace(/^origin\//, '') : undefined;
     const draft = title?.trim() ? { title: title.trim(), body: body ?? '', source: 'given' as const } : await this.draftPr(a, cwd, branch);
@@ -650,7 +686,7 @@ export class GitService {
     const number = Number(/\/pull\/(\d+)/.exec(created.url)?.[1]);
     const pr = (await existing()) ?? (number > 0 ? { number, url: created.url, state: 'open' as const, checkedAt: Date.now() } : undefined);
     if (!pr) {
-      this.prCache.delete(branch);
+      this.prCache.delete(prKey(a.projectId, branch));
       this.changed(a.projectId);
       return { ...created, draft: draft.source };
     }
@@ -662,7 +698,11 @@ export class GitService {
    * files are committed first (Oide-Agent trailer), then the branch is pushed. Never opens a PR; a branch
    * without an open or draft one is refused (`conflict`) so the caller offers Open pull request instead.
    */
-  async pushToPr(agentId: string): Promise<{ url: string; number: number; state: 'open' | 'draft'; committed: boolean; pushed: number }> {
+  pushToPr(agentId: string): Promise<{ url: string; number: number; state: 'open' | 'draft'; committed: boolean; pushed: number }> {
+    return this.serialPush(agentId, () => this.pushToPrNow(agentId));
+  }
+
+  private async pushToPrNow(agentId: string): Promise<Awaited<ReturnType<GitService['pushToPr']>>> {
     const a = this.agent(agentId);
     const p = this.project(a.projectId);
     if (!a.branch || !a.worktreePath || samePath(a.worktreePath, p.path)) throw new IpcError('This agent has no branch of its own to push to a pull request.', 'conflict');
@@ -676,17 +716,76 @@ export class GitService {
       if (found && (found.state === 'open' || found.state === 'draft')) pr = found;
     }
     if (!pr) throw new IpcError('This branch has no open pull request to push to. Open a pull request first.', 'conflict');
-    // Committing under a working agent could race its own git commands (index.lock) and catch half-written files.
-    if (LIVE.has(a.status) && (await this.hasLocalChanges(cwd))) {
-      throw new IpcError(`${a.title} is still working. Push to the pull request once it stops or submits for review.`, 'conflict');
-    }
+    await this.refuseWhileWorking(a, cwd, 'Push to the pull request');
     const committed = await this.commitPending(a, cwd, 'follow-up changes', 'pushing');
     const before: { unpushed?: number } = await pushState(cwd, branch).catch(() => ({}));
-    await this.remote(() => gitPush(cwd, { branch, setUpstream: true }));
+    await this.pushBranch(a, cwd, branch, true);
     // Never pushed before (the PR head was pushed from elsewhere): count what the branch adds to its base.
     const pushed = before.unpushed ?? (await this.commitsOnBranch(cwd, a.baseRef));
     this.notePr(a, pr, true);
     return { url: pr.url, number: pr.number, state: pr.state === 'draft' ? 'draft' : 'open', committed, pushed };
+  }
+
+  /** The agent is starting, running or waiting on a permission, with uncommitted files in its worktree. */
+  private async workingWithChanges(a: AgentSummary, worktree: string): Promise<boolean> {
+    const status = this.o.agents.get(a.id)?.status ?? a.status;
+    return LIVE.has(status) && (await this.hasLocalChanges(worktree));
+  }
+
+  private refuseWorking(a: AgentSummary, what: string): never {
+    throw new IpcError(`${a.title} is still working. ${what} once it stops or submits for review.`, 'conflict');
+  }
+
+  /** Committing under a working agent could race its own git commands (index.lock) and catch half-written files. */
+  private async refuseWhileWorking(a: AgentSummary, worktree: string, what: string): Promise<void> {
+    if (await this.workingWithChanges(a, worktree)) this.refuseWorking(a, what);
+  }
+
+  /** Open pull request and Push to PR of one agent (commit, merge, push), one at a time. */
+  private readonly pushLocks = new Map<string, Promise<unknown>>();
+
+  /** Run `fn` after any earlier push of the same agent: a manual Push to PR and the auto-fix push never commit or merge at once. */
+  private serialPush<T>(agentId: string, fn: () => Promise<T>): Promise<T> {
+    const prev = this.pushLocks.get(agentId) ?? Promise.resolve();
+    const run = prev.catch(() => undefined).then(fn);
+    this.pushLocks.set(agentId, run);
+    const release = () => {
+      if (this.pushLocks.get(agentId) === run) this.pushLocks.delete(agentId);
+    };
+    run.then(release, release);
+    return run;
+  }
+
+  /**
+   * Push the agent's branch (sets the upstream). When the remote branch moved since (a commit made
+   * on GitHub, "Update branch", a co-author's push), git refuses: its commits are merged into the
+   * worktree (never a rebase, never a force-push) and the push is tried once more. Only in the agent's
+   * own worktree and while the agent is not working; a conflict changes nothing and is reported.
+   */
+  private async pushBranch(a: AgentSummary, cwd: string, branch: string, mayMerge: boolean): Promise<void> {
+    try {
+      await gitPush(cwd, { branch, setUpstream: true });
+      return;
+    } catch (err) {
+      const message = (err as Error).message;
+      if (!mayMerge || !isPushRejected(err)) throw new IpcError(message, 'git_failed');
+      const status = this.o.agents.get(a.id)?.status ?? a.status;
+      if (LIVE.has(status)) throw new IpcError(`${message} ${a.title} is still working, so oIDE did not merge them; push again once it stops.`, 'conflict');
+    }
+    const remote = await pushRemote(cwd, branch);
+    let r: Awaited<ReturnType<typeof mergeRemoteBranch>>;
+    try {
+      r = await mergeRemoteBranch(cwd, remote, branch, { agent: a.title });
+    } catch (err) {
+      throw new IpcError(`The branch on ${remote} has new commits and oIDE could not take them in: ${(err as Error).message}`, 'git_failed');
+    }
+    if (!r.ok) {
+      const files = r.conflicts.slice(0, 5).join(', ') + (r.conflicts.length > 5 ? `, and ${r.conflicts.length - 5} more` : '');
+      throw new IpcError(`The branch on ${remote} has new commits that conflict with this worktree (${files}). Nothing was pushed or changed.`, 'conflict');
+    }
+    this.o.ctx.log.debug('remote branch moved; merged it before pushing', { agent: a.id, merged: r.merged });
+    await this.settleDiff(a.id);
+    await this.remote(() => gitPush(cwd, { branch, setUpstream: true }));
   }
 
   /** Commits on HEAD since the base. */
@@ -723,7 +822,7 @@ export class GitService {
     this.o.agents.setPr?.(a.id, fresh);
     this.prs.noteKnown(a.id);
     this.prs.expectChecks(a.id);
-    if (a.branch) this.prCache.delete(a.branch);
+    if (a.branch) this.prCache.delete(prKey(a.projectId, a.branch));
     this.changed(a.projectId);
     return { url: pr.url, number: pr.number, state: pr.state, existing };
   }
@@ -843,6 +942,15 @@ export class GitService {
     if (!base || !isSafeRef(base) || !a.worktreePath || !a.branch) return undefined;
     const git = new Git({ cwd: a.worktreePath });
     const ref = `origin/${base}`;
+    // GitHub reports the conflict against its base as it is now; the local `origin/<base>` is only as
+    // fresh as the last fetch (or never, with auto-fetch off). Bring it up to date first, best effort
+    // and short: PR lookups wait on this, one agent after another. Skipped right after a project fetch.
+    const fetchedAt = this.lastFetchAt.get(a.projectId) ?? 0;
+    if (Date.now() - fetchedAt > BASE_FRESH_MS) {
+      await git
+        .run(['fetch', '--quiet', '--end-of-options', 'origin', `+refs/heads/${base}:refs/remotes/origin/${base}`], { timeoutMs: 30_000 })
+        .catch((err: unknown) => this.o.ctx.log.debug('could not fetch the PR base before predicting conflicts', { agent: a.id, error: (err as Error).message }));
+    }
     const sha = await git.revParse(ref).catch(() => undefined);
     if (!sha) return undefined;
     let files: string[] = [];

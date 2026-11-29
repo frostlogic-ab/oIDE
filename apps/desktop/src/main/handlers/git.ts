@@ -58,7 +58,12 @@ export function registerGitHandlers(router: IpcRouter, s: Services, _ctx: MainCo
   router.register('git.reconcile', async ({ projectId, agentIds }) => {
     s.projects.require(projectId);
     const [a, b] = agentIds.map((id) => s.agents.require(id));
+    // Both branches must live in this project's repository (another project's branch does not exist
+    // here), and reconciling a branch with itself has nothing to combine.
+    if (a!.projectId !== projectId || b!.projectId !== projectId) throw new IpcError('Both agents must belong to this project to reconcile their work.', 'invalid_input');
+    if (a!.id === b!.id) throw new IpcError('Pick two different agents to reconcile.', 'invalid_input');
     if (!a!.branch || !b!.branch) throw new IpcError('Both agents need their own branch to reconcile.', 'conflict');
+    if (a!.branch === b!.branch) throw new IpcError('Both agents work on the same branch; there is nothing to reconcile.', 'conflict');
     const overlap = (await g.overlaps(projectId)).find((o) => o.agentIds.includes(a!.id) && o.agentIds.includes(b!.id));
     const files = overlap?.files.length ? overlap.files.map((f) => `- ${f}`).join('\n') : '- (no overlapping files detected right now)';
     const settings = s.store.settings.get();
