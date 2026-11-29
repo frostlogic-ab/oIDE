@@ -32,7 +32,7 @@ The 92px body depends on `tileBodyKind(agent)`:
 | permission | "Subagent *X* wants to run:" + the command (Bash), path (Edit/Write), URL (WebFetch) or summary, + the tool's description | Allow once · Always in *project* (tooltip shows the rule saved; greyed out when the request has no `suggestedRule`) · Deny · Open. Y / D hints show when the tile is focused |
 | question | `lastMessage` | inline reply box → `agents.send` text; paste a screenshot, drop files or the paperclip (Attach file) to add attachments, shown as one compact chip row above the input (see [screen-focus](screen-focus.md#attachments)) |
 | review | `review.summary` + diff stat | Review diff (→ Review) · Open PR (`git.openPr` then `shell.openExternal`; hidden when `git.prAvailable` says no) · with an open/draft PR: View PR #n + Push (`git.pushToPr`: follow-up commits and leftover files go to that PR; shown only when the worktree has some; see [Review](screen-review.md)) |
-| queued | "Waiting for a free slot", max running from Settings | Open |
+| queued | "Waiting for a free slot", max running from Settings ("on each Claude Code account" once there is a second account) | Open |
 | rate-limited | reset time; "oIDE does not retry on its own" | "Resets 4:00 PM" · Resume (manual only) · Open |
 | error | "The claude process exited with code N" + last error line | Resume (`agents.resume`, respawns with `--resume`) · Open |
 

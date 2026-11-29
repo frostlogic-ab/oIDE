@@ -25,6 +25,9 @@ an agent behind it on an idle one.
 ## Consequences
 - Rule 6 still holds per plan: no account ever runs more than Max running agents, and oIDE still
   never moves an agent to another account or retries a rate-limited agent elsewhere.
+- The cap is counted per configured account (config folder), not per Claude login: oIDE never
+  reads who is signed in (hard rule 3). If someone signs the same Claude login into two accounts,
+  that plan can run twice the cap; that is their choice, like running two copies of oIDE.
 - Total agents running at once can be Max running × number of accounts, so the machine load grows
   with each account added.
 - The Settings description and the queued tile say "per Claude Code account" (the tile only once a
