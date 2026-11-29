@@ -16,6 +16,8 @@ const DEFAULT_HOSTS = [
   'modelcontextprotocol.io',
   'oide.dev',
   'getoide.com',
+  // oIDE's Product Hunt page (the Wall's promo card).
+  'producthunt.com',
 ];
 
 const extraHosts = new Set<string>();

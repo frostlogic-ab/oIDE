@@ -31,7 +31,7 @@ rules in [constraints](constraints.md). Where things live: [desktop-shell](deskt
   localhost frames work. The updater uses electron-updater's own session.
 - `githubusercontent.com` is not on the external-link allow-list (anyone can host there); hosts
   are `github.com`, `gitlab.com`, `bitbucket.org`, `claude.ai`, `anthropic.com`, `claude.com`,
-  `npmjs.com`, `modelcontextprotocol.io`, `oide.dev` and project remotes added at runtime.
+  `npmjs.com`, `modelcontextprotocol.io`, `oide.dev`, `getoide.com`, `producthunt.com` (the Wall promo card) and project remotes added at runtime.
 
 ## Programs oIDE runs (Windows planting)
 
