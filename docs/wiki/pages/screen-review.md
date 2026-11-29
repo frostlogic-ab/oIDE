@@ -92,6 +92,14 @@ fails, both sides are rebuilt from the hunks with blank padding so line numbers 
   gone. It may have been removed." is only for an agent the archive doesn't know either.
 - An artifact agent (`summary.artifactId`, 2026-11-29, [ADR 0026](../../adr/0026-artifact-agents-end-ready-for-review.md))
   has no branch, diff, PR or merge: Review says "<title> works on an artifact" with **Open artifact**.
+- An agent that worked in the project folder (`workIn: 'project-folder'`, or an older summary with a
+  folder but no branch: `worksInProjectFolder` in `Wall/logic.ts`, 2026-11-29) has no branch of its
+  own and its base is the commit it started from, so Merge locally and Open pull request do not
+  apply (main refuses both). Its changes are already in the checkout, so the panel shows "project
+  folder" under the title and acts on the checkout's sync state (`git.sync`) instead. The steps are
+  **Commit in Source control** when files are uncommitted, then **Push N commits on <branch>** (or
+  **Pull**, which opens the rebase/merge dialog when diverged, via Source control's `runSync`), and
+  **Archive session** (primary once everything is pushed). The Wall tile hides Open PR for these agents.
 - Nothing to push (2026-11-26): when the diff is empty (committed, uncommitted and untracked), the
   worktree is known with `ahead: 0` and there is no PR, Open pull request and Merge locally are
   replaced by **Archive session** (`agents.archive`, then back to the Wall) with a note saying there

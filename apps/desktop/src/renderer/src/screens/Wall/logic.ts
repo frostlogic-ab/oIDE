@@ -270,6 +270,16 @@ export function canArchive(a: Pick<AgentSummary, 'status'>): boolean {
   return ARCHIVABLE.has(a.status);
 }
 
+/**
+ * The agent works in the project folder itself (no worktree, no branch of its own): its changes are
+ * already in the user's checkout, so there is no branch to merge or open a pull request for. Older
+ * summaries lack `workIn`: a repo agent with a folder but no branch is one too.
+ */
+export function worksInProjectFolder(a: Pick<AgentSummary, 'workIn' | 'branch' | 'worktreePath' | 'artifactId'>): boolean {
+  if (a.workIn) return a.workIn === 'project-folder';
+  return !a.branch && !a.artifactId && Boolean(a.worktreePath);
+}
+
 /** Tile status label: "Interrupted" for an agent oIDE's restart or crash stopped mid-work. */
 export function tileStatusLabel(a: AgentSummary, metaLabel: string): string {
   if (a.status === 'rate-limited') return 'Paused by plan limit';

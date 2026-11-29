@@ -14,7 +14,7 @@ import { AttachFileButton, AttachmentTray, useAttachments } from '../../../compo
 import { PrButton, PrLink, PrStatus } from '../../../components/PrLink';
 import { findWorktree, hasPendingForPr, useGit, useGitData } from '../../SourceControl/gitStore';
 import { answerPermission, openPullRequest, pushToPullRequest, resumeAgent, sendReply, type PermissionChoice } from '../actions';
-import { canArchive, interruptionText, parseActivity, permissionView, tileBodyKind } from '../logic';
+import { canArchive, interruptionText, parseActivity, permissionView, tileBodyKind, worksInProjectFolder } from '../logic';
 
 /**
  * The black box in the middle of a tile. The canvas draws the prompt boxes 92px tall
@@ -258,7 +258,8 @@ export function TileFooter({ agent, projectName, focused }: { agent: AgentSummar
           >
             Review diff
           </LinkButton>
-          {agent.pr ? <PrButton pr={agent.pr} /> : <OpenPrButton agent={agent} />}
+          {/* Project-folder work is already in the checkout: no branch to open a pull request for (Review offers Commit and Push). */}
+          {agent.pr ? <PrButton pr={agent.pr} /> : !worksInProjectFolder(agent) && <OpenPrButton agent={agent} />}
           {agent.pr && (agent.pr.state === 'open' || agent.pr.state === 'draft') && <PushToPrButton agent={agent} number={agent.pr.number} />}
           {/* PR state and CI on the left, Archive on the right: beside the buttons when they fit, else its own row. */}
           <div className="flex-1 min-w-fit flex items-center gap-1.5">

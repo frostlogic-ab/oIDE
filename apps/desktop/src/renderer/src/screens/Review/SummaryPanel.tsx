@@ -6,15 +6,16 @@ import { targetName, useMergePrediction, useMergePredictions } from '../../store
 import { navigate, useRouter } from '../../stores/router';
 import { useAgents } from '../../stores/agents';
 import { toast } from '../../stores/ui';
-import { hasPendingForPr, useGit } from '../SourceControl/gitStore';
-import { shortBranch } from '../SourceControl/model';
+import { hasPendingForPr, useGit, useProjectGit } from '../SourceControl/gitStore';
+import { localChangesLabel, shortBranch, syncView } from '../SourceControl/model';
+import { runSync } from '../SourceControl/actions';
 import { baseName } from './diff';
 import { DeployActions } from '../../extensions/DeployActions';
 import { ResizableAside } from '../../components/ResizableAside';
 import { PANELS } from '../../lib/panels';
 import { MergeDialog, MergeStatus, SensitiveWarning } from './MergeDialog';
 import { archiveAgent } from '../../stores/archive';
-import { canArchive } from '../Wall/logic';
+import { canArchive, worksInProjectFolder } from '../Wall/logic';
 import { pushToPullRequest } from '../Wall/actions';
 
 const SECTION_LABEL = 'text-[11px] font-semibold tracking-[0.08em] uppercase text-ink-3';
@@ -61,6 +62,8 @@ export function SummaryPanel({ agent, worktree, comments, prAvailable, prReason,
   const prediction = forecast.prediction;
   const target = targetName(prediction, base);
   const who = agent.title.length > 28 ? `${agent.title.slice(0, 27)}…` : agent.title;
+  // No worktree: the work is already in the checkout. Commit, Push and Archive, never Merge or Open PR.
+  const inProjectFolder = worksInProjectFolder(agent);
 
   const openMerge = () => {
     setMerge({ step: 'confirm', conflicts: [] });
@@ -175,11 +178,12 @@ export function SummaryPanel({ agent, worktree, comments, prAvailable, prReason,
           {meta.label}
         </span>
         <h1 className="m-0 text-[16px] font-semibold">{agent.title}</h1>
-        {branch && (
+        {branch && !inProjectFolder && (
           <span className="font-mono text-[11.5px] text-ink-3">
             worktree {shortBranch(branch)} → {base}
           </span>
         )}
+        {inProjectFolder && <span className="font-mono text-[11.5px] text-ink-3">project folder</span>}
       </div>
 
       <div className="flex flex-col gap-1.5 p-3 rounded-lg bg-card border border-line-2 leading-normal">
@@ -232,7 +236,9 @@ export function SummaryPanel({ agent, worktree, comments, prAvailable, prReason,
         <span role="status" aria-live="polite" className="text-[11.5px] text-ink-3 leading-[1.45] empty:hidden">
           {revising ? 'Feedback sent · agent is revising' : ''}
         </span>
-        {nothingToPush ? (
+        {inProjectFolder ? (
+          <ProjectFolderActions agent={agent} busy={archiveBusy} onArchive={() => void archive()} />
+        ) : nothingToPush ? (
           <NothingToPush agent={agent} base={base} busy={archiveBusy} onArchive={() => void archive()} />
         ) : (
           <>
@@ -261,7 +267,7 @@ export function SummaryPanel({ agent, worktree, comments, prAvailable, prReason,
       </div>
 
       <MergeDialog
-        state={merge}
+        state={inProjectFolder ? null : merge}
         agentTitle={who}
         branch={branch}
         target={target}
@@ -350,6 +356,83 @@ function NothingToPush({ agent, base, busy, onArchive }: { agent: AgentSummary; 
           ? `Nothing to push: this worktree has no changes or commits against ${base}. Archive the session to take it off the Wall; you can unarchive it from Wall › Archived.`
           : `Nothing to push yet: this worktree has no changes or commits against ${base}. You can archive the session once the agent stops working.`}
       </span>
+    </>
+  );
+}
+
+/**
+ * Decisions for an agent that worked in the project folder: its changes are already in the user's
+ * checkout, on whatever branch is checked out, so there is no branch to merge or open a pull request
+ * for. What is left is the checkout's own sync: commit the files (in Source control, where the user
+ * picks files and writes the message), push the commits, or pull first when the branch is behind.
+ */
+function ProjectFolderActions({ agent, busy, onArchive }: { agent: AgentSummary; busy: boolean; onArchive(): void }) {
+  const sync = useProjectGit(agent.projectId).sync;
+  const [syncBusy, setSyncBusy] = useState(false);
+  const archivable = canArchive(agent);
+  const dirty = sync?.dirtyFiles.length ?? 0;
+  const view = sync ? syncView(sync) : undefined;
+  // Pull (or the rebase/merge dialog when diverged) and Push; Fetch has nothing to do with this agent's work.
+  const remoteAction = view && view.action !== 'Fetch' && !(view.action === 'Push' && sync?.upstream && !sync.ahead) ? view.action : undefined;
+  const branch = sync?.branch ?? 'the checked-out branch';
+  const runRemote = async () => {
+    if (!remoteAction) return;
+    setSyncBusy(true);
+    await runSync(agent.projectId, remoteAction);
+    setSyncBusy(false);
+  };
+  const remoteLabel = !remoteAction
+    ? ''
+    : syncBusy
+      ? remoteAction === 'Push'
+        ? 'Pushing…'
+        : 'Pulling…'
+      : remoteAction === 'Push'
+        ? sync?.upstream
+          ? `Push ${sync.ahead} ${sync.ahead === 1 ? 'commit' : 'commits'} on ${branch}`
+          : `Push ${branch}`
+        : view?.diverged
+          ? `Pull ${branch} (rebase or merge)…`
+          : `Pull ${branch}`;
+  const state = !sync
+    ? 'Checking the project folder…'
+    : [dirty ? localChangesLabel(sync.dirtyFiles) : 'Nothing uncommitted', view?.label].filter(Boolean).join(' · ');
+  // The primary action is the next step: commit first, then push (or pull), then archive.
+  const primary: 'commit' | 'remote' | 'archive' = dirty ? 'commit' : remoteAction ? 'remote' : 'archive';
+  return (
+    <>
+      <span id="project-folder-note" className="text-[11.5px] text-ink-3 leading-[1.45]">
+        {`${agent.title} worked in the project folder, so its changes are already on ${branch}: there is no worktree to merge. `}
+        {state}.
+      </span>
+      {dirty > 0 && (
+        <Button variant="primary" size={36} className="rounded-md" aria-describedby="project-folder-note" onClick={() => navigate('source-control')}>
+          Commit in Source control
+        </Button>
+      )}
+      {remoteAction && (
+        <Button
+          variant={primary === 'remote' ? 'primary' : 'secondary'}
+          size={primary === 'remote' ? 36 : 32}
+          className="rounded-md"
+          {...(remoteAction === 'Push' ? { icon: 'arrow-up' as const } : {})}
+          disabled={syncBusy}
+          aria-describedby="project-folder-note"
+          onClick={() => void runRemote()}
+        >
+          {remoteLabel}
+        </Button>
+      )}
+      <Button
+        variant={primary === 'archive' ? 'primary' : 'ghost'}
+        size={primary === 'archive' ? 36 : 32}
+        className={primary === 'archive' ? 'rounded-md' : 'rounded-md text-[12.5px]!'}
+        disabled={busy || !archivable}
+        {...(archivable ? {} : { title: 'You can archive the session once the agent stops working.' })}
+        onClick={onArchive}
+      >
+        {busy ? 'Archiving…' : 'Archive session'}
+      </Button>
     </>
   );
 }

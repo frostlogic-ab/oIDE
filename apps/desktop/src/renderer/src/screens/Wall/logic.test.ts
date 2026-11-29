@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { AgentSummary, type SubagentInfo } from '@oide/protocol';
 import { agents } from '../../lib/mock/fixtures';
-import { branchLabel, filterCounts, matchesFilter, matchesQuery, modeBadge, parseActivity, permissionView, subagentDetail, subagentSummary, tileBodyKind } from './logic';
+import { branchLabel, filterCounts, matchesFilter, matchesQuery, modeBadge, parseActivity, permissionView, subagentDetail, subagentSummary, tileBodyKind, worksInProjectFolder } from './logic';
 
 const byId = Object.fromEntries(agents.map((a) => [a.id, a]));
 const sub = (status: SubagentInfo['status'], extra: Partial<SubagentInfo> = {}): SubagentInfo => ({ id: `s-${Math.random()}`, agentId: 'a', name: 'S', task: '', status, ...extra });
@@ -118,5 +118,16 @@ describe('matchesQuery', () => {
   it('handles an agent without a branch', () => {
     expect(matchesQuery({ title: 'Fix x', branch: undefined, activity: [] }, 'p', 'fix p')).toBe(true);
     expect(matchesQuery({ title: 'Fix x', branch: undefined, activity: [] }, 'p', 'undefined')).toBe(false);
+  });
+});
+
+describe('worksInProjectFolder', () => {
+  it('follows workIn, and falls back to "a folder but no branch" for older summaries', () => {
+    expect(worksInProjectFolder({ workIn: 'project-folder', worktreePath: '/p' })).toBe(true);
+    expect(worksInProjectFolder({ workIn: 'worktree-from-main', worktreePath: '/w', branch: 'oide/x' })).toBe(false);
+    expect(worksInProjectFolder({ worktreePath: '/p' })).toBe(true);
+    expect(worksInProjectFolder({ worktreePath: '/w', branch: 'oide/x' })).toBe(false);
+    expect(worksInProjectFolder({ worktreePath: '/a', artifactId: 'art' })).toBe(false);
+    expect(worksInProjectFolder({})).toBe(false);
   });
 });

@@ -341,3 +341,45 @@ describe('Review screen', () => {
     expect(screen.getByRole('button', { name: /Merge worktree into .* locally/ })).toBeTruthy();
   });
 });
+
+describe('Review of an agent that worked in the project folder', () => {
+  /** a-webhook as a project-folder agent (no branch; its base is the commit it started from) with the given checkout sync. */
+  async function inProjectFolder(sync: { ahead: number; behind: number; dirtyFiles: string[]; upstream?: string }) {
+    const app = await setupMockApp({ screen: 'review', params: { agentId: 'a-webhook' } });
+    app.invoke.mockImplementation((async (command: string, input: unknown) => {
+      if (command === 'git.sync' || command === 'git.push') return { branch: 'main', ...sync };
+      return app.real(command as never, input as never);
+    }) as never);
+    const a = useAgents.getState().byId['a-webhook']!;
+    useAgents.getState().applySummary({ ...a, workIn: 'project-folder', branch: undefined, baseRef: '49cf52b252960ca9db1bd6970dc4a67047f9d054', pr: undefined });
+    render(<ReviewScreen />);
+    return app;
+  }
+
+  it('offers Push for its commits instead of Merge into <sha> or Open pull request', async () => {
+    const { invoke } = await inProjectFolder({ ahead: 2, behind: 0, dirtyFiles: [], upstream: 'origin/main' });
+    const push = await screen.findByRole('button', { name: 'Push 2 commits on main' });
+    expect(screen.queryByRole('button', { name: /Merge worktree into/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /pull request/ })).toBeNull();
+    expect(screen.getByText(/there is no worktree to merge/)).toBeTruthy();
+    expect(screen.getByText('project folder')).toBeTruthy();
+    fireEvent.click(push);
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('git.push', { projectId: useAgents.getState().byId['a-webhook']!.projectId }));
+  });
+
+  it('with uncommitted files, Commit in Source control comes first', async () => {
+    await inProjectFolder({ ahead: 0, behind: 0, dirtyFiles: ['src/a.ts'], upstream: 'origin/main' });
+    const commit = await screen.findByRole('button', { name: 'Commit in Source control' });
+    expect(screen.queryByRole('button', { name: /^Push/ })).toBeNull();
+    expect(screen.getByText(/1 uncommitted file \(a\.ts\)/)).toBeTruthy();
+    fireEvent.click(commit);
+    await waitFor(() => expect(useRouter.getState().route.screen).toBe('source-control'));
+  });
+
+  it('when everything is pushed, Archive session is the primary action', async () => {
+    await inProjectFolder({ ahead: 0, behind: 0, dirtyFiles: [], upstream: 'origin/main' });
+    expect(await screen.findByText(/Nothing uncommitted · Up to date/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Archive session' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /^Push|^Pull/ })).toBeNull();
+  });
+});

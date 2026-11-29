@@ -104,6 +104,16 @@ describe('Wall tiles', () => {
     expect(useRouter.getState().route).toMatchObject({ screen: 'artifacts', params: { artifactId: 'art-site' } });
   });
 
+  it('an agent that worked in the project folder offers Review diff but no Open PR (no branch of its own)', () => {
+    const base = structuredClone(agents[0]!);
+    const local = { ...base, id: 'a-local', title: 'Fix in place', status: 'ready-for-review' as const, workIn: 'project-folder' as const, branch: undefined, pendingPermission: undefined, subagents: [], pr: undefined };
+    useAgents.setState((s) => ({ byId: { ...s.byId, [local.id]: local }, order: [...s.order, local.id] }));
+    render(<WallScreen />);
+    const t = tile('a-local');
+    expect(within(t).getByText('Review diff')).toBeTruthy();
+    expect(within(t).queryByText('Open PR')).toBeNull();
+  });
+
   it('renders one tile per agent with its status', () => {
     render(<WallScreen />);
     expect(document.querySelectorAll('article[data-agent-id]')).toHaveLength(6);
