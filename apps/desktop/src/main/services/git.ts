@@ -17,6 +17,7 @@ import {
   composePr,
   readPrConventions,
   mergeLocal as gitMergeLocal,
+  parseMergeTree,
   predictMerge as gitPredictMerge,
   pushState,
   isSafeRef,
@@ -31,8 +32,10 @@ import {
   type WorktreeManager,
 } from '@oide/git';
 import {
+  countBucket,
   sensitivePathReason,
   type AgentStatus,
+  type CiFailureMessage,
   type AgentSummary,
   type CommitInfo,
   type FileDiff,
@@ -59,6 +62,8 @@ export interface AgentLookup {
   setPr?(agentId: string, pr: AgentSummary['pr']): void;
   /** "Resolving merge conflicts" on the tile (set after the conflicts were sent). */
   setMergeConflict?(agentId: string, info: AgentSummary['mergeConflict']): void;
+  /** "Fixing CI" / "Fixing PR conflicts" on the tile (PR auto-fix). */
+  setPrFix?(agentId: string, fix: AgentSummary['prFix']): void;
   /** An archived agent's summary (Archived view), or undefined. */
   archived?(agentId: string): AgentSummary | undefined;
   /** Back to the Wall (resumable when its session and worktree exist). */
@@ -112,6 +117,26 @@ async function gitState(worktreePath: string, branch: string | undefined): Promi
 }
 
 const MERGED_KEY = (agentId: string) => `merged:${agentId}`;
+const AUTOFIX_KEY = (agentId: string) => `prfix:${agentId}`;
+/** Fixes of one kind oIDE sends in a row for one PR before it leaves the PR to the user. */
+export const MAX_AUTO_FIXES = 3;
+const AUTOFIX_HANDLED_MAX = 50;
+/** A fix the agent never got to (no run since it was sent) is dropped after this long. */
+const AUTOFIX_STALE_MS = 6 * 60 * 60_000;
+type AutoFixKind = NonNullable<AgentSummary['prFix']>['kind'];
+interface AutoFixState {
+  pr: number;
+  /** `kind:headSha` already sent (or given up on): never sent twice. */
+  handled: string[];
+  /** Fixes sent in a row, per kind; reset when the problem clears. */
+  streak: Record<AutoFixKind, number>;
+}
+/** Statuses at which an agent gets its PR's problem: its turn is over and nobody waits on it. */
+const AUTOFIX_FROM: ReadonlySet<AgentStatus> = new Set(['ready-for-review', 'done', 'stopped']);
+/** The agent is (about to be) working on the fix. */
+const WORKING: ReadonlySet<AgentStatus> = new Set(['queued', 'starting', 'running', 'needs-permission']);
+/** The agent's turn ended: push a submitted fix, or drop one it did not submit. */
+const FIX_OVER: ReadonlySet<AgentStatus> = new Set(['ready-for-review', 'done', 'stopped', 'error', 'has-question']);
 const REMOTE_TTL_MS = 10 * 60_000;
 /** First background fetch after launch, so the Projects sidebar can offer Pull without waiting a full interval. */
 export const STARTUP_FETCH_MS = 15_000;
@@ -149,6 +174,9 @@ export class GitService {
   private readonly predictions = new Map<string, { key: string; forecast: MergeForecast }>();
   /** Files the last real merge of each agent stopped on (prediction missed it, or git is too old to predict). */
   private readonly mergeConflicts = new Map<string, string[]>();
+  /** PR auto-fix: agents with a send or push in flight, and agents seen working on their fix. */
+  private readonly autoFixBusy = new Set<string>();
+  private readonly fixWorking = new Set<string>();
 
   constructor(
     private readonly o: {
@@ -191,6 +219,7 @@ export class GitService {
       intervalMinutes: () => this.o.settings.get().agents.fetchIntervalMinutes,
       ...(o.isOnline ? { isOnline: o.isOnline } : {}),
       onMerged: (a, pr) => this.archiveForMergedPr(a, pr),
+      onPr: (a, pr) => this.autoFixPr(a, pr),
       log: o.ctx.log,
     });
     if (o.background) {
@@ -712,6 +741,175 @@ export class GitService {
     await this.o.archiveMerged(a.id, { ...(pr.mergeCommit ? { mergeCommit: pr.mergeCommit } : {}), deleteWorktree: cleanup === 'right-away' && !dirty });
     this.o.ctx.emit('notify', { level: 'info', message: `PR #${pr.number} merged · ${a.title} archived`, agentId: a.id });
     this.changed(a.projectId);
+  }
+
+  // ---------------------------------------------------------------- PR auto-fix
+
+  /** Per agent, persisted: the PR, problems already handed over (`kind:headSha`) and fixes sent in a row. */
+  private autoFixState(agentId: string, pr: number): AutoFixState {
+    const raw = this.o.store.ui.kv.get<Partial<AutoFixState>>(AUTOFIX_KEY(agentId));
+    const fresh: AutoFixState = { pr, handled: [], streak: { conflicts: 0, ci: 0 } };
+    if (!raw || typeof raw !== 'object' || raw.pr !== pr) return fresh;
+    const handled = Array.isArray(raw.handled) ? raw.handled.filter((k): k is string => typeof k === 'string').slice(-AUTOFIX_HANDLED_MAX) : [];
+    const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.min(100, Math.floor(v)) : 0);
+    return { pr, handled, streak: { conflicts: n(raw.streak?.conflicts), ci: n(raw.streak?.ci) } };
+  }
+
+  private saveAutoFix(agentId: string, st: AutoFixState): void {
+    this.o.store.ui.kv.set(AUTOFIX_KEY(agentId), { ...st, handled: st.handled.slice(-AUTOFIX_HANDLED_MAX) });
+  }
+
+  /**
+   * PR auto-fix (Settings › Agents › Fix pull requests), after every PR lookup: when the agent's open
+   * PR conflicts with its base on GitHub, or its CI failed, and the agent is not busy, send it the
+   * problem (a `merge-conflicts` or `ci-failure` message from oIDE; a stopped agent is resumed under
+   * Max running). Once per problem and PR head commit, at most MAX_AUTO_FIXES of a kind in a row; then
+   * the PR is left to the user with a notification. Conflicts go first: CI on a conflicting PR may not run.
+   */
+  async autoFixPr(a: AgentSummary, pr: NonNullable<AgentSummary['pr']>): Promise<void> {
+    if (this.closed) return;
+    const cur = this.o.agents.get(a.id);
+    if (!cur) return;
+    if (pr.state !== 'open' && pr.state !== 'draft') {
+      if (cur.prFix) this.o.agents.setPrFix?.(a.id, undefined);
+      this.o.store.ui.kv.delete(AUTOFIX_KEY(a.id));
+      return;
+    }
+    const st = this.autoFixState(a.id, pr.number);
+    let dirty = false;
+    // A problem that cleared resets its count; a fix in flight for it is over.
+    const conflictsGone = pr.mergeable === 'mergeable';
+    const ciGone = pr.checks?.state === 'success';
+    if (conflictsGone && st.streak.conflicts) [st.streak.conflicts, dirty] = [0, true];
+    if (ciGone && st.streak.ci) [st.streak.ci, dirty] = [0, true];
+    // Never under a working agent (its fix still gets pushed when it submits); a fix left hanging (no
+    // run since, e.g. after a restart) is dropped after AUTOFIX_STALE_MS.
+    const fixGone = cur.prFix && ((cur.prFix.kind === 'conflicts' && conflictsGone) || (cur.prFix.kind === 'ci' && ciGone));
+    const fixStale = cur.prFix && Date.now() - cur.prFix.sentAt > AUTOFIX_STALE_MS;
+    if (cur.prFix && !cur.prFix.submitted && !WORKING.has(cur.status) && (fixGone || fixStale)) {
+      this.o.agents.setPrFix?.(a.id, undefined);
+      this.fixWorking.delete(a.id);
+    }
+    try {
+      const want = this.o.settings.get().agents.autoFixPrs;
+      const kind: AutoFixKind | undefined = pr.mergeable === 'conflicting' && want.conflicts ? 'conflicts' : pr.checks?.state === 'failure' && want.ci ? 'ci' : undefined;
+      if (!kind || !pr.headSha) return;
+      const now = this.o.agents.get(a.id) ?? cur;
+      if (now.prFix || this.autoFixBusy.has(a.id) || !AUTOFIX_FROM.has(now.status) || now.mergeConflict) return;
+      const p = this.o.projects.get(now.projectId);
+      if (!p?.trusted || !now.branch || !now.worktreePath || samePath(now.worktreePath, p.path) || !existsSync(now.worktreePath) || now.resumeBlocked) return;
+      const key = `${kind}:${pr.headSha}`;
+      if (st.handled.includes(key)) return;
+      if (st.streak[kind] >= MAX_AUTO_FIXES) {
+        // Given up on this head: said once.
+        st.handled.push(key);
+        dirty = true;
+        const what = kind === 'ci' ? 'CI is still failing' : 'it still conflicts with its base';
+        this.o.ctx.emit('notify', { level: 'warning', message: `PR #${pr.number}: ${what} after ${MAX_AUTO_FIXES} fixes by ${now.title}. Over to you.`, agentId: a.id });
+        this.o.ctx.telemetry?.service.track('pr_autofix', { kind, outcome: 'gave_up', attempt: countBucket(st.streak[kind]) });
+        return;
+      }
+      if (!this.o.agents.send) return;
+      this.autoFixBusy.add(a.id);
+      try {
+        const msg = kind === 'ci' ? this.ciFailureMessage(pr) : await this.prConflictsMessage(now, pr);
+        // Not marked handled until sent: e.g. `origin/<base>` not fetched yet is tried again next lookup.
+        if (!msg) return;
+        await this.o.agents.send(a.id, msg);
+        st.handled.push(key);
+        dirty = true;
+        st.streak[kind]++;
+        this.fixWorking.delete(a.id);
+        this.o.agents.setPrFix?.(a.id, { kind, pr: pr.number, headSha: pr.headSha, sentAt: Date.now(), attempt: st.streak[kind], submitted: false });
+        this.o.ctx.emit('notify', { level: 'info', message: `PR #${pr.number}: ${kind === 'ci' ? 'CI failed' : 'merge conflicts'}. ${now.title} is fixing it.`, agentId: a.id });
+        this.o.ctx.telemetry?.service.track('pr_autofix', { kind, outcome: 'sent', attempt: countBucket(st.streak[kind]) });
+        this.o.ctx.log.debug('PR problem sent to the agent', { agent: a.id, kind, attempt: st.streak[kind] });
+      } finally {
+        this.autoFixBusy.delete(a.id);
+      }
+    } finally {
+      if (dirty) this.saveAutoFix(a.id, st);
+    }
+  }
+
+  private ciFailureMessage(pr: NonNullable<AgentSummary['pr']>): CiFailureMessage | undefined {
+    if (!pr.headSha) return undefined;
+    return { kind: 'ci-failure', pr: pr.number, url: pr.url, headSha: pr.headSha, failed: (pr.checks?.failing ?? []).slice(0, 20), failedCount: pr.checks?.failed ?? 0 };
+  }
+
+  /** The PR's conflicts with `origin/<base>`, predicted with `git merge-tree` in the worktree (files may be empty). */
+  private async prConflictsMessage(a: AgentSummary, pr: NonNullable<AgentSummary['pr']>): Promise<MergeConflictsMessage | undefined> {
+    const base = pr.baseBranch ?? (a.baseRef && !/^[0-9a-f]{40}$/.test(a.baseRef) ? a.baseRef.replace(/^origin\//, '') : undefined);
+    if (!base || !isSafeRef(base) || !a.worktreePath || !a.branch) return undefined;
+    const git = new Git({ cwd: a.worktreePath });
+    const ref = `origin/${base}`;
+    const sha = await git.revParse(ref).catch(() => undefined);
+    if (!sha) return undefined;
+    let files: string[] = [];
+    let binary: string[] = [];
+    let submodules: string[] = [];
+    try {
+      const r = await git.run(['merge-tree', '--write-tree', '-z', sha, 'HEAD'], { okExitCodes: [0, 1] });
+      if (r.exitCode === 1) ({ files, binary, submodules } = parseMergeTree(r.stdout));
+    } catch {
+      // git older than 2.38: the agent's own `git merge` lists the files.
+    }
+    return { kind: 'merge-conflicts', target: ref, targetSha: sha, mergeRef: ref, fetchFirst: true, files: files.slice(0, 1000), binary, submodules, pr: pr.number };
+  }
+
+  /**
+   * Every agent summary (AgentsService): a PR fix whose agent submitted for review is pushed to the PR
+   * once the agent stops working; one that ended without a submit is dropped (the user takes over).
+   */
+  noteSummary(s: AgentSummary): void {
+    const fix = s.prFix;
+    if (!fix || this.closed) return;
+    if (WORKING.has(s.status)) {
+      this.fixWorking.add(s.id);
+      return;
+    }
+    if (!FIX_OVER.has(s.status) || this.autoFixBusy.has(s.id)) return;
+    if (fix.submitted) {
+      void this.track(() => this.pushPrFix(s.id));
+      return;
+    }
+    if (!this.fixWorking.has(s.id)) return;
+    this.fixWorking.delete(s.id);
+    this.o.agents.setPrFix?.(s.id, undefined);
+    this.o.ctx.log.debug('PR fix ended without a submit; left to the user', { agent: s.id, kind: fix.kind });
+  }
+
+  /** The agent called submit_for_review: its PR fix (if any) is pushed once it stops working. */
+  notePrFixSubmitted(agentId: string): void {
+    const a = this.o.agents.get(agentId);
+    if (!a?.prFix || a.prFix.submitted) return;
+    this.o.agents.setPrFix?.(agentId, { ...a.prFix, submitted: true });
+  }
+
+  /** Push the agent's fix to its PR (Push to PR: commits leftovers, never force-pushes). */
+  private async pushPrFix(agentId: string): Promise<void> {
+    const a = this.o.agents.get(agentId);
+    const fix = a?.prFix;
+    if (!a || !fix || this.autoFixBusy.has(agentId)) return;
+    this.autoFixBusy.add(agentId);
+    this.fixWorking.delete(agentId);
+    const what = fix.kind === 'ci' ? 'CI fix' : 'conflict fix';
+    try {
+      const r = await this.pushToPr(agentId);
+      this.o.agents.setPrFix?.(agentId, undefined);
+      this.o.ctx.emit('notify', {
+        level: 'info',
+        message: r.pushed || r.committed ? `Pushed ${a.title}'s ${what} to PR #${r.number}` : `${a.title} found nothing to change for PR #${r.number}`,
+        agentId,
+      });
+      this.o.ctx.telemetry?.service.track('pr_autofix', { kind: fix.kind, outcome: 'pushed', attempt: countBucket(fix.attempt) });
+    } catch (err) {
+      this.o.agents.setPrFix?.(agentId, undefined);
+      this.o.ctx.emit('notify', { level: 'warning', message: `Could not push ${a.title}'s ${what} to PR #${fix.pr}: ${(err as Error).message}`, agentId });
+      this.o.ctx.telemetry?.service.track('pr_autofix', { kind: fix.kind, outcome: 'push_failed', attempt: countBucket(fix.attempt) });
+    } finally {
+      this.autoFixBusy.delete(agentId);
+    }
   }
 
   async pruneOrphans(projectId: string): Promise<{ removed: string[] }> {

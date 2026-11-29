@@ -57,7 +57,7 @@ Context ring: `contextUsed / contextWindow`, amber from Settings `contextWarnAt`
 `agents.compact` and then toasts "Sent /compact to … Compacting…". oIDE never compacts without it.
 
 Merge conflicts ([screen-review](screen-review.md#merge-conflicts)): a tile whose agent is resolving conflicts oIDE sent it
-(`summary.mergeConflict`) carries a "Resolving merge conflicts" badge in the badge row under the title, after the mode badge. A Ready-for-review tile
+(`summary.mergeConflict`) carries a "Resolving merge conflicts" badge in the badge row under the title, after the mode badge; one fixing its PR on its own (`summary.prFix`, see PR auto-fix below) carries "Fixing CI" or "Fixing PR conflicts". A Ready-for-review tile
 shows, next to its diff stat, how its branch stands against the main checkout ("Up to date with main",
 "Behind main by 2 · would conflict"), from the cached `git.predictMerge` answer (`stores/mergePrediction.ts`).
 
@@ -201,6 +201,32 @@ dot turns red as soon as one fails, even while others run); clicking opens the P
 any PR has running checks, the git service runs `poll('checks')` every minute for just those PRs (same
 offline / gh / trust / backoff rules); after Open PR or Push to PR the old checks are dropped and the
 PR is watched up to 10 minutes for new ones to start.
+
+**PR auto-fix (2026-11-29).** Settings › Agents › "Fix pull requests on their own" (`agents.autoFixPrs
+= { conflicts, ci }`, both on by default) hands a broken PR back to its agent without the user typing
+"Fix conflicts" or "Fix CI". The lookup also asks for `mergeable`, `headRefOid` and `baseRefName`
+(`summary.pr.mergeable` = mergeable | conflicting | unknown, `headSha`, `baseBranch`), and
+`summarizeChecks` names up to 20 failed checks with their https details link (`checks.failing`).
+After every lookup `PrWatcher` calls `onPr` → `GitService.autoFixPr`: when an open or draft PR is
+`conflicting` (first: CI may not run on a conflicting PR) or its checks ended in `failure`, and the
+agent's turn is over (`ready-for-review`, `done`, `stopped`; never while it works, waits on a
+question or permission, is paused, rate-limited or already resolving conflicts), in a trusted project
+with its own worktree, oIDE sends it a message of its own (transcript "Sent by oIDE"; `agents.send`
+refuses both kinds from the renderer): `merge-conflicts` with `pr` set (merge `origin/<base>` after a
+fetch, files predicted with `git merge-tree` in the worktree), or `ci-failure` (failed checks as
+JSON-quoted data, `gh pr checks` / `gh run view --log-failed`, "fix the cause, never skip or disable
+tests, change nothing for a flaky or unrelated failure, never push or force-push"). A stopped agent is
+resumed with `--resume` under Max running. `summary.prFix = { kind, pr, headSha, attempt, submitted }`
+shows "Fixing CI" / "Fixing PR conflicts" on the tile. When the agent calls submit_for_review the fix
+is marked submitted, and once it stops working oIDE runs Push to PR (commits leftovers, plain push)
+and toasts "Pushed <title>'s CI fix to PR #12"; the new head's checks are watched as after any push.
+A fix the agent ended without submitting is dropped (the user takes over). Each problem is sent once
+per PR head commit (`ui_state` key `prfix:<agentId>`, survives restarts), and at most 3 of a kind in
+a row per PR (reset when the PR is mergeable again or CI passes): the 4th toasts "… after 3 fixes by
+<title>. Over to you." Conflicts are seen on the background fetch interval or window focus (GitHub
+computes `mergeable` lazily, so the first lookup may say `unknown`); CI failures as soon as the
+running checks finish. Tests: `services/git.test.ts`, `services/pr-watch.test.ts`,
+`packages/git/test/gh.test.ts`, `agent-core/src/messages.test.ts`.
 
 **Reload rehydration (bug fixed 2026-11-25).** A live agent vanished from the Wall ("No agents yet",
 "0 sessions") while it kept running in main. Cause: in dev, a Vite hot update that re-ran a store
