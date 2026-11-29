@@ -162,11 +162,13 @@ function sameToken(a: unknown, token: string): boolean {
   return x.length === y.length && timingSafeEqual(x, y);
 }
 
-/** The host the browser addressed: the proxy's `X-Forwarded-Host` when there is one, else `Host`. */
+/**
+ * The host the browser addressed: the `Host` header only. `X-Forwarded-Host` is never trusted: a page
+ * that reached this server through DNS rebinding is same-origin and may set that header itself.
+ * Proxies must pass `Host` through (docker/nginx does).
+ */
 function requestHost(req: IncomingMessage): string {
-  const fwd = req.headers['x-forwarded-host'];
-  const raw = (Array.isArray(fwd) ? fwd[0] : fwd)?.split(',')[0]?.trim() || req.headers.host || '';
-  return raw.toLowerCase();
+  return (req.headers.host ?? '').toLowerCase();
 }
 
 /** A request the app page itself made: its Origin (when sent) is this host, and fetch metadata does not say cross-site. */
@@ -178,7 +180,7 @@ export function isSameOrigin(req: IncomingMessage): boolean {
   try {
     const host = requestHost(req);
     const o = new URL(origin);
-    // Behind a proxy without X-Forwarded-Host the Host can lack the public port; the host name must still match.
+    // Behind a proxy that drops the public port from Host, the host name must still match.
     return o.host.toLowerCase() === host || o.hostname.toLowerCase() === host.replace(/:\d+$/, '');
   } catch {
     return false;
@@ -303,13 +305,14 @@ export function createWebServer(o: WebServerOptions): WebServer {
 
   const server = createServer((req, res) => {
     const handle = async () => {
-      if (o.allowedHosts && !o.allowedHosts.includes(requestHost(req))) return send(res, 421, 'Unknown host');
       const url = new URL(req.url ?? '/', 'http://oide.invalid');
       const path = url.pathname;
+      // Health checks (Docker) answer on any host name; nothing else does when hosts are restricted.
+      if (path === '/_oide/health') return json(res, 200, { ok: true });
+      if (o.allowedHosts && !o.allowedHosts.includes(requestHost(req))) return send(res, 421, 'Unknown host');
       if (path === '/_oide/invoke') return onInvoke(req, res);
       if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, 'Method not allowed', { allow: 'GET, HEAD' });
       if (path === '/_oide/events') return onEvents(req, res, url);
-      if (path === '/_oide/health') return json(res, 200, { ok: true });
       // The raw (still percent-encoded) path: the scheme resolvers decode it themselves.
       if (path.startsWith('/_frame/artifact/')) return onArtifactFrame(res, path.slice('/_frame/artifact/'.length));
       if (path.startsWith('/_frame/ext/')) return onExtensionFrame(res, path.slice('/_frame/ext/'.length));

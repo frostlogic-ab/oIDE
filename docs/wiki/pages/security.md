@@ -33,6 +33,17 @@ rules in [constraints](constraints.md). Where things live: [desktop-shell](deskt
   are `github.com`, `gitlab.com`, `bitbucket.org`, `claude.ai`, `anthropic.com`, `claude.com`,
   `npmjs.com`, `modelcontextprotocol.io`, `oide.dev` and project remotes added at runtime.
 
+## Web mode
+
+The web server ([web-mode](web-mode.md), ADR 0024) has no login: docker-compose puts nginx with HTTP
+basic auth in front (`OIDE_WEB_AUTH`, `OIDE_WEB_USER`, `OIDE_WEB_PASSWORD`; no password = the proxy does
+not start). The server itself requires the per-run session token from the app page on every `/_oide`
+request, refuses cross-site requests (Origin and `Sec-Fetch-Site`), checks `Host` against an allow-list
+(loopback names by default on loopback; `X-Forwarded-Host` is ignored) against DNS rebinding, caps
+bodies, and serves artifact and extension frames with their desktop CSPs plus `sandbox allow-scripts`
+and `frame-ancestors 'self'`. Native confirmations become browser dialogs answered only by their exact
+id, checked against what was asked; no tab or no answer is Cancel.
+
 ## Programs oIDE runs (Windows planting)
 
 - `security/early-env.ts`, the first import of main, sets `NoDefaultCurrentDirectoryInExePath=1`, so

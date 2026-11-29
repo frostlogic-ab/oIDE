@@ -46,6 +46,19 @@ disables it; forks can point it at their own Umami or build without it. Details:
 - git 2.38+ (for `git merge-tree --write-tree`). Optional: GitHub CLI `gh` for pull requests.
 - Windows 10/11, macOS 12+, or Linux (x64/arm64).
 
+## Run in a web browser (Docker)
+
+oIDE can also run on a server and be used from any browser, behind HTTP basic auth:
+
+```sh
+cp .env.example .env          # set OIDE_WEB_PASSWORD (or OIDE_WEB_AUTH=false to turn auth off)
+docker compose up -d --build
+```
+
+Open http://localhost:8080, sign in, then run `claude` once in an oIDE terminal to sign in to Claude
+Code. Settings, volumes and what web mode leaves out: [docs/wiki/pages/web-mode.md](docs/wiki/pages/web-mode.md).
+Without Docker: `pnpm --filter @oide/desktop web` (loopback only, no login of its own).
+
 ## Develop
 
 ```sh

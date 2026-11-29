@@ -16,7 +16,10 @@ export interface WebConfig {
   browseRoot: string;
   /** Where pickers open. */
   startPath: string;
-  /** When set, requests whose Host header is not in the list are refused (DNS rebinding). Lower-case `host[:port]`. */
+  /**
+   * When set, requests whose Host header is not in the list are refused (DNS rebinding). Lower-case
+   * `host[:port]`. `OIDE_WEB_ALLOWED_HOSTS`, or the loopback names when the server listens on loopback.
+   */
   allowedHosts: string[] | null;
   /** `out/renderer`: the built React app. */
   rendererDir: string;
@@ -54,14 +57,18 @@ export function readWebConfig(env: NodeJS.ProcessEnv, serverDir: string): WebCon
     .split(',')
     .map((h) => h.trim().toLowerCase())
     .filter(Boolean);
+  const host = env.OIDE_WEB_HOST || '127.0.0.1';
+  // On loopback, only loopback names by default: a page that reaches the port through DNS rebinding is refused.
+  const loopback = ['127.0.0.1', 'localhost', '::1'].includes(host);
+  const allowedHosts = hosts.length ? hosts : loopback ? [`localhost:${port}`, `127.0.0.1:${port}`, `[::1]:${port}`] : null;
   const lsp = env.OIDE_WEB_LANGUAGE_SERVERS ? env.OIDE_WEB_LANGUAGE_SERVERS.split(delimiter).filter(Boolean) : [join(root, 'node_modules')];
   return {
-    host: env.OIDE_WEB_HOST || '127.0.0.1',
+    host,
     port,
     userDataDir,
     browseRoot,
     startPath,
-    allowedHosts: hosts.length ? hosts : null,
+    allowedHosts,
     rendererDir: join(out, 'renderer'),
     runtimeFile: join(out, 'artifact-runtime', 'react-runtime.js'),
     hostEntry: join(serverDir, 'host-process.js'),

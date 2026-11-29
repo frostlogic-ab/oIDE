@@ -1,0 +1,17 @@
+# Build context for docker/Dockerfile (docker-compose.yml). The image installs and builds from the
+# sources, so nothing built or installed on the host goes in.
+**/node_modules
+**/out
+**/release
+**/.turbo
+**/coverage
+**/test-results
+**/playwright-report
+**/.vite
+**/*.tsbuildinfo
+.git
+.claude
+.env
+.env.*
+!.env.example
+docs/site/.vitepress/cache
