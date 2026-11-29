@@ -710,6 +710,32 @@ describe('GitService one-click git flows (real repositories)', { timeout: 60_000
     await t.svc.dispose();
   });
 
+  it('a rejected push under a working agent merges nothing and says why', async () => {
+    const t = setup({ pr: true, status: 'running' });
+    t.pushFromElsewhere('remote.txt', 'from GitHub\n');
+    writeFileSync(join(t.wt, 'more.txt'), 'x\n');
+    run(t.wt, 'add', '-A');
+    run(t.wt, 'commit', '-q', '-m', 'agent commit');
+    const head = run(t.wt, 'rev-parse', 'HEAD').trim();
+    await expect(t.svc.pushToPr('a1')).rejects.toThrow(/still working, so oIDE did not merge them/);
+    expect(run(t.wt, 'rev-parse', 'HEAD').trim()).toBe(head);
+    await t.svc.dispose();
+  });
+
+  it('Open pull request with a PR already open pushes the commits of a working agent and returns that PR', async () => {
+    const t = setup({ status: 'running' });
+    (t.svc.gh as unknown as { prLookup: () => Promise<unknown> }).prLookup = async () => ({ pr: { state: 'open', number: 7, url: PR.url } });
+    writeFileSync(join(t.wt, 'done.txt'), 'committed\n');
+    run(t.wt, 'add', '-A');
+    run(t.wt, 'commit', '-q', '-m', 'agent commit');
+    writeFileSync(join(t.wt, 'wip.txt'), 'still writing');
+    expect(await t.svc.openPr('a1')).toMatchObject({ number: 7, existing: true });
+    expect(t.onRemote('done.txt')).toBe('committed\n');
+    expect(t.onRemote('wip.txt')).toBeUndefined();
+    expect(run(t.wt, 'status', '--porcelain')).toContain('wip.txt');
+    await t.svc.dispose();
+  });
+
   it('Clean up "After 7 days" keeps a merged agent on the list when removing its worktree fails, and retries', async () => {
     const t = setup();
     const now = Date.now();

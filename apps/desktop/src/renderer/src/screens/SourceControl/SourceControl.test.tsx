@@ -174,6 +174,7 @@ describe('Source control labels', () => {
     expect(isPushRejectedError('git push rejected: the remote branch has commits that are not in yours. Pull (or merge) them first, then push again.')).toBe(true);
     expect(isPushRejectedError(' ! [rejected]        main -> main (fetch first)')).toBe(true);
     expect(isPushRejectedError("fatal: 'origin' does not appear to be a git repository")).toBe(false);
+    expect(isPushRejectedError('git push failed: ! [remote rejected] oide/fix-non-fast-forward -> oide/fix-non-fast-forward (protected branch hook declined)')).toBe(false);
     expect(divergedCopy('rebase', true)).toEqual({ action: 'Rebase and push', busy: 'Rebasing…' });
     expect(divergedCopy('merge', false)).toEqual({ action: 'Merge', busy: 'Merging…' });
     expect(syncView({ branch: 'main', upstream: 'origin/main', ahead: 1, behind: 0, dirtyFiles: [] })).toMatchObject({ label: '1 to push', action: 'Push' });

@@ -25,5 +25,14 @@ and CI failures handed back automatically. An audit of those flows found ten def
 10. `git.reconcile` accepted agents of another project, the same agent twice, or one shared branch
     ([desktop-shell](../pages/desktop-shell.md)).
 
+An independent review of the diff then found, and this change also fixes: a remote name from a
+hostile `.git/config` (`--receive-pack=<cmd>`) reaching `git push` in option position via the new
+`pushRemote` (now filtered with `isSafeRef`, plus `--end-of-options`); `branch.<name>.remote` of an
+agent branch made from `upstream/main` steering its PR pushes to `upstream`; `isPushRejected`
+matching branch names or hook refusals; merging into a branch other than the one pushed; merging a
+force-pushed PR branch (duplicate commits); `merge.ff=only` breaking the merge; a missing
+`Oide-Agent` trailer on that merge; concurrent manual and auto-fix pushes in one worktree; Open pull
+request losing its idempotency under a working agent; and a 2-minute base fetch stalling PR lookups.
+
 Telemetry: no new event; the existing `pr_autofix` outcomes (`pushed`, `push_failed`) already count
 the auto-fix pushes this changes ([telemetry](../pages/telemetry.md) unchanged).

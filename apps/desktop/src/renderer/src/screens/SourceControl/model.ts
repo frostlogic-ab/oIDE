@@ -35,9 +35,13 @@ export function isDivergedPullError(message: string): boolean {
   return /not possible to fast-forward|diverging branches|have diverged/i.test(message);
 }
 
-/** git refused a push because the upstream has commits the branch lacks (main's wording, or git's own). */
+/**
+ * git refused a push because the upstream has commits the branch lacks: main's wording
+ * (`PUSH_REJECTED` in @oide/git), or git's own per-ref line. Never a hook or branch-protection
+ * refusal (`[remote rejected]`), nor a branch name that happens to contain the words.
+ */
 export function isPushRejectedError(message: string): boolean {
-  return /push rejected|non-fast-forward|\(fetch first\)|\[rejected\]/i.test(message);
+  return /\bgit push rejected: the remote branch has commits/.test(message) || /!\s*\[rejected\]\s+\S+\s+->\s+\S+\s+\((?:fetch first|non-fast-forward)\)/.test(message);
 }
 
 export type DivergedStrategy = 'rebase' | 'merge';

@@ -62,7 +62,10 @@ fails, both sides are rebuilt from the hunks with blank padding so line numbers 
   Since 2026-11-29 `git.openPr` first commits the worktree's uncommitted files on the agent's behalf
   (as Merge locally and Push to PR do), so the PR holds the whole change Review showed; it used to
   push commits only. Not in the project folder, and refused (`conflict`, "still working") while the
-  agent is starting, running or waiting on a permission with uncommitted files.
+  agent is starting, running or waiting on a permission with uncommitted files, unless the branch
+  already has an open PR: then its commits still go up and that PR comes back (`existing`), the
+  files wait for Push to PR. Open pull request and Push to PR run one at a time per agent
+  (`serialPush`), so a click and the PR auto-fix push never commit or merge in the worktree at once.
 - Push to pull request (2026-11-26): once the branch has an open or draft PR, follow-up work (the
   agent continued after the PR and committed more, or left new files uncommitted) goes up to the same
   PR. Review reads `WorktreeInfo.unpushed` (commits the branch's own remote branch lacks: the upstream
@@ -78,7 +81,9 @@ fails, both sides are rebuilt from the hunks with blank padding so line numbers 
   When git rejects the push because the PR branch moved on the forge (a commit made on GitHub,
   **Update branch**, a co-author's push), main merges `<remote>/<branch>` into the worktree
   (`mergeRemoteBranch`: never a rebase, never a force-push) and pushes again, once; a conflict aborts
-  that merge, pushes nothing and reports the files (`conflict`). Only while the agent is not working.
+  that merge, pushes nothing and reports the files (`conflict`). Only while the agent is not working
+  (then the error says it did not merge and to push again once the agent stops), only with the
+  agent's branch checked out, and never for a PR branch that was rewritten (force-pushed).
   The PR auto-fix push (CI or conflict fix) takes the same path, so it no longer fails on a moved branch.
   The Wall tile in review shows a **Push** button next to View PR (same command; the toast says how many
   commits went up), only while the worktree has new commits or uncommitted files the PR lacks; the
