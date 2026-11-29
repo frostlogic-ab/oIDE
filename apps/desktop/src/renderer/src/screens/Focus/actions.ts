@@ -12,6 +12,7 @@ import { projectName, useProjects } from '../../stores/projects';
 import { useRouter } from '../../stores/router';
 import { toast } from '../../stores/ui';
 import { exportMarkdown } from './model/exportMarkdown';
+import { mergeTail } from './model/history';
 
 /** An agent on the Wall or an archived one. */
 export function findAgent(agentId: string): AgentSummary | undefined {
@@ -66,29 +67,37 @@ export async function runAgain(agentId: string): Promise<void> {
 export const TRANSCRIPT_PAGE = 5000;
 export const TRANSCRIPT_MAX_PAGES = 50;
 
-/** Every persisted event of the agent, oldest first: `agents.events` paged backwards. */
-export async function fetchAllEvents(agentId: string): Promise<AgentEvent[]> {
+/**
+ * The agent's events, oldest first: `agents.events` paged backwards (at most TRANSCRIPT_MAX_PAGES
+ * pages; `truncated` says older ones were left out), then the live tail from the agents store for
+ * anything newer than the last persisted event, de-duplicated by seq. A running agent's newest
+ * events can be in the tail before they are in the database.
+ */
+export async function fetchTranscriptEvents(agentId: string): Promise<{ events: AgentEvent[]; truncated: boolean }> {
   let all: AgentEvent[] = [];
   let beforeSeq: number | undefined;
+  let truncated = false;
   for (let i = 0; i < TRANSCRIPT_MAX_PAGES; i++) {
     const page = await oide.invoke('agents.events', { agentId, limit: TRANSCRIPT_PAGE, ...(beforeSeq === undefined ? {} : { beforeSeq }) });
     all = [...page, ...all];
     if (page.length < TRANSCRIPT_PAGE) break;
     beforeSeq = page[0]!.seq;
+    truncated = i === TRANSCRIPT_MAX_PAGES - 1;
   }
-  return all;
+  return { events: mergeTail(all, useAgents.getState().events[agentId] ?? []), truncated };
 }
 
 export async function copyTranscript(agentId: string): Promise<void> {
   const agent = findAgent(agentId);
   if (!agent) return;
   try {
-    const events = await fetchAllEvents(agentId);
+    const { events, truncated } = await fetchTranscriptEvents(agentId);
     const text = exportMarkdown(events, {
       title: agent.title,
       project: projectName(useProjects.getState().list, agent.projectId),
       branch: agent.branch,
       model: agent.model,
+      ...(truncated ? { truncatedTo: events.length } : {}),
     });
     await navigator.clipboard.writeText(text);
     toast('Transcript copied', 'success');

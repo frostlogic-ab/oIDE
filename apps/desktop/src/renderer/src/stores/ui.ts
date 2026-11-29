@@ -120,6 +120,22 @@ export const useUi = create<UiState>()((set, get) => {
 export const toast = (message: string, level: ToastLevel = 'info', extra: Partial<Omit<Toast, 'id' | 'message' | 'level' | 'count'>> = {}) =>
   useUi.getState().pushToast({ message, level, ...extra });
 
+const afterCommandBar: Array<() => void> = [];
+
+/**
+ * Run `fn` once the command bar has closed and given focus back to where it came from; at once when
+ * it is not open. For commands that move focus themselves (Rename agent), which would otherwise
+ * lose it to the closing bar. The bar calls `flushAfterCommandBar` from its unmount cleanup.
+ */
+export function afterCommandBarCloses(fn: () => void): void {
+  if (useUi.getState().commandBar.open) afterCommandBar.push(fn);
+  else fn();
+}
+
+export function flushAfterCommandBar(): void {
+  for (const fn of afterCommandBar.splice(0)) fn();
+}
+
 /** Where the user is looking, for `promptOnScreen`. */
 export interface ToastView {
   route: { screen: string; params?: { agentId?: string } };

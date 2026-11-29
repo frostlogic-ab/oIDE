@@ -12,6 +12,8 @@ export interface ExportMeta {
   project: string;
   branch?: string;
   model: string;
+  /** Older messages were left out: the export holds only the newest this-many events. */
+  truncatedTo?: number;
 }
 
 /** "45s", "2m 13s", "1h 05m". */
@@ -41,7 +43,8 @@ function rowToMarkdown(row: TranscriptRow): string | null {
     case 'assistant':
       return row.text.trim();
     case 'tools':
-      return row.lines.map((l) => `> Tool: ${toolLineLabel(l)}${l.calls.some((c) => c.result?.isError) ? ' (failed)' : ''}`).join('\n');
+      // A list, so consecutive tool lines stay separate lines instead of folding into one paragraph.
+      return row.lines.map((l) => `> - Tool: ${toolLineLabel(l)}${l.calls.some((c) => c.result?.isError) ? ' (failed)' : ''}`).join('\n');
     case 'subagent':
       return `> Subagent: ${clip(row.description, 160)}${row.subagentType ? ` (${row.subagentType})` : ''}`;
     case 'result': {
@@ -69,8 +72,9 @@ function rowToMarkdown(row: TranscriptRow): string | null {
 export function exportMarkdown(events: readonly AgentEvent[], meta: ExportMeta): string {
   const lead = eventsFor([...events].sort((a, b) => a.seq - b.seq));
   const head = [`# ${meta.title.replace(/\s+/g, ' ').trim()}`, '', `- Project: ${meta.project}`, ...(meta.branch ? [`- Branch: \`${meta.branch}\``] : []), `- Model: ${meta.model}`];
+  const note = meta.truncatedTo === undefined ? [] : [`_Older messages left out (only the newest ${meta.truncatedTo} events)_`];
   const blocks = buildRows(lead)
     .map(rowToMarkdown)
     .filter((b): b is string => !!b);
-  return `${[head.join('\n'), ...blocks].join('\n\n')}\n`;
+  return `${[head.join('\n'), ...note, ...blocks].join('\n\n')}\n`;
 }

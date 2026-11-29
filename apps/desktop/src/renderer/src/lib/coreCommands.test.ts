@@ -6,9 +6,11 @@ import { commands } from './commands';
 import { registerCoreCommands } from './coreCommands';
 import { settings as fxSettings } from './mock/fixtures';
 import { useWall } from '../screens/Wall/wallState';
+import { useRenameRequest } from '../screens/Focus/actions';
 import { useRouter } from '../stores/router';
 import { useSettings } from '../stores/settings';
 import { useShortcutsOverlay } from '../stores/shortcutsOverlay';
+import { flushAfterCommandBar, useUi } from '../stores/ui';
 
 const invoke = vi.fn(async (command: string, input: unknown): Promise<unknown> => {
   if (command !== 'settings.update') return null;
@@ -28,6 +30,29 @@ beforeEach(() => {
   invoke.mockClear();
 });
 afterEach(() => off());
+
+describe('Rename agent', () => {
+  const focusRoute = () => useRouter.setState({ route: { screen: 'focus', params: { agentId: 'a-1' } }, back: [], forward: [] });
+
+  it('asks the header to edit the title at once when the command bar is closed', async () => {
+    focusRoute();
+    useUi.getState().closeCommandBar();
+    const nonce = useRenameRequest.getState().nonce;
+    await commands.run('oide.agent.rename');
+    expect(useRenameRequest.getState()).toMatchObject({ agentId: 'a-1', nonce: nonce + 1 });
+  });
+
+  it('waits for the command bar to close and give focus back when it was run from there', async () => {
+    focusRoute();
+    useUi.getState().openCommandBar('commands');
+    const nonce = useRenameRequest.getState().nonce;
+    await commands.run('oide.agent.rename');
+    expect(useRenameRequest.getState().nonce).toBe(nonce);
+    useUi.getState().closeCommandBar();
+    flushAfterCommandBar(); // what the bar does as it unmounts, after restoring focus
+    expect(useRenameRequest.getState()).toMatchObject({ agentId: 'a-1', nonce: nonce + 1 });
+  });
+});
 
 describe('core commands for search, shortcuts and Do not disturb', () => {
   it('"Search agents" goes to the Active Wall and asks for the search box', async () => {

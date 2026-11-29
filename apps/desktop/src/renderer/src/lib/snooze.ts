@@ -12,11 +12,11 @@ export type SnoozeChoice = '1h' | '4h' | 'tomorrow';
 
 const HOUR = 3_600_000;
 
-/** The next 08:00 local time after `now` ("until tomorrow"). */
+/** 08:00 local time on the next calendar day ("until tomorrow"), even when it is before 08:00 now. */
 export function nextMorning(now: number): number {
   const d = new Date(now);
+  d.setDate(d.getDate() + 1);
   d.setHours(8, 0, 0, 0);
-  if (d.getTime() <= now) d.setDate(d.getDate() + 1);
   return d.getTime();
 }
 

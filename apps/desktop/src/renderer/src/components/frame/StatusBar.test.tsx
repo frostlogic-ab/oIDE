@@ -145,16 +145,18 @@ describe('StatusBar notifications (Do not disturb)', () => {
       fireEvent.click(screen.getByRole('menuitem', { name: 'Pause notifications until tomorrow' }));
     });
     const d = new Date(savedUntil()[0]!);
-    expect([d.getHours(), d.getMinutes()]).toEqual([8, 0]);
-    expect(d.getTime()).toBeGreaterThan(Date.now());
-    expect(d.getTime() - Date.now()).toBeLessThanOrEqual(24 * HOUR_MS);
+    const tomorrow = new Date();
+    tomorrow.setDate(tomorrow.getDate() + 1);
+    expect([d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), d.getMinutes()]).toEqual([tomorrow.getFullYear(), tomorrow.getMonth(), tomorrow.getDate(), 8, 0]);
   });
 
   it('while paused: amber crossed-out bell, tooltip with the time, Resume and the paused-until line', async () => {
     const until = Date.now() + 2 * HOUR_MS;
     setSnooze(until);
     render(<StatusBar />);
-    const bell = screen.getByRole('button', { name: 'Notifications' });
+    // The accessible name says it is paused, not only the tooltip and the icon.
+    expect(screen.queryByRole('button', { name: 'Notifications' })).toBeNull();
+    const bell = screen.getByRole('button', { name: /^Notifications paused until / });
     expect(bell.getAttribute('title')).toMatch(/^Notifications paused until /);
     expect(bell.className).toContain('text-warn');
     fireEvent.click(bell);
@@ -171,7 +173,7 @@ describe('StatusBar notifications (Do not disturb)', () => {
     vi.useFakeTimers();
     setSnooze(Date.now() + 60_000);
     render(<StatusBar />);
-    expect(screen.getByRole('button', { name: 'Notifications' }).getAttribute('title')).toMatch(/paused/);
+    expect(screen.getByRole('button', { name: /^Notifications paused until / }).getAttribute('title')).toMatch(/paused/);
     act(() => {
       vi.advanceTimersByTime(61_000);
     });

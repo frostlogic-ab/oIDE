@@ -35,10 +35,13 @@ export function NotificationsMenu() {
         { id: 'tomorrow', label: 'Pause notifications until tomorrow', onSelect: () => void snoozeNotifications('tomorrow') },
       ];
 
+  // The name says it when paused: the crossed-out amber bell alone does not reach a screen reader.
+  const name = active ? `Notifications paused until ${formatResetTime(active)}` : 'Notifications';
+
   return (
     <Menu
-      label="Notifications"
-      triggerTitle={active ? `Notifications paused until ${formatResetTime(active)}` : 'Notifications'}
+      label={name}
+      triggerTitle={name}
       side="top"
       align="end"
       portal

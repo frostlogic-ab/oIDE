@@ -2,7 +2,7 @@ import type { InstalledExtension } from '@oide/protocol';
 import { navigate, useRouter } from '../stores/router';
 import { useAgents, agentsInScope, nextNeedsYou } from '../stores/agents';
 import { useScope } from '../stores/scope';
-import { useUi, toast } from '../stores/ui';
+import { afterCommandBarCloses, useUi, toast } from '../stores/ui';
 import { useWall } from '../screens/Wall/wallState';
 import { invokeOr, ipcErrorMessage, oide } from './bridge';
 import { commands, type Command } from './commands';
@@ -65,10 +65,10 @@ export function registerCoreCommands(): () => void {
       group: 'Agents',
       keywords: ['title', 'name', 'focus', 'agent'],
       when: () => !!focusedAgentId(),
-      // After the command bar has closed, so it does not take the focus back from the title field.
+      // After the command bar has closed and given focus back, so it does not take it from the title field.
       run: () => {
         const id = focusedAgentId();
-        if (id) setTimeout(() => useRenameRequest.getState().request(id), 80);
+        if (id) afterCommandBarCloses(() => useRenameRequest.getState().request(id));
       },
     },
     {

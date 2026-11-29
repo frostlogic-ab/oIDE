@@ -5,7 +5,7 @@ import { commands } from '../../lib/commands';
 import { useFiles } from '../../screens/Files/filesStore';
 import { setupMockApp } from '../../screens/SourceControl/testing';
 import { useRouter } from '../../stores/router';
-import { useUi } from '../../stores/ui';
+import { afterCommandBarCloses, useUi } from '../../stores/ui';
 import { CommandBar } from './CommandBar';
 
 afterEach(cleanup);
@@ -23,6 +23,30 @@ beforeEach(() => {
 
 const bar = () => screen.getByRole('dialog', { name: 'Command bar' });
 const input = () => within(bar()).getByRole('combobox', { name: 'Search files and commands' });
+
+describe('command bar: work that waits for it to close', () => {
+  it('runs after the bar has closed and given focus back, never before', () => {
+    const opener = document.createElement('button');
+    document.body.appendChild(opener);
+    opener.focus();
+    const seen: Array<{ open: boolean; focus: Element | null }> = [];
+    const off = commands.register([{ id: 't.later', title: 'Do it later', group: 'Agents', run: () => afterCommandBarCloses(() => seen.push({ open: useUi.getState().commandBar.open, focus: document.activeElement })) }]);
+    useUi.getState().openCommandBar('commands');
+    render(<CommandBar />);
+    fireEvent.change(input(), { target: { value: 'Do it later' } });
+    fireEvent.keyDown(input(), { key: 'Enter' });
+    return waitFor(() => expect(seen).toEqual([{ open: false, focus: opener }])).finally(() => {
+      off();
+      opener.remove();
+    });
+  });
+
+  it('runs at once when the bar is not open', () => {
+    let ran = false;
+    afterCommandBarCloses(() => (ran = true));
+    expect(ran).toBe(true);
+  });
+});
 
 describe('command bar quick open', () => {
   it('finds files by name across the projects in scope, in a Files section, and opens one in Files', async () => {

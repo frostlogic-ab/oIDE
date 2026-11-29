@@ -106,6 +106,7 @@ export default function WallScreen() {
     ),
   );
   const searchRef = useRef<HTMLInputElement>(null);
+  const archiveSearchRef = useRef<HTMLInputElement>(null);
   const counts = useAgents(
     useShallow((s) => filterCounts(s.order.map((id) => s.byId[id]!).filter((a) => a && (scope === 'all' || a.projectId === scope)))),
   );
@@ -126,11 +127,12 @@ export default function WallScreen() {
   useEffect(() => setKeysReady(true), []);
 
   useKeymapScope('wall', {
+    // Only a search box that is on screen takes focus; never leave a pending request behind (it
+    // would steal focus later, when the box shows up).
     'wall.search': () => {
-      if (searchRef.current) {
-        searchRef.current.focus();
-        searchRef.current.select();
-      } else useWall.getState().requestSearchFocus();
+      if (!searchRef.current) return false;
+      searchRef.current.focus();
+      searchRef.current.select();
     },
     'agent.next': () => {
       const a = stepAgent(visibleAgents(), useWall.getState().focusedId ?? undefined, 1);
@@ -152,6 +154,14 @@ export default function WallScreen() {
       if (active?.closest('[data-agent-id]')) active.blur();
     },
   }, { enabled: keysReady && view === 'active' });
+  // Archived view: "/" goes to that view's own search box.
+  useKeymapScope('wall-archived', {
+    'wall.search': () => {
+      if (!archiveSearchRef.current) return false;
+      archiveSearchRef.current.focus();
+      archiveSearchRef.current.select();
+    },
+  }, { enabled: keysReady && view === 'archived' });
 
   const title = scope === 'all' ? 'All agents' : projectName(projects, scope);
   const noProjects = projectsLoaded && projects.length === 0;
@@ -161,19 +171,28 @@ export default function WallScreen() {
   const searchShown = !noProjects && !archived && counts.all > 0;
   const searchPending = useWall((s) => s.searchFocusPending);
   useEffect(() => {
+    // The Archived view has its own box; a request made for the Active one must not wait for it.
+    if (searchPending && archived) useWall.getState().requestSearchFocus(false);
     if (!searchPending || !searchShown) return;
     useWall.getState().requestSearchFocus(false);
     searchRef.current?.focus();
     searchRef.current?.select();
-  }, [searchPending, searchShown]);
+  }, [searchPending, searchShown, archived]);
   useEffect(() => () => useWall.getState().requestSearchFocus(false), []);
 
-  // Usage: how many tiles a search found, once the user stops typing (never the text itself).
+  // Usage: how many tiles a search found, once the user stops typing (never the text itself). At
+  // most once per distinct query per visit, and never for a query the Wall restored on mount.
   const found = useRef({ results: ids.length, total: counts.all });
   found.current = { results: ids.length, total: counts.all };
+  const userTyped = useRef(false);
+  const tracked = useRef(new Set<string>());
   useEffect(() => {
-    if (!queryWords(query).length) return;
-    const t = setTimeout(() => trackWallSearch(found.current.results, found.current.total), SEARCH_TRACK_MS);
+    const key = queryWords(query).join(' ');
+    if (!key || !userTyped.current || tracked.current.has(key)) return;
+    const t = setTimeout(() => {
+      tracked.current.add(key);
+      trackWallSearch(found.current.results, found.current.total);
+    }, SEARCH_TRACK_MS);
     return () => clearTimeout(t);
   }, [query]);
 
@@ -203,6 +222,7 @@ export default function WallScreen() {
           {!noProjects && <SegmentedControl label="Show agents" options={viewOptions} value={view} onChange={(v) => useWall.getState().setView(v)} size={28} className="shrink-0" />}
           {archived && (
             <TextField
+              ref={archiveSearchRef}
               label="Search archived agents"
               hideLabel
               type="search"
@@ -232,7 +252,10 @@ export default function WallScreen() {
                 size={28}
                 placeholder="Search agents"
                 value={query}
-                onChange={(e) => useWall.getState().setQuery(e.target.value)}
+                onChange={(e) => {
+                  userTyped.current = true;
+                  useWall.getState().setQuery(e.target.value);
+                }}
                 onKeyDown={onSearchKey}
                 className="w-full pr-7 [&::-webkit-search-cancel-button]:hidden"
                 autoComplete="off"

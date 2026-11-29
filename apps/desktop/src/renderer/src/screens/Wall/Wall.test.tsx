@@ -369,6 +369,29 @@ describe('Wall search', () => {
     }
   });
 
+  it('counts a distinct query once per visit, and never one restored from before', () => {
+    vi.useFakeTimers();
+    try {
+      vi.mocked(trackWallSearch).mockClear();
+      useWall.setState({ query: 'billing' });
+      render(<WallScreen />);
+      vi.advanceTimersByTime(5000);
+      expect(trackWallSearch).not.toHaveBeenCalled();
+      type('webhook');
+      vi.advanceTimersByTime(2000);
+      expect(trackWallSearch).toHaveBeenCalledTimes(1);
+      type('');
+      type('Webhook ');
+      vi.advanceTimersByTime(2000);
+      expect(trackWallSearch).toHaveBeenCalledTimes(1);
+      type('billing');
+      vi.advanceTimersByTime(2000);
+      expect(trackWallSearch).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('has no search box in the Archived view (it has its own)', () => {
     useWall.setState({ view: 'archived' });
     render(<WallScreen />);

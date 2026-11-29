@@ -31,7 +31,7 @@ describe('exportMarkdown', () => {
     );
     expect(md).toContain('**You:**\n\nFix the bug');
     expect(md).toContain('\n\nLooking at it.\n\n');
-    expect(md).toContain('> Tool: Read a.ts\n> Tool: Bash npm test (failed)');
+    expect(md).toContain('> - Tool: Read a.ts\n> - Tool: Bash npm test (failed)');
     expect(md).toContain('_Turn finished · 3 turns · 2m 13s_');
     expect(md).not.toMatch(/secret plan|partialdelta|boom/);
   });
@@ -63,6 +63,12 @@ describe('exportMarkdown', () => {
     expect(md).toContain('> **Error:** Spawn failed\n> second line');
     expect(md).toContain('> **Rate limited:** Limit reached');
     expect(md).toContain('> **Error:** It broke');
+  });
+
+  it('says when older messages were left out', () => {
+    const md = exportMarkdown(mk([{ type: 'user-text', text: 'hi' }]), { ...meta, truncatedTo: 250000 });
+    expect(md).toContain('- Model: opus\n\n_Older messages left out (only the newest 250000 events)_\n\n**You:**');
+    expect(exportMarkdown(mk([{ type: 'user-text', text: 'hi' }]), meta)).not.toContain('left out');
   });
 
   it('marks messages oIDE wrote', () => {

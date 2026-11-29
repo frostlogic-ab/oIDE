@@ -29,9 +29,9 @@ export const DEFAULT_KEYBINDINGS: Readonly<Record<string, readonly string[]>> = 
   'review.prevHunk': ['['],
   // Focus only; left to text fields, Monaco and terminals (they have their own find).
   'focus.find': ['Mod+F'],
-  // Wall: focus the search box. App-wide: show the shortcuts overlay (`?` is Shift+/ on a US keyboard).
+  // Wall: focus the search box. App-wide: show the shortcuts overlay (`?` needs Shift on a US keyboard; the keymap ignores Shift for symbol keys).
   'wall.search': ['/'],
-  'shortcuts.show': ['Shift+?'],
+  'shortcuts.show': ['?'],
 };
 
 /**

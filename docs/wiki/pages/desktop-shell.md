@@ -283,7 +283,7 @@ notifications, and main sends no desktop notification and no taskbar flash (toas
 upward (`Menu side="top"`). Command bar: "Pause notifications for 1 hour" / "Resume notifications".
 
 **Keyboard shortcuts overlay** (`components/ShortcutsOverlay.tsx`, `lib/shortcuts.ts`): `?` (`shortcuts.show`,
-default `Shift+?`, rebindable) outside text fields, editors and terminals, or the command bar's "Keyboard
+default `?`, rebindable; a single punctuation key matches by the character typed, Shift ignored, so `/` and `?` work on QWERTZ, AZERTY and Nordic layouts too) outside text fields, editors and terminals, or the command bar's "Keyboard
 shortcuts", opens a dialog with every keymap action grouped by scope (the current screen's group first), the
 user's rebinds applied and marked "changed", a filter, and Edit in Settings (Settings › Keyboard shortcuts). Modal
 keymap scope; Esc closes and restores focus. The macOS menu's Keyboard Shortcuts item still opens Settings.

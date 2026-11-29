@@ -163,7 +163,7 @@ export function AgentsSection({ settings }: { settings: Settings }) {
           </fieldset>
         )}
       </Row>
-      <Row title="App icon badge" desc="Show how many agents need you on the dock or taskbar icon, and flash the taskbar on Windows when one starts to.">
+      <Row title="App icon badge" desc="Show how many agents need you on the dock icon (macOS) or launcher (Linux); on Windows, flash the taskbar button when one starts to.">
         {({ titleId }) => (
           <label className="flex gap-2 items-center cursor-pointer">
             <input

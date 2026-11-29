@@ -230,49 +230,71 @@ type HighlightCtor = new (...ranges: Range[]) => unknown;
  * Highlight API (styled in focus.css). The current occurrence is the nth one in the current row's
  * text; the DOM text differs a little from the searched text (rendered Markdown), so that is best
  * effort. No-op where the API is missing (jsdom).
+ *
+ * The walk reads the rendered DOM, which changes with scrolling and streaming tokens without any of
+ * the find state changing, so it re-checks after every render, but at most once per animation frame:
+ * renders in between coalesce into one pass. With find closed (or an empty query) nothing is
+ * scheduled at all.
  */
 export function useFindHighlights(container: RefObject<HTMLElement | null>, rows: readonly ViewRow[], find: TranscriptFind): void {
   const { open, query, matchKeys, currentKey, currentOccurrence } = find;
+  const latest = useRef({ open, query, matchKeys, currentKey, currentOccurrence, rows });
+  latest.current = { open, query, matchKeys, currentKey, currentOccurrence, rows };
+  const frame = useRef(0);
+
   useEffect(() => {
     const registry = (globalThis as { CSS?: { highlights?: HighlightRegistry } }).CSS?.highlights;
     const Highlight = (globalThis as { Highlight?: HighlightCtor }).Highlight;
-    const root = container.current;
-    if (!registry || !Highlight || !root) return;
+    if (!registry || !Highlight) return;
     const clear = () => {
       registry.delete(FIND_HIGHLIGHT);
       registry.delete(FIND_HIGHLIGHT_CURRENT);
     };
-    const q = query.toLowerCase();
-    if (!open || !q.trim() || !matchKeys.size) {
+    if (!open || !query.trim() || !matchKeys.size) {
+      if (frame.current) cancelAnimationFrame(frame.current);
+      frame.current = 0;
       clear();
       return;
     }
-    const all: Range[] = [];
-    const cur: Range[] = [];
-    for (const el of root.querySelectorAll<HTMLElement>('[data-index]')) {
-      const row = rows[Number(el.dataset.index)];
-      if (!row || !matchKeys.has(row.key)) continue;
-      const isCurrent = row.key === currentKey;
-      let n = 0;
-      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-        const text = node.nodeValue ?? '';
-        const lower = text.toLowerCase();
-        if (lower.length !== text.length) continue; // case mapping changed offsets
-        for (let at = lower.indexOf(q); at !== -1; at = lower.indexOf(q, at + q.length)) {
-          const r = document.createRange();
-          r.setStart(node, at);
-          r.setEnd(node, at + q.length);
-          (isCurrent && n === currentOccurrence ? cur : all).push(r);
-          n++;
+    if (frame.current) return; // a pass is already queued; it reads the latest state
+    frame.current = requestAnimationFrame(() => {
+      frame.current = 0;
+      const root = container.current;
+      const { open: isOpen, query: text, matchKeys: keys, currentKey: curKey, currentOccurrence: curOcc, rows: viewRows } = latest.current;
+      const q = text.toLowerCase();
+      if (!root || !isOpen || !q.trim() || !keys.size) {
+        clear();
+        return;
+      }
+      const all: Range[] = [];
+      const cur: Range[] = [];
+      for (const el of root.querySelectorAll<HTMLElement>('[data-index]')) {
+        const row = viewRows[Number(el.dataset.index)];
+        if (!row || !keys.has(row.key)) continue;
+        const isCurrent = row.key === curKey;
+        let n = 0;
+        const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+          const nodeText = node.nodeValue ?? '';
+          const lower = nodeText.toLowerCase();
+          if (lower.length !== nodeText.length) continue; // case mapping changed offsets
+          for (let at = lower.indexOf(q); at !== -1; at = lower.indexOf(q, at + q.length)) {
+            const r = document.createRange();
+            r.setStart(node, at);
+            r.setEnd(node, at + q.length);
+            (isCurrent && n === curOcc ? cur : all).push(r);
+            n++;
+          }
         }
       }
-    }
-    registry.set(FIND_HIGHLIGHT, new Highlight(...all));
-    registry.set(FIND_HIGHLIGHT_CURRENT, new Highlight(...cur));
+      registry.set(FIND_HIGHLIGHT, new Highlight(...all));
+      registry.set(FIND_HIGHLIGHT_CURRENT, new Highlight(...cur));
+    });
   });
   useEffect(
     () => () => {
+      if (frame.current) cancelAnimationFrame(frame.current);
+      frame.current = 0;
       const registry = (globalThis as { CSS?: { highlights?: HighlightRegistry } }).CSS?.highlights;
       registry?.delete(FIND_HIGHLIGHT);
       registry?.delete(FIND_HIGHLIGHT_CURRENT);

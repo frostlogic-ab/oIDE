@@ -9,12 +9,16 @@ describe('Do not disturb times', () => {
     expect(snoozeEnd('4h', at(10, 30))).toBe(at(14, 30));
   });
 
-  it('"until tomorrow" is the next 08:00 local time', () => {
+  it('"until tomorrow" is 08:00 local time on the next calendar day', () => {
     expect(nextMorning(at(14))).toBe(at(8, 0, 16));
     expect(nextMorning(at(23, 59))).toBe(at(8, 0, 16));
-    // Before 08:00 it is this morning; at exactly 08:00 it is the next one.
-    expect(nextMorning(at(2))).toBe(at(8));
+    // Also before 08:00 (tomorrow, not this morning) and at exactly 08:00.
+    expect(nextMorning(at(2))).toBe(at(8, 0, 16));
     expect(nextMorning(at(8))).toBe(at(8, 0, 16));
+    // Month end and a daylight saving change (the day is 23 or 25 hours long) still land on 08:00.
+    expect(nextMorning(new Date(2026, 9, 31, 20).getTime())).toBe(new Date(2026, 10, 1, 8).getTime());
+    expect(nextMorning(new Date(2026, 2, 28, 22).getTime())).toBe(new Date(2026, 2, 29, 8).getTime());
+    expect(nextMorning(new Date(2026, 9, 24, 22).getTime())).toBe(new Date(2026, 9, 25, 8).getTime());
     expect(snoozeEnd('tomorrow', at(14))).toBe(at(8, 0, 16));
   });
 

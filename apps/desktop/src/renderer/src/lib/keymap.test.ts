@@ -121,6 +121,45 @@ describe('Keymap', () => {
     expect(mode).toHaveBeenCalled();
   });
 
+  it('matches "/" and "?" by the typed character on any layout (Shift is not part of a symbol key)', () => {
+    const km = new Keymap();
+    const search = vi.fn();
+    const help = vi.fn();
+    km.pushScope('wall', { 'wall.search': search, 'shortcuts.show': help });
+    // QWERTZ: "/" is Shift+7; e.key is already "/".
+    expect(km.handleKeyDown(key('/', { shiftKey: true }))).toBe(true);
+    expect(search).toHaveBeenCalledTimes(1);
+    // US: "/" is plain, "?" is Shift+/.
+    expect(km.handleKeyDown(key('/'))).toBe(true);
+    expect(search).toHaveBeenCalledTimes(2);
+    expect(km.handleKeyDown(key('?', { shiftKey: true }))).toBe(true);
+    // QWERTZ "?" is Shift+ß and arrives as "?" with Shift, AZERTY "?" as "?" too.
+    expect(km.handleKeyDown(key('?'))).toBe(true);
+    expect(help).toHaveBeenCalledTimes(2);
+  });
+
+  it('still tells Shift apart for letters, digits and named keys', () => {
+    expect(comboFromEvent(key('/', { shiftKey: true }))).toBe('/');
+    expect(comboFromEvent(key('?', { shiftKey: true }))).toBe('?');
+    expect(comboFromEvent(key('N', { ctrlKey: true, shiftKey: true }))).toBe('Ctrl+Shift+n');
+    expect(comboFromEvent(key('1', { shiftKey: true }))).toBe('Shift+1');
+    expect(comboFromEvent(key(' ', { shiftKey: true }))).toBe('Shift+Space');
+    expect(normalizeCombo('Shift+?', false)).toBe('?');
+    expect(normalizeCombo('Mod+Shift+/', false)).toBe('Ctrl+/');
+    expect(normalizeCombo('Mod+Shift+N', false)).toBe('Ctrl+Shift+n');
+  });
+
+  it('keeps a saved Shift+? rebind working and labels it as the character', () => {
+    const km = new Keymap();
+    km.setOverrides({ 'shortcuts.show': ['Shift+?'] });
+    const help = vi.fn();
+    km.pushScope('app', { 'shortcuts.show': help });
+    expect(km.handleKeyDown(key('?', { shiftKey: true }))).toBe(true);
+    expect(comboLabel('Shift+?', false)).toBe('?');
+    expect(comboLabel('?', false)).toBe('?');
+    expect(km.conflicts('Shift+?')).toEqual(['shortcuts.show']);
+  });
+
   it('rebinds, persists patches and resets', () => {
     const patches: unknown[] = [];
     const km = new Keymap({ persist: (p) => void patches.push(p) });
