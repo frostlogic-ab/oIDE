@@ -3,7 +3,6 @@
 
 server {
     listen 8080;
-    listen [::]:8080;
     server_name _;
     server_tokens off;
 
@@ -22,7 +21,9 @@ server {
 
     location / {
         proxy_pass http://${OIDE_UPSTREAM};
-        proxy_read_timeout 300s;
+        # Longer than the server waits for a browser dialog (15 minutes): a call that waits on a
+        # picker or confirmation must not time out here while the dialog is still open.
+        proxy_read_timeout 1200s;
     }
 
     # Server-Sent Events: main's events to the browser, one long-lived stream per tab.
@@ -32,11 +33,16 @@ server {
         proxy_cache off;
         proxy_read_timeout 1d;
         proxy_send_timeout 1d;
+        # The URL carries the session token: keep it out of the logs.
+        access_log off;
     }
 
     # Container health check (docker-compose.yml), without credentials.
     location = /_oide/health {
         auth_basic off;
-        proxy_pass http://${OIDE_UPSTREAM};
+        # A fixed upstream path: whatever the client sent (`//_oide/health`, `%6C`, `..`), only the
+        # health check is reached without credentials.
+        proxy_pass http://${OIDE_UPSTREAM}/_oide/health;
+        access_log off;
     }
 }

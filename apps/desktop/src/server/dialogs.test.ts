@@ -217,7 +217,8 @@ describe('WebDialogBroker', () => {
       broker.answer(id, { kind: 'paths', paths: [root] }),
     ]);
     expect(results.map((r) => r.status).sort()).toEqual(['fulfilled', 'rejected']);
-    expect(await p).toBe(folder);
+    // Whichever answer passes its checks first wins; the other is refused.
+    expect([realpathSync.native(folder), realpathSync.native(root)]).toContain(await p);
     expect(calls.filter(([e]) => e === 'web.dialogClosed')).toHaveLength(1);
   });
 

@@ -42,7 +42,10 @@ request, refuses cross-site requests (Origin and `Sec-Fetch-Site`), checks `Host
 (loopback names by default on loopback; `X-Forwarded-Host` is ignored) against DNS rebinding, caps
 bodies, and serves artifact and extension frames with their desktop CSPs plus `sandbox allow-scripts`
 and `frame-ancestors 'self'`. Native confirmations become browser dialogs answered only by their exact
-id, checked against what was asked; no tab or no answer is Cancel.
+id, checked against what was asked (picked paths realpath-resolved inside `OIDE_WEB_BROWSE_ROOT`,
+`/workspace` in docker-compose); no tab or no answer is Cancel. Because the browser page answers them,
+these confirmations guard against mistakes, not against a compromised renderer as they do on the
+desktop (ADR 0024).
 
 ## Programs oIDE runs (Windows planting)
 

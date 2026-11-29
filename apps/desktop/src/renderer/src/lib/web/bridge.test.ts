@@ -8,6 +8,7 @@ type Handler = (e: { data: string }) => void;
 class FakeEventSource {
   static last: FakeEventSource | null = null;
   readonly handlers = new Map<string, Handler[]>();
+  readyState = 1;
   constructor(readonly url: string) {
     FakeEventSource.last = this;
   }
@@ -226,65 +227,78 @@ describe('createWebBridge', () => {
   });
 
   describe('reconnects', () => {
-    it('does not reload on the first hello or a repeated hello of the same instance', () => {
+    it('does not reload on the first hello or a repeated hello without an interruption', () => {
       const { es, reload } = setup();
       es.hello('one');
       es.hello('one');
       expect(reload).not.toHaveBeenCalled();
     });
 
-    it('reloads when a hello comes from another server instance', () => {
-      const { es, reload } = setup();
-      es.hello('one');
-      es.hello('two');
-      expect(reload).toHaveBeenCalledTimes(1);
-    });
-
-    it('ignores a malformed hello', () => {
-      const { es, reload } = setup();
-      es.hello('one');
-      es.fire('hello', 'not json');
-      expect(reload).not.toHaveBeenCalled();
-    });
-
-    it('reloads when the stream returns after more than 4 s offline', () => {
-      vi.useFakeTimers();
-      vi.setSystemTime(new Date('2026-01-01T00:00:00Z'));
+    it('reloads when the stream returns after an interruption (events may be lost)', () => {
       const { es, reload } = setup();
       es.hello('one');
       es.fire('error');
-      vi.advanceTimersByTime(4_001);
+      expect(reload).not.toHaveBeenCalled();
       es.hello('one');
       expect(reload).toHaveBeenCalledTimes(1);
     });
 
-    it('does not reload when the stream returns within 4 s', () => {
-      vi.useFakeTimers();
-      vi.setSystemTime(new Date('2026-01-01T00:00:00Z'));
+    it('does not reload when the very first connection needed a retry', () => {
       const { es, reload } = setup();
-      es.hello('one');
       es.fire('error');
-      vi.advanceTimersByTime(3_000);
       es.hello('one');
       expect(reload).not.toHaveBeenCalled();
     });
 
-    it('measures the gap from the first error of an outage, and resets it after a hello', () => {
+    it('polls the health check while the stream is closed for good, and reloads once the server answers', async () => {
       vi.useFakeTimers();
-      vi.setSystemTime(new Date('2026-01-01T00:00:00Z'));
-      const { es, reload } = setup();
+      let healthy = false;
+      const { es, reload, fetchMock } = setup(async (url) => (url === '/_oide/health' && healthy ? jsonResponse({ ok: true }) : new Response('down', { status: 502 })));
       es.hello('one');
+      es.readyState = 2;
       es.fire('error');
-      vi.advanceTimersByTime(2_500);
-      es.fire('error'); // EventSource retries and fails again; the outage began at the first error
-      vi.advanceTimersByTime(2_500);
-      es.hello('one');
-      expect(reload).toHaveBeenCalledTimes(1);
-
-      reload.mockClear();
-      vi.advanceTimersByTime(60_000); // time online does not count as a gap
-      es.hello('one');
+      es.fire('error');
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(fetchMock.mock.calls[0]![0]).toBe('/_oide/health');
       expect(reload).not.toHaveBeenCalled();
+      healthy = true;
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(reload).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps polling when the health check cannot be reached', async () => {
+      vi.useFakeTimers();
+      const { es, reload, fetchMock } = setup(async () => {
+        throw new TypeError('network');
+      });
+      es.readyState = 2;
+      es.fire('error');
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+      expect(reload).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('open dialogs', () => {
+    const dialog = { id: 'dialog-0001', kind: 'confirm', title: 'Sure?' };
+
+    it('gives a dialog that arrived before anyone listened to a late listener', () => {
+      const { bridge, es } = setup();
+      es.message('web.dialog', dialog);
+      const seen: unknown[] = [];
+      bridge.on('web.dialog', (d) => seen.push(d));
+      expect(seen).toEqual([dialog]);
+    });
+
+    it('forgets a dialog once it is closed', () => {
+      const { bridge, es } = setup();
+      es.message('web.dialog', dialog);
+      es.message('web.dialogClosed', { id: dialog.id });
+      const seen: unknown[] = [];
+      bridge.on('web.dialog', (d) => seen.push(d));
+      expect(seen).toEqual([]);
     });
   });
 });

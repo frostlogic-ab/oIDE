@@ -24,11 +24,13 @@ services:
         INSTALL_GH: ${OIDE_INSTALL_GH:-false}
     image: oide-web:local
     restart: unless-stopped
+    # Agents stop and sessions are saved on shutdown (up to 12 s).
+    stop_grace_period: 20s
     environment:
       OIDE_WEB_HOST: 0.0.0.0
       OIDE_WEB_PORT: 8317
       # Pickers stay inside this folder ("/" = the whole container).
-      OIDE_WEB_BROWSE_ROOT: ${OIDE_WEB_BROWSE_ROOT:-/}
+      OIDE_WEB_BROWSE_ROOT: ${OIDE_WEB_BROWSE_ROOT:-/workspace}
       OIDE_WEB_START_PATH: /workspace
       # Optional: comma-separated host[:port] names the browser may use (DNS-rebinding guard).
       OIDE_WEB_ALLOWED_HOSTS: ${OIDE_WEB_ALLOWED_HOSTS:-}
@@ -52,6 +54,8 @@ services:
     depends_on:
       oide:
         condition: service_healthy
+        # nginx resolves `oide` once: restart it when oide is recreated.
+        restart: true
     environment:
       # HTTP basic auth. Set OIDE_WEB_AUTH=false to turn it off (then anyone who reaches the port
       # controls oIDE and can run commands in the container).

@@ -7,8 +7,8 @@ import { z } from 'zod';
  * a confirmation) and answers with `web.dialogAnswer`. The desktop app never sends or handles these.
  */
 
-/** Length caps for text main puts in a web dialog. */
-const Text = z.string().max(8000);
+/** Length cap for text main puts in a web dialog (sanitized text grows: escapes replace control characters). */
+const Text = z.string().max(64_000);
 
 export const WebDialogKind = z.enum(['pickFolder', 'pickFile', 'pickFiles', 'confirm']);
 export type WebDialogKind = z.infer<typeof WebDialogKind>;

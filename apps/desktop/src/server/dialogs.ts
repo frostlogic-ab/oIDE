@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { stat } from 'node:fs/promises';
+import { realpath, stat } from 'node:fs/promises';
 import { isAbsolute, resolve } from 'node:path';
 import type { WebDialogAnswer, WebDialogRequest } from '@oide/protocol';
 import type { Emit } from '../main/ipc/emit.js';
@@ -108,12 +108,15 @@ export class WebDialogBroker {
     if (!answer.paths.length) return CANCEL;
     if (req.kind !== 'pickFiles' && answer.paths.length !== 1) throw new IpcError('Pick exactly one item', 'invalid_input');
     const wantDir = req.kind === 'pickFolder';
+    const root = await realpath(this.o.browseRoot).catch(() => resolve(this.o.browseRoot));
     const out: string[] = [];
     for (const raw of answer.paths) {
       // Never a network share (an SMB connection would hand over credentials), never a relative path.
       if (!isAbsolute(raw) || raw.includes('\0') || /^[\\/]{2}/.test(raw)) throw new IpcError('Pick an absolute path on the server', 'invalid_input');
-      const p = resolve(raw);
-      if (!isInside(this.o.browseRoot, p)) throw new IpcError('That path is outside the folders this server may open', 'forbidden_path');
+      // Symlinks resolved first, so a link inside the browse root cannot pick something outside it.
+      const p = await realpath(resolve(raw)).catch(() => null);
+      if (!p) throw new IpcError(wantDir ? 'Pick an existing folder' : 'Pick existing files', 'invalid_input');
+      if (!isInside(root, p)) throw new IpcError('That path is outside the folders this server may open', 'forbidden_path');
       const st = await stat(p).catch(() => undefined);
       if (!st || (wantDir ? !st.isDirectory() : !st.isFile())) throw new IpcError(wantDir ? 'Pick an existing folder' : 'Pick existing files', 'invalid_input');
       out.push(p);

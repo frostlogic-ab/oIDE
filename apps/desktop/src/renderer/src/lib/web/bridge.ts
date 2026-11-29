@@ -7,9 +7,9 @@ import { Commands, Events, type IpcResult, type OideBridge } from '@oide/protoco
  * (`<meta name="oide-web">`); another site cannot read it, so it cannot call the server.
  *
  * What the browser does itself: `shell.openExternal` and the server's `web.openUrl` open a new tab;
- * `app.newWindow` opens this page again. When the event stream comes back after the server
- * restarted, or after more than a few seconds offline, the page reloads so the stores rehydrate
- * (as the desktop window does after a renderer crash).
+ * `app.newWindow` opens this page again. When the event stream comes back after an interruption, or
+ * the server is back after a restart, the page reloads so the stores rehydrate (as the desktop window
+ * does after a renderer crash). Open dialogs are kept for a listener that subscribes late.
  */
 
 export interface WebMarker {
@@ -25,8 +25,10 @@ export function readWebMarker(doc: Document = document): WebMarker | null {
   return { token, platform: meta.dataset.platform || 'linux' };
 }
 
-/** An offline gap longer than this reloads the page when the stream returns (events may be lost). */
-const RELOAD_AFTER_GAP_MS = 4_000;
+/** While the stream is closed for good (server restarted: old token, or proxy error), poll this often for the server. */
+const HEALTH_POLL_MS = 2_000;
+/** Dialogs main is waiting on: kept until closed, and given to a listener that subscribes late. */
+const STICKY_EVENT = 'web.dialog';
 
 type Listener = (payload: unknown) => void;
 
@@ -46,12 +48,17 @@ export function createWebBridge(marker: WebMarker, opts: { fetch?: typeof fetch;
   const ES = opts.EventSource ?? window.EventSource;
   const reload = opts.reload ?? (() => location.reload());
   const listeners = new Map<string, Set<Listener>>();
+  // The server re-sends open dialogs when a tab connects, which can be before React subscribes.
+  const openDialogs = new Map<string, unknown>();
 
   const dispatch = (event: string, payload: unknown) => {
     if (event === 'web.openUrl') {
       const url = (payload as { url?: unknown })?.url;
       if (typeof url === 'string') openTab(url);
     }
+    const id = (payload as { id?: unknown })?.id;
+    if (event === STICKY_EVENT && typeof id === 'string') openDialogs.set(id, payload);
+    if (event === 'web.dialogClosed' && typeof id === 'string') openDialogs.delete(id);
     const set = listeners.get(event);
     if (!set) return;
     for (const fn of [...set]) {
@@ -63,23 +70,32 @@ export function createWebBridge(marker: WebMarker, opts: { fetch?: typeof fetch;
     }
   };
 
-  let instance: string | null = null;
-  let downSince: number | null = null;
+  // Recovery: a stream that comes back after any error may have missed events, so the page reloads
+  // and the stores rehydrate. A stream the browser closed for good (the server restarted with a new
+  // token, or the proxy answered an error) is not retried by EventSource: poll until the server
+  // answers again, then reload.
+  let connected = false;
+  let interrupted = false;
+  let polling = false;
+  const pollUntilBack = () => {
+    if (polling) return;
+    polling = true;
+    const tick = () => {
+      doFetch('/_oide/health', { cache: 'no-store', credentials: 'same-origin' }).then(
+        (r) => (r.ok ? reload() : setTimeout(tick, HEALTH_POLL_MS)),
+        () => setTimeout(tick, HEALTH_POLL_MS),
+      );
+    };
+    setTimeout(tick, HEALTH_POLL_MS);
+  };
   const source = new ES(`/_oide/events?token=${encodeURIComponent(marker.token)}`);
-  source.addEventListener('hello', (e) => {
-    let next: string | null = null;
-    try {
-      next = (JSON.parse((e as MessageEvent<string>).data) as { instance?: string }).instance ?? null;
-    } catch {
-      /* ignore */
-    }
-    const gap = downSince !== null ? Date.now() - downSince : 0;
-    downSince = null;
-    if ((instance && next && next !== instance) || gap > RELOAD_AFTER_GAP_MS) {
+  source.addEventListener('hello', () => {
+    if (connected && interrupted) {
       reload();
       return;
     }
-    instance = next;
+    connected = true;
+    interrupted = false;
   });
   source.addEventListener('message', (e) => {
     let message: unknown;
@@ -93,7 +109,8 @@ export function createWebBridge(marker: WebMarker, opts: { fetch?: typeof fetch;
     if (typeof event === 'string') dispatch(event, payload);
   });
   source.addEventListener('error', () => {
-    downSince ??= Date.now();
+    interrupted = true;
+    if (source.readyState === 2 /* CLOSED */) pollUntilBack();
   });
 
   const call = async (command: string, input: unknown): Promise<unknown> => {
@@ -144,6 +161,7 @@ export function createWebBridge(marker: WebMarker, opts: { fetch?: typeof fetch;
       }
       const fn = listener as Listener;
       set.add(fn);
+      if (event === STICKY_EVENT) for (const d of [...openDialogs.values()]) fn(d);
       return () => {
         set.delete(fn);
       };

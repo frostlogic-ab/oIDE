@@ -30,10 +30,42 @@ Volumes: `oide-home` (`/home/node`: Claude Code sign-in, git and ssh config, oID
 | --- | --- | --- |
 | `OIDE_WEB_AUTH` | `true` | HTTP basic auth on or off (`false`, `0`, `no`, `off`). Off: anyone who reaches the port controls oIDE. |
 | `OIDE_WEB_USER` | `oide` | Basic auth user name (no `:`). |
-| `OIDE_WEB_PASSWORD` | (empty) | Basic auth password. Required while auth is on: `web` exits with a message when it is empty. Hashed (apr1) into a file only nginx reads. |
+| `OIDE_WEB_PASSWORD` | (empty) | Basic auth password (single-quote it in `.env` if it contains `# Web mode (oIDE in a web browser, Docker)
+
+oIDE can run on a server and be used from a web browser. Decision: [ADR 0024](../../adr/0024-web-mode.md).
+Related: [desktop-shell](desktop-shell.md) (the preload bridge this replaces), [architecture](architecture.md),
+[security](security.md), [protocol](protocol.md), [telemetry](telemetry.md).
+
+## Quick start (docker-compose)
+
+```sh
+cp .env.example .env            # set OIDE_WEB_PASSWORD, or OIDE_WEB_AUTH=false
+docker compose up -d --build
+# open http://localhost:8080 and sign in with OIDE_WEB_USER / OIDE_WEB_PASSWORD
+```
+
+Then open a terminal in oIDE and run `claude` once to sign in to Claude Code (Anthropic's own flow), and
+set your git identity (`git config --global user.name …`, `user.email …`). Clone or create projects
+under `/workspace`.
+
+| Service | Image | What it does |
+| --- | --- | --- |
+| `web` | `docker/nginx/Dockerfile` (nginx alpine + openssl) | The only published port (8080). HTTP basic auth, reverse proxy to `oide`, no buffering on the event stream. |
+| `oide` | `docker/Dockerfile` (Node 24 slim + git, ripgrep, the Claude Code CLI) | The oIDE web server on 8317, inside the compose network only. Runs as `node` (uid 1000). |
+
+Volumes: `oide-home` (`/home/node`: Claude Code sign-in, git and ssh config, oIDE's profile in
+`~/.oide-web`) and `oide-workspace` (`/workspace`, your projects).
+
+### Settings (`.env` next to `docker-compose.yml`)
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `OIDE_WEB_AUTH` | `true` | HTTP basic auth on or off (`false`, `0`, `no`, `off`). Off: anyone who reaches the port controls oIDE. |
+| `OIDE_WEB_USER` | `oide` | Basic auth user name (no `:`). |
+; `docker inspect` shows it in the `web` container). Required while auth is on: `web` exits with a message when it is empty. Hashed (SHA-512 crypt) into a file only nginx reads. |
 | `OIDE_WEB_BIND` / `OIDE_WEB_PORT` | `0.0.0.0` / `8080` | Where the host publishes `web`. Use `127.0.0.1` to keep it local. |
 | `OIDE_WEB_ALLOWED_HOSTS` | (empty) | Comma-separated `host[:port]` the browser may use; others get 421. With auth off and this empty, only `localhost`, `127.0.0.1` and `[::1]` are accepted (DNS rebinding); set it to reach oIDE from another machine without auth. |
-| `OIDE_WEB_BROWSE_ROOT` | `/` | Folder the server-side pickers may not leave. |
+| `OIDE_WEB_BROWSE_ROOT` | `/workspace` | Folder the server-side pickers may not leave (symlinks resolved). `/` opens the whole container, including the home folder with the Claude Code sign-in. |
 | `OIDE_INSTALL_CLAUDE_CLI` / `OIDE_CLAUDE_CLI_VERSION` | `true` / `latest` | Build args: install `@anthropic-ai/claude-code` from npm, unmodified. |
 | `OIDE_INSTALL_GH` | `false` | Build arg: install the GitHub CLI (pull requests). |
 
@@ -73,13 +105,25 @@ Server environment: `OIDE_WEB_HOST` (default `127.0.0.1`), `OIDE_WEB_PORT` (8317
   AES-256-GCM and a 0600 key file.
 - Renderer: `main.tsx` calls `installWebBridge()` first; with the marker it sets `window.oide` to the
   web bridge and `App` renders `components/WebDialogs.tsx` (confirmations, and a server folder/file
-  browser). The bridge opens `shell.openExternal` links and `app.newWindow` as new tabs, and reloads the
-  page when the stream returns after a server restart or more than 4 s offline (stores rehydrate, as
+  browser). The bridge opens `shell.openExternal` links and `app.newWindow` as new tabs, keeps open
+  `web.dialog`s for a listener that subscribes late (the server re-sends them when a tab connects), and
+  reloads the page when the stream returns after any interruption, or, when the browser closed the
+  stream for good (a restart changes the token; a proxy error), once `/_oide/health` answers again
+  (stores rehydrate, as
   after a renderer crash in the desktop app).
+
+## Proxy details
+
+nginx waits up to 20 minutes on a call (a call can wait on a browser dialog for 15), streams events
+unbuffered without logging their URL (it carries the session token), answers the unauthenticated health
+check from a fixed upstream path, and is restarted with `oide` (it resolves the service name once).
+`oide` gets 20 s to stop agents and save sessions. Keyboard shortcuts follow the browser's OS, not the
+server's.
 
 ## Not in web mode
 
-Desktop notifications, Reveal in file manager and Open logs folder, dropping files from your computer
+Desktop notifications, links opened by the server itself (`web.openUrl` opens in every tab and popup
+blockers usually stop it; links you click work), Reveal in file manager and Open logs folder, dropping files from your computer
 onto a prompt (use Attach file, which picks on the server), grid thumbnails of designs, auto-update
 (rebuild the image), telemetry and crash reports (nothing is started, asked or sent), and loopback dev
 servers in the Browser preview extension (they would be the browser's localhost, not the server's).

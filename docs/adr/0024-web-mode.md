@@ -45,6 +45,11 @@ one `docker compose up`, behind a simple user and password.
 ## Consequences
 - One server is one profile: every browser tab is a window on it, as in the desktop app. Events go to
   every tab; a dialog shows in every tab and the first answer wins.
+- In web mode the confirmations of `security/confirm.ts` and the "picked in the native dialog" rules
+  (SEC-08, SEC-29, attachments, imports) are answered by renderer code, so they protect against
+  mistakes, not against a compromised renderer (which they do on the desktop, where main draws the
+  dialog). That is why docker-compose limits the pickers to `/workspace` by default, symlinks are
+  resolved before the check, and the session token and CSPs keep other origins out of the renderer.
 - Anyone who passes the proxy controls oIDE and can run commands in the container, as the desktop user
   can on their machine. Basic auth over plain HTTP sends the password with every request: the docs say to
   put HTTPS in front for anything beyond a trusted network.

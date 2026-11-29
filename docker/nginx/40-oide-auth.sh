@@ -3,7 +3,7 @@
 #   OIDE_WEB_AUTH      true (default) | false   HTTP basic auth on or off
 #   OIDE_WEB_USER      user name (default: oide)
 #   OIDE_WEB_PASSWORD  password; required while auth is on (the container refuses to start without one)
-# The password is hashed (apr1) into a file only nginx reads; it is never logged.
+# The password is hashed (SHA-512 crypt) into a file only nginx reads; it is never logged.
 set -eu
 
 conf=/etc/nginx/oide-auth.conf
@@ -45,7 +45,7 @@ case "$user" in
 esac
 
 umask 077
-hash=$(printf '%s' "$password" | openssl passwd -apr1 -stdin)
+hash=$(printf '%s' "$password" | openssl passwd -6 -stdin)
 printf '%s:%s\n' "$user" "$hash" > "$htpasswd"
 chown root:nginx "$htpasswd" 2>/dev/null || true
 chmod 640 "$htpasswd"

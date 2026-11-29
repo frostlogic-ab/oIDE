@@ -274,8 +274,10 @@ export function createWebServer(o: WebServerOptions): WebServer {
     json(res, 200, result.ok ? { ok: true, value: webOutput(command, result.value) } : result);
   };
 
+  // No Cross-Origin-Resource-Policy here: a sandboxed frame page has an opaque origin, so its own
+  // styles, images and scripts are cross-origin requests that `same-origin` would block.
   const frameResponse = (res: ServerResponse, body: string | Buffer, mime: string, csp: string) =>
-    send(res, 200, body, { 'content-type': mime, 'content-security-policy': frameCsp(csp), 'cross-origin-resource-policy': 'same-origin' });
+    send(res, 200, body, { 'content-type': mime, 'content-security-policy': frameCsp(csp) });
 
   const onArtifactFrame = async (res: ServerResponse, rest: string) => {
     const runtime = existsSync(o.runtimeFile) ? o.runtimeFile : undefined;
