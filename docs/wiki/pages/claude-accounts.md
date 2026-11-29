@@ -77,7 +77,8 @@ reset time has passed is hidden (`liveWindows`). oIDE has no other source: no AP
 
 - The user picks the account. oIDE never moves an agent to another account, never picks the
   least-used account by itself, and never retries a rate-limited agent elsewhere ([constraints](constraints.md), rule 6).
-- "Max running" stays global, across accounts.
+- "Max running" applies per account ([ADR 0024](../../adr/0024-max-running-per-account.md)): two accounts with
+  Max running 3 run up to 6 agents, 3 on each. A full account never holds back agents on another.
 - Telemetry: `agent_spawned.other_account` only ([telemetry](telemetry.md)). Labels, ids and folders are never sent.
 
 ## Not done yet

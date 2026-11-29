@@ -52,6 +52,6 @@ error (each can be turned off in **Settings > Agents**). Clicking it brings the 
 
 ## Plan limits
 
-Agents beyond **Settings > Agents > Max running** (default 3) wait in a queue. When the CLI reports
+Agents beyond **Settings > Agents > Max running** (default 3, counted per Claude Code account) wait in a queue. When the CLI reports
 a rate limit, the tile shows "Paused by plan limit" with the reset time; oIDE never retries on its
 own. Resume it yourself when the limit resets.

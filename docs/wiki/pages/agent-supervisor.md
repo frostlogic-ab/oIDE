@@ -65,11 +65,13 @@ Injected interfaces (`ports.ts`):
 
 ## Lifecycle and queue
 
-- `spawn` creates `queued` agents. `pump()` starts agents while `runningCount() < settings.agents.maxRunning`.
-  A slot is held by an agent that is launching or whose live process is `starting`, `running` or
+- `spawn` creates `queued` agents. Max running applies per Claude Code account ([ADR 0024](../../adr/0024-max-running-per-account.md)):
+  `pump()` walks the queue in order and starts each agent whose account (`spec.accountId`, unset =
+  `default`) has `runningCount(account) < settings.agents.maxRunning`; one waiting for a full account
+  is skipped, so it never holds back an agent on another account. A slot is held by an agent that is launching or whose live process is `starting`, `running` or
   `needs-permission`. Idle agents (`has-question`, `ready-for-review`) do not hold a slot, but a
   reply to one (or held messages flushed on Resume) would start it working again, so it goes through
-  `wake()`: delivered at once only if a slot is free and nobody is queued ahead; otherwise the agent
+  `wake()`: delivered at once only if its account has a free slot and nobody on that account is queued ahead; otherwise the agent
   turns `queued` (detail `resume`) with its process still alive and its messages held, and `pump()`
   hands them over (no relaunch) when a slot frees. Replies to an agent that is already working
   (`running`, `needs-permission`) go straight in, since it already holds a slot.

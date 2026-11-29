@@ -10,7 +10,7 @@ product. Breaking any of them puts users' accounts at risk. Mirrored in [CLAUDE.
 | Never read, store or forward Claude credentials | No code touches `~/.claude/.credentials.json` or Claude keychain items. Env from an allow-list. `test/no-credentials.test.ts` enforces it. |
 | No direct calls to Anthropic's API | Every model call goes through the CLI process. |
 | No "Claude" in the product name or logo | The product is oIDE. |
-| Respect plan limits | Queue beyond Max running (default 3); no tight retry loops on rate limits. |
+| Respect plan limits | Queue beyond Max running (default 3, per Claude Code account: ADR 0024); no tight retry loops on rate limits. |
 
 Non-goals for v1: a full manual-editing IDE, other agent CLIs, cloud or multi-user features, a hosted
 marketplace backend. See [open-questions.md](open-questions.md) #1 (Anthropic's confirmation).

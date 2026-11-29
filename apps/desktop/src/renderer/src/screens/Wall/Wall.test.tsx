@@ -98,6 +98,15 @@ describe('Wall tiles', () => {
     expect(tile('a-q').className).not.toMatch(/opacity-/);
     expect(within(tile('a-q')).getByText('Waiting for a free slot.')).toBeTruthy();
     expect(within(tile('a-q')).getByText('Edit automatically')).toBeTruthy();
+    expect(within(tile('a-q')).queryByText(/on each Claude Code account/)).toBeNull();
+  });
+
+  it('a queued tile says Max running counts per account once there is a second Claude Code account', () => {
+    useSettings.setState({ settings: { ...settings, accounts: { ...settings.accounts, list: [{ id: 'acc-work01', label: 'Work' }] } } });
+    const a = structuredClone(agents[0]!);
+    useAgents.getState().applySummary({ ...a, id: 'a-q', status: 'queued', pendingPermission: undefined, createdAt: a.createdAt + 1 });
+    render(<WallScreen />);
+    expect(within(tile('a-q')).getByText(/run at once on each Claude Code account/)).toBeTruthy();
   });
 
   it('with no project open, offers the New project options and no Spawn agent (Spawn needs a project)', () => {
