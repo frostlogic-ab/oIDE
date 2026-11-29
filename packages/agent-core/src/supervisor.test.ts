@@ -469,6 +469,20 @@ describe('Supervisor with fake-claude and the oIDE MCP server', () => {
     expect(h2.sup.spec(auto!.id)!.autoTitle).toBeUndefined();
   });
 
+  it('rename by the user wins over set_title: the agent is refused afterwards; an empty title throws', async () => {
+    const h = await harness({ extraFlags: '--fake-scenario basic' });
+    const [a] = await h.sup.spawn(spec({ title: 'Stand-in', autoTitle: true, attempts: 1 }));
+    await status(h, a!.id, 'has-question');
+    expect(() => h.sup.rename(a!.id, ' \n ')).toThrow(/empty/);
+    expect(h.sup.rename(a!.id, '  My\tname ')).toEqual({ title: 'My name', wasAutoTitle: true });
+    expect(h.get(a!.id).title).toBe('My name');
+    expect(h.sup.spec(a!.id)).toMatchObject({ title: 'My name' });
+    expect(h.sup.spec(a!.id)!.autoTitle).toBeUndefined();
+    expect(h.events.some((e) => e.agentId === a!.id && e.type === 'title-changed' && e.title === 'My name' && e.by === 'user')).toBe(true);
+    expect(h.sup.rename(a!.id, 'Again')).toEqual({ title: 'Again', wasAutoTitle: false });
+    expect(h.sup.rename('nope', 'x')).toBeUndefined();
+  });
+
   it('parallel attempts each name their task and keep their #n suffix', async () => {
     const h = await harness({ extraFlags: '--fake-scenario name-task' });
     const out = await h.sup.spawn(spec({ title: 'Stand-in', autoTitle: true, attempts: 2 }));

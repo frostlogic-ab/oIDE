@@ -1,17 +1,11 @@
-import { useEffect, useReducer, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { Button, Dialog, Kbd } from '@oide/ui';
-import { ACTION_LABELS, DEFAULT_BINDINGS, comboFromEvent, comboLabel, keymap, portableCombo, type Keymap } from '../../lib/keymap';
+import { DEFAULT_BINDINGS, comboFromEvent, comboLabel, keymap, portableCombo, type Keymap } from '../../lib/keymap';
+import { actionLabel as labelOf } from '../../lib/shortcuts';
+import { useKeymapVersion } from '../../lib/useKeymap';
 import { H1, Rd, Row, Sec, describedBy, outlineBtn } from './ui';
 
 const MODIFIER_KEYS = new Set(['Control', 'Shift', 'Alt', 'Meta', 'OS', 'AltGraph']);
-
-const labelOf = (action: string) => ACTION_LABELS[action] ?? action.replace(/^ext:/, 'Extension: ');
-
-/** Re-render when any binding changes (rebind here, settings.changed from another window). */
-function useKeymapVersion(km: Keymap): void {
-  const [, bump] = useReducer((n: number) => n + 1, 0);
-  useEffect(() => km.onChange(bump), [km]);
-}
 
 /**
  * Settings › Keyboard shortcuts. Change records the next key combo (Esc cancels); a combo another

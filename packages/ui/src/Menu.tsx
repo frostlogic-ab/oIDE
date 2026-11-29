@@ -27,6 +27,8 @@ export interface MenuProps {
   triggerTitle?: string;
   items: ReadonlyArray<MenuItem>;
   align?: 'start' | 'end';
+  /** Open below the trigger (default) or above it, for triggers at the bottom edge (the status bar). */
+  side?: 'bottom' | 'top';
   triggerClassName?: string;
   className?: string;
   /**
@@ -38,7 +40,7 @@ export interface MenuProps {
 }
 
 /** Dropdown menu button: role="menu", arrow keys / Home / End, Enter selects, Esc closes. */
-export function Menu({ trigger, label, triggerTitle, items, align = 'start', triggerClassName, className, portal = false }: MenuProps) {
+export function Menu({ trigger, label, triggerTitle, items, align = 'start', side = 'bottom', triggerClassName, className, portal = false }: MenuProps) {
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
   const [pos, setPos] = useState<CSSProperties>({});
@@ -92,7 +94,8 @@ export function Menu({ trigger, label, triggerTitle, items, align = 'start', tri
   const openMenu = (focusLast = false) => {
     if (portal && btn.current) {
       const r = btn.current.getBoundingClientRect();
-      setPos(align === 'end' ? { top: r.bottom + 4, right: window.innerWidth - r.right } : { top: r.bottom + 4, left: r.left });
+      const v = side === 'top' ? { bottom: window.innerHeight - r.top + 4 } : { top: r.bottom + 4 };
+      setPos(align === 'end' ? { ...v, right: window.innerWidth - r.right } : { ...v, left: r.left });
     }
     // A pick-one menu opens on the current choice (also with ArrowUp, by design).
     const checked = items.findIndex((it) => it.checked && !it.disabled);
@@ -131,7 +134,7 @@ export function Menu({ trigger, label, triggerTitle, items, align = 'start', tri
       className={cn(
         // Long menus (a project's run scripts) scroll instead of running off the window.
         'z-40 min-w-[180px] max-h-[min(70vh,480px)] overflow-y-auto py-1 rounded-md border border-line-3 bg-card shadow-dialog',
-        portal ? 'fixed' : cn('absolute top-[calc(100%+4px)]', align === 'end' ? 'right-0' : 'left-0'),
+        portal ? 'fixed' : cn('absolute', side === 'top' ? 'bottom-[calc(100%+4px)]' : 'top-[calc(100%+4px)]', align === 'end' ? 'right-0' : 'left-0'),
       )}
     >
       {items.map((it, i) => (

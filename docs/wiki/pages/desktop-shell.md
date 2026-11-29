@@ -184,7 +184,13 @@ every Settings > Agents > fetch interval, and on window focus when the last roun
 commit/pull/push/merge/PR), `settings.changed`, `cli.changed`, `extensions.changed`,
 `extensions.hostState`, `artifacts.changed { id? }` (store changes and MCP artifact use), `notify`
 (plus a native `Notification` per Settings > Agents > Notifications for needs-permission,
-ready-for-review and error; clicking it focuses the window). Notices raised during startup (secure
+has-question, ready-for-review and error; clicking it focuses the window; none while Do not disturb is on,
+`agents.notifications.snoozedUntil` in the future, set from the status bar bell; in-app toasts still show).
+**App icon badge** (`Platform.setAttention`, Settings › Agents › App icon badge, on by default): the number of
+Wall agents that need permission or have a question, on the dock (macOS) / launcher (Linux, Unity) icon; on
+Windows the taskbar button flashes when one starts to need you while the window is in the background (not during
+Do not disturb). Redrawn at restore and on every status change, archive, removal and settings change. Narrower
+than the Wall's Needs you chip on purpose (no error / rate-limited): it counts agents you can unblock now. Notices raised during startup (secure
 storage unavailable, orphaned worktrees, settings load errors) are sent as `notify` after the page loads.
 
 **Lifecycle**: startup = migrations (`openStore`, backup first), MCP server, projects + roots, per
@@ -248,9 +254,10 @@ status bar, so they never cover a screen's action column. Info and success leave
 10 s, errors stay until dismissed (`TOAST_DURATION`); hover or focus holds one. A repeat of the same toast
 (same `key`, or level + agent + message) refreshes it and shows ×N. At most 3 (`MAX_TOASTS`); the oldest
 non-error goes first. `notify` carries an optional `kind` (`needs-permission`, `ready-for-review`,
-`agent-error`) and `requestId`: one toast per agent and kind, and `retireStaleToasts` (subscribed to the
-agents store) removes a needs-permission toast as soon as that prompt resolves, and a ready-for-review toast
-when the agent works again. The region is `aria-live="polite"`; errors are `role="alert"`.
+`agent-error`, `has-question`) and `requestId`: one toast per agent and kind, and `retireStaleToasts` (subscribed to the
+agents store) removes a needs-permission toast as soon as that prompt resolves, and a ready-for-review or
+has-question toast when the agent works again. Needs-permission and has-question toasts are not shown for the
+agent already on screen (Focus). The region is `aria-live="polite"`; errors are `role="alert"`.
 
 ### Screens and the frame
 
@@ -269,6 +276,18 @@ meter (`components/frame/PlanUsage.tsx`: `latestPlanUsage(agents)` + `PlanUsageM
 agent's `planUsage` (the CLI's `rate_limit_event`) carries a utilization; without one it shows only the
 reset time, never a guessed percentage ("Context ring and plan usage" in the
 [build brief](../raw/build-brief.md); [ADR 0007](../../adr/0007-plan-usage-meters-from-rate-limit-events.md)).
+**Do not disturb** (`components/frame/NotificationsMenu.tsx`, the status bar bell): Pause notifications for 1 hour,
+4 hours or until tomorrow (next 08:00 local) sets `agents.notifications.snoozedUntil` (`lib/snooze.ts`); while it is
+in the future the bell is amber `bell-off` ("Notifications paused until 14:30"), the menu offers Resume
+notifications, and main sends no desktop notification and no taskbar flash (toasts still show). The menu opens
+upward (`Menu side="top"`). Command bar: "Pause notifications for 1 hour" / "Resume notifications".
+
+**Keyboard shortcuts overlay** (`components/ShortcutsOverlay.tsx`, `lib/shortcuts.ts`): `?` (`shortcuts.show`,
+default `?`, rebindable; a single punctuation key matches by the character typed, Shift ignored, so `/` and `?` work on QWERTZ, AZERTY and Nordic layouts too; this also applies to extension `keybinding`s: `ctrl+shift+/` now means `Ctrl+/`, so extensions should bind the character typed, e.g. `ctrl+?`) outside text fields, editors and terminals, or the command bar's "Keyboard
+shortcuts", opens a dialog with every keymap action grouped by scope (the current screen's group first), the
+user's rebinds applied and marked "changed", a filter, and Edit in Settings (Settings › Keyboard shortcuts). Modal
+keymap scope; Esc closes and restores focus. The macOS menu's Keyboard Shortcuts item still opens Settings.
+
 The CLI status in the status bar ("Claude Code CLI not found", or untested version) is a button that opens Settings › Claude Code. It also shows tokens today and the rate-limit reset time. Sessions, worktrees, active subagents and open projects are counted from the live stores (`countAgents`, the same as the header), never from `usage.summary`, so the two never disagree; the reset time is time-only when under 24h away, and the counts text truncates first at 1100px.
 
 Extension UI lives in `src/extensions/` ([extensions](extensions.md#ui-contributions)): the

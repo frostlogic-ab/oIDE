@@ -46,9 +46,12 @@ export const ACTION_LABELS: Readonly<Record<string, string>> = {
   'nav.back': 'Go back',
   'nav.forward': 'Go forward',
   'app.newWindow': 'Open a new window',
+  'wall.search': 'Wall: search agents',
+  'shortcuts.show': 'Show keyboard shortcuts',
   'files.search': 'Files: search in files',
   'files.terminal': 'Files: show or hide the terminal panel',
   'files.togglePreview': 'Files: switch a Markdown file between preview and edit',
+  'focus.find': 'Focus: find in transcript',
   'review.nextFile': 'Review: next file',
   'review.prevFile': 'Review: previous file',
   'review.nextHunk': 'Review: next change',
@@ -117,6 +120,17 @@ function normKey(key: string): string {
   return KEY_ALIASES[key.toLowerCase()] ?? key;
 }
 
+/**
+ * A punctuation or symbol character ("/", "?", "[", "`"). Whether Shift is needed to type one
+ * depends on the keyboard layout ("?" is Shift+/ on a US keyboard, "/" is Shift+7 on a German one),
+ * and `KeyboardEvent.key` already holds the character that was typed, so for these the Shift
+ * modifier carries no information and is left out of a combo. Letters, digits, Space and named keys
+ * (Tab, Enter, arrows) keep it: Shift+Tab and Ctrl+Shift+N are different shortcuts.
+ */
+function isSymbolKey(key: string): boolean {
+  return key.length === 1 && !/[\p{L}\p{N}\s]/u.test(key);
+}
+
 /** Canonical combo string, e.g. "Ctrl+Shift+k". `Mod` resolves per platform. */
 export function normalizeCombo(combo: string, isMac: boolean): string {
   const parts = combo.split('+').map((p) => p.trim()).filter(Boolean);
@@ -133,6 +147,7 @@ export function normalizeCombo(combo: string, isMac: boolean): string {
     else if (l === 'meta' || l === 'cmd' || l === 'command' || l === 'super') mods.add('Meta');
     else key = normKey(p);
   }
+  if (isSymbolKey(key)) mods.delete('Shift');
   return [...MODS.filter((m) => mods.has(m)), key].join('+');
 }
 
@@ -140,14 +155,15 @@ export function comboFromEvent(e: KeyEventLike): string {
   const mods: string[] = [];
   if (e.ctrlKey) mods.push('Ctrl');
   if (e.altKey) mods.push('Alt');
-  if (e.shiftKey) mods.push('Shift');
+  if (e.shiftKey && !isSymbolKey(e.key)) mods.push('Shift');
   if (e.metaKey) mods.push('Meta');
   return [...mods, normKey(e.key)].join('+');
 }
 
 /** Human label for a combo: "Ctrl K", "⌘ K", "Shift Tab", "Esc". */
 export function comboLabel(combo: string, isMac: boolean): string {
-  return normalizeCombo(combo, isMac)
+  const norm = normalizeCombo(combo, isMac);
+  return norm
     .split('+')
     .map((p) => {
       if (p === 'Meta') return isMac ? '⌘' : 'Meta';

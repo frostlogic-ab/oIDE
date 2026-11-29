@@ -53,6 +53,8 @@ export function registerAgentHandlers(router: IpcRouter, s: Services, ctx: MainC
     return OK;
   });
   // Archived agents (Wall › Archived, Focus read-only).
+  router.register('agents.rename', ({ agentId, title }) => a.rename(agentId, title));
+  router.register('agents.goal', ({ agentId }) => a.goal(agentId));
   router.register('agents.archive', ({ agentId }) => a.archive(agentId));
   router.register('agents.unarchive', ({ agentId }) => a.unarchive(agentId));
   router.register('agents.listArchived', (input) => a.listArchived(input));

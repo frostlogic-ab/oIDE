@@ -144,7 +144,8 @@ export function AgentsSection({ settings }: { settings: Settings }) {
           <fieldset aria-labelledby={titleId} className="m-0 p-0 border-0 flex flex-col gap-1.5">
             {(
               [
-                ['needsPermission', 'needs permission or has a question'],
+                ['needsPermission', 'needs permission'],
+                ['hasQuestion', 'has a question'],
                 ['readyForReview', 'is ready for review'],
                 ['error', 'hits an error'],
               ] as const
@@ -160,6 +161,20 @@ export function AgentsSection({ settings }: { settings: Settings }) {
               </label>
             ))}
           </fieldset>
+        )}
+      </Row>
+      <Row title="App icon badge" desc="Show how many agents need you on the dock icon (macOS) or launcher (Linux); on Windows, flash the taskbar button when one starts to.">
+        {({ titleId }) => (
+          <label className="flex gap-2 items-center cursor-pointer">
+            <input
+              type="checkbox"
+              className="accent-accent"
+              aria-labelledby={titleId}
+              checked={a.notifications.badge}
+              onChange={(e) => void savePatch({ agents: { notifications: { badge: e.target.checked } } })}
+            />
+            Count agents that need you
+          </label>
         )}
       </Row>
     </>
