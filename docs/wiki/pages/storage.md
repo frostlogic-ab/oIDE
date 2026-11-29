@@ -43,14 +43,21 @@ and the Security and Settings screen pages once written.
 
 ### Events
 
-`append(event, raw?)`, `appendDraft(agentId, draft, raw?, ts?)` (assigns seq), `appendMany`,
+`append(event, raw?)`, `appendJson(event, rawJson?)` (the raw CLI line stored as the JSON text it
+already is; the live path uses it for every event but `stderr`), `appendDraft(agentId, draft, raw?, ts?)` (assigns seq), `appendMany`,
 `page(agentId, { beforeSeq | afterSeq, limit≤5000 })` → `{ events (ascending), hasMore }`, `list()`
 (for `agents.events`), `raw(agentId, seq)`, `nextSeq`, `count`. `partial` deltas are never stored.
+Reads of events never select the `raw` column (only `raw()` does).
 `compactOlderThan(days=30, now)` turns each agent's older events into one `event_summaries` row and
 deletes them; seq stays monotonic across compaction. Archived agents (Wall › Archived) are compacted,
 not deleted: only bookkeeping events (`usage`, `context-usage`, `background-tasks`, `plan-usage`,
 `stderr`, `unknown`) go into a summary row; the rest stay without their raw JSON, tool output cut to
 4,000 characters, so Focus can still show the transcript read-only.
+
+The hot statements (event and usage inserts, the summary UPDATE, `agents.get`, subagent upserts,
+event pages) go through `cachedStatement(db, sql)` (`db.ts`): compiled once per database and reused,
+since `node:sqlite` has no statement cache. Only for fixed SQL strings. The live path saves summaries
+with `agents.writeSummary` (no read-back of the row); `saveSummary` returns the record for others.
 
 Migration 3 adds `agents.archived_at`, `archive_reason` (CHECK: `merged`, `discarded`, `completed`,
 `archived-by-user`) and `merge_commit`, mirrored from `summary.archived` by `saveSummary`.

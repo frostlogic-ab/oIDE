@@ -76,8 +76,13 @@ holders ([reliability](reliability.md#windows)).
   `git diff <merge-base>...HEAD` plus uncommitted changes with each file counted once; untracked,
   non-ignored files are added (text files get a synthesized `@@ -0,0 +1,N @@` patch; NUL bytes or
   > 2 MB → binary). `includeUncommitted: false` restricts to commits.
-  - `diffStat(worktree, base)` → `DiffStat`; `numstat()`; `changedFiles()`; `fileDiffs()` → `FileDiff[]`
-    (`patch` is the hunk text from the first `@@`).
+  - `diffStat(worktree, base)` → `DiffStat`; `numstat()`; `changedFiles()`; `diffSummary()` (stat and
+    changed files from one pass, used by `WorktreeManager.info`); `fileDiffs()` → `FileDiff[]`
+    (`patch` is the hunk text from the first `@@`). `numstat` counts an untracked file's lines from its
+    bytes (`countAddedLines`, same count as the synthesized patch) and reads them 8 at a time.
+  - A diff refresh in main (`GitService.refreshDiff`) sends `git.changed` only when the counts or the
+    worktree's HEAD / remote branch (`git rev-parse`) moved; a worktree no watcher covers (untrusted
+    project) notifies on every refresh.
   - Diff flags override user config: `--no-ext-diff --no-textconv --no-color --src-prefix=a/ --dst-prefix=b/ -M`.
 - `parseUnifiedDiff(text)` is a tolerant parser (renames, copies, new/deleted, mode-only, both binary
   forms, quoted/octal-escaped paths, CRLF, `\ No newline`); hunk bodies are consumed by their line
