@@ -20,12 +20,14 @@ const DEFAULT_HOSTS = [
 
 /**
  * Single pages on hosts that are not allowed as a whole (they host other people's content or
- * redirect links, e.g. producthunt.com/r/...). Exact host and path; any query string is fine.
+ * redirect links, e.g. producthunt.com/r/..., or other people's invites, e.g. discord.gg). Exact host and path; any query string is fine.
  */
 const EXACT_PAGES: ReadonlyArray<{ host: string; path: string }> = [
   // oIDE's Product Hunt page (the Wall's promo card).
   { host: 'www.producthunt.com', path: '/products/oide' },
   { host: 'producthunt.com', path: '/products/oide' },
+  // oIDE's Discord community invite (the Wall's promo card); not other servers' invites.
+  { host: 'discord.gg', path: '/CNJC7vt9K5' },
 ];
 
 const extraHosts = new Set<string>();

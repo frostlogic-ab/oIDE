@@ -750,8 +750,8 @@ export const TELEMETRY_EVENTS = {
   }),
   wall_promo_clicked: def({
     from: 'renderer',
-    question: "Do people act on the Wall's rotating promo card (oIDE's own: Marketplace, Product Hunt), and on which one?",
-    props: z.object({ promo: z.enum(['marketplace', 'product_hunt']) }),
+    question: "Do people act on the Wall's rotating promo card (oIDE's own: Marketplace, Product Hunt, Discord), and on which one?",
+    props: z.object({ promo: z.enum(['marketplace', 'product_hunt', 'discord']) }),
   }),
   command_palette_used: def({
     from: 'renderer',

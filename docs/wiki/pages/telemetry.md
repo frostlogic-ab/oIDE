@@ -162,7 +162,7 @@ The source of truth is `TELEMETRY_EVENTS` in `packages/protocol/src/telemetry.ts
 | `extension_installed` | main | `extension` (official index id), `source` [marketplace, builtin] | Which marketplace extensions are installed? Never folder, git or custom-index ones. |
 | `setting_changed` | main | `key` (allow-listed key, `TELEMETRY_SETTING_KEYS`; includes `ui.filesLegendHidden`, the Files legend's ×, and `editor.npmVersions`, Privacy › Show newer npm versions) | Which settings do people change? Do people close the Files legend? Never the value; once per key per 10 s. |
 | `cli_unknown_event` | main | `event_type` (`type/subtype` of the CLI), `count` | Which CLI events does oIDE not understand yet? Top 5 every 30 min. |
-| `wall_promo_clicked` | renderer | `promo` [marketplace, product_hunt] | Do people act on the Wall's rotating promo card (oIDE's own promos, not ads: Marketplace, Product Hunt), and on which one? One per click on the card's button or badge; the 30-minute rotation and the dots send nothing. Never the URL. |
+| `wall_promo_clicked` | renderer | `promo` [marketplace, product_hunt, discord] | Do people act on the Wall's rotating promo card (oIDE's own promos, not ads: Marketplace, Product Hunt, Discord), and on which one? One per click on the card's button, badge or invite; the 30-minute rotation and the dots send nothing. Never the URL. |
 | `command_palette_used` | renderer | `command` [built-in command ids] | Which built-in command bar commands are used? |
 | `perf_summary` | renderer | `window_min`, `ipc_samples`, `ipc_p50_ms`, `ipc_p95_ms` (1 in 10 calls), `long_tasks`, `memory` (bucket), `wall_render_ms`, `wall_agents` (bucket) | Is the UI fast? After 10 min, then every 30 min. |
 
