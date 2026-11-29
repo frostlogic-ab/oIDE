@@ -1,14 +1,15 @@
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync, readdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { AgentSummary } from '../../packages/protocol/src/index.js';
-import { cleanup, makeRepo, startHarness, waitFor, type Harness } from './harness.js';
+import { cleanup, git, makeRepo, startHarness, waitFor, type Harness } from './harness.js';
 
 /**
  * The artifact agent (Artifacts › open view) through the real IPC router and services, with
  * tools/fake-claude as the agent: artifacts.startAgent starts an agent bound to the artifact in an
  * empty folder under app data; Spawn cannot make one; the MCP backend lets it write only its own
- * artifact; agents.setModel switches its model from the next turn.
+ * artifact; agents.setModel switches its model from the next turn. A turn that asks nothing ends
+ * Ready for review (it never submits); a repo artifact's changes are committed only on request.
  */
 
 const open: Harness[] = [];
@@ -51,7 +52,7 @@ describe('artifact agent (main services, fake-claude)', () => {
 
     const idle = await waitFor(async () => {
       const s = await agentOf(h, a.id);
-      return s && s.status === 'has-question' && s;
+      return s && s.status === 'ready-for-review' && s;
     }, 'artifact agent idle');
     // Its folder sits under app data, never in the repo, and is not a git checkout.
     const root = resolve(h.userData, 'artifact-agents');
@@ -94,7 +95,7 @@ describe('artifact agent (main services, fake-claude)', () => {
     const a = await h1.call('artifacts.startAgent', { id: art.id, text: 'Hello.' });
     const idle = await waitFor(async () => {
       const s = await agentOf(h1, a.id);
-      return s && s.status === 'has-question' && s;
+      return s && s.status === 'ready-for-review' && s;
     }, 'artifact agent idle');
     const folder = resolve(idle.worktreePath!);
     const isRoot = (h: Harness) => h.ctx.roots.list('worktree').some((r) => resolve(r) === folder);
@@ -105,6 +106,43 @@ describe('artifact agent (main services, fake-claude)', () => {
     const h2 = await harness(h1.userData);
     await waitFor(async () => (await agentOf(h2, a.id)) !== undefined, 'restored');
     expect(isRoot(h2)).toBe(false);
+  }, 60_000);
+
+  it('ends a turn that asks nothing as ready for review, and commits a repo artifact (only its folder) on request', async () => {
+    const h = await harness();
+    const p = await project(h);
+    const art = await h.call('artifacts.create', { title: 'Site', kind: 'design', projectId: p.id, location: 'repo', content: '<h1>Hi</h1>' });
+    // Another change in the project folder that the artifact commit must leave alone.
+    writeFileSync(join(p.path, 'notes.txt'), 'mine\n');
+
+    const asked = await h.call('artifacts.startAgent', { id: art.id, text: 'Which colour should the heading be?' });
+    await waitFor(async () => (await agentOf(h, asked.id))?.status === 'has-question', 'a question stays a question');
+    await h.call('agents.send', { agentId: asked.id, message: { kind: 'text', text: 'Blue.' } });
+    const done = await waitFor(async () => {
+      const s = await agentOf(h, asked.id);
+      return s && s.status === 'ready-for-review' && s;
+    }, 'ready for review');
+    expect(done.lastMessage).toContain('Blue.');
+
+    const state = await h.call('artifacts.repoState', { id: art.id });
+    expect(state).toMatchObject({ committable: true, folder: '.oide/artifacts/site', branch: 'main' });
+    expect(state.changes).toBeGreaterThan(0);
+    expect(await h.fails('artifacts.commit', { id: art.id, agentId: 'not-its-agent' })).toBe('invalid_input');
+
+    const out = await h.call('artifacts.commit', { id: art.id, agentId: asked.id });
+    expect(out.commit).toMatchObject({ message: 'Update the Site artifact', agent: 'Edit Site' });
+    expect(out.state).toMatchObject({ committable: true, changes: 0 });
+    const files = git(p.path, 'show', '--name-only', '--format=', 'HEAD').trim().split('\n');
+    expect(files.length).toBeGreaterThan(0);
+    expect(files.every((f) => f.startsWith('.oide/artifacts/site/'))).toBe(true);
+    expect(git(p.path, 'status', '--porcelain')).toContain('?? notes.txt');
+    // Nothing left to commit.
+    expect(await h.fails('artifacts.commit', { id: art.id })).toBe('conflict');
+
+    // A personal (app-data) artifact is never in a repository.
+    const mine = await h.call('artifacts.create', { title: 'Mine', kind: 'doc', projectId: p.id, location: 'app-data', content: '# Mine' });
+    expect(await h.call('artifacts.repoState', { id: mine.id })).toMatchObject({ committable: false, changes: 0 });
+    expect(await h.fails('artifacts.commit', { id: mine.id })).toBe('conflict');
   }, 60_000);
 
   it('a personal artifact needs a project to run under', async () => {

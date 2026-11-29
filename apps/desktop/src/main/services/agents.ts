@@ -540,7 +540,7 @@ export class AgentsService {
       this.o.platform.notify(`${s.title} needs permission`, what, focus);
     } else if (s.status === 'ready-for-review' && n.readyForReview) {
       this.o.ctx.emit('notify', { level: 'info', message: `${s.title} is ready for review`, agentId: s.id, kind: 'ready-for-review' });
-      this.o.platform.notify(`${s.title} is ready for review`, s.review?.summary.slice(0, 200) ?? '', focus);
+      this.o.platform.notify(`${s.title} is ready for review`, (s.review?.summary ?? s.lastMessage ?? '').slice(0, 200), focus);
     } else if (s.status === 'error' && n.error) {
       this.o.ctx.emit('notify', { level: 'error', message: `${s.title} stopped with an error${s.error ? `: ${s.error}` : ''}`, agentId: s.id, kind: 'agent-error' });
       this.o.platform.notify(`${s.title} stopped with an error`, s.error ?? '', focus);

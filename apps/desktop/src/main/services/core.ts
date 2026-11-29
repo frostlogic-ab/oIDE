@@ -1,7 +1,7 @@
 import { existsSync, realpathSync, statSync } from 'node:fs';
 import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { AgentDriver } from '@oide/agent-core';
-import { WorktreeManager, isInside, resolveTool, samePath, setRepoTrustResolver, type GhCli } from '@oide/git';
+import { WorktreeManager, commit as gitCommit, isInside, resolveTool, samePath, setRepoTrustResolver, status as gitStatus, type GhCli } from '@oide/git';
 import { OideMcpServer, type ArtifactsBackend as McpArtifactsBackend } from '@oide/mcp-server';
 import { boardOpsArea, countBucket, parseBoard, resolveModel, serializeBoard, type AgentArtifactFileInput, type ArtifactMeta, type BoardOp, type ModelStrategy, type PermissionMode } from '@oide/protocol';
 import { ArtifactStore, SqliteSecretStore, openStore, type Store } from '@oide/store';
@@ -436,6 +436,12 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     hasProject: (id) => !!projects.get(id),
     defaults: agentDefaults,
     track: (name, props) => void ctx.telemetry?.service.track(name, props),
+    repo: {
+      projectPath: (id) => projects.get(id)?.path,
+      dirOf: (id) => artifacts.dirOf(id),
+      git: { status: (cwd, paths) => gitStatus(cwd, { paths }), commit: (cwd, opts) => gitCommit(cwd, opts) },
+      changed: (projectId) => git.changed(projectId),
+    },
   });
   const retrieval = new ArtifactRetrievalService({
     artifacts,

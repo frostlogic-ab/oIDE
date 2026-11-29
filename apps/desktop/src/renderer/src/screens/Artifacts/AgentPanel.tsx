@@ -7,13 +7,15 @@
  *   starts it (`artifacts.startAgent`; `needs_project` asks which project it runs under).
  * - With an agent (the newest live summary whose `artifactId` is this artifact): status, the context
  *   ring with Compact, model / effort (`agents.setModel`, from the next message), mode, Stop, Open in
- *   Focus and New conversation (archives it, so the next message starts a fresh one), then Focus's
+ *   Focus and New conversation (archives it, so the next message starts a fresh one), Commit for a
+ *   repo artifact with uncommitted files (only its folder, in the project folder), then Focus's
  *   own transcript, permission prompt and composer.
  * - Feedback: the preview comments (point and comment), sent together with "Send N to agent".
  */
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { MODEL_FAMILIES, type AgentSummary, type ArtifactMeta, type Effort, type ModelSlot, type PermissionMode, type Settings, type SubagentInfo, type UserMessage } from '@oide/protocol';
 import { Button, Checkbox, ContextRingButton, IconButton, Menu, Icon, Select, StatusDot, StatusLabel, agentStatusMeta, contextFraction, contextTooltip, modelFamily, cn } from '@oide/ui';
+import { CommitArtifactButton, useArtifactRepoState } from '../../components/ArtifactCommit';
 import { AttachFileButton, AttachmentTray, useAttachments } from '../../components/Attachments';
 import { ResizableAside } from '../../components/ResizableAside';
 import { invokeOr, ipcErrorCode, ipcErrorMessage, oide } from '../../lib/bridge';
@@ -367,6 +369,8 @@ function AgentSession({ agent, meta, version, onCollapse }: { agent: AgentSummar
   };
   const working = isAgentWorking(agent.status);
   const queued = agent.status === 'queued';
+  // A repo artifact's changes are uncommitted files in the project folder until the user commits them.
+  const repo = useArtifactRepoState(meta.id, agent.projectId, meta.location === 'repo');
   const used = contextFraction(agent.contextUsed, agent.contextWindow);
 
   const sendFeedback = async () => {
@@ -428,6 +432,7 @@ function AgentSession({ agent, meta, version, onCollapse }: { agent: AgentSummar
             Stop
           </Button>
         )}
+        <CommitArtifactButton size={28} artifactId={meta.id} agentId={agent.id} title={meta.title} state={repo.state} disabled={working} onCommitted={repo.refresh} />
         <span id={hintId} className="sr-only">
           {MODEL_HINT}
         </span>

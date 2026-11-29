@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { AgentSpec, AgentStatus, AgentSummary, Effort, GitRef, Id, MessageAttachments, ModelSlot, PermissionAnswer, PermissionMode, UserMessage } from './agent.js';
-import { ArtifactFile, ArtifactFileContent, ArtifactKind, ArtifactMeta, ArtifactPath, ArtifactUse, ArtifactVersion, ARTIFACT_LIMITS, IMPORT_NEEDS_CONTENT } from './artifacts.js';
+import { ArtifactFile, ArtifactFileContent, ArtifactKind, ArtifactMeta, ArtifactPath, ArtifactRepoState, ArtifactUse, ArtifactVersion, ARTIFACT_LIMITS, IMPORT_NEEDS_CONTENT } from './artifacts.js';
 import { BoardOps, KanbanBoard } from './board.js';
 import { AgentEvent } from './events.js';
 import { CustomServer, ExtensionSettingField, ExtensionSettingValue, ExtensionUpdate, InstalledExtension, MarketplaceEntry } from './extensions.js';
@@ -628,6 +628,21 @@ export const Commands = {
       model: ModelSlot.optional(),
     }),
     AgentSummary,
+  ),
+  /**
+   * A repo artifact's folder in its project's git checkout: whether it can be committed and how many
+   * uncommitted files it has. App-data artifacts are never in a repository (`committable: false`).
+   */
+  'artifacts.repoState': cmd(z.object({ id: Id }), ArtifactRepoState),
+  /**
+   * Commit a repo artifact's folder (and nothing else) in its project folder, on the branch checked
+   * out there. oIDE never commits artifacts on its own: the user asks for it (the artifact agent's
+   * tile or panel). `agentId` (the artifact's own agent) adds its `Oide-Agent` trailer. Refused while
+   * that agent is working, and when the folder has nothing to commit.
+   */
+  'artifacts.commit': cmd(
+    z.object({ id: Id, agentId: Id.optional(), message: z.string().trim().min(1).max(5000).optional() }),
+    z.object({ commit: CommitInfo, state: ArtifactRepoState }),
   ),
   /** Files of the current version, or of `version`. */
   'artifacts.files': cmd(z.object({ id: Id, version: z.number().int().positive().optional() }), z.array(ArtifactFile)),

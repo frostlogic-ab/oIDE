@@ -33,6 +33,7 @@ import {
   titleFromContent,
   type ArtifactFileContent,
   type ArtifactKind,
+  type ArtifactRepoState,
   type ArtifactRetrieval,
   type Commands,
   type CommandInput,
@@ -725,6 +726,13 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
    * ordinary agents.send of the mock bridge.
    */
   const artifactAgents = new Map<string, string>();
+  /** Repo artifacts: the version last committed (seeded ones start committed). */
+  const committedVersion = new Map<string, number>();
+  const mockRepoState = (meta: ArtifactMeta): ArtifactRepoState => {
+    if (meta.location !== 'repo') return { committable: false, changes: 0, reason: 'This artifact is kept in oIDE, not in a repository, so there is nothing to commit.' };
+    if (!committedVersion.has(meta.id)) committedVersion.set(meta.id, meta.version);
+    return { committable: true, changes: Math.max(0, meta.version - committedVersion.get(meta.id)!), folder: `.oide/artifacts/${meta.slug}`, branch: 'main' };
+  };
   const runArtifactAgent = (a: MockArtifact, agentId: string, text: string) => {
     const said = text.replace(/\s+/g, ' ').trim().slice(0, 80);
     setTimeout(() => {
@@ -746,8 +754,10 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
           writeVersion(a, set, a.meta.entry, `agent:${agentId}`, said || 'Changed by the artifact agent');
         }
       }
-      ctx.addEvents?.(agentId, [{ type: 'assistant-text', text: `Done: v${a.meta.version} has the change. Compare it with the version before, or tell me what to adjust.` }]);
-      putAgent({ ...(ctx.getAgent?.(agentId) ?? cur), status: 'done', updatedAt: Date.now() });
+      const report = `v${a.meta.version} has the change. Compare it with the version before, or tell me what to adjust.`;
+      ctx.addEvents?.(agentId, [{ type: 'assistant-text', text: report }]);
+      // Like the real reducer: an artifact agent's turn that asks nothing is ready for review.
+      putAgent({ ...(ctx.getAgent?.(agentId) ?? cur), status: 'ready-for-review', lastMessage: report, updatedAt: Date.now() });
     }, 3200);
   };
 
@@ -979,6 +989,17 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
       startRetrieval(a, runIn!, a.meta.retrieval?.status === 'failed' ? 'retry' : a.meta.version === 0 || a.meta.brokenImport ? 'import' : 'update', false);
       ctx.emit('artifacts.changed', { id, change: 'retrieval', version: a.meta.version });
       return a.meta;
+    },
+    // Repo artifacts: the versions since the last commit count as one changed file each.
+    'artifacts.repoState': ({ id }) => mockRepoState(getArt(id).meta),
+    'artifacts.commit': ({ id, message }) => {
+      const meta = getArt(id).meta;
+      const state = mockRepoState(meta);
+      if (!state.committable) fail('conflict', state.reason ?? 'This artifact is not in a git repository.');
+      if (!state.changes) fail('conflict', `${meta.title} has no uncommitted changes.`);
+      committedVersion.set(id, meta.version);
+      const commit = { sha: Math.random().toString(16).slice(2, 9), message: message ?? `Update the ${meta.title} artifact`, author: 'You', ts: Date.now() };
+      return { commit, state: mockRepoState(meta) };
     },
     'artifacts.cancelRetrieval': ({ id }) => {
       const a = getArt(id);

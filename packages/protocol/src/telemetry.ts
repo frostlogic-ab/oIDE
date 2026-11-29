@@ -699,6 +699,11 @@ export const TELEMETRY_EVENTS = {
     question: 'Do people work on artifacts with an agent in the open view, on which kinds, and in which permission mode?',
     props: z.object({ kind: ArtifactKind, mode: PermissionMode }),
   }),
+  artifact_committed: def({
+    from: 'main',
+    question: 'Do people commit the work of an artifact agent on a repo artifact, and how many files go in one commit?',
+    props: z.object({ kind: ArtifactKind, files: CountBucket, with_agent: z.boolean() }),
+  }),
   artifact_agent_message: def({
     from: 'renderer',
     question: 'Do people point at the preview to give an artifact agent feedback, and how many comments do they send at once?',
