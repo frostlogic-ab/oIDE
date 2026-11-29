@@ -193,6 +193,69 @@ describe('PrWatcher', () => {
     expect(toAgentPr({ state: 'merged', number: 3, url: URL1, checks }, 5)).toEqual({ number: 3, url: URL1, state: 'merged', checkedAt: 5 });
   });
 
+  it('toAgentPr copies mergeable (open and draft only), headSha, baseBranch and the failing checks', () => {
+    const failing = [{ name: 'ci / test', url: 'https://github.com/o/r/actions/runs/1' }, { name: 'lint' }];
+    const checks = { state: 'failure' as const, total: 3, completed: 3, failed: 2, failing };
+    const sha = 'abc1234def';
+    const base = { number: 3, url: URL1, checks, mergeable: 'conflicting' as const, headSha: sha, baseBranch: 'main' };
+    const open = toAgentPr({ ...base, state: 'open' }, 5)!;
+    expect(open).toEqual({ number: 3, url: URL1, state: 'open', checks, mergeable: 'conflicting', headSha: sha, baseBranch: 'main', checkedAt: 5 });
+    expect(open.checks!.failing).toEqual(failing);
+    expect(open.checks!.failing).not.toBe(failing); // copied, not shared
+    expect(toAgentPr({ ...base, state: 'draft' }, 5)).toMatchObject({ mergeable: 'conflicting' });
+    for (const state of ['merged', 'closed'] as const) {
+      const done = toAgentPr({ ...base, state }, 5)!;
+      expect(done.mergeable).toBeUndefined();
+      expect(done.checks).toBeUndefined();
+      expect(done).toMatchObject({ headSha: sha, baseBranch: 'main' });
+    }
+    // A malformed head sha is dropped rather than failing the whole PR.
+    expect(toAgentPr({ ...base, state: 'open', headSha: 'NOT-A-SHA' }, 5)).not.toHaveProperty('headSha');
+  });
+
+  it('calls onPr with the stored PR after each lookup that found one, and a throwing onPr does not break the round', async () => {
+    const seen: Array<[string, AgentPrInfo]> = [];
+    const warnings: unknown[][] = [];
+    const gh = new FakeGh();
+    gh.prs.set('oide/a', { state: 'open', number: 12, url: URL1, headSha: 'abc1234', baseBranch: 'main', mergeable: 'conflicting' });
+    gh.prs.set('oide/b', { state: 'open', number: 13, url: 'https://github.com/o/r/pull/13' });
+    const w = new PrWatcher({
+      gh,
+      agents: { list: () => [agent('a'), agent('b'), agent('c')], setPr: () => {} },
+      trusted: () => true,
+      intervalMinutes: () => 10,
+      onMerged: async () => {},
+      onPr: async (a, pr) => {
+        seen.push([a.id, pr]);
+        if (a.id === 'a') throw new Error('boom');
+      },
+      log: { debug: () => {}, warn: (...a) => void warnings.push(a) },
+    });
+    // The throw on the first agent neither stops the round nor counts as a gh failure.
+    expect(await w.poll('timer')).toEqual({ checked: 3 });
+    expect(w.failureCount).toBe(0);
+    expect(seen.map(([id]) => id)).toEqual(['a', 'b']); // c has no PR: no call
+    expect(seen[0]![1]).toMatchObject({ number: 12, state: 'open', mergeable: 'conflicting', headSha: 'abc1234', baseBranch: 'main' });
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]![0]).toMatch(/auto-fix failed/);
+  });
+
+  it('onPr also sees merged PRs, after the agent was handed to onMerged', async () => {
+    const order: string[] = [];
+    const gh = new FakeGh();
+    gh.prs.set('oide/a', { state: 'merged', number: 12, url: URL1, mergeCommit: 'abc123' });
+    const w = new PrWatcher({
+      gh,
+      agents: { list: () => [agent('a', { pr: { number: 12, url: URL1, state: 'open' } })], setPr: () => {} },
+      trusted: () => true,
+      intervalMinutes: () => 10,
+      onMerged: async () => void order.push('merged'),
+      onPr: async (_a, pr) => void order.push(`pr:${pr.state}`),
+    });
+    await w.poll('timer');
+    expect(order).toEqual(['merged', 'pr:merged']);
+  });
+
   it('toAgentPr keeps only complete https PRs', () => {
     expect(toAgentPr({ state: 'open', number: 3, url: URL1 }, 5)).toEqual({ number: 3, url: URL1, state: 'open', checkedAt: 5 });
     expect(toAgentPr({ state: 'open', url: URL1 }, 5)).toBeUndefined();

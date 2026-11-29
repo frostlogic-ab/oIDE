@@ -115,6 +115,31 @@ export function AgentsSection({ settings }: { settings: Settings }) {
         validate={(n) => (n < 0 || n > 1440 ? 'Choose between 0 and 1440' : undefined)}
         onSave={(n) => void savePatch({ agents: { fetchIntervalMinutes: n } })}
       />
+      <Row
+        title="Fix pull requests on their own"
+        desc="When an agent's open pull request conflicts with its base branch or fails CI, oIDE sends the agent the problem and pushes its fix to the PR once it submits. At most 3 tries in a row per PR."
+      >
+        {({ titleId }) => (
+          <fieldset aria-labelledby={titleId} className="m-0 p-0 border-0 flex flex-col gap-1.5">
+            {(
+              [
+                ['conflicts', 'Resolve merge conflicts'],
+                ['ci', 'Fix failing CI'],
+              ] as const
+            ).map(([key, label]) => (
+              <label key={key} className="flex gap-2 items-center cursor-pointer">
+                <input
+                  type="checkbox"
+                  className="accent-accent"
+                  checked={a.autoFixPrs[key]}
+                  onChange={(e) => void savePatch({ agents: { autoFixPrs: { [key]: e.target.checked } } })}
+                />
+                {label}
+              </label>
+            ))}
+          </fieldset>
+        )}
+      </Row>
 
       <Sec>Context</Sec>
       <NumberSetting

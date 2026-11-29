@@ -29,7 +29,8 @@ describe('Files image viewer', () => {
   it('shows a raster image with its size, zooms, and saves an edited copy or replaces the original', async () => {
     const { invoke } = await setupMockApp({ screen: 'files', params: {} });
     const onSaved = vi.fn();
-    render(<RasterImage root={OIDE} path="assets/icon.png" onSaved={onSaved} />);
+    const onEdit = vi.fn();
+    render(<RasterImage root={OIDE} path="assets/icon.png" onSaved={onSaved} onEdit={onEdit} />);
     const img = (await screen.findByRole('img', { name: 'icon.png' })) as HTMLImageElement;
     // A blob: URL of the bytes (a data: URL where blob URLs are missing).
     expect(img.src).toMatch(/^(blob:|data:image\/png;base64,iVBOR)/);
@@ -42,7 +43,10 @@ describe('Files image viewer', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }));
     expect(screen.getByLabelText('Zoom').textContent).toBe('150%');
 
+    expect(onEdit).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Edit image' }));
+    // Opening the tools is editing: a preview tab is kept open.
+    expect(onEdit).toHaveBeenCalledTimes(1);
     const tools = screen.getByRole('complementary', { name: 'Image tools' });
     // Resize keeps the aspect ratio.
     fireEvent.change(within(tools).getByLabelText('Width'), { target: { value: '100' } });

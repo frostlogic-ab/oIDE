@@ -1,9 +1,10 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { AgentSummary } from '@oide/protocol';
-import { FOCUS_FETCH_MS, GitService } from './git.js';
+import type { AgentPrInfo, AgentSummary, UserMessage } from '@oide/protocol';
+import { FOCUS_FETCH_MS, GitService, MAX_AUTO_FIXES } from './git.js';
 
 /**
  * Shutdown must not leave git running against a worktree: on Windows an in-flight `git diff`
@@ -254,5 +255,326 @@ describe('GitService background fetch', () => {
     expect(off.fetched).toEqual([]);
     expect(offline.fetched).toEqual([]);
     await Promise.all([off.svc.dispose(), offline.svc.dispose()]);
+  });
+});
+
+describe('GitService PR auto-fix', () => {
+  const PR_URL = 'https://github.com/o/r/pull/12';
+  const sha = (n: number) => 'a'.repeat(39) + n.toString(16);
+  const FAILING = { state: 'failure' as const, total: 3, completed: 3, failed: 2, failing: [{ name: 'ci / test', url: 'https://github.com/o/r/actions/runs/1' }] };
+  const prOf = (extra: Partial<AgentPrInfo> = {}): AgentPrInfo => ({ number: 12, url: PR_URL, state: 'open', headSha: sha(1), baseBranch: 'main', mergeable: 'mergeable', checks: FAILING, ...extra });
+
+  /** A GitService over fakes whose agent lives in a real temp folder distinct from the project path. */
+  function fixer(opts: { status?: AgentSummary['status']; trusted?: boolean; agent?: Partial<AgentSummary>; worktree?: string } = {}) {
+    const wt = opts.worktree ?? mkdtempSync(join(tmpdir(), 'oide-autofix-'));
+    if (!opts.worktree) dirs.push(wt);
+    const agent = { id: 'a1', projectId: 'p1', title: 'Agent a1', status: opts.status ?? 'ready-for-review', branch: 'oide/a1', baseRef: 'main', worktreePath: wt, ...opts.agent } as AgentSummary;
+    const kv = new Map<string, unknown>();
+    const sent: UserMessage[] = [];
+    const notes: Array<{ level: string; message: string }> = [];
+    const autoFixPrs = { conflicts: true, ci: true };
+    const setPrFix = vi.fn((_id: string, fix: AgentSummary['prFix']) => {
+      if (fix) agent.prFix = fix;
+      else delete agent.prFix;
+    });
+    const svc = new GitService({
+      ctx: {
+        log: { debug: () => {}, warn: () => {}, error: () => {} },
+        emit: (e: string, p: { level: string; message: string }) => (e === 'notify' && notes.push(p), true),
+      } as never,
+      store: { ui: { kv: { get: (k: string) => kv.get(k), set: (k: string, v: unknown) => void kv.set(k, JSON.parse(JSON.stringify(v))), delete: (k: string) => void kv.delete(k) } } } as never,
+      settings: { get: () => ({ agents: { fetchIntervalMinutes: 10, cleanup: 'never', autoFixPrs } }), onChange: () => () => {} } as never,
+      worktrees: {} as never,
+      projects: { get: () => ({ id: 'p1', name: 'P', path: join(tmpdir(), 'oide-not-the-worktree'), trusted: opts.trusted ?? true }) } as never,
+      agents: { list: () => [agent], get: () => agent, setDiff: () => {}, setPr: () => {}, setPrFix, send: async (_id, msg) => void sent.push(msg) },
+      archiveMerged: async () => {},
+      removeWorktreeOf: async () => false,
+    });
+    /** What the user sees after a round: the fix is over, the agent is idle again. */
+    const clearFix = () => void delete agent.prFix;
+    return { svc, agent, kv, sent, notes, setPrFix, autoFixPrs, clearFix, wt };
+  }
+
+  it('CI failure on an open PR: sends a ci-failure message, marks the agent as fixing, notifies', async () => {
+    const t = fixer();
+    await t.svc.autoFixPr(t.agent, prOf());
+    expect(t.sent).toEqual([{ kind: 'ci-failure', pr: 12, url: PR_URL, headSha: sha(1), failed: FAILING.failing, failedCount: 2 }]);
+    expect(t.setPrFix).toHaveBeenCalledTimes(1);
+    expect(t.setPrFix).toHaveBeenCalledWith('a1', expect.objectContaining({ kind: 'ci', pr: 12, headSha: sha(1), attempt: 1, submitted: false }));
+    expect(t.notes).toEqual([expect.objectContaining({ level: 'info', message: expect.stringContaining('PR #12: CI failed') })]);
+    await t.svc.dispose();
+  });
+
+  it('works for draft PRs and resumes a done or stopped agent too', async () => {
+    for (const status of ['done', 'stopped'] as const) {
+      const t = fixer({ status });
+      await t.svc.autoFixPr(t.agent, prOf({ state: 'draft' }));
+      expect(t.sent).toHaveLength(1);
+      await t.svc.dispose();
+    }
+  });
+
+  it('sends a problem once per PR head commit (dedupe persisted under prfix:<agent>)', async () => {
+    const t = fixer();
+    await t.svc.autoFixPr(t.agent, prOf());
+    t.clearFix();
+    await t.svc.autoFixPr(t.agent, prOf()); // same head, looked at again
+    expect(t.sent).toHaveLength(1);
+    expect(t.kv.get('prfix:a1')).toMatchObject({ pr: 12, handled: [`ci:${sha(1)}`], streak: { ci: 1, conflicts: 0 } });
+    // A new head commit (the agent's push did not fix it) is a new problem.
+    await t.svc.autoFixPr(t.agent, prOf({ headSha: sha(2) }));
+    expect(t.sent).toHaveLength(2);
+    expect(t.setPrFix).toHaveBeenLastCalledWith('a1', expect.objectContaining({ attempt: 2 }));
+    // The dedupe survives a new service over the same store (restart).
+    t.clearFix();
+    await t.svc.autoFixPr(t.agent, prOf({ headSha: sha(2) }));
+    expect(t.sent).toHaveLength(2);
+    await t.svc.dispose();
+  });
+
+  it('does not send while the agent already has a fix in flight', async () => {
+    const t = fixer();
+    await t.svc.autoFixPr(t.agent, prOf());
+    await t.svc.autoFixPr(t.agent, prOf({ headSha: sha(2) })); // prFix still set
+    expect(t.sent).toHaveLength(1);
+    await t.svc.dispose();
+  });
+
+  it('merge conflicts come first: sends merge-conflicts with the PR, fetchFirst and origin/<base>', async () => {
+    const repo = mkdtempSync(join(tmpdir(), 'oide-autofix-repo-'));
+    dirs.push(repo);
+    const git = (...a: string[]) => execFileSync('git', a, { cwd: repo, stdio: 'ignore' });
+    git('init', '-q', '-b', 'oide/a1');
+    git('config', 'user.name', 't');
+    git('config', 'user.email', 't@t.invalid');
+    git('config', 'commit.gpgsign', 'false');
+    writeFileSync(join(repo, 'f.txt'), 'x\n');
+    git('add', '-A');
+    git('commit', '-q', '-m', 'x');
+    git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+    const t = fixer({ worktree: repo });
+    await t.svc.autoFixPr(t.agent, prOf({ mergeable: 'conflicting' })); // CI is failing too
+    expect(t.sent).toHaveLength(1);
+    expect(t.sent[0]).toMatchObject({ kind: 'merge-conflicts', pr: 12, fetchFirst: true, mergeRef: 'origin/main', target: 'origin/main' });
+    expect(t.setPrFix).toHaveBeenCalledWith('a1', expect.objectContaining({ kind: 'conflicts', attempt: 1, submitted: false }));
+    expect(t.notes[0]).toMatchObject({ level: 'info', message: expect.stringContaining('merge conflicts') });
+    await t.svc.dispose();
+  });
+
+  it('sends nothing for conflicts when origin/<base> does not resolve in the worktree', async () => {
+    const t = fixer(); // an empty folder, not a repo
+    await t.svc.autoFixPr(t.agent, prOf({ mergeable: 'conflicting' }));
+    expect(t.sent).toEqual([]);
+    expect(t.setPrFix).not.toHaveBeenCalled();
+    await t.svc.dispose();
+  });
+
+  it('Settings › Agents › Fix pull requests: each kind can be switched off', async () => {
+    const off = fixer();
+    off.autoFixPrs.ci = false;
+    await off.svc.autoFixPr(off.agent, prOf());
+    expect(off.sent).toEqual([]);
+    expect(off.kv.has('prfix:a1')).toBe(false);
+    // CI off does not hide a conflict, and conflicts off falls through to CI.
+    const noConflicts = fixer();
+    noConflicts.autoFixPrs.conflicts = false;
+    await noConflicts.svc.autoFixPr(noConflicts.agent, prOf({ mergeable: 'conflicting' }));
+    expect(noConflicts.sent).toEqual([expect.objectContaining({ kind: 'ci-failure' })]);
+    await Promise.all([off.svc.dispose(), noConflicts.svc.dispose()]);
+  });
+
+  it.each(['running', 'has-question', 'paused', 'needs-permission', 'queued', 'error'] as const)('sends nothing while the agent is %s', async (status) => {
+    const t = fixer({ status });
+    await t.svc.autoFixPr(t.agent, prOf());
+    expect(t.sent).toEqual([]);
+    expect(t.setPrFix).not.toHaveBeenCalled();
+    // It was not marked as handled either: once the agent is idle the problem is sent.
+    t.agent.status = 'ready-for-review';
+    await t.svc.autoFixPr(t.agent, prOf());
+    expect(t.sent).toHaveLength(1);
+    await t.svc.dispose();
+  });
+
+  it('sends nothing for an untrusted project, a PR without a head commit, or a PR with passing checks', async () => {
+    const untrusted = fixer({ trusted: false });
+    await untrusted.svc.autoFixPr(untrusted.agent, prOf());
+    const noHead = fixer();
+    const { headSha: _h, ...withoutHead } = prOf();
+    await noHead.svc.autoFixPr(noHead.agent, withoutHead);
+    const ok = fixer();
+    await ok.svc.autoFixPr(ok.agent, prOf({ checks: { state: 'success', total: 3, completed: 3, failed: 0 } }));
+    expect([untrusted.sent, noHead.sent, ok.sent]).toEqual([[], [], []]);
+    await Promise.all([untrusted.svc.dispose(), noHead.svc.dispose(), ok.svc.dispose()]);
+  });
+
+  it(`after ${MAX_AUTO_FIXES} CI fixes in a row it stops, warns "Over to you" and leaves the PR to the user`, async () => {
+    const t = fixer();
+    for (let i = 1; i <= MAX_AUTO_FIXES; i++) {
+      await t.svc.autoFixPr(t.agent, prOf({ headSha: sha(i) }));
+      t.clearFix(); // the agent finished its fix; the PR is still red on a new head
+    }
+    expect(t.sent).toHaveLength(MAX_AUTO_FIXES);
+    expect(t.notes.filter((n) => n.level === 'warning')).toEqual([]);
+    await t.svc.autoFixPr(t.agent, prOf({ headSha: sha(MAX_AUTO_FIXES + 1) }));
+    expect(t.sent).toHaveLength(MAX_AUTO_FIXES);
+    expect(t.notes.at(-1)).toMatchObject({ level: 'warning', message: expect.stringMatching(/PR #12: CI is still failing after 3 fixes by Agent a1\. Over to you\./) });
+    // Said once for that head, not on every poll.
+    await t.svc.autoFixPr(t.agent, prOf({ headSha: sha(MAX_AUTO_FIXES + 1) }));
+    expect(t.notes.filter((n) => n.level === 'warning')).toHaveLength(1);
+    await t.svc.dispose();
+  });
+
+  it('green CI resets the streak', async () => {
+    const t = fixer();
+    await t.svc.autoFixPr(t.agent, prOf({ headSha: sha(1) }));
+    t.clearFix();
+    await t.svc.autoFixPr(t.agent, prOf({ headSha: sha(2) }));
+    t.clearFix();
+    expect(t.kv.get('prfix:a1')).toMatchObject({ streak: { ci: 2 } });
+    await t.svc.autoFixPr(t.agent, prOf({ headSha: sha(3), checks: { state: 'success', total: 3, completed: 3, failed: 0 } }));
+    expect(t.kv.get('prfix:a1')).toMatchObject({ streak: { ci: 0 } });
+    // A full allowance again: MAX_AUTO_FIXES more fixes, no warning.
+    for (let i = 0; i < MAX_AUTO_FIXES; i++) {
+      await t.svc.autoFixPr(t.agent, prOf({ headSha: sha(10 + i) }));
+      t.clearFix();
+    }
+    expect(t.sent).toHaveLength(2 + MAX_AUTO_FIXES);
+    expect(t.notes.filter((n) => n.level === 'warning')).toEqual([]);
+    await t.svc.dispose();
+  });
+
+  it('green CI also drops an unsubmitted CI fix that is still marked in flight', async () => {
+    const t = fixer();
+    await t.svc.autoFixPr(t.agent, prOf());
+    expect(t.agent.prFix).toBeDefined();
+    await t.svc.autoFixPr(t.agent, prOf({ checks: { state: 'success', total: 3, completed: 3, failed: 0 } }));
+    expect(t.agent.prFix).toBeUndefined();
+    await t.svc.dispose();
+  });
+
+  it.each(['queued', 'starting', 'running', 'needs-permission'] as const)('green CI does not drop the fix of an agent that is %s (its fix is still pushed on submit)', async (status) => {
+    const green = { state: 'success' as const, total: 3, completed: 3, failed: 0 };
+    const t = fixer({ status, agent: { prFix: { ...submittedFix, submitted: false, sentAt: Date.now() } } });
+    await t.svc.autoFixPr(t.agent, prOf({ checks: green }));
+    expect(t.setPrFix).not.toHaveBeenCalled();
+    expect(t.agent.prFix).toBeDefined();
+    // Even a long-stale marker survives under a working agent.
+    t.agent.prFix = { ...submittedFix, submitted: false, sentAt: Date.now() - 7 * 60 * 60_000 };
+    await t.svc.autoFixPr(t.agent, prOf({ checks: green }));
+    expect(t.setPrFix).not.toHaveBeenCalled();
+    await t.svc.dispose();
+  });
+
+  it('green CI never drops a submitted fix (it is pushed when the agent stops)', async () => {
+    const t = fixer({ agent: { prFix: { ...submittedFix, sentAt: Date.now() } } });
+    await t.svc.autoFixPr(t.agent, prOf({ checks: { state: 'success', total: 3, completed: 3, failed: 0 } }));
+    expect(t.setPrFix).not.toHaveBeenCalled();
+    expect(t.agent.prFix).toMatchObject({ submitted: true });
+    await t.svc.dispose();
+  });
+
+  it('an idle agent\'s unsubmitted fix is dropped after 6 hours, and kept before that while the problem persists', async () => {
+    const fresh = fixer({ agent: { prFix: { ...submittedFix, submitted: false, sentAt: Date.now() - 5 * 60 * 60_000 } } });
+    await fresh.svc.autoFixPr(fresh.agent, prOf());
+    expect(fresh.setPrFix).not.toHaveBeenCalled();
+    expect(fresh.sent).toEqual([]);
+
+    const stale = fixer({ agent: { prFix: { ...submittedFix, submitted: false, sentAt: Date.now() - 7 * 60 * 60_000 } } });
+    await stale.svc.autoFixPr(stale.agent, prOf({ headSha: sha(2) }));
+    expect(stale.setPrFix).toHaveBeenNthCalledWith(1, 'a1', undefined);
+    // With the marker gone the still-failing PR is handed over again.
+    expect(stale.sent).toHaveLength(1);
+    await Promise.all([fresh.svc.dispose(), stale.svc.dispose()]);
+  });
+
+  it.each(['merged', 'closed'] as const)('a %s PR drops the fix marker and the dedupe record', async (state) => {
+    const t = fixer();
+    await t.svc.autoFixPr(t.agent, prOf());
+    expect(t.agent.prFix).toBeDefined();
+    expect(t.kv.has('prfix:a1')).toBe(true);
+    await t.svc.autoFixPr(t.agent, prOf({ state }));
+    expect(t.setPrFix).toHaveBeenLastCalledWith('a1', undefined);
+    expect(t.agent.prFix).toBeUndefined();
+    expect(t.kv.has('prfix:a1')).toBe(false);
+    await t.svc.dispose();
+  });
+
+  // ------------------------------------------------------------ pushing the fix
+
+  const submittedFix = { kind: 'ci' as const, pr: 12, headSha: sha(1), sentAt: 1, attempt: 2, submitted: true };
+  const pushed = { url: PR_URL, number: 12, state: 'open' as const, committed: false, pushed: 1 };
+
+  it('notePrFixSubmitted marks the fix as submitted (only when there is one)', () => {
+    const none = fixer();
+    none.svc.notePrFixSubmitted('a1');
+    expect(none.setPrFix).not.toHaveBeenCalled();
+    const t = fixer({ agent: { prFix: { ...submittedFix, submitted: false } } });
+    t.svc.notePrFixSubmitted('a1');
+    expect(t.agent.prFix).toMatchObject({ kind: 'ci', submitted: true });
+    t.svc.notePrFixSubmitted('a1'); // already submitted: nothing more
+    expect(t.setPrFix).toHaveBeenCalledTimes(1);
+  });
+
+  it('a submitted fix is pushed to the PR once the agent stops working, then cleared with a "Pushed" notice', async () => {
+    const t = fixer({ agent: { prFix: submittedFix } });
+    const push = vi.spyOn(t.svc, 'pushToPr').mockResolvedValue(pushed);
+    t.svc.noteSummary({ ...t.agent, status: 'running' });
+    expect(push).not.toHaveBeenCalled();
+    t.svc.noteSummary({ ...t.agent, status: 'ready-for-review' });
+    await vi.waitFor(() => expect(t.setPrFix).toHaveBeenLastCalledWith('a1', undefined));
+    expect(push).toHaveBeenCalledTimes(1);
+    expect(push).toHaveBeenCalledWith('a1');
+    expect(t.notes.at(-1)).toMatchObject({ level: 'info', message: expect.stringMatching(/^Pushed Agent a1's CI fix to PR #12/) });
+    await t.svc.dispose();
+  });
+
+  it('a push that fails warns, clears the marker and never throws', async () => {
+    const t = fixer({ agent: { prFix: { ...submittedFix, kind: 'conflicts' } } });
+    vi.spyOn(t.svc, 'pushToPr').mockRejectedValue(new Error('non-fast-forward'));
+    t.svc.noteSummary({ ...t.agent, status: 'done' });
+    await vi.waitFor(() => expect(t.setPrFix).toHaveBeenLastCalledWith('a1', undefined));
+    expect(t.notes.at(-1)).toMatchObject({ level: 'warning', message: expect.stringMatching(/Could not push Agent a1's conflict fix to PR #12: non-fast-forward/) });
+    await t.svc.dispose();
+  });
+
+  it('a submitted fix is not pushed while the agent is still working', async () => {
+    const t = fixer({ agent: { prFix: submittedFix } });
+    const push = vi.spyOn(t.svc, 'pushToPr').mockResolvedValue(pushed);
+    for (const status of ['queued', 'starting', 'running', 'needs-permission'] as const) t.svc.noteSummary({ ...t.agent, status });
+    expect(push).not.toHaveBeenCalled();
+    expect(t.setPrFix).not.toHaveBeenCalled();
+    await t.svc.dispose();
+  });
+
+  it('a fix the agent never submitted is dropped when its turn ends, without pushing', async () => {
+    const t = fixer({ status: 'running', agent: { prFix: { ...submittedFix, submitted: false } } });
+    const push = vi.spyOn(t.svc, 'pushToPr').mockResolvedValue(pushed);
+    t.svc.noteSummary({ ...t.agent, status: 'running' });
+    expect(t.setPrFix).not.toHaveBeenCalled();
+    t.svc.noteSummary({ ...t.agent, status: 'done' });
+    expect(t.setPrFix).toHaveBeenLastCalledWith('a1', undefined);
+    expect(push).not.toHaveBeenCalled();
+    await t.svc.dispose();
+  });
+
+  it('an unsubmitted fix that was never seen working is not cleared (the send is still in flight)', async () => {
+    const t = fixer({ agent: { prFix: { ...submittedFix, submitted: false } } });
+    const push = vi.spyOn(t.svc, 'pushToPr').mockResolvedValue(pushed);
+    t.svc.noteSummary({ ...t.agent, status: 'done' });
+    t.svc.noteSummary({ ...t.agent, status: 'ready-for-review' });
+    expect(t.setPrFix).not.toHaveBeenCalled();
+    expect(t.agent.prFix).toBeDefined();
+    expect(push).not.toHaveBeenCalled();
+    await t.svc.dispose();
+  });
+
+  it('summaries of agents without a fix are ignored', async () => {
+    const t = fixer();
+    const push = vi.spyOn(t.svc, 'pushToPr').mockResolvedValue(pushed);
+    t.svc.noteSummary({ ...t.agent, status: 'running' });
+    t.svc.noteSummary({ ...t.agent, status: 'done' });
+    expect(push).not.toHaveBeenCalled();
+    expect(t.setPrFix).not.toHaveBeenCalled();
+    await t.svc.dispose();
   });
 });

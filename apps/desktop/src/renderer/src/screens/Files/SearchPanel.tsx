@@ -31,7 +31,8 @@ export function SearchPanel({
 }: {
   checkouts: SearchCheckout[];
   currentProjectId?: string;
-  onOpen(root: string, path: string, match?: ContentMatch): void;
+  /** `keep`: a double click keeps the file's tab open (a click opens it in the preview tab). */
+  onOpen(root: string, path: string, match?: ContentMatch, keep?: boolean): void;
   onClose(): void;
 }) {
   const s = useSearch();
@@ -240,7 +241,7 @@ export function SearchPanel({
             rootLabel={multi && s.scope === 'all' ? labelOf(f.root) : undefined}
             collapsed={Boolean(s.collapsed[resultKey(f)])}
             onToggle={() => s.toggleCollapsed(resultKey(f))}
-            onOpen={(m) => onOpen(f.root, f.path, m)}
+            onOpen={(m, keep) => onOpen(f.root, f.path, m, keep)}
             replace={replacing ? { options: ran, replacement: s.replacement, enabled: canReplace } : undefined}
             onReplace={(matches) => setConfirm([{ file: f, matches }])}
           />
@@ -310,7 +311,7 @@ function FileGroup({
   rootLabel?: string;
   collapsed: boolean;
   onToggle(): void;
-  onOpen(m?: ContentMatch): void;
+  onOpen(m?: ContentMatch, keep?: boolean): void;
   replace?: { options: { query: string; isRegex: boolean; matchCase: boolean; wholeWord: boolean }; replacement: string; enabled: boolean };
   onReplace(matches: ContentMatch[]): void;
 }) {
@@ -356,6 +357,7 @@ function FileGroup({
               <button
                 type="button"
                 onClick={() => onOpen(m)}
+                onDoubleClick={() => onOpen(m, true)}
                 title={`Line ${m.line}`}
                 className="flex-1 min-w-0 h-full flex items-center gap-2 pl-7 pr-1 border-0 bg-transparent text-left cursor-pointer"
               >

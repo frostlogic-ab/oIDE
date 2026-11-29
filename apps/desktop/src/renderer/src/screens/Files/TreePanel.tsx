@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEve
 import { ContextMenu, Icon, IconButton, Menu, SectionLabel, Spinner, type MenuItem } from '@oide/ui';
 import type { Project, ProjectScript, WorktreeInfo } from '@oide/protocol';
 import { shortBranch } from '../SourceControl/model';
-import { DRAFT_KEY, ancestorDirs, useFiles, visibleRows, type TreeRow } from './filesStore';
+import { DRAFT_KEY, ancestorDirs, tabId, useFiles, visibleRows, type TreeRow } from './filesStore';
 import { DeleteDialog, DiscardDialog, NameInput, useTreeActions } from './TreeActions';
 import { STATUS_LABEL, STATUS_LETTER, STATUS_TEXT, useChanges, useCheckoutChanges, type CheckoutChanges } from './changesStore';
 import { isUnder } from './treeOps';
@@ -12,6 +12,7 @@ import { ResizableAside } from '../../components/ResizableAside';
 import { PANELS } from '../../lib/panels';
 import { useTerminals } from '../../stores/terminals';
 import { useScripts } from './scriptsStore';
+import { liveCheckout } from './liveCheckout';
 import { useSetting, useSettings } from '../../stores/settings';
 import { toast } from '../../stores/ui';
 import { ipcErrorMessage } from '../../lib/bridge';
@@ -44,6 +45,10 @@ export interface ProjectTreeInfo {
 
 const DEPTHS = [1, 2, 3] as const;
 
+/** The checkout the tree shows for a project: the one picked, unless its worktree is gone (liveCheckout.ts). */
+const checkoutOf = (t: ProjectTreeInfo, checkout: Record<string, string>): string =>
+  liveCheckout(t.project, checkout[t.project.id], t.gitLoaded ? t.worktrees : undefined);
+
 /**
  * Left column: one tree per project in scope, each with its own branch / worktree menu. The toolbar
  * acts on every open tree (Search, Reveal active file, Expand loaded folders / to a depth, Collapse
@@ -71,7 +76,7 @@ export function TreePanel({ trees, scoped, onSearch, searchHint }: { trees: Proj
   // Make sure each shown checkout has its root listed, and reveal folders agents are changing.
   useEffect(() => {
     for (const [i, t] of trees.entries()) {
-      const root = s.checkout[t.project.id] ?? t.project.path;
+      const root = checkoutOf(t, s.checkout);
       const open = scoped || (s.openProjects[t.project.id] ?? i === 0);
       if (!open) continue;
       if (!s.errors[root]?.['']) void s.loadDir(root, '');
@@ -86,13 +91,13 @@ export function TreePanel({ trees, scoped, onSearch, searchHint }: { trees: Proj
 
   let offset = 0;
   const viewport = view.height || 1000; // unmeasured (tests, first paint): render a screenful
-  const openRoots = trees.filter((t, i) => scoped || (s.openProjects[t.project.id] ?? i === 0)).map((t) => s.checkout[t.project.id] ?? t.project.path);
+  const openRoots = trees.filter((t, i) => scoped || (s.openProjects[t.project.id] ?? i === 0)).map((t) => checkoutOf(t, s.checkout));
   const activeTab = s.tabs.find((t) => t.id === s.active);
   const all = (fn: (root: string) => void) => () => openRoots.forEach(fn);
 
   // Files › Run: like the other toolbar buttons it acts on the open trees, listing the scripts of
   // each one's checkout (package.json, Makefile, Cargo…).
-  const shownRoots = trees.filter((t, i) => scoped || (s.openProjects[t.project.id] ?? i === 0)).map((t) => ({ project: t.project, root: s.checkout[t.project.id] ?? t.project.path, label: checkoutLabel(t, s.checkout[t.project.id] ?? t.project.path) }));
+  const shownRoots = trees.filter((t, i) => scoped || (s.openProjects[t.project.id] ?? i === 0)).map((t) => ({ project: t.project, root: checkoutOf(t, s.checkout), label: checkoutLabel(t, checkoutOf(t, s.checkout)) }));
   const rootsKey = JSON.stringify(shownRoots.map((r) => r.root));
   const scriptsByRoot = useScripts((st) => st.byRoot);
   useEffect(() => {
@@ -156,7 +161,7 @@ export function TreePanel({ trees, scoped, onSearch, searchHint }: { trees: Proj
       <div ref={scroller} className="flex-1 min-h-0 overflow-auto -mx-2">
         {trees.map((t, i) => {
           const p = t.project;
-          const root = s.checkout[p.id] ?? p.path;
+          const root = checkoutOf(t, s.checkout);
           // The first project starts open (canvas: oide open, the others closed).
           const open = scoped || (s.openProjects[p.id] ?? i === 0);
           const changes = changesByRoot[root];
@@ -362,9 +367,11 @@ function ProjectTree({
 
   // A deleted folder (git colours) opens from the changes, never from the disk.
   const expand = (r: TreeRow, open: boolean) => void s.setExpanded(root, r.path, open, !r.ghost);
-  const activate = (r: TreeRow) => {
+  // A file opens in the preview tab (VS Code): the next file clicked replaces it. A double click,
+  // or Enter, keeps it open.
+  const activate = (r: TreeRow, preview: boolean) => {
     if (r.kind === 'dir') expand(r, !r.expanded);
-    else if (!r.ghost) s.openFile(p.id, root, r.path);
+    else if (!r.ghost) s.openFile(p.id, root, r.path, { preview });
   };
 
   const onKey = (e: KeyboardEvent, r: TreeRow, i: number) => {
@@ -414,9 +421,10 @@ function ProjectTree({
         break;
       case 'Enter':
       case ' ':
-        // A folder that failed to load retries (the row's Retry button is for the mouse).
+        // A folder that failed to load retries (the row's Retry button is for the mouse). Space
+        // previews a file, Enter keeps it open.
         if (r.kind === 'dir' && r.error) void s.loadDir(root, r.path, true);
-        else activate(r);
+        else activate(r, e.key === ' ');
         break;
       default:
         return;
@@ -555,7 +563,11 @@ function ProjectTree({
                 onClick={() => {
                   if (r.draft) return;
                   setFocusKey(r.key);
-                  activate(r);
+                  activate(r, true);
+                }}
+                onDoubleClick={() => {
+                  // The two clicks opened the file as a preview; the double click keeps it open.
+                  if (!r.draft && r.kind === 'file' && !r.ghost) s.pinTab(tabId(root, r.path));
                 }}
                 onContextMenu={(e) => {
                   e.preventDefault();

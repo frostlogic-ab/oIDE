@@ -14,7 +14,8 @@ import type { AgentPrInfo, AgentSummary } from '@oide/protocol';
  *   once every check finished; offline, backoff and a missing gh skip it like any other round.
  * - A gh error stops the round and backs off exponentially (interval × 2^n, capped at MAX_BACKOFF_MS).
  *
- * A PR seen merged hands the agent to `onMerged` (archive with reason `merged`), once.
+ * A PR seen merged hands the agent to `onMerged` (archive with reason `merged`), once. Every PR
+ * looked at goes to `onPr` (PR auto-fix: conflicts with the base, failing CI) after it was stored.
  */
 export const FOCUS_MIN_MS = 2 * 60_000;
 export const MAX_BACKOFF_MS = 2 * 60 * 60_000;
@@ -43,6 +44,8 @@ export interface PrWatcherDeps {
   intervalMinutes(): number;
   isOnline?: () => boolean;
   onMerged(agent: AgentSummary, pr: AgentPrInfo): Promise<void>;
+  /** After each lookup that found a PR (open, draft, merged or closed). Errors are logged, never thrown. */
+  onPr?(agent: AgentSummary, pr: AgentPrInfo): Promise<void>;
   log?: { debug(...a: unknown[]): void; warn(...a: unknown[]): void };
   now?: () => number;
 }
@@ -52,8 +55,19 @@ export function toAgentPr(pr: PrInfo | undefined, now: number): AgentPrInfo | un
   if (!pr?.url || !pr.number || !/^https:\/\//.test(pr.url)) return undefined;
   const state = pr.state === 'open' || pr.state === 'draft' || pr.state === 'merged' || pr.state === 'closed' ? pr.state : undefined;
   if (!state) return undefined;
-  const checks = state === 'open' || state === 'draft' ? pr.checks : undefined;
-  return { number: pr.number, url: pr.url, state, ...(pr.mergeCommit ? { mergeCommit: pr.mergeCommit } : {}), ...(checks ? { checks: { ...checks } } : {}), checkedAt: now };
+  const live = state === 'open' || state === 'draft';
+  const checks = live ? pr.checks : undefined;
+  return {
+    number: pr.number,
+    url: pr.url,
+    state,
+    ...(pr.mergeCommit ? { mergeCommit: pr.mergeCommit } : {}),
+    ...(checks ? { checks: { ...checks, ...(checks.failing ? { failing: checks.failing.map((f) => ({ ...f })) } : {}) } } : {}),
+    ...(live && pr.mergeable ? { mergeable: pr.mergeable } : {}),
+    ...(pr.headSha && /^[0-9a-f]{7,64}$/.test(pr.headSha) ? { headSha: pr.headSha } : {}),
+    ...(pr.baseBranch ? { baseBranch: pr.baseBranch } : {}),
+    checkedAt: now,
+  };
 }
 
 export class PrWatcher {
@@ -170,6 +184,7 @@ export class PrWatcher {
           this.mergedHandled.add(a.id);
           await this.d.onMerged({ ...a, pr }, pr).catch((err) => this.d.log?.warn('archiving the agent of a merged PR failed', a.id, err));
         }
+        if (this.d.onPr) await this.d.onPr({ ...a, pr }, pr).catch((err) => this.d.log?.warn('PR auto-fix failed', a.id, err));
       }
       this.failures = 0;
       return { checked };

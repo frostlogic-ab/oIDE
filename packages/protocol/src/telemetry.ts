@@ -219,6 +219,7 @@ export const TELEMETRY_SETTING_KEYS = [
   'agents.contextSuggestCompactAt',
   'agents.notifications',
   'agents.fetchIntervalMinutes',
+  'agents.autoFixPrs',
   'permissions.defaults',
   'ui.accent',
   'ui.crashReports',
@@ -514,6 +515,16 @@ export const TELEMETRY_EVENTS = {
     from: 'main',
     question: "Do agents' pull requests pass CI, as oIDE sees the checks on the PR finish (the tile's CI indicator)?",
     props: z.object({ result: z.enum(['success', 'failure']) }),
+  }),
+  pr_autofix: def({
+    from: 'main',
+    question:
+      "When an agent's pull request conflicts with its base or fails CI, how often does oIDE hand it back to the agent on its own, does the fix get pushed, and how often does oIDE give up after repeated tries?",
+    props: z.object({
+      kind: z.enum(['conflicts', 'ci']),
+      outcome: z.enum(['sent', 'pushed', 'push_failed', 'gave_up']),
+      attempt: CountBucket,
+    }),
   }),
   pr_checks_opened: def({
     from: 'main',
