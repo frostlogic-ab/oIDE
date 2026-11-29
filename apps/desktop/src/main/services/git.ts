@@ -19,6 +19,7 @@ import {
   mergeLocal as gitMergeLocal,
   predictMerge as gitPredictMerge,
   pushState,
+  isSafeRef,
   isInside,
   samePath,
   syncState,
@@ -91,6 +92,18 @@ export const parcelWatch: WatchFn = async (dir, onChange) => {
   );
 };
 
+/**
+ * A fingerprint of what Source control shows besides the diff counts: the commit HEAD is on and the
+ * branch's own remote branch (moves on push). One `git rev-parse`; the `.git` folder is not watched.
+ * An unknown ref prints as itself with exit 128, which is still a stable fingerprint.
+ */
+async function gitState(worktreePath: string, branch: string | undefined): Promise<string | undefined> {
+  const name = branch?.replace(/^refs\/heads\//, '');
+  const refs = ['HEAD', ...(name && isSafeRef(name) ? [`refs/remotes/origin/${name}`] : [])];
+  const r = await new Git({ cwd: worktreePath }).run(['rev-parse', '--end-of-options', ...refs], { okExitCodes: [0, 128], env: { GIT_OPTIONAL_LOCKS: '0' } });
+  return r.stdout.trim() || undefined;
+}
+
 const MERGED_KEY = (agentId: string) => `merged:${agentId}`;
 const REMOTE_TTL_MS = 10 * 60_000;
 /** First background fetch after launch, so the Projects sidebar can offer Pull without waiting a full interval. */
@@ -153,6 +166,8 @@ export class GitService {
       debounceMs?: number;
       /** Test seam for the tile diff counts. */
       diffStat?: typeof diffStat;
+      /** Test seam for `gitState`. */
+      gitState?: (worktreePath: string, branch: string | undefined) => Promise<string | undefined>;
       /** How long dispose() waits for in-flight git commands (default 5 s). */
       disposeWaitMs?: number;
       /** Delay of the first background fetch after launch (default STARTUP_FETCH_MS). */
@@ -342,10 +357,10 @@ export class GitService {
   }
 
   /** A pull request needs a remote to push to and the GitHub CLI (m6: a repo without a remote can only fail). */
-  async prAvailable(projectPath?: string): Promise<{ available: boolean; reason?: string }> {
-    if (projectPath) {
-      const remotes = (await new Git({ cwd: projectPath }).out(['remote']).catch(() => '')).trim();
-      if (!remotes) return { available: false, reason: 'This project has no git remote to open a pull request against.' };
+  async prAvailable(projectId?: string): Promise<{ available: boolean; reason?: string }> {
+    // `hasRemote` caches `git remote` (REMOTE_TTL_MS), so a Source control reload spawns nothing here.
+    if (projectId && !(await this.hasRemote(projectId))) {
+      return { available: false, reason: 'This project has no git remote to open a pull request against.' };
     }
     const ok = await this.gh.available().catch(() => false);
     return ok ? { available: true } : { available: false, reason: 'The GitHub CLI (gh) is not installed or not signed in.' };
@@ -743,6 +758,8 @@ export class GitService {
 
   /** Latest diff refresh started per agent (from `diffSeq`), so an older one finishing late is dropped. */
   private readonly latestDiff = new Map<string, number>();
+  /** `gitState` at each agent's last refresh. */
+  private readonly lastGitState = new Map<string, string>();
   private diffSeq = 0;
 
   async refreshDiff(agentId: string): Promise<void> {
@@ -758,10 +775,22 @@ export class GitService {
     this.latestDiff.set(agentId, seq);
     await this.track(async () => {
       try {
-        const stat = await (this.o.diffStat ?? diffStat)(worktreePath, baseRef);
+        // The git state is read alongside the counts (one cheap spawn) so a refresh that leaves the
+        // counts alone, say after a Read or Grep, only notifies when a commit or push moved things.
+        const [stat, state] = await Promise.all([
+          (this.o.diffStat ?? diffStat)(worktreePath, baseRef),
+          (this.o.gitState ?? gitState)(worktreePath, a.branch).catch(() => undefined),
+        ]);
         if (this.closed || this.latestDiff.get(agentId) !== seq) return;
+        const prev = this.o.agents.get(agentId)?.diff;
         this.o.agents.setDiff(agentId, stat);
-        this.changed(a.projectId);
+        const sameStat = !!prev && prev.files === stat.files && prev.additions === stat.additions && prev.deletions === stat.deletions;
+        const sameState = state !== undefined && this.lastGitState.get(agentId) === state;
+        if (state === undefined) this.lastGitState.delete(agentId);
+        else this.lastGitState.set(agentId, state);
+        // Working-tree edits that keep the counts are covered by the checkout watcher's throttled
+        // `git.changed`; a worktree no watcher covers (an untrusted project) still notifies each time.
+        if (!sameStat || !sameState || !this.isWatching(worktreePath)) this.changed(a.projectId);
       } catch (err) {
         this.o.ctx.log.debug('diff refresh failed', agentId, err);
       } finally {

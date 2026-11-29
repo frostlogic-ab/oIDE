@@ -3,7 +3,8 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { Git, GitError } from '../src/git.js';
 import { parseStatusV2, status, syncState } from '../src/status.js';
-import { changedFiles, diffStat, fileDiffs, parseNumstatZ } from '../src/diff.js';
+import { changedFiles, countAddedLines, diffStat, diffSummary, fileDiffs, parseNumstatZ } from '../src/diff.js';
+import { synthesizeAddedPatch } from '../src/patch.js';
 import { fileHistory, log } from '../src/log.js';
 import { mergeLocal, predictConflicts } from '../src/merge.js';
 import { commit, discard } from '../src/commit.js';
@@ -107,6 +108,34 @@ describe('diff', () => {
     expect(await changedFiles(repo, 'main')).toEqual(['a.txt', 'bin.dat', 'del.txt', 'new dir/new file.txt', 'renamed.txt']);
     expect(await changedFiles(repo, 'main', { includeUncommitted: false })).toEqual(['a.txt']);
     expect(await diffStat(repo, 'main', { includeUncommitted: false })).toEqual({ files: 1, additions: 1, deletions: 1 });
+
+    // One-pass summary matches the separate calls.
+    expect(await diffSummary(repo, 'main')).toEqual({ stat, files: await changedFiles(repo, 'main') });
+    expect(await diffSummary(repo, 'main', { includeUncommitted: false })).toEqual({
+      stat: { files: 1, additions: 1, deletions: 1 },
+      files: ['a.txt'],
+    });
+  });
+
+  it('counts untracked lines from bytes exactly like the synthesized patch', () => {
+    const samples = ['', '\n', '\n\n', 'a', 'a\n', 'a\nb', 'a\r\nb\r\n', 'a\rb', 'h\u00e9llo\n\u{1F600}', '\n\nx'];
+    for (const text of samples) expect(countAddedLines(Buffer.from(text, 'utf8'))).toBe(synthesizeAddedPatch(text).additions);
+  });
+
+  it('counts many untracked files like the patches Review shows, treating binary files as 0', async () => {
+    const repo = makeRepo({ 'a.txt': '1\n' });
+    sh(repo, 'checkout', '-q', '-b', 'oide/y');
+    let expected = 0;
+    for (let i = 0; i < 20; i++) {
+      const text = 'x\n'.repeat(i) + (i % 3 === 0 ? 'tail' : '');
+      write(repo, `u/f${String(i).padStart(2, '0')}.txt`, text);
+      expected += synthesizeAddedPatch(text).additions;
+    }
+    write(repo, 'u/crlf.txt', 'a\r\nb\r\n');
+    write(repo, 'u/bin.dat', Buffer.from([1, 0, 2]));
+    const stat = await diffStat(repo, 'main');
+    expect(stat).toEqual({ files: 22, additions: expected + 2, deletions: 0 });
+    expect(stat.additions).toBe((await fileDiffs(repo, 'main')).reduce((n, f) => n + f.additions, 0));
   });
 
   it('parses numstat -z renames', () => {

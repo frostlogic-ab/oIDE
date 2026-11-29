@@ -83,23 +83,54 @@ interface UntrackedInfo {
   content?: string;
 }
 
-async function readUntracked(root: string, rel: string): Promise<UntrackedInfo> {
+/** The bytes of an untracked text file, or undefined when it is binary, too large, unreadable or not a regular file. */
+async function readUntrackedBuffer(root: string, rel: string): Promise<Buffer | undefined> {
   const abs = join(root, rel);
   try {
     const st = await stat(abs);
-    if (!st.isFile()) return { path: rel, binary: true };
-    if (st.size > MAX_UNTRACKED_TEXT_BYTES) return { path: rel, binary: true };
+    if (!st.isFile()) return undefined;
+    if (st.size > MAX_UNTRACKED_TEXT_BYTES) return undefined;
     const fh = await open(abs, 'r');
     try {
       const buf = await fh.readFile();
-      if (buf.subarray(0, 8000).includes(0)) return { path: rel, binary: true };
-      return { path: rel, binary: false, content: buf.toString('utf8') };
+      if (buf.subarray(0, 8000).includes(0)) return undefined;
+      return buf;
     } finally {
       await fh.close();
     }
   } catch {
-    return { path: rel, binary: true };
+    return undefined;
   }
+}
+
+async function readUntracked(root: string, rel: string): Promise<UntrackedInfo> {
+  const buf = await readUntrackedBuffer(root, rel);
+  return buf ? { path: rel, binary: false, content: buf.toString('utf8') } : { path: rel, binary: true };
+}
+
+/**
+ * Lines `synthesizeAddedPatch(buf.toString('utf8')).additions` would report, counted from the bytes
+ * (0x0A never occurs inside a multi-byte utf8 sequence, so decoding does not change the count).
+ */
+export function countAddedLines(buf: Uint8Array): number {
+  if (buf.length === 0) return 0;
+  let n = 0;
+  for (let i = buf.indexOf(10); i !== -1; i = buf.indexOf(10, i + 1)) n++;
+  return buf[buf.length - 1] === 10 ? n : n + 1;
+}
+
+/** Untracked-file read concurrency for numstat: bounded so a big untracked tree cannot exhaust file handles. */
+const UNTRACKED_READ_CONCURRENCY = 8;
+
+/** Map with bounded concurrency, results in input order. */
+async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  const out = new Array<R>(items.length);
+  let next = 0;
+  const worker = async (): Promise<void> => {
+    for (let i = next++; i < items.length; i = next++) out[i] = await fn(items[i]!);
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return out;
 }
 
 async function diffRange(git: Git, base: string, opts: DiffOptions): Promise<string[]> {
@@ -110,6 +141,10 @@ async function diffRange(git: Git, base: string, opts: DiffOptions): Promise<str
 /** Totals for the tile and Source control card. */
 export async function diffStat(repo: Repo, base: string, opts: DiffOptions = {}): Promise<DiffStat> {
   const entries = await numstat(repo, base, opts);
+  return statOf(entries);
+}
+
+function statOf(entries: NumstatEntry[]): DiffStat {
   return {
     files: entries.length,
     additions: entries.reduce((n, e) => n + e.additions, 0),
@@ -119,20 +154,37 @@ export async function diffStat(repo: Repo, base: string, opts: DiffOptions = {})
 
 /** Per-file counts, including untracked files. */
 export async function numstat(repo: Repo, base: string, opts: DiffOptions = {}): Promise<NumstatEntry[]> {
+  return (await numstatWithUntracked(repo, base, opts)).entries;
+}
+
+async function numstatWithUntracked(repo: Repo, base: string, opts: DiffOptions): Promise<{ entries: NumstatEntry[]; untracked: string[] }> {
   const git = toGit(repo);
   const range = await diffRange(git, base, opts);
   const args = ['diff', '--numstat', '-z', ...DIFF_FLAGS, ...range];
   if (opts.paths?.length) args.push('--', ...opts.paths);
   const entries = parseNumstatZ(await git.out(args, { env: { GIT_OPTIONAL_LOCKS: '0' } }));
-  if (opts.includeUncommitted !== false) {
-    const untracked = (await untrackedFiles(git, opts.paths)).slice(0, MAX_UNTRACKED_FILES);
-    for (const p of untracked) {
-      const info = await readUntracked(git.cwd, p);
-      const additions = info.content ? synthesizeAddedPatch(info.content).additions : 0;
-      entries.push({ path: p, additions, deletions: 0, binary: info.binary });
-    }
-  }
-  return entries;
+  if (opts.includeUncommitted === false) return { entries, untracked: [] };
+  const untracked = await untrackedFiles(git, opts.paths);
+  // Counting only needs the newline count, so skip building the patch text.
+  const counted = await mapLimit(untracked.slice(0, MAX_UNTRACKED_FILES), UNTRACKED_READ_CONCURRENCY, async (p) => {
+    const buf = await readUntrackedBuffer(git.cwd, p);
+    return { path: p, additions: buf ? countAddedLines(buf) : 0, deletions: 0, binary: !buf };
+  });
+  entries.push(...counted);
+  return { entries, untracked };
+}
+
+/**
+ * Diff totals and the changed paths from one pass (one merge-base, one `git diff`, one untracked
+ * listing). Same results as `diffStat` and `changedFiles` called separately.
+ */
+export async function diffSummary(repo: Repo, base: string, opts: DiffOptions = {}): Promise<{ stat: DiffStat; files: string[] }> {
+  const { entries, untracked } = await numstatWithUntracked(repo, base, opts);
+  // `--numstat -z` and `--name-only -z` list the same paths (new name for renames); `changedFiles`
+  // is not capped at MAX_UNTRACKED_FILES like the counted entries, so add the full untracked list.
+  const files = new Set(entries.map((e) => e.path));
+  for (const p of untracked) files.add(p);
+  return { stat: statOf(entries), files: [...files].sort() };
 }
 
 /** Changed file paths (new names for renames), sorted. */
@@ -141,7 +193,7 @@ export async function changedFiles(repo: Repo, base: string, opts: DiffOptions =
   const range = await diffRange(git, base, opts);
   const args = ['diff', '--name-only', '-z', ...DIFF_FLAGS, ...range];
   if (opts.paths?.length) args.push('--', ...opts.paths);
-  const files = new Set((await git.out(args, { env: { GIT_OPTIONAL_LOCKS: '0' } })).split('\0').filter(Boolean));
+  const files = new Set((await git.out(args, { env: { GIT_OPTIONAL_LOCKS: '0' } })).split(' ').filter(Boolean));
   if (opts.includeUncommitted !== false) for (const p of await untrackedFiles(git, opts.paths)) files.add(p);
   return [...files].sort();
 }
