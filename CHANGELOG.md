@@ -9,6 +9,43 @@ Conventional Commit titles of merged pull requests, in the release pull request 
 `main`. Do not add entries by hand; give your pull request a good title instead. The pipeline is
 described in [docs/wiki/pages/release-pipeline.md](docs/wiki/pages/release-pipeline.md).
 
+## [0.9.0](https://github.com/frostlogic-ab/oIDE/compare/v0.8.0...v0.9.0) (2026-11-29)
+
+
+### Added
+
+* **agents:** apply Max running per Claude Code account ([#94](https://github.com/frostlogic-ab/oIDE/issues/94)) ([670adb8](https://github.com/frostlogic-ab/oIDE/commit/670adb8a9810af8c5af17ff6118db50c2048f5d3))
+* **agents:** fix PR merge conflicts and failing CI automatically ([#106](https://github.com/frostlogic-ab/oIDE/issues/106)) ([10d5c8b](https://github.com/frostlogic-ab/oIDE/commit/10d5c8bcb15409b3fb000bea3c2d2c26b079a126))
+* **agents:** let agents, including artifact and board agents, start other agents ([#107](https://github.com/frostlogic-ab/oIDE/issues/107)) ([dc84230](https://github.com/frostlogic-ab/oIDE/commit/dc842303599136b940467649d5a29c4ff88124c3))
+* **artifacts:** open New artifact on create, with import as a secondary option ([#86](https://github.com/frostlogic-ab/oIDE/issues/86)) ([df00e3a](https://github.com/frostlogic-ab/oIDE/commit/df00e3a1a451ae6354c08c6954759f666ec844b8))
+* **files:** optional default editor on install, open files outside projects ([#88](https://github.com/frostlogic-ab/oIDE/issues/88)) ([f3d1716](https://github.com/frostlogic-ab/oIDE/commit/f3d171643cd2ebfb3d596e296d57132bf0b7d6da))
+* **files:** preview SVG and raster images, with crop, resize, convert and optimize tools ([#87](https://github.com/frostlogic-ab/oIDE/issues/87)) ([0686903](https://github.com/frostlogic-ab/oIDE/commit/068690376a6a054fded21318c462798b4246632d))
+* **files:** preview tabs, as in VS Code ([#103](https://github.com/frostlogic-ab/oIDE/issues/103)) ([afb98ed](https://github.com/frostlogic-ab/oIDE/commit/afb98ed199a10554285e8b6fc86f7d9cc538b4a5))
+* **site:** add Umami analytics and session replay to getoide.com ([#101](https://github.com/frostlogic-ab/oIDE/issues/101)) ([0135ea2](https://github.com/frostlogic-ab/oIDE/commit/0135ea2f2e80f79ba2b94a757a24a003fe1ee035))
+* **source-control:** rebase or merge when main and origin have diverged ([#84](https://github.com/frostlogic-ab/oIDE/issues/84)) ([65eb2ff](https://github.com/frostlogic-ab/oIDE/commit/65eb2ff0af3b7c1416cccfd54a233712771f2d04))
+* ten features that fit oIDE: rename, run again, transcript copy and find, Wall search, shortcuts overlay, question notifications, badge and Do not disturb ([#99](https://github.com/frostlogic-ab/oIDE/issues/99)) ([861703e](https://github.com/frostlogic-ab/oIDE/commit/861703e79551f1ced689f5371a0317d607a04288))
+* **wall:** add Discord community invite to the promo card ([#98](https://github.com/frostlogic-ab/oIDE/issues/98)) ([0c63486](https://github.com/frostlogic-ab/oIDE/commit/0c63486fc32928fc37a0426fda835d84a8ef8ea3))
+* **wall:** rotating promo card with Marketplace and Product Hunt ([#93](https://github.com/frostlogic-ab/oIDE/issues/93)) ([0a66cd9](https://github.com/frostlogic-ab/oIDE/commit/0a66cd944546eac7eb568981060d5949d76f3292))
+* **web:** run oIDE in a web browser, with a docker-compose setup behind basic auth ([#97](https://github.com/frostlogic-ab/oIDE/issues/97)) ([1e8366b](https://github.com/frostlogic-ab/oIDE/commit/1e8366b62ff38a2472bd104186645c2ffc8c9134))
+
+
+### Fixed
+
+* **accounts:** show the sign-in terminal in a dialog ([#90](https://github.com/frostlogic-ab/oIDE/issues/90)) ([428497c](https://github.com/frostlogic-ab/oIDE/commit/428497ce15cd71afd988258165731a54882e45f0))
+* **agents:** keep finished agents ready for review when their idle process ends ([#92](https://github.com/frostlogic-ab/oIDE/issues/92)) ([631f0a9](https://github.com/frostlogic-ab/oIDE/commit/631f0a92560558bf31a0209444ab2943635c70a1))
+* **artifacts:** artifact agents end Ready for review, with Commit for repo artifacts ([#102](https://github.com/frostlogic-ab/oIDE/issues/102)) ([03b9694](https://github.com/frostlogic-ab/oIDE/commit/03b9694d3d66ab5689a67df15b1c6ac0750063ee))
+* **files:** open new terminals in the project when the checkout's worktree is gone ([#105](https://github.com/frostlogic-ab/oIDE/issues/105)) ([0837bdd](https://github.com/frostlogic-ab/oIDE/commit/0837bdd1a0dde8c05606371207d6af7c51841ea4))
+* **review:** land project-folder agents with Commit, Push and Archive ([c36d5d5](https://github.com/frostlogic-ab/oIDE/commit/c36d5d5d349bc7bdcca8ec316a006485324be9b1))
+* **source-control:** show Push on a diverged branch ([#104](https://github.com/frostlogic-ab/oIDE/issues/104)) ([960ad4e](https://github.com/frostlogic-ab/oIDE/commit/960ad4e68e78084a8127cfef1d44df378aea2ec0))
+* ten defects from a codebase review (launch races, path guards, keymap, IME, store) ([#95](https://github.com/frostlogic-ab/oIDE/issues/95)) ([9ee8398](https://github.com/frostlogic-ab/oIDE/commit/9ee839847c6a3dbdaf67c97193cc2c4ec8e651a7))
+* **usage:** scroll the Usage page inside its own pane, not the whole window ([#83](https://github.com/frostlogic-ab/oIDE/issues/83)) ([2449e97](https://github.com/frostlogic-ab/oIDE/commit/2449e974d26a4e5cfa35f8fc4d091e3e8d75edb7))
+
+
+### Performance
+
+* **artifacts:** cached design snapshots and doc excerpts for grid thumbnails ([#91](https://github.com/frostlogic-ab/oIDE/issues/91)) ([3f7b8a1](https://github.com/frostlogic-ab/oIDE/commit/3f7b8a1ab192965fe5065cbdf21d20be0e5c40d9))
+* fix 10 hot-path performance issues across agents, store, git and the renderer ([#96](https://github.com/frostlogic-ab/oIDE/issues/96)) ([7be6cc2](https://github.com/frostlogic-ab/oIDE/commit/7be6cc2515da989895dc6a34cabe3a7335c49b58))
+
 ## [0.8.0](https://github.com/frostlogic-ab/oIDE/compare/v0.7.0...v0.8.0) (2026-11-28)
 
 
