@@ -39,7 +39,7 @@ export async function pull(repo: Repo, opts: { remote?: string; branch?: string 
  * `--receive-pack=<command>` included, which git would read as an option (SEC-21).
  */
 function isSafeRemote(name: string): boolean {
-  return isSafeRef(name) && !name.startsWith('-');
+  return isSafeRef(name); // SAFE_REF already refuses a leading `-`
 }
 
 /**
@@ -121,7 +121,7 @@ export async function mergeRemoteBranch(repo: Repo, remote: string, branch: stri
   await git.run(['fetch', '--quiet', '--end-of-options', remote, `+refs/heads/${name}:${tracking}`], { timeoutMs: NETWORK_TIMEOUT });
   const now = await git.revParse(tracking);
   if (!now) throw new Error(`${remote}/${name} does not exist.`);
-  if (known && known !== now && !(await git.test(['merge-base', '--is-ancestor', known, now]))) {
+  if (await rewritten(git, tracking, known, now)) {
     throw new Error(`${remote}/${name} was rewritten (force-pushed or rebased), so oIDE does not merge it. Combine the two by hand.`);
   }
   const before = await git.revParse('HEAD');
@@ -134,6 +134,23 @@ export async function mergeRemoteBranch(repo: Repo, remote: string, branch: stri
   if (conflicts.length) return { ok: false, conflicts: conflicts.sort(), merged: false };
   const first = (r.stderr || r.stdout).trim().split(/\r?\n/).filter((l) => l && !/^hint:/.test(l)).slice(-2).join(' ');
   throw new GitError(`git merge failed: ${first || `exit code ${r.exitCode}`}`, ['merge', tracking], r.exitCode, r.stderr, r.stdout);
+}
+
+/**
+ * Did the remote branch drop history this checkout built on? A background fetch (shared by every
+ * worktree) may already have moved the tracking ref past the rewrite, so the tip before this fetch is
+ * not enough. Rewritten when an earlier tip of the tracking ref (its reflog, plus `known`) is in HEAD
+ * but no longer in the remote branch, or when both sides hold the same change as different commits
+ * (`--cherry-mark` `=`: a rebase or amend of commits that were pushed).
+ */
+async function rewritten(git: Git, tracking: string, known: string | undefined, now: string): Promise<boolean> {
+  const log = (await git.out(['reflog', 'show', '--format=%H', '-n', '50', '--end-of-options', tracking]).catch(() => '')).split(/\r?\n/).filter((l) => /^[0-9a-f]{40,64}$/.test(l));
+  for (const tip of new Set([...(known ? [known] : []), ...log])) {
+    if (tip === now) continue;
+    if ((await git.test(['merge-base', '--is-ancestor', tip, 'HEAD'])) && !(await git.test(['merge-base', '--is-ancestor', tip, now]))) return true;
+  }
+  const marks = await git.out(['rev-list', '--left-right', '--cherry-mark', `HEAD...${now}`, '--']).catch(() => '');
+  return marks.split(/\r?\n/).some((l) => l.startsWith('='));
 }
 
 export type DivergedStrategy = 'rebase' | 'merge';

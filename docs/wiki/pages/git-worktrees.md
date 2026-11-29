@@ -141,9 +141,11 @@ holders ([reliability](reliability.md#windows)).
 - `mergeRemoteBranch(repo, remote, branch, { agent })`: fetch `remote/branch` (explicit refspec) and
   merge it into `branch`, which must be checked out (`merge --ff --no-edit`, never a rebase; `--ff`
   overrides a user's `merge.ff=only`; message `Merge <remote>/<branch> into <branch>` plus the
-  `Oide-Agent` trailer). A remote branch that was rewritten since the last fetch (the old tracking
-  commit is not an ancestor of the new one: a force-push, "Update with rebase") is refused, since
-  merging it would duplicate every commit. A conflict runs `merge --abort` and returns `{ ok: false,
+  `Oide-Agent` trailer). A rewritten remote branch (a force-push, "Update with rebase") is refused,
+  since merging it would duplicate every commit: an earlier tip of the tracking ref (its reflog,
+  so a background fetch that already moved it does not hide the rewrite) that HEAD contains but the
+  remote branch no longer does, or the same change on both sides as different commits
+  (`rev-list --cherry-mark`). A conflict runs `merge --abort` and returns `{ ok: false,
   conflicts }`; `merged: false` means there was nothing new. Push to PR uses it when the PR branch
   moved on the forge (see [screen-review](screen-review.md)).
 - `pullDiverged(repo, 'rebase' | 'merge')` (`gitPullDiverged`): the way out when `pull` can't

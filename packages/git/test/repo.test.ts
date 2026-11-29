@@ -385,6 +385,25 @@ describe('remote', () => {
     await expect(mergeRemoteBranch(a, 'origin', 'main')).rejects.toThrow(/not checked out/);
   });
 
+  it('mergeRemoteBranch still refuses a rewrite that a background fetch already picked up', async () => {
+    const bare = join(tempDir(), 'origin.git');
+    sh(tempDir(), 'init', '-q', '--bare', '-b', 'main', bare);
+    const a = makeRepo({ 'f.txt': 'base\n' });
+    sh(a, 'remote', 'add', 'origin', bare);
+    await push(a);
+    write(a, 'g.txt', 'one\n');
+    commitAll(a, 'one');
+    await push(a);
+    const b = join(tempDir(), 'b');
+    sh(a, 'clone', '-q', bare, b);
+    sh(b, '-c', 'user.name=t', '-c', 'user.email=t@t.invalid', 'commit', '-q', '--amend', '-m', 'one (rewritten)');
+    sh(b, 'push', '-q', '--force', 'origin', 'main');
+    sh(a, 'fetch', '-q', '--prune'); // the background fetch, before anyone pushes
+    write(a, 'h.txt', 'two\n');
+    commitAll(a, 'two');
+    await expect(mergeRemoteBranch(a, 'origin', 'main')).rejects.toThrow(/was rewritten/);
+  });
+
   it('mergeRemoteBranch merges even with merge.ff=only, and signs the merge with the Oide-Agent trailer', async () => {
     const bare = join(tempDir(), 'origin.git');
     sh(tempDir(), 'init', '-q', '--bare', '-b', 'main', bare);

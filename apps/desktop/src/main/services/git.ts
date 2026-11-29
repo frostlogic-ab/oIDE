@@ -444,9 +444,13 @@ export class GitService {
     // Review shows committed AND uncommitted changes, so Merge merges both: pending worktree
     // changes are committed first, on the agent's behalf (Oide-Agent trailer). Not under a working
     // agent: the commit would race its own git commands and catch half-written files.
-    if (existsSync(a.worktreePath)) {
-      await this.refuseWhileWorking(a, a.worktreePath, 'Merge');
-      await this.commitPending(a, a.worktreePath, 'uncommitted work', 'merging');
+    const worktree = a.worktreePath;
+    if (existsSync(worktree)) {
+      // After any Push to PR still committing or merging in the same worktree.
+      await this.serialPush(a.id, async () => {
+        await this.refuseWhileWorking(a, worktree, 'Merge');
+        await this.commitPending(a, worktree, 'uncommitted work', 'merging');
+      });
     }
     const r = await gitMergeLocal(p.path, a.branch, { message: `Merge ${a.branch} (${a.title})` });
     if (r.error && !r.conflicts.length) throw new IpcError(r.error, r.blockedBy ? 'conflict' : 'git_failed');
