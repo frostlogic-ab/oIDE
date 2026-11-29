@@ -122,8 +122,11 @@ export default function WhiteboardEditor({ content, title, onChange, onSave }: W
         handleKeyboardGlobally={false}
         autoFocus
         onLinkOpen={(element, event) => {
+          // Never let Excalidraw navigate the app window (its default is window.open).
           event.preventDefault();
           const link = element.link ?? '';
+          // A "Copy link to object" link points inside this whiteboard, not at a web page: no toast.
+          if (isElementLink(link)) return;
           // Main refuses hosts off the allow-list; say so instead of a click that does nothing.
           if (/^https:\/\//i.test(link))
             void oide.invoke('shell.openExternal', { url: link }).catch((err: unknown) => toast(`Could not open ${link}: ${ipcErrorMessage(err)}`, 'error'));
@@ -138,4 +141,14 @@ export default function WhiteboardEditor({ content, title, onChange, onSave }: W
       </Excalidraw>
     </div>
   );
+}
+
+/** A link Excalidraw made with "Copy link to object": the app's own (file: or dev http:) URL + `?element=<id>`. */
+function isElementLink(link: string): boolean {
+  try {
+    const u = new URL(link);
+    return u.protocol !== 'https:' && u.searchParams.has('element');
+  } catch {
+    return false;
+  }
 }

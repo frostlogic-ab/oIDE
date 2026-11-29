@@ -151,8 +151,9 @@ describe('header Update button', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Restart now' }));
       await screen.findByRole('button', { name: 'Restarting…' });
 
-      push({ state: 'error' });
+      push({ state: 'error', error: 'The installer is missing' });
       expect(screen.queryByRole('dialog')).toBeNull();
+      expect(useUi.getState().toasts).toEqual([expect.objectContaining({ level: 'error', message: 'Could not install the update: The installer is missing' })]);
       push({ state: 'downloaded' });
       expect(screen.queryByRole('dialog')).toBeNull();
       await openConfirm();

@@ -18,12 +18,15 @@ export function UpdateButton() {
   const [installing, setInstalling] = useState(false);
   // electron-updater can fail without quitting (the status goes to `error`): drop the stale dialog
   // so a later download does not reopen it locked on "Restarting…".
+  // The header button hides on `error`, so a failed restart says why here.
   const state = status?.state;
+  const failure = status?.error;
   useEffect(() => {
     if (state === 'downloaded') return;
+    if (installing && state === 'error') toast(`Could not install the update${failure ? `: ${failure}` : '.'}`, 'error');
     setInstalling(false);
     setConfirming(false);
-  }, [state]);
+  }, [state, failure, installing]);
   if (!status?.available) return null;
   const version = status.available.version;
 
