@@ -17,6 +17,17 @@ const { chmod, cp, lstat, mkdir, readdir, readFile, rename, rm, stat, writeFile 
 const MAX_READ = 5 * 1024 * 1024;
 const toPosix = (p: string) => p.split('\\').join('/');
 
+/**
+ * True for a path segment that names the repository's `.git` folder. Windows and macOS file systems
+ * are case-insensitive (`.GIT` is the same folder), and Windows also ignores trailing dots and spaces.
+ */
+export const isGitDirName = (seg: string, platform: NodeJS.Platform = process.platform): boolean => {
+  if (platform !== 'win32' && platform !== 'darwin') return seg === '.git';
+  const folded = seg.toLowerCase();
+  return (platform === 'win32' ? folded.replace(/[. ]+$/, '') : folded) === '.git';
+};
+const hasGitDir = (parts: string[]) => parts.some((seg) => isGitDirName(seg));
+
 /** The project (and checkout root) a path belongs to: a project folder or an agent worktree. */
 export const checkoutOf = (s: Services, abs: string): { root: string; projectId: string } | undefined => checkoutIn(s, abs);
 
@@ -26,7 +37,7 @@ export function registerFileHandlers(router: IpcRouter, s: Services, ctx: MainCo
   /** A project or worktree folder as a root (search, changes, paste target…), never `.git` or a folder in it. */
   const checkoutRoot = (root: string) => {
     const { root: base, path } = ctx.roots.resolve(root, ['project', 'worktree']);
-    if (toPosix(relative(resolveReal(base), path)).split('/').includes('.git')) throw new IpcError('The .git folder is not available here', 'forbidden_path');
+    if (hasGitDir(toPosix(relative(resolveReal(base), path)).split('/'))) throw new IpcError('The .git folder is not available here', 'forbidden_path');
     return path;
   };
   const inRoot = (root: string, rel: string) => {
@@ -34,7 +45,7 @@ export function registerFileHandlers(router: IpcRouter, s: Services, ctx: MainCo
     const abs = assertInside(r, rel || '.');
     // Measured from the registered checkout, not from `root`: a root of `<project>/.git` is refused too.
     const base = ctx.roots.resolve(root, ['project', 'worktree', 'artifact']).root;
-    if (toPosix(relative(resolveReal(base), abs)).split('/').includes('.git')) throw new IpcError('The .git folder is not available here', 'forbidden_path');
+    if (hasGitDir(toPosix(relative(resolveReal(base), abs)).split('/'))) throw new IpcError('The .git folder is not available here', 'forbidden_path');
     return { root: r, abs };
   };
   /**
@@ -74,7 +85,7 @@ export function registerFileHandlers(router: IpcRouter, s: Services, ctx: MainCo
     }
     const out: FileNode[] = [];
     for (const e of entries) {
-      if (e.name === '.git') continue;
+      if (isGitDirName(e.name)) continue;
       const full = join(abs, e.name);
       let kind: FileNode['kind'] | undefined = e.isDirectory() ? 'dir' : e.isFile() ? 'file' : undefined;
       if (e.isSymbolicLink()) {
@@ -135,7 +146,7 @@ export function registerFileHandlers(router: IpcRouter, s: Services, ctx: MainCo
     const parts = toPosix(rel).split('/').filter((x) => x && x !== '.');
     const name = parts.pop();
     if (!name || name === '..' || parts.includes('..')) throw new IpcError('A file or folder name is required', 'invalid_input');
-    if (name === '.git' || parts.includes('.git')) throw new IpcError('The .git folder is not available here', 'forbidden_path');
+    if (isGitDirName(name) || hasGitDir(parts)) throw new IpcError('The .git folder is not available here', 'forbidden_path');
     const { abs: parent } = inRoot(r, parts.join('/'));
     const abs = join(parent, name);
     return { root: r, abs, parent, name, rel: toPosix(relative(r, abs)) };
@@ -287,7 +298,7 @@ export function registerFileHandlers(router: IpcRouter, s: Services, ctx: MainCo
           await rm(src.abs, { recursive: true, force: true });
         }
       } else {
-        await cp(src.abs, target, { recursive: true, errorOnExist: true, force: false, verbatimSymlinks: true, filter: (p) => basename(p) !== '.git' });
+        await cp(src.abs, target, { recursive: true, errorOnExist: true, force: false, verbatimSymlinks: true, filter: (p) => !isGitDirName(basename(p)) });
       }
     } catch (err) {
       throw fsError(`Couldn't ${move ? 'move' : 'copy'} ${src.rel}`, err);
@@ -401,7 +412,7 @@ export function registerFileHandlers(router: IpcRouter, s: Services, ctx: MainCo
     const rels = paths.map((p) => {
       const rel = toPosix(p).replace(/^\.\/+/, '');
       const parts = rel.split('/');
-      if (!rel || rel.startsWith('/') || /^[A-Za-z]:/.test(rel) || parts.includes('..') || parts.includes('.git')) throw new IpcError(`Not a path in this checkout: ${p}`, 'forbidden_path');
+      if (!rel || rel.startsWith('/') || /^[A-Za-z]:/.test(rel) || parts.includes('..') || hasGitDir(parts)) throw new IpcError(`Not a path in this checkout: ${p}`, 'forbidden_path');
       return rel;
     });
     const base = changesBase(r);

@@ -1,4 +1,4 @@
-import { realpathSync } from 'node:fs';
+import { lstatSync, readlinkSync, realpathSync } from 'node:fs';
 import { dirname, basename, isAbsolute, join, resolve, sep } from 'node:path';
 
 /**
@@ -30,21 +30,50 @@ function caseInsensitive(platform: NodeJS.Platform): boolean {
   return platform === 'win32' || platform === 'darwin';
 }
 
-/** realpath of the longest existing prefix, with the non-existing tail re-appended. */
+/** Dangling links followed before giving up (a link cycle). */
+const MAX_LINK_HOPS = 40;
+
+/** The target of `p` when it is a symlink (dangling, or realpath would have resolved it). */
+function linkTarget(p: string): string | undefined {
+  try {
+    if (!lstatSync(p).isSymbolicLink()) return undefined;
+    const target = resolve(dirname(p), readlinkSync(p));
+    // A junction's target can carry the `\\?\` long-path prefix; compare it like any other path.
+    return /^\\\\\?\\[A-Za-z]:/.test(target) ? target.slice(4) : target;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * realpath of the longest existing prefix, with the non-existing tail re-appended. A dangling
+ * symlink in the path is followed to its target: writing through it creates the target, so the
+ * guard must check where the target is, not where the link sits.
+ */
 export function resolveReal(p: string): string {
-  const abs = resolve(p);
-  const tail: string[] = [];
-  let cur = abs;
-  for (;;) {
-    try {
-      const real = realpathSync.native(cur);
-      return tail.length ? join(real, ...tail.reverse()) : real;
-    } catch {
-      const parent = dirname(cur);
-      if (parent === cur) return abs; // nothing exists (e.g. missing drive); fall back to lexical
-      tail.push(basename(cur));
-      cur = parent;
+  let abs = resolve(p);
+  for (let hops = 0; ; hops++) {
+    const tail: string[] = [];
+    let cur = abs;
+    let link: string | undefined;
+    for (;;) {
+      try {
+        const real = realpathSync.native(cur);
+        return tail.length ? join(real, ...tail.reverse()) : real;
+      } catch {
+        link = hops < MAX_LINK_HOPS ? linkTarget(cur) : undefined;
+        if (link) break;
+        const parent = dirname(cur);
+        if (parent === cur) return abs; // nothing exists (e.g. missing drive); fall back to lexical
+        tail.push(basename(cur));
+        cur = parent;
+      }
     }
+    // The inner loop only breaks with a link target.
+    const next = tail.length ? join(link!, ...tail.reverse()) : link!;
+    // SEC-39: never realpath a UNC path a link points at (an SMB connection); it is outside any local root.
+    if (/^[\\/]{2}/.test(next)) return next;
+    abs = next;
   }
 }
 

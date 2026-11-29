@@ -52,6 +52,19 @@ describe('assertInside', () => {
     expect(isInside(root, join(root, 'escape', 'not-yet.txt'))).toBe(false);
   });
 
+  it('follows dangling links: writing through one would create its target outside', () => {
+    const kind = process.platform === 'win32' ? 'junction' : 'dir';
+    symlinkSync(join(outside, 'not-there-yet'), join(root, 'dangling-out'), kind);
+    symlinkSync(join(root, 'src', 'later'), join(root, 'dangling-in'), kind);
+    expect(isInside(root, join(root, 'dangling-out'))).toBe(false);
+    expect(isInside(root, join(root, 'dangling-out', 'x.desktop'))).toBe(false);
+    expect(isInside(root, join(root, 'dangling-in', 'x.ts'))).toBe(true);
+    // A link cycle neither hangs nor escapes.
+    symlinkSync(join(root, 'loop-b'), join(root, 'loop-a'), kind);
+    symlinkSync(join(root, 'loop-a'), join(root, 'loop-b'), kind);
+    expect(isInside(root, join(root, 'loop-a', 'f'))).toBe(true);
+  });
+
   it('accepts a symlink outside that resolves inside', () => {
     expect(isInside(root, join(base, 'link-into-project', 'a.ts'))).toBe(true);
   });
