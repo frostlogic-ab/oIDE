@@ -800,9 +800,10 @@ export class GitService {
       if (!p?.trusted || !now.branch || !now.worktreePath || samePath(now.worktreePath, p.path) || !existsSync(now.worktreePath) || now.resumeBlocked) return;
       const key = `${kind}:${pr.headSha}`;
       if (st.handled.includes(key)) return;
-      st.handled.push(key);
-      dirty = true;
       if (st.streak[kind] >= MAX_AUTO_FIXES) {
+        // Given up on this head: said once.
+        st.handled.push(key);
+        dirty = true;
         const what = kind === 'ci' ? 'CI is still failing' : 'it still conflicts with its base';
         this.o.ctx.emit('notify', { level: 'warning', message: `PR #${pr.number}: ${what} after ${MAX_AUTO_FIXES} fixes by ${now.title}. Over to you.`, agentId: a.id });
         this.o.ctx.telemetry?.service.track('pr_autofix', { kind, outcome: 'gave_up', attempt: countBucket(st.streak[kind]) });
@@ -812,8 +813,11 @@ export class GitService {
       this.autoFixBusy.add(a.id);
       try {
         const msg = kind === 'ci' ? this.ciFailureMessage(pr) : await this.prConflictsMessage(now, pr);
+        // Not marked handled until sent: e.g. `origin/<base>` not fetched yet is tried again next lookup.
         if (!msg) return;
         await this.o.agents.send(a.id, msg);
+        st.handled.push(key);
+        dirty = true;
         st.streak[kind]++;
         this.fixWorking.delete(a.id);
         this.o.agents.setPrFix?.(a.id, { kind, pr: pr.number, headSha: pr.headSha, sentAt: Date.now(), attempt: st.streak[kind], submitted: false });
