@@ -1,5 +1,5 @@
-import { useEffect, useRef, useSyncExternalStore } from 'react';
-import { keymap, type ActionId, type ScopeHandlers } from './keymap';
+import { useEffect, useReducer, useRef, useSyncExternalStore } from 'react';
+import { keymap, type ActionId, type Keymap, type ScopeHandlers } from './keymap';
 
 /**
  * Activate a keymap scope while the component is mounted:
@@ -32,4 +32,10 @@ export function useShortcutLabel(action: ActionId): string {
     (cb) => keymap.onChange(cb),
     () => keymap.label(action),
   );
+}
+
+/** Re-render when any binding changes (a rebind here, `settings.changed` from another window). */
+export function useKeymapVersion(km: Keymap = keymap): void {
+  const [, bump] = useReducer((n: number) => n + 1, 0);
+  useEffect(() => km.onChange(bump), [km]);
 }

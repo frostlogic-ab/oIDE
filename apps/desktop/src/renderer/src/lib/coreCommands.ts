@@ -8,11 +8,21 @@ import { invokeOr, ipcErrorMessage, oide } from './bridge';
 import { commands, type Command } from './commands';
 import { keymap } from './keymap';
 import { extensionUiCommands } from '../extensions/commands';
+import { copyTranscript, runAgain, useRenameRequest } from '../screens/Focus/actions';
 import { useSearch } from '../screens/Files/searchStore';
 import { openFileDialog } from '../screens/Files/filesStore';
 import { isOnSomewhere } from '../extensions/model';
 import { openNewProject } from '../stores/newProject';
 import { openNewWindow } from './windows';
+import { useSettings } from '../stores/settings';
+import { useShortcutsOverlay } from '../stores/shortcutsOverlay';
+import { resumeNotifications, snoozeNotifications, snoozedUntilOf } from './snooze';
+
+/** The agent on screen in Focus (its lead view; a subagent's view has no title to edit). */
+function focusedAgentId(): string | undefined {
+  const route = useRouter.getState().route;
+  return route.screen === 'focus' && !route.params.subagentId ? route.params.agentId : undefined;
+}
 
 /** Core commands. Registered once at boot; returns an unregister. */
 export function registerCoreCommands(): () => void {
@@ -50,6 +60,40 @@ export function registerCoreCommands(): () => void {
       },
     },
     {
+      id: 'oide.agent.rename',
+      title: 'Rename agent',
+      group: 'Agents',
+      keywords: ['title', 'name', 'focus', 'agent'],
+      when: () => !!focusedAgentId(),
+      // After the command bar has closed, so it does not take the focus back from the title field.
+      run: () => {
+        const id = focusedAgentId();
+        if (id) setTimeout(() => useRenameRequest.getState().request(id), 80);
+      },
+    },
+    {
+      id: 'oide.agent.runAgain',
+      title: 'Run agent again',
+      group: 'Agents',
+      keywords: ['rerun', 'retry', 'restart', 'again', 'goal', 'spawn', 'agent'],
+      when: () => !!focusedAgentId(),
+      run: () => {
+        const id = focusedAgentId();
+        if (id) void runAgain(id);
+      },
+    },
+    {
+      id: 'oide.agent.copyTranscript',
+      title: 'Copy transcript as Markdown',
+      group: 'Agents',
+      keywords: ['export', 'copy', 'transcript', 'conversation', 'markdown', 'clipboard', 'agent'],
+      when: () => !!focusedAgentId(),
+      run: () => {
+        const id = focusedAgentId();
+        if (id) void copyTranscript(id);
+      },
+    },
+    {
       id: 'oide.go.wall',
       title: 'Go to Agents',
       group: 'Go to',
@@ -68,6 +112,36 @@ export function registerCoreCommands(): () => void {
         useWall.getState().setView('archived');
         navigate('wall');
       },
+    },
+    {
+      id: 'oide.wall.search',
+      title: 'Search agents',
+      group: 'Search',
+      keywords: ['find', 'filter', 'wall', 'agents', 'title', 'branch', 'project'],
+      hint: keymap.label('wall.search'),
+      run: () => {
+        useWall.getState().setView('active');
+        useWall.getState().requestSearchFocus();
+        navigate('wall');
+      },
+    },
+    {
+      id: 'oide.shortcuts',
+      title: 'Keyboard shortcuts',
+      group: 'Help',
+      keywords: ['keys', 'keybindings', 'hotkeys', 'help', 'cheat sheet', 'bindings'],
+      hint: keymap.label('shortcuts.show'),
+      run: () => useShortcutsOverlay.getState().show('command'),
+    },
+    {
+      // The title follows the state: the command bar lists commands when it opens.
+      id: 'oide.notifications.snooze',
+      get title() {
+        return snoozedUntilOf(useSettings.getState().settings) ? 'Resume notifications' : 'Pause notifications for 1 hour';
+      },
+      group: 'Agents',
+      keywords: ['do not disturb', 'dnd', 'mute', 'silence', 'snooze', 'notifications', 'pause', 'quiet'],
+      run: () => (snoozedUntilOf(useSettings.getState().settings) ? void resumeNotifications() : void snoozeNotifications('1h')),
     },
     {
       id: 'oide.newWindow',

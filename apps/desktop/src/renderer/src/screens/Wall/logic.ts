@@ -20,6 +20,28 @@ export function matchesFilter(a: AgentSummary, filter: WallFilter): boolean {
   }
 }
 
+/** The words of a search query, lower-cased; empty when there is nothing to search for. */
+export function queryWords(query: string): string[] {
+  return query.toLowerCase().split(/\s+/).filter(Boolean);
+}
+
+/** The agent's latest activity line without its marker ("⎿ 0 errors" → "0 errors"). */
+function latestActivity(a: Pick<AgentSummary, 'activity'>): string {
+  const line = a.activity.at(-1) ?? '';
+  return line.replace(/^\s*[⎿↳]\s*/, '');
+}
+
+/**
+ * Wall search: every word of the query (case-insensitive) must appear in the agent's title, branch,
+ * project name or latest activity line. An empty query matches everything.
+ */
+export function matchesQuery(a: Pick<AgentSummary, 'title' | 'branch' | 'activity'>, projectName: string, query: string | string[]): boolean {
+  const words = typeof query === 'string' ? queryWords(query) : query;
+  if (!words.length) return true;
+  const hay = [a.title, a.branch ?? '', projectName, latestActivity(a)].join(' ').toLowerCase();
+  return words.every((w) => hay.includes(w));
+}
+
 export interface FilterCounts {
   all: number;
   needs: number;

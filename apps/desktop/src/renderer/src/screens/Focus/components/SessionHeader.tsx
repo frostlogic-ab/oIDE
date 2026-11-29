@@ -1,9 +1,12 @@
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import type { AgentSummary, PermissionMode, SubagentInfo } from '@oide/protocol';
-import { Badge, Button, ContextRing, ContextRingButton, Icon, Menu, Tooltip, contextFraction, contextPercent, contextTooltip, modelFamily, subagentStatusMeta } from '@oide/ui';
+import { Badge, Button, ContextRing, ContextRingButton, Icon, IconButton, Menu, type MenuItem, Tooltip, contextFraction, contextPercent, contextTooltip, modelFamily, subagentStatusMeta } from '@oide/ui';
 import { ARCHIVE_REASON_LABEL, formatEnded } from '../../../stores/archive';
 import { canArchive } from '../../Wall/logic';
 import { PrLink } from '../../../components/PrLink';
 import { formatTokens } from '../../../lib/format';
+import type { WorktreeAction } from '../../../lib/telemetry';
+import { useRenameRequest } from '../actions';
 import { MODE_LABEL, type ModeChoice, isSubagentActive, modelEffort, routeLabel, runningText, subagentStatusText, tokenCount } from '../model/focus';
 
 const SEP = (
@@ -44,7 +47,17 @@ export interface LeadHeaderProps {
   /** Archived agent (read-only): back to the Wall, or delete permanently. */
   onUnarchive?(): void;
   onDelete?(): void;
+  /** Save a new title (empty or unchanged titles never reach it). Without it the title is not editable. */
+  onRename?(title: string): void;
+  /** Spawn again with this agent's goal (shown for archived, errored and stopped agents). */
+  onRunAgain?(): void;
+  onCopyTranscript?(): void;
+  /** Copy branch / worktree path, reveal or open the worktree: items of the More menu. */
+  onWorktreeAction?(action: WorktreeAction): void;
 }
+
+/** Statuses where "Run again" sits in the header (archived agents always have it). */
+const RERUNNABLE = new Set(['error', 'stopped']);
 
 const RESUMABLE = new Set(['paused', 'stopped', 'error', 'rate-limited']);
 /** Statuses where supervisor.pause() means something (a queued agent is shown disabled). Done, review and question states have nothing to pause. */
@@ -80,17 +93,125 @@ function ModeMenu({ current, modes, shortcut, onSetMode }: { current: Permission
   );
 }
 
-export function LeadHeader({ agent, project, now, warnAt, dangerAt, modeShortcut, modes, onSetMode, onCompact, onRawTerminal, onPause, onResume, onStop, onArchive, onUnarchive, onDelete }: LeadHeaderProps) {
+/**
+ * The agent's title. A pencil button or a double-click turns it into an input (also from the command
+ * bar, through `useRenameRequest`): Enter or leaving the field saves, Esc cancels. Without `onRename` it is plain text.
+ */
+function AgentTitle({ agent, onRename }: { agent: AgentSummary; onRename?(title: string): void }) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(agent.title);
+  const finished = useRef(false);
+  const refocus = useRef(false);
+  const pencil = useRef<HTMLButtonElement>(null);
+  const nonce = useRenameRequest((s) => s.nonce);
+  const seen = useRef(nonce);
+
+  const start = () => {
+    if (!onRename) return;
+    finished.current = false;
+    setDraft(agent.title);
+    setEditing(true);
+  };
+  useEffect(() => {
+    if (nonce === seen.current) return;
+    seen.current = nonce;
+    if (useRenameRequest.getState().agentId === agent.id) start();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [nonce]);
+  useEffect(() => {
+    if (!editing && refocus.current) {
+      refocus.current = false;
+      pencil.current?.focus();
+    }
+  }, [editing]);
+
+  const finish = (save: boolean, viaKeyboard: boolean) => {
+    if (finished.current) return;
+    finished.current = true;
+    refocus.current = viaKeyboard;
+    setEditing(false);
+    const next = draft.trim();
+    if (save && next && next !== agent.title) onRename?.(next);
+  };
+  const onKey = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      finish(true, true);
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      finish(false, true);
+    }
+  };
+
+  if (editing) {
+    return (
+      <input
+        aria-label="Agent title"
+        value={draft}
+        maxLength={200}
+        autoFocus
+        onFocus={(e) => e.currentTarget.select()}
+        onChange={(e) => setDraft(e.target.value)}
+        onKeyDown={onKey}
+        onBlur={() => finish(true, false)}
+        className="m-0 flex-1 min-w-0 h-[26px] px-1.5 -ml-1.5 rounded-sm border border-accent bg-card text-ink text-[17px] font-semibold tracking-[-0.01em] outline-none"
+      />
+    );
+  }
+  return (
+    <>
+      <h1 className="m-0 min-w-0 text-[17px] font-semibold tracking-[-0.01em] truncate" title={agent.title} onDoubleClick={start}>
+        {agent.title}
+      </h1>
+      {onRename && <IconButton ref={pencil} icon="pencil" iconSize={14} size={28} aria-label="Rename agent" title="Rename agent" onClick={start} className="shrink-0 !w-6 !h-6" />}
+    </>
+  );
+}
+
+/** "···": copy the transcript, the branch and the worktree path, reveal or open the worktree. */
+function MoreMenu({ agent, onCopyTranscript, onWorktreeAction }: { agent: AgentSummary; onCopyTranscript?(): void; onWorktreeAction?(action: WorktreeAction): void }) {
+  const items: MenuItem[] = [];
+  if (onCopyTranscript) items.push({ id: 'transcript', label: 'Copy transcript as Markdown', icon: 'copy', onSelect: onCopyTranscript });
+  if (onWorktreeAction) {
+    const folderGone = Boolean(agent.archived?.worktreeRemoved);
+    if (agent.branch) items.push({ id: 'branch', label: 'Copy branch name', icon: 'branch', onSelect: () => onWorktreeAction('copy-branch') });
+    if (agent.worktreePath) {
+      items.push({ id: 'path', label: 'Copy worktree path', icon: 'copy', onSelect: () => onWorktreeAction('copy-path') });
+      if (!folderGone) {
+        items.push({ id: 'reveal', label: 'Reveal worktree folder', icon: 'folder', onSelect: () => onWorktreeAction('reveal') });
+        items.push({ id: 'files', label: 'Open worktree in Files', icon: 'file', onSelect: () => onWorktreeAction('open-files') });
+      }
+    }
+  }
+  if (!items.length) return null;
+  return (
+    <Menu
+      portal
+      align="end"
+      label="More actions"
+      triggerTitle="More actions"
+      className="shrink-0"
+      triggerClassName={`${ACTION} !w-[30px] !px-0 justify-center`}
+      trigger={<Icon name="more" size={16} />}
+      items={items}
+    />
+  );
+}
+
+export function LeadHeader({ agent, project, now, warnAt, dangerAt, modeShortcut, modes, onSetMode, onCompact, onRawTerminal, onPause, onResume, onStop, onArchive, onUnarchive, onDelete, onRename, onRunAgain, onCopyTranscript, onWorktreeAction }: LeadHeaderProps) {
   const worktree = agent.branch ? agent.branch.split('/').pop() : undefined;
   const resumeBlocked = RESUMABLE.has(agent.status) ? agent.resumeBlocked : undefined;
   const resumable = RESUMABLE.has(agent.status) && !resumeBlocked;
-  if (agent.archived) return <ArchivedHeader agent={agent} project={project} worktree={worktree} onUnarchive={onUnarchive} onDelete={onDelete} />;
+  if (agent.archived) {
+    return <ArchivedHeader agent={agent} project={project} worktree={worktree} onUnarchive={onUnarchive} onDelete={onDelete} onRename={onRename} onRunAgain={onRunAgain} onCopyTranscript={onCopyTranscript} onWorktreeAction={onWorktreeAction} />;
+  }
   return (
     <div className={ROW}>
       <div className="flex flex-col gap-[3px] flex-1 min-w-0">
-        <h1 className="m-0 text-[17px] font-semibold tracking-[-0.01em] truncate" title={agent.title}>
-          {agent.title}
-        </h1>
+        <div className="flex items-center gap-1.5 min-w-0">
+          <AgentTitle agent={agent} onRename={onRename} />
+        </div>
         <span className={META}>
           <span className="shrink-0">{project}</span>
           {worktree && (
@@ -143,6 +264,11 @@ export function LeadHeader({ agent, project, now, warnAt, dangerAt, modeShortcut
         </Button>
       ) : null}
       {agent.pr && <PrLink pr={agent.pr} className="shrink-0 @max-[700px]:hidden" />}
+      {onRunAgain && RERUNNABLE.has(agent.status) && (
+        <Button size={28} className={ACTION} icon="refresh" onClick={onRunAgain} title="Run again: start a new agent with this goal">
+          <span className={NARROW_LABEL}>Run again</span>
+        </Button>
+      )}
       {onArchive && canArchive(agent) && (
         <Button size={28} className={ACTION} icon="archive" onClick={onArchive} title="Archive">
           <span className={NARROW_LABEL}>Archive</span>
@@ -151,20 +277,29 @@ export function LeadHeader({ agent, project, now, warnAt, dangerAt, modeShortcut
       <Button size={28} variant="danger" className={ACTION} onClick={onStop} disabled={!STOPPABLE.has(agent.status)} title={STOPPABLE.has(agent.status) ? 'Stop this agent' : 'Nothing to stop: the agent is not running'}>
         Stop
       </Button>
+      <MoreMenu agent={agent} onCopyTranscript={onCopyTranscript} onWorktreeAction={onWorktreeAction} />
     </div>
   );
 }
 
 /** Focus header of an archived agent: read-only (transcript from the database), Unarchive or Delete permanently. */
-function ArchivedHeader({ agent, project, worktree, onUnarchive, onDelete }: { agent: AgentSummary; project: string; worktree?: string; onUnarchive?(): void; onDelete?(): void }) {
+function ArchivedHeader({
+  agent,
+  project,
+  worktree,
+  onUnarchive,
+  onDelete,
+  onRename,
+  onRunAgain,
+  onCopyTranscript,
+  onWorktreeAction,
+}: { agent: AgentSummary; project: string; worktree?: string } & Pick<LeadHeaderProps, 'onUnarchive' | 'onDelete' | 'onRename' | 'onRunAgain' | 'onCopyTranscript' | 'onWorktreeAction'>) {
   const info = agent.archived!;
   return (
     <div className={ROW}>
       <div className="flex flex-col gap-[3px] flex-1 min-w-0">
         <div className="flex items-center gap-2 min-w-0">
-          <h1 className="m-0 text-[17px] font-semibold tracking-[-0.01em] truncate" title={agent.title}>
-            {agent.title}
-          </h1>
+          <AgentTitle agent={agent} onRename={onRename} />
           <Badge tone={info.reason === 'merged' ? 'ok' : info.reason === 'completed' ? 'review' : 'neutral'} icon="archive" className="shrink-0">
             {ARCHIVE_REASON_LABEL[info.reason]}
           </Badge>
@@ -194,12 +329,18 @@ function ArchivedHeader({ agent, project, worktree, onUnarchive, onDelete }: { a
         </span>
       </div>
       {agent.pr && <PrLink pr={agent.pr} className="shrink-0" />}
+      {onRunAgain && (
+        <Button size={28} className={ACTION} icon="refresh" onClick={onRunAgain} title="Run again: start a new agent with this goal">
+          <span className={NARROW_LABEL}>Run again</span>
+        </Button>
+      )}
       <Button size={28} className={ACTION} icon="archive" onClick={onUnarchive}>
         Unarchive
       </Button>
       <Button size={28} variant="danger" className={ACTION} icon="trash" onClick={onDelete} title="Delete permanently">
         <span className={NARROW_LABEL}>Delete permanently</span>
       </Button>
+      <MoreMenu agent={agent} onCopyTranscript={onCopyTranscript} onWorktreeAction={onWorktreeAction} />
     </div>
   );
 }

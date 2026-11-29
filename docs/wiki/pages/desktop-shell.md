@@ -275,6 +275,18 @@ meter (`components/frame/PlanUsage.tsx`: `latestPlanUsage(agents)` + `PlanUsageM
 agent's `planUsage` (the CLI's `rate_limit_event`) carries a utilization; without one it shows only the
 reset time, never a guessed percentage ("Context ring and plan usage" in the
 [build brief](../raw/build-brief.md); [ADR 0007](../../adr/0007-plan-usage-meters-from-rate-limit-events.md)).
+**Do not disturb** (`components/frame/NotificationsMenu.tsx`, the status bar bell): Pause notifications for 1 hour,
+4 hours or until tomorrow (next 08:00 local) sets `agents.notifications.snoozedUntil` (`lib/snooze.ts`); while it is
+in the future the bell is amber `bell-off` ("Notifications paused until 14:30"), the menu offers Resume
+notifications, and main sends no desktop notification and no taskbar flash (toasts still show). The menu opens
+upward (`Menu side="top"`). Command bar: "Pause notifications for 1 hour" / "Resume notifications".
+
+**Keyboard shortcuts overlay** (`components/ShortcutsOverlay.tsx`, `lib/shortcuts.ts`): `?` (`shortcuts.show`,
+default `Shift+?`, rebindable) outside text fields, editors and terminals, or the command bar's "Keyboard
+shortcuts", opens a dialog with every keymap action grouped by scope (the current screen's group first), the
+user's rebinds applied and marked "changed", a filter, and Edit in Settings (Settings › Keyboard shortcuts). Modal
+keymap scope; Esc closes and restores focus. The macOS menu's Keyboard Shortcuts item still opens Settings.
+
 The CLI status in the status bar ("Claude Code CLI not found", or untested version) is a button that opens Settings › Claude Code. It also shows tokens today and the rate-limit reset time. Sessions, worktrees, active subagents and open projects are counted from the live stores (`countAgents`, the same as the header), never from `usage.summary`, so the two never disagree; the reset time is time-only when under 24h away, and the counts text truncates first at 1100px.
 
 Extension UI lives in `src/extensions/` ([extensions](extensions.md#ui-contributions)): the

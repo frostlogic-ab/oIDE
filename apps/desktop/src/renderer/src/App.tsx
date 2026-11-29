@@ -2,12 +2,14 @@ import { useEffect } from 'react';
 import { AppFrame } from './components/frame/AppFrame';
 import { TelemetryConsent } from './components/TelemetryConsent';
 import { NewProjectDialog } from './components/NewProjectDialog';
+import { ShortcutsOverlay } from './components/ShortcutsOverlay';
 import { DivergedDialog } from './screens/SourceControl/DivergedDialog';
 import { startStores } from './lib/boot';
 import { useKeymapScope } from './lib/useKeymap';
 import { commands } from './lib/commands';
 import { useRouter } from './stores/router';
 import { useUi } from './stores/ui';
+import { useShortcutsOverlay } from './stores/shortcutsOverlay';
 import { openNewWindow } from './lib/windows';
 
 export function App() {
@@ -20,6 +22,7 @@ export function App() {
     'nav.forward': () => useRouter.getState().goForward(),
     'agent.nextNeedsYou': () => void commands.run('oide.nextNeedsYou'),
     'app.newWindow': () => void openNewWindow('shortcut'),
+    'shortcuts.show': () => useShortcutsOverlay.getState().show('key'),
   });
 
   return (
@@ -27,6 +30,7 @@ export function App() {
       <AppFrame />
       <TelemetryConsent />
       <NewProjectDialog />
+      <ShortcutsOverlay />
       <DivergedDialog />
     </>
   );

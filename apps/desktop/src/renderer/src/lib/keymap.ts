@@ -46,9 +46,12 @@ export const ACTION_LABELS: Readonly<Record<string, string>> = {
   'nav.back': 'Go back',
   'nav.forward': 'Go forward',
   'app.newWindow': 'Open a new window',
+  'wall.search': 'Wall: search agents',
+  'shortcuts.show': 'Show keyboard shortcuts',
   'files.search': 'Files: search in files',
   'files.terminal': 'Files: show or hide the terminal panel',
   'files.togglePreview': 'Files: switch a Markdown file between preview and edit',
+  'focus.find': 'Focus: find in transcript',
   'review.nextFile': 'Review: next file',
   'review.prevFile': 'Review: previous file',
   'review.nextHunk': 'Review: next change',
@@ -147,7 +150,10 @@ export function comboFromEvent(e: KeyEventLike): string {
 
 /** Human label for a combo: "Ctrl K", "⌘ K", "Shift Tab", "Esc". */
 export function comboLabel(combo: string, isMac: boolean): string {
-  return normalizeCombo(combo, isMac)
+  const norm = normalizeCombo(combo, isMac);
+  // Shift is how a US keyboard types "?", so show the character, as the key is printed.
+  if (norm === 'Shift+?') return '?';
+  return norm
     .split('+')
     .map((p) => {
       if (p === 'Meta') return isMac ? '⌘' : 'Meta';

@@ -184,6 +184,7 @@ export function Composer({ agentId, projectId, placeholder, commands, subagentNa
           </label>
           <textarea
             ref={ref}
+            data-transcript-find=""
             id={inputId}
             rows={1}
             value={text}

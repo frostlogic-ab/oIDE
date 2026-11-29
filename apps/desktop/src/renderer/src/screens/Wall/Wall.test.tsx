@@ -14,6 +14,9 @@ import { useSettings } from '../../stores/settings';
 import WallScreen from './index';
 import { useWall } from './wallState';
 import { useGit } from '../SourceControl/gitStore';
+import { trackWallSearch } from '../../lib/telemetry';
+
+vi.mock('../../lib/telemetry', async (orig) => ({ ...(await orig<typeof import('../../lib/telemetry')>()), trackWallSearch: vi.fn() }));
 
 const invoke = vi.fn(async (command: string, _input?: unknown): Promise<unknown> => {
   if (command === 'agents.answerPermission' || command === 'agents.send' || command === 'agents.compact') return { ok: true };
@@ -29,7 +32,7 @@ function seed() {
   useProjects.setState({ list: projects, loaded: true });
   useSettings.setState({ settings });
   useScope.setState({ scope: 'all' });
-  useWall.setState({ filter: 'all', focusedId: null, highlighted: {}, compactFor: null });
+  useWall.setState({ view: 'active', filter: 'all', query: '', searchFocusPending: false, focusedId: null, highlighted: {}, compactFor: null });
   useRouter.setState({ route: { screen: 'wall', params: {} }, back: [], forward: [] });
 }
 
@@ -245,5 +248,132 @@ describe('Wall review tile: Push to an open PR', () => {
     await waitFor(() => expect(invoke).toHaveBeenCalledWith('git.worktrees', { projectId: 'billing-api' }));
     await act(async () => {});
     expect(within(tile('a-webhook')).queryByRole('button', { name: /Push new changes/ })).toBeNull();
+  });
+});
+
+describe('Wall search', () => {
+  const shown = () => [...document.querySelectorAll('article[data-agent-id]')].map((e) => e.getAttribute('data-agent-id'));
+  const box = () => screen.getByRole('searchbox', { name: 'Search agents' }) as HTMLInputElement;
+  const type = (value: string) => fireEvent.change(box(), { target: { value } });
+
+  it('filters tiles by title, branch, project name and latest activity (all words, any case)', () => {
+    render(<WallScreen />);
+    type('WEBHOOK');
+    expect(shown()).toEqual(['a-webhook']);
+    type('cli-bridge');
+    expect(shown()).toEqual(['a-bridge']);
+    type('docs-site');
+    expect(shown()).toEqual(['a-docs']);
+    type('link checker');
+    expect(shown()).toEqual(['a-docs']);
+    type('billing shell');
+    expect(shown()).toEqual([]);
+    type('billing stripe');
+    expect(shown()).toEqual(['a-webhook']);
+  });
+
+  it('combines with the filter chips and leaves their counts alone', () => {
+    render(<WallScreen />);
+    fireEvent.click(screen.getByRole('button', { name: 'Needs you · 2' }));
+    type('invoice');
+    expect(shown()).toEqual(['a-invoice']);
+    expect(screen.getByRole('button', { name: 'Needs you · 2' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'All · 6' })).toBeTruthy();
+    type('webhook');
+    expect(shown()).toEqual([]);
+  });
+
+  it('says nothing matches and Clear search brings the tiles back', () => {
+    render(<WallScreen />);
+    type('zzz');
+    expect(screen.getByText('No agents match \u201czzz\u201d')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Clear search' }));
+    expect(shown()).toHaveLength(6);
+    expect(useWall.getState().query).toBe('');
+  });
+
+  it('the x button clears the text and keeps focus in the box', () => {
+    render(<WallScreen />);
+    type('bridge');
+    fireEvent.click(screen.getByRole('button', { name: 'Clear search text' }));
+    expect(box().value).toBe('');
+    expect(document.activeElement).toBe(box());
+  });
+
+  it('/ focuses the box and Esc clears it and leaves it', () => {
+    render(<WallScreen />);
+    press('/');
+    expect(document.activeElement).toBe(box());
+    type('bridge');
+    fireEvent.keyDown(box(), { key: 'Escape' });
+    expect(box().value).toBe('');
+    expect(document.activeElement).not.toBe(box());
+    expect(shown()).toHaveLength(6);
+  });
+
+  it('typing / inside the box is just text', () => {
+    render(<WallScreen />);
+    box().focus();
+    fireEvent.keyDown(box(), { key: '/' });
+    expect(document.activeElement).toBe(box());
+  });
+
+  it('J / K and N move only among the tiles that match', () => {
+    render(<WallScreen />);
+    type('billing');
+    act(() => box().blur());
+    press('j');
+    expect(useWall.getState().focusedId).toBe('a-webhook');
+    press('j');
+    expect(useWall.getState().focusedId).toBe('a-invoice');
+    press('j');
+    expect(useWall.getState().focusedId).toBe('a-webhook');
+    press('k');
+    expect(useWall.getState().focusedId).toBe('a-invoice');
+    press('n');
+    expect(useWall.getState().focusedId).toBe('a-invoice');
+  });
+
+  it('Enter in the box moves to the first match', () => {
+    render(<WallScreen />);
+    type('billing');
+    fireEvent.keyDown(box(), { key: 'Enter' });
+    expect(useWall.getState().focusedId).toBe('a-webhook');
+  });
+
+  it('focuses the box after the Search agents command asked for it', () => {
+    useWall.getState().requestSearchFocus();
+    render(<WallScreen />);
+    expect(document.activeElement).toBe(box());
+    expect(useWall.getState().searchFocusPending).toBe(false);
+  });
+
+  it('counts a search once, after typing stops, without the text', () => {
+    vi.useFakeTimers();
+    try {
+      vi.mocked(trackWallSearch).mockClear();
+      render(<WallScreen />);
+      type('b');
+      type('bi');
+      type('billing');
+      vi.advanceTimersByTime(1000);
+      expect(trackWallSearch).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(600);
+      expect(trackWallSearch).toHaveBeenCalledTimes(1);
+      expect(trackWallSearch).toHaveBeenCalledWith(2, 6);
+      type('');
+      vi.advanceTimersByTime(5000);
+      expect(trackWallSearch).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('has no search box in the Archived view (it has its own)', () => {
+    useWall.setState({ view: 'archived' });
+    render(<WallScreen />);
+    expect(screen.queryByRole('searchbox', { name: 'Search agents' })).toBeNull();
+    expect(screen.getByRole('searchbox', { name: 'Search archived agents' })).toBeTruthy();
+    useWall.setState({ view: 'active' });
   });
 });
