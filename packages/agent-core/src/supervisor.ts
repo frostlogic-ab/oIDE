@@ -884,7 +884,9 @@ export class Supervisor {
     }
     if (ACTIVE.has(status) || status === 'queued') return;
     if (rec.reducer.summary.resumeBlocked) throw new LaunchError(rec.reducer.summary.resumeBlocked);
-    rec.idleStatus = status === 'paused' || status === 'stopped' || status === 'error' || status === 'done' ? IDLE_AFTER_RESUME : status;
+    // Nothing to send on resume: it goes back to what its last turn left, a submitted review or a question.
+    const settled = rec.reducer.reviewStands ? 'ready-for-review' : IDLE_AFTER_RESUME;
+    rec.idleStatus = status === 'paused' || status === 'stopped' || status === 'error' || status === 'done' ? settled : status;
     this.enqueueResume(rec);
   }
 

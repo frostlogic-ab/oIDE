@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react';
 import type { ArtifactKind, ArtifactMeta } from '@oide/protocol';
-import { Icon, LinkButton } from '@oide/ui';
 import { invokeOr, oide } from '../../../lib/bridge';
 import { projectName, useProjects } from '../../../stores/projects';
 import { navigate } from '../../../stores/router';
@@ -8,10 +7,11 @@ import { useScope } from '../../../stores/scope';
 import { ResizableAside } from '../../../components/ResizableAside';
 import { PANELS } from '../../../lib/panels';
 import { ArtifactThumbnail } from '../../Artifacts/Thumbnail';
+import { PromoCard } from './PromoCard';
 
 const KIND_LABEL: Record<ArtifactKind, string> = { design: 'Design', doc: 'Doc', whiteboard: 'Whiteboard', board: 'Board' };
 
-/** Right aside on the Wall: the three most recent artifacts in scope, and the Marketplace teaser. */
+/** Right aside on the Wall: the three most recent artifacts in scope, and the rotating promo card (PromoCard). */
 export function ArtifactsAside() {
   const scope = useScope((s) => s.scope);
   const projects = useProjects((s) => s.list);
@@ -105,23 +105,7 @@ export function ArtifactsAside() {
       </ul>
 
       <div className="flex-1" />
-      <div className="border border-line-2 rounded-lg p-3 bg-card flex flex-col gap-2">
-        <div className="flex items-center gap-2 font-semibold">
-          <Icon name="marketplace" className="text-accent" />
-          Marketplace
-        </div>
-        <span className="text-[12px] text-ink-3 leading-normal">Extensions that give agents new tools: database inspectors, browser preview, deploy targets.</span>
-        <LinkButton
-          href="#marketplace"
-          className="h-[30px]! w-full"
-          onClick={(e) => {
-            e.preventDefault();
-            navigate('marketplace', {});
-          }}
-        >
-          Browse extensions
-        </LinkButton>
-      </div>
+      <PromoCard />
     </ResizableAside>
   );
 }
