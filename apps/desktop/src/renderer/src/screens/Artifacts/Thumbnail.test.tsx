@@ -3,26 +3,27 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, waitFor } from '@testing-library/react';
 import { ArtifactMeta, type OideBridge } from '@oide/protocol';
 import { installFallbackBridge } from '../../lib/bridge';
-import { ArtifactThumbnail, hasThumbnail } from './Thumbnail';
+import { ArtifactThumbnail, clearThumbnailCache, hasThumbnail } from './Thumbnail';
 
 const now = Date.now();
 const meta = (id: string, kind: ArtifactMeta['kind'], extra: Partial<ArtifactMeta> = {}) =>
   ArtifactMeta.parse({ id, slug: id, title: `T ${id}`, kind, location: 'app-data', version: 1, entry: 'x', createdAt: now, updatedAt: now, ...extra });
 
-let previewUrl: string | null = 'oide-artifact://d1/Main.dc.html';
+const JPEG = 'data:image/jpeg;base64,/9j/4AAQ';
+let snapshot = true;
 const invoke = vi.fn(async (command: string, input: unknown): Promise<unknown> => {
   const { id } = input as { id: string };
-  if (command === 'artifacts.previewUrl') {
-    if (!previewUrl) throw new Error('[not_implemented] artifacts.previewUrl');
-    return { url: previewUrl };
+  if (command === 'artifacts.thumbnail') {
+    if (id.startsWith('d')) return snapshot ? { type: 'image', url: JPEG, version: 1 } : { type: 'none' };
+    return { type: 'text', truncated: false, version: 1, content: id === 'w1' ? '{"elements":[{"type":"rectangle","x":0,"y":0,"width":10,"height":10}]}' : '# Retry policy\n\nBack off with jitter.' };
   }
-  if (command === 'artifacts.get') return { content: id === 'w1' ? '{"elements":[{"type":"rectangle","x":0,"y":0,"width":10,"height":10}]}' : '# Retry policy\n\nBack off with jitter.' };
   throw new Error(`[not_implemented] ${command}`);
 });
 
 beforeEach(() => {
-  previewUrl = 'oide-artifact://d1/Main.dc.html';
+  snapshot = true;
   invoke.mockClear();
+  clearThumbnailCache();
   installFallbackBridge({ invoke: invoke as unknown as OideBridge['invoke'], on: (() => () => {}) as OideBridge['on'], platform: 'win32' });
 });
 afterEach(cleanup);
@@ -30,28 +31,41 @@ afterEach(cleanup);
 const placeholder = <span data-testid="placeholder" />;
 
 describe('ArtifactThumbnail', () => {
-  it('shows the real design in a scaled, sandboxed frame kept out of the tab order', async () => {
+  it('shows the snapshot main took of a design as an image, never a live frame', async () => {
     const { container, queryByTestId } = render(<ArtifactThumbnail meta={meta('d1', 'design')} placeholder={placeholder} className="h-[120px]" />);
-    await waitFor(() => expect(container.querySelector('iframe')?.getAttribute('src')).toBe('oide-artifact://d1/Main.dc.html'));
-    const frame = container.querySelector('iframe')!;
-    expect(frame.getAttribute('sandbox')).toBe('allow-scripts');
-    expect(frame.getAttribute('tabindex')).toBe('-1');
+    await waitFor(() => expect(container.querySelector('img')?.getAttribute('src')).toBe(JPEG));
+    expect(container.querySelector('iframe')).toBeNull();
+    expect(container.querySelector('img')?.getAttribute('alt')).toBe('');
     expect(container.firstElementChild?.getAttribute('aria-hidden')).toBe('true');
     expect(queryByTestId('placeholder')).toBeNull();
+    expect(invoke.mock.calls.map((c) => c[0])).toEqual(['artifacts.thumbnail']);
   });
 
-  it('keeps the placeholder when main serves no preview URL (never an srcdoc frame)', async () => {
-    previewUrl = null;
+  it('asks main once per version: another card (or coming back to the grid) reuses it', async () => {
+    const a = render(<ArtifactThumbnail meta={meta('d1', 'design')} placeholder={placeholder} />);
+    await waitFor(() => expect(a.container.querySelector('img')).toBeTruthy());
+    a.unmount();
+    const b = render(<ArtifactThumbnail meta={meta('d1', 'design')} placeholder={placeholder} />);
+    expect(b.container.querySelector('img')?.getAttribute('src')).toBe(JPEG);
+    expect(invoke).toHaveBeenCalledTimes(1);
+    b.rerender(<ArtifactThumbnail meta={meta('d1', 'design', { version: 2, updatedAt: now + 1 })} placeholder={placeholder} />);
+    await waitFor(() => expect(invoke).toHaveBeenCalledTimes(2));
+  });
+
+  it('keeps the placeholder when main has no snapshot', async () => {
+    snapshot = false;
     const { container, findByTestId } = render(<ArtifactThumbnail meta={meta('d1', 'design')} placeholder={placeholder} />);
+    await waitFor(() => expect(invoke).toHaveBeenCalled());
     expect(await findByTestId('placeholder')).toBeTruthy();
-    expect(container.querySelector('iframe')).toBeNull();
+    expect(container.querySelector('iframe, img')).toBeNull();
   });
 
-  it('renders a doc and a whiteboard from their content', async () => {
+  it('renders a doc and a whiteboard from what main sends', async () => {
     const doc = render(<ArtifactThumbnail meta={meta('m1', 'doc')} placeholder={placeholder} />);
     await waitFor(() => expect(doc.container.querySelector('h1')?.textContent).toBe('Retry policy'));
     const board = render(<ArtifactThumbnail meta={meta('w1', 'whiteboard')} placeholder={placeholder} />);
     await waitFor(() => expect(board.container.querySelector('svg rect')).toBeTruthy());
+    expect(invoke.mock.calls.every((c) => c[0] === 'artifacts.thumbnail')).toBe(true);
   });
 
   it('shows the placeholder for an artifact with nothing to show yet', () => {

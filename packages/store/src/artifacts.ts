@@ -648,6 +648,32 @@ export class ArtifactStore {
     return { meta: withBrokenFlag(meta, content), content };
   }
 
+  /**
+   * The first `maxBytes` of the current entry file (grid thumbnails: a big doc is never read whole),
+   * cut back to the last whole line when it is cut. `size` is the whole file's size in bytes.
+   * Version 0 has no files: empty content.
+   */
+  async readHead(id: string, maxBytes: number): Promise<{ meta: ArtifactMeta; content: string; truncated: boolean; size: number }> {
+    const meta = this.metaFromIndex(id);
+    if (meta.version === 0) return { meta, content: '', truncated: false, size: 0 };
+    const h = await open(await this.filePath(id, safeEntry(meta)), 'r');
+    try {
+      const { size } = await h.stat();
+      const buf = Buffer.alloc(Math.min(Math.max(0, maxBytes), size));
+      const { bytesRead } = await h.read(buf, 0, buf.length, 0);
+      const truncated = bytesRead < size;
+      let text = buf.subarray(0, bytesRead).toString('utf8');
+      if (truncated) {
+        // Drop a half-read last line (and with it any half-read multi-byte character).
+        const nl = text.lastIndexOf('\n');
+        text = nl > 0 ? text.slice(0, nl) : text.replace(/�+$/, '');
+      }
+      return { meta, content: text, truncated, size };
+    } finally {
+      await h.close();
+    }
+  }
+
   /** Meta from the index, without reading files (the preview scheme needs the entry file). */
   metaOf(id: string): ArtifactMeta {
     return this.metaFromIndex(id);

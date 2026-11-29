@@ -788,6 +788,13 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
       const a = getArt(id);
       return { meta: a.meta, content: a.content, uses: uses.filter((u) => u.artifactId === id).sort((x, y) => y.ts - x.ts), versions: a.versions };
     },
+    // No snapshots in the browser mock: designs keep their placeholder; docs send their start only.
+    'artifacts.thumbnail': ({ id }) => {
+      const a = getArt(id);
+      if (a.meta.kind === 'design' || a.meta.version === 0) return { type: 'none' as const };
+      const truncated = a.meta.kind === 'doc' && a.content.length > 6144;
+      return { type: 'text' as const, content: truncated ? a.content.slice(0, 6144) : a.content, truncated, version: a.meta.version };
+    },
     'artifacts.uses': ({ ids }) => Object.fromEntries(ids.map((id) => [id, uses.filter((u) => u.artifactId === id)])),
     'artifacts.readVersion': ({ id, version: v }) => {
       const a = getArt(id);

@@ -1,5 +1,6 @@
 import type { ForkFn } from '@oide/extension-host';
 import type { Cipher } from '@oide/store';
+import type { SnapshotPage } from './artifact-thumbnails.js';
 import type { TerminalService } from './terminals.js';
 
 /**
@@ -50,6 +51,8 @@ export interface Platform {
   cliPathOverride?: string;
   /** Terminal service (node-pty), for the sign-in terminal. */
   terminals: Pick<TerminalService, 'create'>;
+  /** Renders an artifact page in a hidden window for its grid thumbnail; none in plain Node (cards keep their placeholder). */
+  snapshotPage?: SnapshotPage;
   /** Start background work (watchers, periodic fetch). Off in most unit tests. */
   background?: boolean;
   /** Fetch for third-party calls (custom model test, marketplace). Default global fetch. */

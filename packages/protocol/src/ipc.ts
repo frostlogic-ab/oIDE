@@ -570,6 +570,22 @@ export const Commands = {
   ),
   'artifacts.previewUrl': cmd(z.object({ id: Id }), z.object({ url: z.string() })),
   /**
+   * What an Artifacts grid card (and the Wall's Artifacts aside) shows, without running the design or
+   * reading a big file: a design is a JPEG snapshot that main renders once per version in a hidden,
+   * sandboxed, network-less window and caches under userData (`image`, a data: URL); a doc is the
+   * start of its Markdown (`text`, `truncated` when cut); a board or whiteboard is its JSON (`text`)
+   * unless it is very big. `none` (nothing yet, too big, the snapshot failed): the card keeps its
+   * stylised placeholder.
+   */
+  'artifacts.thumbnail': cmd(
+    z.object({ id: Id }),
+    z.discriminatedUnion('type', [
+      z.object({ type: z.literal('image'), url: z.string().regex(/^data:image\/(?:jpeg|png);base64,/), version: z.number().int() }),
+      z.object({ type: z.literal('text'), content: z.string(), truncated: z.boolean(), version: z.number().int() }),
+      z.object({ type: z.literal('none') }),
+    ]),
+  ),
+  /**
    * New artifact from a link (ADR 0014). Main never downloads it: it creates the artifact at version 0
    * with `retrieval.status: 'retrieving'` and starts an agent in `projectId` (queued behind Max running)
    * that reads the link with the user's `claude` CLI and hands the files back over MCP. The link is

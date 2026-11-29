@@ -1,12 +1,14 @@
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { delimiter, dirname, join, resolve } from 'node:path';
-import { app, dialog, net, Notification, protocol, safeStorage, shell, utilityProcess } from 'electron';
+import { app, BrowserWindow, dialog, net, Notification, protocol, safeStorage, shell, utilityProcess } from 'electron';
 import { utilityProcessFork } from '@oide/extension-host';
 import type { ArtifactStore } from '@oide/store';
 import type { MainContext } from '../context.js';
 import { trustPromptText } from '../security/confirm.js';
+import { blockExternalOpen } from '../security/hardening.js';
 import { resolveArtifactRequest } from './artifact-preview.js';
+import type { SnapshotOutcome } from './artifact-thumbnails.js';
 import { ARTIFACT_CSP, ARTIFACT_SCHEME } from './core.js';
 import { EXTENSION_SCHEME, resolveExtensionUrl, type ExtensionUiLookup } from './extension-ui.js';
 import type { Platform } from './platform.js';
@@ -77,6 +79,91 @@ export function handleArtifactScheme(artifacts: ArtifactStore, runtimeFile: stri
       },
     });
   });
+}
+
+/** The page size a design is rendered at for its card (the iframe preview's 1280px page). */
+const SNAPSHOT_PAGE = { width: 1280, height: 800 };
+/** Width of the stored JPEG: sharp on a 2x screen at the grid's card width, about 30-80 KB. */
+const SNAPSHOT_WIDTH = 640;
+/** After load: time for a React design to compile and render, and for web fonts and images to paint. */
+const SNAPSHOT_SETTLE_MS = 900;
+const SNAPSHOT_TIMEOUT_MS = 15_000;
+const snapshotWindows = new Set<BrowserWindow>();
+
+/**
+ * Grid thumbnails (artifact-thumbnails.ts): render one artifact page in a hidden, offscreen window
+ * and return a JPEG of its first screen. The window has the app window's web preferences (sandboxed,
+ * no Node, no preload) and the default session, so the page is served by the same oide-artifact://
+ * handler with the same no-network CSP (and `sandbox allow-scripts`, so it is an opaque origin with no
+ * dialogs, as in the iframe); hardening.ts blocks its navigation and window.open. It is destroyed
+ * right after the capture, on a load failure, on a crash, or after SNAPSHOT_TIMEOUT_MS.
+ */
+export function snapshotArtifactPage(url: string): Promise<SnapshotOutcome> {
+  return new Promise((resolve) => {
+    const win = new BrowserWindow({
+      ...SNAPSHOT_PAGE,
+      show: false,
+      skipTaskbar: true,
+      focusable: false,
+      paintWhenInitiallyHidden: true,
+      webPreferences: {
+        offscreen: true,
+        contextIsolation: true,
+        sandbox: true,
+        nodeIntegration: false,
+        nodeIntegrationInWorker: false,
+        nodeIntegrationInSubFrames: false,
+        webSecurity: true,
+        allowRunningInsecureContent: false,
+        webviewTag: false,
+        spellcheck: false,
+        devTools: false,
+        backgroundThrottling: false,
+      },
+    });
+    snapshotWindows.add(win);
+    let done = false;
+    const finish = (r: SnapshotOutcome) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      snapshotWindows.delete(win);
+      if (!win.isDestroyed()) win.destroy();
+      resolve(r);
+    };
+    const timer = setTimeout(() => finish({ ok: false, reason: 'timeout' }), SNAPSHOT_TIMEOUT_MS);
+    const wc = win.webContents;
+    // The page is this window's top-level document: it may not navigate, open windows, or reach the
+    // system browser (hardening.ts would otherwise open an allow-listed https link on navigation).
+    blockExternalOpen(wc);
+    wc.setWindowOpenHandler(() => ({ action: 'deny' }));
+    wc.on('will-navigate', (e) => e.preventDefault());
+    wc.on('will-redirect', (e) => e.preventDefault());
+    wc.setAudioMuted(true);
+    wc.on('render-process-gone', () => finish({ ok: false, reason: 'failed' }));
+    wc.on('did-fail-load', (_e, code, _desc, _url, isMainFrame) => {
+      if (isMainFrame && code !== -3) finish({ ok: false, reason: 'failed' }); // -3: aborted by a later load
+    });
+    wc.once('did-finish-load', () => {
+      setTimeout(() => {
+        if (done || win.isDestroyed()) return;
+        wc.capturePage()
+          .then((img) => {
+            if (img.isEmpty()) return finish({ ok: false, reason: 'failed' });
+            const small = img.getSize().width > SNAPSHOT_WIDTH ? img.resize({ width: SNAPSHOT_WIDTH, quality: 'good' }) : img;
+            finish({ ok: true, jpeg: small.toJPEG(78) });
+          })
+          .catch(() => finish({ ok: false, reason: 'failed' }));
+      }, SNAPSHOT_SETTLE_MS);
+    });
+    win.loadURL(url).catch(() => finish({ ok: false, reason: 'failed' }));
+  });
+}
+
+/** The last app window closed: drop hidden snapshot windows so `window-all-closed` (quit) fires. */
+export function closeSnapshotWindows(): void {
+  for (const w of [...snapshotWindows]) if (!w.isDestroyed()) w.destroy();
+  snapshotWindows.clear();
 }
 
 const TRUST_DETAIL =
@@ -169,6 +256,7 @@ export function electronPlatform(ctx: MainContext, terminals: TerminalService): 
     ...(process.env.OIDE_CLAUDE_PATH ? { cliPathOverride: process.env.OIDE_CLAUDE_PATH } : {}),
     ...(openable ? { openablePaths: openable } : {}),
     terminals,
+    snapshotPage: snapshotArtifactPage,
     background: true,
   };
 }

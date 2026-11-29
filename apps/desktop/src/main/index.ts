@@ -18,7 +18,7 @@ import { attachDropChannel } from './handlers/dialog.js';
 import { registerAllHandlers } from './handlers/index.js';
 import { createServices, type Services } from './services/index.js';
 import { filesFromArgv } from './services/open-files.js';
-import { registerArtifactScheme } from './services/electron-platform.js';
+import { closeSnapshotWindows, registerArtifactScheme } from './services/electron-platform.js';
 import { isAllowedExternalUrl } from './security/external.js';
 import { hardenApp } from './security/hardening.js';
 import { AllowedRoots } from './security/roots.js';
@@ -421,7 +421,11 @@ async function start(): Promise<void> {
   const openWindow = (from?: BrowserWindow): BrowserWindow => {
     const win = createWindow(userDataDir, from);
     windows.add(win);
-    win.on('closed', () => windows.remove(win));
+    win.on('closed', () => {
+      windows.remove(win);
+      // A hidden snapshot window (artifact thumbnails) must not keep oIDE running.
+      if (windows.size === 0) closeSnapshotWindows();
+    });
     win.webContents.on('did-finish-load', () => {
       setTimeout(() => services.flushNotices(), 500);
       void reportStart();

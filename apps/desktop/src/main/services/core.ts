@@ -18,6 +18,7 @@ import { ExtensionsService } from './extensions.js';
 import { LanguageServerService, lspLanguageBucket, type LanguageServerDef } from './lsp/language-servers.js';
 import { GitService, parcelWatch, type WatchFn } from './git.js';
 import { bundledServerScript } from '@oide/language-servers';
+import { ArtifactThumbnails } from './artifact-thumbnails.js';
 import { NpmRegistryService } from './npm-registry.js';
 import { OpenFiles } from './open-files.js';
 import type { Platform } from './platform.js';
@@ -48,6 +49,8 @@ export interface Services {
   retrieval: ArtifactRetrievalService;
   /** Artifact agents: an agent that edits one artifact from its open view. */
   artifactAgents: ArtifactAgentService;
+  /** Artifacts grid thumbnails: cached design snapshots, doc excerpts (artifact-thumbnails.ts). */
+  thumbnails: ArtifactThumbnails;
   /** Worktree folders waiting to be removed, retried in the background (reliability/cleanup-queue.ts). */
   cleanup: CleanupScheduler;
   /** Which programs hold a folder open; unset in plain-Node runs. */
@@ -458,6 +461,13 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     log: ctx.log,
   });
   late.retrieval = retrieval;
+  const thumbnails = new ArtifactThumbnails({
+    artifacts,
+    dir: join(ctx.userDataDir, 'artifact-thumbnails'),
+    ...(platform.snapshotPage ? { snapshot: platform.snapshotPage } : {}),
+    onSnapshot: (e) => void ctx.telemetry?.service.track('artifact_thumbnail_rendered', { outcome: e.outcome, duration_ms: Math.min(e.durationMs, 86_400_000), react: e.react }),
+    log: ctx.log,
+  });
   const hostLog = ctx.reliability?.logs.channel('extension-host');
   extensions.host?.onState((s) => {
     const line = { extension: s.name, state: s.state, ...(s.error ? { error: s.error } : {}) };
@@ -553,6 +563,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     npm: new NpmRegistryService({ ...(platform.fetch ? { fetch: platform.fetch } : {}), enabled: () => store.settings.get().editor.npmVersions, log: ctx.log }),
     retrieval,
     artifactAgents,
+    thumbnails,
     cleanup: cleanupScheduler,
     ...(findHolders ? { findHolders } : {}),
     mcpPort: () => mcpPort,
@@ -634,8 +645,11 @@ const MIME: Record<string, string> = {
  * `'unsafe-eval'` because claude.ai design exports (`*.dc.html` + `_runtime/support.js`) compile
  * their component with `new Function`; inline scripts already run, so it grants nothing new inside
  * the sandboxed, opaque-origin, network-less frame (ADR 0015). The app's own CSP stays eval-free.
+ * `sandbox allow-scripts` repeats the iframe's sandbox on the page itself, so a page loaded as a
+ * top-level document (the hidden window that snapshots grid thumbnails) is just as confined: an
+ * opaque origin with no storage, dialogs, popups, forms or top navigation.
  */
-export const ARTIFACT_CSP = "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' 'self'; style-src 'unsafe-inline' 'self'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data: blob:; connect-src 'none'; frame-src 'none'; worker-src 'none'; form-action 'none'; base-uri 'none'";
+export const ARTIFACT_CSP = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' 'self'; style-src 'unsafe-inline' 'self'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data: blob:; connect-src 'none'; frame-src 'none'; worker-src 'none'; form-action 'none'; base-uri 'none'";
 
 /**
  * Resolve `oide-artifact://<id>/<path>` to a file of the artifact's current version (any file: a

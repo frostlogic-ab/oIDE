@@ -686,7 +686,7 @@ describe('React designs', () => {
     });
     useRouter.setState({ route: { screen: 'artifacts', params: { artifactId: 'a-react' } }, back: [], forward: [] });
     render(<ArtifactsScreen />);
-    // The detail pane's preview (the grid card's thumbnail is a second, scaled frame on the same URL).
+    // The detail pane's preview (the grid card shows a snapshot image from artifacts.thumbnail, no frame).
     const pane = () => screen.getByRole('complementary', { name: 'Artifact details' });
     await waitFor(() => expect(pane().querySelector('iframe')?.getAttribute('src')).toBe('oide-artifact://a-react/index.html'));
     fireEvent.click(screen.getByRole('button', { name: /^v1 ·/ }));

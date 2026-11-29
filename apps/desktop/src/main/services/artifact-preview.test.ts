@@ -175,6 +175,9 @@ describe('ARTIFACT_CSP (ADR 0015)', () => {
     expect(directives.get('script-src')).toEqual(expect.arrayContaining(["'unsafe-inline'", "'unsafe-eval'", "'self'"]));
     expect(directives.get('script-src')).not.toContain('oide-artifact:');
   });
+  it('sandboxes the page itself, as the iframe does (a top-level snapshot window gets an opaque origin)', () => {
+    expect(directives.get('sandbox')).toEqual(['allow-scripts']);
+  });
   it('still blocks every network path', () => {
     for (const d of ['default-src', 'connect-src', 'frame-src', 'worker-src', 'form-action', 'base-uri']) {
       expect(directives.get(d)).toEqual(["'none'"]);
