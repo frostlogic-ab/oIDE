@@ -119,6 +119,34 @@ export function killTree(child: ChildProcess, platform: NodeJS.Platform = proces
   }, 2000).unref();
 }
 
+/**
+ * Splits a chunked stream into lines (without the line end). Only each new chunk is searched for
+ * line ends: a large line (a big tool result) arrives in many chunks, and searching and re-slicing
+ * the whole buffer on each one made reading it quadratic in its length.
+ */
+export class LineSplitter {
+  private rest = '';
+
+  push(chunk: string, onLine: (line: string) => void): void {
+    let start = 0;
+    let i: number;
+    while ((i = chunk.indexOf('\n', start)) >= 0) {
+      const line = this.rest + chunk.slice(start, i);
+      this.rest = '';
+      start = i + 1;
+      onLine(line);
+    }
+    this.rest += start === 0 ? chunk : chunk.slice(start);
+  }
+
+  /** What is left after the last line end (the stream ended without one); empties the buffer. */
+  flush(): string {
+    const rest = this.rest;
+    this.rest = '';
+    return rest;
+  }
+}
+
 class CliAgentHandle implements AgentHandle {
   readonly id: string;
   sessionId: string;
@@ -127,8 +155,8 @@ class CliAgentHandle implements AgentHandle {
   private resolveExit!: (e: ExitInfo) => void;
   private readonly child: ChildProcess;
   private readonly pending = new Map<string, { resolve: (v: unknown) => void; reject: (e: Error) => void; timer: NodeJS.Timeout }>();
-  private stdoutBuf = '';
-  private stderrBuf = '';
+  private readonly stdoutBuf = new LineSplitter();
+  private readonly stderrBuf = new LineSplitter();
   private readonly stderrLines: string[] = [];
   private isAlive = true;
   private ownSeq = 0;
@@ -159,9 +187,10 @@ class CliAgentHandle implements AgentHandle {
       this.finish({ code: null, signal: null });
     });
     this.child.on('close', (code, signal) => {
-      if (this.stdoutBuf.trim()) this.onLine(this.stdoutBuf);
-      this.stdoutBuf = '';
-      if (this.stderrBuf.trim()) this.pushStderr(this.stderrBuf);
+      const out = this.stdoutBuf.flush();
+      if (out.trim()) this.onLine(out);
+      const err = this.stderrBuf.flush();
+      if (err.trim()) this.pushStderr(err);
       this.finish({ code, signal: signal ?? null });
     });
   }
@@ -206,13 +235,7 @@ class CliAgentHandle implements AgentHandle {
   }
 
   private onStdout(chunk: string): void {
-    this.stdoutBuf += chunk;
-    let i: number;
-    while ((i = this.stdoutBuf.indexOf('\n')) >= 0) {
-      const line = this.stdoutBuf.slice(0, i);
-      this.stdoutBuf = this.stdoutBuf.slice(i + 1);
-      this.onLine(line);
-    }
+    this.stdoutBuf.push(chunk, (line) => this.onLine(line));
   }
 
   private onLine(line: string): void {
@@ -226,13 +249,7 @@ class CliAgentHandle implements AgentHandle {
   }
 
   private onStderr(chunk: string): void {
-    this.stderrBuf += chunk;
-    let i: number;
-    while ((i = this.stderrBuf.indexOf('\n')) >= 0) {
-      const line = this.stderrBuf.slice(0, i);
-      this.stderrBuf = this.stderrBuf.slice(i + 1);
-      this.pushStderr(line);
-    }
+    this.stderrBuf.push(chunk, (line) => this.pushStderr(line));
   }
 
   private pushStderr(line: string): void {

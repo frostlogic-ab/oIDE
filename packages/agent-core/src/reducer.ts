@@ -244,7 +244,7 @@ export class AgentReducer {
   }
 
   apply(e: AgentEvent): ApplyResult {
-    const before = JSON.stringify(this.summary);
+    const before = this.summary;
     const s: AgentSummary = { ...this.summary, activity: [...this.summary.activity] };
     const subChanges = this.tracker.onEvent(e);
     const lead = !e.parentToolUseId;
@@ -470,7 +470,7 @@ export class AgentReducer {
     }
 
     if (subChanges.length) s.subagents = this.tracker.list();
-    const changed = JSON.stringify(s) !== before;
+    const changed = summaryChanged(before, s);
     if (changed) s.updatedAt = e.ts;
     this.summary = s;
     return { summary: s, changed, subagents: dedupeById(subChanges) };
@@ -489,6 +489,33 @@ export class AgentReducer {
     if (s.review && !e.isError && !asksUser(e.text ?? s.lastMessage)) return 'ready-for-review';
     return 'has-question';
   }
+}
+
+/**
+ * Whether the reducer changed the summary. `apply` works on a shallow copy and only ever replaces
+ * top-level values (or deletes keys), so a per-key check is enough; a value that is not the same
+ * object is compared by content, so a fresh but equal object is not a change. This replaced a full
+ * JSON.stringify of the summary (subagent prompts and reports, plan, todos) twice per event,
+ * streamed token deltas included.
+ */
+function summaryChanged(before: AgentSummary, after: AgentSummary): boolean {
+  const a = before as Record<string, unknown>;
+  const b = after as Record<string, unknown>;
+  const keys = Object.keys(b);
+  if (keys.length !== Object.keys(a).length) return true;
+  for (const k of keys) {
+    if (!(k in a)) return true;
+    const x = a[k];
+    const y = b[k];
+    if (x === y) continue;
+    if (k === 'activity' && Array.isArray(x) && Array.isArray(y)) {
+      if (x.length !== y.length || x.some((v, i) => v !== y[i])) return true;
+      continue;
+    }
+    if (typeof x !== 'object' || typeof y !== 'object' || x === null || y === null) return true;
+    if (JSON.stringify(x) !== JSON.stringify(y)) return true;
+  }
+  return false;
 }
 
 function dedupeById(xs: SubagentInfo[]): SubagentInfo[] {
