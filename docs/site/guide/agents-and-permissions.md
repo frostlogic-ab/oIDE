@@ -14,7 +14,7 @@ after Stop, after a crash, after restarting oIDE) uses `--resume`, so the conver
 
 | Status | Meaning |
 | --- | --- |
-| Queued | Waiting for a free slot (Settings > Agents > Max running, default 3) |
+| Queued | Waiting for a free slot on its Claude Code account (Settings > Agents > Max running, default 3 per account) |
 | Starting / Running | Working |
 | Needs permission | Waiting for you to answer a permission prompt |
 | Has a question | The turn ended without submitting for review: it is waiting for your reply |
