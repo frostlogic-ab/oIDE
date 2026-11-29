@@ -147,29 +147,44 @@ export function composeMessage(input: { text: string; artifactId?: string; subag
 
 // ---------- permission prompt ----------
 
+/** One labelled line of a structured permission prompt. */
+export interface PromptField {
+  label: string;
+  value: string;
+}
+
+/** A title from an agent, shown as one plain line: no control, bidi or line-break characters. */
+function oneLine(v: string): string {
+  // eslint-disable-next-line no-control-regex -- stripping control and bidi characters is the point
+  return v.replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2066-\u2069]/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
 /**
- * What an `agents_start` prompt shows (ADR 0026): the title, the mode, where it starts, a card link,
- * then the goal (cut short; the agent gets all of it).
+ * What an `agents_start` prompt shows (ADR 0026): labelled fields (title, mode, where it starts,
+ * model, card), each in its own row so a crafted title cannot pose as another field, and the whole
+ * goal, which the prompt shows in a scrollable box. Undefined when the input is not a start request.
  */
-export function startAgentDetail(input: unknown): string | undefined {
+export function startAgentPrompt(input: unknown): { fields: PromptField[]; body: string } | undefined {
   if (!input || typeof input !== 'object') return undefined;
   const i = input as Record<string, unknown>;
   const s = (k: string) => (typeof i[k] === 'string' ? (i[k] as string) : undefined);
   const goal = s('goal');
   if (!goal) return undefined;
   const mode = s('mode');
-  const facts = [
-    s('title'),
-    mode ? (MODE_LABEL[mode as PermissionMode] ?? mode) : undefined,
-    s('base') === 'mine' ? "from this agent's branch" : 'from the default branch',
-    s('model') ? `model ${s('model')}` : undefined,
-    i.card ? 'linked to a board card' : undefined,
-  ].filter(Boolean);
-  const cut = goal.length > 600 ? `${goal.slice(0, 599)}…` : goal;
-  return `${facts.join(' · ')} — ${cut}`;
+  const model = s('model');
+  const title = s('title');
+  const fields: PromptField[] = [
+    ...(title ? [{ label: 'Title', value: oneLine(title) }] : []),
+    ...(mode ? [{ label: 'Mode', value: MODE_LABEL[mode as PermissionMode] ?? oneLine(mode) }] : []),
+    { label: 'Starts from', value: s('base') === 'mine' ? "this agent's branch" : 'the default branch' },
+    ...(model ? [{ label: 'Model', value: oneLine(model) }] : []),
+    ...(i.card ? [{ label: 'Board card', value: 'linked to the card' }] : []),
+  ];
+  return { fields, body: goal };
 }
 
-export function permissionCopy(req: PermissionRequest): { verb: string; detail: string } {
+/** `fields` and `body` (the full text, scrollable): a structured prompt instead of the one-line `detail`. */
+export function permissionCopy(req: PermissionRequest): { verb: string; detail: string; fields?: PromptField[]; body?: string } {
   const input = req.input;
   const cmd = input && typeof input === 'object' ? (input as Record<string, unknown>).command : undefined;
   const url = input && typeof input === 'object' ? (input as Record<string, unknown>).url : undefined;
@@ -185,8 +200,10 @@ export function permissionCopy(req: PermissionRequest): { verb: string; detail: 
       return { verb: 'wants to write a file', detail: toolPath(input) ?? req.summary };
     case 'WebFetch':
       return { verb: 'wants to fetch a page', detail: typeof url === 'string' ? url : req.summary };
-    case 'mcp__oide__agents_start':
-      return { verb: 'wants to start a new agent', detail: startAgentDetail(input) ?? req.summary };
+    case 'mcp__oide__agents_start': {
+      const p = startAgentPrompt(input);
+      return { verb: 'wants to start a new agent', detail: req.summary, ...(p ? { fields: p.fields, body: p.body } : {}) };
+    }
     default: {
       const m = /^mcp__(.+?)__(.+)$/.exec(req.toolName);
       return { verb: m ? `wants to use ${m[1]}: ${m[2]}` : `wants to use ${req.toolName}`, detail: req.summary };

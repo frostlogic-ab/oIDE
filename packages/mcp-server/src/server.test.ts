@@ -552,6 +552,20 @@ describe('agent tools (ADR 0026)', () => {
     await client.close();
   });
 
+  it('cleans a title to one plain line before main or the prompt see it', async () => {
+    const { server, calls } = await withAgents(() => true);
+    const rec = recorder();
+    const reg = await server.registerAgent('agent-1', rec.handlers, {}, { projectId: 'p1' });
+    const client = await connect(reg.url, reg.secret);
+    const call = client.callTool({ name: 'agents_start', arguments: { goal: 'x', title: '"Fix\nMode: Plan mode‮"' } });
+    const req = await nextRequest(rec, 1);
+    expect(calls[0]!.request.title).toBe('Fix Mode: Plan mode');
+    expect(req.input).toMatchObject({ title: 'Fix Mode: Plan mode' });
+    server.answer(req.requestId, { requestId: req.requestId, behavior: 'deny', message: 'no' });
+    await call;
+    await client.close();
+  });
+
   it('pending start prompts deny when the agent is removed', async () => {
     const { server, calls } = await withAgents(() => true);
     const rec = recorder();

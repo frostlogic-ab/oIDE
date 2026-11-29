@@ -29,7 +29,7 @@ export interface PermissionPromptProps {
 export function PermissionPrompt({ agentId, request, projectName, subagentName, onViewSubagent }: PermissionPromptProps) {
   const [busy, setBusy] = useState(false);
   const answered = useRef<string | null>(null);
-  const { verb, detail } = permissionCopy(request);
+  const { verb, detail, fields, body } = permissionCopy(request);
   // Show the real binding (rebindable in Settings > Keys); no hint when the action is unbound.
   const allowKey = useShortcutLabel('permission.allow');
   const denyKey = useShortcutLabel('permission.deny');
@@ -78,7 +78,26 @@ export function PermissionPrompt({ agentId, request, projectName, subagentName, 
             <>This agent {verb}</>
           )}
         </span>
-        <span className="font-mono text-[12.5px] text-ink break-all">{detail}</span>
+        {fields ? (
+          <>
+            <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-[12.5px]">
+              {fields.map((f) => (
+                <div key={f.label} className="contents">
+                  <dt className="text-ink-3">{f.label}</dt>
+                  <dd className="m-0 text-ink break-words min-w-0">{f.value}</dd>
+                </div>
+              ))}
+            </dl>
+            {body !== undefined && (
+              // The whole text (an agent's goal can be long): scroll, never cut, so what is allowed is what was shown.
+              <pre tabIndex={0} aria-label="Goal" className="m-0 mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-md border border-warn-line bg-card px-2 py-1.5 font-mono text-[12px] text-ink">
+                {body}
+              </pre>
+            )}
+          </>
+        ) : (
+          <span className="font-mono text-[12.5px] text-ink break-all">{detail}</span>
+        )}
       </div>
       <div className="flex items-center gap-3 @max-[700px]:gap-2 shrink-0">
       <Button variant="warn" size={32} kbd={allowKey || undefined} disabled={busy} onClick={() => answer('allow')}>

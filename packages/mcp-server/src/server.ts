@@ -6,7 +6,7 @@ import { isAbsolute, join } from 'node:path';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { CallToolRequestSchema, ListResourcesRequestSchema, ListToolsRequestSchema, ReadResourceRequestSchema } from '@modelcontextprotocol/sdk/types.js';
-import { AGENT_START_LIMITS, AgentArtifactFileInput, ARTIFACT_LIMITS, ArtifactKind, ArtifactPath, boardForAgent, BoardOps, PermissionAnswer, type ArtifactMeta, type ArtifactUse, type CheckResult, type PermissionRequest } from '@oide/protocol';
+import { AGENT_START_LIMITS, AgentArtifactFileInput, cleanAgentTitle, ARTIFACT_LIMITS, ArtifactKind, ArtifactPath, boardForAgent, BoardOps, PermissionAnswer, type ArtifactMeta, type ArtifactUse, type CheckResult, type PermissionRequest } from '@oide/protocol';
 import { z } from 'zod';
 import { AGENT_SECRET_ENV, LAUNCHER_FILE, LAUNCHER_SOURCE, expandPlaceholders, placeholders } from './launcher.js';
 import { suggestRule, summarizeTool } from './rules.js';
@@ -114,7 +114,12 @@ const BoardUpdateInput = z.object({ id: z.string().min(1), ops: BoardOps });
 /** `agents_start` (ADR 0026). `custom:` model slots are Settings-only: an agent names a Claude model. */
 const StartAgentInput = z.object({
   goal: z.string().trim().min(1).max(AGENT_START_LIMITS.goal),
-  title: z.string().trim().min(1).max(200).optional(),
+  // One clean line (no control, bidi or line-break characters), like a set_title title.
+  title: z
+    .string()
+    .max(1000)
+    .transform((t) => cleanAgentTitle(t))
+    .optional(),
   mode: z.enum(['default', 'acceptEdits', 'plan', 'auto']).optional(),
   model: z
     .string()
