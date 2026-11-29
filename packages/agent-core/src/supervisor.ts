@@ -309,11 +309,13 @@ export class Supervisor {
         while (this.queue.length && this.runningCount() < max) {
           const entry = this.queue.shift()!;
           const rec = this.agents.get(entry.id);
-          if (!rec || rec.reducer.summary.status !== 'queued') continue;
+          if (!rec) continue;
           if (rec.launching) {
+            // Checked before the status: whatever the unwinding launch did, this entry is not lost.
             deferred.push(entry);
             continue;
           }
+          if (rec.reducer.summary.status !== 'queued') continue;
           if (rec.handle?.alive) {
             // An idle process that waited for a slot (wake()): hand it its messages, no relaunch.
             if (rec.held.length) this.flushHeld(rec);
@@ -378,9 +380,13 @@ export class Supervisor {
             agentId: rec.id,
             path: rec.worktree.path,
             spec: rec.spec,
-            onStart: () => this.emitDraft(rec, { type: 'status', status: 'starting', detail: 'Setup: running .oide/setup' }),
+            // A cancelled launch (Stop, then maybe Resume) no longer speaks for the agent's status.
+            onStart: () => {
+              if (rec.launchToken === token) this.emitDraft(rec, { type: 'status', status: 'starting', detail: 'Setup: running .oide/setup' });
+            },
             onOutput: (line) => this.emitDraft(rec, { type: 'stderr', text: `[setup] ${line}` }),
           });
+          if (this.launchAbandoned(rec, token)) return;
           if (!setup.ok) {
             this.emitDraft(rec, { type: 'error', message: `Setup failed${setup.output ? `: ${setup.output.slice(-500)}` : ''}`, code: 'spawn' });
             this.emitDraft(rec, { type: 'status', status: 'error' });
@@ -489,8 +495,11 @@ export class Supervisor {
       else this.emitDraft(rec, { type: 'status', status: wasStarted || resume ? rec.idleStatus : 'running', detail: 'resume' });
     } catch (err) {
       this.deps.log?.('agent launch failed', err);
-      this.emitDraft(rec, { type: 'error', message: (err as Error).message, code: 'spawn' });
-      this.emitDraft(rec, { type: 'status', status: 'error' });
+      // A cancelled launch's failure must not mark the agent errored (it was stopped, or resumed since).
+      if (!this.launchAbandoned(rec, token)) {
+        this.emitDraft(rec, { type: 'error', message: (err as Error).message, code: 'spawn' });
+        this.emitDraft(rec, { type: 'status', status: 'error' });
+      }
     } finally {
       rec.launching = false;
       void this.pump();

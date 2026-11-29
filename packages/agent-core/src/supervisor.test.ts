@@ -23,7 +23,7 @@ afterEach(async () => {
   while (cleanups.length) await cleanups.pop()!();
 });
 
-async function harness(opts: { extraFlags: string; maxRunning?: number; runSetup?: WorktreeProvider['runSetup']; attachments?: AttachmentProvider; ask?: string[]; customModels?: CustomModel[]; accounts?: Record<string, string> }): Promise<Harness> {
+async function harness(opts: { extraFlags: string; maxRunning?: number; beforeCreate?: () => Promise<void>; runSetup?: WorktreeProvider['runSetup']; attachments?: AttachmentProvider; ask?: string[]; customModels?: CustomModel[]; accounts?: Record<string, string> }): Promise<Harness> {
   const settings = testSettings({ extraFlags: opts.extraFlags, maxRunning: opts.maxRunning ?? 3 });
   const mcp = new OideMcpServer({ appDataDir: tempDir('oide-app-') });
   await mcp.start();
@@ -33,6 +33,7 @@ async function harness(opts: { extraFlags: string; maxRunning?: number; runSetup
   const saved = new Map<string, AgentSummary>();
   const worktrees: WorktreeProvider = {
     create: async ({ slug }) => {
+      await opts.beforeCreate?.();
       const path = tempDir(`oide-wt-${slug}-`);
       writeFileSync(join(path, 'README.md'), '# fixture\n');
       return { path, branch: `oide/${slug}`, baseRef: 'main' };
@@ -289,6 +290,28 @@ describe('Supervisor with fake-claude and the oIDE MCP server', () => {
     await new Promise((r) => setTimeout(r, 300));
     expect(h.events.filter((e) => e.agentId === a!.id && e.type === 'init')).toHaveLength(1);
     expect(h.events.filter((e) => e.agentId === a!.id && e.type === 'user-text')).toHaveLength(1);
+  });
+
+  it('Stop then Resume while the worktree is being made: the cancelled launch does not touch the status', async () => {
+    let release: () => void = () => {};
+    let creating = 0;
+    const h = await harness({
+      extraFlags: '--fake-scenario permission',
+      beforeCreate: async () => {
+        if (creating++ === 0) await new Promise<void>((r) => (release = r));
+      },
+      runSetup: async ({ onStart }) => {
+        onStart?.();
+        return { ok: true };
+      },
+    });
+    const [a] = await h.sup.spawn(spec());
+    await waitFor(() => creating === 1, 5000, 'worktree being made');
+    await h.sup.stop(a!.id);
+    await h.sup.resume(a!.id);
+    release();
+    await status(h, a!.id, 'needs-permission');
+    expect(h.events.filter((e) => e.agentId === a!.id && e.type === 'init')).toHaveLength(1);
   });
 
   it('a prompt still pending at quit is denied with reason "quit" and remembered on the summary', async () => {
