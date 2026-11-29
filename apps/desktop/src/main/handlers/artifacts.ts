@@ -135,6 +135,8 @@ export function registerArtifactHandlers(router: IpcRouter, s: Services, ctx: Ma
   router.register('artifacts.startAgent', ({ id, projectId, text, attachments, mode, model }) =>
     s.artifactAgents.start({ id, text, ...(projectId ? { projectId } : {}), ...(attachments?.length ? { attachments } : {}), ...(mode ? { mode } : {}), ...(model ? { model } : {}) }),
   );
+  router.register('artifacts.repoState', ({ id }) => s.artifactAgents.repoState(id));
+  router.register('artifacts.commit', ({ id, agentId, message }) => s.artifactAgents.commit({ id, ...(agentId ? { agentId } : {}), ...(message ? { message } : {}) }));
   router.register('artifacts.files', ({ id, version }) => wrap(a.files(id, version)));
   router.register('artifacts.readFile', ({ id, path, version }) => wrap(a.readFile(id, path, version)));
   router.register('artifacts.writeFiles', ({ id, files, deletes, entry, note, baseVersion }) =>

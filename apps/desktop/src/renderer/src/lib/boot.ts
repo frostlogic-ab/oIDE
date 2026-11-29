@@ -6,7 +6,7 @@ import { connectExtensionHosts } from '../stores/extensionHosts';
 import { connectProjects, useProjects } from '../stores/projects';
 import { connectScope, useScope } from '../stores/scope';
 import { connectSettings, useSettings } from '../stores/settings';
-import { connectNotifications, promptOnScreen, retireStaleToasts } from '../stores/ui';
+import { artifactReportOnScreen, connectNotifications, promptOnScreen, retireStaleToasts, type ToastView } from '../stores/ui';
 import { useRouter } from '../stores/router';
 import { isNotImplemented, oide } from './bridge';
 import { connectAppMenu } from './appMenu';
@@ -91,6 +91,7 @@ export function startStores(): () => void {
         scope: useScope.getState().scope,
         projectId: useAgents.getState().byId[agentId]?.projectId,
       }),
+      (agentId) => artifactReportOnScreen(useAgents.getState().byId[agentId]?.artifactId, { route: useRouter.getState().route as ToastView['route'] }),
     ),
     connectKeybindings(),
     connectUsage(() => Promise.all([quiet(useCli.getState().refreshUsage()), quiet(useAccounts.getState().refresh())])),

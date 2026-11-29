@@ -90,6 +90,8 @@ fails, both sides are rebuilt from the hunks with blank padding so line numbers 
   `fetchOne`; a spinner while it loads). Review then says "<title> was merged and archived" (or
   discarded / completed / archived, by reason) with **Open in Focus** (read-only). "This agent is
   gone. It may have been removed." is only for an agent the archive doesn't know either.
+- An artifact agent (`summary.artifactId`, 2026-11-29, [ADR 0026](../../adr/0026-artifact-agents-end-ready-for-review.md))
+  has no branch, diff, PR or merge: Review says "<title> works on an artifact" with **Open artifact**.
 - Nothing to push (2026-11-26): when the diff is empty (committed, uncommitted and untracked), the
   worktree is known with `ahead: 0` and there is no PR, Open pull request and Merge locally are
   replaced by **Archive session** (`agents.archive`, then back to the Wall) with a note saying there

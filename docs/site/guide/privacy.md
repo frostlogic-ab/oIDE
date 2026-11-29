@@ -27,8 +27,8 @@ tokens removed, and locations in oIDE's own code only.
 
 Code, prompts, agent output, file names or paths, project, repository or branch names, agent titles
 or goals, tool inputs, commit messages, artifacts, extension settings, environment values, links you
-open, custom or local extension names, and anything about your Claude account. There is no session
-or screen recording.
+open, custom or local extension names, and anything about your Claude account. The app does no
+session or screen recording.
 
 ## How it is sent
 
@@ -41,6 +41,17 @@ city. Nothing is saved on your computer to send later.
 
 Building oIDE yourself? `OIDE_UMAMI_HOST` and `OIDE_UMAMI_WEBSITE_ID` point it at your own Umami;
 an empty value builds it without telemetry.
+
+## The getoide.com website
+
+The website is separate from the app. It loads the maintainers' [Umami](https://umami.is) scripts
+from `data.frostlogic.se`: page views (page address, referrer, browser, OS, screen size and the
+country from your IP address) and session replay, which records how you move through and click on
+the pages so we can see where the site is confusing. Umami uses no cookies. Nothing from the website
+is linked to the app's telemetry or its install id. Block `data.frostlogic.se` in your browser or
+use a content blocker to opt out.
+
+## Local crash reports
 
 Local crash reports (Settings › Privacy › Save crash reports on this computer) are separate: they stay
 on your computer.

@@ -223,6 +223,28 @@ export default function ReviewScreen() {
       </>
     );
   }
+  // An artifact agent has no branch, diff, PR or merge: its changes are versions of the artifact.
+  if (agent.artifactId) {
+    const artifactId = agent.artifactId;
+    return (
+      <>
+        {breadcrumb}
+        <main className="flex-1 flex">
+          <EmptyState
+            icon="artifacts"
+            title={`${agent.title} works on an artifact`}
+            description="Its changes are versions of the artifact: compare or restore them in the artifact's History, and commit an artifact stored in the repository from its Agent panel or Wall tile."
+            className="flex-1"
+            action={
+              <Button icon="artifacts" onClick={() => navigate('artifacts', { artifactId })}>
+                Open artifact
+              </Button>
+            }
+          />
+        </main>
+      </>
+    );
+  }
 
   return (
     <>

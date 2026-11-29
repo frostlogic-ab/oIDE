@@ -117,6 +117,24 @@ export const ArtifactMeta = z.object({
 });
 export type ArtifactMeta = z.infer<typeof ArtifactMeta>;
 
+/**
+ * A repo artifact's folder in its project's git checkout (`<repo>/.oide/artifacts/<slug>`), for the
+ * Commit action of an artifact agent: `changes` counts the uncommitted files under that folder.
+ * `committable` is false for an app-data artifact, a project that is gone or not a git repository
+ * (`reason` says why, in words the user can act on).
+ */
+export const ArtifactRepoState = z.object({
+  committable: z.boolean(),
+  /** Uncommitted files (added, changed, deleted or untracked) under the artifact's folder. */
+  changes: z.number().int().nonnegative(),
+  /** The folder relative to the repository root, forward slashes (`.oide/artifacts/site`). */
+  folder: z.string().optional(),
+  /** The branch checked out in the project folder (undefined on a detached HEAD). */
+  branch: z.string().optional(),
+  reason: z.string().optional(),
+});
+export type ArtifactRepoState = z.infer<typeof ArtifactRepoState>;
+
 export const ArtifactVersion = z.object({
   version: z.number().int().positive(),
   ts: z.number(),

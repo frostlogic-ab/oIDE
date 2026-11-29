@@ -1384,6 +1384,14 @@ export class ArtifactStore {
     };
   }
 
+  /**
+   * Run `fn` under the artifact's lock, so no version is written (no snapshot, no root sync) while it
+   * runs: an artifact commit (main's `artifacts.commit`) never captures a half-written version.
+   */
+  whileLocked<T>(id: string, fn: () => Promise<T>): Promise<T> {
+    return this.withLock(id, fn);
+  }
+
   private withLock<T>(id: string, fn: () => Promise<T>): Promise<T> {
     const prev = this.locks.get(id) ?? Promise.resolve();
     const next = prev.then(fn, fn);
