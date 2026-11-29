@@ -1,0 +1,91 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import type { AgentSummary } from '../../packages/protocol/src/index.js';
+import { cleanup, makeRepo, startHarness, waitFor, type Harness } from './harness.js';
+
+/**
+ * Rename, Run again's goal lookup, question notifications, Do not disturb and the app icon badge,
+ * through the real IPC router against tools/fake-claude (plain Node, no Electron).
+ */
+
+const open: Harness[] = [];
+const dirs: string[] = [];
+afterEach(async () => {
+  while (open.length) await open.pop()!.close().catch(() => undefined);
+  cleanup(...dirs.splice(0));
+});
+
+const strategy = { kind: 'single' as const, lead: { model: 'sonnet' } };
+
+async function harness(opts: Parameters<typeof startHarness>[0] = {}): Promise<Harness> {
+  const h = await startHarness(opts);
+  open.push(h);
+  dirs.push(h.userData);
+  return h;
+}
+
+async function agent(h: Harness, id: string): Promise<AgentSummary | undefined> {
+  return (await h.call('agents.list', undefined)).find((a) => a.id === id);
+}
+
+async function spawnIdle(h: Harness, goal = 'Say hello and ask me something') {
+  const repo = makeRepo();
+  dirs.push(repo);
+  h.allowOpen(repo);
+  const project = (await h.call('projects.open', { path: repo }))!;
+  const [a] = await h.call('agents.spawn', { projectId: project.id, title: 'Say hello', goal, autoTitle: true, mode: 'acceptEdits', strategy });
+  await waitFor(async () => (await agent(h, a!.id))?.status === 'has-question', 'idle with a question');
+  return { project, agent: a! };
+}
+
+describe('agent extras (rename, goal, notifications, badge)', () => {
+  it('renames a Wall agent and an archived one; the name survives a restart; the goal is returned for Run again', async () => {
+    const h1 = await harness();
+    const { project, agent: a } = await spawnIdle(h1);
+
+    expect(await h1.fails('agents.rename', { agentId: a.id, title: '   ' })).toBe('invalid_input');
+    const renamed = await h1.call('agents.rename', { agentId: a.id, title: '  Greet\nthe user  ' });
+    expect(renamed.title).toBe('Greet the user');
+    expect((await agent(h1, a.id))?.title).toBe('Greet the user');
+    expect(await h1.call('agents.goal', { agentId: a.id })).toEqual({ projectId: project.id, goal: 'Say hello and ask me something' });
+    expect(await h1.fails('agents.goal', { agentId: 'no-such-agent' })).toBe('not_found');
+
+    await h1.call('agents.archive', { agentId: a.id });
+    const archived = await h1.call('agents.rename', { agentId: a.id, title: 'Archived greeting' });
+    expect(archived.title).toBe('Archived greeting');
+    expect(archived.archived).toBeDefined();
+    expect(h1.eventsOf('agents.archived').some((s) => s.id === a.id && s.title === 'Archived greeting')).toBe(true);
+    expect((await h1.call('agents.getArchived', { agentId: a.id })).title).toBe('Archived greeting');
+    expect((await h1.call('agents.goal', { agentId: a.id })).goal).toBe('Say hello and ask me something');
+
+    open.splice(open.indexOf(h1), 1);
+    await h1.close();
+    const h2 = await harness({ userData: h1.userData });
+    expect((await h2.call('agents.getArchived', { agentId: a.id })).title).toBe('Archived greeting');
+  });
+
+  it('notifies when an agent has a question, not while Do not disturb is on, and badges the agents that need you', async () => {
+    const badges: Array<{ count: number; flash: boolean }> = [];
+    const h = await harness({ platform: { setAttention: (count, flash) => void badges.push({ count, flash }) } });
+    const { agent: a } = await spawnIdle(h);
+    await waitFor(() => h.notifications.some((n) => n.endsWith('has a question')), 'question notification');
+    expect(h.eventsOf('notify').some((n) => n.kind === 'has-question' && n.agentId === a.id)).toBe(true);
+    expect(badges.at(-1)).toEqual({ count: 1, flash: true });
+
+    // Badge off clears it at once.
+    await h.call('settings.update', { patch: { agents: { notifications: { badge: false } } } });
+    await waitFor(() => badges.at(-1)?.count === 0, 'badge cleared');
+    await h.call('settings.update', { patch: { agents: { notifications: { badge: true, snoozedUntil: Date.now() + 60 * 60_000 } } } });
+
+    const before = h.notifications.length;
+    const toastsBefore = h.eventsOf('notify').filter((n) => n.kind === 'has-question').length;
+    await h.call('agents.send', { agentId: a.id, message: { kind: 'text', text: 'again please' } });
+    // The fake answers fast: wait for the second question's toast rather than for "running".
+    await waitFor(() => h.eventsOf('notify').filter((n) => n.kind === 'has-question').length > toastsBefore, 'in-app toast still sent');
+    expect(h.notifications.length).toBe(before);
+    expect(badges.at(-1)).toEqual({ count: 1, flash: false });
+
+    // Archiving the agent takes it off the badge.
+    await h.call('agents.archive', { agentId: a.id });
+    await waitFor(() => badges.at(-1)?.count === 0, 'badge cleared after archive');
+  });
+});
