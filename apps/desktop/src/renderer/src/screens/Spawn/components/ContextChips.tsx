@@ -30,8 +30,9 @@ export function ContextChips({ value, onChange, projectId, attachments }: { valu
   const add = (c: ContextChip) => {
     if (!value.some((v) => chipKey(v) === chipKey(c))) onChange([...value, c]);
     setAdding(false);
+    triggerRef.current?.focus();
   };
-  // Closing the panel from inside it would drop focus to <body>; send it back to the trigger.
+  // Closing the panel from inside it (Add, Cancel, Esc) would drop focus to <body>; send it back to the trigger.
   const cancelAdding = () => {
     setAdding(false);
     triggerRef.current?.focus();
@@ -98,6 +99,13 @@ function AddContext({ projectId, onAdd, onCancel }: { projectId: string; onAdd: 
   const [text, setText] = useState('');
   const [error, setError] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const groupRef = useRef<HTMLDivElement>(null);
+
+  // Opening the panel moves focus into it (to the selected kind), so the keyboard is not left on
+  // the trigger and Esc closes the panel, not the whole Spawn dialog.
+  useEffect(() => {
+    groupRef.current?.querySelector<HTMLElement>('[role="radio"][aria-checked="true"]')?.focus();
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -142,6 +150,7 @@ function AddContext({ projectId, onAdd, onCancel }: { projectId: string; onAdd: 
 
   return (
     <div
+      ref={groupRef}
       className="flex flex-col gap-2.5 p-3 rounded-lg border border-line-2 bg-panel"
       role="group"
       aria-label="Add context"
@@ -181,7 +190,10 @@ function AddContext({ projectId, onAdd, onCancel }: { projectId: string; onAdd: 
           {kind === 'artifact' ? 'Artifact' : kind === 'file' ? 'File path in the project' : 'URL'}
         </label>
         {kind === 'artifact' ? (
-          <select id={id} value={artifactId} onChange={(e) => setArtifactId(e.target.value)} className={fieldClass(34, 'chrome', Boolean(error), 'flex-1')} disabled={!artifacts.length}>
+          <select id={id} value={artifactId} onChange={(e) => {
+              setArtifactId(e.target.value);
+              setError(null);
+            }} className={fieldClass(34, 'chrome', Boolean(error), 'flex-1')} disabled={!artifacts.length}>
             {!artifacts.length && <option value="">No artifacts in this project</option>}
             {artifacts.map((a) => (
               <option key={a.id} value={a.id}>
@@ -195,7 +207,11 @@ function AddContext({ projectId, onAdd, onCancel }: { projectId: string; onAdd: 
             ref={inputRef}
             type={kind === 'url' ? 'url' : 'text'}
             value={text}
-            onChange={(e) => setText(e.target.value)}
+            onChange={(e) => {
+              setText(e.target.value);
+              // The error was about the old text; it goes as soon as the user fixes it.
+              setError(null);
+            }}
             placeholder={kind === 'file' ? 'src/shell/StatusBar.tsx' : 'https://…'}
             aria-invalid={error ? true : undefined}
             className={fieldClass(34, 'chrome', Boolean(error), kind === 'file' ? 'flex-1 font-mono text-[12.5px]!' : 'flex-1')}
