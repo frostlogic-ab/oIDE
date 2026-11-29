@@ -479,7 +479,9 @@ function ProjectTree({
           className="flex-1 min-w-0 h-full flex items-center gap-0.5 border-0 bg-transparent text-ink text-[11px] font-bold uppercase tracking-[0.04em] px-0.5 text-left whitespace-nowrap cursor-pointer disabled:cursor-default"
         >
           <Icon name="chevron-right" size={14} className={`shrink-0 text-ink-3 transition-transform duration-100 ${open ? 'rotate-90' : ''}`} />
-          <span className="truncate">{p.name}</span>
+          <span className="truncate" title={p.name}>
+            {p.name}
+          </span>
           {agentCount > 0 && (
             <span className="font-normal text-ink-3 text-[11px]" title={`${agentCount} agent ${agentCount === 1 ? 'worktree' : 'worktrees'}`}>
               {agentCount}
@@ -489,6 +491,8 @@ function ProjectTree({
         </button>
         <select
           aria-label={`Branch or worktree shown for ${p.name}`}
+          // 96px wide: a long branch name is cut off; the tooltip has it whole.
+          title={options.find((o) => o.root === root)?.label}
           value={root}
           onChange={(e) => s.setCheckout(p.id, e.target.value)}
           className="font-mono h-5 w-24 flex-[0_0_96px] px-1 rounded-sm border border-line-3 bg-card text-ink-2 text-[10.5px]"

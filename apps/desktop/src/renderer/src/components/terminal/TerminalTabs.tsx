@@ -114,7 +114,7 @@ export function TerminalTabs({ group, label, newCwd, newContext, autoStart, visi
             );
           })}
         </div>
-        <IconButton ref={newButtonRef} icon="plus" aria-label="New terminal" title={newCwd ? `New terminal in ${newCwd}` : 'New terminal'} disabled={!newCwd} onClick={openNew} />
+        <IconButton ref={newButtonRef} icon="plus" aria-label="New terminal" title={newCwd ? `New terminal in ${newCwd}` : 'No folder to open a terminal in yet'} disabled={!newCwd} onClick={openNew} />
         {onHide && <IconButton icon="chevron-down" aria-label="Hide the terminal panel" title="Hide the terminal panel (terminals keep running)" onClick={onHide} />}
       </div>
       <div id={`term-panel-${group}`} role="tabpanel" aria-labelledby={active ? `term-tab-${active.key}` : undefined} className="flex-1 min-h-0 flex flex-col">
