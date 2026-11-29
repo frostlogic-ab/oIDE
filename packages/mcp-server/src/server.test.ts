@@ -8,7 +8,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import type { ArtifactMeta, ArtifactUse, CheckResult, PermissionRequest } from '@oide/protocol';
 import { applyTextEdits, OideMcpServer } from './server.js';
-import type { AgentToolHandlers, ArtifactsBackend } from './types.js';
+import type { AgentsBackend, AgentToolHandlers, ArtifactsBackend, StartAgentRequest } from './types.js';
 import { suggestRule, summarizeTool } from './rules.js';
 
 const servers: OideMcpServer[] = [];
@@ -474,5 +474,68 @@ describe('board tools (ADR 0022)', () => {
     const names = (await client.listTools()).tools.map((t) => t.name);
     // The in-memory backend has no board methods: the tools are not offered.
     expect(names).not.toContain('board_update');
+  });
+});
+
+describe('agent tools (ADR 0026)', () => {
+  async function withAgents(canStart: (agentId: string) => boolean, retrievalAgent?: string) {
+    const calls: Array<{ agentId: string; projectId?: string; request: StartAgentRequest }> = [];
+    const agents: AgentsBackend = {
+      canStart,
+      start: async (ctx, request) => {
+        calls.push({ agentId: ctx.agentId, ...(ctx.projectId ? { projectId: ctx.projectId } : {}), request });
+        if (request.goal === 'refuse me') throw new Error('You already have 8 agents on the Wall.');
+        return { id: 'agt-child', title: request.title ?? 'Child', status: 'queued', mode: request.mode ?? 'default' };
+      },
+      list: (ctx) => [{ id: 'agt-child', title: `child of ${ctx.agentId}`, status: 'running', mode: 'default' }],
+    };
+    const appDataDir = mkdtempSync(join(tmpdir(), 'oide-mcp-'));
+    const server = new OideMcpServer({ appDataDir, agents, ...(retrievalAgent ? { artifacts: { ...memoryArtifacts(), isRetrievalAgent: (id: string) => id === retrievalAgent } } : {}) });
+    servers.push(server);
+    await server.start();
+    return { server, calls };
+  }
+
+  it('agents_start passes a validated request with the caller and its project to main', async () => {
+    const { server, calls } = await withAgents(() => true);
+    const reg = await server.registerAgent('agent-1', recorder().handlers, {}, { projectId: 'p1' });
+    const client = await connect(reg.url, reg.secret);
+    expect((await client.listTools()).tools.map((t) => t.name)).toEqual(expect.arrayContaining(['agents_start', 'agents_list']));
+    const out = JSON.parse(textOf(await client.callTool({ name: 'agents_start', arguments: { goal: '  Fix the login test  ', title: 'Fix login', mode: 'acceptEdits', card: { boardId: 'b1', cardId: 'c1' } } })));
+    expect(out).toMatchObject({ ok: true, id: 'agt-child', title: 'Fix login', status: 'queued' });
+    expect(out.next).toMatch(/Max running/);
+    expect(calls).toEqual([{ agentId: 'agent-1', projectId: 'p1', request: { goal: 'Fix the login test', title: 'Fix login', mode: 'acceptEdits', card: { boardId: 'b1', cardId: 'c1' } } }]);
+    // Bypass, custom model slots, empty goals and unknown bases never reach main.
+    for (const bad of [{ goal: 'x', mode: 'bypassPermissions' }, { goal: 'x', model: 'custom:abc' }, { goal: '   ' }, { goal: 'x', base: 'feature' }, {}]) {
+      expect((await client.callTool({ name: 'agents_start', arguments: bad })).isError, JSON.stringify(bad)).toBe(true);
+    }
+    expect(calls).toHaveLength(1);
+    const refused = await client.callTool({ name: 'agents_start', arguments: { goal: 'refuse me' } });
+    expect(refused.isError).toBe(true);
+    expect(textOf(refused)).toMatch(/already have 8 agents/);
+    expect(JSON.parse(textOf(await client.callTool({ name: 'agents_list', arguments: {} })))).toEqual({ agents: [{ id: 'agt-child', title: 'child of agent-1', status: 'running', mode: 'default' }] });
+    await client.close();
+  });
+
+  it('are not offered (and refused) when main says no, to retrieval agents, or without a backend', async () => {
+    const { server, calls } = await withAgents((id) => id !== 'agent-nested', 'agent-r');
+    for (const id of ['agent-nested', 'agent-r']) {
+      const reg = await server.registerAgent(id, recorder().handlers);
+      const client = await connect(reg.url, reg.secret);
+      expect((await client.listTools()).tools.map((t) => t.name)).not.toContain('agents_start');
+      const r = await client.callTool({ name: 'agents_start', arguments: { goal: 'x' } });
+      expect(r.isError).toBe(true);
+      await client.close();
+    }
+    expect(calls).toEqual([]);
+    const { reg } = await setup();
+    const client = await connect(reg.url, reg.secret);
+    expect((await client.listTools()).tools.map((t) => t.name)).not.toContain('agents_list');
+    await client.close();
+  });
+
+  it('summarizes the permission prompt with the new agent title or goal', () => {
+    expect(summarizeTool('mcp__oide__agents_start', { goal: 'Fix the login test', title: 'Fix login' })).toBe('Start an agent: Fix login');
+    expect(summarizeTool('mcp__oide__agents_start', { goal: 'Fix the\nlogin test' })).toBe('Start an agent: Fix the login test');
   });
 });

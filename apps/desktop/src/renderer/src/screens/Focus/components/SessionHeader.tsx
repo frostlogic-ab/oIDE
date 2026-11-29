@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import type { AgentSummary, PermissionMode, SubagentInfo } from '@oide/protocol';
 import { Badge, Button, ContextRing, ContextRingButton, Icon, IconButton, Menu, type MenuItem, Tooltip, contextFraction, contextPercent, contextTooltip, modelFamily, subagentStatusMeta } from '@oide/ui';
+import { useAgents } from '../../../stores/agents';
 import { ARCHIVE_REASON_LABEL, formatEnded } from '../../../stores/archive';
 import { canArchive } from '../../Wall/logic';
 import { PrLink } from '../../../components/PrLink';
@@ -199,6 +200,16 @@ function MoreMenu({ agent, onCopyTranscript, onWorktreeAction }: { agent: AgentS
   );
 }
 
+/** "started by <agent>" for an agent another agent started (ADR 0026); the id when that one is gone. */
+function StartedBy({ id }: { id: string }) {
+  const title = useAgents((s) => s.byId[id]?.title);
+  return (
+    <span className="truncate min-w-[3ch]" title={`Started by the agent ${title ?? id}`}>
+      started by {title ?? 'another agent'}
+    </span>
+  );
+}
+
 export function LeadHeader({ agent, project, now, warnAt, dangerAt, modeShortcut, modes, onSetMode, onCompact, onRawTerminal, onPause, onResume, onStop, onArchive, onUnarchive, onDelete, onRename, onRunAgain, onCopyTranscript, onWorktreeAction }: LeadHeaderProps) {
   const worktree = agent.branch ? agent.branch.split('/').pop() : undefined;
   const resumeBlocked = RESUMABLE.has(agent.status) ? agent.resumeBlocked : undefined;
@@ -222,6 +233,12 @@ export function LeadHeader({ agent, project, now, warnAt, dangerAt, modeShortcut
                 {worktree}
               </span>
             </>
+          )}
+          {agent.startedBy && (
+            <span className="contents @max-[700px]:hidden">
+              {SEP}
+              <StartedBy id={agent.startedBy} />
+            </span>
           )}
           {SEP}
           <ModeMenu current={agent.mode} modes={modes} shortcut={modeShortcut} onSetMode={onSetMode} />

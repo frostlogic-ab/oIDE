@@ -384,6 +384,18 @@ export const TELEMETRY_EVENTS = {
       other_account: z.boolean().optional(),
     }),
   }),
+  agent_started_by_agent: def({
+    from: 'main',
+    question:
+      'Do agents start other agents (ADR 0026), from which kind of agent, in which mode, linked to a board card, and how often is it refused and why?',
+    props: z.object({
+      /** The kind of agent that asked: an artifact agent of a board, of another artifact, or a worktree/folder agent. */
+      by: z.enum(['board', 'artifact', 'agent']),
+      outcome: z.enum(['started', 'off', 'nested', 'limit', 'refused']),
+      mode: PermissionMode.optional(),
+      card: z.boolean(),
+    }),
+  }),
   agent_titled: def({
     from: 'main',
     question: 'Do agents asked to name their task do so, and how soon after they start?',

@@ -269,6 +269,7 @@ export class Supervisor {
         workIn: s.workIn,
         ...(attemptGroup ? { attemptGroup } : {}),
         ...(s.artifactId ? { artifactId: s.artifactId } : {}),
+        ...(s.startedBy ? { startedBy: s.startedBy } : {}),
         ...(s.strategy.lead.effort ? { effort: s.strategy.lead.effort } : {}),
       });
       const rec = this.newRecord(s, summary, 0, false);

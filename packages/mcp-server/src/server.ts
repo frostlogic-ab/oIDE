@@ -6,7 +6,7 @@ import { isAbsolute, join } from 'node:path';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { CallToolRequestSchema, ListResourcesRequestSchema, ListToolsRequestSchema, ReadResourceRequestSchema } from '@modelcontextprotocol/sdk/types.js';
-import { AgentArtifactFileInput, ARTIFACT_LIMITS, ArtifactKind, ArtifactPath, boardForAgent, BoardOps, PermissionAnswer, type ArtifactMeta, type ArtifactUse, type CheckResult, type PermissionRequest } from '@oide/protocol';
+import { AGENT_START_LIMITS, AgentArtifactFileInput, ARTIFACT_LIMITS, ArtifactKind, ArtifactPath, boardForAgent, BoardOps, PermissionAnswer, type ArtifactMeta, type ArtifactUse, type CheckResult, type PermissionRequest } from '@oide/protocol';
 import { z } from 'zod';
 import { AGENT_SECRET_ENV, LAUNCHER_FILE, LAUNCHER_SOURCE, expandPlaceholders, placeholders } from './launcher.js';
 import { suggestRule, summarizeTool } from './rules.js';
@@ -111,6 +111,18 @@ const CreateInput = z
   .refine((c) => c.content !== undefined || !!c.files?.length || c.kind === 'board', 'Give content or files');
 const BoardReadInput = z.object({ id: z.string().min(1), cardId: z.string().min(1).max(64).optional(), column: z.string().min(1).max(200).optional() });
 const BoardUpdateInput = z.object({ id: z.string().min(1), ops: BoardOps });
+/** `agents_start` (ADR 0026). `custom:` model slots are Settings-only: an agent names a Claude model. */
+const StartAgentInput = z.object({
+  goal: z.string().trim().min(1).max(AGENT_START_LIMITS.goal),
+  title: z.string().trim().min(1).max(200).optional(),
+  mode: z.enum(['default', 'acceptEdits', 'plan', 'auto']).optional(),
+  model: z
+    .string()
+    .regex(/^[A-Za-z0-9][A-Za-z0-9._[\]-]{0,99}$/, 'Give a Claude model alias (opus, sonnet, haiku) or a model id')
+    .optional(),
+  base: z.enum(['main', 'mine']).optional(),
+  card: z.object({ boardId: z.string().min(1).max(128), cardId: z.string().min(1).max(64) }).optional(),
+});
 const AddFilesInput = z.object({ id: z.string().min(1), files: FileInputs.min(1) });
 const FinishInput = z.object({
   id: z.string().min(1),
@@ -297,6 +309,35 @@ const TOOLS = {
       },
       required: ['id', 'ops'],
     },
+  },
+  agents_start: {
+    name: 'agents_start',
+    description:
+      "Start a new oIDE agent in this project, when the user asks you to hand work to other agents. It is an ordinary oIDE agent (the user's own Claude Code CLI) in its own new git worktree: it waits behind the user's Max running limit, asks the user for permissions, and submits its work for review on the Wall. `goal` is its first message: the whole task, self-contained (it sees nothing of your conversation). Optional: `title`; `mode` (default, acceptEdits, plan or auto; never more permissive than yours; else the project's default); `model` (a Claude model alias or id; else the project's default); `base` (main: from the project's default branch, the default; mine: from your own branch); `card` { boardId, cardId } links it to a kanban card. Agents you started cannot start agents themselves.",
+    inputSchema: {
+      type: 'object',
+      properties: {
+        goal: { type: 'string', description: "The new agent's task, self-contained." },
+        title: { type: 'string', description: 'A short title for its tile (3 to 8 words). Left out: the agent names the task itself.' },
+        mode: { type: 'string', enum: ['default', 'acceptEdits', 'plan', 'auto'] },
+        model: { type: 'string', description: 'A Claude model alias (opus, sonnet, haiku) or model id.' },
+        base: { type: 'string', enum: ['main', 'mine'] },
+        card: {
+          type: 'object',
+          description: 'Link the agent to this card of an oIDE kanban board.',
+          properties: { boardId: { type: 'string' }, cardId: { type: 'string' } },
+          required: ['boardId', 'cardId'],
+        },
+      },
+      required: ['goal'],
+    },
+  },
+  agents_list: {
+    name: 'agents_list',
+    description:
+      'List the oIDE agents you started with agents_start that are still on the Wall: id, title, status (queued, running, needs-permission, has-question, ready-for-review, error, done, ...), branch, the last thing each said, and its review summary once it submitted. The user answers their questions and permissions; you cannot.',
+    inputSchema: { type: 'object', properties: {} },
+    annotations: { readOnlyHint: true },
   },
   artifact_retrieval_add_files: {
     name: 'artifact_retrieval_add_files',
@@ -624,6 +665,7 @@ export class OideMcpServer {
         ...(backend ? [TOOLS.artifacts_list, TOOLS.artifacts_read, TOOLS.artifacts_write, TOOLS.artifacts_create] : []),
         ...(backend?.readBoard && backend.updateBoard ? [TOOLS.board_read, TOOLS.board_update] : []),
         ...(backend?.retrievalAddFiles && backend.isRetrievalAgent?.(agent.agentId) ? [TOOLS.artifact_retrieval_add_files, TOOLS.artifact_retrieval_finish] : []),
+        ...(this.agentToolsFor(agent) ? [TOOLS.agents_start, TOOLS.agents_list] : []),
       ],
     }));
     server.setRequestHandler(CallToolRequestSchema, async (req) => {
@@ -655,6 +697,10 @@ export class OideMcpServer {
           case 'board_update':
             if (!backend?.readBoard || !backend.updateBoard) return text('Boards are not available', true);
             return await this.boardTool(agent, req.params.name, args);
+          case 'agents_start':
+          case 'agents_list':
+            if (!this.agentToolsFor(agent)) return text('Starting agents is not available to you: it is off in Settings › Agents, or you were started by another agent. Tell the user instead.', true);
+            return await this.agentsTool(agent, req.params.name, args);
           case 'artifact_retrieval_add_files':
           case 'artifact_retrieval_finish':
             if (!backend?.retrievalAddFiles || !backend.retrievalFinish) return text('Artifact retrieval is not available', true);
@@ -809,6 +855,38 @@ export class OideMcpServer {
     const out = await backend.updateBoard!(ctx, r.data.id, r.data.ops);
     this.logUse(agent, r.data.id, 'write');
     return text(JSON.stringify({ ok: true, id: out.meta.id, version: out.meta.version, results: out.results }));
+  }
+
+  /** `agents_start` / `agents_list` are offered when main says this agent may start agents (ADR 0026). */
+  private agentToolsFor(agent: AgentEntry): boolean {
+    const b = this.opts.agents;
+    if (!b) return false;
+    // A retrieval agent does one job; it never starts agents.
+    if (this.opts.artifacts?.isRetrievalAgent?.(agent.agentId)) return false;
+    try {
+      return b.canStart(agent.agentId);
+    } catch (err) {
+      this.opts.log?.('agents.canStart threw', err);
+      return false;
+    }
+  }
+
+  private async agentsTool(agent: AgentEntry, name: string, args: unknown): Promise<ToolResult> {
+    const backend = this.opts.agents!;
+    const ctx = this.ctx(agent);
+    if (name === 'agents_list') return text(JSON.stringify({ agents: backend.list(ctx) }));
+    const r = StartAgentInput.safeParse(args);
+    if (!r.success) return text(`Invalid input: ${r.error.message}`, true);
+    const { goal, title, mode, model, base, card } = r.data;
+    const out = await backend.start(ctx, { goal, ...(title ? { title } : {}), ...(mode ? { mode } : {}), ...(model ? { model } : {}), ...(base ? { base } : {}), ...(card ? { card } : {}) });
+    const unlinked = out.linkedCard === false ? ' It started, but oIDE could not link it to the card.' : '';
+    return text(
+      JSON.stringify({
+        ok: true,
+        ...out,
+        next: `It is on the user's Wall and starts as soon as a Max running slot is free.${unlinked} Check on it with agents_list; do not do its task yourself.`,
+      }),
+    );
   }
 
   /** The two tools of an artifact retrieval (ADR 0014); main refuses any agent but the retrieval's own. */

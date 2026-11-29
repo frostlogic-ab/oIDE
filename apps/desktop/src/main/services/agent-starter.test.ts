@@ -1,0 +1,126 @@
+import { describe, expect, it } from 'vitest';
+import { AGENT_START_LIMITS, type AgentSpec, type AgentSpecInput, type AgentSummary, type PermissionMode } from '@oide/protocol';
+import { AgentStarterService, titleFromGoal, type AgentStarterDeps } from './agent-starter.js';
+
+const STRATEGY = { kind: 'single', lead: { model: 'opus' } } as const;
+
+function summary(id: string, extra: Partial<AgentSummary> = {}): AgentSummary {
+  return { id, projectId: 'p1', title: id, status: 'running', mode: 'default', model: 'opus', activity: [], contextUsed: 0, contextWindow: 200_000, usage: { input: 0, output: 0, cacheRead: 0, cacheCreation: 0 }, subagents: [], todos: [], backgroundTasks: 0, createdAt: 1, updatedAt: 1, ...extra } as AgentSummary;
+}
+
+function harness(opts: { mode?: PermissionMode; defaultMode?: PermissionMode; spec?: Partial<AgentSpec>; branch?: string; on?: boolean; kind?: 'board' | 'design' } = {}) {
+  const live: AgentSummary[] = [summary('caller', { mode: opts.mode ?? 'default', ...(opts.branch ? { branch: opts.branch } : {}) })];
+  const specs: Record<string, AgentSpec> = {
+    caller: { projectId: 'p1', title: 'caller', goal: 'g', context: [], workIn: 'worktree-from-main', mode: opts.mode ?? 'default', strategy: STRATEGY, techniques: [], extensions: [], attempts: 1, ...opts.spec } as AgentSpec,
+  };
+  const spawned: AgentSpecInput[] = [];
+  const events: Array<{ name: string; props: unknown }> = [];
+  const links: string[] = [];
+  let n = 0;
+  const deps: AgentStarterDeps = {
+    settings: () => ({ agents: { agentsCanStartAgents: opts.on ?? true } }) as never,
+    agent: (id) => live.find((a) => a.id === id),
+    spec: (id) => specs[id],
+    agents: () => live,
+    spawn: async (spec) => {
+      spawned.push(spec);
+      const s = summary(`child-${++n}`, { status: 'queued', mode: spec.mode!, title: spec.title, ...(spec.startedBy ? { startedBy: spec.startedBy } : {}), createdAt: n });
+      live.push(s);
+      return [s];
+    },
+    hasProject: (id) => id === 'p1',
+    defaults: async () => ({ mode: opts.defaultMode ?? 'acceptEdits', strategy: STRATEGY }),
+    artifactKind: () => opts.kind,
+    cards: {
+      check: async (_c, boardId, cardId) => {
+        if (cardId !== 'card-1') throw new Error(`Card ${cardId} is not on that board.`);
+        links.push(`check:${boardId}`);
+      },
+      link: async (_c, boardId, cardId, agentId) => void links.push(`${boardId}/${cardId}->${agentId}`),
+    },
+    track: (name, props) => void events.push({ name, props }),
+  };
+  return { svc: new AgentStarterService(deps), spawned, events, links, live, specs };
+}
+
+const CTX = { agentId: 'caller', projectId: 'p1' };
+
+describe('AgentStarterService (ADR 0026)', () => {
+  it('starts an ordinary worktree agent in the caller project, marked as started by it', async () => {
+    const h = harness({ spec: { accountId: 'acc-abcdef' } });
+    const out = await h.svc.start(CTX, { goal: 'Fix the login test\nmore detail' });
+    expect(out).toMatchObject({ id: 'child-1', status: 'queued', title: 'Fix the login test' });
+    expect(h.spawned[0]).toMatchObject({ projectId: 'p1', goal: 'Fix the login test\nmore detail', autoTitle: true, workIn: 'worktree-from-main', startedBy: 'caller', accountId: 'acc-abcdef', strategy: STRATEGY, context: [], techniques: [], extensions: [] });
+    // The project default (acceptEdits) is looser than the caller (default): capped to the caller's mode.
+    expect(h.spawned[0]!.mode).toBe('default');
+    expect(h.spawned[0]!.artifactId).toBeUndefined();
+    expect(h.events).toEqual([{ name: 'agent_started_by_agent', props: { by: 'agent', outcome: 'started', mode: 'default', card: false } }]);
+    expect(h.svc.list(CTX).map((a) => a.id)).toEqual(['child-1']);
+  });
+
+  it('uses a given title, model and mode, and never more permissive than the caller or Bypass', async () => {
+    const h = harness({ mode: 'bypassPermissions', defaultMode: 'bypassPermissions' });
+    await h.svc.start(CTX, { goal: 'x', title: 'Do x', model: 'sonnet', mode: 'auto' });
+    expect(h.spawned[0]).toMatchObject({ title: 'Do x', mode: 'auto', strategy: { kind: 'single', lead: { model: 'sonnet' } } });
+    expect(h.spawned[0]!.autoTitle).toBeUndefined();
+    await h.svc.start(CTX, { goal: 'y' });
+    expect(h.spawned[1]!.mode).toBe('auto');
+    const strict = harness({ mode: 'plan' });
+    await expect(strict.svc.start(CTX, { goal: 'x', mode: 'default' })).rejects.toThrow(/plan mode or a stricter one/);
+    await strict.svc.start(CTX, { goal: 'x' });
+    expect(strict.spawned[0]!.mode).toBe('plan');
+  });
+
+  it('refuses when the setting is off, for an agent started by an agent, and over the live limit', async () => {
+    const off = harness({ on: false });
+    expect(off.svc.canStart('caller')).toBe(false);
+    await expect(off.svc.start(CTX, { goal: 'x' })).rejects.toThrow(/off in Settings/);
+    const nested = harness({ spec: { startedBy: 'grandparent' } });
+    expect(nested.svc.canStart('caller')).toBe(false);
+    await expect(nested.svc.start(CTX, { goal: 'x' })).rejects.toThrow(/started by another agent/);
+    const h = harness();
+    for (let i = 0; i < AGENT_START_LIMITS.live; i++) await h.svc.start(CTX, { goal: `task ${i}` });
+    await expect(h.svc.start(CTX, { goal: 'one more' })).rejects.toThrow(/at most 8 at once/);
+    // Archived children free their slot.
+    h.live[1] = { ...h.live[1]!, archived: { reason: 'completed', at: 1 } as never };
+    await expect(h.svc.start(CTX, { goal: 'one more' })).resolves.toMatchObject({ id: `child-${AGENT_START_LIMITS.live + 1}` });
+    expect(off.events[0]).toEqual({ name: 'agent_started_by_agent', props: { by: 'agent', outcome: 'off', card: false } });
+    expect(nested.events[0]!.props).toMatchObject({ outcome: 'nested' });
+    expect(h.events.at(-2)!.props).toMatchObject({ outcome: 'limit' });
+    expect(off.spawned).toEqual([]);
+    expect(nested.spawned).toEqual([]);
+  });
+
+  it('stays in the caller project: a foreign or removed project is refused', async () => {
+    const h = harness();
+    await expect(h.svc.start({ agentId: 'caller', projectId: 'p2' }, { goal: 'x' })).rejects.toThrow(/project/);
+    h.live[0] = { ...h.live[0]!, projectId: 'gone' };
+    await expect(h.svc.start({ agentId: 'caller' }, { goal: 'x' })).rejects.toThrow(/project/);
+    await expect(h.svc.start({ agentId: 'nobody' }, { goal: 'x' })).rejects.toThrow(/does not know/);
+    expect(h.spawned).toEqual([]);
+  });
+
+  it('base mine starts from the caller branch, and only for a worktree agent with one', async () => {
+    const h = harness({ branch: 'oide/login' });
+    await h.svc.start(CTX, { goal: 'x', base: 'mine' });
+    expect(h.spawned[0]).toMatchObject({ workIn: 'worktree-from-main', baseRef: 'oide/login' });
+    const art = harness({ spec: { workIn: 'artifact-folder', artifactId: 'art-1' } });
+    await expect(art.svc.start(CTX, { goal: 'x', base: 'mine' })).rejects.toThrow(/branch of your own/);
+  });
+
+  it('a board agent links the new agent to a card it may see; a bad card stops the start', async () => {
+    const h = harness({ spec: { workIn: 'artifact-folder', artifactId: 'board-1' }, kind: 'board' });
+    const out = await h.svc.start(CTX, { goal: 'x', card: { boardId: 'board-1', cardId: 'card-1' } });
+    expect(out.linkedCard).toBe(true);
+    expect(h.links).toEqual(['check:board-1', 'board-1/card-1->child-1']);
+    expect(h.events[0]!.props).toEqual({ by: 'board', outcome: 'started', mode: 'default', card: true });
+    await expect(h.svc.start(CTX, { goal: 'x', card: { boardId: 'board-1', cardId: 'nope' } })).rejects.toThrow(/not on that board/);
+    expect(h.spawned).toHaveLength(1);
+  });
+
+  it('titleFromGoal takes the first non-empty line, cut to 60 characters', () => {
+    expect(titleFromGoal('\n\n  Fix   the test  \nrest')).toBe('Fix the test');
+    expect([...titleFromGoal('a'.repeat(100))]).toHaveLength(60);
+    expect(titleFromGoal('   ')).toBe('Agent task');
+  });
+});

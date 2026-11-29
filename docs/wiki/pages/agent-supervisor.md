@@ -196,3 +196,31 @@ existing component that is a symlink or junction (dangling ones included) or a f
 one hard link fails closed, as do UNC paths and `..` escapes, and the part below the worktree must
 not name a protected path. This matters because the saved rule for edits is the bare tool name (`Edit`).
 
+## Agents started by agents
+
+[ADR 0026](../../adr/0026-agents-start-agents.md). An agent can start agents with the oIDE MCP tool
+`agents_start` ([mcp-server](mcp-server.md)); main's `AgentStarterService` (`apps/desktop/src/main/services/agent-starter.ts`)
+turns the request into an ordinary `AgentSpec` and calls `AgentsService.spawn(spec, { byAgent: true })`:
+
+- Only when Settings › Agents › "Agents can start agents" (`agents.agentsCanStartAgents`, default on) is
+  on, read on every call, and only one level: the spec carries `startedBy` (the caller's id, also on
+  `AgentSummary.startedBy`), and an agent with `startedBy` cannot start agents. `agents.spawn` from the
+  renderer refuses a spec with `startedBy` (`forbidden`).
+- The caller's project, `workIn: 'worktree-from-main'` (with `baseRef` = the caller's branch for
+  `base: 'mine'`), the caller's `accountId` (so the same Max running pool), the project's default model
+  strategy unless `model` is given, no techniques, extensions or context chips. A title is used as given;
+  without one the first line of the goal is a stand-in (`autoTitle`, the agent names itself).
+- Mode: never looser than the caller's current mode (plan < default < acceptEdits < auto); a caller in
+  Bypass counts as auto; never Bypass. Without `mode`: the project default, capped to that.
+- At most `AGENT_START_LIMITS.live` (8) agents started by one agent on the Wall at once (archived ones
+  free their slot).
+- `card {boardId, cardId}`: checked first (the board visible to the caller as for `board_read`, the card
+  on it, an artifact agent only its own board), then linked after the spawn with `link_agent` (author
+  `agent:<caller>`); a failed link still returns the agent with `linkedCard: false`.
+- The contract (`startAgentsContract` in `args.ts`, in `oideContract`, `artifactContract` and the board
+  contract) is added only when the tools are offered; a board agent is also told to pass `card`.
+  `mcp__oide__agents_list` is pre-allowed; `agents_start` asks like any tool.
+- Telemetry `agent_started_by_agent` ([telemetry](telemetry.md)).
+
+Tests: `apps/desktop/src/main/services/agent-starter.test.ts`, `test/integration/agents-start-agents.test.ts`,
+`packages/mcp-server/src/server.test.ts` (agent tools), `packages/agent-core/src/args.test.ts`.

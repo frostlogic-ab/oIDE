@@ -142,6 +142,7 @@ export interface NewSummaryInput {
   sessionId?: string;
   workIn?: WorkIn;
   artifactId?: string;
+  startedBy?: string;
   effort?: Effort;
   now?: number;
 }
@@ -159,6 +160,7 @@ export function createSummary(input: NewSummaryInput): AgentSummary {
     ...(input.attemptGroup ? { attemptGroup: input.attemptGroup } : {}),
     ...(input.workIn ? { workIn: input.workIn } : {}),
     ...(input.artifactId ? { artifactId: input.artifactId } : {}),
+    ...(input.startedBy ? { startedBy: input.startedBy } : {}),
     ...(input.effort ? { effort: input.effort } : {}),
     activity: [],
     contextUsed: 0,

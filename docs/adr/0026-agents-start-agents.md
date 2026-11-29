@@ -1,0 +1,45 @@
+# ADR 0026: Agents can start other agents (one level, on request)
+
+- Status: accepted
+- Date: 2026-11-29
+- Departs from: the build brief, where only the user starts agents (Spawn, a board card, an artifact's
+  open view); ADR 0022, where only the user links agents to board cards
+
+## Context
+People asked for an agent, in particular an artifact agent of a kanban board, to hand work to other
+agents: "start an agent for each ticket in To do". Until now only the user could start agents, so the
+board agent could only describe the work, and the user had to copy every ticket into Spawn.
+
+Starting agents is costly (plan usage, worktrees, the user's attention) and a prompt-injected agent
+(SEC-26: artifact and card text is untrusted) must not be able to start a swarm, escape its project, or
+gain a looser permission mode than the user gave it.
+
+## Decision
+- Two oIDE MCP tools, `agents_start` and `agents_list`, offered when Settings › Agents › "Agents can
+  start agents" (`agents.agentsCanStartAgents`, on by default) is on and the agent was not itself started
+  by an agent. Never to a retrieval agent. The contract tells the agent to start agents only when the
+  user asks.
+- A started agent is an ordinary oIDE agent: the user's own `claude` CLI, a new git worktree of the
+  caller's project (from the default branch, or the caller's branch with `base: 'mine'`), queued
+  behind Max running on the caller's Claude Code account (ADR 0024), asking the user for permissions,
+  on the Wall, submitting for review. Main (`AgentStarterService`) decides every field; the agent
+  gives only `goal`, `title?`, `mode?`, `model?`, `base?`, `card?`.
+- Limits, all in main and checked on every call: the caller's own project only; at most
+  `AGENT_START_LIMITS.live` (8) of its agents on the Wall at once; a mode no looser than the caller's
+  current one (plan < default < acceptEdits < auto) and never Bypass; one level (the spec's
+  `startedBy` is set, and an agent with `startedBy` cannot start agents). `agents.spawn` from the
+  renderer refuses a spec with `startedBy`.
+- `card: {boardId, cardId}` links the new agent to a card (the same `link_agent` operation a Start from
+  a card makes), only on a board the caller may see (SEC-26), and for an artifact agent only its own
+  board. `board_update` still refuses `link_agent` from agents.
+- `agents_start` is not pre-allowed: in Manual mode the user sees a permission prompt ("Start an
+  agent: <title>"); `agents_list` is read-only and pre-allowed.
+- Focus shows "started by <agent>" in the header.
+
+## Consequences
+- The board agent can turn tickets into running agents, each linked to its card, while the user stays
+  in control: the setting, the prompt in Manual mode, Max running and the live cap.
+- No chains: a started agent that needs more help asks the user. Raising the depth later needs its
+  own decision.
+- Telemetry `agent_started_by_agent` (who asked, outcome, mode, card) shows use and refusals; no goal
+  or title text is sent.

@@ -155,9 +155,20 @@ export const AgentSpec = z.object({
    * `workIn: 'artifact-folder'`; refused from Spawn.
    */
   artifactId: Id.optional(),
+  /**
+   * Started by another agent through `mcp__oide__agents_start` (ADR 0026): that agent's id. Set by
+   * main only (refused from Spawn). An agent started by an agent cannot start agents itself.
+   */
+  startedBy: Id.optional(),
 });
 export type AgentSpec = z.infer<typeof AgentSpec>;
 export type AgentSpecInput = z.input<typeof AgentSpec>;
+
+/**
+ * Limits on agents started by agents (`mcp__oide__agents_start`, ADR 0026). `live`: most agents one
+ * agent may have on the Wall at once (archived ones do not count). `goal`: longest goal it may give.
+ */
+export const AGENT_START_LIMITS = { live: 8, goal: 50_000 } as const;
 
 /** Longest title an agent may give itself (`mcp__oide__set_title`). */
 export const AGENT_TITLE_MAX = 80;
@@ -401,6 +412,8 @@ export const AgentSummary = z.object({
   workIn: WorkIn.optional(),
   /** The artifact an artifact agent edits (from its spec). */
   artifactId: Id.optional(),
+  /** The agent that started this one through `mcp__oide__agents_start` (from its spec, ADR 0026). */
+  startedBy: Id.optional(),
   /** The lead's effort (from its spec), when one was picked; else the CLI's default applies. */
   effort: Effort.optional(),
   attemptGroup: Id.optional(),
