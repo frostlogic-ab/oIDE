@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { OideBridge, UpdateStatus } from '@oide/protocol';
 import { installFallbackBridge } from '../../lib/bridge';
+import { useUi } from '../../stores/ui';
 import { UpdateButton } from './UpdateButton';
 
 let status: UpdateStatus;
@@ -14,7 +15,7 @@ const push = (patch: Partial<UpdateStatus>) => {
   });
 };
 
-const invoke = vi.fn(async (command: string, _input?: unknown): Promise<unknown> => {
+const defaultInvoke = async (command: string, _input?: unknown): Promise<unknown> => {
   switch (command) {
     case 'updates.status':
       return status;
@@ -27,7 +28,8 @@ const invoke = vi.fn(async (command: string, _input?: unknown): Promise<unknown>
     default:
       throw new Error(`[not_implemented] ${command}`);
   }
-});
+};
+const invoke = vi.fn(defaultInvoke);
 
 const bridge: OideBridge = {
   invoke: invoke as unknown as OideBridge['invoke'],
@@ -43,7 +45,9 @@ const calls = (name: string) => invoke.mock.calls.filter(([c]) => c === name).ma
 
 beforeEach(() => {
   installFallbackBridge(bridge);
-  invoke.mockClear();
+  invoke.mockReset();
+  invoke.mockImplementation(defaultInvoke);
+  useUi.setState({ toasts: [] });
   listeners.clear();
   status = { state: 'not-available', currentVersion: '0.1.0', channel: 'stable', canInstall: true, releaseUrl: 'https://github.com/o/r/releases' };
 });
@@ -98,5 +102,46 @@ describe('header Update button', () => {
     render(<UpdateButton />);
     await waitFor(() => expect(calls('updates.status')).toHaveLength(1));
     expect(screen.queryByRole('button')).toBeNull();
+  });
+
+  describe('Restart now', () => {
+    const downloaded = () => {
+      status = { ...status, state: 'downloaded', progress: 1, available: { version: '0.2.0' } };
+    };
+    const openConfirm = async () => {
+      fireEvent.click(await screen.findByRole('button', { name: 'Update' }));
+      screen.getByRole('dialog', { name: 'Restart to update to oIDE 0.2.0?' });
+    };
+
+    it('while the install is pending, reads Restarting…, is disabled, installs once and ignores Esc', async () => {
+      downloaded();
+      invoke.mockImplementation(async (command, input) => (command === 'updates.install' ? new Promise<never>(() => {}) : defaultInvoke(command, input)));
+      render(<UpdateButton />);
+      await openConfirm();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Restart now' }));
+      const restarting = (await screen.findByRole('button', { name: 'Restarting…' })) as HTMLButtonElement;
+      expect(restarting.disabled).toBe(true);
+      expect((screen.getByRole('button', { name: 'Cancel' }) as HTMLButtonElement).disabled).toBe(true);
+
+      fireEvent.click(restarting);
+      fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+      expect(calls('updates.install')).toEqual([{ consent: true, from: 'header' }]);
+      expect(screen.getByRole('dialog', { name: 'Restart to update to oIDE 0.2.0?' })).toBeTruthy();
+    });
+
+    it('closes the dialog and toasts the error when the install is refused', async () => {
+      downloaded();
+      invoke.mockImplementation(async (command, input) => {
+        if (command === 'updates.install') throw new Error('[failed] Disk is full');
+        return defaultInvoke(command, input);
+      });
+      render(<UpdateButton />);
+      await openConfirm();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Restart now' }));
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      expect(useUi.getState().toasts).toEqual([expect.objectContaining({ level: 'error', message: 'Could not install the update: Disk is full' })]);
+    });
   });
 });

@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { commands } from '../../lib/commands';
 import { useFiles } from '../../screens/Files/filesStore';
+import { useAgents } from '../../stores/agents';
 import { setupMockApp } from '../../screens/SourceControl/testing';
 import { useRouter } from '../../stores/router';
 import { afterCommandBarCloses, useUi } from '../../stores/ui';
@@ -101,5 +102,37 @@ describe('command bar quick open', () => {
     await new Promise((r) => setTimeout(r, 80));
     expect(within(bar()).queryByText('Files')).toBeNull();
     expect(within(bar()).getAllByRole('option').every((o) => !/\.(ts|md|json)\b/.test(o.textContent ?? ''))).toBe(true);
+  });
+});
+
+describe('command bar: usability details', () => {
+  it('sessions mode with no agents says how to get one; with agents, a query that matches nothing says "No matches"', async () => {
+    await setupMockApp({ screen: 'wall', params: {} });
+    const loaded = useAgents.getState();
+    useAgents.setState({ byId: {}, order: [] });
+    useUi.getState().openCommandBar('sessions');
+    const view = render(<CommandBar />);
+    expect(within(bar()).getByText('No sessions yet. Spawn an agent to start one.')).toBeTruthy();
+    expect(within(bar()).queryByText('No matches')).toBeNull();
+    view.unmount();
+
+    useAgents.setState({ byId: loaded.byId, order: loaded.order });
+    useUi.getState().openCommandBar('sessions', 'zzzqqq');
+    render(<CommandBar />);
+    expect(within(bar()).getByText('No matches')).toBeTruthy();
+    expect(within(bar()).queryByText(/No sessions yet/)).toBeNull();
+  });
+
+  it('gives a command row and a file row a tooltip with the full title and path', async () => {
+    await setupMockApp({ screen: 'wall', params: {} });
+    useUi.getState().openCommandBar('commands');
+    render(<CommandBar />);
+    fireEvent.change(input(), { target: { value: '>market' } });
+    const command = await within(bar()).findByRole('option', { name: /Go to Marketplace/ });
+    expect(command.getAttribute('title')).toBe('Go to Marketplace');
+
+    fireEvent.change(input(), { target: { value: 'retry' } });
+    const file = await within(bar()).findByRole('option', { name: /retry\.ts/ });
+    expect(file.getAttribute('title')).toBe('src/webhooks/retry.ts');
   });
 });

@@ -1,15 +1,18 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { useUi } from '../../stores/ui';
 import { renderMarkdown } from '../../lib/markdown';
 import { MarkdownPreview } from './MarkdownPreview';
 
 const invokeOr = vi.fn((..._args: unknown[]) => Promise.resolve({ ok: true }));
-vi.mock('../../lib/bridge', () => ({ invokeOr: (...args: unknown[]) => invokeOr(...args) }));
+vi.mock('../../lib/bridge', async (importOriginal) => ({ ...(await importOriginal<typeof import('../../lib/bridge')>()), invokeOr: (...args: unknown[]) => invokeOr(...args) }));
 
 afterEach(() => {
   cleanup();
-  invokeOr.mockClear();
+  invokeOr.mockReset();
+  invokeOr.mockImplementation(() => Promise.resolve({ ok: true }));
+  useUi.setState({ toasts: [] });
 });
 
 const SOURCE = `---
@@ -62,5 +65,19 @@ describe('MarkdownPreview', () => {
     }
     expect(onOpenFile).toHaveBeenCalledTimes(1);
     expect(invokeOr).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('MarkdownPreview: an external link main refuses', () => {
+  it('toasts "Could not open" with the reason instead of doing nothing', async () => {
+    invokeOr.mockImplementation(() => Promise.reject(new Error('[forbidden] That host is not allowed')));
+    render(<MarkdownPreview source={SOURCE} path="docs/index.md" onOpenFile={() => {}} />);
+    fireEvent.click(screen.getByRole('link', { name: 'the site' }));
+    await waitFor(() => expect(useUi.getState().toasts).toHaveLength(1));
+    const toast = useUi.getState().toasts[0]!;
+    expect(toast.level).toBe('error');
+    expect(toast.message).toMatch(/^Could not open /);
+    expect(toast.message).toContain('https://example.com');
+    expect(toast.message).toContain('That host is not allowed');
   });
 });
