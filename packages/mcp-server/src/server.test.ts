@@ -586,6 +586,39 @@ describe('agent tools (ADR 0026)', () => {
     await client.close().catch(() => undefined);
   });
 
+  it('a start prompt is withdrawn when the CLI cancels the call (notifications/cancelled on another request)', async () => {
+    const { server, calls } = await withAgents(() => true);
+    const rec = recorder();
+    const reg = await server.registerAgent('agent-1', rec.handlers, {}, { projectId: 'p1' });
+    const url = new URL(reg.url);
+    const post = (msg: unknown) => {
+      const body = JSON.stringify(msg);
+      const r = request({ host: '127.0.0.1', port: Number(url.port), path: url.pathname, method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'x-oide-secret': reg.secret, 'content-length': Buffer.byteLength(body) } });
+      const done = new Promise<{ status: number; body: string }>((resolve, reject) => {
+        r.on('response', (res) => {
+          let b = '';
+          res.setEncoding('utf8');
+          res.on('data', (d) => (b += d));
+          res.on('end', () => resolve({ status: res.statusCode ?? 0, body: b }));
+        });
+        r.on('error', reject);
+      });
+      r.end(body);
+      return done;
+    };
+    const call = post({ jsonrpc: '2.0', id: 42, method: 'tools/call', params: { name: 'agents_start', arguments: { goal: 'x' } } });
+    const req = await nextRequest(rec, 1);
+    // A cancel for another id changes nothing; the right one withdraws the prompt while the call is still open.
+    await post({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 41 } });
+    expect(server.pendingRequests('agent-1')).toHaveLength(1);
+    await post({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 42, reason: 'interrupted' } });
+    expect(server.pendingRequests('agent-1')).toEqual([]);
+    expect(server.answer(req.requestId, { requestId: req.requestId, behavior: 'allow', always: false })).toBe(false);
+    const out = await call;
+    expect(out.status).toBe(200);
+    expect(calls.map((c) => c.op)).toEqual(['check', 'abandoned']);
+  });
+
   it('a start prompt is withdrawn when the CLI drops the call (interrupt, pause): a late Allow starts nothing', async () => {
     const { server, calls } = await withAgents(() => true);
     const rec = recorder();

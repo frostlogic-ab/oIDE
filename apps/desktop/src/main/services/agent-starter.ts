@@ -1,4 +1,4 @@
-import { AGENT_START_LIMITS, type AgentSpec, type AgentSpecInput, type AgentSummary, type ArtifactKind, type ModelStrategy, type PermissionMode, type Settings, type TelemetryEventName, type TelemetryEventProps } from '@oide/protocol';
+import { AGENT_START_LIMITS, cleanAgentTitle, type AgentSpec, type AgentSpecInput, type AgentSummary, type ArtifactKind, type ModelStrategy, type PermissionMode, type Settings, type TelemetryEventName, type TelemetryEventProps } from '@oide/protocol';
 import type { AgentsBackend, ArtifactContext, StartAgentRequest, StartApproval, StartedAgentInfo } from '@oide/mcp-server';
 
 /**
@@ -69,12 +69,14 @@ export interface AgentStarterDeps {
   log?: (message: string, detail?: unknown) => void;
 }
 
-/** A stand-in title from the goal's first line; the agent then names the task (set_title). */
+/**
+ * A stand-in title from the goal's first line, cleaned like a set_title title (no control, bidi or
+ * zero-width characters) and cut to 60; the agent then names the task (set_title).
+ */
 export function titleFromGoal(goal: string): string {
-  const line = goal.split(/\r?\n/).map((l) => l.trim()).find(Boolean) ?? '';
-  const t = line.replace(/\s+/g, ' ');
-  const chars = [...t];
-  return (chars.length > 60 ? `${chars.slice(0, 59).join('').trimEnd()}…` : t) || 'Agent task';
+  const line = goal.split(/\r?\n/).map((l) => cleanAgentTitle(l)).find(Boolean) ?? '';
+  const chars = [...line];
+  return (chars.length > 60 ? `${chars.slice(0, 59).join('').trimEnd()}…` : line) || 'Agent task';
 }
 
 const cut = (s: string | undefined, n: number) => (s === undefined ? undefined : s.length > n ? `${s.slice(0, n - 1)}…` : s);

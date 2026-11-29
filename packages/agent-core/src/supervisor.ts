@@ -910,6 +910,9 @@ export class Supervisor {
     const wasActive = ACTIVE.has(status);
     rec.idleStatus = wasActive ? IDLE_AFTER_RESUME : status;
     this.emitDraft(rec, { type: 'status', status: 'paused' });
+    // The interrupt drops the turn's tool calls: their prompts must not stay answerable (a late Allow
+    // of oIDE's own agents_start prompt would still start an agent, ADR 0026).
+    if (wasActive) for (const [id] of rec.pendingPermissions) this.deps.broker.answer(id, { requestId: id, behavior: 'deny', message: 'Paused by the user' });
     if (wasActive && rec.handle?.alive) await rec.handle.interrupt();
     void this.pump();
   }

@@ -189,5 +189,7 @@ describe('AgentStarterService (ADR 0026)', () => {
     expect(titleFromGoal('\n\n  Fix   the test  \nrest')).toBe('Fix the test');
     expect([...titleFromGoal('a'.repeat(100))]).toHaveLength(60);
     expect(titleFromGoal('   ')).toBe('Agent task');
+    // Cleaned like a set_title title: no bidi or zero-width characters from card text.
+    expect(titleFromGoal('Fix\u202e login\u200b test')).toBe('Fix login test');
   });
 });

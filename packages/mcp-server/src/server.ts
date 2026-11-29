@@ -445,6 +445,8 @@ export class OideMcpServer {
   private readonly agents = new Map<string, AgentEntry>();
   private readonly pending = new Map<string, Pending>();
   private readonly launches = new Map<string, LaunchSpec>();
+  /** Open tool calls by agent and JSON-RPC id, so the CLI's `notifications/cancelled` can abort them. */
+  private readonly calls = new Map<string, AbortController>();
   private launcherPath: string | undefined;
   private closing = false;
 
@@ -627,21 +629,50 @@ export class OideMcpServer {
       const len = Number(req.headers['content-length'] ?? 0);
       if (len > MAX_BODY) return this.reject(res, 413, 'Request too large');
 
+      // POST bodies are read here (capped), so a cancellation can reach the call it names: every HTTP
+      // request gets its own stateless Server, which never saw the call a later `notifications/cancelled` names.
+      let parsed: unknown;
+      if (req.method === 'POST') {
+        const body = await readBody(req, MAX_BODY);
+        if (body === undefined) return this.reject(res, 413, 'Request too large');
+        try {
+          parsed = JSON.parse(body);
+        } catch {
+          return this.reject(res, 400, 'Parse error');
+        }
+      }
+      const messages = (Array.isArray(parsed) ? parsed : [parsed]) as Array<{ method?: unknown; id?: unknown; params?: { requestId?: unknown } } | null>;
+      for (const msg of messages) if (msg?.method === 'notifications/cancelled') this.cancelCall(agent.agentId, msg.params?.requestId);
+      const callKeys = messages.flatMap((msg) => (msg?.method === 'tools/call' && (typeof msg.id === 'string' || typeof msg.id === 'number') ? [callKey(agent.agentId, msg.id)] : []));
+
       const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true, maxRequestBodySize: MAX_BODY });
-      // The CLI dropped the call (interrupt, pause, exit) when the connection closes before the answer.
+      // The CLI dropped the call (interrupt, pause, exit, its tool timeout): the connection closes before
+      // the answer, or it sends `notifications/cancelled` for it.
       const gone = new AbortController();
+      for (const k of callKeys) this.calls.set(k, gone);
       const server = this.mcpFor(agent, gone.signal);
       res.on('close', () => {
         if (!res.writableFinished) gone.abort();
+        for (const k of callKeys) if (this.calls.get(k) === gone) this.calls.delete(k);
         void transport.close();
         void server.close();
       });
       await server.connect(transport);
-      await transport.handleRequest(req, res);
+      await transport.handleRequest(req, res, parsed);
     } catch (err) {
       this.opts.log?.('MCP request failed', err);
       if (!res.headersSent) this.reject(res, 500, 'Internal error');
     }
+  }
+
+  /** `notifications/cancelled` from an agent's CLI: abort that agent's open tool call with this id. */
+  private cancelCall(agentId: string, requestId: unknown): void {
+    if (typeof requestId !== 'string' && typeof requestId !== 'number') return;
+    const key = callKey(agentId, requestId);
+    const c = this.calls.get(key);
+    if (!c) return;
+    this.calls.delete(key);
+    c.abort();
   }
 
   private static sameSecret(given: string | string[] | undefined, expected: string): boolean {
@@ -1002,6 +1033,29 @@ export class OideMcpServer {
       }
     });
   }
+}
+
+const callKey = (agentId: string, id: string | number) => `${agentId}\u0000${typeof id}:${id}`;
+
+/** The request body as UTF-8, or undefined when it is larger than `max` bytes. */
+function readBody(req: IncomingMessage, max: number): Promise<string | undefined> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    let over = false;
+    req.on('data', (c: Buffer) => {
+      if (over) return;
+      size += c.length;
+      if (size > max) {
+        over = true;
+        chunks.length = 0;
+        return;
+      }
+      chunks.push(c);
+    });
+    req.on('end', () => resolve(over ? undefined : Buffer.concat(chunks).toString('utf8')));
+    req.on('error', reject);
+  });
 }
 
 function mimeFor(kind: string): string {
