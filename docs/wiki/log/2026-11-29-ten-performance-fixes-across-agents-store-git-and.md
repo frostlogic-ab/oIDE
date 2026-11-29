@@ -20,7 +20,10 @@ behaviour change intended; each fix has tests.
    a time; `WorktreeManager.info` gets the stat and changed files from one pass (`diffSummary`).
 8. Git service: a diff refresh of a watched worktree that moved nothing (a Read or Grep) no longer
    sends `git.changed`, which made the renderer reload all of Source control; `prAvailable` uses
-   the cached remote check.
+   the cached remote check (a cached "no remote" is checked again). Today this mostly helps agents
+   working in the project folder: agent worktrees are registered as roots before their first summary,
+   so `onSummary` never starts a watcher for them (existing behaviour, left for a follow-up), and an
+   unwatched checkout still notifies on every refresh.
 9. Path guard: `assertInsideAny` resolves the candidate once and each root once (it ran several
    `realpathSync` per root on keystroke-rate LSP calls).
 10. Main: `ExtensionRegistry.enabledFor` reads `.oide/extensions.json` once per call, not once per

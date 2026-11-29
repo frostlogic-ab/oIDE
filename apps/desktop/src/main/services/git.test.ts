@@ -69,10 +69,30 @@ describe('GitService diff refresh notifications', () => {
   });
 
   it('notifies every time when the git state cannot be read', async () => {
-    const { svc, changed } = service({ diffStat: async () => ({ files: 1, additions: 1, deletions: 0 }), gitState: async () => undefined });
+    const { svc, wt, changed } = service({ diffStat: async () => ({ files: 1, additions: 1, deletions: 0 }), gitState: async () => undefined, watch: async () => ({ unsubscribe: async () => {} }) });
+    svc.watch(wt, 'p1');
     await svc.refreshDiff('a1');
     await svc.refreshDiff('a1');
     expect(changed).toHaveLength(2);
+    await svc.dispose();
+  });
+
+  it('a watcher that failed to start does not count as watching: every refresh notifies', async () => {
+    let reads = 0;
+    const { svc, wt, changed } = service({
+      diffStat: async () => ({ files: 1, additions: 1, deletions: 0 }),
+      gitState: async () => (reads++, 'head1'),
+      watch: async () => {
+        throw new Error('ENOSPC');
+      },
+    });
+    svc.watch(wt, 'p1');
+    await new Promise((r) => setTimeout(r, 0));
+    expect(svc.isWatching(wt)).toBe(false);
+    await svc.refreshDiff('a1');
+    await svc.refreshDiff('a1');
+    expect(changed).toHaveLength(2);
+    expect(reads).toBe(0); // unwatched: the git state is not read at all
     await svc.dispose();
   });
 });

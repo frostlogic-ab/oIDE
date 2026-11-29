@@ -126,24 +126,42 @@ export function killTree(child: ChildProcess, platform: NodeJS.Platform = proces
  */
 export class LineSplitter {
   private rest = '';
+  /** Complete lines not handed out yet, because a callback threw before their turn. */
+  private pending: string[] = [];
 
   push(chunk: string, onLine: (line: string) => void): void {
+    const lines = this.pending;
+    this.pending = [];
     let start = 0;
     let i: number;
     while ((i = chunk.indexOf('\n', start)) >= 0) {
-      const line = this.rest + chunk.slice(start, i);
+      lines.push(this.rest + chunk.slice(start, i));
       this.rest = '';
       start = i + 1;
-      onLine(line);
     }
     this.rest += start === 0 ? chunk : chunk.slice(start);
+    this.deliver(lines, onLine);
   }
 
-  /** What is left after the last line end (the stream ended without one); empties the buffer. */
-  flush(): string {
-    const rest = this.rest;
+  /** The stream ended: hands out what is left, including a last line without a line end. */
+  end(onLine: (line: string) => void): void {
+    const lines = this.pending;
+    this.pending = [];
+    if (this.rest) lines.push(this.rest);
     this.rest = '';
-    return rest;
+    this.deliver(lines, onLine);
+  }
+
+  private deliver(lines: string[], onLine: (line: string) => void): void {
+    for (let n = 0; n < lines.length; n++) {
+      try {
+        onLine(lines[n]!);
+      } catch (err) {
+        // Like the buffer this replaced: the lines after the one that threw are not lost.
+        this.pending = lines.slice(n + 1);
+        throw err;
+      }
+    }
   }
 }
 
@@ -187,10 +205,9 @@ class CliAgentHandle implements AgentHandle {
       this.finish({ code: null, signal: null });
     });
     this.child.on('close', (code, signal) => {
-      const out = this.stdoutBuf.flush();
-      if (out.trim()) this.onLine(out);
-      const err = this.stderrBuf.flush();
-      if (err.trim()) this.pushStderr(err);
+      // Both skip blank lines themselves.
+      this.stdoutBuf.end((line) => this.onLine(line));
+      this.stderrBuf.end((line) => this.pushStderr(line));
       this.finish({ code, signal: signal ?? null });
     });
   }

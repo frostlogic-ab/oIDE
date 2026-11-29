@@ -193,7 +193,7 @@ export async function changedFiles(repo: Repo, base: string, opts: DiffOptions =
   const range = await diffRange(git, base, opts);
   const args = ['diff', '--name-only', '-z', ...DIFF_FLAGS, ...range];
   if (opts.paths?.length) args.push('--', ...opts.paths);
-  const files = new Set((await git.out(args, { env: { GIT_OPTIONAL_LOCKS: '0' } })).split(' ').filter(Boolean));
+  const files = new Set((await git.out(args, { env: { GIT_OPTIONAL_LOCKS: '0' } })).split('\0').filter(Boolean));
   if (opts.includeUncommitted !== false) for (const p of await untrackedFiles(git, opts.paths)) files.add(p);
   return [...files].sort();
 }

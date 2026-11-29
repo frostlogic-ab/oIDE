@@ -93,14 +93,20 @@ export const parcelWatch: WatchFn = async (dir, onChange) => {
 };
 
 /**
- * A fingerprint of what Source control shows besides the diff counts: the commit HEAD is on and the
- * branch's own remote branch (moves on push). One `git rev-parse`; the `.git` folder is not watched.
- * An unknown ref prints as itself with exit 128, which is still a stable fingerprint.
+ * A fingerprint of what Source control shows besides the diff counts, from one git spawn (the `.git`
+ * folder is not watched): the branch tip, its upstream and how far ahead/behind it is (moves on a
+ * commit, or a push to any remote), and the branch on origin (moves on a push without upstream).
+ * Patterns that match nothing print nothing, which is still a stable fingerprint. Without a usable
+ * branch name it is the commit HEAD is on.
  */
 async function gitState(worktreePath: string, branch: string | undefined): Promise<string | undefined> {
   const name = branch?.replace(/^refs\/heads\//, '');
-  const refs = ['HEAD', ...(name && isSafeRef(name) ? [`refs/remotes/origin/${name}`] : [])];
-  const r = await new Git({ cwd: worktreePath }).run(['rev-parse', '--end-of-options', ...refs], { okExitCodes: [0, 128], env: { GIT_OPTIONAL_LOCKS: '0' } });
+  const git = new Git({ cwd: worktreePath });
+  const env = { GIT_OPTIONAL_LOCKS: '0' };
+  const r =
+    name && isSafeRef(name)
+      ? await git.run(['for-each-ref', '--format=%(refname) %(objectname) %(upstream) %(upstream:track)', `refs/heads/${name}`, `refs/remotes/origin/${name}`], { env })
+      : await git.run(['rev-parse', 'HEAD'], { okExitCodes: [0, 128], env });
   return r.stdout.trim() || undefined;
 }
 
@@ -358,8 +364,9 @@ export class GitService {
 
   /** A pull request needs a remote to push to and the GitHub CLI (m6: a repo without a remote can only fail). */
   async prAvailable(projectId?: string): Promise<{ available: boolean; reason?: string }> {
-    // `hasRemote` caches `git remote` (REMOTE_TTL_MS), so a Source control reload spawns nothing here.
-    if (projectId && !(await this.hasRemote(projectId))) {
+    // A cached "has a remote" is trusted (REMOTE_TTL_MS), so a Source control reload spawns nothing
+    // here; a cached "no remote" is checked again, so a remote added in a terminal shows at once.
+    if (projectId && !(await this.hasRemote(projectId, this.remotes.get(projectId)?.has === false))) {
       return { available: false, reason: 'This project has no git remote to open a pull request against.' };
     }
     const ok = await this.gh.available().catch(() => false);
@@ -775,11 +782,13 @@ export class GitService {
     this.latestDiff.set(agentId, seq);
     await this.track(async () => {
       try {
-        // The git state is read alongside the counts (one cheap spawn) so a refresh that leaves the
-        // counts alone, say after a Read or Grep, only notifies when a commit or push moved things.
+        // In a watched checkout the git state is read alongside the counts (one cheap spawn), so a
+        // refresh that leaves the counts alone, say after a Read or Grep, only notifies when a commit
+        // or push moved things. A checkout no watcher covers notifies on every refresh: no need to read it.
+        const watched = this.isWatching(worktreePath);
         const [stat, state] = await Promise.all([
           (this.o.diffStat ?? diffStat)(worktreePath, baseRef),
-          (this.o.gitState ?? gitState)(worktreePath, a.branch).catch(() => undefined),
+          watched ? (this.o.gitState ?? gitState)(worktreePath, a.branch).catch(() => undefined) : Promise.resolve(undefined),
         ]);
         if (this.closed || this.latestDiff.get(agentId) !== seq) return;
         const prev = this.o.agents.get(agentId)?.diff;
@@ -790,7 +799,7 @@ export class GitService {
         else this.lastGitState.set(agentId, state);
         // Working-tree edits that keep the counts are covered by the checkout watcher's throttled
         // `git.changed`; a worktree no watcher covers (an untrusted project) still notifies each time.
-        if (!sameStat || !sameState || !this.isWatching(worktreePath)) this.changed(a.projectId);
+        if (!sameStat || !sameState || !watched) this.changed(a.projectId);
       } catch (err) {
         this.o.ctx.log.debug('diff refresh failed', agentId, err);
       } finally {
@@ -845,9 +854,12 @@ export class GitService {
     };
     const sub = this.o.watch(path, onChange).catch((err: unknown) => {
       this.o.ctx.log.warn('file watcher failed', path, err);
+      // A watcher that never fires must not count as one (isWatching): drop it, unless replaced since.
+      if (this.watchers.get(path) === entry) this.watchers.delete(path);
       return undefined;
     });
-    this.watchers.set(path, { projectId, sub });
+    const entry = { projectId, sub };
+    this.watchers.set(path, entry);
   }
 
   async unwatch(path: string): Promise<void> {

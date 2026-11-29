@@ -81,8 +81,9 @@ holders ([reliability](reliability.md#windows)).
     (`patch` is the hunk text from the first `@@`). `numstat` counts an untracked file's lines from its
     bytes (`countAddedLines`, same count as the synthesized patch) and reads them 8 at a time.
   - A diff refresh in main (`GitService.refreshDiff`) sends `git.changed` only when the counts or the
-    worktree's HEAD / remote branch (`git rev-parse`) moved; a worktree no watcher covers (untrusted
-    project) notifies on every refresh.
+    branch's git state moved (one `git for-each-ref`: branch tip, upstream and ahead/behind, the branch
+    on origin). Only for a checkout a live watcher covers; any other (untrusted project, or a watcher
+    that failed to start) notifies on every refresh without reading the state.
   - Diff flags override user config: `--no-ext-diff --no-textconv --no-color --src-prefix=a/ --dst-prefix=b/ -M`.
 - `parseUnifiedDiff(text)` is a tolerant parser (renames, copies, new/deleted, mode-only, both binary
   forms, quoted/octal-escaped paths, CRLF, `\ No newline`); hunk bodies are consumed by their line
