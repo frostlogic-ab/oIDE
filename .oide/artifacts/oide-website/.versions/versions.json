@@ -110,5 +110,12 @@
     "author": "agent:agt-7b611bbf-4981-4280-9e1b-d87f9cedd33d",
     "note": "Shorter Docker command so it fits the Teams column; artboard heights measured from a render.",
     "entry": "Main.dc.html"
+  },
+  {
+    "version": 17,
+    "ts": 1795948831556,
+    "author": "user",
+    "note": "Opens on More.dc.html",
+    "entry": "More.dc.html"
   }
 ]

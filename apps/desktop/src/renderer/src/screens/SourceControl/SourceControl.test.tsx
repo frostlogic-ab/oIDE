@@ -62,6 +62,22 @@ describe('Source control screen', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
 
+  it('a diverged main still offers Push, which opens the rebase-or-merge dialog with push ticked', async () => {
+    const { invoke } = await setupMockApp({ screen: 'source-control', params: {} });
+    render(<><SourceControlScreen /><DivergedDialog /></>);
+    const docs = await screen.findByRole('region', { name: 'docs-site' });
+    await within(docs).findByText('1 to push');
+    act(() => useGit.getState().patch('docs-site', { sync: SyncState.parse({ branch: 'main', upstream: 'origin/main', ahead: 1, behind: 3 }) }));
+    invoke.mockClear();
+    const push = await within(docs).findByRole('button', { name: 'Push main in docs-site' });
+    expect(push.textContent).toBe('Push…');
+    expect(within(docs).getByRole('button', { name: 'Rebase or merge main in docs-site' })).toBeTruthy();
+    fireEvent.click(push);
+    const dialog = await screen.findByRole('dialog', { name: 'main and origin/main have diverged' });
+    expect(invoke).not.toHaveBeenCalledWith('git.push', expect.anything());
+    expect(within(dialog).getByRole('checkbox', { name: 'Push to origin/main when done' })).toHaveProperty('checked', true);
+  });
+
   it('a conflicting rebase changes nothing and offers to hand the files to an agent', async () => {
     const { invoke, real } = await setupMockApp({ screen: 'source-control', params: {} });
     invoke.mockImplementation(async (name: string, input: unknown) => {
