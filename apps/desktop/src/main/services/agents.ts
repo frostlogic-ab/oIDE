@@ -831,7 +831,9 @@ export class AgentsService {
     const wt = summary.worktreePath;
     const gone = Boolean(summary.archived?.worktreeRemoved) || (wt !== undefined && !existsSync(wt));
     const noSession = !summary.sessionId;
-    if (wt && !gone && !samePath(p.path, wt)) this.o.ctx.roots.add(wt, 'worktree');
+    // An artifact agent's folder is app data, never a worktree root (terminals, files, scripts): onSummary skips it too.
+    const artifactFolder = r.spec.workIn === 'artifact-folder' || summary.workIn === 'artifact-folder';
+    if (wt && !gone && !artifactFolder && !samePath(p.path, wt)) this.o.ctx.roots.add(wt, 'worktree');
     this.rows.add(agentId);
     const back = this.supervisor.unarchive({
       spec: r.spec,
@@ -919,7 +921,8 @@ export class AgentsService {
     const wasActive = entries.filter((e) => e.interruption).map((e) => e.summary.id);
     for (const e of entries) {
       this.rows.add(e.summary.id);
-      if (e.summary.worktreePath) {
+      // An artifact agent's folder is app data, never a worktree root (as in onSummary).
+      if (e.summary.worktreePath && e.spec.workIn !== 'artifact-folder' && e.summary.workIn !== 'artifact-folder') {
         const p = this.o.projects.get(e.spec.projectId);
         if (p && !samePath(p.path, e.summary.worktreePath)) this.o.ctx.roots.add(e.summary.worktreePath, 'worktree');
       }

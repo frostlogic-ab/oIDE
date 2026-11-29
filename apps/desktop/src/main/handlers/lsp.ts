@@ -1,7 +1,7 @@
 import { relative } from 'node:path';
 import type { MainContext } from '../context.js';
 import { IpcError, type IpcRouter } from '../ipc/router.js';
-import { assertInside } from '../security/paths.js';
+import { assertInside, isGitDirName } from '../security/paths.js';
 import { toHighlights, toHover, toLocations, toSignatureHelp, toSymbols, toTextEdits } from '../services/lsp/convert.js';
 import type { Services } from '../services/index.js';
 
@@ -18,7 +18,7 @@ export function registerLspHandlers(router: IpcRouter, s: Services, ctx: MainCon
     const abs = assertInside(r, path);
     const rel = toPosix(relative(r, abs));
     if (!rel || rel.startsWith('..')) throw new IpcError('Not a file of this checkout', 'forbidden_path');
-    if (rel.split('/').includes('.git')) throw new IpcError('The .git folder is not available here', 'forbidden_path');
+    if (rel.split('/').some((seg) => isGitDirName(seg))) throw new IpcError('The .git folder is not available here', 'forbidden_path');
     return { root: r, path: rel };
   };
   const lsp = s.lsp;

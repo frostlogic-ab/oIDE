@@ -5,6 +5,7 @@ import { AttachFileButton, AttachmentTray, useAttachments } from '../../../compo
 import { SlashMenu, useSlashMenu } from '../../../components/SlashMenu';
 import { invokeOr, ipcErrorMessage, oide } from '../../../lib/bridge';
 import { insertText } from '../../../lib/slash';
+import { isImeComposing } from '../../../lib/ime';
 import { toast } from '../../../stores/ui';
 import { composeMessage } from '../model/focus';
 import { getDraft, onDraftChange, setDraft } from '../composerDrafts';
@@ -139,6 +140,7 @@ export function Composer({ agentId, projectId, placeholder, commands, subagentNa
   };
 
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (isImeComposing(e)) return;
     if (menu.onKeyDown(e)) return;
     if (e.key === 'Tab' && e.shiftKey && onCycleMode) {
       e.preventDefault();

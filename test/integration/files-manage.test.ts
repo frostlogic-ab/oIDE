@@ -53,6 +53,17 @@ describe('files tree management', () => {
     expect(existsSync(join(repo, '..', 'escape.ts'))).toBe(false);
     expect(await h.fails('files.create', { root: repo, path: '.git/hooks/pre-commit', kind: 'file' })).toBe('forbidden_path');
     expect(await h.fails('files.delete', { root: repo, path: '.git' })).toBe('forbidden_path');
+    if (process.platform === 'win32' || process.platform === 'darwin') {
+      // Case-insensitive file systems: `.GIT` is the same folder.
+      expect(await h.fails('files.delete', { root: repo, path: '.GIT' })).toBe('forbidden_path');
+      expect(await h.fails('files.rename', { root: repo, from: '.Git', to: 'gone' })).toBe('forbidden_path');
+      expect(existsSync(join(repo, '.git'))).toBe(true);
+    }
+    if (process.platform === 'win32') {
+      // NTFS opens `.git::$INDEX_ALLOCATION` and `.git.` as the folder itself.
+      expect(await h.fails('files.read', { root: repo, path: '.git::$INDEX_ALLOCATION/config' })).toBe('forbidden_path');
+      expect(await h.fails('files.delete', { root: repo, path: '.git.' })).toBe('forbidden_path');
+    }
     expect(await h.fails('files.create', { root: outside, path: 'x.ts', kind: 'file' })).toBe('forbidden_path');
     expect(await h.fails('files.copy', { fromRoot: outside, from: 'secret.txt', toRoot: repo, toDir: '' })).toBe('forbidden_path');
     expect(await h.fails('files.copy', { fromRoot: repo, from: 'src/a.ts', toRoot: outside, toDir: '' })).toBe('forbidden_path');

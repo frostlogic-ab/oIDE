@@ -54,7 +54,12 @@ describe('agents and subagents', () => {
     expect(s.agents.list({ projectId: p.id, statuses: ['ready-for-review'] })).toHaveLength(1);
     expect(s.agents.list({ attemptGroup: 'g1' })).toHaveLength(1);
     expect(s.agents.summaries()).toHaveLength(1);
-    expect(s.agents.update('a1', { status: 'done' }).endedAt).toBeDefined();
+    expect(s.agents.update('a1', { status: 'done', updatedAt: 100 }).endedAt).toBe(100);
+    // A later save of an ended agent keeps the time it ended; ending again after a resume restamps it.
+    expect(s.agents.update('a1', { status: 'done', updatedAt: 200 }).endedAt).toBe(100);
+    expect(s.agents.update('a1', { status: 'stopped', updatedAt: 250 }).endedAt).toBe(100);
+    s.agents.update('a1', { status: 'running', updatedAt: 300 });
+    expect(s.agents.update('a1', { status: 'done', updatedAt: 400 }).endedAt).toBe(400);
 
     s.subagents.upsert({ id: 't1', agentId: 'a1', name: 'reviewer', task: 'review', status: 'running', startedAt: 5 });
     s.subagents.upsert({ id: 't1', agentId: 'a1', name: 'reviewer', task: 'review', status: 'done', startedAt: 5, endedAt: 9, tier: 'simple', model: 'haiku' });

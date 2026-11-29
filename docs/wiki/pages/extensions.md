@@ -92,7 +92,9 @@ contain; secret ones in the SecretStore under `extension/<name>/<key>`; agents, 
 readable by any running extension).
 Commands run with a timeout; panel ids are checked against the manifest. On a crash the client
 emits `reloading` with the extension's panel ids (`extensions.hostState`), restarts with
-exponential backoff (500 ms → 30 s) and gives up as `failed` after 5 crashes in 2 minutes.
+exponential backoff (500 ms → 30 s) and gives up as `failed` after 5 crashes in 2 minutes. A command
+or panel message that waits for that restart gets its outcome, and fails ("host stopped") when the
+extension is disabled, restarted or disposed during the backoff instead of hanging (2026-11-29).
 `host-process.ts` only has `node:` and type-only imports so Node can run it directly.
 
 The utility process is separation, not a sandbox (SEC-14): host code has full Node (files, network,

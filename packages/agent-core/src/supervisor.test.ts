@@ -23,7 +23,7 @@ afterEach(async () => {
   while (cleanups.length) await cleanups.pop()!();
 });
 
-async function harness(opts: { extraFlags: string; maxRunning?: number; runSetup?: WorktreeProvider['runSetup']; attachments?: AttachmentProvider; ask?: string[]; customModels?: CustomModel[]; accounts?: Record<string, string> }): Promise<Harness> {
+async function harness(opts: { extraFlags: string; maxRunning?: number; beforeCreate?: () => Promise<void>; runSetup?: WorktreeProvider['runSetup']; attachments?: AttachmentProvider; ask?: string[]; customModels?: CustomModel[]; accounts?: Record<string, string> }): Promise<Harness> {
   const settings = testSettings({ extraFlags: opts.extraFlags, maxRunning: opts.maxRunning ?? 3 });
   const mcp = new OideMcpServer({ appDataDir: tempDir('oide-app-') });
   await mcp.start();
@@ -33,6 +33,7 @@ async function harness(opts: { extraFlags: string; maxRunning?: number; runSetup
   const saved = new Map<string, AgentSummary>();
   const worktrees: WorktreeProvider = {
     create: async ({ slug }) => {
+      await opts.beforeCreate?.();
       const path = tempDir(`oide-wt-${slug}-`);
       writeFileSync(join(path, 'README.md'), '# fixture\n');
       return { path, branch: `oide/${slug}`, baseRef: 'main' };
@@ -297,6 +298,109 @@ describe('Supervisor with fake-claude and the oIDE MCP server', () => {
     await status(some, b!.id, 'needs-permission');
     expect(setupDetail(some, b!.id)).toBe(true);
     expect(lines).toEqual(['ran']);
+  });
+
+  it('Stop or Remove while .oide/setup runs: the launch is abandoned, no process starts', async () => {
+    const releases: Array<() => void> = [];
+    const h = await harness({
+      extraFlags: '--fake-scenario permission',
+      runSetup: async ({ onStart }) => {
+        onStart?.();
+        await new Promise<void>((r) => releases.push(r));
+        return { ok: true };
+      },
+    });
+    const [a, b] = await h.sup.spawn(spec({ attempts: 2 }));
+    await waitFor(() => releases.length === 2, 5000, 'both setups running');
+    await h.sup.stop(a!.id);
+    await h.sup.remove(b!.id);
+    for (const r of releases) r();
+    await new Promise((r) => setTimeout(r, 300));
+    const sent = (id: string) => h.events.some((e) => e.agentId === id && (e.type === 'user-text' || e.type === 'init'));
+    expect(h.get(a!.id).status).toBe('stopped');
+    expect(sent(a!.id)).toBe(false);
+    expect(sent(b!.id)).toBe(false);
+    expect(h.sup.get(b!.id)).toBeUndefined();
+  });
+
+  it('Stop then Resume while .oide/setup runs: one process, not two', async () => {
+    let release: () => void = () => {};
+    let setups = 0;
+    const h = await harness({
+      extraFlags: '--fake-scenario permission',
+      runSetup: async ({ onStart }) => {
+        setups++;
+        onStart?.();
+        await new Promise<void>((r) => (release = r));
+        return { ok: true };
+      },
+    });
+    const [a] = await h.sup.spawn(spec());
+    await waitFor(() => setups === 1, 5000, 'setup running');
+    await h.sup.stop(a!.id);
+    await h.sup.resume(a!.id);
+    // The resume waits for the cancelled launch to unwind.
+    expect(h.get(a!.id).status).toBe('queued');
+    release();
+    await status(h, a!.id, 'needs-permission');
+    await new Promise((r) => setTimeout(r, 300));
+    expect(h.events.filter((e) => e.agentId === a!.id && e.type === 'init')).toHaveLength(1);
+    expect(h.events.filter((e) => e.agentId === a!.id && e.type === 'user-text')).toHaveLength(1);
+  });
+
+  it('Stop then Resume while the worktree is being made: the cancelled launch does not touch the status', async () => {
+    let release: () => void = () => {};
+    let creating = 0;
+    const h = await harness({
+      extraFlags: '--fake-scenario permission',
+      beforeCreate: async () => {
+        if (creating++ === 0) await new Promise<void>((r) => (release = r));
+      },
+      runSetup: async ({ onStart }) => {
+        onStart?.();
+        return { ok: true };
+      },
+    });
+    const [a] = await h.sup.spawn(spec());
+    await waitFor(() => creating === 1, 5000, 'worktree being made');
+    await h.sup.stop(a!.id);
+    await h.sup.resume(a!.id);
+    release();
+    await status(h, a!.id, 'needs-permission');
+    expect(h.events.filter((e) => e.agentId === a!.id && e.type === 'init')).toHaveLength(1);
+  });
+
+  it('a setup that fails after Stop is recorded, and the next launch runs it again', async () => {
+    let release: () => void = () => {};
+    let setups = 0;
+    const h = await harness({
+      extraFlags: '--fake-scenario permission',
+      runSetup: async () => {
+        setups++;
+        if (setups > 1) return { ok: true };
+        await new Promise<void>((r) => (release = r));
+        return { ok: false, output: 'pnpm install failed' };
+      },
+    });
+    const [a] = await h.sup.spawn(spec());
+    await waitFor(() => setups === 1, 5000, 'setup running');
+    await h.sup.stop(a!.id);
+    await h.sup.resume(a!.id);
+    release();
+    await status(h, a!.id, 'needs-permission');
+    expect(setups).toBe(2);
+    expect(h.events.some((e) => e.agentId === a!.id && e.type === 'stderr' && e.text.includes('Setup failed: pnpm install failed'))).toBe(true);
+    expect(h.events.filter((e) => e.agentId === a!.id && e.type === 'init')).toHaveLength(1);
+  });
+
+  it('Resume after a failed setup runs setup again', async () => {
+    let setups = 0;
+    const h = await harness({ extraFlags: '--fake-scenario permission', runSetup: async () => (++setups === 1 ? { ok: false, output: 'boom' } : { ok: true }) });
+    const [a] = await h.sup.spawn(spec());
+    await status(h, a!.id, 'error');
+    await h.sup.resume(a!.id);
+    await status(h, a!.id, 'needs-permission');
+    expect(setups).toBe(2);
   });
 
   it('a prompt still pending at quit is denied with reason "quit" and remembered on the summary', async () => {

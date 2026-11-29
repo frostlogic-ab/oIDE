@@ -8,6 +8,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type Keyb
 import { BOARD_COLORS, type AgentSummary, type BoardCard, type BoardColumn, type BoardOp, type BoardOpResult, type KanbanBoard } from '@oide/protocol';
 import { Button, Dialog, Icon, Menu, Select, StatusDot, cn, type MenuItem } from '@oide/ui';
 import { plural } from '../../../lib/format';
+import { isImeComposing } from '../../../lib/ime';
 import { cardChips, cardStyle, chipStyle, COLOR_LABEL, dropIndex, laneStyle } from './boardModel';
 
 const CARD_TYPE = 'application/x-oide-board-card';
@@ -437,6 +438,7 @@ function NewCardInput({ columnName, onCreate, onCancel }: { columnName: string; 
         placeholder="Title"
         onChange={(e) => setTitle(e.target.value)}
         onKeyDown={(e) => {
+          if (isImeComposing(e)) return;
           if (e.key === 'Enter' && !e.shiftKey) {
             e.preventDefault();
             void submit(true);

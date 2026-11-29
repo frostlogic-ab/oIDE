@@ -9,6 +9,7 @@ import { useFiles } from '../../screens/Files/filesStore';
 import { agentsInScope, useAgents } from '../../stores/agents';
 import { projectName, useProjects } from '../../stores/projects';
 import { navigate } from '../../stores/router';
+import { isImeComposing } from '../../lib/ime';
 import { flushAfterCommandBar, useUi } from '../../stores/ui';
 
 type Row = CommandBarRow;
@@ -91,6 +92,7 @@ function CommandBarPanel({ mode, query }: { mode: 'commands' | 'sessions'; query
   };
 
   const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (isImeComposing(e)) return;
     if (e.key === 'ArrowDown') setActive(Math.max(0, Math.min(rows.length - 1, current + 1)));
     else if (e.key === 'ArrowUp') setActive(Math.max(0, current - 1));
     else if (e.key === 'Enter') void runRow(rows[current]);

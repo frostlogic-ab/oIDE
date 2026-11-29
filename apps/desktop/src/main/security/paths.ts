@@ -1,4 +1,4 @@
-import { realpathSync } from 'node:fs';
+import { lstatSync, readlinkSync, realpathSync } from 'node:fs';
 import { dirname, basename, isAbsolute, join, resolve, sep } from 'node:path';
 
 /**
@@ -30,23 +30,68 @@ function caseInsensitive(platform: NodeJS.Platform): boolean {
   return platform === 'win32' || platform === 'darwin';
 }
 
-/** realpath of the longest existing prefix, with the non-existing tail re-appended. */
-export function resolveReal(p: string): string {
-  const abs = resolve(p);
-  const tail: string[] = [];
-  let cur = abs;
-  for (;;) {
-    try {
-      const real = realpathSync.native(cur);
-      return tail.length ? join(real, ...tail.reverse()) : real;
-    } catch {
-      const parent = dirname(cur);
-      if (parent === cur) return abs; // nothing exists (e.g. missing drive); fall back to lexical
-      tail.push(basename(cur));
-      cur = parent;
-    }
+/** Dangling links followed before giving up (a link cycle). */
+const MAX_LINK_HOPS = 40;
+
+/** The target of `p` when it is a symlink (dangling, or realpath would have resolved it). */
+function linkTarget(p: string): string | undefined {
+  try {
+    if (!lstatSync(p).isSymbolicLink()) return undefined;
+    // A relative target is relative to the link's real folder (the kernel's view), not its lexical
+    // one: under a symlinked parent, `..` climbs from where the folder really is.
+    const target = resolve(realpathSync.native(dirname(p)), readlinkSync(p));
+    // A junction's target can carry the `\\?\` long-path prefix; compare it like any other path.
+    return /^\\\\\?\\[A-Za-z]:/.test(target) ? target.slice(4) : target;
+  } catch {
+    return undefined;
   }
 }
+
+/**
+ * realpath of the longest existing prefix, with the non-existing tail re-appended. A dangling
+ * symlink in the path is followed to its target: writing through it creates the target, so the
+ * guard must check where the target is, not where the link sits.
+ */
+export function resolveReal(p: string): string {
+  let abs = resolve(p);
+  for (let hops = 0; ; hops++) {
+    const tail: string[] = [];
+    let cur = abs;
+    let link: string | undefined;
+    for (;;) {
+      try {
+        const real = realpathSync.native(cur);
+        return tail.length ? join(real, ...tail.reverse()) : real;
+      } catch {
+        link = hops < MAX_LINK_HOPS ? linkTarget(cur) : undefined;
+        if (link) break;
+        const parent = dirname(cur);
+        if (parent === cur) return abs; // nothing exists (e.g. missing drive); fall back to lexical
+        tail.push(basename(cur));
+        cur = parent;
+      }
+    }
+    // The inner loop only breaks with a link target.
+    const next = tail.length ? join(link!, ...tail.reverse()) : link!;
+    // SEC-39: never realpath a UNC path a link points at (an SMB connection); it is outside any local root.
+    if (/^[\\/]{2}/.test(next)) return next;
+    abs = next;
+  }
+}
+
+/**
+ * True for a path segment that names the repository's `.git` folder. Windows and macOS file systems
+ * are case-insensitive (`.GIT` is the same folder). Windows also ignores trailing dots and spaces and
+ * opens `.git::$INDEX_ALLOCATION` (an NTFS stream spec) as the folder itself. 8.3 short names
+ * (`GIT~1`) are caught by resolving the entry (realpath returns the
+ * long name), see `entryIn` in handlers/files.ts.
+ */
+export const isGitDirName = (seg: string, platform: NodeJS.Platform = process.platform): boolean => {
+  if (platform !== 'win32' && platform !== 'darwin') return seg === '.git';
+  let folded = seg.toLowerCase();
+  if (platform === 'win32') folded = folded.split(':')[0]!.replace(/[. ]+$/, '');
+  return folded === '.git';
+};
 
 function normalizeForCompare(p: string, platform: NodeJS.Platform): string {
   let out = p;
