@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { AgentEvent, type AgentEventDraft } from '@oide/protocol';
-import { buildRows, eventsFor, groupByParent, lineDiff, reportedSlashCommands, subagentFiles, subagentSteps, toolLabel, toolMeta, type TranscriptRow } from './transcript';
+import { buildRows, eventsFor, groupByParent, lineDiff, reportedSlashCommands, subagentFiles, subagentSteps, toolDiff, toolLabel, toolMeta, type TranscriptRow } from './transcript';
 
 const mk = (drafts: Array<AgentEventDraft>): AgentEvent[] => drafts.map((d, i) => AgentEvent.parse({ ...d, agentId: 'a1', seq: i, ts: 1000 + i }));
 const kinds = (rows: TranscriptRow[]) => rows.map((r) => r.kind);
@@ -182,5 +182,53 @@ describe('helpers', () => {
     const rows = buildRows(eventsFor(events));
     expect(rows).toHaveLength(2500);
     expect(performance.now() - t).toBeLessThan(200);
+  });
+});
+
+describe('toolDiff: memoized per input object', () => {
+  it('returns the same result object for the same input, and recomputes for a different one', () => {
+    const input = { file_path: 'a.ts', old_string: 'a\nb\nc', new_string: 'a\nB\nc' };
+    const first = toolDiff('Edit', input);
+    expect(first).toEqual([
+      { t: ' ', s: 'a' },
+      { t: '-', s: 'b' },
+      { t: '+', s: 'B' },
+      { t: ' ', s: 'c' },
+    ]);
+    expect(toolDiff('Edit', input)).toBe(first);
+    // An equal-but-distinct input is a different event payload: computed afresh.
+    const other = toolDiff('Edit', { ...input });
+    expect(other).not.toBe(first);
+    expect(other).toEqual(first);
+    expect(toolDiff('Edit', { ...input, new_string: 'a\nb\nc\nd' })).toEqual([
+      { t: ' ', s: 'a' },
+      { t: ' ', s: 'b' },
+      { t: ' ', s: 'c' },
+      { t: '+', s: 'd' },
+    ]);
+  });
+
+  it('keys the cache on the tool name too, and caches "no diff"', () => {
+    const input = { file_path: 'a.ts', content: 'x\ny', old_string: '', new_string: 'x' };
+    const write = toolDiff('Write', input);
+    expect(write).toEqual([
+      { t: '+', s: 'x' },
+      { t: '+', s: 'y' },
+    ]);
+    expect(toolDiff('Edit', input)).toEqual([{ t: '+', s: 'x' }]);
+    expect(toolDiff('Write', input)).toBe(write);
+    expect(toolDiff('Read', input)).toBeNull();
+    expect(toolDiff('Read', input)).toBeNull();
+    expect(toolDiff('Edit', null)).toBeNull();
+    expect(toolDiff('Edit', 'str')).toBeNull();
+  });
+
+  it('feeds toolMeta and subagentSteps from the same cached diff', () => {
+    const events = mk([{ type: 'tool-use', toolUseId: 'e1', name: 'Edit', input: { file_path: 'a.ts', old_string: 'a', new_string: 'b\nc' } }]);
+    const e = events[0]!;
+    if (e.type !== 'tool-use') throw new Error('fixture');
+    const cached = toolDiff('Edit', e.input);
+    expect(subagentSteps(events)[0]!.meta).toBe('+2 −1');
+    expect(toolDiff('Edit', e.input)).toBe(cached);
   });
 });

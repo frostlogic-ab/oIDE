@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { AgentSpec, AgentStatus, AgentSummary, ArchiveReason, Id, SubagentInfo, repairAgentSummary, type AgentSpecInput } from '@oide/protocol';
-import { fromJson, toJson, type Database } from '../db.js';
+import { cachedStatement, fromJson, toJson, type Database } from '../db.js';
 import { num, opt, type Row } from '../util.js';
 
 /** One row of `agents`: the spec it was spawned with plus where it runs and its latest summary. */
@@ -156,7 +156,7 @@ export class AgentsRepo {
   }
 
   get(id: string): AgentRecord | undefined {
-    const r = this.d.db.prepare('SELECT * FROM agents WHERE id = ?').get(id) as Row | undefined;
+    const r = cachedStatement(this.d.db, 'SELECT * FROM agents WHERE id = ?').get(id) as Row | undefined;
     if (!r) return undefined;
     try {
       return toRecord(r);
@@ -223,6 +223,15 @@ export class AgentsRepo {
   }
 
   update(id: string, patch: AgentPatch): AgentRecord {
+    this.write(id, patch);
+    return this.get(id)!;
+  }
+
+  /**
+   * The UPDATE behind `update`, without reading the row back. `summaryParsed`: the patch's summary
+   * already went through `AgentSummary.parse` (skip parsing it a second time).
+   */
+  private write(id: string, patch: AgentPatch, summaryParsed = false): void {
     const p: AgentPatch = { ...patch, updatedAt: patch.updatedAt ?? Date.now() };
     const sets: string[] = [];
     const args: Array<string | number | null> = [];
@@ -237,13 +246,13 @@ export class AgentsRepo {
       const col = COLS[k];
       if (!col) continue;
       sets.push(`${col} = ?`);
-      if (k === 'summary') args.push(v === undefined ? null : JSON.stringify(AgentSummary.parse(v)));
+      if (k === 'summary') args.push(v === undefined ? null : JSON.stringify(summaryParsed ? v : AgentSummary.parse(v)));
       else args.push(v === undefined ? null : (v as string | number));
     }
-    if (!sets.length) return this.get(id)!;
-    const r = this.d.db.prepare(`UPDATE agents SET ${sets.join(', ')} WHERE id = ?`).run(...args, id);
+    if (!sets.length) return;
+    // The column list comes from a fixed set of patch keys, so the cached statements stay few.
+    const r = cachedStatement(this.d.db, `UPDATE agents SET ${sets.join(', ')} WHERE id = ?`).run(...args, id);
     if (!r.changes) throw new Error(`Unknown agent ${id}`);
-    return this.get(id)!;
   }
 
   /** Replace the stored spec (it changed while the agent ran, e.g. it named its task); mirrors the title column. */
@@ -256,6 +265,16 @@ export class AgentsRepo {
 
   /** Persist the reduced tile state; also mirrors status, session, branch and worktree into columns. */
   saveSummary(summary: z.input<typeof AgentSummary>): AgentRecord {
+    const id = this.writeSummary(summary);
+    return this.get(id)!;
+  }
+
+  /**
+   * `saveSummary` without reading the record back (returns the agent id). The live path saves a
+   * summary after most agent events; re-reading and re-validating the whole row (spec and summary)
+   * each time was work nobody used.
+   */
+  writeSummary(summary: z.input<typeof AgentSummary>): string {
     const s = AgentSummary.parse(summary);
     // The archive columns follow the summary: set while archived, cleared (NULL) once it is back on the Wall.
     const patch: AgentPatch = { summary: s, status: s.status, updatedAt: s.updatedAt, archivedAt: s.archived?.at, archiveReason: s.archived?.reason, mergeCommit: s.archived?.mergeCommit };
@@ -265,7 +284,8 @@ export class AgentsRepo {
     if (s.branch !== undefined) patch.branch = s.branch;
     if (s.worktreePath !== undefined) patch.worktreePath = s.worktreePath;
     if (s.baseRef !== undefined) patch.baseRef = s.baseRef;
-    return this.update(s.id, patch);
+    this.write(s.id, patch, true);
+    return s.id;
   }
 
   summaries(projectId?: string): AgentSummary[] {
@@ -308,13 +328,12 @@ export class SubagentsRepo {
 
   upsert(info: SubagentInfo): SubagentInfo {
     const s = SubagentInfo.parse(info);
-    this.d.db
-      .prepare(
+    cachedStatement(
+        this.d.db,
         `INSERT INTO subagents (agent_id, id, status, tier, model, started_at, ended_at, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (agent_id, id) DO UPDATE SET status = excluded.status, tier = excluded.tier, model = excluded.model,
            started_at = excluded.started_at, ended_at = excluded.ended_at, data = excluded.data`,
-      )
-      .run(s.agentId, s.id, s.status, s.tier ?? null, s.model ?? null, s.startedAt ?? null, s.endedAt ?? null, JSON.stringify(s));
+      ).run(s.agentId, s.id, s.status, s.tier ?? null, s.model ?? null, s.startedAt ?? null, s.endedAt ?? null, JSON.stringify(s));
     return s;
   }
 

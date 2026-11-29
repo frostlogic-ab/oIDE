@@ -15,7 +15,7 @@ afterEach(() => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
 });
 
-function service(opts: { diffStat: (path: string, base: string) => Promise<{ files: number; additions: number; deletions: number }>; watch?: ConstructorParameters<typeof GitService>[0]['watch'] }) {
+function service(opts: { gitState?: () => Promise<string | undefined>; diffStat: (path: string, base: string) => Promise<{ files: number; additions: number; deletions: number }>; watch?: ConstructorParameters<typeof GitService>[0]['watch'] }) {
   const wt = mkdtempSync(join(tmpdir(), 'oide-git-svc-'));
   dirs.push(wt);
   const agent = { id: 'a1', projectId: 'p1', worktreePath: wt, baseRef: 'HEAD' } as unknown as AgentSummary;
@@ -27,15 +27,75 @@ function service(opts: { diffStat: (path: string, base: string) => Promise<{ fil
     settings: {} as never,
     worktrees: {} as never,
     projects: {} as never,
-    agents: { list: () => [agent], get: () => agent, setDiff: (_id, d) => void diffs.push(d) },
+    agents: { list: () => [agent], get: () => agent, setDiff: (_id, d) => void (diffs.push(d), (agent.diff = d)) },
     archiveMerged: async () => {},
     removeWorktreeOf: async () => false,
     watch: opts.watch,
     diffStat: opts.diffStat as never,
+    gitState: (opts.gitState ?? (async () => 'state')) as never,
     debounceMs: 0,
   });
   return { svc, wt, diffs, changed };
 }
+
+describe('GitService diff refresh notifications', () => {
+  it('emits git.changed only when the counts or the git state moved', async () => {
+    let stat = { files: 1, additions: 1, deletions: 0 };
+    let state = 'head1';
+    const { svc, wt, changed } = service({ diffStat: async () => stat, gitState: async () => state, watch: async () => ({ unsubscribe: async () => {} }) });
+    svc.watch(wt, 'p1'); // a watched checkout: its own throttled events cover same-count edits
+    await svc.refreshDiff('a1'); // first counts
+    expect(changed).toHaveLength(1);
+    await svc.refreshDiff('a1'); // a Read/Grep: nothing moved
+    await svc.refreshDiff('a1');
+    expect(changed).toHaveLength(1);
+    stat = { files: 2, additions: 3, deletions: 0 };
+    await svc.refreshDiff('a1'); // an edit
+    expect(changed).toHaveLength(2);
+    state = 'head2'; // a commit that leaves the counts alone
+    await svc.refreshDiff('a1');
+    expect(changed).toHaveLength(3);
+    await svc.refreshDiff('a1');
+    expect(changed).toHaveLength(3);
+    await svc.dispose();
+  });
+
+  it('notifies every time for a worktree no watcher covers (untrusted project)', async () => {
+    const { svc, changed } = service({ diffStat: async () => ({ files: 1, additions: 1, deletions: 0 }), gitState: async () => 'head1' });
+    await svc.refreshDiff('a1');
+    await svc.refreshDiff('a1');
+    expect(changed).toHaveLength(2);
+    await svc.dispose();
+  });
+
+  it('notifies every time when the git state cannot be read', async () => {
+    const { svc, wt, changed } = service({ diffStat: async () => ({ files: 1, additions: 1, deletions: 0 }), gitState: async () => undefined, watch: async () => ({ unsubscribe: async () => {} }) });
+    svc.watch(wt, 'p1');
+    await svc.refreshDiff('a1');
+    await svc.refreshDiff('a1');
+    expect(changed).toHaveLength(2);
+    await svc.dispose();
+  });
+
+  it('a watcher that failed to start does not count as watching: every refresh notifies', async () => {
+    let reads = 0;
+    const { svc, wt, changed } = service({
+      diffStat: async () => ({ files: 1, additions: 1, deletions: 0 }),
+      gitState: async () => (reads++, 'head1'),
+      watch: async () => {
+        throw new Error('ENOSPC');
+      },
+    });
+    svc.watch(wt, 'p1');
+    await new Promise((r) => setTimeout(r, 0));
+    expect(svc.isWatching(wt)).toBe(false);
+    await svc.refreshDiff('a1');
+    await svc.refreshDiff('a1');
+    expect(changed).toHaveLength(2);
+    expect(reads).toBe(0); // unwatched: the git state is not read at all
+    await svc.dispose();
+  });
+});
 
 describe('GitService shutdown', () => {
   it('dispose waits for an in-flight diff refresh and drops its result', async () => {

@@ -102,16 +102,12 @@ function normalizeForCompare(p: string, platform: NodeJS.Platform): string {
   return caseInsensitive(platform) ? out.toLowerCase() : out;
 }
 
-/** True when `candidate` (absolute, or relative to `root`) resolves inside `root`. */
-export function isInside(root: string, candidate: string, opts: PathGuardOptions = {}): boolean {
-  const platform = opts.platform ?? process.platform;
-  if (!root || typeof candidate !== 'string' || candidate.includes('\0')) return false;
-  // SEC-39: never realpath a UNC or device path (`\\host\share`, `\\?\…`) under a local root:
-  // resolving it is an SMB connection that hands the user's NTLM hash to that host.
-  const unc = (p: string) => /^[\\/]{2}/.test(p);
-  if (platform === 'win32' && unc(candidate) && !unc(root)) return false;
-  const realRoot = resolveReal(root);
-  const realCandidate = resolveReal(isAbsolute(candidate) ? candidate : join(realRoot, candidate));
+// SEC-39: never realpath a UNC or device path (`\\host\share`, `\\?\…`) under a local root:
+// resolving it is an SMB connection that hands the user's NTLM hash to that host.
+const isUnc = (p: string) => /^[\\/]{2}/.test(p);
+
+/** True when the already-resolved `realCandidate` sits in (or is) the already-resolved `realRoot`. */
+function containedIn(realRoot: string, realCandidate: string, platform: NodeJS.Platform): boolean {
   const r = normalizeForCompare(realRoot, platform);
   const c = normalizeForCompare(realCandidate, platform);
   if (c === r) return true;
@@ -119,24 +115,51 @@ export function isInside(root: string, candidate: string, opts: PathGuardOptions
   return c.startsWith(prefix);
 }
 
+/** True when `candidate` (absolute, or relative to `root`) resolves inside `root`. */
+export function isInside(root: string, candidate: string, opts: PathGuardOptions = {}): boolean {
+  return resolveInside(root, candidate, opts) !== null;
+}
+
+/** The candidate's real path when it resolves inside `root`, else `null`. Resolves root and candidate once each. */
+function resolveInside(root: string, candidate: string, opts: PathGuardOptions): string | null {
+  const platform = opts.platform ?? process.platform;
+  if (!root || typeof candidate !== 'string' || candidate.includes('\0')) return null;
+  if (platform === 'win32' && isUnc(candidate) && !isUnc(root)) return null;
+  const realRoot = resolveReal(root);
+  const realCandidate = resolveReal(isAbsolute(candidate) ? candidate : join(realRoot, candidate));
+  return containedIn(realRoot, realCandidate, platform) ? realCandidate : null;
+}
+
 /**
  * Throws `PathOutsideRootError` unless `candidate` is inside `root`.
  * Returns the resolved real path, which callers should use for the actual file operation.
  */
 export function assertInside(root: string, candidate: string, opts: PathGuardOptions = {}): string {
-  if (!isInside(root, candidate, opts)) throw new PathOutsideRootError(root, candidate);
-  const realRoot = resolveReal(root);
-  return resolveReal(isAbsolute(candidate) ? candidate : join(realRoot, candidate));
+  const real = resolveInside(root, candidate, opts);
+  if (real === null) throw new PathOutsideRootError(root, candidate);
+  return real;
 }
 
-/** Like `assertInside` but accepts any of several roots. Returns the matching root and path. */
+/**
+ * Like `assertInside` but accepts any of several roots. Returns the matching root and path.
+ * The candidate is resolved at most once (and only when some root may legitimately see it), each root once.
+ */
 export function assertInsideAny(
   roots: Iterable<string>,
   candidate: string,
   opts: PathGuardOptions = {},
 ): { root: string; path: string } {
-  for (const root of roots) {
-    if (isAbsolute(candidate) && isInside(root, candidate, opts)) return { root, path: assertInside(root, candidate, opts) };
+  const list = [...roots];
+  if (typeof candidate === 'string' && !candidate.includes('\0') && isAbsolute(candidate)) {
+    const platform = opts.platform ?? process.platform;
+    const candidateIsUnc = platform === 'win32' && isUnc(candidate);
+    let realCandidate: string | undefined;
+    for (const root of list) {
+      if (!root) continue;
+      if (candidateIsUnc && !isUnc(root)) continue;
+      realCandidate ??= resolveReal(candidate);
+      if (containedIn(resolveReal(root), realCandidate, platform)) return { root, path: realCandidate };
+    }
   }
-  throw new PathOutsideRootError([...roots].join(', '), candidate);
+  throw new PathOutsideRootError(list.join(', '), candidate);
 }

@@ -1,7 +1,7 @@
 import { plainFs, plainFsPromises } from './plain-fs.js';
 import { dirname, join } from 'node:path';
 import { WorktreeInfo } from '@oide/protocol';
-import { diffStat, changedFiles } from './diff.js';
+import { diffSummary } from './diff.js';
 import { status } from './status.js';
 import { Git, GitError, isSafeRef, runShellCommand, toGit, type Repo, type StreamResult } from './git.js';
 import { fromGitPath, isInside, pathKey, samePath, worktreeRoot } from './paths.js';
@@ -340,13 +340,12 @@ export class WorktreeManager {
     if (!existsSync(opts.path)) {
       return WorktreeInfo.parse({ ...opts, orphaned: true });
     }
-    const [ab, diff, files, push] = await Promise.all([
+    const [ab, summary, push] = await Promise.all([
       aheadBehind(git, 'HEAD', opts.baseRef).catch(() => ({ ahead: 0, behind: 0 })),
-      diffStat(git, opts.baseRef).catch(() => undefined),
-      changedFiles(git, opts.baseRef).catch(() => [] as string[]),
+      diffSummary(git, opts.baseRef).catch(() => undefined),
       pushState(git, opts.branch).catch(() => ({ uncommitted: 0 })),
     ]);
-    return WorktreeInfo.parse({ ...opts, ahead: ab.ahead, behind: ab.behind, diff, changedFiles: files, ...push });
+    return WorktreeInfo.parse({ ...opts, ahead: ab.ahead, behind: ab.behind, diff: summary?.stat, changedFiles: summary?.files ?? [], ...push });
   }
 }
 

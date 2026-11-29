@@ -192,7 +192,9 @@ export function isInside(p: string, root: string): boolean {
 // An agent that is archived or removed loses its worktree: close the shells that run in it (and its
 // Focus terminals), or Windows could not delete the folder they hold open.
 let worktrees = new Map<string, string | undefined>();
-useAgents.subscribe((st) => {
+useAgents.subscribe((st, prev) => {
+  // Event batches change `events`, not `byId`: only a change of the agents can close shells.
+  if (st.byId === prev.byId) return;
   const next = new Map<string, string | undefined>();
   for (const a of Object.values(st.byId)) next.set(a.id, a.worktreePath);
   for (const [id, path] of worktrees) {

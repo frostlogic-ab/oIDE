@@ -165,10 +165,26 @@ export function lineDiff(before: string, after: string): DiffLine[] {
   return out;
 }
 
-/** Inline diff for Edit / MultiEdit / Write inputs, or null for other tools. */
+/**
+ * Diffs by tool input object (then tool name). Event payloads are immutable once received (the
+ * store only appends events), so one input object always yields the same diff, and a row that
+ * re-renders, or a subagent card rebuilding its steps, never repeats the LCS. Weak keys: an input
+ * leaves the cache with its event. Callers must treat the returned array as read-only.
+ */
+const diffCache = new WeakMap<object, Map<string, DiffLine[] | null>>();
+
+/** Inline diff for Edit / MultiEdit / Write inputs, or null for other tools. Memoized per input object. */
 export function toolDiff(name: string, input: unknown): DiffLine[] | null {
   if (!input || typeof input !== 'object') return null;
-  const i = input as Record<string, unknown>;
+  let byName = diffCache.get(input);
+  if (!byName) diffCache.set(input, (byName = new Map()));
+  if (byName.has(name)) return byName.get(name) ?? null;
+  const diff = computeToolDiff(name, input as Record<string, unknown>);
+  byName.set(name, diff);
+  return diff;
+}
+
+function computeToolDiff(name: string, i: Record<string, unknown>): DiffLine[] | null {
   if (name === 'Write' && typeof i.content === 'string') return splitLines(i.content).map((s) => ({ t: '+', s }));
   if (name === 'Edit' && typeof i.new_string === 'string') return lineDiff(typeof i.old_string === 'string' ? i.old_string : '', i.new_string);
   if (name === 'MultiEdit' && Array.isArray(i.edits)) {

@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { Icon, Spinner } from '@oide/ui';
-import { RowView, type RowContext, type ViewRow } from './rows';
+import { RowLiveContext, RowView, type RowContext, type RowLive, type StableRowContext, type ViewRow } from './rows';
 
 /**
  * Virtualized transcript (@tanstack/react-virtual, measured rows). Sticks to the bottom while the
@@ -31,6 +31,28 @@ export function Transcript({ rows, ctx, resetKey, hasMore, loading, onLoadOlder,
   const stick = useRef(true);
   const [atBottom, setAtBottom] = useState(true);
   const prevFirst = useRef<{ key?: string; height: number }>({ height: 0 });
+
+  // Rows get the stable part of the context as a prop (so their memo holds across event batches and
+  // clock ticks) and the per-batch part (`subEvents`, `now`) through RowLiveContext, which only
+  // subagent cards read. Callers rebuild `ctx` every batch with fresh closures, so the callbacks
+  // go through a ref to keep the stable context's identity.
+  const ctxRef = useRef(ctx);
+  useLayoutEffect(() => {
+    ctxRef.current = ctx;
+  });
+  const { agentId, subagents, pendingToolUseId } = ctx;
+  const stableCtx = useMemo<StableRowContext>(
+    () => ({
+      agentId,
+      subagents,
+      pendingToolUseId,
+      onOpenSubagent: (id) => ctxRef.current.onOpenSubagent(id),
+      onOpenReview: () => ctxRef.current.onOpenReview(),
+    }),
+    [agentId, subagents, pendingToolUseId],
+  );
+  const { subEvents, now } = ctx;
+  const live = useMemo<RowLive>(() => ({ subEvents, now }), [subEvents, now]);
 
   const virtualizer = useVirtualizer({
     count: rows.length,
@@ -109,20 +131,22 @@ export function Transcript({ rows, ctx, resetKey, hasMore, loading, onLoadOlder,
             </div>
           )}
           <div className="relative w-full" style={{ height: virtualizer.getTotalSize() }}>
-            {items.map((vi) => {
-              const row = rows[vi.index]!;
-              return (
-                <div
-                  key={vi.key}
-                  data-index={vi.index}
-                  ref={virtualizer.measureElement}
-                  className="absolute top-0 left-0 w-full pb-3.5"
-                  style={{ transform: `translateY(${vi.start}px)` }}
-                >
-                  <RowView row={row} ctx={ctx} />
-                </div>
-              );
-            })}
+            <RowLiveContext.Provider value={live}>
+              {items.map((vi) => {
+                const row = rows[vi.index]!;
+                return (
+                  <div
+                    key={vi.key}
+                    data-index={vi.index}
+                    ref={virtualizer.measureElement}
+                    className="absolute top-0 left-0 w-full pb-3.5"
+                    style={{ transform: `translateY(${vi.start}px)` }}
+                  >
+                    <RowView row={row} ctx={stableCtx} />
+                  </div>
+                );
+              })}
+            </RowLiveContext.Provider>
           </div>
           {footer}
         </div>
