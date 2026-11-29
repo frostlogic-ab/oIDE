@@ -634,7 +634,11 @@ export class OideMcpServer {
       let parsed: unknown;
       if (req.method === 'POST') {
         const body = await readBody(req, MAX_BODY);
-        if (body === undefined) return this.reject(res, 413, 'Request too large');
+        if (body === undefined) {
+          // Stop reading an oversized (chunked) body: close the connection once the 413 is out.
+          res.on('finish', () => req.destroy());
+          return this.reject(res, 413, 'Request too large');
+        }
         try {
           parsed = JSON.parse(body);
         } catch {
@@ -1049,6 +1053,8 @@ function readBody(req: IncomingMessage, max: number): Promise<string | undefined
       if (size > max) {
         over = true;
         chunks.length = 0;
+        req.pause();
+        resolve(undefined);
         return;
       }
       chunks.push(c);
