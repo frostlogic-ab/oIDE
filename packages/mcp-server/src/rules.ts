@@ -38,6 +38,10 @@ export function summarizeTool(toolName: string, input: unknown): string {
       return 'Submit for review';
     case 'mcp__oide__set_title':
       return 'Set title';
+    case 'mcp__oide__agents_start':
+      return oneLine(`Start an agent: ${str(input, 'title') ?? str(input, 'goal') ?? 'new task'}`);
+    case 'mcp__oide__agents_list':
+      return 'List the agents it started';
     default: {
       const m = /^mcp__(.+?)__(.+)$/.exec(toolName);
       return m ? `Use ${m[2]} (${m[1]})` : `Use ${toolName}`;
@@ -69,6 +73,9 @@ export function suggestRule(toolName: string, input: unknown): string | undefine
         return undefined;
       }
     }
+    // oIDE asks before every agent it starts (ADR 0027): never offer "Always".
+    case 'mcp__oide__agents_start':
+      return undefined;
     default:
       return isValidPermissionRule(toolName) ? toolName : undefined;
   }

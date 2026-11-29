@@ -14,7 +14,7 @@ import { AttachFileButton, AttachmentTray, useAttachments } from '../../../compo
 import { PrButton, PrLink, PrStatus } from '../../../components/PrLink';
 import { findWorktree, hasPendingForPr, useGit, useGitData } from '../../SourceControl/gitStore';
 import { answerPermission, openPullRequest, pushToPullRequest, resumeAgent, sendReply, type PermissionChoice } from '../actions';
-import { canArchive, interruptionText, parseActivity, permissionView, tileBodyKind } from '../logic';
+import { allowedFromTile, canArchive, interruptionText, parseActivity, permissionView, tileBodyKind } from '../logic';
 
 /**
  * The black box in the middle of a tile. The canvas draws the prompt boxes 92px tall
@@ -468,12 +468,16 @@ function PermissionActions({ agent, projectName, focused, open }: { agent: Agent
       Always in {projectName}
     </Button>
   );
+  // An agent start is allowed only where its whole goal is shown (ADR 0027): Deny here, Allow in the agent.
+  const fromTile = allowedFromTile(req);
   return (
     <div className={FOOTER} role="group" aria-label={`Permission: ${req.summary}`}>
-      <Button variant="warn" disabled={busy} kbd={focused ? allowKey : undefined} onClick={() => void answer('allow')}>
-        Allow once
-      </Button>
-      <Tooltip content={req.suggestedRule ? `Allow and save ${req.suggestedRule} for ${projectName}` : NO_ALWAYS_RULE}>{always}</Tooltip>
+      {fromTile && (
+        <Button variant="warn" disabled={busy} kbd={focused ? allowKey : undefined} onClick={() => void answer('allow')}>
+          Allow once
+        </Button>
+      )}
+      {fromTile && <Tooltip content={req.suggestedRule ? `Allow and save ${req.suggestedRule} for ${projectName}` : NO_ALWAYS_RULE}>{always}</Tooltip>}
       <Button variant="warn-outline" disabled={busy} kbd={focused ? denyKey : undefined} onClick={() => void answer('deny')}>
         Deny
       </Button>

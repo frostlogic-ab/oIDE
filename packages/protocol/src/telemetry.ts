@@ -220,6 +220,7 @@ export const TELEMETRY_SETTING_KEYS = [
   'agents.notifications',
   'agents.fetchIntervalMinutes',
   'agents.autoFixPrs',
+  'agents.agentsCanStartAgents',
   'permissions.defaults',
   'ui.accent',
   'ui.crashReports',
@@ -383,6 +384,23 @@ export const TELEMETRY_EVENTS = {
       auto_title: z.boolean().optional(),
       /** Runs on an extra Claude Code account, not the CLI's default config (ADR 0021). */
       other_account: z.boolean().optional(),
+    }),
+  }),
+  agent_started_by_agent: def({
+    from: 'main',
+    question:
+      'Do agents start other agents (ADR 0027), from which kind of agent, in which mode, for a board card, and how often is it refused (and why) or declined by the user?',
+    props: z.object({
+      /** The kind of agent that asked: an artifact agent of a board, of another artifact, or a worktree/folder agent. */
+      by: z.enum(['board', 'artifact', 'agent']),
+      /**
+       * `denied`: the user said no in oIDE's prompt; `abandoned`: the prompt went away unanswered (the
+       * call was dropped, the agent removed, oIDE quit); the others are main's refusals.
+       */
+      outcome: z.enum(['started', 'denied', 'abandoned', 'off', 'nested', 'limit', 'refused']),
+      mode: PermissionMode.optional(),
+      /** The agent asked to link the new agent to a board card. */
+      card: z.boolean(),
     }),
   }),
   agent_titled: def({

@@ -6,11 +6,11 @@ import { isAbsolute, join } from 'node:path';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { CallToolRequestSchema, ListResourcesRequestSchema, ListToolsRequestSchema, ReadResourceRequestSchema } from '@modelcontextprotocol/sdk/types.js';
-import { AgentArtifactFileInput, ARTIFACT_LIMITS, ArtifactKind, ArtifactPath, boardForAgent, BoardOps, PermissionAnswer, type ArtifactMeta, type ArtifactUse, type CheckResult, type PermissionRequest } from '@oide/protocol';
+import { AGENT_START_LIMITS, AgentArtifactFileInput, cleanAgentTitle, ARTIFACT_LIMITS, ArtifactKind, ArtifactPath, boardForAgent, BoardOps, PermissionAnswer, type ArtifactMeta, type ArtifactUse, type CheckResult, type PermissionRequest } from '@oide/protocol';
 import { z } from 'zod';
 import { AGENT_SECRET_ENV, LAUNCHER_FILE, LAUNCHER_SOURCE, expandPlaceholders, placeholders } from './launcher.js';
 import { suggestRule, summarizeTool } from './rules.js';
-import type { AgentToolHandlers, McpServerEntry, OideMcpServerOptions, RegisteredAgent, RegisterOptions } from './types.js';
+import type { AgentToolHandlers, McpServerEntry, OideMcpServerOptions, RegisteredAgent, RegisterOptions, StartAgentRequest } from './types.js';
 
 /**
  * oIDE's own MCP server (Streamable HTTP on 127.0.0.1, random port). Each agent gets its own endpoint
@@ -111,6 +111,23 @@ const CreateInput = z
   .refine((c) => c.content !== undefined || !!c.files?.length || c.kind === 'board', 'Give content or files');
 const BoardReadInput = z.object({ id: z.string().min(1), cardId: z.string().min(1).max(64).optional(), column: z.string().min(1).max(200).optional() });
 const BoardUpdateInput = z.object({ id: z.string().min(1), ops: BoardOps });
+/** `agents_start` (ADR 0027). `custom:` model slots are Settings-only: an agent names a Claude model. */
+const StartAgentInput = z.object({
+  goal: z.string().trim().min(1).max(AGENT_START_LIMITS.goal),
+  // One clean line (no control, bidi or line-break characters), like a set_title title.
+  title: z
+    .string()
+    .max(1000)
+    .transform((t) => cleanAgentTitle(t))
+    .optional(),
+  mode: z.enum(['default', 'acceptEdits', 'plan', 'auto']).optional(),
+  model: z
+    .string()
+    .regex(/^[A-Za-z0-9][A-Za-z0-9._[\]-]{0,99}$/, 'Give a Claude model alias (opus, sonnet, haiku) or a model id')
+    .optional(),
+  base: z.enum(['main', 'mine']).optional(),
+  card: z.object({ boardId: z.string().min(1).max(128), cardId: z.string().min(1).max(64) }).optional(),
+});
 const AddFilesInput = z.object({ id: z.string().min(1), files: FileInputs.min(1) });
 const FinishInput = z.object({
   id: z.string().min(1),
@@ -298,6 +315,35 @@ const TOOLS = {
       required: ['id', 'ops'],
     },
   },
+  agents_start: {
+    name: 'agents_start',
+    description:
+      "Start a new oIDE agent in this project, when the user asks you to hand work to other agents. oIDE asks the user to allow each start; the call waits for that answer. It is an ordinary oIDE agent (the user's own Claude Code CLI) in its own new git worktree: it waits behind the user's Max running limit, asks the user for permissions, and submits its work for review on the Wall. `goal` is its first message: the whole task, self-contained (it sees nothing of your conversation). Optional: `title`; `mode` (default, acceptEdits, plan or auto; never more permissive than yours; else the project's default); `model` (a Claude model alias or id; else the project's default); `base` (main: from the project's default branch, the default; mine: from your own branch); `card` { boardId, cardId } links it to a kanban card. Agents you started cannot start agents themselves.",
+    inputSchema: {
+      type: 'object',
+      properties: {
+        goal: { type: 'string', description: "The new agent's task, self-contained." },
+        title: { type: 'string', description: 'A short title for its tile (3 to 8 words). Left out: the agent names the task itself.' },
+        mode: { type: 'string', enum: ['default', 'acceptEdits', 'plan', 'auto'] },
+        model: { type: 'string', description: 'A Claude model alias (opus, sonnet, haiku) or model id.' },
+        base: { type: 'string', enum: ['main', 'mine'] },
+        card: {
+          type: 'object',
+          description: 'Link the agent to this card of an oIDE kanban board.',
+          properties: { boardId: { type: 'string' }, cardId: { type: 'string' } },
+          required: ['boardId', 'cardId'],
+        },
+      },
+      required: ['goal'],
+    },
+  },
+  agents_list: {
+    name: 'agents_list',
+    description:
+      'List the oIDE agents you started with agents_start that are still on the Wall: id, title, status (queued, running, needs-permission, has-question, ready-for-review, error, done, ...), branch, the last thing each said, and its review summary once it submitted. The user answers their questions and permissions; you cannot.',
+    inputSchema: { type: 'object', properties: {} },
+    annotations: { readOnlyHint: true },
+  },
   artifact_retrieval_add_files: {
     name: 'artifact_retrieval_add_files',
     description:
@@ -376,12 +422,19 @@ export function acceptedInput(toolName: string, original: unknown, updated: unkn
   return edit ? edit(original, updated) : original;
 }
 
+/** `byUser`: the user answered Deny (not the cap, a timeout, removal, quit or a dropped call). Never sent to the CLI. */
+type PromptResult = { behavior: 'allow'; updatedInput: unknown } | { behavior: 'deny'; message: string; byUser?: true };
+
 interface Pending {
   request: PermissionRequest;
   input: unknown;
-  resolve: (result: { behavior: 'allow'; updatedInput: unknown } | { behavior: 'deny'; message: string }) => void;
+  resolve: (result: PromptResult) => void;
   timer?: NodeJS.Timeout;
 }
+
+/** The tool name oIDE's own `agents_start` prompt carries (as the CLI would name it). */
+const START_AGENT_TOOL = 'mcp__oide__agents_start';
+const AGENTS_UNAVAILABLE = 'Starting agents is not available to you: it is off in Settings › Agents, or you were started by another agent. Tell the user instead.';
 
 type ToolResult = { content: Array<{ type: 'text'; text: string }>; isError?: boolean };
 const text = (t: string, isError = false): ToolResult => ({ content: [{ type: 'text', text: t }], ...(isError ? { isError: true } : {}) });
@@ -392,6 +445,8 @@ export class OideMcpServer {
   private readonly agents = new Map<string, AgentEntry>();
   private readonly pending = new Map<string, Pending>();
   private readonly launches = new Map<string, LaunchSpec>();
+  /** Open tool calls by agent and JSON-RPC id, so the CLI's `notifications/cancelled` can abort them. */
+  private readonly calls = new Map<string, AbortController>();
   private launcherPath: string | undefined;
   private closing = false;
 
@@ -512,11 +567,11 @@ export class OideMcpServer {
     if (!p) return false;
     const a = parsed.data;
     if (a.behavior === 'allow') this.settle(requestId, { behavior: 'allow', updatedInput: acceptedInput(p.request.toolName, p.input, a.updatedInput) });
-    else this.settle(requestId, { behavior: 'deny', message: a.message || 'Denied by user' });
+    else this.settle(requestId, { behavior: 'deny', message: a.message || 'Denied by user', byUser: true });
     return true;
   }
 
-  private settle(requestId: string, result: { behavior: 'allow'; updatedInput: unknown } | { behavior: 'deny'; message: string }, reason?: 'quit'): void {
+  private settle(requestId: string, result: PromptResult, reason?: 'quit'): void {
     const p = this.pending.get(requestId);
     if (!p) return;
     this.pending.delete(requestId);
@@ -574,18 +629,54 @@ export class OideMcpServer {
       const len = Number(req.headers['content-length'] ?? 0);
       if (len > MAX_BODY) return this.reject(res, 413, 'Request too large');
 
+      // POST bodies are read here (capped), so a cancellation can reach the call it names: every HTTP
+      // request gets its own stateless Server, which never saw the call a later `notifications/cancelled` names.
+      let parsed: unknown;
+      if (req.method === 'POST') {
+        const body = await readBody(req, MAX_BODY);
+        if (body === undefined) {
+          // Stop reading an oversized (chunked) body: close the connection once the 413 is out.
+          res.on('finish', () => req.destroy());
+          return this.reject(res, 413, 'Request too large');
+        }
+        try {
+          parsed = JSON.parse(body);
+        } catch {
+          return this.reject(res, 400, 'Parse error');
+        }
+      }
+      const messages = (Array.isArray(parsed) ? parsed : [parsed]) as Array<{ method?: unknown; id?: unknown; params?: { requestId?: unknown } } | null>;
+      for (const msg of messages) if (msg?.method === 'notifications/cancelled') this.cancelCall(agent.agentId, msg.params?.requestId);
+      const callKeys = messages.flatMap((msg) => (msg?.method === 'tools/call' && (typeof msg.id === 'string' || typeof msg.id === 'number') ? [callKey(agent.agentId, msg.id)] : []));
+
       const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true, maxRequestBodySize: MAX_BODY });
-      const server = this.mcpFor(agent);
+      // The CLI dropped the call (interrupt, pause, exit, its tool timeout): the connection closes before
+      // the answer, or it sends `notifications/cancelled` for it.
+      const gone = new AbortController();
+      for (const k of callKeys) this.calls.set(k, gone);
+      const server = this.mcpFor(agent, gone.signal);
       res.on('close', () => {
+        if (!res.writableFinished) gone.abort();
+        for (const k of callKeys) if (this.calls.get(k) === gone) this.calls.delete(k);
         void transport.close();
         void server.close();
       });
       await server.connect(transport);
-      await transport.handleRequest(req, res);
+      await transport.handleRequest(req, res, parsed);
     } catch (err) {
       this.opts.log?.('MCP request failed', err);
       if (!res.headersSent) this.reject(res, 500, 'Internal error');
     }
+  }
+
+  /** `notifications/cancelled` from an agent's CLI: abort that agent's open tool call with this id. */
+  private cancelCall(agentId: string, requestId: unknown): void {
+    if (typeof requestId !== 'string' && typeof requestId !== 'number') return;
+    const key = callKey(agentId, requestId);
+    const c = this.calls.get(key);
+    if (!c) return;
+    this.calls.delete(key);
+    c.abort();
   }
 
   private static sameSecret(given: string | string[] | undefined, expected: string): boolean {
@@ -613,7 +704,7 @@ export class OideMcpServer {
 
   // ---------------------------------------------------------------- MCP tools
 
-  private mcpFor(agent: AgentEntry): Server {
+  private mcpFor(agent: AgentEntry, gone?: AbortSignal): Server {
     const backend = this.opts.artifacts;
     const server = new Server({ name: 'oide', version: '0.1.0' }, { capabilities: { tools: {}, ...(backend ? { resources: {} } : {}) } });
     server.setRequestHandler(ListToolsRequestSchema, async () => ({
@@ -624,9 +715,11 @@ export class OideMcpServer {
         ...(backend ? [TOOLS.artifacts_list, TOOLS.artifacts_read, TOOLS.artifacts_write, TOOLS.artifacts_create] : []),
         ...(backend?.readBoard && backend.updateBoard ? [TOOLS.board_read, TOOLS.board_update] : []),
         ...(backend?.retrievalAddFiles && backend.isRetrievalAgent?.(agent.agentId) ? [TOOLS.artifact_retrieval_add_files, TOOLS.artifact_retrieval_finish] : []),
+        ...(this.agentToolsFor(agent) ? [TOOLS.agents_start, TOOLS.agents_list] : []),
       ],
     }));
-    server.setRequestHandler(CallToolRequestSchema, async (req) => {
+    server.setRequestHandler(CallToolRequestSchema, async (req, extra) => {
+      const signal = gone ? AbortSignal.any([gone, extra.signal]) : extra.signal;
       const args = req.params.arguments ?? {};
       const meta = (req.params._meta ?? {}) as Record<string, unknown>;
       try {
@@ -655,6 +748,13 @@ export class OideMcpServer {
           case 'board_update':
             if (!backend?.readBoard || !backend.updateBoard) return text('Boards are not available', true);
             return await this.boardTool(agent, req.params.name, args);
+          case 'agents_start':
+            // Main refuses (and counts) a start when the setting is off or the agent was started by an agent.
+            if (!this.opts.agents || this.isRetrievalAgent(agent)) return text(AGENTS_UNAVAILABLE, true);
+            return await this.agentsStart(agent, args, typeof meta['claudecode/toolUseId'] === 'string' ? (meta['claudecode/toolUseId'] as string) : undefined, signal);
+          case 'agents_list':
+            if (!this.agentToolsFor(agent)) return text(AGENTS_UNAVAILABLE, true);
+            return text(JSON.stringify({ agents: this.opts.agents!.list(this.ctx(agent)) }));
           case 'artifact_retrieval_add_files':
           case 'artifact_retrieval_finish':
             if (!backend?.retrievalAddFiles || !backend.retrievalFinish) return text('Artifact retrieval is not available', true);
@@ -811,6 +911,65 @@ export class OideMcpServer {
     return text(JSON.stringify({ ok: true, id: out.meta.id, version: out.meta.version, results: out.results }));
   }
 
+  private isRetrievalAgent(agent: AgentEntry): boolean {
+    return this.opts.artifacts?.isRetrievalAgent?.(agent.agentId) ?? false;
+  }
+
+  /** `agents_start` / `agents_list` are offered when main says this agent may start agents (ADR 0027). */
+  private agentToolsFor(agent: AgentEntry): boolean {
+    const b = this.opts.agents;
+    // A retrieval agent does one job; it never starts agents.
+    if (!b || this.isRetrievalAgent(agent)) return false;
+    try {
+      return b.canStart(agent.agentId);
+    } catch (err) {
+      this.opts.log?.('agents.canStart threw', err);
+      return false;
+    }
+  }
+
+  /**
+   * `agents_start` (ADR 0027): validate, let main check every rule, then ask the user in oIDE (always,
+   * whatever the agent's mode: the CLI pre-allows this tool, so this is the one prompt), then start.
+   */
+  private async agentsStart(agent: AgentEntry, args: unknown, toolUseId: string | undefined, signal?: AbortSignal): Promise<ToolResult> {
+    const backend = this.opts.agents!;
+    const ctx = this.ctx(agent);
+    const r = StartAgentInput.safeParse(args);
+    if (!r.success) return text(`Invalid input: ${r.error.message}`, true);
+    const { goal, title, mode, model, base, card } = r.data;
+    const request: StartAgentRequest = { goal, ...(title ? { title } : {}), ...(mode ? { mode } : {}), ...(model ? { model } : {}), ...(base ? { base } : {}), ...(card ? { card } : {}) };
+    // Holds a slot of the live limit until start or release, so open prompts count too.
+    const plan = await backend.check(ctx, request);
+    let answer: PromptResult;
+    try {
+      answer = await this.ask(agent, START_AGENT_TOOL, { title: plan.title, goal, mode: plan.mode, ...(model ? { model } : {}), ...(base ? { base } : {}), ...(card ? { card } : {}) }, toolUseId, signal);
+    } catch (err) {
+      backend.release(ctx, request, 'abandoned');
+      throw err;
+    }
+    if (answer.behavior === 'deny') {
+      try {
+        backend.release(ctx, request, answer.byUser ? 'denied' : 'abandoned');
+      } catch (err) {
+        this.opts.log?.('agents.release threw', err);
+      }
+      return answer.byUser
+        ? text(`The user did not start this agent (${answer.message}). Do not start it another way; carry on or ask the user.`, true)
+        : text(`The agent was not started: ${answer.message}.`, true);
+    }
+    // The approved title and mode: main never starts a looser one than the user saw.
+    const out = await backend.start(ctx, request, plan);
+    const unlinked = out.linkedCard === false ? ' It started, but oIDE could not link it to the card.' : '';
+    return text(
+      JSON.stringify({
+        ok: true,
+        ...out,
+        next: `It is on the user's Wall and starts as soon as a Max running slot is free.${unlinked} Check on it with agents_list; do not do its task yourself.`,
+      }),
+    );
+  }
+
   /** The two tools of an artifact retrieval (ADR 0014); main refuses any agent but the retrieval's own. */
   private async retrievalTool(agent: AgentEntry, name: string, args: unknown): Promise<ToolResult> {
     const backend = this.opts.artifacts!;
@@ -831,15 +990,25 @@ export class OideMcpServer {
     return text(JSON.stringify({ ok: true, ...out, next: 'The retrieval is finished. End your turn now; do not change the repository.' }));
   }
 
-  private permissionPrompt(agent: AgentEntry, args: unknown, metaToolUseId: string | undefined): Promise<ToolResult> {
+  private async permissionPrompt(agent: AgentEntry, args: unknown, metaToolUseId: string | undefined): Promise<ToolResult> {
     const r = PermissionPromptInput.safeParse(args);
-    if (!r.success) return Promise.resolve(text(JSON.stringify({ behavior: 'deny', message: 'Malformed permission request' })));
+    if (!r.success) return text(JSON.stringify({ behavior: 'deny', message: 'Malformed permission request' }));
     const { tool_name: toolName, input = {}, tool_use_id } = r.data;
-    const toolUseId = tool_use_id ?? metaToolUseId;
+    const { byUser: _byUser, ...result } = (await this.ask(agent, toolName, input, tool_use_id ?? metaToolUseId)) as PromptResult & { byUser?: true };
+    return text(JSON.stringify(result));
+  }
+
+  /**
+   * Show the user a permission prompt for this agent and wait for the answer (the CLI's prompts
+   * through permission_prompt, and oIDE's own for `agents_start`). Settled by `answer`, the timeout,
+   * `unregisterAgent` or `close`.
+   */
+  private ask(agent: AgentEntry, toolName: string, input: unknown, toolUseId: string | undefined, signal?: AbortSignal): Promise<PromptResult> {
+    if (signal?.aborted) return Promise.resolve({ behavior: 'deny', message: 'The tool call was cancelled' });
     // SEC-16: one agent cannot flood the user with prompts.
     const open = [...this.pending.values()].filter((p) => p.request.agentId === agent.agentId).length;
     if (open >= (this.opts.maxPendingPerAgent ?? 5)) {
-      return Promise.resolve(text(JSON.stringify({ behavior: 'deny', message: 'Too many permission requests are waiting for the user. Wait for an answer before asking again.' })));
+      return Promise.resolve({ behavior: 'deny', message: 'Too many permission requests are waiting for the user. Wait for an answer before asking again.' });
     }
     const requestId = `perm-${randomUUID()}`;
     const suggestedRule = suggestRule(toolName, input);
@@ -853,16 +1022,13 @@ export class OideMcpServer {
       ...(suggestedRule ? { suggestedRule } : {}),
       createdAt: Date.now(),
     };
-    return new Promise<ToolResult>((resolve) => {
-      const pending: Pending = {
-        request,
-        input,
-        resolve: (result) => resolve(text(JSON.stringify(result))),
-      };
+    return new Promise<PromptResult>((resolve) => {
+      const pending: Pending = { request, input, resolve };
       if (this.opts.permissionTimeoutMs) {
         pending.timer = setTimeout(() => this.settle(requestId, { behavior: 'deny', message: 'No answer from the user in time' }), this.opts.permissionTimeoutMs);
       }
       this.pending.set(requestId, pending);
+      signal?.addEventListener('abort', () => this.settle(requestId, { behavior: 'deny', message: 'The tool call was cancelled' }), { once: true });
       try {
         agent.handlers.onPermissionRequest(request);
       } catch (err) {
@@ -871,6 +1037,31 @@ export class OideMcpServer {
       }
     });
   }
+}
+
+const callKey = (agentId: string, id: string | number) => `${agentId}\u0000${typeof id}:${id}`;
+
+/** The request body as UTF-8, or undefined when it is larger than `max` bytes. */
+function readBody(req: IncomingMessage, max: number): Promise<string | undefined> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    let over = false;
+    req.on('data', (c: Buffer) => {
+      if (over) return;
+      size += c.length;
+      if (size > max) {
+        over = true;
+        chunks.length = 0;
+        req.pause();
+        resolve(undefined);
+        return;
+      }
+      chunks.push(c);
+    });
+    req.on('end', () => resolve(over ? undefined : Buffer.concat(chunks).toString('utf8')));
+    req.on('error', reject);
+  });
 }
 
 function mimeFor(kind: string): string {

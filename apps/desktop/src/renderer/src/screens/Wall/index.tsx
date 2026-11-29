@@ -29,7 +29,7 @@ import { ArtifactsAside } from './components/ArtifactsAside';
 import { CompactDialog } from './components/CompactDialog';
 import { ProjectSidebar, openProject } from './components/ProjectSidebar';
 import { openNewProject } from '../../stores/newProject';
-import { filterCounts, matchesFilter, matchesQuery, queryWords } from './logic';
+import { allowedFromTile, filterCounts, matchesFilter, matchesQuery, queryWords } from './logic';
 import { useWall, type WallFilter, type WallView } from './wallState';
 
 /** Wait this long after the last keystroke before counting a search as used. */
@@ -370,5 +370,7 @@ function answerFocused(choice: 'allow' | 'deny'): boolean | void {
   const agent = id ? useAgents.getState().byId[id] : undefined;
   const req = agent?.status === 'needs-permission' ? agent.pendingPermission : undefined;
   if (!agent || !req) return false;
+  // An agent start is allowed only where its whole goal is shown (ADR 0027).
+  if (choice === 'allow' && !allowedFromTile(req)) return false;
   void answerPermission(agent.id, req.requestId, choice);
 }

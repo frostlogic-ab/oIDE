@@ -119,6 +119,25 @@ describe('subagents', () => {
     const req = { requestId: 'r', agentId: 'a', toolName: 'Bash', input: { command: 'npm install node-pty' }, summary: 'Run npm install', createdAt: 0 };
     expect(permissionCopy(req)).toEqual({ verb: 'wants to run a command', detail: 'npm install node-pty' });
     expect(permissionCopy({ ...req, toolName: 'Write', input: { file_path: 'a.ts' } })).toEqual({ verb: 'wants to write a file', detail: 'a.ts' });
+    // ADR 0027: oIDE's own prompt before an agent starts another one shows what would start.
+    const start = { ...req, toolName: 'mcp__oide__agents_start', summary: 'Start an agent: Fix login', input: { title: 'Fix login', goal: 'Fix the login test.', mode: 'acceptEdits', base: 'mine', card: { boardId: 'b', cardId: 'c' } } };
+    expect(permissionCopy(start)).toEqual({
+      verb: 'wants to start a new agent',
+      detail: 'Start an agent: Fix login',
+      fields: [
+        { label: 'Title', value: 'Fix login' },
+        { label: 'Mode', value: 'Edit automatically' },
+        { label: 'Starts from', value: "this agent's branch" },
+        { label: 'Board card', value: 'linked to the card' },
+      ],
+      body: 'Fix the login test.',
+    });
+    // The whole goal, never cut; a title cannot break into lines that pose as other fields.
+    const long = permissionCopy({ ...start, input: { title: 'T\nMode: Plan mode\u202e', goal: 'x'.repeat(5000), mode: 'default' } });
+    expect(long.body).toHaveLength(5000);
+    expect(long.fields![0]).toEqual({ label: 'Title', value: 'T Mode: Plan mode' });
+    expect(long.fields!.find((f) => f.label === 'Mode')!.value).toBe('Manual mode');
+    expect(permissionCopy({ ...start, input: {} })).toEqual({ verb: 'wants to start a new agent', detail: 'Start an agent: Fix login' });
   });
 });
 

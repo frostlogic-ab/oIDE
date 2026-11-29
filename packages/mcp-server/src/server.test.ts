@@ -8,7 +8,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import type { ArtifactMeta, ArtifactUse, CheckResult, PermissionRequest } from '@oide/protocol';
 import { applyTextEdits, OideMcpServer } from './server.js';
-import type { AgentToolHandlers, ArtifactsBackend } from './types.js';
+import type { AgentsBackend, AgentToolHandlers, ArtifactsBackend, StartAgentRequest } from './types.js';
 import { suggestRule, summarizeTool } from './rules.js';
 
 const servers: OideMcpServer[] = [];
@@ -474,5 +474,193 @@ describe('board tools (ADR 0022)', () => {
     const names = (await client.listTools()).tools.map((t) => t.name);
     // The in-memory backend has no board methods: the tools are not offered.
     expect(names).not.toContain('board_update');
+  });
+});
+
+describe('agent tools (ADR 0027)', () => {
+  async function withAgents(canStart: (agentId: string) => boolean, retrievalAgent?: string) {
+    const calls: Array<{ op: string; agentId: string; projectId?: string; request: StartAgentRequest }> = [];
+    const approvals: unknown[] = [];
+    const agents: AgentsBackend = {
+      canStart,
+      check: async (ctx, request) => {
+        calls.push({ op: 'check', agentId: ctx.agentId, ...(ctx.projectId ? { projectId: ctx.projectId } : {}), request });
+        if (!canStart(ctx.agentId)) throw new Error('You were started by another agent, so you cannot start agents yourself.');
+        if (request.goal === 'refuse me') throw new Error('You already have 8 agents on the Wall.');
+        return { title: request.title ?? 'From the goal', mode: request.mode ?? 'default' };
+      },
+      release: (ctx, request, outcome) => void calls.push({ op: outcome, agentId: ctx.agentId, request }),
+      start: async (ctx, request, approved) => {
+        calls.push({ op: 'start', agentId: ctx.agentId, ...(ctx.projectId ? { projectId: ctx.projectId } : {}), request });
+        if (approved) approvals.push(approved);
+        return { id: 'agt-child', title: request.title ?? 'Child', status: 'queued', mode: request.mode ?? 'default' };
+      },
+      list: (ctx) => [{ id: 'agt-child', title: `child of ${ctx.agentId}`, status: 'running', mode: 'default' }],
+    };
+    const appDataDir = mkdtempSync(join(tmpdir(), 'oide-mcp-'));
+    const server = new OideMcpServer({ appDataDir, agents, ...(retrievalAgent ? { artifacts: { ...memoryArtifacts(), isRetrievalAgent: (id: string) => id === retrievalAgent } } : {}) });
+    servers.push(server);
+    await server.start();
+    return { server, calls, approvals };
+  }
+  const nextRequest = async (rec: ReturnType<typeof recorder>, n: number) => {
+    for (let i = 0; i < 200 && rec.requests.length < n; i++) await new Promise((r) => setTimeout(r, 10));
+    return rec.requests[n - 1]!;
+  };
+
+  it('agents_start: main checks, oIDE asks the user, then main starts it with the caller and its project', async () => {
+    const { server, calls, approvals } = await withAgents(() => true);
+    const rec = recorder();
+    const reg = await server.registerAgent('agent-1', rec.handlers, {}, { projectId: 'p1' });
+    const client = await connect(reg.url, reg.secret);
+    expect((await client.listTools()).tools.map((t) => t.name)).toEqual(expect.arrayContaining(['agents_start', 'agents_list']));
+    const args = { goal: '  Fix the login test  ', title: 'Fix login', mode: 'acceptEdits', card: { boardId: 'b1', cardId: 'c1' } };
+    const call = client.callTool({ name: 'agents_start', arguments: args, _meta: { 'claudecode/toolUseId': 'toolu_9' } });
+    const req = await nextRequest(rec, 1);
+    // oIDE's own prompt: the resolved title and mode, the whole goal, never an "Always" rule.
+    expect(req).toMatchObject({ agentId: 'agent-1', toolName: 'mcp__oide__agents_start', summary: 'Start an agent: Fix login', input: { title: 'Fix login', goal: 'Fix the login test', mode: 'acceptEdits', card: { boardId: 'b1', cardId: 'c1' } } });
+    expect(req.suggestedRule).toBeUndefined();
+    expect(calls.map((c) => c.op)).toEqual(['check']);
+    server.answer(req.requestId, { requestId: req.requestId, behavior: 'allow', always: false });
+    const out = JSON.parse(textOf(await call));
+    expect(out).toMatchObject({ ok: true, id: 'agt-child', title: 'Fix login', status: 'queued' });
+    expect(out.next).toMatch(/Max running/);
+    const request = { goal: 'Fix the login test', title: 'Fix login', mode: 'acceptEdits', card: { boardId: 'b1', cardId: 'c1' } };
+    expect(calls).toEqual([
+      { op: 'check', agentId: 'agent-1', projectId: 'p1', request },
+      { op: 'start', agentId: 'agent-1', projectId: 'p1', request },
+    ]);
+    // Main gets what the user approved (it never starts a looser mode).
+    expect(approvals).toEqual([{ title: 'Fix login', mode: 'acceptEdits' }]);
+
+    // Declined: nothing starts, main hears of it, the agent is told not to try another way.
+    const call2 = client.callTool({ name: 'agents_start', arguments: { goal: 'Another one' } });
+    const req2 = await nextRequest(rec, 2);
+    expect(req2.input).toMatchObject({ title: 'From the goal', goal: 'Another one', mode: 'default' });
+    server.answer(req2.requestId, { requestId: req2.requestId, behavior: 'deny', message: 'Not now' });
+    const no = await call2;
+    expect(no.isError).toBe(true);
+    expect(textOf(no)).toMatch(/did not start this agent \(Not now\)/);
+    expect(calls.slice(2).map((c) => c.op)).toEqual(['check', 'denied']);
+
+    // Bypass, custom model slots, empty goals and unknown bases never reach main; a refusal asks nobody.
+    for (const bad of [{ goal: 'x', mode: 'bypassPermissions' }, { goal: 'x', model: 'custom:abc' }, { goal: '   ' }, { goal: 'x', base: 'feature' }, {}]) {
+      expect((await client.callTool({ name: 'agents_start', arguments: bad })).isError, JSON.stringify(bad)).toBe(true);
+    }
+    const refused = await client.callTool({ name: 'agents_start', arguments: { goal: 'refuse me' } });
+    expect(refused.isError).toBe(true);
+    expect(textOf(refused)).toMatch(/already have 8 agents/);
+    expect(calls).toHaveLength(5);
+    expect(rec.requests).toHaveLength(2);
+    expect(JSON.parse(textOf(await client.callTool({ name: 'agents_list', arguments: {} })))).toEqual({ agents: [{ id: 'agt-child', title: 'child of agent-1', status: 'running', mode: 'default' }] });
+    await client.close();
+  });
+
+  it('cleans a title to one plain line before main or the prompt see it', async () => {
+    const { server, calls } = await withAgents(() => true);
+    const rec = recorder();
+    const reg = await server.registerAgent('agent-1', rec.handlers, {}, { projectId: 'p1' });
+    const client = await connect(reg.url, reg.secret);
+    const call = client.callTool({ name: 'agents_start', arguments: { goal: 'x', title: '"Fix\nMode: Plan mode‮"' } });
+    const req = await nextRequest(rec, 1);
+    expect(calls[0]!.request.title).toBe('Fix Mode: Plan mode');
+    expect(req.input).toMatchObject({ title: 'Fix Mode: Plan mode' });
+    server.answer(req.requestId, { requestId: req.requestId, behavior: 'deny', message: 'no' });
+    await call;
+    await client.close();
+  });
+
+  it('pending start prompts deny when the agent is removed', async () => {
+    const { server, calls } = await withAgents(() => true);
+    const rec = recorder();
+    const reg = await server.registerAgent('agent-1', rec.handlers, {}, { projectId: 'p1' });
+    const client = await connect(reg.url, reg.secret);
+    const call = client.callTool({ name: 'agents_start', arguments: { goal: 'x' } });
+    await nextRequest(rec, 1);
+    await server.unregisterAgent('agent-1');
+    const r = await call;
+    expect(r.isError).toBe(true);
+    expect(textOf(r)).toMatch(/was not started/);
+    // Nobody declined it: it is released as abandoned, not counted as the user's Deny.
+    expect(calls.map((c) => c.op)).toEqual(['check', 'abandoned']);
+    await client.close().catch(() => undefined);
+  });
+
+  it('a start prompt is withdrawn when the CLI cancels the call (notifications/cancelled on another request)', async () => {
+    const { server, calls } = await withAgents(() => true);
+    const rec = recorder();
+    const reg = await server.registerAgent('agent-1', rec.handlers, {}, { projectId: 'p1' });
+    const url = new URL(reg.url);
+    const post = (msg: unknown) => {
+      const body = JSON.stringify(msg);
+      const r = request({ host: '127.0.0.1', port: Number(url.port), path: url.pathname, method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'x-oide-secret': reg.secret, 'content-length': Buffer.byteLength(body) } });
+      const done = new Promise<{ status: number; body: string }>((resolve, reject) => {
+        r.on('response', (res) => {
+          let b = '';
+          res.setEncoding('utf8');
+          res.on('data', (d) => (b += d));
+          res.on('end', () => resolve({ status: res.statusCode ?? 0, body: b }));
+        });
+        r.on('error', reject);
+      });
+      r.end(body);
+      return done;
+    };
+    const call = post({ jsonrpc: '2.0', id: 42, method: 'tools/call', params: { name: 'agents_start', arguments: { goal: 'x' } } });
+    const req = await nextRequest(rec, 1);
+    // A cancel for another id changes nothing; the right one withdraws the prompt while the call is still open.
+    await post({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 41 } });
+    expect(server.pendingRequests('agent-1')).toHaveLength(1);
+    await post({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 42, reason: 'interrupted' } });
+    expect(server.pendingRequests('agent-1')).toEqual([]);
+    expect(server.answer(req.requestId, { requestId: req.requestId, behavior: 'allow', always: false })).toBe(false);
+    const out = await call;
+    expect(out.status).toBe(200);
+    expect(calls.map((c) => c.op)).toEqual(['check', 'abandoned']);
+  });
+
+  it('a start prompt is withdrawn when the CLI drops the call (interrupt, pause): a late Allow starts nothing', async () => {
+    const { server, calls } = await withAgents(() => true);
+    const rec = recorder();
+    const reg = await server.registerAgent('agent-1', rec.handlers, {}, { projectId: 'p1' });
+    const port = Number(new URL(reg.url).port);
+    const body = JSON.stringify({ jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'agents_start', arguments: { goal: 'x' } } });
+    const httpReq = request({ host: '127.0.0.1', port, path: new URL(reg.url).pathname, method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'x-oide-secret': reg.secret, 'content-length': Buffer.byteLength(body) } });
+    httpReq.on('error', () => undefined);
+    httpReq.end(body);
+    const req = await nextRequest(rec, 1);
+    expect(server.pendingRequests('agent-1')).toHaveLength(1);
+    httpReq.destroy();
+    for (let i = 0; i < 200 && server.pendingRequests('agent-1').length; i++) await new Promise((r) => setTimeout(r, 10));
+    expect(server.pendingRequests('agent-1')).toEqual([]);
+    expect(rec.resolved).toEqual([[req.requestId, 'deny']]);
+    expect(server.answer(req.requestId, { requestId: req.requestId, behavior: 'allow', always: false })).toBe(false);
+    expect(calls.map((c) => c.op)).toEqual(['check', 'abandoned']);
+  });
+
+  it('are not offered when main says no or to retrieval agents; main refuses (and counts) a start; no backend, no tools', async () => {
+    const { server, calls } = await withAgents((id) => id !== 'agent-nested', 'agent-r');
+    for (const id of ['agent-nested', 'agent-r']) {
+      const rec = recorder();
+      const reg = await server.registerAgent(id, rec.handlers);
+      const client = await connect(reg.url, reg.secret);
+      expect((await client.listTools()).tools.map((t) => t.name)).not.toContain('agents_start');
+      expect((await client.callTool({ name: 'agents_start', arguments: { goal: 'x' } })).isError).toBe(true);
+      expect((await client.callTool({ name: 'agents_list', arguments: {} })).isError).toBe(true);
+      expect(rec.requests).toEqual([]);
+      await client.close();
+    }
+    // The nested agent reached main's check (which refused and counts it); the retrieval agent did not.
+    expect(calls.map((c) => `${c.op}:${c.agentId}`)).toEqual(['check:agent-nested']);
+    const { reg } = await setup();
+    const client = await connect(reg.url, reg.secret);
+    expect((await client.listTools()).tools.map((t) => t.name)).not.toContain('agents_list');
+    await client.close();
+  });
+
+  it('summarizes the prompt with the new agent title or goal, and never suggests an Always rule', () => {
+    expect(summarizeTool('mcp__oide__agents_start', { goal: 'Fix the login test', title: 'Fix login' })).toBe('Start an agent: Fix login');
+    expect(summarizeTool('mcp__oide__agents_start', { goal: 'Fix the\nlogin test' })).toBe('Start an agent: Fix the login test');
+    expect(suggestRule('mcp__oide__agents_start', { goal: 'x' })).toBeUndefined();
   });
 });

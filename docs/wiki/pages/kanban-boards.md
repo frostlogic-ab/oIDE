@@ -34,7 +34,7 @@ nothing (`BoardOpError` with a reason a person or agent can act on).
 | --- | --- |
 | Cards | `add_card { title, column?, index?, props?, body? }`, `update_card { cardId, title?, body?, props? }`, `move_card { cardId, column, index? }`, `delete_card` |
 | Comments | `add_comment { cardId, text }`, `delete_comment { cardId, commentId }` (agents: only their own) |
-| Agents | `link_agent` / `unlink_agent { cardId, agentId }` (the user only; refused for agents) |
+| Agents | `link_agent` / `unlink_agent { cardId, agentId }` (the user only; refused in `board_update`; main links an agent an agent started with `agents_start { card }`, ADR 0027) |
 | Columns | `add_column { name, color?, index? }`, `update_column`, `move_column { column, index }`, `delete_column { column, moveCardsTo? }` (refused with cards and no target, or for the last column) |
 | Properties | `add_property { name, type, options?, showOnCard?, index? }`, `update_property { property, name?, type?, showOnCard? }` (a new type converts values, below), `move_property`, `delete_property` (clears its values), `add_option`, `update_option`, `delete_option` (clears it on cards) |
 
@@ -85,6 +85,10 @@ of the column (0 = top; past the end = bottom). `describeBoardOps` writes the ve
   then "read the card with board_read; move it to In progress when you start; comment and move it to
   In review when you submit" (the columns found by name, else generic wording). After the spawn, the
   new agents are linked to the card (`link_agent`; a failure is a warning toast).
+- **Agents start agents for tickets** ([ADR 0027](../../adr/0027-agents-start-agents.md)): when the user
+  asks, a board's artifact agent calls `agents_start { goal, card: { boardId, cardId } }`; main checks
+  the card is on its own board, starts an ordinary worktree agent of the project and links it to the
+  card (author `agent:<id>`). Rules: [agent-supervisor](agent-supervisor.md#agents-started-by-agents).
 
 ## UI
 

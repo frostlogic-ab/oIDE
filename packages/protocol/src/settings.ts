@@ -83,6 +83,11 @@ export const Settings = z.object({
     maxRunning: z.number().int().min(1).max(32).default(3),
     worktreeLocation: z.enum(['app-data', 'sibling']).default('app-data'),
     cleanup: z.enum(['after-7-days', 'right-away', 'never']).default('after-7-days'),
+    /**
+     * Agents may start other agents with `mcp__oide__agents_start` (ADR 0027): in their own project,
+     * queued behind Max running, never in Bypass, at most AGENT_START_LIMITS.live at a time each.
+     */
+    agentsCanStartAgents: z.boolean().default(true),
     contextWarnAt: z.number().min(0).max(1).default(0.7),
     contextSuggestCompactAt: z.number().min(0).max(1).default(0.85),
     // Settings saved before `hasQuestion` existed had one switch for "needs permission or has a question":
