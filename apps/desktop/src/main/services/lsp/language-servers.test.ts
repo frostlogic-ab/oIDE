@@ -101,7 +101,7 @@ function setup(o: Setup = {}) {
       ? readFileSync(log, 'utf8')
           .split('\n')
           .filter(Boolean)
-          .map((l) => JSON.parse(l) as { method: string; uri?: string; version?: number })
+          .map((l) => JSON.parse(l) as { method: string; uri?: string; version?: number; init?: unknown })
       : [];
   const running = () => waitFor(() => states.some((s) => s.state === 'running'), 'running');
   const diagsFor = (path: string, n: number) => waitFor(() => diagnostics.filter((d) => d.path === path).length >= n && diagnostics.filter((d) => d.path === path)[n - 1], `diagnostics #${n} for ${path}`);
@@ -239,6 +239,28 @@ describe('LanguageServerService against the fixture server', () => {
     const ext = setup({ options: { which: (c) => (c === 'node' ? process.execPath : undefined), bundled: () => FIXTURE }, defs: [def([], { command: 'ext-lsp', builtin: false })] });
     expect(await ext.svc.open(ext.root, DOC, 1, TEXT)).toMatchObject({ state: 'not-installed', install: 'npm install -g fake-lsp' });
     expect(ext.spawned).toEqual([]);
+  });
+
+  it("adds oIDE's init options for a built-in server under the extension's own, wherever it runs", async () => {
+    const extra = (c: string) => (c === 'my-lsp' ? { tsserver: { fallbackPath: '/oide/tsserver.js', logVerbosity: 'off' }, hostInfo: 'oide' } : undefined);
+    const builtin = setup({
+      options: { which: (c) => (c === 'my-lsp' ? process.execPath : undefined), bundledInitOptions: extra },
+      defs: [def([], { command: 'my-lsp', builtin: true, initializationOptions: { tsserver: { logVerbosity: 'verbose' }, preferences: { a: 1 } } })],
+    });
+    builtin.state.defs[0]!.args = [FIXTURE, '--log', builtin.log];
+    await builtin.svc.open(builtin.root, DOC, 1, TEXT);
+    await builtin.running();
+    expect(builtin.received().find((m) => m.method === 'initialize')?.init).toEqual({
+      tsserver: { fallbackPath: '/oide/tsserver.js', logVerbosity: 'verbose' },
+      hostInfo: 'oide',
+      preferences: { a: 1 },
+    });
+
+    const ext = setup({ options: { which: (c) => (c === 'my-lsp' ? process.execPath : undefined), bundledInitOptions: extra }, defs: [def([], { command: 'my-lsp', builtin: false })] });
+    ext.state.defs[0]!.args = [FIXTURE, '--log', ext.log];
+    await ext.svc.open(ext.root, DOC, 1, TEXT);
+    await ext.running();
+    expect(ext.received().find((m) => m.method === 'initialize')?.init).toBeNull();
   });
 
   it('a bundled server without Node.js: not installed, and Install installs Node.js', async () => {

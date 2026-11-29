@@ -37,7 +37,8 @@ function send(msg) {
 function log(method, params) {
   if (!logFile) return;
   const td = params && params.textDocument;
-  appendFileSync(logFile, `${JSON.stringify({ method, uri: td && td.uri, version: td && td.version })}\n`);
+  const init = method === 'initialize' && params ? { init: params.initializationOptions } : {};
+  appendFileSync(logFile, `${JSON.stringify({ method, uri: td && td.uri, version: td && td.version, ...init })}\n`);
 }
 
 function publish(uri) {
