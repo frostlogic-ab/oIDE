@@ -18,7 +18,7 @@ import { AccountsService } from './accounts.js';
 import { ExtensionsService } from './extensions.js';
 import { LanguageServerService, lspLanguageBucket, type LanguageServerDef } from './lsp/language-servers.js';
 import { GitService, parcelWatch, type WatchFn } from './git.js';
-import { bundledServerScript } from '@oide/language-servers';
+import { bundledInitializationOptions, bundledServerScript } from '@oide/language-servers';
 import { ArtifactThumbnails } from './artifact-thumbnails.js';
 import { NpmRegistryService } from './npm-registry.js';
 import { OpenFiles } from './open-files.js';
@@ -421,6 +421,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       });
     },
     bundled: (command) => bundledServerScript(command, platform.languageServerDirs ?? []),
+    bundledInitOptions: (command) => bundledInitializationOptions(command, platform.languageServerDirs ?? []),
     emitDiagnostics: (e) => void ctx.emit('lsp.diagnostics', e),
     emitState: (e) => void ctx.emit('lsp.state', e),
     log: ctx.log,

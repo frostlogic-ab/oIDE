@@ -302,6 +302,15 @@ ADR [0019](../../adr/0019-language-servers-in-main-with-a-monaco-bridge.md). Mai
   "comes with oIDE". The user's own install always wins. Without Node.js the server is "not
   installed" and Install installs Node.js (`winget install --id OpenJS.NodeJS.LTS -e` on Windows,
   `brew install node` on macOS; Linux keeps the npm command).
+- TypeScript 7 workspaces: TypeScript 7 is the native compiler and has no `tsserver.js`, and
+  `typescript-language-server` only runs a tsserver. It tries the workspace's TypeScript, then the
+  one next to itself; for a user's global server next to a global TypeScript 7 both fail and it
+  exits with "The TypeScript of the workspace (TypeScript 7.x ...) provides no tsserver.js". So main
+  always passes the built-in TypeScript server `initializationOptions.tsserver.fallbackPath`: the
+  `lib/tsserver.js` of the TypeScript 5.9 oIDE ships (`bundledInitializationOptions` in
+  `packages/language-servers`, `LanguageServiceOptions.bundledInitOptions`), whichever copy of the
+  server runs. A usable workspace TypeScript still wins; the extension's own init options win key by
+  key over oIDE's.
 - Missing servers: the first time a document's server is "not installed" (and it has an install
   command), a sticky toast asks "<server> is not installed. Install it now? It runs: <command>" with
   Install and No (`lspInstall.ts`, once per language per run). No is remembered per language

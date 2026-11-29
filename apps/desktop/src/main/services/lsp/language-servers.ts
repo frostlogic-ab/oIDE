@@ -64,6 +64,12 @@ export interface LanguageServiceOptions {
    * the user's `node` when the command is neither on PATH nor in the checkout's node_modules.
    */
   bundled?(command: string): string | undefined;
+  /**
+   * Init options oIDE adds for a built-in server, whichever copy runs (PATH or bundled); the
+   * extension's own options win key by key. For typescript-language-server: a TypeScript with a
+   * tsserver.js to fall back to when the workspace's (TypeScript 7) has none.
+   */
+  bundledInitOptions?(command: string): Record<string, unknown> | undefined;
   /** Env for server processes (an allow-list; default `serverEnv()`). */
   env?(): Record<string, string>;
   platform?: NodeJS.Platform;
@@ -656,6 +662,18 @@ export class LanguageServerService {
     void this.initialize(s, gen, conn);
   }
 
+  /** The extension's init options over oIDE's own for a built-in server (one level deep). */
+  private initOptions(def: LanguageServerDef): Record<string, unknown> | null {
+    const extra = def.builtin ? this.o.bundledInitOptions?.(def.command) : undefined;
+    if (!extra) return def.initializationOptions ?? null;
+    const out: Record<string, unknown> = { ...extra };
+    for (const [k, v] of Object.entries(def.initializationOptions ?? {})) {
+      const base = out[k];
+      out[k] = isObj(base) && isObj(v) ? { ...base, ...v } : v;
+    }
+    return out;
+  }
+
   private async initialize(s: Session, gen: number, conn: JsonRpcConnection): Promise<void> {
     const rootUri = fileUri(s.root);
     try {
@@ -668,7 +686,7 @@ export class LanguageServerService {
           rootPath: s.root,
           rootUri,
           workspaceFolders: [{ uri: rootUri, name: basename(s.root) }],
-          initializationOptions: s.def.initializationOptions ?? null,
+          initializationOptions: this.initOptions(s.def),
           trace: 'off',
           capabilities: CLIENT_CAPABILITIES,
         },

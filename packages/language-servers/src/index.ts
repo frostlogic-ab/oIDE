@@ -28,3 +28,33 @@ export function bundledServerScript(command: string, nodeModulesDirs: readonly s
   }
   return undefined;
 }
+
+/**
+ * The `tsserver.js` of the TypeScript oIDE ships for typescript-language-server (5.x, ADR 0023),
+ * from the first `node_modules` folder that has it: the server's own nested copy, else a hoisted one.
+ *
+ * TypeScript 7 is the native compiler and has no tsserver.js. typescript-language-server tries the
+ * workspace's TypeScript, then the one next to itself; when both are 7 (a TS 7 project, and a
+ * global `npm i -g typescript-language-server typescript` that installed 7) it exits with
+ * "... provides no tsserver.js". Passing this as its `tsserver.fallbackPath` init option keeps the
+ * workspace's TypeScript first when it is usable and falls back to oIDE's copy otherwise.
+ */
+export function bundledTsserver(nodeModulesDirs: readonly string[], exists: (p: string) => boolean = existsSync): string | undefined {
+  for (const dir of nodeModulesDirs) {
+    for (const ts of [join(dir, 'typescript-language-server', 'node_modules', 'typescript'), join(dir, 'typescript')]) {
+      const p = join(ts, 'lib', 'tsserver.js');
+      if (exists(p)) return p;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Init options oIDE adds for a built-in server, under the extension's own (which win key by key):
+ * for typescript-language-server, `tsserver.fallbackPath` (see `bundledTsserver`).
+ */
+export function bundledInitializationOptions(command: string, nodeModulesDirs: readonly string[], exists: (p: string) => boolean = existsSync): Record<string, unknown> | undefined {
+  if (command !== 'typescript-language-server') return undefined;
+  const fallbackPath = bundledTsserver(nodeModulesDirs, exists);
+  return fallbackPath ? { tsserver: { fallbackPath } } : undefined;
+}
