@@ -282,8 +282,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     agents: {
       canStart: (agentId) => late.starter?.canStart(agentId) ?? false,
       check: (c, request) => (late.starter ? late.starter.check(c, request) : Promise.reject(new Error('oIDE is still starting. Try again in a moment.'))),
-      denied: (c, request) => late.starter?.denied(c, request),
-      start: (c, request) => (late.starter ? late.starter.start(c, request) : Promise.reject(new Error('oIDE is still starting. Try again in a moment.'))),
+      release: (c, request, outcome) => late.starter?.release(c, request, outcome),
+      start: (c, request, approved) => (late.starter ? late.starter.start(c, request, approved) : Promise.reject(new Error('oIDE is still starting. Try again in a moment.'))),
       list: (c) => late.starter?.list(c) ?? [],
     },
     onArtifactUse: (u) => ctx.emit('artifacts.changed', u.artifactId && u.artifactId !== '*' ? { id: u.artifactId, change: 'used' } : {}),

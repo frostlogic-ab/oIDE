@@ -1,5 +1,5 @@
 import { AGENT_START_LIMITS, type AgentSpec, type AgentSpecInput, type AgentSummary, type ArtifactKind, type ModelStrategy, type PermissionMode, type Settings, type TelemetryEventName, type TelemetryEventProps } from '@oide/protocol';
-import type { AgentsBackend, ArtifactContext, StartAgentRequest, StartedAgentInfo } from '@oide/mcp-server';
+import type { AgentsBackend, ArtifactContext, StartAgentRequest, StartApproval, StartedAgentInfo } from '@oide/mcp-server';
 
 /**
  * Agents starting agents (ADR 0026): main's side of `mcp__oide__agents_start` and `agents_list`.
@@ -93,8 +93,11 @@ export function startedAgentInfo(a: AgentSummary): StartedAgentInfo {
 }
 
 export class AgentStarterService implements AgentsBackend {
-  /** Starts in progress per caller: counted against the live limit before the first await. */
-  private readonly inflight = new Map<string, number>();
+  /**
+   * Slots held per caller: a passed check waiting for the user's answer, or a start in progress.
+   * Counted against the live limit, and taken before the first await.
+   */
+  private readonly held = new Map<string, number>();
 
   constructor(private readonly d: AgentStarterDeps) {}
 
@@ -114,33 +117,48 @@ export class AgentStarterService implements AgentsBackend {
    * Every rule, without starting anything: the MCP server calls this before it asks the user, so the
    * user is never asked for a start main would refuse. Returns what would be started.
    */
-  async check(ctx: ArtifactContext, req: StartAgentRequest): Promise<{ title: string; mode: PermissionMode }> {
+  async check(ctx: ArtifactContext, req: StartAgentRequest): Promise<StartApproval> {
+    let held = false;
     try {
       const { caller, spec } = this.basics(ctx);
+      // Synchronous up to the hold, so concurrent checks cannot all pass the limit.
       this.assertRoom(caller.id);
+      this.hold(ctx.agentId);
+      held = true;
       const plan = await this.resolve(ctx, req, caller, spec);
-      return { title: plan.title, mode: plan.mode };
+      return { title: plan.title, mode: plan.mode as StartApproval['mode'] };
     } catch (err) {
+      if (held) this.unhold(ctx.agentId);
       this.trackRefusal(ctx, req, err);
       throw err;
     }
   }
 
-  /** The user declined the start in oIDE's prompt. */
-  denied(ctx: ArtifactContext, req: StartAgentRequest): void {
-    this.d.track?.('agent_started_by_agent', { by: this.by(ctx.agentId), outcome: 'denied', card: !!req.card });
+  /** No start after a passed check: the user declined, or the prompt went away unanswered. */
+  release(ctx: ArtifactContext, req: StartAgentRequest, outcome: 'denied' | 'abandoned'): void {
+    this.unhold(ctx.agentId);
+    this.d.track?.('agent_started_by_agent', { by: this.by(ctx.agentId), outcome, card: !!req.card });
   }
 
-  async start(ctx: ArtifactContext, req: StartAgentRequest): Promise<StartedAgentInfo & { linkedCard?: boolean }> {
-    let reserved = false;
+  /**
+   * Start it. `approved` (from `check`, after the user allowed it) hands over the slot `check` held,
+   * and caps the mode: the agent never starts looser than what the user saw.
+   */
+  async start(ctx: ArtifactContext, req: StartAgentRequest, approved?: StartApproval): Promise<StartedAgentInfo & { linkedCard?: boolean }> {
+    let held = !!approved;
     try {
-      // Synchronous up to the reservation, so concurrent calls (e.g. parallel subagents of the same
-      // agent) cannot all pass the live limit before any of them has spawned.
+      // Synchronous up to the hold, so concurrent calls (e.g. parallel subagents of the same agent)
+      // cannot all pass the live limit before any of them has spawned.
       const { caller, spec } = this.basics(ctx);
-      this.assertRoom(caller.id);
-      this.inflight.set(caller.id, (this.inflight.get(caller.id) ?? 0) + 1);
-      reserved = true;
-      const plan = await this.resolve(ctx, req, caller, spec);
+      if (!held) {
+        this.assertRoom(caller.id);
+        this.hold(ctx.agentId);
+        held = true;
+      }
+      const fresh = await this.resolve(ctx, req, caller, spec);
+      const plan: StartPlan = approved
+        ? { ...fresh, title: approved.title, mode: MODE_RANK[fresh.mode] < MODE_RANK[approved.mode] ? fresh.mode : approved.mode }
+        : fresh;
       const out = await this.spawn(ctx, req, plan);
       this.d.track?.('agent_started_by_agent', { by: this.by(ctx.agentId), outcome: 'started', mode: plan.mode, card: !!req.card });
       return out;
@@ -148,12 +166,18 @@ export class AgentStarterService implements AgentsBackend {
       this.trackRefusal(ctx, req, err);
       throw err;
     } finally {
-      if (reserved) {
-        const n = (this.inflight.get(ctx.agentId) ?? 1) - 1;
-        if (n > 0) this.inflight.set(ctx.agentId, n);
-        else this.inflight.delete(ctx.agentId);
-      }
+      if (held) this.unhold(ctx.agentId);
     }
+  }
+
+  private hold(agentId: string): void {
+    this.held.set(agentId, (this.held.get(agentId) ?? 0) + 1);
+  }
+
+  private unhold(agentId: string): void {
+    const n = (this.held.get(agentId) ?? 1) - 1;
+    if (n > 0) this.held.set(agentId, n);
+    else this.held.delete(agentId);
   }
 
   private by(agentId: string): 'board' | 'artifact' | 'agent' {
@@ -182,10 +206,10 @@ export class AgentStarterService implements AgentsBackend {
 
   /** Live agents it started plus starts in progress, against the limit (synchronous). */
   private assertRoom(callerId: string): void {
-    const live = this.d.agents().filter((a) => a.startedBy === callerId && !a.archived).length + (this.inflight.get(callerId) ?? 0);
+    const live = this.d.agents().filter((a) => a.startedBy === callerId && !a.archived).length + (this.held.get(callerId) ?? 0);
     if (live >= AGENT_START_LIMITS.live) {
       throw new AgentStartError(
-        `You already have ${live} agents on the Wall or starting (at most ${AGENT_START_LIMITS.live} at once). Wait until the user has reviewed and archived some, or tell the user.`,
+        `You already have ${live} agents on the Wall, starting or waiting for the user (at most ${AGENT_START_LIMITS.live} at once). Wait until the user has reviewed and archived some, or tell the user.`,
         'limit',
       );
     }

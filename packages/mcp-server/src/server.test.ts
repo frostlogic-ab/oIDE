@@ -480,6 +480,7 @@ describe('board tools (ADR 0022)', () => {
 describe('agent tools (ADR 0026)', () => {
   async function withAgents(canStart: (agentId: string) => boolean, retrievalAgent?: string) {
     const calls: Array<{ op: string; agentId: string; projectId?: string; request: StartAgentRequest }> = [];
+    const approvals: unknown[] = [];
     const agents: AgentsBackend = {
       canStart,
       check: async (ctx, request) => {
@@ -488,9 +489,10 @@ describe('agent tools (ADR 0026)', () => {
         if (request.goal === 'refuse me') throw new Error('You already have 8 agents on the Wall.');
         return { title: request.title ?? 'From the goal', mode: request.mode ?? 'default' };
       },
-      denied: (ctx, request) => void calls.push({ op: 'denied', agentId: ctx.agentId, request }),
-      start: async (ctx, request) => {
+      release: (ctx, request, outcome) => void calls.push({ op: outcome, agentId: ctx.agentId, request }),
+      start: async (ctx, request, approved) => {
         calls.push({ op: 'start', agentId: ctx.agentId, ...(ctx.projectId ? { projectId: ctx.projectId } : {}), request });
+        if (approved) approvals.push(approved);
         return { id: 'agt-child', title: request.title ?? 'Child', status: 'queued', mode: request.mode ?? 'default' };
       },
       list: (ctx) => [{ id: 'agt-child', title: `child of ${ctx.agentId}`, status: 'running', mode: 'default' }],
@@ -499,7 +501,7 @@ describe('agent tools (ADR 0026)', () => {
     const server = new OideMcpServer({ appDataDir, agents, ...(retrievalAgent ? { artifacts: { ...memoryArtifacts(), isRetrievalAgent: (id: string) => id === retrievalAgent } } : {}) });
     servers.push(server);
     await server.start();
-    return { server, calls };
+    return { server, calls, approvals };
   }
   const nextRequest = async (rec: ReturnType<typeof recorder>, n: number) => {
     for (let i = 0; i < 200 && rec.requests.length < n; i++) await new Promise((r) => setTimeout(r, 10));
@@ -507,7 +509,7 @@ describe('agent tools (ADR 0026)', () => {
   };
 
   it('agents_start: main checks, oIDE asks the user, then main starts it with the caller and its project', async () => {
-    const { server, calls } = await withAgents(() => true);
+    const { server, calls, approvals } = await withAgents(() => true);
     const rec = recorder();
     const reg = await server.registerAgent('agent-1', rec.handlers, {}, { projectId: 'p1' });
     const client = await connect(reg.url, reg.secret);
@@ -528,6 +530,8 @@ describe('agent tools (ADR 0026)', () => {
       { op: 'check', agentId: 'agent-1', projectId: 'p1', request },
       { op: 'start', agentId: 'agent-1', projectId: 'p1', request },
     ]);
+    // Main gets what the user approved (it never starts a looser mode).
+    expect(approvals).toEqual([{ title: 'Fix login', mode: 'acceptEdits' }]);
 
     // Declined: nothing starts, main hears of it, the agent is told not to try another way.
     const call2 = client.callTool({ name: 'agents_start', arguments: { goal: 'Another one' } });
@@ -574,9 +578,31 @@ describe('agent tools (ADR 0026)', () => {
     const call = client.callTool({ name: 'agents_start', arguments: { goal: 'x' } });
     await nextRequest(rec, 1);
     await server.unregisterAgent('agent-1');
-    expect((await call).isError).toBe(true);
-    expect(calls.map((c) => c.op)).toEqual(['check', 'denied']);
+    const r = await call;
+    expect(r.isError).toBe(true);
+    expect(textOf(r)).toMatch(/was not started/);
+    // Nobody declined it: it is released as abandoned, not counted as the user's Deny.
+    expect(calls.map((c) => c.op)).toEqual(['check', 'abandoned']);
     await client.close().catch(() => undefined);
+  });
+
+  it('a start prompt is withdrawn when the CLI drops the call (interrupt, pause): a late Allow starts nothing', async () => {
+    const { server, calls } = await withAgents(() => true);
+    const rec = recorder();
+    const reg = await server.registerAgent('agent-1', rec.handlers, {}, { projectId: 'p1' });
+    const port = Number(new URL(reg.url).port);
+    const body = JSON.stringify({ jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'agents_start', arguments: { goal: 'x' } } });
+    const httpReq = request({ host: '127.0.0.1', port, path: new URL(reg.url).pathname, method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'x-oide-secret': reg.secret, 'content-length': Buffer.byteLength(body) } });
+    httpReq.on('error', () => undefined);
+    httpReq.end(body);
+    const req = await nextRequest(rec, 1);
+    expect(server.pendingRequests('agent-1')).toHaveLength(1);
+    httpReq.destroy();
+    for (let i = 0; i < 200 && server.pendingRequests('agent-1').length; i++) await new Promise((r) => setTimeout(r, 10));
+    expect(server.pendingRequests('agent-1')).toEqual([]);
+    expect(rec.resolved).toEqual([[req.requestId, 'deny']]);
+    expect(server.answer(req.requestId, { requestId: req.requestId, behavior: 'allow', always: false })).toBe(false);
+    expect(calls.map((c) => c.op)).toEqual(['check', 'abandoned']);
   });
 
   it('are not offered when main says no or to retrieval agents; main refuses (and counts) a start; no backend, no tools', async () => {

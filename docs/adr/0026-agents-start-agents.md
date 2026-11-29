@@ -38,8 +38,13 @@ gain a looser permission mode than the user gave it.
   and the goal), and starts only on Allow. No "Always" is offered. The CLI pre-allows
   `mcp__oide__agents_start` so it neither asks a second time nor decides on its own in Auto or Bypass.
   `agents_list` is read-only and pre-allowed. Pending prompts deny on quit and when the agent goes.
-- Starts in progress are reserved before the first await, so parallel calls (subagents of one agent)
-  cannot pass the live limit together.
+- A passed check holds a slot of the live limit until the start or the answer, taken before the first
+  await, so parallel calls (subagents of one agent) and open prompts cannot pass the limit together.
+  The mode the user approved is a ceiling for the start.
+- The prompt is withdrawn when the CLI drops the call (interrupt, pause, exit): a late Allow starts
+  nothing. The Wall tile does not offer Allow for a start (it cannot show the whole goal); Focus and
+  the artifact's Agent panel show labelled fields and the whole goal, and agent titles are cleaned to
+  one plain line.
 - The new agent gets what Spawn would preselect: the project's default model strategy (a model the
   agent names is pinned through Settings › Models › Model versions) and the techniques marked on by
   default.

@@ -184,6 +184,13 @@ function str(v: unknown): string | undefined {
   return typeof v === 'string' && v.trim() ? v : undefined;
 }
 
+/**
+ * oIDE's own prompt before an agent starts another one (ADR 0026). A tile has no room for the whole
+ * goal, so it is answered only where the goal is shown in full (Focus, the artifact's Agent panel).
+ */
+export const START_AGENT_TOOL = 'mcp__oide__agents_start';
+export const allowedFromTile = (req: Pick<PermissionRequest, 'toolName'>): boolean => req.toolName !== START_AGENT_TOOL;
+
 export function permissionView(req: PermissionRequest, subagents: SubagentInfo[]): PermissionView {
   const input = (req.input && typeof req.input === 'object' ? req.input : {}) as Record<string, unknown>;
   const sub = req.subagentId ? subagents.find((s) => s.id === req.subagentId) : undefined;
@@ -200,6 +207,10 @@ export function permissionView(req: PermissionRequest, subagents: SubagentInfo[]
   } else if (req.toolName === 'WebFetch' && str(input.url)) {
     verb = 'wants to fetch:';
     target = str(input.url)!;
+  } else if (req.toolName === START_AGENT_TOOL) {
+    verb = 'wants to start a new agent:';
+    target = req.summary;
+    return { subagent: sub?.name, verb, target, note: 'Open the agent to read the whole goal, then allow or deny it there.' };
   }
   return { subagent: sub?.name, verb, target, note: note && note !== target ? note : undefined };
 }

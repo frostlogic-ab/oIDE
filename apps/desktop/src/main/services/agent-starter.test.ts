@@ -128,11 +128,43 @@ describe('AgentStarterService (ADR 0026)', () => {
     await expect(h.svc.check(CTX, { goal: 'Fix it', mode: 'plan' })).resolves.toEqual({ title: 'Fix it', mode: 'plan' });
     expect(h.spawned).toEqual([]);
     await expect(h.svc.check(CTX, { goal: 'x', mode: 'auto' })).rejects.toThrow(/stricter/);
-    h.svc.denied(CTX, { goal: 'x', card: { boardId: 'b', cardId: 'c' } });
+    h.svc.release(CTX, { goal: 'x', card: { boardId: 'b', cardId: 'c' } }, 'denied');
+    h.svc.release(CTX, { goal: 'x' }, 'abandoned');
     expect(h.events.map((e) => e.props)).toEqual([
       { by: 'agent', outcome: 'refused', card: false },
       { by: 'agent', outcome: 'denied', card: true },
+      { by: 'agent', outcome: 'abandoned', card: false },
     ]);
+  });
+
+  it('a passed check holds a slot until start or release, so open prompts count against the limit', async () => {
+    const h = harness();
+    for (let i = 0; i < AGENT_START_LIMITS.live - 2; i++) await h.svc.start(CTX, { goal: `task ${i}` });
+    const a = await h.svc.check(CTX, { goal: 'a' });
+    const b = await h.svc.check(CTX, { goal: 'b' });
+    await expect(h.svc.check(CTX, { goal: 'c' })).rejects.toThrow(/waiting for the user/);
+    h.svc.release(CTX, { goal: 'b' }, 'denied');
+    await h.svc.start(CTX, { goal: 'a' }, a);
+    expect(h.live.filter((x) => x.startedBy === 'caller')).toHaveLength(AGENT_START_LIMITS.live - 1);
+    // The released slot and the started one are free again: exactly one more fits.
+    await expect(h.svc.check(CTX, { goal: 'd' })).resolves.toBeDefined();
+    await expect(h.svc.check(CTX, { goal: 'e' })).rejects.toThrow(/at most 8/);
+    expect(b.title).toBe('b');
+  });
+
+  it('starts with the approved mode at most, even if the caller became looser while the user was asked', async () => {
+    const h = harness({ mode: 'default', defaultMode: 'auto' });
+    const approved = await h.svc.check(CTX, { goal: 'x' });
+    expect(approved.mode).toBe('default');
+    h.live[0] = { ...h.live[0]!, mode: 'auto' };
+    await h.svc.start(CTX, { goal: 'x' }, approved);
+    expect(h.spawned[0]!.mode).toBe('default');
+    // Stricter meanwhile: the stricter mode wins.
+    const again = await h.svc.check(CTX, { goal: 'y' });
+    expect(again.mode).toBe('auto');
+    h.live[0] = { ...h.live[0]!, mode: 'plan' };
+    await h.svc.start(CTX, { goal: 'y' }, again);
+    expect(h.spawned[1]!.mode).toBe('plan');
   });
 
   it('concurrent starts cannot pass the live limit together (parallel subagents of one agent)', async () => {

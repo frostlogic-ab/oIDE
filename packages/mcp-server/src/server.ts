@@ -422,7 +422,8 @@ export function acceptedInput(toolName: string, original: unknown, updated: unkn
   return edit ? edit(original, updated) : original;
 }
 
-type PromptResult = { behavior: 'allow'; updatedInput: unknown } | { behavior: 'deny'; message: string };
+/** `byUser`: the user answered Deny (not the cap, a timeout, removal, quit or a dropped call). Never sent to the CLI. */
+type PromptResult = { behavior: 'allow'; updatedInput: unknown } | { behavior: 'deny'; message: string; byUser?: true };
 
 interface Pending {
   request: PermissionRequest;
@@ -564,11 +565,11 @@ export class OideMcpServer {
     if (!p) return false;
     const a = parsed.data;
     if (a.behavior === 'allow') this.settle(requestId, { behavior: 'allow', updatedInput: acceptedInput(p.request.toolName, p.input, a.updatedInput) });
-    else this.settle(requestId, { behavior: 'deny', message: a.message || 'Denied by user' });
+    else this.settle(requestId, { behavior: 'deny', message: a.message || 'Denied by user', byUser: true });
     return true;
   }
 
-  private settle(requestId: string, result: { behavior: 'allow'; updatedInput: unknown } | { behavior: 'deny'; message: string }, reason?: 'quit'): void {
+  private settle(requestId: string, result: PromptResult, reason?: 'quit'): void {
     const p = this.pending.get(requestId);
     if (!p) return;
     this.pending.delete(requestId);
@@ -627,8 +628,11 @@ export class OideMcpServer {
       if (len > MAX_BODY) return this.reject(res, 413, 'Request too large');
 
       const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true, maxRequestBodySize: MAX_BODY });
-      const server = this.mcpFor(agent);
+      // The CLI dropped the call (interrupt, pause, exit) when the connection closes before the answer.
+      const gone = new AbortController();
+      const server = this.mcpFor(agent, gone.signal);
       res.on('close', () => {
+        if (!res.writableFinished) gone.abort();
         void transport.close();
         void server.close();
       });
@@ -665,7 +669,7 @@ export class OideMcpServer {
 
   // ---------------------------------------------------------------- MCP tools
 
-  private mcpFor(agent: AgentEntry): Server {
+  private mcpFor(agent: AgentEntry, gone?: AbortSignal): Server {
     const backend = this.opts.artifacts;
     const server = new Server({ name: 'oide', version: '0.1.0' }, { capabilities: { tools: {}, ...(backend ? { resources: {} } : {}) } });
     server.setRequestHandler(ListToolsRequestSchema, async () => ({
@@ -679,7 +683,8 @@ export class OideMcpServer {
         ...(this.agentToolsFor(agent) ? [TOOLS.agents_start, TOOLS.agents_list] : []),
       ],
     }));
-    server.setRequestHandler(CallToolRequestSchema, async (req) => {
+    server.setRequestHandler(CallToolRequestSchema, async (req, extra) => {
+      const signal = gone ? AbortSignal.any([gone, extra.signal]) : extra.signal;
       const args = req.params.arguments ?? {};
       const meta = (req.params._meta ?? {}) as Record<string, unknown>;
       try {
@@ -711,7 +716,7 @@ export class OideMcpServer {
           case 'agents_start':
             // Main refuses (and counts) a start when the setting is off or the agent was started by an agent.
             if (!this.opts.agents || this.isRetrievalAgent(agent)) return text(AGENTS_UNAVAILABLE, true);
-            return await this.agentsStart(agent, args, typeof meta['claudecode/toolUseId'] === 'string' ? (meta['claudecode/toolUseId'] as string) : undefined);
+            return await this.agentsStart(agent, args, typeof meta['claudecode/toolUseId'] === 'string' ? (meta['claudecode/toolUseId'] as string) : undefined, signal);
           case 'agents_list':
             if (!this.agentToolsFor(agent)) return text(AGENTS_UNAVAILABLE, true);
             return text(JSON.stringify({ agents: this.opts.agents!.list(this.ctx(agent)) }));
@@ -892,24 +897,34 @@ export class OideMcpServer {
    * `agents_start` (ADR 0026): validate, let main check every rule, then ask the user in oIDE (always,
    * whatever the agent's mode: the CLI pre-allows this tool, so this is the one prompt), then start.
    */
-  private async agentsStart(agent: AgentEntry, args: unknown, toolUseId: string | undefined): Promise<ToolResult> {
+  private async agentsStart(agent: AgentEntry, args: unknown, toolUseId: string | undefined, signal?: AbortSignal): Promise<ToolResult> {
     const backend = this.opts.agents!;
     const ctx = this.ctx(agent);
     const r = StartAgentInput.safeParse(args);
     if (!r.success) return text(`Invalid input: ${r.error.message}`, true);
     const { goal, title, mode, model, base, card } = r.data;
     const request: StartAgentRequest = { goal, ...(title ? { title } : {}), ...(mode ? { mode } : {}), ...(model ? { model } : {}), ...(base ? { base } : {}), ...(card ? { card } : {}) };
+    // Holds a slot of the live limit until start or release, so open prompts count too.
     const plan = await backend.check(ctx, request);
-    const answer = await this.ask(agent, START_AGENT_TOOL, { title: plan.title, goal, mode: plan.mode, ...(model ? { model } : {}), ...(base ? { base } : {}), ...(card ? { card } : {}) }, toolUseId);
+    let answer: PromptResult;
+    try {
+      answer = await this.ask(agent, START_AGENT_TOOL, { title: plan.title, goal, mode: plan.mode, ...(model ? { model } : {}), ...(base ? { base } : {}), ...(card ? { card } : {}) }, toolUseId, signal);
+    } catch (err) {
+      backend.release(ctx, request, 'abandoned');
+      throw err;
+    }
     if (answer.behavior === 'deny') {
       try {
-        backend.denied?.(ctx, request);
+        backend.release(ctx, request, answer.byUser ? 'denied' : 'abandoned');
       } catch (err) {
-        this.opts.log?.('agents.denied threw', err);
+        this.opts.log?.('agents.release threw', err);
       }
-      return text(`The user did not start this agent (${answer.message}). Do not start it another way; carry on or ask the user.`, true);
+      return answer.byUser
+        ? text(`The user did not start this agent (${answer.message}). Do not start it another way; carry on or ask the user.`, true)
+        : text(`The agent was not started: ${answer.message}.`, true);
     }
-    const out = await backend.start(ctx, request);
+    // The approved title and mode: main never starts a looser one than the user saw.
+    const out = await backend.start(ctx, request, plan);
     const unlinked = out.linkedCard === false ? ' It started, but oIDE could not link it to the card.' : '';
     return text(
       JSON.stringify({
@@ -944,7 +959,8 @@ export class OideMcpServer {
     const r = PermissionPromptInput.safeParse(args);
     if (!r.success) return text(JSON.stringify({ behavior: 'deny', message: 'Malformed permission request' }));
     const { tool_name: toolName, input = {}, tool_use_id } = r.data;
-    return text(JSON.stringify(await this.ask(agent, toolName, input, tool_use_id ?? metaToolUseId)));
+    const { byUser: _byUser, ...result } = (await this.ask(agent, toolName, input, tool_use_id ?? metaToolUseId)) as PromptResult & { byUser?: true };
+    return text(JSON.stringify(result));
   }
 
   /**
@@ -952,7 +968,8 @@ export class OideMcpServer {
    * through permission_prompt, and oIDE's own for `agents_start`). Settled by `answer`, the timeout,
    * `unregisterAgent` or `close`.
    */
-  private ask(agent: AgentEntry, toolName: string, input: unknown, toolUseId: string | undefined): Promise<PromptResult> {
+  private ask(agent: AgentEntry, toolName: string, input: unknown, toolUseId: string | undefined, signal?: AbortSignal): Promise<PromptResult> {
+    if (signal?.aborted) return Promise.resolve({ behavior: 'deny', message: 'The tool call was cancelled' });
     // SEC-16: one agent cannot flood the user with prompts.
     const open = [...this.pending.values()].filter((p) => p.request.agentId === agent.agentId).length;
     if (open >= (this.opts.maxPendingPerAgent ?? 5)) {
@@ -976,6 +993,7 @@ export class OideMcpServer {
         pending.timer = setTimeout(() => this.settle(requestId, { behavior: 'deny', message: 'No answer from the user in time' }), this.opts.permissionTimeoutMs);
       }
       this.pending.set(requestId, pending);
+      signal?.addEventListener('abort', () => this.settle(requestId, { behavior: 'deny', message: 'The tool call was cancelled' }), { once: true });
       try {
         agent.handlers.onPermissionRequest(request);
       } catch (err) {

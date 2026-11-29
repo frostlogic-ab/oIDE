@@ -215,9 +215,12 @@ then `start`; see [mcp-server](mcp-server.md)):
   without one the first line of the goal is a stand-in (`autoTitle`, the agent names itself).
 - Mode: never looser than the caller's current mode (plan < default < acceptEdits < auto); a caller in
   Bypass counts as auto; never Bypass. Without `mode`: the project default, capped to that.
-- At most `AGENT_START_LIMITS.live` (8) agents started by one agent on the Wall or starting at once
-  (archived ones free their slot). A start reserves its slot before its first await, so parallel calls
-  (subagents of one agent) cannot pass the limit together.
+- At most `AGENT_START_LIMITS.live` (8) agents started by one agent on the Wall, starting or waiting for
+  the user's answer at once (archived ones free their slot). `check` holds a slot until `start` or
+  `release`, taken before its first await, so parallel calls (subagents of one agent) and open prompts
+  cannot pass the limit together.
+- The mode the user approved in the prompt is a ceiling: if the caller became looser meanwhile, the
+  approved mode is used; if stricter, the stricter one.
 - `card {boardId, cardId}`: checked first (the board visible to the caller as for `board_read`, the card
   on it, an artifact agent only its own board), then linked after the spawn with `link_agent` (author
   `agent:<caller>`); a failed link still returns the agent with `linkedCard: false`.

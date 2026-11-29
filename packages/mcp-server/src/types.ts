@@ -86,6 +86,12 @@ export interface StartAgentRequest {
   card?: { boardId: string; cardId: string };
 }
 
+/** What main resolved and the user saw in the prompt. */
+export interface StartApproval {
+  title: string;
+  mode: 'default' | 'acceptEdits' | 'plan' | 'auto';
+}
+
 /** One agent the caller started, as `agents_list` shows it. */
 export interface StartedAgentInfo {
   id: string;
@@ -109,13 +115,17 @@ export interface AgentsBackend {
   canStart(agentId: string): boolean;
   /**
    * Every rule, without starting anything; throws with a reason for the agent. The server calls it
-   * before it asks the user, and shows the resolved title and mode in the prompt.
+   * before it asks the user, and shows the resolved title and mode in the prompt. A passed check
+   * holds a slot of the live limit until `start(…, approved)` or `release`.
    */
-  check(ctx: ArtifactContext, request: StartAgentRequest): Promise<{ title: string; mode: string }>;
-  /** The user declined the start in the prompt (telemetry). */
-  denied?(ctx: ArtifactContext, request: StartAgentRequest): void;
-  /** Start it (after the user allowed it); checks every rule again. */
-  start(ctx: ArtifactContext, request: StartAgentRequest): Promise<StartedAgentInfo & { linkedCard?: boolean }>;
+  check(ctx: ArtifactContext, request: StartAgentRequest): Promise<StartApproval>;
+  /** No start after a check: the user declined (`denied`), or the prompt went away (`abandoned`). */
+  release(ctx: ArtifactContext, request: StartAgentRequest, outcome: 'denied' | 'abandoned'): void;
+  /**
+   * Start it (after the user allowed `approved`, the check's result); checks every rule again and
+   * never starts a looser mode than the one approved.
+   */
+  start(ctx: ArtifactContext, request: StartAgentRequest, approved?: StartApproval): Promise<StartedAgentInfo & { linkedCard?: boolean }>;
   /** The agents this agent started (live ones, newest first). */
   list(ctx: ArtifactContext): StartedAgentInfo[];
 }

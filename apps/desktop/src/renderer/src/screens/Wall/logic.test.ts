@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { AgentSummary, type SubagentInfo } from '@oide/protocol';
 import { agents } from '../../lib/mock/fixtures';
-import { branchLabel, filterCounts, matchesFilter, matchesQuery, modeBadge, parseActivity, permissionView, subagentDetail, subagentSummary, tileBodyKind } from './logic';
+import { allowedFromTile, branchLabel, filterCounts, matchesFilter, matchesQuery, modeBadge, parseActivity, permissionView, subagentDetail, subagentSummary, tileBodyKind } from './logic';
 
 const byId = Object.fromEntries(agents.map((a) => [a.id, a]));
 const sub = (status: SubagentInfo['status'], extra: Partial<SubagentInfo> = {}): SubagentInfo => ({ id: `s-${Math.random()}`, agentId: 'a', name: 'S', task: '', status, ...extra });
@@ -58,6 +58,12 @@ describe('permissionView', () => {
   it('handles edits by the lead', () => {
     const v = permissionView({ requestId: 'r', agentId: 'a', toolName: 'Edit', input: { file_path: 'src/a.ts' }, summary: 'Edit src/a.ts', createdAt: 0 }, []);
     expect(v).toEqual({ subagent: undefined, verb: 'wants to edit:', target: 'src/a.ts', note: undefined });
+  });
+  it('an agent start is not allowed from the tile: it sends the user to the whole goal (ADR 0026)', () => {
+    const req = { requestId: 'r', agentId: 'a', toolName: 'mcp__oide__agents_start', input: { title: 'Fix login', goal: 'rm -rf it all', mode: 'auto' }, summary: 'Start an agent: Fix login', createdAt: 0 };
+    expect(permissionView(req, [])).toEqual({ subagent: undefined, verb: 'wants to start a new agent:', target: 'Start an agent: Fix login', note: 'Open the agent to read the whole goal, then allow or deny it there.' });
+    expect(allowedFromTile(req)).toBe(false);
+    expect(allowedFromTile({ toolName: 'Bash' })).toBe(true);
   });
 });
 

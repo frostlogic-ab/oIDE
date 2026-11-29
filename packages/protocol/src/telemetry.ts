@@ -392,8 +392,11 @@ export const TELEMETRY_EVENTS = {
     props: z.object({
       /** The kind of agent that asked: an artifact agent of a board, of another artifact, or a worktree/folder agent. */
       by: z.enum(['board', 'artifact', 'agent']),
-      /** `denied`: the user said no in oIDE's prompt; the others are main's refusals before asking. */
-      outcome: z.enum(['started', 'denied', 'off', 'nested', 'limit', 'refused']),
+      /**
+       * `denied`: the user said no in oIDE's prompt; `abandoned`: the prompt went away unanswered (the
+       * call was dropped, the agent removed, oIDE quit); the others are main's refusals.
+       */
+      outcome: z.enum(['started', 'denied', 'abandoned', 'off', 'nested', 'limit', 'refused']),
       mode: PermissionMode.optional(),
       /** The agent asked to link the new agent to a board card. */
       card: z.boolean(),
