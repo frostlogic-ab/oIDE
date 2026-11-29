@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { Settings } from '@oide/protocol';
+import { AGENT_START_LIMITS, type Settings } from '@oide/protocol';
 import { cn } from '@oide/ui';
 import { H1, Rd, Row, Sec, describedBy, inp, inpInvalid, savePatch } from './ui';
 
@@ -138,6 +138,24 @@ export function AgentsSection({ settings }: { settings: Settings }) {
               </label>
             ))}
           </fieldset>
+        )}
+      </Row>
+      <Row
+        title="Agents can start agents"
+        desc={`When you ask, an agent (an artifact or board agent too) can start new agents in its own project: each in its own worktree, queued behind Max running, never in Bypass or a mode looser than its own, at most ${AGENT_START_LIMITS.live} at a time. Agents it starts cannot start more.`}
+      >
+        {({ titleId, descId }) => (
+          <label className="flex gap-2 items-center cursor-pointer">
+            <input
+              type="checkbox"
+              className="accent-accent"
+              aria-labelledby={titleId}
+              aria-describedby={descId}
+              checked={a.agentsCanStartAgents}
+              onChange={(e) => void savePatch({ agents: { agentsCanStartAgents: e.target.checked } })}
+            />
+            Allow
+          </label>
         )}
       </Row>
 

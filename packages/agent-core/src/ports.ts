@@ -84,6 +84,8 @@ export interface SettingsProvider {
   /** "Always in <project>": save an allow rule (e.g. `Bash(npm test)`) to `.oide/permissions.json`. */
   addAllowRule?(projectId: string, rule: string): void | Promise<void>;
   resolveArtifact?: ArtifactResolver;
+  /** Main's check that this agent may start agents (ADR 0027); tells buildLaunch whether to describe the tools. */
+  startAgents?(spec: AgentSpec, agentId: string): boolean;
 }
 
 /**

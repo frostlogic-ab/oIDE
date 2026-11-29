@@ -10,6 +10,7 @@ import { CleanupQueue, CleanupScheduler, folderName } from '../reliability/clean
 import { findFolderHolders, type FindHoldersOptions, type HolderResult } from '../reliability/folder-holders.js';
 import { redactSecretReads } from '../reliability/redact.js';
 import { AgentsService } from './agents.js';
+import { AgentStarterService } from './agent-starter.js';
 import { ArtifactAgentService } from './artifact-agent.js';
 import { agentFileBytes, ArtifactRetrievalService } from './artifact-retrieval.js';
 import { CliService } from './cli.js';
@@ -49,6 +50,8 @@ export interface Services {
   retrieval: ArtifactRetrievalService;
   /** Artifact agents: an agent that edits one artifact from its open view. */
   artifactAgents: ArtifactAgentService;
+  /** Agents starting agents through `mcp__oide__agents_start` (ADR 0027). */
+  agentStarter: AgentStarterService;
   /** Artifacts grid thumbnails: cached design snapshots, doc excerpts (artifact-thumbnails.ts). */
   thumbnails: ArtifactThumbnails;
   /** Worktree folders waiting to be removed, retried in the background (reliability/cleanup-queue.ts). */
@@ -264,16 +267,25 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   ctx.roots.add(artifacts.root('app-data'), 'artifact');
 
   // Set below: the MCP server is created before the agents and the retrieval service it calls into.
-  const late: { agents?: AgentsService; retrieval?: ArtifactRetrievalService } = {};
+  const late: { agents?: AgentsService; retrieval?: ArtifactRetrievalService; starter?: AgentStarterService } = {};
+  const agentArtifacts = mcpArtifacts(artifacts, (id) => store.projects.get(id)?.trusted === true, {
+    worktreeOf: (agentId) => late.agents?.supervisor.get(agentId)?.worktreePath,
+    retrieval: () => late.retrieval,
+    artifactOf: (agentId) => late.agents?.supervisor.spec(agentId)?.artifactId,
+    agentTitle: (agentId) => late.agents?.supervisor.get(agentId)?.title,
+    onBoardChange: (ops) => ctx.telemetry?.service.track('board_changed', { by: 'agent', area: boardOpsArea(ops), ops: countBucket(ops.length) }),
+  });
   const mcp = new OideMcpServer({
     appDataDir: ctx.userDataDir,
-    artifacts: mcpArtifacts(artifacts, (id) => store.projects.get(id)?.trusted === true, {
-      worktreeOf: (agentId) => late.agents?.supervisor.get(agentId)?.worktreePath,
-      retrieval: () => late.retrieval,
-      artifactOf: (agentId) => late.agents?.supervisor.spec(agentId)?.artifactId,
-      agentTitle: (agentId) => late.agents?.supervisor.get(agentId)?.title,
-      onBoardChange: (ops) => ctx.telemetry?.service.track('board_changed', { by: 'agent', area: boardOpsArea(ops), ops: countBucket(ops.length) }),
-    }),
+    artifacts: agentArtifacts,
+    // Agents starting agents (ADR 0027); the service is created with the agents, below.
+    agents: {
+      canStart: (agentId) => late.starter?.canStart(agentId) ?? false,
+      check: (c, request) => (late.starter ? late.starter.check(c, request) : Promise.reject(new Error('oIDE is still starting. Try again in a moment.'))),
+      release: (c, request, outcome) => late.starter?.release(c, request, outcome),
+      start: (c, request, approved) => (late.starter ? late.starter.start(c, request, approved) : Promise.reject(new Error('oIDE is still starting. Try again in a moment.'))),
+      list: (c) => late.starter?.list(c) ?? [],
+    },
     onArtifactUse: (u) => ctx.emit('artifacts.changed', u.artifactId && u.artifactId !== '*' ? { id: u.artifactId, change: 'used' } : {}),
     log: (m, d) => ctx.log.debug('[mcp]', m, d ?? ''),
     // SEC-11: secret-bearing custom stdio servers start through the launcher (needs an absolute node).
@@ -455,6 +467,50 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       changed: (projectId) => git.changed(projectId),
     },
   });
+  const agentStarter = new AgentStarterService({
+    settings: () => settings.get(),
+    agent: (id) => agents.supervisor.get(id),
+    spec: (id) => agents.supervisor.spec(id),
+    agents: () => agents.list(),
+    spawn: (spec) => agents.spawn(spec, { byAgent: true }),
+    hasProject: (id) => !!projects.get(id),
+    defaults: agentDefaults,
+    pinModel: async (projectId, model) => {
+      const p = projects.require(projectId);
+      return resolveModel(model, (await settings.forProject(p.path, { trusted: p.trusted })).settings.models.versions);
+    },
+    // What Spawn preselects: the techniques marked on by default, in Settings order.
+    defaultTechniques: async (projectId) => {
+      const p = projects.require(projectId);
+      return (await settings.forProject(p.path, { trusted: p.trusted })).techniques.filter((t) => t.enabledByDefault).map((t) => t.id);
+    },
+    isRetrievalAgent: (id) => late.retrieval?.isRetrievalAgent(id) ?? false,
+    artifactKind: (id) => {
+      try {
+        return artifacts.metaOf(id).kind;
+      } catch {
+        return undefined;
+      }
+    },
+    cards: {
+      check: async (c, boardId, cardId) => {
+        // An artifact agent changes only its own artifact, so it links agents only to its own board's cards.
+        const own = agents.supervisor.spec(c.agentId)?.artifactId;
+        if (own !== undefined && own !== boardId) throw new Error(`You are the artifact agent of ${own}: you can link agents only to cards of that board, not of ${boardId}.`);
+        // The same visibility rules as board_read (SEC-26).
+        const { board } = await agentArtifacts.readBoard!(c, boardId);
+        if (!board.cards.some((card) => card.id === cardId)) throw new Error(`Card ${cardId} is not on that board. Read the board again with board_read.`);
+      },
+      link: async (c, boardId, cardId, agentId) => {
+        const name = agents.supervisor.get(c.agentId)?.title;
+        await artifacts.updateBoard(boardId, [{ op: 'link_agent', cardId, agentId }], { author: `agent:${c.agentId}`, ...(name ? { authorName: name } : {}) });
+      },
+    },
+    track: (name, props) => void ctx.telemetry?.service.track(name, props),
+    log: (m, d) => ctx.log.warn(m, d ?? ''),
+  });
+  late.starter = agentStarter;
+  agents.canStartAgents = (id) => agentStarter.canStart(id);
   const retrieval = new ArtifactRetrievalService({
     artifacts,
     stagingRoot: join(ctx.userDataDir, 'artifact-staging'),
@@ -583,6 +639,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     npm: new NpmRegistryService({ ...(platform.fetch ? { fetch: platform.fetch } : {}), enabled: () => store.settings.get().editor.npmVersions, log: ctx.log }),
     retrieval,
     artifactAgents,
+    agentStarter,
     thumbnails,
     cleanup: cleanupScheduler,
     ...(findHolders ? { findHolders } : {}),

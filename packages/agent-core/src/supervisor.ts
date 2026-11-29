@@ -269,6 +269,7 @@ export class Supervisor {
         workIn: s.workIn,
         ...(attemptGroup ? { attemptGroup } : {}),
         ...(s.artifactId ? { artifactId: s.artifactId } : {}),
+        ...(s.startedBy ? { startedBy: s.startedBy } : {}),
         ...(s.strategy.lead.effort ? { effort: s.strategy.lead.effort } : {}),
       });
       const rec = this.newRecord(s, summary, 0, false);
@@ -489,6 +490,7 @@ export class Supervisor {
         ...(claudeConfigDir ? { claudeConfigDir } : {}),
         ...(this.deps.baseEnv ? { baseEnv: this.deps.baseEnv } : {}),
         ...(this.deps.settings.resolveArtifact ? { resolveArtifact: this.deps.settings.resolveArtifact } : {}),
+        ...(this.deps.settings.startAgents ? { startAgents: this.deps.settings.startAgents(rec.spec, rec.id) } : {}),
         ...(firstAttachments ? { firstAttachments } : {}),
       });
       rec.askRules = plan.askRules;
@@ -910,7 +912,11 @@ export class Supervisor {
     const wasActive = ACTIVE.has(status);
     rec.idleStatus = wasActive ? IDLE_AFTER_RESUME : status;
     this.emitDraft(rec, { type: 'status', status: 'paused' });
+    // The interrupt drops the turn's tool calls; then their prompts must not stay answerable (a late
+    // Allow of oIDE's own agents_start prompt would still start an agent, ADR 0027). Interrupt first,
+    // so the CLI does not take the denial as a tool result and carry on.
     if (wasActive && rec.handle?.alive) await rec.handle.interrupt();
+    if (wasActive) for (const [id] of rec.pendingPermissions) this.deps.broker.answer(id, { requestId: id, behavior: 'deny', message: 'Paused by the user' });
     void this.pump();
   }
 

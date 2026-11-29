@@ -106,6 +106,26 @@ describe('buildLaunch', () => {
     for (const p of [given, auto]) expect(flagValue(p.args, '--allowedTools')!.split(',')).toContain('mcp__oide__set_title');
   });
 
+  it('tells agents how to start agents only when Settings allows it and they were not started by an agent (ADR 0027)', () => {
+    const worktree = buildLaunch(spec(), ctx());
+    expect(worktree.appendSystemPrompt).toMatch(/call mcp__oide__agents_start once per agent/);
+    expect(worktree.appendSystemPrompt).not.toMatch(/card: \{ boardId/);
+    expect(flagValue(worktree.args, '--allowedTools')!.split(',')).toContain('mcp__oide__agents_list');
+    // oIDE asks the user before every start itself, so the CLI never asks (nor skips asking in Auto).
+    expect(flagValue(worktree.args, '--allowedTools')!.split(',')).toContain('mcp__oide__agents_start');
+    expect(buildLaunch(spec({ startedBy: 'agt-parent' }), ctx()).appendSystemPrompt).not.toMatch(/agents_start/);
+    // Main's own check wins (it also knows retrieval agents).
+    expect(buildLaunch(spec(), ctx({ startAgents: false })).appendSystemPrompt).not.toMatch(/agents_start/);
+    const off = testSettings();
+    off.agents.agentsCanStartAgents = false;
+    expect(buildLaunch(spec(), ctx({ settings: off })).appendSystemPrompt).not.toMatch(/agents_start/);
+    const board = buildLaunch(spec({ artifactId: 'art-b', workIn: 'artifact-folder' }), ctx({ branch: undefined, baseRef: undefined, resolveArtifact: (id) => ({ id, title: 'Backlog', kind: 'board' }) }));
+    expect(board.appendSystemPrompt).toMatch(/card: \{ boardId: "art-b", cardId \}/);
+    const design = buildLaunch(spec({ artifactId: 'art-d', workIn: 'artifact-folder' }), ctx({ branch: undefined, baseRef: undefined, resolveArtifact: (id) => ({ id, title: 'Login', kind: 'design' }) }));
+    expect(design.appendSystemPrompt).toMatch(/agents_start/);
+    expect(design.appendSystemPrompt).not.toMatch(/boardId/);
+  });
+
   it('adds context chips to the first message, artifacts by MCP id and path', () => {
     const p = buildLaunch(
       spec({ context: [{ kind: 'artifact', id: 'art-1', title: 'Login design' }, { kind: 'file', path: 'src/login.ts' }, { kind: 'url', url: 'https://example.com/spec' }] }),

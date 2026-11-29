@@ -72,10 +72,69 @@ export interface ArtifactsBackend {
   retrievalFinish?(ctx: ArtifactContext, id: string, result: RetrievalResult): Promise<{ status: 'ready' | 'failed'; version: number; entry?: string; error?: string }>;
 }
 
+/** What an agent gives `agents_start` (ADR 0027); main decides everything else. */
+export interface StartAgentRequest {
+  goal: string;
+  title?: string;
+  /** A permission mode no more permissive than the caller's own; never bypassPermissions. */
+  mode?: 'default' | 'acceptEdits' | 'plan' | 'auto';
+  /** A Claude model alias or id for the lead; else the project's default preset. */
+  model?: string;
+  /** `main` (default): a worktree from the project's default branch; `mine`: from the caller's branch. */
+  base?: 'main' | 'mine';
+  /** Link the new agent to this card of a board the caller may see. */
+  card?: { boardId: string; cardId: string };
+}
+
+/** What main resolved and the user saw in the prompt. */
+export interface StartApproval {
+  title: string;
+  mode: 'default' | 'acceptEdits' | 'plan' | 'auto';
+}
+
+/** One agent the caller started, as `agents_list` shows it. */
+export interface StartedAgentInfo {
+  id: string;
+  title: string;
+  status: string;
+  mode: string;
+  branch?: string;
+  /** Last assistant text, cut short. */
+  lastMessage?: string;
+  /** Its submit_for_review summary, when it submitted. */
+  review?: string;
+  pendingPermission?: string;
+}
+
+/**
+ * Implemented in main (`services/agent-starter.ts`): agents starting agents (ADR 0027). Main checks
+ * the setting, the one-level rule, the caller's project, the live limit, the mode cap and the card.
+ */
+export interface AgentsBackend {
+  /** True when the tools are offered to this agent (the setting is on, it was not started by an agent). */
+  canStart(agentId: string): boolean;
+  /**
+   * Every rule, without starting anything; throws with a reason for the agent. The server calls it
+   * before it asks the user, and shows the resolved title and mode in the prompt. A passed check
+   * holds a slot of the live limit until `start(…, approved)` or `release`.
+   */
+  check(ctx: ArtifactContext, request: StartAgentRequest): Promise<StartApproval>;
+  /** No start after a check: the user declined (`denied`), or the prompt went away (`abandoned`). */
+  release(ctx: ArtifactContext, request: StartAgentRequest, outcome: 'denied' | 'abandoned'): void;
+  /**
+   * Start it (after the user allowed `approved`, the check's result); checks every rule again and
+   * never starts a looser mode than the one approved.
+   */
+  start(ctx: ArtifactContext, request: StartAgentRequest, approved?: StartApproval): Promise<StartedAgentInfo & { linkedCard?: boolean }>;
+  /** The agents this agent started (live ones, newest first). */
+  list(ctx: ArtifactContext): StartedAgentInfo[];
+}
+
 export interface OideMcpServerOptions {
   /** `<app-data>`; mcp.json files go to `<app-data>/agents/<id>/mcp.json`. */
   appDataDir: string;
   artifacts?: ArtifactsBackend;
+  agents?: AgentsBackend;
   onArtifactUse?: (use: ArtifactUse) => void;
   /** Optional: deny a prompt nobody answered after this long. Default: wait for the user. */
   permissionTimeoutMs?: number;
