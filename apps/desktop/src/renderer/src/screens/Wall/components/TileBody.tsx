@@ -9,7 +9,7 @@ import { archiveAgent } from '../../../stores/archive';
 import { navigate } from '../../../stores/router';
 import { freshnessText, useMergePrediction } from '../../../stores/mergePrediction';
 import { useSetting } from '../../../stores/settings';
-import { CommitArtifactButton, repoStateText, useArtifactRepoState } from '../../../components/ArtifactCommit';
+import { CommitArtifactButton, repoStateText, useArtifactRepoState, useKnownRepoState } from '../../../components/ArtifactCommit';
 import { AttachFileButton, AttachmentTray, useAttachments } from '../../../components/Attachments';
 import { PrButton, PrLink, PrStatus } from '../../../components/PrLink';
 import { findWorktree, hasPendingForPr, useGit, useGitData } from '../../SourceControl/gitStore';
@@ -315,7 +315,8 @@ export function TileFooter({ agent, projectName, focused }: { agent: AgentSummar
  */
 function ArtifactReviewActions({ agent }: { agent: AgentSummary }) {
   const artifactId = agent.artifactId!;
-  const { state, refresh } = useArtifactRepoState(artifactId, agent.projectId);
+  // The body (ArtifactReviewBody) asks main and follows changes; the footer reads the same state.
+  const state = useKnownRepoState(artifactId);
   return (
     <div className={FOOTER}>
       <LinkButton
@@ -328,7 +329,7 @@ function ArtifactReviewActions({ agent }: { agent: AgentSummary }) {
       >
         Open artifact
       </LinkButton>
-      <CommitArtifactButton artifactId={artifactId} agentId={agent.id} title={agent.title} state={state} onCommitted={refresh} />
+      <CommitArtifactButton artifactId={artifactId} agentId={agent.id} title={agent.title} state={state} />
       <div className={TRAILING}>
         <ArchiveButton agent={agent} />
       </div>

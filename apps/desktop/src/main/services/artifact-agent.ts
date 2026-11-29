@@ -32,6 +32,8 @@ import { IpcError } from '../ipc/router.js';
 export interface ArtifactRepoGit {
   status(cwd: string, paths: readonly string[]): Promise<{ branch: string; detached: boolean; entries: Array<{ kind: string }> }>;
   commit(cwd: string, opts: { message: string; files: string[]; agent?: string }): Promise<CommitInfo>;
+  /** Whether git ignores `path` (relative to `cwd`): an ignored artifact folder cannot be committed. */
+  ignored?(cwd: string, path: string): Promise<boolean>;
 }
 
 export interface ArtifactAgentDeps {
@@ -49,6 +51,8 @@ export interface ArtifactAgentDeps {
     projectPath(projectId: string): string | undefined;
     dirOf(id: string): string;
     git: ArtifactRepoGit;
+    /** Run `fn` while no version of the artifact can be written (the store's per-artifact lock). */
+    lock?<T>(id: string, fn: () => Promise<T>): Promise<T>;
     /** A commit landed in the project folder (`git.changed`, so Source control refreshes). */
     changed?(projectId: string): void;
   };
@@ -140,20 +144,27 @@ export class ArtifactAgentService {
     if (input.agentId && !agent) throw new IpcError('That agent does not work on this artifact.', 'invalid_input');
     const busy = agents.find((a) => WORKING.has(a.status));
     if (busy) throw new IpcError(`${busy.title} is still working on this artifact. Commit once its turn ends.`, 'busy');
-    const where = await this.locate(meta);
-    if (!where.state.committable || !where.cwd || !where.path || !this.d.repo) throw new IpcError(where.state.reason ?? 'This artifact is not in a git repository.', 'conflict');
-    if (!where.state.changes) throw new IpcError(`${meta.title} has no uncommitted changes.`, 'conflict');
+    const repo = this.d.repo;
+    if (!repo) throw new IpcError('This artifact is not in a git repository.', 'conflict');
     const message = (input.message ?? '').trim() || artifactCommitMessage(meta);
-    let commit: CommitInfo;
-    try {
-      commit = await this.d.repo.git.commit(where.cwd, { message, files: [where.path], ...(agent ? { agent: agent.title } : {}) });
-    } catch (err) {
-      throw new IpcError((err as Error).message, 'git_failed');
-    } finally {
-      if (meta.projectId) this.d.repo.changed?.(meta.projectId);
-    }
-    this.d.track?.('artifact_committed', { kind: meta.kind, files: countBucket(where.state.changes), with_agent: Boolean(agent) });
-    return { commit, state: (await this.locate(meta)).state };
+    // Under the artifact's lock: a write by another agent or the user waits, so the commit never
+    // takes a half-written snapshot or the store's sync marker.
+    const run = async () => {
+      const where = await this.locate(meta);
+      if (!where.state.committable || !where.cwd || !where.path) throw new IpcError(where.state.reason ?? 'This artifact is not in a git repository.', 'conflict');
+      if (!where.state.changes) throw new IpcError(`${meta.title} has no uncommitted changes.`, 'conflict');
+      let commit: CommitInfo;
+      try {
+        commit = await repo.git.commit(where.cwd, { message, files: [where.path], ...(agent ? { agent: agent.title } : {}) });
+      } catch (err) {
+        throw new IpcError((err as Error).message, 'git_failed');
+      } finally {
+        if (meta.projectId) repo.changed?.(meta.projectId);
+      }
+      this.d.track?.('artifact_committed', { kind: meta.kind, files: countBucket(where.state.changes), with_agent: Boolean(agent) });
+      return { commit, state: (await this.locate(meta)).state };
+    };
+    return repo.lock ? repo.lock(meta.id, run) : run();
   }
 
   private meta(id: string): ArtifactMeta {
@@ -181,6 +192,8 @@ export class ArtifactAgentService {
     if (!rel || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) return no("This artifact's folder is not inside its project folder.");
     const path = rel.split(sep).join('/');
     try {
+      // A file inside the folder: git reports it when the folder or any parent is ignored.
+      if (await repo.git.ignored?.(cwd, `${path}/artifact.json`)) return no(`Git ignores ${path} in this project (see its .gitignore), so it cannot be committed.`);
       const st = await repo.git.status(cwd, [path]);
       const changes = st.entries.filter((e) => e.kind !== 'ignored').length;
       return { state: { committable: true, changes, folder: path, ...(st.detached || !st.branch ? {} : { branch: st.branch }) }, cwd, path };

@@ -26,13 +26,18 @@ new versions are uncommitted files in the project folder, and nothing offered to
    artifact's Agent panel. The tile header names `artifact` instead of `project folder`.
 3. **Commit on request.** `artifacts.commit` commits the artifact's folder, and only it
    (`git commit --only -- <folder>`), in the project folder on the branch checked out there, with the
-   default message `Update the <title> artifact` and the artifact agent's `Oide-Agent` trailer. It is
-   refused while an agent of that artifact is working, when the folder has nothing to commit, and for
-   app-data artifacts. `artifacts.repoState` reports whether the artifact is committable and how many
-   files are uncommitted. oIDE still never commits an artifact on its own.
+   default message `Update the <title> artifact` and the artifact agent's `Oide-Agent` trailer. It runs
+   under the store's per-artifact lock (no version is written meanwhile), and is refused while an agent
+   of that artifact is working, when the folder has nothing to commit, when git ignores the folder, and
+   for app-data artifacts. `artifacts.repoState` reports whether the artifact is committable and how
+   many files are uncommitted. Commit is offered on the tile, in the Agent panel, and in the panel
+   without an agent (work an archived agent left). oIDE still never commits an artifact on its own.
+4. **Elsewhere.** Source control's "Ready to review" list leaves artifact agents out, and Review shows
+   "Open artifact" for one instead of a diff, PR and merge.
 
 ## Consequences
 - Artifact agents no longer count as "Needs you" after every turn; they count under Review.
-- The "ready for review" notification fires for artifact agents, with their report as its body.
+- The "ready for review" notification fires for artifact agents, with their report as its body; the
+  toast is skipped while the user is in that artifact's open view (the panel shows the report).
 - Other changes in the project folder (staged or not) are never part of an artifact commit.
 - Hooks and signing follow the user's git config, as for every commit oIDE makes.

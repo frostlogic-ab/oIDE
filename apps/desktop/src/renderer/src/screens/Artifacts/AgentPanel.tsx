@@ -15,7 +15,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { MODEL_FAMILIES, type AgentSummary, type ArtifactMeta, type Effort, type ModelSlot, type PermissionMode, type Settings, type SubagentInfo, type UserMessage } from '@oide/protocol';
 import { Button, Checkbox, ContextRingButton, IconButton, Menu, Icon, Select, StatusDot, StatusLabel, agentStatusMeta, contextFraction, contextTooltip, modelFamily, cn } from '@oide/ui';
-import { CommitArtifactButton, useArtifactRepoState } from '../../components/ArtifactCommit';
+import { CommitArtifactButton, repoStateText, useArtifactRepoState } from '../../components/ArtifactCommit';
 import { AttachFileButton, AttachmentTray, useAttachments } from '../../components/Attachments';
 import { ResizableAside } from '../../components/ResizableAside';
 import { invokeOr, ipcErrorCode, ipcErrorMessage, oide } from '../../lib/bridge';
@@ -279,6 +279,22 @@ export function AgentPanel({ meta, version, onCollapse }: AgentPanelProps) {
   );
 }
 
+/**
+ * Work an earlier agent left uncommitted in a repo artifact (it was archived, or New conversation):
+ * Commit stays offered without a live agent.
+ */
+function UncommittedWork({ meta }: { meta: ArtifactMeta }) {
+  const { state } = useArtifactRepoState(meta.id, meta.projectId);
+  const text = repoStateText(state);
+  if (!state?.changes || !text) return null;
+  return (
+    <div className="flex flex-wrap items-center gap-2 text-[12px] text-ink-3">
+      <span>{text}</span>
+      <CommitArtifactButton size={28} artifactId={meta.id} title={meta.title} state={state} />
+    </div>
+  );
+}
+
 /** The collapsed panel: a strip with the show button and the agent's status dot. */
 export function AgentPanelStrip({ meta, onExpand }: { meta: ArtifactMeta; onExpand: () => void }) {
   const agent = useArtifactAgent(meta.id);
@@ -432,7 +448,7 @@ function AgentSession({ agent, meta, version, onCollapse }: { agent: AgentSummar
             Stop
           </Button>
         )}
-        <CommitArtifactButton size={28} artifactId={meta.id} agentId={agent.id} title={meta.title} state={repo.state} disabled={working} onCommitted={repo.refresh} />
+        <CommitArtifactButton size={28} artifactId={meta.id} agentId={agent.id} title={meta.title} state={repo.state} disabled={working} />
         <span id={hintId} className="sr-only">
           {MODEL_HINT}
         </span>
@@ -566,6 +582,7 @@ function StartAgent({ meta, version, onCollapse }: { meta: ArtifactMeta; version
               ? 'Describe the change in words.'
               : 'Turn on Comment above the preview to point at what should change.'}
         </p>
+        {meta.location === 'repo' && <UncommittedWork meta={meta} />}
       </div>
       <div className="flex flex-col gap-2 px-3 pb-3 pt-1 shrink-0">
         <div role="group" aria-label="New agent settings" className="flex flex-wrap items-center gap-1.5">

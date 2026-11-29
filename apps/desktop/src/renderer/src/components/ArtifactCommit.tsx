@@ -16,6 +16,47 @@ const useRepoStates = create<{ byId: Record<string, ArtifactRepoState>; put(id: 
   put: (id, s) => set((st) => ({ byId: { ...st.byId, [id]: s } })),
 }));
 
+/** The newest request per artifact: an older reply (from before a commit) never overwrites a newer state. */
+const requestSeq = new Map<string, number>();
+const nextSeq = (id: string) => {
+  const n = (requestSeq.get(id) ?? 0) + 1;
+  requestSeq.set(id, n);
+  return n;
+};
+/** One request at a time per artifact; a change reported meanwhile asks once more when it is back. */
+const inFlight = new Map<string, { again: boolean }>();
+
+function loadRepoState(id: string): void {
+  const running = inFlight.get(id);
+  if (running) {
+    running.again = true;
+    return;
+  }
+  const slot = { again: false };
+  inFlight.set(id, slot);
+  const seq = nextSeq(id);
+  void invokeOr('artifacts.repoState', { id }, undefined)
+    .then((s) => {
+      if (s && requestSeq.get(id) === seq) useRepoStates.getState().put(id, s);
+    })
+    .finally(() => {
+      if (inFlight.get(id) !== slot) return;
+      inFlight.delete(id);
+      if (slot.again) loadRepoState(id);
+    });
+}
+
+/** A state known to be current (a commit's answer): a reply still in flight from before it is dropped. */
+function putRepoState(id: string, s: ArtifactRepoState): void {
+  nextSeq(id);
+  useRepoStates.getState().put(id, s);
+}
+
+/** The known repo state of an artifact, without asking main (another component keeps it fresh). */
+export function useKnownRepoState(artifactId: string | undefined): ArtifactRepoState | undefined {
+  return useRepoStates((s) => (artifactId ? s.byId[artifactId] : undefined));
+}
+
 /**
  * The repo state of an artifact (`artifacts.repoState`), refreshed when the artifact changes or git
  * reports a change in `projectId`. Undefined until known, and while `enabled` is false.
@@ -23,8 +64,7 @@ const useRepoStates = create<{ byId: Record<string, ArtifactRepoState>; put(id: 
 export function useArtifactRepoState(artifactId: string | undefined, projectId: string | undefined, enabled = true): { state: ArtifactRepoState | undefined; refresh(): void } {
   const state = useRepoStates((s) => (artifactId ? s.byId[artifactId] : undefined));
   const refresh = useCallback(() => {
-    if (!artifactId) return;
-    void invokeOr('artifacts.repoState', { id: artifactId }, undefined).then((s) => s && useRepoStates.getState().put(artifactId, s));
+    if (artifactId) loadRepoState(artifactId);
   }, [artifactId]);
   useEffect(() => {
     if (enabled) refresh();
@@ -89,7 +129,7 @@ export function CommitArtifactButton({
         setBusy(true);
         try {
           const out = await oide.invoke('artifacts.commit', { id: artifactId, ...(agentId ? { agentId } : {}) });
-          useRepoStates.getState().put(artifactId, out.state);
+          putRepoState(artifactId, out.state);
           toast(`Committed ${title}: ${out.commit.sha.slice(0, 7)} ${out.commit.message}`, 'success');
           onCommitted?.(out.state);
         } catch (err) {
