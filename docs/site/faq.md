@@ -57,7 +57,7 @@ Claude Code CLI as the agent runtime.
 ## How many agents can I run?
 
 As many as you like in the queue; **Max running** (Settings > Agents, default 3) caps how many run at
-once. Subagents add to your usage; Focus > Subagents shows their share of tokens.
+once on each Claude Code account: with two accounts and Max running 3, up to 6 run, 3 on each. Subagents add to your usage; Focus > Subagents shows their share of tokens.
 
 ## Why is the installer unsigned? Is it safe?
 

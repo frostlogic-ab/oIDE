@@ -14,7 +14,7 @@ Every change must keep these. They protect users' Claude accounts:
    allow-list. `test/no-credentials.test.ts` fails the build if credential paths appear in code.
 4. No direct HTTP calls to Anthropic's API on the user's plan.
 5. No "Claude" in the product name or logo.
-6. Respect plan limits: queue beyond Max running; never retry rate-limit errors in a tight loop.
+6. Respect plan limits: queue beyond Max running (counted per Claude Code account); never retry rate-limit errors in a tight loop.
 
 ## Set up
 

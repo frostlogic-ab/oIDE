@@ -76,7 +76,7 @@ export function AgentsSection({ settings }: { settings: Settings }) {
       <Sec>Running</Sec>
       <NumberSetting
         title="Max agents running at once"
-        desc="Extra agents wait in a queue on the wall."
+        desc="Per Claude Code account: each account runs up to this many. Extra agents wait in a queue on the wall."
         value={a.maxRunning}
         min={1}
         max={32}
