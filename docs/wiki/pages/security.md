@@ -33,8 +33,8 @@ rules in [constraints](constraints.md). Where things live: [desktop-shell](deskt
   are `github.com`, `gitlab.com`, `bitbucket.org`, `claude.ai`, `anthropic.com`, `claude.com`,
   `npmjs.com`, `modelcontextprotocol.io`, `oide.dev`, `getoide.com`, and project remotes added at runtime.
   Single pages on otherwise-blocked hosts are allowed by exact host and path (any query): only
-  `producthunt.com/products/oide` (the Wall promo card), never the rest of Product Hunt (user
-  content, `/r/...` redirect links).
+  `producthunt.com/products/oide` and the invite `discord.gg/CNJC7vt9K5` (the Wall promo card), never
+  the rest of Product Hunt (user content, `/r/...` redirect links) or other servers' Discord invites.
 
 ## Web mode
 

@@ -163,6 +163,11 @@ describe('isAllowedExternalUrl', () => {
     expect(isAllowedExternalUrl('https://www.producthunt.com/products/oide/../../r/x')).toBe(false);
     expect(isAllowedExternalUrl('https://evil.producthunt.com/products/oide')).toBe(false);
     expect(isAllowedExternalUrl('http://www.producthunt.com/products/oide')).toBe(false);
+    // Only oIDE's own Discord invite, not anyone else's.
+    expect(isAllowedExternalUrl('https://discord.gg/CNJC7vt9K5')).toBe(true);
+    expect(isAllowedExternalUrl('https://discord.gg/someoneelse')).toBe(false);
+    expect(isAllowedExternalUrl('https://discord.gg/CNJC7vt9K5/x')).toBe(false);
+    expect(isAllowedExternalUrl('https://evil.discord.gg/CNJC7vt9K5')).toBe(false);
     expect(isAllowedExternalUrl('http://github.com')).toBe(false);
     expect(isAllowedExternalUrl('https://evilgithub.com')).toBe(false);
     expect(isAllowedExternalUrl('https://github.com.evil.io')).toBe(false);

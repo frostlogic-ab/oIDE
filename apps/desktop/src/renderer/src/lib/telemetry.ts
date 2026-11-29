@@ -150,7 +150,7 @@ export function trackDependencyUpgrade(bump: 'major' | 'minor' | 'patch' | 'prer
   send({ type: 'event', name: 'files_dependency_upgrade', props: { bump, via } });
 }
 
-export type PromoId = 'marketplace' | 'product_hunt';
+export type PromoId = 'marketplace' | 'product_hunt' | 'discord';
 
 /** The Wall's promo card (Artifacts aside) was clicked: which promo only. */
 export function trackPromoClicked(promo: PromoId): void {
