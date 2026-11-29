@@ -81,6 +81,23 @@ describe('Keymap', () => {
     expect(lower).not.toHaveBeenCalled();
   });
 
+  it('keeps single keys typed inside a modal dialog from reaching the screen behind it', () => {
+    const km = new Keymap();
+    const lower = vi.fn();
+    const open = vi.fn();
+    km.pushScope('wall', { 'agent.next': lower, 'commandBar.open': open });
+    const inDialog = { tagName: 'BUTTON', isContentEditable: false, getAttribute: () => null, closest: (sel: string) => (sel === '[aria-modal="true"]' ? {} : null) };
+    expect(km.handleKeyDown(key('j', {}, inDialog))).toBe(false);
+    expect(lower).not.toHaveBeenCalled();
+    // Chorded shortcuts still work, and a dialog with its own modal scope still gets its keys.
+    expect(km.handleKeyDown(key('k', { ctrlKey: true }, inDialog))).toBe(true);
+    expect(open).toHaveBeenCalledTimes(1);
+    const own = vi.fn();
+    km.pushScope('dialog', { 'agent.next': own }, { modal: true });
+    expect(km.handleKeyDown(key('j', {}, inDialog))).toBe(true);
+    expect(own).toHaveBeenCalledTimes(1);
+  });
+
   it('ignores unchorded keys inside inputs but not chorded ones', () => {
     const km = new Keymap();
     const next = vi.fn();

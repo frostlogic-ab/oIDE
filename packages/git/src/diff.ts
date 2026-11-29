@@ -5,7 +5,7 @@ import { toGit, type Git, type Repo } from './git.js';
 import { parseUnifiedDiff, synthesizeAddedPatch } from './patch.js';
 
 // Not node:fs: in Electron it treats `*.asar` files as folders and keeps them open (plain-fs.ts).
-const { open, stat } = plainFsPromises;
+const { open, lstat, readlink } = plainFsPromises;
 
 /**
  * Diffs for an agent worktree, the way Review and the tiles count them:
@@ -83,11 +83,14 @@ interface UntrackedInfo {
   content?: string;
 }
 
-/** The bytes of an untracked text file, or undefined when it is binary, too large, unreadable or not a regular file. */
+/** The bytes of an untracked text file (a symlink: its target path), or undefined when it is binary, too large, unreadable or not a regular file. */
 async function readUntrackedBuffer(root: string, rel: string): Promise<Buffer | undefined> {
   const abs = join(root, rel);
   try {
-    const st = await stat(abs);
+    // lstat, not stat: an untracked symlink is shown the way git stores it (its target path), never
+    // read through to a file it points at (outside the worktree, a credentials file).
+    const st = await lstat(abs);
+    if (st.isSymbolicLink()) return Buffer.from(await readlink(abs), 'utf8');
     if (!st.isFile()) return undefined;
     if (st.size > MAX_UNTRACKED_TEXT_BYTES) return undefined;
     const fh = await open(abs, 'r');

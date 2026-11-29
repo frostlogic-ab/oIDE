@@ -124,6 +124,17 @@ describe('ExtensionHostClient (child_process.fork)', () => {
     await waitFor(() => c.state(ext.name) === 'failed');
   });
 
+  it('a command waiting on a crash restart fails (not hangs) when the extension is disabled meanwhile', async () => {
+    const { s } = services();
+    const c = client(s, { initialMs: 5000, maxMs: 5000, maxRestarts: 3 });
+    await c.activate('onStartup');
+    await c.runCommand('sample.crash');
+    await waitFor(() => c.state(ext.name) === 'reloading');
+    const waiting = c.runCommand('sample.echo');
+    c.setExtensions([]);
+    await expect(waiting).rejects.toThrow(/host stopped/);
+  });
+
   it('restarts on demand (developer mode)', async () => {
     const { s, logs } = services();
     const c = client(s);

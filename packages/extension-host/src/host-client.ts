@@ -153,6 +153,8 @@ interface Runner {
   crashes: number[];
   stopping: boolean;
   restartTimer: NodeJS.Timeout | null;
+  /** Settles the `ready` promise handed out while a crash restart waits for its backoff timer. */
+  restartWaiters: { resolve: () => void; reject: (e: Error) => void } | null;
   generation: number;
 }
 
@@ -280,7 +282,7 @@ export class ExtensionHostClient {
   }
 
   private newRunner(ext: HostExtension): Runner {
-    return { ext, child: null, state: 'stopped', activatedBy: null, commands: new Set(), subscribed: false, ready: null, pending: new Map(), crashes: [], stopping: false, restartTimer: null, generation: 0 };
+    return { ext, child: null, state: 'stopped', activatedBy: null, commands: new Set(), subscribed: false, ready: null, pending: new Map(), crashes: [], stopping: false, restartTimer: null, restartWaiters: null, generation: 0 };
   }
 
   /** Deploy targets are not commands: only `runDeployTarget` (Review, with a checked agent) runs them. */
@@ -320,6 +322,9 @@ export class ExtensionHostClient {
       clearTimeout(r.restartTimer);
       r.restartTimer = null;
     }
+    // Callers that waited on a pending crash restart get this start's outcome.
+    const waiters = r.restartWaiters;
+    r.restartWaiters = null;
     r.activatedBy = event;
     r.stopping = false;
     r.commands = new Set();
@@ -384,6 +389,7 @@ export class ExtensionHostClient {
       child.postMessage({ t: 'init', ext: { name: r.ext.name, version: r.ext.version, dir: r.ext.dir, main: r.ext.main, activationEvent: event } });
     });
     r.ready = ready;
+    if (waiters) ready.then(waiters.resolve, waiters.reject);
     return ready;
   }
 
@@ -399,9 +405,10 @@ export class ExtensionHostClient {
     this.setState(r, 'reloading', `exit code ${code}`);
     const event = r.activatedBy ?? 'onStartup';
     r.ready = new Promise<void>((resolve, reject) => {
+      r.restartWaiters = { resolve, reject };
       r.restartTimer = setTimeout(() => {
         r.restartTimer = null;
-        this.start(r, event).then(resolve, reject);
+        void this.start(r, event).catch(() => undefined);
       }, delay);
     });
     r.ready.catch(() => undefined);
@@ -412,6 +419,9 @@ export class ExtensionHostClient {
       clearTimeout(r.restartTimer);
       r.restartTimer = null;
     }
+    // A command or panel message waiting for the crash restart must not hang once it never comes.
+    r.restartWaiters?.reject(new Error(`${r.ext.name} host stopped`));
+    r.restartWaiters = null;
     const child = r.child;
     if (!child) {
       if (r.state !== 'stopped') this.setState(r, 'stopped');

@@ -88,6 +88,10 @@ interface AgentRecord {
   seq: number;
   handle?: AgentHandle;
   launching: boolean;
+  /** Bumped by every launch and every Stop: a launch whose token changed was cancelled. */
+  launchToken: number;
+  /** Its new worktree's `.oide/setup` has not succeeded yet (it failed or was cancelled): the next launch runs it. */
+  setupPending?: boolean;
   /** True once a CLI session exists for this agent (later launches use --resume). */
   started: boolean;
   sessionId: string;
@@ -292,6 +296,7 @@ export class Supervisor {
       reducer: new AgentReducer(summary, { tiers: subagentTiers(spec.strategy), windows: this.contextWindows }),
       seq,
       launching: false,
+      launchToken: 0,
       started,
       sessionId: summary.sessionId ?? randomUUID(),
       ...(summary.worktreePath ? { worktree: { path: summary.worktreePath, ...(summary.branch ? { branch: summary.branch } : {}), ...(summary.baseRef ? { baseRef: summary.baseRef } : {}) } } : {}),
@@ -320,7 +325,18 @@ export class Supervisor {
         for (let i = 0; i < this.queue.length; ) {
           const entry = this.queue[i]!;
           const rec = this.agents.get(entry.id);
-          if (!rec || rec.reducer.summary.status !== 'queued') {
+          if (!rec) {
+            this.queue.splice(i, 1);
+            continue;
+          }
+          // Resumed while its cancelled launch is still unwinding (Stop, then Resume during setup): it
+          // stays queued until that launch ends (whose `finally` pumps again), never two launches at
+          // once. Checked before the status, so whatever the unwinding launch did, the entry is kept.
+          if (rec.launching) {
+            i++;
+            continue;
+          }
+          if (rec.reducer.summary.status !== 'queued') {
             this.queue.splice(i, 1);
             continue;
           }
@@ -339,13 +355,31 @@ export class Supervisor {
           void this.launch(rec, entry.resume);
         }
       } while (this.pumpAgain);
+    } catch (err) {
+      // Every caller fires and forgets: log instead of an unhandled rejection. The next event pumps again.
+      this.deps.log?.('agent queue pump failed', err);
     } finally {
       this.pumping = false;
     }
   }
 
+  /**
+   * A launch is abandoned when, during one of its awaits, the agent was stopped, archived or removed
+   * (a new record or none under its id) or the app quit. It must not go on to spawn a process.
+   */
+  private launchAbandoned(rec: AgentRecord, token: number): boolean {
+    return this.closed || this.agents.get(rec.id) !== rec || rec.launchToken !== token || rec.reducer.summary.status === 'stopped';
+  }
+
+  /** An abandoned launch re-registered an agent that archive / remove already unregistered: undo that. */
+  private async dropAbandonedRegistration(rec: AgentRecord): Promise<void> {
+    if (this.agents.get(rec.id) === rec) return;
+    await this.deps.broker.unregisterAgent(rec.id).catch((err) => this.deps.log?.('unregister failed', err));
+  }
+
   private async launch(rec: AgentRecord, resume: boolean): Promise<void> {
     rec.launching = true;
+    const token = ++rec.launchToken;
     try {
       this.emitDraft(rec, { type: 'status', status: 'starting', ...(resume ? { detail: 'resume' } : {}) });
       const settings = await this.deps.settings.get();
@@ -353,27 +387,53 @@ export class Supervisor {
       if (!rec.worktree) {
         const slug = slugify(rec.spec.title);
         rec.worktree = await this.deps.worktrees.create({ agentId: rec.id, slug, spec: rec.spec });
+        if (this.agents.get(rec.id) !== rec || this.closed) {
+          // Archived or removed while its worktree was being made: nobody will ever remove it otherwise.
+          if (this.deps.worktrees.remove) {
+            const wt = rec.worktree;
+            await this.deps.worktrees
+              .remove({ agentId: rec.id, path: wt.path, projectId: rec.spec.projectId, ...(wt.branch ? { branch: wt.branch } : {}) })
+              .catch((err) => this.deps.log?.('removing the worktree of an abandoned launch failed', err));
+          }
+          return;
+        }
         const s = rec.reducer.summary;
         s.worktreePath = rec.worktree.path;
         if (rec.worktree.branch) s.branch = rec.worktree.branch;
         if (rec.worktree.baseRef) s.baseRef = rec.worktree.baseRef;
         this.publishSummary(rec);
+        rec.setupPending = true;
+      }
+      if (rec.setupPending) {
         if (this.deps.worktrees.runSetup) {
           // The provider calls onStart only when there is a setup command to run (and the project is trusted).
           const setup = await this.deps.worktrees.runSetup({
             agentId: rec.id,
             path: rec.worktree.path,
             spec: rec.spec,
-            onStart: () => this.emitDraft(rec, { type: 'status', status: 'starting', detail: 'Setup: running .oide/setup' }),
+            // A cancelled launch (Stop, then maybe Resume) no longer speaks for the agent's status.
+            onStart: () => {
+              if (rec.launchToken === token) this.emitDraft(rec, { type: 'status', status: 'starting', detail: 'Setup: running .oide/setup' });
+            },
             onOutput: (line) => this.emitDraft(rec, { type: 'stderr', text: `[setup] ${line}` }),
           });
           if (!setup.ok) {
-            this.emitDraft(rec, { type: 'error', message: `Setup failed${setup.output ? `: ${setup.output.slice(-500)}` : ''}`, code: 'spawn' });
+            const message = `Setup failed${setup.output ? `: ${setup.output.slice(-500)}` : ''}`;
+            if (this.launchAbandoned(rec, token)) {
+              // Cancelled meanwhile: recorded in the transcript without touching the status (a `spawn`
+              // error would mark a resumed agent errored). The next launch runs setup again.
+              this.emitDraft(rec, { type: 'stderr', text: `[oide] ${message}` });
+              return;
+            }
+            this.emitDraft(rec, { type: 'error', message, code: 'spawn' });
             this.emitDraft(rec, { type: 'status', status: 'error' });
             return;
           }
         }
+        // Done once it succeeded, even if this launch was cancelled meanwhile.
+        rec.setupPending = false;
       }
+      if (this.launchAbandoned(rec, token)) return;
       // Every launch: the broker writes fresh one-time launch nonces and returns the env the
       // agent needs for its mcp.json placeholders (no secret is written to the file).
       const extra = (await this.deps.settings.extraMcpServers?.(rec.spec, rec.id)) ?? {};
@@ -433,6 +493,10 @@ export class Supervisor {
       });
       rec.askRules = plan.askRules;
       for (const w of plan.warnings) this.emitDraft(rec, { type: 'stderr', text: `[oide] ${w}` });
+      if (this.launchAbandoned(rec, token)) {
+        await this.dropAbandonedRegistration(rec);
+        return;
+      }
       const handle = await this.driver.start(rec.spec, {
         agentId: rec.id,
         sessionId: rec.sessionId,
@@ -443,6 +507,12 @@ export class Supervisor {
         ...(this.deps.sink.appendRaw ? { onRawLine: (line: string) => void this.deps.sink.appendRaw!(rec.id, line) } : {}),
         ...(this.deps.log ? { log: this.deps.log } : {}),
       });
+      if (this.launchAbandoned(rec, token)) {
+        // Stopped, archived, removed or quit while the process started: end it before it does any work.
+        await handle.dispose();
+        await this.dropAbandonedRegistration(rec);
+        return;
+      }
       rec.handle = handle;
       // A mode picked while the process was starting: apply it now, or the new process's init would undo it.
       if (rec.spec.mode !== launchedMode) {
@@ -464,8 +534,11 @@ export class Supervisor {
       else this.emitDraft(rec, { type: 'status', status: wasStarted || resume ? rec.idleStatus : 'running', detail: 'resume' });
     } catch (err) {
       this.deps.log?.('agent launch failed', err);
-      this.emitDraft(rec, { type: 'error', message: (err as Error).message, code: 'spawn' });
-      this.emitDraft(rec, { type: 'status', status: 'error' });
+      // A cancelled launch's failure must not mark the agent errored (it was stopped, or resumed since).
+      if (!this.launchAbandoned(rec, token)) {
+        this.emitDraft(rec, { type: 'error', message: (err as Error).message, code: 'spawn' });
+        this.emitDraft(rec, { type: 'status', status: 'error' });
+      }
     } finally {
       rec.launching = false;
       void this.pump();
@@ -798,6 +871,7 @@ export class Supervisor {
   async stop(agentId: string): Promise<void> {
     const rec = this.require(agentId);
     this.dropFromQueue(agentId);
+    rec.launchToken++; // a launch in progress stops at its next step
     rec.held = [];
     this.emitDraft(rec, { type: 'status', status: 'stopped' });
     for (const [id] of rec.pendingPermissions) this.deps.broker.answer(id, { requestId: id, behavior: 'deny', message: 'Stopped by user' });

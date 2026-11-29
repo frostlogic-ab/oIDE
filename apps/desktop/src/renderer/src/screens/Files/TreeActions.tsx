@@ -12,6 +12,7 @@ import { toast } from '../../stores/ui';
 import { changesUnder, useChanges } from './changesStore';
 import { joinPath, useFiles, type TreeRow } from './filesStore';
 import { baseName, isUnder, parentDir, stemLength, validateName } from './treeOps';
+import { isImeComposing } from '../../lib/ime';
 
 const mod = (key: string) => (isMac() ? `⌘${key}` : `Ctrl+${key}`);
 
@@ -326,6 +327,7 @@ export function NameInput({ row, root, onDone }: { row: TreeRow; root: string; /
         onClick={(e) => e.stopPropagation()}
         onKeyDown={(e) => {
           e.stopPropagation();
+          if (isImeComposing(e)) return;
           if (e.key === 'Enter') {
             e.preventDefault();
             void commit(true);

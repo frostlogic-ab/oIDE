@@ -8,6 +8,7 @@ import { matchSegments, resultSummary } from './searchModel';
 import { MAX_RESULTS, matchCount, resultKey, useSearch, type SearchScope } from './searchStore';
 import { ResizableAside } from '../../components/ResizableAside';
 import { PANELS } from '../../lib/panels';
+import { isImeComposing } from '../../lib/ime';
 
 export interface SearchCheckout {
   project: Project;
@@ -77,6 +78,7 @@ export function SearchPanel({
     if (!regexError) void s.run(roots);
   };
   const onFieldKey = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (isImeComposing(e)) return;
     if (e.key === 'Enter') {
       e.preventDefault();
       runNow();

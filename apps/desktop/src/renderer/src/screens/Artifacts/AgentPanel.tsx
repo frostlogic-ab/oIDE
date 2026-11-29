@@ -34,6 +34,7 @@ import { Streaming } from '../Focus/components/Streaming';
 import { Transcript } from '../Focus/components/Transcript';
 import { clearDraft, getDraft } from '../Focus/composerDrafts';
 import { DEFAULT_SLASH_COMMANDS, MODE_LABEL, modeChoices, nextMode, type ModeChoice, type ModeOptions } from '../Focus/model/focus';
+import { isImeComposing } from '../../lib/ime';
 import { loadOlder, useFocusHistory, useTranscriptHistory } from '../Focus/model/history';
 import { buildRows, eventsFor, groupByParent, reportedSlashCommands } from '../Focus/model/transcript';
 import { EFFORTS, FALLBACK_PRESETS, availableEfforts, defaultModelFor, familyOf, presetsOf } from '../Spawn/spawnModel';
@@ -621,7 +622,7 @@ function StartAgent({ meta, version, onCollapse }: { meta: ArtifactMeta; version
                 onChange={(e) => setText(e.target.value)}
                 onPaste={atts.onPaste}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !e.shiftKey) {
+                  if (e.key === 'Enter' && !e.shiftKey && !isImeComposing(e)) {
                     e.preventDefault();
                     if (canSend) sendText();
                   }

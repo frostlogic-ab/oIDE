@@ -75,7 +75,8 @@ holders ([reliability](reliability.md#windows)).
 - Diffs compare **the merge-base with the base ref against the working tree**, which equals
   `git diff <merge-base>...HEAD` plus uncommitted changes with each file counted once; untracked,
   non-ignored files are added (text files get a synthesized `@@ -0,0 +1,N @@` patch; NUL bytes or
-  > 2 MB → binary). `includeUncommitted: false` restricts to commits.
+  > 2 MB → binary). An untracked symlink is shown as git stores it, its target path as a one-line
+  file, and is never read through (`lstat`, 2026-11-29). `includeUncommitted: false` restricts to commits.
   - `diffStat(worktree, base)` → `DiffStat`; `numstat()`; `changedFiles()`; `diffSummary()` (stat and
     changed files from one pass, used by `WorktreeManager.info`); `fileDiffs()` → `FileDiff[]`
     (`patch` is the hunk text from the first `@@`). `numstat` counts an untracked file's lines from its

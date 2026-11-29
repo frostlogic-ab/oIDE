@@ -3,6 +3,7 @@ import { useVirtualizer } from '@tanstack/react-virtual';
 import { Button, IconButton } from '@oide/ui';
 import type { FileDiff, ReviewComment } from '@oide/protocol';
 import { commentLine, displayText, parseHunks, toRows, type DiffLine, type DiffRow } from './diff';
+import { isImeComposing } from '../../lib/ime';
 
 /** Rows above this count are virtualized (only the visible window is in the DOM). */
 export const VIRTUALIZE_AFTER = 400;
@@ -282,6 +283,7 @@ function CommentComposer({
           onDraftChange(e.target.value);
         }}
         onKeyDown={(e) => {
+          if (isImeComposing(e)) return;
           if (e.key === 'Escape') {
             e.preventDefault();
             e.stopPropagation();
