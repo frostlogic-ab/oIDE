@@ -9,7 +9,7 @@ vi.mock('../../../stores/router', () => ({ navigate: (...a: unknown[]) => naviga
 const trackPromoClicked = vi.fn();
 vi.mock('../../../lib/telemetry', () => ({ trackPromoClicked: (...a: unknown[]) => trackPromoClicked(...a) }));
 
-const { PromoCard, PROMO_ROTATE_MS, PRODUCT_HUNT_URL, promoIndexAt } = await import('./PromoCard');
+const { PromoCard, PROMO_ROTATE_MS, PRODUCT_HUNT_URL, DISCORD_INVITE_URL, promoIndexAt } = await import('./PromoCard');
 
 /** The Wall's promo card: oIDE's own promos, rotating every 30 minutes on wall-clock slots. */
 
@@ -39,11 +39,13 @@ describe('promoIndexAt', () => {
 });
 
 describe('PromoCard', () => {
-  it('shows the Marketplace, then Product Hunt when the next 30-minute slot starts', () => {
+  it('shows the Marketplace, then Product Hunt, then Discord, one per 30-minute slot', () => {
     render(<PromoCard />);
     expect(screen.getByRole('heading', { name: 'Marketplace' })).toBeTruthy();
     act(() => void vi.advanceTimersByTime(25 * 60_000));
     expect(screen.getByRole('heading', { name: 'Find us on Product Hunt' })).toBeTruthy();
+    act(() => void vi.advanceTimersByTime(PROMO_ROTATE_MS));
+    expect(screen.getByRole('heading', { name: 'Join our Discord' })).toBeTruthy();
     act(() => void vi.advanceTimersByTime(PROMO_ROTATE_MS));
     expect(screen.getByRole('heading', { name: 'Marketplace' })).toBeTruthy();
   });
@@ -68,6 +70,19 @@ describe('PromoCard', () => {
     expect(trackPromoClicked).toHaveBeenCalledWith('product_hunt');
   });
 
+  it('opens the oIDE Discord invite in the system browser, never in the window', () => {
+    vi.setSystemTime(SLOT0 + 2 * PROMO_ROTATE_MS);
+    render(<PromoCard />);
+    const link = screen.getByRole('link', { name: /Join the oIDE Discord community/ });
+    expect(link.getAttribute('href')).toBe(DISCORD_INVITE_URL);
+    expect(link.querySelector('img')).toBeNull(); // logo drawn inline: no request to Discord
+    const click = new MouseEvent('click', { bubbles: true, cancelable: true });
+    link.dispatchEvent(click);
+    expect(click.defaultPrevented).toBe(true);
+    expect(invoke).toHaveBeenCalledWith('shell.openExternal', { url: DISCORD_INVITE_URL });
+    expect(trackPromoClicked).toHaveBeenCalledWith('discord');
+  });
+
   it('switches by hand with the dots until the next slot', () => {
     render(<PromoCard />);
     const dot = screen.getByRole('button', { name: 'Show Product Hunt' });
@@ -76,10 +91,10 @@ describe('PromoCard', () => {
     expect(screen.getByRole('heading', { name: 'Find us on Product Hunt' })).toBeTruthy();
     expect(dot.getAttribute('aria-pressed')).toBe('true');
     expect(trackPromoClicked).not.toHaveBeenCalled();
-    // The next slot is Product Hunt's anyway; the one after goes back to the queue's order.
+    // The next slot is Product Hunt's anyway; the one after goes on in the queue's order.
     act(() => void vi.advanceTimersByTime(25 * 60_000));
     expect(screen.getByRole('heading', { name: 'Find us on Product Hunt' })).toBeTruthy();
     act(() => void vi.advanceTimersByTime(PROMO_ROTATE_MS));
-    expect(screen.getByRole('heading', { name: 'Marketplace' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Join our Discord' })).toBeTruthy();
   });
 });
