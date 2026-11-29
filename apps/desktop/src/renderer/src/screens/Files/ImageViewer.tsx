@@ -61,6 +61,8 @@ export interface ImageViewProps {
   svgSource?: string;
   /** The tools saved `path` (a new file, or the original when `replaced`). */
   onSaved?(path: string, replaced: boolean): void;
+  /** The tools were opened: the image is being edited (a preview tab is kept open). */
+  onEdit?(): void;
   className?: string;
 }
 
@@ -84,12 +86,14 @@ export function RasterImage({
   path,
   reload,
   onSaved,
+  onEdit,
   onOpened,
 }: {
   root: string;
   path: string;
   reload?: unknown;
   onSaved?(path: string, replaced: boolean): void;
+  onEdit?(): void;
   /** The file was read (telemetry). */
   onOpened?(): void;
 }) {
@@ -135,12 +139,13 @@ export function RasterImage({
       root={root}
       source="raster"
       onSaved={onSaved}
+      onEdit={onEdit}
       className="absolute inset-0"
     />
   );
 }
 
-export function ImageView({ src, path, root, bytes, source, svgSource, onSaved, className }: ImageViewProps) {
+export function ImageView({ src, path, root, bytes, source, svgSource, onSaved, onEdit, className }: ImageViewProps) {
   const [imgEl, setImgEl] = useState<HTMLImageElement | null>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const [natural, setNatural] = useState<{ width: number; height: number } | null>(null);
@@ -315,7 +320,8 @@ export function ImageView({ src, path, root, bytes, source, svgSource, onSaved, 
             type="button"
             aria-pressed={tools}
             onClick={() => {
-              setTools((t) => !t);
+              if (!tools) onEdit?.();
+              setTools(!tools);
               setCropping(false);
             }}
             disabled={!natural}

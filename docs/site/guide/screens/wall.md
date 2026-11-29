@@ -28,6 +28,7 @@ The body depends on the state:
 | Needs permission | Who asks (the lead or a named subagent) and exactly what: the command, path or URL | **Allow once**, **Always in &lt;project&gt;**, **Deny**, Open |
 | Has a question | The agent's last message | Inline reply box |
 | Ready for review | The agent's summary and diff stat | **Review diff**, **Open PR** (when `gh` is set up) |
+| Ready for review (artifact agent) | What it changed and, for an artifact stored in the repository, how many files are uncommitted | **Open artifact**, **Commit** (only the artifact's folder), Archive |
 | Queued | "Waiting for a free slot" | Open |
 | Rate limited | The reset time; oIDE does not retry on its own | Resume (manual) |
 | Error | The exit code and the last error line | Resume (restarts the session with `--resume`) |

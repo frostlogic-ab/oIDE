@@ -156,6 +156,7 @@ The source of truth is `TELEMETRY_EVENTS` in `packages/protocol/src/telemetry.ts
 | `artifact_thumbnail_rendered` | main | `outcome` [ok, failed, timeout], `duration_ms`, `react` (boolean) | How long does main take to snapshot a design for its Artifacts card (once per version), and how often does it fail or time out? One per snapshot taken (`ArtifactThumbnails`, `services/artifact-thumbnails.ts`); cached thumbnails send nothing. Never the artifact, its title, files or the image. |
 | `board_changed` | main | `by` [user, agent], `area` [cards, comments, columns, properties, agent_link, mixed], `ops` (count bucket) | Do people and agents work kanban boards together: who changes a board, what they change (cards, comments, columns, properties, or agents started from a card: `agent_link`), and how many changes go at once? `user` from `artifacts.boardApply` (observers), `agent` from the MCP `board_update` (`mcpArtifacts` in `services/core.ts`, [ADR 0022](../../adr/0022-kanban-boards.md)). Never the board, card titles, text, comments, column or property names. |
 | `artifact_agent_started` | main | `kind`, `mode` | Do people work on artifacts with an agent in the open view (Artifacts › Agent panel), on which kinds, in which mode? Never the direction text or the artifact's title. |
+| `artifact_committed` | main | `kind`, `files` (count bucket), `with_agent` | Do people commit an artifact agent's work on a repo artifact (Wall tile, Agent panel), and how many files at once? Never the title, the folder, the branch or the commit message. |
 | `artifact_agent_message` | renderer | `kind`, `feedback` (number of preview comments sent), `has_text` | Do people point at the preview to give an artifact agent feedback, and how many comments at once? Never the comments, the selectors or the element text. |
 | `agent_model_changed` | main | `model` (family), `effort` (or `default`), `artifact_agent` | Do people switch a running agent's model or effort (Artifacts › Agent panel), and to what? Never a custom model's id. |
 | `project_added` | main | `method` [open, init, clone, create], `source` [url, github] (clones only) | How do people start projects: open a repo, initialise git in a folder, clone (typed URL or their GitHub list), or create a new repository? From `projects.open` / `initFolder` / `clone` / `create`; a cancelled picker or clone sends nothing. Never the path, URL, host, repository or folder name. |
@@ -246,6 +247,13 @@ The host must be an https origin without a path or credentials (`telemetryTarget
 Web mode ([web-mode](web-mode.md), the Node web server and the Docker image) starts no telemetry
 service at all: no question, no events, no error reports, no crash reports (`telemetry.status` answers
 unavailable). Adding it there would need its own decision (who consents for a shared server).
+
+## The website is separate
+
+getoide.com loads Umami's `script.js` and `recorder.js` (session replay) from the same server under
+its own website id, set in `docs/site/.vitepress/config.ts` ([docs site](docs-site.md)). None of
+the rules above apply to it, and its data is never joined with the app's: different website id, no
+install id. It is disclosed in `PRIVACY.md` and `docs/site/guide/privacy.md`.
 
 ## Testing
 

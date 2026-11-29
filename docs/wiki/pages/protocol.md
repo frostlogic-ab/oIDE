@@ -63,3 +63,7 @@ Fields added after the first cut (all optional or defaulted):
   `agents.setModel { agentId, model, effort? }` and `artifacts.startAgent { id, projectId?, text, attachments?, mode?,
   model? } → AgentSummary`, `PreviewPicked` / `PreviewPickerMessage` (the preview picker's postMessage protocol),
   telemetry `artifact_agent_started`, `artifact_agent_message`, `agent_model_changed`.
+- Artifact commits (2026-11-29, [ADR 0026](../../adr/0026-artifact-agents-end-ready-for-review.md)): `ArtifactRepoState
+  { committable, changes, folder?, branch?, reason? }`, IPC `artifacts.repoState { id } → ArtifactRepoState` and
+  `artifacts.commit { id, agentId?, message? } → { commit, state }` (only the artifact's folder; `busy` while its agent
+  works, `conflict` with nothing to commit or no repository, `git_failed`), telemetry `artifact_committed`.

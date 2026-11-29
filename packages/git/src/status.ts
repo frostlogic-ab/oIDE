@@ -109,11 +109,17 @@ export function toSyncState(s: StatusResult, lastFetchAt?: number): SyncState {
   });
 }
 
-/** Full porcelain v2 status of a checkout. */
-export async function status(repo: Repo): Promise<StatusResult> {
+/**
+ * Porcelain v2 status of a checkout: all of it, or only the entries under `paths` (literal pathspecs
+ * relative to the checkout, e.g. a repo artifact's folder). The branch header is there either way.
+ */
+export async function status(repo: Repo, opts: { paths?: readonly string[] } = {}): Promise<StatusResult> {
   const git = toGit(repo);
+  const scope = opts.paths?.length ? ['--', ...opts.paths] : [];
   // GIT_OPTIONAL_LOCKS=0: background status must not take index.lock away from agents.
-  const out = await git.out(['status', '--porcelain=v2', '--branch', '-z', '--untracked-files=all'], { env: { GIT_OPTIONAL_LOCKS: '0' } });
+  const out = await git.out([...(scope.length ? ['--literal-pathspecs'] : []), 'status', '--porcelain=v2', '--branch', '-z', '--untracked-files=all', ...scope], {
+    env: { GIT_OPTIONAL_LOCKS: '0' },
+  });
   return parseStatusV2(out);
 }
 

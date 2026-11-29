@@ -179,10 +179,16 @@ export default function FilesScreen() {
     [projects, files.checkout, git],
   );
   const openMatch = useCallback(
-    (root: string, path: string, m?: ContentMatch) => {
+    (root: string, path: string, m?: ContentMatch, keep?: boolean) => {
       const projectId = projectForRoot(root, allProjects, agents, git);
       if (!projectId) return;
-      files.openFile(projectId, root, path);
+      // A search result opens in the preview tab, like a click in the tree; a double click (whose
+      // two clicks already showed the match) keeps it open.
+      if (keep) {
+        files.pinTab(tabId(root, path));
+        return;
+      }
+      files.openFile(projectId, root, path, { preview: true });
       if (m) setReveal({ tabId: tabId(root, path), line: m.line, column: m.column, length: m.length, nonce: Date.now() + Math.random() });
     },
     [allProjects, agents, git, files, setReveal],
@@ -209,6 +215,8 @@ export default function FilesScreen() {
     (root: string, path: string, line: number, column: number) => {
       const projectId = projectForRoot(root, allProjects, agents, git);
       if (!projectId) return;
+      // The file you jump from stays open too (VS Code keeps a preview on code navigation).
+      if (files.active) files.pinTab(files.active);
       files.openFile(projectId, root, path);
       setReveal({ tabId: tabId(root, path), line, column, nonce: Date.now() + Math.random(), focus: true });
       files.revealPath(root, path);
@@ -336,6 +344,7 @@ export default function FilesScreen() {
   const tabMenuItems = (t: FileTab) => {
     const right = files.tabs.slice(files.tabs.findIndex((x) => x.id === t.id) + 1);
     return [
+      ...(t.preview ? [{ id: 'keep-open', label: 'Keep open', onSelect: () => files.pinTab(t.id) }] : []),
       { id: 'close', label: 'Close', onSelect: () => closeTab(t) },
       { id: 'close-right', label: 'Close all to the right', disabled: right.length === 0, onSelect: () => closeTabs(right) },
       { id: 'close-all', label: 'Close all', onSelect: () => closeTabs(files.tabs) },
@@ -390,8 +399,10 @@ export default function FilesScreen() {
                     id={`tab-${t.id}`}
                     aria-selected={selected}
                     aria-controls="files-editor"
-                    title={fullPath}
+                    title={t.preview ? `${fullPath}\nPreview: double-click to keep it open` : fullPath}
                     onClick={() => files.setActive(t.id)}
+                    // A preview tab (italic) is kept open by a double click, like VS Code.
+                    onDoubleClick={() => files.pinTab(t.id)}
                     onKeyDown={(e) => {
                       if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
                         e.preventDefault();
@@ -401,7 +412,8 @@ export default function FilesScreen() {
                     }}
                     className={`h-[34px] pl-3.5 pr-1.5 border-0 bg-transparent font-mono text-[12px] whitespace-nowrap cursor-pointer ${selected ? 'text-ink' : 'text-ink-3 hover:text-ink-2'}`}
                   >
-                    {base}
+                    <span className={t.preview ? 'italic' : undefined}>{base}</span>
+                    {t.preview && <span className="sr-only">, preview</span>}
                     {hint && <span className="ml-1.5 font-sans text-[11px] text-ink-3">{hint}</span>}
                     {dirty[t.id] && (
                       <span className="ml-1.5 text-warn" aria-label="unsaved changes">
