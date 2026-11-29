@@ -20,6 +20,7 @@ import { useKeymapScope } from '../../lib/useKeymap';
 import { useArtifactFeedback, usePins } from './feedbackStore';
 import { DesignFrame, MarkdownView, type DesignSource } from './Preview';
 import { pinWhere, snippet, type FeedbackPin } from './model';
+import { isImeComposing } from '../../lib/ime';
 
 /** Speech-bubble stroke icon (same style as @oide/ui icons: viewBox 24, stroke 1.7). */
 export function CommentIcon({ size = 14, className }: { size?: number; className?: string }) {
@@ -78,6 +79,7 @@ export function CommentForm({ where, quote, style, onAdd, onCancel }: { where: s
       style={{ width: FORM_W, ...style }}
       className="absolute z-30 flex flex-col gap-2 p-3 rounded-[10px] border border-line-3 bg-card shadow-dialog text-[12.5px]"
       onKeyDown={(e) => {
+        if (isImeComposing(e)) return;
         if (e.key === 'Escape') {
           e.preventDefault();
           e.stopPropagation();

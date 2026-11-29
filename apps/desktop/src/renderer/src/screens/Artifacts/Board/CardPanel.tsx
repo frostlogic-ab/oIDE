@@ -8,6 +8,7 @@ import type { AgentSummary, ArtifactMeta, BoardCard, BoardOp, BoardOpResult, Boa
 import { agentStatusMeta, Button, Checkbox, Dialog, Icon, IconButton, Select, StatusDot, cn } from '@oide/ui';
 import { ResizableAside } from '../../../components/ResizableAside';
 import { PANELS } from '../../../lib/panels';
+import { isImeComposing } from '../../../lib/ime';
 import { useRouter } from '../../../stores/router';
 import { MarkdownView } from '../Preview';
 import { relativeTime } from '../model';
@@ -194,6 +195,7 @@ function TitleField({ title, onCommit }: { title: string; onCommit: (title: stri
       onChange={(e) => setValue(e.target.value)}
       onBlur={commit}
       onKeyDown={(e) => {
+        if (isImeComposing(e)) return;
         if (e.key === 'Enter' && !e.shiftKey) {
           e.preventDefault();
           (e.target as HTMLTextAreaElement).blur();

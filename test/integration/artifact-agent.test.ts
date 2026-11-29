@@ -18,10 +18,10 @@ afterEach(async () => {
   cleanup(...dirs.splice(0));
 });
 
-async function harness(): Promise<Harness> {
-  const h = await startHarness({ confirm: 'accept' });
+async function harness(userData?: string): Promise<Harness> {
+  const h = await startHarness({ confirm: 'accept', ...(userData ? { userData } : {}) });
   open.push(h);
-  dirs.push(h.userData);
+  if (!userData) dirs.push(h.userData);
   return h;
 }
 
@@ -85,6 +85,26 @@ describe('artifact agent (main services, fake-claude)', () => {
     await h.call('artifacts.delete', { id: art.id });
     await waitFor(async () => !(await agentOf(h, a.id)), 'agent archived');
     await waitFor(() => !existsSync(idle.worktreePath!), 'folder deleted');
+  }, 60_000);
+
+  it('its folder never becomes a worktree root, also after a restart', async () => {
+    const h1 = await harness();
+    const p = await project(h1);
+    const art = await h1.call('artifacts.create', { title: 'Page', kind: 'design', projectId: p.id, location: 'app-data', content: '<h1>Hi</h1>' });
+    const a = await h1.call('artifacts.startAgent', { id: art.id, text: 'Hello.' });
+    const idle = await waitFor(async () => {
+      const s = await agentOf(h1, a.id);
+      return s && s.status === 'has-question' && s;
+    }, 'artifact agent idle');
+    const folder = resolve(idle.worktreePath!);
+    const isRoot = (h: Harness) => h.ctx.roots.list('worktree').some((r) => resolve(r) === folder);
+    expect(isRoot(h1)).toBe(false);
+    open.splice(open.indexOf(h1), 1);
+    await h1.close();
+
+    const h2 = await harness(h1.userData);
+    await waitFor(async () => (await agentOf(h2, a.id)) !== undefined, 'restored');
+    expect(isRoot(h2)).toBe(false);
   }, 60_000);
 
   it('a personal artifact needs a project to run under', async () => {

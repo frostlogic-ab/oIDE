@@ -1,4 +1,5 @@
-import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { readFileSync, writeFileSync, mkdirSync, existsSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { Settings } from '@oide/protocol';
@@ -231,6 +232,34 @@ describe('.oide files', () => {
     expect(JSON.parse(readFileSync(join(repo, '.oide', 'extensions.json'), 'utf8')).$schema).toBe('../schemas/x.json');
     await expect(writeOideFile(repo, 'permissions', { allow: [3] } as never)).rejects.toThrow();
     expect(parseOideFile('techniques', '{"techniques":[{"id":"x","name":"x","text":"t","placement":"first-message","builtIn":true}]}').value.techniques[0]).toMatchObject({ scope: 'project', builtIn: false });
+  });
+
+  it('refuses to write through a linked .oide folder and to read oversized files', async (ctx) => {
+    const repo = tempDir();
+    mkdirSync(join(repo, '.oide'));
+    writeFileSync(join(repo, '.oide', 'config.json'), `{"version":1,"setup":"${'x'.repeat(1024 * 1024)}"}`);
+    expect((await readOideFile(repo, 'config')).errors.join('\n')).toMatch(/config.json: larger than/);
+    if (process.platform !== 'win32') {
+      // A FIFO committed as a settings file neither hangs the read nor the save.
+      const fifoRepo = tempDir();
+      mkdirSync(join(fifoRepo, '.oide'));
+      execFileSync('mkfifo', [join(fifoRepo, '.oide', 'permissions.json')]);
+      expect((await readOideFile(fifoRepo, 'permissions')).errors.join('\n')).toMatch(/permissions.json: not a regular file/);
+      await writeOideFile(fifoRepo, 'permissions', { allow: ['Bash(ls)'] });
+      expect((await readOideFile(fifoRepo, 'permissions')).value.allow).toEqual(['Bash(ls)']);
+    }
+    // Saving replaces it without reading the oversized file for its $schema.
+    await writeOideFile(repo, 'config', { setup: 'pnpm install' });
+    expect((await readOideFile(repo, 'config')).value.setup).toBe('pnpm install');
+    const elsewhere = tempDir();
+    const linked = tempDir();
+    try {
+      symlinkSync(elsewhere, join(linked, '.oide'), 'junction');
+    } catch {
+      ctx.skip();
+    }
+    await expect(writeOideFile(linked, 'permissions', { allow: ['Bash(ls)'] })).rejects.toThrow(/not a folder/);
+    expect(existsSync(join(elsewhere, 'permissions.json'))).toBe(false);
   });
 
   it('JSON Schemas in packages/protocol/schemas are up to date (pnpm --filter @oide/store gen:schemas)', () => {
