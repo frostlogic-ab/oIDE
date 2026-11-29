@@ -22,7 +22,8 @@ import {
   serializeAsJSON,
 } from '@excalidraw/excalidraw';
 import type { ExcalidrawInitialDataState } from '@excalidraw/excalidraw/types';
-import { oide } from '../../lib/bridge';
+import { ipcErrorMessage, oide } from '../../lib/bridge';
+import { toast } from '../../stores/ui';
 import { keepKeysInEditor } from './SourceEditor';
 
 export interface WhiteboardEditorProps {
@@ -123,8 +124,10 @@ export default function WhiteboardEditor({ content, title, onChange, onSave }: W
         onLinkOpen={(element, event) => {
           event.preventDefault();
           const link = element.link ?? '';
+          // Main refuses hosts off the allow-list; say so instead of a click that does nothing.
           if (/^https:\/\//i.test(link))
-            void oide.invoke('shell.openExternal', { url: link }).catch(() => {});
+            void oide.invoke('shell.openExternal', { url: link }).catch((err: unknown) => toast(`Could not open ${link}: ${ipcErrorMessage(err)}`, 'error'));
+          else if (/^http:\/\//i.test(link)) toast('Only https links open from a whiteboard.', 'error');
         }}
       >
         <MainMenu>

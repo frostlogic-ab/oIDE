@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Button, Dialog, Icon, LinkButton, Menu, Spinner, buttonClass, cn, type MenuItem } from '@oide/ui';
 import type { AgentSummary, OverlapWarning, Project, WorktreeInfo } from '@oide/protocol';
-import { oide } from '../../lib/bridge';
+import { openPrPage } from '../../components/PrLink';
 import { navigate } from '../../stores/router';
 import { CommitDialog } from './CommitDialog';
 import { openDiverged } from './DivergedDialog';
@@ -284,7 +284,7 @@ function WorktreeRow({
       {showPr && (
         <span className="text-[12px] truncate" style={{ color: pr.color }}>
           {w.pr?.url ? (
-            <a href={w.pr.url} style={{ color: pr.color }} className="no-underline hover:underline" onClick={(e) => (e.preventDefault(), void openUrl(w.pr!.url!))}>
+            <a href={w.pr.url} style={{ color: pr.color }} className="no-underline hover:underline" onClick={(e) => (e.preventDefault(), openPrPage(w.pr!.url!))}>
               {pr.label}
             </a>
           ) : (
@@ -344,12 +344,4 @@ function WorktreeRow({
       />
     </li>
   );
-}
-
-async function openUrl(url: string) {
-  try {
-    await oide.invoke('shell.openExternal', { url });
-  } catch {
-    /* the toast from main covers it */
-  }
 }
