@@ -396,6 +396,9 @@ describe('remote', () => {
     await push(a);
     const b = join(tempDir(), 'b');
     sh(a, 'clone', '-q', bare, b);
+    // A content change too, so only the reflog check (not --cherry-mark) can see the rewrite.
+    write(b, 'g.txt', 'one, rewritten\n');
+    sh(b, 'add', '-A');
     sh(b, '-c', 'user.name=t', '-c', 'user.email=t@t.invalid', 'commit', '-q', '--amend', '-m', 'one (rewritten)');
     sh(b, 'push', '-q', '--force', 'origin', 'main');
     sh(a, 'fetch', '-q', '--prune'); // the background fetch, before anyone pushes

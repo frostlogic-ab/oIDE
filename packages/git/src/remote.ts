@@ -121,9 +121,9 @@ export async function mergeRemoteBranch(repo: Repo, remote: string, branch: stri
   await git.run(['fetch', '--quiet', '--end-of-options', remote, `+refs/heads/${name}:${tracking}`], { timeoutMs: NETWORK_TIMEOUT });
   const now = await git.revParse(tracking);
   if (!now) throw new Error(`${remote}/${name} does not exist.`);
-  if (await rewritten(git, tracking, known, now)) {
-    throw new Error(`${remote}/${name} was rewritten (force-pushed or rebased), so oIDE does not merge it. Combine the two by hand.`);
-  }
+  const why = await rewritten(git, tracking, known, now);
+  if (why === 'rewritten') throw new Error(`${remote}/${name} was rewritten (force-pushed or rebased), so oIDE does not merge it. Combine the two by hand.`);
+  if (why === 'duplicate') throw new Error(`${remote}/${name} and this worktree hold the same change as different commits (a rebase, or the same fix made twice), so oIDE does not merge them. Combine the two by hand.`);
   const before = await git.revParse('HEAD');
   const message = [`Merge ${remote}/${name} into ${name}`, ...(opts.agent ? [`Oide-Agent: ${opts.agent.replace(/[\r\n]+/g, ' ').trim()}`] : [])];
   // --ff: a user's merge.ff=only must not turn a real divergence into a failure.
@@ -143,14 +143,14 @@ export async function mergeRemoteBranch(repo: Repo, remote: string, branch: stri
  * but no longer in the remote branch, or when both sides hold the same change as different commits
  * (`--cherry-mark` `=`: a rebase or amend of commits that were pushed).
  */
-async function rewritten(git: Git, tracking: string, known: string | undefined, now: string): Promise<boolean> {
+async function rewritten(git: Git, tracking: string, known: string | undefined, now: string): Promise<'rewritten' | 'duplicate' | undefined> {
   const log = (await git.out(['reflog', 'show', '--format=%H', '-n', '50', '--end-of-options', tracking]).catch(() => '')).split(/\r?\n/).filter((l) => /^[0-9a-f]{40,64}$/.test(l));
   for (const tip of new Set([...(known ? [known] : []), ...log])) {
     if (tip === now) continue;
-    if ((await git.test(['merge-base', '--is-ancestor', tip, 'HEAD'])) && !(await git.test(['merge-base', '--is-ancestor', tip, now]))) return true;
+    if ((await git.test(['merge-base', '--is-ancestor', tip, 'HEAD'])) && !(await git.test(['merge-base', '--is-ancestor', tip, now]))) return 'rewritten';
   }
   const marks = await git.out(['rev-list', '--left-right', '--cherry-mark', `HEAD...${now}`, '--']).catch(() => '');
-  return marks.split(/\r?\n/).some((l) => l.startsWith('='));
+  return marks.split(/\r?\n/).some((l) => l.startsWith('=')) ? 'duplicate' : undefined;
 }
 
 export type DivergedStrategy = 'rebase' | 'merge';
