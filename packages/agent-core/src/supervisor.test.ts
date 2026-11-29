@@ -243,6 +243,29 @@ describe('Supervisor with fake-claude and the oIDE MCP server', () => {
     expect(lines).toEqual(['ran']);
   });
 
+  it('Stop or Remove while .oide/setup runs: the launch is abandoned, no process starts', async () => {
+    const releases: Array<() => void> = [];
+    const h = await harness({
+      extraFlags: '--fake-scenario permission',
+      runSetup: async ({ onStart }) => {
+        onStart?.();
+        await new Promise<void>((r) => releases.push(r));
+        return { ok: true };
+      },
+    });
+    const [a, b] = await h.sup.spawn(spec({ attempts: 2 }));
+    await waitFor(() => releases.length === 2, 5000, 'both setups running');
+    await h.sup.stop(a!.id);
+    await h.sup.remove(b!.id);
+    for (const r of releases) r();
+    await new Promise((r) => setTimeout(r, 300));
+    const sent = (id: string) => h.events.some((e) => e.agentId === id && (e.type === 'user-text' || e.type === 'init'));
+    expect(h.get(a!.id).status).toBe('stopped');
+    expect(sent(a!.id)).toBe(false);
+    expect(sent(b!.id)).toBe(false);
+    expect(h.sup.get(b!.id)).toBeUndefined();
+  });
+
   it('a prompt still pending at quit is denied with reason "quit" and remembered on the summary', async () => {
     const h = await harness({ extraFlags: '--fake-scenario permission' });
     const [a] = await h.sup.spawn(spec());

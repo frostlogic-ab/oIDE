@@ -314,9 +314,26 @@ export class Supervisor {
           void this.launch(rec, entry.resume);
         }
       } while (this.pumpAgain);
+    } catch (err) {
+      // Every caller fires and forgets: log instead of an unhandled rejection. The next event pumps again.
+      this.deps.log?.('agent queue pump failed', err);
     } finally {
       this.pumping = false;
     }
+  }
+
+  /**
+   * A launch is abandoned when, during one of its awaits, the agent was stopped, archived or removed
+   * (a new record or none under its id) or the app quit. It must not go on to spawn a process.
+   */
+  private launchAbandoned(rec: AgentRecord): boolean {
+    return this.closed || this.agents.get(rec.id) !== rec || rec.reducer.summary.status === 'stopped';
+  }
+
+  /** An abandoned launch re-registered an agent that archive / remove already unregistered: undo that. */
+  private async dropAbandonedRegistration(rec: AgentRecord): Promise<void> {
+    if (this.agents.get(rec.id) === rec) return;
+    await this.deps.broker.unregisterAgent(rec.id).catch((err) => this.deps.log?.('unregister failed', err));
   }
 
   private async launch(rec: AgentRecord, resume: boolean): Promise<void> {
@@ -349,6 +366,7 @@ export class Supervisor {
           }
         }
       }
+      if (this.launchAbandoned(rec)) return;
       // Every launch: the broker writes fresh one-time launch nonces and returns the env the
       // agent needs for its mcp.json placeholders (no secret is written to the file).
       const extra = (await this.deps.settings.extraMcpServers?.(rec.spec, rec.id)) ?? {};
@@ -408,6 +426,10 @@ export class Supervisor {
       });
       rec.askRules = plan.askRules;
       for (const w of plan.warnings) this.emitDraft(rec, { type: 'stderr', text: `[oide] ${w}` });
+      if (this.launchAbandoned(rec)) {
+        await this.dropAbandonedRegistration(rec);
+        return;
+      }
       const handle = await this.driver.start(rec.spec, {
         agentId: rec.id,
         sessionId: rec.sessionId,
@@ -418,6 +440,12 @@ export class Supervisor {
         ...(this.deps.sink.appendRaw ? { onRawLine: (line: string) => void this.deps.sink.appendRaw!(rec.id, line) } : {}),
         ...(this.deps.log ? { log: this.deps.log } : {}),
       });
+      if (this.launchAbandoned(rec)) {
+        // Stopped, archived, removed or quit while the process started: end it before it does any work.
+        await handle.dispose();
+        await this.dropAbandonedRegistration(rec);
+        return;
+      }
       rec.handle = handle;
       // A mode picked while the process was starting: apply it now, or the new process's init would undo it.
       if (rec.spec.mode !== launchedMode) {
