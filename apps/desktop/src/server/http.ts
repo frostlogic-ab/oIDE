@@ -18,8 +18,12 @@ import { EXTENSION_SCHEME, resolveExtensionUrl, type ExtensionUiLookup } from '.
  *   GET  /                          the React app (out/renderer) with a per-run session token
  *   POST /_oide/invoke              one `window.oide.invoke` call → IpcRouter.dispatch (same Zod contract)
  *   GET  /_oide/events?token=…      Server-Sent Events: every main → renderer event
- *   GET  /_frame/artifact/<id>/…    what `oide-artifact://<id>/…` serves in the desktop app
- *   GET  /_frame/ext/<origin>/…     what `oide-ext://<origin>/…` serves
+ *   GET  /_frame/<key>/artifact/<id>/…   what `oide-artifact://<id>/…` serves in the desktop app
+ *   GET  /_frame/<key>/ext/<origin>/…    what `oide-ext://<origin>/…` serves
+ *
+ * `<key>` is a random per-run frame key (not the session token: frame pages can read their own URL).
+ * Relative links inside a frame page keep it; another site cannot guess it, so it cannot embed
+ * artifact or extension files. Frame responses carry no CORP header (see frameResponse).
  *   GET  /__oide/picker.js, /__oide/react-runtime.js   the files artifact pages load root-relative
  *
  * There is no login here: the docker-compose nginx (HTTP basic auth) or another proxy authenticates.
@@ -44,6 +48,8 @@ export interface WebServerOptions {
   log: Logger & { info?(...a: unknown[]): void };
   /** Per-run token; random by default. */
   token?: string;
+  /** Per-run key in frame URLs; random by default. */
+  frameKey?: string;
 }
 
 export interface WebServer {
@@ -102,18 +108,18 @@ export function frameCsp(csp: string): string {
 /** The commands whose output carries an `oide-artifact://` or `oide-ext://` frame URL. */
 const FRAME_URL_COMMANDS = new Set(['artifacts.previewUrl', 'extensions.uiUrl']);
 
-/** A desktop frame URL as this server's path (`oide-artifact://a/b` → `/_frame/artifact/a/b`); other strings unchanged. */
-export function webFrameUrl(url: string): string {
-  if (url.startsWith(`${ARTIFACT_SCHEME}://`)) return `/_frame/artifact/${url.slice(ARTIFACT_SCHEME.length + 3)}`;
-  if (url.startsWith(`${EXTENSION_SCHEME}://`)) return `/_frame/ext/${url.slice(EXTENSION_SCHEME.length + 3)}`;
+/** A desktop frame URL as this server's path (`oide-artifact://a/b` → `/_frame/<key>/artifact/a/b`); other strings unchanged. */
+export function webFrameUrl(url: string, key: string): string {
+  if (url.startsWith(`${ARTIFACT_SCHEME}://`)) return `/_frame/${key}/artifact/${url.slice(ARTIFACT_SCHEME.length + 3)}`;
+  if (url.startsWith(`${EXTENSION_SCHEME}://`)) return `/_frame/${key}/ext/${url.slice(EXTENSION_SCHEME.length + 3)}`;
   return url;
 }
 
 /** The output of `command`, with its frame URL (`{ url }`) rewritten for the browser. */
-export function webOutput(command: unknown, value: unknown): unknown {
+export function webOutput(command: unknown, value: unknown, key: string): unknown {
   if (typeof command !== 'string' || !FRAME_URL_COMMANDS.has(command)) return value;
   if (!value || typeof value !== 'object' || typeof (value as { url?: unknown }).url !== 'string') return value;
-  return { ...value, url: webFrameUrl((value as { url: string }).url) };
+  return { ...value, url: webFrameUrl((value as { url: string }).url, key) };
 }
 
 /** Inject the web marker (token, server platform) and drop the build's CSP meta tag (the header carries the web CSP). */
@@ -207,6 +213,8 @@ function staticFile(dir: string, urlPath: string): string | null {
 export function createWebServer(o: WebServerOptions): WebServer {
   const token = o.token ?? randomBytes(32).toString('hex');
   const instance = randomBytes(8).toString('hex');
+  const frameKey = o.frameKey ?? randomBytes(16).toString('hex');
+  const framePrefix = `/_frame/${frameKey}/`;
   const clients = new Set<ServerResponse>();
   let indexHtml: Promise<string> | null = null;
   const loadIndex = () => (indexHtml ??= readFile(resolve(o.rendererDir, 'index.html'), 'utf8').then((h) => webIndexHtml(h, token, o.platform)));
@@ -271,7 +279,7 @@ export function createWebServer(o: WebServerOptions): WebServer {
     }
     const result = await o.router.dispatch(request, { senderId: 1, frameUrl: 'oide-web:' });
     const command = request && typeof request === 'object' ? (request as { command?: unknown }).command : undefined;
-    json(res, 200, result.ok ? { ok: true, value: webOutput(command, result.value) } : result);
+    json(res, 200, result.ok ? { ok: true, value: webOutput(command, result.value, frameKey) } : result);
   };
 
   // No Cross-Origin-Resource-Policy here: a sandboxed frame page has an opaque origin, so its own
@@ -318,8 +326,15 @@ export function createWebServer(o: WebServerOptions): WebServer {
       if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, 'Method not allowed', { allow: 'GET, HEAD' });
       if (path === '/_oide/events') return onEvents(req, res, url);
       // The raw (still percent-encoded) path: the scheme resolvers decode it themselves.
-      if (path.startsWith('/_frame/artifact/')) return onArtifactFrame(res, path.slice('/_frame/artifact/'.length));
-      if (path.startsWith('/_frame/ext/')) return onExtensionFrame(res, path.slice('/_frame/ext/'.length));
+      if (path.startsWith('/_frame/')) {
+        // Only with this run's frame key (constant-time), so other sites cannot embed frame files.
+        const key = path.slice('/_frame/'.length).split('/')[0] ?? '';
+        if (!sameToken(key, frameKey)) return send(res, 404, 'Not found');
+        const rest = path.slice(framePrefix.length);
+        if (rest.startsWith('artifact/')) return onArtifactFrame(res, rest.slice('artifact/'.length));
+        if (rest.startsWith('ext/')) return onExtensionFrame(res, rest.slice('ext/'.length));
+        return send(res, 404, 'Not found');
+      }
       if (path === `/${PICKER_PATH}`) return send(res, 200, PICKER_SOURCE, { 'content-type': 'text/javascript; charset=utf-8' });
       if (path === `/${REACT_RUNTIME_PATH}`) {
         if (!existsSync(o.runtimeFile)) return send(res, 404, 'Not found');

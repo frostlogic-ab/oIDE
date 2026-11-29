@@ -92,10 +92,11 @@ Server environment: `OIDE_WEB_HOST` (default `127.0.0.1`), `OIDE_WEB_PORT` (8317
 - `server/http.ts`: `/` (index.html with the session token meta, CSP header with `frame-src 'self'` and
   `frame-ancestors 'none'`), `/_oide/invoke` (POST, token header, Origin and `Sec-Fetch-Site` checks,
   48 MB cap), `/_oide/events` (SSE: a `hello` with the server instance, then `{ event, payload }`
-  messages, 20 s heartbeats; a stream more than 32 MB behind is dropped), `/_frame/artifact/…`,
-  `/_frame/ext/…`, `/__oide/picker.js`, `/__oide/react-runtime.js`, `/_oide/health`, static files.
+  messages, 20 s heartbeats; a stream more than 32 MB behind is dropped), `/_frame/<key>/artifact/…`,
+  `/_frame/<key>/ext/…` (`<key>`: a random per-run frame key, so other sites cannot embed frame files;
+  frame responses have no CORP header because a sandboxed frame's own files are cross-origin to it), `/__oide/picker.js`, `/__oide/react-runtime.js`, `/_oide/health`, static files.
   Only `artifacts.previewUrl` and `extensions.uiUrl` outputs are rewritten (`oide-artifact://x` →
-  `/_frame/artifact/x`).
+  `/_frame/<key>/artifact/x`).
 - `server/dialogs.ts` (`WebDialogBroker`): `web.dialog` to every tab, first valid `web.dialogAnswer`
   wins, `web.dialogClosed` to the rest. No tab, 15 minutes without an answer, or quitting = Cancel.
   `setConfirmOverride` routes every `confirmNative` (already sanitized, SEC-31) through it.

@@ -24,7 +24,7 @@ one `docker compose up`, behind a simple user and password.
   `security/confirm.ts`). No tab, a timeout or a closed dialog all mean Cancel. Answers are checked
   against what was asked (kind, count, existing folder or file, inside `OIDE_WEB_BROWSE_ROOT`).
 - **Frames keep their CSPs.** `oide-artifact://` and `oide-ext://` pages are served under
-  `/_frame/artifact/…` and `/_frame/ext/…` with the same no-network CSPs plus `sandbox allow-scripts`
+  `/_frame/<key>/artifact/…` and `/_frame/<key>/ext/…` (a random per-run key other sites cannot guess) with the same no-network CSPs plus `sandbox allow-scripts`
   (opaque origin even as a top-level page) and `frame-ancestors 'self'`.
 - **Authentication is in front, not inside.** docker-compose runs nginx with HTTP basic auth from
   `OIDE_WEB_USER` / `OIDE_WEB_PASSWORD` (`OIDE_WEB_AUTH=false` turns it off; with auth on and no password

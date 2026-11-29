@@ -38,6 +38,7 @@ async function start(extra: { allowedHosts?: string[] | null } = {}): Promise<vo
     allowedHosts: extra.allowedHosts ?? null,
     log: silent,
     token: TOKEN,
+    frameKey: 'FK',
   });
   await new Promise<void>((ok) => web!.server.listen(0, '127.0.0.1', ok));
   port = (web.server.address() as AddressInfo).port;
@@ -152,7 +153,7 @@ describe('web server: /_oide/invoke', () => {
   it('rewrites the artifact preview URL to a /_frame path', async () => {
     await start();
     const res = await call('artifacts.previewUrl', { id: 'abc' });
-    expect(JSON.parse(res.body)).toEqual({ ok: true, value: { url: '/_frame/artifact/abc/index.html' } });
+    expect(JSON.parse(res.body)).toEqual({ ok: true, value: { url: '/_frame/FK/artifact/abc/index.html' } });
   });
 
   it('answers ok:false not_implemented for an unknown or unregistered command', async () => {
@@ -188,6 +189,15 @@ describe('web server: static files', () => {
       expect(res.body, path).not.toContain('outside');
       expect(res.body, path).not.toContain('hidden');
     }
+  });
+
+  it('refuses frame paths without this run\'s frame key (before any artifact or extension lookup)', async () => {
+    await start();
+    for (const path of ['/_frame/artifact/a/index.html', '/_frame/WRONG/artifact/a/index.html', '/_frame/WRONG/ext/e/p.html', '/_frame/FK/other/x', '/_frame/']) {
+      expect((await fetch(`${base}${path}`)).status, path).toBe(404);
+    }
+    // With the key, the extension resolver is asked (and finds nothing here).
+    expect((await fetch(`${base}/_frame/FK/ext/e/p.html`)).status).toBe(404);
   });
 
   it('serves hashed assets with an immutable cache header and the right type', async () => {
@@ -266,22 +276,22 @@ describe('web server: /_oide/events', () => {
 
 describe('pure exports', () => {
   it('webFrameUrl maps desktop frame URLs to /_frame paths', () => {
-    expect(webFrameUrl('oide-artifact://abc/index.html')).toBe('/_frame/artifact/abc/index.html');
-    expect(webFrameUrl('oide-ext://my-ext/dist/panel.html')).toBe('/_frame/ext/my-ext/dist/panel.html');
-    expect(webFrameUrl('https://example.com/')).toBe('https://example.com/');
-    expect(webFrameUrl('')).toBe('');
+    expect(webFrameUrl('oide-artifact://abc/index.html', 'K')).toBe('/_frame/K/artifact/abc/index.html');
+    expect(webFrameUrl('oide-ext://my-ext/dist/panel.html', 'K')).toBe('/_frame/K/ext/my-ext/dist/panel.html');
+    expect(webFrameUrl('https://example.com/', 'K')).toBe('https://example.com/');
+    expect(webFrameUrl('', 'K')).toBe('');
   });
 
   it('webOutput rewrites only the frame-URL commands with a string url', () => {
-    expect(webOutput('artifacts.previewUrl', { url: 'oide-artifact://a/b.html' })).toEqual({ url: '/_frame/artifact/a/b.html' });
-    expect(webOutput('extensions.uiUrl', { url: 'oide-ext://e/p.html', extra: 1 })).toEqual({ url: '/_frame/ext/e/p.html', extra: 1 });
+    expect(webOutput('artifacts.previewUrl', { url: 'oide-artifact://a/b.html' }, 'K')).toEqual({ url: '/_frame/K/artifact/a/b.html' });
+    expect(webOutput('extensions.uiUrl', { url: 'oide-ext://e/p.html', extra: 1 }, 'K')).toEqual({ url: '/_frame/K/ext/e/p.html', extra: 1 });
     const other = { url: 'oide-artifact://a/b.html' };
-    expect(webOutput('app.info', other)).toBe(other);
-    expect(webOutput(42, other)).toBe(other);
-    expect(webOutput('artifacts.previewUrl', null)).toBeNull();
-    expect(webOutput('artifacts.previewUrl', 'x')).toBe('x');
+    expect(webOutput('app.info', other, 'K')).toBe(other);
+    expect(webOutput(42, other, 'K')).toBe(other);
+    expect(webOutput('artifacts.previewUrl', null, 'K')).toBeNull();
+    expect(webOutput('artifacts.previewUrl', 'x', 'K')).toBe('x');
     const noUrl = { url: 3 };
-    expect(webOutput('artifacts.previewUrl', noUrl)).toBe(noUrl);
+    expect(webOutput('artifacts.previewUrl', noUrl, 'K')).toBe(noUrl);
   });
 
   it('webIndexHtml injects the marker into <head>, drops the CSP meta and escapes values', () => {
