@@ -3,6 +3,8 @@ import {
   AgentEvent,
   AgentSpec,
   cleanAgentTitle,
+  DEFAULT_ACCOUNT,
+  type AccountKey,
   type AgentEventDraft,
   type AgentSpecInput,
   type AgentInterruption,
@@ -65,6 +67,14 @@ export const WORKTREE_GONE = 'Its worktree was deleted, so this session cannot b
 /** Statuses that hold a "running" slot. Idle agents (has-question, ready-for-review) do not. */
 const ACTIVE: ReadonlySet<AgentStatus> = new Set(['starting', 'running', 'needs-permission']);
 const IDLE_AFTER_RESUME: AgentStatus = 'has-question';
+
+/**
+ * The Claude Code account whose "Max running" slots an agent uses. Each account is its own plan, so
+ * the limit applies per account (two accounts with Max running 3 run up to 6 agents, 3 on each).
+ */
+function accountOf(rec: { spec: Pick<AgentSpec, 'accountId'> }): AccountKey {
+  return rec.spec.accountId ?? DEFAULT_ACCOUNT;
+}
 
 interface QueueEntry {
   id: string;
@@ -210,9 +220,13 @@ export class Supervisor {
   pendingPermissions(agentId: string): PermissionRequest[] {
     return [...(this.agents.get(agentId)?.pendingPermissions.values() ?? [])];
   }
-  runningCount(): number {
+  /** Agents holding a running slot: on one Claude Code account when `account` is given, else on all of them. */
+  runningCount(account?: AccountKey): number {
     let n = 0;
-    for (const r of this.agents.values()) if (r.launching || (r.handle?.alive && ACTIVE.has(r.reducer.summary.status))) n++;
+    for (const r of this.agents.values()) {
+      if (account !== undefined && accountOf(r) !== account) continue;
+      if (r.launching || (r.handle?.alive && ACTIVE.has(r.reducer.summary.status))) n++;
+    }
     return n;
   }
 
@@ -288,7 +302,10 @@ export class Supervisor {
     };
   }
 
-  /** Start queued agents while slots are free. */
+  /**
+   * Start queued agents while their account has a free slot. Max running applies per Claude Code
+   * account: an agent waiting for a full account does not hold back one queued behind it on another.
+   */
   private async pump(): Promise<void> {
     if (this.closed) return;
     if (this.pumping) {
@@ -300,10 +317,18 @@ export class Supervisor {
       do {
         this.pumpAgain = false;
         const max = (await this.deps.settings.get()).agents.maxRunning;
-        while (this.queue.length && this.runningCount() < max) {
-          const entry = this.queue.shift()!;
+        for (let i = 0; i < this.queue.length; ) {
+          const entry = this.queue[i]!;
           const rec = this.agents.get(entry.id);
-          if (!rec || rec.reducer.summary.status !== 'queued') continue;
+          if (!rec || rec.reducer.summary.status !== 'queued') {
+            this.queue.splice(i, 1);
+            continue;
+          }
+          if (this.runningCount(accountOf(rec)) >= max) {
+            i++;
+            continue;
+          }
+          this.queue.splice(i, 1);
           if (rec.handle?.alive) {
             // An idle process that waited for a slot (wake()): hand it its messages, no relaunch.
             if (rec.held.length) this.flushHeld(rec);
@@ -634,8 +659,8 @@ export class Supervisor {
   }
 
   /**
-   * Held messages for an idle, live process: deliver them now if a running slot is free and no one is
-   * waiting ahead, else queue the agent (its process stays up) until pump() frees a slot. Without this,
+   * Held messages for an idle, live process: deliver them now if its account has a free running slot
+   * and no one on that account is waiting ahead, else queue the agent (its process stays up) until pump() frees a slot. Without this,
    * replying to idle agents would run more of them than Settings › Agents › Max running allows.
    */
   private async wake(rec: AgentRecord): Promise<void> {
@@ -655,8 +680,12 @@ export class Supervisor {
     // Paused or queued meanwhile: the held messages go out on resume or when the queue starts it.
     if (status === 'paused' || status === 'queued') return;
     if (!rec.handle?.alive) return this.enqueueResume(rec);
-    const waiting = this.queue.some((q) => this.agents.get(q.id)?.reducer.summary.status === 'queued');
-    if (ACTIVE.has(status) || (!waiting && this.runningCount() < max)) {
+    const account = accountOf(rec);
+    const waiting = this.queue.some((q) => {
+      const r = this.agents.get(q.id);
+      return r?.reducer.summary.status === 'queued' && accountOf(r) === account;
+    });
+    if (ACTIVE.has(status) || (!waiting && this.runningCount(account) < max)) {
       this.flushHeld(rec);
       return;
     }

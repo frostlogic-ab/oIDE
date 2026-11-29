@@ -132,11 +132,13 @@ function MergeFreshness({ agent }: { agent: AgentSummary }) {
 
 function QueuedBody() {
   const max = useSetting((s) => s.agents.maxRunning, 3);
+  const manyAccounts = useSetting((s) => s.accounts.list.length > 0, false);
   return (
     <div className={`${BOX} p-2.5 flex flex-col gap-1.5 text-[12px] text-ink-2 leading-normal opacity-80`}>
       <span>Waiting for a free slot.</span>
       <span className="text-ink-3">
-        At most {max} agents run at once (Settings › Agents). This one starts when another finishes.
+        At most {max} agents run at once{manyAccounts ? ' on each Claude Code account' : ''} (Settings › Agents). This one starts when
+        another {manyAccounts ? 'on its account ' : ''}finishes.
       </span>
     </div>
   );

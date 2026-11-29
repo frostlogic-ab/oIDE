@@ -1,6 +1,6 @@
 # ADR 0021: Several Claude Code accounts, one CLAUDE_CONFIG_DIR each
 
-- Status: accepted
+- Status: accepted (the "Max running stays global" part is superseded by ADR 0024: it applies per account)
 - Date: 2026-11-27
 - Departs from: build brief, which assumes a single sign-in ("Sign-in only through Anthropic's own flow"; the status bar has one plan meter, ADR 0007)
 

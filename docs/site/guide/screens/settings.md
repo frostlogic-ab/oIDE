@@ -26,7 +26,7 @@ default back to Auto), and **Extra CLI flags** passed to every agent.
 
 ## Agents
 
-**Max running** (1 to 32, default 3; the rest wait in a queue), **worktree location** (oIDE's app
+**Max running** (1 to 32, default 3, per Claude Code account; the rest wait in a queue), **worktree location** (oIDE's app
 data folder or next to the repo), **clean up worktrees** (after 7 days, right away, or never),
 **context warning** and **/compact suggestion** levels, **notifications** (needs permission, ready
 for review, error) and how often to **fetch remotes** (0 turns it off).
