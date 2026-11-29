@@ -269,6 +269,20 @@ describe('Supervisor with fake-claude and the oIDE MCP server', () => {
     await waitFor(() => h.get(a!.id).status !== 'ready-for-review', 5000, 'leaves review');
   });
 
+  it('a submitted agent that is stopped and resumed with nothing to send is ready for review again, not asking', async () => {
+    const h = await harness({ extraFlags: '--fake-scenario review' });
+    const [a] = await h.sup.spawn(spec({ mode: 'acceptEdits' }));
+    const p = await status(h, a!.id, 'needs-permission');
+    await h.sup.answerPermission(a!.id, { requestId: p.pendingPermission!.requestId, behavior: 'allow', always: false });
+    await status(h, a!.id, 'ready-for-review');
+    await waitFor(() => h.events.some((e) => e.agentId === a!.id && e.type === 'result'), 5000, 'result');
+    await h.sup.stop(a!.id);
+    expect(h.get(a!.id).status).toBe('stopped');
+    await h.sup.resume(a!.id);
+    await waitFor(() => h.events.some((e) => e.agentId === a!.id && e.type === 'status' && e.status === 'starting' && e.detail === 'resume'), 5000, 'relaunched');
+    await status(h, a!.id, 'ready-for-review');
+  });
+
   it('names its task: set_title replaces a stand-in title once; a given title is kept; restore keeps the new name', async () => {
     const h = await harness({ extraFlags: '--fake-scenario name-task' });
     const [auto] = await h.sup.spawn(spec({ title: 'Can we make the tests pass because they fail at mi…', autoTitle: true }));

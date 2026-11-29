@@ -35,6 +35,8 @@ export interface ReducerOptions {
 const EPHEMERAL = new Set(['Thinking…', 'Writing…']);
 /** Idle statuses a turn the CLI starts on its own (no message from the user) turns back into running. */
 const WOKEN: ReadonlySet<AgentStatus> = new Set(['has-question', 'ready-for-review']);
+/** A turn ended and settled: the process exiting afterwards is not a crash of that work. */
+const SETTLED: ReadonlySet<AgentStatus> = new Set(['has-question', 'ready-for-review', 'done']);
 const MAX_LINE = 90;
 /** The window assumed when a request outgrows the table's guess (the largest window the CLI reports today). */
 const LARGE_WINDOW = 1_000_000;
@@ -229,6 +231,11 @@ export class AgentReducer {
     }
     if (largest) this.windows.learn(model, largest);
     return largest;
+  }
+
+  /** It submitted for review and no message was sent since: the submitted work is what it last left. */
+  get reviewStands(): boolean {
+    return this.reviewSinceSend && Boolean(this.summary.review);
   }
 
   /** Tokens of the lead only (subagents excluded), for the token share. */
@@ -440,6 +447,9 @@ export class AgentReducer {
         s.backgroundTasks = 0;
         if (s.status === 'stopped' || s.status === 'paused') {
           s.status = 'stopped';
+        } else if (SETTLED.has(s.status)) {
+          // Its turn had ended: a process that goes away between turns (oIDE or the OS ended it, a
+          // Windows console close is 0xC000013A) leaves the work as it was. The next message resumes it.
         } else if (e.code !== 0 && s.status !== 'rate-limited') {
           s.status = 'error';
           s.error ??= `Claude Code CLI exited with ${e.code === null ? `signal ${e.signal ?? 'unknown'}` : `code ${e.code}`}${this.lastStderr ? `: ${clip(this.lastStderr, 200)}` : ''}`;

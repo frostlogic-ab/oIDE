@@ -215,6 +215,25 @@ describe('AgentReducer', () => {
     expect(s.error).toMatch(/code 3: Error: boom/);
   });
 
+  it('a process that ends after its turn settled is not a crash: review and question stand', () => {
+    const review = { agentId: 'agent-1', summary: 'Done.', checks: [], submittedAt: 1 };
+    // 0xC000013A: Windows ended the idle CLI (console closed). The submitted work still stands.
+    const reviewed = run([
+      ev({ type: 'status', status: 'running' }),
+      ev({ type: 'review-submitted', review }),
+      ev({ type: 'result', subtype: 'success', isError: false, text: 'Fixed it. Anything else?' }),
+      ev({ type: 'exit', code: 3221225786, signal: null }),
+    ]);
+    expect(reviewed.s.status).toBe('ready-for-review');
+    expect(reviewed.s.error).toBeUndefined();
+    expect(reviewed.s.exitCode).toBe(3221225786);
+    expect(reviewed.r.reviewStands).toBe(true);
+    const asked = run([ev({ type: 'status', status: 'running' }), ev({ type: 'result', subtype: 'success', isError: false, text: 'Which one?' }), ev({ type: 'exit', code: null, signal: 'SIGTERM' })]);
+    expect(asked.s.status).toBe('has-question');
+    // Mid-turn it is still a crash.
+    expect(run([ev({ type: 'status', status: 'running' }), ev({ type: 'review-submitted', review }), ev({ type: 'status', status: 'running' }), ev({ type: 'exit', code: 1, signal: null })]).s.status).toBe('error');
+  });
+
   it('stopped stays stopped on exit; auth errors become error', () => {
     expect(run([ev({ type: 'status', status: 'stopped' }), ev({ type: 'exit', code: null, signal: 'SIGTERM' })]).s.status).toBe('stopped');
     const auth = run([ev({ type: 'status', status: 'running' }), ev({ type: 'error', message: 'Not logged in', code: 'auth' }), ev({ type: 'result', subtype: 'success', isError: true, apiErrorStatus: 401 })]);
