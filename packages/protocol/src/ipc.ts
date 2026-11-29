@@ -33,6 +33,7 @@ import { TelemetryConsentInput, TelemetryStatus, TelemetryTrackInput } from './t
 import { UsageRange, UsageStats } from './usage.js';
 import { WindowOpenTrigger } from './windows.js';
 import { AppMenuWindowItem } from './menu.js';
+import { WebBrowseResult, WebDialogAnswer, WebDialogRequest } from './web.js';
 
 /**
  * The IPC contract. Every renderer → main command is a request/response pair, validated with Zod
@@ -706,6 +707,13 @@ export const Commands = {
   'dialog.pickArtifactFiles': cmd(z.object({ folder: z.boolean().default(false) }), z.array(z.string())),
   /** Native open-file dialog for Settings › Claude Code › CLI path. Only a path picked here skips the CLI path confirmation (SEC-29). */
   'dialog.pickCli': cmd(Void, z.string().nullable()),
+
+  // Web mode only (ADR 0025): the browser answers the dialogs main asks for, and lists server folders
+  // for its folder/file browser. The desktop app does not register these (`not_implemented`).
+  /** Answer the pending `web.dialog` with this id; any other id is refused. */
+  'web.dialogAnswer': cmd(z.object({ id: z.string().min(8).max(64), answer: WebDialogAnswer }), Ok),
+  /** Folders and files of one server folder (inside the browse root), for the browser's picker. */
+  'web.browse': cmd(z.object({ path: z.string().max(4096).optional() }), WebBrowseResult),
 } as const;
 
 export type CommandName = keyof typeof Commands;
@@ -763,6 +771,12 @@ export const Events = {
   'lsp.diagnostics': LspDiagnosticsEvent,
   /** A language server started, stopped, failed or is not installed. */
   'lsp.state': LspStateEvent,
+  /** Web mode only: show this dialog and answer it with `web.dialogAnswer`. */
+  'web.dialog': WebDialogRequest,
+  /** Web mode only: a `web.dialog` was answered (in another tab) or given up; close it. */
+  'web.dialogClosed': z.object({ id: z.string().min(8).max(64) }),
+  /** Web mode only: open this allow-listed https URL in a new browser tab (main's `openExternal`). */
+  'web.openUrl': z.object({ url: z.string().url() }),
 } as const;
 
 export type EventName = keyof typeof Events;

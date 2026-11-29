@@ -14,6 +14,8 @@
     "dev:web": "vite --config vite.web.config.ts",
     "build": "electron-vite build && pnpm run build:runtime",
     "build:runtime": "vite build -c vite.runtime.config.ts",
+    "build:web": "electron-vite build && pnpm run build:runtime && vite build -c vite.server.config.ts",
+    "web": "pnpm run build:web && node out/server/index.js",
     "preview": "electron-vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json && tsc --noEmit -p tsconfig.e2e.json",
     "e2e": "electron-vite build && pnpm run build:runtime && playwright test",

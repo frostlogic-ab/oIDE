@@ -1,9 +1,14 @@
 /**
  * Transcript row components (Focus.dc.html). Each row is memoized on its `key` + `v` (see
- * model/transcript.ts) and the shared context object, so a new event re-renders only the rows it
+ * model/transcript.ts) and the stable row context, so a new event re-renders only the rows it
  * changed, and partial deltas re-render nothing here (see Streaming.tsx).
+ *
+ * The context is split by how often it changes. `StableRowContext` (agent id, subagent infos, the
+ * pending permission, callbacks) is a prop and part of the memo comparison. `RowLive` (the
+ * per-batch subagent event map and the clock) is a React context read only by `SubagentCard`, so a
+ * 16 ms event batch or a clock tick re-renders subagent cards but not the other rows.
  */
-import { memo, type ReactNode } from 'react';
+import { createContext, memo, useContext, type ReactNode } from 'react';
 import type { AgentEvent, MessageAttachment, SubagentInfo } from '@oide/protocol';
 import { Button, Icon, subagentStatusMeta } from '@oide/ui';
 import { MessageAttachments } from '../../../components/Attachments';
@@ -34,6 +39,14 @@ export interface RowContext {
   onOpenReview(): void;
 }
 
+/** What most rows read: everything in `RowContext` except the fields that change every batch / tick. */
+export type StableRowContext = Omit<RowContext, 'subEvents' | 'now'>;
+
+/** The fast-changing part of `RowContext`; only `SubagentCard` reads it. */
+export type RowLive = Pick<RowContext, 'subEvents' | 'now'>;
+
+export const RowLiveContext = createContext<RowLive>({ subEvents: new Map(), now: 0 });
+
 /** Rows only the subagent view has: the info banner + task bubble, and the closing note. */
 export type ViewRow =
   | TranscriptRow
@@ -41,7 +54,7 @@ export type ViewRow =
   | { kind: 'sub-outro'; key: string; seq: number; v: number; done: boolean; report?: string };
 
 export const RowView = memo(
-  function RowView({ row, ctx }: { row: ViewRow; ctx: RowContext }) {
+  function RowView({ row, ctx }: { row: ViewRow; ctx: StableRowContext }) {
     switch (row.kind) {
       case 'user':
         return row.origin === 'oide' ? <OideMessage text={row.text} /> : <UserBubble text={row.text} attachments={row.attachments} />;
@@ -155,7 +168,7 @@ const DOT: Record<StepState, { glyph: string; color: string }> = {
   error: { glyph: '●', color: 'var(--color-bad)' },
 };
 
-function lineState(line: ToolLine, ctx: RowContext): StepState {
+function lineState(line: ToolLine, ctx: StableRowContext): StepState {
   const c = line.calls[line.calls.length - 1]!;
   if (ctx.pendingToolUseId && line.calls.some((x) => x.id === ctx.pendingToolUseId)) return 'need';
   if (line.calls.some((x) => x.result?.isError)) return 'error';
@@ -163,7 +176,7 @@ function lineState(line: ToolLine, ctx: RowContext): StepState {
   return 'done';
 }
 
-function ToolCard({ lines, ctx }: { lines: ToolLine[]; ctx: RowContext }) {
+function ToolCard({ lines, ctx }: { lines: ToolLine[]; ctx: StableRowContext }) {
   return (
     <div className="flex flex-col border border-line-2 rounded-[10px] overflow-hidden bg-card">
       {lines.map((line, i) => (
@@ -175,7 +188,7 @@ function ToolCard({ lines, ctx }: { lines: ToolLine[]; ctx: RowContext }) {
 
 const DIFF_PREVIEW = 12;
 
-function ToolLineView({ line, first, ctx }: { line: ToolLine; first: boolean; ctx: RowContext }) {
+function ToolLineView({ line, first, ctx }: { line: ToolLine; first: boolean; ctx: StableRowContext }) {
   const call = line.calls[0]!;
   const [open, toggle] = useExpanded(`out:${line.key}`);
   const [allDiff, toggleDiff] = useExpanded(`diff:${line.key}`);
@@ -246,11 +259,12 @@ function DiffBlock({ lines, all, onToggle, preview }: { lines: DiffLine[]; all: 
   );
 }
 
-function SubagentCard({ row, ctx }: { row: Extract<TranscriptRow, { kind: 'subagent' }>; ctx: RowContext }) {
+function SubagentCard({ row, ctx }: { row: Extract<TranscriptRow, { kind: 'subagent' }>; ctx: StableRowContext }) {
+  const { subEvents, now } = useContext(RowLiveContext);
   const info = ctx.subagents[row.toolUseId];
   const status = info?.status ?? (row.report ? (row.report.isError ? 'error' : 'done') : 'queued');
   const [open, toggle] = useExpanded(`sub:${row.toolUseId}`, status === 'running');
-  const events = ctx.subEvents.get(row.toolUseId) ?? EMPTY;
+  const events = subEvents.get(row.toolUseId) ?? EMPTY;
   const report = info?.report ?? row.report?.content;
   const steps = subagentSteps(events, { status, report, pendingToolUseId: status === 'needs-permission' ? ctx.pendingToolUseId : undefined });
   const meta = subagentStatusMeta(status);
@@ -280,7 +294,7 @@ function SubagentCard({ row, ctx }: { row: Extract<TranscriptRow, { kind: 'subag
           <span className="text-[11.5px] text-ink-3 min-w-0 truncate shrink-[8] @max-[700px]:hidden">routed as {routeLabel(sub)}</span>
         </button>
         <span className="text-[11.5px] whitespace-nowrap shrink-0" style={{ color: meta.color }}>
-          {subagentStatusText(sub, ctx.now)}
+          {subagentStatusText(sub, now)}
         </span>
         <Button size={28} className="!h-[26px] !px-[9px] !text-[11.5px] shrink-0" onClick={() => ctx.onOpenSubagent(row.toolUseId)} aria-label={`Open subagent ${name}`}>
           Open

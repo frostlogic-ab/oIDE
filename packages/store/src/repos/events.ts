@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { AgentEvent, TokenUsage, type AgentEventDraft } from '@oide/protocol';
-import { fromJson, type Database } from '../db.js';
+import { cachedStatement, fromJson, type Database } from '../db.js';
 import { num, type Row } from '../util.js';
 
 /** What a range of compacted events turns into. */
@@ -29,6 +29,9 @@ export interface EventPage {
 /** Events never persisted (streaming deltas). */
 const TRANSIENT = new Set(['partial']);
 const DAY = 24 * 60 * 60 * 1000;
+/** The columns parseEvent reads: never `raw` (the full CLI line, often larger than `data`). */
+const EVENT_COLS = 'agent_id, seq, type, ts, data';
+const INSERT_EVENT = 'INSERT INTO events (agent_id, seq, type, ts, data, raw) VALUES (?, ?, ?, ?, ?, ?)';
 
 function parseEvent(r: Row): AgentEvent {
   const data = fromJson<Record<string, unknown>>(r.data) ?? {};
@@ -60,11 +63,22 @@ export class EventsRepo {
 
   /** Store a fully-formed event (with its own seq) and the raw CLI JSON it came from. Partial deltas are skipped. */
   append(event: AgentEvent, raw?: unknown): boolean {
+    return this.insert(event, raw === undefined ? null : JSON.stringify(raw));
+  }
+
+  /**
+   * Like `append`, with the raw CLI line as the JSON text it already is (one stdout line of
+   * stream-json). Stored as is: parsing it only to stringify it again cost two passes over lines
+   * that can be megabytes (large tool results). `rawJson` must be valid JSON.
+   */
+  appendJson(event: AgentEvent, rawJson?: string): boolean {
+    return this.insert(event, rawJson === undefined || rawJson === '' ? null : rawJson);
+  }
+
+  private insert(event: AgentEvent, raw: string | null): boolean {
     const e = AgentEvent.parse(event);
     if (TRANSIENT.has(e.type)) return false;
-    this.d.db
-      .prepare('INSERT INTO events (agent_id, seq, type, ts, data, raw) VALUES (?, ?, ?, ?, ?, ?)')
-      .run(e.agentId, e.seq, e.type, e.ts, JSON.stringify(e), raw === undefined ? null : JSON.stringify(raw));
+    cachedStatement(this.d.db, INSERT_EVENT).run(e.agentId, e.seq, e.type, e.ts, JSON.stringify(e), raw);
     const cached = this.seqCache.get(e.agentId);
     if (cached !== undefined && e.seq >= cached) this.seqCache.set(e.agentId, e.seq + 1);
     return true;
@@ -89,12 +103,12 @@ export class EventsRepo {
   page(agentId: string, opts: { beforeSeq?: number; afterSeq?: number; limit?: number } = {}): EventPage {
     const limit = Math.max(1, Math.min(opts.limit ?? 500, 5000));
     if (opts.afterSeq !== undefined) {
-      const rows = this.d.db.prepare('SELECT * FROM events WHERE agent_id = ? AND seq > ? ORDER BY seq ASC LIMIT ?').all(agentId, opts.afterSeq, limit) as Row[];
+      const rows = cachedStatement(this.d.db, `SELECT ${EVENT_COLS} FROM events WHERE agent_id = ? AND seq > ? ORDER BY seq ASC LIMIT ?`).all(agentId, opts.afterSeq, limit) as Row[];
       const events = rows.map(parseEvent);
       return { events, hasMore: this.hasBefore(agentId, events[0]?.seq ?? opts.afterSeq + 1) };
     }
     const before = opts.beforeSeq ?? Number.MAX_SAFE_INTEGER;
-    const rows = this.d.db.prepare('SELECT * FROM events WHERE agent_id = ? AND seq < ? ORDER BY seq DESC LIMIT ?').all(agentId, before, limit + 1) as Row[];
+    const rows = cachedStatement(this.d.db, `SELECT ${EVENT_COLS} FROM events WHERE agent_id = ? AND seq < ? ORDER BY seq DESC LIMIT ?`).all(agentId, before, limit + 1) as Row[];
     const hasMore = rows.length > limit;
     const events = rows.slice(0, limit).reverse().map(parseEvent);
     return { events, hasMore };
@@ -150,7 +164,7 @@ export class EventsRepo {
           if (r.removed || r.trimmed) touched++;
           continue;
         }
-        const rows = this.d.db.prepare('SELECT * FROM events WHERE agent_id = ? AND ts < ? ORDER BY seq ASC').all(agentId, cutoff) as Row[];
+        const rows = this.d.db.prepare(`SELECT ${EVENT_COLS} FROM events WHERE agent_id = ? AND ts < ? ORDER BY seq ASC`).all(agentId, cutoff) as Row[];
         if (!rows.length) continue;
         this.insertSummary(summarize(agentId, rows.map(parseEvent)));
         removed += Number(this.d.db.prepare('DELETE FROM events WHERE agent_id = ? AND ts < ?').run(agentId, cutoff).changes);
@@ -169,7 +183,7 @@ export class EventsRepo {
   /** See compactOlderThan. Idempotent: a second run finds nothing left to do. */
   private compactArchived(agentId: string, cutoff: number): { removed: number; trimmed: number } {
     const noiseList = [...ARCHIVE_NOISE].map(() => '?').join(',');
-    const noise = this.d.db.prepare(`SELECT * FROM events WHERE agent_id = ? AND ts < ? AND type IN (${noiseList}) ORDER BY seq ASC`).all(agentId, cutoff, ...ARCHIVE_NOISE) as Row[];
+    const noise = this.d.db.prepare(`SELECT ${EVENT_COLS} FROM events WHERE agent_id = ? AND ts < ? AND type IN (${noiseList}) ORDER BY seq ASC`).all(agentId, cutoff, ...ARCHIVE_NOISE) as Row[];
     let removed = 0;
     if (noise.length) {
       this.insertSummary(summarize(agentId, noise.map(parseEvent)));

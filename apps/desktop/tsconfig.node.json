@@ -15,8 +15,10 @@
     "electron.vite.config.ts",
     "vite.web.config.ts",
     "vite.runtime.config.ts",
+    "vite.server.config.ts",
     "excalidraw-assets.ts",
     "src/main/**/*",
-    "src/preload/**/*"
+    "src/preload/**/*",
+    "src/server/**/*"
   ]
 }

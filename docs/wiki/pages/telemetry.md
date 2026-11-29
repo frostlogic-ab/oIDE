@@ -242,6 +242,10 @@ The endpoint is a build-time default in `packages/protocol/src/distribution.ts`
 
 The host must be an https origin without a path or credentials (`telemetryTarget()`).
 
+Web mode ([web-mode](web-mode.md), the Node web server and the Docker image) starts no telemetry
+service at all: no question, no events, no error reports, no crash reports (`telemetry.status` answers
+unavailable). Adding it there would need its own decision (who consents for a shared server).
+
 ## Testing
 
 Unit: `packages/protocol/src/telemetry.test.ts` (catalogue, buckets, endpoint, settings migration),

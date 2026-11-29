@@ -1,0 +1,354 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { request as httpRequest, type IncomingMessage } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { IPC_EVENT_CHANNEL } from '@oide/protocol';
+import { IpcRouter } from '../main/ipc/router.js';
+import { appCsp, createWebServer, frameCsp, isSameOrigin, webFrameUrl, webIndexHtml, webOutput, type WebServer } from './http.js';
+
+const TOKEN = 'test-token-0123456789';
+const INDEX = '<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="x" /><title>t</title></head><body>app</body></html>';
+const silent = { debug() {}, warn() {}, error() {}, info() {} };
+
+let dir: string;
+let web: WebServer | null = null;
+let base = '';
+let port = 0;
+
+function makeRouter(): IpcRouter {
+  const router = new IpcRouter();
+  router.register('app.info', () => ({ version: '1.2.3', platform: 'linux', userData: '/data' }));
+  router.register('artifacts.previewUrl', () => ({ url: 'oide-artifact://abc/index.html' }));
+  return router;
+}
+
+async function start(extra: { allowedHosts?: string[] | null } = {}): Promise<void> {
+  web = createWebServer({
+    router: makeRouter(),
+    rendererDir: join(dir, 'renderer'),
+    runtimeFile: join(dir, 'missing-runtime.js'),
+    artifacts: () => {
+      throw new Error('artifacts not used');
+    },
+    extensionUi: () => undefined,
+    openDialogs: () => [],
+    platform: 'linux',
+    allowedHosts: extra.allowedHosts ?? null,
+    log: silent,
+    token: TOKEN,
+    frameKey: 'FK',
+  });
+  await new Promise<void>((ok) => web!.server.listen(0, '127.0.0.1', ok));
+  port = (web.server.address() as AddressInfo).port;
+  base = `http://127.0.0.1:${port}`;
+}
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), 'oide-http-test-'));
+  mkdirSync(join(dir, 'renderer', 'assets'), { recursive: true });
+  writeFileSync(join(dir, 'renderer', 'index.html'), INDEX);
+  writeFileSync(join(dir, 'renderer', 'assets', 'a.js'), 'console.log(1);');
+  writeFileSync(join(dir, 'renderer', 'robots.txt'), 'x');
+  writeFileSync(join(dir, 'renderer', '.secret'), 'hidden');
+  writeFileSync(join(dir, 'secret'), 'outside');
+});
+
+afterEach(async () => {
+  const w = web;
+  web = null;
+  if (w) {
+    w.closeClients();
+    w.server.closeAllConnections();
+    await new Promise<void>((ok) => w.server.close(() => ok()));
+  }
+  rmSync(dir, { recursive: true, force: true });
+});
+
+interface Raw {
+  status: number;
+  headers: IncomingMessage['headers'];
+  body: string;
+}
+
+/** A request with full control over the headers (fetch forbids Host, Origin and sec-fetch-*). */
+function raw(method: string, path: string, headers: Record<string, string> = {}, body?: string): Promise<Raw> {
+  return new Promise((ok, fail) => {
+    const req = httpRequest({ host: '127.0.0.1', port, method, path, headers }, (res) => {
+      const chunks: Buffer[] = [];
+      res.on('data', (c: Buffer) => chunks.push(c));
+      res.on('end', () => ok({ status: res.statusCode ?? 0, headers: res.headers, body: Buffer.concat(chunks).toString('utf8') }));
+    });
+    req.on('error', fail);
+    if (body !== undefined) req.write(body);
+    req.end();
+  });
+}
+
+const invokeHeaders = (extra: Record<string, string> = {}) => ({ 'content-type': 'application/json', 'x-oide-token': TOKEN, ...extra });
+const call = (command: string, input: unknown = null, headers: Record<string, string> = invokeHeaders()) => raw('POST', '/_oide/invoke', headers, JSON.stringify({ command, input }));
+
+describe('web server: app page', () => {
+  it('serves index.html with the token marker, no CSP meta and the web CSP header', async () => {
+    await start();
+    const res = await fetch(`${base}/`);
+    expect(res.status).toBe(200);
+    const html = await res.text();
+    expect(html).toContain(`<meta name="oide-web" content="${TOKEN}" data-platform="linux" />`);
+    expect(html).not.toContain('Content-Security-Policy');
+    const csp = res.headers.get('content-security-policy') ?? '';
+    expect(csp).toContain("frame-ancestors 'none'");
+    expect(csp).toBe(appCsp());
+    expect(res.headers.get('x-frame-options')).toBe('DENY');
+    expect(res.headers.get('x-content-type-options')).toBe('nosniff');
+  });
+});
+
+describe('web server: /_oide/invoke', () => {
+  it('rejects a missing or wrong token with 403', async () => {
+    await start();
+    expect((await call('app.info', null, { 'content-type': 'application/json' })).status).toBe(403);
+    expect((await call('app.info', null, invokeHeaders({ 'x-oide-token': 'wrong' }))).status).toBe(403);
+    expect((await call('app.info', null, invokeHeaders({ 'x-oide-token': `${TOKEN}x` }))).status).toBe(403);
+  });
+
+  it('rejects a cross-site Origin and cross-site fetch metadata with 403', async () => {
+    await start();
+    expect((await call('app.info', null, invokeHeaders({ origin: 'http://evil.example' }))).status).toBe(403);
+    expect((await call('app.info', null, invokeHeaders({ 'sec-fetch-site': 'cross-site' }))).status).toBe(403);
+    expect((await call('app.info', null, invokeHeaders({ 'sec-fetch-site': 'same-site' }))).status).toBe(403);
+  });
+
+  it('accepts a same-origin Origin and same-origin fetch metadata', async () => {
+    await start();
+    const res = await call('app.info', null, invokeHeaders({ origin: base, 'sec-fetch-site': 'same-origin' }));
+    expect(res.status).toBe(200);
+  });
+
+  it('rejects other methods with 405 and non-JSON content with 415', async () => {
+    await start();
+    expect((await raw('GET', '/_oide/invoke', { 'x-oide-token': TOKEN })).status).toBe(405);
+    expect((await call('app.info', null, invokeHeaders({ 'content-type': 'text/plain' }))).status).toBe(415);
+  });
+
+  it('answers 400 for malformed JSON', async () => {
+    await start();
+    const res = await raw('POST', '/_oide/invoke', invokeHeaders(), '{nope');
+    expect(res.status).toBe(400);
+    expect(JSON.parse(res.body)).toMatchObject({ ok: false, error: { code: 'bad_request' } });
+  });
+
+  it('returns { ok: true, value } for a valid call (fetch)', async () => {
+    await start();
+    const res = await fetch(`${base}/_oide/invoke`, {
+      method: 'POST',
+      headers: invokeHeaders(),
+      body: JSON.stringify({ command: 'app.info', input: null }),
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true, value: { version: '1.2.3', platform: 'linux', userData: '/data' } });
+  });
+
+  it('rewrites the artifact preview URL to a /_frame path', async () => {
+    await start();
+    const res = await call('artifacts.previewUrl', { id: 'abc' });
+    expect(JSON.parse(res.body)).toEqual({ ok: true, value: { url: '/_frame/FK/artifact/abc/index.html' } });
+  });
+
+  it('answers ok:false not_implemented for an unknown or unregistered command', async () => {
+    await start();
+    expect(JSON.parse((await call('nope.nothing')).body)).toMatchObject({ ok: false, error: { code: 'not_implemented' } });
+    expect(JSON.parse((await call('git.worktrees', { projectId: 'p' })).body)).toMatchObject({ ok: false, error: { code: 'not_implemented' } });
+  });
+});
+
+describe('web server: Host allow-list', () => {
+  it('answers 421 for another Host but keeps /_oide/health open', async () => {
+    await start({ allowedHosts: ['good.example'] });
+    expect((await raw('GET', '/', { host: 'evil.example' })).status).toBe(421);
+    expect((await raw('GET', '/', { host: 'good.example' })).status).toBe(200);
+    expect((await call('app.info', null, invokeHeaders({ host: 'evil.example' }))).status).toBe(421);
+    const health = await raw('GET', '/_oide/health', { host: 'evil.example' });
+    expect(health.status).toBe(200);
+    expect(JSON.parse(health.body)).toEqual({ ok: true });
+  });
+
+  it('never trusts X-Forwarded-Host', async () => {
+    await start({ allowedHosts: ['good.example'] });
+    expect((await raw('GET', '/', { host: 'evil.example', 'x-forwarded-host': 'good.example' })).status).toBe(421);
+  });
+});
+
+describe('web server: static files', () => {
+  it('refuses traversal, encoded traversal and dot files', async () => {
+    await start();
+    for (const path of ['/..%2fsecret', '/%2e%2e/secret', '/%2e%2e%2fsecret', '/../secret', '/assets/..%2f..%2fsecret', '/.secret', '/assets/%2e%2e/%2esecret', '/..%5csecret', '/%00', '/%E0%A4%A']) {
+      const res = await raw('GET', path);
+      expect(res.status, path).toBe(404);
+      expect(res.body, path).not.toContain('outside');
+      expect(res.body, path).not.toContain('hidden');
+    }
+  });
+
+  it('refuses frame paths without this run\'s frame key (before any artifact or extension lookup)', async () => {
+    await start();
+    for (const path of ['/_frame/artifact/a/index.html', '/_frame/WRONG/artifact/a/index.html', '/_frame/WRONG/ext/e/p.html', '/_frame/FK/other/x', '/_frame/']) {
+      expect((await fetch(`${base}${path}`)).status, path).toBe(404);
+    }
+    // With the key, the extension resolver is asked (and finds nothing here).
+    expect((await fetch(`${base}/_frame/FK/ext/e/p.html`)).status).toBe(404);
+  });
+
+  it('serves hashed assets with an immutable cache header and the right type', async () => {
+    await start();
+    const res = await fetch(`${base}/assets/a.js`);
+    expect(res.status).toBe(200);
+    expect(res.headers.get('cache-control')).toBe('public, max-age=31536000, immutable');
+    expect(res.headers.get('content-type')).toContain('text/javascript');
+    expect(await res.text()).toBe('console.log(1);');
+  });
+
+  it('serves other files with no-cache and 404s on missing files and folders', async () => {
+    await start();
+    const res = await fetch(`${base}/robots.txt`);
+    expect(res.status).toBe(200);
+    expect(res.headers.get('cache-control')).toBe('no-cache');
+    expect((await fetch(`${base}/nothing.js`)).status).toBe(404);
+    expect((await fetch(`${base}/assets`)).status).toBe(404);
+  });
+
+  it('answers 405 for non-GET methods outside /_oide/invoke', async () => {
+    await start();
+    expect((await raw('POST', '/assets/a.js', {}, 'x')).status).toBe(405);
+  });
+});
+
+describe('web server: /_oide/events', () => {
+  it('refuses a missing or wrong token and a cross-site origin', async () => {
+    await start();
+    expect((await fetch(`${base}/_oide/events`)).status).toBe(403);
+    expect((await fetch(`${base}/_oide/events?token=nope`)).status).toBe(403);
+    expect((await raw('GET', `/_oide/events?token=${TOKEN}`, { origin: 'http://evil.example' })).status).toBe(403);
+    expect(web!.clientCount()).toBe(0);
+  });
+
+  it('streams a hello event and then events sent through a target', async () => {
+    await start();
+    const ac = new AbortController();
+    const res = await fetch(`${base}/_oide/events?token=${TOKEN}`, { signal: ac.signal });
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-type')).toContain('text/event-stream');
+    const reader = res.body!.getReader();
+    const decoder = new TextDecoder();
+    let text = '';
+    const readUntil = async (needle: string) => {
+      while (!text.includes(needle)) {
+        const { value, done } = await reader.read();
+        if (done) throw new Error(`stream ended before ${needle}: ${text}`);
+        text += decoder.decode(value, { stream: true });
+      }
+    };
+    try {
+      await readUntil('event: hello');
+      await readUntil('\n\n', );
+      expect(text).toMatch(/event: hello\ndata: \{"instance":"[0-9a-f]+","dialogs":\[\]\}\n\n/);
+      expect(web!.clientCount()).toBe(1);
+
+      const [target] = web!.targets();
+      expect(target).toBeDefined();
+      expect(target!.isDestroyed()).toBe(false);
+      target!.send(IPC_EVENT_CHANNEL, { event: 'web.openUrl', payload: { url: 'https://example.com/' } });
+      await readUntil('web.openUrl');
+      const data = text.split('\n\n').find((chunk) => chunk.includes('web.openUrl'))!;
+      expect(data.startsWith('data: ')).toBe(true);
+      expect(JSON.parse(data.slice('data: '.length))).toEqual({ event: 'web.openUrl', payload: { url: 'https://example.com/' } });
+
+      // Other channels are never forwarded.
+      target!.send('some-other-channel', { event: 'x', payload: 1 });
+    } finally {
+      ac.abort();
+      await reader.cancel().catch(() => undefined);
+    }
+    await expect.poll(() => web!.clientCount()).toBe(0);
+  });
+});
+
+describe('pure exports', () => {
+  it('webFrameUrl maps desktop frame URLs to /_frame paths', () => {
+    expect(webFrameUrl('oide-artifact://abc/index.html', 'K')).toBe('/_frame/K/artifact/abc/index.html');
+    expect(webFrameUrl('oide-ext://my-ext/dist/panel.html', 'K')).toBe('/_frame/K/ext/my-ext/dist/panel.html');
+    expect(webFrameUrl('https://example.com/', 'K')).toBe('https://example.com/');
+    expect(webFrameUrl('', 'K')).toBe('');
+  });
+
+  it('webOutput rewrites only the frame-URL commands with a string url', () => {
+    expect(webOutput('artifacts.previewUrl', { url: 'oide-artifact://a/b.html' }, 'K')).toEqual({ url: '/_frame/K/artifact/a/b.html' });
+    expect(webOutput('extensions.uiUrl', { url: 'oide-ext://e/p.html', extra: 1 }, 'K')).toEqual({ url: '/_frame/K/ext/e/p.html', extra: 1 });
+    const other = { url: 'oide-artifact://a/b.html' };
+    expect(webOutput('app.info', other, 'K')).toBe(other);
+    expect(webOutput(42, other, 'K')).toBe(other);
+    expect(webOutput('artifacts.previewUrl', null, 'K')).toBeNull();
+    expect(webOutput('artifacts.previewUrl', 'x', 'K')).toBe('x');
+    const noUrl = { url: 3 };
+    expect(webOutput('artifacts.previewUrl', noUrl, 'K')).toBe(noUrl);
+  });
+
+  it('webIndexHtml injects the marker into <head>, drops the CSP meta and escapes values', () => {
+    const html = webIndexHtml(INDEX, 'tok', 'darwin');
+    expect(html).toContain('<head>\n    <meta name="oide-web" content="tok" data-platform="darwin" />');
+    expect(html).not.toMatch(/Content-Security-Policy/i);
+    expect(html).toContain('<title>t</title>');
+    const escaped = webIndexHtml('<head></head>', 'a"b<c>&', 'x"y');
+    expect(escaped).toContain('content="a&#34;b&#60;c&#62;&#38;"');
+    expect(escaped).toContain('data-platform="x&#34;y"');
+  });
+
+  it('webIndexHtml prepends the marker when there is no <head>', () => {
+    const html = webIndexHtml('<body>x</body>', 'tok', 'linux');
+    expect(html.startsWith('<meta name="oide-web" content="tok"')).toBe(true);
+  });
+
+  it('frameCsp adds sandbox allow-scripts and frame-ancestors self, once', () => {
+    const csp = frameCsp("default-src 'none'; script-src 'self'");
+    expect(csp).toBe("sandbox allow-scripts; default-src 'none'; script-src 'self'; frame-ancestors 'self'");
+    expect(frameCsp("default-src 'none'; sandbox allow-scripts allow-forms")).toBe("default-src 'none'; sandbox allow-scripts allow-forms; frame-ancestors 'self'");
+    expect(frameCsp("sandbox; default-src 'none'")).toMatch(/^sandbox; default-src/);
+    expect(frameCsp("default-src 'none'").match(/sandbox/g)).toHaveLength(1);
+  });
+
+  describe('isSameOrigin', () => {
+    const req = (headers: Record<string, string>) => ({ headers }) as unknown as IncomingMessage;
+
+    it('accepts requests without Origin and without cross-site metadata', () => {
+      expect(isSameOrigin(req({ host: 'localhost:8317' }))).toBe(true);
+      expect(isSameOrigin(req({ host: 'localhost:8317', 'sec-fetch-site': 'same-origin' }))).toBe(true);
+    });
+
+    it('accepts an Origin matching the Host (case-insensitive)', () => {
+      expect(isSameOrigin(req({ host: 'localhost:8317', origin: 'http://localhost:8317' }))).toBe(true);
+      expect(isSameOrigin(req({ host: 'oide.example.com', origin: 'https://OIDE.example.com' }))).toBe(true);
+    });
+
+    it('accepts an Origin whose host name matches when a proxy drops the port from Host', () => {
+      expect(isSameOrigin(req({ host: 'oide.example.com', origin: 'https://oide.example.com:8443' }))).toBe(true);
+    });
+
+    it('refuses another origin, another site, same-site and a malformed Origin', () => {
+      expect(isSameOrigin(req({ host: 'localhost:8317', origin: 'http://evil.example' }))).toBe(false);
+      expect(isSameOrigin(req({ host: 'localhost:8317', 'sec-fetch-site': 'cross-site' }))).toBe(false);
+      expect(isSameOrigin(req({ host: 'localhost:8317', 'sec-fetch-site': 'same-site' }))).toBe(false);
+      expect(isSameOrigin(req({ host: 'localhost:8317', origin: 'not a url' }))).toBe(false);
+      expect(isSameOrigin(req({ host: 'localhost:8317', origin: 'null' }))).toBe(false);
+    });
+
+    it('refuses an Origin on another port when the Host has a port', () => {
+      expect(isSameOrigin(req({ host: 'localhost:8317', origin: 'http://localhost:9999' }))).toBe(false);
+      expect(isSameOrigin(req({ host: '[::1]:8317', origin: 'http://[::1]:8317' }))).toBe(true);
+    });
+
+    it('refuses an Origin when there is no Host header', () => {
+      expect(isSameOrigin(req({ origin: 'http://localhost:8317' }))).toBe(false);
+    });
+  });
+});

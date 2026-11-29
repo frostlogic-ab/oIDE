@@ -48,6 +48,9 @@ describe('agents and subagents', () => {
       createdAt: 1,
       updatedAt: 2,
     };
+    expect(s.agents.writeSummary({ ...summary, status: 'running' })).toBe('a1');
+    expect(s.agents.get('a1')).toMatchObject({ status: 'running', sessionId: 'sess-1', summary: { status: 'running' } });
+    expect(() => s.agents.writeSummary({ ...summary, id: 'nope' })).toThrow(/Unknown agent/);
     const saved = s.agents.saveSummary(summary);
     expect(saved).toMatchObject({ status: 'ready-for-review', sessionId: 'sess-1', branch: 'oide/fix', worktreePath: '/wt/fix' });
     expect(saved.summary?.activity).toEqual(['Read src/x.ts']);
@@ -99,6 +102,21 @@ describe('events', () => {
     expect(s.events.list('a1', { afterSeq: 8 }).map((e) => e.seq)).toEqual([9]);
     expect(s.events.raw('a1', 3)).toEqual({ raw: 3 });
     expect(s.events.nextSeq('a1')).toBe(10);
+  });
+
+  it('appendJson stores the raw CLI line as is and reads it back like append', () => {
+    const { s, p } = setup();
+    s.agents.insert({ id: 'a1', projectId: p.id, spec: spec(p.id), status: 'running' });
+    const line = '{"type":"assistant","message":{"content":[{"type":"text","text":"hi"}]}}';
+    const e = { type: 'assistant-text' as const, text: 'hi', agentId: 'a1', seq: 0, ts: 1 };
+    expect(s.events.appendJson(e, line)).toBe(true);
+    expect(s.events.appendJson({ ...e, seq: 1 })).toBe(true);
+    expect(s.events.appendJson({ type: 'partial', kind: 'text', delta: 'x', agentId: 'a1', seq: 2, ts: 2 }, line)).toBe(false);
+    expect(s.database.db.prepare('SELECT raw FROM events WHERE seq = 0').get()).toEqual({ raw: line });
+    expect(s.events.raw('a1', 0)).toEqual(JSON.parse(line));
+    expect(s.events.raw('a1', 1)).toBeUndefined();
+    expect(s.events.list('a1').map((x) => x.seq)).toEqual([0, 1]);
+    expect(s.events.nextSeq('a1')).toBe(2);
   });
 
   it('reads unknown stored shapes as unknown events instead of throwing', () => {

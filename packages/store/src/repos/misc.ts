@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { CustomServer, InstalledExtension, ReviewComment, Scope, TokenUsage } from '@oide/protocol';
-import { fromJson, type Database } from '../db.js';
+import { cachedStatement, fromJson, type Database } from '../db.js';
 import { newId, num, opt, type Row } from '../util.js';
 
 /* ------------------------------------------------------------------ usage */
@@ -19,9 +19,7 @@ export class UsageRepo {
 
   add(sample: z.input<typeof UsageSample>): void {
     const s = UsageSample.parse(sample);
-    this.d.db
-      .prepare('INSERT INTO usage_samples (agent_id, subagent_id, ts, model, input, output, cache_read, cache_creation) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(s.agentId ?? null, s.subagentId ?? null, s.ts, s.model ?? null, s.usage.input, s.usage.output, s.usage.cacheRead, s.usage.cacheCreation);
+    cachedStatement(this.d.db, 'INSERT INTO usage_samples (agent_id, subagent_id, ts, model, input, output, cache_read, cache_creation) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(s.agentId ?? null, s.subagentId ?? null, s.ts, s.model ?? null, s.usage.input, s.usage.output, s.usage.cacheRead, s.usage.cacheCreation);
   }
 
   /** Token totals since `ts` (e.g. start of today for the status bar), optionally for one agent. */
@@ -41,15 +39,16 @@ export class UsageRepo {
 
   /**
    * Token totals since `ts` per Claude Code account (ADR 0021): the agent's `spec.accountId`, or
-   * `default` for agents without one and samples without an agent.
+   * `default` for agents without one and samples without an agent. Samples are summed per agent
+   * first, so the spec JSON is read once per agent rather than once per sample.
    */
   totalsByAccount(since: number): Map<string, number> {
-    const rows = this.d.db
-      .prepare(
-        `SELECT COALESCE(json_extract(a.spec, '$.accountId'), 'default') AS acc, COALESCE(SUM(u.input + u.output + u.cache_read + u.cache_creation), 0) AS t
-         FROM usage_samples u LEFT JOIN agents a ON a.id = u.agent_id WHERE u.ts >= ? GROUP BY acc`,
-      )
-      .all(since) as Row[];
+    const rows = cachedStatement(
+      this.d.db,
+      `SELECT COALESCE(json_extract(a.spec, '$.accountId'), 'default') AS acc, COALESCE(SUM(u.t), 0) AS t
+       FROM (SELECT agent_id, SUM(input + output + cache_read + cache_creation) AS t FROM usage_samples WHERE ts >= ? GROUP BY agent_id) u
+       LEFT JOIN agents a ON a.id = u.agent_id GROUP BY acc`,
+    ).all(since) as Row[];
     return new Map(rows.map((r) => [String(r.acc), num(r.t) ?? 0]));
   }
 

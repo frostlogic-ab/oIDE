@@ -1,0 +1,48 @@
+# oIDE behind HTTP basic auth (docker/nginx/40-oide-auth.sh writes /etc/nginx/oide-auth.conf).
+# ${OIDE_UPSTREAM} is the oIDE container (docker-compose.yml). The image's entrypoint fills it in.
+
+server {
+    listen 8080;
+    server_name _;
+    server_tokens off;
+
+    include /etc/nginx/oide-auth.conf;
+
+    # Image attachments travel as base64 in one request (the server caps a request at 48 MB).
+    client_max_body_size 50m;
+
+    proxy_http_version 1.1;
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header Connection "";
+    # The credentials stop here: oIDE never sees them.
+    proxy_set_header Authorization "";
+
+    location / {
+        proxy_pass http://${OIDE_UPSTREAM};
+        # Longer than the server waits for a browser dialog (15 minutes): a call that waits on a
+        # picker or confirmation must not time out here while the dialog is still open.
+        proxy_read_timeout 1200s;
+    }
+
+    # Server-Sent Events: main's events to the browser, one long-lived stream per tab.
+    location = /_oide/events {
+        proxy_pass http://${OIDE_UPSTREAM};
+        proxy_buffering off;
+        proxy_cache off;
+        proxy_read_timeout 1d;
+        proxy_send_timeout 1d;
+        # The URL carries the session token: keep it out of the logs.
+        access_log off;
+    }
+
+    # Container health check (docker-compose.yml), without credentials.
+    location = /_oide/health {
+        auth_basic off;
+        # A fixed upstream path: whatever the client sent (`//_oide/health`, `%6C`, `..`), only the
+        # health check is reached without credentials.
+        proxy_pass http://${OIDE_UPSTREAM}/_oide/health;
+        access_log off;
+    }
+}

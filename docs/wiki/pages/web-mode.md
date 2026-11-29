@@ -1,0 +1,102 @@
+# Web mode (oIDE in a web browser, Docker)
+
+oIDE can run on a server and be used from a web browser. Decision: [ADR 0025](../../adr/0025-web-mode.md).
+Related: [desktop-shell](desktop-shell.md) (the preload bridge this replaces), [architecture](architecture.md),
+[security](security.md), [protocol](protocol.md), [telemetry](telemetry.md).
+
+## Quick start (docker-compose)
+
+```sh
+cp .env.example .env            # set OIDE_WEB_PASSWORD, or OIDE_WEB_AUTH=false
+docker compose up -d --build
+# open http://localhost:8080 and sign in with OIDE_WEB_USER / OIDE_WEB_PASSWORD
+```
+
+Needs Docker Compose 2.17 or later (`depends_on.restart`). Then open a terminal in oIDE and run `claude` once to sign in to Claude Code (Anthropic's own flow), and
+set your git identity (`git config --global user.name …`, `user.email …`). Clone or create projects
+under `/workspace`.
+
+| Service | Image | What it does |
+| --- | --- | --- |
+| `web` | `docker/nginx/Dockerfile` (nginx alpine + openssl) | The only published port (8080). HTTP basic auth, reverse proxy to `oide`, no buffering on the event stream. |
+| `oide` | `docker/Dockerfile` (Node 24 slim + git, ripgrep, the Claude Code CLI) | The oIDE web server on 8317, inside the compose network only. Runs as `node` (uid 1000). |
+
+Volumes: `oide-home` (`/home/node`: Claude Code sign-in, git and ssh config, oIDE's profile in
+`~/.oide-web`) and `oide-workspace` (`/workspace`, your projects).
+
+### Settings (`.env` next to `docker-compose.yml`)
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `OIDE_WEB_AUTH` | `true` | HTTP basic auth on or off (`false`, `0`, `no`, `off`). Off: anyone who reaches the port controls oIDE. |
+| `OIDE_WEB_USER` | `oide` | Basic auth user name (no `:`). |
+| `OIDE_WEB_PASSWORD` | (empty) | Basic auth password (single-quote it in `.env` if it contains `$`; `docker inspect` shows it in the `web` container). Required while auth is on: `web` exits with a message when it is empty. Hashed (SHA-512 crypt) into a file only nginx reads. |
+| `OIDE_WEB_BIND` / `OIDE_WEB_PORT` | `0.0.0.0` / `8080` | Where the host publishes `web`. Use `127.0.0.1` to keep it local. |
+| `OIDE_WEB_ALLOWED_HOSTS` | (empty) | Comma-separated `host[:port]` the browser may use; others get 421. With auth off and this empty, only `localhost`, `127.0.0.1` and `[::1]` are accepted (DNS rebinding); set it to reach oIDE from another machine without auth. |
+| `OIDE_WEB_BROWSE_ROOT` | `/workspace` | Folder the server-side pickers may not leave (symlinks resolved). `/` opens the whole container, including the home folder with the Claude Code sign-in. |
+| `OIDE_INSTALL_CLAUDE_CLI` / `OIDE_CLAUDE_CLI_VERSION` | `true` / `latest` | Build args: install `@anthropic-ai/claude-code` from npm, unmodified. |
+| `OIDE_INSTALL_GH` | `false` | Build arg: install the GitHub CLI (pull requests). |
+
+Basic auth sends the password with every request. Over the internet, put HTTPS in front of `web` (a
+TLS-terminating proxy, which must pass the `Host` header through).
+
+## Without Docker
+
+`pnpm --filter @oide/desktop web` builds the renderer, the React preview runtime and the server
+(`vite.server.config.ts` → `out/server/index.js`) and starts it on `http://127.0.0.1:8317`. It has no
+login of its own: keep it on loopback, or put an authenticating proxy in front. On Windows the
+default browse root is the home drive (`C:\`): set `OIDE_WEB_BROWSE_ROOT` for folders on another drive;
+network shares (and links or mapped drives that lead to one) are never browsed or picked.
+
+Server environment: `OIDE_WEB_HOST` (default `127.0.0.1`), `OIDE_WEB_PORT` (8317), `OIDE_USER_DATA`
+(default `~/.oide-web`), `OIDE_WEB_BROWSE_ROOT`, `OIDE_WEB_START_PATH` (where pickers open),
+`OIDE_WEB_ALLOWED_HOSTS` (default on loopback: `localhost`, `127.0.0.1`, `[::1]` with the port),
+`OIDE_WEB_LANGUAGE_SERVERS`, `OIDE_WEB_APP_ROOT`, `OIDE_CLAUDE_PATH`, `OIDE_LOG_LEVEL`.
+
+## How it works
+
+- `apps/desktop/src/server/index.ts`: opens the store, builds `MainContext`, creates the core services
+  with the web platform, registers `registerDomainHandlers` plus `server/handlers.ts`
+  (`web.dialogAnswer`, `web.browse`, and web versions of `shell.openExternal` / `shell.revealPath`),
+  listens, and runs the quit hooks on SIGTERM/SIGINT (agents stop, sessions stay resumable).
+- `server/http.ts`: `/` (index.html with the session token meta, CSP header with `frame-src 'self'` and
+  `frame-ancestors 'none'`), `/_oide/invoke` (POST, token header, Origin and `Sec-Fetch-Site` checks,
+  48 MB cap), `/_oide/events` (SSE: a `hello` with the server instance, then `{ event, payload }`
+  messages, 20 s heartbeats; a stream more than 32 MB behind is dropped), `/_frame/<key>/artifact/…`,
+  `/_frame/<key>/ext/…` (`<key>`: a random per-run frame key, so other sites cannot embed frame files;
+  frame responses have no CORP header because a sandboxed frame's own files are cross-origin to it), `/__oide/picker.js`, `/__oide/react-runtime.js`, `/_oide/health`, static files.
+  Only `artifacts.previewUrl` and `extensions.uiUrl` outputs are rewritten (`oide-artifact://x` →
+  `/_frame/<key>/artifact/x`).
+- `server/dialogs.ts` (`WebDialogBroker`): `web.dialog` to every tab, first valid `web.dialogAnswer`
+  wins, `web.dialogClosed` to the rest. No tab, 15 minutes without an answer, or quitting = Cancel.
+  `setConfirmOverride` routes every `confirmNative` (already sanitized, SEC-31) through it.
+- `server/platform.ts`: pickers and trust via the broker; `openExternal` sends `web.openUrl` (the tab
+  opens it); `trashItem` moves into `<userData>/trash`; extension host code runs under
+  `child_process.fork` (`nodeFork`, `out/server/host-process.js`); `cipher.ts` keeps secrets with
+  AES-256-GCM and a 0600 key file.
+- Renderer: `main.tsx` calls `installWebBridge()` first; with the marker it sets `window.oide` to the
+  web bridge and `App` renders `components/WebDialogs.tsx` (confirmations, and a server folder/file
+  browser). The bridge opens `shell.openExternal` links and `app.newWindow` as new tabs, keeps open
+  `web.dialog`s for a listener that subscribes late (the server re-sends them when a tab connects), and
+  reports its connection state to `components/WebConnectionBanner.tsx`. The page never reloads by
+  itself (unsaved editor buffers, drafts and prompts would be lost): the banner says "Reconnecting…"
+  after 3 s of a dropped stream, "Reconnected, some updates may have been missed" with Reload when it
+  returns, and, when the browser closed the stream for good (a restart changes the token; a proxy
+  error), polls `/_oide/health` every 2 s and then says "The oIDE server restarted" with Reload (a 401
+  counts too: the reload asks for the password).
+
+## Proxy details
+
+nginx waits up to 20 minutes on a call (a call can wait on a browser dialog for 15), streams events
+unbuffered without logging their URL (it carries the session token), answers the unauthenticated health
+check from a fixed upstream path, and is restarted with `oide` (it resolves the service name once).
+`oide` gets 20 s to stop agents and save sessions. Keyboard shortcuts follow the browser's OS, not the
+server's.
+
+## Not in web mode
+
+Desktop notifications, links opened by the server itself (`web.openUrl` opens in every tab and popup
+blockers usually stop it; links you click work), Reveal in file manager and Open logs folder, dropping files from your computer
+onto a prompt (use Attach file, which picks on the server), grid thumbnails of designs, auto-update
+(rebuild the image), telemetry and crash reports (nothing is started, asked or sent), and loopback dev
+servers in the Browser preview extension (they would be the browser's localhost, not the server's).

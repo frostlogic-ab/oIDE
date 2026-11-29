@@ -1,0 +1,42 @@
+import { readFileSync } from 'node:fs';
+import { builtinModules } from 'node:module';
+import { resolve } from 'node:path';
+import { defineConfig } from 'vite';
+
+/**
+ * The web server (ADR 0025, src/server): plain Node, written to out/server/. Like the Electron main
+ * build, workspace packages (`@oide/*`, TypeScript source) are bundled and only the native runtime
+ * deps (node-pty, @parcel/watcher) stay external. `electron` and `electron-updater` are external too:
+ * nothing on the server's path imports them, except confirm.ts's guarded dynamic import, which the
+ * server replaces with its own confirmation (and which fails safe when the package is missing).
+ * The renderer (out/renderer) and the React preview runtime come from the desktop build.
+ */
+const root = import.meta.dirname;
+const pkg = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8')) as { dependencies?: Record<string, string> };
+const external = [...Object.keys(pkg.dependencies ?? {}), 'electron', 'electron-updater'];
+const isExternal = (id: string) =>
+  id.startsWith('node:') || builtinModules.includes(id) || external.some((d) => id === d || id.startsWith(`${d}/`));
+
+export default defineConfig({
+  root,
+  publicDir: false,
+  ssr: { noExternal: true, target: 'node' },
+  build: {
+    ssr: true,
+    outDir: resolve(root, 'out/server'),
+    emptyOutDir: true,
+    target: 'node22',
+    minify: false,
+    sourcemap: false,
+    reportCompressedSize: false,
+    rolldownOptions: {
+      input: {
+        index: resolve(root, 'src/server/index.ts'),
+        // Extension host code runs in a child process per extension (out/server/host-process.js).
+        'host-process': resolve(root, '../../packages/extension-host/src/host-process.ts'),
+      },
+      external: isExternal,
+      output: { format: 'es', entryFileNames: '[name].js', chunkFileNames: 'chunks/[name]-[hash].js' },
+    },
+  },
+});

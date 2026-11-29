@@ -1,0 +1,83 @@
+# oIDE in a web browser (ADR 0025, docs/wiki/pages/web-mode.md).
+#
+#   cp .env.example .env        # set OIDE_WEB_PASSWORD (or OIDE_WEB_AUTH=false)
+#   docker compose up -d --build   # Docker Compose 2.17 or later
+#   open http://localhost:8080  # sign in with OIDE_WEB_USER / OIDE_WEB_PASSWORD
+#
+# Two services: `web` (nginx, HTTP basic auth, the only published port) and `oide` (the oIDE web
+# server, reachable only through `web`). Then open a terminal in oIDE and run `claude` once to sign in
+# to Claude Code; the sign-in, your projects and oIDE's profile live in the volumes below.
+#
+# Basic auth sends the password with every request: over the internet, put this behind HTTPS
+# (a TLS-terminating proxy in front of `web`).
+
+name: oide
+
+services:
+  oide:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+      args:
+        INSTALL_CLAUDE_CLI: ${OIDE_INSTALL_CLAUDE_CLI:-true}
+        CLAUDE_CLI_VERSION: ${OIDE_CLAUDE_CLI_VERSION:-latest}
+        INSTALL_GH: ${OIDE_INSTALL_GH:-false}
+    image: oide-web:local
+    restart: unless-stopped
+    # Agents stop and sessions are saved on shutdown (up to 12 s).
+    stop_grace_period: 20s
+    environment:
+      OIDE_WEB_HOST: 0.0.0.0
+      OIDE_WEB_PORT: 8317
+      # Pickers stay inside this folder ("/" = the whole container).
+      OIDE_WEB_BROWSE_ROOT: ${OIDE_WEB_BROWSE_ROOT:-/workspace}
+      OIDE_WEB_START_PATH: /workspace
+      # Optional: comma-separated host[:port] names the browser may use (DNS-rebinding guard).
+      OIDE_WEB_ALLOWED_HOSTS: ${OIDE_WEB_ALLOWED_HOSTS:-}
+      OIDE_LOG_LEVEL: ${OIDE_LOG_LEVEL:-info}
+      TZ: ${TZ:-UTC}
+    volumes:
+      # Home of the `node` user: Claude Code sign-in (~/.claude), git and ssh config, oIDE's profile.
+      - oide-home:/home/node
+      # Your projects (clone or create them here from oIDE).
+      - oide-workspace:/workspace
+    expose:
+      - "8317"
+    networks:
+      - oide
+
+  web:
+    build:
+      context: docker/nginx
+    image: oide-web-proxy:local
+    restart: unless-stopped
+    depends_on:
+      oide:
+        condition: service_healthy
+        # nginx resolves `oide` once: restart it when oide is recreated.
+        restart: true
+    environment:
+      # HTTP basic auth. Set OIDE_WEB_AUTH=false to turn it off (then anyone who reaches the port
+      # controls oIDE and can run commands in the container).
+      OIDE_WEB_AUTH: ${OIDE_WEB_AUTH:-true}
+      OIDE_WEB_USER: ${OIDE_WEB_USER:-oide}
+      OIDE_WEB_PASSWORD: ${OIDE_WEB_PASSWORD:-}
+      # With auth off and this empty, only localhost / 127.0.0.1 / [::1] are accepted (DNS rebinding).
+      OIDE_WEB_ALLOWED_HOSTS: ${OIDE_WEB_ALLOWED_HOSTS:-}
+      OIDE_UPSTREAM: oide:8317
+    ports:
+      - "${OIDE_WEB_BIND:-0.0.0.0}:${OIDE_WEB_PORT:-8080}:8080"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/_oide/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    networks:
+      - oide
+
+volumes:
+  oide-home:
+  oide-workspace:
+
+networks:
+  oide:

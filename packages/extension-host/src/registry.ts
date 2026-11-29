@@ -157,12 +157,21 @@ export class ExtensionRegistry {
 
   /** Whether `ext` is on for `projectId`, and why. */
   async enablement(ext: InstalledExtension, projectId: string): Promise<EnablementReason> {
+    return this.enablementWith(ext, projectId, () => this.teamRanges(projectId));
+  }
+
+  /** `enablement` with the project's team ranges supplied by `team`, which is only called when needed. */
+  private async enablementWith(
+    ext: InstalledExtension,
+    projectId: string,
+    team: () => Promise<Record<string, string> | null>,
+  ): Promise<EnablementReason> {
     if (ext.disabledProjects.includes(projectId)) return 'disabled-in-project';
     if (ext.enabledProjects.includes(projectId)) return 'project';
     // `.oide/extensions.json` names marketplace extensions; an unreviewed folder or git extension
     // that happens to share the name never gets turned on by it (SEC-13).
-    const team = ext.source === 'folder' || ext.source === 'git' ? null : await this.teamRanges(projectId);
-    const range = team?.[ext.name];
+    const ranges = ext.source === 'folder' || ext.source === 'git' ? null : await team();
+    const range = ranges?.[ext.name];
     if (range !== undefined) {
       if (range === '' || range === '*' || satisfies(ext.version, range)) return 'team';
       if (!ext.enabledGlobally) return 'team-version-mismatch';
@@ -177,8 +186,14 @@ export class ExtensionRegistry {
   }
 
   async enabledFor(projectId: string): Promise<InstalledExtension[]> {
+    // Read `.oide/extensions.json` at most once for the whole pass (and not at all if nobody needs it).
+    let team: Promise<Record<string, string> | null> | undefined;
+    const ranges = () => (team ??= this.teamRanges(projectId));
     const out: InstalledExtension[] = [];
-    for (const e of this.list()) if (await this.isEnabledFor(e, projectId)) out.push(e);
+    for (const e of this.list()) {
+      const r = await this.enablementWith(e, projectId, ranges);
+      if (r === 'project' || r === 'team' || r === 'global') out.push(e);
+    }
     return out;
   }
 

@@ -11,6 +11,9 @@ import { useRouter } from './stores/router';
 import { useUi } from './stores/ui';
 import { useShortcutsOverlay } from './stores/shortcutsOverlay';
 import { openNewWindow } from './lib/windows';
+import { WebDialogs } from './components/WebDialogs';
+import { WebConnectionBanner } from './components/WebConnectionBanner';
+import { isWebMode } from './lib/web/bridge';
 
 export function App() {
   useEffect(() => startStores(), []);
@@ -32,6 +35,12 @@ export function App() {
       <NewProjectDialog />
       <ShortcutsOverlay />
       <DivergedDialog />
+      {isWebMode() && (
+        <>
+          <WebDialogs />
+          <WebConnectionBanner />
+        </>
+      )}
     </>
   );
 }

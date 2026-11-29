@@ -1,0 +1,366 @@
+import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { readFile, stat } from 'node:fs/promises';
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { extname, isAbsolute, relative, resolve } from 'node:path';
+import { IPC_EVENT_CHANNEL, type WebDialogRequest } from '@oide/protocol';
+import type { ArtifactStore } from '@oide/store';
+import type { EventTarget } from '../main/ipc/emit.js';
+import type { IpcRouter, Logger } from '../main/ipc/router.js';
+import { buildCsp } from '../main/security/csp.js';
+import { PICKER_PATH, PICKER_SOURCE, REACT_RUNTIME_PATH, resolveArtifactRequest } from '../main/services/artifact-preview.js';
+import { ARTIFACT_CSP, ARTIFACT_SCHEME } from '../main/services/core.js';
+import { EXTENSION_SCHEME, resolveExtensionUrl, type ExtensionUiLookup } from '../main/services/extension-ui.js';
+
+/**
+ * The web gateway (ADR 0025). One HTTP listener serves:
+ *
+ *   GET  /                          the React app (out/renderer) with a per-run session token
+ *   POST /_oide/invoke              one `window.oide.invoke` call → IpcRouter.dispatch (same Zod contract)
+ *   GET  /_oide/events?token=…      Server-Sent Events: every main → renderer event
+ *   GET  /_frame/<key>/artifact/<id>/…   what `oide-artifact://<id>/…` serves in the desktop app
+ *   GET  /_frame/<key>/ext/<origin>/…    what `oide-ext://<origin>/…` serves
+ *
+ * `<key>` is a random per-run frame key (not the session token: frame pages can read their own URL).
+ * Relative links inside a frame page keep it; another site cannot guess it, so it cannot embed
+ * artifact or extension files. Frame responses carry no CORP header (see frameResponse).
+ *   GET  /__oide/picker.js, /__oide/react-runtime.js   the files artifact pages load root-relative
+ *
+ * There is no login here: the docker-compose nginx (HTTP basic auth) or another proxy authenticates.
+ * What this layer adds: the session token (only in the app page, so another site cannot call
+ * /_oide/*: it cannot read the page), an Origin check on every /_oide request, an optional Host
+ * allow-list against DNS rebinding, body size caps, and the same no-network CSPs as the desktop
+ * schemes, with `sandbox allow-scripts` on every frame page so it is an opaque origin even when opened
+ * as a top-level page.
+ */
+
+export interface WebServerOptions {
+  router: IpcRouter;
+  rendererDir: string;
+  runtimeFile: string;
+  artifacts: () => ArtifactStore;
+  extensionUi: ExtensionUiLookup;
+  /** Dialogs still open, sent to a tab when it connects. */
+  openDialogs: () => WebDialogRequest[];
+  /** The server's platform (paths and keys follow it). */
+  platform: string;
+  allowedHosts: string[] | null;
+  log: Logger & { info?(...a: unknown[]): void };
+  /** Per-run token; random by default. */
+  token?: string;
+  /** Per-run key in frame URLs; random by default. */
+  frameKey?: string;
+}
+
+export interface WebServer {
+  server: Server;
+  /** Event targets for main's emitter (one per connected tab). */
+  targets(): EventTarget[];
+  clientCount(): number;
+  token: string;
+  /** Close every event stream (shutdown). */
+  closeClients(): void;
+}
+
+/** Largest `/_oide/invoke` body: an image attachment is ≤ 25 MB, as base64 about 34 MB. */
+export const MAX_INVOKE_BYTES = 48 * 1024 * 1024;
+/** An event stream this far behind (a stalled tab) is dropped; the tab reconnects and reloads. */
+const MAX_BUFFERED = 32 * 1024 * 1024;
+const HEARTBEAT_MS = 20_000;
+
+const STATIC_MIME: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.map': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.ico': 'image/x-icon',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2',
+  '.ttf': 'font/ttf',
+  '.wasm': 'application/wasm',
+  '.txt': 'text/plain; charset=utf-8',
+};
+
+const BASE_HEADERS = {
+  'x-content-type-options': 'nosniff',
+  'referrer-policy': 'no-referrer',
+};
+
+/** The app page's CSP: the desktop policy, frames from this origin only (the /_frame pages), never framed itself. */
+export function appCsp(): string {
+  return `${buildCsp({ frameSrc: ["'self'"] })}; frame-ancestors 'none'`;
+}
+
+/** Frame pages: the desktop CSP plus `sandbox allow-scripts` (opaque origin) and only the app may frame them. */
+export function frameCsp(csp: string): string {
+  const sandboxed = /(^|;)\s*sandbox\b/.test(csp) ? csp : `sandbox allow-scripts; ${csp}`;
+  return `${sandboxed}; frame-ancestors 'self'`;
+}
+
+/** The commands whose output carries an `oide-artifact://` or `oide-ext://` frame URL. */
+const FRAME_URL_COMMANDS = new Set(['artifacts.previewUrl', 'extensions.uiUrl']);
+
+/** A desktop frame URL as this server's path (`oide-artifact://a/b` → `/_frame/<key>/artifact/a/b`); other strings unchanged. */
+export function webFrameUrl(url: string, key: string): string {
+  if (url.startsWith(`${ARTIFACT_SCHEME}://`)) return `/_frame/${key}/artifact/${url.slice(ARTIFACT_SCHEME.length + 3)}`;
+  if (url.startsWith(`${EXTENSION_SCHEME}://`)) return `/_frame/${key}/ext/${url.slice(EXTENSION_SCHEME.length + 3)}`;
+  return url;
+}
+
+/** The output of `command`, with its frame URL (`{ url }`) rewritten for the browser. */
+export function webOutput(command: unknown, value: unknown, key: string): unknown {
+  if (typeof command !== 'string' || !FRAME_URL_COMMANDS.has(command)) return value;
+  if (!value || typeof value !== 'object' || typeof (value as { url?: unknown }).url !== 'string') return value;
+  return { ...value, url: webFrameUrl((value as { url: string }).url, key) };
+}
+
+/** Inject the web marker (token, server platform) and drop the build's CSP meta tag (the header carries the web CSP). */
+export function webIndexHtml(html: string, token: string, platform: string): string {
+  const esc = (s: string) => s.replace(/[&"<>]/g, (c) => `&#${c.charCodeAt(0)};`);
+  const marker = `<meta name="oide-web" content="${esc(token)}" data-platform="${esc(platform)}" />`;
+  const withoutCsp = html.replace(/<meta\s+http-equiv="Content-Security-Policy"[^>]*>\s*/i, '');
+  return withoutCsp.includes('<head>') ? withoutCsp.replace('<head>', `<head>\n    ${marker}`) : `${marker}\n${withoutCsp}`;
+}
+
+function send(res: ServerResponse, status: number, body: string | Buffer, headers: Record<string, string> = {}): void {
+  if (res.headersSent) {
+    res.end();
+    return;
+  }
+  res.writeHead(status, { ...BASE_HEADERS, 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store', ...headers });
+  res.end(body);
+}
+
+function json(res: ServerResponse, status: number, value: unknown): void {
+  send(res, status, JSON.stringify(value), { 'content-type': 'application/json; charset=utf-8' });
+}
+
+function readBody(req: IncomingMessage, max: number): Promise<Buffer> {
+  return new Promise((resolveBody, reject) => {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    req.on('data', (c: Buffer) => {
+      size += c.length;
+      if (size > max) {
+        reject(Object.assign(new Error('Request too large'), { status: 413 }));
+        req.destroy();
+        return;
+      }
+      chunks.push(c);
+    });
+    req.on('end', () => resolveBody(Buffer.concat(chunks)));
+    req.on('error', reject);
+  });
+}
+
+function sameToken(a: unknown, token: string): boolean {
+  if (typeof a !== 'string') return false;
+  const x = Buffer.from(a);
+  const y = Buffer.from(token);
+  return x.length === y.length && timingSafeEqual(x, y);
+}
+
+/**
+ * The host the browser addressed: the `Host` header only. `X-Forwarded-Host` is never trusted: a page
+ * that reached this server through DNS rebinding is same-origin and may set that header itself.
+ * Proxies must pass `Host` through (docker/nginx does).
+ */
+function requestHost(req: IncomingMessage): string {
+  return (req.headers.host ?? '').toLowerCase();
+}
+
+/** A request the app page itself made: its Origin (when sent) is this host, and fetch metadata does not say cross-site. */
+export function isSameOrigin(req: IncomingMessage): boolean {
+  const site = req.headers['sec-fetch-site'];
+  if (site && site !== 'same-origin') return false;
+  const origin = req.headers.origin;
+  if (!origin) return true;
+  try {
+    const host = requestHost(req);
+    const o = new URL(origin);
+    // A Host with a port must match exactly; a Host without one (a proxy that drops the public port)
+    // must match the host name.
+    const hostHasPort = /:\d+$/.test(host);
+    return hostHasPort ? o.host.toLowerCase() === host : o.hostname.toLowerCase() === host;
+  } catch {
+    return false;
+  }
+}
+
+/** A file of `dir` for a URL path, or null (`..`, backslashes, NUL, dot files, outside the folder). */
+function staticFile(dir: string, urlPath: string): string | null {
+  let rel: string;
+  try {
+    rel = decodeURIComponent(urlPath).replace(/^\/+/, '');
+  } catch {
+    return null;
+  }
+  if (!rel || rel.includes('\0') || rel.includes('\\') || rel.split('/').some((s) => s === '..' || s.startsWith('.'))) return null;
+  const file = resolve(dir, rel);
+  const back = relative(resolve(dir), file);
+  if (!back || back.startsWith('..') || isAbsolute(back)) return null;
+  return file;
+}
+
+export function createWebServer(o: WebServerOptions): WebServer {
+  const token = o.token ?? randomBytes(32).toString('hex');
+  const instance = randomBytes(8).toString('hex');
+  const frameKey = o.frameKey ?? randomBytes(16).toString('hex');
+  const framePrefix = `/_frame/${frameKey}/`;
+  const clients = new Set<ServerResponse>();
+  let indexHtml: Promise<string> | null = null;
+  const loadIndex = () => (indexHtml ??= readFile(resolve(o.rendererDir, 'index.html'), 'utf8').then((h) => webIndexHtml(h, token, o.platform)));
+
+  const writeEvent = (res: ServerResponse, message: unknown, event?: string) => {
+    if (res.destroyed || res.writableEnded) return;
+    if (res.writableLength > MAX_BUFFERED) {
+      o.log.warn('[web] dropping a stalled event stream');
+      res.destroy();
+      return;
+    }
+    res.write(`${event ? `event: ${event}\n` : ''}data: ${JSON.stringify(message)}\n\n`);
+  };
+
+  const target = (res: ServerResponse): EventTarget => ({
+    isDestroyed: () => res.destroyed || res.writableEnded,
+    send: (channel, message) => {
+      if (channel !== IPC_EVENT_CHANNEL) return;
+      writeEvent(res, message);
+    },
+  });
+
+  const onEvents = (req: IncomingMessage, res: ServerResponse, url: URL) => {
+    if (!sameToken(url.searchParams.get('token'), token)) return send(res, 403, 'Forbidden');
+    if (!isSameOrigin(req)) return send(res, 403, 'Forbidden');
+    res.writeHead(200, {
+      ...BASE_HEADERS,
+      'content-type': 'text/event-stream; charset=utf-8',
+      'cache-control': 'no-store',
+      connection: 'keep-alive',
+      // nginx: do not buffer the stream.
+      'x-accel-buffering': 'no',
+    });
+    res.socket?.setNoDelay(true);
+    res.socket?.setTimeout(0);
+    res.write('retry: 2000\n\n');
+    // The ids of the dialogs still open: a tab drops any it shows that closed while it was away.
+    writeEvent(res, { instance, dialogs: o.openDialogs().map((d) => d.id) }, 'hello');
+    clients.add(res);
+    for (const d of o.openDialogs()) writeEvent(res, { event: 'web.dialog', payload: d });
+    const beat = setInterval(() => {
+      if (!res.destroyed) res.write(': ping\n\n');
+    }, HEARTBEAT_MS);
+    beat.unref?.();
+    const done = () => {
+      clearInterval(beat);
+      clients.delete(res);
+    };
+    req.on('close', done);
+    res.on('close', done);
+  };
+
+  const onInvoke = async (req: IncomingMessage, res: ServerResponse) => {
+    if (req.method !== 'POST') return send(res, 405, 'Method not allowed', { allow: 'POST' });
+    if (!sameToken(req.headers['x-oide-token'], token) || !isSameOrigin(req)) return send(res, 403, 'Forbidden');
+    if (!/^application\/json\b/i.test(req.headers['content-type'] ?? '')) return send(res, 415, 'Expected application/json');
+    let request: unknown;
+    try {
+      request = JSON.parse((await readBody(req, MAX_INVOKE_BYTES)).toString('utf8'));
+    } catch (err) {
+      const status = (err as { status?: number }).status ?? 400;
+      return json(res, status, { ok: false, error: { message: status === 413 ? 'Request too large' : 'Malformed request', code: 'bad_request' } });
+    }
+    const result = await o.router.dispatch(request, { senderId: 1, frameUrl: 'oide-web:' });
+    const command = request && typeof request === 'object' ? (request as { command?: unknown }).command : undefined;
+    json(res, 200, result.ok ? { ok: true, value: webOutput(command, result.value, frameKey) } : result);
+  };
+
+  // No Cross-Origin-Resource-Policy here: a sandboxed frame page has an opaque origin, so its own
+  // styles, images and scripts are cross-origin requests that `same-origin` would block.
+  const frameResponse = (res: ServerResponse, body: string | Buffer, mime: string, csp: string) =>
+    send(res, 200, body, { 'content-type': mime, 'content-security-policy': frameCsp(csp) });
+
+  const onArtifactFrame = async (res: ServerResponse, rest: string) => {
+    const runtime = existsSync(o.runtimeFile) ? o.runtimeFile : undefined;
+    const hit = await resolveArtifactRequest(o.artifacts(), `${ARTIFACT_SCHEME}://${rest}`, runtime);
+    if (!hit) return send(res, 404, 'Not found');
+    const body = 'body' in hit ? hit.body : await readFile(hit.file);
+    frameResponse(res, body, hit.mime, ARTIFACT_CSP);
+  };
+
+  const onExtensionFrame = async (res: ServerResponse, rest: string) => {
+    const hit = resolveExtensionUrl(o.extensionUi, `${EXTENSION_SCHEME}://${rest}`);
+    if (!hit) return send(res, 404, 'Not found');
+    frameResponse(res, await readFile(hit.file), hit.mime, hit.csp);
+  };
+
+  const onStatic = async (res: ServerResponse, path: string) => {
+    if (path === '/' || path === '/index.html') {
+      const html = await loadIndex();
+      return send(res, 200, html, { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': appCsp(), 'x-frame-options': 'DENY' });
+    }
+    const file = staticFile(o.rendererDir, path);
+    const st = file ? await stat(file).catch(() => undefined) : undefined;
+    if (!file || !st?.isFile()) return send(res, 404, 'Not found');
+    const mime = STATIC_MIME[extname(file).toLowerCase()] ?? 'application/octet-stream';
+    // Vite's hashed bundles never change; anything else is checked again.
+    const cache = path.startsWith('/assets/') ? 'public, max-age=31536000, immutable' : 'no-cache';
+    send(res, 200, await readFile(file), { 'content-type': mime, 'cache-control': cache, 'cross-origin-resource-policy': 'same-origin' });
+  };
+
+  const server = createServer((req, res) => {
+    const handle = async () => {
+      const url = new URL(req.url ?? '/', 'http://oide.invalid');
+      const path = url.pathname;
+      // Health checks (Docker) answer on any host name; nothing else does when hosts are restricted.
+      if (path === '/_oide/health') return json(res, 200, { ok: true });
+      if (o.allowedHosts && !o.allowedHosts.includes(requestHost(req))) return send(res, 421, 'Unknown host');
+      if (path === '/_oide/invoke') return onInvoke(req, res);
+      if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, 'Method not allowed', { allow: 'GET, HEAD' });
+      if (path === '/_oide/events') return onEvents(req, res, url);
+      // The raw (still percent-encoded) path: the scheme resolvers decode it themselves.
+      if (path.startsWith('/_frame/')) {
+        // Only with this run's frame key (constant-time), so other sites cannot embed frame files.
+        const key = path.slice('/_frame/'.length).split('/')[0] ?? '';
+        if (!sameToken(key, frameKey)) return send(res, 404, 'Not found');
+        const rest = path.slice(framePrefix.length);
+        if (rest.startsWith('artifact/')) return onArtifactFrame(res, rest.slice('artifact/'.length));
+        if (rest.startsWith('ext/')) return onExtensionFrame(res, rest.slice('ext/'.length));
+        return send(res, 404, 'Not found');
+      }
+      if (path === `/${PICKER_PATH}`) return send(res, 200, PICKER_SOURCE, { 'content-type': 'text/javascript; charset=utf-8' });
+      if (path === `/${REACT_RUNTIME_PATH}`) {
+        const runtime = await readFile(o.runtimeFile).catch(() => null);
+        if (!runtime) return send(res, 404, 'Not found');
+        return send(res, 200, runtime, { 'content-type': 'text/javascript; charset=utf-8' });
+      }
+      return onStatic(res, path);
+    };
+    handle().catch((err: unknown) => {
+      o.log.error('[web] request failed', req.method, (req.url ?? '').split('?')[0], err);
+      send(res, 500, 'Internal error');
+    });
+  });
+  // Event streams stay open; requests themselves must arrive in time.
+  server.requestTimeout = 120_000;
+  server.headersTimeout = 30_000;
+
+  return {
+    server,
+    token,
+    targets: () => [...clients].map(target),
+    clientCount: () => clients.size,
+    closeClients: () => {
+      for (const c of clients) c.end();
+      clients.clear();
+    },
+  };
+}

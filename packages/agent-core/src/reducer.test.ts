@@ -104,6 +104,21 @@ describe('AgentReducer', () => {
     expect(r.summary.interruptedPermission).toBeUndefined();
   });
 
+  it('reports changed only when the summary changed (streamed deltas after the first are no change)', () => {
+    const r = new AgentReducer({ ...fresh(), status: 'running' });
+    expect(r.apply(ev({ type: 'partial', kind: 'text', delta: 'a' })).changed).toBe(true);
+    const before = r.summary.updatedAt;
+    expect(r.apply(ev({ type: 'partial', kind: 'text', delta: 'b' })).changed).toBe(false);
+    expect(r.summary.updatedAt).toBe(before);
+    expect(r.apply(ev({ type: 'tool-result', toolUseId: 'x', content: 'ok', isError: false })).changed).toBe(false);
+    // A fresh but equal value is no change; a different one is.
+    expect(r.apply(ev({ type: 'todos', todos: [] })).changed).toBe(false);
+    expect(r.apply(ev({ type: 'todos', todos: [{ content: 'a', status: 'pending' }] })).changed).toBe(true);
+    expect(r.apply(ev({ type: 'todos', todos: [{ content: 'a', status: 'pending' }] })).changed).toBe(false);
+    expect(r.apply(ev({ type: 'assistant-text', text: 'Hello' })).changed).toBe(true);
+    expect(r.summary.activity.at(-1)).not.toBe('Writing…');
+  });
+
   it('title-changed renames the lead; a subagent event does not', () => {
     const r = new AgentReducer(fresh());
     r.apply(ev({ type: 'title-changed', title: 'Sub name', parentToolUseId: 'task-1' }));
