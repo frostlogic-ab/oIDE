@@ -338,8 +338,9 @@ export function createWebServer(o: WebServerOptions): WebServer {
       }
       if (path === `/${PICKER_PATH}`) return send(res, 200, PICKER_SOURCE, { 'content-type': 'text/javascript; charset=utf-8' });
       if (path === `/${REACT_RUNTIME_PATH}`) {
-        if (!existsSync(o.runtimeFile)) return send(res, 404, 'Not found');
-        return send(res, 200, await readFile(o.runtimeFile), { 'content-type': 'text/javascript; charset=utf-8' });
+        const runtime = await readFile(o.runtimeFile).catch(() => null);
+        if (!runtime) return send(res, 404, 'Not found');
+        return send(res, 200, runtime, { 'content-type': 'text/javascript; charset=utf-8' });
       }
       return onStatic(res, path);
     };

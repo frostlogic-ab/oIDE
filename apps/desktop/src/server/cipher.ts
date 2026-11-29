@@ -1,5 +1,5 @@
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { closeSync, mkdirSync, openSync, readFileSync, writeSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { Cipher } from '@oide/store';
 
@@ -16,19 +16,38 @@ const IV_BYTES = 12;
 const TAG_BYTES = 16;
 const VERSION = 1;
 
+const isCode = (err: unknown, code: string) => (err as NodeJS.ErrnoException)?.code === code;
+
+function readKey(file: string): Buffer {
+  const key = readFileSync(file);
+  if (key.length !== KEY_BYTES) throw new Error(`${file} is not a ${KEY_BYTES}-byte key`);
+  return key;
+}
+
+/**
+ * Read the key, or create it. No check-then-use: the read either succeeds or fails with ENOENT, and the
+ * create is exclusive (`wx`, mode 0600 from the start), so a second server starting at the same moment
+ * gets EEXIST and reads the key the first one wrote.
+ */
 function loadKey(file: string): Buffer {
-  if (existsSync(file)) {
-    const key = readFileSync(file);
-    if (key.length !== KEY_BYTES) throw new Error(`${file} is not a ${KEY_BYTES}-byte key`);
-    return key;
+  try {
+    return readKey(file);
+  } catch (err) {
+    if (!isCode(err, 'ENOENT')) throw err;
   }
   mkdirSync(dirname(file), { recursive: true });
   const key = randomBytes(KEY_BYTES);
-  writeFileSync(file, key, { mode: 0o600, flag: 'wx' });
+  let fd: number;
   try {
-    chmodSync(file, 0o600);
-  } catch {
-    /* Windows: no POSIX modes */
+    fd = openSync(file, 'wx', 0o600);
+  } catch (err) {
+    if (isCode(err, 'EEXIST')) return readKey(file);
+    throw err;
+  }
+  try {
+    writeSync(fd, key);
+  } finally {
+    closeSync(fd);
   }
   return key;
 }
