@@ -82,7 +82,8 @@ export async function fetchTranscriptEvents(agentId: string): Promise<{ events: 
     all = [...page, ...all];
     if (page.length < TRANSCRIPT_PAGE) break;
     beforeSeq = page[0]!.seq;
-    truncated = i === TRANSCRIPT_MAX_PAGES - 1;
+    // The last page was full: left out only when there is at least one older event.
+    if (i === TRANSCRIPT_MAX_PAGES - 1) truncated = (await oide.invoke('agents.events', { agentId, limit: 1, beforeSeq })).length > 0;
   }
   return { events: mergeTail(all, useAgents.getState().events[agentId] ?? []), truncated };
 }

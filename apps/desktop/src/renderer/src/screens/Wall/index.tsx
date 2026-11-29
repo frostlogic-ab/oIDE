@@ -170,14 +170,16 @@ export default function WallScreen() {
   // Search box: "/" and the "Search agents" command focus it; Esc clears the text and leaves it.
   const searchShown = !noProjects && !archived && counts.all > 0;
   const searchPending = useWall((s) => s.searchFocusPending);
+  const agentsLoaded = useAgents((s) => s.loaded);
   useEffect(() => {
-    // The Archived view has its own box; a request made for the Active one must not wait for it.
-    if (searchPending && archived) useWall.getState().requestSearchFocus(false);
+    // The Archived view has its own box; a request made for the Active one must not wait for it. Nor
+    // does one made when there is nothing to search: the first tile to appear later must not take focus.
+    if (searchPending && (archived || (agentsLoaded && projectsLoaded && !searchShown))) useWall.getState().requestSearchFocus(false);
     if (!searchPending || !searchShown) return;
     useWall.getState().requestSearchFocus(false);
     searchRef.current?.focus();
     searchRef.current?.select();
-  }, [searchPending, searchShown, archived]);
+  }, [searchPending, searchShown, archived, agentsLoaded, projectsLoaded]);
   useEffect(() => () => useWall.getState().requestSearchFocus(false), []);
 
   // Usage: how many tiles a search found, once the user stops typing (never the text itself). At

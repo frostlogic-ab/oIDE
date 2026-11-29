@@ -64,8 +64,10 @@ describe('agent extras (rename, goal, notifications, badge)', () => {
     // Restore registers only the Wall's worktrees; opening the archived agent makes its kept worktree reachable again.
     const samePath = (x: string) => x.toLowerCase() === wt.toLowerCase();
     expect(h2.ctx.roots.list('worktree').some(samePath)).toBe(false);
-    expect((await h2.call('agents.getArchived', { agentId: a.id })).title).toBe('Archived greeting');
+    // Wall › Archived lists it (Focus then opens it from the list without asking again).
+    expect((await h2.call('agents.listArchived', { limit: 50 })).items.map((x) => x.title)).toContain('Archived greeting');
     expect(h2.ctx.roots.list('worktree').some(samePath)).toBe(true);
+    expect((await h2.call('agents.getArchived', { agentId: a.id })).title).toBe('Archived greeting');
   });
 
   it('badges agents restored waiting on you right after a restart', async () => {

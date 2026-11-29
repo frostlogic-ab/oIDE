@@ -792,18 +792,28 @@ export class AgentsService {
     const page = this.o.store.agents.listArchived(input);
     for (const sk of this.o.store.agents.skipped) this.o.ctx.log.warn('archived agent row unreadable; left out', sk);
     const items = page.records.flatMap((r) => (this.o.projects.get(r.projectId) ? (this.archivedSummary(r) ?? []) : []));
+    for (const s of items) this.allowArchivedWorktree(s);
     return { items, total: page.total, ...(page.nextCursor ? { nextCursor: page.nextCursor } : {}) };
+  }
+
+  /**
+   * An archived agent shown in the Archived list or Focus: its kept worktree (also a sibling one, outside the
+   * app-data root) is a root again for Reveal and Open in Files, as it was before a restart (restore registers
+   * only the Wall's worktrees). Never an artifact agent's private folder, a deleted worktree or the project folder.
+   */
+  private allowArchivedWorktree(s: AgentSummary): void {
+    const wt = s.worktreePath;
+    if (!wt || s.workIn === 'artifact-folder' || s.archived?.worktreeRemoved) return;
+    const p = this.o.projects.get(s.projectId);
+    if (!p || samePath(p.path, wt) || this.o.ctx.roots.list('worktree').some((x) => samePath(x, wt)) || !existsSync(wt)) return;
+    this.o.ctx.roots.add(wt, 'worktree');
   }
 
   getArchived(agentId: string): AgentSummary {
     const r = this.archivedRecord(agentId);
     const s = this.archivedSummary(r);
     if (!s) throw new IpcError(`No archived agent ${agentId}`, 'not_found');
-    // Focus opens it: a kept worktree (also a sibling one, outside the app-data root) is reachable again for
-    // Reveal and Open in Files, as it was before a restart. Restore registers only the Wall's worktrees.
-    const wt = s.worktreePath;
-    const p = this.o.projects.get(r.projectId);
-    if (wt && p && !s.archived?.worktreeRemoved && !samePath(p.path, wt) && existsSync(wt) && !this.o.ctx.roots.list('worktree').some((x) => samePath(x, wt))) this.o.ctx.roots.add(wt, 'worktree');
+    this.allowArchivedWorktree(s);
     return s;
   }
 

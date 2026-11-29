@@ -41,13 +41,14 @@ describe('fetchTranscriptEvents', () => {
   it('reports a truncated export when the page cap is hit', async () => {
     db = range(0, TRANSCRIPT_PAGE * (TRANSCRIPT_MAX_PAGES + 1));
     const { events, truncated } = await fetchTranscriptEvents('a1');
-    expect(invoke).toHaveBeenCalledTimes(TRANSCRIPT_MAX_PAGES);
+    // The pages, then a one-event probe for anything older.
+    expect(invoke).toHaveBeenCalledTimes(TRANSCRIPT_MAX_PAGES + 1);
     expect(events).toHaveLength(TRANSCRIPT_PAGE * TRANSCRIPT_MAX_PAGES);
     expect(truncated).toBe(true);
   });
 
-  it('treats a history that fills every page as possibly truncated', async () => {
+  it('a history that exactly fills every page is not truncated', async () => {
     db = range(0, TRANSCRIPT_PAGE * TRANSCRIPT_MAX_PAGES);
-    expect((await fetchTranscriptEvents('a1')).truncated).toBe(true);
+    expect((await fetchTranscriptEvents('a1')).truncated).toBe(false);
   });
 });
