@@ -1,0 +1,290 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createWebBridge, readWebMarker } from './bridge';
+
+type Handler = (e: { data: string }) => void;
+
+/** Records its listeners so a test can fire 'hello' / 'message' / 'error' itself. */
+class FakeEventSource {
+  static last: FakeEventSource | null = null;
+  readonly handlers = new Map<string, Handler[]>();
+  constructor(readonly url: string) {
+    FakeEventSource.last = this;
+  }
+  addEventListener(type: string, fn: Handler): void {
+    this.handlers.set(type, [...(this.handlers.get(type) ?? []), fn]);
+  }
+  fire(type: string, data = ''): void {
+    for (const fn of this.handlers.get(type) ?? []) fn({ data });
+  }
+  hello(instance: string): void {
+    this.fire('hello', JSON.stringify({ instance }));
+  }
+  message(event: string, payload: unknown): void {
+    this.fire('message', JSON.stringify({ event, payload }));
+  }
+}
+
+const marker = { token: 'tok/en+1', platform: 'linux' };
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+}
+
+function setup(fetchImpl: (url: string, init: RequestInit) => Promise<Response> = async () => jsonResponse({ ok: true, value: null })) {
+  const fetchMock = vi.fn(fetchImpl);
+  const reload = vi.fn();
+  const bridge = createWebBridge(marker, {
+    fetch: fetchMock as unknown as typeof fetch,
+    EventSource: FakeEventSource as unknown as typeof EventSource,
+    reload,
+  });
+  return { bridge, fetchMock, reload, es: FakeEventSource.last! };
+}
+
+let openSpy: ReturnType<typeof vi.spyOn>;
+
+beforeEach(() => {
+  FakeEventSource.last = null;
+  openSpy = vi.spyOn(window, 'open').mockImplementation(() => null);
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  document.head.innerHTML = '';
+});
+
+describe('readWebMarker', () => {
+  it('returns null without the meta tag or with an empty token', () => {
+    expect(readWebMarker(document)).toBeNull();
+    document.head.innerHTML = '<meta name="oide-web" content="" />';
+    expect(readWebMarker(document)).toBeNull();
+  });
+
+  it('reads the token and platform', () => {
+    document.head.innerHTML = '<meta name="oide-web" content="abc123" data-platform="darwin" />';
+    expect(readWebMarker(document)).toEqual({ token: 'abc123', platform: 'darwin' });
+  });
+
+  it('defaults the platform to linux', () => {
+    document.head.innerHTML = '<meta name="oide-web" content="abc123" />';
+    expect(readWebMarker(document)).toEqual({ token: 'abc123', platform: 'linux' });
+  });
+});
+
+describe('createWebBridge', () => {
+  it('opens the event stream with the URL-encoded token and exposes the platform', () => {
+    const { bridge, es } = setup();
+    expect(es.url).toBe(`/_oide/events?token=${encodeURIComponent(marker.token)}`);
+    expect(bridge.platform).toBe('linux');
+  });
+
+  describe('invoke', () => {
+    it('posts JSON with the token header and returns the value', async () => {
+      const { bridge, fetchMock } = setup(async () => jsonResponse({ ok: true, value: { version: '1', platform: 'linux', userData: '/d' } }));
+      const value = await bridge.invoke('app.info', undefined);
+      expect(value).toEqual({ version: '1', platform: 'linux', userData: '/d' });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      const [url, init] = fetchMock.mock.calls[0]!;
+      expect(url).toBe('/_oide/invoke');
+      expect(init.method).toBe('POST');
+      expect(init.headers).toMatchObject({ 'content-type': 'application/json', 'x-oide-token': marker.token });
+      expect(JSON.parse(init.body as string)).toEqual({ command: 'app.info' });
+    });
+
+    it('sends the input in the body', async () => {
+      const { bridge, fetchMock } = setup();
+      await bridge.invoke('artifacts.previewUrl', { id: 'abc' });
+      expect(JSON.parse(fetchMock.mock.calls[0]![1].body as string)).toEqual({ command: 'artifacts.previewUrl', input: { id: 'abc' } });
+    });
+
+    it('rejects an error result with [code] message', async () => {
+      const { bridge } = setup(async () => jsonResponse({ ok: false, error: { code: 'not_found', message: 'No such project' } }));
+      await expect(bridge.invoke('app.info', undefined)).rejects.toThrow('[not_found] No such project');
+    });
+
+    it('uses [internal] when the error has no code', async () => {
+      const { bridge } = setup(async () => jsonResponse({ ok: false, error: { message: 'boom' } }));
+      await expect(bridge.invoke('app.info', undefined)).rejects.toThrow('[internal] boom');
+    });
+
+    it('rejects a non-JSON 403 with [forbidden]', async () => {
+      const { bridge } = setup(async () => new Response('Forbidden', { status: 403 }));
+      await expect(bridge.invoke('app.info', undefined)).rejects.toThrow(/^\[forbidden\]/);
+    });
+
+    it('rejects other non-JSON failures with [unavailable] and the status', async () => {
+      const { bridge } = setup(async () => new Response('<html>Bad gateway</html>', { status: 502 }));
+      await expect(bridge.invoke('app.info', undefined)).rejects.toThrow('[unavailable] The oIDE server answered 502');
+    });
+
+    it('rejects with [unavailable] when the server cannot be reached', async () => {
+      const { bridge } = setup(async () => {
+        throw new TypeError('Failed to fetch');
+      });
+      await expect(bridge.invoke('app.info', undefined)).rejects.toThrow(/^\[unavailable\]/);
+    });
+
+    it('rejects an unknown command with not_implemented without calling the server', async () => {
+      const { bridge, fetchMock } = setup();
+      await expect(bridge.invoke('nope.nothing' as never, undefined as never)).rejects.toThrow('[not_implemented] Unknown command: nope.nothing');
+      await expect(bridge.invoke('toString' as never, undefined as never)).rejects.toThrow('[not_implemented]');
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it('opens a new tab with noopener after shell.openExternal succeeds', async () => {
+      const { bridge, fetchMock } = setup(async () => jsonResponse({ ok: true, value: { ok: true } }));
+      await bridge.invoke('shell.openExternal', { url: 'https://example.com/docs?a=1' });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(openSpy).toHaveBeenCalledTimes(1);
+      expect(openSpy).toHaveBeenCalledWith('https://example.com/docs?a=1', '_blank', 'noopener,noreferrer');
+    });
+
+    it('does not open a tab when shell.openExternal is refused', async () => {
+      const { bridge } = setup(async () => jsonResponse({ ok: false, error: { code: 'forbidden', message: 'no' } }));
+      await expect(bridge.invoke('shell.openExternal', { url: 'https://example.com/' })).rejects.toThrow('[forbidden]');
+      expect(openSpy).not.toHaveBeenCalled();
+    });
+
+    it('never opens a non-http(s) URL', async () => {
+      const { bridge } = setup(async () => jsonResponse({ ok: true, value: { ok: true } }));
+      await bridge.invoke('shell.openExternal', { url: 'javascript:alert(1)' });
+      await bridge.invoke('shell.openExternal', { url: 'file:///etc/passwd' });
+      expect(openSpy).not.toHaveBeenCalled();
+    });
+
+    it('app.newWindow opens this page in a tab and does not call the server', async () => {
+      const { bridge, fetchMock } = setup();
+      const result = await bridge.invoke('app.newWindow', {});
+      expect(result).toEqual({ ok: true });
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(openSpy).toHaveBeenCalledTimes(1);
+      expect(openSpy).toHaveBeenCalledWith(expect.stringMatching(/^http:\/\/localhost(:\d+)?\//), '_blank', 'noopener,noreferrer');
+    });
+  });
+
+  describe('events', () => {
+    it('delivers a message to the listener and stops after unsubscribe', () => {
+      const { bridge, es } = setup();
+      const seen: unknown[] = [];
+      const off = bridge.on('web.dialogClosed', (p) => seen.push(p));
+      es.message('web.dialogClosed', { id: 'abcdefgh' });
+      expect(seen).toEqual([{ id: 'abcdefgh' }]);
+      off();
+      es.message('web.dialogClosed', { id: 'ijklmnop' });
+      expect(seen).toHaveLength(1);
+    });
+
+    it('does not deliver events to listeners of another event', () => {
+      const { bridge, es } = setup();
+      const fn = vi.fn();
+      bridge.on('web.dialogClosed', fn);
+      es.message('web.openUrl', { url: 'https://example.com/' });
+      expect(fn).not.toHaveBeenCalled();
+    });
+
+    it('rejects an unknown event name', () => {
+      const { bridge } = setup();
+      expect(() => bridge.on('nope.nothing' as never, () => {})).toThrow('Unknown event');
+    });
+
+    it('ignores malformed and non-object messages and keeps a throwing listener from blocking others', () => {
+      const { bridge, es } = setup();
+      const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const good = vi.fn();
+      bridge.on('web.dialogClosed', () => {
+        throw new Error('listener bug');
+      });
+      bridge.on('web.dialogClosed', good);
+      es.fire('message', 'not json');
+      es.fire('message', '42');
+      es.fire('message', 'null');
+      es.fire('message', JSON.stringify({ payload: 1 }));
+      expect(good).not.toHaveBeenCalled();
+      es.message('web.dialogClosed', { id: 'abcdefgh' });
+      expect(good).toHaveBeenCalledWith({ id: 'abcdefgh' });
+      expect(err).toHaveBeenCalled();
+    });
+
+    it('opens a tab for web.openUrl and still delivers it to listeners', () => {
+      const { bridge, es } = setup();
+      const fn = vi.fn();
+      bridge.on('web.openUrl', fn);
+      es.message('web.openUrl', { url: 'https://example.com/login' });
+      expect(openSpy).toHaveBeenCalledWith('https://example.com/login', '_blank', 'noopener,noreferrer');
+      expect(fn).toHaveBeenCalledWith({ url: 'https://example.com/login' });
+    });
+
+    it('does not open a tab for a web.openUrl with a non-http URL or no URL', () => {
+      const { es } = setup();
+      es.message('web.openUrl', { url: 'javascript:alert(1)' });
+      es.message('web.openUrl', {});
+      es.message('web.openUrl', null);
+      expect(openSpy).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('reconnects', () => {
+    it('does not reload on the first hello or a repeated hello of the same instance', () => {
+      const { es, reload } = setup();
+      es.hello('one');
+      es.hello('one');
+      expect(reload).not.toHaveBeenCalled();
+    });
+
+    it('reloads when a hello comes from another server instance', () => {
+      const { es, reload } = setup();
+      es.hello('one');
+      es.hello('two');
+      expect(reload).toHaveBeenCalledTimes(1);
+    });
+
+    it('ignores a malformed hello', () => {
+      const { es, reload } = setup();
+      es.hello('one');
+      es.fire('hello', 'not json');
+      expect(reload).not.toHaveBeenCalled();
+    });
+
+    it('reloads when the stream returns after more than 4 s offline', () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date('2026-01-01T00:00:00Z'));
+      const { es, reload } = setup();
+      es.hello('one');
+      es.fire('error');
+      vi.advanceTimersByTime(4_001);
+      es.hello('one');
+      expect(reload).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not reload when the stream returns within 4 s', () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date('2026-01-01T00:00:00Z'));
+      const { es, reload } = setup();
+      es.hello('one');
+      es.fire('error');
+      vi.advanceTimersByTime(3_000);
+      es.hello('one');
+      expect(reload).not.toHaveBeenCalled();
+    });
+
+    it('measures the gap from the first error of an outage, and resets it after a hello', () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date('2026-01-01T00:00:00Z'));
+      const { es, reload } = setup();
+      es.hello('one');
+      es.fire('error');
+      vi.advanceTimersByTime(2_500);
+      es.fire('error'); // EventSource retries and fails again; the outage began at the first error
+      vi.advanceTimersByTime(2_500);
+      es.hello('one');
+      expect(reload).toHaveBeenCalledTimes(1);
+
+      reload.mockClear();
+      vi.advanceTimersByTime(60_000); // time online does not count as a gap
+      es.hello('one');
+      expect(reload).not.toHaveBeenCalled();
+    });
+  });
+});

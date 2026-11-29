@@ -180,8 +180,10 @@ export function isSameOrigin(req: IncomingMessage): boolean {
   try {
     const host = requestHost(req);
     const o = new URL(origin);
-    // Behind a proxy that drops the public port from Host, the host name must still match.
-    return o.host.toLowerCase() === host || o.hostname.toLowerCase() === host.replace(/:\d+$/, '');
+    // A Host with a port must match exactly; a Host without one (a proxy that drops the public port)
+    // must match the host name.
+    const hostHasPort = /:\d+$/.test(host);
+    return hostHasPort ? o.host.toLowerCase() === host : o.hostname.toLowerCase() === host;
   } catch {
     return false;
   }
