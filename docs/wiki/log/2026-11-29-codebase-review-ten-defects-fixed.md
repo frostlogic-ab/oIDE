@@ -5,7 +5,10 @@ host turned up these defects. Each one is fixed and has a regression test.
 
 1. **Supervisor**: Stop, Archive, Remove or Quit during a launch (for example while `.oide/setup` ran)
    still spawned the CLI and sent the goal, and left orphan processes outside Max running. The launch
-   is now abandoned. `pump()` also logs its failures instead of raising unhandled rejections.
+   is now abandoned: a launch token that Stop bumps, one launch per agent at a time, and no status
+   from a cancelled launch. Setup runs again on the next launch until it has succeeded, so Resume
+   after a failed or cancelled setup no longer skips it (in memory only, not across restarts).
+   `pump()` also logs its failures instead of raising unhandled rejections.
    See [agent-supervisor](../pages/agent-supervisor.md).
 2. **Keymap**: single keys typed inside a modal dialog reached the screen behind it, so Y in an image
    preview approved a hidden permission. See [desktop-shell](../pages/desktop-shell.md).
@@ -29,7 +32,6 @@ host turned up these defects. Each one is fixed and has a regression test.
 The audit also found these, which were left for later:
 - Restore treats every agent as started, because `sessionId` is always set. A never-started agent
   then resumes a session that does not exist.
-- Resume after a failed setup skips setup.
 - Permission prompts abandoned by the CLI stay pending.
 - `projects.trust` has no native confirmation.
 - CLI detection can race.

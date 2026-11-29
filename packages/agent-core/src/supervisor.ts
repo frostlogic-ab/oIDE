@@ -80,6 +80,8 @@ interface AgentRecord {
   launching: boolean;
   /** Bumped by every launch and every Stop: a launch whose token changed was cancelled. */
   launchToken: number;
+  /** Its new worktree's `.oide/setup` has not succeeded yet (it failed or was cancelled): the next launch runs it. */
+  setupPending?: boolean;
   /** True once a CLI session exists for this agent (later launches use --resume). */
   started: boolean;
   sessionId: string;
@@ -374,6 +376,9 @@ export class Supervisor {
         if (rec.worktree.branch) s.branch = rec.worktree.branch;
         if (rec.worktree.baseRef) s.baseRef = rec.worktree.baseRef;
         this.publishSummary(rec);
+        rec.setupPending = true;
+      }
+      if (rec.setupPending) {
         if (this.deps.worktrees.runSetup) {
           // The provider calls onStart only when there is a setup command to run (and the project is trusted).
           const setup = await this.deps.worktrees.runSetup({
@@ -386,13 +391,21 @@ export class Supervisor {
             },
             onOutput: (line) => this.emitDraft(rec, { type: 'stderr', text: `[setup] ${line}` }),
           });
-          if (this.launchAbandoned(rec, token)) return;
           if (!setup.ok) {
-            this.emitDraft(rec, { type: 'error', message: `Setup failed${setup.output ? `: ${setup.output.slice(-500)}` : ''}`, code: 'spawn' });
+            const message = `Setup failed${setup.output ? `: ${setup.output.slice(-500)}` : ''}`;
+            if (this.launchAbandoned(rec, token)) {
+              // Cancelled meanwhile: recorded in the transcript without touching the status (a `spawn`
+              // error would mark a resumed agent errored). The next launch runs setup again.
+              this.emitDraft(rec, { type: 'stderr', text: `[oide] ${message}` });
+              return;
+            }
+            this.emitDraft(rec, { type: 'error', message, code: 'spawn' });
             this.emitDraft(rec, { type: 'status', status: 'error' });
             return;
           }
         }
+        // Done once it succeeded, even if this launch was cancelled meanwhile.
+        rec.setupPending = false;
       }
       if (this.launchAbandoned(rec, token)) return;
       // Every launch: the broker writes fresh one-time launch nonces and returns the env the

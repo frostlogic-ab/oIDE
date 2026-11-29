@@ -80,7 +80,9 @@ Injected interfaces (`ports.ts`):
   undone, so nothing runs outside Max running (2026-11-29). Each launch carries a token that Stop
   bumps; a Resume pressed while the cancelled launch still unwinds waits in the queue until it ends
   (never two launches of one agent), and a worktree made for an agent archived or removed meanwhile
-  is removed again.
+  is removed again. A cancelled launch never sets the status. `.oide/setup` runs again on the next
+  launch until it has succeeded once (a failed or cancelled setup is not skipped by Resume; this
+  is kept in memory, so it does not survive an app restart).
 - The first launch uses `--session-id <uuid>` (generated at spawn, shown on the tile at once). Every later
   launch of the same agent uses `--resume <sessionId>` (stop → resume, crash → resume, mode fallback, restart).
 - Rate limit: status `rate-limited` with `rateLimitResetAt`; the supervisor never retries by itself.

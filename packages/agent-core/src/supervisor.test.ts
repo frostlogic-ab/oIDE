@@ -314,6 +314,39 @@ describe('Supervisor with fake-claude and the oIDE MCP server', () => {
     expect(h.events.filter((e) => e.agentId === a!.id && e.type === 'init')).toHaveLength(1);
   });
 
+  it('a setup that fails after Stop is recorded, and the next launch runs it again', async () => {
+    let release: () => void = () => {};
+    let setups = 0;
+    const h = await harness({
+      extraFlags: '--fake-scenario permission',
+      runSetup: async () => {
+        setups++;
+        if (setups > 1) return { ok: true };
+        await new Promise<void>((r) => (release = r));
+        return { ok: false, output: 'pnpm install failed' };
+      },
+    });
+    const [a] = await h.sup.spawn(spec());
+    await waitFor(() => setups === 1, 5000, 'setup running');
+    await h.sup.stop(a!.id);
+    await h.sup.resume(a!.id);
+    release();
+    await status(h, a!.id, 'needs-permission');
+    expect(setups).toBe(2);
+    expect(h.events.some((e) => e.agentId === a!.id && e.type === 'stderr' && e.text.includes('Setup failed: pnpm install failed'))).toBe(true);
+    expect(h.events.filter((e) => e.agentId === a!.id && e.type === 'init')).toHaveLength(1);
+  });
+
+  it('Resume after a failed setup runs setup again', async () => {
+    let setups = 0;
+    const h = await harness({ extraFlags: '--fake-scenario permission', runSetup: async () => (++setups === 1 ? { ok: false, output: 'boom' } : { ok: true }) });
+    const [a] = await h.sup.spawn(spec());
+    await status(h, a!.id, 'error');
+    await h.sup.resume(a!.id);
+    await status(h, a!.id, 'needs-permission');
+    expect(setups).toBe(2);
+  });
+
   it('a prompt still pending at quit is denied with reason "quit" and remembered on the summary', async () => {
     const h = await harness({ extraFlags: '--fake-scenario permission' });
     const [a] = await h.sup.spawn(spec());
