@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readdirSync, statSync, unlinkSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+import { DatabaseSync, type StatementSync } from 'node:sqlite';
 import { MIGRATIONS, type Migration } from './migrations.js';
 
 /**
@@ -163,4 +163,20 @@ export function toJson(v: unknown): string | null {
 export function fromJson<T = unknown>(s: unknown): T | undefined {
   if (typeof s !== 'string' || s === '') return undefined;
   return JSON.parse(s) as T;
+}
+
+const statements = new WeakMap<DatabaseSync, Map<string, StatementSync>>();
+
+/**
+ * A prepared statement for `sql`, compiled once per database and reused. `node:sqlite` has no
+ * statement cache of its own, and the hot writes (one event, one usage sample, one summary per
+ * agent event) used to compile their SQL on every call. Only for fixed SQL strings (or a small,
+ * bounded set of them); never for SQL built from values.
+ */
+export function cachedStatement(db: DatabaseSync, sql: string): StatementSync {
+  let byDb = statements.get(db);
+  if (!byDb) statements.set(db, (byDb = new Map()));
+  let st = byDb.get(sql);
+  if (!st) byDb.set(sql, (st = db.prepare(sql)));
+  return st;
 }

@@ -146,7 +146,12 @@ export class AgentsService {
     this.git = o.git;
     this.releaseFolder = undefined;
     const storeErrors = new StorageErrorReporter({ notify: (level, message) => o.ctx.emit('notify', { level, message }), log: o.ctx.log });
-    this.eventWriter = new BufferedWriter(({ e, raw }) => void o.store.events.append(e, safeJson(raw)), storeErrors);
+    // A raw line is the stdout line the event was parsed from, so valid JSON: stored as is. Only a
+    // `stderr` event can carry a non-JSON line (the parser turns those into stderr), kept as a string.
+    this.eventWriter = new BufferedWriter(
+      ({ e, raw }) => void (e.type === 'stderr' ? o.store.events.append(e, safeJson(raw)) : o.store.events.appendJson(e, raw)),
+      storeErrors,
+    );
     this.supervisor = new Supervisor({
       worktrees: this.worktreeProvider(),
       sink: this.eventSink(),
@@ -339,7 +344,7 @@ export class AgentsService {
       },
       saveSummary: (summary) => {
         if (!this.ensureRow(summary.id)) return;
-        o.store.agents.saveSummary(summary);
+        o.store.agents.writeSummary(summary);
       },
       removeAgent: (agentId) => {
         this.rows.delete(agentId);
