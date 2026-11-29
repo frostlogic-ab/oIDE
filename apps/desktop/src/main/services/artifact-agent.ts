@@ -1,4 +1,19 @@
-import type { AgentSpecInput, AgentSummary, ArtifactMeta, MessageAttachment, ModelSlot, ModelStrategy, PermissionMode, TelemetryEventName, TelemetryEventProps } from '@oide/protocol';
+import { isAbsolute, relative, sep } from 'node:path';
+import {
+  countBucket,
+  type AgentSpecInput,
+  type AgentStatus,
+  type AgentSummary,
+  type ArtifactMeta,
+  type ArtifactRepoState,
+  type CommitInfo,
+  type MessageAttachment,
+  type ModelSlot,
+  type ModelStrategy,
+  type PermissionMode,
+  type TelemetryEventName,
+  type TelemetryEventProps,
+} from '@oide/protocol';
 import { IpcError } from '../ipc/router.js';
 
 /**
@@ -7,7 +22,22 @@ import { IpcError } from '../ipc/router.js';
  * an empty scratch folder (`workIn: 'artifact-folder'`), and its contract (agent-core
  * `artifactContract`) has it read and change only that artifact through oIDE's MCP artifact tools,
  * so every change it makes is a numbered version the open view shows, compares and restores.
+ *
+ * Its changes to a repo artifact (`<repo>/.oide/artifacts/<slug>`) land in the project folder as
+ * uncommitted files. oIDE never commits them on its own: `commit` does it when the user asks (the
+ * agent's tile or panel), with only that folder in the commit.
  */
+
+/** The git calls `repoState` and `commit` need (the `@oide/git` functions, in the project folder). */
+export interface ArtifactRepoGit {
+  status(cwd: string, paths: readonly string[]): Promise<{ branch: string; detached: boolean; entries: Array<{ kind: string }> }>;
+  commit(cwd: string, opts: { message: string; files: string[]; agent?: string }): Promise<CommitInfo>;
+  /**
+   * Untracked files under `folder` (relative to `cwd`) that git ignores: `git add` would leave them out
+   * of the commit silently, so an artifact with any of them is not committable.
+   */
+  ignoredFiles?(cwd: string, folder: string): Promise<number>;
+}
 
 export interface ArtifactAgentDeps {
   metaOf(id: string): ArtifactMeta;
@@ -19,6 +49,25 @@ export interface ArtifactAgentDeps {
   /** What Spawn would use for this project: the default permission mode and model strategy. */
   defaults(projectId: string): Promise<{ mode: PermissionMode; strategy: ModelStrategy }>;
   track?: <K extends TelemetryEventName>(name: K, props: TelemetryEventProps<K>) => void;
+  /** Repo artifacts: where projects and artifacts are on disk, and git (absent: never committable). */
+  repo?: {
+    projectPath(projectId: string): string | undefined;
+    dirOf(id: string): string;
+    git: ArtifactRepoGit;
+    /** Run `fn` while no version of the artifact can be written (the store's per-artifact lock). */
+    lock?<T>(id: string, fn: () => Promise<T>): Promise<T>;
+    /** A commit landed in the project folder (`git.changed`, so Source control refreshes). */
+    changed?(projectId: string): void;
+  };
+}
+
+/** The agent is on a turn (or about to start one): its artifact may change under a commit. */
+const WORKING: ReadonlySet<AgentStatus> = new Set(['queued', 'starting', 'running', 'needs-permission']);
+
+/** The default message of an artifact commit: one line, from the title. */
+export function artifactCommitMessage(meta: Pick<ArtifactMeta, 'title'>): string {
+  const title = meta.title.replace(/\s+/g, ' ').trim().slice(0, 120);
+  return `Update the ${title} artifact`;
 }
 
 export interface StartArtifactAgentInput {
@@ -80,5 +129,81 @@ export class ArtifactAgentService {
     if (!agent) throw new IpcError('The artifact agent could not be started.', 'internal');
     this.d.track?.('artifact_agent_started', { kind: meta.kind, mode });
     return agent;
+  }
+
+  /** Whether the artifact sits in a git checkout and how many uncommitted files its folder has. */
+  async repoState(id: string): Promise<ArtifactRepoState> {
+    return (await this.locate(this.meta(id))).state;
+  }
+
+  /**
+   * Commit the artifact's folder, and only it, in its project folder (on the branch checked out
+   * there). `agentId` must be this artifact's agent; it adds that agent's `Oide-Agent` trailer.
+   */
+  async commit(input: { id: string; agentId?: string; message?: string }): Promise<{ commit: CommitInfo; state: ArtifactRepoState }> {
+    const meta = this.meta(input.id);
+    const agents = this.d.agents().filter((a) => a.artifactId === meta.id && !a.archived);
+    const agent = input.agentId ? agents.find((a) => a.id === input.agentId) : undefined;
+    if (input.agentId && !agent) throw new IpcError('That agent does not work on this artifact.', 'invalid_input');
+    const busy = agents.find((a) => WORKING.has(a.status));
+    if (busy) throw new IpcError(`${busy.title} is still working on this artifact. Commit once its turn ends.`, 'busy');
+    const repo = this.d.repo;
+    if (!repo) throw new IpcError('This artifact is not in a git repository.', 'conflict');
+    const message = (input.message ?? '').trim() || artifactCommitMessage(meta);
+    // Under the artifact's lock: a write by another agent or the user waits, so the commit never
+    // takes a half-written snapshot or the store's sync marker.
+    const run = async () => {
+      const where = await this.locate(meta);
+      if (!where.state.committable || !where.cwd || !where.path) throw new IpcError(where.state.reason ?? 'This artifact is not in a git repository.', 'conflict');
+      if (!where.state.changes) throw new IpcError(`${meta.title} has no uncommitted changes.`, 'conflict');
+      let commit: CommitInfo;
+      try {
+        commit = await repo.git.commit(where.cwd, { message, files: [where.path], ...(agent ? { agent: agent.title } : {}) });
+      } catch (err) {
+        throw new IpcError((err as Error).message, 'git_failed');
+      } finally {
+        if (meta.projectId) repo.changed?.(meta.projectId);
+      }
+      this.d.track?.('artifact_committed', { kind: meta.kind, files: countBucket(where.state.changes), with_agent: Boolean(agent) });
+      return { commit, state: (await this.locate(meta)).state };
+    };
+    return repo.lock ? repo.lock(meta.id, run) : run();
+  }
+
+  private meta(id: string): ArtifactMeta {
+    try {
+      return this.d.metaOf(id);
+    } catch {
+      throw new IpcError(`Unknown artifact ${id}`, 'not_found');
+    }
+  }
+
+  /** The project folder and the artifact's folder relative to it (a literal pathspec), with its state. */
+  private async locate(meta: ArtifactMeta): Promise<{ state: ArtifactRepoState; cwd?: string; path?: string }> {
+    const no = (reason: string) => ({ state: { committable: false, changes: 0, reason } });
+    if (meta.location !== 'repo') return no('This artifact is kept in oIDE, not in a repository, so there is nothing to commit.');
+    const repo = this.d.repo;
+    const cwd = meta.projectId && this.d.hasProject(meta.projectId) ? repo?.projectPath(meta.projectId) : undefined;
+    if (!repo || !cwd) return no("This artifact's project is no longer open in oIDE.");
+    let dir: string;
+    try {
+      dir = repo.dirOf(meta.id);
+    } catch {
+      return no('This artifact is no longer on disk.');
+    }
+    const rel = relative(cwd, dir);
+    if (!rel || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) return no("This artifact's folder is not inside its project folder.");
+    const path = rel.split(sep).join('/');
+    try {
+      // `git add` silently skips ignored files: a commit without them would point teammates at
+      // versions whose files are missing, so say so instead (the folder, or files in it, are ignored).
+      const ignored = (await repo.git.ignoredFiles?.(cwd, path)) ?? 0;
+      if (ignored) return no(`Git ignores ${ignored === 1 ? '1 file' : `${ignored} files`} in ${path} (see the project's .gitignore), so the artifact cannot be committed whole.`);
+      const st = await repo.git.status(cwd, [path]);
+      const changes = st.entries.filter((e) => e.kind !== 'ignored').length;
+      return { state: { committable: true, changes, folder: path, ...(st.detached || !st.branch ? {} : { branch: st.branch }) }, cwd, path };
+    } catch {
+      return no('The project folder is not a git repository.');
+    }
   }
 }

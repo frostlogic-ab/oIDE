@@ -68,6 +68,9 @@ describe('tile helpers', () => {
     expect(tileBodyKind(base)).toBe('rate-limited');
     expect(tileBodyKind({ ...base, status: 'error' })).toBe('error');
     expect(tileBodyKind({ ...base, status: 'queued' })).toBe('queued');
+    // An artifact agent's finished turn: open the artifact or commit it, no diff or PR.
+    expect(tileBodyKind({ ...base, status: 'ready-for-review', artifactId: 'art-1' })).toBe('artifact-review');
+    expect(tileBodyKind({ ...base, status: 'has-question', artifactId: 'art-1' })).toBe('question');
     expect(tileBodyKind({ ...base, status: 'needs-permission' })).toBe('activity'); // no request yet
     // A prompt cut off by quitting oIDE shows its note while the agent waits for the user.
     const cut = { ...base, interruptedPermission: { toolName: 'Bash', summary: 'Run npm i', at: 1 } };
@@ -86,6 +89,8 @@ describe('tile helpers', () => {
   it('branch label', () => {
     expect(branchLabel({ branch: 'oide/shell-layout' })).toBe('shell-layout');
     expect(branchLabel({})).toBe('project folder');
+    // An artifact agent works from a scratch folder on an artifact, never in the project folder.
+    expect(branchLabel({ artifactId: 'art-1', workIn: 'artifact-folder' })).toBe('artifact');
   });
 });
 

@@ -26,6 +26,17 @@ export interface FileTab {
    * history, language server or agents for it.
    */
   external?: true;
+  /**
+   * A preview tab (VS Code's italic tab): opened by a single click in the tree or a search result,
+   * it is replaced by the next file opened that way. Editing it, double-clicking it (or its tree
+   * row) or opening the file any other way keeps it open. At most one tab is a preview.
+   */
+  preview?: true;
+}
+
+/** How `openFile` opens: `preview` reuses the preview tab instead of adding one. */
+export interface OpenFileOptions {
+  preview?: boolean;
 }
 
 type PerRoot<T> = Record<string, Record<string, T>>;
@@ -146,13 +157,20 @@ interface FilesState {
   /** `load: false` for a deleted folder (git colours): its rows come from the changes, not the disk. */
   setExpanded(root: string, dir: string, open: boolean, load?: boolean): Promise<void>;
   expandMany(root: string, dirs: string[]): void;
-  openFile(projectId: string, root: string, path: string): void;
+  /**
+   * Open (or show) a file's tab. `preview` opens it in the preview tab (replacing the file shown
+   * there) unless it already has a tab; otherwise the tab is kept open (a preview one included).
+   */
+  openFile(projectId: string, root: string, path: string, opts?: OpenFileOptions): void;
   /** A file outside every project (`FileTab.external`); not added to the recent files. */
   openExternal(root: string, path: string): void;
   closeTab(id: string): void;
   /** Close several tabs at once. The active tab stays if it is kept, else the kept tab nearest its place. */
   closeTabs(ids: string[]): void;
+  /** Unsaved edits also keep a preview tab open. */
   setDirty(id: string, dirty: boolean): void;
+  /** Keep a preview tab open (double-click, Keep open). */
+  pinTab(id: string): void;
   setMdView(id: string, view: MarkdownView): void;
   /** Picking a layout also makes it the default for the next changed file. */
   setDiffView(id: string, view: DiffView): void;
@@ -194,6 +212,11 @@ interface FilesState {
 }
 
 export const tabId = (root: string, path: string) => `${root}::${path}`;
+
+function withoutPreview(t: FileTab): FileTab {
+  const { preview: _preview, ...rest } = t;
+  return rest;
+}
 
 const put = <T>(map: PerRoot<T>, root: string, key: string, value: T | undefined): PerRoot<T> => {
   const inner = { ...(map[root] ?? {}) };
@@ -266,12 +289,31 @@ export const useFiles = create<FilesState>()((set, get) => ({
     for (const d of dirs) void get().loadDir(root, d);
   },
 
-  openFile: (projectId, root, path) => {
+  openFile: (projectId, root, path, opts) => {
     const id = tabId(root, path);
-    const tabs = get().tabs.some((t) => t.id === id) ? get().tabs : [...get().tabs, { id, projectId, root, path }];
+    const preview = opts?.preview === true;
     const recent = [{ root, path }, ...get().recent.filter((r) => r.root !== root || r.path !== path)].slice(0, RECENT_MAX);
     saveRecent(recent);
-    set({ tabs, active: id, recent });
+    const current = get().tabs;
+    const existing = current.find((t) => t.id === id);
+    if (existing) {
+      // Already open: show it; any open but a preview one keeps it.
+      const tabs = !preview && existing.preview ? current.map((t) => (t.id === id ? withoutPreview(t) : t)) : current;
+      set({ tabs, active: id, recent });
+      return;
+    }
+    const tab: FileTab = preview ? { id, projectId, root, path, preview: true } : { id, projectId, root, path };
+    // The new preview takes the old preview's place (its per-tab state goes with it); a preview with
+    // unsaved edits is never dropped (setDirty keeps such a tab, this is a guard).
+    const old = preview ? current.find((t) => t.preview && !get().dirty[t.id]) : undefined;
+    if (old) {
+      get().closeTabs([old.id]);
+      const kept = get().tabs;
+      const at = Math.min(current.indexOf(old), kept.length);
+      set({ tabs: [...kept.slice(0, at), tab, ...kept.slice(at)], active: id, recent });
+      return;
+    }
+    set({ tabs: [...current, tab], active: id, recent });
   },
   openExternal: (root, path) => {
     const id = tabId(root, path);
@@ -296,6 +338,7 @@ export const useFiles = create<FilesState>()((set, get) => ({
     set({ tabs: next, active, dirty, mdView, diffView });
   },
   setDirty: (id, d) => {
+    if (d) get().pinTab(id);
     if (Boolean(get().dirty[id]) === d) return;
     const { [id]: _prev, ...rest } = get().dirty;
     set({ dirty: d ? { ...rest, [id]: true } : rest });
@@ -307,6 +350,9 @@ export const useFiles = create<FilesState>()((set, get) => ({
     const layout = view === 'off' ? get().diffLayout : view;
     if (layout !== get().diffLayout) saveDiffLayout(layout);
     if (get().diffView[id] !== view || layout !== get().diffLayout) set({ diffView: { ...get().diffView, [id]: view }, diffLayout: layout });
+  },
+  pinTab: (id) => {
+    if (get().tabs.some((t) => t.id === id && t.preview)) set({ tabs: get().tabs.map((t) => (t.id === id ? withoutPreview(t) : t)) });
   },
   setActive: (id) => set({ active: id }),
   markRevealed: (key) => set({ revealed: { ...get().revealed, [key]: true } }),
@@ -513,7 +559,7 @@ function moved(fromRoot: string, from: string, toRoot: string, to: string, toPro
     const path = remapPath(t.path, from, to);
     const id = tabId(toRoot, path);
     moves.push({ from: t.id, to: id });
-    return { id, projectId: toProject, root: toRoot, path };
+    return { id, projectId: toProject, root: toRoot, path, ...(t.preview ? { preview: true as const } : {}) };
   });
   const ids = new Map(moves.map((m) => [m.from, m.to]));
   const dirty = Object.fromEntries(Object.entries(s.dirty).map(([k, v]) => [ids.get(k) ?? k, v]));

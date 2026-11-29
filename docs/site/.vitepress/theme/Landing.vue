@@ -8,6 +8,7 @@ import { useData, withBase } from 'vitepress';
 const repo = 'https://github.com/frostlogic-ab/oIDE';
 const releases = `${repo}/releases/latest`;
 const productHunt = 'https://www.producthunt.com/products/oide';
+const discord = 'https://discord.gg/CNJC7vt9K5';
 // Direct links to the newest installer. release.yml uploads a copy of every installer without the
 // version in its name (oIDE-mac-arm64.dmg, oIDE-linux-x64.deb, ...) next to the versioned file, so
 // GitHub's /releases/latest/download/<name> redirect always serves the latest stable release.
@@ -120,9 +121,12 @@ const cards = computed(() => [
   },
 ]);
 
-const copied = ref<Os | null>(null);
+// The team server: docker-compose.yml in the repo, behind nginx basic auth (docs/wiki/pages/web-mode.md).
+const dockerCmd = 'docker compose up -d --build';
+
+const copied = ref<Os | 'docker' | null>(null);
 let copiedTimer: ReturnType<typeof setTimeout> | undefined;
-async function copy(key: Os, text: string) {
+async function copy(key: Os | 'docker', text: string) {
   try {
     await navigator.clipboard.writeText(text);
     copied.value = key;
@@ -144,6 +148,7 @@ const compare: { row: string; cells: [Cell, Cell, Cell, Cell] }[] = [
   { row: 'A marketplace of tools made for agents', cells: [y(), s('Editor extensions'), n(), n()] },
   { row: 'claude.ai designs, docs and whiteboards inside', cells: [y(), n(), n(), n()] },
   { row: 'Model routing per subagent task', cells: [y(), s('One model picker'), s('One model picker'), s('Flags and config')] },
+  { row: "Self-host for a team, with each teammate's Claude plan", cells: [y('Yes, in Docker'), s('Hosted team plans'), n(), s('A shared server, by hand')] },
   { row: 'Free and open source', cells: [y('Yes, MIT'), n('Mostly not'), s('Some'), y()] },
 ];
 
@@ -158,7 +163,11 @@ const faq = [
   },
   {
     q: 'Can I use more than one Claude subscription?',
-    a: 'Yes. oIDE can use several Claude subscriptions at the same time. When you spawn an agent, you choose which subscription it runs on, and its usage counts against that one.',
+    a: "Yes. oIDE can use several Claude subscriptions at the same time. When you spawn an agent, you choose which subscription it runs on, and its usage counts against that one. Max running counts per account too, so agents on one plan never wait for another plan's slots.",
+  },
+  {
+    q: 'Can my team share one oIDE?',
+    a: "Yes. Run oIDE with Docker Compose on a server and your team opens it in the browser, behind a password. Everyone works in the same IDE, with the same agent wall, boards and artifacts. Each teammate adds their own Claude Code account and signs in through Anthropic's own flow, and when you spawn an agent you choose which account it runs on.",
   },
   {
     q: 'Do I need an Anthropic API key?',
@@ -195,6 +204,22 @@ const board = [
   { id: 150, title: 'Refunds fail for zero-amount invoices', from: 'From issue #212 · an agent is writing it up', st: '', status: 'Needs a spec' },
 ];
 
+// The accounts drawing in Teams (drawn in CSS, not a screenshot).
+const accounts = [
+  { id: 'AK', name: "Ana's Max plan", from: 'billing-api, web-app · added by Ana', st: 'go', status: '4 agents', use: '38% used' },
+  { id: 'BO', name: "Ben's Max plan", from: 'web-app · added by Ben', st: 'go', status: '3 agents', use: '61% used' },
+  { id: 'CL', name: "Chen's Pro plan", from: 'docs-site · added by Chen', st: 'hold', status: 'Near limit', use: '92% used' },
+  { id: 'DR', name: "Dana's Max plan", from: 'billing-api · added by Dana', st: 'review', status: '2 agents', use: '14% used', next: true },
+];
+
+// The image tools drawing in Files (drawn in CSS, not a screenshot).
+const imageTools = [
+  { id: '01', name: 'Crop', note: 'Drag on the image · Free, 1:1, 4:3, 3:2, 16:9, 9:16', st: '', value: '16:9' },
+  { id: '02', name: 'Resize', note: 'Width and height, keep the aspect ratio', st: '', value: '50%' },
+  { id: '03', name: 'Format', note: 'PNG, JPEG, WebP or ICO', st: '', value: 'WebP · 80%' },
+  { id: '04', name: 'Optimize for web', note: 'WebP at 80%, at most 1920 px on the long side', st: 'go', value: '1.8 MB → 212 KB', act: 'Apply', next: true },
+];
+
 const img = (name: string) => withBase(`/shots/${name}`);
 </script>
 
@@ -208,6 +233,7 @@ const img = (name: string) => withBase(`/shots/${name}`);
         <nav class="nav-links" aria-label="Main">
           <a href="#plan">Features</a>
           <a href="#extend">Extensions</a>
+          <a href="#team">Teams</a>
           <a href="#how">How it works</a>
           <a href="#compare">Compare</a>
           <a :href="withBase('/guide/getting-started')">Docs</a>
@@ -215,6 +241,10 @@ const img = (name: string) => withBase(`/shots/${name}`);
         <a class="nav-gh" :href="repo">
           <svg class="ic solid" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z" /></svg>
           <span>GitHub</span>
+        </a>
+        <a class="nav-gh nav-dc" :href="discord" target="_blank" rel="noopener noreferrer">
+          <svg class="ic solid" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.317 4.3698a19.7913 19.7913 0 00-4.8851-1.5152.0741.0741 0 00-.0785.0371c-.211.3753-.4447.8648-.6083 1.2495-1.8447-.2762-3.68-.2762-5.4868 0-.1636-.3933-.4058-.8742-.6177-1.2495a.077.077 0 00-.0785-.037 19.7363 19.7363 0 00-4.8852 1.515.0699.0699 0 00-.0321.0277C.5334 9.0458-.319 13.5799.0992 18.0578a.0824.0824 0 00.0312.0561c2.0528 1.5076 4.0413 2.4228 5.9929 3.0294a.0777.0777 0 00.0842-.0276c.4616-.6304.8731-1.2952 1.226-1.9942a.076.076 0 00-.0416-.1057c-.6528-.2476-1.2743-.5495-1.8722-.8923a.077.077 0 01-.0076-.1277c.1258-.0943.2517-.1923.3718-.2914a.0743.0743 0 01.0776-.0105c3.9278 1.7933 8.18 1.7933 12.0614 0a.0739.0739 0 01.0785.0095c.1202.099.246.1981.3728.2924a.077.077 0 01-.0066.1276 12.2986 12.2986 0 01-1.873.8914.0766.0766 0 00-.0407.1067c.3604.698.7719 1.3628 1.225 1.9932a.076.076 0 00.0842.0286c1.961-.6067 3.9495-1.5219 6.0023-3.0294a.077.077 0 00.0313-.0552c.5004-5.177-.8382-9.6739-3.5485-13.6604a.061.061 0 00-.0312-.0286zM8.02 15.3312c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9555-2.4189 2.157-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.9555 2.4189-2.1569 2.4189zm7.9748 0c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9554-2.4189 2.1569-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.946 2.4189-2.1568 2.4189Z" /></svg>
+          <span>Discord</span>
         </a>
         <button class="theme-toggle" type="button" aria-label="Switch between dark and light theme" @click="isDark = !isDark">
           <svg class="ic on-dark" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" /></svg>
@@ -229,6 +259,7 @@ const img = (name: string) => withBase(`/shots/${name}`);
           </button>
           <div v-if="menu === 'nav'" class="dl-menu">
             <a v-for="p in platforms" :key="p.os" :href="`#dl-${p.os}`" @click="menu = null">{{ p.label }} <small>{{ p.note }}</small></a>
+            <a href="#dl-docker" @click="menu = null">Docker <small>Self-host for a team</small></a>
             <a class="all" :href="releases">All downloads on GitHub Releases</a>
           </div>
         </div>
@@ -243,9 +274,9 @@ const img = (name: string) => withBase(`/shots/${name}`);
           <h1><span>Your agents</span> <span>work here.</span> <span class="punch">So do you.</span></h1>
           <div class="hero-row">
             <p class="lede">
-              oIDE is a Developer Cowork: one desktop workspace for you and a team of coding agents. Plan on shared boards,
+              oIDE is a Developer Cowork: one workspace for you and a team of coding agents. Plan on shared boards,
               designs and docs, run many Claude Code sessions side by side across all your repos, and review every change,
-              <b>on the Claude plan you already have</b>.
+              <b>on the Claude plan you already have</b>. Run it on your desktop, or in Docker on a server your whole team shares.
             </p>
             <div class="cta">
               <div class="cta-btns">
@@ -258,12 +289,13 @@ const img = (name: string) => withBase(`/shots/${name}`);
                   </button>
                   <div v-if="menu === 'hero'" class="dl-menu">
                     <a v-for="p in platforms" :key="p.os" :href="`#dl-${p.os}`" @click="menu = null">{{ p.label }} <small>{{ p.note }}</small></a>
+                    <a href="#dl-docker" @click="menu = null">Docker <small>Self-host for a team</small></a>
                     <a class="all" :href="releases">All downloads on GitHub Releases</a>
                   </div>
                 </div>
                 <a class="btn btn-ghost btn-lg" :href="repo">Star on GitHub</a>
               </div>
-              <small>Free, MIT licensed. {{ alsoFor }}</small>
+              <small>Free, MIT licensed. {{ alsoFor }} <a href="#dl-docker">Self-host with Docker</a>.</small>
               <div class="ph-badge">
                 <a :href="productHunt" target="_blank" rel="noopener noreferrer"><img class="on-dark" :src="withBase('/product-hunt-dark.svg')" width="250" height="54" alt="oIDE on Product Hunt" /><img class="on-light" :src="withBase('/product-hunt-light.svg')" width="250" height="54" alt="oIDE on Product Hunt" /></a>
               </div>
@@ -274,7 +306,7 @@ const img = (name: string) => withBase(`/shots/${name}`);
             <li><i class="pin" aria-hidden="true">1</i><b>Many sessions, one window</b><span>Agents from all your repos on one wall, each working in its own git worktree.</span></li>
             <li><i class="pin" aria-hidden="true">2</i><b>Artifacts you both work in</b><span>Boards, designs, docs and whiteboards that you and your agents read and write.</span></li>
             <li><i class="pin" aria-hidden="true">3</i><b>A marketplace of agent tools</b><span>Extensions give agents new abilities. Any MCP server works too, listed or not.</span></li>
-            <li><i class="pin" aria-hidden="true">4</i><b>Runs on your Claude plan</b><span>oIDE drives your own signed-in <span class="mono">claude</span> CLI. Have more than one subscription? Pick one per agent. It never sees your credentials.</span></li>
+            <li><i class="pin" aria-hidden="true">4</i><b>Runs on your Claude plans</b><span>oIDE drives your own signed-in <span class="mono">claude</span> CLI and never sees your credentials. Pick a subscription per agent, on your desktop or on a server your team shares.</span></li>
           </ol>
         </div>
 
@@ -407,7 +439,7 @@ const img = (name: string) => withBase(`/shots/${name}`);
                 <li>Every Claude Code permission mode, from Manual to Bypass. Auto is the default.</li>
                 <li>Cheap, Balanced or Quality decides which model leads and which ones do the subagent work.</li>
                 <li>Run the same goal as several parallel attempts and keep the best one.</li>
-                <li>Signed in to more than one Claude subscription? Choose which one this agent runs on.</li>
+                <li>Signed in to more than one Claude subscription? Choose which one this agent runs on. Max running counts per account, so a busy plan never holds up the others.</li>
               </ul>
             </div>
             <figure class="fig">
@@ -432,6 +464,32 @@ const img = (name: string) => withBase(`/shots/${name}`);
               <figcaption><b>Focus view.</b> The lead agent's transcript on the left, its three subagents on the right.</figcaption>
             </figure>
           </article>
+
+          <article class="feat split rev">
+            <div class="feat-copy">
+              <span class="label go"><i></i>Files · new</span>
+              <h3><span class="s">Open any file.</span> <span class="s">Fix an image on the spot.</span></h3>
+              <p>Images and SVGs open as a preview, with tools to crop, resize, convert and optimize them before an agent ships them. Files from outside your projects open too, straight from your file manager.</p>
+              <ul class="ticks">
+                <li>Crop to a ratio, resize, convert to PNG, JPEG, WebP or ICO, or optimize for the web. Save a copy or replace the original.</li>
+                <li>An SVG shows its source beside the live image as you edit it.</li>
+                <li>On Windows the installer can make oIDE the default editor for .js, .ts, .html, .css and .md files. It is off unless you tick it.</li>
+              </ul>
+            </div>
+            <figure class="fig">
+              <div class="shot mock" role="img" aria-label="Drawing of the Edit image panel in oIDE's Files view for hero.png in web-app, 2400 by 1600 pixels and 1.8 MB. Four tools are listed: Crop set to 16:9, Resize set to 50 percent, Format set to WebP at 80 percent, and Optimize for web, which makes the file 212 KB, with an Apply button.">
+                <div class="mock-bar"><b>Edit image</b><span class="proj">web-app/public/hero.png</span><span class="mock-pm"><i></i>2400 × 1600 · 1.8 MB</span></div>
+                <ul class="mock-rows">
+                  <li v-for="t in imageTools" :key="t.id" :class="{ next: t.next }">
+                    <span class="id">{{ t.id }}</span>
+                    <div class="what"><b>{{ t.name }}</b><small>{{ t.note }}</small></div>
+                    <div class="do"><span class="st" :class="t.st"><i></i>{{ t.value }}</span><span v-if="t.act" class="act primary">{{ t.act }}</span></div>
+                  </li>
+                </ul>
+              </div>
+              <figcaption><b>Image tools.</b> The result line shows the new size and weight before you save.</figcaption>
+            </figure>
+          </article>
         </div>
       </section>
 
@@ -450,6 +508,9 @@ const img = (name: string) => withBase(`/shots/${name}`);
               <h3>Every project, every worktree, one screen</h3>
               <div class="feat-body">
                 <p>See what each agent changed, which branches are behind, and what is ready for review. oIDE warns you when two agents edit the same file, before it turns into a merge conflict.</p>
+                <ul class="ticks">
+                  <li>Main ahead of origin and behind it? Pull asks whether to rebase or merge, then pushes. A conflict changes nothing, and an agent can combine both sides in its own worktree.</li>
+                </ul>
               </div>
             </div>
             <figure class="fig">
@@ -531,6 +592,49 @@ const img = (name: string) => withBase(`/shots/${name}`);
         </div>
       </section>
 
+      <!-- TEAMS: oIDE on a server, each teammate on their own Claude plan -->
+      <section class="sec" id="team">
+        <div class="wrap">
+          <div class="sec-head">
+            <span class="label go"><i></i>Teams · new</span>
+            <h2><span class="s">Run it on a server.</span> <span class="s">Work in it together.</span></h2>
+            <p>oIDE now runs in a web browser too. Start it with Docker Compose on a server you control, and your team opens the same oIDE in the browser, behind a password, with each teammate's Claude subscription side by side.</p>
+          </div>
+
+          <article class="feat split">
+            <div class="feat-copy">
+              <span class="label"><i></i>Team server</span>
+              <h3>One IDE for the whole team</h3>
+              <p>Docker Compose starts oIDE behind nginx with a password (HTTP basic auth), and everyone opens it in their browser. The agent wall, the boards, the artifacts and the reviews are shared, so you see each other's agents and can pick up where a teammate left off.</p>
+              <ul class="ticks">
+                <li>Each teammate adds their own Claude Code account and signs in from a terminal inside oIDE, through Anthropic's own flow.</li>
+                <li>Choose which account each agent runs on. Max running counts per account, and the status bar shows how much of each plan is used.</li>
+                <li>Code, sessions and sign-ins stay in Docker volumes on your server. Put HTTPS in front of it before you open it to the internet.</li>
+              </ul>
+              <span class="cmd-label">In a clone of the oIDE repo, after you copy .env.example to .env</span>
+              <div class="cmd">
+                <code>{{ dockerCmd }}</code>
+                <button type="button" aria-label="Copy the Docker Compose command" @click="copy('docker', dockerCmd)">{{ copied === 'docker' ? 'Copied' : 'Copy' }}</button>
+              </div>
+              <p class="os-req"><a :href="withBase('/guide/run-on-a-server')">Run oIDE on a server</a>: settings, sign-in and security.</p>
+            </div>
+            <figure class="fig">
+              <div class="shot mock" role="img" aria-label="Drawing of the Claude Code accounts on an oIDE server at oide.acme.dev, with nine agents running. Four teammates' accounts are listed, each with its owner, the projects and number of agents that run on it, and how much of its weekly usage is used. One plan is near its limit.">
+                <div class="mock-bar"><b>Accounts</b><span class="proj">oide.acme.dev</span><span class="mock-pm"><i></i>4 accounts · 9 agents running</span></div>
+                <ul class="mock-rows">
+                  <li v-for="a in accounts" :key="a.id" :class="{ next: a.next }">
+                    <span class="id">{{ a.id }}</span>
+                    <div class="what"><b>{{ a.name }}</b><small>{{ a.from }}</small></div>
+                    <div class="do"><span class="st" :class="a.st"><i></i>{{ a.status }}</span><span class="use">{{ a.use }}</span></div>
+                  </li>
+                </ul>
+              </div>
+              <figcaption><b>Accounts.</b> Every agent runs on the account you pick for it, and its usage counts against that plan.</figcaption>
+            </figure>
+          </article>
+        </div>
+      </section>
+
       <!-- HOW IT WORKS -->
       <section class="sec" id="how">
         <div class="wrap">
@@ -554,7 +658,7 @@ const img = (name: string) => withBase(`/shots/${name}`);
           <ul class="facts">
             <li><b>oIDE never holds your credentials</b><span>You sign in through Anthropic's own flow in the CLI. oIDE does not read, store or send tokens.</span></li>
             <li><b>The same rules as your terminal</b><span>Permissions, hooks and project settings are Claude Code's own. oIDE only shows the prompts.</span></li>
-            <li><b>Local first</b><span>Sessions, history and settings live on your machine and in each project's <span class="mono">.oide/</span> folder.</span></li>
+            <li><b>Local first, or self-hosted</b><span>Sessions, history and settings live on your machine, or on your own server when you run oIDE in Docker, and in each project's <span class="mono">.oide/</span> folder.</span></li>
           </ul>
         </div>
       </section>
@@ -595,8 +699,8 @@ const img = (name: string) => withBase(`/shots/${name}`);
         <div class="wrap">
           <div class="sec-head">
             <span class="label go"><i></i>Download · preview</span>
-            <h2>Get oIDE for your desktop</h2>
-            <p>The same app on all three platforms. It checks for updates and asks before it installs one.</p>
+            <h2>Get oIDE for your desktop or your server</h2>
+            <p>The same app on all three platforms, plus a Docker Compose setup that serves it to a browser, for teams. The desktop app checks for updates and asks before it installs one.</p>
           </div>
           <div class="os-grid">
             <div v-for="c in cards" :id="c.id" :key="c.id" class="os" :class="{ 'yours-os': os === c.os }">
@@ -609,6 +713,20 @@ const img = (name: string) => withBase(`/shots/${name}`);
                 <button type="button" :aria-label="`Copy the ${c.title} checksum command`" @click="copy(c.os, c.cmd)">{{ copied === c.os ? 'Copied' : 'Copy' }}</button>
               </div>
               <p class="os-req">{{ c.req }}</p>
+            </div>
+          </div>
+          <div id="dl-docker" class="selfhost">
+            <div class="selfhost-copy">
+              <div class="os-top"><h3>Docker</h3><span class="os-flag">For teams · new</span></div>
+              <p>Run oIDE on a server and open it in the browser, behind a password. Your team shares one IDE, each teammate on their own Claude subscription.</p>
+            </div>
+            <div class="selfhost-cmd">
+              <span class="cmd-label">In a clone of the oIDE repo, after you copy .env.example to .env</span>
+              <div class="cmd">
+                <code>{{ dockerCmd }}</code>
+                <button type="button" aria-label="Copy the Docker Compose command" @click="copy('docker', dockerCmd)">{{ copied === 'docker' ? 'Copied' : 'Copy' }}</button>
+              </div>
+              <p class="os-req">Docker Compose 2.17 or newer. Set a password in <span class="mono">.env</span>, then open port 8080. Notifications and auto-update stay in the desktop app. <a :href="withBase('/guide/run-on-a-server')">Run oIDE on a server</a></p>
             </div>
           </div>
           <p class="need">
@@ -624,12 +742,13 @@ const img = (name: string) => withBase(`/shots/${name}`);
           <div class="sec-head">
             <span class="label"><i></i>Open source</span>
             <h2>Built in the open, extended by anyone</h2>
-            <p>oIDE is MIT licensed. The app, the marketplace index and every first-party extension live on GitHub.</p>
+            <p>oIDE is MIT licensed. The app, the marketplace index and every first-party extension live on GitHub, and the community meets on Discord.</p>
           </div>
-          <div class="doors">
+          <div class="doors four">
             <a :href="withBase('/guide/getting-started')"><b>Read the docs</b><span>Getting started, keyboard shortcuts, settings, and how agents, worktrees and permissions fit together.</span><code>Guide →</code></a>
             <a :href="withBase('/extensions/')"><b>Write an extension</b><span>Package an MCP server or a view, declare its tools and what they are allowed to do, and publish it.</span><code>Extension author guide →</code></a>
             <a :href="withBase('/contributing')"><b>Contribute</b><span>Pick up a good first issue, propose a feature, or share the techniques that make your agents better.</span><code>Contributing →</code></a>
+            <a :href="discord" target="_blank" rel="noopener noreferrer"><b>Join the Discord</b><span>Ask questions, show what your agents built, and talk with the people who make oIDE.</span><code>discord.gg/CNJC7vt9K5 →</code></a>
           </div>
         </div>
       </section>
@@ -658,6 +777,7 @@ const img = (name: string) => withBase(`/shots/${name}`);
             </button>
             <div v-if="menu === 'close'" class="dl-menu up">
               <a v-for="p in platforms" :key="p.os" :href="`#dl-${p.os}`" @click="menu = null">{{ p.label }} <small>{{ p.note }}</small></a>
+              <a href="#dl-docker" @click="menu = null">Docker <small>Self-host for a team</small></a>
             </div>
           </div>
         </div>
@@ -669,7 +789,7 @@ const img = (name: string) => withBase(`/shots/${name}`);
         <div class="foot">
           <div>
             <a class="brand" :href="withBase('/')"><img class="on-dark" :src="withBase('/logo-mark.svg')" width="24" height="24" alt="" /><img class="on-light" :src="withBase('/logo-mark-light.svg')" width="24" height="24" alt="" />oIDE</a>
-            <p>The open-source Developer Cowork: one desktop workspace for you and your coding agents.</p>
+            <p>The open-source Developer Cowork: one workspace for you, your team and your coding agents.</p>
           </div>
           <div>
             <h4>Product</h4>
@@ -677,6 +797,7 @@ const img = (name: string) => withBase(`/shots/${name}`);
               <li><a href="#plan">Features</a></li>
               <li><a href="#direct">The agent wall</a></li>
               <li><a href="#extend">Extensions</a></li>
+              <li><a href="#team">Teams</a></li>
               <li><a href="#download">Download</a></li>
               <li><a :href="`${repo}/releases`">Release notes</a></li>
             </ul>
@@ -687,12 +808,14 @@ const img = (name: string) => withBase(`/shots/${name}`);
               <li><a :href="withBase('/guide/getting-started')">Getting started</a></li>
               <li><a :href="withBase('/guide/using-oide#keyboard')">Keyboard shortcuts</a></li>
               <li><a :href="withBase('/extensions/')">Writing extensions</a></li>
+              <li><a :href="withBase('/guide/run-on-a-server')">Run on a server</a></li>
               <li><a :href="`${repo}/blob/main/docs/wiki/index.md`">Architecture wiki</a></li>
             </ul>
           </div>
           <div>
             <h4>Community</h4>
             <ul>
+              <li><a :href="discord" target="_blank" rel="noopener noreferrer">Discord</a></li>
               <li><a :href="repo">GitHub</a></li>
               <li><a :href="`${repo}/discussions`">Discussions</a></li>
               <li><a :href="`${repo}/issues`">Issues</a></li>

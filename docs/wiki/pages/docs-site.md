@@ -19,7 +19,7 @@ told as the loop Plan, Direct, Review. Keep new copy in that frame.
 | `docs/site/index.md` | Only frontmatter: `layout: landing`, title and description. The copy lives in `Landing.vue`. |
 | `.vitepress/theme/index.ts` | Extends the default theme, swaps in `Layout.vue`, imports the self-hosted fonts and `custom.css`. |
 | `.vitepress/theme/Layout.vue` | `layout: landing` gets `Landing.vue`; every other page gets `DefaultTheme.Layout`, with the brand lockup in its `nav-bar-title-after` slot (`siteTitle: false` in `config.ts`). |
-| `.vitepress/theme/Landing.vue` | The home page from the design: nav, hero with the four numbered claims pinned on the wall screenshot and the Product Hunt badge, the Developer Cowork loop (Plan, Direct, Review doors), Plan (artifacts and the board), Direct, Review, Extend, How it works, Compare, Download, Open source, FAQ, close, footer. |
+| `.vitepress/theme/Landing.vue` | The home page from the design: nav, hero with the four numbered claims pinned on the wall screenshot and the Product Hunt badge, the Developer Cowork loop (Plan, Direct, Review doors), Plan (artifacts and the board), Direct (with Files), Review, Extend, Teams, How it works, Compare, Download (with the Docker card), Open source, FAQ, close, footer. |
 | `.vitepress/theme/site.css` | The design's `site.css`, loaded as `<style scoped>` by `Landing.vue` so its generic class names (`.link`, `.btn`, `.wrap`) cannot reach VitePress's own components. |
 | `.vitepress/theme/custom.css` | Global: VitePress variables restyled to the design's tokens for doc pages, Archivo headings, the home page's light tokens and the `on-dark` / `on-light` switch. |
 | `docs/site/public/shots/` | The design's screenshots (wall, tiles, spawn, focus, source control, review, marketplace, add custom, artifacts, models, status bar). |
@@ -33,9 +33,23 @@ told as the loop Plan, Direct, Review. Keep new copy in that frame.
 - **Several Claude subscriptions.** The hero claim, the Spawn ticks, the How it works node, the
   "You also need Claude Code" note and the FAQ say an agent can run on any of the user's signed-in
   subscriptions (see the accounts service in `apps/desktop/src/main/services/accounts.ts`).
+- **Teams on a server** (artifact version 16). A Teams section (`#team`, in the nav), a Docker
+  card under the desktop downloads (`#dl-docker`, also in every download menu), a compare row and a
+  FAQ entry present [web mode](web-mode.md): Docker Compose behind nginx basic auth, one shared oIDE
+  in the browser, each teammate on their own Claude Code account ([claude-accounts](claude-accounts.md)).
+  The copy command is `docker compose up -d --build` in a clone (no published image), and the copy
+  never says oIDE pools or picks plans by itself. The accounts picture is a CSS drawing (`accounts`).
+  The guide page `guide/run-on-a-server.md` holds the details.
+- **Files, Source control and Max running.** Direct ends with a "Files · new" article on the image
+  tools and files opened from outside projects ([screen-files](screen-files.md),
+  [file-associations](file-associations.md)), drawn in CSS (`imageTools`). Source control has a tick
+  for rebase or merge on a diverged main; the Spawn tick and the subscriptions FAQ say Max running
+  counts per account (ADR 0024).
+- **Discord.** The community invite (`discord` in `Landing.vue`) is in the nav (icon only under
+  1100px), a fourth Open source door (`.doors.four`) and the footer.
 - **Product Hunt badge is self-hosted** (`public/product-hunt-dark.svg`, `product-hunt-light.svg`).
-  The design embeds Product Hunt's live badge image from `api.producthunt.com`, which would be the
-  site's only third-party request and leaks each visitor's IP to Product Hunt. The local copies are
+  The design embeds Product Hunt's live badge image from `api.producthunt.com`, which would leak
+  each visitor's IP to Product Hunt. The local copies are
   Product Hunt's own "Find us on" badge with the live vote count removed, so it cannot go stale.
   The link to the Product Hunt page stays.
 - **Logo.** The app's own mark (`public/logo-mark.svg`, `logo-mark-light.svg`, from
@@ -48,7 +62,15 @@ told as the loop Plan, Direct, Review. Keep new copy in that frame.
   hidden with CSS, so the server render and the client always match.
 - **Fonts are self-hosted** (`@fontsource-variable/archivo` with the width axis,
   `@fontsource-variable/jetbrains-mono`; Inter ships with VitePress). The site loads nothing from
-  third-party hosts, in line with the [telemetry](telemetry.md) stance; the site has no analytics.
+  third-party hosts, in line with the [telemetry](telemetry.md) stance. The one exception is the
+  maintainers' own Umami (below).
+- **Website analytics.** `.vitepress/config.ts` adds Umami's `script.js` (page views; it follows
+  VitePress's client-side navigation through `history.pushState`) and `recorder.js` (session
+  replay) from `data.frostlogic.se` to every page's `<head>`, website id
+  `1c1217fb-e061-4b5c-a9c1-cd9b84b1cc1c`. That is a separate Umami website from the desktop app's
+  telemetry (`OFFICIAL_UMAMI_WEBSITE_ID`), so site visitors and app installs are never joined. The
+  app's rules (opt-in, main process only, no session recording) are about the app; the site's
+  analytics are disclosed in `PRIVACY.md` and the user guide's privacy page.
 - **Links**: `repo` in `Landing.vue` and `.vitepress/config.ts` is `https://github.com/frostlogic-ab/oIDE`;
   every repository, issue, discussion and download link is built from it. Base path `/oIDE/`.
   Releases there are published by the [release pipeline](release-pipeline.md).

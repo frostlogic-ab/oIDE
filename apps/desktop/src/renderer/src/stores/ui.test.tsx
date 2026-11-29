@@ -102,3 +102,14 @@ describe('needs-permission toasts only when the prompt is not on screen', () => 
     expect(promptOnScreen('a1', { route: { screen: 'review', params: { agentId: 'a1' } }, scope: 'all' })).toBe(false);
   });
 });
+
+describe('ready-for-review toasts of artifact agents', () => {
+  it('artifactReportOnScreen: only the open view of that artifact shows the report already', async () => {
+    const { artifactReportOnScreen } = await import('./ui');
+    expect(artifactReportOnScreen('art-1', { route: { screen: 'artifacts', params: { artifactId: 'art-1' } } })).toBe(true);
+    expect(artifactReportOnScreen('art-1', { route: { screen: 'artifacts', params: { artifactId: 'art-2' } } })).toBe(false);
+    expect(artifactReportOnScreen('art-1', { route: { screen: 'wall', params: {} } })).toBe(false);
+    // Not an artifact agent: its toast always shows.
+    expect(artifactReportOnScreen(undefined, { route: { screen: 'artifacts', params: {} } })).toBe(false);
+  });
+});

@@ -167,6 +167,35 @@ describe('AgentReducer', () => {
     expect(s.status).toBe('has-question');
   });
 
+  it('an artifact agent that reports back (it never submits) is ready for review; a question stays a question', () => {
+    const r = new AgentReducer({ ...fresh(), artifactId: 'art-1', workIn: 'artifact-folder' });
+    const statuses: string[] = [];
+    const apply = (d: AgentEventDraft) => {
+      r.apply(ev(d));
+      if (statuses.at(-1) !== r.summary.status) statuses.push(r.summary.status);
+    };
+    apply({ type: 'status', status: 'running' });
+    apply({ type: 'assistant-text', text: 'Added the team server and the Discord link to every page.' });
+    apply({ type: 'result', subtype: 'success', isError: false, text: 'Added the team server and the Discord link to every page.' });
+    expect(r.summary.status).toBe('ready-for-review');
+    expect(r.reviewStands).toBe(true);
+    apply({ type: 'status', status: 'running' });
+    expect(r.reviewStands).toBe(false);
+    apply({ type: 'result', subtype: 'success', isError: false, text: 'Should the Discord link open in a new tab?' });
+    expect(statuses).toEqual(['running', 'ready-for-review', 'running', 'has-question']);
+    expect(r.reviewStands).toBe(false);
+    // A failed turn is not work to review.
+    apply({ type: 'status', status: 'running' });
+    apply({ type: 'result', subtype: 'error_during_execution', isError: true, text: 'Interrupted' });
+    expect(r.summary.status).toBe('has-question');
+  });
+
+  it('a restored artifact agent that was ready for review still stands (resume goes back to it)', () => {
+    const r = new AgentReducer({ ...fresh(), artifactId: 'art-1', workIn: 'artifact-folder', status: 'ready-for-review' });
+    expect(r.reviewStands).toBe(true);
+    expect(new AgentReducer({ ...fresh(), artifactId: 'art-1', status: 'has-question' }).reviewStands).toBe(false);
+  });
+
   it('background subagents keep the agent running after the lead result', () => {
     const { s, statuses } = run([ev({ type: 'status', status: 'running' }), ...fixtureEvents('real-subagent.jsonl')]);
     expect(statuses).toEqual(['running', 'has-question']);

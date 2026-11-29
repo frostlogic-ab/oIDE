@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEve
 import { ContextMenu, Icon, IconButton, Menu, SectionLabel, Spinner, type MenuItem } from '@oide/ui';
 import type { Project, ProjectScript, WorktreeInfo } from '@oide/protocol';
 import { shortBranch } from '../SourceControl/model';
-import { DRAFT_KEY, ancestorDirs, useFiles, visibleRows, type TreeRow } from './filesStore';
+import { DRAFT_KEY, ancestorDirs, tabId, useFiles, visibleRows, type TreeRow } from './filesStore';
 import { DeleteDialog, DiscardDialog, NameInput, useTreeActions } from './TreeActions';
 import { STATUS_LABEL, STATUS_LETTER, STATUS_TEXT, useChanges, useCheckoutChanges, type CheckoutChanges } from './changesStore';
 import { isUnder } from './treeOps';
@@ -367,9 +367,11 @@ function ProjectTree({
 
   // A deleted folder (git colours) opens from the changes, never from the disk.
   const expand = (r: TreeRow, open: boolean) => void s.setExpanded(root, r.path, open, !r.ghost);
-  const activate = (r: TreeRow) => {
+  // A file opens in the preview tab (VS Code): the next file clicked replaces it. A double click,
+  // or Enter, keeps it open.
+  const activate = (r: TreeRow, preview: boolean) => {
     if (r.kind === 'dir') expand(r, !r.expanded);
-    else if (!r.ghost) s.openFile(p.id, root, r.path);
+    else if (!r.ghost) s.openFile(p.id, root, r.path, { preview });
   };
 
   const onKey = (e: KeyboardEvent, r: TreeRow, i: number) => {
@@ -419,9 +421,10 @@ function ProjectTree({
         break;
       case 'Enter':
       case ' ':
-        // A folder that failed to load retries (the row's Retry button is for the mouse).
+        // A folder that failed to load retries (the row's Retry button is for the mouse). Space
+        // previews a file, Enter keeps it open.
         if (r.kind === 'dir' && r.error) void s.loadDir(root, r.path, true);
-        else activate(r);
+        else activate(r, e.key === ' ');
         break;
       default:
         return;
@@ -560,7 +563,11 @@ function ProjectTree({
                 onClick={() => {
                   if (r.draft) return;
                   setFocusKey(r.key);
-                  activate(r);
+                  activate(r, true);
+                }}
+                onDoubleClick={() => {
+                  // The two clicks opened the file as a preview; the double click keeps it open.
+                  if (!r.draft && r.kind === 'file' && !r.ghost) s.pinTab(tabId(root, r.path));
                 }}
                 onContextMenu={(e) => {
                   e.preventDefault();

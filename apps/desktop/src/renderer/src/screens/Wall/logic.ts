@@ -59,9 +59,13 @@ export function filterCounts(agents: AgentSummary[]): FilterCounts {
   return c;
 }
 
-/** "shell-layout" from "oide/shell-layout"; "project folder" when the agent has no branch. */
-export function branchLabel(a: Pick<AgentSummary, 'branch' | 'worktreePath'>): string {
+/**
+ * "shell-layout" from "oide/shell-layout"; "artifact" for an artifact agent (it works on an artifact
+ * from a scratch folder, never in the project folder); "project folder" when the agent has no branch.
+ */
+export function branchLabel(a: Pick<AgentSummary, 'branch' | 'worktreePath' | 'artifactId' | 'workIn'>): string {
   if (a.branch) return a.branch.split('/').filter(Boolean).pop() ?? a.branch;
+  if (a.artifactId || a.workIn === 'artifact-folder') return 'artifact';
   return 'project folder';
 }
 
@@ -239,7 +243,7 @@ export function modeBadge(mode: PermissionMode, defaultMode: PermissionMode): Mo
 
 // ---------- tile body ----------
 
-export type TileBodyKind = 'permission' | 'interrupted' | 'interrupted-run' | 'question' | 'review' | 'queued' | 'rate-limited' | 'error' | 'activity';
+export type TileBodyKind = 'permission' | 'interrupted' | 'interrupted-run' | 'question' | 'review' | 'artifact-review' | 'queued' | 'rate-limited' | 'error' | 'activity';
 
 /** Statuses in which an agent waits for the user (nothing is running on its own). */
 const IDLE_FOR_USER = new Set<AgentSummary['status']>(['has-question', 'stopped', 'paused', 'done']);
@@ -251,7 +255,8 @@ export function tileBodyKind(a: AgentSummary): TileBodyKind {
   // It was working when oIDE quit or crashed: "Interrupted" with Resume (`--resume`).
   if (a.interrupted && a.status === 'stopped') return 'interrupted-run';
   if (a.status === 'has-question') return 'question';
-  if (a.status === 'ready-for-review') return 'review';
+  // An artifact agent's finished turn: its changes are versions of the artifact (no branch, diff or PR).
+  if (a.status === 'ready-for-review') return a.artifactId ? 'artifact-review' : 'review';
   if (a.status === 'queued') return 'queued';
   if (a.status === 'rate-limited') return 'rate-limited';
   if (a.status === 'error') return 'error';

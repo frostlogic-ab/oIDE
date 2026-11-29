@@ -31,7 +31,8 @@ Status column collapses needs-permission / has-question / error / rate-limited i
 
 ## Right column
 
-- **Ready to review**: agents in scope with status `ready-for-review` → Review. Subtitle
+- **Ready to review**: agents in scope with status `ready-for-review` → Review (not artifact agents:
+  no branch or diff, their tile opens the artifact, [ADR 0026](../../adr/0026-artifact-agents-end-ready-for-review.md)). Subtitle
   "project · 8 files · checks passed" (failed checks counted; warnings do not fail).
 - **Heads-up**: every `OverlapWarning` in scope: "Two worktrees change the same file", both agent
   titles and the files; the last sentence follows `conflicts` (true: needs a fix, false: merges

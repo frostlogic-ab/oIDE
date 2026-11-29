@@ -32,7 +32,16 @@ Code: `apps/desktop/src/renderer/src/screens/Files/`. Shares the git store with
   When several open tabs share a name, each gets a dim hint after it, as in VS Code: the project
   (`·checkout` when not main) if they sit in different places, and the shortest trailing part of the
   folder that tells them apart (`…/web/src`, `/` for the root).
-- Tab menu: right-click a tab (or Menu key / Shift+F10 on it) for Close, Close all to the right
+- Preview tab (as in VS Code): a single click on a file in the tree (or Space on its row) or a
+  search result opens it in the preview tab, whose name is italic (`FileTab.preview`, ", preview"
+  for screen readers, "double-click to keep it open" in its tooltip). The next file opened that way
+  replaces it in place (its Markdown and changes view choices go with it). The tab stays open once
+  the file is edited (`setDirty` pins it; for an image, opening Edit image), on a double click of
+  the tab, the tree row or the search result, with Keep open in the tab menu, when you Go to
+  definition from it, or when the file is opened any other way (Enter on the row, quick open, a
+  link, a new file): `useFiles.openFile(…, { preview })` and `useFiles.pinTab`.
+  At most one tab is a preview; tabs are not kept across launches.
+- Tab menu: right-click a tab (or Menu key / Shift+F10 on it) for Keep open (preview tab only), Close, Close all to the right
   (disabled on the last tab) and Close all. Middle click closes a tab. Closing several tabs asks
   once when any has unsaved changes; `useFiles.closeTabs` keeps the active tab if it stays, else
   picks the kept tab nearest its place (Close all to the right makes the clicked tab active).
