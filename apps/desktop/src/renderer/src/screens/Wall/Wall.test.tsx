@@ -18,8 +18,15 @@ import { trackWallSearch } from '../../lib/telemetry';
 
 vi.mock('../../lib/telemetry', async (orig) => ({ ...(await orig<typeof import('../../lib/telemetry')>()), trackWallSearch: vi.fn() }));
 
+/** What `artifacts.repoState` answers (the artifact agent tile's Commit). */
+let repoChanges = 2;
 const invoke = vi.fn(async (command: string, _input?: unknown): Promise<unknown> => {
   if (command === 'agents.answerPermission' || command === 'agents.send' || command === 'agents.compact') return { ok: true };
+  if (command === 'artifacts.repoState') return { committable: true, changes: repoChanges, folder: '.oide/artifacts/site', branch: 'main' };
+  if (command === 'artifacts.commit') {
+    repoChanges = 0;
+    return { commit: { sha: 'abc1234def', message: 'Update the Site artifact', author: 'You', ts: 1 }, state: { committable: true, changes: 0, folder: '.oide/artifacts/site', branch: 'main' } };
+  }
   throw new Error(`[not_implemented] ${command}`);
 });
 installFallbackBridge({ invoke: invoke as unknown as OideBridge['invoke'], on: () => () => {}, platform: 'win32' });
@@ -57,6 +64,46 @@ afterEach(() => {
 });
 
 describe('Wall tiles', () => {
+  it('an artifact agent that finished its turn is ready for review, opens its artifact and commits a repo artifact', async () => {
+    repoChanges = 2;
+    const base = structuredClone(agents[0]!);
+    const art = {
+      ...base,
+      id: 'a-art',
+      title: 'Edit Site',
+      status: 'ready-for-review' as const,
+      artifactId: 'art-site',
+      workIn: 'artifact-folder' as const,
+      branch: undefined,
+      lastMessage: 'Added the team server and the Discord link to every page.',
+      pendingPermission: undefined,
+      subagents: [],
+      review: undefined,
+      pr: undefined,
+      diff: undefined,
+    };
+    useAgents.setState((s) => ({ byId: { ...s.byId, [art.id]: art }, order: [...s.order, art.id] }));
+    render(<WallScreen />);
+    const t = tile('a-art');
+    expect(within(t).getByText('Ready for review')).toBeTruthy();
+    expect(within(t).queryByText('Has a question')).toBeNull();
+    expect(within(t).getByText(/· artifact$/)).toBeTruthy();
+    expect(within(t).getByText(/Discord link/)).toBeTruthy();
+    // No branch: no diff review, no PR, no reply box.
+    expect(within(t).queryByText('Review diff')).toBeNull();
+    expect(within(t).queryByText('Open PR')).toBeNull();
+    expect(within(t).queryByPlaceholderText('Reply…')).toBeNull();
+    expect(await within(t).findByText('2 uncommitted files · main')).toBeTruthy();
+
+    fireEvent.click(within(t).getByRole('button', { name: /^Commit Edit Site/ }));
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('artifacts.commit', { id: 'art-site', agentId: 'a-art' }));
+    expect(await within(t).findByText('All changes committed')).toBeTruthy();
+    expect(within(t).queryByRole('button', { name: /^Commit Edit Site/ })).toBeNull();
+
+    fireEvent.click(within(t).getByText('Open artifact'));
+    expect(useRouter.getState().route).toMatchObject({ screen: 'artifacts', params: { artifactId: 'art-site' } });
+  });
+
   it('renders one tile per agent with its status', () => {
     render(<WallScreen />);
     expect(document.querySelectorAll('article[data-agent-id]')).toHaveLength(6);

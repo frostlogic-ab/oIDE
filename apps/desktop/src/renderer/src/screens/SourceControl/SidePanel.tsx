@@ -22,7 +22,8 @@ export function SidePanel({
 }) {
   const byId = Object.fromEntries(agents.map((a) => [a.id, a]));
   const names = Object.fromEntries(projects.map((p) => [p.id, p.name]));
-  const ready = agents.filter((a) => a.status === 'ready-for-review');
+  // Artifact agents have no branch or diff: their turn's work is in the artifact (Wall tile, Artifacts).
+  const ready = agents.filter((a) => a.status === 'ready-for-review' && !a.artifactId);
   const overlaps = projects.flatMap((p) => git[p.id]?.overlaps ?? []);
   const unpushed = projects.filter((p) => (git[p.id]?.sync?.ahead ?? 0) > 0);
 

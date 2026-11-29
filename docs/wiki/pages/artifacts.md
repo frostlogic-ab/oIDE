@@ -40,7 +40,9 @@ waiting for its first retrieval: no files, `versions.json` is `[]`, `fileCount` 
 every write and rescan. `artifact.json` may also hold `oideInternal: { autoTitle?, autoKind? }`: the
 title and kind are still oIDE's guesses for a link import, so the first retrieval may replace them (a
 rename makes the title the user's). The folder is the source of truth; SQLite (`artifacts`,
-`artifact_uses`) is an index plus the uses log. oIDE never commits artifacts.
+`artifact_uses`) is an index plus the uses log. oIDE never commits artifacts on its own: a repo
+artifact's folder is committed only when the user asks (`artifacts.commit`, the artifact agent's Wall
+tile or Agent panel; only that folder, in the project folder, [ADR 0026](../../adr/0026-artifact-agents-end-ready-for-review.md)).
 
 ### Paths and limits
 

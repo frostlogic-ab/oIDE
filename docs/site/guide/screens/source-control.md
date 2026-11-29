@@ -8,11 +8,27 @@ Every project in scope as a card, plus a column of things that need you.
 | --- | --- |
 | Name, path, branch | Click the name to collapse the card |
 | Sync | "2 behind origin" with **Pull**, "1 to push" with **Push**, or "Up to date" with **Fetch**. Only fetch ever runs without a click (every 10 minutes by default, Settings > Agents). Pull is fast-forward only. |
-| Diverged | "2 behind origin · 1 to push" means origin has commits you don't and you have commits origin doesn't, so a fast-forward pull can't work. **Pull...** asks how to combine them: **Rebase my commits on top** (recommended, keeps history straight) or **Merge** (adds a merge commit), and pushes when done unless you untick it. Uncommitted files are set aside and put back. If the two sides conflict nothing is changed: you can try the other way, or **Ask an agent to resolve**, which combines them on its own worktree for you to review and merge. |
+| Diverged | "2 behind origin · 1 to push" means origin has commits you don't and you have commits origin doesn't, so a fast-forward pull can't work. **Pull...** asks how to combine them. See [When main and origin have diverged](#when-main-and-origin-have-diverged). |
 | Your changes on main | Your own uncommitted files, with **Commit...** (pick files, write a message) |
 | Agent worktrees | One row per agent: status, title (opens Focus), branch, how far behind main, changed files and `+/-`, PR state, **Review**, and a menu |
 | Row menu | Open folder, **Reconcile with...** (when two worktrees overlap), **Remove worktree...** |
 | Recent commits on main | Who made each: "You", "&lt;name&gt; agent" (commits carrying the `Oide-Agent:` trailer), or "You, from an agent" for merges |
+
+## When main and origin have diverged
+
+If your main checkout has commits origin doesn't and origin has commits you don't, **Pull** opens a
+dialog instead of a fast-forward. The Pull button in the Projects sidebar opens the same dialog. If the
+sync state was out of date and a pull fails with "Not possible to fast-forward", the error toast has a
+**Rebase or merge...** action.
+
+1. Choose **Rebase my commits on top** (recommended) or **Merge**.
+2. Leave **Push to &lt;upstream&gt; when done** ticked to push afterwards, or untick it.
+
+Uncommitted files are set aside and put back. If the two sides conflict, oIDE aborts and changes
+nothing. The dialog lists the conflicting files and offers **Try merge instead** (after a rebase) or
+**Ask an agent to resolve**. That agent combines both sides on its own worktree, and merging its
+branch back leaves main ahead of origin only, ready to push. If the push fails after a good rebase or
+merge, a warning shows git's reason.
 
 ## Needs you
 

@@ -9,6 +9,7 @@ import { archiveAgent } from '../../../stores/archive';
 import { navigate } from '../../../stores/router';
 import { freshnessText, useMergePrediction } from '../../../stores/mergePrediction';
 import { useSetting } from '../../../stores/settings';
+import { CommitArtifactButton, repoStateText, useArtifactRepoState, useKnownRepoState } from '../../../components/ArtifactCommit';
 import { AttachFileButton, AttachmentTray, useAttachments } from '../../../components/Attachments';
 import { PrButton, PrLink, PrStatus } from '../../../components/PrLink';
 import { findWorktree, hasPendingForPr, useGit, useGitData } from '../../SourceControl/gitStore';
@@ -86,6 +87,8 @@ export function TileBody({ agent }: { agent: AgentSummary }) {
           </span>
         </div>
       );
+    case 'artifact-review':
+      return <ArtifactReviewBody agent={agent} />;
     case 'queued':
       return <QueuedBody />;
     case 'rate-limited':
@@ -127,6 +130,22 @@ function MergeFreshness({ agent }: { agent: AgentSummary }) {
     <span className={`truncate ${prediction?.status === 'conflicts' ? 'text-warn' : 'text-ink-3'}`} title={freshnessText(prediction)}>
       {text}
     </span>
+  );
+}
+
+/** An artifact agent's report of its turn, and (repo artifacts) what is still uncommitted. */
+function ArtifactReviewBody({ agent }: { agent: AgentSummary }) {
+  const { state } = useArtifactRepoState(agent.artifactId, agent.projectId);
+  const repo = repoStateText(state);
+  return (
+    <div className={`${BOX} p-2.5 flex flex-col gap-1.5 text-[12px] text-ink-2`}>
+      <span className="line-clamp-3">{agent.lastMessage ?? 'Its changes are new versions of the artifact.'}</span>
+      {repo && (
+        <span className={`truncate text-[11.5px] ${state?.changes ? 'text-review' : 'text-ink-3'}`} title={state?.folder ? `${repo} (${state.folder})` : repo}>
+          {repo}
+        </span>
+      )}
+    </div>
   );
 }
 
@@ -250,6 +269,8 @@ export function TileFooter({ agent, projectName, focused }: { agent: AgentSummar
           </div>
         </div>
       );
+    case 'artifact-review':
+      return <ArtifactReviewActions agent={agent} />;
     case 'rate-limited':
     case 'error':
       return (
@@ -286,6 +307,34 @@ export function TileFooter({ agent, projectName, focused }: { agent: AgentSummar
         </div>
       );
   }
+}
+
+/**
+ * An artifact agent that finished a turn: open the artifact (its versions, compare, restore, the
+ * agent panel to go on), commit a repo artifact's changes, or archive it.
+ */
+function ArtifactReviewActions({ agent }: { agent: AgentSummary }) {
+  const artifactId = agent.artifactId!;
+  // The body (ArtifactReviewBody) asks main and follows changes; the footer reads the same state.
+  const state = useKnownRepoState(artifactId);
+  return (
+    <div className={FOOTER}>
+      <LinkButton
+        href={`#artifacts/${artifactId}`}
+        variant="review"
+        onClick={(e) => {
+          e.preventDefault();
+          navigate('artifacts', { artifactId });
+        }}
+      >
+        Open artifact
+      </LinkButton>
+      <CommitArtifactButton artifactId={artifactId} agentId={agent.id} title={agent.title} state={state} />
+      <div className={TRAILING}>
+        <ArchiveButton agent={agent} />
+      </div>
+    </div>
+  );
 }
 
 function Diff({ agent }: { agent: AgentSummary }) {
