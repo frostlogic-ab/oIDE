@@ -8,7 +8,7 @@ import { synthesizeAddedPatch } from '../src/patch.js';
 import { fileHistory, log } from '../src/log.js';
 import { mergeLocal, predictConflicts } from '../src/merge.js';
 import { commit, discard } from '../src/commit.js';
-import { fetch, pull, push } from '../src/remote.js';
+import { PUSH_REJECTED, fetch, isPushRejected, mergeRemoteBranch, pull, push, pushRemote } from '../src/remote.js';
 import { cleanup, commitAll, makeRepo, sh, tempDir, write } from './helpers.js';
 
 afterAll(cleanup);
@@ -282,5 +282,67 @@ describe('remote', () => {
     commitAll(b, 'local');
     await expect(pull(b)).rejects.toBeInstanceOf(GitError);
     writeFileSync(join(b, 'unused'), '');
+  });
+
+  it('a first push goes to the only remote even when it is not called origin', async () => {
+    const bare = join(tempDir(), 'gh.git');
+    sh(tempDir(), 'init', '-q', '--bare', '-b', 'main', bare);
+    const a = makeRepo({ 'x.txt': '1\n' });
+    sh(a, 'remote', 'add', 'github', bare);
+    expect(await pushRemote(a)).toBe('github');
+    await push(a);
+    expect(sh(bare, 'rev-parse', 'main').trim()).toBe(sh(a, 'rev-parse', 'HEAD').trim());
+    expect(sh(a, 'rev-parse', '--abbrev-ref', '@{u}').trim()).toBe('github/main');
+    // With several remotes, git's own config decides; without any, origin.
+    sh(a, 'remote', 'add', 'fork', bare);
+    expect(await pushRemote(a, 'other')).toBe('origin');
+    sh(a, 'config', 'remote.pushDefault', 'fork');
+    expect(await pushRemote(a, 'other')).toBe('fork');
+    sh(a, 'config', 'branch.other.pushRemote', 'github');
+    expect(await pushRemote(a, 'other')).toBe('github');
+  });
+
+  it('a rejected push says so plainly; mergeRemoteBranch takes the remote commits so the next push goes through', async () => {
+    const bare = join(tempDir(), 'origin.git');
+    sh(tempDir(), 'init', '-q', '--bare', '-b', 'main', bare);
+    const a = makeRepo({ 'x.txt': '1\n' });
+    sh(a, 'remote', 'add', 'origin', bare);
+    await push(a);
+    const b = join(tempDir(), 'b');
+    sh(a, 'clone', '-q', bare, b);
+    write(b, 'remote.txt', 'r\n');
+    commitAll(b, 'on the remote');
+    sh(b, 'push', '-q', 'origin', 'main');
+    write(a, 'local.txt', 'l\n');
+    commitAll(a, 'local');
+    const err = await push(a).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(GitError);
+    expect((err as GitError).message).toBe(PUSH_REJECTED);
+    expect(isPushRejected(err)).toBe(true);
+    expect(await mergeRemoteBranch(a, 'origin', 'main')).toEqual({ ok: true, conflicts: [], merged: true });
+    await push(a);
+    expect(existsSync(join(a, 'remote.txt'))).toBe(true);
+    // Nothing new: no merge.
+    expect(await mergeRemoteBranch(a, 'origin', 'main')).toEqual({ ok: true, conflicts: [], merged: false });
+  });
+
+  it('mergeRemoteBranch aborts on conflicts and leaves the checkout as it was', async () => {
+    const bare = join(tempDir(), 'origin.git');
+    sh(tempDir(), 'init', '-q', '--bare', '-b', 'main', bare);
+    const a = makeRepo({ 'f.txt': 'base\n' });
+    sh(a, 'remote', 'add', 'origin', bare);
+    await push(a);
+    const b = join(tempDir(), 'b');
+    sh(a, 'clone', '-q', bare, b);
+    write(b, 'f.txt', 'theirs\n');
+    commitAll(b, 'theirs');
+    sh(b, 'push', '-q', 'origin', 'main');
+    write(a, 'f.txt', 'ours\n');
+    commitAll(a, 'ours');
+    const head = sh(a, 'rev-parse', 'HEAD').trim();
+    expect(await mergeRemoteBranch(a, 'origin', 'main')).toEqual({ ok: false, conflicts: ['f.txt'], merged: false });
+    expect(sh(a, 'rev-parse', 'HEAD').trim()).toBe(head);
+    expect(existsSync(join(a, '.git', 'MERGE_HEAD'))).toBe(false);
+    expect(sh(a, 'status', '--porcelain').trim()).toBe('');
   });
 });

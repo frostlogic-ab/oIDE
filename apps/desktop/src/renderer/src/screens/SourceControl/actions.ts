@@ -3,7 +3,7 @@ import { ipcErrorMessage, oide } from '../../lib/bridge';
 import { useAgents } from '../../stores/agents';
 import { toast } from '../../stores/ui';
 import { openDiverged } from './DivergedDialog';
-import { isDiverged, isDivergedPullError, type SyncAction } from './model';
+import { isDiverged, isDivergedPullError, isPushRejectedError, type SyncAction } from './model';
 import { useGit } from './gitStore';
 
 /**
@@ -11,8 +11,9 @@ import { useGit } from './gitStore';
  * `from` tells main where Pull was clicked (Projects sidebar or Source control, telemetry only).
  */
 export async function runSync(projectId: string, action: SyncAction, from: 'sidebar' | 'source-control' = 'source-control'): Promise<void> {
-  // Diverged: a fast-forward pull would only fail; ask how to combine them instead.
-  if (action === 'Pull' && isDiverged(useGit.getState().byProject[projectId]?.sync)) {
+  // Diverged: a fast-forward pull and a plain push would both only fail; ask how to combine them
+  // instead (the dialog pushes afterwards, checked by default).
+  if ((action === 'Pull' || action === 'Push') && isDiverged(useGit.getState().byProject[projectId]?.sync)) {
     openDiverged(projectId, from);
     return;
   }
@@ -39,6 +40,26 @@ export async function runSync(projectId: string, action: SyncAction, from: 'side
         key: `pull-diverged:${projectId}`,
         action: { label: 'Rebase or merge…', run: () => openDiverged(projectId, from) },
       });
+      return;
+    }
+    if (action === 'Push' && isPushRejectedError(message)) {
+      // The upstream moved since the last fetch: fetch, then offer the way to combine both sides.
+      const sync = await oide.invoke('git.fetch', { projectId }).catch(() => undefined);
+      if (sync) useGit.getState().patch(projectId, { sync });
+      void useGit.getState().load(projectId);
+      const branch = sync?.branch ?? 'this branch';
+      const upstream = sync?.upstream ?? 'its upstream';
+      if (sync && isDiverged(sync)) {
+        toast(`Push failed: ${upstream} has ${sync.behind} new ${sync.behind === 1 ? 'commit' : 'commits'} that ${branch} doesn't. Combine them, then push.`, 'error', {
+          key: `push-rejected:${projectId}`,
+          action: { label: 'Rebase or merge…', run: () => openDiverged(projectId, from) },
+        });
+      } else if (sync && sync.behind > 0) {
+        toast(`Push failed: ${upstream} has ${sync.behind} new ${sync.behind === 1 ? 'commit' : 'commits'}. Pull them first.`, 'error', {
+          key: `push-rejected:${projectId}`,
+          action: { label: 'Pull', run: () => void runSync(projectId, 'Pull', from) },
+        });
+      } else toast(`Push failed: ${message}`, 'error');
       return;
     }
     toast(`${action} failed: ${message}`, 'error');

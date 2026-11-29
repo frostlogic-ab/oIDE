@@ -131,7 +131,11 @@ export function SummaryPanel({ agent, worktree, comments, prAvailable, prReason,
       if (res.ok) {
         setMerge(null);
         const stash = res.autoStash;
-        toast(`Merged ${branch} into ${target}.${stash ? ` ${stash.note}` : ''}`, stash && !stash.restored ? 'warning' : 'success');
+        // The merge only landed in the local checkout: offer the push to its upstream from the same toast.
+        const main = useGit.getState().byProject[agent.projectId]?.sync;
+        const projectId = agent.projectId;
+        const push = main?.upstream && main.branch === target ? { label: `Push ${target}`, run: () => void runSync(projectId, 'Push') } : undefined;
+        toast(`Merged ${branch} into ${target}.${stash ? ` ${stash.note}` : ''}`, stash && !stash.restored ? 'warning' : 'success', push ? { action: push } : {});
         void useGit.getState().load(agent.projectId);
         // Main archives the agent once its branch is fully merged; then there is nothing left to review
         // here: go back to Source control (the toast stays). Not when the user already left this review,

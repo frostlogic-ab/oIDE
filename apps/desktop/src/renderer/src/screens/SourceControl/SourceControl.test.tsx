@@ -7,7 +7,7 @@ import { ProjectCard } from './ProjectCard';
 import { SyncState } from '@oide/protocol';
 import { DivergedDialog, openDiverged } from './DivergedDialog';
 import { useGit } from './gitStore';
-import { baseLabel, commitAuthor, divergedCopy, isDiverged, isDivergedPullError, prView, syncView } from './model';
+import { baseLabel, commitAuthor, divergedCopy, isDiverged, isDivergedPullError, isPushRejectedError, prView, syncView } from './model';
 import { setupMockApp } from './testing';
 
 afterEach(cleanup);
@@ -171,6 +171,9 @@ describe('Source control labels', () => {
     expect(isDiverged({ upstream: undefined, ahead: 1, behind: 1 })).toBe(false);
     expect(isDivergedPullError('git pull failed: fatal: Not possible to fast-forward, aborting.')).toBe(true);
     expect(isDivergedPullError('fatal: Need to specify how to reconcile divergent branches.')).toBe(false);
+    expect(isPushRejectedError('git push rejected: the remote branch has commits that are not in yours. Pull (or merge) them first, then push again.')).toBe(true);
+    expect(isPushRejectedError(' ! [rejected]        main -> main (fetch first)')).toBe(true);
+    expect(isPushRejectedError("fatal: 'origin' does not appear to be a git repository")).toBe(false);
     expect(divergedCopy('rebase', true)).toEqual({ action: 'Rebase and push', busy: 'Rebasing…' });
     expect(divergedCopy('merge', false)).toEqual({ action: 'Merge', busy: 'Merging…' });
     expect(syncView({ branch: 'main', upstream: 'origin/main', ahead: 1, behind: 0, dirtyFiles: [] })).toMatchObject({ label: '1 to push', action: 'Push' });

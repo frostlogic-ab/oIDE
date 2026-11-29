@@ -213,7 +213,8 @@ agent's turn is over (`ready-for-review`, `done`, `stopped`; never while it work
 question or permission, is paused, rate-limited or already resolving conflicts), in a trusted project
 with its own worktree, oIDE sends it a message of its own (transcript "Sent by oIDE"; `agents.send`
 refuses both kinds from the renderer): `merge-conflicts` with `pr` set (merge `origin/<base>` after a
-fetch, files predicted with `git merge-tree` in the worktree), or `ci-failure` (failed checks as
+fetch, files predicted with `git merge-tree` in the worktree against `origin/<base>` freshly fetched
+first, best effort, because GitHub judges the conflict against its base as it is now), or `ci-failure` (failed checks as
 JSON-quoted data, `gh pr checks` / `gh run view --log-failed`, "fix the cause, never skip or disable
 tests, change nothing for a flaky or unrelated failure, never push or force-push"). A stopped agent is
 resumed with `--resume` under Max running. `summary.prFix = { kind, pr, headSha, attempt, submitted }`

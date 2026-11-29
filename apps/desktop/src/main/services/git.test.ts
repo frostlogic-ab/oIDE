@@ -578,3 +578,148 @@ describe('GitService PR auto-fix', () => {
     await t.svc.dispose();
   });
 });
+
+// Each test spawns a few dozen git processes (slow on Windows under a full parallel run).
+describe('GitService one-click git flows (real repositories)', { timeout: 60_000 }, () => {
+  const PR = { number: 7, url: 'https://github.com/o/r/pull/7', state: 'open' as const, checkedAt: 1 };
+  const run = (cwd: string, ...a: string[]) => execFileSync('git', ['-c', 'core.autocrlf=false', ...a], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  const configure = (cwd: string) => {
+    run(cwd, 'config', 'user.name', 't');
+    run(cwd, 'config', 'user.email', 't@t.invalid');
+    run(cwd, 'config', 'commit.gpgsign', 'false');
+  };
+
+  /** origin (bare), the project's main checkout, and an agent worktree on `oide/a1` (pushed to origin unless `pushed: false`). */
+  function setup(opts: { status?: AgentSummary['status']; pr?: boolean; pushed?: boolean } = {}) {
+    const root = mkdtempSync(join(tmpdir(), 'oide-flow-'));
+    dirs.push(root);
+    const bare = join(root, 'origin.git');
+    const main = join(root, 'main');
+    const wt = join(root, 'wt');
+    run(root, 'init', '-q', '--bare', '-b', 'main', bare);
+    run(root, 'init', '-q', '-b', 'main', main);
+    configure(main);
+    writeFileSync(join(main, 'f.txt'), 'base\n');
+    run(main, 'add', '-A');
+    run(main, 'commit', '-q', '-m', 'base');
+    run(main, 'remote', 'add', 'origin', bare);
+    run(main, 'push', '-q', '-u', 'origin', 'main');
+    run(main, 'worktree', 'add', '-q', '-b', 'oide/a1', wt, 'main');
+    if (opts.pushed !== false) run(wt, 'push', '-q', '-u', 'origin', 'oide/a1');
+    const agent = {
+      id: 'a1',
+      projectId: 'p1',
+      title: 'Agent a1',
+      status: opts.status ?? 'ready-for-review',
+      branch: 'oide/a1',
+      baseRef: 'main',
+      worktreePath: wt,
+      ...(opts.pr ? { pr: PR } : {}),
+    } as AgentSummary;
+    const created: Array<{ head?: string; base?: string }> = [];
+    const gh = {
+      available: async () => true,
+      prLookup: async () => ({}),
+      prView: async () => undefined,
+      prCreate: async (_cwd: string, o: { head?: string; base?: string }) => {
+        created.push(o);
+        return { url: PR.url };
+      },
+    };
+    const kv = new Map<string, unknown>();
+    const removeWorktreeOf = vi.fn(async (_id: string) => false);
+    const project = { id: 'p1', name: 'P', path: main, trusted: true };
+    const svc = new GitService({
+      ctx: { log: { debug: () => {}, warn: () => {}, error: () => {} }, emit: () => true } as never,
+      store: {
+        ui: { kv: { get: (k: string) => kv.get(k), set: (k: string, v: unknown) => void kv.set(k, v), delete: (k: string) => void kv.delete(k), keys: () => [...kv.keys()] } },
+        agents: { archivedWorktrees: () => [] },
+      } as never,
+      settings: { get: () => ({ agents: { fetchIntervalMinutes: 10, cleanup: 'after-7-days', autoFixPrs: { conflicts: true, ci: true } } }), onChange: () => () => {} } as never,
+      worktrees: {} as never,
+      projects: { get: () => project, require: () => project } as never,
+      agents: { list: () => [agent], get: () => agent, setDiff: () => {}, setPr: () => {} },
+      archiveMerged: async () => {},
+      removeWorktreeOf,
+      gh: gh as never,
+    });
+    /** Another clone pushes `oide/a1` with `file` set to `content`: the PR branch moved on GitHub. */
+    const pushFromElsewhere = (file: string, content: string) => {
+      const other = join(root, `other-${file}`);
+      run(root, 'clone', '-q', '-b', 'oide/a1', bare, other);
+      configure(other);
+      writeFileSync(join(other, file), content);
+      run(other, 'add', '-A');
+      run(other, 'commit', '-q', '-m', `remote ${file}`);
+      run(other, 'push', '-q', 'origin', 'oide/a1');
+    };
+    const onRemote = (path: string): string | undefined => {
+      try {
+        return run(bare, 'show', `oide/a1:${path}`);
+      } catch {
+        return undefined;
+      }
+    };
+    return { svc, agent, bare, main, wt, created, kv, removeWorktreeOf, pushFromElsewhere, onRemote };
+  }
+
+  it('Open pull request commits the files the agent left uncommitted, so the PR has the whole reviewed change', async () => {
+    const t = setup({ pushed: false });
+    writeFileSync(join(t.wt, 'new.txt'), 'agent work\n');
+    const r = await t.svc.openPr('a1');
+    expect(r).toMatchObject({ url: PR.url, number: 7 });
+    expect(t.created).toEqual([expect.objectContaining({ head: 'oide/a1', base: 'main' })]);
+    expect(t.onRemote('new.txt')).toBe('agent work\n');
+    expect(run(t.wt, 'status', '--porcelain').trim()).toBe('');
+    expect(run(t.wt, 'log', '-1', '--format=%B')).toContain('Oide-Agent: Agent a1');
+    await t.svc.dispose();
+  });
+
+  it('Open pull request and Merge refuse to commit under an agent that is still writing files', async () => {
+    const t = setup({ status: 'running', pushed: false });
+    writeFileSync(join(t.wt, 'half.txt'), 'half-written');
+    await expect(t.svc.openPr('a1')).rejects.toThrow(/still working/);
+    await expect(t.svc.mergeLocal('a1')).rejects.toThrow(/still working/);
+    expect(run(t.wt, 'status', '--porcelain')).toContain('half.txt');
+    expect(t.onRemote('half.txt')).toBeUndefined();
+    await t.svc.dispose();
+  });
+
+  it('Push to PR takes in commits pushed to the PR branch elsewhere (a merge, never a rebase), then pushes', async () => {
+    const t = setup({ pr: true });
+    t.pushFromElsewhere('remote.txt', 'from GitHub\n');
+    writeFileSync(join(t.wt, 'fix.txt'), 'ci fix\n');
+    const r = await t.svc.pushToPr('a1');
+    expect(r).toMatchObject({ number: 7, committed: true });
+    expect(t.onRemote('remote.txt')).toBe('from GitHub\n');
+    expect(t.onRemote('fix.txt')).toBe('ci fix\n');
+    // The tip is a merge commit (itself + two parents): the remote history is kept as it was.
+    expect(run(t.bare, 'rev-list', '--parents', '-1', 'oide/a1').trim().split(' ')).toHaveLength(3);
+    await t.svc.dispose();
+  });
+
+  it('Push to PR reports conflicting remote commits, pushes nothing and leaves the worktree clean', async () => {
+    const t = setup({ pr: true });
+    t.pushFromElsewhere('f.txt', 'theirs\n');
+    writeFileSync(join(t.wt, 'f.txt'), 'ours\n');
+    await expect(t.svc.pushToPr('a1')).rejects.toThrow(/conflict with this worktree \(f\.txt\)/);
+    expect(run(t.wt, 'status', '--porcelain').trim()).toBe('');
+    // HEAD is the agent's own commit (one parent), not a half-done merge.
+    expect(run(t.wt, 'rev-list', '--parents', '-1', 'HEAD').trim().split(' ')).toHaveLength(2);
+    expect(t.onRemote('f.txt')).toBe('theirs\n');
+    await t.svc.dispose();
+  });
+
+  it('Clean up "After 7 days" keeps a merged agent on the list when removing its worktree fails, and retries', async () => {
+    const t = setup();
+    const now = Date.now();
+    t.kv.set('merged:a1', now - 8 * 24 * 60 * 60_000);
+    t.removeWorktreeOf.mockRejectedValueOnce(Object.assign(new Error('EBUSY: resource busy'), { code: 'EBUSY' }));
+    expect(await t.svc.sweepMerged(now)).toEqual([]);
+    expect(t.kv.has('merged:a1')).toBe(true);
+    t.removeWorktreeOf.mockResolvedValueOnce(true);
+    expect(await t.svc.sweepMerged(now)).toEqual(['a1']);
+    expect(t.kv.has('merged:a1')).toBe(false);
+    await t.svc.dispose();
+  });
+});

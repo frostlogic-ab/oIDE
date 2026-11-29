@@ -125,6 +125,17 @@ holders ([reliability](reliability.md#windows)).
 - `fetch(repo, { remote, prune, all })`, `pull(repo)` (`--ff-only`), `push(repo)` (sets upstream
   on first push). Also exported as `gitFetch/gitPull/gitPush` and `remote.*`. These are the only
   remote commands; only fetch runs without a click.
+- `pushRemote(repo, branch?)` (2026-11-29): the remote a first push (no upstream) goes to, as git
+  would pick it: `branch.<name>.pushRemote`, `remote.pushDefault`, `branch.<name>.remote`, else
+  `origin`, else the only remote. `push` uses it when no remote is named; it used to hard-code
+  `origin`, so a repo whose one remote is `github` or `upstream` could not push at all.
+- A push git refuses as non-fast-forward (`[rejected]`, `(fetch first)`) throws `GitError` with
+  `PUSH_REJECTED` ("git push rejected: the remote branch has commits that are not in yours…") in
+  place of git's hint-only tail; `isPushRejected(err)` tells it apart (checks `stderr` too).
+- `mergeRemoteBranch(repo, remote, branch)`: fetch `remote/branch` (explicit refspec) and merge it
+  into the checked-out branch (`merge --no-edit`, never a rebase). A conflict runs `merge --abort`
+  and returns `{ ok: false, conflicts }`; `merged: false` means there was nothing new. Push to PR
+  uses it when the PR branch moved on the forge (see [screen-review](screen-review.md)).
 - `pullDiverged(repo, 'rebase' | 'merge')` (`gitPullDiverged`): the way out when `pull` can't
   fast-forward. `git pull --rebase --autostash` or `git pull --no-rebase --no-ff --no-edit --autostash`;
   on a conflict it lists the unmerged files, runs `rebase --abort` / `merge --abort` and returns

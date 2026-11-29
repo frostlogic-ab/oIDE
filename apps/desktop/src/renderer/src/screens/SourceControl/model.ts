@@ -35,6 +35,11 @@ export function isDivergedPullError(message: string): boolean {
   return /not possible to fast-forward|diverging branches|have diverged/i.test(message);
 }
 
+/** git refused a push because the upstream has commits the branch lacks (main's wording, or git's own). */
+export function isPushRejectedError(message: string): boolean {
+  return /push rejected|non-fast-forward|\(fetch first\)|\[rejected\]/i.test(message);
+}
+
 export type DivergedStrategy = 'rebase' | 'merge';
 
 /** Button copy for the diverged dialog: "Rebase and push" / "Rebasing…". */

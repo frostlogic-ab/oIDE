@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
-import { GitError, toGit, type Git, type Repo } from './git.js';
+import { GitError, isSafeRef, toGit, type Git, type Repo } from './git.js';
 
 /**
  * The only commands oIDE runs against a remote. They use the user's own git credentials
@@ -34,16 +34,75 @@ export async function pull(repo: Repo, opts: { remote?: string; branch?: string 
   return { ok: true, output: (r.stderr + r.stdout).trim() };
 }
 
-/** `git push`. Without an upstream it pushes HEAD to `remote` (default `origin`) and sets upstream. */
+/**
+ * The remote a push of `branch` (default: the checked-out branch) goes to when the caller names
+ * none: what git itself would pick (`branch.<name>.pushRemote`, `remote.pushDefault`,
+ * `branch.<name>.remote`), else `origin`, else the only remote there is. A repo whose one remote is
+ * called `github` or `upstream` used to fail with "'origin' does not appear to be a git repository".
+ */
+export async function pushRemote(repo: Repo, branch?: string): Promise<string> {
+  const git = toGit(repo);
+  const remotes = (await git.out(['remote']).catch(() => ''))
+    .split(/\r?\n/)
+    .map((r) => r.trim())
+    .filter(Boolean);
+  const name = (branch ?? (await git.currentBranch()) ?? '').replace(/^refs\/heads\//, '');
+  const perBranch = name && isSafeRef(name);
+  const keys = [...(perBranch ? [`branch.${name}.pushRemote`] : []), 'remote.pushDefault', ...(perBranch ? [`branch.${name}.remote`] : [])];
+  for (const key of keys) {
+    const v = (await git.run(['config', '--get', key], { okExitCodes: [0, 1] }).catch(() => ({ stdout: '' }))).stdout.trim();
+    if (v && remotes.includes(v)) return v;
+  }
+  return remotes.length === 1 && !remotes.includes('origin') ? remotes[0]! : 'origin';
+}
+
+/** git refused the push because the remote branch has commits the local one lacks (non-fast-forward). */
+export function isPushRejected(err: unknown): boolean {
+  const e = err as { stderr?: unknown; message?: unknown } | null;
+  const text = `${String(e?.stderr ?? '')}\n${String(e?.message ?? '')}`;
+  return /!\s*\[rejected\]|non-fast-forward|\(fetch first\)|git push rejected/i.test(text);
+}
+
+/** Message of a push git refused as non-fast-forward (its own text ends in hints). */
+export const PUSH_REJECTED = 'git push rejected: the remote branch has commits that are not in yours. Pull (or merge) them first, then push again.';
+
+/** `git push`. Without an upstream it pushes HEAD to `remote` (default: `pushRemote`) and sets upstream. */
 export async function push(repo: Repo, opts: { remote?: string; branch?: string; setUpstream?: boolean } = {}): Promise<RemoteResult> {
   const git = toGit(repo);
   const hasUpstream = await git.test(['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}']);
   const args = ['push'];
   if (!hasUpstream || opts.setUpstream || opts.branch) {
-    args.push('--set-upstream', opts.remote ?? 'origin', opts.branch ?? 'HEAD');
+    args.push('--set-upstream', opts.remote ?? (await pushRemote(git, opts.branch)), opts.branch ?? 'HEAD');
   } else if (opts.remote) args.push(opts.remote);
-  const r = await git.run(args, { timeoutMs: NETWORK_TIMEOUT });
-  return { ok: true, output: (r.stderr + r.stdout).trim() };
+  try {
+    const r = await git.run(args, { timeoutMs: NETWORK_TIMEOUT });
+    return { ok: true, output: (r.stderr + r.stdout).trim() };
+  } catch (err) {
+    if (err instanceof GitError && isPushRejected(err)) throw new GitError(PUSH_REJECTED, err.args, err.exitCode, err.stderr, err.stdout, err.timedOut);
+    throw err;
+  }
+}
+
+/**
+ * The remote branch moved since the last push (a commit made on GitHub, "Update branch", a
+ * co-author's push): fetch `remote/branch` and merge it into the checked-out branch (never a
+ * rebase), so the next push fast-forwards. A conflict aborts the merge, so the checkout is as it was,
+ * and returns the conflicting files. `merged` is false when there was nothing new to take.
+ */
+export async function mergeRemoteBranch(repo: Repo, remote: string, branch: string): Promise<{ ok: boolean; conflicts: string[]; merged: boolean }> {
+  const git = toGit(repo);
+  const name = branch.replace(/^refs\/heads\//, '');
+  if (!isSafeRef(name) || !isSafeRef(remote)) throw new Error(`Invalid branch or remote: ${remote}/${name}`);
+  const tracking = `refs/remotes/${remote}/${name}`;
+  await git.run(['fetch', '--quiet', '--end-of-options', remote, `+refs/heads/${name}:${tracking}`], { timeoutMs: NETWORK_TIMEOUT });
+  const before = await git.revParse('HEAD');
+  const r = await git.run(['merge', '--no-edit', '--end-of-options', tracking], { okExitCodes: [0, 1, 2, 128], timeoutMs: NETWORK_TIMEOUT });
+  if (r.exitCode === 0) return { ok: true, conflicts: [], merged: (await git.revParse('HEAD')) !== before };
+  const conflicts = (await git.out(['diff', '--name-only', '--diff-filter=U', '-z']).catch(() => '')).split('\0').filter(Boolean);
+  if (await git.test(['rev-parse', '-q', '--verify', 'MERGE_HEAD'])) await git.run(['merge', '--abort'], { okExitCodes: [0, 1, 128] });
+  if (conflicts.length) return { ok: false, conflicts: conflicts.sort(), merged: false };
+  const first = (r.stderr || r.stdout).trim().split(/\r?\n/).filter((l) => l && !/^hint:/.test(l)).slice(-2).join(' ');
+  throw new GitError(`git merge failed: ${first || `exit code ${r.exitCode}`}`, ['merge', tracking], r.exitCode, r.stderr, r.stdout);
 }
 
 export type DivergedStrategy = 'rebase' | 'merge';
