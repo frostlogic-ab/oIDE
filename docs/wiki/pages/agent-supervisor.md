@@ -156,6 +156,13 @@ summary's title (and drop `autoTitle`) when it differs from the stored spec. The
 name. The Claude Code CLI itself emits no title in stream-json (checked against the 2.1.325 fixtures), so oIDE
 asks for one.
 
+**Rename by the user (2026-11-29).** `agents.rename { agentId, title }` (Focus header pencil or double-click,
+command bar "Rename agent") always wins: `Supervisor.rename` cleans the title (`cleanAgentTitle`, at most 200
+characters, no ` #n` suffix added), drops `autoTitle` (so a later `set_title` is refused) and emits
+`title-changed`; main saves the spec at once. An archived agent (not in the supervisor) is renamed in its stored
+spec and summary, and `agents.archived` updates the Archived list. `agents.goal { agentId }` returns the spec's
+`projectId` and `goal` (Wall or archived) for Focus › Run again, which opens Spawn prefilled with them.
+
 ## Known gaps
 
 - A permission prompt from a subagent that arrives before its `tool_use` line is attributed to the lead.
