@@ -224,9 +224,15 @@ export class AgentsRepo {
 
   update(id: string, patch: AgentPatch): AgentRecord {
     const p: AgentPatch = { ...patch, updatedAt: patch.updatedAt ?? Date.now() };
-    if (p.status && ENDED.has(p.status) && p.endedAt === undefined) p.endedAt = p.updatedAt;
     const sets: string[] = [];
     const args: Array<string | number | null> = [];
+    // Ending stamps `ended_at` once: a later save of an agent that already ended (a summary refresh,
+    // the worktree cleanup) keeps the time it ended. SQLite evaluates SET expressions on the old row.
+    if (p.status && ENDED.has(p.status) && p.endedAt === undefined) {
+      delete p.endedAt;
+      sets.push(`ended_at = CASE WHEN ended_at IS NOT NULL AND status IN (${[...ENDED].map(() => '?').join(', ')}) THEN ended_at ELSE ? END`);
+      args.push(...ENDED, p.updatedAt!);
+    }
     for (const [k, v] of Object.entries(p) as Array<[keyof AgentPatch, unknown]>) {
       const col = COLS[k];
       if (!col) continue;

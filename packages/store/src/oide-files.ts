@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { z } from 'zod';
 import { ProjectConfig, ProjectExtensions, ProjectPermissions, ProjectTechniques } from '@oide/protocol';
@@ -11,6 +11,9 @@ import { ProjectConfig, ProjectExtensions, ProjectPermissions, ProjectTechniques
  */
 
 export const OIDE_DIR = '.oide';
+
+/** Project settings files larger than this are refused (they are small JSON documents). */
+const MAX_OIDE_FILE_BYTES = 1024 * 1024;
 
 export const OIDE_FILES = {
   config: { file: 'config.json', schema: ProjectConfig, title: 'oIDE project config' },
@@ -70,6 +73,10 @@ export async function readOideFile<K extends OideFileKind>(repo: string, kind: K
   const p = oideFilePath(repo, kind);
   let text: string;
   try {
+    // The repo controls this path: a FIFO, a device or a huge file must not hang or exhaust main.
+    const st = await stat(p);
+    if (!st.isFile()) throw new Error('not a regular file');
+    if (st.size > MAX_OIDE_FILE_BYTES) throw new Error(`larger than ${MAX_OIDE_FILE_BYTES / 1024} KB`);
     text = await readFile(p, 'utf8');
   } catch (e) {
     const code = (e as NodeJS.ErrnoException).code;
@@ -84,6 +91,12 @@ export async function writeOideFile<K extends OideFileKind>(repo: string, kind: 
   const { schema } = OIDE_FILES[kind];
   const parsed = schema.parse(value) as OideFileValue<K>;
   const dir = join(repo, OIDE_DIR);
+  // A cloned repo may commit `.oide` as a link to a folder elsewhere: never write through it.
+  const dirStat = await lstat(dir).catch((e: NodeJS.ErrnoException) => {
+    if (e.code === 'ENOENT') return undefined;
+    throw e;
+  });
+  if (dirStat && !dirStat.isDirectory()) throw new Error(`${OIDE_DIR} is not a folder (a link or a file); oIDE will not write project settings through it`);
   await mkdir(dir, { recursive: true });
   const p = oideFilePath(repo, kind);
   let schemaRef: unknown;
