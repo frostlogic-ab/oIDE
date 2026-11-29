@@ -189,7 +189,8 @@ has-question, ready-for-review and error; clicking it focuses the window; none w
 **App icon badge** (`Platform.setAttention`, Settings › Agents › App icon badge, on by default): the number of
 Wall agents that need permission or have a question, on the dock (macOS) / launcher (Linux, Unity) icon; on
 Windows the taskbar button flashes when one starts to need you while the window is in the background (not during
-Do not disturb). Redrawn on every status change, archive, removal and settings change. Notices raised during startup (secure
+Do not disturb). Redrawn at restore and on every status change, archive, removal and settings change. Narrower
+than the Wall's Needs you chip on purpose (no error / rate-limited): it counts agents you can unblock now. Notices raised during startup (secure
 storage unavailable, orphaned worktrees, settings load errors) are sent as `notify` after the page loads.
 
 **Lifecycle**: startup = migrations (`openStore`, backup first), MCP server, projects + roots, per

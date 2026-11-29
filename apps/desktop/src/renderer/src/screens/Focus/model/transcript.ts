@@ -361,7 +361,7 @@ export function buildRows(events: readonly AgentEvent[]): TranscriptRow[] {
         push({ ...base, kind: 'review', summary: e.review.summary, checks: e.review.checks });
         break;
       case 'title-changed':
-        push({ ...base, kind: 'notice', tone: 'info', text: `Named the task “${e.title}”` });
+        push({ ...base, kind: 'notice', tone: 'info', text: e.by === 'user' ? `Renamed to “${e.title}”` : `Named the task “${e.title}”` });
         break;
       case 'exit':
         if (e.code !== 0 || e.signal) push({ ...base, kind: 'notice', tone: 'bad', text: `The CLI process exited${e.code !== null ? ` with code ${e.code}` : ''}${e.signal ? ` (${e.signal})` : ''}` });

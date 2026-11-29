@@ -374,6 +374,7 @@ describe('Supervisor with fake-claude and the oIDE MCP server', () => {
     expect(h.get(a!.id).title).toBe('My name');
     expect(h.sup.spec(a!.id)).toMatchObject({ title: 'My name' });
     expect(h.sup.spec(a!.id)!.autoTitle).toBeUndefined();
+    expect(h.events.some((e) => e.agentId === a!.id && e.type === 'title-changed' && e.title === 'My name' && e.by === 'user')).toBe(true);
     expect(h.sup.rename(a!.id, 'Again')).toEqual({ title: 'Again', wasAutoTitle: false });
     expect(h.sup.rename('nope', 'x')).toBeUndefined();
   });

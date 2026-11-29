@@ -57,10 +57,25 @@ describe('agent extras (rename, goal, notifications, badge)', () => {
     expect((await h1.call('agents.getArchived', { agentId: a.id })).title).toBe('Archived greeting');
     expect((await h1.call('agents.goal', { agentId: a.id })).goal).toBe('Say hello and ask me something');
 
+    const wt = archived.worktreePath!;
     open.splice(open.indexOf(h1), 1);
     await h1.close();
     const h2 = await harness({ userData: h1.userData });
+    // Restore registers only the Wall's worktrees; opening the archived agent makes its kept worktree reachable again.
+    const samePath = (x: string) => x.toLowerCase() === wt.toLowerCase();
+    expect(h2.ctx.roots.list('worktree').some(samePath)).toBe(false);
     expect((await h2.call('agents.getArchived', { agentId: a.id })).title).toBe('Archived greeting');
+    expect(h2.ctx.roots.list('worktree').some(samePath)).toBe(true);
+  });
+
+  it('badges agents restored waiting on you right after a restart', async () => {
+    const h1 = await harness();
+    await spawnIdle(h1);
+    open.splice(open.indexOf(h1), 1);
+    await h1.close();
+    const badges: number[] = [];
+    await harness({ userData: h1.userData, platform: { setAttention: (count) => void badges.push(count) } });
+    await waitFor(() => badges.at(-1) === 1, 'badge after restore');
   });
 
   it('notifies when an agent has a question, not while Do not disturb is on, and badges the agents that need you', async () => {

@@ -552,7 +552,7 @@ export class Supervisor {
     if (!title) throw new Error('The title was empty.');
     const { autoTitle, ...spec } = rec.spec;
     rec.spec = { ...spec, title };
-    if (rec.reducer.summary.title !== title) this.emitDraft(rec, { type: 'title-changed', title });
+    if (rec.reducer.summary.title !== title) this.emitDraft(rec, { type: 'title-changed', title, by: 'user' });
     return { title, wasAutoTitle: autoTitle === true };
   }
 

@@ -85,7 +85,11 @@ export const Settings = z.object({
     cleanup: z.enum(['after-7-days', 'right-away', 'never']).default('after-7-days'),
     contextWarnAt: z.number().min(0).max(1).default(0.7),
     contextSuggestCompactAt: z.number().min(0).max(1).default(0.85),
-    notifications: z.object({
+    // Settings saved before `hasQuestion` existed had one switch for "needs permission or has a question":
+    // whoever turned it off keeps question notifications off too.
+    notifications: z.preprocess(
+      (v) => (v && typeof v === 'object' && !Array.isArray(v) && !('hasQuestion' in v) && (v as { needsPermission?: unknown }).needsPermission === false ? { ...v, hasQuestion: false } : v),
+      z.object({
       needsPermission: z.boolean().default(true),
       readyForReview: z.boolean().default(true),
       error: z.boolean().default(true),
@@ -99,6 +103,7 @@ export const Settings = z.object({
        */
       snoozedUntil: z.number().int().min(0).default(0),
     }),
+    ),
     fetchIntervalMinutes: z.number().int().min(0).default(10),
   }),
   techniques: z.array(Technique).default([]),

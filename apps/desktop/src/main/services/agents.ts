@@ -117,17 +117,17 @@ export interface AgentsServiceOptions {
   picked?: Set<string>;
 }
 
+/** Do not disturb is on (Settings › agents.notifications.snoozedUntil is in the future). */
+export function notificationsSnoozed(n: { snoozedUntil?: number }, now = Date.now()): boolean {
+  return (n.snoozedUntil ?? 0) > now;
+}
+
 /**
  * The supervisor plus every port it needs: worktrees per `WorkIn` (setup only for trusted
  * projects), an event sink over the store that also fans out to the renderer, settings merged with
  * `.oide/` under workspace trust, extension tools, the keychain for custom model keys. Also raises
  * desktop notifications and tracks which files agents are editing.
  */
-/** Do not disturb is on (Settings › agents.notifications.snoozedUntil is in the future). */
-export function notificationsSnoozed(n: { snoozedUntil?: number }, now = Date.now()): boolean {
-  return (n.snoozedUntil ?? 0) > now;
-}
-
 export class AgentsService {
   readonly supervisor: Supervisor;
   readonly editing = new EditTracker();
@@ -524,8 +524,11 @@ export class AgentsService {
     this.notifyFor(s);
   }
 
-  /** Statuses that wait on the user: counted on the app icon badge. */
-  private static readonly NEEDS_YOU: ReadonlySet<AgentStatus> = new Set(['needs-permission', 'has-question']);
+  /**
+   * Statuses that wait on the user's answer: counted on the app icon badge. Narrower than the Wall's
+   * `NEEDS_YOU` chip (which adds error and rate-limited): the badge is for agents you can unblock now.
+   */
+  private static readonly WAITS_ON_USER: ReadonlySet<AgentStatus> = new Set(['needs-permission', 'has-question']);
   private attentionCount = -1;
 
   /**
@@ -537,8 +540,8 @@ export class AgentsService {
     const { o } = this;
     if (!o.platform.setAttention) return;
     const n = o.settings.get().agents.notifications;
-    const count = n.badge ? this.supervisor.list().filter((a) => AgentsService.NEEDS_YOU.has(a.status)).length : 0;
-    const flash = changed !== undefined && AgentsService.NEEDS_YOU.has(changed) && !notificationsSnoozed(n);
+    const count = n.badge ? this.supervisor.list().filter((a) => AgentsService.WAITS_ON_USER.has(a.status)).length : 0;
+    const flash = changed !== undefined && AgentsService.WAITS_ON_USER.has(changed) && !notificationsSnoozed(n);
     if (count === this.attentionCount && !flash) return;
     this.attentionCount = count;
     o.platform.setAttention(count, flash);
@@ -793,8 +796,14 @@ export class AgentsService {
   }
 
   getArchived(agentId: string): AgentSummary {
-    const s = this.archivedSummary(this.archivedRecord(agentId));
+    const r = this.archivedRecord(agentId);
+    const s = this.archivedSummary(r);
     if (!s) throw new IpcError(`No archived agent ${agentId}`, 'not_found');
+    // Focus opens it: a kept worktree (also a sibling one, outside the app-data root) is reachable again for
+    // Reveal and Open in Files, as it was before a restart. Restore registers only the Wall's worktrees.
+    const wt = s.worktreePath;
+    const p = this.o.projects.get(r.projectId);
+    if (wt && p && !s.archived?.worktreeRemoved && !samePath(p.path, wt) && existsSync(wt) && !this.o.ctx.roots.list('worktree').some((x) => samePath(x, wt))) this.o.ctx.roots.add(wt, 'worktree');
     return s;
   }
 
@@ -903,6 +912,8 @@ export class AgentsService {
     }
     const restored = this.supervisor.restore(entries);
     for (const s of restored) this.lastStatus.set(s.id, s.status);
+    // Agents restored waiting on you (a question, an interrupted prompt) count on the app icon at once.
+    this.updateAttention();
     if (wasActive.length && mcpDown) {
       // No permission-prompt server: leave them stopped and resumable, and resume on the next start.
       this.o.store.ui.kv.set(RESUME_KEY, wasActive);
