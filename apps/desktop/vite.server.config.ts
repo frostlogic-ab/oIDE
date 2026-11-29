@@ -4,7 +4,7 @@ import { resolve } from 'node:path';
 import { defineConfig } from 'vite';
 
 /**
- * The web server (ADR 0024, src/server): plain Node, written to out/server/. Like the Electron main
+ * The web server (ADR 0025, src/server): plain Node, written to out/server/. Like the Electron main
  * build, workspace packages (`@oide/*`, TypeScript source) are bundled and only the native runtime
  * deps (node-pty, @parcel/watcher) stay external. `electron` and `electron-updater` are external too:
  * nothing on the server's path imports them, except confirm.ts's guarded dynamic import, which the

@@ -4,7 +4,7 @@ import type { WebBrowseResult } from '@oide/protocol';
 import { IpcError } from '../main/ipc/router.js';
 
 /**
- * `web.browse` (ADR 0024): the folder listing behind the browser's folder and file picker, the web
+ * `web.browse` (ADR 0025): the folder listing behind the browser's folder and file picker, the web
  * stand-in for the native open dialog. Only inside the browse root (`OIDE_WEB_BROWSE_ROOT`, default
  * the whole file system, as the native dialog would allow); symlinks are resolved before the check.
  */

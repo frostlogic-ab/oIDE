@@ -6,5 +6,5 @@ Electron-free domain services and IPC contract as main and serves the desktop re
 (pickers, trust, security confirmations) become browser dialogs answered by id (`web.dialog` /
 `web.dialogAnswer`, `web.browse`). `docker-compose.yml` runs it behind nginx with HTTP basic auth from
 `OIDE_WEB_USER` / `OIDE_WEB_PASSWORD`; `OIDE_WEB_AUTH=false` turns auth off. Decision:
-[ADR 0024](../../adr/0024-web-mode.md). Pages: [web-mode](../pages/web-mode.md) (new),
+[ADR 0025](../../adr/0025-web-mode.md). Pages: [web-mode](../pages/web-mode.md) (new),
 [telemetry](../pages/telemetry.md) (web mode sends nothing).

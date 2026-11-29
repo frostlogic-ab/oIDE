@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 /**
- * Web mode (ADR 0024, docs/wiki/pages/web-mode.md): oIDE served to a browser by the Node web server
+ * Web mode (ADR 0025, docs/wiki/pages/web-mode.md): oIDE served to a browser by the Node web server
  * (apps/desktop/src/server). There are no native dialogs on the server, so main asks the browser:
  * it sends `web.dialog`, the browser shows its own dialog (a folder/file browser over `web.browse`, or
  * a confirmation) and answers with `web.dialogAnswer`. The desktop app never sends or handles these.

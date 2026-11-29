@@ -13,7 +13,7 @@ import { ARTIFACT_CSP, ARTIFACT_SCHEME } from '../main/services/core.js';
 import { EXTENSION_SCHEME, resolveExtensionUrl, type ExtensionUiLookup } from '../main/services/extension-ui.js';
 
 /**
- * The web gateway (ADR 0024). One HTTP listener serves:
+ * The web gateway (ADR 0025). One HTTP listener serves:
  *
  *   GET  /                          the React app (out/renderer) with a per-run session token
  *   POST /_oide/invoke              one `window.oide.invoke` call → IpcRouter.dispatch (same Zod contract)
@@ -251,7 +251,8 @@ export function createWebServer(o: WebServerOptions): WebServer {
     res.socket?.setNoDelay(true);
     res.socket?.setTimeout(0);
     res.write('retry: 2000\n\n');
-    writeEvent(res, { instance }, 'hello');
+    // The ids of the dialogs still open: a tab drops any it shows that closed while it was away.
+    writeEvent(res, { instance, dialogs: o.openDialogs().map((d) => d.id) }, 'hello');
     clients.add(res);
     for (const d of o.openDialogs()) writeEvent(res, { event: 'web.dialog', payload: d });
     const beat = setInterval(() => {

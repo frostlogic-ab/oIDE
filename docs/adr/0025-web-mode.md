@@ -1,4 +1,4 @@
-# ADR 0024: Web mode: oIDE in a web browser, and a docker-compose setup
+# ADR 0025: Web mode: oIDE in a web browser, and a docker-compose setup
 
 - Status: accepted
 - Date: 2026-11-29

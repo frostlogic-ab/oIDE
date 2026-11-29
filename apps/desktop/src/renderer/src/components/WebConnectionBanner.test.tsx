@@ -54,6 +54,11 @@ describe('WebConnectionBanner', () => {
     expect(screen.getByRole('button', { name: 'Reload' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
     expect(screen.queryByRole('status')).toBeNull();
+
+    // A later drop shows the notice again.
+    es.fire('error');
+    es.fire('hello', '{}');
+    expect(screen.getByRole('status').textContent).toContain('Reconnected');
     vi.useRealTimers();
   });
 });

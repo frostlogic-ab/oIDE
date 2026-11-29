@@ -4,7 +4,7 @@ import { dirname } from 'node:path';
 import type { Cipher } from '@oide/store';
 
 /**
- * Web mode stand-in for Electron `safeStorage` (ADR 0024): AES-256-GCM with a random key kept in a
+ * Web mode stand-in for Electron `safeStorage` (ADR 0025): AES-256-GCM with a random key kept in a
  * file of the profile folder (`<userData>/web-secrets.key`, mode 0600). It encrypts oIDE's own
  * secrets (extension settings, custom model keys) at rest in the database. It is weaker than the OS
  * keychain (anyone who can read the profile folder can read the key), which the docs say plainly.

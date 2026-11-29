@@ -7,7 +7,7 @@ import { IpcError } from '../main/ipc/router.js';
 import { isInside } from './browse.js';
 
 /**
- * Web mode (ADR 0024): the dialogs main would show natively (folder and file pickers, "Trust this
+ * Web mode (ADR 0025): the dialogs main would show natively (folder and file pickers, "Trust this
  * project?", the security confirmations of security/confirm.ts) are asked of the browser instead.
  *
  * `ask` sends `web.dialog` to every connected tab and waits; the first valid `web.dialogAnswer` for

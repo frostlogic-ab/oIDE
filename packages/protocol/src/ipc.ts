@@ -701,7 +701,7 @@ export const Commands = {
   /** Native open-file dialog for Settings › Claude Code › CLI path. Only a path picked here skips the CLI path confirmation (SEC-29). */
   'dialog.pickCli': cmd(Void, z.string().nullable()),
 
-  // Web mode only (ADR 0024): the browser answers the dialogs main asks for, and lists server folders
+  // Web mode only (ADR 0025): the browser answers the dialogs main asks for, and lists server folders
   // for its folder/file browser. The desktop app does not register these (`not_implemented`).
   /** Answer the pending `web.dialog` with this id; any other id is refused. */
   'web.dialogAnswer': cmd(z.object({ id: z.string().min(8).max(64), answer: WebDialogAnswer }), Ok),

@@ -272,10 +272,20 @@ describe('createWebBridge', () => {
     it('treats a 401 from the health check as restarted (a reload asks for the password)', async () => {
       vi.useFakeTimers();
       const { es, states } = setup(async () => new Response('', { status: 401 }));
+      es.hello('one');
       es.readyState = 2;
       es.fire('error');
       await vi.advanceTimersByTimeAsync(2_000);
-      expect(states).toEqual(['offline', 'restarted']);
+      expect(states).toEqual(['live', 'offline', 'restarted']);
+    });
+
+    it('reports unavailable when the server answers but the stream never connected (a proxy may block it)', async () => {
+      vi.useFakeTimers();
+      const { es, states } = setup(async () => jsonResponse({ ok: true }));
+      es.readyState = 2;
+      es.fire('error');
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(states).toEqual(['offline', 'unavailable']);
     });
 
     it('keeps polling when the health check cannot be reached', async () => {
@@ -309,6 +319,20 @@ describe('createWebBridge', () => {
       const seen: unknown[] = [];
       bridge.on('web.dialog', (d) => seen.push(d));
       expect(seen).toEqual([]);
+    });
+
+    it('closes dialogs a hello no longer lists (answered elsewhere or timed out while away)', () => {
+      const { bridge, es } = setup();
+      const other = { ...dialog, id: 'dialog-0002' };
+      es.message('web.dialog', dialog);
+      es.message('web.dialog', other);
+      const closed: unknown[] = [];
+      bridge.on('web.dialogClosed', (d) => closed.push(d));
+      es.fire('hello', JSON.stringify({ instance: 'one', dialogs: [other.id] }));
+      expect(closed).toEqual([{ id: dialog.id }]);
+      const seen: unknown[] = [];
+      bridge.on('web.dialog', (d) => seen.push(d));
+      expect(seen).toEqual([other]);
     });
   });
 });

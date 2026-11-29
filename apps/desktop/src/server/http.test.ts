@@ -252,7 +252,7 @@ describe('web server: /_oide/events', () => {
     try {
       await readUntil('event: hello');
       await readUntil('\n\n', );
-      expect(text).toMatch(/event: hello\ndata: \{"instance":"[0-9a-f]+"\}\n\n/);
+      expect(text).toMatch(/event: hello\ndata: \{"instance":"[0-9a-f]+","dialogs":\[\]\}\n\n/);
       expect(web!.clientCount()).toBe(1);
 
       const [target] = web!.targets();

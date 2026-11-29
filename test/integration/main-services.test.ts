@@ -44,7 +44,7 @@ describe('main services (plain Node, fake-claude)', () => {
       if (code === 'not_implemented') missing.push(name);
     }
     // shell.* need Electron's shell module and are registered by handlers/shell.ts in the app;
-    // web.* exist only in web mode (apps/desktop/src/server/handlers.ts, ADR 0024).
+    // web.* exist only in web mode (apps/desktop/src/server/handlers.ts, ADR 0025).
     expect(missing.filter((m) => !m.startsWith('shell.') && !m.startsWith('web.'))).toEqual([]);
   });
 

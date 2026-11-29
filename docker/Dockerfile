@@ -1,4 +1,4 @@
-# oIDE web server image (ADR 0024, docs/wiki/pages/web-mode.md). Built by docker-compose.yml from the
+# oIDE web server image (ADR 0025, docs/wiki/pages/web-mode.md). Built by docker-compose.yml from the
 # repository root:  docker compose up -d --build
 #
 # Stage 1 installs the workspace and builds the renderer, the React preview runtime and the Node web

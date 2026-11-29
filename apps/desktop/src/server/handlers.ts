@@ -5,7 +5,7 @@ import { browse } from './browse.js';
 import type { WebDialogBroker } from './dialogs.js';
 
 /**
- * Web mode's own commands (ADR 0024) and its versions of main/handlers/shell.ts (Electron-only):
+ * Web mode's own commands (ADR 0025) and its versions of main/handlers/shell.ts (Electron-only):
  * `shell.openExternal` only checks the URL here; on success the browser opens it in a new tab
  * (renderer lib/web/bridge.ts), so the server never starts a browser of its own.
  */

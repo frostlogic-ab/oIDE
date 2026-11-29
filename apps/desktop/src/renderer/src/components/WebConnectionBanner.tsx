@@ -10,10 +10,11 @@ const TEXT: Record<Exclude<WebConnectionState, 'connecting' | 'live'>, { message
   offline: { message: 'The oIDE server cannot be reached. Waiting for it to come back…', tone: 'warn', reload: true },
   resumed: { message: 'Reconnected. Some live updates may have been missed: reload to be sure (save your work first).', tone: 'info', reload: true },
   restarted: { message: 'The oIDE server restarted. Reload to reconnect (save or copy unsaved work first).', tone: 'info', reload: true },
+  unavailable: { message: 'Live updates are not reaching this page; a proxy in front of oIDE may block the event stream.', tone: 'warn', reload: true },
 };
 
 /**
- * Web mode only (ADR 0024): what the event stream is doing, with a Reload button. The page never
+ * Web mode only (ADR 0025): what the event stream is doing, with a Reload button. The page never
  * reloads by itself, so unsaved editor buffers, drafts and prompts are never thrown away.
  */
 export function WebConnectionBanner() {
@@ -24,6 +25,8 @@ export function WebConnectionBanner() {
   useEffect(() => onWebConnectionChange(setState), []);
 
   useEffect(() => {
+    // A new drop after a dismissed "Reconnected" notice must be able to show it again.
+    if (state !== 'resumed') setDismissed(null);
     if (state === 'connecting' || state === 'live') {
       setShown(null);
       return;

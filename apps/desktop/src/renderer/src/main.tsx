@@ -14,7 +14,7 @@ import { keymap } from './lib/keymap';
 import { installWebBridge, isWebMode } from './lib/web/bridge';
 
 async function boot() {
-  // Web mode (ADR 0024): a page served by the oIDE web server talks to it over HTTP.
+  // Web mode (ADR 0025): a page served by the oIDE web server talks to it over HTTP.
   installWebBridge();
   // Dev only: a plain browser (no preload) gets the in-memory mock bridge. Dead code in builds.
   if (import.meta.env.DEV && !window.oide) {

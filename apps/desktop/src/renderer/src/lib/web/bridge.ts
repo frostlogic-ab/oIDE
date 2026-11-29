@@ -1,7 +1,7 @@
 import { Commands, Events, type IpcResult, type OideBridge } from '@oide/protocol';
 
 /**
- * `window.oide` in web mode (ADR 0024): the same OideBridge as preload, over HTTP to the oIDE web
+ * `window.oide` in web mode (ADR 0025): the same OideBridge as preload, over HTTP to the oIDE web
  * server (apps/desktop/src/server). `invoke` is a POST to /_oide/invoke, events arrive on one
  * EventSource (/_oide/events). The session token comes from the page the server rendered
  * (`<meta name="oide-web">`); another site cannot read it, so it cannot call the server.
@@ -45,9 +45,10 @@ function openTab(url: string): void {
 /**
  * The event stream as the user should hear about it: `live`; `interrupted` (retrying); `resumed` (back,
  * but events may have been missed: reload to be sure); `offline` (closed, waiting for the server);
- * `restarted` (the server is back with a new session: reload).
+ * `restarted` (the server is back with a new session: reload); `unavailable` (the server answers but
+ * the stream never connected: a proxy in front may block it).
  */
-export type WebConnectionState = 'connecting' | 'live' | 'interrupted' | 'resumed' | 'offline' | 'restarted';
+export type WebConnectionState = 'connecting' | 'live' | 'interrupted' | 'resumed' | 'offline' | 'restarted' | 'unavailable';
 
 export function createWebBridge(marker: WebMarker, opts: { fetch?: typeof fetch; EventSource?: typeof EventSource; onState?: (state: WebConnectionState) => void } = {}): OideBridge {
   const doFetch = opts.fetch ?? window.fetch.bind(window);
@@ -94,14 +95,25 @@ export function createWebBridge(marker: WebMarker, opts: { fetch?: typeof fetch;
     polling = true;
     const tick = () => {
       doFetch('/_oide/health', { cache: 'no-store', credentials: 'same-origin' }).then(
-        (r) => (r.ok || r.status === 401 ? setState('restarted') : setTimeout(tick, HEALTH_POLL_MS)),
+        (r) => (r.ok || r.status === 401 ? setState(connected ? 'restarted' : 'unavailable') : setTimeout(tick, HEALTH_POLL_MS)),
         () => setTimeout(tick, HEALTH_POLL_MS),
       );
     };
     setTimeout(tick, HEALTH_POLL_MS);
   };
   const source = new ES(`/_oide/events?token=${encodeURIComponent(marker.token)}`);
-  source.addEventListener('hello', () => {
+  source.addEventListener('hello', (e) => {
+    // Dialogs that were answered (in another tab) or timed out while this tab was away are closed
+    // here; the server re-sends the ones still open right after this hello.
+    let open: unknown;
+    try {
+      open = (JSON.parse((e as MessageEvent<string>).data) as { dialogs?: unknown }).dialogs;
+    } catch {
+      /* no list: keep what we have */
+    }
+    if (Array.isArray(open)) {
+      for (const id of [...openDialogs.keys()]) if (!open.includes(id)) dispatch('web.dialogClosed', { id });
+    }
     setState(connected && state !== 'live' ? 'resumed' : 'live');
     connected = true;
   });

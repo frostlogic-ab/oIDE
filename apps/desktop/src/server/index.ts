@@ -22,7 +22,7 @@ import { createWebServer } from './http.js';
 import { webPlatform } from './platform.js';
 
 /**
- * oIDE in a web browser (ADR 0024, docs/wiki/pages/web-mode.md): the same domain services and IPC
+ * oIDE in a web browser (ADR 0025, docs/wiki/pages/web-mode.md): the same domain services and IPC
  * contract as the desktop app's main process, in plain Node, served over HTTP to the same React
  * renderer. `pnpm --filter @oide/desktop web` builds and runs it; docker-compose.yml runs it behind
  * nginx with HTTP basic auth. Agents are still the user's own `claude` CLI, spawned on this server.

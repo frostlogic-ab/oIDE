@@ -38,7 +38,7 @@ rules in [constraints](constraints.md). Where things live: [desktop-shell](deskt
 
 ## Web mode
 
-The web server ([web-mode](web-mode.md), ADR 0024) has no login: docker-compose puts nginx with HTTP
+The web server ([web-mode](web-mode.md), ADR 0025) has no login: docker-compose puts nginx with HTTP
 basic auth in front (`OIDE_WEB_AUTH`, `OIDE_WEB_USER`, `OIDE_WEB_PASSWORD`; no password = the proxy does
 not start). The server itself requires the per-run session token from the app page on every `/_oide`
 request, refuses cross-site requests (Origin and `Sec-Fetch-Site`), checks `Host` against an allow-list
@@ -48,7 +48,7 @@ and `frame-ancestors 'self'`. Native confirmations become browser dialogs answer
 id, checked against what was asked (picked paths realpath-resolved inside `OIDE_WEB_BROWSE_ROOT`,
 `/workspace` in docker-compose); no tab or no answer is Cancel. Because the browser page answers them,
 these confirmations guard against mistakes, not against a compromised renderer as they do on the
-desktop (ADR 0024).
+desktop (ADR 0025).
 
 ## Programs oIDE runs (Windows planting)
 

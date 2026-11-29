@@ -1,6 +1,6 @@
 # Web mode (oIDE in a web browser, Docker)
 
-oIDE can run on a server and be used from a web browser. Decision: [ADR 0024](../../adr/0024-web-mode.md).
+oIDE can run on a server and be used from a web browser. Decision: [ADR 0025](../../adr/0025-web-mode.md).
 Related: [desktop-shell](desktop-shell.md) (the preload bridge this replaces), [architecture](architecture.md),
 [security](security.md), [protocol](protocol.md), [telemetry](telemetry.md).
 

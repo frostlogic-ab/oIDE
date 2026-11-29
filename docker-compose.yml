@@ -1,4 +1,4 @@
-# oIDE in a web browser (ADR 0024, docs/wiki/pages/web-mode.md).
+# oIDE in a web browser (ADR 0025, docs/wiki/pages/web-mode.md).
 #
 #   cp .env.example .env        # set OIDE_WEB_PASSWORD (or OIDE_WEB_AUTH=false)
 #   docker compose up -d --build   # Docker Compose 2.17 or later

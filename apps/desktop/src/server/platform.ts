@@ -12,7 +12,7 @@ import type { WebConfig } from './config.js';
 import type { WebDialogBroker } from './dialogs.js';
 
 /**
- * The services' platform in web mode (ADR 0024), the counterpart of main/services/electron-platform.ts:
+ * The services' platform in web mode (ADR 0025), the counterpart of main/services/electron-platform.ts:
  * dialogs go to the browser (dialogs.ts), "open in browser" opens a tab there, secrets use a file key
  * (cipher.ts), extension host code runs in a `child_process.fork`. No desktop notifications (the
  * browser already shows oIDE's toasts), no file manager, no grid thumbnails.

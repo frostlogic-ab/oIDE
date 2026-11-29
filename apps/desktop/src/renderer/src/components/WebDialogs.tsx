@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import type { WebBrowseResult, WebDialogAnswer, WebDialogRequest } from '@oide/protocol';
 import { Button, Dialog, Icon, TextField, cn } from '@oide/ui';
-import { ipcErrorMessage, oide } from '../lib/bridge';
+import { ipcErrorCode, ipcErrorMessage, oide } from '../lib/bridge';
 
 /**
- * Web mode only (ADR 0024): the dialogs the server cannot show natively. Main sends `web.dialog`
+ * Web mode only (ADR 0025): the dialogs the server cannot show natively. Main sends `web.dialog`
  * (a confirmation, "Trust this project?", or a folder/file picker) and waits for `web.dialogAnswer`;
  * closing a dialog is always Cancel. Pickers browse the server's folders through `web.browse`.
  * Rendered by App only when the web bridge is active.
@@ -24,8 +24,15 @@ export function WebDialogs() {
   const current = queue[0];
   const answer = useCallback(async (answer: WebDialogAnswer) => {
     if (!current) return;
-    await oide.invoke('web.dialogAnswer', { id: current.id, answer });
-    setQueue((q) => q.filter((x) => x.id !== current.id));
+    const drop = () => setQueue((q) => q.filter((x) => x.id !== current.id));
+    try {
+      await oide.invoke('web.dialogAnswer', { id: current.id, answer });
+    } catch (err) {
+      // Already answered elsewhere or timed out (e.g. while this tab was offline): nothing to wait for.
+      if (ipcErrorCode(err) === 'not_found') drop();
+      throw err;
+    }
+    drop();
   }, [current]);
 
   if (!current) return null;

@@ -94,7 +94,7 @@ let override: ConfirmFn | null = null;
 
 /**
  * Answer every confirmation with `fn` (null restores the native dialog). Tests, and the web server,
- * which asks the browser instead (src/server, ADR 0024).
+ * which asks the browser instead (src/server, ADR 0025).
  */
 export function setConfirmOverride(fn: ConfirmFn | null): void {
   override = fn;
