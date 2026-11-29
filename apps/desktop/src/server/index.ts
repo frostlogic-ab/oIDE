@@ -1,0 +1,143 @@
+// Must stay the first import: no bare-name program lookup in the cwd on Windows (SEC-01).
+import '../main/security/early-env.js';
+// Must stay before the rest: silences the node:sqlite ExperimentalWarning before anything loads it.
+import '../main/warnings.js';
+
+import { mkdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { openStore, type Store } from '@oide/store';
+import type { MainContext } from '../main/context.js';
+import { registerDomainHandlers } from '../main/handlers/domain.js';
+import { createAgentEventBatcher, createEmitter } from '../main/ipc/emit.js';
+import { IpcRouter } from '../main/ipc/router.js';
+import { CrashReports, LogManager, parseLevel, Redactor, runShutdown } from '../main/reliability/index.js';
+import { setConfirmOverride } from '../main/security/confirm.js';
+import { AllowedRoots } from '../main/security/roots.js';
+import { createCoreServices } from '../main/services/core.js';
+import { TerminalService } from '../main/services/terminals.js';
+import { readWebConfig } from './config.js';
+import { WebDialogBroker } from './dialogs.js';
+import { registerWebHandlers } from './handlers.js';
+import { createWebServer } from './http.js';
+import { webPlatform } from './platform.js';
+
+/**
+ * oIDE in a web browser (ADR 0024, docs/wiki/pages/web-mode.md): the same domain services and IPC
+ * contract as the desktop app's main process, in plain Node, served over HTTP to the same React
+ * renderer. `pnpm --filter @oide/desktop web` builds and runs it; docker-compose.yml runs it behind
+ * nginx with HTTP basic auth. Agents are still the user's own `claude` CLI, spawned on this server.
+ */
+
+const serverDir = import.meta.dirname;
+const config = readWebConfig(process.env, serverDir);
+mkdirSync(config.userDataDir, { recursive: true });
+
+const redactor = new Redactor({ paths: { [config.userDataDir]: '<userData>' } });
+const logs = new LogManager({ dir: join(config.userDataDir, 'logs'), level: parseLevel(config.logLevel, 'info'), console: true, redactor });
+const log = logs.main;
+// Crash reports stay off in web mode (no Settings › Privacy toggle reaches a server); the type needs the object.
+const crashReports = new CrashReports({ dir: join(config.userDataDir, 'crash-reports'), userDataDir: config.userDataDir, enabled: false, redactor, appVersion: '0.0.0' });
+
+process.on('uncaughtException', (err) => {
+  log.error('uncaught exception in the web server', err);
+  logs.flush();
+});
+process.on('unhandledRejection', (reason) => log.error('unhandled rejection in the web server', reason));
+
+function appVersion(): string {
+  try {
+    return (JSON.parse(readFileSync(join(serverDir, '..', '..', 'package.json'), 'utf8')) as { version?: string }).version ?? '0.0.0';
+  } catch {
+    return '0.0.0';
+  }
+}
+
+async function start(): Promise<void> {
+  const quitHooks: Array<{ name: string; fn: () => void | Promise<void> }> = [];
+  let web: ReturnType<typeof createWebServer> | null = null;
+  const emit = createEmitter(() => web?.targets() ?? [], log);
+  const roots = new AllowedRoots();
+  roots.add(config.userDataDir, 'app-data');
+
+  const ctx: MainContext = {
+    isDev: false,
+    platform: process.platform,
+    appVersion: appVersion(),
+    userDataDir: config.userDataDir,
+    emit,
+    agentEvents: createAgentEventBatcher(emit),
+    roots,
+    getWindow: () => null,
+    log,
+    onQuit: (fn, name) => quitHooks.push({ name: name ?? `hook ${quitHooks.length + 1}`, fn }),
+    reliability: { logs: { dir: logs.dir, channel: (n) => logs.channel(n), agent: (id) => logs.agent(id), fileLoggingOk: () => !logs.fileLoggingDisabled, redactor }, crashReports },
+  };
+
+  const broker = new WebDialogBroker({ emit, hasClients: () => (web?.clientCount() ?? 0) > 0, browseRoot: config.browseRoot, startPath: config.startPath });
+  // Every security confirmation of main (security/confirm.ts) is asked in the browser.
+  setConfirmOverride((opts) => broker.confirm(opts));
+  ctx.onQuit(() => broker.cancelAll(), 'dialogs');
+
+  let store: Store;
+  try {
+    store = openStore(join(config.userDataDir, 'oide.db'), { backupDir: join(config.userDataDir, 'backups') });
+  } catch (err) {
+    log.error('the database could not be opened', err);
+    logs.close();
+    process.exit(1);
+  }
+
+  const terminals = new TerminalService({ emit });
+  ctx.onQuit(() => terminals.disposeAll(), 'terminals');
+  const services = await createCoreServices({ ctx, platform: webPlatform({ config, broker, emit, terminals, log }), terminals, store });
+  ctx.onQuit(() => services.dispose(), 'services');
+
+  const router = new IpcRouter({ log, validateOutput: true });
+  registerDomainHandlers(router, services, ctx);
+  registerWebHandlers(router, { broker, browseRoot: config.browseRoot, startPath: config.startPath });
+
+  web = createWebServer({
+    router,
+    rendererDir: config.rendererDir,
+    runtimeFile: config.runtimeFile,
+    artifacts: () => services.artifacts,
+    extensionUi: (origin) => services.extensions.uiSite(origin),
+    openDialogs: () => broker.open(),
+    platform: process.platform,
+    allowedHosts: config.allowedHosts,
+    log,
+  });
+  ctx.onQuit(() => web?.closeClients(), 'event streams');
+
+  await new Promise<void>((resolveListen, reject) => {
+    web!.server.once('error', reject);
+    web!.server.listen(config.port, config.host, () => resolveListen());
+  });
+  log.info('oIDE web server listening', { host: config.host, port: config.port, version: ctx.appVersion });
+  console.log(`oIDE is running at http://${config.host === '0.0.0.0' ? 'localhost' : config.host}:${config.port}/`);
+  if (config.host !== '127.0.0.1' && config.host !== 'localhost' && config.host !== '::1') {
+    console.warn('oIDE web: listening beyond loopback. This server has no login of its own; keep it behind an authenticating proxy (docker-compose.yml).');
+  }
+  setTimeout(() => services.flushNotices(), 2_000).unref();
+
+  let stopping = false;
+  const stop = (signal: string) => {
+    if (stopping) return;
+    stopping = true;
+    log.info('stopping', { signal });
+    web?.server.close();
+    void runShutdown(quitHooks, { stepMs: 7000, totalMs: 12_000, log }).finally(() => {
+      logs.close();
+      process.exit(0);
+    });
+  };
+  process.on('SIGTERM', () => stop('SIGTERM'));
+  process.on('SIGINT', () => stop('SIGINT'));
+}
+
+start().catch((err: unknown) => {
+  log.error('the web server did not start', err);
+  console.error(err);
+  logs.close();
+  process.exit(1);
+});

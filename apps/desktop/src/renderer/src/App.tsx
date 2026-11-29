@@ -9,6 +9,8 @@ import { commands } from './lib/commands';
 import { useRouter } from './stores/router';
 import { useUi } from './stores/ui';
 import { openNewWindow } from './lib/windows';
+import { WebDialogs } from './components/WebDialogs';
+import { isWebMode } from './lib/web/bridge';
 
 export function App() {
   useEffect(() => startStores(), []);
@@ -28,6 +30,7 @@ export function App() {
       <TelemetryConsent />
       <NewProjectDialog />
       <DivergedDialog />
+      {isWebMode() && <WebDialogs />}
     </>
   );
 }
