@@ -150,7 +150,7 @@ export function wallHandlers({ agents, emit, getSettings }: WallMockDeps): Handl
   const start = (id: string) => {
     const a = agents.get(id);
     if (!a || a.status !== 'queued') return;
-    if (runningCount() >= getSettings().agents.maxRunning) return; // stays queued, like the supervisor
+    if (runningCount() >= getSettings().agents.maxRunning) return; // stays queued, like the supervisor (mock summaries carry no account: one global cap)
     set({ ...a, status: 'starting', updatedAt: Date.now() });
     let step = 0;
     const tick = setInterval(() => {

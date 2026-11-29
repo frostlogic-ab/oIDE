@@ -95,6 +95,14 @@ describe('isAllowedExternalUrl', () => {
     expect(isAllowedExternalUrl('https://docs.anthropic.com/x')).toBe(true);
     expect(isAllowedExternalUrl('https://claude.ai/artifact/abc')).toBe(true);
     expect(isAllowedExternalUrl('https://getoide.com')).toBe(true);
+    expect(isAllowedExternalUrl('https://www.producthunt.com/products/oide')).toBe(true);
+    expect(isAllowedExternalUrl('https://www.producthunt.com/products/oide?utm_source=oide-app')).toBe(true);
+    // Only oIDE's own page there: not other products, not redirect links.
+    expect(isAllowedExternalUrl('https://www.producthunt.com/products/other')).toBe(false);
+    expect(isAllowedExternalUrl('https://www.producthunt.com/r/abc123')).toBe(false);
+    expect(isAllowedExternalUrl('https://www.producthunt.com/products/oide/../../r/x')).toBe(false);
+    expect(isAllowedExternalUrl('https://evil.producthunt.com/products/oide')).toBe(false);
+    expect(isAllowedExternalUrl('http://www.producthunt.com/products/oide')).toBe(false);
     expect(isAllowedExternalUrl('http://github.com')).toBe(false);
     expect(isAllowedExternalUrl('https://evilgithub.com')).toBe(false);
     expect(isAllowedExternalUrl('https://github.com.evil.io')).toBe(false);

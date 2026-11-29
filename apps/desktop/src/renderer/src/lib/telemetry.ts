@@ -9,6 +9,7 @@
  * - a perf summary every 30 minutes: sampled IPC round trips (p50 / p95), long tasks, JS heap bucket,
  *   and Wall render time with the number of agents on it;
  * - built-in command bar commands (never extension commands);
+ * - clicks on the Wall's promo card (which promo only);
  * - messages to an artifact agent (kind, number of preview comments, whether text was typed);
  * - uncaught errors and unhandled rejections (main scrubs them before anything leaves).
  *   Screen error boundaries already report through `app.reportError`.
@@ -147,6 +148,14 @@ export function trackDiffView(view: 'off' | 'unified' | 'split'): void {
 export function trackDependencyUpgrade(bump: 'major' | 'minor' | 'patch' | 'prerelease', via: 'click' | 'menu'): void {
   if (!usageOn()) return;
   send({ type: 'event', name: 'files_dependency_upgrade', props: { bump, via } });
+}
+
+export type PromoId = 'marketplace' | 'product_hunt';
+
+/** The Wall's promo card (Artifacts aside) was clicked: which promo only. */
+export function trackPromoClicked(promo: PromoId): void {
+  if (!usageOn()) return;
+  send({ type: 'event', name: 'wall_promo_clicked', props: { promo } });
 }
 
 // ----------------------------------------------------------------------------- vitals

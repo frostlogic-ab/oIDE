@@ -65,11 +65,13 @@ Injected interfaces (`ports.ts`):
 
 ## Lifecycle and queue
 
-- `spawn` creates `queued` agents. `pump()` starts agents while `runningCount() < settings.agents.maxRunning`.
-  A slot is held by an agent that is launching or whose live process is `starting`, `running` or
+- `spawn` creates `queued` agents. Max running applies per Claude Code account ([ADR 0024](../../adr/0024-max-running-per-account.md)):
+  `pump()` walks the queue in order and starts each agent whose account (`spec.accountId`, unset =
+  `default`) has `runningCount(account) < settings.agents.maxRunning`; one waiting for a full account
+  is skipped, so it never holds back an agent on another account. A slot is held by an agent that is launching or whose live process is `starting`, `running` or
   `needs-permission`. Idle agents (`has-question`, `ready-for-review`) do not hold a slot, but a
   reply to one (or held messages flushed on Resume) would start it working again, so it goes through
-  `wake()`: delivered at once only if a slot is free and nobody is queued ahead; otherwise the agent
+  `wake()`: delivered at once only if its account has a free slot and nobody on that account is queued ahead; otherwise the agent
   turns `queued` (detail `resume`) with its process still alive and its messages held, and `pump()`
   hands them over (no relaunch) when a slot frees. Replies to an agent that is already working
   (`running`, `needs-permission`) go straight in, since it already holds a slot.
@@ -101,7 +103,12 @@ Injected interfaces (`ports.ts`):
 | has-question | `result` and no `submit_for_review` since the last user message, unless the next row applies. |
 | ready-for-review | `review-submitted` since the last user message (kept through `/compact`); or a `result` after a review from an earlier turn whose final message asks nothing (`asksUser`: no `?` outside code and links, no "let me know"), [ADR 0016](../../adr/0016-follow-up-turns-return-to-ready-for-review.md). |
 | rate-limited | `rate-limit` event (rejected `rate_limit_event`, assistant `error:"rate_limit"`, or `api_error_status` 429). |
-| error | Non-zero exit, auth error (`error` code `auth`, API 401), `model_not_found`, or a launch failure. |
+| error | Non-zero exit during a turn, auth error (`error` code `auth`, API 401), `model_not_found`, or a launch failure. An exit after the turn settled (has-question, ready-for-review, done) keeps that status: the process went away between turns (on Windows an idle CLI ended by a console close exits `0xC000013A`), the work did not fail. |
+
+Resume with nothing to send (Resume on a stopped, paused or errored tile) relaunches with `--resume` and goes
+back to what the last turn left: `ready-for-review` when it submitted for review and no message was sent
+since (`AgentReducer.reviewStands`), otherwise `has-question`. Bug fixed 2026-11-29: a finished agent whose
+idle CLI Windows ended overnight came back as Error with Resume, and Resume then showed "Has a question".
 
 Activity lines (last 6): "Read src/x.ts", "Edit …", "Write …", "Run npm test", "Search …", "Delegate: …",
 "Submit for review", `server: tool` for MCP tools, and the ephemeral "Thinking…" / "Writing…" from partials.

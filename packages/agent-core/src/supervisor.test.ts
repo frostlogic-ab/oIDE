@@ -172,6 +172,62 @@ describe('Supervisor with fake-claude and the oIDE MCP server', () => {
     await status(h, a!.id, 'needs-permission');
   });
 
+  it('applies Max running per Claude Code account: a full account does not hold back agents on another', async () => {
+    const accounts: Record<string, string> = { 'acc-work01': tempDir('oide-acc-') };
+    const h = await harness({ extraFlags: '--fake-scenario basic', maxRunning: 1, accounts });
+    // An idle agent on the work account, to reply to later.
+    const [idle] = await h.sup.spawn(spec({ title: 'Idle', accountId: 'acc-work01' }));
+    await status(h, idle!.id, 'has-question');
+
+    h.settings.claude.extraFlags = '--fake-scenario permission';
+    // Default account: a takes its only slot, b waits.
+    const [a, b] = await h.sup.spawn(spec({ attempts: 2 }));
+    const pa = await status(h, a!.id, 'needs-permission');
+    expect(h.get(b!.id).status).toBe('queued');
+
+    // Work account: c starts even though b is queued ahead of it; d waits for c.
+    const [c, d] = await h.sup.spawn(spec({ title: 'Work', attempts: 2, accountId: 'acc-work01' }));
+    const pc = await status(h, c!.id, 'needs-permission');
+    expect(h.get(b!.id).status).toBe('queued');
+    expect(h.get(d!.id).status).toBe('queued');
+    expect(h.sup.runningCount()).toBe(2);
+    expect(h.sup.runningCount('default')).toBe(1);
+    expect(h.sup.runningCount('acc-work01')).toBe(1);
+
+    // The default account frees its slot: b starts, d still waits for the work account.
+    await h.sup.answerPermission(a!.id, { requestId: pa.pendingPermission!.requestId, behavior: 'allow', always: false });
+    await status(h, a!.id, 'has-question');
+    await status(h, b!.id, 'needs-permission');
+    expect(h.get(d!.id).status).toBe('queued');
+
+    // A reply to the idle work agent waits behind d (same account), not behind the default account.
+    h.sup.send(idle!.id, { kind: 'text', text: 'go on' });
+    await status(h, idle!.id, 'queued');
+    await h.sup.answerPermission(c!.id, { requestId: pc.pendingPermission!.requestId, behavior: 'allow', always: false });
+    await status(h, c!.id, 'has-question');
+    await status(h, d!.id, 'needs-permission');
+    expect(h.get(idle!.id).status).toBe('queued');
+    expect(h.sup.runningCount('acc-work01')).toBe(1);
+  });
+
+  it('a reply to an idle agent on a free account goes straight in while another account is full', async () => {
+    const accounts: Record<string, string> = { 'acc-work01': tempDir('oide-acc-') };
+    const h = await harness({ extraFlags: '--fake-scenario basic', maxRunning: 1, accounts });
+    const [idle] = await h.sup.spawn(spec({ title: 'Idle', accountId: 'acc-work01' }));
+    await status(h, idle!.id, 'has-question');
+    h.settings.claude.extraFlags = '--fake-scenario permission';
+    const [a, b] = await h.sup.spawn(spec({ attempts: 2 }));
+    await status(h, a!.id, 'needs-permission');
+    expect(h.get(b!.id).status).toBe('queued');
+
+    const results = () => h.events.filter((e) => e.agentId === idle!.id && e.type === 'result').length;
+    const before = results();
+    h.sup.send(idle!.id, { kind: 'text', text: 'go on' });
+    await waitFor(() => results() > before, 10_000, 'idle answered the reply');
+    expect(h.events.some((e) => e.agentId === idle!.id && e.type === 'status' && e.status === 'queued' && e.detail === 'resume')).toBe(false);
+    expect(h.get(b!.id).status).toBe('queued');
+  });
+
   it('a reply to an idle agent waits for a free slot under Max running, without restarting its process', async () => {
     const h = await harness({ extraFlags: '--fake-scenario basic', maxRunning: 1 });
     const [a] = await h.sup.spawn(spec());
@@ -267,6 +323,20 @@ describe('Supervisor with fake-claude and the oIDE MCP server', () => {
     // Feedback starts a new turn and clears ready-for-review until the agent submits again.
     h.sup.send(a!.id, { kind: 'review-feedback', comments: [{ path: 'feature.txt', line: 1, body: 'Say more' }] });
     await waitFor(() => h.get(a!.id).status !== 'ready-for-review', 5000, 'leaves review');
+  });
+
+  it('a submitted agent that is stopped and resumed with nothing to send is ready for review again, not asking', async () => {
+    const h = await harness({ extraFlags: '--fake-scenario review' });
+    const [a] = await h.sup.spawn(spec({ mode: 'acceptEdits' }));
+    const p = await status(h, a!.id, 'needs-permission');
+    await h.sup.answerPermission(a!.id, { requestId: p.pendingPermission!.requestId, behavior: 'allow', always: false });
+    await status(h, a!.id, 'ready-for-review');
+    await waitFor(() => h.events.some((e) => e.agentId === a!.id && e.type === 'result'), 5000, 'result');
+    await h.sup.stop(a!.id);
+    expect(h.get(a!.id).status).toBe('stopped');
+    await h.sup.resume(a!.id);
+    await waitFor(() => h.events.some((e) => e.agentId === a!.id && e.type === 'status' && e.status === 'starting' && e.detail === 'resume'), 5000, 'relaunched');
+    await status(h, a!.id, 'ready-for-review');
   });
 
   it('names its task: set_title replaces a stand-in title once; a given title is kept; restore keeps the new name', async () => {
