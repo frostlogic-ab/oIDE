@@ -34,6 +34,9 @@ body{margin:0}
           <h3>Every project, every worktree, one screen</h3>
           <div class="feat-body">
             <p>See what each agent changed, which branches are behind, and what is ready for review. oIDE warns you when two agents edit the same file, before it turns into a merge conflict.</p>
+            <ul class="ticks">
+              <li>Main ahead of origin and behind it? Pull asks whether to rebase or merge, then pushes. A conflict changes nothing, and an agent can combine both sides in its own worktree.</li>
+            </ul>
           </div>
         </div>
         <figure class="fig">
@@ -117,7 +120,7 @@ body{margin:0}
 
 </div>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["Dark","Light"],"default":"Dark"},"$preview":{"width":1440,"height":4093}}'>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["Dark","Light"],"default":"Dark"},"$preview":{"width":1440,"height":4179}}'>
 class Component extends DCLogic {
   renderVals() {
     return { themeClass: (this.props.theme ?? 'Dark') === 'Light' ? 'light' : '' };
