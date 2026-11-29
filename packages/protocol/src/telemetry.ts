@@ -748,6 +748,11 @@ export const TELEMETRY_EVENTS = {
     question: 'Which macOS menu bar items do people use, and which are never opened?',
     props: z.object({ item: AppMenuItem }),
   }),
+  wall_promo_clicked: def({
+    from: 'renderer',
+    question: "Do people act on the Wall's rotating promo card (oIDE's own: Marketplace, Product Hunt), and on which one?",
+    props: z.object({ promo: z.enum(['marketplace', 'product_hunt']) }),
+  }),
   command_palette_used: def({
     from: 'renderer',
     question: 'Which built-in command bar commands are used?',
