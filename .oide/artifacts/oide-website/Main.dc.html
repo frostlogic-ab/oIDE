@@ -25,11 +25,13 @@ body{margin:0}
       <nav class="nav-links" aria-label="Main">
         <a href="#plan">Features</a>
         <a href="Features.dc.html">Extensions</a>
+        <a href="More.dc.html">Teams</a>
         <a href="More.dc.html">How it works</a>
         <a href="More.dc.html">Compare</a>
         <a href="More.dc.html">Docs</a>
       </nav>
       <a class="nav-gh" href="More.dc.html"><svg class="ic solid" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"></path></svg><span>GitHub</span></a>
+      <a class="nav-gh nav-dc" href="https://discord.gg/CNJC7vt9K5" target="_blank" rel="noopener noreferrer"><svg class="ic solid" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.317 4.3698a19.7913 19.7913 0 00-4.8851-1.5152.0741.0741 0 00-.0785.0371c-.211.3753-.4447.8648-.6083 1.2495-1.8447-.2762-3.68-.2762-5.4868 0-.1636-.3933-.4058-.8742-.6177-1.2495a.077.077 0 00-.0785-.037 19.7363 19.7363 0 00-4.8852 1.515.0699.0699 0 00-.0321.0277C.5334 9.0458-.319 13.5799.0992 18.0578a.0824.0824 0 00.0312.0561c2.0528 1.5076 4.0413 2.4228 5.9929 3.0294a.0777.0777 0 00.0842-.0276c.4616-.6304.8731-1.2952 1.226-1.9942a.076.076 0 00-.0416-.1057c-.6528-.2476-1.2743-.5495-1.8722-.8923a.077.077 0 01-.0076-.1277c.1258-.0943.2517-.1923.3718-.2914a.0743.0743 0 01.0776-.0105c3.9278 1.7933 8.18 1.7933 12.0614 0a.0739.0739 0 01.0785.0095c.1202.099.246.1981.3728.2924a.077.077 0 01-.0066.1276 12.2986 12.2986 0 01-1.873.8914.0766.0766 0 00-.0407.1067c.3604.698.7719 1.3628 1.225 1.9932a.076.076 0 00.0842.0286c1.961-.6067 3.9495-1.5219 6.0023-3.0294a.077.077 0 00.0313-.0552c.5004-5.177-.8382-9.6739-3.5485-13.6604a.061.061 0 00-.0312-.0286zM8.02 15.3312c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9555-2.4189 2.157-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.9555 2.4189-2.1569 2.4189zm7.9748 0c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9554-2.4189 2.1569-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.946 2.4189-2.1568 2.4189Z"></path></svg><span>Discord</span></a>
       <div class="dl">
         <a class="btn btn-primary dl-main" href="More.dc.html"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"></path></svg><span>{{ dlShort }}</span></a>
         <button class="btn btn-primary dl-caret" type="button" aria-expanded="{{ navExpanded }}" aria-label="Choose another platform" onClick="{{ toggleNav }}"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"></path></svg></button>
@@ -38,6 +40,7 @@ body{margin:0}
             <a href="More.dc.html">macOS <small>Apple silicon · Intel</small></a>
             <a href="More.dc.html">Windows <small>x64 · ARM64</small></a>
             <a href="More.dc.html">Linux <small>AppImage · .deb · .rpm</small></a>
+            <a href="More.dc.html">Docker <small>Self-host for a team</small></a>
             <a class="all" href="More.dc.html">All downloads and checksums</a>
           </div>
         </sc-if>
@@ -53,7 +56,7 @@ body{margin:0}
         <span class="label go"><i></i>Developer Cowork · open source · preview</span>
         <h1><span>Your agents</span> <span>work here.</span> <span class="punch">So do you.</span></h1>
         <div class="hero-row">
-          <p class="lede">oIDE is a Developer Cowork: one desktop workspace for you and a team of coding agents. Plan on shared boards, designs and docs, run many Claude Code sessions side by side across all your repos, and review every change, <b>on the Claude plan you already have</b>.</p>
+          <p class="lede">oIDE is a Developer Cowork: one workspace for you and a team of coding agents. Plan on shared boards, designs and docs, run many Claude Code sessions side by side across all your repos, and review every change, <b>on the Claude plan you already have</b>. Run it on your desktop, or in Docker on a server your whole team shares.</p>
           <div class="cta">
             <div class="cta-btns">
               <div class="dl">
@@ -64,13 +67,14 @@ body{margin:0}
                     <a href="More.dc.html">macOS <small>Apple silicon · Intel</small></a>
                     <a href="More.dc.html">Windows <small>x64 · ARM64</small></a>
                     <a href="More.dc.html">Linux <small>AppImage · .deb · .rpm</small></a>
+                    <a href="More.dc.html">Docker <small>Self-host for a team</small></a>
                     <a class="all" href="More.dc.html">All downloads and checksums</a>
                   </div>
                 </sc-if>
               </div>
               <a class="btn btn-ghost btn-lg" href="More.dc.html">Star on GitHub</a>
             </div>
-            <small>Free, MIT licensed. {{ alsoFor }}</small>
+            <small>Free, MIT licensed. {{ alsoFor }} <a href="More.dc.html">Self-host with Docker</a>.</small>
             <div class="ph-badge">
               <a class="on-dark" href="https://www.producthunt.com/products/oide?embed=true&amp;utm_source=badge-featured&amp;utm_medium=badge&amp;utm_campaign=badge-oide" target="_blank" rel="noopener noreferrer"><img alt="oIDE - Run many coding agents in one window | Product Hunt" width="250" height="54" src="https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=1333137&amp;theme=dark&amp;t=1795806135926"></a>
               <a class="on-light" href="https://www.producthunt.com/products/oide?embed=true&amp;utm_source=badge-featured&amp;utm_medium=badge&amp;utm_campaign=badge-oide" target="_blank" rel="noopener noreferrer"><img alt="oIDE - Run many coding agents in one window | Product Hunt" width="250" height="54" src="https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=1333137&amp;theme=light&amp;t=1795806166254"></a>
@@ -82,7 +86,7 @@ body{margin:0}
           <li><i class="pin" aria-hidden="true">1</i><b>Many sessions, one window</b><span>Agents from all your repos on one wall, each working in its own git worktree.</span></li>
           <li><i class="pin" aria-hidden="true">2</i><b>Artifacts you both work in</b><span>Boards, designs, docs and whiteboards that you and your agents read and write.</span></li>
           <li><i class="pin" aria-hidden="true">3</i><b>A marketplace of agent tools</b><span>Extensions give agents new abilities. Any MCP server works too, listed or not.</span></li>
-          <li><i class="pin" aria-hidden="true">4</i><b>Runs on your Claude plan</b><span>oIDE drives your own signed-in <span class="mono">claude</span> CLI. Have more than one subscription? Pick one per agent. It never sees your credentials.</span></li>
+          <li><i class="pin" aria-hidden="true">4</i><b>Runs on your Claude plans</b><span>oIDE drives your own signed-in <span class="mono">claude</span> CLI and never sees your credentials. Pick a subscription per agent, on your desktop or on a server your team shares.</span></li>
         </ol>
       </div>
 
