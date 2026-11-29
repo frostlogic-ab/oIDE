@@ -93,9 +93,10 @@ export const parcelWatch: WatchFn = async (dir, onChange) => {
 };
 
 /**
- * A fingerprint of what Source control shows besides the diff counts, from one git spawn (the `.git`
- * folder is not watched): the branch tip, its upstream and how far ahead/behind it is (moves on a
- * commit, or a push to any remote), and the branch on origin (moves on a push without upstream).
+ * A fingerprint of the agent branch's own git state, from one git spawn (the `.git` folder is not
+ * watched): the branch tip, its upstream and how far ahead/behind it is (moves on a commit, or a push
+ * to any remote), and the branch on origin (moves on a push without upstream). The base branch moving
+ * is not in it: that reaches Source control through its own refresh paths (fetch, project watcher).
  * Patterns that match nothing print nothing, which is still a stable fingerprint. Without a usable
  * branch name it is the commit HEAD is on.
  */
