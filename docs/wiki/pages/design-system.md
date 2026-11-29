@@ -148,7 +148,7 @@ colours come from `agentStatusMeta(status)` / `subagentStatusMeta(status)` (`lab
 | `Tabs` | Focus inspector, Add custom, Settings presets | WAI-ARIA tabs; variants `underline`, `pill`; `tabPanelProps(idPrefix, id)` for panels |
 | `Toggle` | technique "On by default" | `role="switch"`, 34×20 track |
 | `Checkbox` | notifications, extension tools | native input with `accent-color`; `description`; variant `pill` |
-| `TextField`, `TextArea`, `Select` | `.inp` fields, Spawn goal | real `<label>` (visible or `hideLabel`), `hint`, `error`; sizes 28 / 34 / 36; surfaces `card`, `chrome` |
+| `TextField`, `TextArea`, `Select` | `.inp` fields, Spawn goal | real `<label>` (visible or `hideLabel`), `hint`, `error`; sizes 28 / 34 / 36; surfaces `card`, `chrome`; `TextArea` takes `resizable` (drag the bottom edge taller, never below `rows` lines; the Spawn goal uses it) |
 | `SectionLabel` | "PROJECTS", "AGENT TOOLS" | 11px uppercase 0.08em |
 | `Card` | tiles, panels | tones `default`, `needs` (amber), `review` (blue), `error` (red); radius 10 / 12 |
 | `Badge` | "not reviewed", "Bypass", "read only", "asks first", "edited" | tones `neutral`, `warn`, `ok`, `bad`, `review`, `accent`, `violet` |

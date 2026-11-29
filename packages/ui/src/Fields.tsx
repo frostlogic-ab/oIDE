@@ -99,10 +99,16 @@ export const TextField = forwardRef<HTMLInputElement, TextFieldProps>(function T
   );
 });
 
-export type TextAreaProps = LabelledProps & TextareaHTMLAttributes<HTMLTextAreaElement> & { surface?: Surface; mono?: boolean };
+export type TextAreaProps = LabelledProps &
+  TextareaHTMLAttributes<HTMLTextAreaElement> & {
+    surface?: Surface;
+    mono?: boolean;
+    /** Let the user drag the bottom edge to make the box taller (never shorter than `rows`). */
+    resizable?: boolean;
+  };
 
 export const TextArea = forwardRef<HTMLTextAreaElement, TextAreaProps>(function TextArea(
-  { label, hideLabel, hint, error, containerClassName, surface = 'chrome', mono, className, id, rows = 3, ...rest },
+  { label, hideLabel, hint, error, containerClassName, surface = 'chrome', mono, resizable, className, id, rows = 3, style, ...rest },
   ref,
 ) {
   const auto = useId();
@@ -116,13 +122,16 @@ export const TextArea = forwardRef<HTMLTextAreaElement, TextAreaProps>(function 
         aria-invalid={error ? true : undefined}
         aria-describedby={describedBy(inputId, hint, error)}
         className={cn(
-          'resize-none px-3 py-2.5 rounded-lg border text-ink text-[14px] leading-[1.5] outline-none placeholder:text-ink-3',
+          'px-3 py-2.5 rounded-lg border text-ink text-[14px] leading-[1.5] outline-none placeholder:text-ink-3',
+          resizable ? 'resize-y' : 'resize-none',
           'focus:border-accent focus-visible:outline-none',
           error ? 'border-bad-line' : 'border-line-3',
           surface === 'card' ? 'bg-card' : 'bg-chrome',
           mono && 'font-mono text-[12.5px]',
           className,
         )}
+        // A resizable box keeps at least its `rows` lines: line height times rows, plus py-2.5 and the 1px borders.
+        style={resizable ? { minHeight: `calc(${rows}lh + 22px)`, ...style } : style}
         {...rest}
       />
     </FieldShell>
