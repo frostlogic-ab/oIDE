@@ -48,6 +48,7 @@ export default defineConfig({
           items: [
             { text: 'Getting started', link: '/guide/getting-started' },
             { text: 'Using oIDE', link: '/guide/using-oide' },
+            { text: 'Run on a server', link: '/guide/run-on-a-server' },
           ],
         },
         {

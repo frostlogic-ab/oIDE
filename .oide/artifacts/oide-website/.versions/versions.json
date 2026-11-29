@@ -89,5 +89,26 @@
     "author": "agent:agt-cb19fd4e-ca80-471d-98f3-bb45630437c1",
     "note": "Boards are live; multiple Claude subscriptions per agent",
     "entry": "Main.dc.html"
+  },
+  {
+    "version": 14,
+    "ts": 1795947396465,
+    "author": "agent:agt-a1aacce4-8536-426f-9018-345222903bac",
+    "note": "Team server in Docker with pooled Claude subscriptions; Discord community link",
+    "entry": "Main.dc.html"
+  },
+  {
+    "version": 15,
+    "ts": 1795948117962,
+    "author": "agent:agt-7b611bbf-4981-4280-9e1b-d87f9cedd33d",
+    "note": "Bring the site in line with main: correct Docker/web mode details (#97), Files image tools and default editor (#87, #88), rebase or merge on diverged main (#84), Max running per account (#94).",
+    "entry": "Main.dc.html"
+  },
+  {
+    "version": 16,
+    "ts": 1795948180229,
+    "author": "agent:agt-7b611bbf-4981-4280-9e1b-d87f9cedd33d",
+    "note": "Shorter Docker command so it fits the Teams column; artboard heights measured from a render.",
+    "entry": "Main.dc.html"
   }
 ]
