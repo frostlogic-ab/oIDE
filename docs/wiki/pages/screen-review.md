@@ -59,6 +59,13 @@ fails, both sides are rebuilt from the hunks with blank padding so line numbers 
   commits) the title gets a `type(scope):` from the branch's own commits or the title's words.
   The Wall tile's Open PR takes the same path. With an existing PR it reads "View pull request #n". When `git.prAvailable`
   answers `available: false` it is disabled with the reason (default: install gh and `gh auth login`).
+  Since 2026-11-29 `git.openPr` first commits the worktree's uncommitted files on the agent's behalf
+  (as Merge locally and Push to PR do), so the PR holds the whole change Review showed; it used to
+  push commits only. Not in the project folder, and refused (`conflict`, "still working") while the
+  agent is starting, running or waiting on a permission with uncommitted files, unless the branch
+  already has an open PR: then its commits still go up and that PR comes back (`existing`), the
+  files wait for Push to PR. Open pull request and Push to PR run one at a time per agent
+  (`serialPush`), so a click and the PR auto-fix push never commit or merge in the worktree at once.
 - Push to pull request (2026-11-26): once the branch has an open or draft PR, follow-up work (the
   agent continued after the PR and committed more, or left new files uncommitted) goes up to the same
   PR. Review reads `WorktreeInfo.unpushed` (commits the branch's own remote branch lacks: the upstream
@@ -71,6 +78,13 @@ fails, both sides are rebuilt from the hunks with blank padding so line numbers 
   the agent's behalf (subject from its latest review summary, `Oide-Agent` trailer, like Merge locally),
   then pushes the branch; it never opens a PR (no open/draft PR → `conflict`) and refuses to commit
   under a working agent (starting, running, needs permission) so it never catches half-written files.
+  When git rejects the push because the PR branch moved on the forge (a commit made on GitHub,
+  **Update branch**, a co-author's push), main merges `<remote>/<branch>` into the worktree
+  (`mergeRemoteBranch`: never a rebase, never a force-push) and pushes again, once; a conflict aborts
+  that merge, pushes nothing and reports the files (`conflict`). Only while the agent is not working
+  (then the error says it did not merge and to push again once the agent stops), only with the
+  agent's branch checked out, and never for a PR branch that was rewritten (force-pushed).
+  The PR auto-fix push (CI or conflict fix) takes the same path, so it no longer fails on a moved branch.
   The Wall tile in review shows a **Push** button next to View PR (same command; the toast says how many
   commits went up), only while the worktree has new commits or uncommitted files the PR lacks; the
   tile loads the project's `git.worktrees` for that.
@@ -84,7 +98,12 @@ fails, both sides are rebuilt from the hunks with blank padding so line numbers 
   (toast "Merged X into main") Review goes to Source control, but only while the route is still
   this agent's Review and main has archived the agent (it does when the branch is fully merged).
   A merge that left the agent live keeps Review open; if the archive event lands after the reply,
-  Review shows the agent as merged and archived (below).
+  Review shows the agent as merged and archived (below). The merge only lands in the local
+  checkout, so when the main checkout's branch is the target and has an upstream, the toast carries
+  **Push <target>** (`runSync(projectId, 'Push')`: a diverged or rejected push leads to the
+  rebase-or-merge dialog, see [screen-source-control](screen-source-control.md)). `git.mergeLocal`
+  commits the worktree's pending files first and, like Push to PR, refuses that commit under a
+  working agent (2026-11-29).
 - An agent that is no longer live (merged, discarded or archived, including a PR the watcher
   archived as merged) is looked up in the archive as Focus does (`useArchive` `byId`, then
   `fetchOne`; a spinner while it loads). Review then says "<title> was merged and archived" (or

@@ -157,8 +157,13 @@ Behaviour worth knowing:
 - `review.sendFeedback`: unsent comments → one `review-feedback` message with `path:line` refs,
   delivered first, then marked sent; nothing to send → `invalid_input`.
 - `git.mergeLocal`: then cleanup per Settings (`right-away` removes agent + worktree + branch,
-  `after-7-days` is swept at startup, `never`). `git.reconcile` spawns one agent from the first
-  branch with both branches and the overlapping files in its goal.
+  `after-7-days` is swept at startup, `never`; a sweep whose worktree removal throws, say on a file
+  Windows holds open, keeps the `merged:<id>` record and tries again on the next start). `git.reconcile`
+  spawns one agent from the first branch with both branches and the overlapping files in its goal;
+  both agents must belong to the given project and be different, on different branches
+  (`invalid_input` / `conflict` otherwise). Source control's PR lookups are cached per project and
+  branch, so two projects with the same `oide/<slug>` branch never see each other's PR, and a fetch
+  clears only that project's entries.
 - `files.*` take `root` (project or worktree path) + a relative path; `.git` is hidden/refused.
   `files.editingAgents({ path })` (absolute) → agents editing the same project-relative file while
   they are starting/running/needs-permission. `files.mentionedIn` scans artifact contents.
