@@ -4,7 +4,7 @@ import { oide } from '../lib/bridge';
 export type ToastLevel = 'info' | 'success' | 'warning' | 'error';
 
 /** What a toast announces, so it can be retired when that thing is over. */
-export type ToastKind = 'needs-permission' | 'ready-for-review' | 'agent-error';
+export type ToastKind = 'needs-permission' | 'ready-for-review' | 'agent-error' | 'has-question';
 
 export interface Toast {
   id: number;
@@ -144,7 +144,7 @@ export function promptOnScreen(agentId: string, v: ToastView): boolean {
  */
 export function connectNotifications(onScreen: (agentId: string) => boolean = () => false): () => void {
   return oide.on('notify', ({ level, message, agentId, kind, requestId }) => {
-    if (kind === 'needs-permission' && agentId && onScreen(agentId)) return;
+    if ((kind === 'needs-permission' || kind === 'has-question') && agentId && onScreen(agentId)) return;
     useUi.getState().pushToast({
       level,
       message,
@@ -164,7 +164,7 @@ export interface ToastAgentState {
 
 /**
  * Retire toasts whose subject is over: a needs-permission toast goes when its prompt is answered
- * (or replaced, or the agent is removed); a ready-for-review toast goes when the agent starts working again.
+ * (or replaced, or the agent is removed); a ready-for-review or has-question toast goes when the agent starts working again.
  * `loaded` is false while the agents list is still loading, so unknown agents are not taken as removed.
  */
 export function retireStaleToasts(byId: Readonly<Record<string, ToastAgentState | undefined>>, loaded = true): void {
@@ -180,6 +180,8 @@ export function retireStaleToasts(byId: Readonly<Record<string, ToastAgentState 
       const pending = a.pendingPermission?.requestId;
       if (t.requestId ? pending !== t.requestId : a.status !== 'needs-permission') dismissToast(t.id);
     } else if (t.kind === 'ready-for-review' && a.status !== 'ready-for-review') {
+      dismissToast(t.id);
+    } else if (t.kind === 'has-question' && a.status !== 'has-question') {
       dismissToast(t.id);
     }
   }

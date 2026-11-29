@@ -245,6 +245,18 @@ export function electronPlatform(ctx: MainContext, terminals: TerminalService): 
       if (onClick) n.on('click', onClick);
       n.show();
     },
+    setAttention: (count, flash) => {
+      try {
+        if (process.platform === 'darwin' || process.platform === 'linux') app.setBadgeCount(Math.max(0, count));
+        const w = win();
+        if (process.platform === 'win32' && w && !w.isDestroyed()) {
+          if (count === 0) w.flashFrame(false);
+          else if (flash && !w.isFocused()) w.flashFrame(true);
+        }
+      } catch {
+        // Badges are best effort (no Unity launcher on most Linux desktops).
+      }
+    },
     openExternal: (url) => shell.openExternal(url),
     openPath: (path) => shell.openPath(path),
     trashItem: (path) => shell.trashItem(path),

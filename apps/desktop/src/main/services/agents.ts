@@ -5,7 +5,7 @@ import { LaunchError, Supervisor, WORKTREE_GONE, type AgentDriver, type EventSin
 import { Git, isInside, pathKey, samePath, type WorktreeManager } from '@oide/git';
 import type { OideMcpServer } from '@oide/mcp-server';
 import { ENTRY_FILES, entryFileOf, readOideFile, type SecretStore, type SettingsService, type Store } from '@oide/store';
-import { DEFAULT_ACCOUNT, isEmptyOideBoard, isImportStubContent, modelFamilyOf, isSafeArtifactPath, LEGACY_IMPORT_STUB_MAX_BYTES, repairAgentSummary, type AgentEvent, type AgentSpecInput, type AgentStatus, type AgentSummary, type ArchiveReason, type ArtifactKind, type Effort, type PermissionAnswer, type PermissionMode, type UserMessage } from '@oide/protocol';
+import { cleanAgentTitle, DEFAULT_ACCOUNT, isEmptyOideBoard, isImportStubContent, modelFamilyOf, isSafeArtifactPath, LEGACY_IMPORT_STUB_MAX_BYTES, repairAgentSummary, type AgentEvent, type AgentSpecInput, type AgentStatus, type AgentSummary, type ArchiveReason, type ArtifactKind, type Effort, type PermissionAnswer, type PermissionMode, type UserMessage } from '@oide/protocol';
 import type { MainContext } from '../context.js';
 import { IpcError } from '../ipc/router.js';
 import { boundModelKey } from '../security/model-keys.js';
@@ -123,6 +123,11 @@ export interface AgentsServiceOptions {
  * `.oide/` under workspace trust, extension tools, the keychain for custom model keys. Also raises
  * desktop notifications and tracks which files agents are editing.
  */
+/** Do not disturb is on (Settings › agents.notifications.snoozedUntil is in the future). */
+export function notificationsSnoozed(n: { snoozedUntil?: number }, now = Date.now()): boolean {
+  return (n.snoozedUntil ?? 0) > now;
+}
+
 export class AgentsService {
   readonly supervisor: Supervisor;
   readonly editing = new EditTracker();
@@ -164,6 +169,7 @@ export class AgentsService {
       this.editing.clear(id);
       this.extensions?.revokeAgent(id);
       o.ctx.emit('agents.removed', { agentId: id });
+      this.updateAttention();
     });
     this.supervisor.on('archived', (s) => {
       this.lastStatus.delete(s.id);
@@ -172,7 +178,10 @@ export class AgentsService {
       const safe = this.contractSafe(s);
       if (safe) o.ctx.emit('agents.archived', safe);
       if (!s.archived?.worktreeRemoved) this.checkLeftovers(s);
+      this.updateAttention();
     });
+    // Settings › Notifications › badge on or off: redraw (or clear) the app icon badge at once.
+    o.settings.onChange?.(() => this.updateAttention());
   }
 
   // ---------------------------------------------------------------- ports
@@ -510,12 +519,38 @@ export class AgentsService {
     if (s.status === 'stopped' && prev !== undefined) this.checkLeftovers(s);
     // Finished agents go to the Archived view (after this publish completes).
     if (s.status === 'done' && prev !== undefined) setTimeout(() => void this.archiveAgent(s.id, { reason: 'completed' }).catch((err) => o.ctx.log.warn('auto-archive failed', s.id, err)), 0);
+    this.updateAttention(prev === undefined ? undefined : s.status);
     if (prev === undefined && s.status !== 'needs-permission' && s.status !== 'error') return;
     this.notifyFor(s);
   }
 
+  /** Statuses that wait on the user: counted on the app icon badge. */
+  private static readonly NEEDS_YOU: ReadonlySet<AgentStatus> = new Set(['needs-permission', 'has-question']);
+  private attentionCount = -1;
+
+  /**
+   * Badge the app icon with the number of agents that need you; flash the taskbar (Windows) when an
+   * agent just started to (`changed` is its new status), unless Do not disturb is on. Off in Settings
+   * › Agents › Notifications clears the badge.
+   */
+  updateAttention(changed?: AgentStatus): void {
+    const { o } = this;
+    if (!o.platform.setAttention) return;
+    const n = o.settings.get().agents.notifications;
+    const count = n.badge ? this.supervisor.list().filter((a) => AgentsService.NEEDS_YOU.has(a.status)).length : 0;
+    const flash = changed !== undefined && AgentsService.NEEDS_YOU.has(changed) && !notificationsSnoozed(n);
+    if (count === this.attentionCount && !flash) return;
+    this.attentionCount = count;
+    o.platform.setAttention(count, flash);
+  }
+
   private notifyFor(s: AgentSummary): void {
     const n = this.o.settings.get().agents.notifications;
+    // Do not disturb: in-app toasts still show, the desktop notification does not.
+    const snoozed = notificationsSnoozed(n);
+    const desktop = (title: string, body: string, onClick: () => void) => {
+      if (!snoozed) this.o.platform.notify(title, body, onClick);
+    };
     const focus = () => {
       const w = this.o.ctx.getWindow();
       if (w && !w.isDestroyed()) {
@@ -532,13 +567,17 @@ export class AgentsService {
         kind: 'needs-permission',
         ...(s.pendingPermission ? { requestId: s.pendingPermission.requestId } : {}),
       });
-      this.o.platform.notify(`${s.title} needs permission`, what, focus);
+      desktop(`${s.title} needs permission`, what, focus);
     } else if (s.status === 'ready-for-review' && n.readyForReview) {
       this.o.ctx.emit('notify', { level: 'info', message: `${s.title} is ready for review`, agentId: s.id, kind: 'ready-for-review' });
-      this.o.platform.notify(`${s.title} is ready for review`, s.review?.summary.slice(0, 200) ?? '', focus);
+      desktop(`${s.title} is ready for review`, s.review?.summary.slice(0, 200) ?? '', focus);
     } else if (s.status === 'error' && n.error) {
       this.o.ctx.emit('notify', { level: 'error', message: `${s.title} stopped with an error${s.error ? `: ${s.error}` : ''}`, agentId: s.id, kind: 'agent-error' });
-      this.o.platform.notify(`${s.title} stopped with an error`, s.error ?? '', focus);
+      desktop(`${s.title} stopped with an error`, s.error ?? '', focus);
+    } else if (s.status === 'has-question' && n.hasQuestion) {
+      const question = (s.lastMessage ?? '').replace(/\s+/g, ' ').trim().slice(0, 200);
+      this.o.ctx.emit('notify', { level: 'info', message: `${s.title} has a question`, agentId: s.id, kind: 'has-question' });
+      desktop(`${s.title} has a question`, question, focus);
     }
   }
 
@@ -688,6 +727,48 @@ export class AgentsService {
     if (a.worktreePath && out.archived?.worktreeRemoved) this.o.ctx.roots.remove(a.worktreePath);
     this.o.ctx.reliability?.logs.agent(agentId).info(`archived (${opts.reason})`, { worktreeRemoved: out.archived?.worktreeRemoved ?? false });
     return this.contractSafe(out) ?? out;
+  }
+
+  /**
+   * Rename (Focus header, command bar). A Wall agent is renamed in the supervisor (which publishes the
+   * summary and drops `autoTitle`); an archived one in its stored row, then `agents.archived` updates
+   * the Archived list.
+   */
+  rename(agentId: string, raw: string): AgentSummary {
+    const { o } = this;
+    const live = this.supervisor.get(agentId);
+    if (live) {
+      let res: { title: string; wasAutoTitle: boolean } | undefined;
+      try {
+        res = this.supervisor.rename(agentId, raw);
+      } catch (err) {
+        throw new IpcError((err as Error).message, 'invalid_input');
+      }
+      if (!res) throw new IpcError(`Unknown agent ${agentId}`, 'not_found');
+      const spec = this.supervisor.spec(agentId);
+      if (spec) o.store.agents.saveSpec(agentId, spec);
+      o.ctx.telemetry?.service.track('agent_renamed', { archived: false, was_auto_title: res.wasAutoTitle });
+      return this.require(agentId);
+    }
+    const r = this.archivedRecord(agentId);
+    const title = cleanAgentTitle(raw)?.slice(0, 200);
+    if (!title) throw new IpcError('The title was empty.', 'invalid_input');
+    const { autoTitle, ...spec } = r.spec;
+    o.store.agents.saveSpec(agentId, { ...spec, title });
+    const current = this.archivedSummary(r);
+    if (!current) throw new IpcError(`No archived agent ${agentId}`, 'not_found');
+    const next = { ...current, title };
+    o.store.agents.saveSummary(next);
+    o.ctx.emit('agents.archived', next);
+    o.ctx.telemetry?.service.track('agent_renamed', { archived: true, was_auto_title: autoTitle === true });
+    return next;
+  }
+
+  /** The goal and project an agent was spawned with (Wall or archived), for Run again. */
+  goal(agentId: string): { projectId: string; goal: string } {
+    const spec = this.supervisor.spec(agentId) ?? this.o.store.agents.get(agentId)?.spec;
+    if (!spec) throw new IpcError(`Unknown agent ${agentId}`, 'not_found');
+    return { projectId: spec.projectId, goal: spec.goal };
   }
 
   /** The archived agent's record, or not_found. */

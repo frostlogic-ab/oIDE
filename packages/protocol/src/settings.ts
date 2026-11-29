@@ -89,6 +89,15 @@ export const Settings = z.object({
       needsPermission: z.boolean().default(true),
       readyForReview: z.boolean().default(true),
       error: z.boolean().default(true),
+      /** An agent finished its turn with a question for you (`has-question`). */
+      hasQuestion: z.boolean().default(true),
+      /** Count agents that need you on the dock / taskbar icon, and flash the taskbar on Windows. */
+      badge: z.boolean().default(true),
+      /**
+       * Do not disturb: no desktop notifications and no taskbar flash until this time (ms since the
+       * epoch); 0 = off. In-app toasts still show. Set from the status bar bell or the command bar.
+       */
+      snoozedUntil: z.number().int().min(0).default(0),
     }),
     fetchIntervalMinutes: z.number().int().min(0).default(10),
   }),

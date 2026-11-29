@@ -193,6 +193,13 @@ export const Commands = {
     z.array(AgentEvent),
   ),
   'agents.stopSubagent': cmd(z.object({ agentId: Id, subagentId: Id }), Ok),
+  /**
+   * Rename an agent (Focus header, command bar). Works for agents on the Wall and archived ones. The
+   * title replaces the stand-in Spawn made, so a later `set_title` from the agent is refused.
+   */
+  'agents.rename': cmd(z.object({ agentId: Id, title: z.string().trim().min(1).max(200) }), AgentSummary),
+  /** The goal and project an agent was spawned with (Run again prefills Spawn with them). Also for archived agents. */
+  'agents.goal': cmd(z.object({ agentId: Id }), z.object({ projectId: Id, goal: z.string() })),
   // Archived agents: finished, merged, discarded or archived by hand. Row, summary and transcript stay.
   /** Archive a finished or stopped agent (Wall tile, Focus header). Refused while it works (`conflict`). */
   'agents.archive': cmd(z.object({ agentId: Id }), AgentSummary),
@@ -740,7 +747,7 @@ export const Events = {
     message: z.string(),
     agentId: Id.optional(),
     /** What the notice is about, so the renderer can retire it (a needs-permission toast goes when its prompt resolves). */
-    kind: z.enum(['needs-permission', 'ready-for-review', 'agent-error']).optional(),
+    kind: z.enum(['needs-permission', 'ready-for-review', 'agent-error', 'has-question']).optional(),
     /** The permission request a `needs-permission` notice is for. */
     requestId: z.string().optional(),
   }),
