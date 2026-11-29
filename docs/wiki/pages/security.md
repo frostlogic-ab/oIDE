@@ -74,10 +74,16 @@ desktop (ADR 0025).
 
 - `ctx.roots` (`AllowedRoots`) holds every folder the renderer may name: project folders (on open and
   at startup), agent worktrees (on create and on restore), the app-data artifact folder, userData.
+  An artifact agent's own folder (`<userData>/artifact-agents/<id>`) is never a `worktree` root, not
+  on spawn, restore or unarchive (2026-11-29).
 - `files.*`, `terminal.create`, `shell.revealPath` resolve the path (`..`, symlinks via realpath of the
   longest existing prefix, case-insensitive on Windows/macOS) and require it inside an allowed root of
-  the right kind; `files.*` also refuse anything inside `.git`, and the tree hides symlinks pointing
-  out of the checkout. On Windows a UNC or device path (`\\host\share`, `\\?\…`) under a local root
+  the right kind. A dangling symlink in the path is followed to its target (writing through it would
+  create that file), so a link to a missing file outside the checkout is refused; its relative
+  target is resolved from the link's real folder, as the kernel does (2026-11-29).
+  `files.*` also refuse anything inside `.git` (`isGitDirName`: case-insensitive on Windows/macOS;
+  on Windows also `.git.`, `.git::$INDEX_ALLOCATION` and an 8.3 short name such as `GIT~1`), and
+  the tree hides symlinks pointing out of the checkout. On Windows a UNC or device path (`\\host\share`, `\\?\…`) under a local root
   is refused before it is resolved, since resolving it would connect to that host (SEC-39).
 - A file opened from outside the app while it is in no project (file manager, command line, Files ›
   Open file…) is a `file` root: it matches that exact file only, never its folder, a neighbour or a
@@ -262,6 +268,9 @@ in the app's document and never reach IPC directly.
   off and stay in the first message. In every
   project, a project technique that reuses a global technique's id or an `ext:` id is dropped, so
   it cannot ride along with a technique that is on by default (SEC-36).
+- The `.oide/*.json` files are read only when they are regular files of at most 1 MB (a FIFO or a
+  huge file committed to the repo cannot hang main), and oIDE refuses to write them when `.oide` is a
+  link or a file rather than a folder, so a cloned repo cannot point the writes elsewhere (2026-11-29).
 - Untrusted projects, Claude Code itself: agents start with `--setting-sources user
   --strict-mcp-config` (`claude -p` skips the CLI's own trust dialog), so the repo's
   `.claude/settings.json` and `.claude/settings.local.json` (hooks, permissions, env,

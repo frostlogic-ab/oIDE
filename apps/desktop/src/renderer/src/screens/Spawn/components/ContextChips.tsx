@@ -4,6 +4,7 @@ import { Button, Chip, SegmentedControl, fieldClass } from '@oide/ui';
 import { AttachFileButton, useImagePreview, type AttachmentsState } from '../../../components/Attachments';
 import { attachmentBytes, attachmentName, formatSize, imageSrc } from '../../../lib/attachments';
 import { invokeOr } from '../../../lib/bridge';
+import { isImeComposing } from '../../../lib/ime';
 
 type Kind = ContextChip['kind'];
 
@@ -146,6 +147,11 @@ function AddContext({ projectId, onAdd, onCancel }: { projectId: string; onAdd: 
       aria-label="Add context"
       onKeyDown={(e) => {
         // The Dialog closes on Esc from its own React onKeyDown; stopping propagation here keeps it open.
+        if (isImeComposing(e)) {
+          // Enter or Esc for the input method: neither submits nor closes the Dialog.
+          e.stopPropagation();
+          return;
+        }
         if (e.key === 'Escape') {
           e.preventDefault();
           e.stopPropagation();

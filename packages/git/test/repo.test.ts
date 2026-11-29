@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { Git, GitError } from '../src/git.js';
@@ -107,6 +107,22 @@ describe('diff', () => {
     expect(await changedFiles(repo, 'main')).toEqual(['a.txt', 'bin.dat', 'del.txt', 'new dir/new file.txt', 'renamed.txt']);
     expect(await changedFiles(repo, 'main', { includeUncommitted: false })).toEqual(['a.txt']);
     expect(await diffStat(repo, 'main', { includeUncommitted: false })).toEqual({ files: 1, additions: 1, deletions: 1 });
+  });
+
+  it('shows an untracked symlink as its target path, never the file it points at', async (ctx) => {
+    const repo = makeRepo();
+    const secret = join(tempDir(), 'secret.txt');
+    writeFileSync(secret, 'TOP SECRET\n');
+    try {
+      symlinkSync(secret, join(repo, 'leak'));
+    } catch {
+      ctx.skip(); // Windows without the symlink privilege
+    }
+    const files = await fileDiffs(repo, 'main');
+    const leak = files.find((f) => f.path === 'leak');
+    expect(leak).toMatchObject({ status: 'added', binary: false, additions: 1 });
+    expect(leak!.patch).toContain(secret);
+    expect(leak!.patch).not.toContain('TOP SECRET');
   });
 
   it('parses numstat -z renames', () => {

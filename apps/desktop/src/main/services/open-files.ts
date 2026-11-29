@@ -4,7 +4,7 @@ import { isInside as gitIsInside, plainFs, samePath } from '@oide/git';
 import type { OpenFileRequest } from '@oide/protocol';
 import type { Logger } from '../ipc/router.js';
 import { associationKind } from '../file-associations.js';
-import { isInside, resolveReal } from '../security/paths.js';
+import { isGitDirName, isInside, resolveReal } from '../security/paths.js';
 import type { AllowedRoots } from '../security/roots.js';
 
 /**
@@ -143,7 +143,7 @@ export class OpenFiles {
     if (!co || !isInside(co.root, real)) return undefined;
     const rel = relative(resolveReal(co.root), real).split('\\').join('/');
     // The Files screen never opens `.git` (git's own files, such as COMMIT_EDITMSG): those open alone.
-    if (!rel || rel.startsWith('../') || rel === '..' || isAbsolute(rel) || rel.split('/').includes('.git')) return undefined;
+    if (!rel || rel.startsWith('../') || rel === '..' || isAbsolute(rel) || rel.split('/').some((seg) => isGitDirName(seg))) return undefined;
     return { root: co.root, path: rel, external: false };
   }
 

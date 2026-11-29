@@ -1,5 +1,5 @@
-import { existsSync } from 'node:fs';
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { constants as fsConstants, existsSync } from 'node:fs';
+import { lstat, mkdir, open, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { z } from 'zod';
 import { ProjectConfig, ProjectExtensions, ProjectPermissions, ProjectTechniques } from '@oide/protocol';
@@ -11,6 +11,9 @@ import { ProjectConfig, ProjectExtensions, ProjectPermissions, ProjectTechniques
  */
 
 export const OIDE_DIR = '.oide';
+
+/** Project settings files larger than this are refused (they are small JSON documents). */
+const MAX_OIDE_FILE_BYTES = 1024 * 1024;
 
 export const OIDE_FILES = {
   config: { file: 'config.json', schema: ProjectConfig, title: 'oIDE project config' },
@@ -35,6 +38,31 @@ export function oideFilePath(repo: string, kind: OideFileKind): string {
 
 function defaults<K extends OideFileKind>(kind: K): OideFileValue<K> {
   return OIDE_FILES[kind].schema.parse({}) as OideFileValue<K>;
+}
+
+/**
+ * Read a small regular file the repo controls, checked on the open handle itself (no race between
+ * a check and the read). Opened non-blocking so a FIFO cannot hang the open; at most `max` bytes
+ * are ever read, even if the file grows after the check.
+ */
+async function readSmallRegularFile(p: string, max = MAX_OIDE_FILE_BYTES): Promise<string> {
+  const fh = await open(p, fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK ?? 0));
+  try {
+    const st = await fh.stat();
+    if (!st.isFile()) throw new Error('not a regular file');
+    if (st.size > max) throw new Error(`larger than ${max / 1024} KB`);
+    const buf = Buffer.alloc(max + 1);
+    let n = 0;
+    while (n < buf.length) {
+      const { bytesRead } = await fh.read(buf, n, buf.length - n, n);
+      if (!bytesRead) break;
+      n += bytesRead;
+    }
+    if (n > max) throw new Error(`larger than ${max / 1024} KB`);
+    return buf.subarray(0, n).toString('utf8');
+  } finally {
+    await fh.close();
+  }
 }
 
 function stripBom(s: string): string {
@@ -70,7 +98,8 @@ export async function readOideFile<K extends OideFileKind>(repo: string, kind: K
   const p = oideFilePath(repo, kind);
   let text: string;
   try {
-    text = await readFile(p, 'utf8');
+    // The repo controls this path: a FIFO, a device or a huge file must not hang or exhaust main.
+    text = await readSmallRegularFile(p);
   } catch (e) {
     const code = (e as NodeJS.ErrnoException).code;
     if (code === 'ENOENT' || code === 'ENOTDIR') return { value: defaults(kind), exists: false, errors: [] };
@@ -84,11 +113,18 @@ export async function writeOideFile<K extends OideFileKind>(repo: string, kind: 
   const { schema } = OIDE_FILES[kind];
   const parsed = schema.parse(value) as OideFileValue<K>;
   const dir = join(repo, OIDE_DIR);
+  // A cloned repo may commit `.oide` as a link to a folder elsewhere: never write through it.
+  const dirStat = await lstat(dir).catch((e: NodeJS.ErrnoException) => {
+    if (e.code === 'ENOENT') return undefined;
+    throw e;
+  });
+  if (dirStat && !dirStat.isDirectory()) throw new Error(`${OIDE_DIR} is not a folder (a link or a file); oIDE will not write project settings through it`);
   await mkdir(dir, { recursive: true });
   const p = oideFilePath(repo, kind);
   let schemaRef: unknown;
   try {
-    schemaRef = (JSON.parse(stripBom(await readFile(p, 'utf8'))) as { $schema?: unknown }).$schema;
+    // Same limits as readOideFile: the file being replaced may be a FIFO or a huge file.
+    schemaRef = (JSON.parse(stripBom(await readSmallRegularFile(p))) as { $schema?: unknown }).$schema;
   } catch {
     schemaRef = undefined;
   }

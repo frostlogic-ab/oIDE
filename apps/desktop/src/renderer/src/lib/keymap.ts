@@ -182,6 +182,11 @@ export function isEditableTarget(target: EventTarget | null): boolean {
   return typeof el.closest === 'function' && el.closest(EDITOR_CONTAINER_SELECTOR) !== null;
 }
 
+function isInsideModalDialog(target: EventTarget | null): boolean {
+  const el = target as { closest?: (selector: string) => unknown } | null;
+  return typeof el?.closest === 'function' && el.closest('[aria-modal="true"]') !== null;
+}
+
 function isChorded(e: KeyEventLike): boolean {
   return e.ctrlKey || e.metaKey || e.altKey;
 }
@@ -325,6 +330,10 @@ export class Keymap {
     if (e.defaultPrevented || e.isComposing) return false;
     if (['Control', 'Shift', 'Alt', 'Meta'].includes(e.key)) return false;
     if (isEditableTarget(e.target) && !isChorded(e)) return false;
+    // A single key typed inside a modal dialog belongs to that dialog: it must not reach the screen
+    // behind it (Y would answer a permission the user cannot see). A dialog that pushed its own
+    // modal scope still gets its keys.
+    if (!isChorded(e) && isInsideModalDialog(e.target) && !this.scopes[this.scopes.length - 1]?.modal) return false;
     const combo = comboFromEvent(e);
     return this.dispatch(this.actionsFor(combo), e);
   }
