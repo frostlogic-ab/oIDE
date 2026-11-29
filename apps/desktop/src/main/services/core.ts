@@ -1,7 +1,7 @@
 import { existsSync, realpathSync, statSync } from 'node:fs';
 import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { AgentDriver } from '@oide/agent-core';
-import { WorktreeManager, commit as gitCommit, ignoredPaths, isInside, resolveTool, samePath, setRepoTrustResolver, status as gitStatus, type GhCli } from '@oide/git';
+import { Git, WorktreeManager, commit as gitCommit, isInside, resolveTool, samePath, setRepoTrustResolver, status as gitStatus, type GhCli } from '@oide/git';
 import { OideMcpServer, type ArtifactsBackend as McpArtifactsBackend } from '@oide/mcp-server';
 import { boardOpsArea, countBucket, parseBoard, resolveModel, serializeBoard, type AgentArtifactFileInput, type ArtifactMeta, type BoardOp, type ModelStrategy, type PermissionMode } from '@oide/protocol';
 import { ArtifactStore, SqliteSecretStore, openStore, type Store } from '@oide/store';
@@ -442,7 +442,12 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       git: {
         status: (cwd, paths) => gitStatus(cwd, { paths }),
         commit: (cwd, opts) => gitCommit(cwd, opts),
-        ignored: async (cwd, path) => (await ignoredPaths(cwd, [path])).size > 0,
+        ignoredFiles: async (cwd, folder) => {
+          const out = await new Git({ cwd }).out(['--literal-pathspecs', 'ls-files', '--others', '--ignored', '--exclude-standard', '-z', '--', folder], {
+            env: { GIT_OPTIONAL_LOCKS: '0' },
+          });
+          return out.split('\0').filter(Boolean).length;
+        },
       },
       lock: (id, fn) => artifacts.whileLocked(id, fn),
       changed: (projectId) => git.changed(projectId),

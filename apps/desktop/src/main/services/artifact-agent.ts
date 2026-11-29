@@ -32,8 +32,11 @@ import { IpcError } from '../ipc/router.js';
 export interface ArtifactRepoGit {
   status(cwd: string, paths: readonly string[]): Promise<{ branch: string; detached: boolean; entries: Array<{ kind: string }> }>;
   commit(cwd: string, opts: { message: string; files: string[]; agent?: string }): Promise<CommitInfo>;
-  /** Whether git ignores `path` (relative to `cwd`): an ignored artifact folder cannot be committed. */
-  ignored?(cwd: string, path: string): Promise<boolean>;
+  /**
+   * Untracked files under `folder` (relative to `cwd`) that git ignores: `git add` would leave them out
+   * of the commit silently, so an artifact with any of them is not committable.
+   */
+  ignoredFiles?(cwd: string, folder: string): Promise<number>;
 }
 
 export interface ArtifactAgentDeps {
@@ -192,8 +195,10 @@ export class ArtifactAgentService {
     if (!rel || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) return no("This artifact's folder is not inside its project folder.");
     const path = rel.split(sep).join('/');
     try {
-      // A file inside the folder: git reports it when the folder or any parent is ignored.
-      if (await repo.git.ignored?.(cwd, `${path}/artifact.json`)) return no(`Git ignores ${path} in this project (see its .gitignore), so it cannot be committed.`);
+      // `git add` silently skips ignored files: a commit without them would point teammates at
+      // versions whose files are missing, so say so instead (the folder, or files in it, are ignored).
+      const ignored = (await repo.git.ignoredFiles?.(cwd, path)) ?? 0;
+      if (ignored) return no(`Git ignores ${ignored === 1 ? '1 file' : `${ignored} files`} in ${path} (see the project's .gitignore), so the artifact cannot be committed whole.`);
       const st = await repo.git.status(cwd, [path]);
       const changes = st.entries.filter((e) => e.kind !== 'ignored').length;
       return { state: { committable: true, changes, folder: path, ...(st.detached || !st.branch ? {} : { branch: st.branch }) }, cwd, path };

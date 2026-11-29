@@ -129,10 +129,6 @@ export interface ToastView {
 }
 
 /**
- * True when the agent's permission prompt is already on screen: its tile on the Wall (in scope) or
- * its own Focus view. A toast would only repeat it, and at small sizes it covered the tile's buttons.
- */
-/**
  * True when an artifact agent's report is already on screen: the open view of its artifact, where its
  * Agent panel shows the turn as it ends. Its ready-for-review toast would only repeat it.
  */
@@ -140,6 +136,10 @@ export function artifactReportOnScreen(artifactId: string | undefined, v: Pick<T
   return artifactId !== undefined && v.route.screen === 'artifacts' && v.route.params?.artifactId === artifactId;
 }
 
+/**
+ * True when the agent's permission prompt is already on screen: its tile on the Wall (in scope) or
+ * its own Focus view. A toast would only repeat it, and at small sizes it covered the tile's buttons.
+ */
 export function promptOnScreen(agentId: string, v: ToastView): boolean {
   if (v.route.screen === 'focus') return v.route.params?.agentId === agentId;
   if (v.route.screen === 'wall') return v.scope === 'all' || (v.projectId !== undefined && v.scope === v.projectId);

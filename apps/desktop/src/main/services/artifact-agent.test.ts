@@ -9,7 +9,7 @@ const meta = (over: Partial<ArtifactMeta> = {}): ArtifactMeta =>
 const agent = (over: Partial<AgentSummary> = {}): AgentSummary =>
   ({ id: 'a1', projectId: 'p1', title: 'Edit Landing', status: 'ready-for-review', artifactId: 'art-1', ...over }) as AgentSummary;
 
-function service(opts: { meta?: ArtifactMeta; agents?: AgentSummary[]; dir?: string; changes?: number; ignored?: boolean; statusFails?: boolean } = {}) {
+function service(opts: { meta?: ArtifactMeta; agents?: AgentSummary[]; dir?: string; changes?: number; ignored?: number; statusFails?: boolean } = {}) {
   const order: string[] = [];
   const git = {
     status: vi.fn(async () => {
@@ -20,7 +20,7 @@ function service(opts: { meta?: ArtifactMeta; agents?: AgentSummary[]; dir?: str
       order.push('commit');
       return { sha: 'abc1234', message: o.message, author: 'Me', ts: 1 };
     }),
-    ignored: vi.fn(async () => opts.ignored ?? false),
+    ignoredFiles: vi.fn(async () => opts.ignored ?? 0),
   };
   const track = vi.fn();
   const changed = vi.fn();
@@ -54,7 +54,7 @@ describe('ArtifactAgentService repo state and commit', () => {
     const { svc, git } = service({ changes: 3 });
     expect(await svc.repoState('art-1')).toEqual({ committable: true, changes: 3, folder: '.oide/artifacts/landing', branch: 'main' });
     expect(git.status).toHaveBeenCalledWith(PROJECT, ['.oide/artifacts/landing']);
-    expect(git.ignored).toHaveBeenCalledWith(PROJECT, '.oide/artifacts/landing/artifact.json');
+    expect(git.ignoredFiles).toHaveBeenCalledWith(PROJECT, '.oide/artifacts/landing');
   });
 
   it('is never committable for an app-data artifact, a folder outside the project, a gitignored folder or no repository', async () => {
@@ -63,7 +63,7 @@ describe('ArtifactAgentService repo state and commit', () => {
     expect(await outside.svc.repoState('art-1')).toMatchObject({ committable: false, reason: expect.stringMatching(/not inside its project folder/) });
     expect(outside.git.status).not.toHaveBeenCalled();
     expect(await service({ dir: PROJECT }).svc.repoState('art-1')).toMatchObject({ committable: false });
-    expect(await service({ ignored: true }).svc.repoState('art-1')).toMatchObject({ committable: false, reason: expect.stringMatching(/ignores/) });
+    expect(await service({ ignored: 2 }).svc.repoState('art-1')).toMatchObject({ committable: false, reason: expect.stringMatching(/ignores 2 files/) });
     expect(await service({ statusFails: true }).svc.repoState('art-1')).toMatchObject({ committable: false, reason: expect.stringMatching(/not a git repository/) });
     expect(await service({ meta: meta({ projectId: 'gone' }) }).svc.repoState('art-1')).toMatchObject({ committable: false });
   });
@@ -94,7 +94,7 @@ describe('ArtifactAgentService repo state and commit', () => {
     }
     expect(await code(service({ changes: 0 }).svc.commit({ id: 'art-1' }))).toBe('conflict');
     expect(await code(service({ meta: meta({ location: 'app-data' }) }).svc.commit({ id: 'art-1' }))).toBe('conflict');
-    expect(await code(service({ ignored: true }).svc.commit({ id: 'art-1' }))).toBe('conflict');
+    expect(await code(service({ ignored: 1 }).svc.commit({ id: 'art-1' }))).toBe('conflict');
     expect(await code(service({ agents: [agent({ artifactId: 'other' })] }).svc.commit({ id: 'art-1', agentId: 'a1' }))).toBe('invalid_input');
     // An archived agent of the artifact does not hold the commit back.
     expect(await code(service({ agents: [agent({ status: 'running', archived: { at: 1, reason: 'archived-by-user', worktreeRemoved: false } })] }).svc.commit({ id: 'art-1' }))).toBe('ok');

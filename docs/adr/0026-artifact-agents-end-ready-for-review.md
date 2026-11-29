@@ -28,7 +28,7 @@ new versions are uncommitted files in the project folder, and nothing offered to
    (`git commit --only -- <folder>`), in the project folder on the branch checked out there, with the
    default message `Update the <title> artifact` and the artifact agent's `Oide-Agent` trailer. It runs
    under the store's per-artifact lock (no version is written meanwhile), and is refused while an agent
-   of that artifact is working, when the folder has nothing to commit, when git ignores the folder, and
+   of that artifact is working, when the folder has nothing to commit, when git ignores files in it (`git add` would leave them out silently), and
    for app-data artifacts. `artifacts.repoState` reports whether the artifact is committable and how
    many files are uncommitted. Commit is offered on the tile, in the Agent panel, and in the panel
    without an agent (work an archived agent left). oIDE still never commits an artifact on its own.

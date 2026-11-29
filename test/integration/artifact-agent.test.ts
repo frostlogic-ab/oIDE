@@ -139,6 +139,12 @@ describe('artifact agent (main services, fake-claude)', () => {
     // Nothing left to commit.
     expect(await h.fails('artifacts.commit', { id: art.id })).toBe('conflict');
 
+    // Files the project's .gitignore ignores would be left out of the commit silently: refused instead.
+    writeFileSync(join(p.path, '.gitignore'), '*.png\n');
+    await h.call('artifacts.writeFiles', { id: art.id, files: [{ path: 'logo.png', encoding: 'base64', data: 'iVBORw0KGgo=' }] });
+    expect(await h.call('artifacts.repoState', { id: art.id })).toMatchObject({ committable: false, reason: expect.stringMatching(/Git ignores \d+ files? in \.oide\/artifacts\/site/) });
+    expect(await h.fails('artifacts.commit', { id: art.id })).toBe('conflict');
+
     // A personal (app-data) artifact is never in a repository.
     const mine = await h.call('artifacts.create', { title: 'Mine', kind: 'doc', projectId: p.id, location: 'app-data', content: '# Mine' });
     expect(await h.call('artifacts.repoState', { id: mine.id })).toMatchObject({ committable: false, changes: 0 });
