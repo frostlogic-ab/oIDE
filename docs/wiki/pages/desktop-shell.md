@@ -299,6 +299,12 @@ useKeymapScope('focus', { 'agent.next': () => …, 'permission.allow': () => …
 useKeymapScope('my-dialog', {}, { modal: true }); // blocks scopes underneath
 ```
 
+A single (unchorded) key typed inside an open modal dialog (`[aria-modal="true"]`, every `Dialog`)
+never reaches the scopes behind it unless the dialog pushed a modal scope of its own: Y in an image
+preview must not approve a permission the dialog hides. Chorded shortcuts (Mod+K) still work.
+Composers, the command bar and the board's title fields ignore Enter while an input method is
+composing (`lib/ime.ts`), so committing a Japanese, Chinese or Korean candidate never sends.
+
 The newest scope wins; a handler returning `false` falls through. Unchorded keys inside inputs,
 textareas, selects and contenteditable are ignored, and so is anything inside a Monaco editor
 (`.monaco-editor`: its EditContext input is a plain div), a contenteditable ancestor or Excalidraw

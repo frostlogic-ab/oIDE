@@ -11,7 +11,7 @@ import { checkoutOf as checkoutIn } from '../services/open-files.js';
 import type { Services } from '../services/index.js';
 
 // Not node:fs: in Electron it treats `*.asar` files as folders and keeps them open (@oide/git plain-fs).
-const { existsSync } = plainFs;
+const { existsSync, lstatSync, realpathSync } = plainFs;
 const { chmod, cp, lstat, mkdir, readdir, readFile, rename, rm, stat, writeFile } = plainFs.promises;
 
 const MAX_READ = 5 * 1024 * 1024;
@@ -19,12 +19,15 @@ const toPosix = (p: string) => p.split('\\').join('/');
 
 /**
  * True for a path segment that names the repository's `.git` folder. Windows and macOS file systems
- * are case-insensitive (`.GIT` is the same folder), and Windows also ignores trailing dots and spaces.
+ * are case-insensitive (`.GIT` is the same folder). Windows also ignores trailing dots and spaces and
+ * opens `.git::$INDEX_ALLOCATION` (an NTFS stream spec) as the folder itself. 8.3 short names
+ * (`GIT~1`) are caught by resolving the entry (realpath returns the long name), see `entryIn`.
  */
 export const isGitDirName = (seg: string, platform: NodeJS.Platform = process.platform): boolean => {
   if (platform !== 'win32' && platform !== 'darwin') return seg === '.git';
-  const folded = seg.toLowerCase();
-  return (platform === 'win32' ? folded.replace(/[. ]+$/, '') : folded) === '.git';
+  let folded = seg.toLowerCase();
+  if (platform === 'win32') folded = folded.split(':')[0]!.replace(/[. ]+$/, '');
+  return folded === '.git';
 };
 const hasGitDir = (parts: string[]) => parts.some((seg) => isGitDirName(seg));
 
@@ -149,6 +152,12 @@ export function registerFileHandlers(router: IpcRouter, s: Services, ctx: MainCo
     if (isGitDirName(name) || hasGitDir(parts)) throw new IpcError('The .git folder is not available here', 'forbidden_path');
     const { abs: parent } = inRoot(r, parts.join('/'));
     const abs = join(parent, name);
+    // Another spelling of an existing `.git` (a Windows 8.3 short name such as GIT~1): the entry's
+    // long name decides. A symlink is left alone (acting on it never touches what it points to).
+    if (process.platform === 'win32' && name.includes('~')) {
+      const st = lstatSync(abs, { throwIfNoEntry: false });
+      if (st && !st.isSymbolicLink() && isGitDirName(basename(realpathSync.native(abs)))) throw new IpcError('The .git folder is not available here', 'forbidden_path');
+    }
     return { root: r, abs, parent, name, rel: toPosix(relative(r, abs)) };
   };
   const exists = (abs: string) => lstat(abs).then(
