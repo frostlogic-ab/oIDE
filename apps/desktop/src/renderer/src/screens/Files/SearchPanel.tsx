@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNod
 import { Icon, IconButton, SectionLabel, SegmentedControl, Spinner, cn } from '@oide/ui';
 import { buildSearchRegExp, type ContentFileResult, type ContentMatch, type Project, type ReplaceFileResult } from '@oide/protocol';
 import { oide } from '../../lib/bridge';
+import { plural } from '../../lib/format';
 import { toast } from '../../stores/ui';
 import { ReplaceDialog, type ReplaceItem } from './ReplaceDialog';
 import { matchSegments, resultSummary } from './searchModel';
@@ -93,6 +94,8 @@ export function SearchPanel({
   const ran = s.ran ?? { query: s.query, isRegex: s.isRegex, matchCase: s.matchCase, wholeWord: s.wholeWord };
   const replacing = s.replaceOpen;
   const canReplace = replacing && s.status !== 'searching' && total > 0 && Boolean(s.ran);
+  // Why Replace all is greyed out (its tooltip), when it is.
+  const replaceBlocked = canReplace ? undefined : s.status === 'searching' ? 'Wait for the search to finish' : 'Nothing to replace: search for something with matches first';
 
   const done = (results: ReplaceFileResult[]) => {
     setConfirm(null);
@@ -167,7 +170,7 @@ export function SearchPanel({
                 <IconButton
                   icon="replace-all"
                   aria-label="Replace all"
-                  title={s.isRegex ? 'Replace all ($1, $<name> and $& refer to the match)' : 'Replace all'}
+                  title={replaceBlocked ?? (s.isRegex ? 'Replace all ($1, $<name> and $& refer to the match)' : 'Replace all')}
                   disabled={!canReplace}
                   onClick={() => setConfirm(s.files.map((file) => ({ file, matches: file.matches })))}
                 />
@@ -337,7 +340,7 @@ function FileGroup({
           <IconButton
             icon="replace-all"
             aria-label={`Replace all in ${file.path}`}
-            title="Replace all in this file"
+            title={replace.enabled ? 'Replace all in this file' : 'Wait for the search to finish'}
             disabled={!replace.enabled}
             onClick={() => onReplace(file.matches)}
             className="opacity-0 group-hover:opacity-100 focus:opacity-100"
@@ -346,7 +349,7 @@ function FileGroup({
             style={{ height: 22, width: 22 }}
           />
         )}
-        <span className="shrink-0 min-w-[18px] h-4 px-1 mr-1 rounded-full bg-card border border-line-3 text-[10.5px] leading-[14px] text-center text-ink-2" aria-label={`${file.matches.length} matches`}>
+        <span className="shrink-0 min-w-[18px] h-4 px-1 mr-1 rounded-full bg-card border border-line-3 text-[10.5px] leading-[14px] text-center text-ink-2" aria-label={plural(file.matches.length, 'match', 'matches')}>
           {file.matches.length}
         </span>
       </div>
@@ -358,7 +361,8 @@ function FileGroup({
                 type="button"
                 onClick={() => onOpen(m)}
                 onDoubleClick={() => onOpen(m, true)}
-                title={`Line ${m.line}`}
+                // The line is cut off at the panel's width; the tooltip has it (a minified line, capped).
+                title={`Line ${m.line}: ${clip(m.text.trim(), 300)}`}
                 className="flex-1 min-w-0 h-full flex items-center gap-2 pl-7 pr-1 border-0 bg-transparent text-left cursor-pointer"
               >
                 <span className="sr-only">
@@ -387,7 +391,7 @@ function FileGroup({
                 <IconButton
                   icon="replace"
                   aria-label={`Replace match at line ${m.line}, column ${m.column + 1} of ${file.path}`}
-                  title="Replace"
+                  title={replace.enabled ? 'Replace' : 'Wait for the search to finish'}
                   disabled={!replace.enabled}
                   onClick={() => onReplace([m])}
                   className="opacity-0 group-hover:opacity-100 focus:opacity-100 mr-1"
@@ -402,4 +406,8 @@ function FileGroup({
       )}
     </li>
   );
+}
+
+function clip(text: string, max: number): string {
+  return text.length > max ? `${text.slice(0, max)}…` : text;
 }
