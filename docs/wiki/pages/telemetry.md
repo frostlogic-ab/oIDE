@@ -246,6 +246,13 @@ Web mode ([web-mode](web-mode.md), the Node web server and the Docker image) sta
 service at all: no question, no events, no error reports, no crash reports (`telemetry.status` answers
 unavailable). Adding it there would need its own decision (who consents for a shared server).
 
+## The website is separate
+
+getoide.com loads Umami's `script.js` and `recorder.js` (session replay) from the same server under
+its own website id, set in `docs/site/.vitepress/config.ts` ([docs site](docs-site.md)). None of
+the rules above apply to it, and its data is never joined with the app's: different website id, no
+install id. It is disclosed in `PRIVACY.md` and `docs/site/guide/privacy.md`.
+
 ## Testing
 
 Unit: `packages/protocol/src/telemetry.test.ts` (catalogue, buckets, endpoint, settings migration),

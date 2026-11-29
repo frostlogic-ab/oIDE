@@ -48,8 +48,8 @@ told as the loop Plan, Direct, Review. Keep new copy in that frame.
 - **Discord.** The community invite (`discord` in `Landing.vue`) is in the nav (icon only under
   1100px), a fourth Open source door (`.doors.four`) and the footer.
 - **Product Hunt badge is self-hosted** (`public/product-hunt-dark.svg`, `product-hunt-light.svg`).
-  The design embeds Product Hunt's live badge image from `api.producthunt.com`, which would be the
-  site's only third-party request and leaks each visitor's IP to Product Hunt. The local copies are
+  The design embeds Product Hunt's live badge image from `api.producthunt.com`, which would leak
+  each visitor's IP to Product Hunt. The local copies are
   Product Hunt's own "Find us on" badge with the live vote count removed, so it cannot go stale.
   The link to the Product Hunt page stays.
 - **Logo.** The app's own mark (`public/logo-mark.svg`, `logo-mark-light.svg`, from
@@ -62,7 +62,15 @@ told as the loop Plan, Direct, Review. Keep new copy in that frame.
   hidden with CSS, so the server render and the client always match.
 - **Fonts are self-hosted** (`@fontsource-variable/archivo` with the width axis,
   `@fontsource-variable/jetbrains-mono`; Inter ships with VitePress). The site loads nothing from
-  third-party hosts, in line with the [telemetry](telemetry.md) stance; the site has no analytics.
+  third-party hosts, in line with the [telemetry](telemetry.md) stance. The one exception is the
+  maintainers' own Umami (below).
+- **Website analytics.** `.vitepress/config.ts` adds Umami's `script.js` (page views; it follows
+  VitePress's client-side navigation through `history.pushState`) and `recorder.js` (session
+  replay) from `data.frostlogic.se` to every page's `<head>`, website id
+  `1c1217fb-e061-4b5c-a9c1-cd9b84b1cc1c`. That is a separate Umami website from the desktop app's
+  telemetry (`OFFICIAL_UMAMI_WEBSITE_ID`), so site visitors and app installs are never joined. The
+  app's rules (opt-in, main process only, no session recording) are about the app; the site's
+  analytics are disclosed in `PRIVACY.md` and the user guide's privacy page.
 - **Links**: `repo` in `Landing.vue` and `.vitepress/config.ts` is `https://github.com/frostlogic-ab/oIDE`;
   every repository, issue, discussion and download link is built from it. Base path `/oIDE/`.
   Releases there are published by the [release pipeline](release-pipeline.md).
