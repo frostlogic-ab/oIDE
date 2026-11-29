@@ -3,11 +3,11 @@ import { Icon, Kbd, Logo, SegmentedControl } from '@oide/ui';
 import type { Scope } from '@oide/protocol';
 import { useProjects } from '../../stores/projects';
 import { useScope } from '../../stores/scope';
-import { useUi } from '../../stores/ui';
+import { toast, useUi } from '../../stores/ui';
 import { useShortcutLabel } from '../../lib/useKeymap';
 import type { ScreenDef } from '../../screens/registry';
 import { UpdateButton } from './UpdateButton';
-import { oide } from '../../lib/bridge';
+import { ipcErrorMessage, oide } from '../../lib/bridge';
 
 const SITE_URL = 'https://getoide.com';
 
@@ -21,7 +21,7 @@ export function Header({ def }: { def: ScreenDef }) {
     <header className="h-header shrink-0 flex items-center gap-4 px-4 border-b border-line bg-chrome">
       <button
         type="button"
-        onClick={() => void oide.invoke('shell.openExternal', { url: SITE_URL }).catch(() => undefined)}
+        onClick={() => void oide.invoke('shell.openExternal', { url: SITE_URL }).catch((err: unknown) => toast(`Could not open getoide.com: ${ipcErrorMessage(err)}`, 'error'))}
         title="Open getoide.com in your browser"
         aria-label="oIDE, open getoide.com in your browser"
         className="flex items-center gap-2 shrink-0 whitespace-nowrap rounded-md -mx-1 px-1 hover:bg-card"

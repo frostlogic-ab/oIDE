@@ -7,11 +7,14 @@ parallel pass). Ten were fixed:
 1. Update: Restart now locks and reads "Restarting…", so a second click cannot install twice; the
    release-page button no longer swallows its error.
 2. Links that main refuses (off the allow-list) toast the reason instead of doing nothing: whiteboard
-   links, Markdown preview links in Files, the deploy toast's Open, and the Source control PR label.
+   links, Markdown links in Files and in the artifact preview, the deploy toast's Open, the Source
+   control PR label and the header logo. (Focus, Review, Settings and Wall call sites were left to
+   the parallel pass.)
 3. Artifacts: Rename and Delete wait for the change (Esc, scrim, Cancel), read "Renaming…" /
    "Deleting…", and show a failure instead of losing it in a closed dialog.
-4. Marketplace: the install / update consent dialog waits for the install and reads "Installing…";
-   cut-off tool descriptions and a found MCP server's command have tooltips.
+4. Marketplace: the install / update consent dialog reads "Installing…", and its Cancel becomes Hide
+   (the install carries on and toasts its result); cut-off tool descriptions and a found MCP
+   server's command have tooltips.
 5. Artifacts: Ctrl/Cmd+Enter saves an edited feedback comment; "1 comment not sent".
 6. Command bar: full names and paths as tooltips on cut-off rows; Jump to session with no agents says
    so instead of "No matches".

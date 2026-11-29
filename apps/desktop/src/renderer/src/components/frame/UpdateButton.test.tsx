@@ -143,5 +143,20 @@ describe('header Update button', () => {
       await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
       expect(useUi.getState().toasts).toEqual([expect.objectContaining({ level: 'error', message: 'Could not install the update: Disk is full' })]);
     });
+
+    it('drops the locked dialog when the updater fails without quitting, so a later download does not reopen it', async () => {
+      downloaded();
+      render(<UpdateButton />);
+      await openConfirm();
+      fireEvent.click(screen.getByRole('button', { name: 'Restart now' }));
+      await screen.findByRole('button', { name: 'Restarting…' });
+
+      push({ state: 'error' });
+      expect(screen.queryByRole('dialog')).toBeNull();
+      push({ state: 'downloaded' });
+      expect(screen.queryByRole('dialog')).toBeNull();
+      await openConfirm();
+      expect((screen.getByRole('button', { name: 'Restart now' }) as HTMLButtonElement).disabled).toBe(false);
+    });
   });
 });

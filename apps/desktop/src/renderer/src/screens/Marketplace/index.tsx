@@ -508,22 +508,20 @@ function Detail({ item, busy, projects, onInstall, onUpdate, onRemove, onEdit, o
 function ConsentDialog({ consent, busy, onClose, onConfirm }: { consent: Consent; busy: boolean; onClose(): void; onConfirm(): void }) {
   const { item } = consent;
   const isUpdate = consent.kind === 'update';
-  // The install keeps running if the dialog goes, so Esc, the scrim and Cancel wait for it.
-  const close = () => {
-    if (!busy) onClose();
-  };
+  // An install in flight keeps running if the dialog goes (its result is a toast), so Cancel becomes
+  // Hide rather than pretending to cancel it; a stray scrim click does not hide it.
   return (
     <Dialog
       open
-      onClose={close}
+      onClose={onClose}
       dismissOnScrim={!busy}
       width={520}
       title={isUpdate ? `Update ${item.displayName} to ${consent.update.to}?` : `Install ${item.displayName}?`}
       description={isUpdate ? 'This update gives agents more than before. Check what is new.' : `${item.publisher} · ${item.entry?.versions[0]?.version ? `v${item.entry.versions[0].version}` : ''}`}
       footer={
         <>
-          <Button size={32} onClick={close} disabled={busy}>
-            Cancel
+          <Button size={32} onClick={onClose} title={busy ? `The ${isUpdate ? 'update' : 'install'} carries on; a message says when it is done` : undefined}>
+            {busy ? 'Hide' : 'Cancel'}
           </Button>
           <Button size={32} variant="primary" onClick={onConfirm} disabled={busy} aria-busy={busy || undefined}>
             {isUpdate ? (busy ? 'Updating…' : 'Update') : busy ? 'Installing…' : 'Install'}

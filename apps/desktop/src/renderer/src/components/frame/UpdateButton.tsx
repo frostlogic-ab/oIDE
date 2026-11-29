@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Button, Dialog } from '@oide/ui';
 import { ipcErrorMessage, oide } from '../../lib/bridge';
 import { restartWarning, useUpdateStatus } from '../../lib/useUpdateStatus';
@@ -16,6 +16,14 @@ export function UpdateButton() {
   const [confirming, setConfirming] = useState(false);
   // Restart now is in flight: a second click must not install twice, and the dialog says so.
   const [installing, setInstalling] = useState(false);
+  // electron-updater can fail without quitting (the status goes to `error`): drop the stale dialog
+  // so a later download does not reopen it locked on "Restarting…".
+  const state = status?.state;
+  useEffect(() => {
+    if (state === 'downloaded') return;
+    setInstalling(false);
+    setConfirming(false);
+  }, [state]);
   if (!status?.available) return null;
   const version = status.available.version;
 

@@ -127,7 +127,7 @@ export default function WhiteboardEditor({ content, title, onChange, onSave }: W
           // Main refuses hosts off the allow-list; say so instead of a click that does nothing.
           if (/^https:\/\//i.test(link))
             void oide.invoke('shell.openExternal', { url: link }).catch((err: unknown) => toast(`Could not open ${link}: ${ipcErrorMessage(err)}`, 'error'));
-          else if (/^http:\/\//i.test(link)) toast('Only https links open from a whiteboard.', 'error');
+          else if (link) toast('Only https links open from a whiteboard.', 'error');
         }}
       >
         <MainMenu>

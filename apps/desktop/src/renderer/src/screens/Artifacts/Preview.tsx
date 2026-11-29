@@ -11,8 +11,9 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type Ref } from 'react';
 import { looksLikeReact, type ArtifactKind } from '@oide/protocol';
 import { cn } from '@oide/ui';
-import { invokeOr, oide } from '../../lib/bridge';
+import { invokeOr, ipcErrorMessage, oide } from '../../lib/bridge';
 import { renderMarkdown } from '../../lib/markdown';
+import { toast } from '../../stores/ui';
 import { BoardMini } from './Board/BoardMini';
 import { WhiteboardSvg } from './Whiteboard';
 
@@ -30,7 +31,9 @@ export function MarkdownView({ source, className, viewRef, onClickCapture }: { s
         if (!a) return;
         e.preventDefault();
         const href = a.getAttribute('href') ?? '';
-        if (/^https:\/\//i.test(href)) void oide.invoke('shell.openExternal', { url: href }).catch(() => {});
+        // Main refuses hosts off the allow-list: say so rather than a click that does nothing.
+        if (/^https:\/\//i.test(href))
+          void oide.invoke('shell.openExternal', { url: href }).catch((err: unknown) => toast(`Could not open ${href}: ${ipcErrorMessage(err)}`, 'error'));
       }}
       dangerouslySetInnerHTML={{ __html: html }}
     />
