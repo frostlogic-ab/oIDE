@@ -578,7 +578,8 @@ export class AgentsService {
       desktop(`${s.title} needs permission`, what, focus);
     } else if (s.status === 'ready-for-review' && n.readyForReview) {
       this.o.ctx.emit('notify', { level: 'info', message: `${s.title} is ready for review`, agentId: s.id, kind: 'ready-for-review' });
-      desktop(`${s.title} is ready for review`, s.review?.summary.slice(0, 200) ?? '', focus);
+      // An artifact agent never submits: its report of the turn is the body.
+      desktop(`${s.title} is ready for review`, (s.review?.summary ?? s.lastMessage ?? '').slice(0, 200), focus);
     } else if (s.status === 'error' && n.error) {
       this.o.ctx.emit('notify', { level: 'error', message: `${s.title} stopped with an error${s.error ? `: ${s.error}` : ''}`, agentId: s.id, kind: 'agent-error' });
       desktop(`${s.title} stopped with an error`, s.error ?? '', focus);
