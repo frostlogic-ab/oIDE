@@ -16,8 +16,16 @@ const DEFAULT_HOSTS = [
   'modelcontextprotocol.io',
   'oide.dev',
   'getoide.com',
+];
+
+/**
+ * Single pages on hosts that are not allowed as a whole (they host other people's content or
+ * redirect links, e.g. producthunt.com/r/...). Exact host and path; any query string is fine.
+ */
+const EXACT_PAGES: ReadonlyArray<{ host: string; path: string }> = [
   // oIDE's Product Hunt page (the Wall's promo card).
-  'producthunt.com',
+  { host: 'www.producthunt.com', path: '/products/oide' },
+  { host: 'producthunt.com', path: '/products/oide' },
 ];
 
 const extraHosts = new Set<string>();
@@ -36,6 +44,7 @@ export function isAllowedExternalUrl(raw: string): boolean {
   if (url.protocol !== 'https:') return false;
   if (url.username || url.password) return false;
   const host = url.hostname.toLowerCase();
+  if (EXACT_PAGES.some((p) => p.host === host && p.path === url.pathname) && !url.port) return true;
   for (const allowed of [...DEFAULT_HOSTS, ...extraHosts]) {
     if (host === allowed || host.endsWith('.' + allowed)) return true;
   }

@@ -31,7 +31,10 @@ rules in [constraints](constraints.md). Where things live: [desktop-shell](deskt
   localhost frames work. The updater uses electron-updater's own session.
 - `githubusercontent.com` is not on the external-link allow-list (anyone can host there); hosts
   are `github.com`, `gitlab.com`, `bitbucket.org`, `claude.ai`, `anthropic.com`, `claude.com`,
-  `npmjs.com`, `modelcontextprotocol.io`, `oide.dev`, `getoide.com`, `producthunt.com` (the Wall promo card) and project remotes added at runtime.
+  `npmjs.com`, `modelcontextprotocol.io`, `oide.dev`, `getoide.com`, and project remotes added at runtime.
+  Single pages on otherwise-blocked hosts are allowed by exact host and path (any query): only
+  `producthunt.com/products/oide` (the Wall promo card), never the rest of Product Hunt (user
+  content, `/r/...` redirect links).
 
 ## Programs oIDE runs (Windows planting)
 

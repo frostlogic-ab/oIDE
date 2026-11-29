@@ -8,6 +8,6 @@ hand until the next slot. Queue: Marketplace, then "Find us on Product Hunt".
 The Product Hunt promo reuses the website's embed ([docs-site](../pages/docs-site.md)): the same
 `producthunt.com/products/oide` link and Product Hunt's dark "Find us on" badge, drawn inline in
 the card rather than loaded from `api.producthunt.com` (the CSP allows no remote images and it would
-leak the user's IP). The link opens in the system browser; `producthunt.com` joined the external
-allow-list ([security](../pages/security.md)). New renderer event `wall_promo_clicked` (`promo`
+leak the user's IP). The link opens in the system browser; only that exact page (not the
+whole host, which serves redirect links) joined the external allow-list ([security](../pages/security.md)). New renderer event `wall_promo_clicked` (`promo`
 only) in [telemetry](../pages/telemetry.md). Updated [screen-wall](../pages/screen-wall.md).
