@@ -32,7 +32,7 @@ Volumes: `oide-home` (`/home/node`: Claude Code sign-in, git and ssh config, oID
 | `OIDE_WEB_USER` | `oide` | Basic auth user name (no `:`). |
 | `OIDE_WEB_PASSWORD` | (empty) | Basic auth password. Required while auth is on: `web` exits with a message when it is empty. Hashed (apr1) into a file only nginx reads. |
 | `OIDE_WEB_BIND` / `OIDE_WEB_PORT` | `0.0.0.0` / `8080` | Where the host publishes `web`. Use `127.0.0.1` to keep it local. |
-| `OIDE_WEB_ALLOWED_HOSTS` | (empty) | Comma-separated `host[:port]` the browser may use; others get 421. Recommended when auth is off. |
+| `OIDE_WEB_ALLOWED_HOSTS` | (empty) | Comma-separated `host[:port]` the browser may use; others get 421. With auth off and this empty, only `localhost`, `127.0.0.1` and `[::1]` are accepted (DNS rebinding); set it to reach oIDE from another machine without auth. |
 | `OIDE_WEB_BROWSE_ROOT` | `/` | Folder the server-side pickers may not leave. |
 | `OIDE_INSTALL_CLAUDE_CLI` / `OIDE_CLAUDE_CLI_VERSION` | `true` / `latest` | Build args: install `@anthropic-ai/claude-code` from npm, unmodified. |
 | `OIDE_INSTALL_GH` | `false` | Build arg: install the GitHub CLI (pull requests). |

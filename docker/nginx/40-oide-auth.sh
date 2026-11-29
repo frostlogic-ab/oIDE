@@ -12,9 +12,19 @@ auth=$(printf '%s' "${OIDE_WEB_AUTH:-true}" | tr '[:upper:]' '[:lower:]')
 
 case "$auth" in
   false|0|no|off)
-    echo 'auth_basic off;' > "$conf"
+    {
+      echo 'auth_basic off;'
+      # No login: refuse host names nobody configured, so a page that reaches this port through DNS
+      # rebinding gets nothing. OIDE_WEB_ALLOWED_HOSTS (checked by the oIDE server) opens other names.
+      if [ -z "${OIDE_WEB_ALLOWED_HOSTS:-}" ]; then
+        echo 'if ($host !~* "^(localhost|127\.0\.0\.1|\[::1\])$") { return 421; }'
+      fi
+    } > "$conf"
     rm -f "$htpasswd"
     echo "oide-auth: WARNING: authentication is OFF (OIDE_WEB_AUTH=$OIDE_WEB_AUTH). Anyone who can reach this port controls oIDE and can run commands in the container." >&2
+    if [ -z "${OIDE_WEB_ALLOWED_HOSTS:-}" ]; then
+      echo "oide-auth: only localhost, 127.0.0.1 and [::1] are accepted. Set OIDE_WEB_ALLOWED_HOSTS (host:port, comma-separated) to open oIDE under another name." >&2
+    fi
     exit 0
     ;;
   true|1|yes|on) ;;

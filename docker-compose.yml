@@ -58,6 +58,8 @@ services:
       OIDE_WEB_AUTH: ${OIDE_WEB_AUTH:-true}
       OIDE_WEB_USER: ${OIDE_WEB_USER:-oide}
       OIDE_WEB_PASSWORD: ${OIDE_WEB_PASSWORD:-}
+      # With auth off and this empty, only localhost / 127.0.0.1 / [::1] are accepted (DNS rebinding).
+      OIDE_WEB_ALLOWED_HOSTS: ${OIDE_WEB_ALLOWED_HOSTS:-}
       OIDE_UPSTREAM: oide:8317
     ports:
       - "${OIDE_WEB_BIND:-0.0.0.0}:${OIDE_WEB_PORT:-8080}:8080"
