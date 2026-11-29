@@ -4,7 +4,7 @@ import { oide } from '../lib/bridge';
 export type ToastLevel = 'info' | 'success' | 'warning' | 'error';
 
 /** What a toast announces, so it can be retired when that thing is over. */
-export type ToastKind = 'needs-permission' | 'ready-for-review' | 'agent-error';
+export type ToastKind = 'needs-permission' | 'ready-for-review' | 'agent-error' | 'has-question';
 
 export interface Toast {
   id: number;
@@ -120,6 +120,22 @@ export const useUi = create<UiState>()((set, get) => {
 export const toast = (message: string, level: ToastLevel = 'info', extra: Partial<Omit<Toast, 'id' | 'message' | 'level' | 'count'>> = {}) =>
   useUi.getState().pushToast({ message, level, ...extra });
 
+const afterCommandBar: Array<() => void> = [];
+
+/**
+ * Run `fn` once the command bar has closed and given focus back to where it came from; at once when
+ * it is not open. For commands that move focus themselves (Rename agent), which would otherwise
+ * lose it to the closing bar. The bar calls `flushAfterCommandBar` from its unmount cleanup.
+ */
+export function afterCommandBarCloses(fn: () => void): void {
+  if (useUi.getState().commandBar.open) afterCommandBar.push(fn);
+  else fn();
+}
+
+export function flushAfterCommandBar(): void {
+  for (const fn of afterCommandBar.splice(0)) fn();
+}
+
 /** Where the user is looking, for `promptOnScreen`. */
 export interface ToastView {
   route: { screen: string; params?: { agentId?: string; artifactId?: string } };
@@ -148,13 +164,14 @@ export function promptOnScreen(agentId: string, v: ToastView): boolean {
 
 /**
  * Render main's `notify` events as toasts. One needs-permission toast per agent (a newer prompt
- * replaces it); none while that prompt is already on screen (`onScreen`), and no ready-for-review
- * toast while what it announces is on screen (`reviewOnScreen`: an artifact agent's own open view).
+ * replaces it); none while that prompt is already on screen (`onScreen`), and no ready-for-review or
+ * question toast while the turn it announces is on screen (`reviewOnScreen`: an artifact agent's own
+ * open view, whose Agent panel shows it).
  */
 export function connectNotifications(onScreen: (agentId: string) => boolean = () => false, reviewOnScreen: (agentId: string) => boolean = () => false): () => void {
   return oide.on('notify', ({ level, message, agentId, kind, requestId }) => {
-    if (kind === 'needs-permission' && agentId && onScreen(agentId)) return;
-    if (kind === 'ready-for-review' && agentId && reviewOnScreen(agentId)) return;
+    if ((kind === 'needs-permission' || kind === 'has-question') && agentId && onScreen(agentId)) return;
+    if ((kind === 'ready-for-review' || kind === 'has-question') && agentId && reviewOnScreen(agentId)) return;
     useUi.getState().pushToast({
       level,
       message,
@@ -174,7 +191,7 @@ export interface ToastAgentState {
 
 /**
  * Retire toasts whose subject is over: a needs-permission toast goes when its prompt is answered
- * (or replaced, or the agent is removed); a ready-for-review toast goes when the agent starts working again.
+ * (or replaced, or the agent is removed); a ready-for-review or has-question toast goes when the agent starts working again.
  * `loaded` is false while the agents list is still loading, so unknown agents are not taken as removed.
  */
 export function retireStaleToasts(byId: Readonly<Record<string, ToastAgentState | undefined>>, loaded = true): void {
@@ -190,6 +207,8 @@ export function retireStaleToasts(byId: Readonly<Record<string, ToastAgentState 
       const pending = a.pendingPermission?.requestId;
       if (t.requestId ? pending !== t.requestId : a.status !== 'needs-permission') dismissToast(t.id);
     } else if (t.kind === 'ready-for-review' && a.status !== 'ready-for-review') {
+      dismissToast(t.id);
+    } else if (t.kind === 'has-question' && a.status !== 'has-question') {
       dismissToast(t.id);
     }
   }

@@ -23,6 +23,7 @@ const archived = AgentSummary.parse({
   mode: 'auto',
   model: 'opus',
   branch: 'oide/status-bar',
+  worktreePath: '/w/status-bar',
   createdAt: 1,
   updatedAt: 2,
   resumeBlocked: 'Its worktree was deleted, so this session cannot be resumed.',
@@ -44,6 +45,10 @@ const invoke = vi.fn(async (command: string): Promise<unknown> => {
       const { archived: _a, ...rest } = archived;
       return { ...rest, status: 'stopped' };
     }
+    case 'agents.goal':
+      return { projectId: 'oide', goal: 'Add usage meters to the status bar' };
+    case 'agents.rename':
+      return { ...archived, title: 'Usage meters' };
     case 'git.diff':
     case 'extensions.installed':
     case 'artifacts.list':
@@ -94,5 +99,39 @@ describe('Focus on an archived agent', () => {
     useRouter.setState({ route: { screen: 'focus', params: { agentId: 'nope' } }, back: [], forward: [] });
     render(<FocusScreen />);
     expect(await screen.findByText('This agent is gone')).toBeTruthy();
+  });
+});
+
+describe('Focus header on an archived agent', () => {
+  it('renames it, copies the transcript and runs it again', async () => {
+    const writeText = vi.fn(async (_text: string) => {});
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    render(<FocusScreen />);
+    await screen.findByRole('heading', { name: 'Status bar usage meters' });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Rename agent' }));
+    const input = screen.getByRole('textbox', { name: 'Agent title' });
+    fireEvent.change(input, { target: { value: 'Usage meters' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('agents.rename', { agentId: 'arc-1', title: 'Usage meters' }));
+
+    fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Copy transcript as Markdown' }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+    expect(writeText.mock.calls[0]![0]).toContain('**You:**\n\nAdd usage meters to the status bar');
+    expect(writeText.mock.calls[0]![0]).toContain('Added the meters and their tests.');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Run again' }));
+    await waitFor(() => expect(useRouter.getState().route).toEqual({ screen: 'spawn', params: { projectId: 'oide', goal: 'Add usage meters to the status bar' } }));
+  });
+
+  it('offers the branch name, but no folder actions once the worktree was removed', async () => {
+    render(<FocusScreen />);
+    await screen.findByRole('heading', { name: 'Status bar usage meters' });
+    fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
+    expect(screen.getByRole('menuitem', { name: 'Copy branch name' })).toBeTruthy();
+    expect(screen.getByRole('menuitem', { name: 'Copy worktree path' })).toBeTruthy();
+    expect(screen.queryByRole('menuitem', { name: 'Reveal worktree folder' })).toBeNull();
+    expect(screen.queryByRole('menuitem', { name: 'Open worktree in Files' })).toBeNull();
   });
 });

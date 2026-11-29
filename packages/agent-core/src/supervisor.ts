@@ -613,6 +613,22 @@ export class Supervisor {
     return { ok: true, title };
   }
 
+  /**
+   * The user renamed the agent (Focus header, command bar). Always wins: the title is used as typed
+   * (cleaned, no " #n" suffix added) and `autoTitle` is dropped, so a later `set_title` is refused.
+   * Returns the new title, or undefined for an agent that is not on the Wall.
+   */
+  rename(agentId: string, raw: string): { title: string; wasAutoTitle: boolean } | undefined {
+    const rec = this.agents.get(agentId);
+    if (!rec) return undefined;
+    const title = cleanAgentTitle(raw)?.slice(0, 200);
+    if (!title) throw new Error('The title was empty.');
+    const { autoTitle, ...spec } = rec.spec;
+    rec.spec = { ...spec, title };
+    if (rec.reducer.summary.title !== title) this.emitDraft(rec, { type: 'title-changed', title, by: 'user' });
+    return { title, wasAutoTitle: autoTitle === true };
+  }
+
   private publishSummary(rec: AgentRecord): void {
     const s = rec.reducer.summary;
     this.fire('summary', s);

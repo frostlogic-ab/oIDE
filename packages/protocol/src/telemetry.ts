@@ -159,6 +159,12 @@ export const BUILTIN_COMMAND_IDS = [
   'oide.cloneProject',
   'oide.newRepository',
   'oide.theme.next',
+  'oide.agent.rename',
+  'oide.agent.runAgain',
+  'oide.agent.copyTranscript',
+  'oide.wall.search',
+  'oide.notifications.snooze',
+  'oide.shortcuts',
 ] as const;
 
 /** Built-in Claude Code CLI slash commands. Skills, plugin and MCP commands are sent as `other`, never by name. */
@@ -755,8 +761,48 @@ export const TELEMETRY_EVENTS = {
   }),
   wall_promo_clicked: def({
     from: 'renderer',
-    question: "Do people act on the Wall's rotating promo card (oIDE's own: Marketplace, Product Hunt), and on which one?",
-    props: z.object({ promo: z.enum(['marketplace', 'product_hunt']) }),
+    question: "Do people act on the Wall's rotating promo card (oIDE's own: Marketplace, Product Hunt, Discord), and on which one?",
+    props: z.object({ promo: z.enum(['marketplace', 'product_hunt', 'discord']) }),
+  }),
+  agent_renamed: def({
+    from: 'main',
+    question: 'Do people rename agents after Spawn (or after the agent named itself), and do they rename archived ones?',
+    props: z.object({ archived: z.boolean(), was_auto_title: z.boolean() }),
+  }),
+  agent_run_again: def({
+    from: 'renderer',
+    question: 'Do people start an agent again with the same goal, and from which state (archived, error, stopped)?',
+    props: z.object({ from: z.enum(['archived', 'error', 'stopped', 'other']) }),
+  }),
+  focus_transcript_copied: def({
+    from: 'renderer',
+    question: 'Do people copy an agent transcript out as Markdown, and how long are those transcripts?',
+    props: z.object({ events: CountBucket, archived: z.boolean() }),
+  }),
+  focus_transcript_find: def({
+    from: 'renderer',
+    question: 'Is Find in transcript used in Focus, and does it find anything?',
+    props: z.object({ results: CountBucket }),
+  }),
+  focus_worktree_action: def({
+    from: 'renderer',
+    question: "Which of the Focus header's worktree actions are used (copy branch, copy path, reveal folder, open in Files)?",
+    props: z.object({ action: z.enum(['copy-branch', 'copy-path', 'reveal', 'open-files']) }),
+  }),
+  wall_search_used: def({
+    from: 'renderer',
+    question: 'Do people search the Wall to find an agent, and how many tiles match?',
+    props: z.object({ results: CountBucket, agents: CountBucket }),
+  }),
+  notifications_snoozed: def({
+    from: 'renderer',
+    question: 'Do people use Do not disturb for agent notifications, and for how long?',
+    props: z.object({ duration: z.enum(['1h', '4h', 'tomorrow', 'off']) }),
+  }),
+  shortcuts_overlay_opened: def({
+    from: 'renderer',
+    question: 'Do people open the keyboard shortcuts overlay, and with the ? key or the command bar?',
+    props: z.object({ via: z.enum(['key', 'command']) }),
   }),
   command_palette_used: def({
     from: 'renderer',

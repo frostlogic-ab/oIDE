@@ -3,16 +3,18 @@
  * Page: docs/wiki/pages/screen-wall.md.
  *
  * Projects sidebar (scope switcher) · Active / Archived (N) · filter chips · one tile per agent ·
- * Artifacts / Marketplace teasers. Archived shows finished, merged and discarded agents as a list. Keys: J / K move between tiles, N jumps to the next tile that needs you, Enter opens
+ * search box · Artifacts / Marketplace teasers. Archived shows finished, merged and discarded agents as a list.
+ * Keys: J / K move between tiles, N jumps to the next tile that needs you, / searches, Enter opens
  * Focus, Y / D answer the focused tile's permission prompt, Esc clears the selection.
  *
  * Re-render budget: this component subscribes to the visible id list and the counts (both
  * shallow-compared), so an activity line on one agent re-renders only that agent's tile.
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import type { AgentSummary } from '@oide/protocol';
-import { Button, EmptyState, FilterChip, SegmentedControl, TextField, cn } from '@oide/ui';
+import { Button, EmptyState, FilterChip, Icon, SegmentedControl, TextField, cn } from '@oide/ui';
+import { trackWallSearch } from '../../lib/telemetry';
 import { useKeymapScope } from '../../lib/useKeymap';
 import { nextNeedsYou, stepAgent, useAgents } from '../../stores/agents';
 import { useArchive } from '../../stores/archive';
@@ -27,8 +29,11 @@ import { ArtifactsAside } from './components/ArtifactsAside';
 import { CompactDialog } from './components/CompactDialog';
 import { ProjectSidebar, openProject } from './components/ProjectSidebar';
 import { openNewProject } from '../../stores/newProject';
-import { filterCounts, matchesFilter } from './logic';
+import { filterCounts, matchesFilter, matchesQuery, queryWords } from './logic';
 import { useWall, type WallFilter, type WallView } from './wallState';
+
+/** Wait this long after the last keystroke before counting a search as used. */
+const SEARCH_TRACK_MS = 1500;
 
 const FILTERS: Array<{ id: WallFilter; label: string; tone?: 'warn' }> = [
   { id: 'all', label: 'All' },
@@ -47,15 +52,17 @@ export function focusTile(agentId: string): void {
   }
 }
 
-/** Visible agents in display order (scope + filter), read at call time for key handlers. */
+/** Visible agents in display order (scope + filter + search), read at call time for key handlers. */
 function visibleAgents(): AgentSummary[] {
   const { byId, order } = useAgents.getState();
   const scope = useScope.getState().scope;
-  const filter = useWall.getState().filter;
+  const { filter, query } = useWall.getState();
+  const words = queryWords(query);
+  const projects = words.length ? useProjects.getState().list : [];
   const out: AgentSummary[] = [];
   for (const id of order) {
     const a = byId[id];
-    if (a && (scope === 'all' || a.projectId === scope) && matchesFilter(a, filter)) out.push(a);
+    if (a && (scope === 'all' || a.projectId === scope) && matchesFilter(a, filter) && matchesQuery(a, projectName(projects, a.projectId), words)) out.push(a);
   }
   return out;
 }
@@ -69,7 +76,7 @@ export function jumpToNextNeedsYou(): boolean {
     next = nextNeedsYou(visibleAgents(), focused);
   }
   if (!next) {
-    toast('No agent needs you right now');
+    toast(queryWords(useWall.getState().query).length ? 'No matching agent needs you right now' : 'No agent needs you right now');
     return false;
   }
   const id = next.id;
@@ -81,6 +88,7 @@ export function jumpToNextNeedsYou(): boolean {
 export default function WallScreen() {
   const scope = useScope((s) => s.scope);
   const filter = useWall((s) => s.filter);
+  const query = useWall((s) => s.query);
   const view = useWall((s) => s.view);
   const archiveQuery = useWall((s) => s.archiveQuery);
   const archivedCount = useArchive((s) => (s.countScope === scope ? s.count : undefined));
@@ -88,14 +96,17 @@ export default function WallScreen() {
   const agentsLoading = useAgents((s) => s.loading);
   const projects = useProjects((s) => s.list);
   const projectsLoaded = useProjects((s) => s.loaded);
+  const words = queryWords(query);
   const ids = useAgents(
     useShallow((s) =>
       s.order.filter((id) => {
         const a = s.byId[id];
-        return !!a && (scope === 'all' || a.projectId === scope) && matchesFilter(a, filter);
+        return !!a && (scope === 'all' || a.projectId === scope) && matchesFilter(a, filter) && matchesQuery(a, projectName(projects, a.projectId), words);
       }),
     ),
   );
+  const searchRef = useRef<HTMLInputElement>(null);
+  const archiveSearchRef = useRef<HTMLInputElement>(null);
   const counts = useAgents(
     useShallow((s) => filterCounts(s.order.map((id) => s.byId[id]!).filter((a) => a && (scope === 'all' || a.projectId === scope)))),
   );
@@ -116,6 +127,13 @@ export default function WallScreen() {
   useEffect(() => setKeysReady(true), []);
 
   useKeymapScope('wall', {
+    // Only a search box that is on screen takes focus; never leave a pending request behind (it
+    // would steal focus later, when the box shows up).
+    'wall.search': () => {
+      if (!searchRef.current) return false;
+      searchRef.current.focus();
+      searchRef.current.select();
+    },
     'agent.next': () => {
       const a = stepAgent(visibleAgents(), useWall.getState().focusedId ?? undefined, 1);
       if (a) focusTile(a.id);
@@ -136,10 +154,61 @@ export default function WallScreen() {
       if (active?.closest('[data-agent-id]')) active.blur();
     },
   }, { enabled: keysReady && view === 'active' });
+  // Archived view: "/" goes to that view's own search box.
+  useKeymapScope('wall-archived', {
+    'wall.search': () => {
+      if (!archiveSearchRef.current) return false;
+      archiveSearchRef.current.focus();
+      archiveSearchRef.current.select();
+    },
+  }, { enabled: keysReady && view === 'archived' });
 
   const title = scope === 'all' ? 'All agents' : projectName(projects, scope);
   const noProjects = projectsLoaded && projects.length === 0;
   const archived = view === 'archived';
+
+  // Search box: "/" and the "Search agents" command focus it; Esc clears the text and leaves it.
+  const searchShown = !noProjects && !archived && counts.all > 0;
+  const searchPending = useWall((s) => s.searchFocusPending);
+  const agentsLoaded = useAgents((s) => s.loaded);
+  useEffect(() => {
+    // The Archived view has its own box; a request made for the Active one must not wait for it. Nor
+    // does one made when there is nothing to search: the first tile to appear later must not take focus.
+    if (searchPending && (archived || (agentsLoaded && projectsLoaded && !searchShown))) useWall.getState().requestSearchFocus(false);
+    if (!searchPending || !searchShown) return;
+    useWall.getState().requestSearchFocus(false);
+    searchRef.current?.focus();
+    searchRef.current?.select();
+  }, [searchPending, searchShown, archived, agentsLoaded, projectsLoaded]);
+  useEffect(() => () => useWall.getState().requestSearchFocus(false), []);
+
+  // Usage: how many tiles a search found, once the user stops typing (never the text itself). At
+  // most once per distinct query per visit, and never for a query the Wall restored on mount.
+  const found = useRef({ results: ids.length, total: counts.all });
+  found.current = { results: ids.length, total: counts.all };
+  const userTyped = useRef(false);
+  const tracked = useRef(new Set<string>());
+  useEffect(() => {
+    const key = queryWords(query).join(' ');
+    if (!key || !userTyped.current || tracked.current.has(key)) return;
+    const t = setTimeout(() => {
+      tracked.current.add(key);
+      trackWallSearch(found.current.results, found.current.total);
+    }, SEARCH_TRACK_MS);
+    return () => clearTimeout(t);
+  }, [query]);
+
+  const onSearchKey = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      useWall.getState().setQuery('');
+      e.currentTarget.blur();
+    } else if ((e.key === 'Enter' || e.key === 'ArrowDown') && ids[0]) {
+      e.preventDefault();
+      focusTile(ids[0]);
+    }
+  };
   const viewOptions: Array<{ value: WallView; label: string }> = [
     { value: 'active', label: 'Active' },
     { value: 'archived', label: archivedCount === undefined ? 'Archived' : `Archived (${archivedCount})` },
@@ -155,6 +224,7 @@ export default function WallScreen() {
           {!noProjects && <SegmentedControl label="Show agents" options={viewOptions} value={view} onChange={(v) => useWall.getState().setView(v)} size={28} className="shrink-0" />}
           {archived && (
             <TextField
+              ref={archiveSearchRef}
               label="Search archived agents"
               hideLabel
               type="search"
@@ -174,6 +244,40 @@ export default function WallScreen() {
             ))}
           </div>
           <div className="flex-1" />
+          {searchShown && (
+            <div className="relative w-[220px] shrink min-w-[120px]">
+              <TextField
+                ref={searchRef}
+                label="Search agents"
+                hideLabel
+                type="search"
+                size={28}
+                placeholder="Search agents"
+                value={query}
+                onChange={(e) => {
+                  userTyped.current = true;
+                  useWall.getState().setQuery(e.target.value);
+                }}
+                onKeyDown={onSearchKey}
+                className="w-full pr-7 [&::-webkit-search-cancel-button]:hidden"
+                autoComplete="off"
+                spellCheck={false}
+              />
+              {query && (
+                <button
+                  type="button"
+                  aria-label="Clear search text"
+                  onClick={() => {
+                    useWall.getState().setQuery('');
+                    searchRef.current?.focus();
+                  }}
+                  className="absolute right-1 top-1/2 -translate-y-1/2 w-6 h-6 inline-flex items-center justify-center rounded-sm border-0 bg-transparent text-ink-3 hover:text-ink hover:bg-raised"
+                >
+                  <Icon name="close" size={12} />
+                </button>
+              )}
+            </div>
+          )}
           {/* Spawn needs a project: with none open, the empty state offers the New project options instead. */}
           {!noProjects && (
             <Button variant="primary" size={32} icon="plus" className="text-[13px]! px-3.5! rounded-md! shrink-0" onClick={() => navigate('spawn', scope === 'all' ? {} : { projectId: scope })}>
@@ -235,9 +339,10 @@ export default function WallScreen() {
             }
           />
         ) : ids.length === 0 ? (
-          <div className="flex items-center gap-3 text-[12.5px] text-ink-3 py-6">
-            No agents match this filter.
-            <Button onClick={() => useWall.getState().setFilter('all')}>Show all</Button>
+          <div className="flex items-center gap-3 text-[12.5px] text-ink-3 py-6" role="status">
+            {words.length ? <span className="min-w-0 break-words">No agents match &ldquo;{query.trim()}&rdquo;</span> : 'No agents match this filter.'}
+            {words.length > 0 && <Button onClick={() => useWall.getState().setQuery('')}>Clear search</Button>}
+            {filter !== 'all' && <Button onClick={() => useWall.getState().setFilter('all')}>Show all</Button>}
           </div>
         ) : (
           <div className={cn('grid gap-3 grid-cols-[repeat(auto-fill,minmax(300px,1fr))] content-start')}>

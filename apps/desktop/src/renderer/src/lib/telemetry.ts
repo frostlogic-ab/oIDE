@@ -150,12 +150,56 @@ export function trackDependencyUpgrade(bump: 'major' | 'minor' | 'patch' | 'prer
   send({ type: 'event', name: 'files_dependency_upgrade', props: { bump, via } });
 }
 
-export type PromoId = 'marketplace' | 'product_hunt';
+export type PromoId = 'marketplace' | 'product_hunt' | 'discord';
 
 /** The Wall's promo card (Artifacts aside) was clicked: which promo only. */
 export function trackPromoClicked(promo: PromoId): void {
   if (!usageOn()) return;
   send({ type: 'event', name: 'wall_promo_clicked', props: { promo } });
+}
+
+/** Run again: Spawn opened with an agent's goal. Only the state it was started from. */
+export function trackRunAgain(from: 'archived' | 'error' | 'stopped' | 'other'): void {
+  if (!usageOn()) return;
+  send({ type: 'event', name: 'agent_run_again', props: { from } });
+}
+
+/** Focus › Copy transcript as Markdown: how many events (bucketed), never the text. */
+export function trackTranscriptCopied(events: number, archived: boolean): void {
+  if (!usageOn()) return;
+  send({ type: 'event', name: 'focus_transcript_copied', props: { events: countBucket(events), archived } });
+}
+
+/** Focus › Find in transcript: how many matches the last query had (bucketed), never the query. */
+export function trackTranscriptFind(results: number): void {
+  if (!usageOn()) return;
+  send({ type: 'event', name: 'focus_transcript_find', props: { results: countBucket(results) } });
+}
+
+export type WorktreeAction = 'copy-branch' | 'copy-path' | 'reveal' | 'open-files';
+
+/** Focus header › worktree menu: which action only. */
+export function trackWorktreeAction(action: WorktreeAction): void {
+  if (!usageOn()) return;
+  send({ type: 'event', name: 'focus_worktree_action', props: { action } });
+}
+
+/** Wall search: how many tiles matched out of how many (bucketed), never the query. */
+export function trackWallSearch(results: number, agents: number): void {
+  if (!usageOn()) return;
+  send({ type: 'event', name: 'wall_search_used', props: { results: countBucket(results), agents: countBucket(agents) } });
+}
+
+/** Do not disturb was turned on (for how long) or off. */
+export function trackNotificationsSnoozed(duration: '1h' | '4h' | 'tomorrow' | 'off'): void {
+  if (!usageOn()) return;
+  send({ type: 'event', name: 'notifications_snoozed', props: { duration } });
+}
+
+/** The keyboard shortcuts overlay was opened. */
+export function trackShortcutsOverlay(via: 'key' | 'command'): void {
+  if (!usageOn()) return;
+  send({ type: 'event', name: 'shortcuts_overlay_opened', props: { via } });
 }
 
 // ----------------------------------------------------------------------------- vitals

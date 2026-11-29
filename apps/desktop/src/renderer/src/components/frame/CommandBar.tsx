@@ -10,7 +10,7 @@ import { agentsInScope, useAgents } from '../../stores/agents';
 import { projectName, useProjects } from '../../stores/projects';
 import { navigate } from '../../stores/router';
 import { isImeComposing } from '../../lib/ime';
-import { useUi } from '../../stores/ui';
+import { flushAfterCommandBar, useUi } from '../../stores/ui';
 
 type Row = CommandBarRow;
 
@@ -53,6 +53,8 @@ function CommandBarPanel({ mode, query }: { mode: 'commands' | 'sessions'; query
     inputRef.current?.focus();
     return () => {
       if (opener.current && document.contains(opener.current)) opener.current.focus();
+      // Commands that take focus themselves (Rename agent) go after the bar has given it back.
+      flushAfterCommandBar();
     };
   }, []);
 

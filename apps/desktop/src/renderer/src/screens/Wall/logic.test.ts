@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { AgentSummary, type SubagentInfo } from '@oide/protocol';
 import { agents } from '../../lib/mock/fixtures';
-import { branchLabel, filterCounts, matchesFilter, modeBadge, parseActivity, permissionView, subagentDetail, subagentSummary, tileBodyKind } from './logic';
+import { branchLabel, filterCounts, matchesFilter, matchesQuery, modeBadge, parseActivity, permissionView, subagentDetail, subagentSummary, tileBodyKind } from './logic';
 
 const byId = Object.fromEntries(agents.map((a) => [a.id, a]));
 const sub = (status: SubagentInfo['status'], extra: Partial<SubagentInfo> = {}): SubagentInfo => ({ id: `s-${Math.random()}`, agentId: 'a', name: 'S', task: '', status, ...extra });
@@ -91,5 +91,32 @@ describe('tile helpers', () => {
     expect(branchLabel({})).toBe('project folder');
     // An artifact agent works from a scratch folder on an artifact, never in the project folder.
     expect(branchLabel({ artifactId: 'art-1', workIn: 'artifact-folder' })).toBe('artifact');
+  });
+});
+
+describe('matchesQuery', () => {
+  const shell = byId['a-shell']!;
+  it('matches an empty or blank query to everything', () => {
+    expect(matchesQuery(shell, 'oide', '')).toBe(true);
+    expect(matchesQuery(shell, 'oide', '   ')).toBe(true);
+  });
+
+  it('looks in the title, the branch, the project name and the latest activity line', () => {
+    expect(matchesQuery(shell, 'oide', 'window shell')).toBe(true);
+    expect(matchesQuery(shell, 'my-project', 'shell-layout')).toBe(true);
+    expect(matchesQuery(shell, 'my-project', 'MY-PROJECT')).toBe(true);
+    // The latest line is "Grid tests . Write SessionGrid.test.tsx" (with its marker); earlier lines do not count.
+    expect(matchesQuery(shell, 'x', 'sessiongrid.test')).toBe(true);
+    expect(matchesQuery(shell, 'x', 'typecheck')).toBe(false);
+  });
+
+  it('needs every word, in any order and in any field', () => {
+    expect(matchesQuery(shell, 'oide', 'layout oide')).toBe(true);
+    expect(matchesQuery(shell, 'oide', 'layout billing')).toBe(false);
+  });
+
+  it('handles an agent without a branch', () => {
+    expect(matchesQuery({ title: 'Fix x', branch: undefined, activity: [] }, 'p', 'fix p')).toBe(true);
+    expect(matchesQuery({ title: 'Fix x', branch: undefined, activity: [] }, 'p', 'undefined')).toBe(false);
   });
 });

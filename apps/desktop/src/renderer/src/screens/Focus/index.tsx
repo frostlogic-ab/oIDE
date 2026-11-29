@@ -21,6 +21,7 @@ import { useRouter } from '../../stores/router';
 import { useScope } from '../../stores/scope';
 import { useSetting } from '../../stores/settings';
 import { toast } from '../../stores/ui';
+import { copyTranscript, renameAgent, runAgain, worktreeAction } from './actions';
 import { AgentList } from './components/AgentList';
 import { CompactDialog } from './components/CompactDialog';
 import { Composer } from './components/Composer';
@@ -300,6 +301,10 @@ function FocusBody({ agent, subagentId, list, projectName, warnAt, dangerAt, lab
             onArchive={() => void archiveAgent(agent.id, agent.title)}
             onUnarchive={() => void unarchiveAgent(agent.id, agent.title)}
             onDelete={() => void deleteAgentPermanently(agent.id).then((ok) => ok && onBack())}
+            onRename={(title) => void renameAgent(agent, title)}
+            onRunAgain={() => void runAgain(agent.id)}
+            onCopyTranscript={() => void copyTranscript(agent.id)}
+            onWorktreeAction={(action) => void worktreeAction(agent, action)}
           />
         )}
         <Transcript

@@ -25,6 +25,11 @@ export interface Platform {
   confirmTrust(project: { name: string; path: string }): Promise<boolean>;
   /** Desktop notification (Electron `Notification`); `onClick` focuses the window. */
   notify(title: string, body: string, onClick?: () => void): void;
+  /**
+   * How many agents need you, on the app icon: the dock / launcher badge (macOS, Linux) and, when
+   * `flash` is set and the window is not focused, a taskbar flash (Windows). 0 clears the badge.
+   */
+  setAttention?(count: number, flash: boolean): void;
   /** Open a local folder in the file manager (`shell.openPath`); resolves an error message or ''. */
   openPath?(path: string): Promise<string>;
   /** Move a file or folder to the system trash (`shell.trashItem`); absent in plain-Node tests (they delete). */

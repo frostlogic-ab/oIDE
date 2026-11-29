@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { Settings, type AccountUsage, type OideBridge } from '@oide/protocol';
 import { installFallbackBridge } from '../../lib/bridge';
 import { agents, projects, settings as fxSettings } from '../../lib/mock/fixtures';
@@ -12,9 +12,16 @@ import { useProjects } from '../../stores/projects';
 import { useRouter } from '../../stores/router';
 import { StatusBar } from './StatusBar';
 
-installFallbackBridge({ invoke: async () => null, on: () => () => {}, platform: 'win32' } as unknown as OideBridge);
+const invoke = vi.fn(async (command: string, input: unknown): Promise<unknown> => {
+  if (command !== 'settings.update') return null;
+  const patch = (input as { patch: { agents: { notifications: { snoozedUntil: number } } } }).patch;
+  const cur = useSettings.getState().settings!;
+  return { ...cur, agents: { ...cur.agents, notifications: { ...cur.agents.notifications, ...patch.agents.notifications } } };
+});
+installFallbackBridge({ invoke: invoke as unknown as OideBridge['invoke'], on: () => () => {}, platform: 'win32' });
 
 beforeEach(() => {
+  invoke.mockClear();
   const two = agents.slice(0, 2).map((a) => structuredClone(a));
   useAgents.setState({ byId: Object.fromEntries(two.map((a) => [a.id, a])), order: two.map((a) => a.id), events: {}, loaded: true });
   useProjects.setState({ list: projects.slice(0, 1), loaded: true });
@@ -32,7 +39,10 @@ function withAccounts(labels: string[], usage: Array<Partial<AccountUsage>>) {
     usage: labels.map((label, i) => ({ accountId: i === 0 ? 'default' : list[i - 1]!.id, label, signedIn: 'yes', windows: [], tokensToday: 0, ...usage[i] }) as AccountUsage),
   });
 }
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
 
 describe('StatusBar', () => {
   it('counts sessions, subagents and projects from the live stores (same as the header), tokens from usage', () => {
@@ -92,5 +102,81 @@ describe('StatusBar', () => {
     useCli.setState({ usage: null });
     render(<StatusBar />);
     expect(screen.queryByRole('button', { name: /Tokens today/ })).toBeNull();
+  });
+});
+
+describe('StatusBar notifications (Do not disturb)', () => {
+  const HOUR_MS = 3_600_000;
+  const setSnooze = (snoozedUntil: number) =>
+    useSettings.setState({ settings: { ...fxSettings, agents: { ...fxSettings.agents, notifications: { ...fxSettings.agents.notifications, snoozedUntil } } } });
+  const savedUntil = () => invoke.mock.calls.filter(([c]) => c === 'settings.update').map(([, i]) => (i as { patch: { agents: { notifications: { snoozedUntil: number } } } }).patch.agents.notifications.snoozedUntil);
+
+  it('has a Notifications bell that offers 1 hour, 4 hours and until tomorrow', () => {
+    render(<StatusBar />);
+    const bell = screen.getByRole('button', { name: 'Notifications' });
+    expect(bell.getAttribute('title')).toBe('Notifications');
+    fireEvent.click(bell);
+    const menu = screen.getByRole('menu');
+    expect(within(menu).getAllByRole('menuitem').map((i) => i.textContent)).toEqual([
+      'Pause notifications for 1 hour',
+      'Pause notifications for 4 hours',
+      'Pause notifications until tomorrow',
+    ]);
+  });
+
+  it('saves the end of a 1 hour pause in the settings', async () => {
+    render(<StatusBar />);
+    fireEvent.click(screen.getByRole('button', { name: 'Notifications' }));
+    const before = Date.now();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Pause notifications for 1 hour' }));
+    });
+    const [until] = savedUntil();
+    expect(until).toBeGreaterThanOrEqual(before + HOUR_MS);
+    expect(until).toBeLessThanOrEqual(Date.now() + HOUR_MS);
+    // The settings broadcast turns the bell into the paused one.
+    expect(useSettings.getState().settings!.agents.notifications.snoozedUntil).toBe(until);
+  });
+
+  it('saves the next 08:00 for "until tomorrow"', async () => {
+    render(<StatusBar />);
+    fireEvent.click(screen.getByRole('button', { name: 'Notifications' }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Pause notifications until tomorrow' }));
+    });
+    const d = new Date(savedUntil()[0]!);
+    const tomorrow = new Date();
+    tomorrow.setDate(tomorrow.getDate() + 1);
+    expect([d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), d.getMinutes()]).toEqual([tomorrow.getFullYear(), tomorrow.getMonth(), tomorrow.getDate(), 8, 0]);
+  });
+
+  it('while paused: amber crossed-out bell, tooltip with the time, Resume and the paused-until line', async () => {
+    const until = Date.now() + 2 * HOUR_MS;
+    setSnooze(until);
+    render(<StatusBar />);
+    // The accessible name says it is paused, not only the tooltip and the icon.
+    expect(screen.queryByRole('button', { name: 'Notifications' })).toBeNull();
+    const bell = screen.getByRole('button', { name: /^Notifications paused until / });
+    expect(bell.getAttribute('title')).toMatch(/^Notifications paused until /);
+    expect(bell.className).toContain('text-warn');
+    fireEvent.click(bell);
+    const menu = screen.getByRole('menu');
+    expect(within(menu).getAllByRole('menuitem').map((i) => i.textContent)).toEqual(['Resume notifications', expect.stringMatching(/^Paused until /)]);
+    expect((within(menu).getByRole('menuitem', { name: /^Paused until / }) as HTMLButtonElement).disabled).toBe(true);
+    await act(async () => {
+      fireEvent.click(within(menu).getByRole('menuitem', { name: 'Resume notifications' }));
+    });
+    expect(savedUntil()).toEqual([0]);
+  });
+
+  it('goes back to the normal bell when the pause ends', () => {
+    vi.useFakeTimers();
+    setSnooze(Date.now() + 60_000);
+    render(<StatusBar />);
+    expect(screen.getByRole('button', { name: /^Notifications paused until / }).getAttribute('title')).toMatch(/paused/);
+    act(() => {
+      vi.advanceTimersByTime(61_000);
+    });
+    expect(screen.getByRole('button', { name: 'Notifications' }).getAttribute('title')).toBe('Notifications');
   });
 });

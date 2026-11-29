@@ -612,7 +612,7 @@ export function seedLibrarySettings(base: Settings): Settings {
       presets: structuredClone(builtInPresets),
       custom: [CustomModel.parse({ id: 'model-local-coder', name: 'local-coder', provider: 'local', baseUrl: 'http://localhost:11434', model: 'qwen3-coder:30b', hasKey: false })],
     },
-    agents: { ...base.agents, contextWarnAt: 0.65, contextSuggestCompactAt: 0.85, notifications: { needsPermission: true, readyForReview: true, error: false } },
+    agents: { ...base.agents, contextWarnAt: 0.65, contextSuggestCompactAt: 0.85, notifications: { needsPermission: true, readyForReview: true, error: false, hasQuestion: true, badge: true, snoozedUntil: 0 } },
     techniques: structuredClone(builtInTechniques),
   };
 }

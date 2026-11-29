@@ -2,11 +2,13 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { Icon, Spinner } from '@oide/ui';
 import { RowLiveContext, RowView, type RowContext, type RowLive, type StableRowContext, type ViewRow } from './rows';
+import { FindBar, useFindHighlights, useTranscriptFind } from './TranscriptFind';
 
 /**
  * Virtualized transcript (@tanstack/react-virtual, measured rows). Sticks to the bottom while the
  * user is there; scrolling up pauses it and shows "Jump to latest". Reaching the top asks for the
- * previous page (`onLoadOlder`) and keeps the scroll position when it lands.
+ * previous page (`onLoadOlder`) and keeps the scroll position when it lands. Ctrl/Cmd+F opens Find
+ * in transcript (TranscriptFind.tsx); going to a match pauses the tail-following like a scroll-up.
  */
 export interface TranscriptProps {
   rows: ViewRow[];
@@ -29,6 +31,8 @@ export function Transcript({ rows, ctx, resetKey, hasMore, loading, onLoadOlder,
   const scrollRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
+  /** Set when Find scrolled to a match: stay put (even near the bottom) until the user scrolls. */
+  const findHold = useRef(false);
   const [atBottom, setAtBottom] = useState(true);
   const prevFirst = useRef<{ key?: string; height: number }>({ height: 0 });
 
@@ -69,9 +73,27 @@ export function Transcript({ rows, ctx, resetKey, hasMore, loading, onLoadOlder,
     if (el) el.scrollTop = el.scrollHeight;
   }, []);
 
+  const scrollToRow = useCallback(
+    (index: number) => {
+      stick.current = false;
+      findHold.current = true;
+      setAtBottom(false);
+      virtualizer.scrollToIndex(index, { align: 'center' });
+    },
+    [virtualizer],
+  );
+  const firstVisibleRow = useCallback(() => virtualizer.range?.startIndex ?? Math.max(0, rows.length - 1), [virtualizer, rows.length]);
+  const fallbackFocus = useCallback(() => scrollRef.current?.focus(), []);
+  const find = useTranscriptFind({ rows, scrollToRow, firstVisibleRow, fallbackFocus });
+  useFindHighlights(scrollRef, rows, find);
+  const releaseHold = () => {
+    findHold.current = false;
+  };
+
   // New agent / subagent: start at the bottom again.
   useLayoutEffect(() => {
     stick.current = true;
+    findHold.current = false;
     setAtBottom(true);
     prevFirst.current = { height: 0 };
     toBottom();
@@ -104,7 +126,7 @@ export function Transcript({ rows, ctx, resetKey, hasMore, loading, onLoadOlder,
   const onScroll = () => {
     const el = scrollRef.current;
     if (!el) return;
-    const bottom = el.scrollHeight - el.scrollTop - el.clientHeight < STICK_PX;
+    const bottom = el.scrollHeight - el.scrollTop - el.clientHeight < STICK_PX && !findHold.current;
     stick.current = bottom;
     if (bottom !== atBottom) setAtBottom(bottom);
     prevFirst.current.height = el.scrollHeight;
@@ -115,7 +137,18 @@ export function Transcript({ rows, ctx, resetKey, hasMore, loading, onLoadOlder,
 
   return (
     <div className="relative flex-1 min-h-0 flex flex-col">
-      <div ref={scrollRef} onScroll={onScroll} tabIndex={0} role="region" aria-label={label} className="flex-1 min-h-0 overflow-y-auto focus-visible:outline-offset-[-2px]">
+      <div
+        ref={scrollRef}
+        onScroll={onScroll}
+        onWheel={releaseHold}
+        onPointerDown={releaseHold}
+        onTouchStart={releaseHold}
+        onKeyDown={releaseHold}
+        tabIndex={0}
+        role="region"
+        aria-label={label}
+        className="flex-1 min-h-0 overflow-y-auto focus-visible:outline-offset-[-2px]"
+      >
         <div ref={contentRef} className="max-w-[860px] w-full mx-auto px-5 pt-[18px] pb-1 box-border">
           {(hasMore || loading) && (
             <div className="flex items-center justify-center gap-2 h-7 mb-2 text-[11.5px] text-ink-3">
@@ -134,6 +167,7 @@ export function Transcript({ rows, ctx, resetKey, hasMore, loading, onLoadOlder,
             <RowLiveContext.Provider value={live}>
               {items.map((vi) => {
                 const row = rows[vi.index]!;
+                const isCurrent = find.open && find.currentKey === row.key;
                 return (
                   <div
                     key={vi.key}
@@ -141,8 +175,12 @@ export function Transcript({ rows, ctx, resetKey, hasMore, loading, onLoadOlder,
                     ref={virtualizer.measureElement}
                     className="absolute top-0 left-0 w-full pb-3.5"
                     style={{ transform: `translateY(${vi.start}px)` }}
+                    data-find={isCurrent ? 'current' : find.open && find.matchKeys.has(row.key) ? 'match' : undefined}
                   >
-                    <RowView row={row} ctx={stableCtx} />
+                    {/* Kept for every row so toggling the find highlight never remounts the row. */}
+                    <div className={isCurrent ? 'rounded-[10px] outline-2 outline-solid outline-accent outline-offset-4 bg-selected/40' : undefined}>
+                      <RowView row={row} ctx={stableCtx} />
+                    </div>
                   </div>
                 );
               })}
@@ -151,10 +189,12 @@ export function Transcript({ rows, ctx, resetKey, hasMore, loading, onLoadOlder,
           {footer}
         </div>
       </div>
+      {find.open && <FindBar find={find} hasMore={hasMore} loading={loading} onLoadOlder={onLoadOlder} />}
       {!atBottom && (
         <button
           type="button"
           onClick={() => {
+            findHold.current = false;
             stick.current = true;
             setAtBottom(true);
             toBottom();

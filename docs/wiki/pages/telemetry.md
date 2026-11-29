@@ -163,7 +163,15 @@ The source of truth is `TELEMETRY_EVENTS` in `packages/protocol/src/telemetry.ts
 | `extension_installed` | main | `extension` (official index id), `source` [marketplace, builtin] | Which marketplace extensions are installed? Never folder, git or custom-index ones. |
 | `setting_changed` | main | `key` (allow-listed key, `TELEMETRY_SETTING_KEYS`; includes `ui.filesLegendHidden`, the Files legend's ×, and `editor.npmVersions`, Privacy › Show newer npm versions) | Which settings do people change? Do people close the Files legend? Never the value; once per key per 10 s. |
 | `cli_unknown_event` | main | `event_type` (`type/subtype` of the CLI), `count` | Which CLI events does oIDE not understand yet? Top 5 every 30 min. |
-| `wall_promo_clicked` | renderer | `promo` [marketplace, product_hunt] | Do people act on the Wall's rotating promo card (oIDE's own promos, not ads: Marketplace, Product Hunt), and on which one? One per click on the card's button or badge; the 30-minute rotation and the dots send nothing. Never the URL. |
+| `wall_promo_clicked` | renderer | `promo` [marketplace, product_hunt, discord] | Do people act on the Wall's rotating promo card (oIDE's own promos, not ads: Marketplace, Product Hunt, Discord), and on which one? One per click on the card's button, badge or invite; the 30-minute rotation and the dots send nothing. Never the URL. |
+| `agent_renamed` | main | `archived`, `was_auto_title` | Do people rename agents after Spawn (or after the agent named itself), and archived ones? Never the old or new title. |
+| `agent_run_again` | renderer | `from` [archived, error, stopped, other] | Do people start an agent again with the same goal (Focus › Run again), and from which state? Never the goal. |
+| `focus_transcript_copied` | renderer | `events` (bucket), `archived` | Do people copy an agent's transcript out as Markdown, and how long are those transcripts? Never the text. |
+| `focus_transcript_find` | renderer | `results` (bucket) | Is Find in transcript used in Focus, and does it find anything? One per find session (when the bar closes); never the query. |
+| `focus_worktree_action` | renderer | `action` [copy-branch, copy-path, reveal, open-files] | Which of the Focus header's worktree actions are used? Never the branch or path. |
+| `wall_search_used` | renderer | `results`, `agents` (buckets) | Do people search the Wall to find an agent, and how many tiles match? At most once per distinct non-empty query per Wall visit, only after typing (a remembered query sends nothing); never the query. |
+| `notifications_snoozed` | renderer | `duration` [1h, 4h, tomorrow, off] | Do people use Do not disturb for agent notifications (status bar bell), and for how long? |
+| `shortcuts_overlay_opened` | renderer | `via` [key, command] | Do people open the keyboard shortcuts overlay, with `?` or the command bar? |
 | `command_palette_used` | renderer | `command` [built-in command ids] | Which built-in command bar commands are used? |
 | `perf_summary` | renderer | `window_min`, `ipc_samples`, `ipc_p50_ms`, `ipc_p95_ms` (1 in 10 calls), `long_tasks`, `memory` (bucket), `wall_render_ms`, `wall_agents` (bucket) | Is the UI fast? After 10 min, then every 30 min. |
 
