@@ -123,21 +123,22 @@ export const useAgents = create<AgentsState>()((set, get) => ({
   },
   applyBatch: (incoming) => {
     if (!incoming.length) return;
-    const events = { ...get().events };
-    const touched = new Set<string>();
+    const added = new Map<string, AgentEvent[]>();
     for (const ev of incoming) {
       if (ev.type === 'partial') continue; // streaming deltas are for live typing UIs, not the log
-      if (!touched.has(ev.agentId)) {
-        events[ev.agentId] = [...(events[ev.agentId] ?? [])];
-        touched.add(ev.agentId);
-      }
-      events[ev.agentId]!.push(ev);
+      const list = added.get(ev.agentId);
+      if (list) list.push(ev);
+      else added.set(ev.agentId, [ev]);
     }
-    const limits = get().limits;
-    for (const id of touched) {
-      const arr = events[id]!;
+    // A batch of only streaming deltas changes nothing: no new state, so no subscriber runs.
+    if (!added.size) return;
+    const { limits, events: current } = get();
+    const events = { ...current };
+    for (const [id, list] of added) {
+      // One copy per agent: append, then keep the newest `cap` events.
       const cap = limits[id] ?? MAX_EVENTS_PER_AGENT;
-      if (arr.length > cap) events[id] = arr.slice(arr.length - cap);
+      const next = (current[id] ?? []).concat(list);
+      events[id] = next.length > cap ? next.slice(next.length - cap) : next;
     }
     set({ events });
   },

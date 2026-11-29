@@ -45,4 +45,25 @@ describe('useAgents store', () => {
     s.remove('a-shell');
     expect(useAgents.getState().byId['a-shell']).toBeUndefined();
   });
+
+  it('a batch of only streaming deltas leaves the state alone (no subscriber runs)', () => {
+    const s = useAgents.getState();
+    s.applyBatch([{ type: 'stderr', agentId: 'a-delta', seq: 1, ts: 1, text: 'x' }]);
+    const before = useAgents.getState().events;
+    let calls = 0;
+    const off = useAgents.subscribe(() => calls++);
+    s.applyBatch([{ type: 'partial', agentId: 'a-delta', seq: 2, ts: 2, kind: 'text', delta: 'h' }]);
+    expect(calls).toBe(0);
+    expect(useAgents.getState().events).toBe(before);
+    s.applyBatch([
+      { type: 'stderr', agentId: 'a-delta', seq: 3, ts: 3, text: 'y' },
+      { type: 'stderr', agentId: 'a-other', seq: 1, ts: 3, text: 'z' },
+    ]);
+    off();
+    expect(calls).toBe(1);
+    expect(useAgents.getState().events['a-delta']!.map((e) => e.seq)).toEqual([1, 3]);
+    expect(useAgents.getState().events['a-other']!.map((e) => e.seq)).toEqual([1]);
+    s.remove('a-delta');
+    s.remove('a-other');
+  });
 });
