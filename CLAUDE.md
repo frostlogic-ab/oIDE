@@ -18,8 +18,7 @@ agents in parallel, across many projects, in one window. Each agent is the user'
 4. No direct HTTP calls to Anthropic's API on the user's plan. Every model call goes through the CLI.
 5. No "Claude" in the product name or logo. The product is **oIDE**. Copy may say "Claude Code CLI".
 6. Respect plan limits: queue agents beyond Settings > Agents > Max running (default 3, per Claude Code
-   account, ADR 0024); never retry
-   in a tight loop on rate-limit errors.
+   account, ADR 0024); never retry in a tight loop on rate-limit errors.
 
 ## Security rules (every milestone)
 
