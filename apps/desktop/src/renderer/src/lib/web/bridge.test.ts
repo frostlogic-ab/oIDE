@@ -34,13 +34,13 @@ function jsonResponse(body: unknown, status = 200): Response {
 
 function setup(fetchImpl: (url: string, init: RequestInit) => Promise<Response> = async () => jsonResponse({ ok: true, value: null })) {
   const fetchMock = vi.fn(fetchImpl);
-  const reload = vi.fn();
+  const states: string[] = [];
   const bridge = createWebBridge(marker, {
     fetch: fetchMock as unknown as typeof fetch,
     EventSource: FakeEventSource as unknown as typeof EventSource,
-    reload,
+    onState: (s) => void states.push(s),
   });
-  return { bridge, fetchMock, reload, es: FakeEventSource.last! };
+  return { bridge, fetchMock, states, es: FakeEventSource.last! };
 }
 
 let openSpy: ReturnType<typeof vi.spyOn>;
@@ -226,58 +226,68 @@ describe('createWebBridge', () => {
     });
   });
 
-  describe('reconnects', () => {
-    it('does not reload on the first hello or a repeated hello without an interruption', () => {
-      const { es, reload } = setup();
-      es.hello('one');
-      es.hello('one');
-      expect(reload).not.toHaveBeenCalled();
-    });
-
-    it('reloads when the stream returns after an interruption (events may be lost)', () => {
-      const { es, reload } = setup();
-      es.hello('one');
-      es.fire('error');
-      expect(reload).not.toHaveBeenCalled();
-      es.hello('one');
-      expect(reload).toHaveBeenCalledTimes(1);
-    });
-
-    it('does not reload when the very first connection needed a retry', () => {
-      const { es, reload } = setup();
+  describe('connection state (never reloads by itself)', () => {
+    it('is live after the first hello, also when the first connection needed a retry', () => {
+      const { es, states } = setup();
       es.fire('error');
       es.hello('one');
-      expect(reload).not.toHaveBeenCalled();
+      expect(states).toEqual(['live']);
     });
 
-    it('polls the health check while the stream is closed for good, and reloads once the server answers', async () => {
+    it('reports interrupted, then resumed when the stream comes back (events may be missed)', () => {
+      const { es, states } = setup();
+      es.hello('one');
+      es.fire('error');
+      es.hello('one');
+      expect(states).toEqual(['live', 'interrupted', 'resumed']);
+    });
+
+    it('does not report a repeated hello without an interruption', () => {
+      const { es, states } = setup();
+      es.hello('one');
+      es.hello('one');
+      expect(states).toEqual(['live']);
+    });
+
+    it('polls the health check while the stream is closed for good, then reports restarted', async () => {
       vi.useFakeTimers();
       let healthy = false;
-      const { es, reload, fetchMock } = setup(async (url) => (url === '/_oide/health' && healthy ? jsonResponse({ ok: true }) : new Response('down', { status: 502 })));
+      const { es, states, fetchMock } = setup(async (url) => (url === '/_oide/health' && healthy ? jsonResponse({ ok: true }) : new Response('down', { status: 502 })));
       es.hello('one');
       es.readyState = 2;
       es.fire('error');
       es.fire('error');
+      expect(states).toEqual(['live', 'offline']);
       await vi.advanceTimersByTimeAsync(2_000);
       expect(fetchMock).toHaveBeenCalledTimes(1);
       expect(fetchMock.mock.calls[0]![0]).toBe('/_oide/health');
-      expect(reload).not.toHaveBeenCalled();
       healthy = true;
       await vi.advanceTimersByTimeAsync(2_000);
       expect(fetchMock).toHaveBeenCalledTimes(2);
-      expect(reload).toHaveBeenCalledTimes(1);
+      expect(states).toEqual(['live', 'offline', 'restarted']);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    });
+
+    it('treats a 401 from the health check as restarted (a reload asks for the password)', async () => {
+      vi.useFakeTimers();
+      const { es, states } = setup(async () => new Response('', { status: 401 }));
+      es.readyState = 2;
+      es.fire('error');
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(states).toEqual(['offline', 'restarted']);
     });
 
     it('keeps polling when the health check cannot be reached', async () => {
       vi.useFakeTimers();
-      const { es, reload, fetchMock } = setup(async () => {
+      const { es, states, fetchMock } = setup(async () => {
         throw new TypeError('network');
       });
       es.readyState = 2;
       es.fire('error');
       await vi.advanceTimersByTimeAsync(6_000);
       expect(fetchMock).toHaveBeenCalledTimes(3);
-      expect(reload).not.toHaveBeenCalled();
+      expect(states).toEqual(['offline']);
     });
   });
 

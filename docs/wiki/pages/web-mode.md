@@ -12,7 +12,7 @@ docker compose up -d --build
 # open http://localhost:8080 and sign in with OIDE_WEB_USER / OIDE_WEB_PASSWORD
 ```
 
-Then open a terminal in oIDE and run `claude` once to sign in to Claude Code (Anthropic's own flow), and
+Needs Docker Compose 2.17 or later (`depends_on.restart`). Then open a terminal in oIDE and run `claude` once to sign in to Claude Code (Anthropic's own flow), and
 set your git identity (`git config --global user.name …`, `user.email …`). Clone or create projects
 under `/workspace`.
 
@@ -30,39 +30,7 @@ Volumes: `oide-home` (`/home/node`: Claude Code sign-in, git and ssh config, oID
 | --- | --- | --- |
 | `OIDE_WEB_AUTH` | `true` | HTTP basic auth on or off (`false`, `0`, `no`, `off`). Off: anyone who reaches the port controls oIDE. |
 | `OIDE_WEB_USER` | `oide` | Basic auth user name (no `:`). |
-| `OIDE_WEB_PASSWORD` | (empty) | Basic auth password (single-quote it in `.env` if it contains `# Web mode (oIDE in a web browser, Docker)
-
-oIDE can run on a server and be used from a web browser. Decision: [ADR 0024](../../adr/0024-web-mode.md).
-Related: [desktop-shell](desktop-shell.md) (the preload bridge this replaces), [architecture](architecture.md),
-[security](security.md), [protocol](protocol.md), [telemetry](telemetry.md).
-
-## Quick start (docker-compose)
-
-```sh
-cp .env.example .env            # set OIDE_WEB_PASSWORD, or OIDE_WEB_AUTH=false
-docker compose up -d --build
-# open http://localhost:8080 and sign in with OIDE_WEB_USER / OIDE_WEB_PASSWORD
-```
-
-Then open a terminal in oIDE and run `claude` once to sign in to Claude Code (Anthropic's own flow), and
-set your git identity (`git config --global user.name …`, `user.email …`). Clone or create projects
-under `/workspace`.
-
-| Service | Image | What it does |
-| --- | --- | --- |
-| `web` | `docker/nginx/Dockerfile` (nginx alpine + openssl) | The only published port (8080). HTTP basic auth, reverse proxy to `oide`, no buffering on the event stream. |
-| `oide` | `docker/Dockerfile` (Node 24 slim + git, ripgrep, the Claude Code CLI) | The oIDE web server on 8317, inside the compose network only. Runs as `node` (uid 1000). |
-
-Volumes: `oide-home` (`/home/node`: Claude Code sign-in, git and ssh config, oIDE's profile in
-`~/.oide-web`) and `oide-workspace` (`/workspace`, your projects).
-
-### Settings (`.env` next to `docker-compose.yml`)
-
-| Variable | Default | Meaning |
-| --- | --- | --- |
-| `OIDE_WEB_AUTH` | `true` | HTTP basic auth on or off (`false`, `0`, `no`, `off`). Off: anyone who reaches the port controls oIDE. |
-| `OIDE_WEB_USER` | `oide` | Basic auth user name (no `:`). |
-; `docker inspect` shows it in the `web` container). Required while auth is on: `web` exits with a message when it is empty. Hashed (SHA-512 crypt) into a file only nginx reads. |
+| `OIDE_WEB_PASSWORD` | (empty) | Basic auth password (single-quote it in `.env` if it contains `$`; `docker inspect` shows it in the `web` container). Required while auth is on: `web` exits with a message when it is empty. Hashed (SHA-512 crypt) into a file only nginx reads. |
 | `OIDE_WEB_BIND` / `OIDE_WEB_PORT` | `0.0.0.0` / `8080` | Where the host publishes `web`. Use `127.0.0.1` to keep it local. |
 | `OIDE_WEB_ALLOWED_HOSTS` | (empty) | Comma-separated `host[:port]` the browser may use; others get 421. With auth off and this empty, only `localhost`, `127.0.0.1` and `[::1]` are accepted (DNS rebinding); set it to reach oIDE from another machine without auth. |
 | `OIDE_WEB_BROWSE_ROOT` | `/workspace` | Folder the server-side pickers may not leave (symlinks resolved). `/` opens the whole container, including the home folder with the Claude Code sign-in. |
@@ -76,7 +44,9 @@ TLS-terminating proxy, which must pass the `Host` header through).
 
 `pnpm --filter @oide/desktop web` builds the renderer, the React preview runtime and the server
 (`vite.server.config.ts` → `out/server/index.js`) and starts it on `http://127.0.0.1:8317`. It has no
-login of its own: keep it on loopback, or put an authenticating proxy in front.
+login of its own: keep it on loopback, or put an authenticating proxy in front. On Windows the
+default browse root is the home drive (`C:\`): set `OIDE_WEB_BROWSE_ROOT` for folders on another drive;
+network shares (and links or mapped drives that lead to one) are never browsed or picked.
 
 Server environment: `OIDE_WEB_HOST` (default `127.0.0.1`), `OIDE_WEB_PORT` (8317), `OIDE_USER_DATA`
 (default `~/.oide-web`), `OIDE_WEB_BROWSE_ROOT`, `OIDE_WEB_START_PATH` (where pickers open),
@@ -108,10 +78,12 @@ Server environment: `OIDE_WEB_HOST` (default `127.0.0.1`), `OIDE_WEB_PORT` (8317
   web bridge and `App` renders `components/WebDialogs.tsx` (confirmations, and a server folder/file
   browser). The bridge opens `shell.openExternal` links and `app.newWindow` as new tabs, keeps open
   `web.dialog`s for a listener that subscribes late (the server re-sends them when a tab connects), and
-  reloads the page when the stream returns after any interruption, or, when the browser closed the
-  stream for good (a restart changes the token; a proxy error), once `/_oide/health` answers again
-  (stores rehydrate, as
-  after a renderer crash in the desktop app).
+  reports its connection state to `components/WebConnectionBanner.tsx`. The page never reloads by
+  itself (unsaved editor buffers, drafts and prompts would be lost): the banner says "Reconnecting…"
+  after 3 s of a dropped stream, "Reconnected, some updates may have been missed" with Reload when it
+  returns, and, when the browser closed the stream for good (a restart changes the token; a proxy
+  error), polls `/_oide/health` every 2 s and then says "The oIDE server restarted" with Reload (a 401
+  counts too: the reload asks for the password).
 
 ## Proxy details
 

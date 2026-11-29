@@ -116,6 +116,8 @@ export class WebDialogBroker {
       // Symlinks resolved first, so a link inside the browse root cannot pick something outside it.
       const p = await realpath(resolve(raw)).catch(() => null);
       if (!p) throw new IpcError(wantDir ? 'Pick an existing folder' : 'Pick existing files', 'invalid_input');
+      // A link (or Windows mapped drive) that leads to a network share.
+      if (/^[\\/]{2}/.test(p)) throw new IpcError('Network shares cannot be picked', 'invalid_input');
       if (!isInside(root, p)) throw new IpcError('That path is outside the folders this server may open', 'forbidden_path');
       const st = await stat(p).catch(() => undefined);
       if (!st || (wantDir ? !st.isDirectory() : !st.isFile())) throw new IpcError(wantDir ? 'Pick an existing folder' : 'Pick existing files', 'invalid_input');

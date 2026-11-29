@@ -1,7 +1,7 @@
 # oIDE in a web browser (ADR 0024, docs/wiki/pages/web-mode.md).
 #
 #   cp .env.example .env        # set OIDE_WEB_PASSWORD (or OIDE_WEB_AUTH=false)
-#   docker compose up -d --build
+#   docker compose up -d --build   # Docker Compose 2.17 or later
 #   open http://localhost:8080  # sign in with OIDE_WEB_USER / OIDE_WEB_PASSWORD
 #
 # Two services: `web` (nginx, HTTP basic auth, the only published port) and `oide` (the oIDE web

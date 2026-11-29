@@ -55,7 +55,7 @@ cp .env.example .env          # set OIDE_WEB_PASSWORD (or OIDE_WEB_AUTH=false to
 docker compose up -d --build
 ```
 
-Open http://localhost:8080, sign in, then run `claude` once in an oIDE terminal to sign in to Claude
+Needs Docker Compose 2.17+. Open http://localhost:8080, sign in, then run `claude` once in an oIDE terminal to sign in to Claude
 Code. Settings, volumes and what web mode leaves out: [docs/wiki/pages/web-mode.md](docs/wiki/pages/web-mode.md).
 Without Docker: `pnpm --filter @oide/desktop web` (loopback only, no login of its own).
 

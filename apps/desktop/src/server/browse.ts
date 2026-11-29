@@ -26,6 +26,8 @@ export async function browse(root: string, path: string | undefined, fallback: s
   if (!isAbsolute(wanted) || wanted.includes('\0') || /^[\\/]{2}/.test(wanted)) throw new IpcError('Enter an absolute path on the server', 'invalid_input');
   let dir = await realpath(resolve(wanted)).catch(() => null);
   if (!dir) throw new IpcError('That folder does not exist', 'not_found');
+  // A link (or Windows mapped drive) that leads to a network share.
+  if (/^[\\/]{2}/.test(dir)) throw new IpcError('Network shares cannot be browsed', 'invalid_input');
   // A file: list its folder instead (typing a file's path into the picker).
   const st = await stat(dir).catch(() => undefined);
   if (st && !st.isDirectory()) dir = dirname(dir);

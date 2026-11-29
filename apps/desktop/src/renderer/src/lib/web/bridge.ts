@@ -7,9 +7,8 @@ import { Commands, Events, type IpcResult, type OideBridge } from '@oide/protoco
  * (`<meta name="oide-web">`); another site cannot read it, so it cannot call the server.
  *
  * What the browser does itself: `shell.openExternal` and the server's `web.openUrl` open a new tab;
- * `app.newWindow` opens this page again. When the event stream comes back after an interruption, or
- * the server is back after a restart, the page reloads so the stores rehydrate (as the desktop window
- * does after a renderer crash). Open dialogs are kept for a listener that subscribes late.
+ * `app.newWindow` opens this page again. Connection trouble is reported (`onState`), never answered
+ * with an automatic reload. Open dialogs are kept for a listener that subscribes late.
  */
 
 export interface WebMarker {
@@ -43,10 +42,16 @@ function openTab(url: string): void {
   }
 }
 
-export function createWebBridge(marker: WebMarker, opts: { fetch?: typeof fetch; EventSource?: typeof EventSource; reload?: () => void } = {}): OideBridge {
+/**
+ * The event stream as the user should hear about it: `live`; `interrupted` (retrying); `resumed` (back,
+ * but events may have been missed: reload to be sure); `offline` (closed, waiting for the server);
+ * `restarted` (the server is back with a new session: reload).
+ */
+export type WebConnectionState = 'connecting' | 'live' | 'interrupted' | 'resumed' | 'offline' | 'restarted';
+
+export function createWebBridge(marker: WebMarker, opts: { fetch?: typeof fetch; EventSource?: typeof EventSource; onState?: (state: WebConnectionState) => void } = {}): OideBridge {
   const doFetch = opts.fetch ?? window.fetch.bind(window);
   const ES = opts.EventSource ?? window.EventSource;
-  const reload = opts.reload ?? (() => location.reload());
   const listeners = new Map<string, Set<Listener>>();
   // The server re-sends open dialogs when a tab connects, which can be before React subscribes.
   const openDialogs = new Map<string, unknown>();
@@ -70,19 +75,26 @@ export function createWebBridge(marker: WebMarker, opts: { fetch?: typeof fetch;
     }
   };
 
-  // Recovery: a stream that comes back after any error may have missed events, so the page reloads
-  // and the stores rehydrate. A stream the browser closed for good (the server restarted with a new
-  // token, or the proxy answered an error) is not retried by EventSource: poll until the server
-  // answers again, then reload.
+  // Recovery never reloads the page by itself (that would drop unsaved editor buffers, drafts and
+  // prompts): the connection state goes to the banner (components/WebConnectionBanner.tsx), which
+  // offers Reload. EventSource retries a dropped stream itself; when the stream comes back events may
+  // have been missed (`resumed`). A stream the browser closed for good (the server restarted with a
+  // new token, or a proxy answered an error) is not retried: poll the health check, then say a reload
+  // is needed (`restarted`; a 401 means the proxy wants the password again, which a reload asks for).
+  let state: WebConnectionState = 'connecting';
+  const setState = (next: WebConnectionState) => {
+    if (next === state) return;
+    state = next;
+    opts.onState?.(next);
+  };
   let connected = false;
-  let interrupted = false;
   let polling = false;
   const pollUntilBack = () => {
     if (polling) return;
     polling = true;
     const tick = () => {
       doFetch('/_oide/health', { cache: 'no-store', credentials: 'same-origin' }).then(
-        (r) => (r.ok ? reload() : setTimeout(tick, HEALTH_POLL_MS)),
+        (r) => (r.ok || r.status === 401 ? setState('restarted') : setTimeout(tick, HEALTH_POLL_MS)),
         () => setTimeout(tick, HEALTH_POLL_MS),
       );
     };
@@ -90,12 +102,8 @@ export function createWebBridge(marker: WebMarker, opts: { fetch?: typeof fetch;
   };
   const source = new ES(`/_oide/events?token=${encodeURIComponent(marker.token)}`);
   source.addEventListener('hello', () => {
-    if (connected && interrupted) {
-      reload();
-      return;
-    }
+    setState(connected && state !== 'live' ? 'resumed' : 'live');
     connected = true;
-    interrupted = false;
   });
   source.addEventListener('message', (e) => {
     let message: unknown;
@@ -109,8 +117,10 @@ export function createWebBridge(marker: WebMarker, opts: { fetch?: typeof fetch;
     if (typeof event === 'string') dispatch(event, payload);
   });
   source.addEventListener('error', () => {
-    interrupted = true;
-    if (source.readyState === 2 /* CLOSED */) pollUntilBack();
+    if (source.readyState === 2 /* CLOSED */) {
+      setState('offline');
+      pollUntilBack();
+    } else if (connected) setState('interrupted');
   });
 
   const call = async (command: string, input: unknown): Promise<unknown> => {
@@ -171,6 +181,18 @@ export function createWebBridge(marker: WebMarker, opts: { fetch?: typeof fetch;
 }
 
 let active = false;
+let connection: WebConnectionState = 'connecting';
+const connectionListeners = new Set<(s: WebConnectionState) => void>();
+
+/** The web bridge's connection state, for the banner. */
+export function webConnectionState(): WebConnectionState {
+  return connection;
+}
+
+export function onWebConnectionChange(fn: (s: WebConnectionState) => void): () => void {
+  connectionListeners.add(fn);
+  return () => connectionListeners.delete(fn);
+}
 
 /** True once `installWebBridge` put the web bridge on `window.oide` (App then renders WebDialogs). */
 export function isWebMode(): boolean {
@@ -182,7 +204,12 @@ export function installWebBridge(): boolean {
   if (typeof window === 'undefined' || window.oide) return false;
   const marker = readWebMarker();
   if (!marker) return false;
-  window.oide = createWebBridge(marker);
+  window.oide = createWebBridge(marker, {
+    onState: (s) => {
+      connection = s;
+      for (const fn of [...connectionListeners]) fn(s);
+    },
+  });
   active = true;
   return true;
 }
