@@ -222,6 +222,89 @@ describe('Files tree expand and collapse', () => {
 });
 
 describe('Files editor tabs', () => {
+  it('a preview tab is replaced by the next preview; editing, opening it again or Keep open keeps it', () => {
+    const root = '/Users/you/code/billing-api';
+    const s = useFiles.getState();
+    const tabs = () => useFiles.getState().tabs.map((t) => `${t.path}${t.preview ? '*' : ''}`);
+    s.openFile('billing-api', root, 'a.ts');
+    s.openFile('billing-api', root, 'b.ts', { preview: true });
+    s.openFile('billing-api', root, 'c.ts');
+    expect(tabs()).toEqual(['a.ts', 'b.ts*', 'c.ts']);
+
+    // The next preview takes the old one's place (and its per-tab state goes).
+    s.setMdView(tabId(root, 'b.ts'), 'edit');
+    s.openFile('billing-api', root, 'd.ts', { preview: true });
+    expect(tabs()).toEqual(['a.ts', 'd.ts*', 'c.ts']);
+    expect(useFiles.getState().active).toBe(tabId(root, 'd.ts'));
+    expect(useFiles.getState().mdView).toEqual({});
+
+    // A preview of a file already open just shows its tab, kept or not.
+    s.openFile('billing-api', root, 'a.ts', { preview: true });
+    expect(tabs()).toEqual(['a.ts', 'd.ts*', 'c.ts']);
+    expect(useFiles.getState().active).toBe(tabId(root, 'a.ts'));
+
+    // Opening the previewed file any other way keeps it.
+    s.openFile('billing-api', root, 'd.ts');
+    expect(tabs()).toEqual(['a.ts', 'd.ts', 'c.ts']);
+
+    // Editing keeps a preview: the next preview is a new tab.
+    s.openFile('billing-api', root, 'e.ts', { preview: true });
+    s.setDirty(tabId(root, 'e.ts'), true);
+    s.openFile('billing-api', root, 'f.ts', { preview: true });
+    expect(tabs()).toEqual(['a.ts', 'd.ts', 'c.ts', 'e.ts', 'f.ts*']);
+
+    s.pinTab(tabId(root, 'f.ts'));
+    expect(tabs()).toEqual(['a.ts', 'd.ts', 'c.ts', 'e.ts', 'f.ts']);
+  });
+
+  it('a click in the tree previews a file (italic tab), a double click keeps it open', async () => {
+    await setupMockApp({ screen: 'files', params: {} });
+    render(<FilesScreen />);
+    const tree = await screen.findByRole('tree', { name: 'oide (main)' });
+    fireEvent.click(await within(tree).findByRole('treeitem', { name: /extensions/ }));
+    const registry = await within(tree).findByRole('treeitem', { name: 'registry.ts' });
+    const tabs = () => useFiles.getState().tabs.map((t) => `${t.path}${t.preview ? '*' : ''}`);
+
+    fireEvent.click(registry);
+    const tab = await screen.findByRole('tab', { name: /registry\.ts, preview/ });
+    expect(tab.querySelector('.italic')?.textContent).toBe('registry.ts');
+    fireEvent.click(within(tree).getByRole('treeitem', { name: 'loader.ts' }));
+    expect(tabs()).toEqual(['src/extensions/loader.ts*']);
+
+    // Double click on the row keeps it; the next click opens a new preview beside it.
+    const loader = within(tree).getByRole('treeitem', { name: 'loader.ts' });
+    fireEvent.click(loader);
+    fireEvent.click(loader);
+    fireEvent.doubleClick(loader);
+    expect(tabs()).toEqual(['src/extensions/loader.ts']);
+    fireEvent.click(within(tree).getByRole('treeitem', { name: 'registry.ts' }));
+    expect(tabs()).toEqual(['src/extensions/loader.ts', 'src/extensions/registry.ts*']);
+
+    // Double click on the tab keeps it too.
+    fireEvent.doubleClick(await screen.findByRole('tab', { name: /registry\.ts, preview/ }));
+    expect(tabs()).toEqual(['src/extensions/loader.ts', 'src/extensions/registry.ts']);
+    expect(screen.getByRole('tab', { name: /registry\.ts/ }).querySelector('.italic')).toBeNull();
+
+    // Space previews a file, Enter keeps it open.
+    useFiles.getState().closeTabs(useFiles.getState().tabs.map((t) => t.id));
+    fireEvent.keyDown(within(tree).getByRole('treeitem', { name: 'registry.ts' }), { key: ' ' });
+    expect(tabs()).toEqual(['src/extensions/registry.ts*']);
+    fireEvent.keyDown(within(tree).getByRole('treeitem', { name: 'loader.ts' }), { key: 'Enter' });
+    expect(tabs()).toEqual(['src/extensions/registry.ts*', 'src/extensions/loader.ts']);
+
+    // Typing in a preview keeps it.
+    fireEvent.click(within(tree).getByRole('treeitem', { name: 'registry.ts' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Type in src/extensions/registry.ts' }));
+    expect(tabs()).toEqual(['src/extensions/registry.ts', 'src/extensions/loader.ts']);
+
+    // Keep open in the tab menu.
+    fireEvent.click(within(tree).getByRole('treeitem', { name: 'loader.ts' }));
+    useFiles.getState().closeTab(tabId(OIDE, 'src/extensions/loader.ts'));
+    fireEvent.click(within(tree).getByRole('treeitem', { name: 'loader.ts' }));
+    fireEvent.contextMenu(await screen.findByRole('tab', { name: /loader\.ts, preview/ }));
+    fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: 'Keep open' }));
+    expect(tabs()).toEqual(['src/extensions/registry.ts', 'src/extensions/loader.ts']);
+  });
   it('keeps the unsaved marker and the close warning after leaving Files and coming back', async () => {
     await setupMockApp({ screen: 'files', params: {} });
     useFiles.getState().openFile('billing-api', '/Users/you/code/billing-api', 'src/invoices/invoice.ts');
