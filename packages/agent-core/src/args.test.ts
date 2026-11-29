@@ -111,8 +111,11 @@ describe('buildLaunch', () => {
     expect(worktree.appendSystemPrompt).toMatch(/call mcp__oide__agents_start once per agent/);
     expect(worktree.appendSystemPrompt).not.toMatch(/card: \{ boardId/);
     expect(flagValue(worktree.args, '--allowedTools')!.split(',')).toContain('mcp__oide__agents_list');
-    expect(flagValue(worktree.args, '--allowedTools')!.split(',')).not.toContain('mcp__oide__agents_start');
+    // oIDE asks the user before every start itself, so the CLI never asks (nor skips asking in Auto).
+    expect(flagValue(worktree.args, '--allowedTools')!.split(',')).toContain('mcp__oide__agents_start');
     expect(buildLaunch(spec({ startedBy: 'agt-parent' }), ctx()).appendSystemPrompt).not.toMatch(/agents_start/);
+    // Main's own check wins (it also knows retrieval agents).
+    expect(buildLaunch(spec(), ctx({ startAgents: false })).appendSystemPrompt).not.toMatch(/agents_start/);
     const off = testSettings();
     off.agents.agentsCanStartAgents = false;
     expect(buildLaunch(spec(), ctx({ settings: off })).appendSystemPrompt).not.toMatch(/agents_start/);

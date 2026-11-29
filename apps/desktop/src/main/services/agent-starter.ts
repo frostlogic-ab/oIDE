@@ -4,11 +4,13 @@ import type { AgentsBackend, ArtifactContext, StartAgentRequest, StartedAgentInf
 /**
  * Agents starting agents (ADR 0026): main's side of `mcp__oide__agents_start` and `agents_list`.
  * A started agent is an ordinary oIDE agent (the user's own `claude` CLI, its own worktree, queued
- * behind Max running, asking the user for permissions). The rules, all checked here:
+ * behind Max running, asking the user for permissions). The MCP server asks the user before every
+ * start (after `check`), whatever the caller's mode. The rules, all checked here:
  * - Settings › Agents › "Agents can start agents" is on (read on every call, so off is off at once).
- * - One level: an agent started by an agent cannot start agents (no chains, no fork bombs).
+ * - One level: an agent started by an agent cannot start agents (no chains, no fork bombs). Nor can
+ *   a retrieval agent.
  * - The caller's own project only (its trust rules and settings apply to the new agent).
- * - At most AGENT_START_LIMITS.live of its agents on the Wall at once.
+ * - At most AGENT_START_LIMITS.live of its agents on the Wall or starting at once.
  * - Never more permissive than the caller's current mode, and never Bypass.
  * - The caller's Claude Code account (the same plan and Max running pool, ADR 0024).
  * - A card link only on a board the caller may see (and, for an artifact agent, its own board).
@@ -19,6 +21,14 @@ const MODE_RANK: Record<PermissionMode, number> = { plan: 0, default: 1, acceptE
 
 /** Why a start was refused, for telemetry (the message goes to the agent). */
 export type StartRefusal = 'off' | 'nested' | 'limit' | 'refused';
+
+/** What main resolved for a request: shown to the user in the prompt, then started. */
+export interface StartPlan {
+  title: string;
+  autoTitle: boolean;
+  mode: PermissionMode;
+  baseRef?: string;
+}
 
 export class AgentStartError extends Error {
   constructor(
@@ -42,6 +52,12 @@ export interface AgentStarterDeps {
   hasProject(projectId: string): boolean;
   /** What Spawn would use for this project: the default permission mode and model strategy. */
   defaults(projectId: string): Promise<{ mode: PermissionMode; strategy: ModelStrategy }>;
+  /** A bare model alias the agent named, pinned like Spawn does (Settings › Models › Model versions). */
+  pinModel?(projectId: string, model: string): Promise<string>;
+  /** The technique ids Spawn preselects for this project (`enabledByDefault`), in Settings order. */
+  defaultTechniques?(projectId: string): Promise<string[]>;
+  /** A retrieval agent (ADR 0014) does one job and never starts agents. */
+  isRetrievalAgent?(agentId: string): boolean;
   /** The kind of an artifact (telemetry: which kind of artifact agent asked). */
   artifactKind?(id: string): ArtifactKind | undefined;
   cards?: {
@@ -77,10 +93,13 @@ export function startedAgentInfo(a: AgentSummary): StartedAgentInfo {
 }
 
 export class AgentStarterService implements AgentsBackend {
+  /** Starts in progress per caller: counted against the live limit before the first await. */
+  private readonly inflight = new Map<string, number>();
+
   constructor(private readonly d: AgentStarterDeps) {}
 
   canStart(agentId: string): boolean {
-    return this.d.settings().agents.agentsCanStartAgents !== false && !this.d.spec(agentId)?.startedBy;
+    return this.d.settings().agents.agentsCanStartAgents !== false && !this.d.spec(agentId)?.startedBy && !this.d.isRetrievalAgent?.(agentId);
   }
 
   list(ctx: ArtifactContext): StartedAgentInfo[] {
@@ -91,22 +110,63 @@ export class AgentStarterService implements AgentsBackend {
       .map(startedAgentInfo);
   }
 
-  async start(ctx: ArtifactContext, req: StartAgentRequest): Promise<StartedAgentInfo & { linkedCard?: boolean }> {
-    const spec = this.d.spec(ctx.agentId);
-    const by: 'board' | 'artifact' | 'agent' = spec?.artifactId ? (this.d.artifactKind?.(spec.artifactId) === 'board' ? 'board' : 'artifact') : 'agent';
-    const card = !!req.card;
+  /**
+   * Every rule, without starting anything: the MCP server calls this before it asks the user, so the
+   * user is never asked for a start main would refuse. Returns what would be started.
+   */
+  async check(ctx: ArtifactContext, req: StartAgentRequest): Promise<{ title: string; mode: PermissionMode }> {
     try {
-      const out = await this.startChecked(ctx, req);
-      this.d.track?.('agent_started_by_agent', { by, outcome: 'started', mode: out.mode as PermissionMode, card: out.linkedCard === true });
-      return out;
+      const { caller, spec } = this.basics(ctx);
+      this.assertRoom(caller.id);
+      const plan = await this.resolve(ctx, req, caller, spec);
+      return { title: plan.title, mode: plan.mode };
     } catch (err) {
-      const reason = err instanceof AgentStartError ? err.reason : 'refused';
-      this.d.track?.('agent_started_by_agent', { by, outcome: reason, card });
+      this.trackRefusal(ctx, req, err);
       throw err;
     }
   }
 
-  private async startChecked(ctx: ArtifactContext, req: StartAgentRequest): Promise<StartedAgentInfo & { linkedCard?: boolean }> {
+  /** The user declined the start in oIDE's prompt. */
+  denied(ctx: ArtifactContext, req: StartAgentRequest): void {
+    this.d.track?.('agent_started_by_agent', { by: this.by(ctx.agentId), outcome: 'denied', card: !!req.card });
+  }
+
+  async start(ctx: ArtifactContext, req: StartAgentRequest): Promise<StartedAgentInfo & { linkedCard?: boolean }> {
+    let reserved = false;
+    try {
+      // Synchronous up to the reservation, so concurrent calls (e.g. parallel subagents of the same
+      // agent) cannot all pass the live limit before any of them has spawned.
+      const { caller, spec } = this.basics(ctx);
+      this.assertRoom(caller.id);
+      this.inflight.set(caller.id, (this.inflight.get(caller.id) ?? 0) + 1);
+      reserved = true;
+      const plan = await this.resolve(ctx, req, caller, spec);
+      const out = await this.spawn(ctx, req, plan);
+      this.d.track?.('agent_started_by_agent', { by: this.by(ctx.agentId), outcome: 'started', mode: plan.mode, card: !!req.card });
+      return out;
+    } catch (err) {
+      this.trackRefusal(ctx, req, err);
+      throw err;
+    } finally {
+      if (reserved) {
+        const n = (this.inflight.get(ctx.agentId) ?? 1) - 1;
+        if (n > 0) this.inflight.set(ctx.agentId, n);
+        else this.inflight.delete(ctx.agentId);
+      }
+    }
+  }
+
+  private by(agentId: string): 'board' | 'artifact' | 'agent' {
+    const artifactId = this.d.spec(agentId)?.artifactId;
+    return artifactId ? (this.d.artifactKind?.(artifactId) === 'board' ? 'board' : 'artifact') : 'agent';
+  }
+
+  private trackRefusal(ctx: ArtifactContext, req: StartAgentRequest, err: unknown): void {
+    this.d.track?.('agent_started_by_agent', { by: this.by(ctx.agentId), outcome: err instanceof AgentStartError ? err.reason : 'refused', card: !!req.card });
+  }
+
+  /** The caller, the setting, the one-level rule and the project (synchronous). */
+  private basics(ctx: ArtifactContext): { caller: AgentSummary; spec: AgentSpec } {
     const caller = this.d.agent(ctx.agentId);
     const spec = this.d.spec(ctx.agentId);
     if (!caller || !spec) throw new AgentStartError('oIDE does not know this agent.', 'refused');
@@ -114,26 +174,30 @@ export class AgentStarterService implements AgentsBackend {
       throw new AgentStartError('Starting agents from an agent is off in Settings › Agents. Tell the user; they can turn it on, or start the agents themselves.', 'off');
     }
     if (spec.startedBy) throw new AgentStartError('You were started by another agent, so you cannot start agents yourself. Do the task, or tell the user what else should be started.', 'nested');
+    if (this.d.isRetrievalAgent?.(caller.id)) throw new AgentStartError('A retrieval agent does not start agents.', 'refused');
     // The caller's own project, never one named by the agent (its settings and trust rules apply).
-    const projectId = caller.projectId;
-    if ((ctx.projectId && ctx.projectId !== projectId) || !this.d.hasProject(projectId)) throw new AgentStartError('Your project is not available any more.', 'refused');
-    const live = this.d.agents().filter((a) => a.startedBy === caller.id && !a.archived).length;
+    if ((ctx.projectId && ctx.projectId !== caller.projectId) || !this.d.hasProject(caller.projectId)) throw new AgentStartError('Your project is not available any more.', 'refused');
+    return { caller, spec };
+  }
+
+  /** Live agents it started plus starts in progress, against the limit (synchronous). */
+  private assertRoom(callerId: string): void {
+    const live = this.d.agents().filter((a) => a.startedBy === callerId && !a.archived).length + (this.inflight.get(callerId) ?? 0);
     if (live >= AGENT_START_LIMITS.live) {
       throw new AgentStartError(
-        `You already have ${live} agents on the Wall (at most ${AGENT_START_LIMITS.live} at once). Wait until the user has reviewed and archived some, or tell the user.`,
+        `You already have ${live} agents on the Wall or starting (at most ${AGENT_START_LIMITS.live} at once). Wait until the user has reviewed and archived some, or tell the user.`,
         'limit',
       );
     }
+  }
 
+  /** Mode, base and card: what would be started. */
+  private async resolve(ctx: ArtifactContext, req: StartAgentRequest, caller: AgentSummary, spec: AgentSpec): Promise<StartPlan> {
     // Never more permissive than the caller is right now, never Bypass.
     const cap: PermissionMode = caller.mode === 'bypassPermissions' ? 'auto' : caller.mode;
     if (req.mode && MODE_RANK[req.mode] > MODE_RANK[cap]) {
       throw new AgentStartError(`You run in ${caller.mode} mode, so you can start agents in ${cap} mode or a stricter one, not ${req.mode}.`, 'refused');
     }
-    const defaults = await this.d.defaults(projectId);
-    const fallback = defaults.mode === 'bypassPermissions' ? 'auto' : defaults.mode;
-    const mode: PermissionMode = req.mode ?? (MODE_RANK[fallback] > MODE_RANK[cap] ? cap : fallback);
-
     let baseRef: string | undefined;
     if (req.base === 'mine') {
       if (!caller.branch || spec.workIn === 'project-folder' || spec.workIn === 'artifact-folder') {
@@ -147,21 +211,35 @@ export class AgentStarterService implements AgentsBackend {
         throw new AgentStartError((err as Error).message, 'refused');
       });
     }
+    const defaults = await this.d.defaults(caller.projectId);
+    const fallback = defaults.mode === 'bypassPermissions' ? 'auto' : defaults.mode;
+    const mode: PermissionMode = req.mode ?? (MODE_RANK[fallback] > MODE_RANK[cap] ? cap : fallback);
+    return { title: req.title ?? titleFromGoal(req.goal), autoTitle: !req.title, mode, ...(baseRef ? { baseRef } : {}) };
+  }
 
-    const strategy: ModelStrategy = req.model ? { kind: 'single', lead: { model: req.model } } : defaults.strategy;
+  private async spawn(ctx: ArtifactContext, req: StartAgentRequest, plan: StartPlan): Promise<StartedAgentInfo & { linkedCard?: boolean }> {
+    const caller = this.d.agent(ctx.agentId);
+    const spec = this.d.spec(ctx.agentId);
+    if (!caller || !spec) throw new AgentStartError('oIDE does not know this agent.', 'refused');
+    const projectId = caller.projectId;
+    const defaults = await this.d.defaults(projectId);
+    const strategy: ModelStrategy = req.model ? { kind: 'single', lead: { model: (await this.d.pinModel?.(projectId, req.model)) ?? req.model } } : defaults.strategy;
+    const techniques = (await this.d.defaultTechniques?.(projectId)) ?? [];
+    // Checked again after the awaits: the setting may have been turned off meanwhile.
+    this.basics(ctx);
     const [agent] = await this.d.spawn({
       projectId,
-      title: req.title ?? titleFromGoal(req.goal),
-      ...(req.title ? {} : { autoTitle: true }),
+      title: plan.title,
+      ...(plan.autoTitle ? { autoTitle: true } : {}),
       goal: req.goal,
       workIn: 'worktree-from-main',
-      ...(baseRef ? { baseRef } : {}),
-      mode,
+      ...(plan.baseRef ? { baseRef: plan.baseRef } : {}),
+      mode: plan.mode,
       strategy,
       // The same Claude Code account (plan and Max running pool) as the agent that asked.
       ...(spec.accountId ? { accountId: spec.accountId } : {}),
       context: [],
-      techniques: [],
+      techniques,
       extensions: [],
       startedBy: caller.id,
     });

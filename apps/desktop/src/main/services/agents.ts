@@ -141,6 +141,8 @@ export class AgentsService {
   private readonly leftoverChecks = new Set<string>();
   extensions: ExtensionsService | undefined;
   git: GitService | undefined;
+  /** Set by core once AgentStarterService exists: may this agent start agents (ADR 0026)? */
+  canStartAgents: ((agentId: string) => boolean) | undefined;
   /** Let go of a worktree folder before it is deleted (language servers running in it). */
   releaseFolder: ((path: string) => Promise<void>) | undefined;
   /** Event appends: a full disk or a locked database queues events (bounded) and tells the user once. */
@@ -439,6 +441,7 @@ export class AgentsService {
         if (cur.value.allow.includes(rule)) return;
         await o.settings.saveProjectPermissions(p.path, { allow: [...cur.value.allow, rule], ask: cur.value.ask, deny: cur.value.deny });
       },
+      startAgents: (_spec, agentId) => this.canStartAgents?.(agentId) ?? false,
       resolveArtifact: (id) => {
         const r = o.store.database.db.prepare('SELECT title, kind, dir, meta FROM artifacts WHERE id = ?').get(id) as { title: string; kind: string; dir: string; meta: string } | undefined;
         if (!r) return undefined;

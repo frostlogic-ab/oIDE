@@ -107,6 +107,14 @@ export interface StartedAgentInfo {
 export interface AgentsBackend {
   /** True when the tools are offered to this agent (the setting is on, it was not started by an agent). */
   canStart(agentId: string): boolean;
+  /**
+   * Every rule, without starting anything; throws with a reason for the agent. The server calls it
+   * before it asks the user, and shows the resolved title and mode in the prompt.
+   */
+  check(ctx: ArtifactContext, request: StartAgentRequest): Promise<{ title: string; mode: string }>;
+  /** The user declined the start in the prompt (telemetry). */
+  denied?(ctx: ArtifactContext, request: StartAgentRequest): void;
+  /** Start it (after the user allowed it); checks every rule again. */
   start(ctx: ArtifactContext, request: StartAgentRequest): Promise<StartedAgentInfo & { linkedCard?: boolean }>;
   /** The agents this agent started (live ones, newest first). */
   list(ctx: ArtifactContext): StartedAgentInfo[];

@@ -10,7 +10,7 @@ import { AGENT_START_LIMITS, AgentArtifactFileInput, ARTIFACT_LIMITS, ArtifactKi
 import { z } from 'zod';
 import { AGENT_SECRET_ENV, LAUNCHER_FILE, LAUNCHER_SOURCE, expandPlaceholders, placeholders } from './launcher.js';
 import { suggestRule, summarizeTool } from './rules.js';
-import type { AgentToolHandlers, McpServerEntry, OideMcpServerOptions, RegisteredAgent, RegisterOptions } from './types.js';
+import type { AgentToolHandlers, McpServerEntry, OideMcpServerOptions, RegisteredAgent, RegisterOptions, StartAgentRequest } from './types.js';
 
 /**
  * oIDE's own MCP server (Streamable HTTP on 127.0.0.1, random port). Each agent gets its own endpoint
@@ -313,7 +313,7 @@ const TOOLS = {
   agents_start: {
     name: 'agents_start',
     description:
-      "Start a new oIDE agent in this project, when the user asks you to hand work to other agents. It is an ordinary oIDE agent (the user's own Claude Code CLI) in its own new git worktree: it waits behind the user's Max running limit, asks the user for permissions, and submits its work for review on the Wall. `goal` is its first message: the whole task, self-contained (it sees nothing of your conversation). Optional: `title`; `mode` (default, acceptEdits, plan or auto; never more permissive than yours; else the project's default); `model` (a Claude model alias or id; else the project's default); `base` (main: from the project's default branch, the default; mine: from your own branch); `card` { boardId, cardId } links it to a kanban card. Agents you started cannot start agents themselves.",
+      "Start a new oIDE agent in this project, when the user asks you to hand work to other agents. oIDE asks the user to allow each start; the call waits for that answer. It is an ordinary oIDE agent (the user's own Claude Code CLI) in its own new git worktree: it waits behind the user's Max running limit, asks the user for permissions, and submits its work for review on the Wall. `goal` is its first message: the whole task, self-contained (it sees nothing of your conversation). Optional: `title`; `mode` (default, acceptEdits, plan or auto; never more permissive than yours; else the project's default); `model` (a Claude model alias or id; else the project's default); `base` (main: from the project's default branch, the default; mine: from your own branch); `card` { boardId, cardId } links it to a kanban card. Agents you started cannot start agents themselves.",
     inputSchema: {
       type: 'object',
       properties: {
@@ -417,12 +417,18 @@ export function acceptedInput(toolName: string, original: unknown, updated: unkn
   return edit ? edit(original, updated) : original;
 }
 
+type PromptResult = { behavior: 'allow'; updatedInput: unknown } | { behavior: 'deny'; message: string };
+
 interface Pending {
   request: PermissionRequest;
   input: unknown;
-  resolve: (result: { behavior: 'allow'; updatedInput: unknown } | { behavior: 'deny'; message: string }) => void;
+  resolve: (result: PromptResult) => void;
   timer?: NodeJS.Timeout;
 }
+
+/** The tool name oIDE's own `agents_start` prompt carries (as the CLI would name it). */
+const START_AGENT_TOOL = 'mcp__oide__agents_start';
+const AGENTS_UNAVAILABLE = 'Starting agents is not available to you: it is off in Settings › Agents, or you were started by another agent. Tell the user instead.';
 
 type ToolResult = { content: Array<{ type: 'text'; text: string }>; isError?: boolean };
 const text = (t: string, isError = false): ToolResult => ({ content: [{ type: 'text', text: t }], ...(isError ? { isError: true } : {}) });
@@ -698,9 +704,12 @@ export class OideMcpServer {
             if (!backend?.readBoard || !backend.updateBoard) return text('Boards are not available', true);
             return await this.boardTool(agent, req.params.name, args);
           case 'agents_start':
+            // Main refuses (and counts) a start when the setting is off or the agent was started by an agent.
+            if (!this.opts.agents || this.isRetrievalAgent(agent)) return text(AGENTS_UNAVAILABLE, true);
+            return await this.agentsStart(agent, args, typeof meta['claudecode/toolUseId'] === 'string' ? (meta['claudecode/toolUseId'] as string) : undefined);
           case 'agents_list':
-            if (!this.agentToolsFor(agent)) return text('Starting agents is not available to you: it is off in Settings › Agents, or you were started by another agent. Tell the user instead.', true);
-            return await this.agentsTool(agent, req.params.name, args);
+            if (!this.agentToolsFor(agent)) return text(AGENTS_UNAVAILABLE, true);
+            return text(JSON.stringify({ agents: this.opts.agents!.list(this.ctx(agent)) }));
           case 'artifact_retrieval_add_files':
           case 'artifact_retrieval_finish':
             if (!backend?.retrievalAddFiles || !backend.retrievalFinish) return text('Artifact retrieval is not available', true);
@@ -857,12 +866,15 @@ export class OideMcpServer {
     return text(JSON.stringify({ ok: true, id: out.meta.id, version: out.meta.version, results: out.results }));
   }
 
+  private isRetrievalAgent(agent: AgentEntry): boolean {
+    return this.opts.artifacts?.isRetrievalAgent?.(agent.agentId) ?? false;
+  }
+
   /** `agents_start` / `agents_list` are offered when main says this agent may start agents (ADR 0026). */
   private agentToolsFor(agent: AgentEntry): boolean {
     const b = this.opts.agents;
-    if (!b) return false;
     // A retrieval agent does one job; it never starts agents.
-    if (this.opts.artifacts?.isRetrievalAgent?.(agent.agentId)) return false;
+    if (!b || this.isRetrievalAgent(agent)) return false;
     try {
       return b.canStart(agent.agentId);
     } catch (err) {
@@ -871,14 +883,28 @@ export class OideMcpServer {
     }
   }
 
-  private async agentsTool(agent: AgentEntry, name: string, args: unknown): Promise<ToolResult> {
+  /**
+   * `agents_start` (ADR 0026): validate, let main check every rule, then ask the user in oIDE (always,
+   * whatever the agent's mode: the CLI pre-allows this tool, so this is the one prompt), then start.
+   */
+  private async agentsStart(agent: AgentEntry, args: unknown, toolUseId: string | undefined): Promise<ToolResult> {
     const backend = this.opts.agents!;
     const ctx = this.ctx(agent);
-    if (name === 'agents_list') return text(JSON.stringify({ agents: backend.list(ctx) }));
     const r = StartAgentInput.safeParse(args);
     if (!r.success) return text(`Invalid input: ${r.error.message}`, true);
     const { goal, title, mode, model, base, card } = r.data;
-    const out = await backend.start(ctx, { goal, ...(title ? { title } : {}), ...(mode ? { mode } : {}), ...(model ? { model } : {}), ...(base ? { base } : {}), ...(card ? { card } : {}) });
+    const request: StartAgentRequest = { goal, ...(title ? { title } : {}), ...(mode ? { mode } : {}), ...(model ? { model } : {}), ...(base ? { base } : {}), ...(card ? { card } : {}) };
+    const plan = await backend.check(ctx, request);
+    const answer = await this.ask(agent, START_AGENT_TOOL, { title: plan.title, goal, mode: plan.mode, ...(model ? { model } : {}), ...(base ? { base } : {}), ...(card ? { card } : {}) }, toolUseId);
+    if (answer.behavior === 'deny') {
+      try {
+        backend.denied?.(ctx, request);
+      } catch (err) {
+        this.opts.log?.('agents.denied threw', err);
+      }
+      return text(`The user did not start this agent (${answer.message}). Do not start it another way; carry on or ask the user.`, true);
+    }
+    const out = await backend.start(ctx, request);
     const unlinked = out.linkedCard === false ? ' It started, but oIDE could not link it to the card.' : '';
     return text(
       JSON.stringify({
@@ -909,15 +935,23 @@ export class OideMcpServer {
     return text(JSON.stringify({ ok: true, ...out, next: 'The retrieval is finished. End your turn now; do not change the repository.' }));
   }
 
-  private permissionPrompt(agent: AgentEntry, args: unknown, metaToolUseId: string | undefined): Promise<ToolResult> {
+  private async permissionPrompt(agent: AgentEntry, args: unknown, metaToolUseId: string | undefined): Promise<ToolResult> {
     const r = PermissionPromptInput.safeParse(args);
-    if (!r.success) return Promise.resolve(text(JSON.stringify({ behavior: 'deny', message: 'Malformed permission request' })));
+    if (!r.success) return text(JSON.stringify({ behavior: 'deny', message: 'Malformed permission request' }));
     const { tool_name: toolName, input = {}, tool_use_id } = r.data;
-    const toolUseId = tool_use_id ?? metaToolUseId;
+    return text(JSON.stringify(await this.ask(agent, toolName, input, tool_use_id ?? metaToolUseId)));
+  }
+
+  /**
+   * Show the user a permission prompt for this agent and wait for the answer (the CLI's prompts
+   * through permission_prompt, and oIDE's own for `agents_start`). Settled by `answer`, the timeout,
+   * `unregisterAgent` or `close`.
+   */
+  private ask(agent: AgentEntry, toolName: string, input: unknown, toolUseId: string | undefined): Promise<PromptResult> {
     // SEC-16: one agent cannot flood the user with prompts.
     const open = [...this.pending.values()].filter((p) => p.request.agentId === agent.agentId).length;
     if (open >= (this.opts.maxPendingPerAgent ?? 5)) {
-      return Promise.resolve(text(JSON.stringify({ behavior: 'deny', message: 'Too many permission requests are waiting for the user. Wait for an answer before asking again.' })));
+      return Promise.resolve({ behavior: 'deny', message: 'Too many permission requests are waiting for the user. Wait for an answer before asking again.' });
     }
     const requestId = `perm-${randomUUID()}`;
     const suggestedRule = suggestRule(toolName, input);
@@ -931,12 +965,8 @@ export class OideMcpServer {
       ...(suggestedRule ? { suggestedRule } : {}),
       createdAt: Date.now(),
     };
-    return new Promise<ToolResult>((resolve) => {
-      const pending: Pending = {
-        request,
-        input,
-        resolve: (result) => resolve(text(JSON.stringify(result))),
-      };
+    return new Promise<PromptResult>((resolve) => {
+      const pending: Pending = { request, input, resolve };
       if (this.opts.permissionTimeoutMs) {
         pending.timer = setTimeout(() => this.settle(requestId, { behavior: 'deny', message: 'No answer from the user in time' }), this.opts.permissionTimeoutMs);
       }

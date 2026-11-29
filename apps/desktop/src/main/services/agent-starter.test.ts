@@ -8,7 +8,7 @@ function summary(id: string, extra: Partial<AgentSummary> = {}): AgentSummary {
   return { id, projectId: 'p1', title: id, status: 'running', mode: 'default', model: 'opus', activity: [], contextUsed: 0, contextWindow: 200_000, usage: { input: 0, output: 0, cacheRead: 0, cacheCreation: 0 }, subagents: [], todos: [], backgroundTasks: 0, createdAt: 1, updatedAt: 1, ...extra } as AgentSummary;
 }
 
-function harness(opts: { mode?: PermissionMode; defaultMode?: PermissionMode; spec?: Partial<AgentSpec>; branch?: string; on?: boolean; kind?: 'board' | 'design' } = {}) {
+function harness(opts: { mode?: PermissionMode; defaultMode?: PermissionMode; spec?: Partial<AgentSpec>; branch?: string; on?: boolean; kind?: 'board' | 'design'; slowSpawn?: boolean; retrieval?: boolean } = {}) {
   const live: AgentSummary[] = [summary('caller', { mode: opts.mode ?? 'default', ...(opts.branch ? { branch: opts.branch } : {}) })];
   const specs: Record<string, AgentSpec> = {
     caller: { projectId: 'p1', title: 'caller', goal: 'g', context: [], workIn: 'worktree-from-main', mode: opts.mode ?? 'default', strategy: STRATEGY, techniques: [], extensions: [], attempts: 1, ...opts.spec } as AgentSpec,
@@ -23,6 +23,7 @@ function harness(opts: { mode?: PermissionMode; defaultMode?: PermissionMode; sp
     spec: (id) => specs[id],
     agents: () => live,
     spawn: async (spec) => {
+      if (opts.slowSpawn) await new Promise((r) => setTimeout(r, 5));
       spawned.push(spec);
       const s = summary(`child-${++n}`, { status: 'queued', mode: spec.mode!, title: spec.title, ...(spec.startedBy ? { startedBy: spec.startedBy } : {}), createdAt: n });
       live.push(s);
@@ -30,6 +31,9 @@ function harness(opts: { mode?: PermissionMode; defaultMode?: PermissionMode; sp
     },
     hasProject: (id) => id === 'p1',
     defaults: async () => ({ mode: opts.defaultMode ?? 'acceptEdits', strategy: STRATEGY }),
+    pinModel: async (_p, model) => (model === 'sonnet' ? 'claude-sonnet-5-5' : model),
+    defaultTechniques: async () => ['review'],
+    isRetrievalAgent: () => opts.retrieval === true,
     artifactKind: () => opts.kind,
     cards: {
       check: async (_c, boardId, cardId) => {
@@ -50,7 +54,7 @@ describe('AgentStarterService (ADR 0026)', () => {
     const h = harness({ spec: { accountId: 'acc-abcdef' } });
     const out = await h.svc.start(CTX, { goal: 'Fix the login test\nmore detail' });
     expect(out).toMatchObject({ id: 'child-1', status: 'queued', title: 'Fix the login test' });
-    expect(h.spawned[0]).toMatchObject({ projectId: 'p1', goal: 'Fix the login test\nmore detail', autoTitle: true, workIn: 'worktree-from-main', startedBy: 'caller', accountId: 'acc-abcdef', strategy: STRATEGY, context: [], techniques: [], extensions: [] });
+    expect(h.spawned[0]).toMatchObject({ projectId: 'p1', goal: 'Fix the login test\nmore detail', autoTitle: true, workIn: 'worktree-from-main', startedBy: 'caller', accountId: 'acc-abcdef', strategy: STRATEGY, context: [], techniques: ['review'], extensions: [] });
     // The project default (acceptEdits) is looser than the caller (default): capped to the caller's mode.
     expect(h.spawned[0]!.mode).toBe('default');
     expect(h.spawned[0]!.artifactId).toBeUndefined();
@@ -61,7 +65,8 @@ describe('AgentStarterService (ADR 0026)', () => {
   it('uses a given title, model and mode, and never more permissive than the caller or Bypass', async () => {
     const h = harness({ mode: 'bypassPermissions', defaultMode: 'bypassPermissions' });
     await h.svc.start(CTX, { goal: 'x', title: 'Do x', model: 'sonnet', mode: 'auto' });
-    expect(h.spawned[0]).toMatchObject({ title: 'Do x', mode: 'auto', strategy: { kind: 'single', lead: { model: 'sonnet' } } });
+    // A bare alias is pinned like Spawn does (Settings › Models › Model versions).
+    expect(h.spawned[0]).toMatchObject({ title: 'Do x', mode: 'auto', strategy: { kind: 'single', lead: { model: 'claude-sonnet-5-5' } } });
     expect(h.spawned[0]!.autoTitle).toBeUndefined();
     await h.svc.start(CTX, { goal: 'y' });
     expect(h.spawned[1]!.mode).toBe('auto');
@@ -116,6 +121,36 @@ describe('AgentStarterService (ADR 0026)', () => {
     expect(h.events[0]!.props).toEqual({ by: 'board', outcome: 'started', mode: 'default', card: true });
     await expect(h.svc.start(CTX, { goal: 'x', card: { boardId: 'board-1', cardId: 'nope' } })).rejects.toThrow(/not on that board/);
     expect(h.spawned).toHaveLength(1);
+  });
+
+  it('check resolves what would start without starting it; refusals are counted', async () => {
+    const h = harness();
+    await expect(h.svc.check(CTX, { goal: 'Fix it', mode: 'plan' })).resolves.toEqual({ title: 'Fix it', mode: 'plan' });
+    expect(h.spawned).toEqual([]);
+    await expect(h.svc.check(CTX, { goal: 'x', mode: 'auto' })).rejects.toThrow(/stricter/);
+    h.svc.denied(CTX, { goal: 'x', card: { boardId: 'b', cardId: 'c' } });
+    expect(h.events.map((e) => e.props)).toEqual([
+      { by: 'agent', outcome: 'refused', card: false },
+      { by: 'agent', outcome: 'denied', card: true },
+    ]);
+  });
+
+  it('concurrent starts cannot pass the live limit together (parallel subagents of one agent)', async () => {
+    const h = harness({ slowSpawn: true });
+    for (let i = 0; i < AGENT_START_LIMITS.live - 1; i++) await h.svc.start(CTX, { goal: `task ${i}` });
+    const results = await Promise.allSettled(Array.from({ length: 6 }, (_, i) => h.svc.start(CTX, { goal: `burst ${i}` })));
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    expect(h.live.filter((a) => a.startedBy === 'caller')).toHaveLength(AGENT_START_LIMITS.live);
+    // The reservations are released: once one is archived, there is room again.
+    h.live[1] = { ...h.live[1]!, archived: { reason: 'completed', at: 1 } as never };
+    await expect(h.svc.start(CTX, { goal: 'after' })).resolves.toBeDefined();
+  });
+
+  it('a retrieval agent cannot start agents', async () => {
+    const h = harness({ retrieval: true });
+    expect(h.svc.canStart('caller')).toBe(false);
+    await expect(h.svc.start(CTX, { goal: 'x' })).rejects.toThrow(/retrieval agent/);
+    expect(h.spawned).toEqual([]);
   });
 
   it('titleFromGoal takes the first non-empty line, cut to 60 characters', () => {

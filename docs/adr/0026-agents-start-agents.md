@@ -32,14 +32,24 @@ gain a looser permission mode than the user gave it.
 - `card: {boardId, cardId}` links the new agent to a card (the same `link_agent` operation a Start from
   a card makes), only on a board the caller may see (SEC-26), and for an artifact agent only its own
   board. `board_update` still refuses `link_agent` from agents.
-- `agents_start` is not pre-allowed: in Manual mode the user sees a permission prompt ("Start an
-  agent: <title>"); `agents_list` is read-only and pre-allowed.
+- oIDE asks the user before every start, in every mode (Auto and Bypass included): the MCP server
+  first lets main check every rule (`check`, so the user is never asked for a start main would refuse),
+  then shows its own permission prompt ("<agent> wants to start a new agent": title, mode, base, card
+  and the goal), and starts only on Allow. No "Always" is offered. The CLI pre-allows
+  `mcp__oide__agents_start` so it neither asks a second time nor decides on its own in Auto or Bypass.
+  `agents_list` is read-only and pre-allowed. Pending prompts deny on quit and when the agent goes.
+- Starts in progress are reserved before the first await, so parallel calls (subagents of one agent)
+  cannot pass the live limit together.
+- The new agent gets what Spawn would preselect: the project's default model strategy (a model the
+  agent names is pinned through Settings › Models › Model versions) and the techniques marked on by
+  default.
 - Focus shows "started by <agent>" in the header.
 
 ## Consequences
 - The board agent can turn tickets into running agents, each linked to its card, while the user stays
-  in control: the setting, the prompt in Manual mode, Max running and the live cap.
+  in control: the setting, one prompt per start, Max running and the live cap. Five tickets are five
+  prompts; that is the price of never starting an agent the user did not see.
 - No chains: a started agent that needs more help asks the user. Raising the depth later needs its
   own decision.
-- Telemetry `agent_started_by_agent` (who asked, outcome, mode, card) shows use and refusals; no goal
-  or title text is sent.
+- Telemetry `agent_started_by_agent` (who asked, outcome including `denied`, mode, card) shows use,
+  refusals and declines; no goal or title text is sent. The setting is in `TELEMETRY_SETTING_KEYS`.

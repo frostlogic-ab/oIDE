@@ -147,6 +147,28 @@ export function composeMessage(input: { text: string; artifactId?: string; subag
 
 // ---------- permission prompt ----------
 
+/**
+ * What an `agents_start` prompt shows (ADR 0026): the title, the mode, where it starts, a card link,
+ * then the goal (cut short; the agent gets all of it).
+ */
+export function startAgentDetail(input: unknown): string | undefined {
+  if (!input || typeof input !== 'object') return undefined;
+  const i = input as Record<string, unknown>;
+  const s = (k: string) => (typeof i[k] === 'string' ? (i[k] as string) : undefined);
+  const goal = s('goal');
+  if (!goal) return undefined;
+  const mode = s('mode');
+  const facts = [
+    s('title'),
+    mode ? (MODE_LABEL[mode as PermissionMode] ?? mode) : undefined,
+    s('base') === 'mine' ? "from this agent's branch" : 'from the default branch',
+    s('model') ? `model ${s('model')}` : undefined,
+    i.card ? 'linked to a board card' : undefined,
+  ].filter(Boolean);
+  const cut = goal.length > 600 ? `${goal.slice(0, 599)}…` : goal;
+  return `${facts.join(' · ')} — ${cut}`;
+}
+
 export function permissionCopy(req: PermissionRequest): { verb: string; detail: string } {
   const input = req.input;
   const cmd = input && typeof input === 'object' ? (input as Record<string, unknown>).command : undefined;
@@ -163,6 +185,8 @@ export function permissionCopy(req: PermissionRequest): { verb: string; detail: 
       return { verb: 'wants to write a file', detail: toolPath(input) ?? req.summary };
     case 'WebFetch':
       return { verb: 'wants to fetch a page', detail: typeof url === 'string' ? url : req.summary };
+    case 'mcp__oide__agents_start':
+      return { verb: 'wants to start a new agent', detail: startAgentDetail(input) ?? req.summary };
     default: {
       const m = /^mcp__(.+?)__(.+)$/.exec(req.toolName);
       return { verb: m ? `wants to use ${m[1]}: ${m[2]}` : `wants to use ${req.toolName}`, detail: req.summary };

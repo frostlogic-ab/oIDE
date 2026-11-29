@@ -53,6 +53,11 @@ export interface LaunchContext {
   /** Name used in the `Oide-Agent:` commit trailer. Defaults to the spec title. */
   agentName?: string;
   resolveArtifact?: ArtifactResolver;
+  /**
+   * The agent may start agents (`mcp__oide__agents_start`, ADR 0026): main's own check, which also
+   * knows retrieval agents. Default: Settings › Agents › "Agents can start agents" and no `startedBy`.
+   */
+  startAgents?: boolean;
   /** Attachments for the first message (files already copied into the agent's folder). Default: `spec.attachments`. */
   firstAttachments?: readonly MessageAttachment[];
 }
@@ -496,7 +501,7 @@ export function prContract(opts: { branch?: string }): string[] {
  */
 export function startAgentsContract(opts: { boardId?: string } = {}): string[] {
   return [
-    "- When the user asks you to start other oIDE agents (for example one per task or per ticket), call mcp__oide__agents_start once per agent with `goal`: the whole task, self-contained, since the new agent sees nothing of this conversation; optionally `title`. Each one is an ordinary oIDE agent of this project in its own new git worktree: it waits behind the user's Max running limit, asks the user for permissions and submits its work for review. Check on the agents you started with mcp__oide__agents_list. Do not start agents the user did not ask for.",
+    "- When the user asks you to start other oIDE agents (for example one per task or per ticket), call mcp__oide__agents_start once per agent with `goal`: the whole task, self-contained, since the new agent sees nothing of this conversation; optionally `title`. oIDE asks the user to allow each start (the call waits for the answer; if they decline, do not try another way). Each one is an ordinary oIDE agent of this project in its own new git worktree: it waits behind the user's Max running limit, asks the user for permissions and submits its work for review. Check on the agents you started with mcp__oide__agents_list. Do not start agents the user did not ask for.",
     ...(opts.boardId
       ? [`- To have an agent work on a ticket, pass \`card: { boardId: ${opts.boardId}, cardId }\` to mcp__oide__agents_start: the card then shows that agent and its status. Write the goal from the card's title and body (read it in full with board_read first).`]
       : []),
@@ -649,6 +654,11 @@ function uniq(xs: string[]): string[] {
 }
 
 const OIDE_READ_TOOLS = ['mcp__oide__submit_for_review', 'mcp__oide__set_title', 'mcp__oide__artifacts_list', 'mcp__oide__artifacts_read', 'mcp__oide__board_read', 'mcp__oide__agents_list'];
+/**
+ * oIDE tools that ask the user themselves, in every mode (ADR 0026: oIDE prompts before each agent it
+ * starts). The CLI must not ask too, or skip asking in Auto and Bypass, so it is pre-allowed.
+ */
+const OIDE_SELF_ASKING_TOOLS = ['mcp__oide__agents_start'];
 
 /**
  * Files that configure the agent itself (SEC-12): oIDE's `.oide/` (permissions, setup, extensions),
@@ -821,7 +831,7 @@ export function buildLaunch(spec: AgentSpec, ctx: LaunchContext): LaunchPlan {
   const routed = spec.strategy.kind === 'routed';
   const agentName = ctx.agentName ?? spec.title;
   // ADR 0026: one level only (an agent started by an agent does not start agents).
-  const startAgents = ctx.settings.agents.agentsCanStartAgents !== false && !spec.startedBy;
+  const startAgents = ctx.startAgents ?? (ctx.settings.agents.agentsCanStartAgents !== false && !spec.startedBy);
   const systemParts = [
     spec.artifactId
       ? artifactContract({ agentName, agentId: ctx.agentId, cwd: ctx.cwd, artifactId: spec.artifactId, routed, startAgents, ...(ctx.resolveArtifact?.(spec.artifactId)?.kind ? { kind: ctx.resolveArtifact(spec.artifactId)!.kind! } : {}) })
@@ -851,6 +861,7 @@ export function buildLaunch(spec: AgentSpec, ctx: LaunchContext): LaunchPlan {
     ...settings.permissions.alwaysAllowed,
     ...ext.filter((t) => t.enabled && t.risk === 'read').map(toolName),
     ...OIDE_READ_TOOLS,
+    ...OIDE_SELF_ASKING_TOOLS,
   ]).filter((r) => !askTools.has(r));
   const deny = uniq([...(ctx.projectRules?.deny ?? []), ...settings.permissions.alwaysDenied, ...ext.filter((t) => !t.enabled).map(toolName)]);
   if (ctx.trusted === false && ctx.projectRules?.allow.length) warnings.push('Untrusted project: .oide/permissions.json allow rules ignored');

@@ -281,6 +281,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     // Agents starting agents (ADR 0026); the service is created with the agents, below.
     agents: {
       canStart: (agentId) => late.starter?.canStart(agentId) ?? false,
+      check: (c, request) => (late.starter ? late.starter.check(c, request) : Promise.reject(new Error('oIDE is still starting. Try again in a moment.'))),
+      denied: (c, request) => late.starter?.denied(c, request),
       start: (c, request) => (late.starter ? late.starter.start(c, request) : Promise.reject(new Error('oIDE is still starting. Try again in a moment.'))),
       list: (c) => late.starter?.list(c) ?? [],
     },
@@ -455,6 +457,16 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     spawn: (spec) => agents.spawn(spec, { byAgent: true }),
     hasProject: (id) => !!projects.get(id),
     defaults: agentDefaults,
+    pinModel: async (projectId, model) => {
+      const p = projects.require(projectId);
+      return resolveModel(model, (await settings.forProject(p.path, { trusted: p.trusted })).settings.models.versions);
+    },
+    // What Spawn preselects: the techniques marked on by default, in Settings order.
+    defaultTechniques: async (projectId) => {
+      const p = projects.require(projectId);
+      return (await settings.forProject(p.path, { trusted: p.trusted })).techniques.filter((t) => t.enabledByDefault).map((t) => t.id);
+    },
+    isRetrievalAgent: (id) => late.retrieval?.isRetrievalAgent(id) ?? false,
     artifactKind: (id) => {
       try {
         return artifacts.metaOf(id).kind;
@@ -480,6 +492,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     log: (m, d) => ctx.log.warn(m, d ?? ''),
   });
   late.starter = agentStarter;
+  agents.canStartAgents = (id) => agentStarter.canStart(id);
   const retrieval = new ArtifactRetrievalService({
     artifacts,
     stagingRoot: join(ctx.userDataDir, 'artifact-staging'),
