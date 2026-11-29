@@ -549,7 +549,13 @@ export function RenameDialog({ open, meta, onClose, onRenamed }: RenameDialogPro
     return () => clearTimeout(t);
   }, [open, meta.title]);
 
+  // Esc, the scrim and Cancel wait for a rename in flight, so its error is not lost.
+  const close = () => {
+    if (!busy) onClose();
+  };
+
   const submit = async () => {
+    if (busy) return;
     const v = validateTitle(title);
     if ('error' in v) {
       setError(v.error);
@@ -571,17 +577,18 @@ export function RenameDialog({ open, meta, onClose, onRenamed }: RenameDialogPro
   return (
     <Dialog
       open={open}
-      onClose={onClose}
+      onClose={close}
+      dismissOnScrim={!busy}
       title={`Rename ${meta.title}`}
       description="Agents keep finding it: only the title changes, not its folder or history."
       initialFocus={inputRef}
       footer={
         <>
-          <Button size={32} onClick={onClose}>
+          <Button size={32} onClick={close} disabled={busy}>
             Cancel
           </Button>
           <Button size={32} variant="primary" onClick={() => void submit()} disabled={busy}>
-            Rename
+            {busy ? 'Renaming…' : 'Rename'}
           </Button>
         </>
       }
@@ -615,7 +622,13 @@ export function DeleteDialog({ open, meta, onClose, onDeleted }: DeleteDialogPro
     if (open) setError(null);
   }, [open]);
 
+  // Esc, the scrim and Cancel wait for a delete in flight, so its error is not lost.
+  const close = () => {
+    if (!busy) onClose();
+  };
+
   const remove = async () => {
+    if (busy) return;
     setBusy(true);
     setError(null);
     try {
@@ -631,7 +644,8 @@ export function DeleteDialog({ open, meta, onClose, onDeleted }: DeleteDialogPro
   return (
     <Dialog
       open={open}
-      onClose={onClose}
+      onClose={close}
+      dismissOnScrim={!busy}
       title={`Delete ${meta.title}?`}
       description={
         meta.version === 0
@@ -642,11 +656,11 @@ export function DeleteDialog({ open, meta, onClose, onDeleted }: DeleteDialogPro
       }
       footer={
         <>
-          <Button size={32} onClick={onClose}>
+          <Button size={32} onClick={close} disabled={busy}>
             Cancel
           </Button>
           <Button size={32} variant="danger" onClick={() => void remove()} disabled={busy}>
-            Delete
+            {busy ? 'Deleting…' : 'Delete'}
           </Button>
         </>
       }

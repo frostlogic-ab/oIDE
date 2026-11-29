@@ -587,7 +587,9 @@ export function AddCustomDialog({ onClose, projects, onSaved, editing, initialTa
                         />
                         <span className="flex-1 min-w-0 flex flex-col gap-0.5">
                           <span className="font-semibold">{s.name}</span>
-                          <span className="font-mono text-[11px] text-ink-3 truncate">{s.display ?? ''}</span>
+                          <span className="font-mono text-[11px] text-ink-3 truncate" title={s.display}>
+                            {s.display ?? ''}
+                          </span>
                         </span>
                         <span className="text-[11.5px] text-ink-3 text-right">{s.source}</span>
                         <span className="text-[11.5px] text-ink-3 w-[110px] text-right">{s.alreadyAdded ? 'already added' : s.kind === 'http' ? 'remote' : ''}</span>

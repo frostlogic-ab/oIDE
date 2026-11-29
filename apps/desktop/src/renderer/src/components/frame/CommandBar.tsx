@@ -73,6 +73,9 @@ function CommandBarPanel({ mode, query }: { mode: 'commands' | 'sessions'; query
   const current = Math.max(0, Math.min(active, rows.length - 1));
   // A file search applies to this query but its (debounced) answer has not arrived yet.
   const searching = mode === 'commands' && !commandOnly && roots.length > 0 && parseQuickOpenQuery(query).query !== '' && found.query !== query;
+  // Sessions mode with no agents at all: say how to get one rather than "No matches".
+  const noSessions = mode === 'sessions' && rows.length === 0 && agentsInScope(byId, order, 'all').length === 0;
+  const emptyText = searching ? 'Searching files…' : noSessions ? 'No sessions yet. Spawn an agent to start one.' : 'No matches';
 
   const runRow = async (row: Row | undefined) => {
     if (!row) return;
@@ -141,7 +144,7 @@ function CommandBarPanel({ mode, query }: { mode: 'commands' | 'sessions'; query
           <Kbd>Esc</Kbd>
         </div>
         <div id={listId} role="listbox" aria-label="Results" className="max-h-[360px] overflow-y-auto py-1.5">
-          {rows.length === 0 && <div className="px-4 py-6 text-center text-ink-3 text-[12.5px]">{searching ? 'Searching files…' : 'No matches'}</div>}
+          {rows.length === 0 && <div className="px-4 py-6 text-center text-ink-3 text-[12.5px]">{emptyText}</div>}
           {rows.map((row, i) => {
             const header = row.group !== lastGroup ? row.group : null;
             lastGroup = row.group;
@@ -152,6 +155,8 @@ function CommandBarPanel({ mode, query }: { mode: 'commands' | 'sessions'; query
                   id={`${listId}-${i}`}
                   role="option"
                   aria-selected={i === current}
+                  // Names and folders are cut off in a narrow bar; the tooltip has them whole.
+                  title={row.kind === 'command' ? row.command.title : row.kind === 'file' ? row.match.path : row.agent.title}
                   onMouseMove={() => setActive(i)}
                   onClick={() => void runRow(row)}
                   className={cn('mx-1.5 flex items-center gap-2.5 h-9 px-2.5 rounded-sm cursor-pointer text-[13px]', i === current ? 'bg-selected text-ink' : 'text-ink-2')}

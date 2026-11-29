@@ -32,7 +32,7 @@ export function DeployActions({ agent }: { agent: AgentSummary }) {
           ? {
               action: {
                 label: 'Open',
-                run: () => void oide.invoke('shell.openExternal', { url }).catch(() => {}),
+                run: () => void oide.invoke('shell.openExternal', { url }).catch((err: unknown) => toast(`Could not open ${url}: ${ipcErrorMessage(err)}`, 'error')),
               },
             }
           : undefined,

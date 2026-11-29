@@ -143,6 +143,7 @@ function PickerDialog({ request, answer }: DialogBodyProps) {
   };
 
   const entries = (listing?.entries ?? []).filter((e) => e.dir || (!folder && matchesFilters(e.name, request.filters)));
+  const chooseBlocked = busy ? undefined : folder ? (listing ? undefined : 'Open a folder first') : picked.length === 0 ? (multi ? 'Pick one or more files in the list' : 'Pick a file in the list') : undefined;
   const chooseLabel = folder ? 'Select this folder' : multi ? `Choose ${picked.length || ''} file${picked.length === 1 ? '' : 's'}`.replace('  ', ' ') : 'Choose file';
 
   return (
@@ -159,7 +160,7 @@ function PickerDialog({ request, answer }: DialogBodyProps) {
           <Button variant="secondary" disabled={busy} onClick={() => void run({ kind: 'cancel' })}>
             Cancel
           </Button>
-          <Button variant="primary" disabled={busy || (folder ? !listing : picked.length === 0)} onClick={() => void choose()}>
+          <Button variant="primary" disabled={busy || (folder ? !listing : picked.length === 0)} title={chooseBlocked} onClick={() => void choose()}>
             {chooseLabel}
           </Button>
         </>
@@ -187,7 +188,7 @@ function PickerDialog({ request, answer }: DialogBodyProps) {
         </p>
       )}
       <ul aria-label="Folder contents" className="mt-3 h-[46vh] overflow-auto rounded-md border border-line-2 bg-ground">
-        {entries.length === 0 && <li className="px-3 py-2 text-[12px] text-ink-4">{listing ? 'Nothing here.' : 'Loading…'}</li>}
+        {entries.length === 0 && <li className="px-3 py-2 text-[12px] text-ink-4">{listing ? 'Nothing here.' : loadError ? 'Type a folder path above and press Go.' : 'Loading…'}</li>}
         {entries.map((e) => {
           const path = listing ? joinPath(listing.path, e.name) : e.name;
           const selected = picked.includes(path);
@@ -200,7 +201,9 @@ function PickerDialog({ request, answer }: DialogBodyProps) {
                 onClick={() => (e.dir ? void load(path) : toggle(path))}
               >
                 <Icon name={e.dir ? 'folder' : 'file'} size={14} />
-                <span className="truncate">{e.name}</span>
+                <span className="truncate" title={e.name}>
+                  {e.name}
+                </span>
               </button>
             </li>
           );

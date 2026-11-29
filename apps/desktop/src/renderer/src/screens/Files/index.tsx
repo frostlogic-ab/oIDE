@@ -362,7 +362,7 @@ export default function FilesScreen() {
         <Button variant="secondary" size={28} icon="search" aria-pressed={searchOpen} aria-keyshortcuts="Control+Shift+F Meta+Shift+F" onClick={() => showSearch({ toggle: true })} kbd={searchKey || undefined}>
           Search
         </Button>
-        <Button variant="secondary" size={28} icon="terminal" aria-pressed={terminalOpen} aria-keyshortcuts="Control+`" disabled={!termHome && !terminalOpen} onClick={toggleTerminal} kbd={terminalKey || undefined}>
+        <Button variant="secondary" size={28} icon="terminal" aria-pressed={terminalOpen} aria-keyshortcuts="Control+`" disabled={!termHome && !terminalOpen} title={!termHome && !terminalOpen ? 'Add or open a project to start a terminal in it' : undefined} onClick={toggleTerminal} kbd={terminalKey || undefined}>
           Terminal
         </Button>
       </HeaderSlot>

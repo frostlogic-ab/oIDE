@@ -105,6 +105,15 @@ focus on a field that took it with `autoFocus`; otherwise it focuses `initialFoc
 focusable element. A list that fails to load says so with a Try again, never an empty state or an
 endless "Loading…".
 
+A dialog whose action is in flight (delete, rename, restart) stays open until it finishes: Esc, the
+scrim and Cancel wait, the action button reads "Deleting…" / "Renaming…", and a second click or
+Enter does nothing, so a failure is shown where the user is looking. Where the result arrives as a
+toast anyway (a Marketplace install), Cancel becomes Hide instead. A link the user clicks
+(`shell.openExternal`) must not swallow its error: main refuses hosts off the allow-list, so the
+renderer toasts "Could not open …" with the reason. A panel opened in place (Spawn's Add context)
+moves focus into itself and gives it back to its trigger when it closes; a field's error clears as
+soon as the user edits the field.
+
 ## Tokens in code
 
 `packages/ui/src/tokens.css` is a Tailwind v4 `@theme`. Default Tailwind colours are removed

@@ -4,8 +4,9 @@
  * scrolls to the heading, a relative link opens that file of the checkout in a tab.
  */
 import { memo, useMemo, type MouseEvent, type Ref } from 'react';
-import { invokeOr } from '../../lib/bridge';
+import { invokeOr, ipcErrorMessage } from '../../lib/bridge';
 import { renderMarkdown } from '../../lib/markdown';
+import { toast } from '../../stores/ui';
 import { headingSlug, resolveMarkdownLink } from './markdownLinks';
 import './MarkdownPreview.css';
 
@@ -30,7 +31,9 @@ export const MarkdownPreview = memo(function MarkdownPreview({ source, path, onO
     e.preventDefault();
     const link = resolveMarkdownLink(path, a.getAttribute('href') ?? '');
     if (!link) return;
-    if (link.kind === 'external') void invokeOr('shell.openExternal', { url: link.url }, { ok: true as const }).catch(() => {});
+    // Main refuses hosts off the allow-list: say so rather than a click that does nothing.
+    if (link.kind === 'external')
+      void invokeOr('shell.openExternal', { url: link.url }, { ok: true as const }).catch((err: unknown) => toast(`Could not open ${link.url}: ${ipcErrorMessage(err)}`, 'error'));
     else if (link.kind === 'file') onOpenFile(link.path);
     else {
       const want = headingSlug(link.id);
