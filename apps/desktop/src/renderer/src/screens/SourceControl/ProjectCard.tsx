@@ -4,6 +4,7 @@ import type { AgentSummary, OverlapWarning, Project, WorktreeInfo } from '@oide/
 import { oide } from '../../lib/bridge';
 import { navigate } from '../../stores/router';
 import { CommitDialog } from './CommitDialog';
+import { openDiverged } from './DivergedDialog';
 import { RevertDialog } from './RevertDialog';
 import { reconcile, removeWorktree, revealFolder, runSync } from './actions';
 import type { ProjectGit } from './gitStore';
@@ -78,6 +79,21 @@ export function ProjectCard({ project, git, agents, open, onToggle, logOpen, onT
             >
               {busy ? `${sync.action === 'Fetch' ? 'Fetching' : sync.action === 'Pull' ? 'Pulling' : 'Pushing'}…` : sync.diverged ? 'Pull…' : sync.action}
             </Button>
+            {/* Diverged: a plain push would be rejected (non-fast-forward), so Push opens the same
+                rebase-or-merge dialog with "Push when done" ticked. */}
+            {sync.diverged && (
+              <Button
+                variant="secondary"
+                size={28}
+                disabled={busy}
+                onClick={() => openDiverged(project.id)}
+                aria-label={`Push ${branch} in ${project.name}`}
+                aria-haspopup="dialog"
+                title={`${branch} is behind its upstream, so a push would be rejected. Rebase or merge first, then push.`}
+              >
+                Push…
+              </Button>
+            )}
           </>
         ) : (
           git.loadedAt && <span className="text-[12px] text-ink-3">{git.error ? 'Git status unavailable' : 'No sync state yet'}</span>
