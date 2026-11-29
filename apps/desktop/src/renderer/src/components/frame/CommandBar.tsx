@@ -68,15 +68,14 @@ function CommandBarPanel({ mode, query }: { mode: 'commands' | 'sessions'; query
     return buildCommandBarRows({ query, commands: commands.list(), agents, files, recent: recentRows(recent, roots) });
   }, [version, byId, order, projects, mode, query, found, recent, roots]);
 
-  // Sessions mode with no agents at all: say how to get one rather than "No matches".
-  const noSessions = mode === 'sessions' && rows.length === 0 && agentsInScope(byId, order, 'all').length === 0;
-  const emptyText = searching ? 'Searching files…' : noSessions ? 'No sessions yet. Spawn an agent to start one.' : 'No matches';
-
   useEffect(() => setActive(0), [query, mode]);
   // Rows change as file results arrive: keep the highlight on a real row (never -1 or past the end).
   const current = Math.max(0, Math.min(active, rows.length - 1));
   // A file search applies to this query but its (debounced) answer has not arrived yet.
   const searching = mode === 'commands' && !commandOnly && roots.length > 0 && parseQuickOpenQuery(query).query !== '' && found.query !== query;
+  // Sessions mode with no agents at all: say how to get one rather than "No matches".
+  const noSessions = mode === 'sessions' && rows.length === 0 && agentsInScope(byId, order, 'all').length === 0;
+  const emptyText = searching ? 'Searching files…' : noSessions ? 'No sessions yet. Spawn an agent to start one.' : 'No matches';
 
   const runRow = async (row: Row | undefined) => {
     if (!row) return;
