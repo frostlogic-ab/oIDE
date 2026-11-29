@@ -304,7 +304,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     usage: store.usage,
     emit: ctx.emit,
     userDataDir: ctx.userDataDir,
-    agentsOn: (id): number => late.agents?.list().filter((a) => late.agents?.supervisor.spec(a.id)?.accountId === id).length ?? 0,
+    agentsOn: (id): number => late.agents?.supervisor.list().filter((a) => late.agents?.supervisor.spec(a.id)?.accountId === id).length ?? 0,
   });
   // The holder scan spawns PowerShell / lsof: only in the app (not in plain-Node tests), unless injected.
   const findHolders = opts.findHolders ?? (platform.background ? findFolderHolders : undefined);
@@ -328,7 +328,9 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     worktrees,
     projects,
     agents: {
-      list: () => agents.list(),
+      // Internal lookups (worktree/project/status/branch fields, never sent to the renderer) skip the
+      // contract repair `agents.list()` runs on every agent: the file watcher calls this per event.
+      list: () => agents.supervisor.list(),
       get: (id) => agents.supervisor.get(id),
       setDiff: (id, d) => agents.supervisor.setDiff(id, d),
       setPr: (id, pr) => agents.supervisor.setPr(id, pr),
@@ -370,7 +372,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   const lsp = new LanguageServerService({
     checkout: (root) => {
       for (const p of projects.list()) if (samePath(p.path, root)) return { projectId: p.id, trusted: p.trusted };
-      for (const a of agents.list()) {
+      for (const a of agents.supervisor.list()) {
         if (!a.worktreePath || !samePath(a.worktreePath, root)) continue;
         const p = projects.get(a.projectId);
         return p ? { projectId: p.id, trusted: p.trusted } : undefined;
@@ -481,7 +483,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   // SEC-03: the repo's own git config (hooks, filters, fsmonitor, ...) runs only in trusted checkouts.
   setRepoTrustResolver((cwd) => {
     try {
-      return store.projects.list().some((p) => p.trusted && (isInside(p.path, cwd) || isInside(worktrees.root(p.id, p.path, 'app-data'), cwd) || isInside(worktrees.root(p.id, p.path, 'sibling'), cwd) || agents.list().some((a) => a.projectId === p.id && a.worktreePath && isInside(a.worktreePath, cwd))));
+      return store.projects.list().some((p) => p.trusted && (isInside(p.path, cwd) || isInside(worktrees.root(p.id, p.path, 'app-data'), cwd) || isInside(worktrees.root(p.id, p.path, 'sibling'), cwd) || agents.supervisor.list().some((a) => a.projectId === p.id && a.worktreePath && isInside(a.worktreePath, cwd))));
     } catch {
       return false;
     }

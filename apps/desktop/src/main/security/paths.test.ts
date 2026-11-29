@@ -75,6 +75,45 @@ describe('assertInside', () => {
     expect(() => assertInsideAny([root], 'src/a.ts')).toThrow(PathOutsideRootError);
     expect(() => assertInsideAny([], join(root, 'src'))).toThrow(PathOutsideRootError);
   });
+
+  it('returns the real path (same as assertInside) and the first matching root', () => {
+    const other = join(base, 'project-other');
+    const viaLink = join(base, 'link-into-project', 'a.ts');
+    expect(assertInsideAny([other, root], viaLink)).toEqual({ root, path: assertInside(root, viaLink) });
+    const notYet = join(root, 'src', 'new', 'file.ts');
+    expect(assertInsideAny([root], notYet).path).toBe(assertInside(root, notYet));
+    // Overlapping roots: the first one that contains the path wins.
+    expect(assertInsideAny([root, join(root, 'src')], join(root, 'src', 'a.ts')).root).toBe(root);
+    expect(assertInsideAny([join(root, 'src'), root], join(root, 'src', 'a.ts')).root).toBe(join(root, 'src'));
+  });
+
+  it('assertInsideAny rejects escapes, siblings, NUL, empty roots and non-iterable-array inputs', () => {
+    const other = join(base, 'project-other');
+    expect(() => assertInsideAny([root, other], join(root, 'escape', 'creds.txt'))).toThrow(PathOutsideRootError);
+    expect(() => assertInsideAny([root], join(root, '..', 'secret', 'creds.txt'))).toThrow(PathOutsideRootError);
+    expect(() => assertInsideAny([root], join(root, 'a\0b'))).toThrow(PathOutsideRootError);
+    expect(() => assertInsideAny(['', other], join(root, 'src'))).toThrow(PathOutsideRootError);
+    expect(assertInsideAny(new Set([other, root]), join(root, 'src')).root).toBe(root);
+    try {
+      assertInsideAny([root, other], join(outside, 'creds.txt'));
+      expect.unreachable();
+    } catch (err) {
+      expect((err as PathOutsideRootError).root).toBe(`${root}, ${other}`);
+      expect((err as PathOutsideRootError).message).toBe(`Path is outside the allowed folder: ${join(outside, 'creds.txt')}`);
+    }
+  });
+
+  it('assertInside returns the real path and keeps the error shape', () => {
+    expect(assertInside(root, 'src/a.ts')).toBe(assertInside(root, join(root, 'src', 'a.ts')));
+    try {
+      assertInside(root, '../secret');
+      expect.unreachable();
+    } catch (err) {
+      expect(err).toBeInstanceOf(PathOutsideRootError);
+      expect((err as PathOutsideRootError).code).toBe('forbidden_path');
+      expect((err as PathOutsideRootError).root).toBe(root);
+    }
+  });
 });
 
 describe('AllowedRoots', () => {

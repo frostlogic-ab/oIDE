@@ -87,6 +87,32 @@ describe('ExtensionRegistry', () => {
       t.cleanup();
     }
   });
+
+  it('enabledFor reads .oide/extensions.json once per call, not once per extension', async () => {
+    const reads: string[] = [];
+    const map = { team: { trusted: true, ext: { version: 1, enabled: { '@oide/ext-git': '*' } } as ProjectExtensions } };
+    const reg = new ExtensionRegistry({
+      repo: memoryExtensionRepo(),
+      builtinDirs: [repoExtensions],
+      projects: {
+        project: (id) => ({ id, name: id, root: `/r/${id}`, trusted: true }),
+        read: (id) => {
+          reads.push(id);
+          return map.team.ext;
+        },
+      },
+    });
+    await reg.load();
+    await reg.setEnabled('@oide/ext-themes', false); // off globally: goes through the team lookup, stays off
+    const names = (await reg.enabledFor('team')).map((e) => e.name);
+    expect(names).toContain('@oide/ext-git');
+    expect(names).not.toContain('@oide/ext-themes');
+    expect(reads).toEqual(['team']);
+    // The single-extension API still works on its own.
+    reads.length = 0;
+    expect(await reg.isEnabledFor(reg.get('@oide/ext-git')!, 'team')).toBe(true);
+    expect(reads).toEqual(['team']);
+  });
 });
 
 describe('createHostServices', () => {
