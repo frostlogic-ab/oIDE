@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync, mkdirSync, existsSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -238,6 +239,15 @@ describe('.oide files', () => {
     mkdirSync(join(repo, '.oide'));
     writeFileSync(join(repo, '.oide', 'config.json'), `{"version":1,"setup":"${'x'.repeat(1024 * 1024)}"}`);
     expect((await readOideFile(repo, 'config')).errors.join('\n')).toMatch(/config.json: larger than/);
+    if (process.platform !== 'win32') {
+      // A FIFO committed as a settings file neither hangs the read nor the save.
+      const fifoRepo = tempDir();
+      mkdirSync(join(fifoRepo, '.oide'));
+      execFileSync('mkfifo', [join(fifoRepo, '.oide', 'permissions.json')]);
+      expect((await readOideFile(fifoRepo, 'permissions')).errors.join('\n')).toMatch(/permissions.json: not a regular file/);
+      await writeOideFile(fifoRepo, 'permissions', { allow: ['Bash(ls)'] });
+      expect((await readOideFile(fifoRepo, 'permissions')).value.allow).toEqual(['Bash(ls)']);
+    }
     // Saving replaces it without reading the oversized file for its $schema.
     await writeOideFile(repo, 'config', { setup: 'pnpm install' });
     expect((await readOideFile(repo, 'config')).value.setup).toBe('pnpm install');
