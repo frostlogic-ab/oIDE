@@ -393,8 +393,12 @@ export class AgentsService {
         if (fp && a) this.editing.note(a, fp);
         break;
       }
-      case 'tool-result':
       case 'review-submitted':
+        // A PR fix oIDE sent (conflicts, failing CI) is pushed to the PR once the agent stops working.
+        this.git?.notePrFixSubmitted(e.agentId);
+        this.git?.scheduleDiff(e.agentId);
+        break;
+      case 'tool-result':
       case 'result':
         this.git?.scheduleDiff(e.agentId);
         break;
@@ -511,6 +515,8 @@ export class AgentsService {
       if (p && !samePath(p.path, s.worktreePath)) o.ctx.roots.add(s.worktreePath, 'worktree');
       if (p?.trusted) this.git?.watch(s.worktreePath, s.projectId);
     }
+    // PR auto-fix: push a submitted fix once the agent stops, or drop one it ended without submitting.
+    if (s.prFix) this.git?.noteSummary(s);
     const prev = this.lastStatus.get(s.id);
     if (prev === s.status) return;
     this.lastStatus.set(s.id, s.status);

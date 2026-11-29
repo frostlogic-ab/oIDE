@@ -19,3 +19,13 @@ describe('Settings › agents.notifications', () => {
     expect(Settings.parse(saved).agents.notifications.hasQuestion).toBe(true);
   });
 });
+
+describe('Settings › agents.autoFixPrs (Fix pull requests on their own)', () => {
+  it('is on for conflicts and CI by default, also for settings saved before it existed', () => {
+    expect(Settings.parse(base).agents.autoFixPrs).toEqual({ conflicts: true, ci: true });
+  });
+
+  it('keeps a switch turned off', () => {
+    expect(Settings.parse({ ...base, agents: { notifications: {}, autoFixPrs: { ci: false } } }).agents.autoFixPrs).toEqual({ conflicts: true, ci: false });
+  });
+});

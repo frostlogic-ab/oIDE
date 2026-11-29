@@ -103,7 +103,7 @@ function TileView({ agent, projectName, focused, highlighted }: TileViewProps) {
       <h2 id={titleId} className="m-0 mx-3 mt-1 mb-2 min-w-0 text-[14px] font-semibold leading-[1.35] break-words">
         {agent.title}
       </h2>
-      {(badge || agent.mergeConflict) && (
+      {(badge || agent.mergeConflict || agent.prFix) && (
         <div className="flex flex-wrap items-center gap-1.5 mx-3 -mt-1 mb-2">
           {badge && (
             <Badge tone={badge.warn ? 'bad' : 'neutral'} icon={badge.warn ? 'warning' : undefined} title={badge.title}>
@@ -113,6 +113,19 @@ function TileView({ agent, projectName, focused, highlighted }: TileViewProps) {
           {agent.mergeConflict && (
             <Badge tone="warn" icon="branch" title={`Resolving the merge conflicts with ${agent.mergeConflict.target} that oIDE sent it`}>
               Resolving merge conflicts
+            </Badge>
+          )}
+          {agent.prFix && (
+            <Badge
+              tone="warn"
+              icon={agent.prFix.kind === 'ci' ? 'warning' : 'branch'}
+              title={
+                agent.prFix.submitted
+                  ? `oIDE pushes this fix to PR #${agent.prFix.pr} once the agent stops`
+                  : `oIDE saw ${agent.prFix.kind === 'ci' ? 'CI fail' : 'merge conflicts'} on PR #${agent.prFix.pr} and sent them to the agent (try ${agent.prFix.attempt})`
+              }
+            >
+              {agent.prFix.kind === 'ci' ? 'Fixing CI' : 'Fixing PR conflicts'}
             </Badge>
           )}
         </div>

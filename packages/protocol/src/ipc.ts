@@ -174,8 +174,8 @@ export const Commands = {
   'agents.list': cmd(Void, z.array(AgentSummary)),
   /** Spawn: `artifactId` and `workIn: 'artifact-folder'` are refused here (artifact agents start with `artifacts.startAgent`). */
   'agents.spawn': cmd(AgentSpec, z.array(AgentSummary)),
-  /** `merge-conflicts` messages come from main only (`git.askToResolve`): the renderer cannot send one. */
-  'agents.send': cmd(z.object({ agentId: Id, message: UserMessage.refine((m) => m.kind !== 'merge-conflicts', { message: 'merge-conflicts messages are sent by oIDE only' }) }), Ok),
+  /** `merge-conflicts` and `ci-failure` messages come from main only (`git.askToResolve`, PR auto-fix): the renderer cannot send one. */
+  'agents.send': cmd(z.object({ agentId: Id, message: UserMessage.refine((m) => m.kind !== 'merge-conflicts' && m.kind !== 'ci-failure', { message: 'merge-conflicts and ci-failure messages are sent by oIDE only' }) }), Ok),
   'agents.answerPermission': cmd(z.object({ agentId: Id, answer: PermissionAnswer }), Ok),
   'agents.setMode': cmd(z.object({ agentId: Id, mode: PermissionMode }), Ok),
   /**

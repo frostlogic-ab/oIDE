@@ -336,6 +336,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       setPr: (id, pr) => agents.supervisor.setPr(id, pr),
       // Merge conflicts handed back to the agent (git.askToResolve).
       setMergeConflict: (id, m) => agents.supervisor.setMergeConflict(id, m),
+      // PR auto-fix: "Fixing CI" / "Fixing PR conflicts".
+      setPrFix: (id, f) => agents.supervisor.setPrFix(id, f),
       archived: (id) => {
         try {
           return agents.getArchived(id);
