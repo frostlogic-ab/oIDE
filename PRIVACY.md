@@ -39,8 +39,8 @@ and in [docs/wiki/pages/telemetry.md](docs/wiki/pages/telemetry.md).
 
 Your code, prompts or agent output; file names or paths; project, repository or branch names; agent
 titles or goals; tool inputs; commit messages; artifacts; extension settings; environment values;
-links you open; names of custom or local extensions; anything about your Claude account. oIDE does
-not record sessions or the screen.
+links you open; names of custom or local extensions; anything about your Claude account. The app does
+not record sessions or the screen (the website does, see below).
 
 ### Where it goes
 
@@ -60,6 +60,15 @@ build without telemetry (set either to an empty string).
 Settings › Privacy › Save crash reports on this computer (off by default) keeps crash summaries on
 your computer only, with paths, prompts and code removed, so you can attach one to a bug report. That
 switch uploads nothing.
+
+## The getoide.com website
+
+The website is separate from the app and has its own analytics. It loads the maintainers' Umami
+scripts (`script.js` and `recorder.js` from `data.frostlogic.se`): page views (page address,
+referrer, browser, operating system, screen size and the country derived from your IP address) and
+session replay, which records how you move through and click on the site's pages. Umami uses no
+cookies. Website data is a separate Umami website and is not linked to the app's telemetry or its
+install id. Blocking `data.frostlogic.se` in your browser, or a content blocker, turns it off.
 
 ## Extensions and MCP servers
 

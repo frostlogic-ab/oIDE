@@ -4,6 +4,11 @@ import { defineConfig } from 'vitepress';
 
 const repo = 'https://github.com/frostlogic-ab/oIDE';
 
+// Umami website analytics for getoide.com. A separate Umami website from the desktop app's
+// telemetry (OFFICIAL_UMAMI_WEBSITE_ID in packages/protocol/src/distribution.ts).
+const umamiHost = 'https://data.frostlogic.se';
+const umamiWebsiteId = '1c1217fb-e061-4b5c-a9c1-cd9b84b1cc1c';
+
 export default defineConfig({
   title: 'oIDE',
   description: 'The open-source Developer Cowork: plan, run many Claude Code CLI agents in parallel across all your projects, and review every change, in one window.',
@@ -21,6 +26,10 @@ export default defineConfig({
     ['meta', { name: 'twitter:card', content: 'summary_large_image' }],
     ['meta', { property: 'og:title', content: 'oIDE' }],
     ['meta', { property: 'og:description', content: 'The open-source Developer Cowork: plan, run and review many Claude Code CLI agents in one window. MIT.' }],
+    // Website analytics (getoide.com only; the desktop app loads no scripts, see guide/privacy.md):
+    // the maintainers' Umami, page views and session replay.
+    ['script', { defer: '', src: `${umamiHost}/script.js`, 'data-website-id': umamiWebsiteId }],
+    ['script', { defer: '', src: `${umamiHost}/recorder.js`, 'data-website-id': umamiWebsiteId }],
   ],
   themeConfig: {
     // The title text is drawn by Layout.vue (the mark and "oIDE"), like the app header.
