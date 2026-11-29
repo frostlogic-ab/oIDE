@@ -22,6 +22,16 @@ export const DEFAULT_KEYBINDINGS: Readonly<Record<string, readonly string[]>> = 
   // As in VS Code: Ctrl+` on every platform (Cmd+` cycles windows on macOS).
   'files.terminal': ['Ctrl+`'],
   'files.togglePreview': ['Mod+Shift+V'],
+  // Review screen; also defined where the screen is, so they are listed before it has been opened.
+  'review.nextFile': ['J'],
+  'review.prevFile': ['K'],
+  'review.nextHunk': [']'],
+  'review.prevHunk': ['['],
+  // Focus only; left to text fields, Monaco and terminals (they have their own find).
+  'focus.find': ['Mod+F'],
+  // Wall: focus the search box. App-wide: show the shortcuts overlay (`?` needs Shift on a US keyboard; the keymap ignores Shift for symbol keys).
+  'wall.search': ['/'],
+  'shortcuts.show': ['?'],
 };
 
 /**

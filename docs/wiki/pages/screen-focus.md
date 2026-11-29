@@ -25,7 +25,7 @@ Route: `focus { agentId, subagentId? }`. Code: `apps/desktop/src/renderer/src/sc
 | `components/Streaming.tsx` | "Writing…" from `partial` deltas: listens to `agents.batch` itself (partials are not stored), flushes once per frame, re-renders only itself |
 | `components/Markdown.tsx` | `marked` → DOMPurify (no style/iframe/img/forms) → cached HTML; links open via `shell.openExternal` (https only) |
 | `components/AgentList.tsx` | Mini wall: needs permission first, then other needs-you, review, running; current agent shows its lead + subagent tree |
-| `components/SessionHeader.tsx` | Lead header (project, worktree, mode menu (any mode at any time, e.g. Plan → Manual → Auto or Bypass; portalled `Menu` so the clipping meta line does not cut it; a streaming transcript does not close it; Bypass disabled for project-folder agents via `AgentSummary.workIn`), model, running time, context ring → compact, Raw terminal, Pause/Resume, Stop) and subagent header (breadcrumb, model/effort/route/status/tokens, own context ring, Stop subagent) |
+| `components/SessionHeader.tsx` | Lead header (project, worktree, mode menu (any mode at any time, e.g. Plan → Manual → Auto or Bypass; portalled `Menu` so the clipping meta line does not cut it; a streaming transcript does not close it; Bypass disabled for project-folder agents via `AgentSummary.workIn`), model, running time, context ring → compact, Raw terminal, Pause/Resume, Run again (error / stopped), Archive, More actions, Stop; the title is renamable: pencil or double-click, see [Header extras](#header-extras)) and subagent header (breadcrumb, model/effort/route/status/tokens, own context ring, Stop subagent) |
 | `components/PermissionPrompt.tsx` | Pinned prompt; Y / Always in &lt;project&gt; / D answer the exact `requestId` once (`answerPermission`) |
 | `components/Composer.tsx` | Enter or Ctrl/Cmd+Enter sends, Shift+Enter newline, Shift+Tab switches mode (as in the CLI); `/` menu (shared `components/SlashMenu.tsx`); pasted screenshots, dropped files and Attach file (paperclip) as removable chips (shared `components/Attachments.tsx`); Attach artifact picker (`artifacts.list`); disabled while queued. Unsent text is a per-agent draft (`composerDrafts.ts`, module-level, in memory only): switching agents or leaving Focus keeps it and coming back restores it; a successful `agents.send` removes the sent text and keeps only what was typed after it while the send was in flight (`afterSent`, so Enter can't send it twice; a composer mounted again for that agent meanwhile is told through `onDraftChange`), a failed one keeps it, and removing or archiving the agent drops it. The picked artifact and attachments are still cleared on agent change |
 | `components/CompactDialog.tsx` | "Compact this session?" → `agents.compact`; modal keymap scope |
@@ -50,6 +50,38 @@ Route: `focus { agentId, subagentId? }`. Code: `apps/desktop/src/renderer/src/sc
 Subagent view = events whose `parentToolUseId` is the subagent's Task id, between an intro (info banner,
 "Task from the lead agent") and the closing note or its report. Messages typed there go to the lead,
 prefixed `About the subagent "<name>":`.
+
+## Header extras
+
+Added 2026-11-29 (`screens/Focus/actions.ts`, `model/exportMarkdown.ts`):
+
+- **Rename.** The pencil next to the title ("Rename agent") or a double-click turns it into an input ("Agent title",
+  200 characters); Enter or blur saves through `agents.rename` (exact agent id), Esc cancels, an empty or unchanged
+  title sends nothing. Works for archived agents too. Command bar: "Rename agent" (Focus only; `useRenameRequest`
+  asks the header to enter edit mode after the bar has closed and restored focus).
+- **Run again.** On error and stopped agents (and always on archived ones): `agents.goal`, then Spawn opens with
+  the same project and goal (`navigate('spawn', { projectId, goal })`), so mode, model and techniques can be
+  picked again. Command bar: "Run agent again".
+- **More actions (···).** Copy transcript as Markdown (pages `agents.events` back to the first event, 5000 per page,
+  at most 50 pages; `exportMarkdown` reuses `buildRows`, so it holds what the transcript shows for the lead: your
+  messages, assistant text, one `> Tool:` line per call, subagent lines, turn results, errors and notices, never
+  thinking or partials); Copy branch name; Copy worktree path; Reveal worktree folder (`shell.revealPath`); Open
+  worktree in Files. The folder actions hide once an archived agent's worktree was deleted. Command bar: "Copy
+  transcript as Markdown".
+
+## Find in transcript
+
+Ctrl/Cmd+F (`focus.find`, rebindable) opens a bar at the top right of the transcript (`components/TranscriptFind.tsx`,
+pure matching in `model/find.ts`): input "Find in transcript", "3 of 12" (`aria-live`), Previous / Next / Close.
+Enter / Shift+Enter step and wrap; Esc closes and puts focus back (while open, Esc closes the bar instead of going
+back to the Wall). The key works from the transcript and the composer (`data-transcript-find`), not from other
+text fields, Monaco or terminals. Matching is case-insensitive plain text over the row model, not the DOM, so
+rows outside the virtual window are found: user text and attachment names, assistant Markdown source, tool
+labels, notices, results, callouts, review and subagent rows (not collapsed thinking or tool output). A match
+scrolls its row to the centre (pausing stick-to-bottom, so "Jump to latest" shows), outlines the row, and paints
+the matched words with the CSS Custom Highlight API (no change to the row DOM). The current match is kept by row
+and occurrence as events stream in. Only loaded pages are searched: "Searching loaded messages · Load older"
+loads the previous page. `focus_transcript_find` is sent once when the bar closes.
 
 ## Decisions and deviations
 

@@ -14,6 +14,8 @@ import { useSettings } from '../../stores/settings';
 import { Composer, afterSent } from './components/Composer';
 import { clearDraft, getDraft, resetDrafts } from './composerDrafts';
 import { PermissionPrompt } from './components/PermissionPrompt';
+import { useUi } from '../../stores/ui';
+import { useRenameRequest } from './actions';
 import FocusScreen from './index';
 
 const invoke = vi.fn(async (command: string, input?: unknown): Promise<unknown> => {
@@ -23,6 +25,8 @@ const invoke = vi.fn(async (command: string, input?: unknown): Promise<unknown> 
       const all = focusEvents[agentId] ?? [];
       return (beforeSeq === undefined ? all : all.filter((e) => e.seq < beforeSeq)).slice(-500);
     }
+    case 'agents.goal':
+      return { projectId: 'oide', goal: 'Wire the CLI bridge up' };
     case 'artifacts.list':
       return artifacts;
     case 'artifacts.uses':
@@ -476,5 +480,99 @@ describe('FocusScreen', () => {
     expect(useRouter.getState().route).toEqual({ screen: 'focus', params: { agentId: 'a-other' } });
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(useRouter.getState().route.screen).toBe('wall');
+  });
+});
+
+describe('Focus header: rename, Run again and More actions', () => {
+  const writeText = vi.fn(async (_text: string) => {});
+  beforeEach(() => {
+    writeText.mockClear();
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+  });
+
+  it('renames from the pencil button: Enter saves the exact agent id and title', async () => {
+    render(<FocusScreen />);
+    fireEvent.click(screen.getByRole('button', { name: 'Rename agent' }));
+    const input = screen.getByRole('textbox', { name: 'Agent title' }) as HTMLInputElement;
+    expect(input.value).toBe('Wire the Claude Code CLI bridge');
+    expect(input.maxLength).toBe(200);
+    fireEvent.change(input, { target: { value: '  Bridge the CLI  ' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect(calls('agents.rename')).toEqual([{ agentId: 'a-bridge', title: 'Bridge the CLI' }]));
+    expect(screen.queryByRole('textbox', { name: 'Agent title' })).toBeNull();
+  });
+
+  it('double-click edits too; Esc cancels without a call and stays on Focus', () => {
+    render(<FocusScreen />);
+    fireEvent.doubleClick(screen.getByRole('heading', { level: 1 }));
+    const input = screen.getByRole('textbox', { name: 'Agent title' });
+    fireEvent.change(input, { target: { value: 'Something else' } });
+    fireEvent.keyDown(input, { key: 'Escape' });
+    expect(screen.queryByRole('textbox', { name: 'Agent title' })).toBeNull();
+    expect(screen.getByRole('heading', { level: 1, name: 'Wire the Claude Code CLI bridge' })).toBeTruthy();
+    expect(calls('agents.rename')).toHaveLength(0);
+    expect(useRouter.getState().route.screen).toBe('focus');
+  });
+
+  it('saves on blur, but not an unchanged or empty title', async () => {
+    render(<FocusScreen />);
+    fireEvent.click(screen.getByRole('button', { name: 'Rename agent' }));
+    fireEvent.blur(screen.getByRole('textbox', { name: 'Agent title' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Rename agent' }));
+    const input = screen.getByRole('textbox', { name: 'Agent title' });
+    fireEvent.change(input, { target: { value: '   ' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(calls('agents.rename')).toHaveLength(0);
+    fireEvent.click(screen.getByRole('button', { name: 'Rename agent' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Agent title' }), { target: { value: 'New name' } });
+    fireEvent.blur(screen.getByRole('textbox', { name: 'Agent title' }));
+    await waitFor(() => expect(calls('agents.rename')).toEqual([{ agentId: 'a-bridge', title: 'New name' }]));
+  });
+
+  it('enters edit mode when the command bar asks for it', () => {
+    render(<FocusScreen />);
+    act(() => useRenameRequest.getState().request('a-bridge'));
+    expect(screen.getByRole('textbox', { name: 'Agent title' })).toBeTruthy();
+  });
+
+  it('offers Run again for an errored agent and opens Spawn with its goal', async () => {
+    act(() => useAgents.setState({ byId: { [bridge.id]: AgentSummary.parse({ ...bridge, status: 'error', pendingPermission: undefined }) } }));
+    render(<FocusScreen />);
+    fireEvent.click(screen.getByRole('button', { name: 'Run again' }));
+    await waitFor(() => expect(useRouter.getState().route).toEqual({ screen: 'spawn', params: { projectId: 'oide', goal: 'Wire the CLI bridge up' } }));
+    expect(calls('agents.goal')).toEqual([{ agentId: 'a-bridge' }]);
+  });
+
+  it('has no Run again button while the agent is working', () => {
+    render(<FocusScreen />);
+    expect(screen.queryByRole('button', { name: 'Run again' })).toBeNull();
+  });
+
+  it('More actions copies the transcript as Markdown', async () => {
+    render(<FocusScreen />);
+    fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Copy transcript as Markdown' }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+    const md = writeText.mock.calls[0]![0];
+    expect(md).toContain('# Wire the Claude Code CLI bridge');
+    expect(md).toContain('- Branch: `oide/cli-bridge`');
+    expect(calls('agents.events').length).toBeGreaterThan(0);
+    await waitFor(() => expect(useUi.getState().toasts.some((t) => t.message === 'Transcript copied')).toBe(true));
+  });
+
+  it('More actions copies the branch and worktree path, reveals and opens the worktree', async () => {
+    render(<FocusScreen />);
+    const pick = (name: string) => {
+      fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
+      fireEvent.click(screen.getByRole('menuitem', { name }));
+    };
+    pick('Copy branch name');
+    await waitFor(() => expect(writeText).toHaveBeenLastCalledWith('oide/cli-bridge'));
+    pick('Copy worktree path');
+    await waitFor(() => expect(writeText).toHaveBeenLastCalledWith('/w/cli-bridge'));
+    pick('Reveal worktree folder');
+    await waitFor(() => expect(calls('shell.revealPath')).toEqual([{ path: '/w/cli-bridge' }]));
+    pick('Open worktree in Files');
+    expect(useRouter.getState().route).toEqual({ screen: 'files', params: { root: '/w/cli-bridge' } });
   });
 });

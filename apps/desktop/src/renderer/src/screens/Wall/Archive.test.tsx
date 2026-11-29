@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentSummary, OideBridge } from '@oide/protocol';
 import { installFallbackBridge } from '../../lib/bridge';
+import { keymap } from '../../lib/keymap';
 import { agents, projects, settings } from '../../lib/mock/fixtures';
 import { useAgents } from '../../stores/agents';
 import { useArchive } from '../../stores/archive';
@@ -93,6 +94,29 @@ describe('Wall › Archived', () => {
     // No tile grid, no filter chips in this view; archived agents never count on the Wall.
     expect(document.querySelectorAll('article[data-status]')).toHaveLength(0);
     expect(screen.getByRole('group', { name: 'Filter', hidden: true }).className).toMatch(/hidden/);
+  });
+
+  it('"/" focuses the Archived search box and never leaves a pending request for the Active one', async () => {
+    const detach = keymap.attach(window);
+    try {
+      useWall.setState({ view: 'archived', searchFocusPending: false });
+      render(<WallScreen />);
+      await screen.findByRole('list', { name: /Archived agents/ });
+      const box = screen.getByLabelText('Search archived agents');
+      act(() => {
+        fireEvent.keyDown(document.body, { key: '/' });
+      });
+      expect(document.activeElement).toBe(box);
+      expect(useWall.getState().searchFocusPending).toBe(false);
+      // A request that was waiting for the Active view is dropped on the Archived one.
+      (document.activeElement as HTMLElement).blur();
+      act(() => useWall.getState().requestSearchFocus());
+      await waitFor(() => expect(useWall.getState().searchFocusPending).toBe(false));
+      act(() => useWall.getState().setView('active'));
+      expect(document.activeElement).not.toBe(screen.getByRole('searchbox', { name: 'Search agents' }));
+    } finally {
+      detach();
+    }
   });
 
   it('searches by title and scopes by project like the Wall', async () => {

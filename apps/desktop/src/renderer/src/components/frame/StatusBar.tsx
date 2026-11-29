@@ -7,6 +7,7 @@ import { navigate } from '../../stores/router';
 import { formatResetTime, formatTokens, plural } from '../../lib/format';
 import { PlanUsageMeter, latestPlanUsage } from './PlanUsage';
 import { AccountsUsage } from './AccountsUsage';
+import { NotificationsMenu } from './NotificationsMenu';
 import { useAccounts } from '../../stores/accounts';
 import { useTerminals } from '../../stores/terminals';
 import { useSettings } from '../../stores/settings';
@@ -75,6 +76,7 @@ export function StatusBar() {
           </Tooltip>
         )}
       </div>
+      <NotificationsMenu />
       <span className="shrink-0">{plural(projectsOpen, 'project')} open</span>
     </footer>
   );
