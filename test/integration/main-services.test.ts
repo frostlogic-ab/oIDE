@@ -43,8 +43,9 @@ describe('main services (plain Node, fake-claude)', () => {
       const code = await h.fails(name as never, Symbol('bad') as never).catch(() => 'ok');
       if (code === 'not_implemented') missing.push(name);
     }
-    // shell.* need Electron's shell module and are registered by handlers/shell.ts in the app.
-    expect(missing.filter((m) => !m.startsWith('shell.'))).toEqual([]);
+    // shell.* need Electron's shell module and are registered by handlers/shell.ts in the app;
+    // web.* exist only in web mode (apps/desktop/src/server/handlers.ts, ADR 0025).
+    expect(missing.filter((m) => !m.startsWith('shell.') && !m.startsWith('web.'))).toEqual([]);
   });
 
   it('project → spawn in a worktree → permission → review → diff → feedback → merge → cleanup', async () => {

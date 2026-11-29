@@ -70,6 +70,15 @@ export function trustPromptText(name: string, path: string, explanation: string)
   };
 }
 
+/** The explanation under "Trust this project?" (native dialog, and the browser's in web mode). */
+export const TRUST_DETAIL =
+  'A trusted project may run its .oide/setup command when an agent starts, pre-approve tool calls with .oide/permissions.json allow rules, ' +
+  "start the MCP servers in .mcp.json, and have Claude Code load its .claude settings (hooks, permissions, plugins). oIDE's git calls also " +
+  'honour its git config and hooks, and it is watched and fetched in the background.\n\n' +
+  'An untrusted project gets none of this: agents only load your own Claude Code settings and oIDE\'s MCP servers, git runs with the ' +
+  "repository's hooks, filters and other programs switched off, and nothing runs in the background. CLAUDE.md, skills and commands in the " +
+  'repo can still reach the agent as text. You can change this later in the project menu.';
+
 /** Defence in depth: whatever a caller passes, no field can carry hidden or reordering characters. */
 function sanitize(opts: ConfirmOptions): ConfirmOptions {
   return {
@@ -83,7 +92,10 @@ function sanitize(opts: ConfirmOptions): ConfirmOptions {
 
 let override: ConfirmFn | null = null;
 
-/** Tests only: answer every confirmation with `fn` (null restores the native dialog). */
+/**
+ * Answer every confirmation with `fn` (null restores the native dialog). Tests, and the web server,
+ * which asks the browser instead (src/server, ADR 0025).
+ */
 export function setConfirmOverride(fn: ConfirmFn | null): void {
   override = fn;
 }

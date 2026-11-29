@@ -11,15 +11,19 @@ import { createRoot } from 'react-dom/client';
 import { App } from './App';
 import { installFallbackBridge, oide } from './lib/bridge';
 import { keymap } from './lib/keymap';
+import { installWebBridge, isWebMode } from './lib/web/bridge';
 
 async function boot() {
+  // Web mode (ADR 0025): a page served by the oIDE web server talks to it over HTTP.
+  installWebBridge();
   // Dev only: a plain browser (no preload) gets the in-memory mock bridge. Dead code in builds.
   if (import.meta.env.DEV && !window.oide) {
     const { createMockBridge } = await import('./lib/mock');
     installFallbackBridge(createMockBridge());
     console.info('[oide] running with the mock bridge (no Electron preload found)');
   }
-  keymap.setPlatform(oide.platform === 'darwin');
+  // Web mode: shortcuts follow the browser's OS (a Mac user on a Linux server keeps Cmd), not the server's.
+  keymap.setPlatform(isWebMode() ? /Mac|iPhone|iPad/i.test(navigator.platform) : oide.platform === 'darwin');
   keymap.attach(window);
 
   const root = document.getElementById('root');

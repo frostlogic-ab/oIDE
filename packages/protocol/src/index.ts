@@ -17,4 +17,5 @@ export * from './windows.js';
 export * from './menu.js';
 export * from './telemetry.js';
 export * from './usage.js';
+export * from './web.js';
 export * from './ipc.js';

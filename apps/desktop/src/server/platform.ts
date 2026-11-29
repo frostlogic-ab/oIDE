@@ -1,0 +1,57 @@
+import { cp, mkdir, rename, rm } from 'node:fs/promises';
+import { basename, join } from 'node:path';
+import { nodeFork } from '@oide/extension-host';
+import type { Emit } from '../main/ipc/emit.js';
+import type { Logger } from '../main/ipc/router.js';
+import { isAllowedExternalUrl } from '../main/security/external.js';
+import { TRUST_DETAIL, trustPromptText } from '../main/security/confirm.js';
+import type { Platform } from '../main/services/platform.js';
+import type { TerminalService } from '../main/services/terminals.js';
+import { fileKeyCipher } from './cipher.js';
+import type { WebConfig } from './config.js';
+import type { WebDialogBroker } from './dialogs.js';
+
+/**
+ * The services' platform in web mode (ADR 0025), the counterpart of main/services/electron-platform.ts:
+ * dialogs go to the browser (dialogs.ts), "open in browser" opens a tab there, secrets use a file key
+ * (cipher.ts), extension host code runs in a `child_process.fork`. No desktop notifications (the
+ * browser already shows oIDE's toasts), no file manager, no grid thumbnails.
+ */
+export function webPlatform(o: { config: WebConfig; broker: WebDialogBroker; emit: Emit; terminals: TerminalService; log: Logger }): Platform {
+  const { config, broker, emit, log } = o;
+  const trashDir = join(config.userDataDir, 'trash');
+  return {
+    isOnline: () => true,
+    cipher: fileKeyCipher(join(config.userDataDir, 'web-secrets.key')),
+    pickFolder: (title) => broker.pickFolder(title ?? 'Choose a folder'),
+    pickFile: async (title, filters) => (await broker.pickFiles('pickFile', title ?? 'Choose a file', filters))[0] ?? null,
+    pickFiles: (title, filters) => broker.pickFiles('pickFiles', title ?? 'Choose files', filters),
+    confirmTrust: ({ name, path }) => broker.confirm({ title: 'Trust this project?', ...trustPromptText(name, path, TRUST_DETAIL), confirmLabel: 'Trust project' }),
+    notify: () => {},
+    openPath: async () => 'Opening folders in a file manager is not available in the browser.',
+    // No system trash on a server: "move to trash" moves into the profile's trash folder.
+    trashItem: async (path) => {
+      await mkdir(trashDir, { recursive: true });
+      const target = join(trashDir, `${Date.now()}-${Math.random().toString(36).slice(2, 8)}-${basename(path)}`);
+      try {
+        await rename(path, target);
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'EXDEV') throw err;
+        await cp(path, target, { recursive: true, verbatimSymlinks: true });
+        await rm(path, { recursive: true, force: true });
+      }
+    },
+    openExternal: async (url) => {
+      if (!isAllowedExternalUrl(url)) return;
+      emit('web.openUrl', { url });
+    },
+    forkHost: nodeFork({ onStderr: (c) => log.debug('[extension host]', c.trimEnd()) }),
+    hostEntry: config.hostEntry,
+    builtinExtensionDirs: [config.extensionsDir],
+    languageServerDirs: config.languageServerDirs,
+    bundledIndexPath: config.bundledIndexPath,
+    ...(config.cliPath ? { cliPathOverride: config.cliPath } : {}),
+    terminals: o.terminals,
+    background: true,
+  };
+}

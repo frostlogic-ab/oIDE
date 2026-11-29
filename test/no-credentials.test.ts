@@ -11,7 +11,7 @@ import { describe, expect, it } from 'vitest';
  */
 
 const ROOT = join(fileURLToPath(new URL('.', import.meta.url)), '..');
-const SCAN = ['apps', 'packages', 'extensions', 'tools'];
+const SCAN = ['apps', 'packages', 'extensions', 'tools', 'docker'];
 const SKIP_DIRS = new Set(['node_modules', 'dist', 'out', 'build', 'release', '.git', '.turbo', '.vite', 'coverage', 'docs']);
 const EXTS = new Set(['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs', '.json', '.html', '.css', '.sh', '.ps1', '.cmd', '.bat', '.py', '.yml', '.yaml', '.toml']);
 const SELF = fileURLToPath(import.meta.url);

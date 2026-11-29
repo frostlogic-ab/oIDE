@@ -1,0 +1,81 @@
+import { existsSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { delimiter, dirname, isAbsolute, join, parse, resolve } from 'node:path';
+import { isInside } from './browse.js';
+
+/**
+ * Web server settings, all from the environment (docs/wiki/pages/web-mode.md lists them). The
+ * server itself has no login: put it behind the docker-compose nginx (HTTP basic auth) or another
+ * authenticating proxy, and keep `OIDE_WEB_HOST` on loopback when it runs without one.
+ */
+export interface WebConfig {
+  host: string;
+  port: number;
+  userDataDir: string;
+  /** Pickers and `web.browse` stay inside this folder (`/` = anywhere). */
+  browseRoot: string;
+  /** Where pickers open. */
+  startPath: string;
+  /**
+   * When set, requests whose Host header is not in the list are refused (DNS rebinding). Lower-case
+   * `host[:port]`. `OIDE_WEB_ALLOWED_HOSTS`, or the loopback names when the server listens on loopback.
+   */
+  allowedHosts: string[] | null;
+  /** `out/renderer`: the built React app. */
+  rendererDir: string;
+  /** `out/artifact-runtime/react-runtime.js` (React design previews). */
+  runtimeFile: string;
+  /** `out/server/host-process.js` (extension host code). */
+  hostEntry: string;
+  extensionsDir: string;
+  languageServerDirs: string[];
+  bundledIndexPath: string;
+  cliPath?: string;
+  logLevel?: string;
+}
+
+/** The folder holding `pnpm-workspace.yaml` above `start` (dev), or the folder four levels up (the Docker image's /app). */
+function appRoot(start: string): string {
+  for (let dir = resolve(start); ; dir = dirname(dir)) {
+    if (existsSync(join(dir, 'pnpm-workspace.yaml'))) return dir;
+    if (dirname(dir) === dir) return resolve(start, '..', '..', '..', '..');
+  }
+}
+
+export function readWebConfig(env: NodeJS.ProcessEnv, serverDir: string): WebConfig {
+  const root = env.OIDE_WEB_APP_ROOT ? resolve(env.OIDE_WEB_APP_ROOT) : appRoot(serverDir);
+  const out = resolve(serverDir, '..');
+  const port = Number(env.OIDE_WEB_PORT ?? 8317);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error(`OIDE_WEB_PORT must be a port number, not ${env.OIDE_WEB_PORT}`);
+  const userDataDir = resolve(env.OIDE_USER_DATA || join(homedir(), '.oide-web'));
+  const browseRoot = resolve(env.OIDE_WEB_BROWSE_ROOT || parse(homedir()).root);
+  const startRaw = env.OIDE_WEB_START_PATH || homedir();
+  const start = isAbsolute(startRaw) ? resolve(startRaw) : browseRoot;
+  // Pickers must open inside the browse root.
+  const startPath = isInside(browseRoot, start) ? start : browseRoot;
+  const hosts = (env.OIDE_WEB_ALLOWED_HOSTS ?? '')
+    .split(',')
+    .map((h) => h.trim().toLowerCase())
+    .filter(Boolean);
+  const host = env.OIDE_WEB_HOST || '127.0.0.1';
+  // On loopback, only loopback names by default: a page that reaches the port through DNS rebinding is refused.
+  const loopback = ['127.0.0.1', 'localhost', '::1'].includes(host);
+  const allowedHosts = hosts.length ? hosts : loopback ? [`localhost:${port}`, `127.0.0.1:${port}`, `[::1]:${port}`] : null;
+  const lsp = env.OIDE_WEB_LANGUAGE_SERVERS ? env.OIDE_WEB_LANGUAGE_SERVERS.split(delimiter).filter(Boolean) : [join(root, 'node_modules')];
+  return {
+    host,
+    port,
+    userDataDir,
+    browseRoot,
+    startPath,
+    allowedHosts,
+    rendererDir: join(out, 'renderer'),
+    runtimeFile: join(out, 'artifact-runtime', 'react-runtime.js'),
+    hostEntry: join(serverDir, 'host-process.js'),
+    extensionsDir: join(root, 'extensions'),
+    languageServerDirs: lsp,
+    bundledIndexPath: join(root, 'tools', 'marketplace-index', 'bundled', 'index.json'),
+    ...(env.OIDE_CLAUDE_PATH ? { cliPath: env.OIDE_CLAUDE_PATH } : {}),
+    ...(env.OIDE_LOG_LEVEL ? { logLevel: env.OIDE_LOG_LEVEL } : {}),
+  };
+}

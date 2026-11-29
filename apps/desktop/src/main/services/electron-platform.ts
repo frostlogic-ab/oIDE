@@ -5,7 +5,7 @@ import { app, BrowserWindow, dialog, net, Notification, protocol, safeStorage, s
 import { utilityProcessFork } from '@oide/extension-host';
 import type { ArtifactStore } from '@oide/store';
 import type { MainContext } from '../context.js';
-import { trustPromptText } from '../security/confirm.js';
+import { TRUST_DETAIL, trustPromptText } from '../security/confirm.js';
 import { blockExternalOpen } from '../security/hardening.js';
 import { resolveArtifactRequest } from './artifact-preview.js';
 import type { SnapshotOutcome } from './artifact-thumbnails.js';
@@ -165,14 +165,6 @@ export function closeSnapshotWindows(): void {
   for (const w of [...snapshotWindows]) if (!w.isDestroyed()) w.destroy();
   snapshotWindows.clear();
 }
-
-const TRUST_DETAIL =
-  'A trusted project may run its .oide/setup command when an agent starts, pre-approve tool calls with .oide/permissions.json allow rules, ' +
-  "start the MCP servers in .mcp.json, and have Claude Code load its .claude settings (hooks, permissions, plugins). oIDE's git calls also " +
-  'honour its git config and hooks, and it is watched and fetched in the background.\n\n' +
-  'An untrusted project gets none of this: agents only load your own Claude Code settings and oIDE\'s MCP servers, git runs with the ' +
-  "repository's hooks, filters and other programs switched off, and nothing runs in the background. CLAUDE.md, skills and commands in the " +
-  'repo can still reach the agent as text. You can change this later in the project menu.';
 
 /**
  * The monorepo root in unpackaged builds (dev and e2e). `app.getAppPath()` is `apps/desktop` under
