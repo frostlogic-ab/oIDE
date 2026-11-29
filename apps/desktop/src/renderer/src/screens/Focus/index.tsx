@@ -30,6 +30,7 @@ import { PermissionPrompt } from './components/PermissionPrompt';
 import type { RowContext, ViewRow } from './components/rows';
 import { LeadHeader, SubagentHeader } from './components/SessionHeader';
 import { Streaming } from './components/Streaming';
+import { SuggestedActions } from './components/SuggestedActions';
 import { Transcript } from './components/Transcript';
 import { DEFAULT_SLASH_COMMANDS, modeChoices, nextMode, sortAgentList, type ModeChoice } from './model/focus';
 import { loadOlder, useFocusHistory, useTranscriptHistory } from './model/history';
@@ -340,6 +341,7 @@ function FocusBody({ agent, subagentId, list, projectName, warnAt, dangerAt, lab
                 </span>
               </div>
             )}
+            {!readOnly && !sub && !pending && <SuggestedActions agent={agent} />}
             {readOnly ? (
               <div role="note" className="flex items-center gap-3 px-3.5 py-2.5 rounded-lg border border-line bg-card text-[12.5px] text-ink-3">
                 <span className="flex-1">

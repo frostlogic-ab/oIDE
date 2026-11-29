@@ -34,6 +34,10 @@ const invoke = vi.fn(async (command: string, input?: unknown): Promise<unknown> 
     case 'extensions.installed':
     case 'git.diff':
       return [];
+    case 'git.prAvailable':
+      return { available: true };
+    case 'git.openPr':
+      return { url: '', existing: false };
     case 'dialog.pickFiles':
       return { attachments: [{ kind: 'file', path: '/tmp/spec.pdf', name: 'spec.pdf', size: 2048 }], rejected: [] };
     default:
@@ -440,6 +444,23 @@ describe('FocusScreen', () => {
     const bypass = screen.getByRole('menuitemradio', { name: /Bypass mode/ }) as HTMLButtonElement;
     expect(bypass.disabled).toBe(true);
     expect(bypass.textContent).toContain('Worktree only');
+  });
+
+  it('suggests Review diff and Open PR above the composer once the work waits for review', async () => {
+    const review = { ...bridge, status: 'ready-for-review' as const, pendingPermission: undefined };
+    act(() => useAgents.getState().applySummary(review));
+    render(<FocusScreen />);
+    const group = await screen.findByRole('group', { name: 'Suggested actions' });
+    expect(group.textContent).toContain('Review diff');
+    fireEvent.click(await screen.findByRole('button', { name: 'Open PR' }));
+    await waitFor(() => expect(calls('git.openPr')).toEqual([{ agentId: 'a-bridge' }]));
+    fireEvent.click(screen.getByRole('link', { name: 'Review diff' }));
+    expect(useRouter.getState().route).toMatchObject({ screen: 'review', params: { agentId: 'a-bridge' } });
+  });
+
+  it('suggests nothing while the agent is still working', () => {
+    render(<FocusScreen />);
+    expect(screen.queryByRole('group', { name: 'Suggested actions' })).toBeNull();
   });
 
   it('opens a subagent with its own header, task and Stop subagent', async () => {

@@ -1,7 +1,6 @@
-import { useEffect, useId, useState, type FormEvent, type MouseEvent, type ReactNode } from 'react';
+import { useId, useState, type FormEvent, type MouseEvent, type ReactNode } from 'react';
 import type { AgentSummary } from '@oide/protocol';
 import { Button, DiffStat, IconButton, LinkButton, Tooltip } from '@oide/ui';
-import { invokeOr } from '../../../lib/bridge';
 import { formatResetTime } from '../../../lib/format';
 import { useShortcutLabel } from '../../../lib/useKeymap';
 import { INTERRUPTED_PERMISSION_NOTE, isRunning } from '../../../stores/agents';
@@ -9,12 +8,12 @@ import { archiveAgent } from '../../../stores/archive';
 import { navigate } from '../../../stores/router';
 import { freshnessText, useMergePrediction } from '../../../stores/mergePrediction';
 import { useSetting } from '../../../stores/settings';
-import { CommitArtifactButton, repoStateText, useArtifactRepoState, useKnownRepoState } from '../../../components/ArtifactCommit';
+import { repoStateText, useArtifactRepoState } from '../../../components/ArtifactCommit';
 import { AttachFileButton, AttachmentTray, useAttachments } from '../../../components/Attachments';
-import { PrButton, PrLink, PrStatus } from '../../../components/PrLink';
-import { findWorktree, hasPendingForPr, useGit, useGitData } from '../../SourceControl/gitStore';
-import { answerPermission, openPullRequest, pushToPullRequest, resumeAgent, sendReply, type PermissionChoice } from '../actions';
-import { allowedFromTile, canArchive, interruptionText, parseActivity, permissionView, tileBodyKind, worksInProjectFolder } from '../logic';
+import { PrLink, PrStatus } from '../../../components/PrLink';
+import { answerPermission, resumeAgent, sendReply, type PermissionChoice } from '../actions';
+import { CommitArtifactAction, OpenArtifactLink, PrActions, ReviewDiffLink } from './ReviewActions';
+import { allowedFromTile, canArchive, interruptionText, parseActivity, permissionView, tileBodyKind } from '../logic';
 
 /**
  * The black box in the middle of a tile. The canvas draws the prompt boxes 92px tall
@@ -248,19 +247,8 @@ export function TileFooter({ agent, projectName, focused }: { agent: AgentSummar
     case 'review':
       return (
         <div className={FOOTER}>
-          <LinkButton
-            href={`#review/${agent.id}`}
-            variant="review"
-            onClick={(e) => {
-              e.preventDefault();
-              navigate('review', { agentId: agent.id });
-            }}
-          >
-            Review diff
-          </LinkButton>
-          {/* Project-folder work is already in the checkout: no branch to open a pull request for (Review offers Commit and Push). */}
-          {agent.pr ? <PrButton pr={agent.pr} /> : !worksInProjectFolder(agent) && <OpenPrButton agent={agent} />}
-          {agent.pr && (agent.pr.state === 'open' || agent.pr.state === 'draft') && <PushToPrButton agent={agent} number={agent.pr.number} />}
+          <ReviewDiffLink agent={agent} />
+          <PrActions agent={agent} />
           {/* PR state and CI on the left, Archive on the right: beside the buttons when they fit, else its own row. */}
           <div className="flex-1 min-w-fit flex items-center gap-1.5">
             {agent.pr && <PrStatus pr={agent.pr} />}
@@ -315,22 +303,11 @@ export function TileFooter({ agent, projectName, focused }: { agent: AgentSummar
  * agent panel to go on), commit a repo artifact's changes, or archive it.
  */
 function ArtifactReviewActions({ agent }: { agent: AgentSummary }) {
-  const artifactId = agent.artifactId!;
-  // The body (ArtifactReviewBody) asks main and follows changes; the footer reads the same state.
-  const state = useKnownRepoState(artifactId);
   return (
     <div className={FOOTER}>
-      <LinkButton
-        href={`#artifacts/${artifactId}`}
-        variant="review"
-        onClick={(e) => {
-          e.preventDefault();
-          navigate('artifacts', { artifactId });
-        }}
-      >
-        Open artifact
-      </LinkButton>
-      <CommitArtifactButton artifactId={artifactId} agentId={agent.id} title={agent.title} state={state} />
+      <OpenArtifactLink artifactId={agent.artifactId!} />
+      {/* The body (ArtifactReviewBody) asks main and follows changes; the footer reads the same state. */}
+      <CommitArtifactAction agent={agent} />
       <div className={TRAILING}>
         <ArchiveButton agent={agent} />
       </div>
@@ -382,72 +359,6 @@ function ResumeButton({ agent }: { agent: AgentSummary }) {
       }}
     >
       Resume
-    </Button>
-  );
-}
-
-/** `git.prAvailable` per project, cached for the session (hidden when gh is missing or signed out). */
-const prAvailability = new Map<string, Promise<{ available: boolean; reason?: string }>>();
-function usePrAvailable(projectId: string): { available: boolean; reason?: string } {
-  const [state, setState] = useState<{ available: boolean; reason?: string }>({ available: true });
-  useEffect(() => {
-    let cancelled = false;
-    let p = prAvailability.get(projectId);
-    if (!p) {
-      p = invokeOr('git.prAvailable', { projectId }, { available: true }).catch(() => ({ available: true }));
-      prAvailability.set(projectId, p);
-    }
-    void p.then((r) => !cancelled && setState(r));
-    return () => {
-      cancelled = true;
-    };
-  }, [projectId]);
-  return state;
-}
-
-function OpenPrButton({ agent }: { agent: AgentSummary }) {
-  const [busy, setBusy] = useState(false);
-  const pr = usePrAvailable(agent.projectId);
-  if (!pr.available) return null;
-  return (
-    <Button
-      variant="review-outline"
-      disabled={busy}
-      onClick={async () => {
-        setBusy(true);
-        await openPullRequest(agent.id);
-        setBusy(false);
-      }}
-    >
-      Open PR
-    </Button>
-  );
-}
-
-/**
- * Follow-up work after the PR was opened goes up to that PR (main commits leftover files first).
- * Shown only while the worktree has something the PR lacks: new commits or uncommitted files.
- */
-function PushToPrButton({ agent, number }: { agent: AgentSummary; number: number }) {
-  const [busy, setBusy] = useState(false);
-  useGitData([agent.projectId]);
-  const pending = useGit((s) => hasPendingForPr(findWorktree(s.byProject, agent.id)));
-  if (!pending && !busy) return null;
-  return (
-    <Button
-      variant="review-outline"
-      icon="arrow-up"
-      disabled={busy}
-      aria-label={`Push new changes to pull request #${number}`}
-      title={`Push new changes to pull request #${number}`}
-      onClick={async () => {
-        setBusy(true);
-        await pushToPullRequest(agent.id);
-        await useGit.getState().load(agent.projectId);
-        setBusy(false);
-      }}
-    >
-      {busy ? 'Pushing…' : 'Push'}
     </Button>
   );
 }
