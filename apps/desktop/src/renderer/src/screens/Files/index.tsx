@@ -179,10 +179,15 @@ export default function FilesScreen() {
     [projects, files.checkout, git],
   );
   const openMatch = useCallback(
-    (root: string, path: string, m?: ContentMatch) => {
+    (root: string, path: string, m?: ContentMatch, keep?: boolean) => {
       const projectId = projectForRoot(root, allProjects, agents, git);
       if (!projectId) return;
-      // A search result opens in the preview tab, like a click in the tree.
+      // A search result opens in the preview tab, like a click in the tree; a double click (whose
+      // two clicks already showed the match) keeps it open.
+      if (keep) {
+        files.pinTab(tabId(root, path));
+        return;
+      }
       files.openFile(projectId, root, path, { preview: true });
       if (m) setReveal({ tabId: tabId(root, path), line: m.line, column: m.column, length: m.length, nonce: Date.now() + Math.random() });
     },
@@ -210,6 +215,8 @@ export default function FilesScreen() {
     (root: string, path: string, line: number, column: number) => {
       const projectId = projectForRoot(root, allProjects, agents, git);
       if (!projectId) return;
+      // The file you jump from stays open too (VS Code keeps a preview on code navigation).
+      if (files.active) files.pinTab(files.active);
       files.openFile(projectId, root, path);
       setReveal({ tabId: tabId(root, path), line, column, nonce: Date.now() + Math.random(), focus: true });
       files.revealPath(root, path);

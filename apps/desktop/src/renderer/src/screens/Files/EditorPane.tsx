@@ -552,6 +552,7 @@ export default function EditorPane({ tabs, active, reveal, onStatus, onDirty, on
           root={active.root}
           source="svg"
           onSaved={(p: string) => onOpenFile?.(p)}
+          onEdit={() => useFiles.getState().pinTab(active.id)}
           className={`flex-1 min-w-0 ${mdView === 'edit' ? 'border-l border-line' : ''}`}
         />
       )}
@@ -570,7 +571,7 @@ export default function EditorPane({ tabs, active, reveal, onStatus, onDirty, on
         </div>
       )}
       {load.state === 'image' && (
-        <RasterImage root={active.root} path={active.path} reload={imageReload} onOpened={() => seenImage(active.id, active.path)} onSaved={(p: string, replaced: boolean) => (replaced ? setImageReload((n) => n + 1) : onOpenFile?.(p))} />
+        <RasterImage root={active.root} path={active.path} reload={imageReload} onOpened={() => seenImage(active.id, active.path)} onEdit={() => useFiles.getState().pinTab(active.id)} onSaved={(p: string, replaced: boolean) => (replaced ? setImageReload((n) => n + 1) : onOpenFile?.(p))} />
       )}
       {load.state === 'binary' && <div className="absolute inset-0 px-5 py-6 text-[12.5px] text-ink-3">This is a binary file. oIDE does not edit binary files.</div>}
       {load.state === 'error' && (

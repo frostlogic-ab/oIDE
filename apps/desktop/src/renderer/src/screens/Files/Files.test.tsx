@@ -565,6 +565,10 @@ describe('Files search and replace', () => {
     const again = await within(panel).findByRole('list', { name: 'Matches in src/shell/Layout.tsx' });
     fireEvent.click(within(again).getAllByRole('button', { name: /^Line/ })[0]!);
     await waitFor(() => expect(screen.getByRole('tab', { name: /Layout\.tsx/ }).getAttribute('aria-selected')).toBe('true'));
+    // A result opens in the preview tab; a double click keeps it open.
+    expect(useFiles.getState().tabs.find((t) => t.path === 'src/shell/Layout.tsx')?.preview).toBe(true);
+    fireEvent.doubleClick(within(again).getAllByRole('button', { name: /^Line/ })[0]!);
+    expect(useFiles.getState().tabs.find((t) => t.path === 'src/shell/Layout.tsx')?.preview).toBeUndefined();
   });
 
   it('Enter searches once: the debounce from the last edit does not run the same search again', async () => {
