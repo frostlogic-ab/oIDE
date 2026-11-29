@@ -37,6 +37,7 @@ import { PANELS } from '../../lib/panels';
 import { useTerminals } from '../../stores/terminals';
 import { FILES_TERMINALS, TerminalDock, toggleFilesTerminal } from './TerminalDock';
 import { tabLabels } from './tabLabels';
+import { liveCheckout } from './liveCheckout';
 
 const EditorPane = lazy(() => import('./EditorPane'));
 /** The changes view buttons of a changed file's tab. */
@@ -156,13 +157,16 @@ export default function FilesScreen() {
   const searchOpen = useSearch((st) => st.open);
   const showSearch = useSearch((st) => st.show);
   const setSearchOpen = useSearch((st) => st.setOpen);
-  // Files › Terminal: new shells open in the active file's checkout, else the first project's.
+  // Files › Terminal: new shells open in the active file's checkout, else the first project's; a
+  // checkout whose worktree is gone (its agent merged or discarded) falls back to the project folder.
   const termHome = useMemo(() => {
     const t = files.tabs.find((x) => x.id === files.active);
     const project = (t && allProjects.find((p) => p.id === t.projectId)) ?? projects[0];
     if (!project) return undefined;
-    const root = t?.projectId === project.id ? t.root : (files.checkout[project.id] ?? project.path);
-    const w = (git[project.id]?.worktrees ?? []).find((x) => x.path === root);
+    const g = git[project.id];
+    const worktrees = g?.loadedAt !== undefined ? g.worktrees : undefined;
+    const root = liveCheckout(project, t?.projectId === project.id ? t.root : files.checkout[project.id], worktrees);
+    const w = (worktrees ?? []).find((x) => x.path === root);
     return { cwd: root, context: `${project.name}${w ? `·${shortBranch(w.branch)}` : ''}` };
   }, [files.tabs, files.active, files.checkout, allProjects, projects, git]);
   const terminalOpen = useTerminals((st) => st.groups[FILES_TERMINALS]?.open ?? false);
@@ -172,8 +176,9 @@ export default function FilesScreen() {
   const checkouts: SearchCheckout[] = useMemo(
     () =>
       projects.map((project) => {
-        const root = files.checkout[project.id] ?? project.path;
-        const w = (git[project.id]?.worktrees ?? []).find((x) => x.path === root);
+        const g = git[project.id];
+        const root = liveCheckout(project, files.checkout[project.id], g?.loadedAt !== undefined ? g.worktrees : undefined);
+        const w = (g?.worktrees ?? []).find((x) => x.path === root);
         return { project, root, label: w ? shortBranch(w.branch) : 'main' };
       }),
     [projects, files.checkout, git],
