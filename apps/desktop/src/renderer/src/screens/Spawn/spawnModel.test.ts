@@ -236,9 +236,12 @@ describe('accounts', () => {
       },
       { accountId: 'acc-work01' as const, label: 'Work', signedIn: 'yes' as const, windows: [], rateLimitedUntil: now + 10, tokensToday: 0 },
     ];
-    expect(accountOptions(accounts, usage, now)[0]).toEqual({ value: 'default', label: 'Personal · Session 1% · Week 30%' });
+    // A per-model week closer to its limit than both gets its own entry; a lower one would not.
+    expect(accountOptions(accounts, usage, now)[0]).toEqual({ value: 'default', label: 'Personal · Session 1% · Week 30% · Week (Opus) 95%' });
+    const calmer = [{ ...usage[0]!, windows: usage[0]!.windows.map((w) => (w.window === 'seven_day_opus' ? { ...w, utilization: 0.2 } : w)) }];
+    expect(accountOptions(accounts, calmer, now)[0]).toEqual({ value: 'default', label: 'Personal · Session 1% · Week 30%' });
     const hint = accountResetHint(usage, 'default', now);
-    expect(hint).toMatch(/^Session resets .+ · Week resets .+,/);
+    expect(hint).toMatch(/^Session resets .+ · Week resets .+, .+ · Week \(Opus\) resets /);
     expect(accountResetHint(usage, 'acc-work01', now)).toMatch(/^Rate limited · resets /);
     expect(accountResetHint(usage, 'acc-gone01' as never, now)).toBe('');
   });

@@ -78,7 +78,7 @@ describe('StatusBar', () => {
         windows: [
           { window: 'five_hour', status: 'allowed', utilization: 0.01, resetsAt: now + 2 * HOUR, seenAt: now },
           { window: 'seven_day', status: 'allowed', utilization: 0.3, resetsAt: now + 72 * HOUR, seenAt: now },
-          { window: 'seven_day_overage_included', status: 'allowed', utilization: 0.5, resetsAt: now + 72 * HOUR, seenAt: now },
+          { window: 'seven_day_overage_included', status: 'allowed', utilization: 0.2, resetsAt: now + 72 * HOUR, seenAt: now },
         ],
       },
       {},
@@ -92,7 +92,7 @@ describe('StatusBar', () => {
     const lines = [...tip.children].map((l) => l.textContent);
     expect(lines[0]).toMatch(/^Session limit: 1% · resets .+ \(in (1 h 59 min|2 h)\)$/);
     expect(lines[1]).toMatch(/^Weekly limit: 30% · resets .+, .+ \(in (2 d 23 h|3 d)\)$/);
-    expect(lines[2]).toMatch(/^Weekly limit \(overage included\): 50% · resets /);
+    expect(lines[2]).toMatch(/^Weekly limit \(overage included\): 20% · resets /);
     fireEvent.pointerEnter(chip.parentElement!);
     expect(tip.className).not.toContain('hidden');
   });

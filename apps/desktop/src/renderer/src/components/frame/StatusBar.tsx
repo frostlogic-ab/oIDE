@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { DEFAULT_ACCOUNT } from '@oide/protocol';
 import { StatusDot, Tooltip } from '@oide/ui';
 import { cliHealth, useCli } from '../../stores/cli';
@@ -33,7 +33,12 @@ export function StatusBar() {
   const accountUsage = useAccounts((s) => s.usage);
   // One account: exactly the single meter as before. More: per account, once main sent the usage.
   const perAccount = extraAccounts > 0 && accountUsage.length > 1;
-  const now = Date.now();
+  // Re-render every 30 s so reset countdowns ("in 2 h") and windows that already reset stay current.
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(t);
+  }, []);
   // One account: its session and week meters from main's per-account windows; before main has any,
   // the newest window an agent reported (the CLI names one per event).
   const single = perAccount ? undefined : accountUsage.find((a) => a.accountId === DEFAULT_ACCOUNT);
@@ -56,7 +61,7 @@ export function StatusBar() {
   const { sessions, worktrees, subagentsActive: subagents } = derived;
   const projectsOpen = projects.length;
   const resetAt = usage?.rateLimitResetAt ?? derived.rateLimitResetAt;
-  const limited = resetAt !== undefined && resetAt > Date.now();
+  const limited = resetAt !== undefined && resetAt > now;
 
   return (
     <footer className="h-status shrink-0 flex items-center gap-4 px-3.5 bg-chrome border-t border-line text-ink-3 text-[11.5px] whitespace-nowrap overflow-hidden">

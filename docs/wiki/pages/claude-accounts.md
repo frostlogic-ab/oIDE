@@ -76,8 +76,9 @@ reset time has passed is hidden (`liveWindows`). oIDE has no other source: no AP
     clicking opens Usage), and the status bar's own rate-limit notice. Before main has any window it
     falls back to the newest agent `planUsage` (`PlanUsageMeter`).
   - Two accounts: a chip each, with the label and a Session and a Week meter with their
-    percentages (`meterWindows` in `lib/planWindows.ts`: session and week when reported, else the
-    window closest to its limit). A rate-limited account shows an amber "resets 14:00". An account
+    percentages (`meterWindows` in `lib/planWindows.ts`: session and week when reported, plus a
+    per-model or overage week when it is closer to its limit than both, else the window closest
+    to its limit). A rate-limited account shows an amber "resets 14:00". An account
     with no data shows "—".
   - Hovering (or focusing) a meter lists every live window with its percentage and reset time,
     clock and countdown ("Weekly limit: 30% · resets Mon 7 Dec, 09:00 (in 6 d 18 h)"), when it was

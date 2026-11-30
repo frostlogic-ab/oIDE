@@ -36,15 +36,17 @@ export function orderedWindows(windows: readonly PlanWindowUsage[], now: number)
 
 /**
  * The windows that get a meter in a compact spot (status bar, Spawn): the session and the week
- * when the CLI reported a percentage for them, else the window closest to its limit. Every other
- * window is listed in the tooltip.
+ * when the CLI reported a percentage for them, plus any other window (a per-model or overage week)
+ * that is closer to its limit than both, so the tightest limit is never hidden. Without session and
+ * week, the window closest to its limit. Every window is listed in the tooltip.
  */
 export function meterWindows(windows: readonly PlanWindowUsage[], now: number): PlanWindowUsage[] {
   const live = orderedWindows(windows, now).filter((w) => typeof w.utilization === 'number');
   const main = live.filter((w) => isSession(w.window) || isWeek(w.window));
-  if (main.length) return main;
   const tightest = tightestWindow(windows, now);
-  return tightest ? [tightest] : [];
+  if (!main.length) return tightest ? [tightest] : [];
+  const top = Math.max(...main.map((w) => w.utilization ?? 0));
+  return tightest && !main.includes(tightest) && (tightest.utilization ?? 0) > top ? [...main, tightest] : main;
 }
 
 /** 0..100, from the CLI's 0..1 utilization. */

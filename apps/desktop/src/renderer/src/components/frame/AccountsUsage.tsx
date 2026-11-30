@@ -80,18 +80,18 @@ export function AccountChip({ account, now, label = true }: { account: AccountUs
         onClick={label ? () => navigate('settings', { section: 'cli' }) : () => navigate('usage', {})}
       >
         {label && (limited || account.signedIn === 'no') && <StatusDot color="var(--color-warn)" size={6} />}
-        {label && <span className="max-w-[96px] truncate">{account.label}</span>}
+        {label && <span className={cn('truncate', meters.length > 1 ? 'max-w-[80px]' : 'max-w-[96px]')}>{account.label}</span>}
         {limited ? (
           <span aria-hidden="true">resets {formatResetTime(account.rateLimitedUntil!, now)}</span>
         ) : meters.length ? (
           meters.map((w, i) => (
             <Fragment key={w.window}>
               {(!label || meters.length > 1) && (
-                <span aria-hidden="true" className={cn(i > 0 && 'ml-1')}>
+                <span aria-hidden="true" className={cn(i > 0 && 'ml-0.5')}>
                   {windowLabel(w.window).short}
                 </span>
               )}
-              <Bar pct={pctOf(w)} warn={(w.utilization ?? 0) >= 0.6} width={label && meters.length > 1 ? 'w-8' : 'w-10'} />
+              <Bar pct={pctOf(w)} warn={(w.utilization ?? 0) >= 0.6} width={label && meters.length > 1 ? 'w-6' : 'w-10'} />
               <span aria-hidden="true" className="text-ink">
                 {pctOf(w)}%
               </span>
