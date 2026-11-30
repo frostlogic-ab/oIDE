@@ -268,16 +268,24 @@ export interface StartupShellPathOptions extends ShellPathOptions {
   wanted: boolean;
   /** Where the last answer is saved (userData). */
   dir: string;
+  /** With a saved PATH, how long after the shell started `apply()` waits for a fresh answer first. */
+  savedWaitMs?: number;
   /** Default `resolveShellPath`. */
   resolve?: (o: ShellPathOptions) => Promise<ShellPathResult>;
 }
 
+/** Most shells answer within this; a slower one does not hold startup up when a saved PATH exists. */
+export const SAVED_WAIT_MS = 1_500;
+
 /**
  * The startup flow (index.ts). The constructor asks the shell at once. `apply()`, called before any
- * service starts, uses the PATH saved at the last start when there is one, so startup never waits
- * for slow startup files after the first run; without one it waits for the shell (at most its
- * timeout). The fresh answer is saved for the next start and, when startup used the saved PATH,
- * replaces it for the rest of the session (`onChange` listeners run when PATH changed).
+ * service starts, uses the shell's answer when it comes in time. Without a saved PATH it waits for it
+ * (at most the shell timeout, so only on the first start). With one, it waits at most
+ * `savedWaitMs` from the shell's start, then uses the saved PATH, also when the shell did not
+ * answer this time. A later fresh answer replaces the saved PATH for the rest of the session
+ * (`fresh` resolves once it has) and is saved for the next start. Programs resolved during startup
+ * (restored agents, `gh`, the Node for the secrets launcher) keep what the saved PATH gave them
+ * until the next start.
  */
 export class StartupShellPath {
   /** The fresh answer, once it has been saved (and applied, when startup used the saved PATH). */
@@ -289,11 +297,14 @@ export class StartupShellPath {
   private readonly env: NodeJS.ProcessEnv;
   private readonly inherited: string;
   private readonly shell: string | undefined;
-  private readonly listeners = new Set<() => void>();
+  private readonly now: () => number;
+  private readonly t0: number;
 
   constructor(private readonly o: StartupShellPathOptions) {
     this.env = o.env ?? process.env;
     this.inherited = this.env.PATH ?? '';
+    this.now = o.now ?? Date.now;
+    this.t0 = this.now();
     const platform = o.platform ?? process.platform;
     if (!o.wanted || platform === 'win32') {
       this.shell = undefined;
@@ -310,23 +321,32 @@ export class StartupShellPath {
     return this.result;
   }
 
-  /** Runs when a later answer changed PATH (startup had used the saved one). */
-  onChange(fn: () => void): void {
-    this.listeners.add(fn);
-  }
-
   /** Call before any service resolves a program or starts an agent. Never rejects. */
   async apply(): Promise<ShellPathResult> {
     if (!this.shell || this.state !== 'pending') return this.result;
-    const saved = this.answer ? undefined : this.saved();
-    if (saved) {
-      const c = comparePath(saved, this.inherited);
-      this.setPath(c.path ?? this.inherited);
+    const saved = this.saved();
+    if (!saved) return this.use(this.answer ?? (await this.fresh));
+    if (!this.answer) {
+      const wait = Math.max(0, (this.o.savedWaitMs ?? SAVED_WAIT_MS) - (this.now() - this.t0));
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      if (wait > 0) await Promise.race([this.fresh, new Promise<void>((r) => (timer = setTimeout(r, wait)))]);
+      clearTimeout(timer);
+    }
+    if (this.answer?.shellPath) return this.use(this.answer);
+    const c = comparePath(saved, this.inherited);
+    this.setPath(c.path ?? this.inherited);
+    this.result = { ...c, shellPath: saved, shell: basename(this.shell), ms: 0, saved: true };
+    if (!this.answer) {
       this.state = 'saved';
-      this.result = { ...c, shellPath: saved, shell: basename(this.shell), ms: 0, saved: true };
       return this.result;
     }
-    const r = this.answer ?? (await this.fresh);
+    // The shell already failed this time: keep the saved PATH, and say so in Diagnostics.
+    this.state = 'final';
+    this.result = { ...this.result, outcome: this.answer.outcome, ms: this.answer.ms };
+    return this.result;
+  }
+
+  private use(r: ShellPathResult): ShellPathResult {
     this.state = 'final';
     this.setPath(r.path ?? this.inherited);
     this.result = r;
@@ -354,18 +374,7 @@ export class StartupShellPath {
       return r;
     }
     // The fresh answer wins: the startup files may have changed since the last start.
-    const before = this.env.PATH;
-    this.setPath(r.path ?? this.inherited);
-    this.result = r;
-    if (this.env.PATH !== before) {
-      for (const fn of this.listeners) {
-        try {
-          fn();
-        } catch {
-          /* a listener's failure must not stop the others */
-        }
-      }
-    }
+    this.use(r);
     return r;
   }
 }

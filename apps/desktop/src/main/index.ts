@@ -320,11 +320,12 @@ async function start(): Promise<void> {
   }
 
   // Before any service resolves a tool or starts an agent (restored agents start right away).
-  // The PATH saved at the last start applies at once; without one, this waits for the shell (≤ 5 s).
+  // Waits for the shell's answer: at most 1.5 s from its start when a PATH was saved at an earlier
+  // start (then that one is used), else at most 5 s (the first start).
   const startPath = await shellPath.apply();
+  const pathAtStart = process.env.PATH;
   reliability.shellPath = () => shellPath.current();
   log.info('shell PATH', { outcome: startPath.outcome, added: startPath.added, ms: startPath.ms, shell: startPath.shell, saved: startPath.saved === true });
-  if (startPath.saved) void shellPath.fresh.then((r) => log.info('shell PATH answered', { outcome: r.outcome, added: r.added, ms: r.ms }));
 
   const ctx: MainContext = {
     isDev: !app.isPackaged,
@@ -349,10 +350,16 @@ async function start(): Promise<void> {
     observeFailure: (c, f) => observers?.commandFailed(c, f),
   });
   const services = await createServices(ctx, { store });
-  // The shell's fresh answer differed from the PATH saved at the last start: find the CLI again.
-  shellPath.onChange(() => {
-    if (!services.cli.current().found) void services.cli.detect();
-  });
+  // Startup used the saved PATH: when the shell's late answer changed PATH (also while services
+  // were starting), find the CLI again if it was not found with the saved one.
+  if (startPath.saved) {
+    void shellPath.fresh.then(async (r) => {
+      log.info('shell PATH answered', { outcome: r.outcome, added: r.added, ms: r.ms });
+      if (process.env.PATH === pathAtStart) return;
+      const cli = await services.cli.ensure().catch(() => null);
+      if (!cli?.found) void services.cli.detect();
+    });
+  }
 
   // Telemetry: consent from settings; the network only through its own session (or the e2e file sink).
   observers = new TelemetryObservers(telemetry, { officialIndex: () => services.store.settings.get().marketplace.indexUrl === '' });
@@ -388,6 +395,7 @@ async function start(): Promise<void> {
       cli_version: cli?.found ? cliVersionBucket(cli.version) : 'none',
       cli_path_set: Boolean(services.store.settings.get().claude.cliPath),
       shell_path: (await shellPath.fresh).outcome,
+      shell_path_saved: startPath.saved === true,
       projects: countBucket(services.store.projects.list().length),
       agents: countBucket(services.store.agents.list().length),
     });

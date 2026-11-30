@@ -71,10 +71,11 @@ export function memoryBucket(bytes: number): MemoryBucket {
 }
 
 /**
- * What main did with the login shell's PATH at startup (an app opened from the Dock or Finder gets
- * launchd's PATH, without the folders the shell adds): `added` folders the inherited PATH lacked,
- * found nothing to add (`unchanged`), the shell did not answer in time (`timeout`) or at all
- * (`failed`), or it was not asked (`skipped`: Windows, development builds).
+ * How the login shell answered when asked for its PATH at this start (an app opened from the Dock or
+ * Finder gets launchd's PATH, without the folders the shell adds): its PATH had folders the
+ * inherited one lacked (`added`) or none (`unchanged`), it did not answer in time (`timeout`) or at
+ * all (`failed`), or it was not asked (`skipped`: Windows, development builds). With a PATH saved at
+ * an earlier start (`shell_path_saved`), `timeout` and `failed` still leave the saved PATH in use.
  */
 export const ShellPathOutcome = z.enum(['added', 'unchanged', 'timeout', 'failed', 'skipped']);
 export type ShellPathOutcome = z.infer<typeof ShellPathOutcome>;
@@ -343,6 +344,8 @@ export const TELEMETRY_EVENTS = {
       /** A CLI path is set in Settings › Claude Code (instead of finding `claude` by itself). */
       cli_path_set: z.boolean(),
       shell_path: ShellPathOutcome,
+      /** Startup used the PATH saved at an earlier start (the shell had not answered in time, or failed). */
+      shell_path_saved: z.boolean(),
       projects: CountBucket,
       agents: CountBucket,
     }),

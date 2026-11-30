@@ -25,15 +25,17 @@ MCP server (`node …/mcp.js`) did not start because nvm's `node` was missing.
   PATH followed by the inherited entries it lacks. Otherwise PATH stays as inherited, so an oIDE
   started from a terminal keeps that terminal's order. This happens before any service resolves a
   program or restores an agent.
-- The answer is saved in userData (`shell-path.json`, keyed by the shell), so later starts apply it
-  at once and do not wait for slow startup files. The fresh answer replaces it when it comes, and the
-  CLI is detected again if it was not found. Only the first start waits, at most 5 s.
+- The answer is saved in userData (`shell-path.json`, keyed by the shell). The first start waits for
+  the shell, at most 5 s. Later starts wait at most 1.5 s from the shell's start, then use the saved
+  PATH (also when the shell fails this time), so slow startup files do not hold startup up. A later
+  fresh answer replaces the saved PATH for the rest of the session, and the CLI is detected again if
+  it was not found.
 - `detectCli` tries the installers' folders after PATH: `~/.local/bin`, `~/.claude/local`,
   `/opt/homebrew/bin` and `/usr/local/bin`, and `%USERPROFILE%\.local\bin\claude.exe` on Windows,
   whose native installer does not edit PATH. The user's own, unmodified CLI is still the one that
   runs; this only finds it.
 - Windows, dev and e2e do not ask the shell (`OIDE_SHELL_PATH=1`/`0` forces it). Settings ›
-  Diagnostics shows a Shell PATH row. `app_started` reports `shell_path` (an enum) and
+  Diagnostics shows a Shell PATH row. `app_started` reports `shell_path` (an enum), `shell_path_saved` and
   `cli_path_set`, never the PATH.
 
 ## Consequences
@@ -47,6 +49,9 @@ MCP server (`node …/mcp.js`) did not start because nvm's `node` was missing.
   - On Linux, `ssh-add` or `gpg` in the startup files may open a password dialog.
   - Jobs the startup files start in the background are left to finish, as in a terminal window that
     stays open.
+- When the shell is slower than 1.5 s, programs resolved during startup (restored agents, `gh`, the
+  Node for the secrets launcher) use the PATH saved at the last start until the next start. If a
+  tool moved in between (a new nvm version, say), it can be missing for that session.
 - Shells other than sh, bash, zsh, dash, ksh, fish, csh and tcsh (nushell, xonsh, PowerShell) may not
   answer. Then PATH stays as inherited, Diagnostics warns, and `claude` is still found in its
   installers' folders.

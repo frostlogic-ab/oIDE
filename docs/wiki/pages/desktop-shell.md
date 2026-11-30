@@ -218,15 +218,18 @@ login shell while Electron gets ready:
   becomes the shell's PATH followed by the inherited entries it lacks (relative and empty entries
   dropped, SEC-01). Otherwise PATH stays as inherited.
 
-`apply()` runs before `createServices`, so restored agents start with the result:
-- With an answer saved at the last start (userData `shell-path.json`, keyed by the shell), it applies
-  that one at once and startup does not wait. The fresh answer replaces it when it comes (`onChange`
-  runs `cli.detect` again if the CLI was not found) and is saved for the next start.
-- Without a saved answer (the first start), it waits for the shell, at most 5 s.
+`apply()` runs before `createServices`, so restored agents start with the result. Every answer is
+saved in userData (`shell-path.json`, keyed by the shell) for the next start:
+- Without a saved answer (the first start), `apply()` waits for the shell, at most 5 s.
+- With one, it waits at most 1.5 s from the shell's start (`SAVED_WAIT_MS`), which most shells need
+  less than, then uses the saved PATH. It also uses the saved PATH when the shell fails or times out.
+  A later fresh answer replaces it for the rest of the session; `start()` then runs `cli.detect`
+  again if the CLI was not found. Programs resolved during startup (restored agents, `gh`, the Node
+  for the secrets launcher) keep what the saved PATH gave them until the next start.
 
 The outcome (`added`, `unchanged`, `timeout`, `failed`, `skipped`) is logged, shown in Settings ›
 Diagnostics (Shell PATH, with "saved at the last start" while that one is in use), and sent in
-`app_started`. `OIDE_SHELL_PATH=1`/`0` forces it on or off; dev and e2e skip it, since they start
+`app_started` (`shell_path`, with `shell_path_saved` when startup used the saved PATH). `OIDE_SHELL_PATH=1`/`0` forces it on or off; dev and e2e skip it, since they start
 from a terminal or a harness.
 
 `detectCli` also tries the installers' folders after PATH (`knownCliPaths`): `~/.local/bin`,

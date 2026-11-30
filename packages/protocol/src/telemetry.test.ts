@@ -131,7 +131,7 @@ describe('telemetry helpers', () => {
     expect(appVersionValue('0.6.0-beta.2')).toBe('0.6.0-beta.2');
     expect(appVersionValue('my build /Users/me')).toBe('unknown');
     expect(appVersionValue(undefined)).toBe('unknown');
-    const props = { cold_start_ms: 1200, cli_found: true, cli_version: '2.1', cli_path_set: false, shell_path: 'added', projects: '1', agents: '2-5' };
+    const props = { cold_start_ms: 1200, cli_found: true, cli_version: '2.1', cli_path_set: false, shell_path: 'added', shell_path_saved: false, projects: '1', agents: '2-5' };
     expect(validateTelemetryEvent('app_started', { ...props, app_version: '0.5.1' })?.props).toMatchObject({
       app_version: '0.5.1',
       shell_path: 'added',

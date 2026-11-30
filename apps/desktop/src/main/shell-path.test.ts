@@ -275,17 +275,19 @@ describe('shell PATH', () => {
 });
 
 describe('startup shell PATH', () => {
+  const base = { wanted: true, shell: '/bin/zsh', platform: 'darwin' as const };
+
   it('waits for the shell at the first start, applies its PATH and saves it for the next start', async () => {
     const dir = tempDir();
     const env: NodeJS.ProcessEnv = { PATH: '/usr/bin:/bin' };
     const d = deferred<ShellPathResult>();
-    const sp = new StartupShellPath({ wanted: true, dir, env, shell: '/bin/zsh', platform: 'darwin', resolve: () => d.promise });
+    const sp = new StartupShellPath({ ...base, dir, env, resolve: () => d.promise });
     let applied = false;
     const p = sp.apply().then((r) => {
       applied = true;
       return r;
     });
-    await new Promise((r) => setImmediate(r));
+    await new Promise((r) => setTimeout(r, 30));
     expect(applied).toBe(false);
     d.resolve(answer('/u/.local/bin:/usr/bin', '/usr/bin:/bin'));
     expect(await p).toMatchObject({ outcome: 'added', added: 1 });
@@ -295,44 +297,58 @@ describe('startup shell PATH', () => {
     expect(readSavedShellPath(dir, '/bin/bash')).toBeUndefined();
   });
 
-  it('applies the PATH saved at the last start at once, then the fresh answer when it differs', async () => {
+  it('with a saved PATH, uses an answer that comes within the short wait', async () => {
+    const dir = tempDir();
+    saveShellPath(dir, '/bin/zsh', '/old/bin:/usr/bin');
+    const env: NodeJS.ProcessEnv = { PATH: '/usr/bin' };
+    const d = deferred<ShellPathResult>();
+    const sp = new StartupShellPath({ ...base, dir, env, savedWaitMs: 2_000, resolve: () => d.promise });
+    const p = sp.apply();
+    setTimeout(() => d.resolve(answer('/new/bin:/usr/bin', '/usr/bin')), 20);
+    expect(await p).toMatchObject({ outcome: 'added', added: 1 });
+    expect(sp.current().saved).toBeUndefined();
+    expect(env.PATH).toBe('/new/bin:/usr/bin');
+    expect(readSavedShellPath(dir, '/bin/zsh')).toBe('/new/bin:/usr/bin');
+  });
+
+  it('uses the saved PATH after the short wait, then the fresh answer when it comes', async () => {
     const dir = tempDir();
     saveShellPath(dir, '/bin/zsh', '/u/.local/bin:/usr/bin');
     const env: NodeJS.ProcessEnv = { PATH: '/usr/bin:/bin' };
     const d = deferred<ShellPathResult>();
-    const sp = new StartupShellPath({ wanted: true, dir, env, shell: '/bin/zsh', platform: 'darwin', resolve: () => d.promise });
+    let t = 0;
+    const sp = new StartupShellPath({ ...base, dir, env, savedWaitMs: 50, now: () => t, resolve: () => d.promise });
+    t = 20; // startup took 20 ms before apply(): 30 ms of the wait are left
+    const t0 = Date.now();
     expect(await sp.apply()).toMatchObject({ outcome: 'added', added: 1, saved: true });
+    expect(Date.now() - t0).toBeLessThan(1_000);
     expect(env.PATH).toBe('/u/.local/bin:/usr/bin:/bin');
-    const changed = vi.fn();
-    sp.onChange(changed);
     d.resolve(answer('/opt/homebrew/bin:/u/.local/bin:/usr/bin', '/usr/bin:/bin'));
     await sp.fresh;
     expect(env.PATH).toBe('/opt/homebrew/bin:/u/.local/bin:/usr/bin:/bin');
-    expect(changed).toHaveBeenCalledTimes(1);
     expect(sp.current()).toMatchObject({ outcome: 'added', added: 2 });
     expect(sp.current().saved).toBeUndefined();
     expect(readSavedShellPath(dir, '/bin/zsh')).toBe('/opt/homebrew/bin:/u/.local/bin:/usr/bin');
   });
 
-  it('does not report a change when the fresh answer equals the saved one', async () => {
+  it('does not wait at all when startup already took longer than the wait', async () => {
     const dir = tempDir();
     saveShellPath(dir, '/bin/zsh', '/u/.local/bin:/usr/bin');
-    const env: NodeJS.ProcessEnv = { PATH: '/usr/bin:/bin' };
-    const sp = new StartupShellPath({ wanted: true, dir, env, shell: '/bin/zsh', platform: 'darwin', resolve: async () => answer('/u/.local/bin:/usr/bin', '/usr/bin:/bin') });
-    const changed = vi.fn();
-    sp.onChange(changed);
-    await sp.apply();
-    await sp.fresh;
-    expect(changed).not.toHaveBeenCalled();
-    expect(env.PATH).toBe('/u/.local/bin:/usr/bin:/bin');
+    const env: NodeJS.ProcessEnv = { PATH: '/usr/bin' };
+    let t = 0;
+    const sp = new StartupShellPath({ ...base, dir, env, now: () => t, resolve: () => new Promise<ShellPathResult>(() => undefined) });
+    t = 10_000;
+    const t0 = Date.now();
+    expect(await sp.apply()).toMatchObject({ saved: true });
+    expect(Date.now() - t0).toBeLessThan(500);
   });
 
-  it('keeps the saved PATH when the shell does not answer this time, and says so', async () => {
+  it('keeps the saved PATH when the shell does not answer in time, and says so', async () => {
     const dir = tempDir();
     saveShellPath(dir, '/bin/zsh', '/u/.local/bin:/usr/bin');
     const env: NodeJS.ProcessEnv = { PATH: '/usr/bin:/bin' };
     const d = deferred<ShellPathResult>();
-    const sp = new StartupShellPath({ wanted: true, dir, env, shell: '/bin/zsh', platform: 'darwin', resolve: () => d.promise });
+    const sp = new StartupShellPath({ ...base, dir, env, savedWaitMs: 0, resolve: () => d.promise });
     await sp.apply();
     d.resolve({ outcome: 'timeout', added: 0, shell: 'zsh', ms: 5_000 });
     expect(await sp.fresh).toMatchObject({ outcome: 'timeout' });
@@ -341,12 +357,23 @@ describe('startup shell PATH', () => {
     expect(readSavedShellPath(dir, '/bin/zsh')).toBe('/u/.local/bin:/usr/bin');
   });
 
-  it('goes back to the inherited PATH when the fresh answer adds nothing', async () => {
+  it('keeps the saved PATH when the shell already failed before apply()', async () => {
+    const dir = tempDir();
+    saveShellPath(dir, '/bin/zsh', '/u/.local/bin:/usr/bin');
+    const env: NodeJS.ProcessEnv = { PATH: '/usr/bin:/bin' };
+    const sp = new StartupShellPath({ ...base, dir, env, resolve: async () => ({ outcome: 'failed', added: 0, shell: 'zsh', ms: 30 }) });
+    await sp.fresh;
+    expect(await sp.apply()).toMatchObject({ outcome: 'failed', saved: true, added: 1 });
+    expect(env.PATH).toBe('/u/.local/bin:/usr/bin:/bin');
+    expect(sp.current()).toMatchObject({ outcome: 'failed', saved: true });
+  });
+
+  it('goes back to the inherited PATH when the late answer adds nothing', async () => {
     const dir = tempDir();
     saveShellPath(dir, '/bin/zsh', '/old/bin:/usr/bin');
     const env: NodeJS.ProcessEnv = { PATH: '/usr/bin:/bin' };
     const d = deferred<ShellPathResult>();
-    const sp = new StartupShellPath({ wanted: true, dir, env, shell: '/bin/zsh', platform: 'darwin', resolve: () => d.promise });
+    const sp = new StartupShellPath({ ...base, dir, env, savedWaitMs: 0, resolve: () => d.promise });
     await sp.apply();
     expect(env.PATH).toBe('/old/bin:/usr/bin:/bin');
     d.resolve(answer('/usr/bin:/bin', '/usr/bin:/bin'));
@@ -359,7 +386,7 @@ describe('startup shell PATH', () => {
     const dir = tempDir();
     saveShellPath(dir, '/bin/zsh', '/old/bin:/usr/bin');
     const env: NodeJS.ProcessEnv = { PATH: '/usr/bin' };
-    const sp = new StartupShellPath({ wanted: true, dir, env, shell: '/bin/zsh', platform: 'darwin', resolve: async () => answer('/new/bin:/usr/bin', '/usr/bin') });
+    const sp = new StartupShellPath({ ...base, dir, env, resolve: async () => answer('/new/bin:/usr/bin', '/usr/bin') });
     await sp.fresh;
     expect(await sp.apply()).toMatchObject({ outcome: 'added', added: 1 });
     expect(sp.current().saved).toBeUndefined();
@@ -370,7 +397,7 @@ describe('startup shell PATH', () => {
     const dir = tempDir();
     saveShellPath(dir, '/bin/bash', '/old/bin:/usr/bin');
     const env: NodeJS.ProcessEnv = { PATH: '/usr/bin' };
-    const sp = new StartupShellPath({ wanted: true, dir, env, shell: '/bin/zsh', platform: 'darwin', resolve: async () => answer('/usr/bin', '/usr/bin') });
+    const sp = new StartupShellPath({ ...base, dir, env, resolve: async () => answer('/usr/bin', '/usr/bin') });
     expect(await sp.apply()).toMatchObject({ outcome: 'unchanged' });
     expect(env.PATH).toBe('/usr/bin');
   });
