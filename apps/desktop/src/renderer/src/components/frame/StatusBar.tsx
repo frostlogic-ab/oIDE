@@ -1,20 +1,24 @@
 import { useMemo } from 'react';
+import { DEFAULT_ACCOUNT } from '@oide/protocol';
 import { StatusDot, Tooltip } from '@oide/ui';
 import { cliHealth, useCli } from '../../stores/cli';
 import { countAgents, useAgents } from '../../stores/agents';
 import { useProjects } from '../../stores/projects';
 import { navigate } from '../../stores/router';
 import { formatResetTime, formatTokens, plural } from '../../lib/format';
+import { meterWindows } from '../../lib/planWindows';
 import { PlanUsageMeter, latestPlanUsage } from './PlanUsage';
-import { AccountsUsage } from './AccountsUsage';
+import { AccountChip, AccountsUsage } from './AccountsUsage';
 import { NotificationsMenu } from './NotificationsMenu';
 import { useAccounts } from '../../stores/accounts';
 import { useTerminals } from '../../stores/terminals';
 import { useSettings } from '../../stores/settings';
 
 /**
- * 26px status bar. The plan meter (Session / Week) shows only when an agent's `planUsage` (the
- * CLI's `rate_limit_event`) carries a utilization; otherwise only its reset time (PlanUsage.tsx).
+ * 26px status bar. The plan meters (Session and Week) show only the utilization the CLI reported in
+ * its `rate_limit_event` (every window of `unifiedWindows`, kept per account in main); hovering
+ * lists each window with its reset time. Before main has any window, the newest agent `planUsage`
+ * (PlanUsage.tsx). Status-bar tooltips are portalled: the bar clips its overflow.
  * Also shows what oIDE measures: tokens today (opens the Usage screen) and the reset time of the last
  * rate-limit event. With two or more Claude Code accounts (ADR 0021), the plan meter and the
  * rate-limit notice are per account instead (AccountsUsage.tsx).
@@ -29,6 +33,11 @@ export function StatusBar() {
   const accountUsage = useAccounts((s) => s.usage);
   // One account: exactly the single meter as before. More: per account, once main sent the usage.
   const perAccount = extraAccounts > 0 && accountUsage.length > 1;
+  const now = Date.now();
+  // One account: its session and week meters from main's per-account windows; before main has any,
+  // the newest window an agent reported (the CLI names one per event).
+  const single = perAccount ? undefined : accountUsage.find((a) => a.accountId === DEFAULT_ACCOUNT);
+  const singleHasWindows = single !== undefined && meterWindows(single.windows, now).length > 0;
 
   const derived = useMemo(() => {
     const list = Object.values(byId);
@@ -59,16 +68,22 @@ export function StatusBar() {
       <div className="flex-1" />
       <div role="group" aria-label="Usage" className="h-[22px] flex items-center gap-1 shrink-0">
         {/* Plan meter only from the CLI's own rate_limit_event utilization (never a guessed %). */}
-        {perAccount ? <AccountsUsage accounts={accountUsage} /> : derived.planUsage && <PlanUsageMeter usage={derived.planUsage} />}
+        {perAccount ? (
+          <AccountsUsage accounts={accountUsage} now={now} />
+        ) : singleHasWindows ? (
+          <AccountChip account={single} now={now} label={false} />
+        ) : (
+          derived.planUsage && <PlanUsageMeter usage={derived.planUsage} />
+        )}
         {usage && (
-          <Tooltip content="Tokens used by oIDE agents today (cache included). Open Usage for charts and stats." placement="top-end">
+          <Tooltip content="Tokens used by oIDE agents today (cache included). Open Usage for charts and stats." placement="top-end" portal>
             <button type="button" onClick={() => navigate('usage', {})} className="h-[22px] flex items-center gap-1.5 px-2 border-0 rounded-[5px] bg-transparent text-ink-3 text-[11.5px] hover:bg-selected hover:text-ink focus-visible:bg-selected">
               Tokens today <span className="text-ink font-mono text-[11px]">{formatTokens(usage.tokensToday)}</span>
             </button>
           </Tooltip>
         )}
         {limited && !perAccount && (
-          <Tooltip content={`Rate limit resets ${formatResetTime(resetAt)}. Agents wait, they do not retry in a loop.`} placement="top-end">
+          <Tooltip content={`Rate limit resets ${formatResetTime(resetAt)}. Agents wait, they do not retry in a loop.`} placement="top-end" portal>
             <button type="button" className="h-[22px] flex items-center gap-1.5 px-2 border-0 rounded-[5px] bg-transparent text-warn text-[11.5px] hover:bg-selected focus-visible:bg-selected">
               <StatusDot color="var(--color-warn)" size={6} />
               Rate limited · resets {formatResetTime(resetAt)}

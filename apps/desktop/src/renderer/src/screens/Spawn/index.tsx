@@ -30,6 +30,7 @@ import {
   MODE_OPTIONS,
   PRESET_HINTS,
   accountOptions,
+  accountResetHint,
   STRATEGY_OPTIONS,
   WORK_IN_OPTIONS,
   applyVersions,
@@ -370,7 +371,7 @@ export default function SpawnScreen() {
                 onChange={(e) => update({ account: e.target.value as SpawnForm['account'] })}
                 options={accountOptions(settings.accounts, accountUsage)}
                 error={errors.account}
-                hint="The agent keeps this Claude Code account for its whole life."
+                hint={[accountResetHint(accountUsage, form.account), 'The agent keeps this Claude Code account for its whole life.'].filter(Boolean).join('. ')}
               />
             </div>
           )}

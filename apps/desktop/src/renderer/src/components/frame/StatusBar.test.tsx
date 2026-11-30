@@ -71,6 +71,53 @@ describe('StatusBar', () => {
     expect(screen.getByRole('button', { name: 'Work: no plan usage reported yet' })).toBeTruthy();
   });
 
+  it('shows the session and the week of an account, and lists each reset time in the tooltip', () => {
+    const now = Date.now();
+    withAccounts(['Personal', 'Work'], [
+      {
+        windows: [
+          { window: 'five_hour', status: 'allowed', utilization: 0.01, resetsAt: now + 2 * HOUR, seenAt: now },
+          { window: 'seven_day', status: 'allowed', utilization: 0.3, resetsAt: now + 72 * HOUR, seenAt: now },
+          { window: 'seven_day_overage_included', status: 'allowed', utilization: 0.5, resetsAt: now + 72 * HOUR, seenAt: now },
+        ],
+      },
+      {},
+    ]);
+    render(<StatusBar />);
+    const chip = screen.getByRole('button', { name: 'Personal: Session plan usage 1%, Week plan usage 30%' });
+    expect(chip.textContent).toBe('PersonalSession1%Week30%');
+    // The tooltip is portalled out of the status bar (which clips its overflow), one line per window.
+    const tip = document.getElementById(chip.getAttribute('aria-describedby')!)!;
+    expect(tip.parentElement).toBe(document.body);
+    const lines = [...tip.children].map((l) => l.textContent);
+    expect(lines[0]).toMatch(/^Session limit: 1% · resets .+ \(in (1 h 59 min|2 h)\)$/);
+    expect(lines[1]).toMatch(/^Weekly limit: 30% · resets .+, .+ \(in (2 d 23 h|3 d)\)$/);
+    expect(lines[2]).toMatch(/^Weekly limit \(overage included\): 50% · resets /);
+    fireEvent.pointerEnter(chip.parentElement!);
+    expect(tip.className).not.toContain('hidden');
+  });
+
+  it('shows the session and week meters with one account, from the default account', () => {
+    const now = Date.now();
+    useAccounts.setState({
+      usage: [
+        {
+          accountId: 'default',
+          label: 'Default',
+          signedIn: 'yes',
+          windows: [
+            { window: 'seven_day', status: 'allowed', utilization: 0.3, resetsAt: now + 72 * HOUR, seenAt: now },
+            { window: 'five_hour', status: 'allowed', utilization: 0.42, resetsAt: now + HOUR, seenAt: now },
+          ],
+          tokensToday: 0,
+        },
+      ],
+    });
+    render(<StatusBar />);
+    const meter = screen.getByRole('button', { name: 'Session plan usage 42%, Week plan usage 30%' });
+    expect(meter.textContent).toBe('Session42%Week30%');
+  });
+
   it('marks a rate-limited account, and hides a percentage whose window already reset', () => {
     const now = Date.now();
     withAccounts(['Personal', 'Work'], [{ windows: [{ window: 'five_hour', status: 'allowed', utilization: 0.9, resetsAt: now - 1000, seenAt: now - 5 * HOUR }] }, { rateLimitedUntil: now + HOUR }]);

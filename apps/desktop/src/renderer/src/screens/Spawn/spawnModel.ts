@@ -9,7 +9,6 @@ import {
   accountKeys,
   accountLabel,
   spawnDefaultAccount,
-  tightestWindow,
   type AccountKey,
   type AccountUsage,
   type AccountsSettings,
@@ -32,7 +31,8 @@ import {
   type ToolRisk,
   type WorkIn,
 } from '@oide/protocol';
-import { windowLabel } from '../../lib/planWindows';
+import { meterWindows, pctOf, windowLabel } from '../../lib/planWindows';
+import { formatResetTime } from '../../lib/format';
 
 export type StrategyKind = ModelStrategy['kind'];
 export type SlotKey = 'lead' | 'subagents' | 'simple' | 'standard' | 'complex';
@@ -354,9 +354,20 @@ export function accountOptions(accounts: AccountsSettings, usage: readonly Accou
     const u = usage.find((x) => x.accountId === key);
     if (u?.signedIn === 'no') return { value: key, label: `${label} (not signed in)`, disabled: true };
     if (u?.rateLimitedUntil && u.rateLimitedUntil > now) return { value: key, label: `${label} · rate limited` };
-    const w = u ? tightestWindow(u.windows, now) : undefined;
-    return { value: key, label: w ? `${label} · ${windowLabel(w.window).short} ${Math.round(Math.min(1, w.utilization ?? 0) * 100)}%` : label };
+    const meters = u ? meterWindows(u.windows, now) : [];
+    return { value: key, label: [label, ...meters.map((w) => `${windowLabel(w.window).short} ${pctOf(w)}%`)].join(' · ') };
   });
+}
+
+/** "Session resets 4:00 PM · Week resets Mon 7 Dec, 9:00 AM" for the picked account; '' when unknown. */
+export function accountResetHint(usage: readonly AccountUsage[], key: AccountKey, now = Date.now()): string {
+  const u = usage.find((x) => x.accountId === key);
+  if (!u) return '';
+  if (u.rateLimitedUntil && u.rateLimitedUntil > now) return `Rate limited · resets ${formatResetTime(u.rateLimitedUntil, now)}`;
+  return meterWindows(u.windows, now)
+    .filter((w) => w.resetsAt !== undefined)
+    .map((w) => `${windowLabel(w.window).short} resets ${formatResetTime(w.resetsAt!, now)}`)
+    .join(' · ');
 }
 
 // ---------- build ----------

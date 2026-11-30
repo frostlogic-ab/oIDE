@@ -315,9 +315,12 @@ breadcrumb), `overlay` (Spawn renders as a dialog over the Wall). Right of the l
 there is an update to act on: downloaded → "Update" opens a confirm (agents stop) and calls
 `updates.install({ consent: true, from: 'header' })`; downloading → disabled "Downloading N%";
 available with Download automatically off → "Update" starts the download; a build that cannot install
-itself → "Update" opens the release page ([packaging](packaging.md#auto-update-m7)). The status bar shows a plan
-meter (`components/frame/PlanUsage.tsx`: `latestPlanUsage(agents)` + `PlanUsageMeter`) only when an
-agent's `planUsage` (the CLI's `rate_limit_event`) carries a utilization; without one it shows only the
+itself → "Update" opens the release page ([packaging](packaging.md#auto-update-m7)). The status bar shows the
+Session and Week plan meters of the account (`AccountChip` in `components/frame/AccountsUsage.tsx`, from
+main's per-account windows, see [claude-accounts](claude-accounts.md)); hovering lists each window with its
+reset time and countdown. Before main has a window it falls back to a single meter
+(`components/frame/PlanUsage.tsx`: `latestPlanUsage(agents)` + `PlanUsageMeter`) when an agent's
+`planUsage` (the CLI's `rate_limit_event`) carries a utilization; without one it shows only the
 reset time, never a guessed percentage ("Context ring and plan usage" in the
 [build brief](../raw/build-brief.md); [ADR 0007](../../adr/0007-plan-usage-meters-from-rate-limit-events.md)).
 **Do not disturb** (`components/frame/NotificationsMenu.tsx`, the status bar bell): Pause notifications for 1 hour,

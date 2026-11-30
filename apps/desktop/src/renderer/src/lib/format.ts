@@ -26,6 +26,22 @@ export function formatResetTime(ts: number, now = Date.now()): string {
   return soon ? time : `${d.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })}, ${time}`;
 }
 
+/** "in 45 min", "in 2 h 10 min", "in 3 d 4 h": how long until a plan window resets. */
+export function formatResetIn(ts: number, now = Date.now()): string {
+  const m = Math.max(0, Math.ceil((ts - now) / 60_000));
+  if (m < 1) return 'in under a minute';
+  if (m < 60) return `in ${m} min`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return m % 60 ? `in ${h} h ${m % 60} min` : `in ${h} h`;
+  const d = Math.floor(h / 24);
+  return h % 24 ? `in ${d} d ${h % 24} h` : `in ${d} d`;
+}
+
+/** "4:00 PM (in 2 h 10 min)": the reset time with how far away it is. */
+export function formatResetWhen(ts: number, now = Date.now()): string {
+  return `${formatResetTime(ts, now)} (${formatResetIn(ts, now)})`;
+}
+
 export function plural(n: number, one: string, many = `${one}s`): string {
   return `${n} ${n === 1 ? one : many}`;
 }
