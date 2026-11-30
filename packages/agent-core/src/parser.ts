@@ -107,9 +107,16 @@ const RawRateLimit = z.looseObject({
     resetsAt: z.number().optional(),
     rateLimitType: z.string().optional(),
     utilization: z.number().optional(),
-    unifiedWindows: z.record(z.string(), z.looseObject({ utilization: z.number().optional() })).optional(),
+    unifiedWindows: z
+      .record(z.string(), z.looseObject({ utilization: z.number().optional(), resetsAt: z.number().optional(), status: z.string().optional() }))
+      .optional(),
   }),
 });
+
+/** Plan window names oIDE keeps (`five_hour`, `seven_day`, `seven_day_opus`…); anything else is dropped. */
+const WINDOW_NAME = /^[a-z0-9_]{1,64}$/i;
+/** At most this many extra windows per event, so a malformed line cannot flood the event log. */
+const MAX_UNIFIED_WINDOWS = 8;
 
 const RawTask = z.looseObject({
   type: z.literal('system'),
@@ -473,17 +480,35 @@ function parseObject(json: unknown, log?: ParserLogger): Omit<ParsedLine, 'json'
       if (!r.success) return unknown(r.error.message);
       const info = r.data.rate_limit_info;
       const window = info.rateLimitType;
+      const seconds = (t: number | undefined) => (t !== undefined && Number.isFinite(t) ? t * 1000 : undefined);
       const utilization = info.utilization ?? (window ? info.unifiedWindows?.[window]?.utilization : undefined);
-      const resetsAt = info.resetsAt !== undefined ? info.resetsAt * 1000 : undefined;
-      const events: AgentEventDraft[] = [
-        {
+      const resetsAt = seconds(info.resetsAt);
+      const events: AgentEventDraft[] = [];
+      // The CLI names one window (`rateLimitType`) but reports every window it knows in
+      // `unifiedWindows` (the session and the week, each with its own reset). One plan-usage per
+      // window; the named one last, so an agent's `planUsage` stays the window the CLI picked.
+      const others = Object.entries(info.unifiedWindows ?? {})
+        .filter(([name]) => name !== window && WINDOW_NAME.test(name))
+        .slice(0, MAX_UNIFIED_WINDOWS);
+      for (const [name, w] of others) {
+        const at = seconds(w.resetsAt);
+        events.push({
+          type: 'plan-usage',
+          status: w.status ?? 'unknown',
+          window: name,
+          ...(w.utilization !== undefined ? { utilization: w.utilization } : {}),
+          ...(at !== undefined ? { resetsAt: at } : {}),
+        });
+      }
+      if (window || !others.length) {
+        events.push({
           type: 'plan-usage',
           status: info.status,
           ...(window ? { window } : {}),
           ...(utilization !== undefined ? { utilization } : {}),
           ...(resetsAt !== undefined ? { resetsAt } : {}),
-        },
-      ];
+        });
+      }
       if (info.status === 'rejected') {
         events.push({ type: 'rate-limit', message: `Plan limit reached${window ? ` (${window})` : ''}`, ...(resetsAt !== undefined ? { resetAt: resetsAt } : {}) });
       }

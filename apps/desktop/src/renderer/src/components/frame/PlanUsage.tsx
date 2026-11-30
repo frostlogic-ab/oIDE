@@ -1,6 +1,6 @@
 import type { AgentSummary } from '@oide/protocol';
 import { Tooltip } from '@oide/ui';
-import { formatResetTime } from '../../lib/format';
+import { formatResetTime, formatResetWhen } from '../../lib/format';
 import { windowLabel } from '../../lib/planWindows';
 
 export { windowLabel };
@@ -21,12 +21,12 @@ export function latestPlanUsage(agents: readonly AgentSummary[]): PlanUsage | un
  */
 export function PlanUsageMeter({ usage, now = Date.now() }: { usage: PlanUsage; now?: number }) {
   const label = windowLabel(usage.window);
-  const reset = usage.resetsAt && usage.resetsAt > now ? `${label.long} resets ${formatResetTime(usage.resetsAt, now)}` : `${label.long} reported by the Claude Code CLI`;
+  const reset = usage.resetsAt && usage.resetsAt > now ? `${label.long} resets ${formatResetWhen(usage.resetsAt, now)}` : `${label.long} reported by the Claude Code CLI`;
   const btn = 'h-[22px] flex items-center gap-1.5 px-2 border-0 rounded-[5px] bg-transparent text-ink-3 text-[11.5px] hover:bg-selected hover:text-ink focus-visible:bg-selected';
   if (typeof usage.utilization !== 'number') {
     if (!usage.resetsAt || usage.resetsAt <= now) return null;
     return (
-      <Tooltip content={reset} placement="top-end">
+      <Tooltip content={reset} placement="top-end" portal>
         <button type="button" className={btn}>
           {label.short} resets <span className="text-ink">{formatResetTime(usage.resetsAt, now)}</span>
         </button>
@@ -35,7 +35,7 @@ export function PlanUsageMeter({ usage, now = Date.now() }: { usage: PlanUsage; 
   }
   const pct = Math.round(Math.min(1, Math.max(0, usage.utilization)) * 100);
   return (
-    <Tooltip content={reset} placement="top-end">
+    <Tooltip content={reset} placement="top-end" portal>
       <button type="button" className={btn} aria-label={`${label.short} plan usage ${pct}%`}>
         {label.short}
         <span aria-hidden="true" className="w-16 h-[5px] rounded-[3px] bg-line-2 inline-block overflow-hidden">

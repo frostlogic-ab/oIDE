@@ -52,6 +52,10 @@ account's sign-in still also updates `CliInfo.signedIn` (the status bar's "Sign 
 CLI"). Agents on extra accounts no longer change it.
 
 Numbers come only from the CLI's `rate_limit_event` ([ADR 0007](../../adr/0007-plan-usage-meters-from-rate-limit-events.md)).
+Each event names one window (`rateLimitType`) but carries every window the CLI knows in
+`unifiedWindows` (`five_hour` and `seven_day`, sometimes `seven_day_overage_included` or a per-model
+week), each with its own utilization, reset time and status. The parser turns each into its own
+`plan-usage` event, so an account keeps the session and the week side by side.
 An account with no agent running keeps its last values, shown with their age, and a window whose
 reset time has passed is hidden (`liveWindows`). oIDE has no other source: no API call, no probe prompt.
 
@@ -63,13 +67,23 @@ reset time has passed is hidden (`liveWindows`). oIDE has no other source: no AP
   "+ Add account" asks for a name, then opens the sign-in dialog.
 - **Spawn** ([screen-spawn](screen-spawn.md)): an **Account** select below Project and Work in. It
   shows only with two or more accounts and not when the lead is a custom model. Options read
-  `Work · Session 42%`, `Client (not signed in)` (disabled) or `Personal · rate limited`
-  (`accountOptions` in `spawnModel.ts`). The first pick is `spawnDefault` while it exists.
+  `Work · Session 42% · Week 30%`, `Client (not signed in)` (disabled) or `Personal · rate limited`
+  (`accountOptions` in `spawnModel.ts`). The hint below it gives the picked account's reset times
+  ("Session resets 16:00 · Week resets Mon 7 Dec, 09:00", `accountResetHint`). The first pick is
+  `spawnDefault` while it exists.
 - **Status bar** (`components/frame/AccountsUsage.tsx`):
-  - One account: unchanged, the single plan meter and the rate-limit notice.
-  - Two accounts: a chip each, with the label, a meter of the window closest to its limit and the
-    percentage. A rate-limited account shows an amber "resets 14:00". An account with no data
-    shows "—". The tooltip lists every live window with its age, and tokens today.
+  - One account: the default account's Session and Week meters (`AccountChip` with `label={false}`,
+    clicking opens Usage), and the status bar's own rate-limit notice. Before main has any window it
+    falls back to the newest agent `planUsage` (`PlanUsageMeter`).
+  - Two accounts: a chip each, with the label and a Session and a Week meter with their
+    percentages (`meterWindows` in `lib/planWindows.ts`: session and week when reported, plus a
+    per-model or overage week when it is closer to its limit than both, else the window closest
+    to its limit). A rate-limited account shows an amber "resets 14:00". An account
+    with no data shows "—".
+  - Hovering (or focusing) a meter lists every live window with its percentage and reset time,
+    clock and countdown ("Weekly limit: 30% · resets Mon 7 Dec, 09:00 (in 6 d 18 h)"), when it was
+    seen, and tokens today. Status-bar tooltips are portalled: the bar clips its overflow, so a
+    plain CSS tooltip above it would never show.
   - Three or more: one **Accounts** button showing the closest account to a limit, which opens a
     popover with a row per account (windows, reset times, tokens today, sign-in) and "Manage accounts".
 
