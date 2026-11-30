@@ -202,6 +202,12 @@ export function trackShortcutsOverlay(via: 'key' | 'command'): void {
   send({ type: 'event', name: 'shortcuts_overlay_opened', props: { via } });
 }
 
+/** Spawn › Minimize, and the status bar dock tab: restore or discard. Never the goal. */
+export function trackSpawnDock(action: 'minimize' | 'restore' | 'discard'): void {
+  if (!usageOn()) return;
+  send({ type: 'event', name: 'spawn_dock_used', props: { action } });
+}
+
 // ----------------------------------------------------------------------------- vitals
 
 interface Visit {

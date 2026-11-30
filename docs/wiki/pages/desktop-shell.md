@@ -315,9 +315,12 @@ breadcrumb), `overlay` (Spawn renders as a dialog over the Wall). Right of the l
 there is an update to act on: downloaded → "Update" opens a confirm (agents stop) and calls
 `updates.install({ consent: true, from: 'header' })`; downloading → disabled "Downloading N%";
 available with Download automatically off → "Update" starts the download; a build that cannot install
-itself → "Update" opens the release page ([packaging](packaging.md#auto-update-m7)). The status bar shows a plan
-meter (`components/frame/PlanUsage.tsx`: `latestPlanUsage(agents)` + `PlanUsageMeter`) only when an
-agent's `planUsage` (the CLI's `rate_limit_event`) carries a utilization; without one it shows only the
+itself → "Update" opens the release page ([packaging](packaging.md#auto-update-m7)). The status bar shows the
+Session and Week plan meters of the account (`AccountChip` in `components/frame/AccountsUsage.tsx`, from
+main's per-account windows, see [claude-accounts](claude-accounts.md)); hovering lists each window with its
+reset time and countdown. Before main has a window it falls back to a single meter
+(`components/frame/PlanUsage.tsx`: `latestPlanUsage(agents)` + `PlanUsageMeter`) when an agent's
+`planUsage` (the CLI's `rate_limit_event`) carries a utilization; without one it shows only the
 reset time, never a guessed percentage ("Context ring and plan usage" in the
 [build brief](../raw/build-brief.md); [ADR 0007](../../adr/0007-plan-usage-meters-from-rate-limit-events.md)).
 **Do not disturb** (`components/frame/NotificationsMenu.tsx`, the status bar bell): Pause notifications for 1 hour,
@@ -332,7 +335,7 @@ shortcuts", opens a dialog with every keymap action grouped by scope (the curren
 user's rebinds applied and marked "changed", a filter, and Edit in Settings (Settings › Keyboard shortcuts). Modal
 keymap scope; Esc closes and restores focus. The macOS menu's Keyboard Shortcuts item still opens Settings.
 
-The CLI status in the status bar ("Claude Code CLI not found", or untested version) is a button that opens Settings › Claude Code. It also shows tokens today and the rate-limit reset time. Sessions, worktrees, active subagents and open projects are counted from the live stores (`countAgents`, the same as the header), never from `usage.summary`, so the two never disagree; the reset time is time-only when under 24h away, and the counts text truncates first at 1100px.
+The CLI status in the status bar ("Claude Code CLI not found", or untested version) is a button that opens Settings › Claude Code. It also shows tokens today and the rate-limit reset time. Sessions, worktrees, active subagents and open projects are counted from the live stores (`countAgents`, the same as the header), never from `usage.summary`, so the two never disagree; the reset time is time-only when under 24h away, and the counts text truncates first at 1100px. A minimized Spawn dialog docks as a tab after the CLI status ([screen-spawn](screen-spawn.md#keeping-what-the-user-typed)).
 
 Extension UI lives in `src/extensions/` ([extensions](extensions.md#ui-contributions)): the
 `extension` screen (`screens/Extension`, params `{ extension, panelId }`) shows a full-screen panel;
