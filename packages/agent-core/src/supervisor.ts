@@ -431,7 +431,11 @@ export class Supervisor {
       // A process that is no longer alive but still exiting (an ACP session that could not start): let its
       // exit land first, so it cannot overwrite this launch's status or deny this launch's prompts.
       const old = rec.handle;
-      if (old && !old.alive) await Promise.race([old.exited, new Promise((r) => setTimeout(r, 5000).unref())]);
+      if (old && !old.alive) {
+        await Promise.race([old.exited, new Promise((r) => setTimeout(r, 5000).unref())]);
+        // Stopped, archived or removed while it waited: leave the status to that.
+        if (this.launchAbandoned(rec, token)) return;
+      }
       this.emitDraft(rec, { type: 'status', status: 'starting', ...(resume ? { detail: 'resume' } : {}) });
       const settings = await this.deps.settings.get();
       const cli = await this.cliFor(rec.spec);
