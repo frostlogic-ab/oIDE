@@ -290,15 +290,18 @@ describe('AcpDriver: quota, subagents and turns agy starts itself (replayed real
     expect(r.events.some((e) => e.type === 'subagent-task')).toBe(true);
     const results = () => r.events.filter((e) => e.type === 'result').length;
     expect(results()).toBe(1);
+    const before = r.events.length;
     r.handle.send({ kind: 'text', text: 'Carry on' });
-    // The woken turn ends at once (agy's quota notice: rate-limited), then the user's own turn runs.
-    for (let i = 0; i < 100 && results() < 3; i++) await new Promise((res) => setTimeout(res, 20));
-    const all = r.events.filter((e) => e.type === 'result');
-    expect(all).toHaveLength(3);
-    expect(all[1]).toMatchObject({ apiErrorStatus: 429 });
+    // The user's message takes the woken turn over: no result for it (the supervisor has already marked the
+    // user's turn running, so a result would settle that turn), only the user's own turn's result.
+    for (let i = 0; i < 100 && results() < 2; i++) await new Promise((res) => setTimeout(res, 20));
+    await new Promise((res) => setTimeout(res, 100));
+    const after = r.events.slice(before);
+    expect(after.filter((e) => e.type === 'result')).toHaveLength(1);
+    expect(after.some((e) => e.type === 'rate-limit')).toBe(false);
+    expect(results()).toBe(2);
     const userText = sent(r.log).filter((m) => m.method === 'session/prompt').map((m) => (m.params!.prompt as { text: string }[])[0]!.text);
     expect(userText).toEqual(['Do it', 'Carry on']);
-    expect(r.events.indexOf(all[1]!)).toBeLessThan(r.events.findIndex((e, i) => i > r.events.indexOf(all[1]!) && e.type === 'result'));
   });
 
   it('an update that is not work (session_info_update after the turn) starts no turn', async () => {

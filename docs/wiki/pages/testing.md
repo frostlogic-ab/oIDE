@@ -113,7 +113,8 @@ scenarios:
   `session/load` of a session an oIDE agent ran (`--scrub <raw> <name>`): three `invoke_subagent` calls and the
   notices. `wake` is assembled by `record.mjs --assemble-wake` from `quota` and `load-subagents` in the order oIDE
   received that agent's turn live (the notices agy sent after the prompt's response, with no prompt open); nothing
-  in it is written by hand.
+  in it is written by hand, but the position of the prompt's response comes from oIDE's stored events, not a raw
+  capture. Provisional: replace it with a raw recording of a live wake once quota allows.
 - `bin/agy-replay.mjs` (`.cmd` shim) stands in for agy: `--version`, `models`, `acp`. It replays one recording,
   driven by the client: recorded client requests are awaited by method (ids mapped), agent messages are sent as
   recorded, permission requests wait for the client's answer, and recorded oIDE MCP tool calls are made for real

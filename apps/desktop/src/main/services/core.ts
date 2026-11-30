@@ -4,7 +4,7 @@ import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { AGY_DEFAULT_MODEL, type AgentDriver, type detectAntigravity } from '@oide/agent-core';
 import { Git, WorktreeManager, commit as gitCommit, isInside, resolveTool, samePath, setRepoTrustResolver, status as gitStatus, type GhCli } from '@oide/git';
 import { OideMcpServer, type ArtifactsBackend as McpArtifactsBackend } from '@oide/mcp-server';
-import { boardOpsArea, countBucket, parseBoard, resolveModel, serializeBoard, type AgentArtifactFileInput, type ArtifactMeta, type BoardOp, type AgentProvider, type ModelStrategy, type PermissionMode } from '@oide/protocol';
+import { boardOpsArea, countBucket, parseBoard, providerOf, resolveModel, serializeBoard, type AgentArtifactFileInput, type ArtifactMeta, type BoardOp, type AgentProvider, type ModelStrategy, type PermissionMode } from '@oide/protocol';
 import { ArtifactStore, SqliteSecretStore, openStore, type Store } from '@oide/store';
 import type { MainContext } from '../context.js';
 import { CleanupQueue, CleanupScheduler, folderName } from '../reliability/cleanup-queue.js';
@@ -639,6 +639,9 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   await artifacts.rescan(list.map((p) => ({ id: p.id, path: p.path }))).catch((err) => ctx.log.warn('artifact rescan failed', err));
   await extensions.start().catch((err) => ctx.log.error('extensions failed to start', err));
   await agents.restore();
+  // agy's used-up quota outlives a restart on the agents that wait for it (ADR 0030); the next turn that goes through clears it.
+  const agyResets = agents.list().flatMap((a) => (providerOf(a) === 'antigravity' && a.status === 'rate-limited' && a.rateLimitResetAt && a.rateLimitResetAt > Date.now() ? [a.rateLimitResetAt] : []));
+  if (agyResets.length) agy.noteRateLimit(Math.max(...agyResets));
   // After restore: retrievals whose agent is gone or ended fail; the rest keep going.
   await retrieval.recover().catch((err) => ctx.log.warn('artifact retrieval recovery failed', err));
   await git.sweepMerged().catch(() => undefined);

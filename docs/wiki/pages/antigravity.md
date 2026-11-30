@@ -112,19 +112,25 @@ Bypass is a launch flag, so switching into or out of it restarts the session.
 
 **Turns agy starts itself.** agy wakes the lead when its background subagents report back, outside any
 `session/prompt` (seen live on 1.5.20: message chunks after the prompt's response), and sends nothing to mark where
-such a turn ends. Work updates (message and thought chunks, tool calls, plans) with no prompt running start one;
-the driver ends it once agy has been quiet for `BACKGROUND_SETTLE_MS` (5 s) with no tool call or permission prompt
-open, emitting its text and a `result` like a prompt's turn. A message from the user ends it first; Stop cancels
-it (`session/cancel`). Bookkeeping updates (`usage_update`, `session_info_update`) start nothing.
+such a turn ends. Work (message and thought chunks, plans, tool calls not yet finished: `AcpTranslator.isWork`) or
+a permission request with no prompt running starts one; the driver ends it once agy has been quiet for
+`BACKGROUND_SETTLE_MS` (5 s) with no tool call or permission prompt open, emitting its text and a `result` like a
+prompt's turn. A message from the user takes it over without a result (`closeTurn`): the supervisor has already
+marked the user's turn running, and a late result would settle it. Stop cancels it (`session/cancel`, result
+`cancelled`); for 2 s after, what agy still sends for it starts no new turn and its permission requests are
+answered `cancelled`. Bookkeeping updates (`usage_update`, `session_info_update`) and late updates of finished tool
+calls start nothing. What a replayed session (`session/load`) left open is closed when the session is ready.
 
 **Quota.** When the plan's quota is used up agy answers with an ordinary message chunk and `stopReason: end_turn`,
 not an error (recorded: `real-quota.jsonl`):
 `⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 165h17m45s.`
-`agyQuotaNotice` reads that line (its leading "⚠ " sets it apart from the model's prose) and the reset time; the
+`agyQuotaNotice` reads that line and the reset time ("165h17m45s", "1h 5m"). It counts only when it starts with
+"⚠ " and ends the text (agy puts it last), so a model quoting it mid-reply does not trip it; the
 translator drops it from the agent's text and ends the turn with `rate-limit {resetAt}` and a `result` with
 `apiErrorStatus` 429, so the agent is rate-limited, never "has a question". oIDE never retries: the user resumes
 the agent once the quota is back. Main keeps the reset time on agy's status (`CliInfo.rateLimitedUntil`, cleared by
-the next turn that goes through) for the status bar and Settings › Antigravity. agy reports no usage meters over
+the next turn that goes through, and at start seeded from Antigravity agents still rate-limited) for the status bar
+and Settings › Antigravity, which show only that. agy reports no usage meters over
 ACP (no Session / Week percentages like Claude Code's `rate_limit_event`), only the plan's name and this notice.
 
 **Errors.** A failure while the session starts is an `error{code:'spawn'}` (the agent shows as errored). A failed turn ends with a `result` carrying `apiErrorStatus` 500 (429 for quota).
@@ -178,8 +184,10 @@ agy delegates with `invoke_subagent {Prompt, Role, TypeName}` (recorded from an 
 its steps are not streamed over ACP and its session is not in `session/list`. oIDE's `SubagentTracker` lists it
 (name = Role, type = TypeName, task = Prompt, no tier) and shows it running after that empty result. agy wakes the
 lead when subagents report; ACP does not say which, so when a turn agy started itself begins, the driver reports
-every subagent still pending as done (`subagent-task {phase: notification, status: completed}`). A process exit
-stops any still running. The Subagents panel therefore shows Antigravity subagents with their task and status, but
+every subagent still pending as done (`subagent-task {phase: notification, status: completed}`): "done" means agy
+took their reports, which may have failed (on a used-up quota, for one). A wake while a prompt of the user runs
+cannot be told apart from that turn, so its subagents stay running until the next wake or the process exits, which
+stops any still running. An agy TypeName never takes the tier of an oIDE subagent of the same name. The Subagents panel therefore shows Antigravity subagents with their task and status, but
 no transcript or report.
 
 ## Permissions

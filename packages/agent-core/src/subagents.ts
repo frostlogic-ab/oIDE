@@ -77,7 +77,8 @@ export class SubagentTracker {
         // agy's invoke_subagent names them Role, TypeName and Prompt.
         const input = { subagent_type: raw.subagent_type ?? raw.TypeName, description: raw.description ?? raw.Role, prompt: raw.prompt ?? raw.Prompt, model: raw.model };
         const subagentType = typeof input.subagent_type === 'string' ? input.subagent_type : undefined;
-        const tier = subagentType ? this.tiers[subagentType] : undefined;
+        // An agy TypeName (`research`) never takes the tier of an oIDE-defined subagent of the same name.
+        const tier = subagentType && !BACKGROUND_TOOLS.has(e.name) ? this.tiers[subagentType] : undefined;
         const name = typeof input.description === 'string' && input.description ? input.description : (subagentType ?? 'Subagent');
         const info: SubagentInfo = {
           id: e.toolUseId,

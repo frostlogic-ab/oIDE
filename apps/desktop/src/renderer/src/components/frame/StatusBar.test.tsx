@@ -11,7 +11,7 @@ import { useCli } from '../../stores/cli';
 import { useProjects } from '../../stores/projects';
 import { useRouter } from '../../stores/router';
 import { useAgy } from '../../stores/agy';
-import { StatusBar, agyQuotaUntil } from './StatusBar';
+import { StatusBar } from './StatusBar';
 
 const invoke = vi.fn(async (command: string, input: unknown): Promise<unknown> => {
   if (command !== 'settings.update') return null;
@@ -246,31 +246,24 @@ describe('StatusBar: Antigravity (ADR 0030)', () => {
     const { unmount } = render(<StatusBar />);
     expect(screen.getByRole('button', { name: /^Antigravity quota used up · resets in 6 d/ })).toBeTruthy();
     unmount();
-    // After a restart main has not heard from agy yet; the agent's own summary still says so.
-    useAgy.setState({ info: agyInfo(), detected: true });
+    // An Antigravity agent waiting on the quota is not Claude Code's plan limit: the generic notice stays off.
+    useCli.setState({ usage: { sessions: 1, worktrees: 1, subagentsActive: 0, projectsOpen: 1, tokensToday: 0 } });
     const a = Object.values(useAgents.getState().byId)[0]!;
     useAgents.setState({ byId: { ...useAgents.getState().byId, [a.id]: { ...a, provider: 'antigravity', status: 'rate-limited', rateLimitResetAt: Date.now() + 2 * 3_600_000 } } });
     render(<StatusBar />);
-    expect(screen.getByRole('button', { name: /^Antigravity quota used up · resets in 2 h/ })).toBeTruthy();
-    // Not Claude Code's plan limit: the generic "Rate limited" notice stays off.
     expect(screen.queryByRole('button', { name: /^Rate limited/ })).toBeNull();
   });
 
-  it('a quota that already reset shows connected again', () => {
+  it('follows main only: a quota that reset, or that a turn cleared, shows connected again', () => {
     useAgy.setState({ info: agyInfo({ rateLimitedUntil: Date.now() - 1000 }), detected: true });
+    const { unmount } = render(<StatusBar />);
+    expect(screen.getByRole('button', { name: 'Antigravity CLI connected' })).toBeTruthy();
+    unmount();
+    // An agent still marked rate-limited does not keep the chip amber once main cleared the quota.
+    const a = Object.values(useAgents.getState().byId)[0]!;
+    useAgents.setState({ byId: { ...useAgents.getState().byId, [a.id]: { ...a, provider: 'antigravity', status: 'rate-limited', rateLimitResetAt: Date.now() + 3_600_000 } } });
+    useAgy.setState({ info: agyInfo(), detected: true });
     render(<StatusBar />);
     expect(screen.getByRole('button', { name: 'Antigravity CLI connected' })).toBeTruthy();
-  });
-
-  it('agyQuotaUntil takes only Antigravity agents that wait on the quota', () => {
-    const base = Object.values(useAgents.getState().byId)[0]!;
-    expect(
-      agyQuotaUntil([
-        { ...base, provider: 'antigravity', status: 'rate-limited', rateLimitResetAt: 5 },
-        { ...base, provider: 'antigravity', status: 'running', rateLimitResetAt: 50 },
-        { ...base, status: 'rate-limited', rateLimitResetAt: 500 },
-      ]),
-    ).toBe(5);
-    expect(agyQuotaUntil([])).toBeUndefined();
   });
 });

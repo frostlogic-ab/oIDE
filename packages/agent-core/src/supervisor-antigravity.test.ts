@@ -213,12 +213,28 @@ describe('Antigravity subagents and quota (real-wake.jsonl: an oIDE agent’s li
     expect(done.status).toBe('rate-limited');
     expect(done.subagents.map((x) => x.name)).toEqual(['Desktop Main Security Auditor', expect.any(String), expect.any(String)]);
     expect(done.subagents[0]).toMatchObject({ subagentType: 'research', task: expect.stringMatching(/^Audit /) });
-    // "Resets in 165h24m18s" (the live notice), from when oIDE read it.
-    const ms = ((165 * 60 + 24) * 60 + 18) * 1000;
+    // The woken turn's notice, "Resets in 165h23m54s" (the live one), from when oIDE read it.
+    const ms = ((165 * 60 + 23) * 60 + 54) * 1000;
     expect(done.rateLimitResetAt).toBeGreaterThanOrEqual(before + ms);
     expect(done.rateLimitResetAt).toBeLessThanOrEqual(Date.now() + ms);
     expect(done.activity.at(-1)).not.toBe('Writing…');
     expect(done.lastMessage).toMatch(/^I am auditing the codebase/);
     expect(done.lastMessage).not.toMatch(/quota/);
+  }, 30_000);
+
+  it('a reply during a turn agy started itself: the reply’s own turn settles the agent, not the woken turn', async () => {
+    const h = await harness({ fixture: 'wake' });
+    const [a] = await h.sup.spawn(spec());
+    // agy woke the lead (its subagents reported): the woken turn runs until 5 s of quiet.
+    await waitFor(() => h.get(a!.id).subagents.length === 3 && h.get(a!.id).subagents.every((x) => x.status === 'done'), 15_000, 'agy woke the lead');
+    expect(h.events.filter((e) => e.type === 'result')).toHaveLength(1);
+    await h.sup.send(a!.id, { kind: 'text', text: 'Carry on' });
+    const from = h.events.findIndex((e) => e.type === 'user-text' && e.text === 'Carry on');
+    // The replay answers the unrecorded prompt with an empty result: a turn that went through.
+    const settledAgain = await waitFor(() => h.events.slice(from).some((e) => e.type === 'result') && !['running', 'starting'].includes(h.get(a!.id).status) && h.get(a!.id), 15_000, 'the reply’s turn');
+    const after = h.events.slice(from);
+    // Only the reply's own result after the reply: the woken turn ended without one.
+    expect(after.filter((e) => e.type === 'result')).toEqual([expect.objectContaining({ subtype: 'success', isError: false })]);
+    expect(settledAgain.status).toBe('has-question');
   }, 30_000);
 });

@@ -94,14 +94,21 @@ export function acpToolInput(t: Pick<AcpToolCall, 'rawInput' | 'args'>): unknown
  * agy's own notice when the plan's quota is used up. agy 1.5.20 sends it as an ordinary message chunk
  * and ends the turn with `end_turn`, not as an error (recorded: real-quota.jsonl):
  * `\n⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 165h17m45s.\n`
- * The leading "⚠ " sets it apart from the model's own prose.
+ * The leading "⚠ " sets it apart from the model's own prose, and agy puts it last: it counts only when
+ * nothing but whitespace (or more notices) follows it, so a model quoting it mid-text does not trip it.
  */
-const QUOTA_LINE = /(?:^|\n)⚠ ([^\n]*\bquota reached\b[^\n]*)/i;
-const RESETS_IN = /\bResets in (?:(\d{1,6})d)?(?:(\d{1,6})h)?(?:(\d{1,6})m)?(?:(\d{1,6})s)?/i;
+const QUOTA_LINE = /(?:^|\n)⚠ ([^\n]*\bquota reached\b[^\n]*)/gi;
+const RESETS_IN = /\bResets in (?:(\d{1,6}) ?d ?)?(?:(\d{1,6}) ?h ?)?(?:(\d{1,6}) ?m ?)?(?:(\d{1,6}) ?s)?/i;
 
-/** The quota notice in agy's text, with the time until the quota resets when agy says it. */
+/** The last quota notice in `text` when nothing but whitespace follows it. */
+function trailingNotice(text: string): RegExpExecArray | undefined {
+  const m = [...text.matchAll(QUOTA_LINE)].at(-1);
+  return m && text.slice(m.index + m[0].length).trim() === '' ? (m as RegExpExecArray) : undefined;
+}
+
+/** The quota notice ending agy's text, with the time until the quota resets when agy says it. */
 export function agyQuotaNotice(text: string): { message: string; resetInMs?: number } | undefined {
-  const m = QUOTA_LINE.exec(text);
+  const m = trailingNotice(text);
   if (!m) return undefined;
   const message = m[1]!.trim();
   const r = RESETS_IN.exec(message);
@@ -110,9 +117,11 @@ export function agyQuotaNotice(text: string): { message: string; resetInMs?: num
   return { message, resetInMs: (((n(1) * 24 + n(2)) * 60 + n(3)) * 60 + n(4)) * 1000 };
 }
 
-/** `text` without agy's quota notice line (oIDE shows a rate-limit row for it instead). */
+/** `text` without the quota notices that end it (oIDE shows a rate-limit row for them instead). */
 export function withoutQuotaNotice(text: string): string {
-  return text.replace(new RegExp(QUOTA_LINE.source, 'gi'), '');
+  let out = text;
+  for (let m = trailingNotice(out); m; m = trailingNotice(out)) out = out.slice(0, m.index);
+  return out;
 }
 
 export interface TranslatorLog {
@@ -139,6 +148,40 @@ export class AcpTranslator {
   /** True while a tool call of this turn is still running (a turn agy started itself is not over then). */
   hasOpenTools(): boolean {
     return this.openTools.size > 0;
+  }
+
+  /**
+   * True when an update is the agent at work: text, thoughts, a plan, or a tool call that has not
+   * finished. Bookkeeping (`usage_update`, `session_info_update`…) and a late update for a tool call
+   * that already finished are not.
+   */
+  isWork(params: unknown): boolean {
+    const u = (params as { update?: { sessionUpdate?: unknown; toolCallId?: unknown; content?: { text?: unknown } } } | undefined)?.update;
+    switch (u?.sessionUpdate) {
+      case 'agent_message_chunk':
+      case 'agent_thought_chunk':
+        return typeof u.content?.text === 'string' && u.content.text !== '';
+      case 'plan':
+        return true;
+      case 'tool_call':
+      case 'tool_call_update':
+        return !(typeof u.toolCallId === 'string' && this.tools.get(u.toolCallId)?.done);
+      default:
+        return false;
+    }
+  }
+
+  /**
+   * End a turn without a result: what was said so far (the quota notice left out), and nothing of it
+   * carries into the next turn. For a turn agy started itself that the user's message takes over, and
+   * for what a replayed session left behind.
+   */
+  closeTurn(): AgentEventDraft[] {
+    const out = this.flush();
+    this.openTools.clear();
+    this.quota = undefined;
+    this.turnText = '';
+    return out;
   }
 
   /** One `session/update` notification's params. */

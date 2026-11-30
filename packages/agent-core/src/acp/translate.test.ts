@@ -128,6 +128,7 @@ describe('agy quota notice (real-quota.jsonl, real-load-subagents.jsonl)', () =>
     expect(agyQuotaNotice(NOTICE)).toEqual({ message: 'Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 165h17m45s.', resetInMs: RESET_MS });
     expect(agyQuotaNotice('⚠ Individual quota reached. Resets in 2m.')?.resetInMs).toBe(120_000);
     expect(agyQuotaNotice('⚠ Individual quota reached. Resets in 1d2h.')?.resetInMs).toBe(26 * 3_600_000);
+    expect(agyQuotaNotice('⚠ Individual quota reached. Resets in 1h 5m.')?.resetInMs).toBe(65 * 60_000);
     // No reset time said: the notice still counts, without a time.
     expect(agyQuotaNotice('⚠ Team quota reached.')).toEqual({ message: 'Team quota reached.' });
   });
@@ -136,11 +137,39 @@ describe('agy quota notice (real-quota.jsonl, real-load-subagents.jsonl)', () =>
     expect(agyQuotaNotice('The daily quota reached its limit in the test, so I retried.')).toBeUndefined();
     expect(agyQuotaNotice('Fixed the bug where ⚠ was shown.')).toBeUndefined();
     expect(agyQuotaNotice('')).toBeUndefined();
+    // agy puts its notice last: one the model quotes before more of its own text is not agy's.
+    expect(agyQuotaNotice(`The CLI printed:${NOTICE}so I parse that line now.`)).toBeUndefined();
   });
 
-  it("removes only the notice from the agent's text", () => {
-    expect(withoutQuotaNotice(`Waiting for the audit results.${NOTICE}`)).toBe('Waiting for the audit results.\n');
+  it("removes only the notices that end the agent's text", () => {
+    expect(withoutQuotaNotice(`Waiting for the audit results.${NOTICE}`)).toBe('Waiting for the audit results.');
     expect(withoutQuotaNotice(`${NOTICE}${NOTICE}`).trim()).toBe('');
+    const quoted = `The CLI printed:${NOTICE}so I parse that line now.`;
+    expect(withoutQuotaNotice(quoted)).toBe(quoted);
+  });
+
+  it('counts as work only text, thoughts, plans and tool calls not yet finished', () => {
+    const t = new AcpTranslator();
+    const up = (update: Record<string, unknown>) => ({ sessionId: 's', update });
+    expect(t.isWork(up({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'hi' } }))).toBe(true);
+    expect(t.isWork(up({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '' } }))).toBe(false);
+    expect(t.isWork(up({ sessionUpdate: 'usage_update', used: 1, size: 2 }))).toBe(false);
+    expect(t.isWork(up({ sessionUpdate: 'session_info_update', title: 'T' }))).toBe(false);
+    const call = up({ sessionUpdate: 'tool_call', toolCallId: 'c1', name: 'run_command', status: 'completed', rawInput: {} });
+    expect(t.isWork(call)).toBe(true);
+    t.update(call);
+    // A late update for a call that already finished is not new work.
+    expect(t.isWork(up({ sessionUpdate: 'tool_call_update', toolCallId: 'c1', status: 'failed' }))).toBe(false);
+    expect(t.isWork(up({ sessionUpdate: 'tool_call_update', toolCallId: 'c2', status: 'in_progress' }))).toBe(true);
+  });
+
+  it('closeTurn shows what was said and carries nothing into the next turn', () => {
+    const t = new AcpTranslator();
+    t.update({ sessionId: 's', update: { sessionUpdate: 'tool_call', toolCallId: 'c1', name: 'run_command', status: 'in_progress', rawInput: {} } });
+    t.update({ sessionId: 's', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: `Checking.${NOTICE}` } } });
+    expect(t.closeTurn()).toEqual([{ type: 'assistant-text', text: 'Checking.' }]);
+    expect(t.hasOpenTools()).toBe(false);
+    expect(t.endTurn({ stopReason: 'end_turn' })).toEqual([{ type: 'result', subtype: 'success', isError: false }]);
   });
 
   it('a turn agy ended with the notice is a rate limit, not a success', () => {
@@ -149,7 +178,8 @@ describe('agy quota notice (real-quota.jsonl, real-load-subagents.jsonl)', () =>
     events.push(...t.endTurn({ stopReason: 'end_turn' }));
     expect(events.filter((e) => e.type === 'assistant-text')).toEqual([]);
     const limit = events.find((e) => e.type === 'rate-limit') as Extract<AgentEventDraft, { type: 'rate-limit' }>;
-    expect(limit.resetAt).toBe(1_000 + RESET_MS);
+    // Both prompts' notices fed as one turn: the one that ends the text counts ("Resets in 165h17m44s").
+    expect(limit.resetAt).toBe(1_000 + RESET_MS - 1000);
     expect(limit.message).toMatch(/^Antigravity: Individual quota reached/);
     expect(events.at(-1)).toMatchObject({ type: 'result', subtype: 'error', isError: true, apiErrorStatus: 429 });
   });

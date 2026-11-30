@@ -61,8 +61,6 @@ export function classifyAcpError(err: JsonRpcRequestError): 'auth' | 'rate-limit
   return 'other';
 }
 
-/** Updates that mean the agent is working (not bookkeeping such as `usage_update` or `session_info_update`). */
-const WORK_UPDATES: ReadonlySet<string> = new Set(['agent_message_chunk', 'agent_thought_chunk', 'tool_call', 'tool_call_update', 'plan']);
 /**
  * agy starts turns of its own, outside any `session/prompt`, when its background subagents report
  * back (seen live on agy 1.5.20: message chunks after the prompt's response), and sends nothing to
@@ -70,6 +68,8 @@ const WORK_UPDATES: ReadonlySet<string> = new Set(['agent_message_chunk', 'agent
  * permission prompt open; more updates afterwards start another one.
  */
 export const BACKGROUND_SETTLE_MS = 5000;
+/** After a Stop of such a turn, agy's last updates for it start no new one for this long. */
+const QUIET_AFTER_CANCEL_MS = 2000;
 /** agy's subagent tool (recorded: real-load-subagents.jsonl). It returns at once; the subagent runs in the background. */
 export const AGY_SUBAGENT_TOOL = 'invoke_subagent';
 
@@ -105,6 +105,10 @@ class AcpAgentHandle implements AgentHandle {
   /** Prompts waiting for the running turn to end (ACP runs one prompt at a time). */
   private readonly prompts: AcpPromptBlock[][] = [];
   private turnRunning = false;
+  /** Numbers prompt turns, so a late callback of one never ends the next. */
+  private promptSeq = 0;
+  /** After a Stop of a turn agy started itself, what it still sends until then starts no new turn. */
+  private quietUntil = 0;
   private cancelled = false;
   /** Interrupted (Pause, Stop turn) while no turn ran: queued prompts wait for the next send(). */
   private held = false;
@@ -254,12 +258,20 @@ class AcpAgentHandle implements AgentHandle {
 
   private onNotification(method: string, params: unknown): void {
     if (method === 'session/update') {
-      const kind = (params as { update?: { sessionUpdate?: unknown } } | undefined)?.update?.sessionUpdate;
-      const working = typeof kind === 'string' && WORK_UPDATES.has(kind);
-      // Work with no prompt running: agy started a turn of its own (a background subagent reported back).
-      if (working && this.ready && !this.turnRunning && !this.backgroundTurn) this.beginBackgroundTurn();
+      // A late update for a tool call that already finished is not new work.
+      const working = this.translator.isWork(params);
+      if (working && this.idleForBackground()) {
+        if (Date.now() < this.quietUntil) {
+          // Just after a Stop of a turn agy started: what it still sends belongs to that turn, not a new one.
+          this.emitAll([...this.translator.update(params), ...this.translator.closeTurn()]);
+          return;
+        }
+        // Work with no prompt running: agy started a turn of its own (a background subagent reported back).
+        this.beginBackgroundTurn();
+      }
       const drafts = this.translator.update(params);
-      for (const d of drafts) if (d.type === 'tool-use' && d.name === AGY_SUBAGENT_TOOL) this.pendingSubagents.push(d.toolUseId);
+      // Subagents of a replayed session (session/load, before the session is ready) are not this process's to report.
+      if (this.ready) for (const d of drafts) if (d.type === 'tool-use' && d.name === AGY_SUBAGENT_TOOL) this.pendingSubagents.push(d.toolUseId);
       this.emitAll(drafts);
       if (this.backgroundTurn && working) this.armSettle();
       return;
@@ -269,8 +281,15 @@ class AcpAgentHandle implements AgentHandle {
 
   // ------------------------------------------------------------ turns agy starts itself
 
+  /** The session is ready and nothing runs: agy's own work now is a turn it started itself. */
+  private idleForBackground(): boolean {
+    return this.ready && this.isAlive && !this.turnRunning && !this.backgroundTurn;
+  }
+
   private beginBackgroundTurn(): void {
     this.backgroundTurn = true;
+    // A Stop of an earlier turn does not answer this turn's permission prompts.
+    this.cancelled = false;
     this.translator.beginTurn();
     // agy wakes the lead when its subagents report: they are done. ACP does not say which one reported,
     // so every subagent still pending counts as done (their own steps are not streamed either).
@@ -293,12 +312,17 @@ class AcpAgentHandle implements AgentHandle {
     this.endBackgroundTurn('end_turn');
   }
 
-  private endBackgroundTurn(stopReason: 'end_turn' | 'cancelled'): void {
+  /**
+   * End a turn agy started itself. `withResult` false: the user's message takes over, so only what agy
+   * said is shown. A result would reach the agent's status after the supervisor marked the user's turn
+   * running, and settle it while that turn runs.
+   */
+  private endBackgroundTurn(stopReason: 'end_turn' | 'cancelled', withResult = true): void {
     if (!this.backgroundTurn) return;
     this.backgroundTurn = false;
     if (this.settleTimer) clearTimeout(this.settleTimer);
     this.settleTimer = undefined;
-    this.emitAll(this.translator.endTurn({ stopReason }));
+    this.emitAll(withResult ? this.translator.endTurn({ stopReason }) : this.translator.closeTurn());
   }
 
   private async onRequest(req: IncomingRequest): Promise<unknown> {
@@ -332,6 +356,8 @@ class AcpAgentHandle implements AgentHandle {
         ...(init.agentInfo?.version ? { cliVersion: init.agentInfo.version } : {}),
         ...(session.planName ? { planName: session.planName } : {}),
       };
+      // What a replayed session (session/load) left open, such as a command it was killed in, never holds a turn open.
+      this.emitAll(this.translator.closeTurn());
       this.ready = true;
       this.emitInit();
       void this.pump();
@@ -435,26 +461,27 @@ class AcpAgentHandle implements AgentHandle {
     const prompt = this.prompts.shift();
     if (!prompt) return;
     // A message from the user ends a turn agy started itself: what it said so far is its own reply.
-    this.endBackgroundTurn('end_turn');
+    this.endBackgroundTurn('end_turn', false);
     this.turnRunning = true;
     this.cancelled = false;
     this.translator.beginTurn();
+    const turn = ++this.promptSeq;
     try {
       // The turn ends as its response line is read: agy may start a turn of its own on the very next line.
-      await this.peer.request('session/prompt', { sessionId: this.session, prompt }, undefined, (r) => this.endPrompt(r));
+      await this.peer.request('session/prompt', { sessionId: this.session, prompt }, undefined, (r) => this.endPrompt(turn, r));
     } catch (err) {
       if (err instanceof JsonRpcClosedError) {
-        this.turnRunning = false;
+        if (turn === this.promptSeq) this.turnRunning = false;
         return;
       }
-      this.endPrompt({ ok: false, error: err });
+      this.endPrompt(turn, { ok: false, error: err });
     }
     void this.pump();
   }
 
-  /** The prompt's turn is over (its response, or a request that failed without one). Runs once per turn. */
-  private endPrompt(r: JsonRpcSettled | { ok: false; error: unknown }): void {
-    if (!this.turnRunning) return;
+  /** Prompt `turn` is over (its response, or a request that failed without one). Runs once, and only for that turn. */
+  private endPrompt(turn: number, r: JsonRpcSettled | { ok: false; error: unknown }): void {
+    if (!this.turnRunning || turn !== this.promptSeq) return;
     this.turnRunning = false;
     if (r.ok) {
       const parsed = AcpPromptResult.safeParse(r.value);
@@ -481,6 +508,11 @@ class AcpAgentHandle implements AgentHandle {
     const selected = (o: { optionId: string } | undefined) => (o ? { outcome: { outcome: 'selected', optionId: o.optionId } } : { outcome: { outcome: 'cancelled' } });
     const name = acpToolName(toolCall);
     const input = acpToolInput(toolCall);
+    // A prompt with no turn running opens a turn agy started itself, like its other work.
+    if (this.idleForBackground() && Date.now() >= this.quietUntil) {
+      this.beginBackgroundTurn();
+      this.armSettle();
+    }
     // Deny first: a deny rule beats oIDE's own auto-allow list, as --disallowedTools beats --allowedTools.
     if (this.launch.autoDeny.includes(name) || agyRuleMatches(this.launch.denyRules ?? [], name, input)) return selected(reject);
     if (this.launch.autoAllow.includes(name)) return selected(allow);
@@ -504,7 +536,10 @@ class AcpAgentHandle implements AgentHandle {
   async interrupt(): Promise<void> {
     if (!this.isAlive) return;
     if (!this.turnRunning && this.backgroundTurn && this.session) {
-      // Stop during a turn agy started itself: cancel it like a prompt's turn.
+      // Stop during a turn agy started itself: cancel it like a prompt's turn. What agy still sends for it
+      // in the next moments (a late failed tool call, a prompt) is answered cancelled and starts no new turn.
+      this.cancelled = true;
+      this.quietUntil = Date.now() + QUIET_AFTER_CANCEL_MS;
       this.peer.notify('session/cancel', { sessionId: this.session });
       for (const ac of this.permissionAborts) ac.abort();
       this.endBackgroundTurn('cancelled');

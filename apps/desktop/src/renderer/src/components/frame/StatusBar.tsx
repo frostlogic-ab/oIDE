@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { DEFAULT_ACCOUNT, providerOf, type AgentSummary } from '@oide/protocol';
+import { DEFAULT_ACCOUNT, providerOf } from '@oide/protocol';
 import { StatusDot, Tooltip } from '@oide/ui';
 import { cliHealth, useCli } from '../../stores/cli';
 import { countAgents, useAgents } from '../../stores/agents';
@@ -55,7 +55,6 @@ export function StatusBar() {
       subagentsActive: countAgents(list).subagentsActive,
       // Claude Code's plan limit; an Antigravity quota shows on the Antigravity chip (AgyStatus).
       rateLimitResetAt: list.map((a) => (providerOf(a) === 'antigravity' ? 0 : (a.rateLimitResetAt ?? 0))).reduce((m, x) => Math.max(m, x), 0) || undefined,
-      agyQuotaUntil: agyQuotaUntil(list),
       planUsage: latestPlanUsage(list),
     };
   }, [byId]);
@@ -71,7 +70,7 @@ export function StatusBar() {
   return (
     <footer className="h-status shrink-0 flex items-center gap-4 px-3.5 bg-chrome border-t border-line text-ink-3 text-[11.5px] whitespace-nowrap overflow-hidden">
       <CliStatus health={cliHealth(info, detected)} version={info?.version} />
-      <AgyStatus agentsQuotaUntil={derived.agyQuotaUntil} now={now} />
+      <AgyStatus now={now} />
       <SpawnDockTab />
       {/* The left text gives way first when the bar is narrow (1100px with a rate limit). */}
       <span className="min-w-0 truncate" data-testid="status-counts">
@@ -152,26 +151,17 @@ function CliStatus({ health, version }: { health: ReturnType<typeof cliHealth>; 
 }
 
 /**
- * Antigravity's `agy` (ADR 0030), only once it is installed: connected, or a sign-in link when an agent
- * reported that agy is signed out. Opens Settings › Antigravity.
+ * Antigravity's `agy` (ADR 0030), only once it is installed: connected, a sign-in link when an agent
+ * reported that agy is signed out, or its used-up quota. agy reports no usage meters over ACP, only its
+ * plan's name when a session starts and a notice when the quota is used up, with its reset time, so
+ * this chip shows that rather than a Session / Week meter. Opens Settings › Antigravity.
  */
-/** The latest quota reset of Antigravity agents waiting on a used-up quota (they keep it across a restart). */
-export function agyQuotaUntil(agents: readonly AgentSummary[]): number | undefined {
-  let until = 0;
-  for (const a of agents) if (providerOf(a) === 'antigravity' && a.status === 'rate-limited' && a.rateLimitResetAt) until = Math.max(until, a.rateLimitResetAt);
-  return until || undefined;
-}
-
-/**
- * Antigravity's chip: connected / sign in / quota used up. agy reports no usage meters over ACP, only
- * its plan's name when a session starts and a notice when the quota is used up, with its reset time
- * (ADR 0030), so this chip shows that rather than a Session / Week meter.
- */
-function AgyStatus({ agentsQuotaUntil, now }: { agentsQuotaUntil: number | undefined; now: number }) {
+function AgyStatus({ now }: { now: number }) {
   const info = useAgy((s) => s.info);
   const openSignIn = useTerminals((s) => s.openSignIn);
   if (!info?.found) return null;
-  const until = Math.max(info.rateLimitedUntil ?? 0, agentsQuotaUntil ?? 0);
+  // Main's state: set by agy's notice (and at start from agents still waiting on it), cleared by a turn that went through.
+  const until = info.rateLimitedUntil ?? 0;
   if (until > now) {
     return (
       <Tooltip
