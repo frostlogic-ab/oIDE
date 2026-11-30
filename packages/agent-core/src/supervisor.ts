@@ -29,7 +29,7 @@ import { AcpDriver, agyRuleMatches } from './acp/driver.js';
 import { buildAntigravityLaunch } from './acp/launch.js';
 import { ContextWindowBook } from './context-window.js';
 import { AgentReducer, createSummary } from './reducer.js';
-import { ciFailureText, isOideMessage, mergeConflictsText, messageText } from './messages.js';
+import { ciFailureText, isOideMessage, mergeConflictsText, messageText, planFeedbackText } from './messages.js';
 import type { AttachmentProvider, EventSink, PermissionBroker, SecretProvider, SettingsProvider, TitleResult, WorktreeProvider, WorktreeResult } from './ports.js';
 
 /**
@@ -826,6 +826,7 @@ export class Supervisor {
   /** Reply, review feedback, artifact, or a slash command. Held while paused; restarts a dead process. */
   send(agentId: string, msg: UserMessage): void {
     const rec = this.require(agentId);
+    if (msg.kind === 'plan-feedback' && this.answerPlanApproval(rec, msg)) return;
     const status = rec.reducer.summary.status;
     if (rec.reducer.summary.resumeBlocked && !rec.handle?.alive) throw new LaunchError(rec.reducer.summary.resumeBlocked);
     if (status === 'paused' || status === 'queued' || rec.launching || rec.waking) {
@@ -884,6 +885,21 @@ export class Supervisor {
     this.enqueueResume(rec);
   }
 
+  /**
+   * Plan comments while the lead waits for plan approval (ExitPlanMode): deny the approval with the
+   * comments as the reason, as the CLI's own "keep planning" with feedback does. False when no lead
+   * ExitPlanMode is pending (the comments then go as an ordinary message).
+   */
+  private answerPlanApproval(rec: AgentRecord, msg: Extract<UserMessage, { kind: 'plan-feedback' }>): boolean {
+    if (!rec.handle?.alive) return false;
+    const pending = [...rec.pendingPermissions.values()].find((p) => p.toolName === 'ExitPlanMode' && !p.subagentId);
+    if (!pending) return false;
+    const text = planFeedbackText(msg);
+    if (!this.deps.broker.answer(pending.requestId, { requestId: pending.requestId, behavior: 'deny', message: text })) return false;
+    this.emitDraft(rec, { type: 'user-text', text });
+    return true;
+  }
+
   private deliver(rec: AgentRecord, msg: UserMessage): void {
     const isCompact = msg.kind === 'command' && msg.command.trim() === '/compact';
     rec.handle!.send(msg);
@@ -894,7 +910,9 @@ export class Supervisor {
           ? msg.command
           : msg.kind === 'review-feedback'
             ? `Review feedback (${msg.comments.length} comments)`
-            : msg.kind === 'merge-conflicts'
+            : msg.kind === 'plan-feedback'
+              ? planFeedbackText(msg)
+              : msg.kind === 'merge-conflicts'
               ? mergeConflictsText(msg)
               : msg.kind === 'ci-failure'
                 ? ciFailureText(msg)

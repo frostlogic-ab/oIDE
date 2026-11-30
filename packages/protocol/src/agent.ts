@@ -704,6 +704,21 @@ export const CiFailureMessage = z.object({
 });
 export type CiFailureMessage = z.infer<typeof CiFailureMessage>;
 
+/**
+ * Comments the user left on the plan in the Plan tab (select text, Comment), sent together. Each
+ * quotes the passage it is about. While the agent waits for plan approval (ExitPlanMode), the
+ * comments deny it and become the reason, so the agent keeps planning; otherwise they go as a message.
+ */
+export const PlanFeedbackMessage = z.object({
+  kind: z.literal('plan-feedback'),
+  comments: z
+    .array(z.object({ quote: z.string().max(4000), body: z.string().trim().min(1).max(4000) }))
+    .min(1)
+    .max(100),
+  note: z.string().trim().max(4000).optional(),
+});
+export type PlanFeedbackMessage = z.infer<typeof PlanFeedbackMessage>;
+
 /** User → agent messages, delivered as stream-json user messages. */
 export const UserMessage = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('text'), text: z.string().min(1), attachments: MessageAttachments.optional() }),
@@ -714,6 +729,7 @@ export const UserMessage = z.discriminatedUnion('kind', [
     note: z.string().optional(),
   }),
   z.object({ kind: z.literal('artifact'), artifactId: Id, note: z.string().optional(), attachments: MessageAttachments.optional() }),
+  PlanFeedbackMessage,
   MergeConflictsMessage,
   CiFailureMessage,
 ]);

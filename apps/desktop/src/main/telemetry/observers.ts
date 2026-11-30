@@ -154,6 +154,8 @@ export class TelemetryObservers {
         const { message } = input as { message: UserMessage };
         if (message.kind === 'command')
           this.sink.track('slash_command_used', { command: slashCommandOf(message.command) });
+        else if (message.kind === 'plan-feedback')
+          this.sink.track('plan_feedback_sent', { comments: countBucket(message.comments.length), has_note: !!message.note?.trim() });
         else if (message.kind === 'text' || message.kind === 'artifact') {
           const a = attachmentCounts(message.attachments);
           if (a.images + a.files > 0) this.sink.track('attachments_sent', { where: 'message', ...a });

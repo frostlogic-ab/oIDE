@@ -615,6 +615,11 @@ export const TELEMETRY_EVENTS = {
     question: 'Which built-in CLI slash commands are used from the composer?',
     props: z.object({ command: z.enum([...BUILTIN_SLASH_COMMANDS, 'other']) }),
   }),
+  plan_feedback_sent: def({
+    from: 'main',
+    question: "Do people comment on an agent's plan in the Plan tab, and how many comments go at once?",
+    props: z.object({ comments: CountBucket, has_note: z.boolean() }),
+  }),
   attachments_sent: def({
     from: 'main',
     question: 'Do people attach images and files to prompts, and where?',
