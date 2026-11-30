@@ -8,7 +8,10 @@ interface ProjectsState {
   load(): Promise<void>;
   /** Opens a folder (picker when `path` is omitted). Returns the project, or null if cancelled. */
   open(path?: string): Promise<Project | null>;
+  /** Remove from oIDE only (the folder stays). */
   remove(projectId: string): Promise<void>;
+  /** Remove & delete: removes the project and moves its folder to the trash. `confirmName` is the typed name. */
+  delete(projectId: string, confirmName: string): Promise<{ deleted: boolean; error?: string }>;
   set(list: Project[]): void;
 }
 
@@ -27,6 +30,11 @@ export const useProjects = create<ProjectsState>()((set) => ({
   remove: async (projectId) => {
     await oide.invoke('projects.remove', { projectId });
     set((s) => ({ list: s.list.filter((p) => p.id !== projectId) }));
+  },
+  delete: async (projectId, confirmName) => {
+    const r = await oide.invoke('projects.delete', { projectId, confirmName });
+    set((s) => ({ list: s.list.filter((p) => p.id !== projectId) }));
+    return r;
   },
   set: (list) => set({ list, loaded: true }),
 }));

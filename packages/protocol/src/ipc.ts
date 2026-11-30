@@ -144,7 +144,14 @@ export const Commands = {
   // Projects
   'projects.list': cmd(Void, z.array(Project)),
   'projects.open': cmd(z.object({ path: z.string().optional() }), Project.nullable()),
+  /** Remove from oIDE only: the folder stays; agents are removed, their worktree folders kept. */
   'projects.remove': cmd(z.object({ projectId: Id }), Ok),
+  /**
+   * Remove & delete (Projects sidebar › right click): remove the project, delete its agents' worktrees
+   * and move its folder to the system trash. `confirmName` must equal the project's name (typed by the
+   * user). `deleted: false` + `error`: removed, but the folder could not be moved to the trash.
+   */
+  'projects.delete': cmd(z.object({ projectId: Id, confirmName: z.string().max(512) }), z.object({ deleted: z.boolean(), error: z.string().optional() })),
   'projects.trust': cmd(z.object({ projectId: Id, trusted: z.boolean() }), Project),
   /**
    * Initialise git in a folder that is not a repository yet (Open folder › "Initialize git"), with
