@@ -3,7 +3,8 @@ import { Spinner } from '@oide/ui';
 import { SCREENS } from '../../screens/registry';
 import { ScreenErrorBoundary } from '../ErrorBoundary';
 import { useRouter } from '../../stores/router';
-import { useSpawnDock } from '../../stores/spawnDock';
+import { setDockedSpawn, useSpawnDock } from '../../stores/spawnDock';
+import { toast } from '../../stores/ui';
 import { CommandBar } from './CommandBar';
 import { Header } from './Header';
 import { Rail } from './Rail';
@@ -59,7 +60,17 @@ function SpawnHost() {
   if (!onSpawn && !docked) return null;
   const Spawn = SCREENS.spawn.component;
   return (
-    <ScreenErrorBoundary screen="spawn">
+    <ScreenErrorBoundary
+      screen="spawn"
+      // Over the screen area (between header, rail and status bar), as a screen's own error panel is.
+      fallbackClassName="fixed top-11 left-14 right-0 bottom-[26px] z-40 flex items-center justify-center p-6 bg-ground"
+      onError={() => {
+        // A crashed draft cannot be restored or discarded: drop the dock tab so it does not linger.
+        if (!useSpawnDock.getState().docked) return;
+        setDockedSpawn(null);
+        if (useRouter.getState().route.screen !== 'spawn') toast('The minimized Spawn draft ran into a problem and was closed.', 'error');
+      }}
+    >
       <Suspense fallback={null}>
         <Spawn />
       </Suspense>

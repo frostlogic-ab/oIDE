@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import { Icon } from '@oide/ui';
 import { useSpawnDock } from '../../stores/spawnDock';
 
@@ -8,6 +9,12 @@ import { useSpawnDock } from '../../stores/spawnDock';
  */
 export function SpawnDockTab() {
   const docked = useSpawnDock((s) => s.docked);
+  const restoreRef = useRef<HTMLButtonElement>(null);
+  // Docking happens from the dialog's Minimize: focus follows the dialog to its tab.
+  const isDocked = docked !== null;
+  useEffect(() => {
+    if (isDocked) restoreRef.current?.focus();
+  }, [isDocked]);
   if (!docked) return null;
   return (
     <div
@@ -17,6 +24,7 @@ export function SpawnDockTab() {
       className="h-[22px] min-w-0 max-w-[320px] shrink flex items-center rounded-[5px] border border-line-3 bg-card text-ink-2"
     >
       <button
+        ref={restoreRef}
         type="button"
         onClick={docked.restore}
         title={`Restore Spawn an agent: ${docked.label}`}

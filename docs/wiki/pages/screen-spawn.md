@@ -70,10 +70,14 @@ section without `mcp-config`.
   empty); clicking it navigates back to Spawn with the draft's params. Its × discards the draft, asking
   "Discard this agent?" (Keep the draft / Discard) when there is work to lose. Minimize is disabled while
   the agent is being spawned. Opening Spawn again while a draft is docked (header button, Give to an
-  agent, Start an agent, Run again) brings the draft back: an untouched draft follows the new params; an
-  edited one keeps its work, gains the new context chips, takes the new goal only if its own is empty
-  and the board card only if it had none, and a toast says when it kept its own goal or card.
-  Telemetry: `spawn_dock_used` (`minimize` / `restore` / `discard`).
+  agent, Start an agent, Run again, history) brings the draft back: an untouched draft follows the new
+  params; an edited one keeps its work and, when the new params are for the same project (or name
+  none), gains the new context chips, takes the new goal only if its own is empty (still not counted
+  as typed work) and the board card only if it had none; a toast says when it kept its own goal or
+  card, or stayed as it was because it is for another project. A route it already handled (back /
+  forward) changes nothing. Focus moves to the tab on minimize. A crash in the Spawn screen shows the
+  error panel over the screen area and drops a docked tab (with an error toast when docked).
+  Telemetry: `spawn_dock_used` (`minimize`; `restore` whenever a docked draft comes back; `discard`).
 - The "Edit techniques in Settings" link opens Settings › Techniques (section id `tech`; a wrong id used to open Claude Code).
 - Esc inside the inline "Add context" panel closes only that panel and returns focus to its
   "+ Artifact, file or URL" trigger.

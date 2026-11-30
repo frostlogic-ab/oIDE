@@ -116,17 +116,31 @@ export default function SpawnScreen() {
 
   // Spawn opened again while the draft was minimized (Give to an agent, Start an agent, the header
   // button): the draft comes back. An untouched draft simply follows the new params (the effect
-  // below re-derives the form); one the user edited keeps its work and gains the new context chips,
-  // the new goal if its own is empty, and the board card if it had none.
+  // below re-derives the form); one the user edited keeps its work and, for the same project, gains
+  // the new context chips, the new goal if its own is empty, and the board card if it had none.
+  // A route already handled (back / forward through history, the dock tab's restore) changes nothing.
+  const handledParams = useRef(routeParams);
   useEffect(() => {
-    if (!routeParams || routeParams === params) return;
+    if (!routeParams || routeParams === params || routeParams === handledParams.current) return;
+    handledParams.current = routeParams;
     if (!touched.current) {
       setParams(routeParams);
       return;
     }
+    if (routeParams.projectId && routeParams.projectId !== form.projectId) {
+      toast('Your minimized draft for another project is back, unchanged. Discard it to start one for this project.', 'info');
+      return;
+    }
+    const adoptGoal = !form.goal.trim() && !!routeParams.goal;
     const card = params.card ?? routeParams.card;
-    setParams({ ...params, context: mergeContext(params.context ?? [], routeParams.context ?? []), ...(card ? { card } : {}) });
-    setForm((f) => ({ ...f, context: mergeContext(f.context, routeParams.context ?? []), goal: f.goal.trim() ? f.goal : (routeParams.goal ?? f.goal) }));
+    setParams({
+      ...params,
+      context: mergeContext(params.context ?? [], routeParams.context ?? []),
+      ...(card ? { card } : {}),
+      // A goal the route filled in is not the user's work (`dirty`).
+      ...(adoptGoal ? { goal: routeParams.goal } : {}),
+    });
+    setForm((f) => ({ ...f, context: mergeContext(f.context, routeParams.context ?? []), ...(adoptGoal ? { goal: routeParams.goal! } : {}) }));
     // Say so when the draft keeps its own goal or card over the one this opening asked for.
     const newGoal = routeParams.goal?.trim();
     const keptGoal = !!newGoal && form.goal.trim() !== '' && form.goal.trim() !== newGoal;
@@ -135,13 +149,15 @@ export default function SpawnScreen() {
       const what = keptGoal && keptCard ? 'goal and board card' : keptGoal ? 'goal' : 'board card';
       toast(`Your minimized draft is back and keeps its own ${what}. Discard it to start from the new one.`, 'info');
     }
-    // `params` is read, not tracked: only a new route should merge.
+    // `params` and `form` are read, not tracked: only a new route should merge.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [routeParams]);
 
-  // Back on the Spawn route: the dock tab goes away.
+  // Back on the Spawn route (the dock tab, opening Spawn again, history): the dock tab goes away.
   useEffect(() => {
-    if (visible && useSpawnDock.getState().docked) setDockedSpawn(null);
+    if (!visible || !useSpawnDock.getState().docked) return;
+    trackSpawnDock('restore');
+    setDockedSpawn(null);
   }, [visible]);
 
   // Settings / projects may arrive after the dialog opened (cold start): re-derive until the user
@@ -292,7 +308,7 @@ export default function SpawnScreen() {
     }
   };
 
-  useKeymapScope('spawn', { 'composer.send': () => void submit() }, { modal: true, enabled: visible });
+  useKeymapScope('spawn', { 'composer.send': () => void submit() }, { modal: true, enabled: visible || pendingLeave !== null });
 
   /** Minimize: dock the draft as a status bar tab and go back to the screen the user came from. */
   const minimize = () => {
@@ -300,13 +316,12 @@ export default function SpawnScreen() {
     trackSpawnDock('minimize');
     setDockedSpawn({
       label: dockLabel(form.goal),
-      restore: () => {
-        trackSpawnDock('restore');
-        navigate('spawn', params);
-      },
+      restore: () => navigate('spawn', params),
       discard: () => leaveRef.current(() => {
         trackSpawnDock('discard');
         setDockedSpawn(null);
+        // Spawn came back while the confirm was open (a mouse back / forward button): close it too.
+        if (useRouter.getState().route.screen === 'spawn') cancel();
       }),
     });
     // Back to where the user came from; never to another Spawn route, which would show the dialog again.

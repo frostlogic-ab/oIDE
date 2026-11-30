@@ -351,6 +351,49 @@ describe('Spawn › Minimize', () => {
     expect(useUi.getState().toasts.some((t) => t.message.includes('keeps its own goal'))).toBe(true);
   });
 
+  it('moves focus to the dock tab on minimize', () => {
+    render(<Host />);
+    fireEvent.click(screen.getByRole('button', { name: 'Minimize' }));
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: /^Restore Spawn an agent/ }));
+  });
+
+  it('keeps an edited draft for another project unchanged when Spawn opens for a different one', () => {
+    render(<Host />);
+    fireEvent.change(screen.getByLabelText('Goal'), { target: { value: 'Keep me' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Minimize' }));
+    const other = projects.find((p) => p.id !== 'oide')!;
+    act(() => {
+      useRouter.getState().navigate('spawn', { projectId: other.id, context: [{ kind: 'file', path: 'src/foo.ts' }] });
+    });
+    expect((screen.getByLabelText('Project') as HTMLSelectElement).value).toBe('oide');
+    expect(screen.queryByText('src/foo.ts')).toBeNull();
+    expect(useUi.getState().toasts.some((t) => t.message.includes('for another project'))).toBe(true);
+  });
+
+  it('back / forward through history brings the draft back without merging or toasting again', () => {
+    render(<Host />);
+    fireEvent.change(screen.getByLabelText('Goal'), { target: { value: 'Keep me' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Minimize' }));
+    expect(route().screen).toBe('wall');
+    useUi.setState({ toasts: [] });
+    act(() => useRouter.getState().goForward());
+    expect(spawnDialog()).toBeTruthy();
+    expect(useSpawnDock.getState().docked).toBeNull();
+    expect(useUi.getState().toasts).toHaveLength(0);
+  });
+
+  it('a goal adopted into an empty edited draft is not counted as typed work', () => {
+    render(<Host />);
+    fireEvent.click(screen.getByRole('button', { name: 'More attempts' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Minimize' }));
+    act(() => {
+      useRouter.getState().navigate('spawn', { projectId: 'oide', goal: 'Run this again', context: [{ kind: 'artifact', id: 'art-main-v2', title: 'Main window v2' }] });
+    });
+    expect((screen.getByLabelText('Goal') as HTMLTextAreaElement).value).toBe('Run this again');
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog', { name: 'Discard this agent?' })).toBeNull();
+  });
+
   it('cannot be minimized while spawning', async () => {
     let finish!: (v: unknown) => void;
     const original = invoke.getMockImplementation()!;
