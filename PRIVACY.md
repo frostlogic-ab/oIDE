@@ -66,8 +66,10 @@ switch uploads nothing.
 The website is separate from the app and has its own analytics. It loads the maintainers' Umami
 scripts (`script.js` and `recorder.js` from `data.frostlogic.se`): page views (page address,
 referrer, browser, operating system, screen size and the country derived from your IP address) and
-session replay, which records how you move through and click on the site's pages. Umami uses no
-cookies. Website data is a separate Umami website and is not linked to the app's telemetry or its
+session replay, which records how you move through and click on the site's pages. The home page
+also sends a named click event for its buttons and links (download, platform picked, GitHub,
+Discord, Product Hunt, docs links, copy buttons, theme switch) with fixed labels only, such as
+`os: mac` or `place: hero`; never a URL or anything you typed. Umami uses no cookies. Website data is a separate Umami website and is not linked to the app's telemetry or its
 install id. Blocking `data.frostlogic.se` in your browser, or a content blocker, turns it off.
 
 ## Extensions and MCP servers

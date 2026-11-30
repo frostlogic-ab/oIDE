@@ -251,7 +251,7 @@ unavailable). Adding it there would need its own decision (who consents for a sh
 
 ## The website is separate
 
-getoide.com loads Umami's `script.js` and `recorder.js` (session replay) from the same server under
+getoide.com loads Umami's `script.js` (page views and the home page's click events) and `recorder.js` (session replay) from the same server under
 its own website id, set in `docs/site/.vitepress/config.ts` ([docs site](docs-site.md)). None of
 the rules above apply to it, and its data is never joined with the app's: different website id, no
 install id. It is disclosed in `PRIVACY.md` and `docs/site/guide/privacy.md`.

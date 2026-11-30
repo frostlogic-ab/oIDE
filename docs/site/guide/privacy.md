@@ -47,7 +47,10 @@ an empty value builds it without telemetry.
 The website is separate from the app. It loads the maintainers' [Umami](https://umami.is) scripts
 from `data.frostlogic.se`: page views (page address, referrer, browser, OS, screen size and the
 country from your IP address) and session replay, which records how you move through and click on
-the pages so we can see where the site is confusing. Umami uses no cookies. Nothing from the website
+the pages so we can see where the site is confusing. The home page also sends a named event when
+you click a button or link on it (for example "download" with the system and file type you picked,
+or "discord"); these carry only fixed labels, never the link address or text you typed. Umami uses no
+cookies. Nothing from the website
 is linked to the app's telemetry or its install id. Block `data.frostlogic.se` in your browser or
 use a content blocker to opt out.
 
