@@ -8,6 +8,7 @@ import { formatResetTime, formatTokens, plural } from '../../lib/format';
 import { PlanUsageMeter, latestPlanUsage } from './PlanUsage';
 import { AccountsUsage } from './AccountsUsage';
 import { NotificationsMenu } from './NotificationsMenu';
+import { SpawnDockTab } from './SpawnDockTab';
 import { useAccounts } from '../../stores/accounts';
 import { useTerminals } from '../../stores/terminals';
 import { useSettings } from '../../stores/settings';
@@ -17,7 +18,8 @@ import { useSettings } from '../../stores/settings';
  * CLI's `rate_limit_event`) carries a utilization; otherwise only its reset time (PlanUsage.tsx).
  * Also shows what oIDE measures: tokens today (opens the Usage screen) and the reset time of the last
  * rate-limit event. With two or more Claude Code accounts (ADR 0021), the plan meter and the
- * rate-limit notice are per account instead (AccountsUsage.tsx).
+ * rate-limit notice are per account instead (AccountsUsage.tsx). A minimized Spawn dialog docks here
+ * as a tab (SpawnDockTab.tsx).
  */
 export function StatusBar() {
   const info = useCli((s) => s.info);
@@ -52,6 +54,7 @@ export function StatusBar() {
   return (
     <footer className="h-status shrink-0 flex items-center gap-4 px-3.5 bg-chrome border-t border-line text-ink-3 text-[11.5px] whitespace-nowrap overflow-hidden">
       <CliStatus health={cliHealth(info, detected)} version={info?.version} />
+      <SpawnDockTab />
       {/* The left text gives way first when the bar is narrow (1100px with a rate limit). */}
       <span className="min-w-0 truncate" data-testid="status-counts">
         {plural(sessions, 'session')} · {plural(worktrees, 'worktree')} · {subagents} {subagents === 1 ? 'subagent' : 'subagents'} active

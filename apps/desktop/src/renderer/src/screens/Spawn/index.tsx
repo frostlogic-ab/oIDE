@@ -4,10 +4,14 @@
  *
  * Builds a protocol `AgentSpec` (spawnModel.buildSpec, Zod-validated), calls `agents.spawn`, then
  * returns to the Wall with the new tile(s) highlighted. Controls the detected CLI lacks are hidden.
+ *
+ * Minimize (next to ×) docks the dialog as a tab in the status bar (stores/spawnDock.ts) and returns
+ * to the previous screen; AppFrame's SpawnHost keeps this component mounted, hidden, so the draft
+ * survives until the tab restores it (or opening Spawn again does).
  */
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { MODEL_FAMILIES, KNOWN_MODEL_VERSIONS, type InstalledExtension, type ModelFamily, type PermissionMode, type Technique } from '@oide/protocol';
-import { Badge, Button, Checkbox, Dialog, Icon, Kbd, SegmentedControl, Select, TextArea, cn } from '@oide/ui';
+import { Badge, Button, Checkbox, Dialog, Icon, IconButton, Kbd, SegmentedControl, Select, TextArea, cn } from '@oide/ui';
 import { invokeOr, ipcErrorMessage, isMac, oide } from '../../lib/bridge';
 import { useKeymapScope } from '../../lib/useKeymap';
 import { useAccounts } from '../../stores/accounts';
@@ -15,10 +19,12 @@ import { useAgents } from '../../stores/agents';
 import { useCli } from '../../stores/cli';
 import { useProjects } from '../../stores/projects';
 import { openNewProject } from '../../stores/newProject';
-import { navigate, useRouter } from '../../stores/router';
+import { navigate, useRouter, type ScreenParams } from '../../stores/router';
+import { setDockedSpawn, useSpawnDock } from '../../stores/spawnDock';
 import { useScope } from '../../stores/scope';
 import { useSettings } from '../../stores/settings';
 import { toast } from '../../stores/ui';
+import { trackSpawnDock } from '../../lib/telemetry';
 import { highlightTiles } from '../Wall/wallState';
 import { CardRadioGroup } from './components/CardRadioGroup';
 import { useAttachments } from '../../components/Attachments';
@@ -73,7 +79,11 @@ function cancel() {
 
 export default function SpawnScreen() {
   const route = useRouter((s) => s.route);
-  const params = useMemo(() => (route.screen === 'spawn' ? route.params : {}), [route]);
+  /** On the Spawn route; otherwise minimized to the status bar dock (hidden, still mounted). */
+  const visible = route.screen === 'spawn';
+  const routeParams = visible ? route.params : null;
+  // The draft's params outlive the route while minimized: restoring navigates back with them.
+  const [params, setParams] = useState<ScreenParams['spawn']>(() => routeParams ?? {});
   const settings = useSettings((s) => s.settings);
   const projects = useProjects((s) => s.list);
   const scope = useScope((s) => s.scope);
@@ -103,6 +113,36 @@ export default function SpawnScreen() {
   const [pendingLeave, setPendingLeave] = useState<{ run: () => void } | null>(null);
   /** Screenshots pasted into the goal, files dropped on it or picked: sent with the first message. */
   const atts = useAttachments({ disabled: busy });
+
+  // Spawn opened again while the draft was minimized (Give to an agent, Start an agent, the header
+  // button): the draft comes back. An untouched draft simply follows the new params (the effect
+  // below re-derives the form); one the user edited keeps its work and gains the new context chips,
+  // the new goal if its own is empty, and the board card if it had none.
+  useEffect(() => {
+    if (!routeParams || routeParams === params) return;
+    if (!touched.current) {
+      setParams(routeParams);
+      return;
+    }
+    const card = params.card ?? routeParams.card;
+    setParams({ ...params, context: mergeContext(params.context ?? [], routeParams.context ?? []), ...(card ? { card } : {}) });
+    setForm((f) => ({ ...f, context: mergeContext(f.context, routeParams.context ?? []), goal: f.goal.trim() ? f.goal : (routeParams.goal ?? f.goal) }));
+    // Say so when the draft keeps its own goal or card over the one this opening asked for.
+    const newGoal = routeParams.goal?.trim();
+    const keptGoal = !!newGoal && form.goal.trim() !== '' && form.goal.trim() !== newGoal;
+    const keptCard = !!routeParams.card && !!params.card && (routeParams.card.boardId !== params.card.boardId || routeParams.card.cardId !== params.card.cardId);
+    if (keptGoal || keptCard) {
+      const what = keptGoal && keptCard ? 'goal and board card' : keptGoal ? 'goal' : 'board card';
+      toast(`Your minimized draft is back and keeps its own ${what}. Discard it to start from the new one.`, 'info');
+    }
+    // `params` is read, not tracked: only a new route should merge.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [routeParams]);
+
+  // Back on the Spawn route: the dock tab goes away.
+  useEffect(() => {
+    if (visible && useSpawnDock.getState().docked) setDockedSpawn(null);
+  }, [visible]);
 
   // Settings / projects may arrive after the dialog opened (cold start): re-derive until the user
   // edits. The project's own defaults (mode, preset) apply too, unless the user already chose them.
@@ -252,7 +292,32 @@ export default function SpawnScreen() {
     }
   };
 
-  useKeymapScope('spawn', { 'composer.send': () => void submit() }, { modal: true });
+  useKeymapScope('spawn', { 'composer.send': () => void submit() }, { modal: true, enabled: visible });
+
+  /** Minimize: dock the draft as a status bar tab and go back to the screen the user came from. */
+  const minimize = () => {
+    if (busy || pendingLeave) return;
+    trackSpawnDock('minimize');
+    setDockedSpawn({
+      label: dockLabel(form.goal),
+      restore: () => {
+        trackSpawnDock('restore');
+        navigate('spawn', params);
+      },
+      discard: () => leaveRef.current(() => {
+        trackSpawnDock('discard');
+        setDockedSpawn(null);
+      }),
+    });
+    // Back to where the user came from; never to another Spawn route, which would show the dialog again.
+    const { back, goBack } = useRouter.getState();
+    const prev = back[back.length - 1];
+    if (prev && prev.screen !== 'spawn') goBack();
+    else navigate('wall');
+  };
+  // The dock's discard runs the latest `leave` (it reads the current draft for the confirmation).
+  const leaveRef = useRef(leave);
+  leaveRef.current = leave;
 
   const goalId = useId();
   const modeLbl = useId();
@@ -269,13 +334,23 @@ export default function SpawnScreen() {
   return (
     <>
       <Dialog
-        open
+        open={visible}
         onClose={() => leave(cancel)}
         dismissOnScrim={false}
         title="Spawn an agent"
         position="top"
         width={720}
         initialFocus={goalRef}
+        headerActions={
+          <IconButton
+            icon="minimize"
+            aria-label="Minimize"
+            title={busy ? 'The agent is being spawned' : 'Minimize to the status bar and keep the draft'}
+            size={32}
+            onClick={minimize}
+            disabled={busy}
+          />
+        }
         className="max-h-[calc(100vh-80px)]!"
         footer={
           <div className="-mx-5 -my-4 px-5 py-3.5 flex-1 flex items-center gap-2.5 flex-wrap bg-panel">
@@ -593,7 +668,7 @@ export default function SpawnScreen() {
         footer={
           <>
             <Button size={32} onClick={() => setPendingLeave(null)}>
-              Keep editing
+              {visible ? 'Keep editing' : 'Keep the draft'}
             </Button>
             <Button
               size={32}
@@ -611,6 +686,19 @@ export default function SpawnScreen() {
       />
     </>
   );
+}
+
+/** The dock tab's text: the goal's first line, shortened; the tab truncates it further. */
+export function dockLabel(goal: string): string {
+  const line = goal.trim().split(/\r?\n/, 1)[0]!.trim();
+  if (!line) return 'New agent';
+  return line.length > 80 ? `${line.slice(0, 79)}…` : line;
+}
+
+/** `a` plus the chips of `b` it does not have yet. */
+function mergeContext(a: SpawnForm['context'], b: SpawnForm['context']): SpawnForm['context'] {
+  const seen = new Set(a.map((c) => JSON.stringify(c)));
+  return [...a, ...b.filter((c) => !seen.has(JSON.stringify(c)))];
 }
 
 function sameContext(a: SpawnForm['context'], b: SpawnForm['context']): boolean {

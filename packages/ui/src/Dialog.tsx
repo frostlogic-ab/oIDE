@@ -21,6 +21,8 @@ export interface DialogProps {
   position?: 'center' | 'top';
   /** Show the close (×) button in the header. Default true for `top`, false for `center`. */
   showClose?: boolean;
+  /** Extra header buttons, placed just before the close (×) button (Spawn: Minimize). */
+  headerActions?: ReactNode;
   /** Close when the scrim is clicked. Default true. */
   dismissOnScrim?: boolean;
   initialFocus?: RefObject<HTMLElement | null>;
@@ -46,6 +48,7 @@ export function Dialog({
   width = 440,
   position = 'center',
   showClose,
+  headerActions,
   dismissOnScrim = true,
   initialFocus,
   icon,
@@ -138,6 +141,7 @@ export function Dialog({
                   </span>
                 )}
               </div>
+              {headerActions}
               {close && <IconButton icon="close" aria-label="Close" size={32} onClick={onClose} />}
             </div>
             {children}
@@ -150,6 +154,7 @@ export function Dialog({
               <h2 id={titleId} className="m-0 text-[16px] font-semibold flex-1">
                 {title}
               </h2>
+              {headerActions}
               {close && <IconButton icon="close" aria-label="Close" size={32} onClick={onClose} />}
             </div>
             {description && (

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { AgentSummary, type AgentSpec, type OideBridge } from '@oide/protocol';
 import { installFallbackBridge } from '../../lib/bridge';
 import { keymap } from '../../lib/keymap';
@@ -12,7 +12,10 @@ import { useRouter } from '../../stores/router';
 import { useScope } from '../../stores/scope';
 import { useSettings } from '../../stores/settings';
 import { useWall } from '../Wall/wallState';
-import SpawnScreen from './index';
+import { useSpawnDock } from '../../stores/spawnDock';
+import { useUi } from '../../stores/ui';
+import { SpawnDockTab } from '../../components/frame/SpawnDockTab';
+import SpawnScreen, { dockLabel } from './index';
 
 const invoke = vi.fn(async (command: string, input?: unknown): Promise<unknown> => {
   if (command === 'agents.spawn') {
@@ -41,6 +44,7 @@ beforeEach(() => {
   useSettings.setState({ settings: { ...settings, claude: { ...settings.claude, allowBypass: true } } });
   useScope.setState({ scope: 'all' });
   useWall.setState({ filter: 'all', focusedId: null, highlighted: {}, compactFor: null });
+  useSpawnDock.setState({ docked: null });
   useRouter.setState({
     route: { screen: 'spawn', params: { projectId: 'oide', context: [{ kind: 'artifact', id: 'art-main-v2', title: 'Main window v2' }] } },
     back: [{ screen: 'wall', params: {} }],
@@ -274,5 +278,96 @@ describe('Spawn', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
       expect(route()).toMatchObject({ screen: 'settings', params: { section: 'tech' } });
     });
+  });
+});
+
+describe('Spawn › Minimize', () => {
+  /** What AppFrame's SpawnHost and the status bar do: keep Spawn mounted while docked, show the tab. */
+  function Host() {
+    const onSpawn = useRouter((s) => s.route.screen === 'spawn');
+    const docked = useSpawnDock((s) => s.docked !== null);
+    return (
+      <>
+        {(onSpawn || docked) && <SpawnScreen />}
+        <SpawnDockTab />
+      </>
+    );
+  }
+  const route = () => useRouter.getState().route;
+  const spawnDialog = () => screen.queryByRole('dialog', { name: 'Spawn an agent' });
+
+  it('docks the draft as a tab, goes back, and the tab brings the draft back as it was', () => {
+    render(<Host />);
+    fireEvent.change(screen.getByLabelText('Goal'), { target: { value: 'Fix the flaky test\nwith more detail' } });
+    fireEvent.click(screen.getByRole('button', { name: 'More attempts' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Minimize' }));
+    expect(route().screen).toBe('wall');
+    expect(spawnDialog()).toBeNull();
+    const tab = screen.getByRole('button', { name: 'Restore Spawn an agent: Fix the flaky test' });
+    fireEvent.click(tab);
+    expect(route().screen).toBe('spawn');
+    expect(spawnDialog()).toBeTruthy();
+    expect(screen.queryByTestId('spawn-dock-tab')).toBeNull();
+    expect((screen.getByLabelText('Goal') as HTMLTextAreaElement).value).toBe('Fix the flaky test\nwith more detail');
+    expect(screen.getByLabelText('2 attempts')).toBeTruthy();
+    expect(screen.getByText('Main window v2')).toBeTruthy();
+  });
+
+  it('the dock tab × asks before discarding typed work, then removes the draft', () => {
+    render(<Host />);
+    fireEvent.change(screen.getByLabelText('Goal'), { target: { value: 'Something' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Minimize' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Discard the minimized agent draft' }));
+    expect(screen.getByRole('dialog', { name: 'Discard this agent?' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Keep the draft' }));
+    expect(useSpawnDock.getState().docked).not.toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Discard the minimized agent draft' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+    expect(useSpawnDock.getState().docked).toBeNull();
+    expect(screen.queryByTestId('spawn-dock-tab')).toBeNull();
+    expect(route().screen).toBe('wall');
+  });
+
+  it('discards an untouched draft from the tab without asking', () => {
+    render(<Host />);
+    fireEvent.click(screen.getByRole('button', { name: 'Minimize' }));
+    expect(screen.getByRole('button', { name: 'Restore Spawn an agent: New agent' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Discard the minimized agent draft' }));
+    expect(screen.queryByRole('dialog', { name: 'Discard this agent?' })).toBeNull();
+    expect(useSpawnDock.getState().docked).toBeNull();
+  });
+
+  it('opening Spawn again restores the edited draft and adds the new context chip', () => {
+    render(<Host />);
+    fireEvent.change(screen.getByLabelText('Goal'), { target: { value: 'Keep me' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Minimize' }));
+    act(() => {
+      useRouter.getState().navigate('spawn', { projectId: 'oide', goal: 'Another goal', context: [{ kind: 'artifact', id: 'art-2', title: 'Second artifact' }] });
+    });
+    expect(spawnDialog()).toBeTruthy();
+    expect((screen.getByLabelText('Goal') as HTMLTextAreaElement).value).toBe('Keep me');
+    expect(screen.getByText('Main window v2')).toBeTruthy();
+    expect(screen.getByText('Second artifact')).toBeTruthy();
+    expect(useUi.getState().toasts.some((t) => t.message.includes('keeps its own goal'))).toBe(true);
+  });
+
+  it('cannot be minimized while spawning', async () => {
+    let finish!: (v: unknown) => void;
+    const original = invoke.getMockImplementation()!;
+    invoke.mockImplementation((command, input) => (command === 'agents.spawn' ? new Promise((r) => (finish = r)) : original(command, input)));
+    onTestFinished(() => void invoke.mockImplementation(original));
+    render(<Host />);
+    fireEvent.change(screen.getByLabelText('Goal'), { target: { value: 'Go' } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Spawn agent/ }));
+    });
+    expect((screen.getByRole('button', { name: 'Minimize' }) as HTMLButtonElement).disabled).toBe(true);
+    await act(async () => finish([]));
+  });
+
+  it('labels the tab with the first line of the goal', () => {
+    expect(dockLabel('  ')).toBe('New agent');
+    expect(dockLabel('First line\r\nsecond')).toBe('First line');
+    expect(dockLabel('x'.repeat(100))).toHaveLength(80);
   });
 });

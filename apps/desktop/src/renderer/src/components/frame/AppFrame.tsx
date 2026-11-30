@@ -3,6 +3,7 @@ import { Spinner } from '@oide/ui';
 import { SCREENS } from '../../screens/registry';
 import { ScreenErrorBoundary } from '../ErrorBoundary';
 import { useRouter } from '../../stores/router';
+import { useSpawnDock } from '../../stores/spawnDock';
 import { CommandBar } from './CommandBar';
 import { Header } from './Header';
 import { Rail } from './Rail';
@@ -17,8 +18,8 @@ import { SignInDialog } from '../terminal/SignInDialog';
 export function AppFrame() {
   const route = useRouter((s) => s.route);
   const def = SCREENS[route.screen];
+  // Overlay screens (Spawn) draw over the Wall; SpawnHost renders the dialog itself.
   const Base = def.overlay ? SCREENS.wall.component : def.component;
-  const Overlay = def.overlay ? def.component : null;
 
   useEffect(() => {
     document.title = route.screen === 'wall' ? 'oIDE' : `${def.title} · oIDE`;
@@ -35,16 +36,34 @@ export function AppFrame() {
           <ScreenErrorBoundary screen={route.screen}>
             <Suspense fallback={<ScreenLoading />}>
               <Base />
-              {Overlay && <Overlay />}
             </Suspense>
           </ScreenErrorBoundary>
         </div>
       </div>
+      <SpawnHost />
       <StatusBar />
       <CommandBar />
       <SignInDialog />
       <Toasts />
     </div>
+  );
+}
+
+/**
+ * The Spawn dialog, outside the screen subtree so it stays mounted (hidden) while minimized to the
+ * status bar dock (stores/spawnDock.ts) and the user is on another screen: the draft survives.
+ */
+function SpawnHost() {
+  const onSpawn = useRouter((s) => s.route.screen === 'spawn');
+  const docked = useSpawnDock((s) => s.docked !== null);
+  if (!onSpawn && !docked) return null;
+  const Spawn = SCREENS.spawn.component;
+  return (
+    <ScreenErrorBoundary screen="spawn">
+      <Suspense fallback={null}>
+        <Spawn />
+      </Suspense>
+    </ScreenErrorBoundary>
   );
 }
 

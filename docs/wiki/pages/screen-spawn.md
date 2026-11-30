@@ -61,6 +61,19 @@ section without `mcp-config`.
 ## Keeping what the user typed
 - The Spawn dialog does not close on a scrim click (`dismissOnScrim={false}`); Esc and Cancel still close it.
 - Closing it (Esc, ×, Cancel) or following its Edit presets, Find more in Marketplace or Settings links asks "Discard this agent?" (Keep editing / Discard) when the user typed a goal, added context beyond what the route pre-filled, or attached files; with nothing to lose it closes at once. Ctrl/Cmd+Enter is ignored while that confirm is open.
+- **Minimize** (the − button next to ×) docks the dialog as a tab in the status bar
+  (`components/frame/SpawnDockTab.tsx`, `stores/spawnDock.ts`) and goes back to the screen the user came
+  from (never to another Spawn route), so they can take screenshots, copy code or open artifacts while
+  writing the goal. `AppFrame`'s `SpawnHost` renders the Spawn screen outside the per-route subtree, so it
+  stays mounted (hidden: dialog closed, `composer.send` scope off) and keeps the goal, context,
+  attachments, attempts and every other choice. The tab shows the goal's first line ("New agent" when
+  empty); clicking it navigates back to Spawn with the draft's params. Its × discards the draft, asking
+  "Discard this agent?" (Keep the draft / Discard) when there is work to lose. Minimize is disabled while
+  the agent is being spawned. Opening Spawn again while a draft is docked (header button, Give to an
+  agent, Start an agent, Run again) brings the draft back: an untouched draft follows the new params; an
+  edited one keeps its work, gains the new context chips, takes the new goal only if its own is empty
+  and the board card only if it had none, and a toast says when it kept its own goal or card.
+  Telemetry: `spawn_dock_used` (`minimize` / `restore` / `discard`).
 - The "Edit techniques in Settings" link opens Settings › Techniques (section id `tech`; a wrong id used to open Claude Code).
 - Esc inside the inline "Add context" panel closes only that panel and returns focus to its
   "+ Artifact, file or URL" trigger.
