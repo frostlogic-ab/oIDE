@@ -515,8 +515,10 @@ class AcpAgentHandle implements AgentHandle {
     }
     // Deny first: a deny rule beats oIDE's own auto-allow list, as --disallowedTools beats --allowedTools.
     if (this.launch.autoDeny.includes(name) || agyRuleMatches(this.launch.denyRules ?? [], name, input)) return selected(reject);
+    // After a Stop nothing more runs, not even oIDE's own auto-allowed tools.
+    if (this.cancelled) return { outcome: { outcome: 'cancelled' } };
     if (this.launch.autoAllow.includes(name)) return selected(allow);
-    if (this.cancelled || !this.opts.requestPermission) return this.cancelled ? { outcome: { outcome: 'cancelled' } } : selected(reject);
+    if (!this.opts.requestPermission) return selected(reject);
     // Text the agent wrote before it asked shows above the prompt.
     this.emitAll(this.translator.flush());
     const ac = new AbortController();
@@ -554,6 +556,8 @@ class AcpAgentHandle implements AgentHandle {
     }
     if (!this.session) return;
     this.cancelled = true;
+    // What agy still sends for the stopped turn after its response starts no turn of its own.
+    this.quietUntil = Date.now() + QUIET_AFTER_CANCEL_MS;
     this.peer.notify('session/cancel', { sessionId: this.session });
     for (const ac of this.permissionAborts) ac.abort();
   }

@@ -117,8 +117,8 @@ a permission request with no prompt running starts one; the driver ends it once 
 `BACKGROUND_SETTLE_MS` (5 s) with no tool call or permission prompt open, emitting its text and a `result` like a
 prompt's turn. A message from the user takes it over without a result (`closeTurn`): the supervisor has already
 marked the user's turn running, and a late result would settle it. Stop cancels it (`session/cancel`, result
-`cancelled`); for 2 s after, what agy still sends for it starts no new turn and its permission requests are
-answered `cancelled`. Bookkeeping updates (`usage_update`, `session_info_update`) and late updates of finished tool
+`cancelled`); for 2 s after a Stop of any turn, what agy still sends starts no new turn, and after a Stop every
+permission request is answered `cancelled` (auto-allowed tools too) until the next turn. Bookkeeping updates (`usage_update`, `session_info_update`) and late updates of finished tool
 calls start nothing. What a replayed session (`session/load`) left open is closed when the session is ready.
 
 **Quota.** When the plan's quota is used up agy answers with an ordinary message chunk and `stopReason: end_turn`,
