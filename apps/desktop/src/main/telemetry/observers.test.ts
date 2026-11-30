@@ -515,6 +515,19 @@ describe('archived agents and the PR lifecycle', () => {
     expect(JSON.stringify(events)).not.toMatch(/ACME|acme|secret|github\.com/);
   });
 
+  it('project_removed says Remove or Remove & delete and whether the folder went, never the project', () => {
+    const { o, events } = make();
+    o.command('projects.remove', { projectId: 'p1' }, { ok: true });
+    o.command('projects.delete', { projectId: 'p1', confirmName: 'acme-secret' }, { deleted: true });
+    o.command('projects.delete', { projectId: 'p2', confirmName: 'acme-secret' }, { deleted: false, error: 'EBUSY C:\\ACME\\acme-secret' });
+    expect(events).toEqual([
+      { name: 'project_removed', props: { delete_files: false, deleted: false } },
+      { name: 'project_removed', props: { delete_files: true, deleted: true } },
+      { name: 'project_removed', props: { delete_files: true, deleted: false } },
+    ]);
+    expect(JSON.stringify(events)).not.toMatch(/ACME|acme|secret|EBUSY/);
+  });
+
   it('project_add_failed gives the method and a known reason only', () => {
     const { o, events } = make();
     o.commandFailed('projects.open', { code: 'not_a_repo', reason: 'not_a_repo' });

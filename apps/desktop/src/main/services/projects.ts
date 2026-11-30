@@ -1,5 +1,6 @@
 import { existsSync, statSync } from 'node:fs';
 import { lstat, mkdir, readdir, writeFile } from 'node:fs/promises';
+import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { Git, GitError, cloneRepo, pathKey, removeTree, samePath, type GhCli } from '@oide/git';
 import { folderNameProblem, type CloneProgress, type GithubRepo, type Project } from '@oide/protocol';
@@ -8,7 +9,12 @@ import type { MainContext } from '../context.js';
 import { IpcError } from '../ipc/router.js';
 import type { Platform } from './platform.js';
 
-export type ProjectHook = (project: Project) => void | Promise<void>;
+/** `deleteFiles`: the project folder is being deleted too (Remove & delete), so agent worktrees go with it. */
+export interface RemoveOptions {
+  deleteFiles?: boolean;
+}
+
+export type ProjectHook = (project: Project, opts?: RemoveOptions) => void | Promise<void>;
 
 /**
  * Projects = git repositories the user opened. First open asks for workspace trust through a native
@@ -306,9 +312,9 @@ export class ProjectsService {
     return p;
   }
 
-  async remove(id: string): Promise<void> {
+  async remove(id: string, opts: RemoveOptions = {}): Promise<void> {
     const p = this.require(id);
-    await this.fire(this.removed, p);
+    await this.fire(this.removed, p, opts);
     this.o.store.projects.remove(id);
     this.o.ctx.roots.remove(p.path);
     // Windows scoped to it fall back to all projects on `projects.changed` (renderer stores/scope.ts).
@@ -316,14 +322,39 @@ export class ProjectsService {
     this.emitChanged();
   }
 
+  /**
+   * Remove & delete (Projects sidebar › right click): removes the project from oIDE with its agents and
+   * their worktrees, then moves the project folder to the system trash (Recycle Bin), so a slip can be
+   * undone. `confirmName` must repeat the project's name: the renderer asks the user to type it, and a
+   * stray or forged call can't delete a folder. A filesystem root or the home folder is never deleted.
+   * When only the trash step fails (a program holds a file open), the project stays removed and the
+   * reason comes back so the user can delete the folder themselves.
+   */
+  async delete(id: string, confirmName: string): Promise<{ deleted: boolean; error?: string }> {
+    const p = this.require(id);
+    if (confirmName !== p.name) throw new IpcError(`Type ${p.name} to confirm deleting its folder`, 'invalid_input');
+    const abs = resolve(p.path);
+    if (samePath(abs, dirname(abs)) || samePath(abs, homedir())) throw new IpcError(`oIDE won't delete ${abs}. Remove the project instead.`, 'forbidden_path');
+    await this.remove(id, { deleteFiles: true });
+    if (!existsSync(abs)) return { deleted: true };
+    try {
+      if (this.o.platform.trashItem) await this.o.platform.trashItem(abs);
+      else await removeTree(abs);
+      return { deleted: true };
+    } catch (err) {
+      this.o.ctx.log.warn('could not delete a removed project folder', err);
+      return { deleted: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
   emitChanged(): void {
     this.o.ctx.emit('projects.changed', this.list());
   }
 
-  private async fire(set: Set<ProjectHook>, p: Project): Promise<void> {
+  private async fire(set: Set<ProjectHook>, p: Project, opts?: RemoveOptions): Promise<void> {
     for (const fn of set) {
       try {
-        await fn(p);
+        await fn(p, opts);
       } catch (err) {
         this.o.ctx.log.warn('project hook failed', err);
       }

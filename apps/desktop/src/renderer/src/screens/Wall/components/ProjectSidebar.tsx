@@ -1,7 +1,7 @@
 import { memo, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import type { Project } from '@oide/protocol';
-import { Icon, IconButton, SectionLabel, Spinner, StatusDot, cn } from '@oide/ui';
+import { ContextMenu, Icon, IconButton, SectionLabel, Spinner, StatusDot, cn } from '@oide/ui';
 import { useAgents } from '../../../stores/agents';
 import { useProjects } from '../../../stores/projects';
 import { openNewProject } from '../../../stores/newProject';
@@ -12,6 +12,8 @@ import { ResizableAside } from '../../../components/ResizableAside';
 import { PANELS } from '../../../lib/panels';
 import { useGit, useSyncStates } from '../../SourceControl/gitStore';
 import { runSync } from '../../SourceControl/actions';
+import { CommitDialog } from '../../SourceControl/CommitDialog';
+import { DeleteProjectDialog, RemoveProjectDialog, projectMenuItems, type ProjectDialog } from './ProjectMenu';
 
 /** Opens the New project dialog (open a folder, clone a repository, or create one). */
 export function openProject(): void {
@@ -29,6 +31,8 @@ export function ProjectSidebar() {
   const total = useAgents((s) => s.order.length);
   // main fetches every project in the background; `behind` from git.sync drives each Pull button.
   useSyncStates(projects.map((p) => p.id));
+  // Opened from a project's right-click menu; keeps the project so it outlives its removal.
+  const [dialog, setDialog] = useState<ProjectDialog>();
   return (
     <ResizableAside panel={PANELS.wallProjects} aria-label="Projects" className="flex flex-col gap-1 px-2.5 py-3.5 bg-panel border-r border-line box-border overflow-y-auto">
       <div className="flex items-center justify-between px-1.5 pb-2">
@@ -52,7 +56,7 @@ export function ProjectSidebar() {
       </button>
 
       {projects.map((p, i) => (
-        <ProjectGroup key={p.id} project={p} selected={scope === p.id} first={i === 0} />
+        <ProjectGroup key={p.id} project={p} selected={scope === p.id} first={i === 0} onDialog={setDialog} />
       ))}
 
       <div className="flex-1" />
@@ -66,8 +70,17 @@ export function ProjectSidebar() {
           Subagent, letter = model
         </span>
       </div>
+      {dialog && <ProjectDialogs dialog={dialog} onClose={() => setDialog(undefined)} />}
     </ResizableAside>
   );
+}
+
+function ProjectDialogs({ dialog, onClose }: { dialog: ProjectDialog; onClose: () => void }) {
+  const { kind, project } = dialog;
+  const sync = useGit((s) => s.byProject[project.id]?.sync);
+  if (kind === 'remove') return <RemoveProjectDialog project={project} onClose={onClose} />;
+  if (kind === 'delete') return <DeleteProjectDialog project={project} sync={sync} onClose={onClose} />;
+  return <CommitDialog open onClose={onClose} projectId={project.id} projectName={project.name} branch={sync?.branch ?? 'main'} files={sync?.dirtyFiles ?? []} />;
 }
 
 function LegendRow({ color, children }: { color: string; children: string }) {
@@ -79,8 +92,9 @@ function LegendRow({ color, children }: { color: string; children: string }) {
   );
 }
 
-function ProjectGroup({ project, selected, first }: { project: Project; selected: boolean; first: boolean }) {
+function ProjectGroup({ project, selected, first, onDialog }: { project: Project; selected: boolean; first: boolean; onDialog: (d: ProjectDialog) => void }) {
   const ids = useAgents(useShallow((s) => s.order.filter((id) => s.byId[id]?.projectId === project.id)));
+  const [menuAt, setMenuAt] = useState<{ x: number; y: number }>();
   return (
     <div className={cn('flex flex-col gap-0.5', !first && 'mt-1.5')} role="group" aria-label={project.name}>
       <div className="flex items-center gap-1">
@@ -88,10 +102,23 @@ function ProjectGroup({ project, selected, first }: { project: Project; selected
           type="button"
           aria-pressed={selected}
           title={`Show only ${project.name}`}
+          aria-haspopup="menu"
           onClick={() => void useScope.getState().setScope(selected ? 'all' : project.id)}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            setMenuAt({ x: e.clientX, y: e.clientY });
+          }}
+          onKeyDown={(e) => {
+            // The keyboard's way in: the Menu key or Shift+F10 opens it under the row.
+            if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
+              e.preventDefault();
+              const b = e.currentTarget.getBoundingClientRect();
+              setMenuAt({ x: b.left + 24, y: b.bottom });
+            }
+          }}
           className={cn(
             'flex flex-1 min-w-0 items-center gap-2 p-1.5 rounded-sm border-0 font-semibold text-[13px] text-left',
-            selected ? 'bg-selected text-ink' : 'bg-transparent text-ink hover:bg-raised',
+            selected || menuAt ? 'bg-selected text-ink' : 'bg-transparent text-ink hover:bg-raised',
           )}
         >
           <Icon name="folder" className="text-ink-3" />
@@ -100,6 +127,14 @@ function ProjectGroup({ project, selected, first }: { project: Project; selected
         </button>
         <PullButton project={project} />
       </div>
+      {menuAt && (
+        <ContextMenu
+          at={menuAt}
+          label={`Actions for ${project.name}`}
+          items={projectMenuItems(project, useGit.getState().byProject[project.id]?.sync, onDialog)}
+          onClose={() => setMenuAt(undefined)}
+        />
+      )}
       {ids.map((id) => (
         <SidebarAgent key={id} agentId={id} />
       ))}
