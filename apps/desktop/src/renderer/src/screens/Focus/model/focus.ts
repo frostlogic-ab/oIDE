@@ -2,12 +2,13 @@
  * Pure helpers for the Focus screen: agent list order, mode cycling, composer messages, permission
  * copy, subagent timing, token share and timeline geometry. Tested in focus.test.ts.
  */
-import { EXIT_PLAN_TOOL, KEEP_PLANNING_MESSAGE } from '@oide/protocol';
+import { ASK_USER_QUESTION_TOOL, EXIT_PLAN_TOOL, KEEP_PLANNING_MESSAGE } from '@oide/protocol';
 import type { AgentSummary, MessageAttachment, PermissionAnswer, PermissionMode, PermissionRequest, SubagentInfo, TokenUsage, UserMessage } from '@oide/protocol';
 import { modelFamily } from '@oide/ui';
 import { attachmentOnlyText } from '../../../lib/attachments';
 import { formatDuration } from '../../../lib/format';
 import { clip, toolPath } from './transcript';
+import { SKIPPED_QUESTIONS } from './questions';
 
 // ---------- agent list ----------
 
@@ -207,10 +208,11 @@ export function permissionAnswer(req: Pick<PermissionRequest, 'requestId' | 'too
   const plan = isPlanApproval(req);
   switch (choice) {
     case 'deny':
-      return { requestId, behavior: 'deny', message: plan ? KEEP_PLANNING_MESSAGE : 'Denied by user' };
+      // Skipping an AskUserQuestion is not refusing a tool: tell the agent to carry on.
+      return { requestId, behavior: 'deny', message: plan ? KEEP_PLANNING_MESSAGE : req.toolName === ASK_USER_QUESTION_TOOL ? SKIPPED_QUESTIONS : 'Denied by user' };
     case 'always':
-      // A plan is approved one at a time: never saved as a rule.
-      return { requestId, behavior: 'allow', always: !plan };
+      // A plan is approved one at a time, a question answered each time: never saved as a rule.
+      return { requestId, behavior: 'allow', always: !plan && req.toolName !== ASK_USER_QUESTION_TOOL };
     case 'implement-auto':
     case 'implement-manual':
       return plan

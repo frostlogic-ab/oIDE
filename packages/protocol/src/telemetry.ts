@@ -127,6 +127,7 @@ export const TOOL_CATEGORIES = [
   'Task',
   'Plan',
   'Notebook',
+  'Question',
   'mcp',
   'other',
 ] as const;
@@ -144,6 +145,7 @@ export function toolCategoryOf(toolName: string | undefined): ToolCategory {
   if (t === 'Task' || t === 'Agent') return 'Task';
   if (t === 'ExitPlanMode' || t === 'TodoWrite') return 'Plan';
   if (t === 'NotebookEdit') return 'Notebook';
+  if (t === 'AskUserQuestion') return 'Question';
   return 'other';
 }
 
