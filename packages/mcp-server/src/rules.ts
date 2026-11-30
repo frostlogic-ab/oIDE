@@ -1,4 +1,4 @@
-import { isSafeSuggestedSpecifier, isValidPermissionRule } from '@oide/protocol';
+import { ASK_USER_QUESTION_TOOL, askedQuestions, isSafeSuggestedSpecifier, isValidPermissionRule } from '@oide/protocol';
 
 /** Human summaries and "Always" rule suggestions for permission prompts. */
 
@@ -34,6 +34,10 @@ export function summarizeTool(toolName: string, input: unknown): string {
       return oneLine(`Fetch ${str(input, 'url') ?? 'a URL'}`);
     case 'WebSearch':
       return oneLine(`Search the web for ${str(input, 'query') ?? ''}`);
+    case ASK_USER_QUESTION_TOOL: {
+      const q = askedQuestions({ toolName, input })?.[0]?.question;
+      return q ? oneLine(`Asks: ${q}`) : 'Asks you a question';
+    }
     case 'mcp__oide__submit_for_review':
       return 'Submit for review';
     case 'mcp__oide__set_title':
@@ -75,6 +79,9 @@ export function suggestRule(toolName: string, input: unknown): string | undefine
     }
     // oIDE asks before every agent it starts (ADR 0027): never offer "Always".
     case 'mcp__oide__agents_start':
+      return undefined;
+    // A question is answered, not allowed: an "Always" rule would answer every later one with nothing.
+    case ASK_USER_QUESTION_TOOL:
       return undefined;
     default:
       return isValidPermissionRule(toolName) ? toolName : undefined;

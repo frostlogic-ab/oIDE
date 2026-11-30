@@ -65,6 +65,13 @@ describe('permissionView', () => {
     expect(allowedFromTile(req)).toBe(false);
     expect(allowedFromTile({ toolName: 'Bash' })).toBe(true);
   });
+  it('a question is answered in the agent, not allowed from the tile', () => {
+    const q = (question: string) => ({ question, options: [{ label: 'A' }], multiSelect: false });
+    const req = { requestId: 'r', agentId: 'a', toolName: 'AskUserQuestion', input: { questions: [q('Which one?')] }, summary: 'Asks: Which one?', createdAt: 0 };
+    expect(permissionView(req, [])).toEqual({ subagent: undefined, verb: 'has a question:', target: 'Which one?', note: 'Open the agent to answer.' });
+    expect(permissionView({ ...req, input: { questions: [q('First?'), q('Second?')] } }, []).verb).toBe('has 2 questions:');
+    expect(allowedFromTile(req)).toBe(false);
+  });
 });
 
 describe('tile helpers', () => {

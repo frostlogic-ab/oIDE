@@ -148,6 +148,7 @@ describe('telemetry helpers', () => {
     expect(modelFamilyOf('opus', true)).toBe('custom');
     expect(toolCategoryOf('mcp__acme_internal__deploy')).toBe('mcp');
     expect(toolCategoryOf('Bash')).toBe('Bash');
+    expect(toolCategoryOf('AskUserQuestion')).toBe('Question');
     expect(toolCategoryOf('MultiEdit')).toBe('Edit');
     expect(toolCategoryOf('SomethingNew')).toBe('other');
   });

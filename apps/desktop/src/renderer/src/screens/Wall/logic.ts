@@ -1,7 +1,7 @@
 /**
  * Pure helpers for the Wall (docs/wiki/pages/screen-wall.md). No React, no stores: easy to test.
  */
-import type { AgentSummary, PermissionMode, PermissionRequest, SubagentInfo } from '@oide/protocol';
+import { ASK_USER_QUESTION_TOOL, askedQuestions, type AgentSummary, type PermissionMode, type PermissionRequest, type SubagentInfo } from '@oide/protocol';
 import { modelFamily } from '@oide/ui';
 import { formatDuration } from '../../lib/format';
 import { isNeedsYou, isRunning } from '../../stores/agents';
@@ -191,9 +191,10 @@ function str(v: unknown): string | undefined {
 /**
  * oIDE's own prompt before an agent starts another one (ADR 0027). A tile has no room for the whole
  * goal, so it is answered only where the goal is shown in full (Focus, the artifact's Agent panel).
+ * An AskUserQuestion is answered in its question form there too: Allow alone would send no answers.
  */
 export const START_AGENT_TOOL = 'mcp__oide__agents_start';
-export const allowedFromTile = (req: Pick<PermissionRequest, 'toolName'>): boolean => req.toolName !== START_AGENT_TOOL;
+export const allowedFromTile = (req: Pick<PermissionRequest, 'toolName'>): boolean => req.toolName !== START_AGENT_TOOL && req.toolName !== ASK_USER_QUESTION_TOOL;
 
 export function permissionView(req: PermissionRequest, subagents: SubagentInfo[]): PermissionView {
   const input = (req.input && typeof req.input === 'object' ? req.input : {}) as Record<string, unknown>;
@@ -215,6 +216,11 @@ export function permissionView(req: PermissionRequest, subagents: SubagentInfo[]
     verb = 'wants to start a new agent:';
     target = req.summary;
     return { subagent: sub?.name, verb, target, note: 'Open the agent to read the whole goal, then allow or deny it there.' };
+  } else if (req.toolName === ASK_USER_QUESTION_TOOL) {
+    const qs = askedQuestions(req);
+    verb = qs && qs.length > 1 ? `has ${qs.length} questions:` : 'has a question:';
+    target = qs?.[0]?.question ?? req.summary;
+    return { subagent: sub?.name, verb, target, note: 'Open the agent to answer.' };
   }
   return { subagent: sub?.name, verb, target, note: note && note !== target ? note : undefined };
 }

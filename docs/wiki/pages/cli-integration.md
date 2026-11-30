@@ -161,6 +161,11 @@ and expects a text content holding one of:
 {"behavior":"deny","message":"Denied by test server"}
 ```
 
+- `AskUserQuestion` (the agent asking the user multiple-choice questions, often in plan mode) also reaches
+  the prompt. Its answer is not Allow/Deny: the allow must carry `updatedInput: {questions, answers}`,
+  `answers` keyed by the exact question text (a multi-select's labels joined with ", ", or the user's own
+  "Other" text). An allow without `answers` makes the CLI tell the model "The user did not answer the
+  questions." (`answeredQuestionInput` in `packages/protocol/src/agent.ts`.)
 - A deny becomes the tool_result `{"is_error":true,"content":"<message>"}` with
   `tool_result_meta.permission_decision {decision:"reject",source:"user_reject"}`.
 - MCP tools themselves (including `mcp__oide__submit_for_review`) also go through the prompt unless

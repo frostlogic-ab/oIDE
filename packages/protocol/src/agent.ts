@@ -282,6 +282,61 @@ export const PermissionAnswer = z.discriminatedUnion('behavior', [
 ]);
 export type PermissionAnswer = z.infer<typeof PermissionAnswer>;
 
+/**
+ * Claude Code's built-in `AskUserQuestion` tool. With `--permission-prompt-tool` it reaches oIDE as a
+ * permission request; the answer is not Allow/Deny but the user's choices, sent back as
+ * `updatedInput: { questions, answers }` with `answers` keyed by the exact question text (several
+ * choices of a multi-select joined with ", "). An Allow without `answers` makes the CLI tell the model
+ * "The user did not answer the questions."
+ */
+export const ASK_USER_QUESTION_TOOL = 'AskUserQuestion';
+export const QUESTION_LIMITS = { questions: 8, answer: 4000 } as const;
+
+export const AskUserQuestionOption = z.looseObject({
+  label: z.string().min(1),
+  description: z.string().optional(),
+});
+export const AskUserQuestionItem = z.looseObject({
+  question: z.string().min(1),
+  header: z.string().optional(),
+  options: z.array(AskUserQuestionOption).default([]),
+  multiSelect: z.boolean().optional(),
+});
+export type AskUserQuestionItem = z.infer<typeof AskUserQuestionItem>;
+export const AskUserQuestionInput = z.looseObject({
+  questions: z.array(AskUserQuestionItem).min(1).max(QUESTION_LIMITS.questions),
+});
+
+/** The questions of an AskUserQuestion request, or undefined when its input is not one. */
+export function askedQuestions(req: Pick<PermissionRequest, 'toolName' | 'input'>): AskUserQuestionItem[] | undefined {
+  if (req.toolName !== ASK_USER_QUESTION_TOOL) return undefined;
+  const p = AskUserQuestionInput.safeParse(req.input);
+  return p.success ? p.data.questions : undefined;
+}
+
+/** What the renderer sends as `updatedInput` for an AskUserQuestion: question text → answer. */
+export const QuestionAnswers = z.object({
+  answers: z.record(z.string(), z.string().max(QUESTION_LIMITS.answer)),
+});
+
+/**
+ * The input oIDE hands back to the CLI for an answered AskUserQuestion: the agent's own questions, plus
+ * only answers to questions it asked (non-empty, trimmed). Undefined when nothing usable was answered.
+ */
+export function answeredQuestionInput(original: unknown, updated: unknown): Record<string, unknown> | undefined {
+  const q = AskUserQuestionInput.safeParse(original);
+  const a = QuestionAnswers.safeParse(updated);
+  if (!q.success || !a.success) return undefined;
+  const asked = new Set(q.data.questions.map((x) => x.question));
+  const answers: Record<string, string> = {};
+  for (const [question, answer] of Object.entries(a.data.answers)) {
+    const t = answer.trim();
+    if (asked.has(question) && t) answers[question] = t;
+  }
+  if (!Object.keys(answers).length) return undefined;
+  return { ...(original as Record<string, unknown>), answers };
+}
+
 export const CheckResult = z.object({
   name: z.string(),
   status: z.enum(['passed', 'failed', 'warning', 'skipped']),

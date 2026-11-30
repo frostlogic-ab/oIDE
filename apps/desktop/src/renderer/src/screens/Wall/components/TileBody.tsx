@@ -1,5 +1,5 @@
 import { useId, useState, type FormEvent, type MouseEvent, type ReactNode } from 'react';
-import type { AgentSummary } from '@oide/protocol';
+import { ASK_USER_QUESTION_TOOL, type AgentSummary } from '@oide/protocol';
 import { Button, DiffStat, IconButton, LinkButton, Tooltip } from '@oide/ui';
 import { formatResetTime } from '../../../lib/format';
 import { useShortcutLabel } from '../../../lib/useKeymap';
@@ -372,7 +372,7 @@ function PermissionActions({ agent, projectName, focused, open }: { agent: Agent
   const req = agent.pendingPermission!;
   const answer = async (choice: PermissionChoice) => {
     setBusy(true);
-    await answerPermission(agent.id, req.requestId, choice);
+    await answerPermission(agent.id, req.requestId, choice, req.toolName);
     setBusy(false);
   };
   const always = (
@@ -391,7 +391,7 @@ function PermissionActions({ agent, projectName, focused, open }: { agent: Agent
       )}
       {fromTile && <Tooltip content={req.suggestedRule ? `Allow and save ${req.suggestedRule} for ${projectName}` : NO_ALWAYS_RULE}>{always}</Tooltip>}
       <Button variant="warn-outline" disabled={busy} kbd={focused ? denyKey : undefined} onClick={() => void answer('deny')}>
-        Deny
+        {req.toolName === ASK_USER_QUESTION_TOOL ? 'Skip' : 'Deny'}
       </Button>
       <div className={TRAILING}>{open}</div>
     </div>

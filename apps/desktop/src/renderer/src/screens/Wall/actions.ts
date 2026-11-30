@@ -4,10 +4,11 @@
  * id (main rejects anything else).
  */
 import { useSyncExternalStore } from 'react';
-import type { MessageAttachment } from '@oide/protocol';
+import { ASK_USER_QUESTION_TOOL, type MessageAttachment } from '@oide/protocol';
 import { attachmentOnlyText } from '../../lib/attachments';
 import { ipcErrorCode, ipcErrorMessage, oide } from '../../lib/bridge';
 import { toast } from '../../stores/ui';
+import { SKIPPED_QUESTIONS } from '../Focus/model/questions';
 
 export type PermissionChoice = 'allow' | 'always' | 'deny';
 
@@ -22,10 +23,11 @@ async function run(fn: () => Promise<unknown>, failure: string): Promise<boolean
   }
 }
 
-export function answerPermission(agentId: string, requestId: string, choice: PermissionChoice): Promise<boolean> {
+/** `toolName` picks the words a deny sends: skipping an AskUserQuestion is not refusing a tool. */
+export function answerPermission(agentId: string, requestId: string, choice: PermissionChoice, toolName?: string): Promise<boolean> {
   const answer =
     choice === 'deny'
-      ? ({ requestId, behavior: 'deny', message: 'Denied by user' } as const)
+      ? ({ requestId, behavior: 'deny', message: toolName === ASK_USER_QUESTION_TOOL ? SKIPPED_QUESTIONS : 'Denied by user' } as const)
       : ({ requestId, behavior: 'allow', always: choice === 'always' } as const);
   return run(() => oide.invoke('agents.answerPermission', { agentId, answer }), 'Could not answer the permission prompt');
 }

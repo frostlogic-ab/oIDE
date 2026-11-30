@@ -5,7 +5,7 @@ import { LaunchError, Supervisor, WORKTREE_GONE, type AgentDriver, type EventSin
 import { Git, isInside, pathKey, samePath, type WorktreeManager } from '@oide/git';
 import type { OideMcpServer } from '@oide/mcp-server';
 import { ENTRY_FILES, entryFileOf, readOideFile, type SecretStore, type SettingsService, type Store } from '@oide/store';
-import { cleanAgentTitle, DEFAULT_ACCOUNT, isEmptyOideBoard, isImportStubContent, modelFamilyOf, isSafeArtifactPath, LEGACY_IMPORT_STUB_MAX_BYTES, repairAgentSummary, type AgentEvent, type AgentSpecInput, type AgentStatus, type AgentSummary, type ArchiveReason, type ArtifactKind, type Effort, type PermissionAnswer, type PermissionMode, type UserMessage } from '@oide/protocol';
+import { askedQuestions, cleanAgentTitle, DEFAULT_ACCOUNT, isEmptyOideBoard, isImportStubContent, modelFamilyOf, isSafeArtifactPath, LEGACY_IMPORT_STUB_MAX_BYTES, repairAgentSummary, type AgentEvent, type AgentSpecInput, type AgentStatus, type AgentSummary, type ArchiveReason, type ArtifactKind, type Effort, type PermissionAnswer, type PermissionMode, type UserMessage } from '@oide/protocol';
 import type { MainContext } from '../context.js';
 import { IpcError } from '../ipc/router.js';
 import { boundModelKey } from '../security/model-keys.js';
@@ -577,14 +577,18 @@ export class AgentsService {
     };
     if (s.status === 'needs-permission' && n.needsPermission) {
       const what = s.pendingPermission?.summary ?? 'a tool call';
+      // An AskUserQuestion waits for answers, not a permission.
+      const question = s.pendingPermission ? askedQuestions(s.pendingPermission)?.[0]?.question : undefined;
+      const head = question !== undefined ? `${s.title} has a question` : `${s.title} needs permission`;
+      const body = question !== undefined ? question.replace(/\s+/g, ' ').trim().slice(0, 200) : what;
       this.o.ctx.emit('notify', {
         level: 'warning',
-        message: `${s.title} needs permission: ${what}`,
+        message: question !== undefined ? head : `${head}: ${what}`,
         agentId: s.id,
         kind: 'needs-permission',
         ...(s.pendingPermission ? { requestId: s.pendingPermission.requestId } : {}),
       });
-      desktop(`${s.title} needs permission`, what, focus);
+      desktop(head, body, focus);
     } else if (s.status === 'ready-for-review' && n.readyForReview) {
       this.o.ctx.emit('notify', { level: 'info', message: `${s.title} is ready for review`, agentId: s.id, kind: 'ready-for-review' });
       // An artifact agent never submits: its report of the turn is the body.
