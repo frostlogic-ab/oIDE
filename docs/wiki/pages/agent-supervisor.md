@@ -139,6 +139,8 @@ CLI only reports the real window at the end of a turn. A user's first turn on `c
 minutes: its first request was 84.8k (42% against 200k; the CLI says 8% of 1M) and it grew to 150k (75%,
 really 15%) and 184k (92%, really 18%) before any result arrived. Token counting itself was right. Todos come from `TodoWrite` input, plan text from `ExitPlanMode` input.
 
+**Plan approval.** Allowing `ExitPlanMode` approves the plan. The answer may carry `implementIn` (`acceptEdits` or `default`); `answerPermission` keeps it as `planApproval` and, when that tool call's `tool-result` arrives (the CLI has left plan mode on its own by then), switches the live CLI with a `set_permission_mode` control request (`implementPlanIn`; never the interrupt + resume fallback, which would cut the implementing turn). The spec follows the CLI's mode change as usual. `ExitPlanMode` never gets a suggested "Always" rule (`suggestRule` in `mcp-server/src/rules.ts`): each plan is approved on its own.
+
 ## Protocol additions (additive)
 
 `AgentSummary.planText`, `.backgroundTasks`, `.planUsage`; `PermissionRequest.toolUseId`; `result` event

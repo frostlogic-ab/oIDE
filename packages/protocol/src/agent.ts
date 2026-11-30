@@ -271,12 +271,26 @@ export const PermissionRequest = z.object({
 });
 export type PermissionRequest = z.infer<typeof PermissionRequest>;
 
+/** The CLI tool an agent in plan mode calls to present its plan; allowing it approves the plan. */
+export const EXIT_PLAN_TOOL = 'ExitPlanMode';
+/** Modes a plan can be implemented in when it is approved: auto-accept edits, or ask before each edit. */
+export const PlanImplementMode = z.enum(['acceptEdits', 'default']);
+export type PlanImplementMode = z.infer<typeof PlanImplementMode>;
+/** Sent to the agent when the user keeps planning instead of approving its plan. */
+export const KEEP_PLANNING_MESSAGE =
+  'The user did not approve this plan yet and wants to keep planning. Stay in plan mode, do not start implementing, and wait for their feedback.';
+
 export const PermissionAnswer = z.discriminatedUnion('behavior', [
   z.object({
     requestId: Id,
     behavior: z.literal('allow'),
     always: z.boolean().default(false),
     updatedInput: z.unknown().optional(),
+    /**
+     * Only for `ExitPlanMode` (approving the plan): the mode the agent implements it in, set once the
+     * tool has run. Ignored for every other tool.
+     */
+    implementIn: PlanImplementMode.optional(),
   }),
   z.object({ requestId: Id, behavior: z.literal('deny'), message: z.string().default('Denied by user') }),
 ]);
