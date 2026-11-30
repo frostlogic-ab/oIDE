@@ -62,6 +62,17 @@ describe('AgentStarterService (ADR 0027)', () => {
     expect(h.svc.list(CTX).map((a) => a.id)).toEqual(['child-1']);
   });
 
+  it('starts agents of an Antigravity agent on Antigravity, on its model or a given agy model, never on a Claude Code account', async () => {
+    const lead = { model: 'gemini-3.8-flash-low' };
+    const h = harness({ spec: { provider: 'antigravity', strategy: { kind: 'single', lead }, accountId: 'acc-abcdef' } });
+    await h.svc.start(CTX, { goal: 'Fix it' });
+    expect(h.spawned[0]).toMatchObject({ provider: 'antigravity', strategy: { kind: 'single', lead } });
+    expect(h.spawned[0]!.accountId).toBeUndefined();
+    await h.svc.start(CTX, { goal: 'Fix more', model: 'gemini-4-hydrogen-high' });
+    // An agy slug is used as given (no Claude Code alias pinning).
+    expect(h.spawned[1]!.strategy).toEqual({ kind: 'single', lead: { model: 'gemini-4-hydrogen-high' } });
+  });
+
   it('uses a given title, model and mode, and never more permissive than the caller or Bypass', async () => {
     const h = harness({ mode: 'bypassPermissions', defaultMode: 'bypassPermissions' });
     await h.svc.start(CTX, { goal: 'x', title: 'Do x', model: 'sonnet', mode: 'auto' });

@@ -1,0 +1,128 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AgentSummary, type AgentSpec, type CliInfo, type OideBridge } from '@oide/protocol';
+import { installFallbackBridge } from '../../lib/bridge';
+import { keymap } from '../../lib/keymap';
+import { projects, settings } from '../../lib/mock/fixtures';
+import { useAgents } from '../../stores/agents';
+import { useAgy } from '../../stores/agy';
+import { useProjects } from '../../stores/projects';
+import { useRouter } from '../../stores/router';
+import { useScope } from '../../stores/scope';
+import { useSettings } from '../../stores/settings';
+import { useWall } from '../Wall/wallState';
+import SpawnScreen from './index';
+import { buildSpec, initialForm } from './spawnModel';
+
+/** Spawning Antigravity agents (ADR 0029). */
+
+const invoke = vi.fn(async (command: string, input?: unknown): Promise<unknown> => {
+  if (command === 'agents.spawn') {
+    const spec = input as AgentSpec;
+    return [AgentSummary.parse({ id: 'new-0', projectId: spec.projectId, title: spec.title, status: 'queued', mode: spec.mode ?? 'auto', model: spec.strategy.lead.model, createdAt: 1, updatedAt: 1 })];
+  }
+  throw new Error(`[not_implemented] ${command}`);
+});
+installFallbackBridge({ invoke: invoke as unknown as OideBridge['invoke'], on: () => () => {}, platform: 'win32' });
+
+const agy: CliInfo = {
+  provider: 'antigravity',
+  found: true,
+  path: '/agy',
+  version: '1.5.20',
+  inTestedRange: true,
+  signedIn: 'yes',
+  features: {},
+  models: [
+    { id: 'gemini-4-hydrogen-high', label: 'Gemini 4 Hydrogen (High)' },
+    { id: 'gemini-3.8-flash-low', label: 'Gemini 3.8 Flash (Low)' },
+  ],
+};
+
+let detach: () => void;
+beforeEach(() => {
+  invoke.mockClear();
+  useAgents.setState({ byId: {}, order: [], events: {}, loaded: true });
+  useProjects.setState({ list: projects, loaded: true });
+  useSettings.setState({ settings });
+  useAgy.setState({ info: agy, detected: true });
+  useScope.setState({ scope: 'all' });
+  useWall.setState({ filter: 'all', focusedId: null, highlighted: {}, compactFor: null });
+  useRouter.setState({ route: { screen: 'spawn', params: { projectId: 'oide' } }, back: [{ screen: 'wall', params: {} }], forward: [] });
+  detach = keymap.attach(window);
+});
+afterEach(() => {
+  cleanup();
+  detach();
+});
+
+const spawned = () => invoke.mock.calls.find((c) => c[0] === 'agents.spawn')?.[1] as AgentSpec | undefined;
+
+describe('Spawn › Agent CLI', () => {
+  it('hides the Agent CLI picker while only Claude Code is found', () => {
+    useAgy.setState({ info: { ...agy, found: false }, detected: true });
+    render(<SpawnScreen />);
+    expect(screen.queryByRole('radiogroup', { name: 'Agent CLI' })).toBeNull();
+  });
+
+  it('spawns an Antigravity agent on the picked agy model, with no Claude Code presets or account', async () => {
+    render(<SpawnScreen />);
+    fireEvent.click(screen.getByRole('radio', { name: 'Antigravity' }));
+    expect(screen.queryByText('Advanced model settings')).toBeNull();
+    fireEvent.change(screen.getByLabelText('Antigravity model'), { target: { value: 'gemini-3.8-flash-low' } });
+    fireEvent.change(screen.getByLabelText('Goal'), { target: { value: 'Fix the login test.' } });
+    expect(screen.getByText('agy acp')).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Spawn agent/ }));
+    });
+    const spec = spawned()!;
+    expect(spec).toMatchObject({ provider: 'antigravity', strategy: { kind: 'single', lead: { model: 'gemini-3.8-flash-low' } }, mode: 'auto', workIn: 'worktree-from-main' });
+    expect(spec.accountId).toBeUndefined();
+    expect(spec.customModel).toBeUndefined();
+  });
+
+  it('does not offer the project folder to Antigravity agents', () => {
+    render(<SpawnScreen />);
+    fireEvent.change(screen.getByLabelText('Work in'), { target: { value: 'project-folder' } });
+    fireEvent.click(screen.getByRole('radio', { name: 'Antigravity' }));
+    expect((screen.getByLabelText('Work in') as HTMLSelectElement).value).toBe('worktree-from-main');
+    expect((screen.getByRole('option', { name: /not with Antigravity/ }) as HTMLOptionElement).disabled).toBe(true);
+  });
+
+  it('starts on Antigravity when Settings › Agents picks it and agy is found', () => {
+    useSettings.setState({ settings: { ...settings, spawn: { ...settings.spawn, defaultProvider: 'antigravity' }, antigravity: { ...settings.antigravity, defaultModel: 'gemini-4-hydrogen-high', defaultMode: 'plan' } } });
+    render(<SpawnScreen />);
+    expect(screen.getByRole('radio', { name: 'Antigravity' }).getAttribute('aria-checked')).toBe('true');
+    expect((screen.getByLabelText('Antigravity model') as HTMLSelectElement).value).toBe('gemini-4-hydrogen-high');
+  });
+});
+
+describe('spawnModel for Antigravity', () => {
+  const base = () => ({ ...initialForm({ settings, projects, scope: 'all', params: { projectId: 'oide' }, cli: null, agy }), goal: 'Do it', provider: 'antigravity' as const });
+
+  it('falls back to Claude Code when the chosen default CLI is not found', () => {
+    const s = { ...settings, spawn: { ...settings.spawn, defaultProvider: 'antigravity' as const } };
+    expect(initialForm({ settings: s, projects, scope: 'all', params: {}, cli: null, agy: { ...agy, found: false } }).provider).toBe('claude');
+    expect(initialForm({ settings: s, projects, scope: 'all', params: {}, cli: null, agy }).provider).toBe('antigravity');
+  });
+
+  it('checks Bypass against Settings › Antigravity, not Claude Code', () => {
+    const form = { ...base(), mode: 'bypassPermissions' as const };
+    const off = buildSpec(form, { allowBypass: true, agyAllowBypass: false });
+    expect(off.ok ? null : off.errors.mode).toMatch(/Settings › Antigravity/);
+    expect(buildSpec(form, { allowBypass: false, agyAllowBypass: true }).ok).toBe(true);
+  });
+
+  it('refuses the project folder and leaves the model to agy for its default', () => {
+    const r = buildSpec({ ...base(), workIn: 'project-folder' }, { allowBypass: false });
+    expect(r.ok ? null : r.errors.workIn).toMatch(/worktree/);
+    const d = buildSpec({ ...base(), agyModel: 'default' }, { allowBypass: false });
+    expect(d.ok && d.spec.strategy).toEqual({ kind: 'single', lead: { model: 'default' } });
+  });
+
+  it('ignores a removed Claude Code account for an Antigravity agent', () => {
+    const r = buildSpec({ ...base(), account: 'acc-gone01' }, { allowBypass: false, accounts: { defaultLabel: 'Default', list: [] } });
+    expect(r.ok && r.spec.accountId).toBe(undefined);
+  });
+});

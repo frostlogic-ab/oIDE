@@ -1,0 +1,124 @@
+import { readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { OideMcpServer } from '@oide/mcp-server';
+import { CliInfo, type AgentEvent, type AgentSpecInput, type AgentSummary } from '@oide/protocol';
+import { REPO, fakeCli, tempDir, testSettings, waitFor } from '../test/helpers.js';
+import type { EventSink, SettingsProvider, WorktreeProvider } from './ports.js';
+import { Supervisor } from './supervisor.js';
+
+/**
+ * The supervisor with Antigravity agents (ADR 0029): the ACP driver against the replayer of real agy
+ * 1.5.20 recordings, with oIDE's real MCP server as the permission broker.
+ */
+
+const REPLAY = join(REPO, 'tools', 'agy-fixtures', 'bin', 'agy-replay.mjs');
+const agyCli = CliInfo.parse({ provider: 'antigravity', found: true, path: REPLAY, version: '1.5.20', inTestedRange: true });
+
+const cleanups: Array<() => Promise<void>> = [];
+afterEach(async () => {
+  while (cleanups.length) await cleanups.pop()!();
+});
+
+async function harness(opts: { fixture: string; rules?: { allow: string[]; deny: string[] }; trusted?: boolean; agy?: CliInfo }) {
+  const log = join(tempDir('agy-sup-log-'), 'replay.log');
+  const settings = testSettings();
+  settings.antigravity.extraFlags = `--replay-fixture ${opts.fixture} --replay-log ${JSON.stringify(log)}`;
+  const mcp = new OideMcpServer({ appDataDir: tempDir('oide-app-') });
+  await mcp.start();
+  const events: AgentEvent[] = [];
+  const worktrees: WorktreeProvider = {
+    create: async ({ slug }) => {
+      const path = tempDir(`oide-wt-${slug}-`);
+      writeFileSync(join(path, 'README.md'), '# fixture\n');
+      return { path, branch: `oide/${slug}`, baseRef: 'main' };
+    },
+  };
+  const sink: EventSink = { append: (e) => void events.push(e) };
+  const provider: SettingsProvider = {
+    get: () => settings,
+    cli: () => fakeCli,
+    providerCli: () => opts.agy ?? agyCli,
+    project: () => ({ path: '/repo', trusted: opts.trusted ?? true, rules: opts.rules ?? { allow: [], deny: [] } }),
+  };
+  const sup = new Supervisor({ worktrees, sink, settings: provider, broker: mcp });
+  cleanups.push(async () => {
+    await sup.shutdown();
+    await mcp.close();
+  });
+  const sent = () =>
+    readFileSync(log, 'utf8')
+      .split('\n')
+      .filter(Boolean)
+      .map((l) => JSON.parse(l) as { in?: string })
+      .filter((x) => x.in)
+      .map((x) => JSON.parse(x.in!) as { method?: string; params?: Record<string, unknown>; result?: unknown });
+  return { sup, mcp, events, settings, sent, get: (id: string) => sup.get(id)! as AgentSummary };
+}
+
+const spec = (patch: Partial<AgentSpecInput> = {}): AgentSpecInput => ({
+  provider: 'antigravity',
+  projectId: 'p1',
+  title: 'Antigravity',
+  goal: 'Do the steps.',
+  mode: 'default',
+  strategy: { kind: 'single', lead: { model: 'default' } },
+  ...patch,
+});
+
+const settled = (h: { get: (id: string) => AgentSummary }, id: string) =>
+  waitFor(() => ['has-question', 'ready-for-review', 'error'].includes(h.get(id).status) && h.get(id), 15_000, `${id} settled (now ${h.get(id).status})`);
+
+describe('Supervisor with Antigravity agents (replayed real agy)', () => {
+  it('prompts through oIDE, and a trusted project’s allow rule answers the matching request', async () => {
+    const h = await harness({ fixture: 'tools', rules: { allow: ['run_command(git status)'], deny: [] } });
+    const [a] = await h.sup.spawn(spec());
+    const asked = await waitFor(() => h.sup.pendingPermissions(a!.id)[0], 10_000, 'a prompt');
+    expect(asked).toMatchObject({ toolName: 'run_command', summary: 'Run Get-ChildItem -Force' });
+    await h.sup.answerPermission(a!.id, { requestId: asked.requestId, behavior: 'allow' });
+    await settled(h, a!.id);
+    // `git status` was allowed by the rule: only the first command was shown.
+    expect(h.events.filter((e) => e.type === 'permission-request')).toHaveLength(1);
+    expect(h.sent().filter((m) => m.result !== undefined).map((m) => m.result)).toEqual([
+      { outcome: { outcome: 'selected', optionId: 'allow' } },
+      { outcome: { outcome: 'selected', optionId: 'allow' } },
+    ]);
+    expect(h.get(a!.id)).toMatchObject({ provider: 'antigravity', todos: expect.arrayContaining([expect.objectContaining({ status: 'completed' })]) });
+  });
+
+  it('ignores an untrusted project’s allow rules, and a deny rule answers without a prompt', async () => {
+    const h = await harness({ fixture: 'deny', trusted: false, rules: { allow: ['run_command(git log --oneline -1)'], deny: ['run_command'] } });
+    const [a] = await h.sup.spawn(spec());
+    await settled(h, a!.id);
+    expect(h.events.some((e) => e.type === 'permission-request')).toBe(false);
+    expect(h.sent().find((m) => m.result !== undefined)?.result).toEqual({ outcome: { outcome: 'selected', optionId: 'deny' } });
+  });
+
+  it('switches the model of the live session without a restart', async () => {
+    const h = await harness({ fixture: 'modes' });
+    const [a] = await h.sup.spawn(spec());
+    await settled(h, a!.id);
+    await h.sup.setModel(a!.id, 'gemini-3.8-flash-medium');
+    expect(h.sent().filter((m) => m.method === 'session/set_model').at(-1)?.params).toMatchObject({ modelId: 'gemini-3.8-flash-medium' });
+    expect(h.events.some((e) => e.type === 'exit')).toBe(false);
+    expect(h.get(a!.id).model).toBe('gemini-3.8-flash-medium');
+  });
+
+  it('fails the launch with a clear message when agy is not found', async () => {
+    const h = await harness({ fixture: 'basic', agy: CliInfo.parse({ provider: 'antigravity', found: false }) });
+    const [a] = await h.sup.spawn(spec());
+    await waitFor(() => h.get(a!.id).status === 'error', 10_000, 'error');
+    expect(h.get(a!.id).error).toMatch(/Antigravity CLI \(agy\) was not found/);
+  });
+
+  it('refuses Antigravity specs that only Claude Code supports', async () => {
+    const h = await harness({ fixture: 'basic' });
+    await expect(h.sup.spawn(spec({ accountId: 'acc-abcdef' }))).rejects.toThrow(/Claude Code account/);
+    await expect(h.sup.spawn(spec({ strategy: { kind: 'routed', lead: { model: 'a' }, simple: { model: 'a' }, standard: { model: 'a' }, complex: { model: 'a' } } }))).rejects.toThrow(/one model/);
+    await expect(h.sup.spawn(spec({ workIn: 'project-folder' }))).rejects.toThrow(/worktree/);
+    await expect(h.sup.spawn(spec({ mode: 'bypassPermissions' }))).rejects.toThrow(/Bypass/);
+    // Claude Code's Allow Bypass is not Antigravity's.
+    h.settings.claude.allowBypass = true;
+    await expect(h.sup.spawn(spec({ mode: 'bypassPermissions' }))).rejects.toThrow(/Bypass/);
+  });
+});

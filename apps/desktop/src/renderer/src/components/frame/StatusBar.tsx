@@ -10,6 +10,7 @@ import { AccountsUsage } from './AccountsUsage';
 import { NotificationsMenu } from './NotificationsMenu';
 import { useAccounts } from '../../stores/accounts';
 import { useTerminals } from '../../stores/terminals';
+import { useAgy } from '../../stores/agy';
 import { useSettings } from '../../stores/settings';
 
 /**
@@ -52,6 +53,7 @@ export function StatusBar() {
   return (
     <footer className="h-status shrink-0 flex items-center gap-4 px-3.5 bg-chrome border-t border-line text-ink-3 text-[11.5px] whitespace-nowrap overflow-hidden">
       <CliStatus health={cliHealth(info, detected)} version={info?.version} />
+      <AgyStatus />
       {/* The left text gives way first when the bar is narrow (1100px with a rate limit). */}
       <span className="min-w-0 truncate" data-testid="status-counts">
         {plural(sessions, 'session')} · {plural(worktrees, 'worktree')} · {subagents} {subagents === 1 ? 'subagent' : 'subagents'} active
@@ -121,5 +123,34 @@ function CliStatus({ health, version }: { health: ReturnType<typeof cliHealth>; 
       <StatusDot color={meta.color} size={6} />
       {meta.text}
     </span>
+  );
+}
+
+/**
+ * Antigravity's `agy` (ADR 0029), only once it is installed: connected, or a sign-in link when an agent
+ * reported that agy is signed out. Opens Settings › Antigravity.
+ */
+function AgyStatus() {
+  const info = useAgy((s) => s.info);
+  const openSignIn = useTerminals((s) => s.openSignIn);
+  if (!info?.found) return null;
+  if (info.signedIn === 'no') {
+    return (
+      <button type="button" onClick={() => openSignIn(undefined, 'Antigravity', 'antigravity')} className="flex items-center gap-1.5 shrink-0 border-0 bg-transparent p-0 text-warn text-[11.5px] hover:underline">
+        <StatusDot color="var(--color-warn)" size={6} />
+        Sign in to Antigravity
+      </button>
+    );
+  }
+  return (
+    <button
+      type="button"
+      onClick={() => navigate('settings', { section: 'antigravity' })}
+      title={info.version ? `agy ${info.version}` : undefined}
+      className="flex items-center gap-1.5 shrink-0 border-0 bg-transparent p-0 text-ink-3 text-[11.5px] hover:underline"
+    >
+      <StatusDot color={info.inTestedRange ? 'var(--color-ok)' : 'var(--color-warn)'} size={6} />
+      {info.inTestedRange ? 'Antigravity CLI connected' : `Antigravity CLI ${info.version ?? ''} (untested version)`}
+    </button>
   );
 }

@@ -9,8 +9,10 @@
 //
 //   agy-replay --version | models | acp [flags]
 //
-// Env: AGY_REPLAY_FIXTURE (fixture name, default `basic`), AGY_REPLAY_LOG (a file that gets the argv,
-// the env variable names and every line the client sent, for assertions; never env values).
+// Choose the recording with `--replay-fixture <name>` (or env AGY_REPLAY_FIXTURE; default `basic`) and a log
+// with `--replay-log <file>` (or env AGY_REPLAY_LOG): it gets the argv, the env variable names and every
+// line the client sent, for assertions; never env values. The flags reach it through Settings ›
+// Antigravity › Extra flags, since oIDE passes agy no env it does not know.
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -18,7 +20,11 @@ import { fileURLToPath } from 'node:url';
 const here = dirname(fileURLToPath(import.meta.url));
 const FIXTURES = join(here, '..', 'fixtures');
 const argv = process.argv.slice(2);
-const LOG = process.env.AGY_REPLAY_LOG;
+const flag = (name) => {
+  const i = argv.indexOf(name);
+  return i >= 0 ? argv[i + 1] : undefined;
+};
+const LOG = flag('--replay-log') ?? process.env.AGY_REPLAY_LOG;
 const note = (o) => LOG && appendFileSync(LOG, JSON.stringify(o) + '\n');
 
 if (argv[0] === '--version') {
@@ -35,7 +41,11 @@ if (argv[0] !== 'acp') {
   process.exit(2);
 }
 
-const name = process.env.AGY_REPLAY_FIXTURE || 'basic';
+const name = flag('--replay-fixture') ?? (process.env.AGY_REPLAY_FIXTURE || 'basic');
+if (!/^[a-z0-9-]+$/.test(name)) {
+  process.stderr.write(`agy-replay: bad fixture name ${name}\n`);
+  process.exit(2);
+}
 if (LOG) writeFileSync(LOG, JSON.stringify({ argv, cwd: process.cwd(), envKeys: Object.keys(process.env).sort() }) + '\n');
 const entries = readFileSync(join(FIXTURES, `real-${name}.jsonl`), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
 

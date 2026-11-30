@@ -42,9 +42,12 @@ export function registerCliHandlers(router: IpcRouter, s: Services, ctx: MainCon
     s.platform.terminals.create({ cwd: ctx.userDataDir, command: signInCommand(await s.cli.ensure(), ctx.platform), cols: size?.cols, rows: size?.rows }),
   );
   // Any agent CLI (ADR 0029). `refresh` re-runs detection (Settings › Check again).
-  router.register('providers.detect', ({ provider, refresh }) => {
-    if (provider === 'antigravity') return refresh ? s.agy.detect() : s.agy.ensure();
-    return refresh ? s.cli.detect() : s.cli.ensure();
+  // Without `refresh`: the current state, which includes the sign-in learned from agents since detection.
+  router.register('providers.detect', async ({ provider, refresh }) => {
+    const svc = provider === 'antigravity' ? s.agy : s.cli;
+    if (refresh) return svc.detect();
+    await svc.ensure();
+    return svc.current();
   });
   // Sign-in only through the vendor's own flow: a terminal running the user's `agy` (Google sign-in on
   // its first run) or `claude`. oIDE never signs in for a CLI and never reads its credentials.

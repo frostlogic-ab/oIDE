@@ -244,7 +244,8 @@ export function LeadHeader({ agent, project, now, warnAt, dangerAt, modeShortcut
           <ModeMenu current={agent.mode} modes={modes} shortcut={modeShortcut} onSetMode={onSetMode} />
           <span className="contents @max-[700px]:hidden">
             {SEP}
-            <span className="shrink-0">{modelFamily(agent.model)}</span>
+            {/* Antigravity agents (ADR 0029): the CLI, then agy's model slug (`default` = agy's own choice). */}
+            <span className="shrink-0">{agent.provider === 'antigravity' ? `Antigravity · ${agent.model === 'default' ? 'default model' : agent.model}` : modelFamily(agent.model)}</span>
           </span>
           {SEP}
           <span className="shrink-0">{runningText(agent, now)}</span>
