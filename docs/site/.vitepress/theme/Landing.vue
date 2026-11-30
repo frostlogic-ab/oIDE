@@ -55,6 +55,51 @@ const installer = computed<Record<Os, string>>(() => ({
 }));
 const dlHref = computed(() => (os.value ? installer.value[os.value] : '#download'));
 
+// Click events for the site's Umami (config.ts loads its script.js). Event names and every value
+// come from fixed sets in this file: no free text, no URLs. The list is in
+// docs/wiki/pages/docs-site.md. umami.track sends with fetch keepalive, so a click that leaves the
+// page still counts. With an ad blocker or Do Not Track the script is absent or silent, and this
+// does nothing.
+type SiteEvent =
+  | 'download' | 'download-menu' | 'download-platform' | 'product-hunt' | 'discord' | 'github'
+  | 'docs' | 'section' | 'copy-command' | 'theme-toggle';
+type Place =
+  | 'nav' | 'hero' | 'close' | 'card' | 'card-alt' | 'cowork' | 'team' | 'download' | 'community'
+  | 'compare' | 'faq' | 'footer';
+type Umami = { track: (event: string, data?: Record<string, string>) => unknown };
+function track(event: SiteEvent, data: Record<string, string> = {}) {
+  try {
+    (window as Window & { umami?: Umami }).umami?.track(event, data);
+  } catch {
+    // Analytics never break a click.
+  }
+}
+
+// What an installer link downloads, read from our own file names (oIDE-<os>-<arch>.<format>).
+// A Download button with no system detected goes to the download section: os and format 'none'.
+function fileProps(href: string): Record<string, string> {
+  const m = /oIDE-(mac|win|linux)-(x64|arm64)\.(dmg|zip|exe|AppImage|deb|rpm)$/.exec(href);
+  return m ? { os: m[1], arch: m[2], format: m[3].toLowerCase() } : { os: 'none', arch: 'none', format: 'none' };
+}
+function trackDownload(place: Place, href: string) {
+  track('download', { place, ...fileProps(href), detected: os.value ?? 'unknown' });
+}
+type Platform = Os | 'docker' | 'releases';
+function pick(place: Place, platform: Platform) {
+  menu.value = null;
+  track('download-platform', { place, platform });
+}
+type GhPage = 'repo' | 'releases' | 'issues' | 'discussions' | 'security' | 'wiki';
+const github = (place: Place, page: GhPage) => track('github', { place, page });
+type DocPage = 'getting-started' | 'keyboard' | 'extensions' | 'contributing' | 'faq' | 'run-on-a-server';
+const docs = (place: Place, page: DocPage) => track('docs', { place, page });
+type Section = 'plan' | 'direct' | 'review' | 'extend' | 'team' | 'how' | 'compare' | 'download';
+const section = (place: Place, id: Section) => track('section', { place, section: id });
+function toggleTheme() {
+  isDark.value = !isDark.value;
+  track('theme-toggle', { to: isDark.value ? 'dark' : 'light' });
+}
+
 const dlLong = computed(() => (os.value ? `Download for ${NAME[os.value]}` : 'Download oIDE'));
 const alsoFor = computed(() => {
   if (!os.value) return 'For macOS, Windows and Linux.';
@@ -66,6 +111,7 @@ const alsoFor = computed(() => {
 const menu = ref<'nav' | 'hero' | 'close' | null>(null);
 function toggle(id: 'nav' | 'hero' | 'close') {
   menu.value = menu.value === id ? null : id;
+  if (menu.value) track('download-menu', { place: id });
 }
 function onDocClick(e: MouseEvent) {
   if (menu.value && !(e.target as Element).closest?.('.dl')) menu.value = null;
@@ -126,7 +172,8 @@ const dockerCmd = 'docker compose up -d --build';
 
 const copied = ref<Os | 'docker' | null>(null);
 let copiedTimer: ReturnType<typeof setTimeout> | undefined;
-async function copy(key: Os | 'docker', text: string) {
+async function copy(key: Os | 'docker', text: string, place: Place) {
+  track('copy-command', { place, command: key === 'docker' ? 'docker' : 'checksum', os: key === 'docker' ? 'none' : key });
   try {
     await navigator.clipboard.writeText(text);
     copied.value = key;
@@ -231,36 +278,36 @@ const img = (name: string) => withBase(`/shots/${name}`);
       <div class="wrap">
         <a class="brand" :href="withBase('/')"><img class="on-dark" :src="withBase('/logo-mark.svg')" width="28" height="28" alt="" /><img class="on-light" :src="withBase('/logo-mark-light.svg')" width="28" height="28" alt="" />oIDE</a>
         <nav class="nav-links" aria-label="Main">
-          <a href="#plan">Features</a>
-          <a href="#extend">Extensions</a>
-          <a href="#team">Teams</a>
-          <a href="#how">How it works</a>
-          <a href="#compare">Compare</a>
-          <a :href="withBase('/guide/getting-started')">Docs</a>
+          <a href="#plan" @click="section('nav', 'plan')">Features</a>
+          <a href="#extend" @click="section('nav', 'extend')">Extensions</a>
+          <a href="#team" @click="section('nav', 'team')">Teams</a>
+          <a href="#how" @click="section('nav', 'how')">How it works</a>
+          <a href="#compare" @click="section('nav', 'compare')">Compare</a>
+          <a :href="withBase('/guide/getting-started')" @click="docs('nav', 'getting-started')">Docs</a>
         </nav>
-        <a class="nav-gh" :href="repo">
+        <a class="nav-gh" :href="repo" @click="github('nav', 'repo')">
           <svg class="ic solid" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z" /></svg>
           <span>GitHub</span>
         </a>
-        <a class="nav-gh nav-dc" :href="discord" target="_blank" rel="noopener noreferrer">
+        <a class="nav-gh nav-dc" :href="discord" target="_blank" rel="noopener noreferrer" @click="track('discord', { place: 'nav' })">
           <svg class="ic solid" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.317 4.3698a19.7913 19.7913 0 00-4.8851-1.5152.0741.0741 0 00-.0785.0371c-.211.3753-.4447.8648-.6083 1.2495-1.8447-.2762-3.68-.2762-5.4868 0-.1636-.3933-.4058-.8742-.6177-1.2495a.077.077 0 00-.0785-.037 19.7363 19.7363 0 00-4.8852 1.515.0699.0699 0 00-.0321.0277C.5334 9.0458-.319 13.5799.0992 18.0578a.0824.0824 0 00.0312.0561c2.0528 1.5076 4.0413 2.4228 5.9929 3.0294a.0777.0777 0 00.0842-.0276c.4616-.6304.8731-1.2952 1.226-1.9942a.076.076 0 00-.0416-.1057c-.6528-.2476-1.2743-.5495-1.8722-.8923a.077.077 0 01-.0076-.1277c.1258-.0943.2517-.1923.3718-.2914a.0743.0743 0 01.0776-.0105c3.9278 1.7933 8.18 1.7933 12.0614 0a.0739.0739 0 01.0785.0095c.1202.099.246.1981.3728.2924a.077.077 0 01-.0066.1276 12.2986 12.2986 0 01-1.873.8914.0766.0766 0 00-.0407.1067c.3604.698.7719 1.3628 1.225 1.9932a.076.076 0 00.0842.0286c1.961-.6067 3.9495-1.5219 6.0023-3.0294a.077.077 0 00.0313-.0552c.5004-5.177-.8382-9.6739-3.5485-13.6604a.061.061 0 00-.0312-.0286zM8.02 15.3312c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9555-2.4189 2.157-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.9555 2.4189-2.1569 2.4189zm7.9748 0c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9554-2.4189 2.1569-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.946 2.4189-2.1568 2.4189Z" /></svg>
           <span>Discord</span>
         </a>
-        <button class="theme-toggle" type="button" aria-label="Switch between dark and light theme" @click="isDark = !isDark">
+        <button class="theme-toggle" type="button" aria-label="Switch between dark and light theme" @click="toggleTheme">
           <svg class="ic on-dark" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" /></svg>
           <svg class="ic on-light" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z" /></svg>
         </button>
         <div class="dl">
-          <a class="btn btn-primary dl-main" :href="dlHref">
+          <a class="btn btn-primary dl-main" :href="dlHref" @click="trackDownload('nav', dlHref)">
             <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14" /></svg><span>Download<span v-if="os" class="os-name"> for {{ NAME[os] }}</span></span>
           </a>
           <button class="btn btn-primary dl-caret" type="button" :aria-expanded="menu === 'nav'" aria-label="Choose another platform" @click="toggle('nav')">
             <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>
           </button>
           <div v-if="menu === 'nav'" class="dl-menu">
-            <a v-for="p in platforms" :key="p.os" :href="`#dl-${p.os}`" @click="menu = null">{{ p.label }} <small>{{ p.note }}</small></a>
-            <a href="#dl-docker" @click="menu = null">Docker <small>Self-host for a team</small></a>
-            <a class="all" :href="releases">All downloads on GitHub Releases</a>
+            <a v-for="p in platforms" :key="p.os" :href="`#dl-${p.os}`" @click="pick('nav', p.os)">{{ p.label }} <small>{{ p.note }}</small></a>
+            <a href="#dl-docker" @click="pick('nav', 'docker')">Docker <small>Self-host for a team</small></a>
+            <a class="all" :href="releases" @click="pick('nav', 'releases')">All downloads on GitHub Releases</a>
           </div>
         </div>
       </div>
@@ -281,23 +328,23 @@ const img = (name: string) => withBase(`/shots/${name}`);
             <div class="cta">
               <div class="cta-btns">
                 <div class="dl">
-                  <a class="btn btn-primary btn-lg dl-main" :href="dlHref">
+                  <a class="btn btn-primary btn-lg dl-main" :href="dlHref" @click="trackDownload('hero', dlHref)">
                     <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14" /></svg><span>{{ dlLong }}</span>
                   </a>
                   <button class="btn btn-primary btn-lg dl-caret" type="button" :aria-expanded="menu === 'hero'" aria-label="Choose another platform" @click="toggle('hero')">
                     <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>
                   </button>
                   <div v-if="menu === 'hero'" class="dl-menu">
-                    <a v-for="p in platforms" :key="p.os" :href="`#dl-${p.os}`" @click="menu = null">{{ p.label }} <small>{{ p.note }}</small></a>
-                    <a href="#dl-docker" @click="menu = null">Docker <small>Self-host for a team</small></a>
-                    <a class="all" :href="releases">All downloads on GitHub Releases</a>
+                    <a v-for="p in platforms" :key="p.os" :href="`#dl-${p.os}`" @click="pick('hero', p.os)">{{ p.label }} <small>{{ p.note }}</small></a>
+                    <a href="#dl-docker" @click="pick('hero', 'docker')">Docker <small>Self-host for a team</small></a>
+                    <a class="all" :href="releases" @click="pick('hero', 'releases')">All downloads on GitHub Releases</a>
                   </div>
                 </div>
-                <a class="btn btn-ghost btn-lg" :href="repo">Star on GitHub</a>
+                <a class="btn btn-ghost btn-lg" :href="repo" @click="github('hero', 'repo')">Star on GitHub</a>
               </div>
-              <small>Free, MIT licensed. {{ alsoFor }} <a href="#dl-docker">Self-host with Docker</a>.</small>
+              <small>Free, MIT licensed. {{ alsoFor }} <a href="#dl-docker" @click="pick('hero', 'docker')">Self-host with Docker</a>.</small>
               <div class="ph-badge">
-                <a :href="productHunt" target="_blank" rel="noopener noreferrer"><img class="on-dark" :src="withBase('/product-hunt-dark.svg')" width="250" height="54" alt="oIDE on Product Hunt" /><img class="on-light" :src="withBase('/product-hunt-light.svg')" width="250" height="54" alt="oIDE on Product Hunt" /></a>
+                <a :href="productHunt" target="_blank" rel="noopener noreferrer" @click="track('product-hunt', { place: 'hero' })"><img class="on-dark" :src="withBase('/product-hunt-dark.svg')" width="250" height="54" alt="oIDE on Product Hunt" /><img class="on-light" :src="withBase('/product-hunt-light.svg')" width="250" height="54" alt="oIDE on Product Hunt" /></a>
               </div>
             </div>
           </div>
@@ -331,9 +378,9 @@ const img = (name: string) => withBase(`/shots/${name}`);
             <p>Writing the code is one part of shipping it. Someone has to decide what gets built, and someone has to check the result. oIDE keeps all three in one window, and your agents take part in each.</p>
           </div>
           <div class="doors">
-            <a href="#plan"><em class="step">01 · Plan</em><b>Decide what gets built</b><span>Keep the work on a board and write the spec as a design, a doc or a whiteboard. Your agents read and write all of them.</span><code>Plan in oIDE →</code></a>
-            <a href="#direct"><em class="step">02 · Direct</em><b>Hand it to an agent</b><span>Start a session for each task, across all your repos. The wall shows who is working and who needs you.</span><code>The agent wall →</code></a>
-            <a href="#review"><em class="step">03 · Review</em><b>Check it, then merge</b><span>Each agent works in its own worktree. Comment on the diff, the agent fixes it, and nothing reaches main until you say so.</span><code>Review and merge →</code></a>
+            <a href="#plan" @click="section('cowork', 'plan')"><em class="step">01 · Plan</em><b>Decide what gets built</b><span>Keep the work on a board and write the spec as a design, a doc or a whiteboard. Your agents read and write all of them.</span><code>Plan in oIDE →</code></a>
+            <a href="#direct" @click="section('cowork', 'direct')"><em class="step">02 · Direct</em><b>Hand it to an agent</b><span>Start a session for each task, across all your repos. The wall shows who is working and who needs you.</span><code>The agent wall →</code></a>
+            <a href="#review" @click="section('cowork', 'review')"><em class="step">03 · Review</em><b>Check it, then merge</b><span>Each agent works in its own worktree. Comment on the diff, the agent fixes it, and nothing reaches main until you say so.</span><code>Review and merge →</code></a>
           </div>
         </div>
       </section>
@@ -614,9 +661,9 @@ const img = (name: string) => withBase(`/shots/${name}`);
               <span class="cmd-label">In a clone of the oIDE repo, after you copy .env.example to .env</span>
               <div class="cmd">
                 <code>{{ dockerCmd }}</code>
-                <button type="button" aria-label="Copy the Docker Compose command" @click="copy('docker', dockerCmd)">{{ copied === 'docker' ? 'Copied' : 'Copy' }}</button>
+                <button type="button" aria-label="Copy the Docker Compose command" @click="copy('docker', dockerCmd, 'team')">{{ copied === 'docker' ? 'Copied' : 'Copy' }}</button>
               </div>
-              <p class="os-req"><a :href="withBase('/guide/run-on-a-server')">Run oIDE on a server</a>: settings, sign-in and security.</p>
+              <p class="os-req"><a :href="withBase('/guide/run-on-a-server')" @click="docs('team', 'run-on-a-server')">Run oIDE on a server</a>: settings, sign-in and security.</p>
             </div>
             <figure class="fig">
               <div class="shot mock" role="img" aria-label="Drawing of the Claude Code accounts on an oIDE server at oide.acme.dev, with nine agents running. Four teammates' accounts are listed, each with its owner, the projects and number of agents that run on it, and how much of its weekly usage is used. One plan is near its limit.">
@@ -690,7 +737,7 @@ const img = (name: string) => withBase(`/shots/${name}`);
               </tbody>
             </table>
           </div>
-          <p class="fine">These are categories, not specific products. Last checked November 2026. <a :href="`${repo}/issues`">Open an issue</a> if a row is out of date.</p>
+          <p class="fine">These are categories, not specific products. Last checked November 2026. <a :href="`${repo}/issues`" @click="github('compare', 'issues')">Open an issue</a> if a row is out of date.</p>
         </div>
       </section>
 
@@ -705,12 +752,12 @@ const img = (name: string) => withBase(`/shots/${name}`);
           <div class="os-grid">
             <div v-for="c in cards" :id="c.id" :key="c.id" class="os" :class="{ 'yours-os': os === c.os }">
               <div class="os-top"><h3>{{ c.title }}</h3><span v-if="os === c.os" class="os-flag">Your system</span></div>
-              <a class="btn btn-primary" :href="installer[c.os]">{{ c.button }}</a>
-              <div class="os-alt"><a v-for="a in c.alt" :key="a.label" :href="a.href">{{ a.label }}</a></div>
+              <a class="btn btn-primary" :href="installer[c.os]" @click="trackDownload('card', installer[c.os])">{{ c.button }}</a>
+              <div class="os-alt"><a v-for="a in c.alt" :key="a.label" :href="a.href" @click="trackDownload('card-alt', a.href)">{{ a.label }}</a></div>
               <span class="cmd-label">Check the download against SHA256SUMS</span>
               <div class="cmd">
                 <code>{{ c.cmd }}</code>
-                <button type="button" :aria-label="`Copy the ${c.title} checksum command`" @click="copy(c.os, c.cmd)">{{ copied === c.os ? 'Copied' : 'Copy' }}</button>
+                <button type="button" :aria-label="`Copy the ${c.title} checksum command`" @click="copy(c.os, c.cmd, 'card')">{{ copied === c.os ? 'Copied' : 'Copy' }}</button>
               </div>
               <p class="os-req">{{ c.req }}</p>
             </div>
@@ -724,14 +771,14 @@ const img = (name: string) => withBase(`/shots/${name}`);
               <span class="cmd-label">In a clone of the oIDE repo, after you copy .env.example to .env</span>
               <div class="cmd">
                 <code>{{ dockerCmd }}</code>
-                <button type="button" aria-label="Copy the Docker Compose command" @click="copy('docker', dockerCmd)">{{ copied === 'docker' ? 'Copied' : 'Copy' }}</button>
+                <button type="button" aria-label="Copy the Docker Compose command" @click="copy('docker', dockerCmd, 'download')">{{ copied === 'docker' ? 'Copied' : 'Copy' }}</button>
               </div>
-              <p class="os-req">Docker Compose 2.17 or newer. Set a password in <span class="mono">.env</span>, then open port 8080. Notifications and auto-update stay in the desktop app. <a :href="withBase('/guide/run-on-a-server')">Run oIDE on a server</a></p>
+              <p class="os-req">Docker Compose 2.17 or newer. Set a password in <span class="mono">.env</span>, then open port 8080. Notifications and auto-update stay in the desktop app. <a :href="withBase('/guide/run-on-a-server')" @click="docs('download', 'run-on-a-server')">Run oIDE on a server</a></p>
             </div>
           </div>
           <p class="need">
             <i aria-hidden="true"></i>
-            <span><b>You also need Claude Code.</b> oIDE uses the Claude Code CLI that you install and sign in to yourself, with a Claude Pro or Max plan or your own API key. Have more than one subscription? oIDE can use them side by side. On first launch oIDE looks for it and points you to Anthropic's install guide if it is missing. <a :href="withBase('/guide/getting-started')">Getting started</a></span>
+            <span><b>You also need Claude Code.</b> oIDE uses the Claude Code CLI that you install and sign in to yourself, with a Claude Pro or Max plan or your own API key. Have more than one subscription? oIDE can use them side by side. On first launch oIDE looks for it and points you to Anthropic's install guide if it is missing. <a :href="withBase('/guide/getting-started')" @click="docs('download', 'getting-started')">Getting started</a></span>
           </p>
         </div>
       </section>
@@ -745,10 +792,10 @@ const img = (name: string) => withBase(`/shots/${name}`);
             <p>oIDE is MIT licensed. The app, the marketplace index and every first-party extension live on GitHub, and the community meets on Discord.</p>
           </div>
           <div class="doors four">
-            <a :href="withBase('/guide/getting-started')"><b>Read the docs</b><span>Getting started, keyboard shortcuts, settings, and how agents, worktrees and permissions fit together.</span><code>Guide →</code></a>
-            <a :href="withBase('/extensions/')"><b>Write an extension</b><span>Package an MCP server or a view, declare its tools and what they are allowed to do, and publish it.</span><code>Extension author guide →</code></a>
-            <a :href="withBase('/contributing')"><b>Contribute</b><span>Pick up a good first issue, propose a feature, or share the techniques that make your agents better.</span><code>Contributing →</code></a>
-            <a :href="discord" target="_blank" rel="noopener noreferrer"><b>Join the Discord</b><span>Ask questions, show what your agents built, and talk with the people who make oIDE.</span><code>discord.gg/CNJC7vt9K5 →</code></a>
+            <a :href="withBase('/guide/getting-started')" @click="docs('community', 'getting-started')"><b>Read the docs</b><span>Getting started, keyboard shortcuts, settings, and how agents, worktrees and permissions fit together.</span><code>Guide →</code></a>
+            <a :href="withBase('/extensions/')" @click="docs('community', 'extensions')"><b>Write an extension</b><span>Package an MCP server or a view, declare its tools and what they are allowed to do, and publish it.</span><code>Extension author guide →</code></a>
+            <a :href="withBase('/contributing')" @click="docs('community', 'contributing')"><b>Contribute</b><span>Pick up a good first issue, propose a feature, or share the techniques that make your agents better.</span><code>Contributing →</code></a>
+            <a :href="discord" target="_blank" rel="noopener noreferrer" @click="track('discord', { place: 'community' })"><b>Join the Discord</b><span>Ask questions, show what your agents built, and talk with the people who make oIDE.</span><code>discord.gg/CNJC7vt9K5 →</code></a>
           </div>
         </div>
       </section>
@@ -759,7 +806,7 @@ const img = (name: string) => withBase(`/shots/${name}`);
           <div class="sec-head"><span class="label"><i></i>FAQ</span><h2>Questions people ask first</h2></div>
           <div class="faq">
             <details v-for="(f, i) in faq" :key="f.q" :open="i === 0"><summary>{{ f.q }}</summary><p>{{ f.a }}</p></details>
-            <p class="faq-more">More in the <a :href="withBase('/faq')">full FAQ</a>.</p>
+            <p class="faq-more">More in the <a :href="withBase('/faq')" @click="docs('faq', 'faq')">full FAQ</a>.</p>
           </div>
         </div>
       </section>
@@ -769,15 +816,15 @@ const img = (name: string) => withBase(`/shots/${name}`);
         <div class="wrap close">
           <h2><span class="s">Stop babysitting terminals.</span> <span class="s">Give your agents a place to work.</span></h2>
           <div class="dl">
-            <a class="btn btn-primary btn-lg dl-main" :href="dlHref">
+            <a class="btn btn-primary btn-lg dl-main" :href="dlHref" @click="trackDownload('close', dlHref)">
               <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14" /></svg><span>{{ dlLong }}</span>
             </a>
             <button class="btn btn-primary btn-lg dl-caret" type="button" :aria-expanded="menu === 'close'" aria-label="Choose another platform" @click="toggle('close')">
               <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>
             </button>
             <div v-if="menu === 'close'" class="dl-menu up">
-              <a v-for="p in platforms" :key="p.os" :href="`#dl-${p.os}`" @click="menu = null">{{ p.label }} <small>{{ p.note }}</small></a>
-              <a href="#dl-docker" @click="menu = null">Docker <small>Self-host for a team</small></a>
+              <a v-for="p in platforms" :key="p.os" :href="`#dl-${p.os}`" @click="pick('close', p.os)">{{ p.label }} <small>{{ p.note }}</small></a>
+              <a href="#dl-docker" @click="pick('close', 'docker')">Docker <small>Self-host for a team</small></a>
             </div>
           </div>
         </div>
@@ -794,32 +841,32 @@ const img = (name: string) => withBase(`/shots/${name}`);
           <div>
             <h4>Product</h4>
             <ul>
-              <li><a href="#plan">Features</a></li>
-              <li><a href="#direct">The agent wall</a></li>
-              <li><a href="#extend">Extensions</a></li>
-              <li><a href="#team">Teams</a></li>
-              <li><a href="#download">Download</a></li>
-              <li><a :href="`${repo}/releases`">Release notes</a></li>
+              <li><a href="#plan" @click="section('footer', 'plan')">Features</a></li>
+              <li><a href="#direct" @click="section('footer', 'direct')">The agent wall</a></li>
+              <li><a href="#extend" @click="section('footer', 'extend')">Extensions</a></li>
+              <li><a href="#team" @click="section('footer', 'team')">Teams</a></li>
+              <li><a href="#download" @click="section('footer', 'download')">Download</a></li>
+              <li><a :href="`${repo}/releases`" @click="github('footer', 'releases')">Release notes</a></li>
             </ul>
           </div>
           <div>
             <h4>Docs</h4>
             <ul>
-              <li><a :href="withBase('/guide/getting-started')">Getting started</a></li>
-              <li><a :href="withBase('/guide/using-oide#keyboard')">Keyboard shortcuts</a></li>
-              <li><a :href="withBase('/extensions/')">Writing extensions</a></li>
-              <li><a :href="withBase('/guide/run-on-a-server')">Run on a server</a></li>
-              <li><a :href="`${repo}/blob/main/docs/wiki/index.md`">Architecture wiki</a></li>
+              <li><a :href="withBase('/guide/getting-started')" @click="docs('footer', 'getting-started')">Getting started</a></li>
+              <li><a :href="withBase('/guide/using-oide#keyboard')" @click="docs('footer', 'keyboard')">Keyboard shortcuts</a></li>
+              <li><a :href="withBase('/extensions/')" @click="docs('footer', 'extensions')">Writing extensions</a></li>
+              <li><a :href="withBase('/guide/run-on-a-server')" @click="docs('footer', 'run-on-a-server')">Run on a server</a></li>
+              <li><a :href="`${repo}/blob/main/docs/wiki/index.md`" @click="github('footer', 'wiki')">Architecture wiki</a></li>
             </ul>
           </div>
           <div>
             <h4>Community</h4>
             <ul>
-              <li><a :href="discord" target="_blank" rel="noopener noreferrer">Discord</a></li>
-              <li><a :href="repo">GitHub</a></li>
-              <li><a :href="`${repo}/discussions`">Discussions</a></li>
-              <li><a :href="`${repo}/issues`">Issues</a></li>
-              <li><a :href="`${repo}/blob/main/SECURITY.md`">Security policy</a></li>
+              <li><a :href="discord" target="_blank" rel="noopener noreferrer" @click="track('discord', { place: 'footer' })">Discord</a></li>
+              <li><a :href="repo" @click="github('footer', 'repo')">GitHub</a></li>
+              <li><a :href="`${repo}/discussions`" @click="github('footer', 'discussions')">Discussions</a></li>
+              <li><a :href="`${repo}/issues`" @click="github('footer', 'issues')">Issues</a></li>
+              <li><a :href="`${repo}/blob/main/SECURITY.md`" @click="github('footer', 'security')">Security policy</a></li>
             </ul>
           </div>
         </div>

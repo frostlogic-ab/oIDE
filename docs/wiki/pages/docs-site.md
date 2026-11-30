@@ -71,6 +71,29 @@ told as the loop Plan, Direct, Review. Keep new copy in that frame.
   telemetry (`OFFICIAL_UMAMI_WEBSITE_ID`), so site visitors and app installs are never joined. The
   app's rules (opt-in, main process only, no session recording) are about the app; the site's
   analytics are disclosed in `PRIVACY.md` and the user guide's privacy page.
+- **Click events** (home page only). `Landing.vue` calls `window.umami.track(name, data)` from the
+  `@click` of every button and link except the logo and the skip link. The tracker sends with
+  `fetch` keepalive, so clicks that leave the page still count, and nothing intercepts navigation
+  (no `data-umami-event` attributes, which would `preventDefault` and break VitePress's router and
+  smooth hash scrolling). With an ad blocker or Do Not Track, `window.umami` is missing or silent
+  and the click works as before. Names and values come only from fixed unions in `Landing.vue`:
+
+  | Event | Data | Fired by |
+  | --- | --- | --- |
+  | `download` | `place` (nav, hero, close, card, card-alt), `os`/`arch`/`format` of the file (`none` when the system is unknown and the button scrolls to `#download`), `detected` (the visitor's system or `unknown`) | every Download button and installer link |
+  | `download-menu` | `place` (nav, hero, close) | opening a split button's platform menu |
+  | `download-platform` | `place`, `platform` (mac, win, linux, docker, releases) | a platform menu item, and the hero's "Self-host with Docker" |
+  | `product-hunt` | `place` (hero) | the Product Hunt badge |
+  | `discord` | `place` (nav, community, footer) | every Discord link |
+  | `github` | `place`, `page` (repo, releases, issues, discussions, security, wiki) | every GitHub link |
+  | `docs` | `place`, `page` (getting-started, keyboard, extensions, contributing, faq, run-on-a-server) | links into the docs |
+  | `section` | `place` (nav, cowork, footer), `section` (plan, direct, review, extend, team, how, compare, download) | in-page anchors |
+  | `copy-command` | `place` (team, card, download), `command` (docker, checksum), `os` | Copy buttons |
+  | `theme-toggle` | `to` (dark, light) | the theme switch |
+
+  In Umami: Events shows the counts; open an event to break it down by a property (for example
+  `download` by `os`, or by `place` to see which button converts). Docs pages (the default VitePress
+  layout) send page views only.
 - **Links**: `repo` in `Landing.vue` and `.vitepress/config.ts` is `https://github.com/frostlogic-ab/oIDE`;
   every repository, issue, discussion and download link is built from it. Base path `/oIDE/`.
   Releases there are published by the [release pipeline](release-pipeline.md).
