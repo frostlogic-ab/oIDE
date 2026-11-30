@@ -145,6 +145,7 @@ export class TelemetryObservers {
           extensions: Math.min(spec.extensions.length, 10_000),
           auto_title: spec.autoTitle === true,
           other_account: !!spec.accountId,
+          provider: spec.provider ?? 'claude',
         });
         if (a.images + a.files > 0) this.sink.track('attachments_sent', { where: 'spawn', ...a });
         return;

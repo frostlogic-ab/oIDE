@@ -258,6 +258,7 @@ export function electronPlatform(ctx: MainContext, terminals: TerminalService): 
     languageServerDirs: app.isPackaged ? [join(process.resourcesPath, 'language-servers', 'node_modules')] : [join(repoRoot, 'node_modules')],
     bundledIndexPath: app.isPackaged ? join(process.resourcesPath, 'marketplace', 'index.json') : join(repoRoot, 'tools', 'marketplace-index', 'bundled', 'index.json'),
     ...(process.env.OIDE_CLAUDE_PATH ? { cliPathOverride: process.env.OIDE_CLAUDE_PATH } : {}),
+    ...(process.env.OIDE_AGY_PATH ? { agyPathOverride: process.env.OIDE_AGY_PATH } : {}),
     ...(openable ? { openablePaths: openable } : {}),
     terminals,
     snapshotPage: snapshotArtifactPage,

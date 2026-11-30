@@ -249,7 +249,13 @@ export class AgentStarterService implements AgentsBackend {
     if (!caller || !spec) throw new AgentStartError('oIDE does not know this agent.', 'refused');
     const projectId = caller.projectId;
     const defaults = await this.d.defaults(projectId);
-    const strategy: ModelStrategy = req.model ? { kind: 'single', lead: { model: (await this.d.pinModel?.(projectId, req.model)) ?? req.model } } : defaults.strategy;
+    // An Antigravity agent starts Antigravity agents (ADR 0029): its own model unless it names an agy model.
+    const antigravity = spec.provider === 'antigravity';
+    const strategy: ModelStrategy = antigravity
+      ? { kind: 'single', lead: req.model ? { model: req.model } : spec.strategy.lead }
+      : req.model
+        ? { kind: 'single', lead: { model: (await this.d.pinModel?.(projectId, req.model)) ?? req.model } }
+        : defaults.strategy;
     const techniques = (await this.d.defaultTechniques?.(projectId)) ?? [];
     // Checked again after the awaits: the setting may have been turned off meanwhile.
     this.basics(ctx);
@@ -262,8 +268,9 @@ export class AgentStarterService implements AgentsBackend {
       ...(plan.baseRef ? { baseRef: plan.baseRef } : {}),
       mode: plan.mode,
       strategy,
-      // The same Claude Code account (plan and Max running pool) as the agent that asked.
-      ...(spec.accountId ? { accountId: spec.accountId } : {}),
+      // The same agent CLI and account (plan and Max running pool) as the agent that asked.
+      ...(antigravity ? { provider: 'antigravity' as const } : {}),
+      ...(spec.accountId && !antigravity ? { accountId: spec.accountId } : {}),
       context: [],
       techniques,
       extensions: [],

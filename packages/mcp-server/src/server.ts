@@ -123,7 +123,7 @@ const StartAgentInput = z.object({
   mode: z.enum(['default', 'acceptEdits', 'plan', 'auto']).optional(),
   model: z
     .string()
-    .regex(/^[A-Za-z0-9][A-Za-z0-9._[\]-]{0,99}$/, 'Give a Claude model alias (opus, sonnet, haiku) or a model id')
+    .regex(/^[A-Za-z0-9][A-Za-z0-9._[\]-]{0,99}$/, 'Give a model alias (opus, sonnet, haiku), a model id, or for an Antigravity agent an agy model slug')
     .optional(),
   base: z.enum(['main', 'mine']).optional(),
   card: z.object({ boardId: z.string().min(1).max(128), cardId: z.string().min(1).max(64) }).optional(),
@@ -318,14 +318,14 @@ const TOOLS = {
   agents_start: {
     name: 'agents_start',
     description:
-      "Start a new oIDE agent in this project, when the user asks you to hand work to other agents. oIDE asks the user to allow each start; the call waits for that answer. It is an ordinary oIDE agent (the user's own Claude Code CLI) in its own new git worktree: it waits behind the user's Max running limit, asks the user for permissions, and submits its work for review on the Wall. `goal` is its first message: the whole task, self-contained (it sees nothing of your conversation). Optional: `title`; `mode` (default, acceptEdits, plan or auto; never more permissive than yours; else the project's default); `model` (a Claude model alias or id; else the project's default); `base` (main: from the project's default branch, the default; mine: from your own branch); `card` { boardId, cardId } links it to a kanban card. Agents you started cannot start agents themselves.",
+      "Start a new oIDE agent in this project, when the user asks you to hand work to other agents. oIDE asks the user to allow each start; the call waits for that answer. It is an ordinary oIDE agent (on the same agent CLI as you: the user's own Claude Code CLI or Antigravity CLI) in its own new git worktree: it waits behind the user's Max running limit, asks the user for permissions, and submits its work for review on the Wall. `goal` is its first message: the whole task, self-contained (it sees nothing of your conversation). Optional: `title`; `mode` (default, acceptEdits, plan or auto; never more permissive than yours; else the project's default); `model` (a Claude model alias or id, or for an Antigravity agent an agy model slug such as gemini-3.8-flash-medium; else the project's default, or your own model on Antigravity); `base` (main: from the project's default branch, the default; mine: from your own branch); `card` { boardId, cardId } links it to a kanban card. Agents you started cannot start agents themselves.",
     inputSchema: {
       type: 'object',
       properties: {
         goal: { type: 'string', description: "The new agent's task, self-contained." },
         title: { type: 'string', description: 'A short title for its tile (3 to 8 words). Left out: the agent names the task itself.' },
         mode: { type: 'string', enum: ['default', 'acceptEdits', 'plan', 'auto'] },
-        model: { type: 'string', description: 'A Claude model alias (opus, sonnet, haiku) or model id.' },
+        model: { type: 'string', description: 'A Claude model alias (opus, sonnet, haiku) or model id; Antigravity agents: an agy model slug.' },
         base: { type: 'string', enum: ['main', 'mine'] },
         card: {
           type: 'object',

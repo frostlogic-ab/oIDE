@@ -386,6 +386,7 @@ async function start(): Promise<void> {
     startReported = true;
     const coldStartMs = Math.round(performance.now());
     const cli = await Promise.race([services.cli.ensure().catch(() => null), new Promise<null>((r) => setTimeout(() => r(null), 10_000))]);
+    const agy = await Promise.race([services.agy.ensure().catch(() => null), new Promise<null>((r) => setTimeout(() => r(null), 5_000))]);
     telemetry.setCliVersion(cli?.version);
     telemetry.identify();
     telemetry.track('app_started', {
@@ -394,6 +395,8 @@ async function start(): Promise<void> {
       cli_found: !!cli?.found,
       cli_version: cli?.found ? cliVersionBucket(cli.version) : 'none',
       cli_path_set: Boolean(services.store.settings.get().claude.cliPath),
+      agy_found: !!agy?.found,
+      agy_version: agy?.found ? cliVersionBucket(agy.version) : 'none',
       shell_path: (await shellPath.fresh).outcome,
       shell_path_saved: startPath.saved === true,
       projects: countBucket(services.store.projects.list().length),

@@ -640,6 +640,8 @@ export const Commands = {
       attachments: MessageAttachments.optional(),
       mode: PermissionMode.optional(),
       model: ModelSlot.optional(),
+      /** The agent CLI it runs on (ADR 0029); unset = Claude Code. */
+      provider: AgentProvider.optional(),
     }),
     AgentSummary,
   ),

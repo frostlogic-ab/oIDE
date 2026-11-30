@@ -1,6 +1,7 @@
 import { isAbsolute, relative, sep } from 'node:path';
 import {
   countBucket,
+  type AgentProvider,
   type AgentSpecInput,
   type AgentStatus,
   type AgentSummary,
@@ -46,8 +47,8 @@ export interface ArtifactAgentDeps {
   spawn(spec: AgentSpecInput): Promise<AgentSummary[]>;
   /** Projects that exist (the artifact's own project may have been removed). */
   hasProject(projectId: string): boolean;
-  /** What Spawn would use for this project: the default permission mode and model strategy. */
-  defaults(projectId: string): Promise<{ mode: PermissionMode; strategy: ModelStrategy }>;
+  /** What Spawn would use for this project and agent CLI: the default permission mode and model strategy. */
+  defaults(projectId: string, provider?: AgentProvider): Promise<{ mode: PermissionMode; strategy: ModelStrategy }>;
   track?: <K extends TelemetryEventName>(name: K, props: TelemetryEventProps<K>) => void;
   /** Repo artifacts: where projects and artifacts are on disk, and git (absent: never committable). */
   repo?: {
@@ -77,6 +78,8 @@ export interface StartArtifactAgentInput {
   attachments?: MessageAttachment[];
   mode?: PermissionMode;
   model?: ModelSlot;
+  /** The agent CLI (ADR 0029); unset = Claude Code. */
+  provider?: AgentProvider;
 }
 
 /** The agent's title on the Wall and in the panel. */
@@ -110,10 +113,11 @@ export class ArtifactAgentService {
     const own = meta.projectId && this.d.hasProject(meta.projectId) ? meta.projectId : undefined;
     const projectId = own ?? (input.projectId && this.d.hasProject(input.projectId) ? input.projectId : undefined);
     if (!projectId) throw new IpcError('Choose the project the artifact agent runs under.', 'needs_project');
-    const defaults = await this.d.defaults(projectId);
+    const defaults = await this.d.defaults(projectId, input.provider);
     const mode = input.mode ?? defaults.mode;
     const strategy: ModelStrategy = input.model ? { kind: 'single', lead: input.model } : defaults.strategy;
     const [agent] = await this.d.spawn({
+      ...(input.provider && input.provider !== 'claude' ? { provider: input.provider } : {}),
       projectId,
       title: artifactAgentTitle(meta),
       goal: input.text,

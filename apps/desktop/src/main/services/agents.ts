@@ -5,7 +5,7 @@ import { LaunchError, Supervisor, WORKTREE_GONE, type AgentDriver, type EventSin
 import { Git, isInside, pathKey, samePath, type WorktreeManager } from '@oide/git';
 import type { OideMcpServer } from '@oide/mcp-server';
 import { ENTRY_FILES, entryFileOf, readOideFile, type SecretStore, type SettingsService, type Store } from '@oide/store';
-import { cleanAgentTitle, DEFAULT_ACCOUNT, isEmptyOideBoard, isImportStubContent, modelFamilyOf, isSafeArtifactPath, LEGACY_IMPORT_STUB_MAX_BYTES, repairAgentSummary, type AgentEvent, type AgentSpecInput, type AgentStatus, type AgentSummary, type ArchiveReason, type ArtifactKind, type Effort, type PermissionAnswer, type PermissionMode, type UserMessage } from '@oide/protocol';
+import { cleanAgentTitle, DEFAULT_ACCOUNT, isEmptyOideBoard, providerOf, isImportStubContent, modelFamilyOf, isSafeArtifactPath, LEGACY_IMPORT_STUB_MAX_BYTES, repairAgentSummary, type AgentEvent, type AgentSpecInput, type AgentStatus, type AgentSummary, type ArchiveReason, type ArtifactKind, type Effort, type PermissionAnswer, type PermissionMode, type UserMessage } from '@oide/protocol';
 import type { MainContext } from '../context.js';
 import { IpcError } from '../ipc/router.js';
 import { boundModelKey } from '../security/model-keys.js';
@@ -15,13 +15,14 @@ import type { Redactor } from '../reliability/redact.js';
 import { BufferedWriter, StorageErrorReporter } from '../reliability/storage-errors.js';
 import { copyAttachments, validateAttachments } from './attachments.js';
 import type { AccountsService } from './accounts.js';
-import type { CliService } from './cli.js';
+import type { AgyCliService, CliService } from './cli.js';
 import type { ExtensionsService } from './extensions.js';
 import type { GitService } from './git.js';
 import type { Platform } from './platform.js';
 import type { ProjectsService } from './projects.js';
 
-const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
+/** Claude Code's edit tools, and Antigravity's (`edit_file` / `write_file`, path in `Path`). */
+const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'edit_file', 'write_file']);
 const ACTIVE: ReadonlySet<AgentStatus> = new Set(['starting', 'running', 'needs-permission']);
 const RESUME_KEY = 'agents:resume-on-start';
 const MCP_DOWN = "oIDE's MCP server is not running, so agents cannot ask for permission. Restart oIDE.";
@@ -52,6 +53,8 @@ export function guardedBroker(mcp: PermissionBroker, opts: { mcpReady?: () => bo
     },
     unregisterAgent: (agentId) => mcp.unregisterAgent(agentId),
     answer: (requestId, answer) => mcp.answer(requestId, answer),
+    // ACP agents (Antigravity, ADR 0029) ask through the same pending prompts.
+    ...(mcp.requestPermission ? { requestPermission: mcp.requestPermission.bind(mcp) } : {}),
   };
 }
 
@@ -100,6 +103,8 @@ export interface AgentsServiceOptions {
   mcp: OideMcpServer;
   projects: ProjectsService;
   cli: CliService;
+  /** The Antigravity CLI (ADR 0029). Without it Antigravity agents cannot start. */
+  agy?: AgyCliService;
   /** Claude Code accounts (ADR 0021): config folder per account, plan usage and sign-in per account. */
   accounts?: AccountsService;
   platform: Platform;
@@ -113,6 +118,8 @@ export interface AgentsServiceOptions {
   extensions?: ExtensionsService;
   git?: GitService;
   driver?: AgentDriver;
+  /** Antigravity driver override (tests). */
+  agyDriver?: AgentDriver;
   /** `Services.picked`: paths picked in a native dialog or dropped this session (attachments may use only these). */
   picked?: Set<string>;
 }
@@ -168,6 +175,7 @@ export class AgentsService {
       attachments: { materialize: ({ cwd, attachments }) => copyAttachments(cwd, attachments, this.o.picked ?? new Set()) },
       broker: guardedBroker(o.mcp, { ...(o.mcpReady ? { mcpReady: o.mcpReady } : {}), ...(o.ctx.reliability ? { redactor: o.ctx.reliability.logs.redactor } : {}) }),
       ...(o.driver ? { driver: o.driver } : {}),
+      ...(o.agyDriver ? { drivers: { antigravity: o.agyDriver } } : {}),
       log: (m, d) => o.ctx.log.debug('[supervisor]', m, d ?? ''),
     });
     this.supervisor.on('summary', (s) => this.onSummary(s));
@@ -369,9 +377,15 @@ export class AgentsService {
     return this.supervisor.spec(agentId)?.accountId;
   }
 
+  /** True for an Antigravity agent (ADR 0029): its sign-in and usage are not a Claude Code account's. */
+  private isAntigravity(agentId: string): boolean {
+    return providerOf(this.supervisor.spec(agentId)) === 'antigravity';
+  }
+
   private onEvent(e: AgentEvent): void {
     const { o } = this;
-    if (o.accounts && (e.type === 'init' || e.type === 'error' || e.type === 'plan-usage' || e.type === 'rate-limit' || e.type === 'usage')) {
+    const agy = this.isAntigravity(e.agentId);
+    if (o.accounts && !agy && (e.type === 'init' || e.type === 'error' || e.type === 'plan-usage' || e.type === 'rate-limit' || e.type === 'usage')) {
       o.accounts.observe(this.accountOf(e.agentId) ?? DEFAULT_ACCOUNT, e);
     }
     switch (e.type) {
@@ -382,15 +396,17 @@ export class AgentsService {
         o.store.subagents.upsert(e.subagent);
         break;
       case 'init':
-        if (!this.accountOf(e.agentId)) o.cli.noteSignedIn('yes');
+        if (agy) o.agy?.noteSignedIn('yes');
+        else if (!this.accountOf(e.agentId)) o.cli.noteSignedIn('yes');
         break;
       case 'error':
-        if (e.code === 'auth' && !this.accountOf(e.agentId)) o.cli.noteSignedIn('no');
+        if (e.code === 'auth' && agy) o.agy?.noteSignedIn('no');
+        else if (e.code === 'auth' && !this.accountOf(e.agentId)) o.cli.noteSignedIn('no');
         break;
       case 'tool-use': {
         if (!EDIT_TOOLS.has(e.name)) break;
-        const input = e.input as { file_path?: unknown; notebook_path?: unknown } | null;
-        const fp = typeof input?.file_path === 'string' ? input.file_path : typeof input?.notebook_path === 'string' ? input.notebook_path : undefined;
+        const input = e.input as { file_path?: unknown; notebook_path?: unknown; Path?: unknown } | null;
+        const fp = typeof input?.file_path === 'string' ? input.file_path : typeof input?.notebook_path === 'string' ? input.notebook_path : typeof input?.Path === 'string' ? input.Path : undefined;
         const a = this.supervisor.get(e.agentId);
         if (fp && a) this.editing.note(a, fp);
         break;
@@ -421,6 +437,10 @@ export class AgentsService {
     return {
       get: () => o.settings.get(),
       cli: () => o.cli.ensure(),
+      providerCli: async (provider) => {
+        if (provider === 'antigravity' && o.agy) return o.agy.ensure();
+        return { provider, found: false, inTestedRange: false, signedIn: 'unknown', features: {} };
+      },
       techniques: async (projectId) => {
         const p = o.projects.get(projectId);
         const ext = (await this.extensions?.techniques(projectId)) ?? [];

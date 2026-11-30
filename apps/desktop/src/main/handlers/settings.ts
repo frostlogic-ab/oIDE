@@ -192,32 +192,36 @@ export function registerSettingsHandlers(router: IpcRouter, s: Services, ctx: Ma
 export async function confirmExecSettings(s: Services, ctx: MainContext, patch: Record<string, unknown>): Promise<void> {
   await confirmCustomModels(s, ctx, patch.models);
   await confirmMarketplaceIndex(s, ctx, patch.marketplace);
-  const claude = patch.claude;
-  if (!claude || typeof claude !== 'object') return;
-  const cur = s.store.settings.get().claude;
-  const c = claude as { cliPath?: unknown; extraFlags?: unknown };
-  if (typeof c.cliPath === 'string' && c.cliPath.trim() && c.cliPath !== cur.cliPath) {
-    const picked = s.pickedCli.delete(pathKey(resolve(c.cliPath)));
-    const ok =
-      picked ||
-      (await confirmNative(ctx, {
-        title: 'Use this Claude Code CLI?',
-        message: 'oIDE will run this program as the Claude Code CLI for every agent.',
-        detail: `${safeDialogText(c.cliPath)}\n\nOnly continue if you typed or chose this path yourself.`,
-        confirmLabel: 'Use this CLI',
+  const all = s.store.settings.get();
+  // The same two settings exist for each agent CLI (ADR 0029): Claude Code, then Antigravity.
+  for (const [key, label] of [['claude', 'Claude Code'], ['antigravity', 'Antigravity']] as const) {
+    const section = patch[key];
+    if (!section || typeof section !== 'object') continue;
+    const cur = all[key];
+    const c = section as { cliPath?: unknown; extraFlags?: unknown };
+    if (typeof c.cliPath === 'string' && c.cliPath.trim() && c.cliPath !== cur.cliPath) {
+      const picked = s.pickedCli.delete(pathKey(resolve(c.cliPath)));
+      const ok =
+        picked ||
+        (await confirmNative(ctx, {
+          title: `Use this ${label} CLI?`,
+          message: `oIDE will run this program as the ${label} CLI for every ${label} agent.`,
+          detail: `${safeDialogText(c.cliPath)}\n\nOnly continue if you typed or chose this path yourself.`,
+          confirmLabel: 'Use this CLI',
+          danger: true,
+        }));
+      if (!ok) throw new IpcError('The CLI path was not changed.', 'forbidden');
+    }
+    if (typeof c.extraFlags === 'string' && c.extraFlags.trim() && c.extraFlags.trim() !== cur.extraFlags.trim()) {
+      const ok = await confirmNative(ctx, {
+        title: 'Pass these flags to every agent?',
+        message: `oIDE will add these extra flags to every ${label} agent it starts.`,
+        detail: `${safeDialogText(c.extraFlags)}\n\nFlags that would change oIDE's own settings, MCP servers, permissions or directories are ignored.`,
+        confirmLabel: 'Use these flags',
         danger: true,
-      }));
-    if (!ok) throw new IpcError('The CLI path was not changed.', 'forbidden');
-  }
-  if (typeof c.extraFlags === 'string' && c.extraFlags.trim() && c.extraFlags.trim() !== cur.extraFlags.trim()) {
-    const ok = await confirmNative(ctx, {
-      title: 'Pass these flags to every agent?',
-      message: 'oIDE will add these extra flags to every Claude Code agent it starts.',
-      detail: `${safeDialogText(c.extraFlags)}\n\nFlags that would change oIDE's own settings, MCP servers, permissions or directories are ignored.`,
-      confirmLabel: 'Use these flags',
-      danger: true,
-    });
-    if (!ok) throw new IpcError('The extra CLI flags were not changed.', 'forbidden');
+      });
+      if (!ok) throw new IpcError('The extra CLI flags were not changed.', 'forbidden');
+    }
   }
 }
 

@@ -1,9 +1,9 @@
 import { existsSync, realpathSync, statSync } from 'node:fs';
 import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import type { AgentDriver } from '@oide/agent-core';
+import { AGY_DEFAULT_MODEL, type AgentDriver, type detectAntigravity } from '@oide/agent-core';
 import { Git, WorktreeManager, commit as gitCommit, isInside, resolveTool, samePath, setRepoTrustResolver, status as gitStatus, type GhCli } from '@oide/git';
 import { OideMcpServer, type ArtifactsBackend as McpArtifactsBackend } from '@oide/mcp-server';
-import { boardOpsArea, countBucket, parseBoard, resolveModel, serializeBoard, type AgentArtifactFileInput, type ArtifactMeta, type BoardOp, type ModelStrategy, type PermissionMode } from '@oide/protocol';
+import { boardOpsArea, countBucket, parseBoard, resolveModel, serializeBoard, type AgentArtifactFileInput, type ArtifactMeta, type BoardOp, type AgentProvider, type ModelStrategy, type PermissionMode } from '@oide/protocol';
 import { ArtifactStore, SqliteSecretStore, openStore, type Store } from '@oide/store';
 import type { MainContext } from '../context.js';
 import { CleanupQueue, CleanupScheduler, folderName } from '../reliability/cleanup-queue.js';
@@ -13,7 +13,7 @@ import { AgentsService } from './agents.js';
 import { AgentStarterService } from './agent-starter.js';
 import { ArtifactAgentService } from './artifact-agent.js';
 import { agentFileBytes, ArtifactRetrievalService } from './artifact-retrieval.js';
-import { CliService } from './cli.js';
+import { AgyCliService, CliService } from './cli.js';
 import { AccountsService } from './accounts.js';
 import { ExtensionsService } from './extensions.js';
 import { LanguageServerService, lspLanguageBucket, type LanguageServerDef } from './lsp/language-servers.js';
@@ -36,6 +36,8 @@ export interface Services {
   artifacts: ArtifactStore;
   mcp: OideMcpServer;
   cli: CliService;
+  /** The Antigravity CLI, `agy` (ADR 0029). */
+  agy: AgyCliService;
   /** Claude Code accounts: one CLAUDE_CONFIG_DIR each, plan usage per account (ADR 0021). */
   accounts: AccountsService;
   projects: ProjectsService;
@@ -86,6 +88,10 @@ export interface CoreOptions {
   /** An already opened store (main opens it with recovery prompts, reliability/db-recovery.ts). */
   store?: Store;
   driver?: AgentDriver;
+  /** Antigravity driver override (tests). */
+  agyDriver?: AgentDriver;
+  /** Antigravity CLI detection override (tests: no `agy models` call). */
+  detectAgy?: typeof detectAntigravity;
   watch?: WatchFn;
   gh?: GhCli;
   /** Test seam: the holder scan (default: the real one in the app, none in plain Node). */
@@ -305,6 +311,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   }
 
   const cli = new CliService({ settings, emit: ctx.emit, override: platform.cliPathOverride });
+  const agy = new AgyCliService({ settings, emit: ctx.emit, override: platform.agyPathOverride, ...(opts.detectAgy ? { detect: opts.detectAgy } : {}) });
   const picked = new Set<string>();
   const pickedCli = new Set<string>();
   // gh: GitService (below) owns the GitHub CLI; read lazily.
@@ -320,7 +327,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   });
   // The holder scan spawns PowerShell / lsof: only in the app (not in plain-Node tests), unless injected.
   const findHolders = opts.findHolders ?? (platform.background ? findFolderHolders : undefined);
-  const agents = new AgentsService({ ctx, store, settings, secrets, worktrees, mcp, projects, cli, accounts, platform, cleanup, ...(findHolders ? { findHolders } : {}), picked, mcpReady: () => mcpPort !== undefined, ...(opts.driver ? { driver: opts.driver } : {}) });
+  const agents = new AgentsService({ ctx, store, settings, secrets, worktrees, mcp, projects, cli, agy, accounts, platform, cleanup, ...(findHolders ? { findHolders } : {}), picked, mcpReady: () => mcpPort !== undefined, ...(opts.driver ? { driver: opts.driver } : {}), ...(opts.agyDriver ? { agyDriver: opts.agyDriver } : {}) });
   const cleanupScheduler = new CleanupScheduler({
     queue: cleanup,
     afterRemove: async (e) => {
@@ -432,9 +439,15 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   agents.releaseFolder = (path) => lsp.stopUnder(path);
   extensions.registry.onChange(() => void lsp.recheck());
   // What Spawn starts with for this project: its default mode (no bypass unless allowed) and preset.
-  const agentDefaults = async (projectId: string): Promise<{ mode: PermissionMode; strategy: ModelStrategy }> => {
+  const agentDefaults = async (projectId: string, provider: AgentProvider = 'claude'): Promise<{ mode: PermissionMode; strategy: ModelStrategy }> => {
     const p = projects.require(projectId);
     const eff = await settings.forProject(p.path, { trusted: p.trusted });
+    if (provider === 'antigravity') {
+      // Settings › Antigravity (ADR 0029): its own default mode and model (`default` = agy's own choice).
+      const ag = eff.settings.antigravity;
+      const agMode = ag.defaultMode === 'bypassPermissions' && !ag.allowBypass ? 'auto' : ag.defaultMode;
+      return { mode: agMode, strategy: { kind: 'single', lead: { model: ag.defaultModel ?? AGY_DEFAULT_MODEL } } };
+    }
     const mode = eff.settings.claude.defaultMode === 'bypassPermissions' && !eff.settings.claude.allowBypass ? 'auto' : eff.settings.claude.defaultMode;
     // Bare family aliases follow Settings › Models › Model versions, as Spawn's applyVersions does.
     const versions = eff.settings.models.versions;
@@ -620,6 +633,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   await retrieval.recover().catch((err) => ctx.log.warn('artifact retrieval recovery failed', err));
   await git.sweepMerged().catch(() => undefined);
   void cli.ensure().catch((err) => ctx.log.warn('CLI detection failed', err));
+  void agy.ensure().catch((err) => ctx.log.warn('Antigravity CLI detection failed', err));
 
   let disposed = false;
   const services: Services = {
@@ -631,6 +645,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     artifacts,
     mcp,
     cli,
+    agy,
     accounts,
     projects,
     agents,
