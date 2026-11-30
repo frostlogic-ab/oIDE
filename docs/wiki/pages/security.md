@@ -295,9 +295,29 @@ in the app's document and never reach IPC directly.
   own project's artifacts and project-less ones.
 - Setup never runs in the user's own checkout (project-folder agents).
 
+- Untrusted projects, Antigravity ([ADR 0029](../../adr/0029-agent-cli-providers-and-antigravity-over-acp.md)): `agy acp`
+  loads a workspace's `.agents/hooks.json` and `.agents/mcp_config.json` by itself and has no flag to skip them,
+  so an Antigravity agent does not start in an untrusted project whose worktree has either file (the error says
+  to trust the project or remove the file). The project's allow rules are not applied to it either.
+
+## Antigravity agents
+
+- They work in a worktree only: agy edits files with its own tools and did not ask before workspace edits
+  (recorded on agy 1.5.20), and it ignores the ACP client file-system capability, so SEC-12's always-ask for
+  `.oide/` and `.claude/` cannot be enforced; in a worktree every change is reviewed before it merges.
+  `.agents/` and `.gemini/` count as protected paths for oIDE's own "Always" answers (`pathMayBeProtected`).
+- Their env is the shared allow-list plus Google's own sign-in variables (`GEMINI_API_KEY`, ADC: `AGY_ENV_ALLOW_LIST`)
+  and `OIDE_AGENT_ID`; `CLAUDE_*` and `ANTHROPIC_*` never reach agy, not even from extension env.
+- Settings › Antigravity › CLI path and Extra flags need the same native confirmation as Claude Code's (SEC-07,
+  SEC-29); `filterAgyFlags` drops oIDE's own flags (`--dangerously-skip-permissions`, `--app-data-dir`,
+  `--add-dir`, `--ide-mcp-port`, …) in any spelling, and bare words.
+- Sign-in is a terminal running the user's `agy`; oIDE never calls ACP `authenticate`, never reads the keyring
+  or `~/.gemini`; `test/no-credentials.test.ts` also fails on Gemini/Antigravity credential paths.
+
 ## Bypass mode
 
-Refused at spawn and on mode change unless Settings > Allow Bypass is on, and always refused for
+Refused at spawn and on mode change unless that CLI's Settings › Allow Bypass is on (Claude Code and
+Antigravity each have their own), and always refused for
 agents working in the project folder (supervisor, `buildLaunch` and the WorktreeProvider all check).
 Only one agent at a time may hold the project folder (`conflict`).
 

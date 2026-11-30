@@ -47,7 +47,8 @@ Artifacts storage: [artifacts](artifacts.md).
 const mcp = new OideMcpServer({ appDataDir, artifacts?, agents?, onArtifactUse?, permissionTimeoutMs?, port?, log? });
 await mcp.start();                                   // { port }
 await mcp.registerAgent(agentId, { onPermissionRequest, onPermissionResolved, onReview, onTitle? }, extraServers?, { projectId? });
-                                                     // → { agentId, url, secret, mcpConfigPath }
+                                                     // → { agentId, url, secret, mcpConfigPath, env, acpServers }
+await mcp.requestPermission(agentId, toolName, input, toolUseId?, signal?)  // ACP agents: same prompt, → {behavior}
 mcp.answer(requestId, permissionAnswer)              // false unless requestId is exactly pending (and matches answer.requestId)
 mcp.pendingRequests(agentId?)
 await mcp.unregisterAgent(agentId)
@@ -64,3 +65,13 @@ is main's `AgentStarterService` (agents starting agents, [ADR 0027](../../adr/00
 rules it applies are in [agent-supervisor](agent-supervisor.md#agents-started-by-agents).
 
 `OideMcpServer` is the supervisor's `PermissionBroker` (structural match; this package does not depend on agent-core).
+
+**ACP agents** (Antigravity, [ADR 0029](../../adr/0029-agent-cli-providers-and-antigravity-over-acp.md)): `registerAgent` also returns
+`acpServers`, the same servers in ACP `session/new` form (`oide` first as `{type:'http', url, headers:[{name:'X-Oide-Secret',
+value}]}`, `` placeholders filled from the agent env, SSE entries left out). They travel over the agent's stdin,
+so the secret is never on disk or in the agent's env. `requestPermission` turns agy's `session/request_permission` into
+the same pending prompt as `permission_prompt` (exact-id `answer`, `maxPendingPerAgent`, deny on unregister or close,
+`signal` = the turn was cancelled). agy names oIDE's tools `mcp_oide_<tool>`; `summarizeTool` / `suggestRule` know agy's
+own tools (`run_command` → `run_command(<command>)`, `read_file`, `write_file`, `edit_file`). agy's MCP client sends
+`server/discover` and probes `/.well-known/oauth-protected-resource` first; the server answers both and agy then
+initializes normally (verified with the real agy, `test/conformance/real-agy.test.ts`).

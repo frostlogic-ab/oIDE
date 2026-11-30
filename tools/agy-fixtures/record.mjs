@@ -98,7 +98,10 @@ async function record(scenario) {
       if (!line) continue;
       const m = JSON.parse(line);
       log.push({ dir: 'in', msg: m });
-      if (m.id !== undefined && !m.method && pending.has(m.id)) pending.get(m.id)(m), pending.delete(m.id);
+      if (m.id !== undefined && !m.method && pending.has(m.id)) {
+        pending.get(m.id)(m);
+        pending.delete(m.id);
+      }
       else if (m.method === 'session/request_permission') {
         if (policy === 'hold') held = m;
         else send({ jsonrpc: '2.0', id: m.id, result: { outcome: { outcome: 'selected', optionId: (m.params.options.find((o) => o.kind === policy) ?? m.params.options[0]).optionId } } });

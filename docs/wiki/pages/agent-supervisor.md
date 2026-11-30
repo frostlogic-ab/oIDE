@@ -36,6 +36,26 @@ interface AgentHandle {
 The supervisor shares one `nextSeq` per agent so its own events (status, permission, review, subagent)
 interleave with CLI events in one monotonic sequence.
 
+### Providers ([ADR 0029](../../adr/0029-agent-cli-providers-and-antigravity-over-acp.md))
+
+The supervisor picks the driver by `providerOf(spec)`: `ClaudeCliDriver` (`deps.driver`) or `AcpDriver`, the
+Agent Client Protocol driver for Antigravity's `agy` (`deps.drivers.antigravity`). It builds the launch with
+`buildLaunch` or `buildAntigravityLaunch`, gets the CLI from `settings.cli()` or `settings.providerCli('antigravity')`,
+and passes the ACP driver `requestPermission` (wired to `broker.requestPermission`) and the ACP-shaped MCP servers
+(`registerAgent().acpServers`). Extras on the handle: `setModel?(model)`, which switches a live ACP session (the
+supervisor's `setModel` uses it before falling back to a relaunch). Rules for Antigravity agents:
+
+- `accountOf` is `antigravity` for all of them: Max running applies to the Antigravity sign-in on its own.
+- `spawn` refuses a custom model, a Claude Code account, a non-single strategy and the project folder; Bypass
+  needs Settings › Antigravity › Allow Bypass (`bypassSetting`), also on a mode change.
+- agy asks oIDE before tool calls, so the supervisor applies the project's allow rules (trusted only) and
+  Settings' Always allowed (`rec.ruleAllow`, matched like an "Always" rule, edits still have to stay in the
+  worktree) and deny rules (`rec.ruleDeny`: the tool name or the exact suggested rule; answered at once).
+- A mode change on a live session uses `session/set_mode`; Bypass in or out restarts with `session/resume`.
+- `mcp_oide_artifacts_write` / `mcp_oide_board_update` count as an artifact agent's own writes (`ownArtifactWrite`).
+
+Details, shapes and the feature table: [antigravity](antigravity.md).
+
 ## Supervisor API
 
 ```ts

@@ -12,5 +12,12 @@ product. Breaking any of them puts users' accounts at risk. Mirrored in [CLAUDE.
 | No "Claude" in the product name or logo | The product is oIDE. |
 | Respect plan limits | Queue beyond Max running (default 3, per Claude Code account: ADR 0024); no tight retry loops on rate limits. |
 
-Non-goals for v1: a full manual-editing IDE, other agent CLIs, cloud or multi-user features, a hosted
-marketplace backend. See [open-questions.md](open-questions.md) #1 (Anthropic's confirmation).
+**Other agent CLIs** ([ADR 0029](../../adr/0029-agent-cli-providers-and-antigravity-over-acp.md), [antigravity](antigravity.md)): the same rules apply
+to Google's Antigravity CLI. oIDE drives the user's own unmodified `agy`; sign-in happens only in agy itself (a
+terminal running `agy`, Google's own flow), never through ACP `authenticate` from oIDE; no code reads the
+keyring item or `~/.gemini` credentials (`test/no-credentials.test.ts` checks the Gemini/Antigravity paths too);
+no HTTP calls to Google's model APIs; Max running applies to the Antigravity sign-in on its own.
+
+Non-goals for v1: a full manual-editing IDE, cloud or multi-user features, a hosted
+marketplace backend. Other agent CLIs were a non-goal until ADR 0029 (Antigravity first; Codex and Cursor
+later, over the same ACP driver). See [open-questions.md](open-questions.md) #1 (Anthropic's confirmation).
