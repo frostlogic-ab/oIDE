@@ -29,9 +29,11 @@ const AUTH = /authenticat|sign[ -]?in|log ?in|credential|unauthori[sz]ed|\b401\b
 const RATE = /RESOURCE_EXHAUSTED|\b429\b|quota|rate.?limit|too many requests/i;
 
 /** -32000 is ACP's "Authentication required" (agentclientprotocol.com, agy docs). */
-export function classifyAcpError(err: JsonRpcRequestError): 'auth' | 'rate-limit' | 'other' {
+export function classifyAcpError(err: JsonRpcRequestError): 'auth' | 'rate-limit' | 'model' | 'other' {
   if (err.code === -32000 || AUTH.test(err.message)) return 'auth';
   if (RATE.test(err.message)) return 'rate-limit';
+  // agy 1.5.20: `-32602 Unknown model ID: <slug>` (recorded: real-badmodel.jsonl).
+  if (/unknown model/i.test(err.message)) return 'model';
   return 'other';
 }
 
@@ -65,6 +67,9 @@ class AcpAgentHandle implements AgentHandle {
   private cancelled = false;
   private readonly permissionAborts = new Set<AbortController>();
   private readonly launch: AcpLaunch;
+  /** Settles when the session started (or could not): mode and model switches wait for it. */
+  private readonly booted: Promise<void>;
+  private bootSettled!: () => void;
 
   constructor(
     private readonly opts: DriverStartOptions,
@@ -75,6 +80,7 @@ class AcpAgentHandle implements AgentHandle {
     if (!opts.launch.acp) throw new Error('AcpDriver needs an ACP launch plan (buildAntigravityLaunch)');
     this.launch = opts.launch.acp;
     this.exited = new Promise((r) => (this.resolveExit = r));
+    this.booted = new Promise((r) => (this.bootSettled = r));
     this.events = { [Symbol.asyncIterator]: () => ({ next: () => this.next() }) };
     this.translator = new AcpTranslator(opts.log);
     this.translator.onCommands = (names) => {
@@ -234,7 +240,14 @@ class AcpAgentHandle implements AgentHandle {
       this.failTurnStart(err, 'Could not start the Antigravity session');
       // Nothing can run without a session: end the process so the agent shows the error.
       void this.dispose();
+    } finally {
+      this.bootSettled();
     }
+  }
+
+  /** Wait (bounded) for the session to start before a mode or model switch. */
+  private async whenBooted(): Promise<void> {
+    await Promise.race([this.booted, this.exited, new Promise((r) => setTimeout(r, SESSION_TIMEOUT_MS).unref())]);
   }
 
   private async openSession(init: InitResult): Promise<{ id: string; result: AcpSessionResult }> {
@@ -283,6 +296,10 @@ class AcpAgentHandle implements AgentHandle {
       const kind = classifyAcpError(err);
       if (kind === 'auth') {
         this.emit({ type: 'error', message: `The Antigravity CLI is not signed in: ${message}. Sign in from Settings › Antigravity.`, code: 'auth' });
+        return;
+      }
+      if (kind === 'model') {
+        this.emit({ type: 'error', message: `Antigravity does not offer that model: ${message}. Pick another model in Focus or Settings › Antigravity.`, code: 'model_not_found' });
         return;
       }
       if (kind === 'rate-limit') {
@@ -375,6 +392,7 @@ class AcpAgentHandle implements AgentHandle {
     if (mode === 'bypassPermissions' || this.launch.bypass) throw new ControlError('Antigravity switches Bypass only when it starts');
     const modeId = agyModeId(mode);
     if (!modeId) throw new ControlError(`Antigravity has no ${mode} mode`);
+    await this.whenBooted();
     if (!this.session) throw new ControlError('The Antigravity session has not started yet');
     await this.peer.request('session/set_mode', { sessionId: this.session, modeId }, CONTROL_TIMEOUT_MS);
     this.launch.modeId = modeId;
@@ -382,6 +400,7 @@ class AcpAgentHandle implements AgentHandle {
 
   /** `session/set_model` (agy takes an `agy models` slug, which carries the thinking level). */
   async setModel(model: string): Promise<void> {
+    await this.whenBooted();
     if (!this.session) throw new ControlError('The Antigravity session has not started yet');
     await this.peer.request('session/set_model', { sessionId: this.session, modelId: model }, CONTROL_TIMEOUT_MS);
     this.launch.modelId = model;

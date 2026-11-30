@@ -69,21 +69,30 @@ export function filterAgyFlags(raw: string, warnings: string[]): string[] {
     return [];
   }
   const out: string[] = [];
+  // A word right after a kept flag without `=` is that flag's value (`--log-file /tmp/agy.log`).
+  let valueMayFollow = false;
   for (let i = 0; i < words.length; i++) {
     const w = words[i]!;
     const flag = (w.includes('=') ? w.slice(0, w.indexOf('=')) : w).toLowerCase();
     const norm = flag.replace(/_/g, '-');
     if (!w.startsWith('-')) {
-      // A bare word would become a subcommand or a prompt: only flags are passed.
+      if (valueMayFollow) {
+        out.push(w);
+        valueMayFollow = false;
+        continue;
+      }
+      // A bare word would become a subcommand or a prompt: only flags (and their values) are passed.
       warnings.push(`Ignored extra Antigravity argument ${w}: only flags can be added`);
       continue;
     }
+    valueMayFollow = false;
     if (AGY_RESERVED_FLAGS.has(flag) || AGY_RESERVED_FLAGS.has(norm) || [...AGY_RESERVED_FLAGS].some((r) => r.replace(/_/g, '-') === norm)) {
       warnings.push(`Ignored extra Antigravity flag ${w.includes('=') ? w.slice(0, w.indexOf('=')) : w}: oIDE sets it itself`);
       if (!w.includes('=') && words[i + 1] !== undefined && !words[i + 1]!.startsWith('-')) i++;
       continue;
     }
     out.push(w);
+    valueMayFollow = !w.includes('=');
   }
   return out;
 }

@@ -1,0 +1,195 @@
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterEach, describe, expect, it } from 'vitest';
+import { AgentSpec, Settings, type AgentEvent, type AgentSpecInput, type CliInfo } from '@oide/protocol';
+import { AcpDriver, classifyAcpError, toAcpPrompt } from './driver.js';
+import { JsonRpcRequestError } from './jsonrpc.js';
+import { buildAntigravityLaunch } from './launch.js';
+import type { AgentHandle } from '../driver.js';
+
+/**
+ * The ACP driver against REPLAYED real agy 1.5.20 sessions (tools/agy-fixtures/bin/agy-replay.mjs
+ * sends back exactly what agy sent). The same flows run against the live agy in
+ * test/conformance/real-agy.test.ts (OIDE_REAL_AGY=1).
+ */
+
+const REPLAY = fileURLToPath(new URL('../../../../tools/agy-fixtures/bin/agy-replay.mjs', import.meta.url));
+const cli: CliInfo = { provider: 'antigravity', found: true, path: REPLAY, version: '1.5.20', inTestedRange: true, signedIn: 'unknown', features: {} };
+const settings = Settings.parse({ claude: {}, models: {}, agents: { notifications: {} }, permissions: {}, ui: {}, antigravity: { defaultMode: 'default', allowBypass: true, extraFlags: '' } });
+const spec = (over: Partial<AgentSpecInput> = {}) =>
+  AgentSpec.parse({ provider: 'antigravity', projectId: 'p', title: 'T', goal: 'Do it', mode: 'default', strategy: { kind: 'single', lead: { model: 'default' } }, ...over });
+
+const handles: AgentHandle[] = [];
+afterEach(async () => {
+  await Promise.all(handles.splice(0).map((h) => h.dispose()));
+});
+
+interface Started {
+  handle: AgentHandle;
+  events: AgentEvent[];
+  log: string;
+  turn(): Promise<Extract<AgentEvent, { type: 'result' }>>;
+  exited(): Promise<void>;
+}
+
+async function start(fixture: string, opts: { spec?: AgentSpec; resume?: string; answer?: (tool: string) => 'allow' | 'deny' | 'hold'; signals?: AbortSignal[] } = {}): Promise<Started> {
+  const cwd = mkdtempSync(join(tmpdir(), 'agy-drv-'));
+  const log = join(cwd, '..', `${cwd.split(/[\\/]/).pop()}-replay.log`);
+  const s = opts.spec ?? spec();
+  const plan = buildAntigravityLaunch(s, { agentId: 'agt-1', sessionId: opts.resume ?? 'new', ...(opts.resume ? { resume: true } : {}), cwd, cli, settings, trusted: true, baseEnv: { ...process.env, AGY_REPLAY_FIXTURE: fixture, AGY_REPLAY_LOG: log } });
+  // The replayer's own env names are not on the allow-list: tests pass them through extraEnv's path.
+  plan.env.AGY_REPLAY_FIXTURE = fixture;
+  plan.env.AGY_REPLAY_LOG = log;
+  const events: AgentEvent[] = [];
+  const waiting: Array<(e: Extract<AgentEvent, { type: 'result' }>) => void> = [];
+  let resolveExit!: () => void;
+  const exit = new Promise<void>((r) => (resolveExit = r));
+  const handle = await new AcpDriver().start(s, {
+    agentId: 'agt-1',
+    sessionId: 'new',
+    cwd,
+    launch: plan,
+    requestPermission: (tool, _input, _id, signal) => {
+      opts.signals?.push(signal);
+      const a = opts.answer?.(tool) ?? 'allow';
+      if (a === 'hold') return new Promise((r) => signal.addEventListener('abort', () => r({ behavior: 'deny', message: 'cancelled' })));
+      return Promise.resolve(a === 'allow' ? { behavior: 'allow' as const } : { behavior: 'deny' as const, message: 'no' });
+    },
+  });
+  handles.push(handle);
+  void (async () => {
+    for await (const e of handle.events) {
+      events.push(e);
+      if (e.type === 'result') waiting.shift()?.(e);
+    }
+    resolveExit();
+  })();
+  return { handle, events, log, turn: () => new Promise((r) => waiting.push(r)), exited: () => exit };
+}
+
+const sent = (log: string) =>
+  readFileSync(log, 'utf8')
+    .split('\n')
+    .filter(Boolean)
+    .map((l) => JSON.parse(l) as { in?: string; argv?: string[] })
+    .filter((x) => x.in)
+    .map((x) => JSON.parse(x.in!) as { method?: string; params?: Record<string, unknown>; result?: unknown });
+
+describe('AcpDriver (replayed real agy sessions)', () => {
+  it('starts a session with oIDE’s system prompt and runs two turns', async () => {
+    const r = await start('basic');
+    const first = await r.turn();
+    expect(first).toMatchObject({ subtype: 'success', isError: false, text: 'OK' });
+    r.handle.send({ kind: 'text', text: 'Say hello in exactly three words.' });
+    await r.turn();
+    const init = r.events.find((e) => e.type === 'init') as Extract<AgentEvent, { type: 'init' }>;
+    expect(init).toMatchObject({ sessionId: 'ebbb18b7-2ce9-4236-93fa-242a054a213d', model: 'gemini-4-hydrogen-high', permissionMode: 'default', cliVersion: '1.5.20' });
+    expect(r.handle.sessionId).toBe(init.sessionId);
+    expect(r.events.some((e) => e.type === 'assistant-text' && e.text === 'Hello to you!')).toBe(true);
+    const msgs = sent(r.log);
+    const newSession = msgs.find((m) => m.method === 'session/new')!;
+    expect((newSession.params!._meta as { antigravity: { systemPrompt: { append: string } } }).antigravity.systemPrompt.append).toMatch(/oIDE contract/);
+    expect(msgs.filter((m) => m.method === 'session/prompt').map((m) => (m.params!.prompt as { text: string }[])[0]!.text)).toEqual(['Do it', 'Say hello in exactly three words.']);
+    // The model is agy's own default and the mode already right: neither is set.
+    expect(msgs.some((m) => m.method === 'session/set_model' || m.method === 'session/set_mode')).toBe(false);
+  });
+
+  it('asks oIDE before a command and passes the answer back', async () => {
+    const asked: string[] = [];
+    const r = await start('tools', { answer: (t) => (asked.push(t), 'allow') });
+    await r.turn();
+    expect(asked).toEqual(['run_command', 'run_command']);
+    expect(sent(r.log).filter((m) => m.result !== undefined)).toEqual([
+      // agy numbers its own requests with strings (recorded on 1.5.20); the answer echoes them.
+      { jsonrpc: '2.0', id: '1', result: { outcome: { outcome: 'selected', optionId: 'allow' } } },
+      { jsonrpc: '2.0', id: '2', result: { outcome: { outcome: 'selected', optionId: 'allow' } } },
+    ]);
+    expect(r.events.some((e) => e.type === 'todos')).toBe(true);
+  });
+
+  it('denies through the reject option', async () => {
+    const r = await start('deny', { answer: () => 'deny' });
+    await r.turn();
+    expect(sent(r.log).find((m) => m.result !== undefined)?.result).toEqual({ outcome: { outcome: 'selected', optionId: 'deny' } });
+    expect(r.events.find((e) => e.type === 'tool-result')).toMatchObject({ isError: true });
+  });
+
+  it('allows oIDE’s own MCP tools without asking', async () => {
+    const asked: string[] = [];
+    const r = await start('mcp', { answer: (t) => (asked.push(t), 'deny') });
+    await r.turn();
+    expect(asked).toEqual([]);
+    expect(sent(r.log).filter((m) => m.result !== undefined).map((m) => m.result)).toEqual([
+      { outcome: { outcome: 'selected', optionId: 'allow' } },
+      { outcome: { outcome: 'selected', optionId: 'allow' } },
+    ]);
+  });
+
+  it('cancels a turn: the open prompt is aborted and answered cancelled', async () => {
+    const signals: AbortSignal[] = [];
+    const r = await start('cancel', { answer: () => 'hold', signals });
+    for (let i = 0; i < 100 && !signals.length; i++) await new Promise((res) => setTimeout(res, 20));
+    expect(signals).toHaveLength(1);
+    await r.handle.interrupt();
+    const result = await r.turn();
+    expect(signals[0]!.aborted).toBe(true);
+    expect(result).toMatchObject({ subtype: 'error_during_execution', isError: true });
+    const msgs = sent(r.log);
+    expect(msgs.some((m) => m.method === 'session/cancel')).toBe(true);
+    expect(msgs.find((m) => m.result !== undefined)?.result).toEqual({ outcome: { outcome: 'cancelled' } });
+  });
+
+  it('resumes an earlier session with session/resume and switches the model', async () => {
+    const sid = 'ebbb18b7-2ce9-4236-93fa-242a054a213d';
+    const r = await start('resume', { resume: sid, spec: spec({ strategy: { kind: 'single', lead: { model: 'gemini-3.8-flash-low' } } }) });
+    r.handle.send({ kind: 'text', text: 'What was the word I asked you to remember? Reply with just the word.' });
+    const result = await r.turn();
+    expect(result.text).toBe('pelican');
+    const msgs = sent(r.log);
+    expect(msgs.find((m) => m.method === 'session/resume')?.params).toMatchObject({ sessionId: sid });
+    expect(msgs.find((m) => m.method === 'session/set_model')?.params).toMatchObject({ sessionId: sid, modelId: 'gemini-3.8-flash-low' });
+    expect(r.events.find((e) => e.type === 'init')).toMatchObject({ sessionId: sid, model: 'gemini-3.8-flash-low' });
+    await r.handle.setModel?.('gemini-3.8-flash-medium');
+    expect(sent(r.log).filter((m) => m.method === 'session/set_model').at(-1)?.params).toMatchObject({ modelId: 'gemini-3.8-flash-medium' });
+  });
+
+  it('switches modes on the live session, but Bypass only at launch', async () => {
+    const r = await start('modes');
+    await r.handle.setMode('plan');
+    expect(sent(r.log).find((m) => m.method === 'session/set_mode')?.params).toMatchObject({ modeId: 'plan' });
+    await expect(r.handle.setMode('bypassPermissions')).rejects.toThrow(/Bypass/);
+    const b = await start('bypass', { spec: spec({ mode: 'bypassPermissions' }) });
+    await b.turn();
+    expect(JSON.parse(readFileSync(b.log, 'utf8').split('\n')[0]!).argv).toEqual(['acp', '--dangerously-skip-permissions']);
+    expect(b.events.find((e) => e.type === 'init')).toMatchObject({ permissionMode: 'bypassPermissions' });
+    await expect(b.handle.setMode('default')).rejects.toThrow(/Bypass/);
+  });
+
+  it('reports an unknown model as model_not_found and ends the process', async () => {
+    const r = await start('badmodel', { spec: spec({ strategy: { kind: 'single', lead: { model: 'no-such-model' } } }) });
+    await r.exited();
+    expect(r.events.find((e) => e.type === 'error')).toMatchObject({ code: 'model_not_found' });
+    expect(r.events.at(-1)?.type).toBe('exit');
+  });
+});
+
+describe('ACP driver helpers', () => {
+  it('turns stream-json content into ACP prompt blocks', () => {
+    expect(toAcpPrompt({ type: 'user', message: { role: 'user', content: 'hi' } })).toEqual([{ type: 'text', text: 'hi' }]);
+    expect(
+      toAcpPrompt({ type: 'user', message: { role: 'user', content: [{ type: 'text', text: 'see' }, { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'AAAA' } }] } }),
+    ).toEqual([{ type: 'text', text: 'see' }, { type: 'image', mimeType: 'image/png', data: 'AAAA' }]);
+  });
+
+  it('classifies turn errors', () => {
+    const e = (code: number, message: string) => new JsonRpcRequestError('session/prompt', { code, message });
+    expect(classifyAcpError(e(-32000, 'Authentication required'))).toBe('auth');
+    expect(classifyAcpError(e(-32603, 'RESOURCE_EXHAUSTED: quota'))).toBe('rate-limit');
+    expect(classifyAcpError(e(-32602, 'Unknown model ID: x'))).toBe('model');
+    expect(classifyAcpError(e(-32603, 'boom'))).toBe('other');
+  });
+});
+
+void writeFileSync;
