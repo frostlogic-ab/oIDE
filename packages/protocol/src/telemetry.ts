@@ -848,6 +848,11 @@ export const TELEMETRY_EVENTS = {
     question: 'Do people open the keyboard shortcuts overlay, and with the ? key or the command bar?',
     props: z.object({ via: z.enum(['key', 'command']) }),
   }),
+  spawn_dock_used: def({
+    from: 'renderer',
+    question: 'Do people minimize the Spawn dialog to the status bar dock while writing a goal, and do they come back to the draft or discard it?',
+    props: z.object({ action: z.enum(['minimize', 'restore', 'discard']) }),
+  }),
   command_palette_used: def({
     from: 'renderer',
     question: 'Which built-in command bar commands are used?',

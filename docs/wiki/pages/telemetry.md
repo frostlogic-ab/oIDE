@@ -174,6 +174,7 @@ The source of truth is `TELEMETRY_EVENTS` in `packages/protocol/src/telemetry.ts
 | `wall_search_used` | renderer | `results`, `agents` (buckets) | Do people search the Wall to find an agent, and how many tiles match? At most once per distinct non-empty query per Wall visit, only after typing (a remembered query sends nothing); never the query. |
 | `notifications_snoozed` | renderer | `duration` [1h, 4h, tomorrow, off] | Do people use Do not disturb for agent notifications (status bar bell), and for how long? |
 | `shortcuts_overlay_opened` | renderer | `via` [key, command] | Do people open the keyboard shortcuts overlay, with `?` or the command bar? |
+| `spawn_dock_used` | renderer | `action` [minimize, restore, discard] | Do people minimize the Spawn dialog to the status bar dock while writing a goal, and do they come back to the draft or discard it? Never the goal. |
 | `command_palette_used` | renderer | `command` [built-in command ids] | Which built-in command bar commands are used? |
 | `perf_summary` | renderer | `window_min`, `ipc_samples`, `ipc_p50_ms`, `ipc_p95_ms` (1 in 10 calls), `long_tasks`, `memory` (bucket), `wall_render_ms`, `wall_agents` (bucket) | Is the UI fast? After 10 min, then every 30 min. |
 

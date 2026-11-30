@@ -133,6 +133,15 @@ const P = {
   // ---- extra (not on the canvas, same style) ----
   'chevron-down': <path d="M6 9l6 6 6-6" />,
   'chevron-up': <path d="M6 15l6-6 6 6" />,
+  /** Minimize a dialog to a docked tab (Spawn). */
+  minimize: <path d="M6 18h12" />,
+  /** Restore a docked tab to its dialog (Spawn): a window outline. */
+  restore: (
+    <>
+      <rect x="4" y="5" width="16" height="14" rx="2" />
+      <path d="M4 9h16" />
+    </>
+  ),
   stop: <rect x="6" y="6" width="12" height="12" rx="2" />,
   play: <path d="M7 5l12 7-12 7z" />,
   refresh: (
