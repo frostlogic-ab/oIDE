@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { appDataLocation, collectDiagnostics, formatBytes, parseVersion, versionAtLeast, type DiagnosticsDeps } from './diagnostics.js';
+import { appDataLocation, collectDiagnostics, formatBytes, parseVersion, shellPathCheck, versionAtLeast, type DiagnosticsDeps } from './diagnostics.js';
 import { Redactor } from './redact.js';
 
 const HOME = '/home/jane';
@@ -39,6 +39,18 @@ describe('diagnostics', () => {
     expect(d.report).toContain('oIDE diagnostics · 2026-11-24');
     expect(d.report).toContain('[warn] GitHub CLI (gh): Not found');
     expect(d.report).not.toContain(HOME);
+  });
+
+  it('shows whether oIDE got the login shell PATH, before the CLI row', async () => {
+    const d = await collectDiagnostics(deps({ shellPath: () => ({ outcome: 'added', added: 4, shell: 'zsh', ms: 380 }) }));
+    expect(d.checks.map((c) => c.id).slice(0, 3)).toEqual(['app', 'shellPath', 'cli']);
+    expect(byId(d, 'shellPath')).toMatchObject({ status: 'ok', value: 'From zsh (4 folders added)' });
+    expect(d.report).toContain('[ok  ] Shell PATH: From zsh (4 folders added)');
+    expect(shellPathCheck({ outcome: 'added', added: 1, shell: 'bash', ms: 1 }).value).toBe('From bash (1 folder added)');
+    expect(shellPathCheck({ outcome: 'unchanged', added: 0, shell: 'fish', ms: 1 })).toMatchObject({ status: 'ok', value: 'Same as fish' });
+    expect(shellPathCheck({ outcome: 'timeout', added: 0, shell: 'zsh', ms: 5000 })).toMatchObject({ status: 'warn', value: 'zsh did not answer within 5 s', detail: expect.stringMatching(/Settings › Claude Code/) });
+    expect(shellPathCheck({ outcome: 'failed', added: 0, ms: 3 })).toMatchObject({ status: 'warn', value: 'Could not read the PATH of the login shell' });
+    expect(shellPathCheck({ outcome: 'skipped', added: 0, ms: 0 }).status).toBe('info');
   });
 
   it('never prints an app data folder outside home as a raw path (custom or temp userData)', async () => {

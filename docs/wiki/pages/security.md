@@ -57,7 +57,10 @@ desktop (ADR 0025).
   extension hosts, MCP servers inherit it). `buildLaunch` also sets it in the agent env on Windows,
   covering the CLI's own git and shell spawns in the worktree.
 - `git`, `gh` and `node` are resolved to absolute paths from PATH (`@oide/git` `resolveTool`,
-  agent-core `findOnPath`/`nodeBinary`); relative and empty PATH entries are skipped. The terminal
+  agent-core `findOnPath`/`nodeBinary`); relative and empty PATH entries are skipped. The login
+  shell's PATH, which packaged macOS and Linux builds read at startup (`shell-path.ts`, see
+  [desktop-shell](desktop-shell.md)), is merged without its relative and empty entries, and only
+  PATH is taken from that shell: no other variable (tokens, keys) enters oIDE. The terminal
   shell (`powershell.exe`), `taskkill.exe` and the `cmd.exe` that runs a language server's `.cmd`
   shim use absolute `%SystemRoot%` paths (never `%ComSpec%`).
 

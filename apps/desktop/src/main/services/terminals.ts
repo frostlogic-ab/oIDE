@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Emit } from '../ipc/emit.js';
 import { IpcError } from '../ipc/router.js';
+import { SHELL_STRIP_ENV } from '../shell-path.js';
 
 /**
  * Pseudo-terminals for the Raw terminal tab, the Focus inspector Terminal tab and the sign-in
@@ -57,9 +58,6 @@ export interface TerminalServiceOptions {
   flushMs?: number;
 }
 
-/** Env vars that must never leak from Electron into a user shell. */
-const STRIP_ENV = /^(ELECTRON_|NODE_OPTIONS$|VITE_|OIDE_USER_DATA$|CHROME_)/;
-
 export function defaultShell(platform: NodeJS.Platform, command?: string): { file: string; args: string[] } {
   if (platform === 'win32') {
     // Absolute (SEC-01): a bare name could resolve against the terminal's cwd, a repo folder.
@@ -74,7 +72,7 @@ export function defaultShell(platform: NodeJS.Platform, command?: string): { fil
 function defaultEnv(): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [k, v] of Object.entries(process.env)) {
-    if (v !== undefined && !STRIP_ENV.test(k)) env[k] = v;
+    if (v !== undefined && !SHELL_STRIP_ENV.test(k)) env[k] = v;
   }
   env.TERM = 'xterm-256color';
   env.COLORTERM = 'truecolor';

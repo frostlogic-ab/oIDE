@@ -70,6 +70,15 @@ export function memoryBucket(bytes: number): MemoryBucket {
   return '2GB+';
 }
 
+/**
+ * What main did with the login shell's PATH at startup (an app opened from the Dock or Finder gets
+ * launchd's PATH, without the folders the shell adds): `added` folders the inherited PATH lacked,
+ * found nothing to add (`unchanged`), the shell did not answer in time (`timeout`) or at all
+ * (`failed`), or it was not asked (`skipped`: Windows, development builds).
+ */
+export const ShellPathOutcome = z.enum(['added', 'unchanged', 'timeout', 'failed', 'skipped']);
+export type ShellPathOutcome = z.infer<typeof ShellPathOutcome>;
+
 /** `2.1.325` → `2.1`; anything that is not a version → `unknown`. */
 export const CliVersionBucket = z.string().regex(/^(?:\d{1,3}\.\d{1,3}|unknown|none)$/);
 export function cliVersionBucket(v: string | undefined | null): string {
@@ -325,12 +334,15 @@ export const TELEMETRY_EVENTS = {
   app_started: def({
     from: 'main',
     question:
-      'Which oIDE versions are people running, how fast does it start, on which CLI versions, and how big are real workspaces?',
+      'Which oIDE versions are people running, how fast does it start, on which CLI versions, and how big are real workspaces? Does oIDE find the CLI and the tools on the shell PATH by itself, or do people have to set the CLI path?',
     props: z.object({
       app_version: AppVersionValue,
       cold_start_ms: Ms,
       cli_found: z.boolean(),
       cli_version: CliVersionBucket,
+      /** A CLI path is set in Settings › Claude Code (instead of finding `claude` by itself). */
+      cli_path_set: z.boolean(),
+      shell_path: ShellPathOutcome,
       projects: CountBucket,
       agents: CountBucket,
     }),

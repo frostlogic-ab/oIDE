@@ -138,6 +138,7 @@ Settings › Diagnostics (`app.diagnostics` → `Diagnostics { generatedAt, chec
 | Check | OK when |
 | --- | --- |
 | oIDE | app, Electron, Node versions, OS (info) |
+| Shell PATH | the login shell's PATH was read (`added` or `unchanged`); warn on `timeout` / `failed` (tools the shell adds may look missing); info when skipped (Windows, dev) |
 | Claude Code CLI | found and in `TESTED_CLI_RANGE` (warn outside, error when missing) |
 | git | ≥ 2.38 (`merge-tree --write-tree`, used by overlap checks and merge previews) |
 | GitHub CLI (gh) | present (warn: Open pull request needs it) |

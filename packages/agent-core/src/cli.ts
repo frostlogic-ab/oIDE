@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
-import { dirname, extname, isAbsolute, resolve } from 'node:path';
+import { existsSync, readFileSync, statSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { dirname, extname, isAbsolute, posix, resolve, win32 } from 'node:path';
 import { TESTED_CLI_RANGE, type CliInfo } from '@oide/protocol';
 import { allowListEnv, cliCommand, findOnPath, nodeBinary } from './args.js';
 
@@ -142,17 +143,49 @@ function run(file: string, args: string[], timeoutMs: number): Promise<{ stdout:
   });
 }
 
+/**
+ * Where Claude Code's installers put `claude`, tried after PATH: an app opened from the Dock or
+ * Finder starts with launchd's PATH (main adds the login shell's, but the shell can be slow or
+ * fail), and the Windows native installer does not add its folder to PATH. In order: the native
+ * installer (`~/.local/bin`), the older per-user npm install (`~/.claude/local`), Homebrew on Apple
+ * silicon, and `/usr/local/bin` (Homebrew on Intel, npm's default global prefix).
+ */
+export function knownCliPaths(env: Record<string, string | undefined> = process.env, platform: NodeJS.Platform = process.platform): string[] {
+  if (platform === 'win32') {
+    const home = env.USERPROFILE || homedir();
+    return win32.isAbsolute(home) ? [win32.join(home, '.local', 'bin', 'claude.exe')] : [];
+  }
+  const home = env.HOME || homedir();
+  const user = posix.isAbsolute(home) ? [posix.join(home, '.local', 'bin', 'claude'), posix.join(home, '.claude', 'local', 'claude')] : [];
+  return [...user, '/opt/homebrew/bin/claude', '/usr/local/bin/claude'];
+}
+
+/** The first of `candidates` that is a file (executable, outside Windows). */
+export function firstExecutable(candidates: readonly string[], platform: NodeJS.Platform = process.platform): string | undefined {
+  for (const p of candidates) {
+    try {
+      const st = statSync(p);
+      if (st.isFile() && (platform === 'win32' || (st.mode & 0o111) !== 0)) return p;
+    } catch {
+      /* not installed there */
+    }
+  }
+  return undefined;
+}
+
 export interface DetectOptions {
   timeoutMs?: number;
   env?: Record<string, string | undefined>;
+  /** Install folders to try when `claude` is not on PATH (default `knownCliPaths(env)`). */
+  knownPaths?: readonly string[];
 }
 
-/** Find the CLI, read its version and help, and report what it supports. */
+/** Find the CLI (Settings path, else PATH, else the installers' folders), read its version and help, and report what it supports. */
 export async function detectCli(pathOverride?: string, opts: DetectOptions = {}): Promise<CliInfo> {
   const timeoutMs = opts.timeoutMs ?? 15_000;
   let path = pathOverride;
   if (path && !isAbsolute(path) && !extname(path)) path = findOnPath(path, opts.env) ?? path;
-  if (!path) path = findOnPath('claude', opts.env);
+  if (!path) path = findOnPath('claude', opts.env) ?? firstExecutable(opts.knownPaths ?? knownCliPaths(opts.env));
   if (!path || (isAbsolute(path) && !existsSync(path))) return { found: false, inTestedRange: false, signedIn: 'unknown', features: {} };
 
   const cmd = cliCommand(path);

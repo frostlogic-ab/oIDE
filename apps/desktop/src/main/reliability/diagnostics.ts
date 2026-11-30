@@ -3,6 +3,7 @@ import { realpathSync, statSync } from 'node:fs';
 import { arch, platform, release } from 'node:os';
 import { findExecutable } from '@oide/git';
 import { TESTED_CLI_RANGE, type CliInfo, type DiagnosticCheck, type Diagnostics } from '@oide/protocol';
+import { SHELL_PATH_TIMEOUT_MS, type ShellPathResult } from '../shell-path.js';
 import { Redactor } from './redact.js';
 
 /**
@@ -48,6 +49,8 @@ export interface DiagnosticsDeps {
   logsDir: string;
   dbFile: string;
   cli(): Promise<CliInfo>;
+  /** What startup did with the login shell's PATH (absent in plain-Node harnesses). */
+  shellPath?(): ShellPathResult | undefined;
   mcpPort(): number | undefined;
   keychainAvailable(): boolean | undefined;
   crashReportsEnabled(): boolean;
@@ -96,6 +99,31 @@ export function appDataLocation(userDataDir: string, home: Redactor, realpath: (
   return { value: '<userData>', detail: 'Outside the home folder; the path is left out of the report.' };
 }
 
+const NO_SHELL_PATH = 'Programs your shell adds to PATH (claude, gh, node, pnpm) may not be found by oIDE or its agents. Make your shell startup files faster, or set the CLI path in Settings › Claude Code.';
+
+/** The Shell PATH row: whether oIDE runs with the PATH a terminal has (an app opened from the Dock gets launchd's). */
+export function shellPathCheck(sp: ShellPathResult): DiagnosticCheck {
+  const base = { id: 'shellPath', label: 'Shell PATH' } as const;
+  const shell = sp.shell ?? 'the login shell';
+  switch (sp.outcome) {
+    case 'added':
+      return {
+        ...base,
+        status: 'ok',
+        value: `From ${shell} (${sp.added} ${sp.added === 1 ? 'folder' : 'folders'} added)`,
+        detail: "oIDE was opened without your shell's PATH (from the Dock, Finder or a launcher), so it uses the one your login shell sets.",
+      };
+    case 'unchanged':
+      return { ...base, status: 'ok', value: `Same as ${shell}` };
+    case 'timeout':
+      return { ...base, status: 'warn', value: `${shell} did not answer within ${SHELL_PATH_TIMEOUT_MS / 1000} s`, detail: NO_SHELL_PATH };
+    case 'failed':
+      return { ...base, status: 'warn', value: `Could not read the PATH of ${shell}`, detail: NO_SHELL_PATH };
+    case 'skipped':
+      return { ...base, status: 'info', value: 'As inherited', detail: 'The login shell is not asked on Windows or in development builds.' };
+  }
+}
+
 export async function collectDiagnostics(d: DiagnosticsDeps): Promise<Diagnostics> {
   const r = (s: string) => d.redactor.string(s);
   const run = d.runVersion ?? runVersion;
@@ -111,6 +139,9 @@ export async function collectDiagnostics(d: DiagnosticsDeps): Promise<Diagnostic
   });
 
   const [cli, git, gh, node] = await Promise.all([d.cli().catch(() => null), run('git').catch(() => null), run('gh').catch(() => null), run('node').catch(() => null)]);
+
+  const sp = d.shellPath?.();
+  if (sp) add(shellPathCheck(sp));
 
   if (!cli?.found) add({ id: 'cli', label: 'Claude Code CLI', status: 'error', value: 'Not found', detail: 'Install the Claude Code CLI or set its path in Settings › Claude Code.' });
   else

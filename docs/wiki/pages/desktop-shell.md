@@ -118,7 +118,8 @@ services/agents.ts            AgentsService: Supervisor + ports (WorktreeProvide
 services/git.ts               GitService: sync/fetch/pull/push/commit/log, worktree cards + PR (gh), overlaps, diff, mergeLocal + cleanup,
                               openPr, pruneOrphans, @parcel/watcher per checkout, debounced tile diffs, periodic fetch
 services/extensions.ts        ExtensionsService: registry, installer, CustomTools, McpProxy, ExtensionHostClient, dev mode, agentConfig()
-services/cli.ts               CliService: detectCli (OIDE_CLAUDE_PATH > Settings CLI path > PATH), signedIn learned from agents
+services/cli.ts               CliService: detectCli (OIDE_CLAUDE_PATH > Settings CLI path > PATH > installer folders), signedIn learned from agents
+shell-path.ts                 resolveShellPath: the login shell's PATH for an app opened from the Dock/Finder (see Lifecycle)
 handlers/domain.ts            registerDomainHandlers (no Electron imports); handlers/index.ts adds shell.ts
 ```
 
@@ -198,7 +199,24 @@ Do not disturb). Redrawn at restore and on every status change, archive, removal
 than the Wall's Needs you chip on purpose (no error / rate-limited): it counts agents you can unblock now. Notices raised during startup (secure
 storage unavailable, orphaned worktrees, settings load errors) are sent as `notify` after the page loads.
 
-**Lifecycle**: startup = migrations (`openStore`, backup first), MCP server, projects + roots, per
+**Shell PATH** (`shell-path.ts`): macOS starts an app opened from the Dock, Finder or Spotlight with
+launchd's PATH (`/usr/bin:/bin:/usr/sbin:/sbin`), and Linux launchers miss what `~/.bashrc` adds, so
+`claude` (`~/.local/bin`), `gh` and `pnpm` (`/opt/homebrew/bin`) and `node` (nvm) looked missing to
+oIDE, its agents, extension MCP servers and language servers while a terminal found them. In packaged
+macOS and Linux builds, `start()` asks the user's login shell (`$SHELL -l -i -c 'echo <mark>; printenv
+PATH; echo <mark>'`; csh/tcsh `-ic`) while Electron gets ready, detached, from the home folder, with
+stdin closed, `OIDE_RESOLVING_ENVIRONMENT=1` (startup files can skip slow work) and a 5 s timeout
+(the process group is killed). It reads only PATH; when the shell's PATH has folders the inherited one
+lacks, `process.env.PATH` becomes the shell's PATH followed by the inherited entries it lacks
+(relative and empty entries dropped, SEC-01), before `createServices`, so restored agents start with
+it. Otherwise PATH stays as inherited. The outcome (`added`, `unchanged`, `timeout`, `failed`,
+`skipped`) is logged, shown in Settings › Diagnostics (Shell PATH) and sent in `app_started`.
+`OIDE_SHELL_PATH=1`/`0` forces it on or off (dev and e2e skip it: they start from a terminal or a
+harness). `detectCli` also tries the installers' folders after PATH (`knownCliPaths`: `~/.local/bin`,
+`~/.claude/local`, `/opt/homebrew/bin`, `/usr/local/bin`; `%USERPROFILE%\.local\bin\claude.exe` on
+Windows, whose native installer does not edit PATH), so the CLI is found even when the shell is slow.
+
+**Lifecycle**: startup = login shell PATH (above), migrations (`openStore`, backup first), MCP server, projects + roots, per
 project `worktree prune` + orphan listing, `events.compactOlderThan(30)`, usage samples older than
 90 days dropped, artifact rescan, extensions (registry load, proxy, host `onStartup`),
 `agents.restore()` (agents working at quit, recorded in `ui_state` key `agents:resume-on-start`, or

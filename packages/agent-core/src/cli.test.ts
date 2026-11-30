@@ -1,9 +1,9 @@
 import { spawn } from 'node:child_process';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { FAKE_CLAUDE, FAKE_CLAUDE_CMD, fixture, tempDir } from '../test/helpers.js';
-import { cmdShimTarget, compareVersions, detectCli, findOnPath, inTestedRange, parseHelpFeatures, resolveSpawn } from './cli.js';
+import { cmdShimTarget, compareVersions, detectCli, findOnPath, firstExecutable, inTestedRange, knownCliPaths, parseHelpFeatures, resolveSpawn } from './cli.js';
 
 describe('CLI detection', () => {
   it('parses the real 2.1.325 help into features', () => {
@@ -41,6 +41,33 @@ describe('CLI detection', () => {
 
   it('reports not found for a missing binary', async () => {
     expect((await detectCli(join(tempDir(), 'nope.exe'))).found).toBe(false);
+  });
+
+  it('knows where the installers put claude (native installer first)', () => {
+    expect(knownCliPaths({ HOME: '/Users/jane' }, 'darwin')).toEqual([
+      '/Users/jane/.local/bin/claude',
+      '/Users/jane/.claude/local/claude',
+      '/opt/homebrew/bin/claude',
+      '/usr/local/bin/claude',
+    ]);
+    expect(knownCliPaths({ HOME: 'relative' }, 'linux')).toEqual(['/opt/homebrew/bin/claude', '/usr/local/bin/claude']);
+    expect(knownCliPaths({ USERPROFILE: 'C:\\Users\\jane' }, 'win32')).toEqual(['C:\\Users\\jane\\.local\\bin\\claude.exe']);
+  });
+
+  it.runIf(process.platform !== 'win32')('falls back to the install folders when claude is not on PATH (an app opened from the Dock)', async () => {
+    const home = tempDir();
+    const bin = join(home, '.local', 'bin');
+    mkdirSync(bin, { recursive: true });
+    const notExecutable = join(home, 'claude-not-executable');
+    writeFileSync(notExecutable, '');
+    const claude = join(bin, 'claude');
+    writeFileSync(claude, '#!/bin/sh\ncase "$1" in --version) echo "2.1.325 (Claude Code)";; --help) echo "Usage: claude [options]";; esac\n');
+    chmodSync(claude, 0o755);
+    expect(firstExecutable([join(home, 'missing'), notExecutable, claude])).toBe(claude);
+
+    const info = await detectCli(undefined, { env: { PATH: '/usr/bin:/bin', HOME: home }, knownPaths: knownCliPaths({ HOME: home }) });
+    expect(info).toMatchObject({ found: true, path: claude, version: '2.1.325' });
+    expect((await detectCli(undefined, { env: { PATH: '/usr/bin:/bin' }, knownPaths: [join(home, 'missing')] })).found).toBe(false);
   });
 
   // win32 PATH entries must be drive-letter or UNC paths, so this needs a Windows temp folder.

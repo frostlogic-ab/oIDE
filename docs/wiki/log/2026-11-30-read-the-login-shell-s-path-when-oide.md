@@ -1,0 +1,16 @@
+## [2026-11-30] build | Read the login shell's PATH when oIDE is opened from the Dock
+
+A user on macOS had to type the full path to `claude` in Settings, and saw git tools such as `gh` as
+missing, although a terminal ran them all. oIDE opened from the Dock runs with launchd's PATH
+(`/usr/bin:/bin:/usr/sbin:/sbin`), so `~/.local/bin` (claude), `/opt/homebrew/bin` (gh, pnpm) and
+nvm's `node` were not on it. Agents got the same PATH (`command not found: pnpm`), and the
+browser-preview MCP server (`node …/mcp.js`) did not start. `/usr/bin/git` itself was on it.
+
+Packaged macOS and Linux builds now ask the user's login shell for its PATH at startup
+(`apps/desktop/src/main/shell-path.ts`). Only PATH is read, the shell has 5 s, and it runs before
+any service resolves a tool or restores an agent. `detectCli` also tries the installers' folders
+(`knownCliPaths`) after PATH, and Settings › Diagnostics gains a Shell PATH row. `app_started` gains
+`shell_path` and `cli_path_set`.
+Pages: [desktop-shell](../pages/desktop-shell.md), [security](../pages/security.md),
+[reliability](../pages/reliability.md), [agent-supervisor](../pages/agent-supervisor.md),
+[telemetry](../pages/telemetry.md).

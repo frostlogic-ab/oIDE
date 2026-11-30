@@ -99,7 +99,7 @@ export function ClaudeCodeSection({ settings, goModels }: { settings: Settings; 
       <AccountsList settings={settings} />
 
       <Sec>CLI</Sec>
-      <Row title="CLI path" desc="Leave empty to find claude on your PATH.">
+      <Row title="CLI path" desc="Leave empty to find claude on your shell's PATH or where its installer puts it.">
         {({ titleId, descId }) => <CliPathInput value={settings.claude.cliPath ?? ''} labelledBy={titleId} describedById={descId} />}
       </Row>
 
