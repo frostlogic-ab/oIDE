@@ -14,6 +14,7 @@ export function registerProjectHandlers(router: IpcRouter, s: Services, _ctx: Ma
     await s.projects.remove(projectId);
     return OK;
   });
+  router.register('projects.delete', ({ projectId, confirmName }) => s.projects.delete(projectId, confirmName));
   router.register('projects.trust', ({ projectId, trusted }) => s.projects.trust(projectId, trusted));
   // New project: picked folders only (SEC-08); clones ask for trust, new repositories are trusted.
   router.register('projects.initFolder', ({ path, commitFiles }) => s.projects.initFolder(path, commitFiles));

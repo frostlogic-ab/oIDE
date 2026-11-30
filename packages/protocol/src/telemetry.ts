@@ -784,6 +784,12 @@ export const TELEMETRY_EVENTS = {
       source: z.enum(['url', 'github']).optional(),
     }),
   }),
+  project_removed: def({
+    from: 'main',
+    question:
+      'Do people remove projects from oIDE only, or remove and delete the folder too (Projects sidebar › right click), and does moving the folder to the trash go through?',
+    props: z.object({ delete_files: z.boolean(), deleted: z.boolean() }),
+  }),
   project_add_failed: def({
     from: 'main',
     question: 'Why do new projects fail (not a repo, sign-in, not found, network, folder exists, no git identity), so the dialog can explain it?',

@@ -78,6 +78,16 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
     return next;
   };
 
+  let projectList = seedProjects(fx.projects, wallMode);
+  const dropProject = (projectId: string) => {
+    projectList = projectList.filter((p) => p.id !== projectId);
+    for (const a of [...agents.values()]) {
+      if (a.projectId !== projectId) continue;
+      agents.delete(a.id);
+      emit('agents.removed', { agentId: a.id });
+    }
+    emit('projects.changed', projectList);
+  };
   const handlers: { [K in CommandName]?: (input: CommandInput<K>) => CommandOutput<K> | Promise<CommandOutput<K>> } = {
     // Source control, Review, Files (git.*, review.*, files.*): see ./scm.ts. Later keys override.
     ...createScmHandlers({ agents, emit, fallbackDiffs: { ...fx.diffs, ...focusDiffs }, artifacts: fx.artifacts }),
@@ -97,7 +107,19 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
     'app.cleanupHolders': () => ({ supported: false, holders: [] }),
     'app.reportError': () => ({ ok: true as const }),
     'cli.detect': () => fx.cli,
-    'projects.list': () => seedProjects(fx.projects, wallMode),
+    'projects.list': () => projectList,
+    // Remove / Remove & delete (Projects sidebar › right click): no folder to trash in a browser.
+    'projects.remove': ({ projectId }) => {
+      dropProject(projectId);
+      return { ok: true as const };
+    },
+    'projects.delete': ({ projectId, confirmName }) => {
+      const p = projectList.find((x) => x.id === projectId);
+      if (!p) throw new Error(`[not_found] Unknown project ${projectId}`);
+      if (confirmName !== p.name) throw new Error(`[invalid_input] Type ${p.name} to confirm deleting its folder`);
+      dropProject(projectId);
+      return { deleted: true };
+    },
     'scope.get': () => scope,
     'scope.set': ({ scope: s }) => {
       scope = s;
