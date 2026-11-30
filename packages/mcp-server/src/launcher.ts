@@ -76,14 +76,61 @@ req.on('error', (e) => fail(e.message));
 req.end();
 `;
 
-const PLACEHOLDER = /\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}/g;
+const NAME = /[A-Za-z_][A-Za-z0-9_]*/y;
+
+interface Placeholder {
+  start: number;
+  end: number;
+  name: string;
+  def?: string;
+}
+
+/**
+ * The `${VAR}` / `${VAR:-default}` placeholders of a string, in order. A linear scan: the regex it replaces
+ * (`${NAME}(:-[^}]*)?}`) backtracked on long strings of unclosed `${A:-` (polynomial ReDoS on values that
+ * come from extensions and ACP server entries).
+ */
+function scanPlaceholders(s: string): Placeholder[] {
+  const out: Placeholder[] = [];
+  let i = 0;
+  while ((i = s.indexOf('${', i)) !== -1) {
+    NAME.lastIndex = i + 2;
+    const m = NAME.exec(s);
+    if (!m) {
+      i += 2;
+      continue;
+    }
+    const j = NAME.lastIndex;
+    if (s[j] === '}') {
+      out.push({ start: i, end: j + 1, name: m[0] });
+      i = j + 1;
+      continue;
+    }
+    if (s.startsWith(':-', j)) {
+      const close = s.indexOf('}', j + 2);
+      // No closing brace anywhere after: no placeholder can end from here on.
+      if (close === -1) break;
+      out.push({ start: i, end: close + 1, name: m[0], def: s.slice(j + 2, close) });
+      i = close + 1;
+      continue;
+    }
+    i = j;
+  }
+  return out;
+}
 
 /** Names of `${VAR}` placeholders in a string. */
 export function placeholders(s: string): string[] {
-  return [...s.matchAll(PLACEHOLDER)].map((m) => m[1]!);
+  return scanPlaceholders(s).map((p) => p.name);
 }
 
 /** Replace `${VAR}` / `${VAR:-default}` from `vars` (unknown names keep their default or become empty). */
 export function expandPlaceholders(s: string, vars: Record<string, string>): string {
-  return s.replace(PLACEHOLDER, (_m, name: string, def: string | undefined) => vars[name] ?? def ?? '');
+  let out = '';
+  let at = 0;
+  for (const p of scanPlaceholders(s)) {
+    out += s.slice(at, p.start) + (vars[p.name] ?? p.def ?? '');
+    at = p.end;
+  }
+  return out + s.slice(at);
 }

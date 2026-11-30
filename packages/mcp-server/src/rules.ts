@@ -15,6 +15,18 @@ function oneLine(s: string, n = 120): string {
   return t.length > n ? `${t.slice(0, n - 1)}…` : t;
 }
 
+/**
+ * `mcp__<server>__<tool>` → its parts: the server is up to the first `__` after its first character (as the
+ * regex `^mcp__(.+?)__(.+)$` it replaces, which backtracked polynomially on long `a__a…` names).
+ */
+export function splitClaudeMcpName(toolName: string): { server: string; tool: string } | undefined {
+  if (!toolName.startsWith('mcp__')) return undefined;
+  const rest = toolName.slice(5);
+  const i = rest.indexOf('__', 1);
+  if (i === -1 || i + 2 >= rest.length) return undefined;
+  return { server: rest.slice(0, i), tool: rest.slice(i + 2) };
+}
+
 /** Short summary for the tile, e.g. "Run npm test", "Edit src/x.ts". */
 export function summarizeTool(toolName: string, input: unknown): string {
   const path = str(input, 'file_path') ?? str(input, 'notebook_path') ?? str(input, 'path') ?? str(input, 'Path');
@@ -66,8 +78,8 @@ export function summarizeTool(toolName: string, input: unknown): string {
     case 'ExitPlanMode':
       return 'Approve its plan and start implementing';
     default: {
-      const m = /^mcp__(.+?)__(.+)$/.exec(toolName);
-      if (m) return `Use ${m[2]} (${m[1]})`;
+      const m = splitClaudeMcpName(toolName);
+      if (m) return `Use ${m.tool} (${m.server})`;
       // agy: `mcp_<server>_<tool>` (server and tool names may hold `_`, so they are not split).
       if (toolName.startsWith('mcp_')) return `Use ${toolName.slice(4)} (MCP)`;
       return `Use ${toolName}`;

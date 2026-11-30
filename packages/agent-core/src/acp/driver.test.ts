@@ -146,6 +146,8 @@ describe('AcpDriver (replayed real agy sessions)', () => {
     expect(sent(r.log).some((m) => m.method === 'session/prompt')).toBe(false);
     expect(r.handle.hasHeld?.()).toBe(true);
     r.handle.send({ kind: 'text', text: 'Go on.' });
+    // The held goal goes out first, then the new message once its turn ended (one prompt at a time).
+    await r.turn();
     await r.turn();
     expect(sent(r.log).filter((m) => m.method === 'session/prompt').map((m) => (m.params!.prompt as { text: string }[])[0]!.text)).toEqual(['Do it', 'Go on.']);
   });

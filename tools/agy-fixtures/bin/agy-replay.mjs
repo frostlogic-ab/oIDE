@@ -117,6 +117,15 @@ async function take(match, stop) {
   }
 }
 
+function isLoopback(url) {
+  try {
+    const u = new URL(url);
+    return u.protocol === 'http:' && (u.hostname === '127.0.0.1' || u.hostname === 'localhost' || u.hostname === '[::1]');
+  } catch {
+    return false;
+  }
+}
+
 async function mcpCall(params) {
   if (!mcp) return;
   let sid;
@@ -163,7 +172,8 @@ for (; cursor < entries.length; cursor++) {
       if (msg.method === 'session/new' || msg.method === 'session/resume' || msg.method === 'session/load') {
         cwd = got.params?.cwd ?? cwd;
         const s = (got.params?.mcpServers ?? []).find((x) => x.name === 'oide' && x.url);
-        if (s) mcp = { url: s.url, headers: Object.fromEntries((s.headers ?? []).map((h) => [h.name, h.value])) };
+        // Recorded tool calls only ever go to oIDE's own loopback MCP server.
+        if (s && isLoopback(s.url)) mcp = { url: s.url, headers: Object.fromEntries((s.headers ?? []).map((h) => [h.name, h.value])) };
       }
     } else if (msg.method) {
       // A client notification (session/cancel): wait for it.
