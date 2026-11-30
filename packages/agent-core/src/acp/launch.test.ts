@@ -90,8 +90,8 @@ describe('buildAntigravityLaunch', () => {
 
   it('puts system-prompt techniques after the contract and first-message techniques after the goal', () => {
     const techniques = [
-      { id: 't1', name: 'a', description: '', text: 'SYS', placement: 'system-prompt' as const },
-      { id: 't2', name: 'b', description: '', text: 'FIRST', placement: 'first-message' as const },
+      { id: 't1', name: 'a', description: '', text: 'SYS', placement: 'system-prompt' as const, builtIn: false, enabledByDefault: false, scope: 'global' as const },
+      { id: 't2', name: 'b', description: '', text: 'FIRST', placement: 'first-message' as const, builtIn: false, enabledByDefault: false, scope: 'global' as const },
     ];
     const plan = buildAntigravityLaunch(spec({ techniques: ['t1', 't2'] }), { ...base(), techniques });
     expect(plan.acp.systemPromptAppend.endsWith('SYS')).toBe(true);

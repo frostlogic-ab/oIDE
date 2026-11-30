@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import type { AgentSpec } from '@oide/protocol';
+import { AGY_DEFAULT_MODEL, type AgentSpec } from '@oide/protocol';
 import { allowListEnv, artifactContract, cliCommand, LaunchError, oideContract, shellSplit, type ExtensionToolRef, type LaunchContext, type LaunchPlan } from '../args.js';
 import { describeContext, textMessage } from '../messages.js';
 import type { AcpMcpServer } from '../ports.js';
@@ -203,8 +203,7 @@ export function buildAntigravityLaunch(spec: AgentSpec, ctx: LaunchContext & { a
   };
 }
 
-/** The model of an Antigravity agent that uses whatever agy picks (no `session/set_model`). */
-export const AGY_DEFAULT_MODEL = 'default';
+export { AGY_DEFAULT_MODEL };
 
 /**
  * Google's documented ways to run agy without the keyring sign-in (agy docs: install, ACP auth

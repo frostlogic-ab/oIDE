@@ -76,6 +76,8 @@ export interface ModeOptions {
   allowBypass?: boolean;
   inWorktree?: boolean;
   hasAuto?: boolean;
+  /** The agent CLI's Settings section that holds Allow Bypass (`Claude Code` or `Antigravity`). */
+  cliLabel?: string;
 }
 
 export interface ModeChoice {
@@ -90,7 +92,7 @@ export interface ModeChoice {
  */
 export function modeChoices(opts: ModeOptions = {}): ModeChoice[] {
   const out: ModeChoice[] = MODE_CYCLE.filter((m) => m !== 'auto' || opts.hasAuto !== false).map((mode) => ({ mode }));
-  if (!opts.allowBypass) out.push({ mode: 'bypassPermissions', disabled: { hint: 'Off in Settings', reason: 'Turn on Settings › Claude Code › Allow Bypass permissions to use Bypass mode.' } });
+  if (!opts.allowBypass) out.push({ mode: 'bypassPermissions', disabled: { hint: 'Off in Settings', reason: `Turn on Settings › ${opts.cliLabel ?? 'Claude Code'} › Allow Bypass permissions to use Bypass mode.` } });
   else if (!opts.inWorktree) out.push({ mode: 'bypassPermissions', disabled: { hint: 'Worktree only', reason: 'Bypass mode runs only in a worktree, never in the project folder.' } });
   else out.push({ mode: 'bypassPermissions' });
   return out;

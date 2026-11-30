@@ -290,6 +290,9 @@ export type CliInfo = z.infer<typeof CliInfo>;
 /** Tested CLI range. Updated by the weekly fixture job. */
 export const TESTED_CLI_RANGE = { min: '2.1.0', max: '2.99.99' } as const;
 
+/** An Antigravity agent's model that leaves the choice to agy (no `session/set_model`; ADR 0029). */
+export const AGY_DEFAULT_MODEL = 'default';
+
 /** Tested Antigravity CLI range (`agy --version`; recorded fixtures are from 1.5.20). */
 export const TESTED_AGY_RANGE = { min: '1.5.0', max: '1.99.99' } as const;
 

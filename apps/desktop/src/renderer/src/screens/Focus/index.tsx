@@ -80,8 +80,12 @@ export default function FocusScreen() {
   const projectName = useCallback((id: string) => nameOf(projects, id), [projects]);
   const warnAt = useSetting((s) => s.agents.contextWarnAt, undefined);
   const dangerAt = useSetting((s) => s.agents.contextSuggestCompactAt, undefined);
-  const allowBypass = useSetting((s) => s.claude.allowBypass, false);
-  const hasAuto = useCli((s) => s.info?.features['mode:auto']);
+  // Allow Bypass and the auto mode belong to the CLI the agent runs on (ADR 0029).
+  const agy = agent?.provider === 'antigravity';
+  const allowBypass = useSetting((s) => (agy ? s.antigravity.allowBypass : s.claude.allowBypass), false);
+  const claudeHasAuto = useCli((s) => s.info?.features['mode:auto']);
+  const hasAuto = agy ? true : claudeHasAuto;
+  const cliLabel = agy ? 'Antigravity' : 'Claude Code';
   const { replace, navigate } = useRouter.getState();
 
   useEffect(() => {
@@ -102,7 +106,7 @@ export default function FocusScreen() {
   // Bypass only where main accepts it: never in the project folder (older summaries lack workIn).
   const inWorktree = agent ? (agent.workIn ? agent.workIn !== 'project-folder' : !!agent.worktreePath) : false;
   const autoOk = hasAuto !== false;
-  const modes = useMemo(() => modeChoices({ allowBypass, inWorktree, hasAuto: autoOk }), [allowBypass, inWorktree, autoOk]);
+  const modes = useMemo(() => modeChoices({ allowBypass, inWorktree, hasAuto: autoOk, cliLabel }), [allowBypass, inWorktree, autoOk, cliLabel]);
   const agentKey = agent?.id;
   const currentMode = agent?.mode;
   const setMode = useCallback(
@@ -113,8 +117,8 @@ export default function FocusScreen() {
     [agentKey],
   );
   const cycleMode = useCallback(() => {
-    if (currentMode) setMode(nextMode(currentMode, { allowBypass, inWorktree, hasAuto: autoOk }));
-  }, [currentMode, setMode, allowBypass, inWorktree, autoOk]);
+    if (currentMode) setMode(nextMode(currentMode, { allowBypass, inWorktree, hasAuto: autoOk, cliLabel }));
+  }, [currentMode, setMode, allowBypass, inWorktree, autoOk, cliLabel]);
 
   useKeymapScope('focus', {
     'agent.next': () => go(stepAgent(list, agentId, 1)),
