@@ -442,11 +442,14 @@ export const TELEMETRY_EVENTS = {
   }),
   permission_answered: def({
     from: 'main',
-    question: 'Which kinds of tools ask for permission, how do people answer, and how long do agents wait?',
+    question:
+      'Which kinds of tools ask for permission, how do people answer, and how long do agents wait? When a plan is approved, do people let the agent edit automatically or ask before each edit?',
     props: z.object({
       decision: z.enum(['allow', 'always', 'deny']),
       tool: ToolCategory,
       wait: DurationBucket,
+      /** Only when a plan (ExitPlanMode) is approved: the mode the agent implements it in. */
+      implement_in: z.enum(['acceptEdits', 'default']).optional(),
     }),
   }),
   agent_merged: def({

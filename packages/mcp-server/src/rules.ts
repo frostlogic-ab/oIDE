@@ -46,6 +46,8 @@ export function summarizeTool(toolName: string, input: unknown): string {
       return oneLine(`Start an agent: ${str(input, 'title') ?? str(input, 'goal') ?? 'new task'}`);
     case 'mcp__oide__agents_list':
       return 'List the agents it started';
+    case 'ExitPlanMode':
+      return 'Approve its plan and start implementing';
     default: {
       const m = /^mcp__(.+?)__(.+)$/.exec(toolName);
       return m ? `Use ${m[2]} (${m[1]})` : `Use ${toolName}`;
@@ -79,6 +81,9 @@ export function suggestRule(toolName: string, input: unknown): string | undefine
     }
     // oIDE asks before every agent it starts (ADR 0027): never offer "Always".
     case 'mcp__oide__agents_start':
+      return undefined;
+    // Allowing ExitPlanMode approves one plan: never approve every future plan in advance.
+    case 'ExitPlanMode':
       return undefined;
     // A question is answered, not allowed: an "Always" rule would answer every later one with nothing.
     case ASK_USER_QUESTION_TOOL:

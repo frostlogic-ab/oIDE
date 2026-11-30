@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { EMPTY_CHOICE, questionAnswer, questionAnswers, setOther, toggleOption } from './questions';
+import { permissionAnswer } from './focus';
+import { EMPTY_CHOICE, SKIPPED_QUESTIONS, questionAnswer, questionAnswers, setOther, toggleOption } from './questions';
 
 const single = { question: 'Which database?', options: [{ label: 'SQLite' }, { label: 'Postgres' }], multiSelect: false };
 const multi = { question: 'Which targets?', options: [{ label: 'macOS' }, { label: 'Windows' }, { label: 'Linux' }], multiSelect: true };
@@ -37,5 +38,16 @@ describe('AskUserQuestion answers', () => {
     c = toggleOption(multi, c, 'Linux');
     c = toggleOption(multi, c, 'macOS');
     expect(setOther(multi, c, 'BSD')).toEqual({ picked: ['Linux'], other: 'BSD' });
+  });
+});
+
+describe('permissionAnswer for a question (Wall tile, D key)', () => {
+  const req = { requestId: 'perm-1', toolName: 'AskUserQuestion' };
+  it('a deny is a skip that tells the agent to carry on', () => {
+    expect(permissionAnswer(req, 'deny')).toEqual({ requestId: 'perm-1', behavior: 'deny', message: SKIPPED_QUESTIONS });
+    expect(permissionAnswer({ ...req, toolName: 'Bash' }, 'deny')).toEqual({ requestId: 'perm-1', behavior: 'deny', message: 'Denied by user' });
+  });
+  it('never saves an Always rule for a question', () => {
+    expect(permissionAnswer(req, 'always')).toEqual({ requestId: 'perm-1', behavior: 'allow', always: false });
   });
 });

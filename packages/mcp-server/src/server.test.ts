@@ -684,5 +684,8 @@ describe('agent tools (ADR 0027)', () => {
     expect(summarizeTool('mcp__oide__agents_start', { goal: 'Fix the login test', title: 'Fix login' })).toBe('Start an agent: Fix login');
     expect(summarizeTool('mcp__oide__agents_start', { goal: 'Fix the\nlogin test' })).toBe('Start an agent: Fix the login test');
     expect(suggestRule('mcp__oide__agents_start', { goal: 'x' })).toBeUndefined();
+    // Each plan is approved on its own: never an "Always" for ExitPlanMode.
+    expect(suggestRule('ExitPlanMode', { plan: 'x' })).toBeUndefined();
+    expect(summarizeTool('ExitPlanMode', { plan: 'x' })).toBe('Approve its plan and start implementing');
   });
 });

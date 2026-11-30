@@ -148,6 +148,14 @@ describe('commands', () => {
     ]);
   });
 
+  it('approving a plan reports the mode it is implemented in (never the plan text)', () => {
+    const { o, events } = make();
+    o.agentEvent(ev({ type: 'permission-request', request: { requestId: 'r3', agentId: 'a1', toolName: 'ExitPlanMode', input: { plan: 'acme secret plan' }, summary: 'Approve its plan', createdAt: now } }));
+    o.command('agents.answerPermission', { agentId: 'a1', answer: { requestId: 'r3', behavior: 'allow', always: false, implementIn: 'acceptEdits' } }, { ok: true });
+    expect(events.map((e) => e.props)).toEqual([{ decision: 'allow', tool: 'Plan', wait: expect.any(String), implement_in: 'acceptEdits' }]);
+    expect(JSON.stringify(events)).not.toContain('acme');
+  });
+
   it('merge conflicts: predicted once per pair of commits, sent to the agent, resolved with a duration; never file names', () => {
     const { o, events } = make();
     const prediction = { agentId: 'a1', status: 'conflicts', files: ['src/acme-secret.ts', 'logo.png', 'c.ts'], binary: ['logo.png'], submodules: [], target: { branch: 'acme-main', sha: 'aaa' }, branchSha: 'bbb' };

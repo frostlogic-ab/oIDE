@@ -168,6 +168,7 @@ export class TelemetryObservers {
           decision,
           tool: p?.tool ?? 'other',
           wait: durationBucket(p ? this.now - p.at : 0),
+          ...(answer.behavior === 'allow' && answer.implementIn ? { implement_in: answer.implementIn } : {}),
         });
         return;
       }

@@ -2,11 +2,13 @@
  * Pure helpers for the Focus screen: agent list order, mode cycling, composer messages, permission
  * copy, subagent timing, token share and timeline geometry. Tested in focus.test.ts.
  */
-import type { AgentSummary, MessageAttachment, PermissionMode, PermissionRequest, SubagentInfo, TokenUsage, UserMessage } from '@oide/protocol';
+import { ASK_USER_QUESTION_TOOL, EXIT_PLAN_TOOL, KEEP_PLANNING_MESSAGE } from '@oide/protocol';
+import type { AgentSummary, MessageAttachment, PermissionAnswer, PermissionMode, PermissionRequest, SubagentInfo, TokenUsage, UserMessage } from '@oide/protocol';
 import { modelFamily } from '@oide/ui';
 import { attachmentOnlyText } from '../../../lib/attachments';
 import { formatDuration } from '../../../lib/format';
 import { clip, toolPath } from './transcript';
+import { SKIPPED_QUESTIONS } from './questions';
 
 // ---------- agent list ----------
 
@@ -183,6 +185,44 @@ export function startAgentPrompt(input: unknown): { fields: PromptField[]; body:
   return { fields, body: goal };
 }
 
+/**
+ * How the user answers a prompt. For a plan (ExitPlanMode) Allow means "approve the plan and start
+ * implementing": `implement-auto` edits without asking, `implement-manual` asks before each edit,
+ * and Deny means "keep planning".
+ */
+export type PermissionChoice = 'allow' | 'always' | 'deny' | 'implement-auto' | 'implement-manual';
+
+/** True for the prompt that presents a plan: allowing it approves the plan and starts the work. */
+export const isPlanApproval = (req: Pick<PermissionRequest, 'toolName'>): boolean => req.toolName === EXIT_PLAN_TOOL;
+
+/** The plan text an ExitPlanMode prompt presents, if any. */
+export function planOf(req: Pick<PermissionRequest, 'toolName' | 'input'>): string | undefined {
+  if (!isPlanApproval(req) || !req.input || typeof req.input !== 'object') return undefined;
+  const plan = (req.input as Record<string, unknown>).plan;
+  return typeof plan === 'string' && plan.trim() ? plan : undefined;
+}
+
+/** The answer sent for a choice. Every answer quotes the exact pending request id (main refuses others). */
+export function permissionAnswer(req: Pick<PermissionRequest, 'requestId' | 'toolName'>, choice: PermissionChoice): PermissionAnswer {
+  const { requestId } = req;
+  const plan = isPlanApproval(req);
+  switch (choice) {
+    case 'deny':
+      // Skipping an AskUserQuestion is not refusing a tool: tell the agent to carry on.
+      return { requestId, behavior: 'deny', message: plan ? KEEP_PLANNING_MESSAGE : req.toolName === ASK_USER_QUESTION_TOOL ? SKIPPED_QUESTIONS : 'Denied by user' };
+    case 'always':
+      // A plan is approved one at a time, a question answered each time: never saved as a rule.
+      return { requestId, behavior: 'allow', always: !plan && req.toolName !== ASK_USER_QUESTION_TOOL };
+    case 'implement-auto':
+    case 'implement-manual':
+      return plan
+        ? { requestId, behavior: 'allow', always: false, implementIn: choice === 'implement-auto' ? 'acceptEdits' : 'default' }
+        : { requestId, behavior: 'allow', always: false };
+    default:
+      return { requestId, behavior: 'allow', always: false };
+  }
+}
+
 /** `fields` and `body` (the full text, scrollable): a structured prompt instead of the one-line `detail`. */
 export function permissionCopy(req: PermissionRequest): { verb: string; detail: string; fields?: PromptField[]; body?: string } {
   const input = req.input;
@@ -200,6 +240,8 @@ export function permissionCopy(req: PermissionRequest): { verb: string; detail: 
       return { verb: 'wants to write a file', detail: toolPath(input) ?? req.summary };
     case 'WebFetch':
       return { verb: 'wants to fetch a page', detail: typeof url === 'string' ? url : req.summary };
+    case EXIT_PLAN_TOOL:
+      return { verb: 'has a plan ready: approve it to start implementing', detail: req.summary };
     case 'mcp__oide__agents_start': {
       const p = startAgentPrompt(input);
       return { verb: 'wants to start a new agent', detail: req.summary, ...(p ? { fields: p.fields, body: p.body } : {}) };

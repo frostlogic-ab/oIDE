@@ -13,6 +13,7 @@ import { AttachFileButton, AttachmentTray, useAttachments } from '../../../compo
 import { PrLink, PrStatus } from '../../../components/PrLink';
 import { answerPermission, resumeAgent, sendReply, type PermissionChoice } from '../actions';
 import { CommitArtifactAction, OpenArtifactLink, PrActions, ReviewDiffLink } from './ReviewActions';
+import { isPlanApproval } from '../../Focus/model/focus';
 import { allowedFromTile, canArchive, interruptionText, parseActivity, permissionView, tileBodyKind } from '../logic';
 
 /**
@@ -372,7 +373,7 @@ function PermissionActions({ agent, projectName, focused, open }: { agent: Agent
   const req = agent.pendingPermission!;
   const answer = async (choice: PermissionChoice) => {
     setBusy(true);
-    await answerPermission(agent.id, req.requestId, choice, req.toolName);
+    await answerPermission(agent.id, req, choice);
     setBusy(false);
   };
   const always = (
@@ -391,7 +392,7 @@ function PermissionActions({ agent, projectName, focused, open }: { agent: Agent
       )}
       {fromTile && <Tooltip content={req.suggestedRule ? `Allow and save ${req.suggestedRule} for ${projectName}` : NO_ALWAYS_RULE}>{always}</Tooltip>}
       <Button variant="warn-outline" disabled={busy} kbd={focused ? denyKey : undefined} onClick={() => void answer('deny')}>
-        {req.toolName === ASK_USER_QUESTION_TOOL ? 'Skip' : 'Deny'}
+        {isPlanApproval(req) ? 'Keep planning' : req.toolName === ASK_USER_QUESTION_TOOL ? 'Skip' : 'Deny'}
       </Button>
       <div className={TRAILING}>{open}</div>
     </div>
