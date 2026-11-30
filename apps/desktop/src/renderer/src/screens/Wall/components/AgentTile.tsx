@@ -1,4 +1,4 @@
-import { memo, useId, type KeyboardEvent, type MouseEvent } from 'react';
+import { memo, useId, useRef, type KeyboardEvent, type MouseEvent, type PointerEvent } from 'react';
 import type { AgentSummary } from '@oide/protocol';
 import { Badge, Card, ContextRingButton, Icon, ModelLetterChip, StatusLabel, agentStatusMeta, cn, contextFraction, contextTooltip } from '@oide/ui';
 import { useAgent } from '../../../stores/agents';
@@ -47,8 +47,22 @@ function TileView({ agent, projectName, focused, highlighted }: TileViewProps) {
   const statusLabel = tileStatusLabel(agent, meta.label);
 
   const open = () => navigate('focus', { agentId: agent.id });
+  // A press on a button can end elsewhere: focusing the tile adds the Y / D key hints to its prompt buttons,
+  // which moves Deny under the pointer, and the click then lands on the tile. A click that began on a control
+  // is never an "open" click.
+  const pressedControl = useRef(false);
+  const onPointerDown = (e: PointerEvent<HTMLElement>) => {
+    pressedControl.current = Boolean((e.target as HTMLElement).closest(INTERACTIVE));
+  };
+  // Pressing a button of an unfocused tile does not focus the tile first, so the buttons keep their place
+  // until the click lands (the key hints appear once the tile is focused some other way).
+  const onMouseDown = (e: MouseEvent<HTMLElement>) => {
+    if (!focused && (e.target as HTMLElement).closest('button')) e.preventDefault();
+  };
   const onClick = (e: MouseEvent<HTMLElement>) => {
-    if ((e.target as HTMLElement).closest(INTERACTIVE)) return;
+    const fromControl = pressedControl.current;
+    pressedControl.current = false;
+    if (fromControl || (e.target as HTMLElement).closest(INTERACTIVE)) return;
     open();
   };
   const onKeyDown = (e: KeyboardEvent<HTMLElement>) => {
@@ -68,6 +82,8 @@ function TileView({ agent, projectName, focused, highlighted }: TileViewProps) {
       data-agent-id={agent.id}
       data-status={agent.status}
       data-focused={focused || undefined}
+      onPointerDown={onPointerDown}
+      onMouseDown={onMouseDown}
       onClick={onClick}
       onKeyDown={onKeyDown}
       onFocus={() => useWall.getState().setFocused(agent.id)}

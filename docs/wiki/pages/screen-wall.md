@@ -21,7 +21,7 @@ Data: [agent-supervisor](agent-supervisor.md) (statuses, activity, context), [su
 Header: `project · branch` (mono; `project folder` when it has no branch, `artifact` for an artifact agent), status label + dot (`Running · 14m`, `Needs permission`, `Has a question`,
 `Ready for review`, `Paused by plan limit`, `Error`, `Queued`, …), context ring button. Title on its own full-width row; below it, a wrapping badge row (only when there is a
 badge): an "Antigravity" badge for agents on Antigravity's `agy` ([antigravity](antigravity.md)), a mode badge when the
-agent's mode differs from its CLI's Settings default mode (Bypass always, as a red warning badge), and the merge-conflict badge. Badges never share the title's row, so they can't squeeze it.
+agent's mode differs from its CLI's Settings default mode (Bypass always, as a red warning badge), and the merge-conflict badge. Badges never share the title's row, so they can't squeeze it. Pressing a button of an unfocused tile does not focus the tile (its Y / D key hints would shift the prompt buttons under the pointer), and a click that began on a control never opens Focus.
 Tone (card colours) from `agentStatusMeta(status).tone`.
 
 The 92px body depends on `tileBodyKind(agent)`:
