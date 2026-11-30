@@ -330,6 +330,7 @@ function FocusBody({ agent, subagentId, list, projectName, warnAt, dangerAt, lab
                 projectName={projectName(agent.projectId)}
                 subagentName={pendingSub?.name}
                 onViewSubagent={pendingSub ? () => onSelectSub(pendingSub.id) : undefined}
+                onCommentPlan={() => setTab('plan')}
               />
             )}
             {!pending && agent.interruptedPermission && (

@@ -706,6 +706,28 @@ describe('Supervisor with fake-claude and the oIDE MCP server', () => {
     expect(h.get(a!.id).mode).toBe('plan');
   }, 30_000);
 
+  it('plan comments sent while the plan waits for approval deny it with the comments, so the agent keeps planning', async () => {
+    const h = await harness({ extraFlags: '--fake-scenario plan-approval,basic' });
+    const [a] = await h.sup.spawn(spec({ mode: 'plan' }));
+    const s = await status(h, a!.id, 'needs-permission');
+    expect(s.pendingPermission?.toolName).toBe('ExitPlanMode');
+    expect(s.planText).toContain('Add fake-output.txt');
+    const requestId = s.pendingPermission!.requestId;
+    h.sup.send(a!.id, { kind: 'plan-feedback', comments: [{ quote: 'Add fake-output.txt', body: 'Reuse the existing tokenizer.' }], note: 'Keep it small.' });
+    await waitFor(() => h.get(a!.id).lastMessage?.startsWith('Still planning:'), 10_000, 'kept planning');
+    expect(h.get(a!.id).lastMessage).toContain('> Add fake-output.txt');
+    expect(h.get(a!.id).lastMessage).toContain('Reuse the existing tokenizer.');
+    expect(h.get(a!.id).lastMessage).toContain('Overall note: Keep it small.');
+    expect(h.events.some((e) => e.agentId === a!.id && e.type === 'permission-resolved' && e.requestId === requestId && e.behavior === 'deny')).toBe(true);
+    expect(h.events.some((e) => e.agentId === a!.id && e.type === 'user-text' && e.text.startsWith('Feedback on your plan (1 comment)'))).toBe(true);
+    expect(h.get(a!.id).mode).toBe('plan');
+
+    // No approval pending: the comments go as an ordinary message.
+    await status(h, a!.id, 'has-question');
+    h.sup.send(a!.id, { kind: 'plan-feedback', comments: [{ quote: '', body: 'Also add tests.' }] });
+    await waitFor(() => h.get(a!.id).lastMessage?.startsWith('Hello from fake-claude. You said: Feedback on your plan (1 comment)'), 10_000, 'sent as a message');
+  }, 30_000);
+
   it('pause holds messages until resume; compact sends /compact; remove fires removed', async () => {
     const h = await harness({ extraFlags: '--fake-scenario slow,basic' });
     const [a] = await h.sup.spawn(spec());

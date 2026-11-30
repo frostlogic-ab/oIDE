@@ -22,6 +22,8 @@ export interface PermissionPromptProps {
   /** Name of the subagent that asked, when the prompt belongs to one. */
   subagentName?: string;
   onViewSubagent?: () => void;
+  /** Plan approval (ExitPlanMode): open the Plan tab to comment on the plan instead of allowing it. */
+  onCommentPlan?: () => void;
 }
 
 /**
@@ -36,9 +38,10 @@ export function PermissionPrompt(props: PermissionPromptProps) {
 /**
  * Allow once, Always in <project>, Deny (hints show the current bindings).
  * A plan (ExitPlanMode) is not a tool to allow but a plan to approve: it shows the whole plan and
- * offers to start implementing (editing automatically or asking first) or to keep planning.
+ * offers to start implementing (editing automatically or asking first) or to keep planning, and
+ * Comment on plan (opens the Plan tab, where comments on the plan are written and sent together).
  */
-function ToolPermissionPrompt({ agentId, request, projectName, subagentName, onViewSubagent }: PermissionPromptProps) {
+function ToolPermissionPrompt({ agentId, request, projectName, subagentName, onViewSubagent, onCommentPlan }: PermissionPromptProps) {
   const [busy, setBusy] = useState(false);
   const answered = useRef<string | null>(null);
   const { verb, detail, fields, body } = permissionCopy(request);
@@ -143,6 +146,11 @@ function ToolPermissionPrompt({ agentId, request, projectName, subagentName, onV
           <Button variant="warn-outline" size={32} kbd={denyKey || undefined} disabled={busy} onClick={() => answer('deny')} title="The agent stays in plan mode; tell it what to change below">
             Keep planning
           </Button>
+          {onCommentPlan && !request.subagentId && (
+            <Button variant="warn-outline" size={32} icon="comment" disabled={busy} onClick={onCommentPlan} title="Opens the Plan tab: select text in the plan to comment on it, then send all comments together">
+              Comment on plan
+            </Button>
+          )}
         </div>
       ) : (
       <div className="flex items-center gap-3 @max-[700px]:gap-2 shrink-0">
