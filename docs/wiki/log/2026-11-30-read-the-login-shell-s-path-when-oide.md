@@ -11,7 +11,8 @@ Packaged macOS and Linux builds now ask the user's login shell for its PATH at s
 service resolves a tool or restores an agent. The answer is saved in userData. The first start
 waits for the shell (at most 5 s); later starts wait at most 1.5 s, then use the saved PATH and take
 the fresh answer when it comes. `detectCli` also tries the installers' folders (`knownCliPaths`) after PATH. Settings ›
-Diagnostics gains a Shell PATH row, and `app_started` gains `shell_path` and `cli_path_set`. A review
+Diagnostics gains a Shell PATH row, and `app_started` gains `shell_path`, `shell_path_saved` and
+`cli_path_set`. A review
 pass added the saved PATH, the 250 ms grace after the shell exits, csh/tcsh login through `argv[0]`,
 an alias-proof probe and ADR 0028.
 Pages: [desktop-shell](../pages/desktop-shell.md), [security](../pages/security.md),
