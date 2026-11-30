@@ -1,4 +1,4 @@
-import type { CiFailureMessage, ContextChip, MergeConflictsMessage, MessageAttachment, UserMessage } from '@oide/protocol';
+import type { CiFailureMessage, ContextChip, MergeConflictsMessage, MessageAttachment, PlanFeedbackMessage, UserMessage } from '@oide/protocol';
 
 export type StreamJsonTextBlock = { type: 'text'; text: string };
 /** Verified on CLI 2.1.325: accepted on stdin, kept in the session as image content (see cli-integration.md). */
@@ -106,6 +106,8 @@ export function toStreamJson(msg: UserMessage, resolve?: ArtifactResolver): Stre
       parts.push('When you are done, commit and call mcp__oide__submit_for_review again with an updated summary and checks.');
       return textMessage(parts.join('\n\n'));
     }
+    case 'plan-feedback':
+      return textMessage(planFeedbackText(msg));
     case 'artifact': {
       const ref = resolve?.(msg.artifactId) ?? { id: msg.artifactId };
       const parts = [`Use this ${describeArtifact(ref)}`];
@@ -117,6 +119,27 @@ export function toStreamJson(msg: UserMessage, resolve?: ArtifactResolver): Stre
     case 'ci-failure':
       return textMessage(ciFailureText(msg));
   }
+}
+
+/**
+ * The user's comments on the plan, each under the passage it quotes (as Markdown block quotes).
+ * The same text is the message, or the reason when it denies a pending ExitPlanMode.
+ */
+export function planFeedbackText(msg: PlanFeedbackMessage): string {
+  const n = msg.comments.length;
+  const parts = [`Feedback on your plan (${n} ${n === 1 ? 'comment' : 'comments'}). Revise the plan to address each comment below, then present the updated plan.`];
+  msg.comments.forEach((c, i) => {
+    const quote = c.quote.trim();
+    const quoted = quote
+      ? `${quote
+          .split(/\r?\n/)
+          .map((l) => `> ${l}`.trimEnd())
+          .join('\n')}\n\n`
+      : '';
+    parts.push(`${i + 1}. ${quote ? 'On this part of the plan:' : 'On the plan:'}\n\n${quoted}${c.body.trim()}`);
+  });
+  if (msg.note?.trim()) parts.push(`Overall note: ${msg.note.trim()}`);
+  return parts.join('\n\n');
 }
 
 /** Messages oIDE writes itself (the transcript marks them "Sent by oIDE"). */

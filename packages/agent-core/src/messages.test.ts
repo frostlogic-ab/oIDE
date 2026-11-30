@@ -145,3 +145,30 @@ describe('PR auto-fix messages (Settings › Agents › Fix pull requests)', () 
     expect(isOideMessage({ kind: 'text', text: 'hi' })).toBe(false);
   });
 });
+
+describe('plan-feedback (comments on the plan, Focus › Plan)', () => {
+  it('quotes each passage as a block quote above its comment, in order, with the overall note last', () => {
+    const msg = UserMessage.parse({
+      kind: 'plan-feedback',
+      comments: [
+        { quote: 'Add AgentProvider\nwith labels', body: 'Name it AgentCli instead.' },
+        { quote: '', body: 'Also cover Codex.' },
+      ],
+      note: '  Looks good otherwise.  ',
+    });
+    expect(messageText(toStreamJson(msg))).toBe(
+      [
+        'Feedback on your plan (2 comments). Revise the plan to address each comment below, then present the updated plan.',
+        '1. On this part of the plan:\n\n> Add AgentProvider\n> with labels\n\nName it AgentCli instead.',
+        '2. On the plan:\n\nAlso cover Codex.',
+        'Overall note: Looks good otherwise.',
+      ].join('\n\n'),
+    );
+  });
+
+  it('needs at least one comment with text', () => {
+    expect(UserMessage.safeParse({ kind: 'plan-feedback', comments: [] }).success).toBe(false);
+    expect(UserMessage.safeParse({ kind: 'plan-feedback', comments: [{ quote: 'x', body: '   ' }] }).success).toBe(false);
+    expect(isOideMessage(UserMessage.parse({ kind: 'plan-feedback', comments: [{ quote: 'x', body: 'y' }] }))).toBe(false);
+  });
+});

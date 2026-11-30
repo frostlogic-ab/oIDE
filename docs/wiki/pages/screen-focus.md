@@ -30,7 +30,7 @@ Route: `focus { agentId, subagentId? }`. Code: `apps/desktop/src/renderer/src/sc
 | `components/Composer.tsx` | Enter or Ctrl/Cmd+Enter sends, Shift+Enter newline, Shift+Tab switches mode (as in the CLI); `/` menu (shared `components/SlashMenu.tsx`); pasted screenshots, dropped files and Attach file (paperclip) as removable chips (shared `components/Attachments.tsx`); Attach artifact picker (`artifacts.list`); disabled while queued. Unsent text is a per-agent draft (`composerDrafts.ts`, module-level, in memory only): switching agents or leaving Focus keeps it and coming back restores it; a successful `agents.send` removes the sent text and keeps only what was typed after it while the send was in flight (`afterSent`, so Enter can't send it twice; a composer mounted again for that agent meanwhile is told through `onDraftChange`), a failed one keeps it, and removing or archiving the agent drops it. The picked artifact and attachments are still cleared on agent change |
 | `components/SuggestedActions.tsx` | Suggested next steps in a row above the composer, the same as the Wall tile's footer (shared `screens/Wall/components/ReviewActions.tsx`): Ready for review → Review diff, Open PR (hidden for project-folder work and when `git.prAvailable` says no) and, with an open/draft PR that lacks the worktree's newest work, Push (`git.pushToPr`); View PR stays in the header. An artifact agent's finished turn → Open artifact and Commit (only with uncommitted files). Hidden while a permission prompt is pending, in a subagent view and for archived agents |
 | `components/CompactDialog.tsx` | "Compact this session?" → `agents.compact`; modal keymap scope |
-| `components/Inspector.tsx` | Tabs Plan (todos, plan text, changed files, artifacts in use, as drawn), Subagents (counts, routing, timeline, cards with Open/Stop, token share), Changes (`git.diff` → Review; clicking a changed file opens Review on that file), Artifacts (`artifacts.list` + `artifacts.uses` filtered to this agent, plus its `mcp__oide__artifacts_*` calls), Terminal; Agent tools footer (`extensions.installed`) |
+| `components/Inspector.tsx` | Tabs Plan (todos, plan text with [comments](#comment-on-the-plan), changed files, artifacts in use, as drawn), Subagents (counts, routing, timeline, cards with Open/Stop, token share), Changes (`git.diff` → Review; clicking a changed file opens Review on that file), Artifacts (`artifacts.list` + `artifacts.uses` filtered to this agent, plus its `mcp__oide__artifacts_*` calls), Terminal; Agent tools footer (`extensions.installed`) |
 | `components/terminal/TerminalTabs.tsx` (shared with Files) | Terminal tab: several shells in the agent's worktree (group `agent:<id>` in `stores/terminals.ts`), a tab per shell with close ×, New terminal; the first shell opens by itself. xterm (`TerminalView.tsx`) is lazy-loaded with the first one shown. Shells keep running when you switch agents or screens and close when the agent is archived or removed. See [Files › Run scripts and terminals](screen-files.md#run-scripts-and-terminals) |
 | `components/frame/PlanUsage.tsx` (frame) | Status-bar plan meter, see [desktop-shell](desktop-shell.md) |
 
@@ -83,6 +83,31 @@ scrolls its row to the centre (pausing stick-to-bottom, so "Jump to latest" show
 the matched words with the CSS Custom Highlight API (no change to the row DOM). The current match is kept by row
 and occurrence as events stream in. Only loaded pages are searched: "Searching loaded messages · Load older"
 loads the previous page. `focus_transcript_find` is sent once when the bar closes.
+
+## Comment on the plan
+
+The plan from plan mode (Inspector › Plan, `components/PlanComments.tsx`) takes comments, like a review of the
+plan. Select text in it and a floating **Comment** button appears under the selection; it opens a small form
+("What should change here?", Ctrl/Cmd+Enter adds, Esc cancels). Repeat for as many passages as needed. The
+comments list under the plan as "Your comments · N" (quote, comment, Edit, Delete; clicking a quote selects the
+passage in the plan), with a bar pinned to the bottom of the panel: an optional overall note, Discard and
+**Send N comments**. Send is one `agents.send` with a `plan-feedback` `UserMessage` (`{ comments: [{ quote, body }],
+note? }`, plan order); a successful send clears them.
+
+- Drafts are per agent in `planComments.ts` (zustand, in memory for the renderer's lifetime, like the composer
+  drafts): switching tabs, agents or screens keeps them; removing or archiving the agent drops them. Each keeps
+  its passage as text offsets in the rendered plan (`model/planSelection.ts`, `passageOf` / `rangeAt`) and the plan
+  text they belong to; the passages are painted with the CSS Custom Highlight API (`::highlight(oide-plan-comment)`,
+  amber; the one being commented on `oide-plan-comment-draft`, accent) without touching the plan's DOM. When the
+  agent writes a new plan, older comments stay and read "On an earlier version of the plan".
+- While the lead waits for plan approval (a pending `ExitPlanMode` permission), the supervisor answers that prompt
+  with **deny** and the comments as the reason (`Supervisor.answerPlanApproval`), which is how the CLI's own "keep
+  planning" with feedback works: the agent stays in plan mode and revises. Otherwise the comments go as an ordinary
+  message. Either way the text is `planFeedbackText` (agent-core `messages.ts`): each passage as a Markdown block
+  quote with the comment under it, then "Overall note: …"; the transcript shows the same text.
+- The plan-approval permission prompt reads "has a plan ready and wants to start working" and adds **Comment on
+  plan**, which opens the Plan tab.
+- Telemetry: `plan_feedback_sent` (main; comment count bucket, `has_note`), never the comments or the plan.
 
 ## Decisions and deviations
 
@@ -209,6 +234,12 @@ sniffing and limits, copies and `info/exclude`), agent-core `messages.test.ts` (
 `supervisor.test.ts` (images through fake-claude, Spawn files materialized, stored spec without attachments),
 `e2e/attachments.spec.ts` (paste in the real app: fake-claude's stdin has the image block; thumbnail and dialog
 in the transcript).
+
+Comment on the plan: `components/PlanComments.test.tsx` (jsdom: offsets across elements, select → Comment →
+Add, plan order, Send makes one `plan-feedback` and clears, edit / delete / Esc, the plan-approval hint, per-agent
+drafts and older-plan comments), agent-core `messages.test.ts` (`planFeedbackText`) and `supervisor.test.ts`
+(fake-claude `plan-approval` scenario: comments deny the pending ExitPlanMode and the agent keeps planning; with
+nothing pending they go as a message).
 
 ## Known gaps
 

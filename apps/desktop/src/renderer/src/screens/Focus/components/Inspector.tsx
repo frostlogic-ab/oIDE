@@ -7,7 +7,7 @@ import { navigate } from '../../../stores/router';
 import { isSubagentActive, modelEffort, routeLabel, routingLine, subagentStatusText, subagentSummary, subagentTokenShare, timeline, tokenCount } from '../model/focus';
 import { subagentFiles } from '../model/transcript';
 import { InspectorPanelFrames, useInspectorPanels } from '../../../extensions/InspectorPanels';
-import { Markdown } from './Markdown';
+import { PlanWithComments } from './PlanComments';
 import { ResizableAside } from '../../../components/ResizableAside';
 import { PANELS } from '../../../lib/panels';
 
@@ -122,9 +122,8 @@ function PlanPanel({ agent, events }: { agent: AgentSummary; events: readonly Ag
       {agent.planText && (
         <>
           <div className={SECTION}>Plan from plan mode</div>
-          <div className="px-4 pb-4 text-[12.5px]">
-            <Markdown text={agent.planText} />
-          </div>
+          {/* Select text to comment on it; the comments go to the agent together (PlanComments.tsx). */}
+          <PlanWithComments agent={agent} plan={agent.planText} />
         </>
       )}
       {/* The canvas draws the plan with the changed files and artifacts in use underneath. */}

@@ -23,10 +23,12 @@ export interface PermissionPromptProps {
   /** Name of the subagent that asked, when the prompt belongs to one. */
   subagentName?: string;
   onViewSubagent?: () => void;
+  /** Plan approval (ExitPlanMode): open the Plan tab to comment on the plan instead of allowing it. */
+  onCommentPlan?: () => void;
 }
 
 /** Pinned above the composer: Allow once, Always in <project>, Deny (hints show the current bindings). */
-export function PermissionPrompt({ agentId, request, projectName, subagentName, onViewSubagent }: PermissionPromptProps) {
+export function PermissionPrompt({ agentId, request, projectName, subagentName, onViewSubagent, onCommentPlan }: PermissionPromptProps) {
   const [busy, setBusy] = useState(false);
   const answered = useRef<string | null>(null);
   const { verb, detail, fields, body } = permissionCopy(request);
@@ -100,6 +102,11 @@ export function PermissionPrompt({ agentId, request, projectName, subagentName, 
         )}
       </div>
       <div className="flex items-center gap-3 @max-[700px]:gap-2 shrink-0">
+      {onCommentPlan && request.toolName === 'ExitPlanMode' && !request.subagentId && (
+        <Button variant="warn-outline" size={32} icon="comment" disabled={busy} onClick={onCommentPlan}>
+          Comment on plan
+        </Button>
+      )}
       <Button variant="warn" size={32} kbd={allowKey || undefined} disabled={busy} onClick={() => answer('allow')}>
         Allow once
       </Button>

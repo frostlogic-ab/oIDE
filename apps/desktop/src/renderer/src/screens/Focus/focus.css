@@ -55,6 +55,15 @@
   background-color: color-mix(in srgb, var(--color-accent) 30%, transparent);
   color: var(--color-ink);
 }
+/* Comment on the plan (components/PlanComments.tsx): commented passages and the one being commented on. */
+::highlight(oide-plan-comment) {
+  background-color: color-mix(in srgb, var(--color-warn) 22%, transparent);
+  color: var(--color-ink);
+}
+::highlight(oide-plan-comment-draft) {
+  background-color: color-mix(in srgb, var(--color-accent) 35%, transparent);
+  color: var(--color-ink);
+}
 ::highlight(oide-transcript-find-current) {
   background-color: var(--color-accent);
   color: var(--color-on-accent);

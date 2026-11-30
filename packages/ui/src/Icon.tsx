@@ -351,6 +351,13 @@ const P = {
       <path d="M2 2l20 20" />
     </>
   ),
+  /** Extra. Comment on a selection (Focus › Plan: comment on the plan). */
+  comment: (
+    <>
+      <path d="M20 15a2 2 0 0 1-2 2H8l-4 4V5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2z" />
+      <path d="M8 8.5h8M8 12h5" />
+    </>
+  ),
 } satisfies Record<string, ReactNode>;
 
 export type IconName = keyof typeof P;

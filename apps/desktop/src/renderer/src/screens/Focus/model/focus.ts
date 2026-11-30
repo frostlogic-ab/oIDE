@@ -198,6 +198,8 @@ export function permissionCopy(req: PermissionRequest): { verb: string; detail: 
       return { verb: 'wants to edit a file', detail: toolPath(input) ?? req.summary };
     case 'Write':
       return { verb: 'wants to write a file', detail: toolPath(input) ?? req.summary };
+    case 'ExitPlanMode':
+      return { verb: 'has a plan ready and wants to start working', detail: req.summary, fields: [{ label: 'Plan', value: 'In the Plan tab. Select text there to comment on it; sending your comments keeps the agent planning.' }] };
     case 'WebFetch':
       return { verb: 'wants to fetch a page', detail: typeof url === 'string' ? url : req.summary };
     case 'mcp__oide__agents_start': {

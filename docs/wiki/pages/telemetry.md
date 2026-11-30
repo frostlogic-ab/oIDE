@@ -137,6 +137,7 @@ The source of truth is `TELEMETRY_EVENTS` in `packages/protocol/src/telemetry.ts
 | `agent_mode_changed` | main | `from` [permission modes, unknown], `to` [permission modes] | Do people change an agent's permission mode after it started (Focus header menu, Shift+Tab), and between which modes? |
 | `compact_requested` | main | none | Do people compact context by hand? |
 | `slash_command_used` | main | `command` [built-in CLI commands, other] | Which built-in slash commands are used? Skills, plugin and MCP commands are `other`. |
+| `plan_feedback_sent` | main | `comments` (count bucket), `has_note` | Do people comment on an agent's plan in the Plan tab (select text, Comment, Send), and how many comments at once? Never the comments, the quoted plan text or the note. |
 | `attachments_sent` | main | `where` [spawn, message], `images`, `files` (counts) | Do people attach images and files? |
 | `file_search_used` | main | `kind` [name, content, replace], `results` (bucket), `queries`, `regex`, `engine` [git-grep, scan, mixed] | Is Files search used and does it find anything? One event per run of keystrokes. |
 | `files_markdown_view` | renderer | `view` [preview, edit], `via` [button, shortcut], `file` [markdown, svg] | Do people read Markdown and SVG files in the Files preview, or switch to editing beside it, and how? Sent on a switch only (opening a file in the preview by default sends nothing). Never the path or the content. |

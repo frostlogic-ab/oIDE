@@ -5,6 +5,7 @@
 //
 // Scenario: --fake-scenario <name[,name…]> or FAKE_CLAUDE_SCENARIO. One name per user turn; the last repeats.
 //   basic | exit-plan | tools | permission | review | subagents | rate-limit | crash | slow | auth | replay:<fixture.jsonl>
+//   plan-approval (in plan mode: ExitPlanMode with a plan, asked through the permission prompt tool; the reply quotes a denial)
 //   commit-work | address-feedback | commit-all | mcp-tool | artifacts   (milestone gate tests, test/gates)
 //   name-task (calls mcp__oide__set_title twice when the contract asks for a title; replies with both results)
 //   artifact-update (reads the {"id":"…"} artifact in the message and writes a new version)
@@ -374,7 +375,8 @@ async function checkPermission(toolName, input, toolUseId) {
   if (mode === 'bypassPermissions') return { behavior: 'allow', updatedInput: input };
   if (allowed.some((r) => ruleMatches(r, toolName, input))) return { behavior: 'allow', updatedInput: input };
   if ((mode === 'acceptEdits' || mode === 'auto') && ['Edit', 'Write', 'MultiEdit'].includes(toolName)) return { behavior: 'allow', updatedInput: input };
-  if (mode === 'plan') return { behavior: 'deny', message: 'Plan mode: not allowed to change anything.' };
+  // ExitPlanMode is how plan mode ends: the CLI asks the user (the prompt tool) to approve the plan.
+  if (mode === 'plan' && toolName !== 'ExitPlanMode') return { behavior: 'deny', message: 'Plan mode: not allowed to change anything.' };
   if (!promptTool) return { behavior: 'deny', message: 'No permission prompt tool configured.' };
   const m = /^mcp__(.+?)__(.+)$/.exec(promptTool);
   if (!m) return { behavior: 'deny', message: 'Bad --permission-prompt-tool' };
@@ -471,6 +473,18 @@ const SCENARIOS = {
       await emit({ type: 'system', subtype: 'status', status: null, permissionMode: mode, session_id: sessionId, uuid: uuid() });
     }
     const reply = 'Plan approved; implementing.';
+    await assistant([{ type: 'text', text: reply }], { streamText: reply });
+    await result(reply);
+  },
+
+  /** Present a plan for approval. Denied (feedback): say so, quoting the reason. Allowed: leave plan mode. */
+  async 'plan-approval'() {
+    const t = await useTool('ExitPlanMode', { plan: '# Plan\n\n1. Add the parser\n2. Wire it into the CLI' });
+    if (t.ok && mode === 'plan') {
+      mode = 'default';
+      await emit({ type: 'system', subtype: 'status', status: null, permissionMode: mode, session_id: sessionId, uuid: uuid() });
+    }
+    const reply = t.ok ? 'Plan approved; implementing.' : `Still planning. ${t.text}`;
     await assistant([{ type: 'text', text: reply }], { streamText: reply });
     await result(reply);
   },
