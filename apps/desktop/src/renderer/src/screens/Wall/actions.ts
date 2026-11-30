@@ -4,12 +4,14 @@
  * id (main rejects anything else).
  */
 import { useSyncExternalStore } from 'react';
-import type { MessageAttachment } from '@oide/protocol';
+import type { MessageAttachment, PermissionRequest } from '@oide/protocol';
 import { attachmentOnlyText } from '../../lib/attachments';
 import { ipcErrorCode, ipcErrorMessage, oide } from '../../lib/bridge';
 import { toast } from '../../stores/ui';
 
-export type PermissionChoice = 'allow' | 'always' | 'deny';
+import { permissionAnswer, type PermissionChoice } from '../Focus/model/focus';
+
+export type { PermissionChoice };
 
 async function run(fn: () => Promise<unknown>, failure: string): Promise<boolean> {
   try {
@@ -22,11 +24,8 @@ async function run(fn: () => Promise<unknown>, failure: string): Promise<boolean
   }
 }
 
-export function answerPermission(agentId: string, requestId: string, choice: PermissionChoice): Promise<boolean> {
-  const answer =
-    choice === 'deny'
-      ? ({ requestId, behavior: 'deny', message: 'Denied by user' } as const)
-      : ({ requestId, behavior: 'allow', always: choice === 'always' } as const);
+export function answerPermission(agentId: string, req: Pick<PermissionRequest, 'requestId' | 'toolName'>, choice: PermissionChoice): Promise<boolean> {
+  const answer = permissionAnswer(req, choice);
   return run(() => oide.invoke('agents.answerPermission', { agentId, answer }), 'Could not answer the permission prompt');
 }
 

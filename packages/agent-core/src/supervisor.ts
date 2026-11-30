@@ -6,6 +6,7 @@ import {
   AGY_DEFAULT_MODEL,
   DEFAULT_ACCOUNT,
   providerOf,
+  EXIT_PLAN_TOOL,
   type AgentProvider,
   type AgentEventDraft,
   type AgentSpecInput,
@@ -19,6 +20,7 @@ import {
   type PermissionAnswer,
   type PermissionMode,
   type PermissionRequest,
+  type PlanImplementMode,
   type UserMessage,
 } from '@oide/protocol';
 import { askRuleCovers, buildLaunch, cliPermissionMode, editStaysInside, requestTargetsProtectedPath, subagentTiers, LaunchError } from './args.js';
@@ -130,6 +132,11 @@ interface AgentRecord {
   firstAttachments?: MessageAttachment[];
   /** Mode changes run one at a time, so a slow fallback cannot overtake a later pick. */
   modeChain?: Promise<void>;
+  /**
+   * A plan the user approved (ExitPlanMode allowed) and the mode to implement it in. Applied when that
+   * tool call's result arrives: by then the CLI has left plan mode on its own, so the pick is not undone.
+   */
+  planApproval?: { toolUseId?: string; mode: PlanImplementMode };
   /** A model or effort was picked while the process ran: restart it with `--resume` once it is idle. */
   relaunch?: boolean;
   /** An idle live process got a message and is checking for a free running slot (see wake()). */
@@ -657,6 +664,11 @@ export class Supervisor {
     if ((e.type === 'init' || e.type === 'mode-changed') && rec.reducer.summary.mode !== rec.spec.mode) {
       rec.spec = { ...rec.spec, mode: rec.reducer.summary.mode };
     }
+    const approval = rec.planApproval;
+    if (e.type === 'tool-result' && approval && (!approval.toolUseId || approval.toolUseId === e.toolUseId)) {
+      rec.planApproval = undefined;
+      if (!e.isError) this.implementPlanIn(rec, approval.mode);
+    }
     this.fire('event', e);
     for (const sub of res.subagents) this.emitDraft(rec, { type: 'subagent', subagent: sub });
     if (res.changed) this.publishSummary(rec);
@@ -759,6 +771,9 @@ export class Supervisor {
     const pending = rec.pendingPermissions.get(answer.requestId);
     if (!pending) return false;
     const ok = this.deps.broker.answer(answer.requestId, answer);
+    if (ok && answer.behavior === 'allow' && answer.implementIn && pending.toolName === EXIT_PLAN_TOOL && !pending.subagentId) {
+      rec.planApproval = { ...(pending.toolUseId ? { toolUseId: pending.toolUseId } : {}), mode: answer.implementIn };
+    }
     const rule = pending.suggestedRule;
     if (ok && answer.behavior === 'allow' && answer.always && rule && this.canAlwaysAllow(rec, pending)) {
       const projectId = rec.spec.projectId;
@@ -920,6 +935,18 @@ export class Supervisor {
     const run = (rec.modeChain ?? Promise.resolve()).then(() => this.applyMode(rec, mode));
     rec.modeChain = run.catch(() => {});
     await run;
+  }
+
+  /**
+   * After an approved plan: switch the running CLI to the mode the user picked to implement it in.
+   * Control request only; never the interrupt + resume fallback, which would cut the implementing turn.
+   */
+  private implementPlanIn(rec: AgentRecord, mode: PlanImplementMode): void {
+    const run = (rec.modeChain ?? Promise.resolve()).then(async () => {
+      if (!rec.handle?.alive || rec.reducer.summary.mode === mode) return;
+      await rec.handle.setMode(mode);
+    });
+    rec.modeChain = run.catch((err) => this.deps.log?.('mode change after plan approval failed', (err as Error).message));
   }
 
   private async applyMode(rec: AgentRecord, mode: PermissionMode): Promise<void> {

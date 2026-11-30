@@ -88,6 +88,10 @@ describe('AccountsService', () => {
       ['five_hour', 0.81],
     ]);
     expect(emitted.length).toBeGreaterThan(0);
+    // An oversized window name or status from a malformed CLI line is cut, never breaking the snapshot.
+    svc.observe(a.id, ev({ type: 'plan-usage', status: 's'.repeat(200), window: 'w'.repeat(200), utilization: 0.5 }));
+    const odd = svc.snapshot()[1]!.windows.at(-1)!;
+    expect([odd.window.length, odd.status.length]).toEqual([64, 64]);
 
     svc.observe(a.id, ev({ type: 'rate-limit', resetAt: now() + 600_000, message: 'Plan limit reached' }));
     expect(svc.snapshot()[1]!.rateLimitedUntil).toBe(now() + 600_000);

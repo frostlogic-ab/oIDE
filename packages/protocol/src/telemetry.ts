@@ -127,6 +127,7 @@ export const TOOL_CATEGORIES = [
   'Task',
   'Plan',
   'Notebook',
+  'Question',
   'mcp',
   'other',
 ] as const;
@@ -151,6 +152,7 @@ export function toolCategoryOf(toolName: string | undefined): ToolCategory {
   if (t === 'Task' || t === 'Agent') return 'Task';
   if (t === 'ExitPlanMode' || t === 'TodoWrite') return 'Plan';
   if (t === 'NotebookEdit') return 'Notebook';
+  if (t === 'AskUserQuestion') return 'Question';
   return 'other';
 }
 
@@ -459,11 +461,14 @@ export const TELEMETRY_EVENTS = {
   }),
   permission_answered: def({
     from: 'main',
-    question: 'Which kinds of tools ask for permission, how do people answer, and how long do agents wait?',
+    question:
+      'Which kinds of tools ask for permission, how do people answer, and how long do agents wait? When a plan is approved, do people let the agent edit automatically or ask before each edit?',
     props: z.object({
       decision: z.enum(['allow', 'always', 'deny']),
       tool: ToolCategory,
       wait: DurationBucket,
+      /** Only when a plan (ExitPlanMode) is approved: the mode the agent implements it in. */
+      implement_in: z.enum(['acceptEdits', 'default']).optional(),
     }),
   }),
   agent_merged: def({
@@ -793,6 +798,12 @@ export const TELEMETRY_EVENTS = {
       source: z.enum(['url', 'github']).optional(),
     }),
   }),
+  project_removed: def({
+    from: 'main',
+    question:
+      'Do people remove projects from oIDE only, or remove and delete the folder too (Projects sidebar › right click), and does moving the folder to the trash go through?',
+    props: z.object({ delete_files: z.boolean(), deleted: z.boolean() }),
+  }),
   project_add_failed: def({
     from: 'main',
     question: 'Why do new projects fail (not a repo, sign-in, not found, network, folder exists, no git identity), so the dialog can explain it?',
@@ -866,6 +877,11 @@ export const TELEMETRY_EVENTS = {
     from: 'renderer',
     question: 'Do people open the keyboard shortcuts overlay, and with the ? key or the command bar?',
     props: z.object({ via: z.enum(['key', 'command']) }),
+  }),
+  spawn_dock_used: def({
+    from: 'renderer',
+    question: 'Do people minimize the Spawn dialog to the status bar dock while writing a goal, and do they come back to the draft or discard it?',
+    props: z.object({ action: z.enum(['minimize', 'restore', 'discard']) }),
   }),
   command_palette_used: def({
     from: 'renderer',

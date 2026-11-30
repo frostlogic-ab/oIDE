@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { AGENT_TITLE_MAX, AgentSummary, cleanAgentTitle, repairAgentSummary } from './agent.js';
+import { AGENT_TITLE_MAX, AgentSummary, answeredQuestionInput, askedQuestions, cleanAgentTitle, repairAgentSummary } from './agent.js';
 import { Commands, Events } from './ipc.js';
 
 const base = { id: 'a1', projectId: 'p1', title: 'T', status: 'running', mode: 'auto', model: 'opus', createdAt: 1, updatedAt: 2 };
@@ -70,5 +70,27 @@ describe('cleanAgentTitle', () => {
     const long = cleanAgentTitle('word '.repeat(40))!;
     expect([...long]).toHaveLength(AGENT_TITLE_MAX);
     expect(long.endsWith('…')).toBe(true);
+  });
+});
+
+describe('AskUserQuestion', () => {
+  const input = { questions: [{ question: 'Which one?', header: 'Pick', options: [{ label: 'A' }, { label: 'B' }], multiSelect: false }] };
+
+  it('reads the questions of an AskUserQuestion request only', () => {
+    expect(askedQuestions({ toolName: 'AskUserQuestion', input })?.[0]?.question).toBe('Which one?');
+    expect(askedQuestions({ toolName: 'Bash', input })).toBeUndefined();
+    expect(askedQuestions({ toolName: 'AskUserQuestion', input: { questions: [] } })).toBeUndefined();
+    expect(askedQuestions({ toolName: 'AskUserQuestion', input: null })).toBeUndefined();
+  });
+
+  it('keeps the original questions and only answers to them', () => {
+    expect(answeredQuestionInput(input, { answers: { 'Which one?': 'B', Other: 'x' } })).toEqual({ ...input, answers: { 'Which one?': 'B' } });
+  });
+
+  it('gives nothing when no question was answered', () => {
+    expect(answeredQuestionInput(input, { answers: { 'Which one?': '   ' } })).toBeUndefined();
+    expect(answeredQuestionInput(input, { answers: {} })).toBeUndefined();
+    expect(answeredQuestionInput(input, undefined)).toBeUndefined();
+    expect(answeredQuestionInput({ command: 'ls' }, { answers: { 'Which one?': 'A' } })).toBeUndefined();
   });
 });

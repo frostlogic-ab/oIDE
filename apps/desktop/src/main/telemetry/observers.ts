@@ -169,6 +169,7 @@ export class TelemetryObservers {
           decision,
           tool: p?.tool ?? 'other',
           wait: durationBucket(p ? this.now - p.at : 0),
+          ...(answer.behavior === 'allow' && answer.implementIn ? { implement_in: answer.implementIn } : {}),
         });
         return;
       }
@@ -317,6 +318,13 @@ export class TelemetryObservers {
         });
         return;
       }
+      // Remove / Remove & delete: which one and whether the folder went to the trash (never the path or name).
+      case 'projects.remove':
+        this.sink.track('project_removed', { delete_files: false, deleted: false });
+        return;
+      case 'projects.delete':
+        this.sink.track('project_removed', { delete_files: true, deleted: (output as { deleted: boolean }).deleted });
+        return;
       // New project: how it came in only (never the path, URL or name). A cancelled clone or picker is null.
       case 'projects.open':
       case 'projects.initFolder':

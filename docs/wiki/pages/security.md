@@ -249,7 +249,8 @@ in the app's document and never reach IPC directly.
   32-byte secret header, Host/Origin checks). The call blocks until the user answers.
 - `agents.answerPermission` is accepted only for the exact pending request id of that agent
   (`not_found` otherwise). "Always in <project>" saves the suggested rule to `.oide/permissions.json`.
-- An `updatedInput` in the answer is honoured only for Bash, and only its `command` field; every
+- An `updatedInput` in the answer is honoured only for Bash (only its `command` field) and
+  AskUserQuestion (only `answers` to the questions the agent asked; the questions stay as sent); every
   other tool runs with the input the agent sent.
 - One agent may have at most 5 prompts open; more are denied at once.
 - Edits to `.oide/`, `.claude/` and `.mcp.json` always ask: every agent gets

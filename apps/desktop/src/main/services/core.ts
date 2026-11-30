@@ -1,4 +1,5 @@
 import { existsSync, realpathSync, statSync } from 'node:fs';
+import { rmdir } from 'node:fs/promises';
 import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { AGY_DEFAULT_MODEL, type AgentDriver, type detectAntigravity } from '@oide/agent-core';
 import { Git, WorktreeManager, commit as gitCommit, isInside, resolveTool, samePath, setRepoTrustResolver, status as gitStatus, type GhCli } from '@oide/git';
@@ -591,9 +592,15 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     git.watch(p.path, p.id);
     for (const a of agents.list()) if (a.projectId === p.id && a.worktreePath) git.watch(a.worktreePath, p.id);
   });
-  projects.onRemoved(async (p) => {
-    // The project's rows are deleted with it: a hard delete, not an archive.
-    for (const a of agents.list().filter((x) => x.projectId === p.id)) await agents.purge(a.id, false).catch(() => undefined);
+  projects.onRemoved(async (p, opts) => {
+    // The project's rows are deleted with it: a hard delete, not an archive. Remove keeps the agents'
+    // worktree folders; Remove & delete deletes them too (they live outside the project folder).
+    const deleteFiles = opts?.deleteFiles ?? false;
+    for (const a of agents.list().filter((x) => x.projectId === p.id)) await agents.purge(a.id, deleteFiles).catch(() => undefined);
+    if (deleteFiles) {
+      // The worktree folders are gone: drop their now empty parents (rmdir fails on anything left).
+      for (const loc of ['app-data', 'sibling'] as const) await rmdir(worktrees.root(p.id, p.path, loc)).catch(() => undefined);
+    }
     await lsp.stopUnder(p.path);
     await lsp.recheck();
     await git.unwatchProject(p.id);

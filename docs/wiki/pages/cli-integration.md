@@ -142,8 +142,10 @@ Details worth knowing:
 - `result` also has `credential_expires_at`; oIDE ignores it and the fixtures strip it.
 - A bad model gives an `assistant` with `model:"<synthetic>"`, `error:"model_not_found"`, then a `result`
   with `is_error:true, api_error_status:404, terminal_reason:"api_error"`, then exit code 1.
-- `rate_limit_event` arrives once per turn even when allowed; `unifiedWindows.seven_day.utilization` is
-  plan usage (open question 4). A real rejection was not observed; the parser treats `status:"rejected"`,
+- `rate_limit_event` arrives once per turn even when allowed; `unifiedWindows.<window>.{utilization,resetsAt,status}`
+  is plan usage per window (open question 4). `rateLimitType` names one window, but `unifiedWindows` can hold
+  several (`five_hour` and `seven_day` together, or `seven_day` with `seven_day_overage_included`); the parser
+  emits one `plan-usage` per window (names `[a-z0-9_]{1,64}`, at most 8 extra), the named window last. A real rejection was not observed; the parser treats `status:"rejected"`,
   assistant `error:"rate_limit"` and `api_error_status:429` as a limit hit (shapes partly guessed).
 - Plan mode on this account switched the model to Sonnet (the user's own `opusplan`-style setting); the
   model in `message.model` is the truth, not the `--model` flag.
@@ -164,6 +166,11 @@ and expects a text content holding one of:
 {"behavior":"deny","message":"Denied by test server"}
 ```
 
+- `AskUserQuestion` (the agent asking the user multiple-choice questions, often in plan mode) also reaches
+  the prompt. Its answer is not Allow/Deny: the allow must carry `updatedInput: {questions, answers}`,
+  `answers` keyed by the exact question text (a multi-select's labels joined with ", ", or the user's own
+  "Other" text). An allow without `answers` makes the CLI tell the model "The user did not answer the
+  questions." (`answeredQuestionInput` in `packages/protocol/src/agent.ts`.)
 - A deny becomes the tool_result `{"is_error":true,"content":"<message>"}` with
   `tool_result_meta.permission_decision {decision:"reject",source:"user_reject"}`.
 - MCP tools themselves (including `mcp__oide__submit_for_review`) also go through the prompt unless

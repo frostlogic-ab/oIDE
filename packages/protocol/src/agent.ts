@@ -296,16 +296,85 @@ export const PermissionRequest = z.object({
 });
 export type PermissionRequest = z.infer<typeof PermissionRequest>;
 
+/** The CLI tool an agent in plan mode calls to present its plan; allowing it approves the plan. */
+export const EXIT_PLAN_TOOL = 'ExitPlanMode';
+/** Modes a plan can be implemented in when it is approved: auto-accept edits, or ask before each edit. */
+export const PlanImplementMode = z.enum(['acceptEdits', 'default']);
+export type PlanImplementMode = z.infer<typeof PlanImplementMode>;
+/** Sent to the agent when the user keeps planning instead of approving its plan. */
+export const KEEP_PLANNING_MESSAGE =
+  'The user did not approve this plan yet and wants to keep planning. Stay in plan mode, do not start implementing, and wait for their feedback.';
+
 export const PermissionAnswer = z.discriminatedUnion('behavior', [
   z.object({
     requestId: Id,
     behavior: z.literal('allow'),
     always: z.boolean().default(false),
     updatedInput: z.unknown().optional(),
+    /**
+     * Only for `ExitPlanMode` (approving the plan): the mode the agent implements it in, set once the
+     * tool has run. Ignored for every other tool.
+     */
+    implementIn: PlanImplementMode.optional(),
   }),
   z.object({ requestId: Id, behavior: z.literal('deny'), message: z.string().default('Denied by user') }),
 ]);
 export type PermissionAnswer = z.infer<typeof PermissionAnswer>;
+
+/**
+ * Claude Code's built-in `AskUserQuestion` tool. With `--permission-prompt-tool` it reaches oIDE as a
+ * permission request; the answer is not Allow/Deny but the user's choices, sent back as
+ * `updatedInput: { questions, answers }` with `answers` keyed by the exact question text (several
+ * choices of a multi-select joined with ", "). An Allow without `answers` makes the CLI tell the model
+ * "The user did not answer the questions."
+ */
+export const ASK_USER_QUESTION_TOOL = 'AskUserQuestion';
+export const QUESTION_LIMITS = { questions: 8, answer: 4000 } as const;
+
+export const AskUserQuestionOption = z.looseObject({
+  label: z.string().min(1),
+  description: z.string().optional(),
+});
+export const AskUserQuestionItem = z.looseObject({
+  question: z.string().min(1),
+  header: z.string().optional(),
+  options: z.array(AskUserQuestionOption).default([]),
+  multiSelect: z.boolean().optional(),
+});
+export type AskUserQuestionItem = z.infer<typeof AskUserQuestionItem>;
+export const AskUserQuestionInput = z.looseObject({
+  questions: z.array(AskUserQuestionItem).min(1).max(QUESTION_LIMITS.questions),
+});
+
+/** The questions of an AskUserQuestion request, or undefined when its input is not one. */
+export function askedQuestions(req: Pick<PermissionRequest, 'toolName' | 'input'>): AskUserQuestionItem[] | undefined {
+  if (req.toolName !== ASK_USER_QUESTION_TOOL) return undefined;
+  const p = AskUserQuestionInput.safeParse(req.input);
+  return p.success ? p.data.questions : undefined;
+}
+
+/** What the renderer sends as `updatedInput` for an AskUserQuestion: question text → answer. */
+export const QuestionAnswers = z.object({
+  answers: z.record(z.string(), z.string().max(QUESTION_LIMITS.answer)),
+});
+
+/**
+ * The input oIDE hands back to the CLI for an answered AskUserQuestion: the agent's own questions, plus
+ * only answers to questions it asked (non-empty, trimmed). Undefined when nothing usable was answered.
+ */
+export function answeredQuestionInput(original: unknown, updated: unknown): Record<string, unknown> | undefined {
+  const q = AskUserQuestionInput.safeParse(original);
+  const a = QuestionAnswers.safeParse(updated);
+  if (!q.success || !a.success) return undefined;
+  const asked = new Set(q.data.questions.map((x) => x.question));
+  const answers: Record<string, string> = {};
+  for (const [question, answer] of Object.entries(a.data.answers)) {
+    const t = answer.trim();
+    if (asked.has(question) && t) answers[question] = t;
+  }
+  if (!Object.keys(answers).length) return undefined;
+  return { ...(original as Record<string, unknown>), answers };
+}
 
 export const CheckResult = z.object({
   name: z.string(),
