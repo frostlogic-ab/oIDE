@@ -63,7 +63,7 @@ Without Docker: `pnpm --filter @oide/desktop web` (loopback only, no login of it
 
 ```sh
 pnpm install
-pnpm dev          # run the app with hot reload
+pnpm dev          # run the app with hot reload (own profile, "oIDE Dev", beside an installed oIDE)
 pnpm test         # unit tests (agents run against tools/fake-claude, no login needed)
 pnpm typecheck
 pnpm lint

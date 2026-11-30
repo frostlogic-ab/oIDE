@@ -38,4 +38,5 @@ before it quit, because the losing process started Chromium on the locked profil
 - Answering a permission prompt in one window updates every window (the request id is the key).
 - Two windows can edit the same file in the Files editor; the last save wins, as with two editors.
 - A dev build started while the installed oIDE runs on the same profile opens a window in the
-  installed app. Set `OIDE_USER_DATA` to run a dev build on its own profile.
+  installed app. Set `OIDE_USER_DATA` to run a dev build on its own profile. (Changed by
+  [ADR 0029](0029-dev-runs-own-profile.md): unpackaged runs now default to their own profile.)
