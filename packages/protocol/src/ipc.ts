@@ -466,7 +466,11 @@ export const Commands = {
    * workspace trust (default mode only when trusted, preset when it exists), and the techniques list
    * (global + the project's + extensions'), as `settings.techniques { projectId }` returns it.
    */
-  'settings.forProject': cmd(z.object({ projectId: Id }), z.object({ defaultMode: PermissionMode, presetId: Id, techniques: z.array(Technique) })),
+  /**
+   * The project's effective defaults. `defaultMode` is Claude Code's (the project's own when set and trusted);
+   * `projectMode` is only the mode the project's `.oide/config.json` sets (trusted), for other CLIs (ADR 0029).
+   */
+  'settings.forProject': cmd(z.object({ projectId: Id }), z.object({ defaultMode: PermissionMode, projectMode: PermissionMode.optional(), presetId: Id, techniques: z.array(Technique) })),
   'settings.saveTechnique': cmd(z.object({ technique: Technique, projectId: Id.optional() }), Technique),
   'settings.deleteTechnique': cmd(z.object({ id: Id, projectId: Id.optional() }), Ok),
   'settings.saveCustomModel': cmd(z.object({ model: CustomModel, apiKey: z.string().optional() }), CustomModel),

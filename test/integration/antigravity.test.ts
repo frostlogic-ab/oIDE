@@ -5,7 +5,7 @@ import { cleanup, makeRepo, startHarness, waitFor, type Harness } from './harnes
 /**
  * Antigravity agents through main's real services and IPC router (ADR 0029): the `agy` is the
  * replayer of REAL agy 1.5.20 recordings (tools/agy-fixtures), picked with Settings › Antigravity ›
- * Extra flags (`--replay-fixture`). oIDE's real MCP server answers the recorded tool calls.
+ * Extra flags (`--replay-fixture=<name>`). oIDE's real MCP server answers the recorded tool calls.
  */
 
 const open: Harness[] = [];
@@ -21,7 +21,7 @@ async function setup(fixture: string, patch: Record<string, unknown> = {}) {
   dirs.push(h.userData);
   const repo = makeRepo();
   dirs.push(repo);
-  await h.call('settings.update', { patch: { antigravity: { extraFlags: `--replay-fixture ${fixture}`, ...patch } } });
+  await h.call('settings.update', { patch: { antigravity: { extraFlags: `--replay-fixture=${fixture}`, ...patch } } });
   h.allowOpen(repo);
   const project = (await h.call('projects.open', { path: repo }))!;
   return { h, repo, project };

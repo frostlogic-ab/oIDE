@@ -31,6 +31,12 @@ export interface AcpLaunch {
   autoAllow: string[];
   /** Tools answered "deny" without a prompt: extension tools that are off for this agent. */
   autoDeny: string[];
+  /**
+   * Deny rules of the project and of Settings › Permissions, checked before `autoAllow` (`agyRuleMatches`: a tool
+   * name, an exact rule, or a `run_command(prefix:*)`). agy asks only for what its mode does not approve by itself,
+   * so in Auto and Bypass a call it does not ask about never reaches them: the launch warns about that.
+   */
+  denyRules?: string[];
   /** Launched with `--dangerously-skip-permissions`: no prompts at all; leaving Bypass needs a relaunch. */
   bypass: boolean;
 }
@@ -59,6 +65,9 @@ export const AGY_RESERVED_FLAGS: ReadonlySet<string> = new Set([
   '--is_google_internal',
 ]);
 
+/** `agy acp` flags that take a value and that users may set (from `agy acp --help`, 1.5.20). */
+const AGY_VALUE_FLAGS: ReadonlySet<string> = new Set(['--log-file', '--cli-log-file']);
+
 /** Settings › Antigravity › Extra flags: only flags, never oIDE's own (a reserved flag drops its value too). */
 export function filterAgyFlags(raw: string, warnings: string[]): string[] {
   let words: string[];
@@ -69,7 +78,8 @@ export function filterAgyFlags(raw: string, warnings: string[]): string[] {
     return [];
   }
   const out: string[] = [];
-  // A word right after a kept flag without `=` is that flag's value (`--log-file /tmp/agy.log`).
+  // A word right after a kept flag is its value only for the flags of `agy acp --help` that take one
+  // (`--log-file /tmp/agy.log`); any other value has to be written `--flag=value`.
   let valueMayFollow = false;
   for (let i = 0; i < words.length; i++) {
     const w = words[i]!;
@@ -92,7 +102,7 @@ export function filterAgyFlags(raw: string, warnings: string[]): string[] {
       continue;
     }
     out.push(w);
-    valueMayFollow = !w.includes('=');
+    valueMayFollow = !w.includes('=') && AGY_VALUE_FLAGS.has(norm);
   }
   return out;
 }
@@ -114,7 +124,15 @@ export function agyContract(text: string): string {
 }
 
 /** Files in a worktree that make `agy` run commands or load servers on its own (workspace hooks and MCP config). */
-export const AGY_WORKSPACE_EXEC_FILES = [join('.agents', 'hooks.json'), join('.agents', 'mcp_config.json')] as const;
+export const AGY_WORKSPACE_EXEC_FILES = [
+  join('.agents', 'hooks.json'),
+  join('.agents', 'mcp_config.json'),
+  // Not seen being read by agy 1.5.20, but they are where agy and the Gemini CLI keep hooks, MCP servers and
+  // settings: an untrusted repo that ships one is refused too rather than trusted on a guess.
+  join('.agents', 'settings.json'),
+  join('.gemini', 'settings.json'),
+  join('.gemini', 'antigravity-cli', 'settings.json'),
+] as const;
 
 export function buildAntigravityLaunch(spec: AgentSpec, ctx: LaunchContext & { acpServers?: AcpMcpServer[] }): LaunchPlan & { acp: AcpLaunch } {
   const warnings: string[] = [];
@@ -153,9 +171,14 @@ export function buildAntigravityLaunch(spec: AgentSpec, ctx: LaunchContext & { a
   // Tools answered without a prompt. Project and Settings "Always" rules are matched by the supervisor.
   const ext = ctx.extensionTools ?? [];
   const toolName = (t: ExtensionToolRef) => agyMcpToolName(t.server, t.tool);
-  const autoAllow = [...OIDE_AUTO_ALLOW, ...ext.filter((t) => t.enabled && t.risk === 'read').map(toolName)];
-  const autoDeny = ext.filter((t) => !t.enabled).map(toolName);
   const askRules = [...ext.filter((t) => t.risk === 'ask').map(toolName), ...(ctx.projectRules?.ask ?? [])];
+  // A tool marked "asks first" (or a project ask rule naming it) is never answered for the user.
+  const autoAllow = [...OIDE_AUTO_ALLOW, ...ext.filter((t) => t.enabled && t.risk === 'read').map(toolName)].filter((t) => !askRules.includes(t));
+  const autoDeny = ext.filter((t) => !t.enabled).map(toolName);
+  const denyRules = [...(ctx.projectRules?.deny ?? []), ...settings.permissions.alwaysDenied];
+  if ((denyRules.length || autoDeny.length) && (bypass || spec.mode === 'auto')) {
+    warnings.push(`Antigravity approves some tool calls on its own in ${bypass ? 'Bypass' : 'Auto'} mode, without asking oIDE: deny rules and tools switched off apply only to the calls it asks about. Use Manual, Edit automatically or Plan to have every command checked.`);
+  }
 
   // Env: the shared allow-list plus Google's own sign-in alternatives (API key, ADC), never logged.
   // CLAUDE_CONFIG_DIR and Anthropic variables are never passed to agy.
@@ -198,6 +221,7 @@ export function buildAntigravityLaunch(spec: AgentSpec, ctx: LaunchContext & { a
       systemPromptAppend,
       autoAllow,
       autoDeny,
+      denyRules,
       bypass,
     },
   };

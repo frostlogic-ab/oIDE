@@ -322,7 +322,7 @@ export interface InitialInput {
   /** The Antigravity CLI (`providers.detect`); Antigravity is offered only when it was found. */
   agy?: CliInfo | null;
   /** The chosen project's effective defaults (`settings.forProject`: `.oide/config.json` under trust). */
-  projectDefaults?: { defaultMode?: PermissionMode; presetId?: string };
+  projectDefaults?: { defaultMode?: PermissionMode; presetId?: string; projectMode?: PermissionMode };
 }
 
 export { AGY_DEFAULT_MODEL };
@@ -337,12 +337,16 @@ export function initialProvider(settings: Settings | null, agy: CliInfo | null |
   return settings?.spawn.defaultProvider === 'antigravity' && agy?.found ? 'antigravity' : 'claude';
 }
 
-/** The mode an agent on `provider` starts in: the project's default, else the CLI's Settings default, if offered. */
-export function defaultModeFor(provider: AgentProvider, settings: Settings | null, projectMode?: PermissionMode): PermissionMode {
+/**
+ * The mode an agent on `provider` starts in. Claude Code: the project's effective default (`defaultMode`, which
+ * already is Settings' unless the project sets one). Antigravity: the mode the project itself sets (`projectMode`),
+ * else Settings › Antigravity's. Bypass only where that CLI's Settings allow it.
+ */
+export function defaultModeFor(provider: AgentProvider, settings: Settings | null, project?: { defaultMode?: PermissionMode; projectMode?: PermissionMode }): PermissionMode {
   const ag = provider === 'antigravity';
-  const modes = ag ? availableAgyModes(settings?.antigravity.allowBypass ?? false) : undefined;
-  const wanted = projectMode ?? (ag ? settings?.antigravity.defaultMode : settings?.claude.defaultMode) ?? 'auto';
-  return !modes || modes.includes(wanted) ? wanted : 'auto';
+  const wanted = (ag ? (project?.projectMode ?? settings?.antigravity.defaultMode) : (project?.defaultMode ?? settings?.claude.defaultMode)) ?? 'auto';
+  const bypassOk = ag ? (settings?.antigravity.allowBypass ?? false) : (settings?.claude.allowBypass ?? false);
+  return wanted === 'bypassPermissions' && !bypassOk ? 'auto' : wanted;
 }
 
 export function initialForm({ settings, projects, scope, params, cli, agy, projectDefaults }: InitialInput): SpawnForm {
@@ -355,7 +359,7 @@ export function initialForm({ settings, projects, scope, params, cli, agy, proje
     (params.projectId && projects.some((p) => p.id === params.projectId) && params.projectId) || (scope !== 'all' && projects.some((p) => p.id === scope) ? scope : projects[0]?.id) || '';
   const provider = initialProvider(settings, agy);
   const modes = provider === 'antigravity' ? availableAgyModes(settings?.antigravity.allowBypass ?? false) : availableModes(cli, settings?.claude.allowBypass ?? false);
-  const wanted = projectDefaults?.defaultMode ?? (provider === 'antigravity' ? settings?.antigravity.defaultMode : settings?.claude.defaultMode) ?? 'auto';
+  const wanted = defaultModeFor(provider, settings, projectDefaults);
   const mode = modes.includes(wanted) ? wanted : modes.includes('auto') ? 'auto' : (modes[0] ?? 'default');
   return {
     goal: params.goal ?? '',

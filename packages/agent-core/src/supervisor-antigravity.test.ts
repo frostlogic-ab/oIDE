@@ -23,7 +23,7 @@ afterEach(async () => {
 async function harness(opts: { fixture: string; rules?: { allow: string[]; deny: string[] }; trusted?: boolean; agy?: CliInfo }) {
   const log = join(tempDir('agy-sup-log-'), 'replay.log');
   const settings = testSettings();
-  settings.antigravity.extraFlags = `--replay-fixture ${opts.fixture} --replay-log ${JSON.stringify(log)}`;
+  settings.antigravity.extraFlags = `--replay-fixture=${opts.fixture} --replay-log=${JSON.stringify(log)}`;
   const mcp = new OideMcpServer({ appDataDir: tempDir('oide-app-') });
   await mcp.start();
   const events: AgentEvent[] = [];
@@ -75,7 +75,7 @@ describe('Supervisor with Antigravity agents (replayed real agy)', () => {
     const [a] = await h.sup.spawn(spec());
     const asked = await waitFor(() => h.sup.pendingPermissions(a!.id)[0], 10_000, 'a prompt');
     expect(asked).toMatchObject({ toolName: 'run_command', summary: 'Run Get-ChildItem -Force' });
-    await h.sup.answerPermission(a!.id, { requestId: asked.requestId, behavior: 'allow' });
+    await h.sup.answerPermission(a!.id, { requestId: asked.requestId, behavior: 'allow', always: false });
     await settled(h, a!.id);
     // `git status` was allowed by the rule: only the first command was shown.
     expect(h.events.filter((e) => e.type === 'permission-request')).toHaveLength(1);
@@ -102,6 +102,23 @@ describe('Supervisor with Antigravity agents (replayed real agy)', () => {
     expect(h.sent().filter((m) => m.method === 'session/set_model').at(-1)?.params).toMatchObject({ modelId: 'gemini-3.8-flash-medium' });
     expect(h.events.some((e) => e.type === 'exit')).toBe(false);
     expect(h.get(a!.id).model).toBe('gemini-3.8-flash-medium');
+  });
+
+  it('starts again with its goal when its first start failed before agy reported a session', async () => {
+    const h = await harness({ fixture: 'badmodel' });
+    const [a] = await h.sup.spawn(spec({ goal: 'Say hi.', strategy: { kind: 'single', lead: { model: 'no-such-model' } } }));
+    await waitFor(() => h.get(a!.id).status === 'error', 10_000, 'the model error');
+    expect(h.get(a!.id).error).toMatch(/does not offer that model/);
+    // No agy session was ever reported: nothing to resume.
+    expect(h.get(a!.id).sessionId).toBeUndefined();
+    // "Antigravity's default" only updates the spec (no live call, no restart).
+    await h.sup.setModel(a!.id, 'default');
+    await h.sup.resume(a!.id);
+    await settled(h, a!.id);
+    const prompts = h.sent().filter((m) => m.method === 'session/prompt').map((m) => (m.params!.prompt as { text: string }[])[0]!.text);
+    expect(prompts).toEqual(['Say hi.']);
+    expect(h.sent().some((m) => m.method === 'session/resume')).toBe(false);
+    expect(h.get(a!.id).sessionId).toBe('99587311-8400-4500-9abf-4f0bf45829ee');
   });
 
   it('fails the launch with a clear message when agy is not found', async () => {

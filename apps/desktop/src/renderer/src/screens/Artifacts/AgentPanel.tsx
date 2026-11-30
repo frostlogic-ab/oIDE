@@ -524,7 +524,7 @@ function StartAgent({ meta, version, onCollapse }: { meta: ArtifactMeta; version
   const provider: AgentProvider = providerPick ?? (settings?.spawn.defaultProvider === 'antigravity' && agyFound ? 'antigravity' : 'claude');
   const agyStart = provider === 'antigravity';
   const { modes } = useModeChoices(undefined, provider);
-  const [projectDefaults, setProjectDefaults] = useState<{ defaultMode: PermissionMode; presetId: string } | null>(null);
+  const [projectDefaults, setProjectDefaults] = useState<{ defaultMode: PermissionMode; presetId: string; projectMode?: PermissionMode } | null>(null);
   const [mode, setModeState] = useState<PermissionMode | null>(null);
   const [slot, setSlot] = useState<ModelSlot | null>(null);
   const [text, setText] = useState('');
@@ -542,7 +542,7 @@ function StartAgent({ meta, version, onCollapse }: { meta: ArtifactMeta; version
     if (!meta.projectId) return;
     let on = true;
     void invokeOr('settings.forProject', { projectId: meta.projectId }, null).then(
-      (d) => on && d && setProjectDefaults({ defaultMode: d.defaultMode, presetId: d.presetId }),
+      (d) => on && d && setProjectDefaults({ defaultMode: d.defaultMode, presetId: d.presetId, ...(d.projectMode ? { projectMode: d.projectMode } : {}) }),
       () => undefined,
     );
     return () => {
@@ -551,7 +551,8 @@ function StartAgent({ meta, version, onCollapse }: { meta: ArtifactMeta; version
   }, [meta.projectId]);
 
   const allowed = (m: PermissionMode) => modes.some((c) => c.mode === m && !c.disabled);
-  const wantedMode = projectDefaults?.defaultMode ?? (agyStart ? settings?.antigravity.defaultMode : settings?.claude.defaultMode) ?? 'auto';
+  // Claude Code: the project's effective default; Antigravity: the project's own mode, else Settings › Antigravity's.
+  const wantedMode = (agyStart ? (projectDefaults?.projectMode ?? settings?.antigravity.defaultMode) : (projectDefaults?.defaultMode ?? settings?.claude.defaultMode)) ?? 'auto';
   const effectiveMode: PermissionMode = mode ?? (allowed(wantedMode) ? wantedMode : allowed('auto') ? 'auto' : 'default');
   const effectiveSlot = slot ?? (agyStart ? { model: settings?.antigravity.defaultModel ?? AGY_DEFAULT } : defaultLeadSlot(settings, projectDefaults?.presetId));
 

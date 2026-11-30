@@ -445,7 +445,9 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     if (provider === 'antigravity') {
       // Settings › Antigravity (ADR 0029): its own default mode and model (`default` = agy's own choice).
       const ag = eff.settings.antigravity;
-      const agMode = ag.defaultMode === 'bypassPermissions' && !ag.allowBypass ? 'auto' : ag.defaultMode;
+      // The project's own default mode (`.oide/config.json`, trusted only) wins, as for Claude Code.
+      const wanted = (p.trusted ? eff.config.defaultMode : undefined) ?? ag.defaultMode;
+      const agMode = wanted === 'bypassPermissions' && !ag.allowBypass ? 'auto' : wanted;
       return { mode: agMode, strategy: { kind: 'single', lead: { model: ag.defaultModel ?? AGY_DEFAULT_MODEL } } };
     }
     const mode = eff.settings.claude.defaultMode === 'bypassPermissions' && !eff.settings.claude.allowBypass ? 'auto' : eff.settings.claude.defaultMode;
@@ -489,6 +491,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     spawn: (spec) => agents.spawn(spec, { byAgent: true }),
     hasProject: (id) => !!projects.get(id),
     defaults: agentDefaults,
+    agyModels: () => agy.current().models?.map((m) => m.id),
     pinModel: async (projectId, model) => {
       const p = projects.require(projectId);
       return resolveModel(model, (await settings.forProject(p.path, { trusted: p.trusted })).settings.models.versions);

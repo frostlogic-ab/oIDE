@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process';
-import { AgentEvent, type AgentEventDraft, type AgentSpec, type PermissionMode, type UserMessage } from '@oide/protocol';
+import { AgentEvent, PermissionMode, type AgentEventDraft, type AgentSpec, type UserMessage } from '@oide/protocol';
 import { resolveSpawn } from '../cli.js';
 import { ControlError, killTree, LineSplitter, type AgentDriver, type AgentHandle, type DriverStartOptions, type ExitInfo } from '../driver.js';
 import { toStreamJson, type StreamJsonUserMessage } from '../messages.js';
@@ -25,8 +25,28 @@ export function toAcpPrompt(msg: StreamJsonUserMessage): AcpPromptBlock[] {
 }
 
 /** Errors of a turn: the agent CLI's sign-in is missing, or the plan's quota ran out. */
-const AUTH = /authenticat|sign[ -]?in|log ?in|credential|unauthori[sz]ed|\b401\b/i;
+const AUTH = /authentication required|unauthenticated|not (?:signed|logged) in|please (?:sign|log) in|\b401\b/i;
 const RATE = /RESOURCE_EXHAUSTED|\b429\b|quota|rate.?limit|too many requests/i;
+
+/**
+ * True when one of `rules` covers an agy tool call: the bare tool name, its exact suggested rule
+ * (`run_command(npm test)`), or a command prefix ending in `:*` (`run_command(git push:*)`).
+ */
+export function agyRuleMatches(rules: readonly string[], toolName: string, input: unknown): boolean {
+  const cmd = toolName === 'run_command' && input && typeof input === 'object' ? (input as { CommandLine?: unknown }).CommandLine : undefined;
+  const command = typeof cmd === 'string' ? cmd.trim() : undefined;
+  for (const raw of rules) {
+    const rule = raw.trim();
+    if (rule === toolName) return true;
+    const m = /^([^()]+)\((.*)\)$/s.exec(rule);
+    if (!m || m[1] !== toolName) continue;
+    const spec = m[2]!.trim();
+    if (spec === '*' || spec === '') return true;
+    if (command === undefined) continue;
+    if (spec.endsWith(':*') ? command === spec.slice(0, -2).trim() || command.startsWith(`${spec.slice(0, -2).trim()} `) : command === spec) return true;
+  }
+  return false;
+}
 
 /** -32000 is ACP's "Authentication required" (agentclientprotocol.com, agy docs). */
 export function classifyAcpError(err: JsonRpcRequestError): 'auth' | 'rate-limit' | 'model' | 'other' {
@@ -65,6 +85,8 @@ class AcpAgentHandle implements AgentHandle {
   private readonly prompts: AcpPromptBlock[][] = [];
   private turnRunning = false;
   private cancelled = false;
+  /** Interrupted (Pause, Stop turn) while no turn ran: queued prompts wait for the next send(). */
+  private held = false;
   private readonly permissionAborts = new Set<AbortController>();
   private readonly launch: AcpLaunch;
   /** Settles when the session started (or could not): mode and model switches wait for it. */
@@ -138,6 +160,11 @@ class AcpAgentHandle implements AgentHandle {
     }
     void raw;
     if (parsed.data.type === 'init' && parsed.data.sessionId) this.sessionId = parsed.data.sessionId;
+    // A re-sent init (new slash commands) must carry the mode the session is in now, not the launch mode.
+    if (parsed.data.type === 'mode-changed' && this.initInfo) {
+      const m = PermissionMode.safeParse(parsed.data.mode);
+      if (m.success) this.initInfo.mode = m.data;
+    }
     const w = this.waiters.shift();
     if (w) w({ value: parsed.data, done: false });
     else this.queue.push(parsed.data);
@@ -237,7 +264,7 @@ class AcpAgentHandle implements AgentHandle {
       void this.pump();
     } catch (err) {
       if (!this.isAlive) return;
-      this.failTurnStart(err, 'Could not start the Antigravity session');
+      this.failTurnStart(err, 'Could not start the Antigravity session', 'spawn');
       // Nothing can run without a session: end the process so the agent shows the error.
       void this.dispose();
     } finally {
@@ -289,7 +316,7 @@ class AcpAgentHandle implements AgentHandle {
   }
 
   /** A failed request before or during a turn: auth, rate limit or another error, shown on the tile. */
-  private failTurnStart(err: unknown, prefix: string): void {
+  private failTurnStart(err: unknown, prefix: string, code: 'spawn' | 'api_error' = 'api_error'): void {
     if (err instanceof JsonRpcClosedError) return;
     const message = (err as Error)?.message ?? String(err);
     if (err instanceof JsonRpcRequestError) {
@@ -299,7 +326,7 @@ class AcpAgentHandle implements AgentHandle {
         return;
       }
       if (kind === 'model') {
-        this.emit({ type: 'error', message: `Antigravity does not offer that model: ${message}. Pick another model in Focus or Settings › Antigravity.`, code: 'model_not_found' });
+        this.emit({ type: 'error', message: `Antigravity does not offer that model: ${message}. Pick another model in the agent's model menu (Focus header) or in Settings › Antigravity.`, code: 'model_not_found' });
         return;
       }
       if (kind === 'rate-limit') {
@@ -308,7 +335,7 @@ class AcpAgentHandle implements AgentHandle {
         return;
       }
     }
-    this.emit({ type: 'error', message: `${prefix}: ${message}`, code: 'api_error' });
+    this.emit({ type: 'error', message: `${prefix}: ${message}`, code });
   }
 
   // ------------------------------------------------------------ prompts
@@ -319,6 +346,7 @@ class AcpAgentHandle implements AgentHandle {
       return;
     }
     this.prompts.push(toAcpPrompt(msg));
+    this.held = false;
     void this.pump();
   }
 
@@ -327,7 +355,7 @@ class AcpAgentHandle implements AgentHandle {
   }
 
   private async pump(): Promise<void> {
-    if (!this.ready || this.turnRunning || !this.isAlive) return;
+    if (!this.ready || this.turnRunning || !this.isAlive || this.held) return;
     const prompt = this.prompts.shift();
     if (!prompt) return;
     this.turnRunning = true;
@@ -341,7 +369,9 @@ class AcpAgentHandle implements AgentHandle {
       if (err instanceof JsonRpcClosedError) return;
       this.emitAll(this.translator.flush());
       this.failTurnStart(err, 'The Antigravity turn failed');
-      this.emit({ type: 'result', subtype: 'error', isError: true, text: (err as Error).message });
+      // apiErrorStatus marks the turn failed (not a question for the user); 429 for a quota error.
+      const rate = err instanceof JsonRpcRequestError && classifyAcpError(err) === 'rate-limit';
+      this.emit({ type: 'result', subtype: 'error', isError: true, text: (err as Error).message, apiErrorStatus: rate ? 429 : 500 });
     } finally {
       this.turnRunning = false;
     }
@@ -360,7 +390,8 @@ class AcpAgentHandle implements AgentHandle {
     const selected = (o: { optionId: string } | undefined) => (o ? { outcome: { outcome: 'selected', optionId: o.optionId } } : { outcome: { outcome: 'cancelled' } });
     const name = acpToolName(toolCall);
     const input = acpToolInput(toolCall);
-    if (this.launch.autoDeny.includes(name)) return selected(reject);
+    // Deny first: a deny rule beats oIDE's own auto-allow list, as --disallowedTools beats --allowedTools.
+    if (this.launch.autoDeny.includes(name) || agyRuleMatches(this.launch.denyRules ?? [], name, input)) return selected(reject);
     if (this.launch.autoAllow.includes(name)) return selected(allow);
     if (this.cancelled || !this.opts.requestPermission) return this.cancelled ? { outcome: { outcome: 'cancelled' } } : selected(reject);
     // Text the agent wrote before it asked shows above the prompt.
@@ -380,8 +411,14 @@ class AcpAgentHandle implements AgentHandle {
 
   /** `session/cancel`: the turn ends with stopReason `cancelled`; open prompts are answered `cancelled`. */
   async interrupt(): Promise<void> {
-    if (!this.isAlive || !this.session) return;
-    if (!this.turnRunning) return;
+    if (!this.isAlive) return;
+    if (!this.turnRunning) {
+      // Nothing is running yet (the session may still be starting): the queued prompt must not go out
+      // on its own once it is ready. The next message (Resume after Pause) releases it.
+      if (this.prompts.length) this.held = true;
+      return;
+    }
+    if (!this.session) return;
     this.cancelled = true;
     this.peer.notify('session/cancel', { sessionId: this.session });
     for (const ac of this.permissionAborts) ac.abort();
@@ -396,6 +433,7 @@ class AcpAgentHandle implements AgentHandle {
     if (!this.session) throw new ControlError('The Antigravity session has not started yet');
     await this.peer.request('session/set_mode', { sessionId: this.session, modeId }, CONTROL_TIMEOUT_MS);
     this.launch.modeId = modeId;
+    if (this.initInfo) this.initInfo.mode = mode;
   }
 
   /** `session/set_model` (agy takes an `agy models` slug, which carries the thinking level). */

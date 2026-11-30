@@ -9,8 +9,8 @@
 //
 //   agy-replay --version | models | acp [flags]
 //
-// Choose the recording with `--replay-fixture <name>` (or env AGY_REPLAY_FIXTURE; default `basic`) and a log
-// with `--replay-log <file>` (or env AGY_REPLAY_LOG): it gets the argv, the env variable names and every
+// Choose the recording with `--replay-fixture=<name>` (or env AGY_REPLAY_FIXTURE; default `basic`) and a log
+// with `--replay-log=<file>` (or env AGY_REPLAY_LOG): it gets the argv, the env variable names and every
 // line the client sent, for assertions; never env values. The flags reach it through Settings ›
 // Antigravity › Extra flags, since oIDE passes agy no env it does not know.
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
@@ -21,6 +21,8 @@ const here = dirname(fileURLToPath(import.meta.url));
 const FIXTURES = join(here, '..', 'fixtures');
 const argv = process.argv.slice(2);
 const flag = (name) => {
+  const eq = argv.find((a) => a.startsWith(`${name}=`));
+  if (eq) return eq.slice(name.length + 1);
   const i = argv.indexOf(name);
   return i >= 0 ? argv[i + 1] : undefined;
 };

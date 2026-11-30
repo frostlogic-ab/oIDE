@@ -88,7 +88,8 @@ export function registerSettingsHandlers(router: IpcRouter, s: Services, ctx: Ma
     const p = project(projectId);
     const eff = await svc.forProject(p.path, { trusted: p.trusted });
     const ext = await s.extensions.techniques(projectId);
-    return { defaultMode: eff.settings.claude.defaultMode, presetId: eff.settings.models.defaultPresetId, techniques: [...own(eff.techniques), ...ext] };
+    const projectMode = p.trusted ? eff.config.defaultMode : undefined;
+    return { defaultMode: eff.settings.claude.defaultMode, ...(projectMode ? { projectMode } : {}), presetId: eff.settings.models.defaultPresetId, techniques: [...own(eff.techniques), ...ext] };
   });
   router.register('settings.saveTechnique', ({ technique, projectId }) => {
     if (technique.extension || technique.id.startsWith('ext:')) throw new IpcError('Techniques from extensions cannot be edited', 'forbidden');

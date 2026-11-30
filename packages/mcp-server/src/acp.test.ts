@@ -40,6 +40,11 @@ describe('registerAgent for ACP agents', () => {
     expect(readFileSync(reg.mcpConfigPath, 'utf8')).not.toContain(reg.secret);
   });
 
+  it('leaves out servers whose tools would look like oIDE’s own (mcp_oide_…)', () => {
+    const out = acpServers({ oide: { type: 'http', url: 'http://o' }, oide_board: { type: 'http', url: 'http://x' }, OIDE_x: { command: 'y' }, db: { command: 'z' } }, {});
+    expect(out.map((s) => s.name)).toEqual(['oide', 'db']);
+  });
+
   it('acpServers fills placeholders from the env and keeps unknown ones empty', () => {
     expect(acpServers({ s: { command: 'x', args: ['${A}', '${B:-dflt}', '${C}'] } }, { A: 'a' })).toEqual([{ name: 's', command: 'x', args: ['a', 'dflt', ''], env: [] }]);
   });
@@ -51,8 +56,8 @@ describe('requestPermission (ACP session/request_permission)', () => {
     const p = server.requestPermission('agent-1', 'run_command', { CommandLine: 'git status' }, 'call_1');
     await new Promise((r) => setTimeout(r, 0));
     expect(requests[0]).toMatchObject({ agentId: 'agent-1', toolName: 'run_command', toolUseId: 'call_1', summary: 'Run git status', suggestedRule: 'run_command(git status)' });
-    expect(server.answer('perm-not-it', { requestId: 'perm-not-it', behavior: 'allow' })).toBe(false);
-    expect(server.answer(requests[0]!.requestId, { requestId: requests[0]!.requestId, behavior: 'allow' })).toBe(true);
+    expect(server.answer('perm-not-it', { requestId: 'perm-not-it', behavior: 'allow', always: false })).toBe(false);
+    expect(server.answer(requests[0]!.requestId, { requestId: requests[0]!.requestId, behavior: 'allow', always: false })).toBe(true);
     expect(await p).toEqual({ behavior: 'allow' });
     expect(resolved).toEqual([[requests[0]!.requestId, 'allow']]);
   });

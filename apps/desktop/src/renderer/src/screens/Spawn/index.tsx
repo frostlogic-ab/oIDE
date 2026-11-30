@@ -96,7 +96,7 @@ export default function SpawnScreen() {
   const modeTouched = useRef(false);
   const strategyTouched = useRef(false);
   /** The chosen project's effective defaults (`settings.forProject`: its `.oide/config.json` under trust). */
-  const [projectDefaults, setProjectDefaults] = useState<{ projectId: string; defaultMode: PermissionMode; presetId: string } | null>(null);
+  const [projectDefaults, setProjectDefaults] = useState<{ projectId: string; defaultMode: PermissionMode; presetId: string; projectMode?: PermissionMode } | null>(null);
   const [errors, setErrors] = useState<Partial<Record<SpawnField, string>>>({});
   const [busy, setBusy] = useState(false);
   const [advOpen, setAdvOpen] = useState(false);
@@ -113,7 +113,8 @@ export default function SpawnScreen() {
   // edits. The project's own defaults (mode, preset) apply too, unless the user already chose them.
   useEffect(() => {
     setForm((f) => {
-      const forProject = (id: string) => (projectDefaults?.projectId === id ? { defaultMode: projectDefaults.defaultMode, presetId: projectDefaults.presetId } : undefined);
+      const forProject = (id: string) =>
+        projectDefaults?.projectId === id ? { defaultMode: projectDefaults.defaultMode, presetId: projectDefaults.presetId, ...(projectDefaults.projectMode ? { projectMode: projectDefaults.projectMode } : {}) } : undefined;
       if (!touched.current) {
         const base = initialForm({ settings, projects, scope, params, cli, agy });
         const pd = forProject(base.projectId);
@@ -130,7 +131,7 @@ export default function SpawnScreen() {
       const next = initialForm({ settings, projects, scope, params, cli, agy, projectDefaults: pd });
       return {
         ...f,
-        ...(modeTouched.current ? {} : { mode: defaultModeFor(f.provider, settings, pd.defaultMode) }),
+        ...(modeTouched.current ? {} : { mode: defaultModeFor(f.provider, settings, pd) }),
         ...(strategyTouched.current ? {} : { kind: next.kind, slots: next.slots, customPicked: false }),
       };
     });
@@ -143,7 +144,7 @@ export default function SpawnScreen() {
     const load = projectId
       ? invokeOr('settings.forProject', { projectId }, null).then((d) => {
           if (!d) return invokeOr('settings.techniques', { projectId }, settings?.techniques ?? []);
-          if (!cancelled) setProjectDefaults({ projectId, defaultMode: d.defaultMode, presetId: d.presetId });
+          if (!cancelled) setProjectDefaults({ projectId, defaultMode: d.defaultMode, presetId: d.presetId, ...(d.projectMode ? { projectMode: d.projectMode } : {}) });
           return d.techniques;
         })
       : invokeOr('settings.techniques', {}, settings?.techniques ?? []);
@@ -211,7 +212,7 @@ export default function SpawnScreen() {
   /** Switch the agent CLI: its own default mode (unless picked), never the project folder for Antigravity. */
   const setProvider = (provider: AgentProvider) => {
     if (provider === form.provider) return;
-    const mode = modeTouched.current ? form.mode : defaultModeFor(provider, settings, projectDefaults?.projectId === form.projectId ? projectDefaults.defaultMode : undefined);
+    const mode = modeTouched.current ? form.mode : defaultModeFor(provider, settings, projectDefaults?.projectId === form.projectId ? projectDefaults : undefined);
     const nextModes = provider === 'antigravity' ? availableAgyModes(agyAllowBypass) : availableModes(cli, allowBypass);
     update({
       provider,

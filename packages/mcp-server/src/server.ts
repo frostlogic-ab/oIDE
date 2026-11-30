@@ -1064,6 +1064,9 @@ export function acpServers(servers: Record<string, McpServerEntry>, env: Record<
   const out: AcpMcpServer[] = [];
   for (const name of order) {
     const s = servers[name]!;
+    // agy names tools `mcp_<server>_<tool>`: a server called `oide_x` would give tools that look like oIDE's own
+    // (`mcp_oide_x_read` = oIDE's `x_read`), which oIDE answers without a prompt. Such names are left out.
+    if (name !== 'oide' && /^oide_/i.test(name)) continue;
     if ('command' in s) out.push({ name, command: s.command, args: (s.args ?? []).map(fill), env: pairs(s.env) });
     // agy speaks Streamable HTTP only (its docs: the legacy HTTP+SSE transport is not supported).
     else if (s.type === 'sse') continue;

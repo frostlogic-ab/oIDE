@@ -103,6 +103,8 @@ describe('filterAgyFlags', () => {
   it('drops oIDE’s own flags (any spelling) and bare words, keeps the rest', () => {
     const w: string[] = [];
     expect(filterAgyFlags('--sandbox --dangerously-skip-permissions --app-data-dir x --App_Data_Dir=y --add-dir /etc --log-file /tmp/l prompt', w)).toEqual(['--sandbox', '--log-file', '/tmp/l']);
+    // Only agy's value flags take a separate value; others need `--flag=value`.
+    expect(filterAgyFlags('--sandbox foo --other=bar --other baz', [])).toEqual(['--sandbox', '--other=bar', '--other'])
     expect(w.join('\n')).toMatch(/dangerously-skip-permissions/);
     expect(w.join('\n')).toMatch(/only flags/);
   });

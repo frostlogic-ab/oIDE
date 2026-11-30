@@ -4,6 +4,7 @@ import { homedir } from 'node:os';
 import { dirname, extname, isAbsolute, posix, resolve, win32 } from 'node:path';
 import { TESTED_AGY_RANGE, TESTED_CLI_RANGE, type CliInfo, type CliModel } from '@oide/protocol';
 import { allowListEnv, cliCommand, findOnPath, nodeBinary } from './args.js';
+import { AGY_ENV_ALLOW_LIST } from './acp/launch.js';
 
 export { findOnPath } from './args.js';
 
@@ -122,7 +123,9 @@ export function parseHelpFeatures(help: string): Record<string, boolean> {
   return features;
 }
 
-function run(file: string, args: string[], timeoutMs: number): Promise<{ stdout: string; stderr: string; code: number | null }> {
+function run(file: string, args: string[], timeoutMs: number, extraEnvKeys: readonly string[] = []): Promise<{ stdout: string; stderr: string; code: number | null }> {
+  const env = allowListEnv(process.env);
+  for (const k of extraEnvKeys) if (process.env[k] !== undefined) env[k] = process.env[k]!;
   const target = resolveSpawn(file, args);
   return new Promise((resolve) => {
     execFile(
@@ -131,7 +134,7 @@ function run(file: string, args: string[], timeoutMs: number): Promise<{ stdout:
       {
         timeout: timeoutMs,
         windowsHide: true,
-        env: allowListEnv(process.env),
+        env,
         maxBuffer: 4 * 1024 * 1024,
         ...(target.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
       },
@@ -259,7 +262,8 @@ export async function detectAntigravity(pathOverride?: string, opts: DetectAgyOp
   if (ver.code !== 0 || !version) return { ...none, path };
   let models: CliModel[] | undefined;
   if (opts.models !== false) {
-    const list = await run(cmd.command, [...cmd.args, 'models'], Math.max(timeoutMs, 30_000));
+    // With the same sign-in variables agents get (an API key or ADC user has no keyring sign-in).
+    const list = await run(cmd.command, [...cmd.args, 'models'], Math.max(timeoutMs, 30_000), AGY_ENV_ALLOW_LIST);
     const parsed = list.code === 0 ? parseAgyModels(list.stdout) : [];
     if (parsed.length) models = parsed;
   }

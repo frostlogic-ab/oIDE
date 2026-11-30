@@ -297,8 +297,9 @@ in the app's document and never reach IPC directly.
 
 - Untrusted projects, Antigravity ([ADR 0029](../../adr/0029-agent-cli-providers-and-antigravity-over-acp.md)): `agy acp`
   loads a workspace's `.agents/hooks.json` and `.agents/mcp_config.json` by itself and has no flag to skip them,
-  so an Antigravity agent does not start in an untrusted project whose worktree has either file (the error says
-  to trust the project or remove the file). The project's allow rules are not applied to it either.
+  so an Antigravity agent does not start in an untrusted project whose worktree has either file, or (to be safe,
+  not seen being read) `.agents/settings.json`, `.gemini/settings.json` or `.gemini/antigravity-cli/settings.json`; the
+  error says to trust the project or remove the file. The project's allow rules are not applied to it either.
 
 ## Antigravity agents
 
@@ -310,7 +311,10 @@ in the app's document and never reach IPC directly.
   and `OIDE_AGENT_ID`; `CLAUDE_*` and `ANTHROPIC_*` never reach agy, not even from extension env.
 - Settings › Antigravity › CLI path and Extra flags need the same native confirmation as Claude Code's (SEC-07,
   SEC-29); `filterAgyFlags` drops oIDE's own flags (`--dangerously-skip-permissions`, `--app-data-dir`,
-  `--add-dir`, `--ide-mcp-port`, …) in any spelling, and bare words.
+  `--add-dir`, `--ide-mcp-port`, …) in any spelling, and bare words; a separate value only after agy's value flags.
+- Deny rules are checked before oIDE's auto-allowed tools, but only for calls agy asks about: in Auto and Bypass
+  agy runs some calls without asking, so the launch warns when deny rules or switched-off tools exist. MCP
+  servers named `oide_*` are not passed to agy (their tools would look like oIDE's own, which are auto-allowed).
 - Sign-in is a terminal running the user's `agy`; oIDE never calls ACP `authenticate`, never reads the keyring
   or `~/.gemini`; `test/no-credentials.test.ts` also fails on Gemini/Antigravity credential paths.
 

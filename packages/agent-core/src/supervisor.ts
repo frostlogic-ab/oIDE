@@ -3,6 +3,7 @@ import {
   AgentEvent,
   AgentSpec,
   cleanAgentTitle,
+  AGY_DEFAULT_MODEL,
   DEFAULT_ACCOUNT,
   providerOf,
   type AgentProvider,
@@ -22,7 +23,7 @@ import {
 } from '@oide/protocol';
 import { askRuleCovers, buildLaunch, cliPermissionMode, editStaysInside, requestTargetsProtectedPath, subagentTiers, LaunchError } from './args.js';
 import { ClaudeCliDriver, rawJsonOf, type AgentDriver, type AgentHandle } from './driver.js';
-import { AcpDriver } from './acp/driver.js';
+import { AcpDriver, agyRuleMatches } from './acp/driver.js';
 import { buildAntigravityLaunch } from './acp/launch.js';
 import { ContextWindowBook } from './context-window.js';
 import { AgentReducer, createSummary } from './reducer.js';
@@ -303,7 +304,9 @@ export class Supervisor {
         model,
         ...(s.provider ? { provider: s.provider } : {}),
         status: 'queued',
-        sessionId: randomUUID(),
+        // An ACP agent's session id is agy's own, known only once its session started (init). Until then the
+        // summary has none, so a restart before that starts it afresh, with its goal, instead of resuming.
+        ...(providerOf(s) === 'claude' ? { sessionId: randomUUID() } : {}),
         workIn: s.workIn,
         ...(attemptGroup ? { attemptGroup } : {}),
         ...(s.artifactId ? { artifactId: s.artifactId } : {}),
@@ -509,10 +512,13 @@ export class Supervisor {
       }
       const launchedMode = rec.spec.mode;
       const antigravity = providerOf(rec.spec) === 'antigravity';
+      // An ACP agent resumes only a session agy reported (init): a launch that failed before that, or was
+      // restarted for a mode change while booting, starts again with its goal.
+      const resuming = antigravity ? rec.started : resume || rec.started;
       const launchCtx: Parameters<typeof buildLaunch>[1] = {
         agentId: rec.id,
         sessionId: rec.sessionId,
-        resume: resume || rec.started,
+        resume: resuming,
         cwd: rec.worktree.path,
         ...(rec.worktree.branch ? { branch: rec.worktree.branch } : {}),
         ...(rec.worktree.baseRef ? { baseRef: rec.worktree.baseRef } : {}),
@@ -572,7 +578,8 @@ export class Supervisor {
       // Running again: no longer "Interrupted" (the next status event publishes this).
       delete rec.reducer.summary.interrupted;
       const wasStarted = rec.started;
-      rec.started = true;
+      // ACP agents count as started once agy reported their session (init, in ingest).
+      if (!antigravity) rec.started = true;
       void this.consume(rec, handle);
       if (plan.firstMessage) {
         delete rec.firstAttachments;
@@ -620,7 +627,10 @@ export class Supervisor {
       this.deps.log?.('event sink failed', err);
     }
     const res = rec.reducer.apply(e);
-    if (e.type === 'init' && e.sessionId) rec.sessionId = e.sessionId;
+    if (e.type === 'init' && e.sessionId) {
+      rec.sessionId = e.sessionId;
+      rec.started = true;
+    }
     // The CLI changes mode on its own (plan → manual after the plan is approved). Keep the spec in
     // step so a resume relaunches in the mode the agent is really in, not the one it was spawned with.
     if ((e.type === 'init' || e.type === 'mode-changed') && rec.reducer.summary.mode !== rec.spec.mode) {
@@ -702,7 +712,7 @@ export class Supervisor {
       return;
     }
     // ACP agents: a deny rule of the project or Settings names the tool, or the exact rule it would suggest.
-    if (rec.ruleDeny && (rec.ruleDeny.has(request.toolName) || (req.suggestedRule && rec.ruleDeny.has(req.suggestedRule)))) {
+    if (rec.ruleDeny && agyRuleMatches([...rec.ruleDeny], request.toolName, request.input)) {
       this.deps.broker.answer(req.requestId, { requestId: req.requestId, behavior: 'deny', message: 'A deny rule of this project or of Settings › Permissions blocks this tool call.' });
       return;
     }
@@ -924,6 +934,8 @@ export class Supervisor {
     rec.spec = { ...rec.spec, strategy: { ...rec.spec.strategy, lead } };
     this.emitDraft(rec, { type: 'model-changed', model, ...(effort ? { effort } : {}) });
     if (!rec.handle?.alive && !rec.launching) return;
+    // "Antigravity's default" is not a model agy can switch to: the session keeps its model until a new one.
+    if (providerOf(rec.spec) === 'antigravity' && model === AGY_DEFAULT_MODEL) return;
     // ACP agents switch the model of the live session (`session/set_model`); the next turn uses it.
     if (rec.handle?.alive && !rec.launching && rec.handle.setModel) {
       try {

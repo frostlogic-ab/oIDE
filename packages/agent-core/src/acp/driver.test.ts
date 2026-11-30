@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import { AgentSpec, Settings, type AgentEvent, type AgentSpecInput, type CliInfo } from '@oide/protocol';
-import { AcpDriver, classifyAcpError, toAcpPrompt } from './driver.js';
+import { AcpDriver, agyRuleMatches, classifyAcpError, toAcpPrompt } from './driver.js';
 import { JsonRpcRequestError } from './jsonrpc.js';
 import { buildAntigravityLaunch } from './launch.js';
 import type { AgentHandle } from '../driver.js';
@@ -34,7 +34,7 @@ interface Started {
   exited(): Promise<void>;
 }
 
-async function start(fixture: string, opts: { spec?: AgentSpec; resume?: string; answer?: (tool: string) => 'allow' | 'deny' | 'hold'; signals?: AbortSignal[] } = {}): Promise<Started> {
+async function start(fixture: string, opts: { spec?: AgentSpec; resume?: string; answer?: (tool: string) => 'allow' | 'deny' | 'hold'; signals?: AbortSignal[]; deny?: string[] } = {}): Promise<Started> {
   const cwd = mkdtempSync(join(tmpdir(), 'agy-drv-'));
   const log = join(cwd, '..', `${cwd.split(/[\\/]/).pop()}-replay.log`);
   const s = opts.spec ?? spec();
@@ -42,6 +42,7 @@ async function start(fixture: string, opts: { spec?: AgentSpec; resume?: string;
   // The replayer's own env names are not on the allow-list: tests pass them through extraEnv's path.
   plan.env.AGY_REPLAY_FIXTURE = fixture;
   plan.env.AGY_REPLAY_LOG = log;
+  if (opts.deny) plan.acp.denyRules = opts.deny;
   const events: AgentEvent[] = [];
   const waiting: Array<(e: Extract<AgentEvent, { type: 'result' }>) => void> = [];
   let resolveExit!: () => void;
@@ -127,6 +128,27 @@ describe('AcpDriver (replayed real agy sessions)', () => {
     ]);
   });
 
+  it('lets a deny rule beat oIDE’s own auto-allowed tools, without asking', async () => {
+    const asked: string[] = [];
+    const r = await start('mcp', { answer: (t) => (asked.push(t), 'allow'), deny: ['mcp_oide_set_title'] });
+    await r.turn();
+    expect(asked).toEqual([]);
+    expect(sent(r.log).filter((m) => m.result !== undefined).map((m) => m.result)).toEqual([
+      { outcome: { outcome: 'selected', optionId: 'deny' } },
+      { outcome: { outcome: 'selected', optionId: 'allow' } },
+    ]);
+  });
+
+  it('holds the first prompt when interrupted before the session is ready, until the next message', async () => {
+    const r = await start('basic');
+    await r.handle.interrupt();
+    await new Promise((res) => setTimeout(res, 400));
+    expect(sent(r.log).some((m) => m.method === 'session/prompt')).toBe(false);
+    r.handle.send({ kind: 'text', text: 'Go on.' });
+    await r.turn();
+    expect(sent(r.log).filter((m) => m.method === 'session/prompt').map((m) => (m.params!.prompt as { text: string }[])[0]!.text)).toEqual(['Do it', 'Go on.']);
+  });
+
   it('cancels a turn: the open prompt is aborted and answered cancelled', async () => {
     const signals: AbortSignal[] = [];
     const r = await start('cancel', { answer: () => 'hold', signals });
@@ -183,12 +205,27 @@ describe('ACP driver helpers', () => {
     ).toEqual([{ type: 'text', text: 'see' }, { type: 'image', mimeType: 'image/png', data: 'AAAA' }]);
   });
 
+  it('matches agy rules: tool names, exact commands and command prefixes', () => {
+    const run = (CommandLine: string) => ({ CommandLine });
+    expect(agyRuleMatches(['run_command'], 'run_command', run('ls'))).toBe(true);
+    expect(agyRuleMatches(['run_command(git push:*)'], 'run_command', run('git push origin main'))).toBe(true);
+    expect(agyRuleMatches(['run_command(git push:*)'], 'run_command', run('git push'))).toBe(true);
+    expect(agyRuleMatches(['run_command(git push:*)'], 'run_command', run('git pushx'))).toBe(false);
+    expect(agyRuleMatches(['run_command(npm test)'], 'run_command', run('npm test'))).toBe(true);
+    expect(agyRuleMatches(['run_command(npm test)'], 'run_command', run('npm test --watch'))).toBe(false);
+    expect(agyRuleMatches(['run_command(*)'], 'run_command', {})).toBe(true);
+    expect(agyRuleMatches(['write_file'], 'edit_file', {})).toBe(false);
+    expect(agyRuleMatches(['Bash(rm:*)'], 'run_command', run('rm -rf x'))).toBe(false);
+  });
+
   it('classifies turn errors', () => {
     const e = (code: number, message: string) => new JsonRpcRequestError('session/prompt', { code, message });
     expect(classifyAcpError(e(-32000, 'Authentication required'))).toBe('auth');
     expect(classifyAcpError(e(-32603, 'RESOURCE_EXHAUSTED: quota'))).toBe('rate-limit');
     expect(classifyAcpError(e(-32602, 'Unknown model ID: x'))).toBe('model');
     expect(classifyAcpError(e(-32603, 'boom'))).toBe('other');
+    // Words like "login" or "credential" in an ordinary error do not mean agy is signed out.
+    expect(classifyAcpError(e(-32603, 'failed to read src/login.ts (credential helper)'))).toBe('other');
   });
 });
 

@@ -16,6 +16,7 @@ function harness(opts: { mode?: PermissionMode; defaultMode?: PermissionMode; sp
   const spawned: AgentSpecInput[] = [];
   const events: Array<{ name: string; props: unknown }> = [];
   const links: string[] = [];
+  const defaultsFor: string[] = [];
   let n = 0;
   const deps: AgentStarterDeps = {
     settings: () => ({ agents: { agentsCanStartAgents: opts.on ?? true } }) as never,
@@ -30,7 +31,8 @@ function harness(opts: { mode?: PermissionMode; defaultMode?: PermissionMode; sp
       return [s];
     },
     hasProject: (id) => id === 'p1',
-    defaults: async () => ({ mode: opts.defaultMode ?? 'acceptEdits', strategy: STRATEGY }),
+    defaults: async (_p, provider) => (defaultsFor.push(provider ?? 'claude'), { mode: opts.defaultMode ?? 'acceptEdits', strategy: STRATEGY }),
+    agyModels: () => ['gemini-3.8-flash-low', 'gemini-4-hydrogen-high'],
     pinModel: async (_p, model) => (model === 'sonnet' ? 'claude-sonnet-5-5' : model),
     defaultTechniques: async () => ['review'],
     isRetrievalAgent: () => opts.retrieval === true,
@@ -44,7 +46,7 @@ function harness(opts: { mode?: PermissionMode; defaultMode?: PermissionMode; sp
     },
     track: (name, props) => void events.push({ name, props }),
   };
-  return { svc: new AgentStarterService(deps), spawned, events, links, live, specs };
+  return { svc: new AgentStarterService(deps), spawned, events, links, live, specs, defaultsFor };
 }
 
 const CTX = { agentId: 'caller', projectId: 'p1' };
@@ -69,8 +71,16 @@ describe('AgentStarterService (ADR 0027)', () => {
     expect(h.spawned[0]).toMatchObject({ provider: 'antigravity', strategy: { kind: 'single', lead } });
     expect(h.spawned[0]!.accountId).toBeUndefined();
     await h.svc.start(CTX, { goal: 'Fix more', model: 'gemini-4-hydrogen-high' });
+    // Its defaults are Antigravity's (the starter asks for them by CLI).
+    expect(h.defaultsFor).toContain('antigravity');
     // An agy slug is used as given (no Claude Code alias pinning).
     expect(h.spawned[1]!.strategy).toEqual({ kind: 'single', lead: { model: 'gemini-4-hydrogen-high' } });
+  });
+
+  it('refuses a model agy does not list for an agent started by an Antigravity agent', async () => {
+    const h = harness({ spec: { provider: 'antigravity', strategy: { kind: 'single', lead: { model: 'gemini-3.8-flash-low' } } } });
+    await expect(h.svc.start(CTX, { goal: 'x', model: 'opus' })).rejects.toThrow(/Antigravity has no model opus/);
+    expect(h.spawned).toHaveLength(0);
   });
 
   it('uses a given title, model and mode, and never more permissive than the caller or Bypass', async () => {

@@ -62,7 +62,7 @@ test('Settings lists each agent CLI on its own, and Antigravity finds agy and it
 test('an Antigravity agent asks on its Wall tile, and the answer goes back to agy', async () => {
   const { page } = ctx;
   const invoke = (command: string, input: unknown) => page.evaluate(([c, i]) => (window as unknown as { oide: { invoke: Invoke } }).oide.invoke(c as string, i), [command, input] as const);
-  await invoke('settings.update', { patch: { antigravity: { extraFlags: '--replay-fixture deny' } } });
+  await invoke('settings.update', { patch: { antigravity: { extraFlags: '--replay-fixture=deny' } } });
   const project = (await invoke('projects.open', { path: repo })) as { id: string };
   const [agent] = (await invoke('agents.spawn', {
     provider: 'antigravity',

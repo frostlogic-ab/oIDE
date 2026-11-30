@@ -52,22 +52,26 @@ when the user set them.
 `buildAntigravityLaunch()` (`packages/agent-core/src/acp/launch.ts`) builds the launch.
 
 **Command line.** It runs `agy acp`, adds `--dangerously-skip-permissions` for Bypass, then adds Settings ›
-Antigravity › Extra flags. `filterAgyFlags` drops oIDE's own flags in any spelling, and drops bare words.
+Antigravity › Extra flags. `filterAgyFlags` drops oIDE's own flags in any spelling and drops bare words. A separate value is allowed only for agy's value flags (`--log-file`, `--cli_log_file`); any other value must be written `--flag=value`.
 
 **Env.** The shared allow-list, plus Google's sign-in variables, plus `OIDE_AGENT_ID`. `CLAUDE_*` and
 `ANTHROPIC_*` are never passed.
 
 **Refused launches.** It refuses a custom model, a Claude Code account, a subagent-model or routed
 strategy, and the project folder. It refuses Bypass unless Settings › Antigravity › Allow Bypass is on.
-In an untrusted project it also refuses a worktree with `.agents/hooks.json` or `.agents/mcp_config.json`.
+In an untrusted project it also refuses a worktree with `.agents/hooks.json`, `.agents/mcp_config.json`, or
+(not seen being read, refused to be safe) `.agents/settings.json`, `.gemini/settings.json` or
+`.gemini/antigravity-cli/settings.json`.
 
 **What the driver sends.** The ACP part of the plan:
 - `mcpServers` from `registerAgent().acpServers`, with `oide` first. Secrets are filled in, and SSE entries are left out because agy speaks Streamable HTTP only.
 - `modelId`, which is left out for `default`, meaning agy picks.
 - `modeId`.
 - `systemPromptAppend`: the oIDE contract with agy's tool names (`mcp_oide_submit_for_review`), plus the system-prompt techniques.
-- `autoAllow`: oIDE's read-only tools and extension tools marked read-only.
+- `autoAllow`: oIDE's read-only tools and extension tools marked read-only, minus anything an ask rule names.
 - `autoDeny`: extension tools that are off.
+- `denyRules`: the project's and Settings' deny rules, checked before `autoAllow` (`agyRuleMatches`: a tool name, an exact rule, or `run_command(prefix:*)`).
+- A warning when deny rules or switched-off tools exist and the mode is Auto or Bypass (see Permissions).
 - `bypass`.
 
 ## Session
@@ -99,13 +103,15 @@ answered `{outcome:'cancelled'}`.
 
 Bypass is a launch flag, so switching into or out of it restarts the session.
 
-**Model.** A model change uses `session/set_model` on the live session (`AgentHandle.setModel`), with no restart.
+**Model.** A model change uses `session/set_model` on the live session (`AgentHandle.setModel`), with no restart. The Focus header and the artifact panel have a menu of agy's models. "Antigravity's default" only updates the spec: the session keeps its model.
 
-**Errors.**
+**Starting.** An agent counts as started only once agy reported its session (`init`). Until then its summary has no session id. A launch that failed before that, or a restart for a mode change while booting, starts again with `session/new` and the goal, never `session/resume` of an id agy never gave. A Pause or Stop before the first prompt went out holds it until the next message.
+
+**Errors.** A failure while the session starts is an `error{code:'spawn'}` (the agent shows as errored). A failed turn ends with a `result` carrying `apiErrorStatus` 500 (429 for quota).
 
 | Error | Event |
 | --- | --- |
-| `-32000`, or text about authentication | `error{code:'auth'}` |
+| `-32000`, or "authentication required" / "not signed in" | `error{code:'auth'}` |
 | `-32602 Unknown model ID` | `model_not_found` |
 | `RESOURCE_EXHAUSTED` / 429 / quota text | `rate-limit` (unverified, see below) |
 
@@ -139,7 +145,13 @@ answers it in this order:
 That gives the same prompt as a Claude Code agent: on the tile, in Focus, as a notification. The
 supervisor then applies the project's rules (trusted only) and Settings' rules, using agy's
 `Tool(specifier)` names (`run_command(npm test)`, from `suggestRule`). "Always in <project>" saves such
-a rule.
+a rule. Deny rules also match `run_command(git push:*)` prefixes, and they beat oIDE's own auto-allowed tools.
+
+**Limit:** agy asks only for what its mode does not approve by itself. In Auto ("approve edits and safe commands")
+and Bypass it runs some calls without asking, and oIDE never sees them, so deny rules and extension tools that are
+switched off apply only to the calls agy asks about. The launch adds a warning to the transcript in that case;
+Manual, Edit automatically and Plan have every command checked. MCP servers named `oide_*` are not passed to agy,
+since `mcp_oide_<x>_<y>` would look like oIDE's own tools.
 
 agy asked before shell commands and oIDE's MCP tools. It did not ask before workspace edits under the
 user's agy settings. This is why Antigravity agents stay in worktrees.
@@ -149,10 +161,11 @@ user's agy settings. This is why Antigravity agents stay in worktrees.
 | oIDE feature | Antigravity |
 | --- | --- |
 | Spawn, worktrees, parallel attempts, techniques, context chips, attachments (images) | yes |
-| Permission prompts, Always rules, deny rules, cap and deny-on-quit | yes |
+| Permission prompts, Always rules, cap and deny-on-quit | yes |
+| Deny rules and switched-off extension tools | yes for every call agy asks about; in Auto and Bypass agy runs some calls without asking (warned at launch) |
 | Modes (Manual, Edit automatically, Auto, Plan) on the live session | yes |
 | Bypass | yes; switching restarts the session |
-| Model change on a running agent | yes (live, `session/set_model`) |
+| Model change on a running agent | yes (live, `session/set_model`; Focus header and artifact panel menus) |
 | submit_for_review, set_title, artifacts and board tools, agents start agents, extension MCP tools | yes (over ACP `mcpServers`) |
 | Artifact agents | yes (Agent CLI picker in the artifact panel) |
 | Stop / resume / restart restore | yes (`session/cancel`, `session/resume`) |
