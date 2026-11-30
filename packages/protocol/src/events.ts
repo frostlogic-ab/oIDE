@@ -63,6 +63,11 @@ export const AgentEvent = z.discriminatedUnion('type', [
     messageId: z.string().optional(),
     model: z.string().optional(),
     usage: TokenUsage,
+    /**
+     * Token totals only: do not read the context size from it. Set for ACP agents, whose per-turn usage
+     * sums every request of the turn; their context comes from `context-usage` (ACP `usage_update`).
+     */
+    totalsOnly: z.boolean().optional(),
   }),
   z.object({
     ...base,

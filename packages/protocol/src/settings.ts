@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { Effort, Id, ModelStrategy, PermissionMode } from './agent.js';
+import { AgentProvider, Effort, Id, ModelStrategy, PermissionMode } from './agent.js';
 import { UpdateChannel } from './updates.js';
 import { AccountsSettings } from './accounts.js';
 
@@ -69,6 +69,21 @@ export const Settings = z.object({
     allowBypass: z.boolean().default(false),
     extraFlags: z.string().default(''),
   }),
+  /**
+   * Settings › Agent CLIs › Antigravity (ADR 0029): the user's own `agy`, driven over the Agent Client
+   * Protocol. Defaulted as a whole so older settings files parse.
+   */
+  antigravity: z
+    .object({
+      cliPath: z.string().optional(),
+      defaultMode: PermissionMode.default('auto'),
+      allowBypass: z.boolean().default(false),
+      /** Extra `agy acp` flags (filtered: oIDE's own flags cannot be overridden). */
+      extraFlags: z.string().default(''),
+      /** `agy` model slug for new agents (`agy models`); unset = the CLI's own default. */
+      defaultModel: z.string().min(1).max(200).optional(),
+    })
+    .default({ defaultMode: 'auto', allowBypass: false, extraFlags: '' }),
   models: z.object({
     defaultPresetId: Id.default('balanced'),
     presets: z.array(FocusPreset).default([]),
@@ -129,8 +144,10 @@ export const Settings = z.object({
     .object({
       /** "Tools from extensions" as last spawned: extension id → on. Ids not listed use the project default. */
       lastExtensions: z.record(z.string().min(1).max(214), z.boolean()).default({}),
+      /** Agent CLI Spawn picks first (Settings › Agents). Falls back to Claude Code when that CLI is not found. */
+      defaultProvider: AgentProvider.default('claude'),
     })
-    .default({ lastExtensions: {} }),
+    .default({ lastExtensions: {}, defaultProvider: 'claude' }),
   permissions: z.object({
     alwaysAllowed: z.array(z.string()).default([]),
     alwaysDenied: z.array(z.string()).default([]),
@@ -251,7 +268,13 @@ export const ProjectExtensions = z.object({
 });
 export type ProjectExtensions = z.infer<typeof ProjectExtensions>;
 
+/** A model an agent CLI offers (Antigravity: one line of `agy models`, slug and label). */
+export const CliModel = z.object({ id: z.string().min(1).max(200), label: z.string().max(200) });
+export type CliModel = z.infer<typeof CliModel>;
+
 export const CliInfo = z.object({
+  /** Which agent CLI this describes. Unset = Claude Code. */
+  provider: AgentProvider.optional(),
   found: z.boolean(),
   path: z.string().optional(),
   version: z.string().optional(),
@@ -259,11 +282,16 @@ export const CliInfo = z.object({
   signedIn: z.enum(['yes', 'no', 'unknown']).default('unknown'),
   /** Flags detected from `claude --help`, used to hide unsupported controls. */
   features: z.record(z.string(), z.boolean()).default({}),
+  /** Models the CLI lists (Antigravity: `agy models`). Claude Code models come from Settings › Models. */
+  models: z.array(CliModel).max(200).optional(),
 });
 export type CliInfo = z.infer<typeof CliInfo>;
 
 /** Tested CLI range. Updated by the weekly fixture job. */
 export const TESTED_CLI_RANGE = { min: '2.1.0', max: '2.99.99' } as const;
+
+/** Tested Antigravity CLI range (`agy --version`; recorded fixtures are from 1.5.20). */
+export const TESTED_AGY_RANGE = { min: '1.5.0', max: '1.99.99' } as const;
 
 /**
  * Context windows by model, used for the context ring until the CLI reports the real one

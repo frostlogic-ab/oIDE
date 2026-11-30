@@ -23,6 +23,14 @@ export type McpServerEntry =
   | { type: 'http' | 'sse'; url: string; headers?: Record<string, string> }
   | { type?: 'stdio'; command: string; args?: string[]; env?: Record<string, string> };
 
+/**
+ * An MCP server as an Agent Client Protocol client hands it to the agent in `session/new` (ADR 0029):
+ * env and headers are name/value lists, and values are given as they are (no `${VAR}` expansion).
+ */
+export type AcpMcpServer =
+  | { type: 'http'; name: string; url: string; headers: { name: string; value: string }[] }
+  | { name: string; command: string; args: string[]; env: { name: string; value: string }[] };
+
 export interface ArtifactContext {
   agentId: string;
   projectId?: string;
@@ -174,4 +182,9 @@ export interface RegisteredAgent {
    * mcp.json header placeholder), header values of other http servers, leftover secret values.
    */
   env: Record<string, string>;
+  /**
+   * The same servers for an ACP agent (Antigravity), sent over the agent's stdin in `session/new`:
+   * placeholders are filled in from `env`, so no secret is written to disk or put in the agent's env.
+   */
+  acpServers: AcpMcpServer[];
 }

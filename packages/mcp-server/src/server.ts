@@ -10,7 +10,7 @@ import { AGENT_START_LIMITS, AgentArtifactFileInput, cleanAgentTitle, ARTIFACT_L
 import { z } from 'zod';
 import { AGENT_SECRET_ENV, LAUNCHER_FILE, LAUNCHER_SOURCE, expandPlaceholders, placeholders } from './launcher.js';
 import { suggestRule, summarizeTool } from './rules.js';
-import type { AgentToolHandlers, McpServerEntry, OideMcpServerOptions, RegisteredAgent, RegisterOptions, StartAgentRequest } from './types.js';
+import type { AcpMcpServer, AgentToolHandlers, McpServerEntry, OideMcpServerOptions, RegisteredAgent, RegisterOptions, StartAgentRequest } from './types.js';
 
 /**
  * oIDE's own MCP server (Streamable HTTP on 127.0.0.1, random port). Each agent gets its own endpoint
@@ -390,7 +390,7 @@ export function noFilesYetMessage(meta: ArtifactMeta): string {
   return `An oIDE agent is still retrieving this artifact from ${link}; it has no files yet. Do not build from it: wait, or tell the user it is still being retrieved.`;
 }
 
-interface AgentEntry extends RegisteredAgent {
+interface AgentEntry extends Omit<RegisteredAgent, 'acpServers'> {
   handlers: AgentToolHandlers;
   projectId?: string;
 }
@@ -538,7 +538,7 @@ export class OideMcpServer {
     await writeFile(mcpConfigPath, `${JSON.stringify({ mcpServers: servers }, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
     const entry: AgentEntry = { agentId, url, secret, mcpConfigPath, env, handlers, ...(options.projectId ? { projectId: options.projectId } : {}) };
     this.agents.set(agentId, entry);
-    return { agentId, url, secret, mcpConfigPath, env };
+    return { agentId, url, secret, mcpConfigPath, env, acpServers: acpServers(servers, env) };
   }
 
   async unregisterAgent(agentId: string): Promise<void> {
@@ -999,6 +999,19 @@ export class OideMcpServer {
   }
 
   /**
+   * A permission request of an ACP agent (Antigravity's `session/request_permission`, ADR 0029): the
+   * same prompt, pending list, exact-id `answer`, per-agent cap and deny-on-quit as the Claude Code
+   * CLI's `permission_prompt`. `signal` aborts it (the turn was cancelled). An edited input from the UI
+   * cannot be passed back over ACP, so only allow or deny is returned.
+   */
+  async requestPermission(agentId: string, toolName: string, input: unknown, toolUseId?: string, signal?: AbortSignal): Promise<{ behavior: 'allow' } | { behavior: 'deny'; message: string }> {
+    const agent = this.agents.get(agentId);
+    if (!agent) return { behavior: 'deny', message: 'This agent is not registered with oIDE' };
+    const r = await this.ask(agent, toolName, input, toolUseId, signal);
+    return r.behavior === 'allow' ? { behavior: 'allow' } : { behavior: 'deny', message: r.message };
+  }
+
+  /**
    * Show the user a permission prompt for this agent and wait for the answer (the CLI's prompts
    * through permission_prompt, and oIDE's own for `agents_start`). Settled by `answer`, the timeout,
    * `unregisterAgent` or `close`.
@@ -1037,6 +1050,26 @@ export class OideMcpServer {
       }
     });
   }
+}
+
+/**
+ * The agent's servers in ACP `session/new` form (ADR 0029). The ACP agent receives them over stdin,
+ * so the `` placeholders (its own secret, header values, custom server secrets) are filled in
+ * here from the env the Claude Code CLI would have expanded them from. `oide` comes first.
+ */
+export function acpServers(servers: Record<string, McpServerEntry>, env: Record<string, string>): AcpMcpServer[] {
+  const fill = (s: string) => expandPlaceholders(s, env);
+  const pairs = (r: Record<string, string> | undefined) => Object.entries(r ?? {}).map(([name, value]) => ({ name, value: fill(value) }));
+  const order = Object.keys(servers).sort((a, b) => (a === 'oide' ? -1 : b === 'oide' ? 1 : 0));
+  const out: AcpMcpServer[] = [];
+  for (const name of order) {
+    const s = servers[name]!;
+    if ('command' in s) out.push({ name, command: s.command, args: (s.args ?? []).map(fill), env: pairs(s.env) });
+    // agy speaks Streamable HTTP only (its docs: the legacy HTTP+SSE transport is not supported).
+    else if (s.type === 'sse') continue;
+    else out.push({ type: 'http', name, url: s.url, headers: pairs(s.headers) });
+  }
+  return out;
 }
 
 const callKey = (agentId: string, id: string | number) => `${agentId}\u0000${typeof id}:${id}`;

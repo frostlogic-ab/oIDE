@@ -1,5 +1,6 @@
 import type {
   AgentEvent,
+  AgentProvider,
   AgentSpec,
   AgentSummary,
   CheckResult,
@@ -60,9 +61,17 @@ export type McpServerEntry =
   | { type: 'http' | 'sse'; url: string; headers?: Record<string, string> }
   | { type?: 'stdio'; command: string; args?: string[]; env?: Record<string, string> };
 
+/** An MCP server in ACP `session/new` form (structurally the same as packages/mcp-server's). */
+export type AcpMcpServer =
+  | { type: 'http'; name: string; url: string; headers: { name: string; value: string }[] }
+  | { name: string; command: string; args: string[]; env: { name: string; value: string }[] };
+
 export interface SettingsProvider {
   get(): Settings | Promise<Settings>;
+  /** The Claude Code CLI. */
   cli(): CliInfo | Promise<CliInfo>;
+  /** Another agent CLI (ADR 0029): the user's `agy` for Antigravity. Without it those agents cannot start. */
+  providerCli?(provider: Exclude<AgentProvider, 'claude'>): CliInfo | Promise<CliInfo>;
   /** Techniques available for this project, in Settings order (global then project). */
   techniques?(projectId: string): Technique[] | Promise<Technique[]>;
   project?(projectId: string): ProjectInfo | undefined | Promise<ProjectInfo | undefined>;
@@ -129,7 +138,12 @@ export interface PermissionBroker {
     handlers: AgentToolHandlers,
     extraServers?: Record<string, McpServerEntry>,
     options?: { projectId?: string; secretEnv?: Record<string, string> },
-  ): Promise<{ mcpConfigPath: string; env?: Record<string, string> }>;
+  ): Promise<{ mcpConfigPath: string; env?: Record<string, string>; acpServers?: AcpMcpServer[] }>;
+  /**
+   * An ACP agent's permission request (ADR 0029): the same prompt, pending list and exact-id answer as
+   * the Claude Code CLI's `permission_prompt` tool. Optional: without it ACP agents' requests are denied.
+   */
+  requestPermission?(agentId: string, toolName: string, input: unknown, toolUseId?: string, signal?: AbortSignal): Promise<{ behavior: 'allow' } | { behavior: 'deny'; message: string }>;
   /** Deny the agent's pending prompts and drop its endpoint. */
   unregisterAgent(agentId: string): Promise<void>;
   /** Resolve a pending prompt. Returns false unless `requestId` is exactly a pending id. */

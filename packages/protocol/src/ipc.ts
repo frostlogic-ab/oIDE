@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { AgentSpec, AgentStatus, AgentSummary, Effort, GitRef, Id, MessageAttachments, ModelSlot, PermissionAnswer, PermissionMode, UserMessage } from './agent.js';
+import { AgentProvider, AgentSpec, AgentStatus, AgentSummary, Effort, GitRef, Id, MessageAttachments, ModelSlot, PermissionAnswer, PermissionMode, UserMessage } from './agent.js';
 import { ArtifactFile, ArtifactFileContent, ArtifactKind, ArtifactMeta, ArtifactPath, ArtifactRepoState, ArtifactUse, ArtifactVersion, ARTIFACT_LIMITS, IMPORT_NEEDS_CONTENT } from './artifacts.js';
 import { BoardOps, KanbanBoard } from './board.js';
 import { AgentEvent } from './events.js';
@@ -130,6 +130,13 @@ export const Commands = {
   'cli.detect': cmd(Void, CliInfo),
   /** Starts `claude` in a pty for the sign-in dialog, which draws it (the size is the dialog's xterm). */
   'cli.openSignIn': cmd(z.object({ cols: z.number().int().optional(), rows: z.number().int().optional() }).optional(), z.object({ terminalId: Id })),
+  /**
+   * Any agent CLI (ADR 0029). `claude` answers like `cli.detect`; `antigravity` finds the user's `agy`,
+   * its version and `agy models`. `refresh` detects again instead of answering from the last detection.
+   */
+  'providers.detect': cmd(z.object({ provider: AgentProvider, refresh: z.boolean().optional() }), CliInfo),
+  /** A terminal running the CLI itself for its vendor's own sign-in (`claude`, or `agy`). oIDE never signs in for it. */
+  'providers.openSignIn': cmd(z.object({ provider: AgentProvider, cols: z.number().int().optional(), rows: z.number().int().optional() }), z.object({ terminalId: Id })),
 
   // Claude Code accounts (ADR 0021). Main makes the id and the config folder; no path crosses IPC.
   'accounts.add': cmd(z.object({ label: AccountLabel }), ClaudeAccount),
@@ -721,7 +728,8 @@ export const Commands = {
    */
   'dialog.pickArtifactFiles': cmd(z.object({ folder: z.boolean().default(false) }), z.array(z.string())),
   /** Native open-file dialog for Settings › Claude Code › CLI path. Only a path picked here skips the CLI path confirmation (SEC-29). */
-  'dialog.pickCli': cmd(Void, z.string().nullable()),
+  /** Pick an agent CLI binary (Settings › Agent CLIs). Unset provider = Claude Code. */
+  'dialog.pickCli': cmd(z.object({ provider: AgentProvider.optional() }).optional(), z.string().nullable()),
 
   // Web mode only (ADR 0025): the browser answers the dialogs main asks for, and lists server folders
   // for its folder/file browser. The desktop app does not register these (`not_implemented`).
@@ -748,6 +756,8 @@ export const Events = {
   'git.changed': z.object({ projectId: Id }),
   'settings.changed': Settings,
   'cli.changed': CliInfo,
+  /** Any agent CLI's detection changed (ADR 0029); provider is always set. */
+  'providers.cliChanged': CliInfo,
   'accounts.usage': z.array(AccountUsage),
   'terminal.data': z.object({ terminalId: Id, data: z.string() }),
   'terminal.exit': z.object({ terminalId: Id, code: z.number().nullable() }),

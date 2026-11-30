@@ -1,0 +1,204 @@
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import type { AgentSpec } from '@oide/protocol';
+import { allowListEnv, artifactContract, cliCommand, LaunchError, oideContract, shellSplit, type ExtensionToolRef, type LaunchContext, type LaunchPlan } from '../args.js';
+import { describeContext, textMessage } from '../messages.js';
+import type { AcpMcpServer } from '../ports.js';
+import { agyModeId } from './translate.js';
+
+/**
+ * buildAntigravityLaunch: AgentSpec + context → the user's own `agy acp` command line, env and what
+ * to send in `session/new` (ADR 0029). Every flag and field here was checked against agy 1.5.20
+ * (`agy acp --help`, recordings in tools/agy-fixtures).
+ */
+
+/** What an ACP launch adds to the plan. The driver sends it over stdin; nothing is written to disk. */
+export interface AcpLaunch {
+  /** `session/resume` this session (agy advertises `sessionCapabilities.resume`) instead of `session/new`. */
+  resumeSessionId?: string;
+  /** Servers for `session/new` / `session/resume`: oIDE's own first. */
+  mcpServers: AcpMcpServer[];
+  /** `session/set_model` after the session starts (an `agy models` slug); unset = agy's default. */
+  modelId?: string;
+  /** `session/set_mode` after the session starts; unset for Bypass (a launch flag) . */
+  modeId?: string;
+  /**
+   * The oIDE contract and system-prompt techniques, sent as `_meta.antigravity.systemPrompt.append`
+   * in `session/new` (agy advertises `_meta.antigravity.systemPrompt.append`; verified to apply).
+   */
+  systemPromptAppend: string;
+  /** Tools answered "allow" without a prompt: oIDE's own read-only tools, extension tools marked read-only. */
+  autoAllow: string[];
+  /** Tools answered "deny" without a prompt: extension tools that are off for this agent. */
+  autoDeny: string[];
+  /** Launched with `--dangerously-skip-permissions`: no prompts at all; leaving Bypass needs a relaunch. */
+  bypass: boolean;
+}
+
+/** Flags oIDE sets itself, or that would undo its control over the agent (SEC-27 for `agy acp`). */
+export const AGY_RESERVED_FLAGS: ReadonlySet<string> = new Set([
+  '--dangerously-skip-permissions',
+  '--process-per-session',
+  '--worker',
+  '--stdio',
+  '--login',
+  '--add-dir',
+  '--agent',
+  '--app-data-dir',
+  '--app_data_dir',
+  '--gemini-dir',
+  '--gemini_dir',
+  '--cli_dir_name',
+  '--ide-mcp-port',
+  '--ide_mcp_port',
+  '--cloud_code_endpoint',
+  '--use_stubby_auth',
+  '--override_user_agent_name',
+  '--include-default-customizations',
+  '--is_google3_workspace',
+  '--is_google_internal',
+]);
+
+/** Settings › Antigravity › Extra flags: only flags, never oIDE's own (a reserved flag drops its value too). */
+export function filterAgyFlags(raw: string, warnings: string[]): string[] {
+  let words: string[];
+  try {
+    words = shellSplit(raw);
+  } catch (e) {
+    warnings.push(`Ignored extra Antigravity flags: ${(e as Error).message}`);
+    return [];
+  }
+  const out: string[] = [];
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i]!;
+    const flag = (w.includes('=') ? w.slice(0, w.indexOf('=')) : w).toLowerCase();
+    const norm = flag.replace(/_/g, '-');
+    if (!w.startsWith('-')) {
+      // A bare word would become a subcommand or a prompt: only flags are passed.
+      warnings.push(`Ignored extra Antigravity argument ${w}: only flags can be added`);
+      continue;
+    }
+    if (AGY_RESERVED_FLAGS.has(flag) || AGY_RESERVED_FLAGS.has(norm) || [...AGY_RESERVED_FLAGS].some((r) => r.replace(/_/g, '-') === norm)) {
+      warnings.push(`Ignored extra Antigravity flag ${w.includes('=') ? w.slice(0, w.indexOf('=')) : w}: oIDE sets it itself`);
+      if (!w.includes('=') && words[i + 1] !== undefined && !words[i + 1]!.startsWith('-')) i++;
+      continue;
+    }
+    out.push(w);
+  }
+  return out;
+}
+
+/** oIDE's MCP tool names as agy names them: `mcp_<server>_<tool>` (recorded on agy 1.5.20). */
+export function agyMcpToolName(server: string, tool: string): string {
+  return `mcp_${server}_${tool}`;
+}
+
+/** oIDE's own tools that never need a prompt (the same set the Claude Code CLI gets in --allowedTools). */
+const OIDE_AUTO_ALLOW = ['submit_for_review', 'set_title', 'artifacts_list', 'artifacts_read', 'board_read', 'agents_list', 'agents_start'].map((t) => agyMcpToolName('oide', t));
+
+/**
+ * The oIDE contract for an Antigravity agent: the Claude Code contract with agy's tool names
+ * (`mcp_oide_submit_for_review`), without Claude Code's ToolSearch hint.
+ */
+export function agyContract(text: string): string {
+  return text.replace(/mcp__oide__/g, 'mcp_oide_').replace(/ If the tool is deferred, load it with ToolSearch first\./g, '');
+}
+
+/** Files in a worktree that make `agy` run commands or load servers on its own (workspace hooks and MCP config). */
+export const AGY_WORKSPACE_EXEC_FILES = [join('.agents', 'hooks.json'), join('.agents', 'mcp_config.json')] as const;
+
+export function buildAntigravityLaunch(spec: AgentSpec, ctx: LaunchContext & { acpServers?: AcpMcpServer[] }): LaunchPlan & { acp: AcpLaunch } {
+  const warnings: string[] = [];
+  const { cli, settings } = ctx;
+  const ag = settings.antigravity;
+  if (spec.customModel) throw new LaunchError('Antigravity agents cannot use a custom model.');
+  if (spec.accountId) throw new LaunchError('Antigravity agents run on the Antigravity sign-in, not on a Claude Code account.');
+  if (spec.strategy.kind !== 'single') throw new LaunchError('Antigravity agents use one model (no subagent or routed strategies).');
+  // agy edits files with its own tools and does not ask oIDE first (recorded on 1.5.20), so oIDE could
+  // not keep it from changing the project's .oide/ or .claude/ files: it works in a worktree, where
+  // every change is reviewed before it is merged.
+  if (spec.workIn === 'project-folder') throw new LaunchError('Antigravity agents work in a worktree, never in the project folder.');
+  const bypass = spec.mode === 'bypassPermissions';
+  if (bypass && !ag.allowBypass) throw new LaunchError('Bypass mode is off in Settings › Antigravity › Allow Bypass permissions');
+  // SEC-02 for agy: it loads a workspace's .agents/hooks.json and .agents/mcp_config.json by itself and
+  // has no flag to skip them, so an untrusted project that ships them cannot run Antigravity agents.
+  if (ctx.trusted === false) {
+    const found = AGY_WORKSPACE_EXEC_FILES.filter((f) => existsSync(join(ctx.cwd, f)));
+    if (found.length) throw new LaunchError(`This project is not trusted and contains ${found.join(' and ')}, which Antigravity would run on its own. Trust the project in Settings › Projects, or remove the file.`);
+  }
+
+  const base = cliCommand(cli.path ?? 'agy');
+  const args = [...base.args, 'acp'];
+  if (bypass) args.push('--dangerously-skip-permissions');
+  args.push(...filterAgyFlags(ag.extraFlags ?? '', warnings));
+
+  // The contract and system-prompt techniques (agy's systemPrompt.append extension).
+  const picked = (ctx.techniques ?? []).filter((t) => spec.techniques.includes(t.id));
+  const agentName = ctx.agentName ?? spec.title;
+  const startAgents = ctx.startAgents ?? (settings.agents.agentsCanStartAgents !== false && !spec.startedBy);
+  const contract = spec.artifactId
+    ? artifactContract({ agentName, agentId: ctx.agentId, cwd: ctx.cwd, artifactId: spec.artifactId, routed: false, startAgents, ...(ctx.resolveArtifact?.(spec.artifactId)?.kind ? { kind: ctx.resolveArtifact(spec.artifactId)!.kind! } : {}) })
+    : oideContract({ agentName, agentId: ctx.agentId, cwd: ctx.cwd, ...(ctx.branch ? { branch: ctx.branch } : {}), ...(ctx.baseRef ? { baseRef: ctx.baseRef } : {}), routed: false, startAgents, ...(spec.autoTitle ? { autoTitle: true } : {}) });
+  const systemPromptAppend = [agyContract(contract), ...picked.filter((t) => t.placement === 'system-prompt').map((t) => t.text.trim())].filter(Boolean).join('\n\n');
+
+  // Tools answered without a prompt. Project and Settings "Always" rules are matched by the supervisor.
+  const ext = ctx.extensionTools ?? [];
+  const toolName = (t: ExtensionToolRef) => agyMcpToolName(t.server, t.tool);
+  const autoAllow = [...OIDE_AUTO_ALLOW, ...ext.filter((t) => t.enabled && t.risk === 'read').map(toolName)];
+  const autoDeny = ext.filter((t) => !t.enabled).map(toolName);
+  const askRules = [...ext.filter((t) => t.risk === 'ask').map(toolName), ...(ctx.projectRules?.ask ?? [])];
+
+  // Env: the shared allow-list plus Google's own sign-in alternatives (API key, ADC), never logged.
+  // CLAUDE_CONFIG_DIR and Anthropic variables are never passed to agy.
+  const env = allowListEnv(ctx.baseEnv ?? process.env);
+  delete env.CLAUDE_CONFIG_DIR;
+  const source = ctx.baseEnv ?? process.env;
+  for (const k of AGY_ENV_ALLOW_LIST) if (source[k] !== undefined) env[k] = source[k]!;
+  for (const [k, v] of Object.entries(ctx.extraEnv ?? {})) if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(k) && !/^(CLAUDE_|ANTHROPIC_)/i.test(k)) env[k] = v;
+  env.OIDE_AGENT_ID = ctx.agentId;
+  // SEC-01: agy's own spawns never pick a program from the worktree.
+  if ((ctx.platform ?? process.platform) === 'win32') env.NoDefaultCurrentDirectoryInExePath = '1';
+
+  // First prompt: goal, then first-message techniques, then context chips (none on resume).
+  let firstMessage: LaunchPlan['firstMessage'] = null;
+  if (!ctx.resume) {
+    const parts = [spec.goal.trim(), ...picked.filter((t) => t.placement === 'first-message').map((t) => t.text.trim())];
+    const context = describeContext(spec.context, ctx.resolveArtifact);
+    if (context) parts.push(context);
+    firstMessage = textMessage(parts.filter(Boolean).join('\n\n'), ctx.firstAttachments ?? spec.attachments);
+  }
+
+  const model = spec.strategy.lead.model;
+  const modeId = bypass ? undefined : agyModeId(spec.mode);
+  return {
+    command: base.command,
+    args,
+    env,
+    firstMessage,
+    appendSystemPrompt: systemPromptAppend,
+    model,
+    mode: bypass ? 'bypassPermissions' : (modeId ?? 'default'),
+    askRules,
+    warnings,
+    acp: {
+      ...(ctx.resume ? { resumeSessionId: ctx.sessionId } : {}),
+      mcpServers: ctx.acpServers ?? [],
+      // `default` is oIDE's stand-in for "agy's own default model".
+      ...(model && model !== AGY_DEFAULT_MODEL ? { modelId: model } : {}),
+      ...(modeId ? { modeId } : {}),
+      systemPromptAppend,
+      autoAllow,
+      autoDeny,
+      bypass,
+    },
+  };
+}
+
+/** The model of an Antigravity agent that uses whatever agy picks (no `session/set_model`). */
+export const AGY_DEFAULT_MODEL = 'default';
+
+/**
+ * Google's documented ways to run agy without the keyring sign-in (agy docs: install, ACP auth
+ * methods `gemini-api-key` and `agent-platform`). Passed through when the user set them; never logged.
+ */
+export const AGY_ENV_ALLOW_LIST: readonly string[] = ['GEMINI_API_KEY', 'GOOGLE_CLOUD_PROJECT', 'GOOGLE_CLOUD_LOCATION', 'GOOGLE_GENAI_USE_VERTEXAI', 'GOOGLE_APPLICATION_CREDENTIALS', 'AGY_ADC_AUTH'];

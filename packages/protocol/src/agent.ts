@@ -24,6 +24,25 @@ export const PERMISSION_MODE_LABELS: Record<PermissionMode, string> = {
   bypassPermissions: 'Bypass',
 };
 
+/**
+ * The agent CLI an agent runs on (ADR 0029, wiki agent-providers.md): the user's own `claude`
+ * (stream-json) or the user's own Antigravity `agy` (Agent Client Protocol). Codex and Cursor can
+ * join through ACP later.
+ */
+export const AgentProvider = z.enum(['claude', 'antigravity']);
+export type AgentProvider = z.infer<typeof AgentProvider>;
+export const AGENT_PROVIDERS: readonly AgentProvider[] = AgentProvider.options;
+
+export const AGENT_PROVIDER_LABELS: Record<AgentProvider, string> = {
+  claude: 'Claude Code',
+  antigravity: 'Antigravity',
+};
+
+/** The provider of a spec or summary; agents saved before providers existed are Claude Code agents. */
+export function providerOf(x: { provider?: AgentProvider | undefined } | undefined): AgentProvider {
+  return x?.provider ?? 'claude';
+}
+
 export const Effort = z.enum(['low', 'medium', 'high', 'xhigh', 'max']);
 export type Effort = z.infer<typeof Effort>;
 
@@ -120,6 +139,12 @@ export type CustomModelRef = z.infer<typeof CustomModelRef>;
 
 /** Everything Spawn collects. The supervisor turns this into flags, env and the first message. */
 export const AgentSpec = z.object({
+  /**
+   * The agent CLI it runs on. Unset = Claude Code (specs saved before providers existed). Fixed for
+   * the agent's life: its session lives in that CLI. Antigravity agents use `strategy: single` with an
+   * `agy` model slug, and never set `accountId` or `customModel`.
+   */
+  provider: AgentProvider.optional(),
   projectId: Id,
   title: z.string().min(1).max(200),
   /**
@@ -439,6 +464,8 @@ export const AgentSummary = z.object({
   status: AgentStatus,
   mode: PermissionMode,
   model: z.string(),
+  /** The agent CLI it runs on (from its spec). Unset = Claude Code. */
+  provider: AgentProvider.optional(),
   sessionId: z.string().optional(),
   branch: z.string().optional(),
   worktreePath: z.string().optional(),

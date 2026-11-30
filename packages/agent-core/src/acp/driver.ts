@@ -1,0 +1,420 @@
+import { spawn, type ChildProcess } from 'node:child_process';
+import { AgentEvent, type AgentEventDraft, type AgentSpec, type PermissionMode, type UserMessage } from '@oide/protocol';
+import { resolveSpawn } from '../cli.js';
+import { ControlError, killTree, LineSplitter, type AgentDriver, type AgentHandle, type DriverStartOptions, type ExitInfo } from '../driver.js';
+import { toStreamJson, type StreamJsonUserMessage } from '../messages.js';
+import { JsonRpcClosedError, JsonRpcPeer, JsonRpcRequestError, type IncomingRequest } from './jsonrpc.js';
+import type { AcpLaunch } from './launch.js';
+import { AcpInitializeResult, AcpPromptResult, AcpRequestPermission, AcpSessionResult, type AcpInitializeResult as InitResult } from './schemas.js';
+import { AcpTranslator, acpToolInput, acpToolName, agyModeId, oideModeOf } from './translate.js';
+
+/**
+ * The Agent Client Protocol driver (ADR 0029): the user's own `agy acp` process, one session per
+ * agent, JSON-RPC over stdio. oIDE is the ACP client: it sends prompts, answers the agent's
+ * `session/request_permission` through the same prompts Claude Code agents use, and normalizes
+ * `session/update` notifications into oIDE events. Verified against agy 1.5.20 (tools/agy-fixtures).
+ */
+
+/** ACP prompt content blocks (text, and images: agy advertises `promptCapabilities.image`). */
+type AcpPromptBlock = { type: 'text'; text: string } | { type: 'image'; mimeType: string; data: string };
+
+export function toAcpPrompt(msg: StreamJsonUserMessage): AcpPromptBlock[] {
+  const c = msg.message.content;
+  if (typeof c === 'string') return [{ type: 'text', text: c }];
+  return c.map((b) => (b.type === 'text' ? { type: 'text' as const, text: b.text } : { type: 'image' as const, mimeType: b.source.media_type, data: b.source.data }));
+}
+
+/** Errors of a turn: the agent CLI's sign-in is missing, or the plan's quota ran out. */
+const AUTH = /authenticat|sign[ -]?in|log ?in|credential|unauthori[sz]ed|\b401\b/i;
+const RATE = /RESOURCE_EXHAUSTED|\b429\b|quota|rate.?limit|too many requests/i;
+
+/** -32000 is ACP's "Authentication required" (agentclientprotocol.com, agy docs). */
+export function classifyAcpError(err: JsonRpcRequestError): 'auth' | 'rate-limit' | 'other' {
+  if (err.code === -32000 || AUTH.test(err.message)) return 'auth';
+  if (RATE.test(err.message)) return 'rate-limit';
+  return 'other';
+}
+
+const INIT_TIMEOUT_MS = 60_000;
+const SESSION_TIMEOUT_MS = 120_000;
+const CONTROL_TIMEOUT_MS = 30_000;
+
+class AcpAgentHandle implements AgentHandle {
+  readonly id: string;
+  sessionId: string;
+  readonly exited: Promise<ExitInfo>;
+  readonly events: AsyncIterable<AgentEvent>;
+  private readonly queue: AgentEvent[] = [];
+  private readonly waiters: Array<(r: IteratorResult<AgentEvent>) => void> = [];
+  private ended = false;
+  private resolveExit!: (e: ExitInfo) => void;
+  private readonly child: ChildProcess;
+  private readonly peer: JsonRpcPeer;
+  private readonly translator: AcpTranslator;
+  private readonly stdoutBuf = new LineSplitter();
+  private readonly stderrBuf = new LineSplitter();
+  private readonly stderrLines: string[] = [];
+  private isAlive = true;
+  private ownSeq = 0;
+  private ready = false;
+  private session?: string;
+  private initInfo?: { model: string; mode: PermissionMode; cliVersion?: string; slashCommands?: string[] };
+  /** Prompts waiting for the running turn to end (ACP runs one prompt at a time). */
+  private readonly prompts: AcpPromptBlock[][] = [];
+  private turnRunning = false;
+  private cancelled = false;
+  private readonly permissionAborts = new Set<AbortController>();
+  private readonly launch: AcpLaunch;
+
+  constructor(
+    private readonly opts: DriverStartOptions,
+    private readonly platform: NodeJS.Platform,
+  ) {
+    this.id = opts.agentId;
+    this.sessionId = opts.sessionId;
+    if (!opts.launch.acp) throw new Error('AcpDriver needs an ACP launch plan (buildAntigravityLaunch)');
+    this.launch = opts.launch.acp;
+    this.exited = new Promise((r) => (this.resolveExit = r));
+    this.events = { [Symbol.asyncIterator]: () => ({ next: () => this.next() }) };
+    this.translator = new AcpTranslator(opts.log);
+    this.translator.onCommands = (names) => {
+      if (!this.initInfo) return;
+      this.initInfo.slashCommands = names;
+      this.emitInit();
+    };
+    this.peer = new JsonRpcPeer({
+      write: (line) => this.write(line),
+      onRequest: (req) => this.onRequest(req),
+      onNotification: (method, params) => this.onNotification(method, params),
+      ...(opts.log ? { log: opts.log } : {}),
+    });
+    const target = resolveSpawn(opts.launch.command, opts.launch.args, platform);
+    this.child = spawn(target.file, target.args, {
+      cwd: opts.cwd,
+      env: opts.launch.env,
+      stdio: ['pipe', 'pipe', 'pipe'],
+      windowsHide: true,
+      detached: platform !== 'win32',
+      ...(target.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
+    });
+    this.child.stdout!.setEncoding('utf8');
+    this.child.stderr!.setEncoding('utf8');
+    this.child.stdout!.on('data', (d: string) => this.stdoutBuf.push(d, (l) => this.onLine(l)));
+    this.child.stderr!.on('data', (d: string) => this.stderrBuf.push(d, (l) => this.pushStderr(l)));
+    this.child.stdin!.on('error', (err) => opts.log?.('agent stdin error', err.message));
+    this.child.on('error', (err) => {
+      this.emit({ type: 'error', message: `Could not start the Antigravity CLI: ${err.message}`, code: 'spawn' });
+      this.finish({ code: null, signal: null });
+    });
+    this.child.on('close', (code, signal) => {
+      this.stdoutBuf.end((l) => this.onLine(l));
+      this.stderrBuf.end((l) => this.pushStderr(l));
+      this.finish({ code, signal: signal ?? null });
+    });
+  }
+
+  // ------------------------------------------------------------ events queue
+
+  private next(): Promise<IteratorResult<AgentEvent>> {
+    const item = this.queue.shift();
+    if (item) return Promise.resolve({ value: item, done: false });
+    if (this.ended) return Promise.resolve({ value: undefined as never, done: true });
+    return new Promise((resolve) => this.waiters.push(resolve));
+  }
+
+  private emit(draft: AgentEventDraft, raw?: string): void {
+    if (this.ended) return;
+    const candidate = { ...draft, agentId: this.id, seq: this.opts.nextSeq ? this.opts.nextSeq() : this.ownSeq++, ts: Date.now() };
+    const parsed = AgentEvent.safeParse(candidate);
+    if (!parsed.success) {
+      this.opts.log?.('dropping invalid normalized event', parsed.error.message);
+      return;
+    }
+    void raw;
+    if (parsed.data.type === 'init' && parsed.data.sessionId) this.sessionId = parsed.data.sessionId;
+    const w = this.waiters.shift();
+    if (w) w({ value: parsed.data, done: false });
+    else this.queue.push(parsed.data);
+  }
+
+  private emitAll(drafts: AgentEventDraft[]): void {
+    for (const d of drafts) this.emit(d);
+  }
+
+  private finish(info: ExitInfo): void {
+    if (!this.isAlive) return;
+    this.isAlive = false;
+    this.peer.close();
+    for (const ac of this.permissionAborts) ac.abort();
+    this.permissionAborts.clear();
+    this.emitAll(this.translator.flush());
+    this.emit({ type: 'exit', code: info.code, signal: info.signal });
+    this.ended = true;
+    for (const w of this.waiters.splice(0)) w({ value: undefined as never, done: true });
+    this.resolveExit(info);
+  }
+
+  // ------------------------------------------------------------ io
+
+  get pid(): number | undefined {
+    return this.child.pid;
+  }
+  get alive(): boolean {
+    return this.isAlive;
+  }
+  stderrTail(): string[] {
+    return [...this.stderrLines];
+  }
+
+  private write(line: string): boolean {
+    const stdin = this.child.stdin;
+    if (!this.isAlive || !stdin || stdin.destroyed || stdin.writableEnded) return false;
+    stdin.write(`${line}\n`);
+    return true;
+  }
+
+  private onLine(line: string): void {
+    const trimmed = line.trim();
+    if (!trimmed) return;
+    this.opts.onRawLine?.(trimmed);
+    this.peer.handleLine(trimmed);
+  }
+
+  private pushStderr(line: string): void {
+    const text = line.replace(/\r$/, '').slice(0, 4000);
+    if (!text.trim()) return;
+    this.stderrLines.push(text);
+    if (this.stderrLines.length > 50) this.stderrLines.shift();
+    this.emit({ type: 'stderr', text });
+  }
+
+  private onNotification(method: string, params: unknown): void {
+    if (method === 'session/update') {
+      this.emitAll(this.translator.update(params));
+      return;
+    }
+    this.opts.log?.(`acp: ignoring notification ${method}`);
+  }
+
+  private async onRequest(req: IncomingRequest): Promise<unknown> {
+    if (req.method === 'session/request_permission') return this.onPermission(req.params);
+    // oIDE advertises no fs or terminal capability, so the agent uses its own tools for both.
+    throw new JsonRpcRequestError(req.method, { code: -32601, message: `oIDE does not handle ${req.method}` });
+  }
+
+  // ------------------------------------------------------------ session
+
+  /** initialize → session/new (or session/resume) → model and mode → init event → queued prompts. */
+  async boot(): Promise<void> {
+    let init: InitResult;
+    try {
+      const raw = await this.peer.request('initialize', { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false }, clientInfo: { name: 'oide', version: '1' } }, INIT_TIMEOUT_MS);
+      const parsed = AcpInitializeResult.safeParse(raw);
+      if (!parsed.success) throw new Error('The Antigravity CLI answered initialize with an unexpected message');
+      init = parsed.data;
+      const session = await this.openSession(init);
+      this.session = session.id;
+      const cur = session.result;
+      if (this.launch.modelId && cur.models?.currentModelId !== this.launch.modelId) {
+        await this.peer.request('session/set_model', { sessionId: session.id, modelId: this.launch.modelId }, CONTROL_TIMEOUT_MS);
+      }
+      if (this.launch.modeId && cur.modes?.currentModeId !== this.launch.modeId) {
+        await this.peer.request('session/set_mode', { sessionId: session.id, modeId: this.launch.modeId }, CONTROL_TIMEOUT_MS);
+      }
+      this.initInfo = {
+        model: this.launch.modelId ?? cur.models?.currentModelId ?? this.opts.launch.model,
+        mode: this.launch.bypass ? 'bypassPermissions' : (oideModeOf(this.launch.modeId ?? cur.modes?.currentModeId) ?? 'default'),
+        ...(init.agentInfo?.version ? { cliVersion: init.agentInfo.version } : {}),
+      };
+      this.ready = true;
+      this.emitInit();
+      void this.pump();
+    } catch (err) {
+      if (!this.isAlive) return;
+      this.failTurnStart(err, 'Could not start the Antigravity session');
+      // Nothing can run without a session: end the process so the agent shows the error.
+      void this.dispose();
+    }
+  }
+
+  private async openSession(init: InitResult): Promise<{ id: string; result: AcpSessionResult }> {
+    const meta = this.launch.systemPromptAppend ? { _meta: { antigravity: { systemPrompt: { append: this.launch.systemPromptAppend } } } } : {};
+    const caps = init.agentCapabilities;
+    const resumeId = this.launch.resumeSessionId;
+    if (resumeId) {
+      const method = caps?.sessionCapabilities?.resume !== undefined ? 'session/resume' : caps?.loadSession ? 'session/load' : undefined;
+      if (method) {
+        try {
+          const raw = await this.peer.request(method, { sessionId: resumeId, cwd: this.opts.cwd, mcpServers: this.launch.mcpServers, ...meta }, SESSION_TIMEOUT_MS);
+          return { id: resumeId, result: AcpSessionResult.parse(raw ?? {}) };
+        } catch (err) {
+          if (err instanceof JsonRpcClosedError) throw err;
+          this.opts.log?.('acp: resuming the session failed; starting a new one', (err as Error).message);
+        }
+      }
+      this.emit({ type: 'stderr', text: '[oide] The Antigravity session could not be resumed, so a new session started. It does not remember the earlier conversation.' });
+    }
+    const raw = await this.peer.request('session/new', { cwd: this.opts.cwd, mcpServers: this.launch.mcpServers, ...meta }, SESSION_TIMEOUT_MS);
+    const result = AcpSessionResult.parse(raw ?? {});
+    if (!result.sessionId) throw new Error('The Antigravity CLI did not return a session id');
+    return { id: result.sessionId, result };
+  }
+
+  private emitInit(): void {
+    if (!this.session || !this.initInfo) return;
+    this.emit({
+      type: 'init',
+      sessionId: this.session,
+      model: this.initInfo.model,
+      cwd: this.opts.cwd,
+      tools: [],
+      mcpServers: this.launch.mcpServers.map((s) => ({ name: s.name, status: 'configured' })),
+      permissionMode: this.initInfo.mode,
+      ...(this.initInfo.cliVersion ? { cliVersion: this.initInfo.cliVersion } : {}),
+      ...(this.initInfo.slashCommands ? { slashCommands: this.initInfo.slashCommands } : {}),
+    });
+  }
+
+  /** A failed request before or during a turn: auth, rate limit or another error, shown on the tile. */
+  private failTurnStart(err: unknown, prefix: string): void {
+    if (err instanceof JsonRpcClosedError) return;
+    const message = (err as Error)?.message ?? String(err);
+    if (err instanceof JsonRpcRequestError) {
+      const kind = classifyAcpError(err);
+      if (kind === 'auth') {
+        this.emit({ type: 'error', message: `The Antigravity CLI is not signed in: ${message}. Sign in from Settings › Antigravity.`, code: 'auth' });
+        return;
+      }
+      if (kind === 'rate-limit') {
+        // Never retried by oIDE: the user resumes the agent once the quota is back.
+        this.emit({ type: 'rate-limit', message: `Antigravity quota reached: ${message}` });
+        return;
+      }
+    }
+    this.emit({ type: 'error', message: `${prefix}: ${message}`, code: 'api_error' });
+  }
+
+  // ------------------------------------------------------------ prompts
+
+  sendRaw(msg: StreamJsonUserMessage): void {
+    if (!this.isAlive) {
+      this.emit({ type: 'error', message: 'The agent process is not running; message not delivered', code: 'protocol' });
+      return;
+    }
+    this.prompts.push(toAcpPrompt(msg));
+    void this.pump();
+  }
+
+  send(msg: UserMessage): void {
+    this.sendRaw(toStreamJson(msg, this.opts.resolveArtifact));
+  }
+
+  private async pump(): Promise<void> {
+    if (!this.ready || this.turnRunning || !this.isAlive) return;
+    const prompt = this.prompts.shift();
+    if (!prompt) return;
+    this.turnRunning = true;
+    this.cancelled = false;
+    this.translator.beginTurn();
+    try {
+      const raw = await this.peer.request('session/prompt', { sessionId: this.session, prompt });
+      const r = AcpPromptResult.safeParse(raw);
+      this.emitAll(this.translator.endTurn(r.success ? r.data : { stopReason: 'end_turn' }));
+    } catch (err) {
+      if (err instanceof JsonRpcClosedError) return;
+      this.emitAll(this.translator.flush());
+      this.failTurnStart(err, 'The Antigravity turn failed');
+      this.emit({ type: 'result', subtype: 'error', isError: true, text: (err as Error).message });
+    } finally {
+      this.turnRunning = false;
+    }
+    void this.pump();
+  }
+
+  // ------------------------------------------------------------ permissions
+
+  private async onPermission(params: unknown): Promise<unknown> {
+    const parsed = AcpRequestPermission.safeParse(params);
+    if (!parsed.success) throw new JsonRpcRequestError('session/request_permission', { code: -32602, message: 'Malformed permission request' });
+    const { toolCall, options } = parsed.data;
+    const pick = (...kinds: string[]) => kinds.map((k) => options.find((o) => o.kind === k)).find(Boolean);
+    const allow = pick('allow_once', 'allow_always');
+    const reject = pick('reject_once', 'reject_always');
+    const selected = (o: { optionId: string } | undefined) => (o ? { outcome: { outcome: 'selected', optionId: o.optionId } } : { outcome: { outcome: 'cancelled' } });
+    const name = acpToolName(toolCall);
+    const input = acpToolInput(toolCall);
+    if (this.launch.autoDeny.includes(name)) return selected(reject);
+    if (this.launch.autoAllow.includes(name)) return selected(allow);
+    if (this.cancelled || !this.opts.requestPermission) return this.cancelled ? { outcome: { outcome: 'cancelled' } } : selected(reject);
+    // Text the agent wrote before it asked shows above the prompt.
+    this.emitAll(this.translator.flush());
+    const ac = new AbortController();
+    this.permissionAborts.add(ac);
+    try {
+      const answer = await this.opts.requestPermission(name, input, toolCall.toolCallId, ac.signal);
+      if (ac.signal.aborted || this.cancelled) return { outcome: { outcome: 'cancelled' } };
+      return selected(answer.behavior === 'allow' ? allow : reject);
+    } finally {
+      this.permissionAborts.delete(ac);
+    }
+  }
+
+  // ------------------------------------------------------------ controls
+
+  /** `session/cancel`: the turn ends with stopReason `cancelled`; open prompts are answered `cancelled`. */
+  async interrupt(): Promise<void> {
+    if (!this.isAlive || !this.session) return;
+    if (!this.turnRunning) return;
+    this.cancelled = true;
+    this.peer.notify('session/cancel', { sessionId: this.session });
+    for (const ac of this.permissionAborts) ac.abort();
+  }
+
+  async setMode(mode: PermissionMode): Promise<void> {
+    // Bypass is agy's --dangerously-skip-permissions, a launch flag: going in or out needs a new process.
+    if (mode === 'bypassPermissions' || this.launch.bypass) throw new ControlError('Antigravity switches Bypass only when it starts');
+    const modeId = agyModeId(mode);
+    if (!modeId) throw new ControlError(`Antigravity has no ${mode} mode`);
+    if (!this.session) throw new ControlError('The Antigravity session has not started yet');
+    await this.peer.request('session/set_mode', { sessionId: this.session, modeId }, CONTROL_TIMEOUT_MS);
+    this.launch.modeId = modeId;
+  }
+
+  /** `session/set_model` (agy takes an `agy models` slug, which carries the thinking level). */
+  async setModel(model: string): Promise<void> {
+    if (!this.session) throw new ControlError('The Antigravity session has not started yet');
+    await this.peer.request('session/set_model', { sessionId: this.session, modelId: model }, CONTROL_TIMEOUT_MS);
+    this.launch.modelId = model;
+    if (this.initInfo) this.initInfo.model = model;
+  }
+
+  async dispose(): Promise<void> {
+    if (!this.isAlive) return;
+    for (const ac of this.permissionAborts) ac.abort();
+    try {
+      this.child.stdin?.end();
+    } catch {
+      /* already closed */
+    }
+    const grace = this.opts.disposeGraceMs ?? 3000;
+    const timedOut = await Promise.race([this.exited.then(() => false), new Promise<boolean>((r) => setTimeout(() => r(true), grace).unref())]);
+    if (timedOut && this.isAlive) {
+      killTree(this.child, this.platform);
+      await Promise.race([this.exited, new Promise((r) => setTimeout(r, 5000).unref())]);
+    }
+  }
+}
+
+/** The driver for Antigravity's `agy acp` (and, later, other ACP agents: Codex, Cursor). */
+export class AcpDriver implements AgentDriver {
+  constructor(private readonly defaults: { platform?: NodeJS.Platform; log?: (m: string, d?: unknown) => void } = {}) {}
+
+  async start(_spec: AgentSpec, options?: DriverStartOptions): Promise<AgentHandle> {
+    if (!options) throw new Error('AcpDriver.start needs DriverStartOptions (build them with buildAntigravityLaunch)');
+    const opts = { ...options, ...(options.log || !this.defaults.log ? {} : { log: this.defaults.log }) };
+    const handle = new AcpAgentHandle(opts, options.platform ?? this.defaults.platform ?? process.platform);
+    if (options.launch.firstMessage) handle.sendRaw(options.launch.firstMessage);
+    void handle.boot();
+    return handle;
+  }
+}

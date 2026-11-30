@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { ArchiveReason, Effort, PermissionMode, WorkIn } from './agent.js';
+import { AgentProvider, ArchiveReason, Effort, PermissionMode, WorkIn } from './agent.js';
 import { ArtifactKind } from './artifacts.js';
 import { ScriptRunner } from './scripts.js';
 import { UpdateChannel, UpdateInstallTrigger } from './updates.js';
@@ -106,13 +106,13 @@ export function appVersionValue(v: string | undefined | null): string {
 
 // ------------------------------------------------------------------------------- enum helpers
 
-export const MODEL_FAMILY_VALUES = ['opus', 'sonnet', 'haiku', 'fable', 'custom', 'other'] as const;
+export const MODEL_FAMILY_VALUES = ['opus', 'sonnet', 'haiku', 'fable', 'gemini', 'custom', 'other'] as const;
 export const ModelFamilyValue = z.enum(MODEL_FAMILY_VALUES);
 export type ModelFamilyValue = z.infer<typeof ModelFamilyValue>;
-/** `opus`, `claude-opus-5-5`, `claude-opus-5-5[1m]` → `opus`. Never the raw id of a custom model. */
+/** `opus`, `claude-opus-5-5`, `claude-opus-5-5[1m]` → `opus`; Antigravity's `gemini-…` slugs → `gemini`. Never the raw id of a custom model. */
 export function modelFamilyOf(model: string | undefined, custom = false): ModelFamilyValue {
   if (custom) return 'custom';
-  const m = /(opus|sonnet|haiku|fable)/i.exec(model ?? '');
+  const m = /(opus|sonnet|haiku|fable|gemini)/i.exec(model ?? '');
   return m ? (m[1]!.toLowerCase() as ModelFamilyValue) : 'other';
 }
 
@@ -134,7 +134,14 @@ export const ToolCategory = z.enum(TOOL_CATEGORIES);
 export type ToolCategory = z.infer<typeof ToolCategory>;
 export function toolCategoryOf(toolName: string | undefined): ToolCategory {
   const t = toolName ?? '';
-  if (t.startsWith('mcp__')) return 'mcp';
+  // Claude Code names MCP tools `mcp__server__tool`; Antigravity `mcp_server_tool` (recorded on agy 1.5.20).
+  if (t.startsWith('mcp_')) return 'mcp';
+  // Antigravity's own tools (recorded on agy 1.5.20).
+  if (t === 'run_command') return 'Bash';
+  if (t === 'edit_file') return 'Edit';
+  if (t === 'write_file') return 'Write';
+  if (t === 'read_file') return 'Read';
+  if (t === 'update_steps') return 'Plan';
   if (t === 'Bash' || t === 'BashOutput' || t === 'KillShell' || t === 'KillBash') return 'Bash';
   if (t === 'Edit' || t === 'MultiEdit') return 'Edit';
   if (t === 'Write') return 'Write';
@@ -219,6 +226,12 @@ export const TELEMETRY_SETTING_KEYS = [
   'claude.defaultMode',
   'claude.allowBypass',
   'claude.extraFlags',
+  'antigravity.cliPath',
+  'antigravity.defaultMode',
+  'antigravity.allowBypass',
+  'antigravity.extraFlags',
+  'antigravity.defaultModel',
+  'spawn.defaultProvider',
   'models.defaultPresetId',
   'models.defaultEffort',
   'models.versions',
@@ -276,6 +289,7 @@ export const CliEventType = z.string().regex(/^[a-z][a-z0-9_]{0,39}(?:\/[a-z][a-
 export const SETTINGS_SECTION_IDS = [
   'cli',
   'models',
+  'antigravity',
   'agents',
   'tech',
   'perms',
@@ -346,6 +360,9 @@ export const TELEMETRY_EVENTS = {
       shell_path: ShellPathOutcome,
       /** Startup used the PATH saved at an earlier start (the shell had not answered in time, or failed). */
       shell_path_saved: z.boolean(),
+      /** The Antigravity CLI (`agy`) was found, and its version (ADR 0029). */
+      agy_found: z.boolean().optional(),
+      agy_version: CliVersionBucket.optional(),
       projects: CountBucket,
       agents: CountBucket,
     }),
@@ -399,6 +416,8 @@ export const TELEMETRY_EVENTS = {
       auto_title: z.boolean().optional(),
       /** Runs on an extra Claude Code account, not the CLI's default config (ADR 0021). */
       other_account: z.boolean().optional(),
+      /** The agent CLI it runs on (ADR 0029). Unset on events from versions before providers. */
+      provider: AgentProvider.optional(),
     }),
   }),
   agent_started_by_agent: def({

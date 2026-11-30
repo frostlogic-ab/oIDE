@@ -1,6 +1,9 @@
 import {
+  AGENT_PROVIDER_LABELS,
   PermissionMode,
   TodoItem,
+  providerOf,
+  type AgentProvider,
   baseModelId,
   contextWindowFor,
   type AgentEvent,
@@ -81,8 +84,23 @@ export function relPath(p: string, cwd?: string): string {
 export function describeToolUse(name: string, input: unknown, cwd?: string): string {
   const i = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>;
   const s = (k: string) => (typeof i[k] === 'string' ? (i[k] as string) : undefined);
-  const path = s('file_path') ?? s('notebook_path') ?? s('path');
+  const path = s('file_path') ?? s('notebook_path') ?? s('path') ?? s('Path');
   switch (name) {
+    // Antigravity (agy) tools, recorded on agy 1.5.20 (ADR 0029).
+    case 'read_file':
+      return clip(`Read ${path ? relPath(path, cwd) : 'file'}`);
+    case 'edit_file':
+      return clip(`Edit ${path ? relPath(path, cwd) : 'file'}`);
+    case 'write_file':
+      return clip(`Write ${path ? relPath(path, cwd) : 'file'}`);
+    case 'run_command':
+      return clip(`Run ${s('CommandLine') ?? s('toolSummary') ?? 'command'}`);
+    case 'update_steps':
+      return 'Update plan';
+    case 'mcp_oide_set_title':
+      return 'Name the task';
+    case 'mcp_oide_submit_for_review':
+      return 'Submit for review';
     case 'Read':
       return clip(`Read ${path ? relPath(path, cwd) : 'file'}`);
     case 'Edit':
@@ -120,7 +138,10 @@ export function describeToolUse(name: string, input: unknown, cwd?: string): str
     default: {
       const m = /^mcp__([^_]+(?:_[^_]+)*)__(.+)$/.exec(name);
       if (m) return clip(`${m[1]}: ${m[2]}`);
-      return clip(name);
+      // agy names MCP tools `mcp_<server>_<tool>`; its own tools often carry a `toolSummary`.
+      if (name.startsWith('mcp_')) return clip(`MCP: ${name.slice(4)}`);
+      const summary = s('toolSummary');
+      return clip(summary ?? name);
     }
   }
 }
@@ -139,6 +160,8 @@ export interface NewSummaryInput {
   title: string;
   mode: PermissionMode;
   model: string;
+  /** The agent CLI it runs on; unset = Claude Code. */
+  provider?: AgentProvider;
   status?: AgentStatus;
   attemptGroup?: string;
   sessionId?: string;
@@ -158,6 +181,7 @@ export function createSummary(input: NewSummaryInput): AgentSummary {
     status: input.status ?? 'queued',
     mode: input.mode,
     model: input.model,
+    ...(input.provider ? { provider: input.provider } : {}),
     ...(input.sessionId ? { sessionId: input.sessionId } : {}),
     ...(input.attemptGroup ? { attemptGroup: input.attemptGroup } : {}),
     ...(input.workIn ? { workIn: input.workIn } : {}),
@@ -353,7 +377,7 @@ export class AgentReducer {
         }
         // Context = what the latest lead request sent: input + cache read + cache creation (output is
         // not in it yet). Matches the CLI's own /context total (fixtures real-context-*.jsonl).
-        if (lead) {
+        if (lead && !e.totalsOnly) {
           const used = e.usage.input + e.usage.cacheRead + e.usage.cacheCreation;
           if (used > 0) {
             s.contextUsed = used;
@@ -464,7 +488,7 @@ export class AgentReducer {
           // Windows console close is 0xC000013A) leaves the work as it was. The next message resumes it.
         } else if (e.code !== 0 && s.status !== 'rate-limited') {
           s.status = 'error';
-          s.error ??= `Claude Code CLI exited with ${e.code === null ? `signal ${e.signal ?? 'unknown'}` : `code ${e.code}`}${this.lastStderr ? `: ${clip(this.lastStderr, 200)}` : ''}`;
+          s.error ??= `${AGENT_PROVIDER_LABELS[providerOf(s)]} CLI exited with ${e.code === null ? `signal ${e.signal ?? 'unknown'}` : `code ${e.code}`}${this.lastStderr ? `: ${clip(this.lastStderr, 200)}` : ''}`;
         } else if (s.status === 'running' || s.status === 'starting' || s.status === 'needs-permission') {
           s.status = 'stopped';
         }
