@@ -43,8 +43,10 @@ apps/desktop/
 - **Windows**: any number of `BrowserWindow`s on one profile ([windows](windows.md), ADR 0019), each with `contextIsolation`, `sandbox`, `nodeIntegration: false`,
   `webSecurity`, no webview tag; `app.enableSandbox()`; dark `#0E1013` background; bounds restored.
   The `oide-artifact:` scheme is registered as privileged before ready (artifact previews).
-  `OIDE_USER_DATA` overrides userData (tests); the single-instance lock is per userData folder, and a
-  second start on the same profile opens another window in the running process. Events go to every
+  `OIDE_USER_DATA` overrides userData (tests); otherwise unpackaged runs (`pnpm dev`) use their own
+  profile, `<appData>/oIDE Dev` (`profile.ts`, [ADR 0029](../../adr/0029-dev-runs-own-profile.md)), so a
+  dev build runs beside the installed app instead of handing off to it. The single-instance lock is
+  per userData folder, and a second start on the same profile opens another window in the running process. Events go to every
   window (`ctx.emit`); `ctx.emitActive` and `ctx.getWindow()` mean the window focused last.
 - **Hardening** (`security/hardening.ts`, applied to every webContents): navigation away from the app
   and `window.open` are refused; allow-listed `https` URLs (`security/external.ts`, extend with

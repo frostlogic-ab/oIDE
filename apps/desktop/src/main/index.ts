@@ -17,6 +17,7 @@ import { attachRouter, IpcRouter, type Logger } from './ipc/router.js';
 import { attachDropChannel } from './handlers/dialog.js';
 import { registerAllHandlers } from './handlers/index.js';
 import { createServices, type Services } from './services/index.js';
+import { profileDir } from './profile.js';
 import { shellPathWanted, StartupShellPath } from './shell-path.js';
 import { filesFromArgv } from './services/open-files.js';
 import { closeSnapshotWindows, registerArtifactScheme } from './services/electron-platform.js';
@@ -36,9 +37,11 @@ import { TelemetryService, unavailableReason } from './telemetry/service.js';
 declare const __OIDE_UMAMI_HOST__: string | undefined;
 declare const __OIDE_UMAMI_WEBSITE_ID__: string | undefined;
 
-// Tests and portable setups can point userData elsewhere. Must happen before the lock below,
-// which is scoped to the userData folder.
-if (process.env.OIDE_USER_DATA) app.setPath('userData', process.env.OIDE_USER_DATA);
+// Tests and portable setups point userData elsewhere with OIDE_USER_DATA; unpackaged runs (`pnpm dev`)
+// get their own profile, so they never hand off to an installed oIDE (main/profile.ts, ADR 0029). Must
+// happen before the lock below, which is scoped to the userData folder.
+const profile = profileDir({ packaged: app.isPackaged, override: process.env.OIDE_USER_DATA, appData: app.getPath('appData') });
+if (profile) app.setPath('userData', profile);
 
 // The oIDE icon in the taskbar/dock, also in dev and unpackaged runs (main/app-icon.ts). Installed builds use
 // electron-builder's appId as AppUserModelID (the installer's shortcuts carry it); unpackaged runs use their
@@ -142,7 +145,7 @@ registerArtifactScheme();
 // while it runs asks the running process for another window on the same profile (`second-instance`
 // in start()) and exits at once, before Chromium touches the profile's caches.
 if (!app.requestSingleInstanceLock()) {
-  if (!app.isPackaged) console.log('oIDE is already running with this profile: opened a new window there. Set OIDE_USER_DATA to run a separate profile.');
+  if (!app.isPackaged) console.log(`oIDE is already running with this profile (${app.getPath('userData')}): opened a new window there. Set OIDE_USER_DATA to run a separate profile.`);
   app.exit(0);
 } else {
   void start();
