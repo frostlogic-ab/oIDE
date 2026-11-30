@@ -105,7 +105,7 @@ Bypass is a launch flag, so switching into or out of it restarts the session.
 
 **Model.** A model change uses `session/set_model` on the live session (`AgentHandle.setModel`), with no restart. The Focus header and the artifact panel have a menu of agy's models. "Antigravity's default" only updates the spec: the session keeps its model.
 
-**Starting.** An agent counts as started only once agy reported its session (`init`). Until then its summary has no session id. A launch that failed before that, or a restart for a mode change while booting, starts again with `session/new` and the goal, never `session/resume` of an id agy never gave. A Pause or Stop before the first prompt went out holds it until the next message.
+**Starting.** An agent counts as started only once agy reported its session (`init`). Until then its summary has no session id. A launch that failed before that, or a restart for a mode change while booting, starts again with `session/new` and the goal (with its attachments, shown once in the transcript), never `session/resume` of an id agy never gave. A session that cannot start ends its process at once and is no longer alive, so Resume launches a new one. A Pause before the first prompt went out holds it in the driver (`hasHeld`); Resume releases it (`releaseHeld`) once a running slot is free, like held messages.
 
 **Errors.** A failure while the session starts is an `error{code:'spawn'}` (the agent shows as errored). A failed turn ends with a `result` carrying `apiErrorStatus` 500 (429 for quota).
 
@@ -145,12 +145,12 @@ answers it in this order:
 That gives the same prompt as a Claude Code agent: on the tile, in Focus, as a notification. The
 supervisor then applies the project's rules (trusted only) and Settings' rules, using agy's
 `Tool(specifier)` names (`run_command(npm test)`, from `suggestRule`). "Always in <project>" saves such
-a rule. Deny rules also match `run_command(git push:*)` prefixes, and they beat oIDE's own auto-allowed tools.
+a rule. Deny rules also match `run_command(git push:*)` prefixes, in every part of a compound command (`cd app && git push`), and they beat oIDE's own auto-allowed tools. Rules use agy's tool names: a Claude Code rule such as `Bash(rm:*)` does not apply to agy.
 
 **Limit:** agy asks only for what its mode does not approve by itself. In Auto ("approve edits and safe commands")
 and Bypass it runs some calls without asking, and oIDE never sees them, so deny rules and extension tools that are
 switched off apply only to the calls agy asks about. The launch adds a warning to the transcript in that case;
-Manual, Edit automatically and Plan have every command checked. MCP servers named `oide_*` are not passed to agy,
+Manual, Edit automatically and Plan have every command checked. MCP servers named `oide_*` or `oide-*` are not passed to agy,
 since `mcp_oide_<x>_<y>` would look like oIDE's own tools.
 
 agy asked before shell commands and oIDE's MCP tools. It did not ask before workspace edits under the

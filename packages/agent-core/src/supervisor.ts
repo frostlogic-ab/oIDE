@@ -116,6 +116,8 @@ interface AgentRecord {
   pendingPermissions: Map<string, PermissionRequest>;
   /** Rules this agent's launch marked "always ask" (never answered by an "Always"). */
   askRules: string[];
+  /** The goal is in the transcript already (a relaunch before an ACP session existed sends it again, not shows it). */
+  goalShown?: boolean;
   /** ACP agents: the project's (trusted only) and Settings' allow and deny rules, applied by oIDE. */
   ruleAllow?: Set<string>;
   ruleDeny?: Set<string>;
@@ -343,6 +345,7 @@ export class Supervisor {
       sessionId: summary.sessionId ?? randomUUID(),
       ...(summary.worktreePath ? { worktree: { path: summary.worktreePath, ...(summary.branch ? { branch: summary.branch } : {}), ...(summary.baseRef ? { baseRef: summary.baseRef } : {}) } } : {}),
       held: [],
+      goalShown: seq > 0,
       pendingPermissions: new Map(),
       askRules: [],
       idleStatus: IDLE_AFTER_RESUME,
@@ -389,7 +392,7 @@ export class Supervisor {
           this.queue.splice(i, 1);
           if (rec.handle?.alive) {
             // An idle process that waited for a slot (wake()): hand it its messages, no relaunch.
-            if (rec.held.length) this.flushHeld(rec);
+            if (rec.held.length || rec.handle.hasHeld?.()) this.flushHeld(rec);
             else this.emitDraft(rec, { type: 'status', status: rec.idleStatus, detail: 'resume' });
             continue;
           }
@@ -582,8 +585,10 @@ export class Supervisor {
       if (!antigravity) rec.started = true;
       void this.consume(rec, handle);
       if (plan.firstMessage) {
-        delete rec.firstAttachments;
-        this.emitDraft(rec, { type: 'user-text', text: messageText(plan.firstMessage), ...(firstAttachments?.length ? { attachments: firstAttachments } : {}) });
+        // An ACP agent keeps them until agy reports its session (init), for a relaunch that sends the goal again.
+        if (!antigravity) delete rec.firstAttachments;
+        if (!rec.goalShown) this.emitDraft(rec, { type: 'user-text', text: messageText(plan.firstMessage), ...(firstAttachments?.length ? { attachments: firstAttachments } : {}) });
+        rec.goalShown = true;
         this.emitDraft(rec, { type: 'status', status: 'running' });
         if (rec.held.length) this.flushHeld(rec);
       }
@@ -630,6 +635,7 @@ export class Supervisor {
     if (e.type === 'init' && e.sessionId) {
       rec.sessionId = e.sessionId;
       rec.started = true;
+      delete rec.firstAttachments;
     }
     // The CLI changes mode on its own (plan → manual after the plan is approved). Keep the spec in
     // step so a resume relaunches in the mode the agent is really in, not the one it was spawned with.
@@ -830,7 +836,7 @@ export class Supervisor {
     } finally {
       rec.waking = false;
     }
-    if (this.closed || this.agents.get(rec.id) !== rec || !rec.held.length) return;
+    if (this.closed || this.agents.get(rec.id) !== rec || (!rec.held.length && !rec.handle?.hasHeld?.())) return;
     const status = rec.reducer.summary.status;
     // Paused or queued meanwhile: the held messages go out on resume or when the queue starts it.
     if (status === 'paused' || status === 'queued') return;
@@ -872,6 +878,10 @@ export class Supervisor {
   private flushHeld(rec: AgentRecord): void {
     const msgs = rec.held.splice(0);
     for (const m of msgs) this.deliver(rec, m);
+    if (!msgs.length && rec.handle?.hasHeld?.()) {
+      rec.handle.releaseHeld?.();
+      this.emitDraft(rec, { type: 'status', status: 'running' });
+    }
   }
 
   private enqueueResume(rec: AgentRecord): void {
@@ -1008,7 +1018,8 @@ export class Supervisor {
     if (rec.handle?.alive) {
       // Messages sent while paused: back to idle first, then they go out once a running slot is free.
       if (status === 'paused') this.emitDraft(rec, { type: 'status', status: rec.idleStatus, detail: 'resume' });
-      if (rec.held.length) void this.wake(rec);
+      // An ACP agent paused while starting still holds its goal in the driver: it goes out the same way.
+      if (rec.held.length || rec.handle.hasHeld?.()) void this.wake(rec);
       return;
     }
     if (ACTIVE.has(status) || status === 'queued') return;

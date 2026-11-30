@@ -245,11 +245,18 @@ export function LeadHeader({ agent, project, now, warnAt, dangerAt, modeShortcut
           )}
           {SEP}
           <ModeMenu current={agent.mode} modes={modes} shortcut={modeShortcut} onSetMode={onSetMode} />
-          <span className="contents @max-[700px]:hidden">
-            {SEP}
-            {/* Antigravity agents (ADR 0029): the CLI, and a menu of agy's models (applies from the next turn). */}
-            {agent.provider === 'antigravity' ? <AgyModelMenu agent={agent} /> : <span className="shrink-0">{modelFamily(agent.model)}</span>}
-          </span>
+          {/* Antigravity agents (ADR 0029): the CLI and a menu of agy's models (applies from the next turn), at every width. */}
+          {agent.provider === 'antigravity' ? (
+            <>
+              {SEP}
+              <AgyModelMenu agent={agent} />
+            </>
+          ) : (
+            <span className="contents @max-[700px]:hidden">
+              {SEP}
+              <span className="shrink-0">{modelFamily(agent.model)}</span>
+            </span>
+          )}
           {SEP}
           <span className="shrink-0">{runningText(agent, now)}</span>
         </span>

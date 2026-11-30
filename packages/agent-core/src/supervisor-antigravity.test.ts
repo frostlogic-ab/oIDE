@@ -6,6 +6,7 @@ import { CliInfo, type AgentEvent, type AgentSpecInput, type AgentSummary } from
 import { REPO, fakeCli, tempDir, testSettings, waitFor } from '../test/helpers.js';
 import type { EventSink, SettingsProvider, WorktreeProvider } from './ports.js';
 import { Supervisor } from './supervisor.js';
+import type { AgentDriver, AgentHandle } from './driver.js';
 
 /**
  * The supervisor with Antigravity agents (ADR 0029): the ACP driver against the replayer of real agy
@@ -109,6 +110,7 @@ describe('Supervisor with Antigravity agents (replayed real agy)', () => {
     const [a] = await h.sup.spawn(spec({ goal: 'Say hi.', strategy: { kind: 'single', lead: { model: 'no-such-model' } } }));
     await waitFor(() => h.get(a!.id).status === 'error', 10_000, 'the model error');
     expect(h.get(a!.id).error).toMatch(/does not offer that model/);
+    await waitFor(() => h.events.some((e) => e.type === 'exit'), 10_000, 'the failed agy to exit');
     // No agy session was ever reported: nothing to resume.
     expect(h.get(a!.id).sessionId).toBeUndefined();
     // "Antigravity's default" only updates the spec (no live call, no restart).
@@ -137,5 +139,59 @@ describe('Supervisor with Antigravity agents (replayed real agy)', () => {
     // Claude Code's Allow Bypass is not Antigravity's.
     h.settings.claude.allowBypass = true;
     await expect(h.sup.spawn(spec({ mode: 'bypassPermissions' }))).rejects.toThrow(/Bypass/);
+  });
+});
+
+describe('Supervisor: an ACP goal held by Pause while starting', () => {
+  it('goes out on Resume', async () => {
+    const calls: string[] = [];
+    let held = false;
+    const stub = (): AgentHandle => {
+      let end!: () => void;
+      const done = new Promise<void>((r) => (end = r));
+      return {
+        id: 'a',
+        sessionId: 's',
+        events: { [Symbol.asyncIterator]: () => ({ next: () => done.then(() => ({ value: undefined as never, done: true })) }) },
+        send: () => void calls.push('send'),
+        interrupt: async () => {
+          held = true;
+          calls.push('interrupt');
+        },
+        setMode: async () => undefined,
+        hasHeld: () => held,
+        releaseHeld: () => {
+          held = false;
+          calls.push('release');
+        },
+        dispose: async () => end(),
+        pid: 1,
+        alive: true,
+        exited: done.then(() => ({ code: 0, signal: null })),
+        stderrTail: () => [],
+      };
+    };
+    const driver: AgentDriver = { start: async () => stub() };
+    const settings = testSettings();
+    const mcp = new OideMcpServer({ appDataDir: tempDir('oide-app-') });
+    await mcp.start();
+    const sup = new Supervisor({
+      worktrees: { create: async ({ slug }) => ({ path: tempDir(`oide-wt-${slug}-`), branch: `oide/${slug}`, baseRef: 'main' }) },
+      sink: { append: () => undefined },
+      settings: { get: () => settings, cli: () => fakeCli, providerCli: () => agyCli, project: () => ({ path: '/repo', trusted: true, rules: { allow: [], deny: [] } }) },
+      broker: mcp,
+      drivers: { antigravity: driver },
+    });
+    cleanups.push(async () => {
+      await sup.shutdown();
+      await mcp.close();
+    });
+    const [a] = await sup.spawn(spec());
+    await waitFor(() => sup.get(a!.id)!.status === 'running', 10_000, 'running');
+    await sup.pause(a!.id);
+    expect(sup.get(a!.id)!.status).toBe('paused');
+    await sup.resume(a!.id);
+    await waitFor(() => calls.includes('release'), 10_000, 'the held goal released');
+    expect(sup.get(a!.id)!.status).toBe('running');
   });
 });

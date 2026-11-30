@@ -41,7 +41,7 @@ describe('registerAgent for ACP agents', () => {
   });
 
   it('leaves out servers whose tools would look like oIDE’s own (mcp_oide_…)', () => {
-    const out = acpServers({ oide: { type: 'http', url: 'http://o' }, oide_board: { type: 'http', url: 'http://x' }, OIDE_x: { command: 'y' }, db: { command: 'z' } }, {});
+    const out = acpServers({ oide: { type: 'http', url: 'http://o' }, oide_board: { type: 'http', url: 'http://x' }, OIDE_x: { command: 'y' }, 'oide-z': { command: 'y' }, db: { command: 'z' } }, {});
     expect(out.map((s) => s.name)).toEqual(['oide', 'db']);
   });
 

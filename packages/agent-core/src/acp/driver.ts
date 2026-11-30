@@ -35,6 +35,8 @@ const RATE = /RESOURCE_EXHAUSTED|\b429\b|quota|rate.?limit|too many requests/i;
 export function agyRuleMatches(rules: readonly string[], toolName: string, input: unknown): boolean {
   const cmd = toolName === 'run_command' && input && typeof input === 'object' ? (input as { CommandLine?: unknown }).CommandLine : undefined;
   const command = typeof cmd === 'string' ? cmd.trim() : undefined;
+  // Each part of a compound command is checked too (`cd app && git push`), as the Claude Code CLI does.
+  const parts = command === undefined ? [] : [command, ...command.split(/&&|\|\||;|\||\r?\n/).map((p) => p.trim()).filter(Boolean)];
   for (const raw of rules) {
     const rule = raw.trim();
     if (rule === toolName) return true;
@@ -43,7 +45,8 @@ export function agyRuleMatches(rules: readonly string[], toolName: string, input
     const spec = m[2]!.trim();
     if (spec === '*' || spec === '') return true;
     if (command === undefined) continue;
-    if (spec.endsWith(':*') ? command === spec.slice(0, -2).trim() || command.startsWith(`${spec.slice(0, -2).trim()} `) : command === spec) return true;
+    const prefix = spec.endsWith(':*') ? spec.slice(0, -2).trim() : undefined;
+    if (parts.some((p) => (prefix !== undefined ? p === prefix || p.startsWith(`${prefix} `) : p === spec))) return true;
   }
   return false;
 }
@@ -87,6 +90,8 @@ class AcpAgentHandle implements AgentHandle {
   private cancelled = false;
   /** Interrupted (Pause, Stop turn) while no turn ran: queued prompts wait for the next send(). */
   private held = false;
+  /** The session could not start; the process is being ended. */
+  private bootFailed = false;
   private readonly permissionAborts = new Set<AbortController>();
   private readonly launch: AcpLaunch;
   /** Settles when the session started (or could not): mode and model switches wait for it. */
@@ -193,7 +198,8 @@ class AcpAgentHandle implements AgentHandle {
     return this.child.pid;
   }
   get alive(): boolean {
-    return this.isAlive;
+    // A process whose session could not start is on its way out: the supervisor must not hand it messages.
+    return this.isAlive && !this.bootFailed;
   }
   stderrTail(): string[] {
     return [...this.stderrLines];
@@ -264,9 +270,11 @@ class AcpAgentHandle implements AgentHandle {
       void this.pump();
     } catch (err) {
       if (!this.isAlive) return;
+      // Nothing can run without a session: not alive from now on (a Resume launches a new process), and
+      // the process is ended at once rather than given a grace period.
+      this.bootFailed = true;
       this.failTurnStart(err, 'Could not start the Antigravity session', 'spawn');
-      // Nothing can run without a session: end the process so the agent shows the error.
-      void this.dispose();
+      killTree(this.child, this.platform);
     } finally {
       this.bootSettled();
     }
@@ -434,6 +442,15 @@ class AcpAgentHandle implements AgentHandle {
     await this.peer.request('session/set_mode', { sessionId: this.session, modeId }, CONTROL_TIMEOUT_MS);
     this.launch.modeId = modeId;
     if (this.initInfo) this.initInfo.mode = mode;
+  }
+
+  hasHeld(): boolean {
+    return this.held && this.prompts.length > 0;
+  }
+
+  releaseHeld(): void {
+    this.held = false;
+    void this.pump();
   }
 
   /** `session/set_model` (agy takes an `agy models` slug, which carries the thinking level). */

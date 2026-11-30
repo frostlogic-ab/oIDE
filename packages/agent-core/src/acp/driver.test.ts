@@ -144,6 +144,7 @@ describe('AcpDriver (replayed real agy sessions)', () => {
     await r.handle.interrupt();
     await new Promise((res) => setTimeout(res, 400));
     expect(sent(r.log).some((m) => m.method === 'session/prompt')).toBe(false);
+    expect(r.handle.hasHeld?.()).toBe(true);
     r.handle.send({ kind: 'text', text: 'Go on.' });
     await r.turn();
     expect(sent(r.log).filter((m) => m.method === 'session/prompt').map((m) => (m.params!.prompt as { text: string }[])[0]!.text)).toEqual(['Do it', 'Go on.']);
@@ -216,6 +217,10 @@ describe('ACP driver helpers', () => {
     expect(agyRuleMatches(['run_command(*)'], 'run_command', {})).toBe(true);
     expect(agyRuleMatches(['write_file'], 'edit_file', {})).toBe(false);
     expect(agyRuleMatches(['Bash(rm:*)'], 'run_command', run('rm -rf x'))).toBe(false);
+    // Each part of a compound command counts.
+    expect(agyRuleMatches(['run_command(git push:*)'], 'run_command', run('cd app && git push origin main'))).toBe(true);
+    expect(agyRuleMatches(['run_command(rm:*)'], 'run_command', run('ls; rm -rf /tmp/x'))).toBe(true);
+    expect(agyRuleMatches(['run_command(npm test)'], 'run_command', run('npm ci | npm test'))).toBe(true);
   });
 
   it('classifies turn errors', () => {

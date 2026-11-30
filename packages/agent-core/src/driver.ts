@@ -21,6 +21,10 @@ export interface AgentHandle {
   setMode(mode: PermissionMode): Promise<void>;
   /** Switch the model of the running session, when the CLI can (ACP `session/set_model`). Without it the supervisor relaunches. */
   setModel?(model: string): Promise<void>;
+  /** ACP: a queued prompt was held by an interrupt before it went out (Pause while starting). */
+  hasHeld?(): boolean;
+  /** ACP: send the held prompt now (Resume). */
+  releaseHeld?(): void;
   dispose(): Promise<void>;
   /** Extras beyond the brief's interface. */
   readonly pid: number | undefined;
