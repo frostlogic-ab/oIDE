@@ -1,8 +1,7 @@
 /**
  * Pure helpers for the Wall (docs/wiki/pages/screen-wall.md). No React, no stores: easy to test.
  */
-import type { AgentSummary, PermissionMode, PermissionRequest, SubagentInfo } from '@oide/protocol';
-import { EXIT_PLAN_TOOL } from '@oide/protocol';
+import { ASK_USER_QUESTION_TOOL, askedQuestions, EXIT_PLAN_TOOL, type AgentSummary, type PermissionMode, type PermissionRequest, type SubagentInfo } from '@oide/protocol';
 import { modelFamily } from '@oide/ui';
 import { formatDuration } from '../../lib/format';
 import { isNeedsYou, isRunning } from '../../stores/agents';
@@ -193,9 +192,11 @@ function str(v: unknown): string | undefined {
  * oIDE's own prompt before an agent starts another one (ADR 0027), and a plan to approve
  * (ExitPlanMode). A tile has no room for the whole goal or plan, so they are allowed only where it is
  * shown in full (Focus, the artifact's Agent panel); the tile can still deny (keep planning).
+ * An AskUserQuestion is answered in its question form there too: Allow alone would send no answers.
  */
 export const START_AGENT_TOOL = 'mcp__oide__agents_start';
-export const allowedFromTile = (req: Pick<PermissionRequest, 'toolName'>): boolean => req.toolName !== START_AGENT_TOOL && req.toolName !== EXIT_PLAN_TOOL;
+export const allowedFromTile = (req: Pick<PermissionRequest, 'toolName'>): boolean =>
+  req.toolName !== START_AGENT_TOOL && req.toolName !== EXIT_PLAN_TOOL && req.toolName !== ASK_USER_QUESTION_TOOL;
 
 export function permissionView(req: PermissionRequest, subagents: SubagentInfo[]): PermissionView {
   const input = (req.input && typeof req.input === 'object' ? req.input : {}) as Record<string, unknown>;
@@ -225,6 +226,11 @@ export function permissionView(req: PermissionRequest, subagents: SubagentInfo[]
       .map((l) => l.replace(/^[#>*\-\s]+/, '').trim())
       .find(Boolean);
     return { subagent: sub?.name, verb: 'has a plan ready:', target: first ?? req.summary, note: 'Open the agent to read the whole plan, then start implementing or keep planning.' };
+  } else if (req.toolName === ASK_USER_QUESTION_TOOL) {
+    const qs = askedQuestions(req);
+    verb = qs && qs.length > 1 ? `has ${qs.length} questions:` : 'has a question:';
+    target = qs?.[0]?.question ?? req.summary;
+    return { subagent: sub?.name, verb, target, note: 'Open the agent to answer.' };
   }
   return { subagent: sub?.name, verb, target, note: note && note !== target ? note : undefined };
 }

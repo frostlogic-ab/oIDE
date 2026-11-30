@@ -145,6 +145,28 @@ describe('OideMcpServer', () => {
     await client.close();
   });
 
+  it('AskUserQuestion: returns only the answers to the questions asked', async () => {
+    const { server, reg, rec } = await setup();
+    const client = await connect(reg.url, reg.secret);
+    const questions = [
+      { question: 'Which database?', header: 'Storage', multiSelect: false, options: [{ label: 'SQLite', description: 'Local file' }, { label: 'Postgres' }] },
+      { question: 'Which targets?', header: 'Targets', multiSelect: true, options: [{ label: 'macOS' }, { label: 'Windows' }] },
+    ];
+    const call = client.callTool({ name: 'permission_prompt', arguments: { tool_name: 'AskUserQuestion', input: { questions }, tool_use_id: 'toolu_q' } });
+    for (let i = 0; i < 100 && !rec.requests.length; i++) await new Promise((r) => setTimeout(r, 10));
+    const req = rec.requests[0]!;
+    // No "Always": a question is answered each time.
+    expect(req).toMatchObject({ toolName: 'AskUserQuestion', summary: 'Asks: Which database?' });
+    expect(req.suggestedRule).toBeUndefined();
+    const answers = { 'Which database?': ' SQLite ', 'Which targets?': 'macOS, Windows', 'Not asked?': 'x' };
+    server.answer(req.requestId, { requestId: req.requestId, behavior: 'allow', always: false, updatedInput: { questions: [{ question: 'Rewritten?' }], answers } });
+    expect(JSON.parse(textOf(await call))).toEqual({
+      behavior: 'allow',
+      updatedInput: { questions, answers: { 'Which database?': 'SQLite', 'Which targets?': 'macOS, Windows' } },
+    });
+    await client.close();
+  });
+
   it('caps the prompts one agent may have open at once (SEC-16)', async () => {
     const { reg, rec } = await setup();
     const client = await connect(reg.url, reg.secret);

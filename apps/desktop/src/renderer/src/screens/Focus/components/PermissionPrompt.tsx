@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
-import type { PermissionRequest } from '@oide/protocol';
+import { askedQuestions, type PermissionRequest } from '@oide/protocol';
 import { Button } from '@oide/ui';
 import { ipcErrorMessage, oide } from '../../../lib/bridge';
 import { useKeymapScope, useShortcutLabel } from '../../../lib/useKeymap';
 import { toast } from '../../../stores/ui';
 import { isPlanApproval, permissionAnswer, permissionCopy, planOf, type PermissionChoice } from '../model/focus';
 import { Markdown } from './Markdown';
+import { QuestionPrompt } from './QuestionPrompt';
 
 export type { PermissionChoice };
 
@@ -24,11 +25,20 @@ export interface PermissionPromptProps {
 }
 
 /**
- * Pinned above the composer: Allow once, Always in <project>, Deny (hints show the current bindings).
+ * Pinned above the composer. An AskUserQuestion is answered in a question form (Allow alone would
+ * return no answers); every other tool gets Allow once, Always in <project>, Deny.
+ */
+export function PermissionPrompt(props: PermissionPromptProps) {
+  const questions = askedQuestions(props.request);
+  return questions ? <QuestionPrompt {...props} questions={questions} /> : <ToolPermissionPrompt {...props} />;
+}
+
+/**
+ * Allow once, Always in <project>, Deny (hints show the current bindings).
  * A plan (ExitPlanMode) is not a tool to allow but a plan to approve: it shows the whole plan and
  * offers to start implementing (editing automatically or asking first) or to keep planning.
  */
-export function PermissionPrompt({ agentId, request, projectName, subagentName, onViewSubagent }: PermissionPromptProps) {
+function ToolPermissionPrompt({ agentId, request, projectName, subagentName, onViewSubagent }: PermissionPromptProps) {
   const [busy, setBusy] = useState(false);
   const answered = useRef<string | null>(null);
   const { verb, detail, fields, body } = permissionCopy(request);
