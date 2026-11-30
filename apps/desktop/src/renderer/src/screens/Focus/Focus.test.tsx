@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { AgentSummary, type OideBridge } from '@oide/protocol';
+import { AgentSummary, KEEP_PLANNING_MESSAGE, type OideBridge } from '@oide/protocol';
 import { installFallbackBridge } from '../../lib/bridge';
 import { keymap } from '../../lib/keymap';
 import { artifacts, projects, settings } from '../../lib/mock/fixtures';
@@ -130,6 +130,37 @@ describe('PermissionPrompt', () => {
     fireEvent.keyDown(window, { key: 'd' });
     await waitFor(() => expect(calls('agents.answerPermission')).toHaveLength(1));
     expect(calls('agents.answerPermission')[0]).toMatchObject({ answer: { requestId: 'perm-42', behavior: 'allow' } });
+  });
+
+  const { suggestedRule: _rule, subagentId: _sub, ...rest } = request;
+  const planRequest = { ...rest, toolName: 'ExitPlanMode', input: { plan: '## Steps\n\n1. Add the button' }, summary: 'Approve its plan and start implementing' };
+
+  it('a plan (ExitPlanMode) shows the whole plan and starts implementing in the picked mode, or keeps planning', async () => {
+    const { rerender } = render(<PermissionPrompt agentId="a-bridge" request={planRequest} projectName="oide" />);
+    expect(screen.getByRole('group', { name: 'Plan approval' })).toBeTruthy();
+    expect(screen.getByText('Add the button')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Always in/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Allow once/ })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /Start, edit automatically/ }));
+    await waitFor(() => expect(calls('agents.answerPermission')).toHaveLength(1));
+    expect(calls('agents.answerPermission')[0]).toEqual({ agentId: 'a-bridge', answer: { requestId: 'perm-42', behavior: 'allow', always: false, implementIn: 'acceptEdits' } });
+
+    rerender(<PermissionPrompt agentId="a-bridge" request={{ ...planRequest, requestId: 'perm-43' }} projectName="oide" />);
+    fireEvent.click(screen.getByRole('button', { name: /Start, ask before edits/ }));
+    await waitFor(() => expect(calls('agents.answerPermission')).toHaveLength(2));
+    expect(calls('agents.answerPermission')[1]).toEqual({ agentId: 'a-bridge', answer: { requestId: 'perm-43', behavior: 'allow', always: false, implementIn: 'default' } });
+
+    rerender(<PermissionPrompt agentId="a-bridge" request={{ ...planRequest, requestId: 'perm-44' }} projectName="oide" />);
+    fireEvent.click(screen.getByRole('button', { name: /Keep planning/ }));
+    await waitFor(() => expect(calls('agents.answerPermission')).toHaveLength(3));
+    expect(calls('agents.answerPermission')[2]).toEqual({ agentId: 'a-bridge', answer: { requestId: 'perm-44', behavior: 'deny', message: KEEP_PLANNING_MESSAGE } });
+  });
+
+  it('Y on a plan approves it and starts implementing with edits made automatically', async () => {
+    render(<PermissionPrompt agentId="a-bridge" request={planRequest} projectName="oide" />);
+    fireEvent.keyDown(window, { key: 'y' });
+    await waitFor(() => expect(calls('agents.answerPermission')).toHaveLength(1));
+    expect(calls('agents.answerPermission')[0]).toMatchObject({ answer: { requestId: 'perm-42', behavior: 'allow', implementIn: 'acceptEdits' } });
   });
 });
 
