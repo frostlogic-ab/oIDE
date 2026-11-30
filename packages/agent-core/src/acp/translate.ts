@@ -90,6 +90,31 @@ export function acpToolInput(t: Pick<AcpToolCall, 'rawInput' | 'args'>): unknown
   return t.rawInput ?? t.args ?? {};
 }
 
+/**
+ * agy's own notice when the plan's quota is used up. agy 1.5.20 sends it as an ordinary message chunk
+ * and ends the turn with `end_turn`, not as an error (recorded: real-quota.jsonl):
+ * `\n⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 165h17m45s.\n`
+ * The leading "⚠ " sets it apart from the model's own prose.
+ */
+const QUOTA_LINE = /(?:^|\n)⚠ ([^\n]*\bquota reached\b[^\n]*)/i;
+const RESETS_IN = /\bResets in (?:(\d{1,6})d)?(?:(\d{1,6})h)?(?:(\d{1,6})m)?(?:(\d{1,6})s)?/i;
+
+/** The quota notice in agy's text, with the time until the quota resets when agy says it. */
+export function agyQuotaNotice(text: string): { message: string; resetInMs?: number } | undefined {
+  const m = QUOTA_LINE.exec(text);
+  if (!m) return undefined;
+  const message = m[1]!.trim();
+  const r = RESETS_IN.exec(message);
+  if (!r || !(r[1] || r[2] || r[3] || r[4])) return { message };
+  const n = (i: number) => Number(r[i] ?? 0);
+  return { message, resetInMs: (((n(1) * 24 + n(2)) * 60 + n(3)) * 60 + n(4)) * 1000 };
+}
+
+/** `text` without agy's quota notice line (oIDE shows a rate-limit row for it instead). */
+export function withoutQuotaNotice(text: string): string {
+  return text.replace(new RegExp(QUOTA_LINE.source, 'gi'), '');
+}
+
 export interface TranslatorLog {
   (message: string, detail?: unknown): void;
 }
@@ -100,9 +125,21 @@ export class AcpTranslator {
   /** The last assistant text of the current turn (the result's text, for the has-a-question check). */
   private turnText = '';
   private readonly tools = new Map<string, { name: string; done: boolean }>();
+  /** Tool calls of the current turn that have not finished yet. */
+  private readonly openTools = new Set<string>();
+  /** agy said the quota is used up during this turn. */
+  private quota: { message: string; resetInMs?: number } | undefined;
   private commands: string | undefined;
 
-  constructor(private readonly log?: TranslatorLog) {}
+  constructor(
+    private readonly log?: TranslatorLog,
+    private readonly now: () => number = Date.now,
+  ) {}
+
+  /** True while a tool call of this turn is still running (a turn agy started itself is not over then). */
+  hasOpenTools(): boolean {
+    return this.openTools.size > 0;
+  }
 
   /** One `session/update` notification's params. */
   update(params: unknown): AgentEventDraft[] {
@@ -175,6 +212,7 @@ export class AcpTranslator {
     if (!known) {
       known = { name: acpToolName(t), done: false };
       this.tools.set(t.toolCallId, known);
+      this.openTools.add(t.toolCallId);
       const input = acpToolInput(t);
       out.push({ type: 'tool-use', toolUseId: t.toolCallId, name: known.name, input });
       if (known.name === 'update_steps') {
@@ -184,6 +222,7 @@ export class AcpTranslator {
     }
     if (!known.done && (t.status === 'completed' || t.status === 'failed')) {
       known.done = true;
+      this.openTools.delete(t.toolCallId);
       out.push({ type: 'tool-result', toolUseId: t.toolCallId, isError: t.status === 'failed', content: acpToolResultText(t) });
     }
     return out;
@@ -191,8 +230,14 @@ export class AcpTranslator {
 
   private flushText(): AgentEventDraft[] {
     if (!this.text) return [];
-    const text = this.text;
+    let text = this.text;
     this.text = '';
+    const quota = agyQuotaNotice(text);
+    if (quota) {
+      this.quota = quota;
+      text = withoutQuotaNotice(text);
+      if (!text.trim()) return [];
+    }
     if (text.trim()) this.turnText = text;
     return [{ type: 'assistant-text', text }];
   }
@@ -212,13 +257,26 @@ export class AcpTranslator {
   /** A new turn starts: its result's text is only what this turn says. */
   beginTurn(): void {
     this.turnText = '';
+    this.quota = undefined;
   }
 
-  /** The `session/prompt` response: the turn is over. */
+  /** The `session/prompt` response (or the end of a turn agy started itself): the turn is over. */
   endTurn(r: AcpPromptResult): AgentEventDraft[] {
     const out = this.flush();
+    // A finished turn has no running tools; a late update for one is still shown, but never holds a turn open.
+    this.openTools.clear();
     const usage = acpTokenUsage(r.usage);
     if (r.usage) out.push({ type: 'usage', usage, totalsOnly: true });
+    const quota = this.quota;
+    this.quota = undefined;
+    if (quota && r.stopReason !== 'cancelled') {
+      // Never retried by oIDE: the agent waits as rate-limited until the user resumes it.
+      const resetAt = quota.resetInMs !== undefined ? this.now() + quota.resetInMs : undefined;
+      out.push({ type: 'rate-limit', message: `Antigravity: ${quota.message}`, ...(resetAt !== undefined ? { resetAt } : {}) });
+      out.push({ type: 'result', subtype: 'error', isError: true, text: quota.message, apiErrorStatus: 429, ...(r.usage ? { usage } : {}) });
+      this.turnText = '';
+      return out;
+    }
     const cancelled = r.stopReason === 'cancelled';
     out.push({
       type: 'result',

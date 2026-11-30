@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { AGY_DEFAULT_MODEL, TESTED_AGY_RANGE, type CliInfo, type CliModel, type Settings } from '@oide/protocol';
 import { cn } from '@oide/ui';
 import { useAgy } from '../../stores/agy';
+import { formatResetIn, formatResetTime } from '../../lib/format';
 import { useTerminals } from '../../stores/terminals';
 import { CliPathInput, ExtraFlagsInput, MODE_OPTIONS } from './ClaudeCodeSection';
 import { H1, Rd, Row, Sec, describedBy, inp, savePatch } from './ui';
@@ -66,6 +67,8 @@ export function AntigravitySection({ settings }: { settings: Settings }) {
             ? 'Antigravity CLI not found'
             : 'Looking for the Antigravity CLI…';
   const models = info?.models ?? [];
+  // agy says only when the quota is used up and when it resets, not how much is left.
+  const quotaUntil = info?.rateLimitedUntil !== undefined && info.rateLimitedUntil > Date.now() ? info.rateLimitedUntil : undefined;
   const modes = AGY_MODES.filter((m) => m.value !== 'bypassPermissions' || ag.allowBypass || ag.defaultMode === 'bypassPermissions');
   // A saved model agy no longer lists stays selectable, so the select never shows another value.
   const savedMissing = ag.defaultModel && ag.defaultModel !== AGY_DEFAULT_MODEL && !models.some((m) => m.id === ag.defaultModel);
@@ -96,7 +99,13 @@ export function AntigravitySection({ settings }: { settings: Settings }) {
           <span className={cn('text-[11.5px]', tone === 'ok' ? 'text-[#A8C9BA]' : 'text-ink-3')}>
             Tested with {TESTED_AGY_RANGE.min} – {TESTED_AGY_RANGE.max}
             {info?.found && info.signedIn !== 'yes' ? ' · Signed-in state is known once an agent starts' : ''}
+            {info?.planName ? ` · Plan: ${info.planName}` : ''}
           </span>
+          {quotaUntil !== undefined && (
+            <span className="text-[11.5px] text-warn">
+              Quota used up · resets {formatResetIn(quotaUntil)} ({formatResetTime(quotaUntil)}). Antigravity agents wait until then; oIDE does not retry.
+            </span>
+          )}
         </div>
         {info?.found && (
           <button

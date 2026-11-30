@@ -112,6 +112,13 @@ describe('Settings › Antigravity', () => {
     expect(s?.account).toBeUndefined();
   });
 
+  it('shows the plan agy reported and a used-up quota with its reset', () => {
+    act(() => useAgy.setState({ info: { ...agyInfo, signedIn: 'yes', planName: 'Antigravity Starter Quota', rateLimitedUntil: Date.now() + 3 * 3_600_000 }, detected: true }));
+    open('antigravity');
+    expect(screen.getByText(/Plan: Antigravity Starter Quota/)).toBeTruthy();
+    expect(screen.getByText(/^Quota used up · resets in 3 h/)).toBeTruthy();
+  });
+
   it('says when agy is missing and offers no sign-in', () => {
     act(() => useAgy.setState({ info: { ...agyInfo, found: false, path: undefined, version: undefined, models: undefined }, detected: true }));
     open('antigravity');

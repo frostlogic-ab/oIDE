@@ -208,9 +208,16 @@ export function permissionView(req: PermissionRequest, subagents: SubagentInfo[]
   if (req.toolName === 'Bash' && str(input.command)) {
     verb = 'wants to run:';
     target = str(input.command)!;
+  } else if (req.toolName === 'run_command' && str(input.CommandLine)) {
+    // Antigravity's shell tool (agy 1.5.20).
+    verb = 'wants to run:';
+    target = str(input.CommandLine)!;
   } else if (['Edit', 'Write', 'MultiEdit', 'NotebookEdit'].includes(req.toolName) && (str(input.file_path) ?? str(input.notebook_path))) {
     verb = 'wants to edit:';
     target = (str(input.file_path) ?? str(input.notebook_path))!;
+  } else if ((req.toolName === 'edit_file' || req.toolName === 'write_file') && str(input.Path)) {
+    verb = 'wants to edit:';
+    target = str(input.Path)!;
   } else if (req.toolName === 'WebFetch' && str(input.url)) {
     verb = 'wants to fetch:';
     target = str(input.url)!;

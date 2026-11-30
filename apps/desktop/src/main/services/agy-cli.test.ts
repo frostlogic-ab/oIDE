@@ -48,6 +48,29 @@ describe('AgyCliService', () => {
     await pinned.ensure();
     expect(detect).toHaveBeenLastCalledWith('/test/agy');
   });
+
+  it('keeps the plan and a used-up quota learned from agents, across a re-detect, until a turn goes through', async () => {
+    const st = settingsService();
+    const emit = vi.fn();
+    const svc = new AgyCliService({ settings: st.svc, emit, detect: async () => found() });
+    await svc.ensure();
+    svc.notePlan('Antigravity Starter Quota');
+    expect(emit).toHaveBeenLastCalledWith('providers.cliChanged', expect.objectContaining({ planName: 'Antigravity Starter Quota' }));
+    emit.mockClear();
+    svc.notePlan('Antigravity Starter Quota');
+    expect(emit).not.toHaveBeenCalled();
+    svc.noteRateLimit(5_000, 1_000);
+    expect(svc.current().rateLimitedUntil).toBe(5_000);
+    // A reset time already past is clamped to now (never in the past while it is reported).
+    svc.noteRateLimit(500, 1_000);
+    expect(svc.current().rateLimitedUntil).toBe(1_000);
+    await svc.detect();
+    expect(svc.current()).toMatchObject({ planName: 'Antigravity Starter Quota', rateLimitedUntil: 1_000, found: true });
+    svc.noteRateLimit(undefined);
+    expect(svc.current().rateLimitedUntil).toBeUndefined();
+    expect(svc.current().planName).toBe('Antigravity Starter Quota');
+    expect(emit).toHaveBeenLastCalledWith('providers.cliChanged', expect.not.objectContaining({ rateLimitedUntil: expect.anything() }));
+  });
 });
 
 describe('signInCommand', () => {

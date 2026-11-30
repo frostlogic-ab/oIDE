@@ -64,6 +64,8 @@ export class AgyCliService {
   private info: CliInfo = CliInfo.parse({ provider: 'antigravity', found: false });
   private detected: Promise<CliInfo> | undefined;
   private signedIn: CliInfo['signedIn'] = 'unknown';
+  /** What agents learned from agy (kept across a re-detect): its plan and when a used-up quota resets. */
+  private learned: Pick<CliInfo, 'planName' | 'rateLimitedUntil'> = {};
   private lastPath: string | undefined;
 
   constructor(
@@ -89,7 +91,7 @@ export class AgyCliService {
   detect(): Promise<CliInfo> {
     const path = this.o.override ?? this.o.settings.get().antigravity.cliPath;
     const p = (this.o.detect ?? detectAntigravity)(path || undefined).then((info) => {
-      this.info = { ...info, provider: 'antigravity', signedIn: this.signedIn };
+      this.info = { ...info, provider: 'antigravity', signedIn: this.signedIn, ...this.learned };
       this.o.emit('providers.cliChanged', this.info);
       return this.info;
     });
@@ -101,6 +103,35 @@ export class AgyCliService {
     if (this.signedIn === state) return;
     this.signedIn = state;
     this.info = { ...this.info, signedIn: state };
+    this.o.emit('providers.cliChanged', this.info);
+  }
+
+  /** The plan agy reported when a session started (`init.planName`). */
+  notePlan(name: string): void {
+    if (this.learned.planName === name) return;
+    this.learned = { ...this.learned, planName: name };
+    this.publishLearned();
+  }
+
+  /**
+   * agy said the quota is used up (until `resetAt`, or an unknown time: one hour, as a reminder only;
+   * oIDE never retries on its own), or `undefined`: a turn went through, so the quota is back.
+   */
+  noteRateLimit(resetAt: number | undefined, now = Date.now()): void {
+    const until = resetAt === undefined ? undefined : Math.max(resetAt, now);
+    if (this.learned.rateLimitedUntil === until) return;
+    const next = { ...this.learned };
+    if (until === undefined) delete next.rateLimitedUntil;
+    else next.rateLimitedUntil = until;
+    this.learned = next;
+    this.publishLearned();
+  }
+
+  private publishLearned(): void {
+    const info = { ...this.info };
+    delete info.planName;
+    delete info.rateLimitedUntil;
+    this.info = { ...info, ...this.learned };
     this.o.emit('providers.cliChanged', this.info);
   }
 }

@@ -1,7 +1,7 @@
 import { resolve } from 'node:path';
 import { isAllowedModelEnvKey, isAllowedModelEnvEntry, MODEL_ENV_ALLOW_LIST } from '@oide/agent-core';
 import { pathKey, samePath } from '@oide/git';
-import { CustomModel, marketplaceIndexUrlProblem, type Settings, type Technique } from '@oide/protocol';
+import { CustomModel, marketplaceIndexUrlProblem, providerOf, type Settings, type Technique } from '@oide/protocol';
 import { BUILTIN_PRESETS, BUILTIN_TECHNIQUES, readOideFile } from '@oide/store';
 import { ZodError } from 'zod';
 import type { MainContext } from '../context.js';
@@ -159,7 +159,8 @@ export function registerSettingsHandlers(router: IpcRouter, s: Services, ctx: Ma
     const agents = s.agents.list();
     const start = new Date();
     start.setHours(0, 0, 0, 0);
-    const resets = agents.flatMap((a) => (a.status === 'rate-limited' && a.rateLimitResetAt ? [a.rateLimitResetAt] : []));
+    // Claude Code's plan limit only: an Antigravity agent's quota shows on its own status-bar chip (ADR 0030).
+    const resets = agents.flatMap((a) => (a.status === 'rate-limited' && a.rateLimitResetAt && providerOf(a) !== 'antigravity' ? [a.rateLimitResetAt] : []));
     return {
       sessions: agents.filter((a) => !['stopped', 'error', 'done'].includes(a.status)).length,
       worktrees: agents.filter((a) => {

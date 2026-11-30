@@ -4,7 +4,12 @@
 //
 //   node tools/agy-fixtures/record.mjs [scenario ...]        (default: every scenario)
 //   node tools/agy-fixtures/record.mjs --scrub <raw.jsonl> <name>   (scrub a raw recording made by hand,
-//     for example `session/resume` of an earlier session in a second process: real-resume.jsonl)
+//     for example `session/resume` of an earlier session in a second process: real-resume.jsonl, or
+//     `session/load` of a session an oIDE agent ran: real-load-subagents.jsonl)
+//   node tools/agy-fixtures/record.mjs --assemble-wake   (real-wake.jsonl, see assembleWake)
+//
+// AGY_MODEL=<slug> picks the model (one whose quota is not used up). `quota` records agy's notice
+// only while the quota is used up; with quota left, `subagent` and `search` record those tools.
 //
 // Every JSON-RPC line in both directions goes to fixtures/real-<scenario>.jsonl as
 // {dir: 'out'|'in'|'mcp', msg}, after scrubbing: the scratch repo path, the home folder, the MCP URL
@@ -118,6 +123,8 @@ async function record(scenario) {
   const meta = { _meta: { antigravity: { systemPrompt: { append: 'You are running inside oIDE. When done, call mcp_oide_submit_for_review.' } } } };
   const s = await request('session/new', { cwd, mcpServers, ...meta });
   const sid = s.result.sessionId;
+  // AGY_MODEL picks the model for a scenario (one whose quota is not used up).
+  if (process.env.AGY_MODEL && scenario !== 'badmodel') await request('session/set_model', { sessionId: sid, modelId: process.env.AGY_MODEL });
   switch (scenario) {
     case 'basic':
       await prompt(sid, 'Remember the word "pelican". Reply with just: OK');
@@ -154,6 +161,17 @@ async function record(scenario) {
       await request('session/set_model', { sessionId: sid, modelId: 'no-such-model' });
       await prompt(sid, 'Say hi.');
       break;
+    case 'subagent':
+      await prompt(sid, 'Use your invoke_subagent tool to hand this task to a subagent: "List the files in the current folder, read README.md and run `git status`, then report what you found." Wait for its result, then reply with one sentence summarising it.');
+      break;
+    case 'search':
+      await prompt(sid, 'Without using the shell, use your own file tools to: list the directory contents; find files whose name ends in .md; search all files for the text "scratch". Then reply DONE.');
+      break;
+    case 'quota':
+      // Recorded while the quota was used up: agy answers every prompt with its quota notice.
+      await prompt(sid, '/credits');
+      await prompt(sid, '/usage');
+      break;
     default:
       throw new Error(`Unknown scenario ${scenario}`);
   }
@@ -164,10 +182,47 @@ async function record(scenario) {
   return { log, cwd, mcpUrl };
 }
 
-const SCENARIOS = ['basic', 'tools', 'deny', 'bypass', 'mcp', 'cancel', 'modes', 'badmodel'];
+const SCENARIOS = ['basic', 'tools', 'deny', 'bypass', 'mcp', 'cancel', 'modes', 'badmodel', 'subagent', 'search', 'quota'];
+
+const readFixture = (name) => readFileSync(join(FIXTURES, `real-${name}.jsonl`), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
+
+/**
+ * real-wake.jsonl: the turn an oIDE agent ran live on agy 1.5.20. The lead called invoke_subagent three
+ * times, wrote its text and agy's quota notice, the prompt ended, and then agy sent two more quota
+ * notices with no prompt open: it woke the lead when the subagents reported back. oIDE kept that
+ * session's events but not its raw lines, so this joins two real recordings in the order oIDE received
+ * them: the handshake and prompt response of real-quota.jsonl, and the session's own updates from
+ * real-load-subagents.jsonl (`session/load` replays them as agy sent them). Nothing is written by hand.
+ */
+function assembleWake() {
+  const quota = readFixture('quota');
+  const load = readFixture('load-subagents');
+  const sid = quota.find((e) => e.dir === 'in' && e.msg.result?.sessionId).msg.result.sessionId;
+  const loaded = load.findIndex((e) => e.dir === 'in' && e.msg.result?.sessionId);
+  const updates = load.slice(0, loaded).filter((e) => e.dir === 'in' && e.msg.method === 'session/update');
+  const first = updates.findIndex((e) => e.msg.params.update.name === 'invoke_subagent');
+  const fromSubagents = updates.slice(first).map((e) => ({ dir: 'in', msg: { ...e.msg, params: { ...e.msg.params, sessionId: sid } } }));
+  const isQuota = (e) => /quota reached/.test(e.msg.params.update.content?.text ?? '');
+  const firstQuota = fromSubagents.findIndex(isQuota);
+  const inTurn = fromSubagents.slice(0, firstQuota + 1);
+  const afterTurn = fromSubagents.slice(firstQuota + 1);
+  if (!afterTurn.length || !afterTurn.every(isQuota)) throw new Error('real-load-subagents.jsonl does not end with the notices agy sent after the turn');
+  const prompt = quota.findIndex((e) => e.dir === 'out' && e.msg.method === 'session/prompt');
+  const result = quota.findIndex((e, i) => i > prompt && e.dir === 'in' && e.msg.result?.stopReason);
+  const out = [
+    ...quota.slice(0, prompt + 1),
+    // What agy sent during the turn besides its message (none for real-quota's prompt, kept if a re-recording has some).
+    ...quota.slice(prompt + 1, result).filter((e) => e.msg.params?.update?.sessionUpdate !== 'agent_message_chunk'),
+    ...inTurn,
+    quota[result],
+    ...afterTurn,
+  ];
+  writeFileSync(join(FIXTURES, 'real-wake.jsonl'), out.map((e) => JSON.stringify(e)).join('\n') + '\n');
+}
 
 async function main() {
   const argv = process.argv.slice(2);
+  if (argv[0] === '--assemble-wake') return assembleWake();
   if (argv[0] === '--scrub') {
     const [, raw, name] = argv;
     const entries = readFileSync(raw, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));

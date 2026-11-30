@@ -10,9 +10,16 @@ import type { TierInfo } from './args.js';
  *   `parent_tool_use_id` = the lead's Agent tool_use id, including its tool_use blocks and usage.
  * - Subagents may run async: the Agent tool_result is "Async agent launched…" and the report arrives in
  *   `system/task_notification` {tool_use_id, status, summary}. Foreground runs return the report as the tool_result.
+ *
+ * Antigravity (agy 1.5.20, ADR 0030; recorded: tools/agy-fixtures real-load-subagents.jsonl): the lead calls
+ * `invoke_subagent` {Prompt, Role, TypeName}, which completes at once with no output while the subagent runs in
+ * the background. Its steps are not streamed over ACP; the AcpDriver reports it done (`subagent-task`) when agy
+ * wakes the lead with the reports.
  */
 
-export const SUBAGENT_TOOLS = new Set(['Agent', 'Task']);
+export const SUBAGENT_TOOLS = new Set(['Agent', 'Task', 'invoke_subagent']);
+/** Subagent tools whose empty tool_result means "started in the background", not "finished with no report". */
+const BACKGROUND_TOOLS = new Set(['invoke_subagent']);
 const ASYNC_LAUNCH = /^Async agent launched/i;
 
 interface Entry {
@@ -20,6 +27,8 @@ interface Entry {
   transcript: AgentEvent[];
   seenMessages: Set<string>;
   stopRequested: boolean;
+  /** Started with a background-only tool (agy's invoke_subagent). */
+  background: boolean;
 }
 
 function addUsage(a: TokenUsage, b: TokenUsage): TokenUsage {
@@ -64,7 +73,9 @@ export class SubagentTracker {
     // The lead starts a subagent.
     if (e.type === 'tool-use' && !e.parentToolUseId && SUBAGENT_TOOLS.has(e.name)) {
       if (!this.entries.has(e.toolUseId)) {
-        const input = (e.input ?? {}) as { subagent_type?: unknown; description?: unknown; prompt?: unknown; model?: unknown };
+        const raw = (e.input ?? {}) as { subagent_type?: unknown; description?: unknown; prompt?: unknown; model?: unknown; Role?: unknown; TypeName?: unknown; Prompt?: unknown };
+        // agy's invoke_subagent names them Role, TypeName and Prompt.
+        const input = { subagent_type: raw.subagent_type ?? raw.TypeName, description: raw.description ?? raw.Role, prompt: raw.prompt ?? raw.Prompt, model: raw.model };
         const subagentType = typeof input.subagent_type === 'string' ? input.subagent_type : undefined;
         const tier = subagentType ? this.tiers[subagentType] : undefined;
         const name = typeof input.description === 'string' && input.description ? input.description : (subagentType ?? 'Subagent');
@@ -75,13 +86,14 @@ export class SubagentTracker {
           task: typeof input.prompt === 'string' ? input.prompt : '',
           status: 'queued',
           ...(subagentType ? { subagentType } : {}),
-          tier: tier?.tier ?? (subagentType ? 'custom' : undefined),
+          // An agy TypeName (`research`) is agy's own kind, not a subagent oIDE defined.
+          tier: tier?.tier ?? (subagentType && !BACKGROUND_TOOLS.has(e.name) ? 'custom' : undefined),
           ...(tier?.model ? { model: tier.model } : typeof input.model === 'string' ? { model: input.model } : {}),
           ...(tier?.effort ? { effort: tier.effort } : {}),
           usage: { ...ZERO },
         };
         if (!info.tier) delete info.tier;
-        const entry: Entry = { info, transcript: [], seenMessages: new Set(), stopRequested: false };
+        const entry: Entry = { info, transcript: [], seenMessages: new Set(), stopRequested: false, background: BACKGROUND_TOOLS.has(e.name) };
         this.entries.set(e.toolUseId, entry);
         changed.add(entry);
       }
@@ -139,7 +151,7 @@ export class SubagentTracker {
     if (e.type === 'tool-result' && !e.parentToolUseId) {
       const entry = this.entries.get(e.toolUseId);
       if (entry) {
-        if (ASYNC_LAUNCH.test(e.content)) {
+        if (ASYNC_LAUNCH.test(e.content) || (entry.background && !e.isError && !e.content.trim())) {
           if (entry.info.status === 'queued') {
             entry.info.status = 'running';
             entry.info.startedAt ??= e.ts;

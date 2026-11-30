@@ -284,6 +284,10 @@ export const CliInfo = z.object({
   features: z.record(z.string(), z.boolean()).default({}),
   /** Models the CLI lists (Antigravity: `agy models`). Claude Code models come from Settings › Models. */
   models: z.array(CliModel).max(200).optional(),
+  /** Antigravity: the plan agy reported when a session started ("Antigravity Starter Quota"). */
+  planName: z.string().max(200).optional(),
+  /** Antigravity: agy said the quota is used up; it resets at this time (ms), when agy said when. */
+  rateLimitedUntil: z.number().optional(),
 });
 export type CliInfo = z.infer<typeof CliInfo>;
 

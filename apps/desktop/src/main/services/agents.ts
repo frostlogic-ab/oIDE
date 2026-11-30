@@ -396,8 +396,15 @@ export class AgentsService {
         o.store.subagents.upsert(e.subagent);
         break;
       case 'init':
-        if (agy) o.agy?.noteSignedIn('yes');
+        if (agy) {
+          o.agy?.noteSignedIn('yes');
+          if (e.planName) o.agy?.notePlan(e.planName);
+        }
         else if (!this.accountOf(e.agentId)) o.cli.noteSignedIn('yes');
+        break;
+      case 'rate-limit':
+        // agy says when its quota resets ("Resets in 165h17m45s"); without that, an hour as a reminder.
+        if (agy) o.agy?.noteRateLimit(e.resetAt ?? e.ts + 3_600_000, e.ts);
         break;
       case 'error':
         if (e.code === 'auth' && agy) o.agy?.noteSignedIn('no');
@@ -417,7 +424,11 @@ export class AgentsService {
         this.git?.scheduleDiff(e.agentId);
         break;
       case 'tool-result':
+        this.git?.scheduleDiff(e.agentId);
+        break;
       case 'result':
+        // A turn that went through: the Antigravity quota is back.
+        if (agy && !e.isError) o.agy?.noteRateLimit(undefined);
         this.git?.scheduleDiff(e.agentId);
         break;
       case 'title-changed': {

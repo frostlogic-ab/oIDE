@@ -107,7 +107,13 @@ scenarios:
   `fixtures/real-<scenario>.jsonl` (`{dir: out \| in \| mcp, msg}`), scrubbed: the scratch repo path, home folder,
   MCP URL and secret become `<CWD>`, `<CWD_FWD>`, `<CWD_URL>`, `<HOME>`, `<MCP_URL>`, `<MCP_SECRET>`; it fails if
   the user name is left. Also `version.txt` and `models.txt`. Recorded on agy 1.5.20: `basic`, `tools`, `deny`,
-  `bypass`, `mcp`, `cancel`, `modes`, `badmodel`, `resume`, `system-prompt`, `compact`.
+  `bypass`, `mcp`, `cancel`, `modes`, `badmodel`, `resume`, `system-prompt`, `compact`, and `quota` (agy's
+  "⚠ Individual quota reached … Resets in …" notice, recorded while the quota was used up). `AGY_MODEL=<slug>`
+  picks the model; `subagent` and `search` are scenarios for when quota is left. `load-subagents` is
+  `session/load` of a session an oIDE agent ran (`--scrub <raw> <name>`): three `invoke_subagent` calls and the
+  notices. `wake` is assembled by `record.mjs --assemble-wake` from `quota` and `load-subagents` in the order oIDE
+  received that agent's turn live (the notices agy sent after the prompt's response, with no prompt open); nothing
+  in it is written by hand.
 - `bin/agy-replay.mjs` (`.cmd` shim) stands in for agy: `--version`, `models`, `acp`. It replays one recording,
   driven by the client: recorded client requests are awaited by method (ids mapped), agent messages are sent as
   recorded, permission requests wait for the client's answer, and recorded oIDE MCP tool calls are made for real

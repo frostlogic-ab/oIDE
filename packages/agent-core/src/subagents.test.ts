@@ -56,4 +56,33 @@ describe('SubagentTracker', () => {
     t.onEvent(ev({ type: 'exit', code: 1, signal: null }));
     expect(t.get('x')!.status).toBe('stopped');
   });
+
+  it('Antigravity invoke_subagent: named by its Role, running in the background until agy wakes the lead', () => {
+    const t = new SubagentTracker('a1');
+    // The shape of agy 1.5.20's call (real-load-subagents.jsonl).
+    t.onEvent(ev({ type: 'tool-use', toolUseId: 'call_1', name: 'invoke_subagent', input: { Prompt: 'Audit packages/store', Role: 'Store Auditor', TypeName: 'research' } }));
+    expect(t.get('call_1')).toMatchObject({ name: 'Store Auditor', task: 'Audit packages/store', subagentType: 'research', status: 'queued' });
+    // agy's own kind, not a subagent oIDE defined: no "custom" tier.
+    expect(t.get('call_1')!.tier).toBeUndefined();
+    // It returns at once with no output: started, not finished.
+    t.onEvent(ev({ type: 'tool-result', toolUseId: 'call_1', isError: false, content: '' }));
+    expect(t.get('call_1')!.status).toBe('running');
+    expect(t.counts()).toMatchObject({ running: 1, done: 0 });
+    // The AcpDriver reports it done when agy wakes the lead.
+    t.onEvent(ev({ type: 'subagent-task', phase: 'notification', toolUseId: 'call_1', taskId: 'call_1', status: 'completed' }));
+    expect(t.get('call_1')).toMatchObject({ status: 'done' });
+    expect(t.get('call_1')!.endedAt).toBeDefined();
+  });
+
+  it('Antigravity invoke_subagent that failed at once is an error, and exit stops a running one', () => {
+    const t = new SubagentTracker('a1');
+    t.onEvent(ev({ type: 'tool-use', toolUseId: 'c1', name: 'invoke_subagent', input: { Prompt: 'x', Role: 'A' } }));
+    t.onEvent(ev({ type: 'tool-result', toolUseId: 'c1', isError: true, content: 'subagent limit reached' }));
+    expect(t.get('c1')).toMatchObject({ status: 'error', report: 'subagent limit reached' });
+    t.onEvent(ev({ type: 'tool-use', toolUseId: 'c2', name: 'invoke_subagent', input: { Prompt: 'y' } }));
+    expect(t.get('c2')!.name).toBe('Subagent');
+    t.onEvent(ev({ type: 'tool-result', toolUseId: 'c2', isError: false, content: '' }));
+    t.onEvent(ev({ type: 'exit', code: 0, signal: null }));
+    expect(t.get('c2')!.status).toBe('stopped');
+  });
 });

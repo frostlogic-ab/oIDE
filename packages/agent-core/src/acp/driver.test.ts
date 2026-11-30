@@ -34,7 +34,7 @@ interface Started {
   exited(): Promise<void>;
 }
 
-async function start(fixture: string, opts: { spec?: AgentSpec; resume?: string; answer?: (tool: string) => 'allow' | 'deny' | 'hold'; signals?: AbortSignal[]; deny?: string[] } = {}): Promise<Started> {
+async function start(fixture: string, opts: { spec?: AgentSpec; resume?: string; answer?: (tool: string) => 'allow' | 'deny' | 'hold'; signals?: AbortSignal[]; deny?: string[]; settleMs?: number } = {}): Promise<Started> {
   const cwd = mkdtempSync(join(tmpdir(), 'agy-drv-'));
   const log = join(cwd, '..', `${cwd.split(/[\\/]/).pop()}-replay.log`);
   const s = opts.spec ?? spec();
@@ -52,6 +52,7 @@ async function start(fixture: string, opts: { spec?: AgentSpec; resume?: string;
     sessionId: 'new',
     cwd,
     launch: plan,
+    ...(opts.settleMs !== undefined ? { backgroundSettleMs: opts.settleMs } : {}),
     requestPermission: (tool, _input, _id, signal) => {
       opts.signals?.push(signal);
       const a = opts.answer?.(tool) ?? 'allow';
@@ -241,3 +242,72 @@ describe('ACP driver helpers', () => {
 });
 
 void writeFileSync;
+
+describe('AcpDriver: quota, subagents and turns agy starts itself (replayed real agy sessions)', () => {
+  it('turns agy’s quota notice into a rate limit with its reset time, not a successful turn', async () => {
+    const before = Date.now();
+    const r = await start('quota');
+    const result = await r.turn();
+    // real-quota.jsonl: "⚠ Individual quota reached. … Resets in 165h17m45s." and stopReason end_turn.
+    expect(result).toMatchObject({ subtype: 'error', isError: true, apiErrorStatus: 429 });
+    const limit = r.events.find((e) => e.type === 'rate-limit') as Extract<AgentEvent, { type: 'rate-limit' }>;
+    expect(limit.message).toMatch(/^Antigravity: Individual quota reached./);
+    const ms = ((165 * 60 + 17) * 60 + 45) * 1000;
+    expect(limit.resetAt).toBeGreaterThanOrEqual(before + ms);
+    expect(limit.resetAt).toBeLessThanOrEqual(Date.now() + ms);
+    // The notice is not repeated as the agent's own text.
+    expect(r.events.some((e) => e.type === 'assistant-text' && /quota/.test(e.text))).toBe(false);
+    const init = r.events.find((e) => e.type === 'init') as Extract<AgentEvent, { type: 'init' }>;
+    expect(init.planName).toBe('Antigravity Starter Quota');
+  });
+
+  it('ends the turns agy starts on its own and reports its background subagents done when it wakes', async () => {
+    const r = await start('wake', { settleMs: 150 });
+    const first = await r.turn();
+    expect(first).toMatchObject({ isError: true, apiErrorStatus: 429 });
+    const uses = r.events.filter((e) => e.type === 'tool-use' && e.name === 'invoke_subagent') as Array<Extract<AgentEvent, { type: 'tool-use' }>>;
+    expect(uses.map((u) => (u.input as { Role: string }).Role)).toEqual(['Desktop Main Security Auditor', expect.any(String), expect.any(String)]);
+    // invoke_subagent returns at once with no output: the subagents run in the background.
+    expect(r.events.filter((e) => e.type === 'tool-result' && uses.some((u) => u.toolUseId === e.toolUseId)).map((e) => (e as { content: string }).content)).toEqual(['', '', '']);
+    expect(r.events.some((e) => e.type === 'assistant-text' && e.text.startsWith('I am auditing the codebase'))).toBe(true);
+    // agy then sends its notice twice more with no prompt open: a turn of its own, ended after it went quiet.
+    const second = await r.turn();
+    expect(second).toMatchObject({ isError: true, apiErrorStatus: 429 });
+    const tasks = r.events.filter((e) => e.type === 'subagent-task') as Array<Extract<AgentEvent, { type: 'subagent-task' }>>;
+    expect(tasks.map((t) => [t.toolUseId, t.status, t.phase])).toEqual(uses.map((u) => [u.toolUseId, 'completed', 'notification']));
+    // The subagents are reported done before the woken turn's own events.
+    const firstTask = r.events.indexOf(tasks[0]!);
+    expect(r.events.slice(firstTask).filter((e) => e.type === 'rate-limit')).toHaveLength(1);
+    expect(r.events.filter((e) => e.type === 'result')).toHaveLength(2);
+  });
+
+  it('a message from the user ends a turn agy started itself before its own turn starts', async () => {
+    // A long settle time: the user's message, not the timer, ends the woken turn.
+    const r = await start('wake', { settleMs: 60_000 });
+    await r.turn();
+    // Wait for the notices agy sent after the turn (partials of the woken turn).
+    for (let i = 0; i < 100 && !r.events.some((e) => e.type === 'subagent-task'); i++) await new Promise((res) => setTimeout(res, 20));
+    expect(r.events.some((e) => e.type === 'subagent-task')).toBe(true);
+    const results = () => r.events.filter((e) => e.type === 'result').length;
+    expect(results()).toBe(1);
+    r.handle.send({ kind: 'text', text: 'Carry on' });
+    // The woken turn ends at once (agy's quota notice: rate-limited), then the user's own turn runs.
+    for (let i = 0; i < 100 && results() < 3; i++) await new Promise((res) => setTimeout(res, 20));
+    const all = r.events.filter((e) => e.type === 'result');
+    expect(all).toHaveLength(3);
+    expect(all[1]).toMatchObject({ apiErrorStatus: 429 });
+    const userText = sent(r.log).filter((m) => m.method === 'session/prompt').map((m) => (m.params!.prompt as { text: string }[])[0]!.text);
+    expect(userText).toEqual(['Do it', 'Carry on']);
+    expect(r.events.indexOf(all[1]!)).toBeLessThan(r.events.findIndex((e, i) => i > r.events.indexOf(all[1]!) && e.type === 'result'));
+  });
+
+  it('an update that is not work (session_info_update after the turn) starts no turn', async () => {
+    const r = await start('quota', { settleMs: 50 });
+    await r.turn();
+    r.handle.send({ kind: 'text', text: '/usage' });
+    await r.turn();
+    // real-quota.jsonl ends with a session_info_update (agy's title) after the second prompt's response.
+    await new Promise((res) => setTimeout(res, 300));
+    expect(r.events.filter((e) => e.type === 'result')).toHaveLength(2);
+  });
+});

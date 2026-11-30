@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import type { AgentEventDraft } from '@oide/protocol';
-import { AcpTranslator, acpTokenUsage, acpToolResultText, agyModeId, oideModeOf, stepsToTodos } from './translate.js';
+import { AcpTranslator, acpTokenUsage, acpToolResultText, agyModeId, agyQuotaNotice, oideModeOf, stepsToTodos, withoutQuotaNotice } from './translate.js';
 
 /** The `session/update` params agy sent in a real recording (tools/agy-fixtures). */
 function updates(name: string): unknown[] {
@@ -117,5 +117,69 @@ describe('ACP helpers', () => {
     expect(acpToolResultText({ content: [{ type: 'diff', path: '/x', oldText: 'a', newText: 'b' }] })).toBe('Edited /x');
     expect(acpToolResultText({ rawOutput: 'x'.repeat(60_000) }).length).toBe(50_001);
     expect(acpTokenUsage(undefined)).toEqual({ input: 0, output: 0, cacheRead: 0, cacheCreation: 0 });
+  });
+});
+
+describe('agy quota notice (real-quota.jsonl, real-load-subagents.jsonl)', () => {
+  const NOTICE = '\n⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 165h17m45s.\n';
+  const RESET_MS = ((165 * 60 + 17) * 60 + 45) * 1000;
+
+  it('reads the notice and its reset time', () => {
+    expect(agyQuotaNotice(NOTICE)).toEqual({ message: 'Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 165h17m45s.', resetInMs: RESET_MS });
+    expect(agyQuotaNotice('⚠ Individual quota reached. Resets in 2m.')?.resetInMs).toBe(120_000);
+    expect(agyQuotaNotice('⚠ Individual quota reached. Resets in 1d2h.')?.resetInMs).toBe(26 * 3_600_000);
+    // No reset time said: the notice still counts, without a time.
+    expect(agyQuotaNotice('⚠ Team quota reached.')).toEqual({ message: 'Team quota reached.' });
+  });
+
+  it("never takes the model's own prose for the notice", () => {
+    expect(agyQuotaNotice('The daily quota reached its limit in the test, so I retried.')).toBeUndefined();
+    expect(agyQuotaNotice('Fixed the bug where ⚠ was shown.')).toBeUndefined();
+    expect(agyQuotaNotice('')).toBeUndefined();
+  });
+
+  it("removes only the notice from the agent's text", () => {
+    expect(withoutQuotaNotice(`Waiting for the audit results.${NOTICE}`)).toBe('Waiting for the audit results.\n');
+    expect(withoutQuotaNotice(`${NOTICE}${NOTICE}`).trim()).toBe('');
+  });
+
+  it('a turn agy ended with the notice is a rate limit, not a success', () => {
+    const t = new AcpTranslator(undefined, () => 1_000);
+    const events = updates('quota').flatMap((u) => t.update(u));
+    events.push(...t.endTurn({ stopReason: 'end_turn' }));
+    expect(events.filter((e) => e.type === 'assistant-text')).toEqual([]);
+    const limit = events.find((e) => e.type === 'rate-limit') as Extract<AgentEventDraft, { type: 'rate-limit' }>;
+    expect(limit.resetAt).toBe(1_000 + RESET_MS);
+    expect(limit.message).toMatch(/^Antigravity: Individual quota reached/);
+    expect(events.at(-1)).toMatchObject({ type: 'result', subtype: 'error', isError: true, apiErrorStatus: 429 });
+  });
+
+  it('a cancelled turn is never a rate limit, and the next turn starts clean', () => {
+    const t = new AcpTranslator();
+    const cancelled = [...updates('quota').flatMap((u) => t.update(u)), ...t.endTurn({ stopReason: 'cancelled' })];
+    expect(cancelled.some((e) => e.type === 'rate-limit')).toBe(false);
+    t.beginTurn();
+    expect(t.endTurn({ stopReason: 'end_turn' }).at(-1)).toMatchObject({ type: 'result', subtype: 'success' });
+  });
+
+  it('a session an oIDE agent ran: invoke_subagent calls, its text, and the notice', () => {
+    const t = new AcpTranslator();
+    const events = updates('load-subagents').flatMap((u) => t.update(u));
+    events.push(...t.endTurn({ stopReason: 'end_turn' }));
+    const subs = events.filter((e): e is Extract<AgentEventDraft, { type: 'tool-use' }> => e.type === 'tool-use' && e.name === 'invoke_subagent');
+    expect(subs).toHaveLength(3);
+    expect(subs[0]!.input).toMatchObject({ Role: 'Desktop Main Security Auditor', TypeName: 'research', Prompt: expect.stringMatching(/^Audit /) });
+    // It returned at once with no output: the subagent runs in the background.
+    expect(events.filter((e) => e.type === 'tool-result' && subs.some((s) => s.toolUseId === e.toolUseId)).map((e) => (e as { content: string }).content)).toEqual(['', '', '']);
+    expect(events.some((e) => e.type === 'rate-limit')).toBe(true);
+    expect(t.hasOpenTools()).toBe(false);
+  });
+
+  it('a tool call still running keeps the turn open until it finishes', () => {
+    const t = new AcpTranslator();
+    t.update({ sessionId: 's', update: { sessionUpdate: 'tool_call', toolCallId: 'c1', name: 'run_command', status: 'in_progress', rawInput: { CommandLine: 'npm test' } } });
+    expect(t.hasOpenTools()).toBe(true);
+    t.update({ sessionId: 's', update: { sessionUpdate: 'tool_call_update', toolCallId: 'c1', status: 'completed' } });
+    expect(t.hasOpenTools()).toBe(false);
   });
 });

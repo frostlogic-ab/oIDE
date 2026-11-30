@@ -43,6 +43,7 @@ describe('agent providers in the protocol', () => {
     expect(modelFamilyOf('gemini-3.8-flash-low')).toBe('gemini');
     expect(toolCategoryOf('run_command')).toBe('Bash');
     expect(toolCategoryOf('mcp_oide_submit_for_review')).toBe('mcp');
+    expect(toolCategoryOf('invoke_subagent')).toBe('Task');
     expect(settingKeysOf({ antigravity: { cliPath: '/x', defaultModel: 'm' }, spawn: { defaultProvider: 'antigravity' } })).toEqual(['antigravity.cliPath', 'antigravity.defaultModel', 'spawn.defaultProvider']);
     expect(TELEMETRY_PATHS).toContain('/settings/antigravity');
   });

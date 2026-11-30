@@ -97,6 +97,8 @@ export function describeToolUse(name: string, input: unknown, cwd?: string): str
       return clip(`Run ${s('CommandLine') ?? s('toolSummary') ?? 'command'}`);
     case 'update_steps':
       return 'Update plan';
+    case 'invoke_subagent':
+      return clip(`Delegate: ${s('Role') ?? s('TypeName') ?? 'subagent'}`);
     case 'mcp_oide_set_title':
       return 'Name the task';
     case 'mcp_oide_submit_for_review':

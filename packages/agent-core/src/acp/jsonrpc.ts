@@ -48,10 +48,14 @@ export interface JsonRpcPeerOptions {
   log?: (message: string, detail?: unknown) => void;
 }
 
+/** How a request ended, as the response line was read. */
+export type JsonRpcSettled = { ok: true; value: unknown } | { ok: false; error: JsonRpcRequestError };
+
 interface Pending {
   method: string;
   resolve: (v: unknown) => void;
   reject: (e: Error) => void;
+  settled?: (r: JsonRpcSettled) => void;
   timer?: NodeJS.Timeout;
 }
 
@@ -64,12 +68,16 @@ export class JsonRpcPeer {
 
   constructor(private readonly opts: JsonRpcPeerOptions) {}
 
-  /** Send a request and wait for its response. `timeoutMs` 0 or unset waits as long as the peer lives. */
-  request<T = unknown>(method: string, params: unknown, timeoutMs?: number): Promise<T> {
+  /**
+   * Send a request and wait for its response. `timeoutMs` 0 or unset waits as long as the peer lives.
+   * `settled` runs synchronously while the response line is handled, before any line after it (the
+   * promise settles a microtask later, after the rest of that chunk of output).
+   */
+  request<T = unknown>(method: string, params: unknown, timeoutMs?: number, settled?: (r: JsonRpcSettled) => void): Promise<T> {
     if (this.closed) return Promise.reject(new JsonRpcClosedError(`${method}: the agent process is not running`));
     const id = this.nextId++;
     return new Promise<T>((resolve, reject) => {
-      const p: Pending = { method, resolve: resolve as (v: unknown) => void, reject };
+      const p: Pending = { method, resolve: resolve as (v: unknown) => void, reject, ...(settled ? { settled } : {}) };
       if (timeoutMs) {
         p.timer = setTimeout(() => {
           this.pending.delete(id);
@@ -118,10 +126,22 @@ export class JsonRpcPeer {
       if (!p) return true;
       this.pending.delete(id);
       if (p.timer) clearTimeout(p.timer);
+      const call = (r: JsonRpcSettled) => {
+        try {
+          p.settled?.(r);
+        } catch (err) {
+          this.opts.log?.(`acp: response handler for ${p.method} threw`, err);
+        }
+      };
       if ('error' in msg && msg.error !== undefined && msg.error !== null) {
         const e = isObj(msg.error) ? msg.error : {};
-        p.reject(new JsonRpcRequestError(p.method, { code: typeof e.code === 'number' ? e.code : -32603, message: typeof e.message === 'string' ? e.message : 'Unknown error', ...('data' in e ? { data: e.data } : {}) }));
-      } else p.resolve(msg.result);
+        const error = new JsonRpcRequestError(p.method, { code: typeof e.code === 'number' ? e.code : -32603, message: typeof e.message === 'string' ? e.message : 'Unknown error', ...('data' in e ? { data: e.data } : {}) });
+        call({ ok: false, error });
+        p.reject(error);
+      } else {
+        call({ ok: true, value: msg.result });
+        p.resolve(msg.result);
+      }
       return true;
     }
     this.opts.log?.('acp: ignoring a JSON line that is neither a request, a notification nor a response');

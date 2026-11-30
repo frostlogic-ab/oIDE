@@ -71,6 +71,27 @@ describe('Antigravity agents (main services, replayed real agy)', () => {
     expect(usage.every((u) => u.tokensToday === 0)).toBe(true);
   });
 
+  it('a used-up quota rate-limits the agent and reaches Antigravity’s status, not Claude Code’s', async () => {
+    const { h, project } = await setup('quota');
+    const before = Date.now();
+    const [a] = await h.call('agents.spawn', spec(project.id, { goal: '/credits' }));
+    const limited = await waitFor(async () => {
+      const s = await agent(h, a!.id);
+      return s?.status === 'rate-limited' && s;
+    }, 'rate-limited');
+    // real-quota.jsonl: "Resets in 165h17m45s".
+    const ms = ((165 * 60 + 17) * 60 + 45) * 1000;
+    expect(limited.rateLimitResetAt).toBeGreaterThanOrEqual(before + ms);
+    const info = await waitFor(async () => {
+      const i = await h.call('providers.detect', { provider: 'antigravity' });
+      return i.rateLimitedUntil !== undefined && i;
+    }, 'the quota on agy’s status');
+    expect(info).toMatchObject({ planName: 'Antigravity Starter Quota', rateLimitedUntil: limited.rateLimitResetAt, signedIn: 'yes' });
+    // Claude Code's rate-limit notice and accounts stay clear.
+    expect((await h.call('usage.summary', undefined)).rateLimitResetAt).toBeUndefined();
+    expect((await h.call('accounts.usage', undefined)).every((u) => u.rateLimitedUntil === undefined)).toBe(true);
+  });
+
   it('shows agy’s permission request as an oIDE prompt and passes the answer back', async () => {
     const { h, project } = await setup('deny');
     const [a] = await h.call('agents.spawn', spec(project.id, { goal: 'Run git log --oneline -1.' }));

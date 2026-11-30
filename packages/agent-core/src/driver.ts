@@ -60,6 +60,8 @@ export interface DriverStartOptions {
   controlTimeoutMs?: number;
   /** Grace period after closing stdin before killing the process tree. */
   disposeGraceMs?: number;
+  /** ACP: how long agy must be quiet before a turn it started itself counts as over (tests shorten it). */
+  backgroundSettleMs?: number;
   platform?: NodeJS.Platform;
 }
 

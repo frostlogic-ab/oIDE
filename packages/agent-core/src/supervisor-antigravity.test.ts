@@ -195,3 +195,30 @@ describe('Supervisor: an ACP goal held by Pause while starting', () => {
     expect(sup.get(a!.id)!.status).toBe('running');
   });
 });
+
+describe('Antigravity subagents and quota (real-wake.jsonl: an oIDE agent’s live turn)', () => {
+  it('lists invoke_subagent subagents, marks them done when agy wakes the lead, and ends rate-limited, never stuck running', async () => {
+    const h = await harness({ fixture: 'wake' });
+    const before = Date.now();
+    const [a] = await h.sup.spawn(spec());
+    // The woken turn ends after agy has been quiet for BACKGROUND_SETTLE_MS.
+    const done = await waitFor(
+      () => {
+        const s = h.get(a!.id);
+        return s.subagents.length === 3 && s.subagents.every((x) => x.status === 'done') && h.events.filter((e) => e.type === 'result').length === 2 && s;
+      },
+      20_000,
+      'subagents done and the woken turn over',
+    );
+    expect(done.status).toBe('rate-limited');
+    expect(done.subagents.map((x) => x.name)).toEqual(['Desktop Main Security Auditor', expect.any(String), expect.any(String)]);
+    expect(done.subagents[0]).toMatchObject({ subagentType: 'research', task: expect.stringMatching(/^Audit /) });
+    // "Resets in 165h24m18s" (the live notice), from when oIDE read it.
+    const ms = ((165 * 60 + 24) * 60 + 18) * 1000;
+    expect(done.rateLimitResetAt).toBeGreaterThanOrEqual(before + ms);
+    expect(done.rateLimitResetAt).toBeLessThanOrEqual(Date.now() + ms);
+    expect(done.activity.at(-1)).not.toBe('Writing…');
+    expect(done.lastMessage).toMatch(/^I am auditing the codebase/);
+    expect(done.lastMessage).not.toMatch(/quota/);
+  }, 30_000);
+});

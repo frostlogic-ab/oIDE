@@ -3,9 +3,9 @@ import { AgentEvent, PermissionMode, type AgentEventDraft, type AgentSpec, type 
 import { resolveSpawn } from '../cli.js';
 import { ControlError, killTree, LineSplitter, type AgentDriver, type AgentHandle, type DriverStartOptions, type ExitInfo } from '../driver.js';
 import { toStreamJson, type StreamJsonUserMessage } from '../messages.js';
-import { JsonRpcClosedError, JsonRpcPeer, JsonRpcRequestError, type IncomingRequest } from './jsonrpc.js';
+import { JsonRpcClosedError, JsonRpcPeer, JsonRpcRequestError, type IncomingRequest, type JsonRpcSettled } from './jsonrpc.js';
 import type { AcpLaunch } from './launch.js';
-import { AcpInitializeResult, AcpPromptResult, AcpRequestPermission, AcpSessionResult, type AcpInitializeResult as InitResult } from './schemas.js';
+import { AcpInitializeResult, AcpPromptResult, AcpRequestPermission, AcpSessionResult, agyPlanName, type AcpInitializeResult as InitResult } from './schemas.js';
 import { AcpTranslator, acpToolInput, acpToolName, agyModeId, oideModeOf } from './translate.js';
 
 /**
@@ -61,6 +61,23 @@ export function classifyAcpError(err: JsonRpcRequestError): 'auth' | 'rate-limit
   return 'other';
 }
 
+/** Updates that mean the agent is working (not bookkeeping such as `usage_update` or `session_info_update`). */
+const WORK_UPDATES: ReadonlySet<string> = new Set(['agent_message_chunk', 'agent_thought_chunk', 'tool_call', 'tool_call_update', 'plan']);
+/**
+ * agy starts turns of its own, outside any `session/prompt`, when its background subagents report
+ * back (seen live on agy 1.5.20: message chunks after the prompt's response), and sends nothing to
+ * mark where such a turn ends. oIDE ends it once agy has been quiet this long with no tool call or
+ * permission prompt open; more updates afterwards start another one.
+ */
+export const BACKGROUND_SETTLE_MS = 5000;
+/** agy's subagent tool (recorded: real-load-subagents.jsonl). It returns at once; the subagent runs in the background. */
+export const AGY_SUBAGENT_TOOL = 'invoke_subagent';
+
+const withPlan = (raw: unknown): { planName?: string } => {
+  const planName = agyPlanName(raw);
+  return planName ? { planName } : {};
+};
+
 const INIT_TIMEOUT_MS = 60_000;
 const SESSION_TIMEOUT_MS = 120_000;
 const CONTROL_TIMEOUT_MS = 30_000;
@@ -84,7 +101,7 @@ class AcpAgentHandle implements AgentHandle {
   private ownSeq = 0;
   private ready = false;
   private session?: string;
-  private initInfo?: { model: string; mode: PermissionMode; cliVersion?: string; slashCommands?: string[] };
+  private initInfo?: { model: string; mode: PermissionMode; cliVersion?: string; slashCommands?: string[]; planName?: string };
   /** Prompts waiting for the running turn to end (ACP runs one prompt at a time). */
   private readonly prompts: AcpPromptBlock[][] = [];
   private turnRunning = false;
@@ -94,6 +111,11 @@ class AcpAgentHandle implements AgentHandle {
   /** The session could not start; the process is being ended. */
   private bootFailed = false;
   private readonly permissionAborts = new Set<AbortController>();
+  /** A turn agy started itself is running (see BACKGROUND_SETTLE_MS). */
+  private backgroundTurn = false;
+  private settleTimer: ReturnType<typeof setTimeout> | undefined;
+  /** `invoke_subagent` calls whose subagent has not reported back yet (oldest first). */
+  private pendingSubagents: string[] = [];
   private readonly launch: AcpLaunch;
   /** Settles when the session started (or could not): mode and model switches wait for it. */
   private readonly booted: Promise<void>;
@@ -183,6 +205,8 @@ class AcpAgentHandle implements AgentHandle {
   private finish(info: ExitInfo): void {
     if (!this.isAlive) return;
     this.isAlive = false;
+    if (this.settleTimer) clearTimeout(this.settleTimer);
+    this.settleTimer = undefined;
     this.peer.close();
     for (const ac of this.permissionAborts) ac.abort();
     this.permissionAborts.clear();
@@ -230,10 +254,51 @@ class AcpAgentHandle implements AgentHandle {
 
   private onNotification(method: string, params: unknown): void {
     if (method === 'session/update') {
-      this.emitAll(this.translator.update(params));
+      const kind = (params as { update?: { sessionUpdate?: unknown } } | undefined)?.update?.sessionUpdate;
+      const working = typeof kind === 'string' && WORK_UPDATES.has(kind);
+      // Work with no prompt running: agy started a turn of its own (a background subagent reported back).
+      if (working && this.ready && !this.turnRunning && !this.backgroundTurn) this.beginBackgroundTurn();
+      const drafts = this.translator.update(params);
+      for (const d of drafts) if (d.type === 'tool-use' && d.name === AGY_SUBAGENT_TOOL) this.pendingSubagents.push(d.toolUseId);
+      this.emitAll(drafts);
+      if (this.backgroundTurn && working) this.armSettle();
       return;
     }
     this.opts.log?.(`acp: ignoring notification ${method}`);
+  }
+
+  // ------------------------------------------------------------ turns agy starts itself
+
+  private beginBackgroundTurn(): void {
+    this.backgroundTurn = true;
+    this.translator.beginTurn();
+    // agy wakes the lead when its subagents report: they are done. ACP does not say which one reported,
+    // so every subagent still pending counts as done (their own steps are not streamed either).
+    for (const toolUseId of this.pendingSubagents.splice(0)) {
+      this.emit({ type: 'subagent-task', phase: 'notification', toolUseId, taskId: toolUseId, status: 'completed' });
+    }
+  }
+
+  private armSettle(): void {
+    if (this.settleTimer) clearTimeout(this.settleTimer);
+    this.settleTimer = setTimeout(() => this.settleBackgroundTurn(), this.opts.backgroundSettleMs ?? BACKGROUND_SETTLE_MS);
+    this.settleTimer.unref?.();
+  }
+
+  private settleBackgroundTurn(): void {
+    this.settleTimer = undefined;
+    if (!this.backgroundTurn || this.turnRunning || !this.isAlive) return;
+    // A command still running or a prompt waiting on the user: the turn is not over.
+    if (this.translator.hasOpenTools() || this.permissionAborts.size > 0) return this.armSettle();
+    this.endBackgroundTurn('end_turn');
+  }
+
+  private endBackgroundTurn(stopReason: 'end_turn' | 'cancelled'): void {
+    if (!this.backgroundTurn) return;
+    this.backgroundTurn = false;
+    if (this.settleTimer) clearTimeout(this.settleTimer);
+    this.settleTimer = undefined;
+    this.emitAll(this.translator.endTurn({ stopReason }));
   }
 
   private async onRequest(req: IncomingRequest): Promise<unknown> {
@@ -265,6 +330,7 @@ class AcpAgentHandle implements AgentHandle {
         model: this.launch.modelId ?? cur.models?.currentModelId ?? this.opts.launch.model,
         mode: this.launch.bypass ? 'bypassPermissions' : (oideModeOf(this.launch.modeId ?? cur.modes?.currentModeId) ?? 'default'),
         ...(init.agentInfo?.version ? { cliVersion: init.agentInfo.version } : {}),
+        ...(session.planName ? { planName: session.planName } : {}),
       };
       this.ready = true;
       this.emitInit();
@@ -286,7 +352,7 @@ class AcpAgentHandle implements AgentHandle {
     await Promise.race([this.booted, this.exited, new Promise((r) => setTimeout(r, SESSION_TIMEOUT_MS).unref())]);
   }
 
-  private async openSession(init: InitResult): Promise<{ id: string; result: AcpSessionResult }> {
+  private async openSession(init: InitResult): Promise<{ id: string; result: AcpSessionResult; planName?: string }> {
     const meta = this.launch.systemPromptAppend ? { _meta: { antigravity: { systemPrompt: { append: this.launch.systemPromptAppend } } } } : {};
     const caps = init.agentCapabilities;
     const resumeId = this.launch.resumeSessionId;
@@ -295,7 +361,7 @@ class AcpAgentHandle implements AgentHandle {
       if (method) {
         try {
           const raw = await this.peer.request(method, { sessionId: resumeId, cwd: this.opts.cwd, mcpServers: this.launch.mcpServers, ...meta }, SESSION_TIMEOUT_MS);
-          return { id: resumeId, result: AcpSessionResult.parse(raw ?? {}) };
+          return { id: resumeId, result: AcpSessionResult.parse(raw ?? {}), ...withPlan(raw) };
         } catch (err) {
           if (err instanceof JsonRpcClosedError) throw err;
           this.opts.log?.('acp: resuming the session failed; starting a new one', (err as Error).message);
@@ -306,7 +372,7 @@ class AcpAgentHandle implements AgentHandle {
     const raw = await this.peer.request('session/new', { cwd: this.opts.cwd, mcpServers: this.launch.mcpServers, ...meta }, SESSION_TIMEOUT_MS);
     const result = AcpSessionResult.parse(raw ?? {});
     if (!result.sessionId) throw new Error('The Antigravity CLI did not return a session id');
-    return { id: result.sessionId, result };
+    return { id: result.sessionId, result, ...withPlan(raw) };
   }
 
   private emitInit(): void {
@@ -321,6 +387,7 @@ class AcpAgentHandle implements AgentHandle {
       permissionMode: this.initInfo.mode,
       ...(this.initInfo.cliVersion ? { cliVersion: this.initInfo.cliVersion } : {}),
       ...(this.initInfo.slashCommands ? { slashCommands: this.initInfo.slashCommands } : {}),
+      ...(this.initInfo.planName ? { planName: this.initInfo.planName } : {}),
     });
   }
 
@@ -367,24 +434,39 @@ class AcpAgentHandle implements AgentHandle {
     if (!this.ready || this.turnRunning || !this.isAlive || this.held) return;
     const prompt = this.prompts.shift();
     if (!prompt) return;
+    // A message from the user ends a turn agy started itself: what it said so far is its own reply.
+    this.endBackgroundTurn('end_turn');
     this.turnRunning = true;
     this.cancelled = false;
     this.translator.beginTurn();
     try {
-      const raw = await this.peer.request('session/prompt', { sessionId: this.session, prompt });
-      const r = AcpPromptResult.safeParse(raw);
-      this.emitAll(this.translator.endTurn(r.success ? r.data : { stopReason: 'end_turn' }));
+      // The turn ends as its response line is read: agy may start a turn of its own on the very next line.
+      await this.peer.request('session/prompt', { sessionId: this.session, prompt }, undefined, (r) => this.endPrompt(r));
     } catch (err) {
-      if (err instanceof JsonRpcClosedError) return;
-      this.emitAll(this.translator.flush());
-      this.failTurnStart(err, 'The Antigravity turn failed');
-      // apiErrorStatus marks the turn failed (not a question for the user); 429 for a quota error.
-      const rate = err instanceof JsonRpcRequestError && classifyAcpError(err) === 'rate-limit';
-      this.emit({ type: 'result', subtype: 'error', isError: true, text: (err as Error).message, apiErrorStatus: rate ? 429 : 500 });
-    } finally {
-      this.turnRunning = false;
+      if (err instanceof JsonRpcClosedError) {
+        this.turnRunning = false;
+        return;
+      }
+      this.endPrompt({ ok: false, error: err });
     }
     void this.pump();
+  }
+
+  /** The prompt's turn is over (its response, or a request that failed without one). Runs once per turn. */
+  private endPrompt(r: JsonRpcSettled | { ok: false; error: unknown }): void {
+    if (!this.turnRunning) return;
+    this.turnRunning = false;
+    if (r.ok) {
+      const parsed = AcpPromptResult.safeParse(r.value);
+      this.emitAll(this.translator.endTurn(parsed.success ? parsed.data : { stopReason: 'end_turn' }));
+      return;
+    }
+    const err = r.error;
+    this.emitAll(this.translator.flush());
+    this.failTurnStart(err, 'The Antigravity turn failed');
+    // apiErrorStatus marks the turn failed (not a question for the user); 429 for a quota error.
+    const rate = err instanceof JsonRpcRequestError && classifyAcpError(err) === 'rate-limit';
+    this.emit({ type: 'result', subtype: 'error', isError: true, text: (err as Error)?.message ?? String(err), apiErrorStatus: rate ? 429 : 500 });
   }
 
   // ------------------------------------------------------------ permissions
@@ -421,6 +503,14 @@ class AcpAgentHandle implements AgentHandle {
   /** `session/cancel`: the turn ends with stopReason `cancelled`; open prompts are answered `cancelled`. */
   async interrupt(): Promise<void> {
     if (!this.isAlive) return;
+    if (!this.turnRunning && this.backgroundTurn && this.session) {
+      // Stop during a turn agy started itself: cancel it like a prompt's turn.
+      this.peer.notify('session/cancel', { sessionId: this.session });
+      for (const ac of this.permissionAborts) ac.abort();
+      this.endBackgroundTurn('cancelled');
+      if (this.prompts.length) this.held = true;
+      return;
+    }
     if (!this.turnRunning) {
       // Nothing is running yet (the session may still be starting): the queued prompt must not go out
       // on its own once it is ready. The next message (Resume after Pause) releases it.

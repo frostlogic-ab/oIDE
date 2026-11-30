@@ -36,6 +36,13 @@ export const AcpSessionResult = z.looseObject({
 });
 export type AcpSessionResult = z.infer<typeof AcpSessionResult>;
 
+/** The plan agy reports in `session/new`'s `_meta.antigravity.tier` (agy 1.5.20: {name, id, upgradeUri}). */
+export function agyPlanName(result: unknown): string | undefined {
+  const tier = (result as { _meta?: { antigravity?: { tier?: { name?: unknown } } } } | undefined)?._meta?.antigravity?.tier;
+  const name = tier && typeof tier === 'object' ? tier.name : undefined;
+  return typeof name === 'string' && name.trim() ? name.trim().slice(0, 200) : undefined;
+}
+
 export const AcpUsage = z.looseObject({
   inputTokens: z.number().optional(),
   outputTokens: z.number().optional(),

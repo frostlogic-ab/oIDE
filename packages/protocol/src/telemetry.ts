@@ -143,6 +143,7 @@ export function toolCategoryOf(toolName: string | undefined): ToolCategory {
   if (t === 'write_file') return 'Write';
   if (t === 'read_file') return 'Read';
   if (t === 'update_steps') return 'Plan';
+  if (t === 'invoke_subagent') return 'Task';
   if (t === 'Bash' || t === 'BashOutput' || t === 'KillShell' || t === 'KillBash') return 'Bash';
   if (t === 'Edit' || t === 'MultiEdit') return 'Edit';
   if (t === 'Write') return 'Write';

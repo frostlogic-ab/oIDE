@@ -84,9 +84,12 @@ tools either way. Then it sends:
 - `session/resume` instead after a restart. It resumes without replaying history. `session/load` replays and is the fallback.
 - `session/set_model`, then `session/set_mode`, only when they differ from the session's own.
 
-It then emits `init`, with the session id, model, mode, `cliVersion`, and agy's slash commands once listed.
+It then emits `init`, with the session id, model, mode, `cliVersion`, agy's slash commands once listed, and
+`planName`: the plan agy names in the session's `_meta.antigravity.tier` ("Antigravity Starter Quota").
 
-**Prompts.** One `session/prompt` runs at a time; later messages wait their turn. Images go as
+**Prompts.** One `session/prompt` runs at a time; later messages wait their turn. The turn ends as its response
+line is read (`JsonRpcPeer.request`'s `settled` callback), before the next line: agy may start a turn of its own
+right after it. Images go as
 `{type:'image', mimeType, data}`. `/compact` works as a prompt.
 
 **Stop.** `session/cancel` ends the turn with `stopReason: cancelled`. An open permission request is
@@ -107,13 +110,31 @@ Bypass is a launch flag, so switching into or out of it restarts the session.
 
 **Starting.** An agent counts as started only once agy reported its session (`init`). Until then its summary has no session id. A launch that failed before that, or a restart for a mode change while booting, starts again with `session/new` and the goal (with its attachments, shown once in the transcript), never `session/resume` of an id agy never gave. A session that cannot start ends its process at once and is no longer alive, so Resume launches a new one. A Pause before the first prompt went out holds it in the driver (`hasHeld`); Resume releases it (`releaseHeld`) once a running slot is free, like held messages.
 
+**Turns agy starts itself.** agy wakes the lead when its background subagents report back, outside any
+`session/prompt` (seen live on 1.5.20: message chunks after the prompt's response), and sends nothing to mark where
+such a turn ends. Work updates (message and thought chunks, tool calls, plans) with no prompt running start one;
+the driver ends it once agy has been quiet for `BACKGROUND_SETTLE_MS` (5 s) with no tool call or permission prompt
+open, emitting its text and a `result` like a prompt's turn. A message from the user ends it first; Stop cancels
+it (`session/cancel`). Bookkeeping updates (`usage_update`, `session_info_update`) start nothing.
+
+**Quota.** When the plan's quota is used up agy answers with an ordinary message chunk and `stopReason: end_turn`,
+not an error (recorded: `real-quota.jsonl`):
+`⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 165h17m45s.`
+`agyQuotaNotice` reads that line (its leading "⚠ " sets it apart from the model's prose) and the reset time; the
+translator drops it from the agent's text and ends the turn with `rate-limit {resetAt}` and a `result` with
+`apiErrorStatus` 429, so the agent is rate-limited, never "has a question". oIDE never retries: the user resumes
+the agent once the quota is back. Main keeps the reset time on agy's status (`CliInfo.rateLimitedUntil`, cleared by
+the next turn that goes through) for the status bar and Settings › Antigravity. agy reports no usage meters over
+ACP (no Session / Week percentages like Claude Code's `rate_limit_event`), only the plan's name and this notice.
+
 **Errors.** A failure while the session starts is an `error{code:'spawn'}` (the agent shows as errored). A failed turn ends with a `result` carrying `apiErrorStatus` 500 (429 for quota).
 
 | Error | Event |
 | --- | --- |
 | `-32000`, or "authentication required" / "not signed in" | `error{code:'auth'}` |
 | `-32602 Unknown model ID` | `model_not_found` |
-| `RESOURCE_EXHAUSTED` / 429 / quota text | `rate-limit` (unverified, see below) |
+| `RESOURCE_EXHAUSTED` / 429 / quota text in an error | `rate-limit` (unverified, see below) |
+| The "⚠ … quota reached … Resets in …" message (recorded) | `rate-limit {resetAt}`, `result` 429 |
 
 ## Updates to events
 
@@ -123,7 +144,7 @@ Bypass is a launch flag, so switching into or out of it restarts the session.
 | --- | --- |
 | `agent_message_chunk` | `partial` text, then one `assistant-text` |
 | `agent_thought_chunk` | `partial` thinking, then one `thinking` |
-| `tool_call` (agy adds `name`, `args`) | `tool-use` (name = agy's tool: `run_command`, `read_file`, `write_file`, `edit_file`, `update_steps`, `mcp_<server>_<tool>`) |
+| `tool_call` (agy adds `name`, `args`) | `tool-use` (name = agy's tool: `run_command`, `read_file`, `write_file`, `edit_file`, `update_steps`, `invoke_subagent`, `mcp_<server>_<tool>`) |
 | `tool_call_update` completed / failed | `tool-result` (content blocks, diffs as "Wrote/Edited <path>", else `rawOutput`) |
 | `update_steps` tool, ACP `plan` | `todos` |
 | `usage_update {used, size}` | `context-usage` (the context ring) |
@@ -133,6 +154,33 @@ Bypass is a launch flag, so switching into or out of it restarts the session.
 | `session_info_update`, `config_option_update`, `user_message_chunk` | ignored |
 
 agy numbers its own requests with strings (`"1"`). The answer echoes them.
+
+## Tool rows
+
+Focus and the Wall show agy's tools like Claude Code's (`toolLabel`, `permissionCopy`, `permissionView`,
+`describeToolUse`), from agy's inputs (recorded on 1.5.20):
+
+| agy tool and input | Shown as |
+| --- | --- |
+| `run_command {CommandLine, toolSummary}` | "Run git status", with "exit N" from agy's "Command exited with code N." (red when not 0) |
+| `read_file {Path}` | "Read <path>"; consecutive reads merge into "Read N files" |
+| `edit_file {Path, Target, Replacement}` | "Edit <path>" with an inline diff |
+| `write_file {Path, Content}` | "Write <path>" with the new lines |
+| `update_steps {steps}` | "Update plan" (and the todos) |
+| `invoke_subagent {Prompt, Role, TypeName}` | a subagent card: "Delegate <Role>" |
+| `mcp_<server>_<tool>` | "MCP: <server> <tool>"; oIDE's own as "Submit for review", "Set title: …" |
+| another tool | its `toolSummary`, else its name |
+
+## Subagents
+
+agy delegates with `invoke_subagent {Prompt, Role, TypeName}` (recorded from an oIDE agent's session:
+`real-load-subagents.jsonl`). The call completes at once with no output and the subagent runs in the background;
+its steps are not streamed over ACP and its session is not in `session/list`. oIDE's `SubagentTracker` lists it
+(name = Role, type = TypeName, task = Prompt, no tier) and shows it running after that empty result. agy wakes the
+lead when subagents report; ACP does not say which, so when a turn agy started itself begins, the driver reports
+every subagent still pending as done (`subagent-task {phase: notification, status: completed}`). A process exit
+stops any still running. The Subagents panel therefore shows Antigravity subagents with their task and status, but
+no transcript or report.
 
 ## Permissions
 
@@ -172,15 +220,18 @@ user's agy settings. This is why Antigravity agents stay in worktrees.
 | Todos, context ring, slash commands, `/compact` | yes |
 | Work in the project folder | no (see Permissions) |
 | Focus presets, routed / subagent-model strategies, effort control | no (one agy model slug) |
-| Custom models, several accounts, plan-usage meters | no |
-| Subagent views | no (agy's subagent steps were not seen in the stream) |
+| Custom models, several accounts | no |
+| Subagent views | partly: `invoke_subagent` subagents are listed with role, task and status (done when agy wakes the lead); agy streams no transcript or report |
+| Plan usage | the plan's name, and a used-up quota with its reset time (status bar, Settings › Antigravity); no Session / Week meters |
 
 ## Not verified
 
 These could not be recorded:
 - **The signed-out error shape.** It is taken from the docs: `-32000` "Authentication required".
-- **The quota and rate-limit error shape.**
-- **Whether subagent steps stream.**
+- **A quota or rate-limit *error*.** The quota notice as a message is recorded (`real-quota.jsonl`).
+- **A live stream of a woken turn.** oIDE saw it live (an agent's events, then agy's notices with no prompt open)
+  but kept no raw lines; `real-wake.jsonl` joins two real recordings in that order (`record.mjs --assemble-wake`).
+- **Which subagent a woken turn reports**, and whether subagents of a cancelled lead keep running.
 - **`allow_always`.** agy 1.5.20 offered only allow and deny.
 
 Re-record with `node tools/agy-fixtures/record.mjs` when agy changes.
