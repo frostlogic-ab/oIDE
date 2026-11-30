@@ -34,9 +34,10 @@ const RATE = /RESOURCE_EXHAUSTED|\b429\b|quota|rate.?limit|too many requests/i;
  */
 export function agyRuleMatches(rules: readonly string[], toolName: string, input: unknown): boolean {
   const cmd = toolName === 'run_command' && input && typeof input === 'object' ? (input as { CommandLine?: unknown }).CommandLine : undefined;
-  const command = typeof cmd === 'string' ? cmd.trim() : undefined;
-  // Each part of a compound command is checked too (`cd app && git push`), as the Claude Code CLI does.
-  const parts = command === undefined ? [] : [command, ...command.split(/&&|\|\||;|\||\r?\n/).map((p) => p.trim()).filter(Boolean)];
+  const command = typeof cmd === 'string' ? cmd.replace(/\s+/g, ' ').trim() : undefined;
+  // Each part of a compound command is checked too (`cd app && git push`, `a & b`, `(b)`, `$(b)`), as the Claude Code CLI does.
+  // Best effort, like Claude Code's own: `bash -c "…"` and similar wrappers are not looked into.
+  const parts = command === undefined ? [] : [command, ...command.split(/&&?|\|\|?|;|\r?\n|\$\(|`|\(|\)/).map((p) => p.trim()).filter(Boolean)];
   for (const raw of rules) {
     const rule = raw.trim();
     if (rule === toolName) return true;

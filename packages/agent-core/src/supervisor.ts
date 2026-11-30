@@ -116,7 +116,10 @@ interface AgentRecord {
   pendingPermissions: Map<string, PermissionRequest>;
   /** Rules this agent's launch marked "always ask" (never answered by an "Always"). */
   askRules: string[];
-  /** The goal is in the transcript already (a relaunch before an ACP session existed sends it again, not shows it). */
+  /**
+   * This process run showed the goal already (an ACP relaunch before agy reported a session sends it again
+   * without showing it twice). In memory only: a restored agent that never launched still shows its goal.
+   */
   goalShown?: boolean;
   /** ACP agents: the project's (trusted only) and Settings' allow and deny rules, applied by oIDE. */
   ruleAllow?: Set<string>;
@@ -345,7 +348,6 @@ export class Supervisor {
       sessionId: summary.sessionId ?? randomUUID(),
       ...(summary.worktreePath ? { worktree: { path: summary.worktreePath, ...(summary.branch ? { branch: summary.branch } : {}), ...(summary.baseRef ? { baseRef: summary.baseRef } : {}) } } : {}),
       held: [],
-      goalShown: seq > 0,
       pendingPermissions: new Map(),
       askRules: [],
       idleStatus: IDLE_AFTER_RESUME,
@@ -426,6 +428,10 @@ export class Supervisor {
     rec.launching = true;
     const token = ++rec.launchToken;
     try {
+      // A process that is no longer alive but still exiting (an ACP session that could not start): let its
+      // exit land first, so it cannot overwrite this launch's status or deny this launch's prompts.
+      const old = rec.handle;
+      if (old && !old.alive) await Promise.race([old.exited, new Promise((r) => setTimeout(r, 5000).unref())]);
       this.emitDraft(rec, { type: 'status', status: 'starting', ...(resume ? { detail: 'resume' } : {}) });
       const settings = await this.deps.settings.get();
       const cli = await this.cliFor(rec.spec);
@@ -509,7 +515,9 @@ export class Supervisor {
       }
       const customModelSecret = customModel?.hasKey ? await this.deps.secrets?.customModelKey(customModel.id) : undefined;
       let firstAttachments: MessageAttachment[] | undefined;
-      if (!(resume || rec.started) && rec.firstAttachments?.length) {
+      // ACP agents resend their goal (with its files) until agy reported a session, whatever the queue said.
+      const sendsGoal = providerOf(rec.spec) === 'antigravity' ? !rec.started : !(resume || rec.started);
+      if (sendsGoal && rec.firstAttachments?.length) {
         const cwd = rec.worktree.path;
         firstAttachments = this.deps.attachments ? await this.deps.attachments.materialize({ agentId: rec.id, projectId: rec.spec.projectId, cwd, attachments: rec.firstAttachments }) : rec.firstAttachments;
       }
@@ -614,8 +622,11 @@ export class Supervisor {
       this.deps.log?.('agent event stream failed', err);
     }
     if (rec.handle === handle) delete rec.handle;
-    for (const [id] of rec.pendingPermissions) this.deps.broker.answer(id, { requestId: id, behavior: 'deny', message: 'The agent process exited' });
-    rec.pendingPermissions.clear();
+    // A newer process of this agent owns any prompts now pending: leave them alone.
+    if (!rec.handle) {
+      for (const [id] of rec.pendingPermissions) this.deps.broker.answer(id, { requestId: id, behavior: 'deny', message: 'The agent process exited' });
+      rec.pendingPermissions.clear();
+    }
     void this.pump();
   }
 

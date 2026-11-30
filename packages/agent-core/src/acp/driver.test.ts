@@ -221,6 +221,10 @@ describe('ACP driver helpers', () => {
     expect(agyRuleMatches(['run_command(git push:*)'], 'run_command', run('cd app && git push origin main'))).toBe(true);
     expect(agyRuleMatches(['run_command(rm:*)'], 'run_command', run('ls; rm -rf /tmp/x'))).toBe(true);
     expect(agyRuleMatches(['run_command(npm test)'], 'run_command', run('npm ci | npm test'))).toBe(true);
+    expect(agyRuleMatches(['run_command(git push:*)'], 'run_command', run('sleep 1 & git  push origin'))).toBe(true);
+    expect(agyRuleMatches(['run_command(git push:*)'], 'run_command', run('(git push)'))).toBe(true);
+    expect(agyRuleMatches(['run_command(git push:*)'], 'run_command', run('echo $(git push)'))).toBe(true);
+    expect(agyRuleMatches(['run_command(git push:*)'], 'run_command', run('git status'))).toBe(false);
   });
 
   it('classifies turn errors', () => {
