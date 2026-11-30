@@ -9,6 +9,20 @@ Conventional Commit titles of merged pull requests, in the release pull request 
 `main`. Do not add entries by hand; give your pull request a good title instead. The pipeline is
 described in [docs/wiki/pages/release-pipeline.md](docs/wiki/pages/release-pipeline.md).
 
+## [0.11.0](https://github.com/frostlogic-ab/oIDE/compare/v0.10.0...v0.11.0) (2026-11-30)
+
+
+### Added
+
+* **site:** track home page button and link clicks as Umami events ([4c87d86](https://github.com/frostlogic-ab/oIDE/commit/4c87d86d945ded0820df075027b9e28238daafd5))
+
+
+### Fixed
+
+* keep the saved shell PATH when the shell fails early, wait briefly for a fresh one ([cc06c0a](https://github.com/frostlogic-ab/oIDE/commit/cc06c0a1d2d8864427acc07e556262b7bf01a96b))
+* save the shell PATH for the next start and harden the shell probe ([fc8cea0](https://github.com/frostlogic-ab/oIDE/commit/fc8cea082fce82cf549e28a2e03ffc2e8a7b226f))
+* use the login shell's PATH when oIDE is opened from the Dock or Finder ([3e2b0ca](https://github.com/frostlogic-ab/oIDE/commit/3e2b0ca4e336a8f4313ed4617260118eb0f6fb96))
+
 ## [0.10.0](https://github.com/frostlogic-ab/oIDE/compare/v0.9.0...v0.10.0) (2026-11-29)
 
 
