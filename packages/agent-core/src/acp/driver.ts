@@ -9,7 +9,7 @@ import { AcpInitializeResult, AcpPromptResult, AcpRequestPermission, AcpSessionR
 import { AcpTranslator, acpToolInput, acpToolName, agyModeId, oideModeOf } from './translate.js';
 
 /**
- * The Agent Client Protocol driver (ADR 0029): the user's own `agy acp` process, one session per
+ * The Agent Client Protocol driver (ADR 0030): the user's own `agy acp` process, one session per
  * agent, JSON-RPC over stdio. oIDE is the ACP client: it sends prompts, answers the agent's
  * `session/request_permission` through the same prompts Claude Code agents use, and normalizes
  * `session/update` notifications into oIDE events. Verified against agy 1.5.20 (tools/agy-fixtures).

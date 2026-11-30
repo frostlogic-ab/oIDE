@@ -4,7 +4,7 @@ import { CliInfo, Settings } from './settings.js';
 import { Commands } from './ipc.js';
 import { modelFamilyOf, settingKeysOf, toolCategoryOf, TELEMETRY_PATHS } from './telemetry.js';
 
-/** Agent CLI providers (ADR 0029): new fields default so that data saved before them still parses. */
+/** Agent CLI providers (ADR 0030): new fields default so that data saved before them still parses. */
 
 describe('agent providers in the protocol', () => {
   it('reads specs and summaries saved before providers as Claude Code', () => {

@@ -78,7 +78,7 @@ export interface StartArtifactAgentInput {
   attachments?: MessageAttachment[];
   mode?: PermissionMode;
   model?: ModelSlot;
-  /** The agent CLI (ADR 0029); unset = Claude Code. */
+  /** The agent CLI (ADR 0030); unset = Claude Code. */
   provider?: AgentProvider;
 }
 

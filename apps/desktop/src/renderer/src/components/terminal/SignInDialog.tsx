@@ -8,7 +8,7 @@ import { SIGN_IN_GROUP, useTerminals } from '../../stores/terminals';
 const TerminalView = lazy(() => import('./TerminalView'));
 
 /**
- * The sign-in terminal (hard rule 2: the vendor's own flow). Antigravity (ADR 0029): the same dialog runs
+ * The sign-in terminal (hard rule 2: the vendor's own flow). Antigravity (ADR 0030): the same dialog runs
  * the user's own `agy`, which signs in with Google on its first run.
  *
  * Claude Code: Anthropic's own flow. "Sign in" in Settings › Claude Code,

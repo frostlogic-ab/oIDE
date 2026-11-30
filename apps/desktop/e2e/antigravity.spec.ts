@@ -6,7 +6,7 @@ import { expect, test } from '@playwright/test';
 import { AGY_REPLAY, FAKE_CLAUDE, launchApp, type LaunchedApp } from './app';
 
 /**
- * Antigravity in the real app (ADR 0029): Settings grouped by agent CLI, Settings › Antigravity finding
+ * Antigravity in the real app (ADR 0030): Settings grouped by agent CLI, Settings › Antigravity finding
  * the user's `agy`, and an Antigravity agent whose permission request shows on its Wall tile. `agy` is
  * the replayer of real agy 1.5.20 recordings (tools/agy-fixtures), picked through Extra flags.
  */

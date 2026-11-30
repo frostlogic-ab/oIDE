@@ -80,7 +80,7 @@ export default function FocusScreen() {
   const projectName = useCallback((id: string) => nameOf(projects, id), [projects]);
   const warnAt = useSetting((s) => s.agents.contextWarnAt, undefined);
   const dangerAt = useSetting((s) => s.agents.contextSuggestCompactAt, undefined);
-  // Allow Bypass and the auto mode belong to the CLI the agent runs on (ADR 0029).
+  // Allow Bypass and the auto mode belong to the CLI the agent runs on (ADR 0030).
   const agy = agent?.provider === 'antigravity';
   const allowBypass = useSetting((s) => (agy ? s.antigravity.allowBypass : s.claude.allowBypass), false);
   const claudeHasAuto = useCli((s) => s.info?.features['mode:auto']);

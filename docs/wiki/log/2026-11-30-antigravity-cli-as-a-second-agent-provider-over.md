@@ -1,7 +1,7 @@
 ## [2026-11-30] decision | Antigravity CLI as a second agent provider, over ACP
 
 oIDE now runs Antigravity agents on the user's own `agy`, Google's Antigravity CLI, as well as Claude Code agents.
-The decision is [ADR 0029](../../adr/0029-agent-cli-providers-and-antigravity-over-acp.md). Codex and Cursor can follow on the same driver.
+The decision is [ADR 0030](../../adr/0030-agent-cli-providers-and-antigravity-over-acp.md). Codex and Cursor can follow on the same driver.
 
 **Why ACP and not `agy -p`.** `agy -p --output-format stream-json` cannot hand permission prompts to another program.
 `agy acp` (the Agent Client Protocol) can: it sends `session/request_permission`, takes MCP servers per session, and supports resume, cancel, mode and model switching.

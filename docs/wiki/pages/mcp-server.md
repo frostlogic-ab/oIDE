@@ -66,7 +66,7 @@ rules it applies are in [agent-supervisor](agent-supervisor.md#agents-started-by
 
 `OideMcpServer` is the supervisor's `PermissionBroker` (structural match; this package does not depend on agent-core).
 
-**ACP agents** (Antigravity, [ADR 0029](../../adr/0029-agent-cli-providers-and-antigravity-over-acp.md)): `registerAgent` also returns
+**ACP agents** (Antigravity, [ADR 0030](../../adr/0030-agent-cli-providers-and-antigravity-over-acp.md)): `registerAgent` also returns
 `acpServers`, the same servers in ACP `session/new` form (`oide` first as `{type:'http', url, headers:[{name:'X-Oide-Secret',
 value}]}`, `` placeholders filled from the agent env, SSE entries left out). They travel over the agent's stdin,
 so the secret is never on disk or in the agent's env. `requestPermission` turns agy's `session/request_permission` into

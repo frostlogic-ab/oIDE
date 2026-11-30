@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Records real Antigravity `agy acp` sessions as fixtures (ADR 0029). Uses the user's own signed-in
+// Records real Antigravity `agy acp` sessions as fixtures (ADR 0030). Uses the user's own signed-in
 // agy and their Antigravity quota, so it is run by hand, never on CI:
 //
 //   node tools/agy-fixtures/record.mjs [scenario ...]        (default: every scenario)

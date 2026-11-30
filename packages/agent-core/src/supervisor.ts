@@ -33,7 +33,7 @@ import { ciFailureText, isOideMessage, mergeConflictsText, messageText, planFeed
 import type { AttachmentProvider, EventSink, PermissionBroker, SecretProvider, SettingsProvider, TitleResult, WorktreeProvider, WorktreeResult } from './ports.js';
 
 /**
- * The Supervisor turns Spawn requests into long-lived agent CLI processes (the user's `claude`, or`n * `agy acp` for Antigravity agents: ADR 0029), queues them under
+ * The Supervisor turns Spawn requests into long-lived agent CLI processes (the user's `claude`, or`n * `agy acp` for Antigravity agents: ADR 0030), queues them under
  * Settings › Agents › Max running, reduces their events into summaries and maps tile controls to the CLI.
  */
 
@@ -47,7 +47,7 @@ export interface SupervisorDeps {
   attachments?: AttachmentProvider;
   /** The Claude Code driver (default: the user's `claude` in stream-json mode). */
   driver?: AgentDriver;
-  /** Drivers of the other agent CLIs (ADR 0029). Default: `AcpDriver` for Antigravity. */
+  /** Drivers of the other agent CLIs (ADR 0030). Default: `AcpDriver` for Antigravity. */
   drivers?: Partial<Record<Exclude<AgentProvider, 'claude'>, AgentDriver>>;
   log?: (message: string, detail?: unknown) => void;
   /** Override for tests. */
@@ -80,7 +80,7 @@ const IDLE_AFTER_RESUME: AgentStatus = 'has-question';
 /**
  * The CLI account whose "Max running" slots an agent uses. Each account is its own plan, so the limit
  * applies per account (two Claude Code accounts with Max running 3 run up to 6 agents, 3 on each).
- * Antigravity has one sign-in (agy keeps it in the OS keyring, ADR 0029): its agents share `antigravity`.
+ * Antigravity has one sign-in (agy keeps it in the OS keyring, ADR 0030): its agents share `antigravity`.
  */
 function accountOf(rec: { spec: Pick<AgentSpec, 'accountId' | 'provider'> }): string {
   const provider = providerOf(rec.spec);
@@ -218,7 +218,7 @@ export class Supervisor {
     return this.drivers[providerOf(spec)] ?? this.driver;
   }
 
-  /** The CLI an agent runs on (ADR 0029). Antigravity's must have been found, or the launch fails. */
+  /** The CLI an agent runs on (ADR 0030). Antigravity's must have been found, or the launch fails. */
   private async cliFor(spec: Pick<AgentSpec, 'provider'>) {
     const provider = providerOf(spec);
     if (provider === 'claude') return this.deps.settings.cli();

@@ -131,7 +131,7 @@ export const Commands = {
   /** Starts `claude` in a pty for the sign-in dialog, which draws it (the size is the dialog's xterm). */
   'cli.openSignIn': cmd(z.object({ cols: z.number().int().optional(), rows: z.number().int().optional() }).optional(), z.object({ terminalId: Id })),
   /**
-   * Any agent CLI (ADR 0029). `claude` answers like `cli.detect`; `antigravity` finds the user's `agy`,
+   * Any agent CLI (ADR 0030). `claude` answers like `cli.detect`; `antigravity` finds the user's `agy`,
    * its version and `agy models`. `refresh` detects again instead of answering from the last detection.
    */
   'providers.detect': cmd(z.object({ provider: AgentProvider, refresh: z.boolean().optional() }), CliInfo),
@@ -475,7 +475,7 @@ export const Commands = {
    */
   /**
    * The project's effective defaults. `defaultMode` is Claude Code's (the project's own when set and trusted);
-   * `projectMode` is only the mode the project's `.oide/config.json` sets (trusted), for other CLIs (ADR 0029).
+   * `projectMode` is only the mode the project's `.oide/config.json` sets (trusted), for other CLIs (ADR 0030).
    */
   'settings.forProject': cmd(z.object({ projectId: Id }), z.object({ defaultMode: PermissionMode, projectMode: PermissionMode.optional(), presetId: Id, techniques: z.array(Technique) })),
   'settings.saveTechnique': cmd(z.object({ technique: Technique, projectId: Id.optional() }), Technique),
@@ -651,7 +651,7 @@ export const Commands = {
       attachments: MessageAttachments.optional(),
       mode: PermissionMode.optional(),
       model: ModelSlot.optional(),
-      /** The agent CLI it runs on (ADR 0029); unset = Claude Code. */
+      /** The agent CLI it runs on (ADR 0030); unset = Claude Code. */
       provider: AgentProvider.optional(),
     }),
     AgentSummary,
@@ -769,7 +769,7 @@ export const Events = {
   'git.changed': z.object({ projectId: Id }),
   'settings.changed': Settings,
   'cli.changed': CliInfo,
-  /** Any agent CLI's detection changed (ADR 0029); provider is always set. */
+  /** Any agent CLI's detection changed (ADR 0030); provider is always set. */
   'providers.cliChanged': CliInfo,
   'accounts.usage': z.array(AccountUsage),
   'terminal.data': z.object({ terminalId: Id, data: z.string() }),

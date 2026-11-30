@@ -37,7 +37,7 @@ export interface Services {
   artifacts: ArtifactStore;
   mcp: OideMcpServer;
   cli: CliService;
-  /** The Antigravity CLI, `agy` (ADR 0029). */
+  /** The Antigravity CLI, `agy` (ADR 0030). */
   agy: AgyCliService;
   /** Claude Code accounts: one CLAUDE_CONFIG_DIR each, plan usage per account (ADR 0021). */
   accounts: AccountsService;
@@ -444,7 +444,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     const p = projects.require(projectId);
     const eff = await settings.forProject(p.path, { trusted: p.trusted });
     if (provider === 'antigravity') {
-      // Settings › Antigravity (ADR 0029): its own default mode and model (`default` = agy's own choice).
+      // Settings › Antigravity (ADR 0030): its own default mode and model (`default` = agy's own choice).
       const ag = eff.settings.antigravity;
       // The project's own default mode (`.oide/config.json`, trusted only) wins, as for Claude Code.
       const wanted = (p.trusted ? eff.config.defaultMode : undefined) ?? ag.defaultMode;

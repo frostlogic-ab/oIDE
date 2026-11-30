@@ -256,7 +256,7 @@ export class AgentStarterService implements AgentsBackend {
     const spec = this.d.spec(ctx.agentId);
     if (!caller || !spec) throw new AgentStartError('oIDE does not know this agent.', 'refused');
     const projectId = caller.projectId;
-    // An Antigravity agent starts Antigravity agents (ADR 0029): its own model unless it names an agy model.
+    // An Antigravity agent starts Antigravity agents (ADR 0030): its own model unless it names an agy model.
     const antigravity = spec.provider === 'antigravity';
     const defaults = await this.d.defaults(projectId, antigravity ? 'antigravity' : 'claude');
     const strategy: ModelStrategy = antigravity

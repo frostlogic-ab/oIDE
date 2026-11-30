@@ -32,7 +32,7 @@ router returns to the Wall (back if it came from there, else replace) with `high
 
 ## Rules
 
-- **Antigravity** ([ADR 0029](../../adr/0029-agent-cli-providers-and-antigravity-over-acp.md)): never the project
+- **Antigravity** ([ADR 0030](../../adr/0030-agent-cli-providers-and-antigravity-over-acp.md)): never the project
   folder (disabled in Work in, refused by `buildSpec`); no account picker, presets, custom models or
   `models.lastUsedStrategy`; modes from `availableAgyModes` (Auto, Manual, Edit automatically, Plan, and
   Bypass when Settings › Antigravity › Allow Bypass is on); system-prompt techniques and extension tools are

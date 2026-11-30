@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Replays a REAL Antigravity `agy acp` recording (fixtures/real-*.jsonl, made by ../record.mjs from
-// the user's own agy) so tests never need a Google sign-in (ADR 0029). Nothing here is invented:
+// the user's own agy) so tests never need a Google sign-in (ADR 0030). Nothing here is invented:
 // every message the agent sends is one agy sent, in the recorded order. The replay is driven by the
 // client: each recorded client request is waited for (matched by method; its id is mapped to the
 // recorded one), each recorded agent message is sent back, and each recorded permission request

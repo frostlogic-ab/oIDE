@@ -27,7 +27,7 @@ one file per entry (entries up to 2026-11-27 are in the frozen [log.md](log.md))
 - [pages/agent-supervisor.md](pages/agent-supervisor.md): AgentDriver, stream-json, supervisor, queue.
 - [pages/cli-integration.md](pages/cli-integration.md): verified CLI flags, event shapes and fallbacks.
 - [pages/claude-accounts.md](pages/claude-accounts.md): several Claude Code accounts (one `CLAUDE_CONFIG_DIR` each): Settings list, Spawn picker (only with 2+), per-account plan usage in the status bar, sign-in per account; the user picks, never automatic failover.
-- [pages/antigravity.md](pages/antigravity.md): Antigravity agents: the user's own `agy` over the Agent Client Protocol (ADR 0029): finding agy and its models, sign-in through agy, launch and refusals, session/update → events, permissions through oIDE's prompts, feature parity, the real-recording fixtures, what is not verified.
+- [pages/antigravity.md](pages/antigravity.md): Antigravity agents: the user's own `agy` over the Agent Client Protocol (ADR 0030): finding agy and its models, sign-in through agy, launch and refusals, session/update → events, permissions through oIDE's prompts, feature parity, the real-recording fixtures, what is not verified.
 - [pages/subagents.md](pages/subagents.md): SubagentTracker and what each subagent view is built from.
 - [pages/mcp-server.md](pages/mcp-server.md): oIDE's MCP server (permission prompt, submit_for_review, artifacts).
 - [pages/git-worktrees.md](pages/git-worktrees.md): worktree manager, diffs, overlaps, merge, cleanup.

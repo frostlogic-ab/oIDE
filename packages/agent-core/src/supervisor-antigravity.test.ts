@@ -9,7 +9,7 @@ import { Supervisor } from './supervisor.js';
 import type { AgentDriver, AgentHandle } from './driver.js';
 
 /**
- * The supervisor with Antigravity agents (ADR 0029): the ACP driver against the replayer of real agy
+ * The supervisor with Antigravity agents (ADR 0030): the ACP driver against the replayer of real agy
  * 1.5.20 recordings, with oIDE's real MCP server as the permission broker.
  */
 

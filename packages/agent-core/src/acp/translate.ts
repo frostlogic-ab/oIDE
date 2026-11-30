@@ -2,7 +2,7 @@ import type { AgentEventDraft, PermissionMode, TodoItem, TokenUsage } from '@oid
 import { AcpSessionNotification, AcpUpdate, type AcpPromptResult, type AcpToolCall, type AcpUsage } from './schemas.js';
 
 /**
- * ACP `session/update` notifications → oIDE's normalized agent events (ADR 0029). Stateful per
+ * ACP `session/update` notifications → oIDE's normalized agent events (ADR 0030). Stateful per
  * agent process: message and thought chunks are streamed as `partial` deltas and collected into one
  * `assistant-text` / `thinking` event when something else happens or the turn ends; a tool call
  * becomes one `tool-use` and, when it completes or fails, one `tool-result`.

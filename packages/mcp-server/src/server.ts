@@ -1001,7 +1001,7 @@ export class OideMcpServer {
   }
 
   /**
-   * A permission request of an ACP agent (Antigravity's `session/request_permission`, ADR 0029): the
+   * A permission request of an ACP agent (Antigravity's `session/request_permission`, ADR 0030): the
    * same prompt, pending list, exact-id `answer`, per-agent cap and deny-on-quit as the Claude Code
    * CLI's `permission_prompt`. `signal` aborts it (the turn was cancelled). An edited input from the UI
    * cannot be passed back over ACP, so only allow or deny is returned.
@@ -1055,7 +1055,7 @@ export class OideMcpServer {
 }
 
 /**
- * The agent's servers in ACP `session/new` form (ADR 0029). The ACP agent receives them over stdin,
+ * The agent's servers in ACP `session/new` form (ADR 0030). The ACP agent receives them over stdin,
  * so the `` placeholders (its own secret, header values, custom server secrets) are filled in
  * here from the env the Claude Code CLI would have expanded them from. `oide` comes first.
  */

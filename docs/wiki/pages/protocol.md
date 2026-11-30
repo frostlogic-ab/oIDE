@@ -67,7 +67,7 @@ Fields added after the first cut (all optional or defaulted):
   { committable, changes, folder?, branch?, reason? }`, IPC `artifacts.repoState { id } → ArtifactRepoState` and
   `artifacts.commit { id, agentId?, message? } → { commit, state }` (only the artifact's folder; `busy` while its agent
   works, `conflict` with nothing to commit or no repository, `git_failed`), telemetry `artifact_committed`.
-- Agent CLI providers (2026-11-30, [ADR 0029](../../adr/0029-agent-cli-providers-and-antigravity-over-acp.md)): `AgentProvider` (`claude` \| `antigravity`),
+- Agent CLI providers (2026-11-30, [ADR 0030](../../adr/0030-agent-cli-providers-and-antigravity-over-acp.md)): `AgentProvider` (`claude` \| `antigravity`),
   `AGENT_PROVIDER_LABELS`, `providerOf()`; `AgentSpec.provider` and `AgentSummary.provider` (unset = Claude Code);
   `Settings.antigravity { cliPath?, defaultMode, allowBypass, extraFlags, defaultModel? }` and `spawn.defaultProvider`
   (both defaulted, so older files parse); `CliInfo.provider` and `.models` (`CliModel { id, label }`), `TESTED_AGY_RANGE`,

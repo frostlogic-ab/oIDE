@@ -150,7 +150,7 @@ function CliStatus({ health, version }: { health: ReturnType<typeof cliHealth>; 
 }
 
 /**
- * Antigravity's `agy` (ADR 0029), only once it is installed: connected, or a sign-in link when an agent
+ * Antigravity's `agy` (ADR 0030), only once it is installed: connected, or a sign-in link when an agent
  * reported that agy is signed out. Opens Settings › Antigravity.
  */
 function AgyStatus() {

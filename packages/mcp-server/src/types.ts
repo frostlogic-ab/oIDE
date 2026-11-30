@@ -24,7 +24,7 @@ export type McpServerEntry =
   | { type?: 'stdio'; command: string; args?: string[]; env?: Record<string, string> };
 
 /**
- * An MCP server as an Agent Client Protocol client hands it to the agent in `session/new` (ADR 0029):
+ * An MCP server as an Agent Client Protocol client hands it to the agent in `session/new` (ADR 0030):
  * env and headers are name/value lists, and values are given as they are (no `${VAR}` expansion).
  */
 export type AcpMcpServer =

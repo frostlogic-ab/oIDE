@@ -207,7 +207,7 @@ export async function detectCli(pathOverride?: string, opts: DetectOptions = {})
   };
 }
 
-// ---------------------------------------------------------------- Antigravity (ADR 0029)
+// ---------------------------------------------------------------- Antigravity (ADR 0030)
 
 /**
  * Where Google's installers put `agy`, tried after PATH (the Windows installer does not add its

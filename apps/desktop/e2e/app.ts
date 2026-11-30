@@ -16,7 +16,7 @@ export interface LaunchedApp {
 
 /** tools/fake-claude, so agent tests never need a real CLI or a login. */
 export const FAKE_CLAUDE = resolve(appDir, '../../tools/fake-claude/bin', process.platform === 'win32' ? 'fake-claude.cmd' : 'fake-claude.mjs');
-/** Replays real Antigravity `agy` recordings (tools/agy-fixtures, ADR 0029). */
+/** Replays real Antigravity `agy` recordings (tools/agy-fixtures, ADR 0030). */
 export const AGY_REPLAY = resolve(appDir, '../../tools/agy-fixtures/bin', process.platform === 'win32' ? 'agy-replay.cmd' : 'agy-replay.mjs');
 
 /**
@@ -32,7 +32,7 @@ export async function launchApp(extraEnv: Record<string, string> = {}, opts: { u
   env.OIDE_TELEMETRY = '0';
   // No npm registry lookups from an open package.json (tests never reach the network).
   env.OIDE_NPM_REGISTRY = 'off';
-  // Never the agy installed on this machine (ADR 0029): a path that does not exist, unless a test sets one.
+  // Never the agy installed on this machine (ADR 0030): a path that does not exist, unless a test sets one.
   env.OIDE_AGY_PATH = join(appDir, 'e2e', 'no-agy');
   Object.assign(env, extraEnv);
   const app = await electron.launch({

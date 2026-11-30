@@ -11,7 +11,7 @@ import { useTerminals } from '../../stores/terminals';
 import { agyHealth, agyModelGroups } from './AntigravitySection';
 import SettingsScreen from './index';
 
-/** Settings grouped by agent CLI and the Antigravity section (ADR 0029). */
+/** Settings grouped by agent CLI and the Antigravity section (ADR 0030). */
 
 function deepMerge(base: unknown, patch: unknown): unknown {
   if (!patch || typeof patch !== 'object' || Array.isArray(patch) || !base || typeof base !== 'object') return patch;

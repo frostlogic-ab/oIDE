@@ -70,7 +70,7 @@ export interface SettingsProvider {
   get(): Settings | Promise<Settings>;
   /** The Claude Code CLI. */
   cli(): CliInfo | Promise<CliInfo>;
-  /** Another agent CLI (ADR 0029): the user's `agy` for Antigravity. Without it those agents cannot start. */
+  /** Another agent CLI (ADR 0030): the user's `agy` for Antigravity. Without it those agents cannot start. */
   providerCli?(provider: Exclude<AgentProvider, 'claude'>): CliInfo | Promise<CliInfo>;
   /** Techniques available for this project, in Settings order (global then project). */
   techniques?(projectId: string): Technique[] | Promise<Technique[]>;
@@ -140,7 +140,7 @@ export interface PermissionBroker {
     options?: { projectId?: string; secretEnv?: Record<string, string> },
   ): Promise<{ mcpConfigPath: string; env?: Record<string, string>; acpServers?: AcpMcpServer[] }>;
   /**
-   * An ACP agent's permission request (ADR 0029): the same prompt, pending list and exact-id answer as
+   * An ACP agent's permission request (ADR 0030): the same prompt, pending list and exact-id answer as
    * the Claude Code CLI's `permission_prompt` tool. Optional: without it ACP agents' requests are denied.
    */
   requestPermission?(agentId: string, toolName: string, input: unknown, toolUseId?: string, signal?: AbortSignal): Promise<{ behavior: 'allow' } | { behavior: 'deny'; message: string }>;

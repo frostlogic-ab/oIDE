@@ -7,7 +7,7 @@ the frame on [desktop-shell.md](desktop-shell.md).
 ## Layout
 
 A 230px section list (`aside`, "Search settings" input, section buttons with `aria-current="page"`,
-the `.oide/` footer note), grouped under three headings ([ADR 0029](../../adr/0029-agent-cli-providers-and-antigravity-over-acp.md)):
+the `.oide/` footer note), grouped under three headings ([ADR 0030](../../adr/0030-agent-cli-providers-and-antigravity-over-acp.md)):
 **Agent CLIs** (Claude Code, Antigravity; later Codex, Cursor), **Work** (Agents, Techniques, Permissions,
 Projects, Artifacts) and **App** (Extensions, Keyboard shortcuts, Appearance, Privacy, Updates,
 Diagnostics). Each group is a `role="group"` named by its heading, and a scrolling main column (padding 22px 32px, content max 760px) built from

@@ -3,7 +3,7 @@ import type { AgentSummary } from '../../packages/protocol/src/index.js';
 import { cleanup, makeRepo, startHarness, waitFor, type Harness } from './harness.js';
 
 /**
- * Antigravity agents through main's real services and IPC router (ADR 0029): the `agy` is the
+ * Antigravity agents through main's real services and IPC router (ADR 0030): the `agy` is the
  * replayer of REAL agy 1.5.20 recordings (tools/agy-fixtures), picked with Settings › Antigravity ›
  * Extra flags (`--replay-fixture=<name>`). oIDE's real MCP server answers the recorded tool calls.
  */

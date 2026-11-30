@@ -72,7 +72,7 @@ function inWorktreeOf(agent: AgentSummary | undefined): boolean {
   return agent.workIn ? agent.workIn !== 'project-folder' : !!agent.worktreePath;
 }
 
-/** The modes the agent can use (Focus's `modeChoices`) and the options Shift+Tab cycles with, for its CLI (ADR 0029). */
+/** The modes the agent can use (Focus's `modeChoices`) and the options Shift+Tab cycles with, for its CLI (ADR 0030). */
 function useModeChoices(agent: AgentSummary | undefined, provider: AgentProvider = agent?.provider ?? 'claude'): { modes: readonly ModeChoice[]; opts: ModeOptions } {
   const agy = provider === 'antigravity';
   const allowBypass = useSettings((s) => (agy ? s.settings?.antigravity.allowBypass : s.settings?.claude.allowBypass) ?? false);
@@ -106,7 +106,7 @@ function ModelPickers({ slot, onChange, disabled, hintId, provider = 'claude' }:
   const agyModels = useAgy((s) => s.info?.models);
   const efforts = availableEfforts(cli);
   const fam = familyOf(slot.model);
-  // Antigravity (ADR 0029): one agy model slug, which carries the thinking level.
+  // Antigravity (ADR 0030): one agy model slug, which carries the thinking level.
   if (provider === 'antigravity') {
     const models = agyModels ?? [];
     return (
@@ -520,7 +520,7 @@ function StartAgent({ meta, version, onCollapse }: { meta: ArtifactMeta; version
   const projects = useProjects((s) => s.list);
   const agyFound = useAgy((s) => Boolean(s.info?.found));
   const [providerPick, setProviderPick] = useState<AgentProvider | null>(null);
-  // Settings › Agents › Agent CLI for new agents, when that CLI was found (ADR 0029).
+  // Settings › Agents › Agent CLI for new agents, when that CLI was found (ADR 0030).
   const provider: AgentProvider = providerPick ?? (settings?.spawn.defaultProvider === 'antigravity' && agyFound ? 'antigravity' : 'claude');
   const agyStart = provider === 'antigravity';
   const { modes } = useModeChoices(undefined, provider);

@@ -10,7 +10,7 @@ Related: [agent-supervisor](agent-supervisor.md), [subagents](subagents.md), [mc
 [open-questions](open-questions.md), [testing](testing.md).
 
 This page is the Claude Code CLI. Antigravity's `agy`, driven over the Agent Client Protocol behind the
-same `AgentDriver` seam, is on [antigravity](antigravity.md) ([ADR 0029](../../adr/0029-agent-cli-providers-and-antigravity-over-acp.md)).
+same `AgentDriver` seam, is on [antigravity](antigravity.md) ([ADR 0030](../../adr/0030-agent-cli-providers-and-antigravity-over-acp.md)).
 
 ## Launch line (what `buildLaunch` produces)
 

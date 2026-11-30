@@ -362,7 +362,7 @@ export const TELEMETRY_EVENTS = {
       shell_path: ShellPathOutcome,
       /** Startup used the PATH saved at an earlier start (the shell had not answered in time, or failed). */
       shell_path_saved: z.boolean(),
-      /** The Antigravity CLI (`agy`) was found, and its version (ADR 0029). */
+      /** The Antigravity CLI (`agy`) was found, and its version (ADR 0030). */
       agy_found: z.boolean().optional(),
       agy_version: CliVersionBucket.optional(),
       projects: CountBucket,
@@ -418,7 +418,7 @@ export const TELEMETRY_EVENTS = {
       auto_title: z.boolean().optional(),
       /** Runs on an extra Claude Code account, not the CLI's default config (ADR 0021). */
       other_account: z.boolean().optional(),
-      /** The agent CLI it runs on (ADR 0029). Unset on events from versions before providers. */
+      /** The agent CLI it runs on (ADR 0030). Unset on events from versions before providers. */
       provider: AgentProvider.optional(),
     }),
   }),

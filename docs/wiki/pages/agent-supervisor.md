@@ -36,7 +36,7 @@ interface AgentHandle {
 The supervisor shares one `nextSeq` per agent so its own events (status, permission, review, subagent)
 interleave with CLI events in one monotonic sequence.
 
-### Providers ([ADR 0029](../../adr/0029-agent-cli-providers-and-antigravity-over-acp.md))
+### Providers ([ADR 0030](../../adr/0030-agent-cli-providers-and-antigravity-over-acp.md))
 
 The supervisor picks the driver by `providerOf(spec)`: `ClaudeCliDriver` (`deps.driver`) or `AcpDriver`, the
 Agent Client Protocol driver for Antigravity's `agy` (`deps.drivers.antigravity`). It builds the launch with

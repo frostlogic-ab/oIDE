@@ -25,7 +25,7 @@ export const CREDENTIAL_PATTERNS: Array<{ name: string; re: RegExp }> = [
   { name: 'OAuth block inside the credentials file', re: new RegExp('claude' + 'Ai' + 'Oauth', 'i') },
   { name: 'keychain lookup for Claude', re: new RegExp('find-generic-' + 'password[^\\n]*claude', 'i') },
   { name: 'path into the CLI config folder credentials', re: new RegExp('[\\\\/]' + DOT + 'claude[\\\\/][^\\n\'"`]*credential', 'i') },
-  // Antigravity (ADR 0029): agy keeps its sign-in in the OS keyring, and the Gemini CLI it replaced in
+  // Antigravity (ADR 0030): agy keeps its sign-in in the OS keyring, and the Gemini CLI it replaced in
   // files under ~/.gemini. oIDE touches neither.
   { name: 'Gemini / Antigravity OAuth credentials file', re: new RegExp('oauth' + '_creds' + DOT + 'json', 'i') },
   { name: 'path into the Gemini config folder credentials', re: new RegExp('[\\\\/]' + DOT + 'gemini[\\\\/][^\\n\'"`]*(credential|oauth|token|google_' + 'accounts)', 'i') },

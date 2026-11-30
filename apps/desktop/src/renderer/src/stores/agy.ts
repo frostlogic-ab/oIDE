@@ -3,7 +3,7 @@ import type { CliInfo } from '@oide/protocol';
 import { invokeOr, oide } from '../lib/bridge';
 
 /**
- * The Antigravity CLI (`agy`, ADR 0029): found, version, models, signed in. Main detects it at start
+ * The Antigravity CLI (`agy`, ADR 0030): found, version, models, signed in. Main detects it at start
  * and when Settings › Antigravity › CLI path changes, and pushes `providers.cliChanged`.
  */
 interface AgyState {

@@ -31,7 +31,7 @@ export interface LoadError {
 }
 
 /**
- * Nav groups (ADR 0029): each agent CLI has its own section under "Agent CLIs" (Claude Code, Antigravity,
+ * Nav groups (ADR 0030): each agent CLI has its own section under "Agent CLIs" (Claude Code, Antigravity,
  * later Codex and Cursor); what applies to every agent sits under "Work"; the app itself under "App".
  */
 export const SECTION_GROUPS = [

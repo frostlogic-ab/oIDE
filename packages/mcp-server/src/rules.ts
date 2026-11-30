@@ -31,7 +31,7 @@ export function splitClaudeMcpName(toolName: string): { server: string; tool: st
 export function summarizeTool(toolName: string, input: unknown): string {
   const path = str(input, 'file_path') ?? str(input, 'notebook_path') ?? str(input, 'path') ?? str(input, 'Path');
   switch (toolName) {
-    // Antigravity (agy) tools, as recorded on agy 1.5.20 (ADR 0029).
+    // Antigravity (agy) tools, as recorded on agy 1.5.20 (ADR 0030).
     case 'run_command':
       return oneLine(`Run ${str(input, 'CommandLine') ?? 'a command'}`);
     case 'edit_file':

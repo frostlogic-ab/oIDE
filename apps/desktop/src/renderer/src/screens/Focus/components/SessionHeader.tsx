@@ -245,7 +245,7 @@ export function LeadHeader({ agent, project, now, warnAt, dangerAt, modeShortcut
           )}
           {SEP}
           <ModeMenu current={agent.mode} modes={modes} shortcut={modeShortcut} onSetMode={onSetMode} />
-          {/* Antigravity agents (ADR 0029): the CLI and a menu of agy's models (applies from the next turn), at every width. */}
+          {/* Antigravity agents (ADR 0030): the CLI and a menu of agy's models (applies from the next turn), at every width. */}
           {agent.provider === 'antigravity' ? (
             <>
               {SEP}

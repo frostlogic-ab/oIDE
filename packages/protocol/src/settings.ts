@@ -70,7 +70,7 @@ export const Settings = z.object({
     extraFlags: z.string().default(''),
   }),
   /**
-   * Settings › Agent CLIs › Antigravity (ADR 0029): the user's own `agy`, driven over the Agent Client
+   * Settings › Agent CLIs › Antigravity (ADR 0030): the user's own `agy`, driven over the Agent Client
    * Protocol. Defaulted as a whole so older settings files parse.
    */
   antigravity: z
@@ -290,7 +290,7 @@ export type CliInfo = z.infer<typeof CliInfo>;
 /** Tested CLI range. Updated by the weekly fixture job. */
 export const TESTED_CLI_RANGE = { min: '2.1.0', max: '2.99.99' } as const;
 
-/** An Antigravity agent's model that leaves the choice to agy (no `session/set_model`; ADR 0029). */
+/** An Antigravity agent's model that leaves the choice to agy (no `session/set_model`; ADR 0030). */
 export const AGY_DEFAULT_MODEL = 'default';
 
 /** Tested Antigravity CLI range (`agy --version`; recorded fixtures are from 1.5.20). */

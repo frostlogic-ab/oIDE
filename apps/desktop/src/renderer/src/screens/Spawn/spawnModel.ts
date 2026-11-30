@@ -54,7 +54,7 @@ export interface SpawnForm {
   techniques: Record<string, boolean>;
   extensions: Record<string, boolean>;
   attempts: number;
-  /** The agent CLI it runs on (ADR 0029). */
+  /** The agent CLI it runs on (ADR 0030). */
   provider: AgentProvider;
   /** Antigravity: the `agy models` slug (model and thinking level), or `default` for agy's own choice. */
   agyModel: string;

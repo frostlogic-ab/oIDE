@@ -194,7 +194,7 @@ export async function confirmExecSettings(s: Services, ctx: MainContext, patch: 
   await confirmCustomModels(s, ctx, patch.models);
   await confirmMarketplaceIndex(s, ctx, patch.marketplace);
   const all = s.store.settings.get();
-  // The same two settings exist for each agent CLI (ADR 0029): Claude Code, then Antigravity.
+  // The same two settings exist for each agent CLI (ADR 0030): Claude Code, then Antigravity.
   for (const [key, label] of [['claude', 'Claude Code'], ['antigravity', 'Antigravity']] as const) {
     const section = patch[key];
     if (!section || typeof section !== 'object') continue;

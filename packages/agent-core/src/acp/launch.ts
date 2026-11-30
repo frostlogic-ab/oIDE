@@ -8,7 +8,7 @@ import { agyModeId } from './translate.js';
 
 /**
  * buildAntigravityLaunch: AgentSpec + context → the user's own `agy acp` command line, env and what
- * to send in `session/new` (ADR 0029). Every flag and field here was checked against agy 1.5.20
+ * to send in `session/new` (ADR 0030). Every flag and field here was checked against agy 1.5.20
  * (`agy acp --help`, recordings in tools/agy-fixtures).
  */
 

@@ -82,7 +82,7 @@ export interface LaunchPlan {
    */
   askRules: string[];
   warnings: string[];
-  /** ACP agents (Antigravity, ADR 0029): what the driver sends over stdin to start the session. */
+  /** ACP agents (Antigravity, ADR 0030): what the driver sends over stdin to start the session. */
   acp?: import('./acp/launch.js').AcpLaunch;
 }
 

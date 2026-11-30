@@ -15,7 +15,7 @@ import { useWall } from '../Wall/wallState';
 import SpawnScreen from './index';
 import { buildSpec, defaultModeFor, initialForm } from './spawnModel';
 
-/** Spawning Antigravity agents (ADR 0029). */
+/** Spawning Antigravity agents (ADR 0030). */
 
 const invoke = vi.fn(async (command: string, input?: unknown): Promise<unknown> => {
   if (command === 'agents.spawn') {

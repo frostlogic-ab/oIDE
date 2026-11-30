@@ -32,7 +32,7 @@ export function agyModelGroups(models: readonly CliModel[]): Array<{ family: str
 }
 
 /**
- * Settings › Agent CLIs › Antigravity (ADR 0029): the user's own `agy`, its sign-in (a terminal running
+ * Settings › Agent CLIs › Antigravity (ADR 0030): the user's own `agy`, its sign-in (a terminal running
  * agy, Google's own flow) and the defaults of new Antigravity agents.
  */
 export function AntigravitySection({ settings }: { settings: Settings }) {

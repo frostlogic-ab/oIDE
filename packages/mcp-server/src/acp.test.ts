@@ -6,7 +6,7 @@ import type { PermissionRequest } from '@oide/protocol';
 import { acpServers, OideMcpServer } from './server.js';
 import { suggestRule, summarizeTool } from './rules.js';
 
-/** What oIDE's MCP server gives ACP agents (Antigravity, ADR 0029). */
+/** What oIDE's MCP server gives ACP agents (Antigravity, ADR 0030). */
 
 const servers: OideMcpServer[] = [];
 afterEach(async () => {

@@ -37,7 +37,7 @@ function TileView({ agent, projectName, focused, highlighted }: TileViewProps) {
   const now = useNow();
   const warnAt = useSetting((s) => s.agents.contextWarnAt, 0.65);
   const suggestAt = useSetting((s) => s.agents.contextSuggestCompactAt, 0.85);
-  // The mode badge hides the CLI's own default mode; an Antigravity agent compares with Antigravity's (ADR 0029).
+  // The mode badge hides the CLI's own default mode; an Antigravity agent compares with Antigravity's (ADR 0030).
   const agy = agent.provider === 'antigravity';
   const defaultMode = useSetting((s) => (agy ? s.antigravity.defaultMode : s.claude.defaultMode), 'auto');
   const meta = agentStatusMeta(agent.status);

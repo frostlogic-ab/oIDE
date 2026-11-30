@@ -42,7 +42,7 @@ export function registerCliHandlers(router: IpcRouter, s: Services, ctx: MainCon
   router.register('cli.openSignIn', async (size) =>
     s.platform.terminals.create({ cwd: ctx.userDataDir, command: signInCommand(await s.cli.ensure(), ctx.platform), cols: size?.cols, rows: size?.rows }),
   );
-  // Any agent CLI (ADR 0029). `refresh` re-runs detection (Settings › Check again).
+  // Any agent CLI (ADR 0030). `refresh` re-runs detection (Settings › Check again).
   // Without `refresh`: the current state, which includes the sign-in learned from agents since detection.
   router.register('providers.detect', async ({ provider, refresh }) => {
     const svc = provider === 'antigravity' ? s.agy : s.cli;

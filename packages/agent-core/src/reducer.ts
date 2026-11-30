@@ -86,7 +86,7 @@ export function describeToolUse(name: string, input: unknown, cwd?: string): str
   const s = (k: string) => (typeof i[k] === 'string' ? (i[k] as string) : undefined);
   const path = s('file_path') ?? s('notebook_path') ?? s('path') ?? s('Path');
   switch (name) {
-    // Antigravity (agy) tools, recorded on agy 1.5.20 (ADR 0029).
+    // Antigravity (agy) tools, recorded on agy 1.5.20 (ADR 0030).
     case 'read_file':
       return clip(`Read ${path ? relPath(path, cwd) : 'file'}`);
     case 'edit_file':

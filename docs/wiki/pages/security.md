@@ -296,7 +296,7 @@ in the app's document and never reach IPC directly.
   own project's artifacts and project-less ones.
 - Setup never runs in the user's own checkout (project-folder agents).
 
-- Untrusted projects, Antigravity ([ADR 0029](../../adr/0029-agent-cli-providers-and-antigravity-over-acp.md)): `agy acp`
+- Untrusted projects, Antigravity ([ADR 0030](../../adr/0030-agent-cli-providers-and-antigravity-over-acp.md)): `agy acp`
   loads a workspace's `.agents/hooks.json` and `.agents/mcp_config.json` by itself and has no flag to skip them,
   so an Antigravity agent does not start in an untrusted project whose worktree has either file, or (to be safe,
   not seen being read) `.agents/settings.json`, `.gemini/settings.json` or `.gemini/antigravity-cli/settings.json`; the

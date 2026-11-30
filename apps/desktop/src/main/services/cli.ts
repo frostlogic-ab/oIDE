@@ -55,7 +55,7 @@ export class CliService {
 }
 
 /**
- * Finds and checks the user's Antigravity CLI, `agy` (ADR 0029): `agy --version` and `agy models` only
+ * Finds and checks the user's Antigravity CLI, `agy` (ADR 0030): `agy --version` and `agy models` only
  * (no model call; `agy models` uses agy's own sign-in, oIDE never touches the keyring). Sign-in state is
  * learned from agents. Re-detects when Settings › Antigravity › CLI path changes. `override`
  * (OIDE_AGY_PATH) wins for tests. Emits `providers.cliChanged`.

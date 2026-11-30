@@ -455,7 +455,7 @@ export default function SpawnScreen() {
             <ContextChips value={form.context} onChange={(context) => update({ context })} projectId={form.projectId} attachments={atts} />
           </div>
 
-          {/* Agent CLI (ADR 0029): shown once a second CLI (Antigravity's agy) was found. */}
+          {/* Agent CLI (ADR 0030): shown once a second CLI (Antigravity's agy) was found. */}
           {showProvider && (
             <div className="flex flex-col gap-2">
               <span className={LBL} aria-hidden="true">

@@ -9,7 +9,7 @@ import { defaultSettings } from '../../packages/store/src/settings.js';
 import { cleanup, tempDir } from '../integration/harness.js';
 
 /**
- * The Antigravity driver against the user's REAL, signed-in `agy` (ADR 0029). Opt-in only, since it
+ * The Antigravity driver against the user's REAL, signed-in `agy` (ADR 0030). Opt-in only, since it
  * uses the user's Antigravity quota and Google's servers; never on CI:
  *
  *   $env:OIDE_REAL_AGY = '1'; node node_modules/vitest/vitest.mjs run test/conformance/real-agy.test.ts

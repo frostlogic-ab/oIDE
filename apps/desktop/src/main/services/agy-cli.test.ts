@@ -4,7 +4,7 @@ import type { SettingsService } from '@oide/store';
 import { signInCommand } from '../handlers/projects.js';
 import { AgyCliService } from './cli.js';
 
-/** The Antigravity CLI service and its sign-in command (ADR 0029). */
+/** The Antigravity CLI service and its sign-in command (ADR 0030). */
 
 function settingsService(initial: Partial<Settings['antigravity']> = {}) {
   let s = Settings.parse({ claude: {}, models: {}, agents: { notifications: {} }, permissions: {}, ui: {}, antigravity: { defaultMode: 'auto', allowBypass: false, extraFlags: '', ...initial } });

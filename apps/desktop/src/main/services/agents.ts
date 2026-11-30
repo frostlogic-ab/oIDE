@@ -53,7 +53,7 @@ export function guardedBroker(mcp: PermissionBroker, opts: { mcpReady?: () => bo
     },
     unregisterAgent: (agentId) => mcp.unregisterAgent(agentId),
     answer: (requestId, answer) => mcp.answer(requestId, answer),
-    // ACP agents (Antigravity, ADR 0029) ask through the same pending prompts.
+    // ACP agents (Antigravity, ADR 0030) ask through the same pending prompts.
     ...(mcp.requestPermission ? { requestPermission: mcp.requestPermission.bind(mcp) } : {}),
   };
 }
@@ -103,7 +103,7 @@ export interface AgentsServiceOptions {
   mcp: OideMcpServer;
   projects: ProjectsService;
   cli: CliService;
-  /** The Antigravity CLI (ADR 0029). Without it Antigravity agents cannot start. */
+  /** The Antigravity CLI (ADR 0030). Without it Antigravity agents cannot start. */
   agy?: AgyCliService;
   /** Claude Code accounts (ADR 0021): config folder per account, plan usage and sign-in per account. */
   accounts?: AccountsService;
@@ -377,7 +377,7 @@ export class AgentsService {
     return this.supervisor.spec(agentId)?.accountId;
   }
 
-  /** True for an Antigravity agent (ADR 0029): its sign-in and usage are not a Claude Code account's. */
+  /** True for an Antigravity agent (ADR 0030): its sign-in and usage are not a Claude Code account's. */
   private isAntigravity(agentId: string): boolean {
     return providerOf(this.supervisor.spec(agentId)) === 'antigravity';
   }

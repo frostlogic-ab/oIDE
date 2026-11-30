@@ -1,5 +1,5 @@
 /**
- * A newline-delimited JSON-RPC 2.0 peer, as the Agent Client Protocol speaks it over stdio (ADR 0029).
+ * A newline-delimited JSON-RPC 2.0 peer, as the Agent Client Protocol speaks it over stdio (ADR 0030).
  * Both sides send requests: the client sends `session/prompt`, the agent sends
  * `session/request_permission`. Lines that are not JSON-RPC are logged and ignored, never thrown.
  */

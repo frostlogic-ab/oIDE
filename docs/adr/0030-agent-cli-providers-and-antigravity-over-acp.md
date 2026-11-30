@@ -1,4 +1,4 @@
-# ADR 0029: Agent CLI providers, and Antigravity over the Agent Client Protocol
+# ADR 0030: Agent CLI providers, and Antigravity over the Agent Client Protocol
 
 - Status: accepted
 - Date: 2026-11-30

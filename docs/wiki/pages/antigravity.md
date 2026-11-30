@@ -1,7 +1,7 @@
 # Antigravity agents (agy over ACP)
 
 oIDE runs Antigravity agents with the user's own `agy`, Google's Antigravity CLI, driven over the Agent
-Client Protocol. The decision is [ADR 0029](../../adr/0029-agent-cli-providers-and-antigravity-over-acp.md).
+Client Protocol. The decision is [ADR 0030](../../adr/0030-agent-cli-providers-and-antigravity-over-acp.md).
 Every shape on this page was recorded from agy 1.5.20 on 2026-11-30 (`tools/agy-fixtures`).
 
 Related pages:

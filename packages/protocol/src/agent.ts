@@ -25,7 +25,7 @@ export const PERMISSION_MODE_LABELS: Record<PermissionMode, string> = {
 };
 
 /**
- * The agent CLI an agent runs on (ADR 0029, wiki agent-providers.md): the user's own `claude`
+ * The agent CLI an agent runs on (ADR 0030, wiki agent-providers.md): the user's own `claude`
  * (stream-json) or the user's own Antigravity `agy` (Agent Client Protocol). Codex and Cursor can
  * join through ACP later.
  */
