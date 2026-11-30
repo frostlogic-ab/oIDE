@@ -53,6 +53,16 @@ describe('diagnostics', () => {
     expect(shellPathCheck({ outcome: 'skipped', added: 0, ms: 0 }).status).toBe('info');
   });
 
+  it('says when the Shell PATH is the one saved at the last start', () => {
+    expect(shellPathCheck({ outcome: 'added', added: 9, shell: 'zsh', ms: 0, saved: true }).value).toBe('From zsh, saved at the last start (9 folders added)');
+    expect(shellPathCheck({ outcome: 'timeout', added: 9, shell: 'zsh', ms: 5000, saved: true })).toMatchObject({
+      status: 'warn',
+      value: 'zsh did not answer within 5 s; using its PATH from the last start',
+      detail: expect.stringMatching(/earlier start/),
+    });
+    expect(shellPathCheck({ outcome: 'failed', added: 0, shell: 'fish', ms: 3, saved: true }).value).toBe('Could not read the PATH of fish; using its PATH from the last start');
+  });
+
   it('never prints an app data folder outside home as a raw path (custom or temp userData)', async () => {
     const userData = '/tmp/oide data ünï-x1';
     const d = await collectDiagnostics(

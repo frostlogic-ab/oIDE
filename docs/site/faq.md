@@ -9,8 +9,17 @@ product is called oIDE and its logo has no "Claude" in it.
 ## Does oIDE include Claude Code?
 
 No. You install the Claude Code CLI yourself and sign in to it yourself. oIDE finds your `claude`
-binary (on your `PATH`, or the path you set in Settings > Claude Code) and starts it, unmodified, for
-each agent.
+binary (the path you set in Settings > Claude Code, else your shell's `PATH`, else the folder its
+installer uses, such as `~/.local/bin`) and starts it, unmodified, for each agent.
+
+## oIDE says `claude`, `gh` or `node` is missing, but my terminal finds them
+
+On macOS, an app opened from the Dock or Finder does not get the `PATH` your shell sets up in
+`~/.zprofile` or `~/.zshrc`. oIDE asks your login shell for its `PATH` when it starts, so it, and
+its agents, find the same programs as your terminal. Settings > Diagnostics shows how that went in
+the **Shell PATH** row. If your shell takes more than 5 seconds to start, oIDE keeps the `PATH`
+from an earlier start, or the one it was given. Make your startup files faster (they can check
+`OIDE_RESOLVING_ENVIRONMENT=1` to skip slow work), or set **CLI path** in Settings > Claude Code.
 
 ## Anthropic's terms: is this allowed on my Pro or Max plan?
 

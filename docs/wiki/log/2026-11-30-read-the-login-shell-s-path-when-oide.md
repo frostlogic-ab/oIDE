@@ -7,10 +7,13 @@ nvm's `node` were not on it. Agents got the same PATH (`command not found: pnpm`
 browser-preview MCP server (`node …/mcp.js`) did not start. `/usr/bin/git` itself was on it.
 
 Packaged macOS and Linux builds now ask the user's login shell for its PATH at startup
-(`apps/desktop/src/main/shell-path.ts`). Only PATH is read, the shell has 5 s, and it runs before
-any service resolves a tool or restores an agent. `detectCli` also tries the installers' folders
-(`knownCliPaths`) after PATH, and Settings › Diagnostics gains a Shell PATH row. `app_started` gains
-`shell_path` and `cli_path_set`.
+(`apps/desktop/src/main/shell-path.ts`, ADR 0028). Only PATH is read, and it is applied before any
+service resolves a tool or restores an agent. The answer is saved in userData, so only the first start
+waits for the shell (at most 5 s). Later starts apply the saved PATH at once and take the fresh answer
+when it comes. `detectCli` also tries the installers' folders (`knownCliPaths`) after PATH. Settings ›
+Diagnostics gains a Shell PATH row, and `app_started` gains `shell_path` and `cli_path_set`. A review
+pass added the saved PATH, the 250 ms grace after the shell exits, csh/tcsh login through `argv[0]`,
+an alias-proof probe and ADR 0028.
 Pages: [desktop-shell](../pages/desktop-shell.md), [security](../pages/security.md),
 [reliability](../pages/reliability.md), [agent-supervisor](../pages/agent-supervisor.md),
 [telemetry](../pages/telemetry.md).

@@ -24,5 +24,5 @@ export interface ReliabilityContext {
   };
   crashReports: CrashReports;
   /** What startup did with the login shell's PATH (Settings › Diagnostics); set before services start. */
-  shellPath?: ShellPathResult;
+  shellPath?: () => ShellPathResult;
 }

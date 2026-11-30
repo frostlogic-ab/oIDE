@@ -17,7 +17,7 @@ import { attachRouter, IpcRouter, type Logger } from './ipc/router.js';
 import { attachDropChannel } from './handlers/dialog.js';
 import { registerAllHandlers } from './handlers/index.js';
 import { createServices, type Services } from './services/index.js';
-import { resolveShellPath, shellPathWanted, type ShellPathResult } from './shell-path.js';
+import { shellPathWanted, StartupShellPath } from './shell-path.js';
 import { filesFromArgv } from './services/open-files.js';
 import { closeSnapshotWindows, registerArtifactScheme } from './services/electron-platform.js';
 import { isAllowedExternalUrl } from './security/external.js';
@@ -151,9 +151,7 @@ if (!app.requestSingleInstanceLock()) {
 async function start(): Promise<void> {
   // Opened from the Dock or Finder, oIDE has launchd's PATH, not the shell's: `claude`, `gh`, `node`
   // and `pnpm` would look missing. Ask the login shell while Electron gets ready (shell-path.ts).
-  const shellPathRun: Promise<ShellPathResult> = shellPathWanted(process.platform, app.isPackaged)
-    ? resolveShellPath()
-    : Promise.resolve({ outcome: 'skipped', added: 0, ms: 0 });
+  const shellPath = new StartupShellPath({ wanted: shellPathWanted(process.platform, app.isPackaged), dir: app.getPath('userData') });
   const devServerUrl = !app.isPackaged ? process.env.ELECTRON_RENDERER_URL : undefined;
   const rendererDir = join(import.meta.dirname, '../renderer');
   const rendererFileUrl = pathToFileURL(join(rendererDir, 'index.html')).href;
@@ -322,10 +320,11 @@ async function start(): Promise<void> {
   }
 
   // Before any service resolves a tool or starts an agent (restored agents start right away).
-  const shellPath = await shellPathRun;
-  if (shellPath.path) process.env.PATH = shellPath.path;
-  reliability.shellPath = shellPath;
-  log.info('shell PATH', { outcome: shellPath.outcome, added: shellPath.added, ms: shellPath.ms, shell: shellPath.shell });
+  // The PATH saved at the last start applies at once; without one, this waits for the shell (≤ 5 s).
+  const startPath = await shellPath.apply();
+  reliability.shellPath = () => shellPath.current();
+  log.info('shell PATH', { outcome: startPath.outcome, added: startPath.added, ms: startPath.ms, shell: startPath.shell, saved: startPath.saved === true });
+  if (startPath.saved) void shellPath.fresh.then((r) => log.info('shell PATH answered', { outcome: r.outcome, added: r.added, ms: r.ms }));
 
   const ctx: MainContext = {
     isDev: !app.isPackaged,
@@ -350,6 +349,10 @@ async function start(): Promise<void> {
     observeFailure: (c, f) => observers?.commandFailed(c, f),
   });
   const services = await createServices(ctx, { store });
+  // The shell's fresh answer differed from the PATH saved at the last start: find the CLI again.
+  shellPath.onChange(() => {
+    if (!services.cli.current().found) void services.cli.detect();
+  });
 
   // Telemetry: consent from settings; the network only through its own session (or the e2e file sink).
   observers = new TelemetryObservers(telemetry, { officialIndex: () => services.store.settings.get().marketplace.indexUrl === '' });
@@ -384,7 +387,7 @@ async function start(): Promise<void> {
       cli_found: !!cli?.found,
       cli_version: cli?.found ? cliVersionBucket(cli.version) : 'none',
       cli_path_set: Boolean(services.store.settings.get().claude.cliPath),
-      shell_path: shellPath.outcome,
+      shell_path: (await shellPath.fresh).outcome,
       projects: countBucket(services.store.projects.list().length),
       agents: countBucket(services.store.agents.list().length),
     });

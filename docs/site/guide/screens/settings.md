@@ -114,8 +114,9 @@ paths stay on your computer.
 
 ## Diagnostics
 
-What oIDE found at startup: the CLI and whether its version is in the tested range, git (2.38+), `gh`,
-Node, the OS keychain, the database, the MCP port and the logs. **Copy report** copies a redacted
+What oIDE found at startup: whether it got your login shell's `PATH` (**Shell PATH**), the CLI and
+whether its version is in the tested range, git (2.38+), `gh`, Node, the OS keychain, the database,
+the MCP port and the logs. **Copy report** copies a redacted
 report that is safe to paste into a bug report; **Open logs folder** opens oIDE's log folder.
 
 Details: [screen-settings](https://github.com/frostlogic-ab/oIDE/blob/main/docs/wiki/pages/screen-settings.md).

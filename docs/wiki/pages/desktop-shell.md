@@ -199,22 +199,40 @@ Do not disturb). Redrawn at restore and on every status change, archive, removal
 than the Wall's Needs you chip on purpose (no error / rate-limited): it counts agents you can unblock now. Notices raised during startup (secure
 storage unavailable, orphaned worktrees, settings load errors) are sent as `notify` after the page loads.
 
-**Shell PATH** (`shell-path.ts`): macOS starts an app opened from the Dock, Finder or Spotlight with
-launchd's PATH (`/usr/bin:/bin:/usr/sbin:/sbin`), and Linux launchers miss what `~/.bashrc` adds, so
-`claude` (`~/.local/bin`), `gh` and `pnpm` (`/opt/homebrew/bin`) and `node` (nvm) looked missing to
-oIDE, its agents, extension MCP servers and language servers while a terminal found them. In packaged
-macOS and Linux builds, `start()` asks the user's login shell (`$SHELL -l -i -c 'echo <mark>; printenv
-PATH; echo <mark>'`; csh/tcsh `-ic`) while Electron gets ready, detached, from the home folder, with
-stdin closed, `OIDE_RESOLVING_ENVIRONMENT=1` (startup files can skip slow work) and a 5 s timeout
-(the process group is killed). It reads only PATH; when the shell's PATH has folders the inherited one
-lacks, `process.env.PATH` becomes the shell's PATH followed by the inherited entries it lacks
-(relative and empty entries dropped, SEC-01), before `createServices`, so restored agents start with
-it. Otherwise PATH stays as inherited. The outcome (`added`, `unchanged`, `timeout`, `failed`,
-`skipped`) is logged, shown in Settings › Diagnostics (Shell PATH) and sent in `app_started`.
-`OIDE_SHELL_PATH=1`/`0` forces it on or off (dev and e2e skip it: they start from a terminal or a
-harness). `detectCli` also tries the installers' folders after PATH (`knownCliPaths`: `~/.local/bin`,
-`~/.claude/local`, `/opt/homebrew/bin`, `/usr/local/bin`; `%USERPROFILE%\.local\bin\claude.exe` on
-Windows, whose native installer does not edit PATH), so the CLI is found even when the shell is slow.
+**Shell PATH** (`shell-path.ts`, [ADR 0028](../../adr/0028-login-shell-path.md)): macOS starts an
+app opened from the Dock, Finder or Spotlight with launchd's PATH (`/usr/bin:/bin:/usr/sbin:/sbin`),
+and Linux launchers miss what `~/.bashrc` adds. So `claude` (`~/.local/bin`), `gh` and `pnpm`
+(`/opt/homebrew/bin`) and `node` (nvm) looked missing to oIDE, its agents, extension MCP servers and
+language servers, while a terminal found them.
+
+In packaged macOS and Linux builds, `start()` creates a `StartupShellPath`, which asks the user's
+login shell while Electron gets ready:
+- The shell runs `$SHELL -l -i -c` (csh/tcsh: `-ic` with `argv[0]` `-tcsh`, their other way to log
+  in) with `printenv PATH` between random markers. The probe uses `command \printenv` (and the
+  shell's equivalents), so aliases and functions in the startup files cannot answer instead.
+- It runs detached, from the home folder, with stdin closed and `OIDE_RESOLVING_ENVIRONMENT=1`
+  (startup files can skip slow work).
+- It has a 5 s timeout, after which its process group is killed. After the shell exits, oIDE waits
+  only 250 ms for the rest of its output, even if a background job holds stdout open.
+- Only PATH is read. When the shell's PATH has folders the inherited one lacks, `process.env.PATH`
+  becomes the shell's PATH followed by the inherited entries it lacks (relative and empty entries
+  dropped, SEC-01). Otherwise PATH stays as inherited.
+
+`apply()` runs before `createServices`, so restored agents start with the result:
+- With an answer saved at the last start (userData `shell-path.json`, keyed by the shell), it applies
+  that one at once and startup does not wait. The fresh answer replaces it when it comes (`onChange`
+  runs `cli.detect` again if the CLI was not found) and is saved for the next start.
+- Without a saved answer (the first start), it waits for the shell, at most 5 s.
+
+The outcome (`added`, `unchanged`, `timeout`, `failed`, `skipped`) is logged, shown in Settings ›
+Diagnostics (Shell PATH, with "saved at the last start" while that one is in use), and sent in
+`app_started`. `OIDE_SHELL_PATH=1`/`0` forces it on or off; dev and e2e skip it, since they start
+from a terminal or a harness.
+
+`detectCli` also tries the installers' folders after PATH (`knownCliPaths`): `~/.local/bin`,
+`~/.claude/local`, `/opt/homebrew/bin`, `/usr/local/bin`, and `%USERPROFILE%\.local\bin\claude.exe` on
+Windows, whose native installer does not edit PATH. So the CLI is found even when the shell does not
+answer.
 
 **Lifecycle**: startup = login shell PATH (above), migrations (`openStore`, backup first), MCP server, projects + roots, per
 project `worktree prune` + orphan listing, `events.compactOlderThan(30)`, usage samples older than

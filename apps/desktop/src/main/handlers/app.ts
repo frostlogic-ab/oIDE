@@ -32,7 +32,7 @@ export function registerAppHandlers(router: IpcRouter, services: Services, ctx: 
       logsDir: ctx.reliability?.logs.dir ?? join(ctx.userDataDir, 'logs'),
       dbFile: services.store.database.file,
       cli: () => services.cli.ensure(),
-      shellPath: () => ctx.reliability?.shellPath,
+      shellPath: () => ctx.reliability?.shellPath?.(),
       mcpPort: () => services.mcpPort(),
       keychainAvailable: () => services.platform.cipher.available?.(),
       crashReportsEnabled: () => ctx.reliability?.crashReports.enabled ?? false,

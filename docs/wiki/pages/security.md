@@ -59,8 +59,9 @@ desktop (ADR 0025).
 - `git`, `gh` and `node` are resolved to absolute paths from PATH (`@oide/git` `resolveTool`,
   agent-core `findOnPath`/`nodeBinary`); relative and empty PATH entries are skipped. The login
   shell's PATH, which packaged macOS and Linux builds read at startup (`shell-path.ts`, see
-  [desktop-shell](desktop-shell.md)), is merged without its relative and empty entries, and only
-  PATH is taken from that shell: no other variable (tokens, keys) enters oIDE. The terminal
+  [desktop-shell](desktop-shell.md), ADR 0028), is merged without its relative and empty entries,
+  and only PATH is taken from that shell: no other variable (tokens, keys) enters oIDE. The shell runs
+  from the home folder, never a project, so no repository's files are involved. The terminal
   shell (`powershell.exe`), `taskkill.exe` and the `cmd.exe` that runs a language server's `.cmd`
   shim use absolute `%SystemRoot%` paths (never `%ComSpec%`).
 
