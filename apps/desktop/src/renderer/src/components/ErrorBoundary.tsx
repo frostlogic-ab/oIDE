@@ -7,6 +7,10 @@ interface Props {
   /** Screen id, shown in the report. */
   screen: string;
   children: ReactNode;
+  /** Classes for the error panel's container instead of the in-flow default (Spawn: over the screen area). */
+  fallbackClassName?: string;
+  /** Called once per caught error, after it is reported. */
+  onError?: () => void;
 }
 
 interface State {
@@ -40,6 +44,7 @@ export class ScreenErrorBoundary extends Component<Props, State> {
         componentStack: report.componentStack.join('\n'),
       })
       .catch(() => undefined);
+    this.props.onError?.();
   }
 
   override componentDidUpdate(prev: Props): void {
@@ -63,7 +68,7 @@ export class ScreenErrorBoundary extends Component<Props, State> {
     if (!this.state.error) return this.props.children;
     const report = this.state.report;
     return (
-      <div className="flex-1 min-w-0 flex items-center justify-center p-6" data-testid="screen-error">
+      <div className={this.props.fallbackClassName ?? 'flex-1 min-w-0 flex items-center justify-center p-6'} data-testid="screen-error">
         <section role="alert" aria-labelledby="screen-error-title" className="max-w-[520px] w-full p-5 rounded-xl border border-line-2 bg-card flex flex-col gap-3">
           <div className="flex items-center gap-2.5">
             <Logo size={24} />

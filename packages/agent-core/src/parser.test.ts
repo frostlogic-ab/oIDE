@@ -110,6 +110,34 @@ describe('parser against real CLI 2.1.325 recordings', () => {
     expect(logs.length).toBeGreaterThan(0);
   });
 
+  it('rate_limit_event: one plan-usage per unified window (session and week), the named window last', () => {
+    const p = parseLine(
+      JSON.stringify({
+        type: 'rate_limit_event',
+        rate_limit_info: {
+          status: 'allowed',
+          resetsAt: 1800000000,
+          rateLimitType: 'five_hour',
+          overageStatus: 'rejected',
+          isUsingOverage: false,
+          unifiedWindows: {
+            five_hour: { utilization: 0.01, resetsAt: 1800000000, status: 'allowed' },
+            seven_day: { utilization: 0.3, resetsAt: 1800400000, status: 'allowed' },
+            'bad name!': { utilization: 1, resetsAt: 1800400000, status: 'allowed' },
+          },
+        },
+      }),
+    );
+    expect(p.events).toEqual([
+      { type: 'plan-usage', status: 'allowed', window: 'seven_day', utilization: 0.3, resetsAt: 1800400000_000 },
+      { type: 'plan-usage', status: 'allowed', window: 'five_hour', utilization: 0.01, resetsAt: 1800000000_000 },
+    ]);
+    // No named window: the unified windows alone; nothing at all: one plain plan-usage as before.
+    const unnamed = parseLine(JSON.stringify({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed', unifiedWindows: { seven_day: { utilization: 0.5 } } } }));
+    expect(unnamed.events).toEqual([{ type: 'plan-usage', status: 'unknown', window: 'seven_day', utilization: 0.5 }]);
+    expect(parseLine(JSON.stringify({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed' } })).events).toEqual([{ type: 'plan-usage', status: 'allowed' }]);
+  });
+
   it('rate limit rejection becomes a rate-limit event with the reset time', () => {
     const p = parseLine(JSON.stringify({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected', resetsAt: 1800000000, rateLimitType: 'five_hour' } }));
     expect(p.events.map((e) => e.type)).toEqual(['plan-usage', 'rate-limit']);

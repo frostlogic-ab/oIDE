@@ -14,6 +14,7 @@ import {
   slotsFromStrategy,
   strategySummary,
   accountOptions,
+  accountResetHint,
   titleFromGoal,
   type SpawnForm,
 } from './spawnModel';
@@ -217,5 +218,31 @@ describe('accounts', () => {
       { value: 'default', label: 'Personal · Week 30%' },
       { value: 'acc-work01', label: 'Work · rate limited' },
     ]);
+  });
+
+  it('shows both the session and the week when the CLI reported both, and their reset times as a hint', () => {
+    const now = 1_000_000;
+    const usage = [
+      {
+        accountId: 'default' as const,
+        label: 'Personal',
+        signedIn: 'yes' as const,
+        windows: [
+          { window: 'seven_day', status: 'allowed', utilization: 0.3, resetsAt: now + 3 * 86_400_000, seenAt: now },
+          { window: 'seven_day_opus', status: 'allowed', utilization: 0.95, resetsAt: now + 3 * 86_400_000, seenAt: now },
+          { window: 'five_hour', status: 'allowed', utilization: 0.01, resetsAt: now + 3_600_000, seenAt: now },
+        ],
+        tokensToday: 0,
+      },
+      { accountId: 'acc-work01' as const, label: 'Work', signedIn: 'yes' as const, windows: [], rateLimitedUntil: now + 10, tokensToday: 0 },
+    ];
+    // A per-model week closer to its limit than both gets its own entry; a lower one would not.
+    expect(accountOptions(accounts, usage, now)[0]).toEqual({ value: 'default', label: 'Personal · Session 1% · Week 30% · Week (Opus) 95%' });
+    const calmer = [{ ...usage[0]!, windows: usage[0]!.windows.map((w) => (w.window === 'seven_day_opus' ? { ...w, utilization: 0.2 } : w)) }];
+    expect(accountOptions(accounts, calmer, now)[0]).toEqual({ value: 'default', label: 'Personal · Session 1% · Week 30%' });
+    const hint = accountResetHint(usage, 'default', now);
+    expect(hint).toMatch(/^Session resets .+ · Week resets .+, .+ · Week \(Opus\) resets /);
+    expect(accountResetHint(usage, 'acc-work01', now)).toMatch(/^Rate limited · resets /);
+    expect(accountResetHint(usage, 'acc-gone01' as never, now)).toBe('');
   });
 });

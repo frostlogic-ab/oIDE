@@ -139,10 +139,11 @@ export class AccountsService {
         st.signedIn = 'no';
         break;
       case 'plan-usage': {
-        const window = e.window ?? 'plan';
+        // Bounded like PlanWindowUsage, so a malformed CLI line can never make snapshot() throw.
+        const window = (e.window || 'plan').slice(0, 64);
         const next: PlanWindowUsage = {
           window,
-          status: e.status,
+          status: e.status.slice(0, 64),
           ...(typeof e.utilization === 'number' ? { utilization: Math.min(10, Math.max(0, e.utilization)) } : {}),
           ...(e.resetsAt !== undefined ? { resetsAt: e.resetsAt } : {}),
           seenAt: this.now,
