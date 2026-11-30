@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { OideMcpServer } from '@oide/mcp-server';
 import type { AgentEvent, AgentSpecInput, AgentSummary, CustomModel, Settings } from '@oide/protocol';
+import { KEEP_PLANNING_MESSAGE } from '@oide/protocol';
 import { fakeCli, tempDir, testSettings, waitFor } from '../test/helpers.js';
 import type { AttachmentProvider, EventSink, SettingsProvider, WorktreeProvider } from './ports.js';
 import { ownArtifactWrite, Supervisor } from './supervisor.js';
@@ -682,16 +683,39 @@ describe('Supervisor with fake-claude and the oIDE MCP server', () => {
     expect(h2.get(a!.id).mode).toBe('default');
   }, 30_000);
 
+  it('approving the plan (ExitPlanMode) starts implementing in the picked mode; no Always is offered', async () => {
+    const h = await harness({ extraFlags: '--fake-scenario plan-approval' });
+    const [a] = await h.sup.spawn(spec({ mode: 'plan' }));
+    const s = await status(h, a!.id, 'needs-permission');
+    const req = s.pendingPermission!;
+    expect(req.toolName).toBe('ExitPlanMode');
+    expect(req.suggestedRule).toBeUndefined();
+    expect(await h.sup.answerPermission(a!.id, { requestId: req.requestId, behavior: 'allow', always: false, implementIn: 'acceptEdits' })).toBe(true);
+    await waitFor(() => h.get(a!.id).lastMessage === 'Plan approved; implementing.', 10_000, 'plan approved');
+    await waitFor(() => h.get(a!.id).mode === 'acceptEdits', 10_000, `mode → acceptEdits (now ${h.get(a!.id).mode})`);
+    expect(h.sup.spec(a!.id)!.mode).toBe('acceptEdits');
+  }, 30_000);
+
+  it('keep planning: denying ExitPlanMode leaves the agent in plan mode with the reason', async () => {
+    const h = await harness({ extraFlags: '--fake-scenario plan-approval' });
+    const [a] = await h.sup.spawn(spec({ mode: 'plan' }));
+    const s = await status(h, a!.id, 'needs-permission');
+    expect(await h.sup.answerPermission(a!.id, { requestId: s.pendingPermission!.requestId, behavior: 'deny', message: KEEP_PLANNING_MESSAGE })).toBe(true);
+    await waitFor(() => h.get(a!.id).lastMessage?.startsWith('Still planning:'), 10_000, 'still planning');
+    expect(h.get(a!.id).lastMessage).toContain('keep planning');
+    expect(h.get(a!.id).mode).toBe('plan');
+  }, 30_000);
+
   it('plan comments sent while the plan waits for approval deny it with the comments, so the agent keeps planning', async () => {
     const h = await harness({ extraFlags: '--fake-scenario plan-approval,basic' });
     const [a] = await h.sup.spawn(spec({ mode: 'plan' }));
     const s = await status(h, a!.id, 'needs-permission');
     expect(s.pendingPermission?.toolName).toBe('ExitPlanMode');
-    expect(s.planText).toContain('Add the parser');
+    expect(s.planText).toContain('Add fake-output.txt');
     const requestId = s.pendingPermission!.requestId;
-    h.sup.send(a!.id, { kind: 'plan-feedback', comments: [{ quote: 'Add the parser', body: 'Reuse the existing tokenizer.' }], note: 'Keep it small.' });
-    await waitFor(() => h.get(a!.id).lastMessage?.startsWith('Still planning.'), 10_000, 'kept planning');
-    expect(h.get(a!.id).lastMessage).toContain('> Add the parser');
+    h.sup.send(a!.id, { kind: 'plan-feedback', comments: [{ quote: 'Add fake-output.txt', body: 'Reuse the existing tokenizer.' }], note: 'Keep it small.' });
+    await waitFor(() => h.get(a!.id).lastMessage?.startsWith('Still planning:'), 10_000, 'kept planning');
+    expect(h.get(a!.id).lastMessage).toContain('> Add fake-output.txt');
     expect(h.get(a!.id).lastMessage).toContain('Reuse the existing tokenizer.');
     expect(h.get(a!.id).lastMessage).toContain('Overall note: Keep it small.');
     expect(h.events.some((e) => e.agentId === a!.id && e.type === 'permission-resolved' && e.requestId === requestId && e.behavior === 'deny')).toBe(true);

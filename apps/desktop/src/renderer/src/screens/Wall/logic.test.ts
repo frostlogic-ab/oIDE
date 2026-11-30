@@ -65,6 +65,16 @@ describe('permissionView', () => {
     expect(allowedFromTile(req)).toBe(false);
     expect(allowedFromTile({ toolName: 'Bash' })).toBe(true);
   });
+  it('a plan (ExitPlanMode) is approved where the whole plan is shown; the tile names its first line', () => {
+    const req = { requestId: 'r', agentId: 'a', toolName: 'ExitPlanMode', input: { plan: '\n## Add dark mode\n\n1. Tokens' }, summary: 'Approve its plan and start implementing', createdAt: 0 };
+    expect(permissionView(req, [])).toEqual({
+      subagent: undefined,
+      verb: 'has a plan ready:',
+      target: 'Add dark mode',
+      note: 'Open the agent to read the whole plan, then start implementing or keep planning.',
+    });
+    expect(allowedFromTile(req)).toBe(false);
+  });
 });
 
 describe('tile helpers', () => {

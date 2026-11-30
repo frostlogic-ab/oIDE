@@ -4,16 +4,14 @@ import { Button } from '@oide/ui';
 import { ipcErrorMessage, oide } from '../../../lib/bridge';
 import { useKeymapScope, useShortcutLabel } from '../../../lib/useKeymap';
 import { toast } from '../../../stores/ui';
-import { permissionCopy } from '../model/focus';
+import { isPlanApproval, permissionAnswer, permissionCopy, planOf, type PermissionChoice } from '../model/focus';
+import { Markdown } from './Markdown';
 
-export type PermissionChoice = 'allow' | 'always' | 'deny';
+export type { PermissionChoice };
 
 /** Answer one pending request. The exact `requestId` is quoted; main refuses any other id. */
-export async function answerPermission(agentId: string, requestId: string, choice: PermissionChoice): Promise<void> {
-  await oide.invoke('agents.answerPermission', {
-    agentId,
-    answer: choice === 'deny' ? { requestId, behavior: 'deny', message: 'Denied by user' } : { requestId, behavior: 'allow', always: choice === 'always' },
-  });
+export async function answerPermission(agentId: string, request: Pick<PermissionRequest, 'requestId' | 'toolName'>, choice: PermissionChoice): Promise<void> {
+  await oide.invoke('agents.answerPermission', { agentId, answer: permissionAnswer(request, choice) });
 }
 
 export interface PermissionPromptProps {
@@ -27,11 +25,18 @@ export interface PermissionPromptProps {
   onCommentPlan?: () => void;
 }
 
-/** Pinned above the composer: Allow once, Always in <project>, Deny (hints show the current bindings). */
+/**
+ * Pinned above the composer: Allow once, Always in <project>, Deny (hints show the current bindings).
+ * A plan (ExitPlanMode) is not a tool to allow but a plan to approve: it shows the whole plan and
+ * offers to start implementing (editing automatically or asking first) or to keep planning, and
+ * Comment on plan (opens the Plan tab, where comments on the plan are written and sent together).
+ */
 export function PermissionPrompt({ agentId, request, projectName, subagentName, onViewSubagent, onCommentPlan }: PermissionPromptProps) {
   const [busy, setBusy] = useState(false);
   const answered = useRef<string | null>(null);
   const { verb, detail, fields, body } = permissionCopy(request);
+  const plan = isPlanApproval(request);
+  const planText = plan ? planOf(request) : undefined;
   // Show the real binding (rebindable in Settings > Keys); no hint when the action is unbound.
   const allowKey = useShortcutLabel('permission.allow');
   const denyKey = useShortcutLabel('permission.deny');
@@ -46,7 +51,7 @@ export function PermissionPrompt({ agentId, request, projectName, subagentName, 
     if (answered.current === request.requestId) return;
     answered.current = request.requestId;
     setBusy(true);
-    answerPermission(agentId, request.requestId, choice).catch((err: unknown) => {
+    answerPermission(agentId, request, choice).catch((err: unknown) => {
       answered.current = null;
       setBusy(false);
       toast(ipcErrorMessage(err), 'error');
@@ -54,7 +59,7 @@ export function PermissionPrompt({ agentId, request, projectName, subagentName, 
   };
 
   useKeymapScope('focus-permission', {
-    'permission.allow': () => answer('allow'),
+    'permission.allow': () => answer(plan ? 'implement-auto' : 'allow'),
     'permission.deny': () => answer('deny'),
   });
 
@@ -63,8 +68,13 @@ export function PermissionPrompt({ agentId, request, projectName, subagentName, 
     // text sits above one row of buttons instead of the buttons wrapping one by one.
     <div
       role="group"
-      aria-label="Permission request"
-      className="flex items-center gap-3 px-3.5 py-3 border border-warn-line bg-warn-bg rounded-xl @max-[700px]:flex-col @max-[700px]:items-stretch @max-[700px]:gap-2.5"
+      aria-label={plan ? 'Plan approval' : 'Permission request'}
+      className={
+        plan
+          ? // The plan above, the choices underneath (a plan is long: never squeezed beside the buttons).
+            'flex flex-col items-stretch gap-2.5 px-3.5 py-3 border border-warn-line bg-warn-bg rounded-xl'
+          : 'flex items-center gap-3 px-3.5 py-3 border border-warn-line bg-warn-bg rounded-xl @max-[700px]:flex-col @max-[700px]:items-stretch @max-[700px]:gap-2.5'
+      }
     >
       <div className="flex flex-col gap-1 flex-1 min-w-0">
         <span className="text-[12px] text-warn font-semibold">
@@ -80,7 +90,14 @@ export function PermissionPrompt({ agentId, request, projectName, subagentName, 
             <>This agent {verb}</>
           )}
         </span>
-        {fields ? (
+        {plan ? (
+          planText !== undefined && (
+            // The whole plan, scrollable: what is approved is what was shown.
+            <div tabIndex={0} aria-label="Plan" className="mt-1 max-h-64 overflow-auto rounded-md border border-warn-line bg-card px-3 py-2 text-[12.5px] text-ink">
+              <Markdown text={planText} />
+            </div>
+          )
+        ) : fields ? (
           <>
             <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-[12.5px]">
               {fields.map((f) => (
@@ -101,12 +118,32 @@ export function PermissionPrompt({ agentId, request, projectName, subagentName, 
           <span className="font-mono text-[12.5px] text-ink break-all">{detail}</span>
         )}
       </div>
+      {plan ? (
+        <div className="flex items-center gap-3 @max-[700px]:gap-2 shrink-0 flex-wrap">
+          <Button
+            variant="warn"
+            size={32}
+            kbd={allowKey || undefined}
+            disabled={busy}
+            onClick={() => answer('implement-auto')}
+            title="Approves the plan; the agent starts and edits files without asking"
+          >
+            Start, edit automatically
+          </Button>
+          <Button variant="warn-outline" size={32} disabled={busy} onClick={() => answer('implement-manual')} title="Approves the plan; the agent starts and asks before every edit">
+            Start, ask before edits
+          </Button>
+          <Button variant="warn-outline" size={32} kbd={denyKey || undefined} disabled={busy} onClick={() => answer('deny')} title="The agent stays in plan mode; tell it what to change below">
+            Keep planning
+          </Button>
+          {onCommentPlan && !request.subagentId && (
+            <Button variant="warn-outline" size={32} icon="comment" disabled={busy} onClick={onCommentPlan} title="Opens the Plan tab: select text in the plan to comment on it, then send all comments together">
+              Comment on plan
+            </Button>
+          )}
+        </div>
+      ) : (
       <div className="flex items-center gap-3 @max-[700px]:gap-2 shrink-0">
-      {onCommentPlan && request.toolName === 'ExitPlanMode' && !request.subagentId && (
-        <Button variant="warn-outline" size={32} icon="comment" disabled={busy} onClick={onCommentPlan}>
-          Comment on plan
-        </Button>
-      )}
       <Button variant="warn" size={32} kbd={allowKey || undefined} disabled={busy} onClick={() => answer('allow')}>
         Allow once
       </Button>
@@ -127,6 +164,7 @@ export function PermissionPrompt({ agentId, request, projectName, subagentName, 
         Deny
       </Button>
       </div>
+      )}
     </div>
   );
 }
