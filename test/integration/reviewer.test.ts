@@ -2,8 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { messageText, toStreamJson } from '../../packages/agent-core/src/messages.js';
-import type { AgentSummary } from '../../packages/protocol/src/index.js';
-import { goalForCard } from '../../apps/desktop/src/renderer/src/screens/Artifacts/Board/boardModel.js';
+import { goalForCard, type AgentSummary } from '../../packages/protocol/src/index.js';
 import { cleanup, git, makeRepo, startHarness, waitFor, type Harness } from './harness.js';
 
 /**

@@ -70,11 +70,12 @@ describe('Autopilot dispatch (main services, fake-claude)', () => {
     const status = await h.call('autopilot.setEnabled', { boardId: board.id, enabled: true });
     expect(status.boards.find((b) => b.boardId === board.id)?.enabled).toBe(true);
     const started = await waitFor(async () => (await autopilotAgents(h))[0], 'the first Autopilot agent');
+    await waitFor(async () => (await h.services.artifacts.readBoard(board.id)).board.cards.find((c) => c.id === first)!.agents.length > 0, 'the first card links its agent');
     expect(started.autopilot).toMatchObject({ boardId: board.id, cardId: first });
     expect(started.mode).toBe('auto');
     expect(started.workIn).toBe('worktree-from-main');
     expect(h.services.agentStarter.canStart(started.id)).toBe(false);
-    let { board: after } = await h.services.artifacts.readBoard(board.id);
+    const { board: after } = await h.services.artifacts.readBoard(board.id);
     expect(after.cards.find((c) => c.id === first)!.agents).toEqual([started.id]);
     expect(after.columns.find((c) => c.id === after.cards.find((x) => x.id === first)!.column)!.name).toBe('In progress');
 
@@ -87,8 +88,8 @@ describe('Autopilot dispatch (main services, fake-claude)', () => {
     await nextMinute(h, clock);
     const second2 = await waitFor(async () => (await autopilotAgents(h)).find((a) => a.autopilot?.cardId === second), 'the second Autopilot agent');
     expect(second2.id).not.toBe(started.id);
-    ({ board: after } = await h.services.artifacts.readBoard(board.id));
-    expect(after.cards.find((c) => c.id === second)!.agents).toEqual([second2.id]);
+    // Linked in the batch that follows the spawn.
+    await waitFor(async () => (await h.services.artifacts.readBoard(board.id)).board.cards.find((c) => c.id === second)!.agents.includes(second2.id), 'the second card links its agent');
 
     // Spawn (the renderer) cannot mark an agent as started by Autopilot.
     expect(
