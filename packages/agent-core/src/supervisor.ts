@@ -27,10 +27,10 @@ import { askRuleCovers, buildLaunch, cliPermissionMode, editStaysInside, request
 import { ClaudeCliDriver, rawJsonOf, type AgentDriver, type AgentHandle } from './driver.js';
 import { AcpDriver } from './acp/driver.js';
 import { agyAskRuleCovers, agyRuleMatches } from './acp/rules.js';
-import { buildAntigravityLaunch } from './acp/launch.js';
+import { agyOideTool, buildAntigravityLaunch } from './acp/launch.js';
 import { ContextWindowBook } from './context-window.js';
 import { AgentReducer, createSummary } from './reducer.js';
-import { ciFailureText, isOideMessage, mergeConflictsText, messageText, planFeedbackText } from './messages.js';
+import { ciFailureText, claudeOideTool, isOideMessage, mergeConflictsText, messageText, planFeedbackText } from './messages.js';
 import type { AttachmentProvider, EventSink, PermissionBroker, SecretProvider, SettingsProvider, TitleResult, WorktreeProvider, WorktreeResult } from './ports.js';
 
 /**
@@ -906,6 +906,8 @@ export class Supervisor {
   private deliver(rec: AgentRecord, msg: UserMessage): void {
     const isCompact = msg.kind === 'command' && msg.command.trim() === '/compact';
     rec.handle!.send(msg);
+    // The transcript shows oIDE's tool names as this agent's CLI got them (agy: `mcp_oide_submit_for_review`).
+    const tool = providerOf(rec.spec) === 'antigravity' ? agyOideTool : claudeOideTool;
     const text =
       msg.kind === 'text'
         ? msg.text
@@ -916,9 +918,9 @@ export class Supervisor {
             : msg.kind === 'plan-feedback'
               ? planFeedbackText(msg)
               : msg.kind === 'merge-conflicts'
-              ? mergeConflictsText(msg)
+              ? mergeConflictsText(msg, tool)
               : msg.kind === 'ci-failure'
-                ? ciFailureText(msg)
+                ? ciFailureText(msg, tool)
                 : `Artifact ${msg.artifactId}`;
     const attachments = msg.kind === 'text' || msg.kind === 'artifact' ? msg.attachments : undefined;
     // Merge conflicts and CI failures are written by oIDE: the transcript shows the whole message, marked "Sent by oIDE".

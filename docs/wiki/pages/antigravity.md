@@ -61,7 +61,8 @@ Antigravity › Extra flags. `filterAgyFlags` drops oIDE's own flags in any spel
 extension secrets): the Claude Code CLI needs it to expand its `mcp.json`, but agy gets its MCP servers over stdin
 with the placeholders already filled in by `acpServers`. A stdio server whose secrets go through oIDE's launcher
 gets the handshake secret in its own env entry (agy already holds it as the `oide` server's header); the server's
-secrets reach only the server's own process.
+secrets reach only the server's own process. Launch nonces are single-use: if agy started the same stdio server twice
+in one launch, the second start would be refused (not seen in any recording).
 
 **Refused launches.** It refuses a custom model, a Claude Code account, a subagent-model or routed
 strategy, and the project folder. It refuses Bypass unless Settings › Antigravity › Allow Bypass is on.
@@ -102,7 +103,9 @@ right after it. Images go as
 `{type:'image', mimeType, data}`. `/compact` works as a prompt. oIDE's own text (context chips, artifact messages,
 review feedback, merge-conflict and CI-failure instructions) names its tools as agy does (`mcp_oide_artifacts_read`):
 `toStreamJson` and `describeContext` take an `OideToolName`, and the driver and launch pass `agyOideTool`, as
-`agyContract` does for the system prompt. The user's own words are sent as they are.
+`agyContract` does for the system prompt. The user's own words are sent as they are. A goal built from a kanban card
+(`goalForCard`) is written before the CLI is picked, so it names the tools without either prefix ("oIDE's board_read
+tool"). Merge-conflict and CI-failure messages show in the transcript with the names this agent's CLI got.
 
 **Stop.** `session/cancel` ends the turn with `stopReason: cancelled`. An open permission request is
 answered `{outcome:'cancelled'}`.

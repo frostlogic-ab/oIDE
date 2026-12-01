@@ -23,7 +23,8 @@ fixes, and its findings are folded in below.
 **Driver.**
 - **Tool names in oIDE's text.** Context chips, artifact messages, review feedback, merge-conflict and CI-failure
   instructions named oIDE's tools the Claude Code way (`mcp__oide__…`). They now take the agent CLI's names
-  (`OideToolName`), and the user's own words are left unchanged.
+  (`OideToolName`), and the user's own words are left unchanged. A kanban card's goal is written before the CLI is picked, so it
+  names the tools without a prefix ("oIDE's board_read tool").
 - **Slash commands.** A slash command list agy sent before the session was ready was dropped, and the translator
   never reports the same list twice, so it was lost. It is now kept for `init`.
 - **`session/load` replay.** The fallback `session/load` replays the whole history, and each replayed event was
