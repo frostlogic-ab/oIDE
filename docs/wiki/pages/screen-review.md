@@ -299,3 +299,9 @@ comment sits under that removed line, and the summary list and the feedback mess
 ## One-time teaching tips
 
 The first time they matter, one-time teaching tips ([design-system › Teaching tips](design-system.md#teaching-tips)) point at: `review.feedback` (Send feedback: click a line to comment, send them all) and `review.merge-locally` (merge without a pull request; conflicts are checked first).
+
+Where each piece of evidence comes from: `review.checks` on the **Checks oIDE ran** heading once a
+check has a result (oIDE ran them itself: real exit codes, not the agent's report), `review.verdict`
+on the reviewer's Pass / Fail (a separate read-only agent; send its findings back or dismiss them)
+and `review.criteria` on the verdict's acceptance criteria (each line is from the card; not met
+means the reviewer found no evidence). When they are due together they show in that order.

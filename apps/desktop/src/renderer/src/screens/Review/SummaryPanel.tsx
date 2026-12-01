@@ -396,6 +396,8 @@ function ReviewerSection({ agent }: { agent: AgentSummary }) {
   const liveId = useAgents((s) => Object.values(s.byId).find((a) => a.reviewOf === agent.id && !REVIEWER_DONE.has(a.status))?.id);
   const verdict = agent.reviewVerdict;
   const diff = agent.diff;
+  const verdictRef = useRef<HTMLSpanElement>(null);
+  const criteriaRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     let cancelled = false;
     oide.invoke('review.reviewerState', { agentId: agent.id }).then(
@@ -431,18 +433,29 @@ function ReviewerSection({ agent }: { agent: AgentSummary }) {
       <h2 className={`m-0 ${SECTION_LABEL}`}>Independent review</h2>
       {verdict && (
         <div className="flex flex-col gap-1.5 p-3 rounded-lg bg-card border border-line-2 leading-normal" data-testid="review-verdict">
-          <span className="text-[12.5px] font-semibold" style={{ color: verdict.result === 'pass' ? '#7FC8A9' : '#F08A8A' }}>
+          <span ref={verdictRef} className="self-start text-[12.5px] font-semibold" style={{ color: verdict.result === 'pass' ? '#7FC8A9' : '#F08A8A' }}>
             {verdict.result === 'pass' ? 'Pass' : 'Fail'}
           </span>
           <span className="text-[12px] text-ink-3" data-testid="review-verdict-cli">
             {reviewedByLine(verdict)}
           </span>
           <span className="text-[12px] text-ink-3">{severityLine(verdict.severities)}</span>
-          {verdict.criteria?.length ? <CriteriaChecklist criteria={verdict.criteria} changed={verdict.criteriaChanged} /> : null}
+          {verdict.criteria?.length ? (
+            <div ref={criteriaRef}>
+              <CriteriaChecklist criteria={verdict.criteria} changed={verdict.criteriaChanged} />
+            </div>
+          ) : null}
           {verdict.summary && <span className="text-ink-2 whitespace-pre-wrap break-words">{verdict.summary}</span>}
           {state?.changedSinceReview && <span className="text-[12px] text-warn">Changed since this review</span>}
         </div>
       )}
+      {/* Due together with the checks tip: the verdict, then its criteria, each after the one before. */}
+      <OnceTip id="review.verdict" anchorRef={verdictRef} when={Boolean(verdict)} delayMs={700} placement="left" title="A second opinion">
+        A separate agent reviewed this work read-only. Send its findings back to the builder, or dismiss them.
+      </OnceTip>
+      <OnceTip id="review.criteria" anchorRef={criteriaRef} when={Boolean(verdict?.criteria?.length)} delayMs={1000} placement="left" closeOnAnchorClick={false} title="From the card">
+        Each line comes from the card's acceptance criteria. Not met means the reviewer found no evidence for it.
+      </OnceTip>
       {reviewing ? (
         <div className="flex items-center gap-2 text-[12.5px] text-ink-2">
           <span>Reviewing…</span>

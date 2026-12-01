@@ -8,6 +8,8 @@ import { BOARD_LIMITS, blockersOf, cardsBlockedBy, hasAcceptanceCriteriaHeading,
 import { agentStatusMeta, Button, Checkbox, Dialog, Icon, IconButton, Select, StatusDot, cn } from '@oide/ui';
 import { ResizableAside } from '../../../components/ResizableAside';
 import { PANELS } from '../../../lib/panels';
+import { OnceTip } from '../../../components/OnceTip';
+import { useSettings } from '../../../stores/settings';
 import { isImeComposing } from '../../../lib/ime';
 import { useRouter } from '../../../stores/router';
 import { MarkdownView } from '../Preview';
@@ -38,6 +40,8 @@ export interface CardPanelProps {
 
 export function CardPanel({ meta, board, card, agents, approval, onApprove, onOpenCard, apply, announce, onClose, guard, onDirtyChange, onEditProperties }: CardPanelProps) {
   const inQueue = resolveRoles(board).queue === card.column;
+  // The verification gate asks a reviewer, who answers each acceptance criterion (ADR 0036).
+  const reviewerOn = useSettings((s) => s.settings?.agents.verification.reviewer === true);
   const headingId = useId();
   const [descDirty, setDescDirty] = useState(false);
   const [commentDirty, setCommentDirty] = useState(false);
@@ -150,7 +154,7 @@ export function CardPanel({ meta, board, card, agents, approval, onApprove, onOp
           <p className="m-0 text-[11.5px] text-ink-3 leading-[1.5]">The agent gets the card as its task and keeps it up to date on the board.</p>
         </section>
 
-        <DescriptionField key={`body-${card.id}`} body={card.body} onSave={(body) => update({ body })} onDirty={setDescDirty} />
+        <DescriptionField key={`body-${card.id}`} body={card.body} onSave={(body) => update({ body })} onDirty={setDescDirty} criteriaTip={inQueue && reviewerOn} />
 
         <Comments card={card} agents={agents} apply={apply} onDirty={setCommentDirty} />
       </div>
@@ -509,8 +513,11 @@ function MultiSelect({ id, property: p, value, onChange }: { id: string; propert
   );
 }
 
-/** The card's Markdown description: rendered, with Edit (Ctrl/Cmd+Enter saves, Esc cancels). */
-function DescriptionField({ body, onSave, onDirty }: { body: string; onSave: (body: string) => Promise<BoardOpResult[] | null>; onDirty: (dirty: boolean) => void }) {
+/**
+ * The card's Markdown description: rendered, with Edit (Ctrl/Cmd+Enter saves, Esc cancels).
+ * `criteriaTip`: the card is in the queue and the reviewer is on, so teach Add acceptance criteria.
+ */
+function DescriptionField({ body, onSave, onDirty, criteriaTip = false }: { body: string; onSave: (body: string) => Promise<BoardOpResult[] | null>; onDirty: (dirty: boolean) => void; criteriaTip?: boolean }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(body);
   useEffect(() => onDirty(editing && draft !== startedFrom.current), [editing, draft, onDirty]);
@@ -529,6 +536,7 @@ function DescriptionField({ body, onSave, onDirty }: { body: string; onSave: (bo
     setEditing(true);
   };
   const textarea = useRef<HTMLTextAreaElement>(null);
+  const addCriteriaRef = useRef<HTMLButtonElement>(null);
   /** Where to put the cursor once the text box shows the new draft (after "Add acceptance criteria"). */
   const [cursor, setCursor] = useState<number | null>(null);
   useEffect(() => {
@@ -540,6 +548,7 @@ function DescriptionField({ body, onSave, onDirty }: { body: string; onSave: (bo
     setCursor(null);
   }, [cursor, draft, editing]);
   const current = editing ? draft : body;
+  const hasCriteria = hasAcceptanceCriteriaHeading(current);
   /** Appends the heading and one empty item (once: the button goes when the text has the heading). */
   const addCriteria = () => {
     const next = withAcceptanceCriteria(current);
@@ -607,13 +616,16 @@ function DescriptionField({ body, onSave, onDirty }: { body: string; onSave: (bo
           Add a description: the spec an agent builds from (Markdown).
         </button>
       )}
-      {!hasAcceptanceCriteriaHeading(current) && (
+      {!hasCriteria && (
         <div>
-          <Button size={28} variant="ghost" icon="plus" onClick={addCriteria} title="Adds an Acceptance criteria list: the reviewer answers each item">
+          <Button ref={addCriteriaRef} size={28} variant="ghost" icon="plus" onClick={addCriteria} title="Adds an Acceptance criteria list: the reviewer answers each item">
             Add acceptance criteria
           </Button>
         </div>
       )}
+      <OnceTip id="board.add-criteria" anchorRef={addCriteriaRef} when={criteriaTip && !hasCriteria} placement="left" title="Tell the reviewer what done means">
+        Add acceptance criteria as a checklist: the reviewer checks each one.
+      </OnceTip>
     </section>
   );
 }

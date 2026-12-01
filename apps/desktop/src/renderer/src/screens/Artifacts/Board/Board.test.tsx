@@ -2,10 +2,13 @@
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { AgentSummary, applyBoardOps, ArtifactMeta, cardContentHash, defaultBoard, parseBoard, serializeBoard, type BoardOp, type CommandOutput, type KanbanBoard, type OideBridge } from '@oide/protocol';
+import { AgentSummary, applyBoardOps, ArtifactMeta, cardContentHash, defaultBoard, parseBoard, serializeBoard, Settings, TIP_IDS, type BoardOp, type CommandOutput, type KanbanBoard, type OideBridge } from '@oide/protocol';
 import { installFallbackBridge } from '../../../lib/bridge';
 import { useAgents } from '../../../stores/agents';
 import { useRouter } from '../../../stores/router';
+import { useSettings } from '../../../stores/settings';
+import { resetTips } from '../../../stores/tips';
+import { settings as fxSettings } from '../../../lib/mock/fixtures';
 import { BoardViewer } from './BoardViewer';
 
 type Detail = CommandOutput<'artifacts.get'>;
@@ -37,6 +40,10 @@ const invoke = vi.fn(async (command: string, input: unknown): Promise<unknown> =
     for (const id of approved) approvals[id] = { at: now, state: 'approved' };
     for (const m of out.moves) if (m.from === queue && !approved.includes(m.cardId)) delete approvals[m.cardId];
     return { meta: meta(), board, results: out.results, ...(approved.length ? { approved } : {}) };
+  }
+  if (command === 'settings.update') {
+    const cur = useSettings.getState().settings!;
+    return { ...cur, ui: { ...cur.ui, ...(input as { patch: { ui: Settings['ui'] } }).patch.ui } };
   }
   if (command === 'artifacts.boardApprovals') return { cards: { ...approvals } };
   if (command === 'artifacts.boardApprove') {
@@ -74,6 +81,8 @@ beforeEach(() => {
   refuse = null;
   invoke.mockClear();
   useAgents.setState({ byId: {} });
+  useSettings.setState({ settings: null });
+  resetTips();
   useRouter.setState({ route: { screen: 'artifacts', params: { artifactId: 'art-b' } }, back: [], forward: [] });
 });
 afterEach(cleanup);
@@ -170,6 +179,61 @@ describe('BoardViewer (ADR 0022)', () => {
     expect(within(panel).queryByRole('button', { name: 'Add acceptance criteria' })).toBeNull();
     // A new card's description stays empty: no template is forced.
     expect(board.cards[1]!.body).toBe('');
+  });
+
+  it('teaches Add acceptance criteria once, on a queued card without criteria, when the reviewer is on', async () => {
+    const tipsFor = (reviewer: boolean) =>
+      useSettings.setState({
+        settings: Settings.parse({
+          ...structuredClone(fxSettings),
+          agents: { ...fxSettings.agents, verification: { ...fxSettings.agents.verification, reviewer } },
+          ui: { ...fxSettings.ui, tipsSeen: TIP_IDS.filter((t) => t !== 'board.add-criteria') },
+        }),
+      });
+    const tip = () => screen.queryByRole('dialog', { name: 'Tell the reviewer what done means' });
+    const wait = () => act(() => new Promise((r) => setTimeout(r, 700)));
+    const open = (title: string) => {
+      fireEvent.click(screen.getByRole('button', { name: title }));
+      return screen.getByRole('complementary', { name: 'Card' });
+    };
+    board = applyBoardOps(
+      board,
+      [
+        { op: 'move_card', cardId: board.cards[1]!.id, column: 'Proposed' },
+        { op: 'update_card', cardId: board.cards[0]!.id, body: 'Users are logged out.\n\n## Acceptance criteria\n\n- [ ] Reload keeps the session' },
+      ],
+      { author: 'user' },
+    ).board;
+
+    // Reviewer off: no tip.
+    tipsFor(false);
+    render(<Harness />);
+    open('Dark mode');
+    await wait();
+    expect(tip()).toBeNull();
+    cleanup();
+
+    // Reviewer on: not on a card outside the queue, nor on a queued card that already has criteria.
+    tipsFor(true);
+    render(<Harness />);
+    open('Dark mode');
+    await wait();
+    expect(tip()).toBeNull();
+    const withCriteria = open('Fix login');
+    await wait();
+    expect(tip()).toBeNull();
+    expect(within(withCriteria).queryByRole('button', { name: 'Add acceptance criteria' })).toBeNull();
+    cleanup();
+
+    // A queued card without criteria: the tip points at the button, once; using the button closes it.
+    board = applyBoardOps(board, [{ op: 'move_card', cardId: board.cards[1]!.id, column: 'Approved' }], { author: 'user' }).board;
+    render(<Harness />);
+    const panel = open('Dark mode');
+    const shown = await screen.findByRole('dialog', { name: 'Tell the reviewer what done means' }, { timeout: 3000 });
+    expect(shown.textContent).toContain('Add acceptance criteria as a checklist: the reviewer checks each one.');
+    expect(useSettings.getState().settings!.ui.tipsSeen).toContain('board.add-criteria');
+    fireEvent.click(within(panel).getByRole('button', { name: 'Add acceptance criteria' }));
+    await waitFor(() => expect(tip()).toBeNull());
   });
 
   it('the card panel shows the reviewer\'s answer for each criterion when a linked agent has a verdict', () => {
