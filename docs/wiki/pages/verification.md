@@ -441,6 +441,11 @@ With the gate on, "ready for review" fires when the gate ends, not on the first 
 - Review ([screen-review](screen-review.md#verification)): the Verification block with the steps, the
   round, "Verified · <time>" or the reason, and "Changed since verified".
 - Settings ([screen-settings](screen-settings.md)): "Verify work before review".
+- One-time teaching tips ([design-system › Current tips](design-system.md#current-tips)) explain each
+  state the first time it appears: on the tile's gate badge `wall.verifying`, `wall.gate-fixing`,
+  `wall.verified`, `wall.gate-failed` (names the user's Needs you key) and `wall.needs-person`; in
+  Review `review.changed-since-verified`; on the Focus composer `wall.gate-cancelled` once a message
+  stopped a running gate. They hang off `AgentSummary.verification`, so with the gate off none shows.
 
 ### What Verified means, and what it does not
 
