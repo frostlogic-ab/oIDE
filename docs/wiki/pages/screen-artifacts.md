@@ -294,7 +294,9 @@ Model, operations and agent tools: [kanban-boards.md](kanban-boards.md). Code: `
 
 The Project select is the shared project scope (`useScope`): choosing a project here also scopes the
 Wall, Files and Source control, and a scope chosen there filters this grid. Selection lives in the
-route (`artifacts.artifactId`, via `replace`).
+route (`artifacts.artifactId`, via `replace`); such a route only selects the card. **Open artifact**
+(Wall tile, Focus suggestions, Review) adds `open: true`: once the list has loaded the screen opens that
+artifact's Viewer and replaces the route without the flag, so closing the Viewer stays on the grid.
 
 ## Protocol additions (this screen)
 

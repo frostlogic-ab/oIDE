@@ -101,7 +101,7 @@ describe('Wall tiles', () => {
     expect(within(t).queryByRole('button', { name: /^Commit Edit Site/ })).toBeNull();
 
     fireEvent.click(within(t).getByText('Open artifact'));
-    expect(useRouter.getState().route).toMatchObject({ screen: 'artifacts', params: { artifactId: 'art-site' } });
+    expect(useRouter.getState().route).toMatchObject({ screen: 'artifacts', params: { artifactId: 'art-site', open: true } });
   });
 
   it('an agent that worked in the project folder offers Review diff but no Open PR (no branch of its own)', () => {

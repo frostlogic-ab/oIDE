@@ -18,7 +18,8 @@ export interface ScreenParams {
   /** `path`: a changed file to open on (Focus > Inspector rows); falls back to the first file if it is not in the diff. */
   review: { agentId: string; path?: string };
   files: { root?: string; path?: string; line?: number };
-  artifacts: { artifactId?: string };
+  /** `open`: open the artifact's Viewer at once (Open artifact), not only select its card. Consumed on arrival. */
+  artifacts: { artifactId?: string; open?: boolean };
   marketplace: { extension?: string };
   settings: { section?: string };
   /** Usage stats (status bar › Tokens today); `range` defaults to 7 days. */
