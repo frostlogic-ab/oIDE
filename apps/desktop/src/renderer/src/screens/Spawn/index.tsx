@@ -10,31 +10,8 @@
  * survives until the tab restores it (or opening Spawn again does).
  */
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import {
-  AGENT_PROVIDER_LABELS,
-  AGY_DEFAULT_MODEL as AGY_DEFAULT,
-  MODEL_FAMILIES,
-  KNOWN_MODEL_VERSIONS,
-  type AgentProvider,
-  type InstalledExtension,
-  type ModelFamily,
-  type PermissionMode,
-  type ScheduleSpecInput,
-  type Technique,
-} from '@oide/protocol';
-import {
-  Badge,
-  Button,
-  Checkbox,
-  Dialog,
-  Icon,
-  IconButton,
-  Kbd,
-  SegmentedControl,
-  Select,
-  TextArea,
-  cn,
-} from '@oide/ui';
+import { AGENT_PROVIDER_LABELS, AGY_DEFAULT_MODEL as AGY_DEFAULT, MODEL_FAMILIES, KNOWN_MODEL_VERSIONS, type AgentProvider, type InstalledExtension, type ModelFamily, type PermissionMode, type ScheduleSpecInput, type Technique } from '@oide/protocol';
+import { Badge, Button, Checkbox, Dialog, Icon, IconButton, Kbd, SegmentedControl, Select, TextArea, cn } from '@oide/ui';
 import { invokeOr, ipcErrorMessage, isMac, oide } from '../../lib/bridge';
 import { useKeymapScope } from '../../lib/useKeymap';
 import { useAccounts } from '../../stores/accounts';
@@ -130,20 +107,13 @@ export default function SpawnScreen() {
   const customModels = settings?.models.custom ?? [];
   const presets = presetsOf(settings);
 
-  const [form, setForm] = useState<SpawnForm>(() =>
-    initialForm({ settings, projects, scope, params, cli, agy }),
-  );
+  const [form, setForm] = useState<SpawnForm>(() => initialForm({ settings, projects, scope, params, cli, agy }));
   const touched = useRef(false);
   /** The user picked a mode / a model setup themselves: a project's defaults no longer replace it. */
   const modeTouched = useRef(false);
   const strategyTouched = useRef(false);
   /** The chosen project's effective defaults (`settings.forProject`: its `.oide/config.json` under trust). */
-  const [projectDefaults, setProjectDefaults] = useState<{
-    projectId: string;
-    defaultMode: PermissionMode;
-    presetId: string;
-    projectMode?: PermissionMode;
-  } | null>(null);
+  const [projectDefaults, setProjectDefaults] = useState<{ projectId: string; defaultMode: PermissionMode; presetId: string; projectMode?: PermissionMode } | null>(null);
   const [errors, setErrors] = useState<Partial<Record<SpawnField, string>>>({});
   const [busy, setBusy] = useState(false);
   const [advOpen, setAdvOpen] = useState(false);
@@ -170,10 +140,7 @@ export default function SpawnScreen() {
       return;
     }
     if (routeParams.projectId && routeParams.projectId !== form.projectId) {
-      toast(
-        'Your minimized draft for another project is back, unchanged. Discard it to start one for this project.',
-        'info',
-      );
+      toast('Your minimized draft for another project is back, unchanged. Discard it to start one for this project.', 'info');
       return;
     }
     const adoptGoal = !form.goal.trim() && !!routeParams.goal;
@@ -185,24 +152,14 @@ export default function SpawnScreen() {
       // A goal the route filled in is not the user's work (`dirty`).
       ...(adoptGoal ? { goal: routeParams.goal } : {}),
     });
-    setForm((f) => ({
-      ...f,
-      context: mergeContext(f.context, routeParams.context ?? []),
-      ...(adoptGoal ? { goal: routeParams.goal! } : {}),
-    }));
+    setForm((f) => ({ ...f, context: mergeContext(f.context, routeParams.context ?? []), ...(adoptGoal ? { goal: routeParams.goal! } : {}) }));
     // Say so when the draft keeps its own goal or card over the one this opening asked for.
     const newGoal = routeParams.goal?.trim();
     const keptGoal = !!newGoal && form.goal.trim() !== '' && form.goal.trim() !== newGoal;
-    const keptCard =
-      !!routeParams.card &&
-      !!params.card &&
-      (routeParams.card.boardId !== params.card.boardId || routeParams.card.cardId !== params.card.cardId);
+    const keptCard = !!routeParams.card && !!params.card && (routeParams.card.boardId !== params.card.boardId || routeParams.card.cardId !== params.card.cardId);
     if (keptGoal || keptCard) {
       const what = keptGoal && keptCard ? 'goal and board card' : keptGoal ? 'goal' : 'board card';
-      toast(
-        `Your minimized draft is back and keeps its own ${what}. Discard it to start from the new one.`,
-        'info',
-      );
+      toast(`Your minimized draft is back and keeps its own ${what}. Discard it to start from the new one.`, 'info');
     }
     // `params` and `form` are read, not tracked: only a new route should merge.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -220,19 +177,11 @@ export default function SpawnScreen() {
   useEffect(() => {
     setForm((f) => {
       const forProject = (id: string) =>
-        projectDefaults?.projectId === id
-          ? {
-              defaultMode: projectDefaults.defaultMode,
-              presetId: projectDefaults.presetId,
-              ...(projectDefaults.projectMode ? { projectMode: projectDefaults.projectMode } : {}),
-            }
-          : undefined;
+        projectDefaults?.projectId === id ? { defaultMode: projectDefaults.defaultMode, presetId: projectDefaults.presetId, ...(projectDefaults.projectMode ? { projectMode: projectDefaults.projectMode } : {}) } : undefined;
       if (!touched.current) {
         const base = initialForm({ settings, projects, scope, params, cli, agy });
         const pd = forProject(base.projectId);
-        const next = pd
-          ? initialForm({ settings, projects, scope, params, cli, agy, projectDefaults: pd })
-          : base;
+        const next = pd ? initialForm({ settings, projects, scope, params, cli, agy, projectDefaults: pd }) : base;
         // Keep what the async loaders below already filled in.
         return {
           ...next,
@@ -258,13 +207,7 @@ export default function SpawnScreen() {
     const load = projectId
       ? invokeOr('settings.forProject', { projectId }, null).then((d) => {
           if (!d) return invokeOr('settings.techniques', { projectId }, settings?.techniques ?? []);
-          if (!cancelled)
-            setProjectDefaults({
-              projectId,
-              defaultMode: d.defaultMode,
-              presetId: d.presetId,
-              ...(d.projectMode ? { projectMode: d.projectMode } : {}),
-            });
+          if (!cancelled) setProjectDefaults({ projectId, defaultMode: d.defaultMode, presetId: d.presetId, ...(d.projectMode ? { projectMode: d.projectMode } : {}) });
           return d.techniques;
         })
       : invokeOr('settings.techniques', {}, settings?.techniques ?? []);
@@ -272,16 +215,7 @@ export default function SpawnScreen() {
       (list) => {
         if (cancelled) return;
         setTechniques(list);
-        setForm((f) => ({
-          ...f,
-          techniques: {
-            ...defaultTechniques(list),
-            ...pick(
-              f.techniques,
-              list.map((t) => t.id),
-            ),
-          },
-        }));
+        setForm((f) => ({ ...f, techniques: { ...defaultTechniques(list), ...pick(f.techniques, list.map((t) => t.id)) } }));
       },
       () => {},
     );
@@ -309,10 +243,7 @@ export default function SpawnScreen() {
   useEffect(() => {
     setForm((f) => {
       const next = defaultExtensions(extensions, f.projectId, lastExtensions);
-      return {
-        ...f,
-        extensions: extTouched.current ? { ...next, ...pick(f.extensions, Object.keys(next)) } : next,
-      };
+      return { ...f, extensions: extTouched.current ? { ...next, ...pick(f.extensions, Object.keys(next)) } : next };
     });
   }, [extensions, form.projectId, lastExtensions]);
 
@@ -324,14 +255,12 @@ export default function SpawnScreen() {
     setForm((f) => ({ ...f, ...patch }));
     setErrors((e) => {
       const next = { ...e };
-      for (const k of Object.keys(patch))
-        delete next[(k === 'kind' || k === 'slots' ? 'strategy' : k) as SpawnField];
+      for (const k of Object.keys(patch)) delete next[(k === 'kind' || k === 'slots' ? 'strategy' : k) as SpawnField];
       delete next.form;
       return next;
     });
   };
-  const setSlot = (key: SlotKey, patch: Partial<SpawnForm['slots'][SlotKey]>) =>
-    update({ slots: { ...form.slots, [key]: { ...form.slots[key], ...patch } }, customPicked: false });
+  const setSlot = (key: SlotKey, patch: Partial<SpawnForm['slots'][SlotKey]>) => update({ slots: { ...form.slots, [key]: { ...form.slots[key], ...patch } }, customPicked: false });
 
   const antigravity = form.provider === 'antigravity';
   // Antigravity is offered once its CLI was found (or the form already picked it, e.g. from Settings).
@@ -347,21 +276,15 @@ export default function SpawnScreen() {
   const setProvider = (provider: AgentProvider) => {
     if (provider === form.provider) return;
     const pd = projectDefaults?.projectId === form.projectId ? projectDefaults : undefined;
-    const nextModes =
-      provider === 'antigravity' ? availableAgyModes(agyAllowBypass) : availableModes(cli, allowBypass);
+    const nextModes = provider === 'antigravity' ? availableAgyModes(agyAllowBypass) : availableModes(cli, allowBypass);
     // The mode set here is the CLI's own start mode, not the user's pick: switching back later restores that CLI's
     // own default, and the project's defaults keep applying (update() below would count it as picked).
     const picked = modeTouched.current;
     update({
       provider,
       // A mode the user picked carries over when the other CLI offers it; else that CLI's own start mode.
-      mode:
-        modeTouched.current && nextModes.includes(form.mode)
-          ? form.mode
-          : startModeFor(provider, settings, cli, pd),
-      ...(provider === 'antigravity' && form.workIn === 'project-folder'
-        ? { workIn: 'worktree-from-main' as const }
-        : {}),
+      mode: modeTouched.current && nextModes.includes(form.mode) ? form.mode : startModeFor(provider, settings, cli, pd),
+      ...(provider === 'antigravity' && form.workIn === 'project-folder' ? { workIn: 'worktree-from-main' as const } : {}),
     });
     modeTouched.current = picked;
   };
@@ -384,13 +307,7 @@ export default function SpawnScreen() {
 
   const submit = async () => {
     if (busy || atts.busy || pendingLeave) return;
-    const res = buildSpec(form, {
-      allowBypass,
-      agyAllowBypass,
-      customModels,
-      ...(settings ? { accounts: settings.accounts } : {}),
-      techniqueOrder: techniques.map((t) => t.id),
-    });
+    const res = buildSpec(form, { allowBypass, agyAllowBypass, customModels, ...(settings ? { accounts: settings.accounts } : {}), techniqueOrder: techniques.map((t) => t.id) });
     if (!res.ok) {
       setErrors(res.errors);
       if (res.errors.goal) goalRef.current?.focus();
@@ -398,34 +315,21 @@ export default function SpawnScreen() {
     }
     setBusy(true);
     try {
-      const created = await oide.invoke(
-        'agents.spawn',
-        atts.attachments.length ? { ...res.spec, attachments: atts.attachments } : res.spec,
-      );
+      const created = await oide.invoke('agents.spawn', atts.attachments.length ? { ...res.spec, attachments: atts.attachments } : res.spec);
       const agents = useAgents.getState();
       for (const a of created) agents.applySummary(a);
       // Started from a board card (Start an agent): the card shows its agents and their status.
       if (params.card && created.length) {
         const { boardId, cardId } = params.card;
         void oide
-          .invoke('artifacts.boardApply', {
-            id: boardId,
-            ops: created.map((a) => ({ op: 'link_agent' as const, cardId, agentId: a.id })),
-          })
-          .catch((err) =>
-            toast(
-              `The agent started, but the card could not be linked to it: ${ipcErrorMessage(err)}`,
-              'warning',
-            ),
-          );
+          .invoke('artifacts.boardApply', { id: boardId, ops: created.map((a) => ({ op: 'link_agent' as const, cardId, agentId: a.id })) })
+          .catch((err) => toast(`The agent started, but the card could not be linked to it: ${ipcErrorMessage(err)}`, 'warning'));
       }
       void useSettings
         .getState()
         .update({
           ...(antigravity ? {} : { models: { lastUsedStrategy: res.spec.strategy } }),
-          ...(toolsSupported && Object.keys(form.extensions).length
-            ? { spawn: { lastExtensions: form.extensions } }
-            : {}),
+          ...(toolsSupported && Object.keys(form.extensions).length ? { spawn: { lastExtensions: form.extensions } } : {}),
         })
         .catch(() => {});
       const sc = useScope.getState().scope;
@@ -442,66 +346,26 @@ export default function SpawnScreen() {
   const [scheduleSpec, setScheduleSpec] = useState<ScheduleSpecInput | null>(null);
   const saveAsSchedule = () => {
     if (busy || atts.busy || pendingLeave) return;
-    const res = buildSpec(form, {
-      allowBypass,
-      agyAllowBypass,
-      customModels,
-      ...(settings ? { accounts: settings.accounts } : {}),
-      techniqueOrder: techniques.map((t) => t.id),
-    });
+    const res = buildSpec(form, { allowBypass, agyAllowBypass, customModels, ...(settings ? { accounts: settings.accounts } : {}), techniqueOrder: techniques.map((t) => t.id) });
     if (!res.ok) {
       setErrors(res.errors);
       if (res.errors.goal) goalRef.current?.focus();
       return;
     }
     if (res.spec.mode === 'bypassPermissions') {
-      setErrors({
-        mode: 'A schedule never runs in Bypass: it runs with nobody watching. Pick another mode.',
-      });
+      setErrors({ mode: 'A schedule never runs in Bypass: it runs with nobody watching. Pick another mode.' });
       return;
     }
     if (atts.attachments.length) {
-      setErrors({
-        form: 'Attachments are not saved with a schedule. Remove them, or put what the agent needs in the goal.',
-      });
+      setErrors({ form: 'Attachments are not saved with a schedule. Remove them, or put what the agent needs in the goal.' });
       return;
     }
-    const {
-      provider,
-      projectId,
-      title,
-      autoTitle,
-      goal,
-      context,
-      mode,
-      strategy,
-      customModel,
-      accountId,
-      techniques: tech,
-      extensions: ext,
-    } = res.spec;
+    const { provider, projectId, title, autoTitle, goal, context, mode, strategy, customModel, accountId, techniques: tech, extensions: ext } = res.spec;
     setErrors({});
-    setScheduleSpec({
-      ...(provider ? { provider } : {}),
-      projectId,
-      title,
-      ...(autoTitle ? { autoTitle } : {}),
-      goal,
-      context,
-      mode,
-      strategy,
-      ...(customModel ? { customModel } : {}),
-      ...(accountId ? { accountId } : {}),
-      techniques: tech,
-      extensions: ext,
-    });
+    setScheduleSpec({ ...(provider ? { provider } : {}), projectId, title, ...(autoTitle ? { autoTitle } : {}), goal, context, mode, strategy, ...(customModel ? { customModel } : {}), ...(accountId ? { accountId } : {}), techniques: tech, extensions: ext });
   };
 
-  useKeymapScope(
-    'spawn',
-    { 'composer.send': () => void submit() },
-    { modal: true, enabled: visible || pendingLeave !== null },
-  );
+  useKeymapScope('spawn', { 'composer.send': () => void submit() }, { modal: true, enabled: visible || pendingLeave !== null });
 
   const minimizeRef = useRef<HTMLButtonElement>(null);
   const workInRef = useRef<HTMLDivElement>(null);
@@ -512,13 +376,12 @@ export default function SpawnScreen() {
     setDockedSpawn({
       label: dockLabel(form.goal),
       restore: () => navigate('spawn', params),
-      discard: () =>
-        leaveRef.current(() => {
-          trackSpawnDock('discard');
-          setDockedSpawn(null);
-          // Spawn came back while the confirm was open (a mouse back / forward button): close it too.
-          if (useRouter.getState().route.screen === 'spawn') cancel();
-        }),
+      discard: () => leaveRef.current(() => {
+        trackSpawnDock('discard');
+        setDockedSpawn(null);
+        // Spawn came back while the confirm was open (a mouse back / forward button): close it too.
+        if (useRouter.getState().route.screen === 'spawn') cancel();
+      }),
     });
     // Back to where the user came from; never to another Spawn route, which would show the dialog again.
     const { back, goBack } = useRouter.getState();
@@ -539,10 +402,7 @@ export default function SpawnScreen() {
 
   const spawnLabel = form.attempts === 1 ? 'Spawn agent' : `Spawn ${form.attempts} agents`;
   const projectFolder = form.workIn === 'project-folder';
-  const showAccount =
-    !antigravity &&
-    (settings?.accounts.list.length ?? 0) > 0 &&
-    !form.slots.lead.model.startsWith(CUSTOM_PREFIX);
+  const showAccount = !antigravity && (settings?.accounts.list.length ?? 0) > 0 && !form.slots.lead.model.startsWith(CUSTOM_PREFIX);
   const noProjects = projects.length === 0;
 
   return (
@@ -581,22 +441,10 @@ export default function SpawnScreen() {
               )}
             </span>
             <div className="flex-1" />
-            <Button
-              size={36}
-              className="h-[34px]!"
-              onClick={() => leave(cancel)}
-              disabled={busy}
-              title={busy ? 'The agent is being spawned' : undefined}
-            >
+            <Button size={36} className="h-[34px]!" onClick={() => leave(cancel)} disabled={busy} title={busy ? 'The agent is being spawned' : undefined}>
               Cancel
             </Button>
-            <Button
-              size={36}
-              className="h-[34px]!"
-              onClick={saveAsSchedule}
-              disabled={busy || atts.busy || noProjects}
-              title="Start this agent at set times instead, while oIDE is open"
-            >
+            <Button size={36} className="h-[34px]!" onClick={saveAsSchedule} disabled={busy || atts.busy || noProjects} title="Start this agent at set times instead, while oIDE is open">
               Save as schedule…
             </Button>
             <button
@@ -607,9 +455,7 @@ export default function SpawnScreen() {
               className="h-[34px] px-4 rounded-md border-0 bg-accent text-on-accent font-semibold text-[13px] flex items-center gap-2 hover:brightness-110 disabled:opacity-50"
             >
               {busy ? 'Spawning…' : atts.busy ? 'Attaching…' : spawnLabel}
-              <Kbd className="text-on-accent! border-[rgba(11,13,16,0.35)]!">
-                {isMac() ? '⌘ ↵' : 'Ctrl ↵'}
-              </Kbd>
+              <Kbd className="text-on-accent! border-[rgba(11,13,16,0.35)]!">{isMac() ? '⌘ ↵' : 'Ctrl ↵'}</Kbd>
             </button>
           </div>
         }
@@ -625,11 +471,7 @@ export default function SpawnScreen() {
           {noProjects && (
             <Notice tone="warn">
               Open a project first. Agents run in a git worktree of a project.{' '}
-              <button
-                type="button"
-                className="underline bg-transparent border-0 p-0 text-warn"
-                onClick={() => openNewProject('open')}
-              >
+              <button type="button" className="underline bg-transparent border-0 p-0 text-warn" onClick={() => openNewProject('open')}>
                 New project
               </button>
             </Notice>
@@ -646,20 +488,11 @@ export default function SpawnScreen() {
               resizable
               className="max-h-[60vh]"
               value={form.goal}
-              placeholder={
-                atts.dragging
-                  ? 'Drop to attach'
-                  : 'What should the agent do? For example: Add a usage panel that opens from the status bar.'
-              }
+              placeholder={atts.dragging ? 'Drop to attach' : 'What should the agent do? For example: Add a usage panel that opens from the status bar.'}
               onChange={(e) => update({ goal: e.target.value })}
               error={errors.goal}
             />
-            <ContextChips
-              value={form.context}
-              onChange={(context) => update({ context })}
-              projectId={form.projectId}
-              attachments={atts}
-            />
+            <ContextChips value={form.context} onChange={(context) => update({ context })} projectId={form.projectId} attachments={atts} />
           </div>
 
           {/* Agent CLI (ADR 0030): shown once a second CLI (Antigravity's agy) was found. */}
@@ -691,11 +524,7 @@ export default function SpawnScreen() {
               surface="chrome"
               value={form.projectId}
               onChange={(e) => update({ projectId: e.target.value })}
-              options={
-                noProjects
-                  ? [{ value: '', label: 'No projects open' }]
-                  : projects.map((p) => ({ value: p.id, label: p.name }))
-              }
+              options={noProjects ? [{ value: '', label: 'No projects open' }] : projects.map((p) => ({ value: p.id, label: p.name }))}
               error={errors.projectId}
             />
             <div ref={workInRef} className="min-w-0">
@@ -717,29 +546,12 @@ export default function SpawnScreen() {
               />
             </div>
           </div>
-          <OnceTip
-            id="spawn.work-in"
-            anchorRef={workInRef}
-            when={!noProjects && !antigravity}
-            inDialog
-            placement="bottom"
-            delayMs={SPAWN_TIP_DELAY_MS.workIn}
-            title="Where the agent works"
-          >
-            A new worktree gives the agent its own branch and copy of the files, so agents never edit the same
-            files and your checkout stays as it is until you merge. Project folder directly edits your
-            checkout: one agent at a time.
+          <OnceTip id="spawn.work-in" anchorRef={workInRef} when={!noProjects && !antigravity} inDialog placement="bottom" delayMs={SPAWN_TIP_DELAY_MS.workIn} title="Where the agent works">
+            A new worktree gives the agent its own branch and copy of the files, so agents never edit the same files and
+            your checkout stays as it is until you merge. Project folder directly edits your checkout: one agent at a time.
           </OnceTip>
-          <OnceTip
-            id="spawn.minimize"
-            anchorRef={minimizeRef}
-            inDialog
-            placement="bottom"
-            delayMs={SPAWN_TIP_DELAY_MS.minimize}
-            title="Need to look something up?"
-          >
-            Minimize parks this draft in the status bar, so you can check the code or another agent and come
-            back to it.
+          <OnceTip id="spawn.minimize" anchorRef={minimizeRef} inDialog placement="bottom" delayMs={SPAWN_TIP_DELAY_MS.minimize} title="Need to look something up?">
+            Minimize parks this draft in the status bar, so you can check the code or another agent and come back to it.
           </OnceTip>
 
           {/* Account: only with two or more Claude Code accounts, and not for a custom model (no Claude plan). */}
@@ -753,12 +565,7 @@ export default function SpawnScreen() {
                 onChange={(e) => update({ account: e.target.value as SpawnForm['account'] })}
                 options={accountOptions(settings.accounts, accountUsage)}
                 error={errors.account}
-                hint={[
-                  accountResetHint(accountUsage, form.account),
-                  'The agent keeps this Claude Code account for its whole life.',
-                ]
-                  .filter(Boolean)
-                  .join('. ')}
+                hint={[accountResetHint(accountUsage, form.account), 'The agent keeps this Claude Code account for its whole life.'].filter(Boolean).join('. ')}
               />
             </div>
           )}
@@ -787,16 +594,9 @@ export default function SpawnScreen() {
               })}
             />
             {form.mode === 'bypassPermissions' && (
-              <div
-                role="alert"
-                className="flex gap-2.5 items-start px-3 py-2.5 rounded-lg border border-[#6B3434] bg-[#241517] text-bad-bright text-[12.5px] leading-[1.45]"
-              >
+              <div role="alert" className="flex gap-2.5 items-start px-3 py-2.5 rounded-lg border border-[#6B3434] bg-[#241517] text-bad-bright text-[12.5px] leading-[1.45]">
                 <Icon name="warning" size={16} className="mt-px" />
-                <span>
-                  {antigravity ? 'Antigravity' : 'Claude'} will not ask before running potentially dangerous
-                  commands. Keep this agent in its own worktree and avoid it on projects with production
-                  credentials.
-                </span>
+                <span>{antigravity ? 'Antigravity' : 'Claude'} will not ask before running potentially dangerous commands. Keep this agent in its own worktree and avoid it on projects with production credentials.</span>
               </div>
             )}
             {errors.mode && <FieldError>{errors.mode}</FieldError>}
@@ -807,9 +607,7 @@ export default function SpawnScreen() {
             <div className="flex flex-col gap-2">
               <div className="flex items-baseline gap-2.5 flex-wrap">
                 <span className={cn(LBL, 'flex-1')}>Model</span>
-                <NavLink onClick={() => leave(() => navigate('settings', { section: 'antigravity' }))}>
-                  Antigravity settings
-                </NavLink>
+                <NavLink onClick={() => leave(() => navigate('settings', { section: 'antigravity' }))}>Antigravity settings</NavLink>
               </div>
               <Select
                 label="Antigravity model"
@@ -820,139 +618,100 @@ export default function SpawnScreen() {
                 onChange={(e) => update({ agyModel: e.target.value })}
                 options={[
                   { value: AGY_DEFAULT, label: 'Antigravity’s default' },
-                  ...(form.agyModel !== AGY_DEFAULT && !agyModels.some((m) => m.id === form.agyModel)
-                    ? [{ value: form.agyModel, label: `${form.agyModel} (not listed by agy)` }]
-                    : []),
+                  ...(form.agyModel !== AGY_DEFAULT && !agyModels.some((m) => m.id === form.agyModel) ? [{ value: form.agyModel, label: `${form.agyModel} (not listed by agy)` }] : []),
                   ...agyModels.map((m) => ({ value: m.id, label: m.label })),
                 ]}
                 error={errors.strategy}
-                hint={
-                  agyModels.length
-                    ? 'The model and its thinking level. Change it later from the agent’s model menu.'
-                    : 'agy lists its models once it is signed in.'
-                }
+                hint={agyModels.length ? 'The model and its thinking level. Change it later from the agent’s model menu.' : 'agy lists its models once it is signed in.'}
               />
             </div>
           ) : (
-            <div className="flex flex-col gap-2">
-              <div className="flex items-baseline gap-2.5 flex-wrap">
-                <span id={focusLbl} className={LBL}>
-                  Models
-                </span>
-                <span className="flex-1 text-right text-[12px] text-ink-3">
-                  {strategySummary(form.kind, form.slots, customModels, efforts.length > 0)}
-                </span>
-                <NavLink onClick={() => leave(() => navigate('settings', { section: 'models' }))}>
-                  Edit presets
-                </NavLink>
-              </div>
-              <CardRadioGroup
-                labelledBy={focusLbl}
-                size="sm"
-                value={focus}
-                onChange={(id) => {
-                  if (id === 'custom') {
-                    setAdvOpen(true);
-                    update({ customPicked: true });
-                    return;
-                  }
-                  const p = presets.find((x) => x.id === id);
-                  if (p)
-                    update({
-                      kind: p.strategy.kind,
-                      slots: applyVersions(slotsFromStrategy(p.strategy, form.slots), versions),
-                      customPicked: false,
-                    });
-                }}
-                options={[
-                  ...presets.map((p) => {
-                    // Greyed out without a reason reads as broken: say what is missing.
-                    const off = !strategies.includes(p.strategy.kind);
-                    return {
-                      value: p.id,
-                      label: p.name,
-                      desc: off
-                        ? 'Needs a newer claude CLI (subagents).'
-                        : (PRESET_HINTS[p.id] ?? p.description),
-                      disabled: off,
-                    };
-                  }),
-                  { value: 'custom', label: 'Custom', desc: 'Your own mix, set under Advanced.' },
-                ]}
-                columns={Math.min(4, presets.length + 1)}
-              />
-
-              <button
-                type="button"
-                aria-expanded={advOpen}
-                aria-controls="spawn-adv"
-                onClick={() => setAdvOpen((o) => !o)}
-                className="self-start h-[30px] pl-1 pr-2 border-0 rounded-sm bg-transparent text-ink-2 text-[12.5px] flex items-center gap-1.5 hover:bg-raised"
-              >
-                <Icon
-                  name="chevron-right"
-                  size={16}
-                  className={cn('transition-transform', advOpen && 'rotate-90')}
-                />
-                Advanced model settings
-              </button>
-
-              {advOpen && (
-                <div
-                  id="spawn-adv"
-                  className="flex flex-col gap-3.5 p-3.5 rounded-xl border border-line-2 bg-panel"
-                >
-                  <div className="flex flex-col gap-2">
-                    <span id={stratLbl} className={LBL}>
-                      How agents pick models
-                    </span>
-                    <CardRadioGroup<StrategyKind>
-                      labelledBy={stratLbl}
-                      value={form.kind}
-                      onChange={(kind) => update({ kind, customPicked: false })}
-                      options={STRATEGY_OPTIONS.filter((s) => strategies.includes(s.kind)).map((s) => ({
-                        value: s.kind,
-                        label: s.label,
-                        desc: s.desc,
-                      }))}
-                    />
-                  </div>
-                  <div className="flex flex-col gap-2">
-                    {/* One grid for every slot row: the pill groups share a column (sized to the
-                      widest, the orchestrator's with custom models) so the effort selects line up. */}
-                    <div className={MODEL_GRID}>
-                      {slotRows(form.kind).map((r) => (
-                        <ModelRow
-                          key={r.key}
-                          label={r.label}
-                          slot={form.slots[r.key]}
-                          allowCustom={r.key === 'lead'}
-                          efforts={efforts}
-                          versions={versions}
-                          customModels={customModels}
-                          onChange={(patch) => setSlot(r.key, patch)}
-                        />
-                      ))}
-                    </div>
-                    <VersionsRow
-                      slots={form.slots}
-                      keys={slotRows(form.kind).map((r) => r.key)}
-                      onChange={(slots) => update({ slots })}
-                    />
-                    {form.kind === 'routed' && (
-                      <span className="text-[12px] text-ink-3 leading-[1.45]">
-                        The orchestrator rates each subagent task as simple, standard or complex, and starts
-                        it on the model you picked for that level.
-                      </span>
-                    )}
-                  </div>
-                  <span className="text-[12px] text-ink-3 leading-[1.45] pt-2.5 border-t border-line-6">
-                    Picking a focus preset resets these. Changing them so they no longer match a preset
-                    switches the focus to Custom.
-                  </span>
-                </div>
-              )}
+          <div className="flex flex-col gap-2">
+            <div className="flex items-baseline gap-2.5 flex-wrap">
+              <span id={focusLbl} className={LBL}>
+                Models
+              </span>
+              <span className="flex-1 text-right text-[12px] text-ink-3">{strategySummary(form.kind, form.slots, customModels, efforts.length > 0)}</span>
+              <NavLink onClick={() => leave(() => navigate('settings', { section: 'models' }))}>Edit presets</NavLink>
             </div>
+            <CardRadioGroup
+              labelledBy={focusLbl}
+              size="sm"
+              value={focus}
+              onChange={(id) => {
+                if (id === 'custom') {
+                  setAdvOpen(true);
+                  update({ customPicked: true });
+                  return;
+                }
+                const p = presets.find((x) => x.id === id);
+                if (p) update({ kind: p.strategy.kind, slots: applyVersions(slotsFromStrategy(p.strategy, form.slots), versions), customPicked: false });
+              }}
+              options={[
+                ...presets.map((p) => {
+                  // Greyed out without a reason reads as broken: say what is missing.
+                  const off = !strategies.includes(p.strategy.kind);
+                  return { value: p.id, label: p.name, desc: off ? 'Needs a newer claude CLI (subagents).' : (PRESET_HINTS[p.id] ?? p.description), disabled: off };
+                }),
+                { value: 'custom', label: 'Custom', desc: 'Your own mix, set under Advanced.' },
+              ]}
+              columns={Math.min(4, presets.length + 1)}
+            />
+
+            <button
+              type="button"
+              aria-expanded={advOpen}
+              aria-controls="spawn-adv"
+              onClick={() => setAdvOpen((o) => !o)}
+              className="self-start h-[30px] pl-1 pr-2 border-0 rounded-sm bg-transparent text-ink-2 text-[12.5px] flex items-center gap-1.5 hover:bg-raised"
+            >
+              <Icon name="chevron-right" size={16} className={cn('transition-transform', advOpen && 'rotate-90')} />
+              Advanced model settings
+            </button>
+
+            {advOpen && (
+              <div id="spawn-adv" className="flex flex-col gap-3.5 p-3.5 rounded-xl border border-line-2 bg-panel">
+                <div className="flex flex-col gap-2">
+                  <span id={stratLbl} className={LBL}>
+                    How agents pick models
+                  </span>
+                  <CardRadioGroup<StrategyKind>
+                    labelledBy={stratLbl}
+                    value={form.kind}
+                    onChange={(kind) => update({ kind, customPicked: false })}
+                    options={STRATEGY_OPTIONS.filter((s) => strategies.includes(s.kind)).map((s) => ({ value: s.kind, label: s.label, desc: s.desc }))}
+                  />
+                </div>
+                <div className="flex flex-col gap-2">
+                  {/* One grid for every slot row: the pill groups share a column (sized to the
+                      widest, the orchestrator's with custom models) so the effort selects line up. */}
+                  <div className={MODEL_GRID}>
+                  {slotRows(form.kind).map((r) => (
+                    <ModelRow
+                      key={r.key}
+                      label={r.label}
+                      slot={form.slots[r.key]}
+                      allowCustom={r.key === 'lead'}
+                      efforts={efforts}
+                      versions={versions}
+                      customModels={customModels}
+                      onChange={(patch) => setSlot(r.key, patch)}
+                    />
+                  ))}
+                  </div>
+                  <VersionsRow slots={form.slots} keys={slotRows(form.kind).map((r) => r.key)} onChange={(slots) => update({ slots })} />
+                  {form.kind === 'routed' && (
+                    <span className="text-[12px] text-ink-3 leading-[1.45]">
+                      The orchestrator rates each subagent task as simple, standard or complex, and starts it on the model you picked for that level.
+                    </span>
+                  )}
+                </div>
+                <span className="text-[12px] text-ink-3 leading-[1.45] pt-2.5 border-t border-line-6">
+                  Picking a focus preset resets these. Changing them so they no longer match a preset switches the focus to Custom.
+                </span>
+              </div>
+            )}
+          </div>
           )}
 
           {/* Advanced techniques */}
@@ -983,11 +742,7 @@ export default function SpawnScreen() {
               >
                 −
               </button>
-              <span
-                className="font-mono w-7 text-center text-[15px]"
-                aria-live="polite"
-                aria-label={`${form.attempts} ${form.attempts === 1 ? 'attempt' : 'attempts'}`}
-              >
+              <span className="font-mono w-7 text-center text-[15px]" aria-live="polite" aria-label={`${form.attempts} ${form.attempts === 1 ? 'attempt' : 'attempts'}`}>
                 {form.attempts}
               </span>
               <button
@@ -999,11 +754,7 @@ export default function SpawnScreen() {
               >
                 +
               </button>
-              <span className="text-[12px] text-ink-3 leading-[1.4]">
-                {form.attempts === 1
-                  ? 'One agent'
-                  : `${form.attempts} agents try the same goal in separate worktrees; keep the best`}
-              </span>
+              <span className="text-[12px] text-ink-3 leading-[1.4]">{form.attempts === 1 ? 'One agent' : `${form.attempts} agents try the same goal in separate worktrees; keep the best`}</span>
             </div>
             {errors.attempts && <FieldError>{errors.attempts}</FieldError>}
           </div>
@@ -1026,11 +777,7 @@ export default function SpawnScreen() {
                       label={
                         <span className="inline-flex items-center gap-1.5">
                           {ext.displayName}
-                          {risk === 'ask' ? (
-                            <span className="text-[10.5px] text-warn">asks first</span>
-                          ) : risk === 'read' ? (
-                            <span className="text-[10.5px] text-ink-3">read only</span>
-                          ) : null}
+                          {risk === 'ask' ? <span className="text-[10.5px] text-warn">asks first</span> : risk === 'read' ? <span className="text-[10.5px] text-ink-3">read only</span> : null}
                         </span>
                       }
                     />
@@ -1048,9 +795,7 @@ export default function SpawnScreen() {
                 </a>
               </div>
               {offeredExtensions.some((e) => form.extensions[e.id] && extensionRisk(e) === 'ask') && (
-                <span className="text-[12px] text-ink-3 leading-[1.45]">
-                  Tools marked asks first always ask you before they run, whatever the mode.
-                </span>
+                <span className="text-[12px] text-ink-3 leading-[1.45]">Tools marked asks first always ask you before they run, whatever the mode.</span>
               )}
             </div>
           )}
@@ -1134,9 +879,7 @@ function Notice({ tone, children }: { tone: 'warn' | 'bad'; children: ReactNode 
       role="alert"
       className={cn(
         'px-3 py-2.5 rounded-lg border text-[12.5px] leading-[1.45]',
-        tone === 'warn'
-          ? 'border-warn-line bg-warn-bg text-warn'
-          : 'border-bad-line bg-bad-bg text-bad-bright',
+        tone === 'warn' ? 'border-warn-line bg-warn-bg text-warn' : 'border-bad-line bg-bad-bg text-bad-bright',
       )}
     >
       {children}
@@ -1159,8 +902,7 @@ function NavLink({ onClick, children }: { onClick: () => void; children: ReactNo
   );
 }
 
-const SELECT =
-  'h-8 px-2 rounded-md border border-line-3 bg-chrome text-ink text-[12px] outline-none focus:border-accent';
+const SELECT = 'h-8 px-2 rounded-md border border-line-3 bg-chrome text-ink text-[12px] outline-none focus:border-accent';
 /** Label · model pills · effort, one shared grid (rows are subgrids). */
 const MODEL_GRID = 'grid grid-cols-[160px_max-content_max-content] items-center gap-x-2.5 gap-y-2';
 const MODEL_ROW = 'grid grid-cols-subgrid col-span-3 items-center justify-items-start';
@@ -1204,12 +946,7 @@ function ModelRow({
         }}
       />
       {efforts.length > 0 && (
-        <select
-          aria-label={`${label} effort`}
-          value={slot.effort ?? ''}
-          onChange={(e) => onChange({ effort: (e.target.value || undefined) as typeof slot.effort })}
-          className={SELECT}
-        >
+        <select aria-label={`${label} effort`} value={slot.effort ?? ''} onChange={(e) => onChange({ effort: (e.target.value || undefined) as typeof slot.effort })} className={SELECT}>
           {!slot.effort && <option value="">Effort: Default</option>}
           {EFFORTS.filter((e) => efforts.includes(e.value)).map((e) => (
             <option key={e.value} value={e.value}>
@@ -1226,22 +963,8 @@ function ModelRow({
  * "Model versions": one select per model family the slots use. "Latest" passes the family alias to
  * `--model` (follows new releases); a version pins the exact model id for this agent.
  */
-function VersionsRow({
-  slots,
-  keys,
-  onChange,
-}: {
-  slots: SpawnForm['slots'];
-  keys: SlotKey[];
-  onChange: (slots: SpawnForm['slots']) => void;
-}) {
-  const families = [
-    ...new Set(
-      keys
-        .map((k) => (slots[k].model.startsWith(CUSTOM_PREFIX) ? undefined : familyOf(slots[k].model)))
-        .filter((f): f is ModelFamily => !!f),
-    ),
-  ];
+function VersionsRow({ slots, keys, onChange }: { slots: SpawnForm['slots']; keys: SlotKey[]; onChange: (slots: SpawnForm['slots']) => void }) {
+  const families = [...new Set(keys.map((k) => (slots[k].model.startsWith(CUSTOM_PREFIX) ? undefined : familyOf(slots[k].model))).filter((f): f is ModelFamily => !!f))];
   if (!families.length) return null;
   return (
     <div role="group" aria-label="Model versions" className="flex items-center gap-2.5 flex-wrap">
@@ -1256,9 +979,7 @@ function VersionsRow({
               value={slotVersion(slots[first].model)}
               onChange={(e) => {
                 const next = { ...slots };
-                for (const k of keys)
-                  if (!next[k].model.startsWith(CUSTOM_PREFIX) && familyOf(next[k].model) === fam)
-                    next[k] = { ...next[k], model: modelFor(fam, e.target.value) };
+                for (const k of keys) if (!next[k].model.startsWith(CUSTOM_PREFIX) && familyOf(next[k].model) === fam) next[k] = { ...next[k], model: modelFor(fam, e.target.value) };
                 onChange(next);
               }}
               className={SELECT}
@@ -1306,27 +1027,18 @@ function TechniquesSection({
       >
         <Icon name="chevron-right" size={16} className={cn('transition-transform', open && 'rotate-90')} />
         <span className="flex-1">Advanced techniques</span>
-        <span className={cn('text-[12px] font-normal', count ? 'text-ok' : 'text-ink-3')}>
-          {count === 0 ? 'None on' : `${count} of ${techniques.length} on`}
-        </span>
+        <span className={cn('text-[12px] font-normal', count ? 'text-ok' : 'text-ink-3')}>{count === 0 ? 'None on' : `${count} of ${techniques.length} on`}</span>
       </button>
       {open && (
         <div id="spawn-tech" className="flex flex-col gap-2.5 p-3.5 rounded-xl border border-line-2 bg-panel">
           <span className="text-[12px] text-ink-3 leading-[1.45]">
-            Each one adds instructions to the agent's prompt when it starts. You don't see them in the goal,
-            but they show in the agent's first message.
+            Each one adds instructions to the agent's prompt when it starts. You don't see them in the goal, but they show in the agent's first message.
           </span>
           {techniques.map((t) => {
             const enabled = !!on[t.id];
             const unsupported = t.placement === 'system-prompt' && !systemPromptSupported;
             return (
-              <div
-                key={t.id}
-                className={cn(
-                  'flex flex-col gap-2 px-3 py-2.5 rounded-lg border bg-card',
-                  enabled ? 'border-line-3' : 'border-line-2',
-                )}
-              >
+              <div key={t.id} className={cn('flex flex-col gap-2 px-3 py-2.5 rounded-lg border bg-card', enabled ? 'border-line-3' : 'border-line-2')}>
                 <div className="flex items-start gap-2">
                   <Checkbox
                     checked={enabled}
@@ -1336,22 +1048,11 @@ function TechniquesSection({
                     description={unsupported ? 'This CLI has no --append-system-prompt flag.' : t.description}
                     className="flex-1"
                   />
-                  <Badge
-                    tone="neutral"
-                    title={
-                      t.placement === 'first-message'
-                        ? 'Appended to the first message'
-                        : 'Passed with --append-system-prompt'
-                    }
-                  >
+                  <Badge tone="neutral" title={t.placement === 'first-message' ? 'Appended to the first message' : 'Passed with --append-system-prompt'}>
                     {t.placement === 'first-message' ? 'First message' : 'System prompt'}
                   </Badge>
                 </div>
-                {enabled && (
-                  <div className="ml-[26px] px-2.5 py-2 rounded-md bg-chrome font-mono text-[11.5px] leading-[1.6] text-ink-code whitespace-pre-wrap">
-                    {t.text}
-                  </div>
-                )}
+                {enabled && <div className="ml-[26px] px-2.5 py-2 rounded-md bg-chrome font-mono text-[11.5px] leading-[1.6] text-ink-code whitespace-pre-wrap">{t.text}</div>}
               </div>
             );
           })}
