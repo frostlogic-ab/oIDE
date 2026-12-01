@@ -26,6 +26,9 @@ const approveCalls: unknown[] = [];
 let autopilot: { enabled: boolean; next?: string; holding?: string; eligible: number; waiting: number; unapproved: number; running: number; startsToday: number };
 const autopilotCalls: unknown[] = [];
 const seenCalls: Array<Record<string, string>> = [];
+/** Main's issue sync of this board (kanban-boards.md › Sources), as `issues.status` returns it; null: not answered. */
+let issueStatus: CommandOutput<'issues.status'> | null;
+const issueCalls: Array<[string, unknown]> = [];
 
 const meta = () => ArtifactMeta.parse({ id: 'art-b', slug: 'backlog', title: 'Product Backlog', kind: 'board', projectId: 'oide', location: 'repo', version, entry: 'board.json', createdAt: now, updatedAt: now });
 const detailNow = (): Detail => ({ meta: meta(), content: serializeBoard(board), uses: [], versions: [{ version, ts: now, author: 'user' }] });
@@ -46,6 +49,11 @@ const invoke = vi.fn(async (command: string, input: unknown): Promise<unknown> =
     return { meta: meta(), board, results: out.results, ...(approved.length ? { approved } : {}) };
   }
   if (command === 'artifacts.boardApprovals') return { cards: { ...approvals } };
+  if (command === 'issues.status' || command === 'issues.sync' || command === 'issues.refreshCard') {
+    issueCalls.push([command, input]);
+    if (!issueStatus) throw new Error(`[not_implemented] ${command}`);
+    return issueStatus;
+  }
   if (command === 'autopilot.status') return { paused: false, boards: [{ boardId: 'art-b', ...autopilot }] };
   if (command === 'autopilot.setEnabled') {
     autopilotCalls.push(input);
@@ -92,6 +100,8 @@ beforeEach(() => {
   autopilotCalls.length = 0;
   useAutopilot.setState({ paused: false, boards: {} });
   refuse = null;
+  issueStatus = null;
+  issueCalls.length = 0;
   invoke.mockClear();
   useAgents.setState({ byId: {} });
   useSettings.setState({ settings: null });
@@ -540,5 +550,73 @@ describe('Board teaching tips', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Columns and properties' });
     fireEvent.click(within(dialog).getByRole('tab', { name: 'Columns' }));
     await noTip();
+  });
+});
+
+describe('GitHub issues as cards (kanban-boards.md › Sources)', () => {
+  const status = (patch: Partial<CommandOutput<'issues.status'>> = {}): CommandOutput<'issues.status'> => ({ boardId: 'art-b', sources: 1, issues: 0, changedCards: [], importedCards: [], syncing: false, ...patch });
+
+  it('Sources adds a GitHub Issues source with the suggested label oide, as a set_sources operation', async () => {
+    issueStatus = status({ sources: 0, reason: 'no-source' });
+    render(<Harness />);
+    fireEvent.click(screen.getByRole('button', { name: 'Columns and properties' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Sources' }));
+    expect((screen.getByRole('textbox', { name: 'Label' }) as HTMLInputElement).value).toBe('oide');
+    // The queue column is not offered.
+    expect(within(screen.getByRole('combobox', { name: 'Into column' })).queryByRole('option', { name: 'Approved' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Add GitHub Issues source' }));
+    await waitFor(() => expect(calls.at(-1)).toEqual([{ op: 'set_sources', sources: [{ kind: 'github-issues', label: 'oide' }] }]));
+    expect(board.sources).toEqual([{ kind: 'github-issues', label: 'oide' }]);
+    await waitFor(() => expect(screen.getByRole('list', { name: 'Sources' })).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: 'Remove the source for oide' }));
+    await waitFor(() => expect(calls.at(-1)).toEqual([{ op: 'set_sources', sources: [] }]));
+  });
+
+  it('Sources is disabled with the reason when gh is missing', async () => {
+    issueStatus = status({ sources: 0, reason: 'gh-missing' });
+    render(<Harness />);
+    fireEvent.click(screen.getByRole('button', { name: 'Columns and properties' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Sources' }));
+    await waitFor(() => expect(screen.getByText(/GitHub CLI \(gh\) is not installed or not signed in/)).toBeTruthy());
+    expect((screen.getByRole('button', { name: 'Add GitHub Issues source' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('the header shows Sync now and "12 issues · synced 3m ago"; Sync now asks main', async () => {
+    board = { ...board, sources: [{ kind: 'github-issues', label: 'oide' }] };
+    issueStatus = status({ issues: 12, last: { at: Date.now() - 3 * 60_000, outcome: 'ok', added: 0, changed: 0, closed: 0, open: 12 } });
+    render(<Harness />);
+    await waitFor(() => expect(screen.getByText('12 issues · synced 3m ago')).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: 'Sync now' }));
+    await waitFor(() => expect(issueCalls.some(([c]) => c === 'issues.sync')).toBe(true));
+  });
+
+  it('the header says why a board does not sync', async () => {
+    board = { ...board, sources: [{ kind: 'github-issues', label: 'oide' }] };
+    issueStatus = status({ reason: 'untrusted' });
+    render(<Harness />);
+    await waitFor(() => expect(screen.getByText(/not syncing: The project is not trusted/)).toBeTruthy());
+    expect((screen.getByRole('button', { name: 'Sync now' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('the card panel shows the Issue link and Refresh from issue for a card oIDE imported', async () => {
+    let n = 100;
+    const out = applyBoardOps(
+      board,
+      [
+        { op: 'add_property', name: 'Issue', type: 'url' },
+        { op: 'add_card', title: 'From GitHub', column: 'Proposed', body: 'Imported from https://github.com/o/r/issues/7 · opened by @octo\n\nHello', props: { Issue: 'https://github.com/o/r/issues/7' } },
+      ],
+      { author: 'oide', newId: (p) => `${p}_${++n}` },
+    );
+    board = out.board;
+    const cardId = out.results[1]!.cardId!;
+    issueStatus = status({ issues: 1, importedCards: [cardId], changedCards: [cardId] });
+    render(<Harness />);
+    fireEvent.click(screen.getByRole('button', { name: 'From GitHub' }));
+    const section = await screen.findByRole('region', { name: 'GitHub issue' });
+    expect(within(section).getByRole('link', { name: '#7 in o/r' }).getAttribute('href')).toBe('https://github.com/o/r/issues/7');
+    expect(within(section).getByText(/changed on GitHub/)).toBeTruthy();
+    fireEvent.click(within(section).getByRole('button', { name: 'Refresh from issue' }));
+    await waitFor(() => expect(issueCalls).toContainEqual(['issues.refreshCard', { boardId: 'art-b', cardId }]));
   });
 });
