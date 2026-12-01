@@ -16,6 +16,7 @@ import { liveCheckout } from './liveCheckout';
 import { useSetting, useSettings } from '../../stores/settings';
 import { toast } from '../../stores/ui';
 import { ipcErrorMessage } from '../../lib/bridge';
+import { OnceTip } from '../../components/OnceTip';
 
 /** Row pitch: 22px, flush rows as in the VS Code explorer. */
 export const ROW_H = 22;
@@ -438,6 +439,7 @@ function ProjectTree({
     ...info.worktrees.filter((w) => !w.orphaned).map((w) => ({ root: w.path, label: shortBranch(w.branch) })),
   ];
   const tabHere = activeTab && activeTab.projectId === p.id ? activeTab : undefined;
+  const checkoutRef = useRef<HTMLSelectElement>(null);
   const newAtRoot = (kind: 'file' | 'dir') => {
     s.setProjectOpen(p.id, true);
     s.startCreate(p.id, root, '', kind);
@@ -490,6 +492,7 @@ function ProjectTree({
           )}
         </button>
         <select
+          ref={checkoutRef}
           aria-label={`Branch or worktree shown for ${p.name}`}
           // 96px wide: a long branch name is cut off; the tooltip has it whole.
           title={options.find((o) => o.root === root)?.label}
@@ -503,6 +506,11 @@ function ProjectTree({
             </option>
           ))}
         </select>
+        {/* Once an agent has a worktree here: the tree can show its files instead of main's. */}
+        <OnceTip id="files.checkout" anchorRef={checkoutRef} when={options.length > 1} placement="bottom" title="See an agent's files">
+          Pick an agent's branch here to browse and edit the files in its worktree, as the agent sees them. Pick main to
+          come back to your own checkout.
+        </OnceTip>
         {!scoped && (
           <Menu
             label={`Folder actions for ${p.name}`}

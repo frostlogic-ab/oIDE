@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Button, Dialog, Icon, LinkButton, Menu, Spinner, buttonClass, cn, type MenuItem } from '@oide/ui';
 import type { AgentSummary, OverlapWarning, Project, WorktreeInfo } from '@oide/protocol';
 import { openPrPage } from '../../components/PrLink';
+import { OnceTip } from '../../components/OnceTip';
 import { navigate } from '../../stores/router';
 import { CommitDialog } from './CommitDialog';
 import { openDiverged } from './DivergedDialog';
@@ -216,6 +217,7 @@ function WorktreeRow({
   const diff = w.diff ?? agent?.diff;
   const overlap = w.agentId ? overlaps.find((o) => o.agentIds.includes(w.agentId!)) : undefined;
   const otherId = overlap?.agentIds.find((id) => id !== w.agentId);
+  const actionsRef = useRef<HTMLDivElement>(null);
 
   const items: MenuItem[] = [
     { id: 'open', label: 'Open folder', icon: 'folder', onSelect: () => void revealFolder(w.path), disabled: w.orphaned },
@@ -292,7 +294,7 @@ function WorktreeRow({
           )}
         </span>
       )}
-      <div className="flex gap-1.5 justify-self-end">
+      <div ref={actionsRef} className="flex gap-1.5 justify-self-end">
         {w.agentId ? (
           <LinkButton
             href={`#review/${w.agentId}`}
@@ -314,6 +316,10 @@ function WorktreeRow({
         )}
         <Menu label={`More actions for ${name}`} trigger={<span aria-hidden="true">···</span>} items={items} align="end" portal />
       </div>
+      <OnceTip id="source-control.worktrees" anchorRef={actionsRef} when={!!w.agentId && !w.orphaned} placement="left" title="One worktree per agent">
+        Each row is an agent's own branch in its own folder. Review shows what it changed; the ··· menu opens the folder
+        or removes the worktree once you no longer need it.
+      </OnceTip>
       <Dialog
         open={confirm}
         onClose={() => setConfirm(false)}

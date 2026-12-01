@@ -538,3 +538,7 @@ registry and scopes, concurrency), `Files.test.tsx` (a hint click opens Spawn wi
   Monarch tokenizer (`withFunctionNames` in `monaco/setup.ts`) that tints a name followed by `(` as
   `identifier.function` (`#9DBBFA`), like the canvas. Line numbers are `#7A8494` (5.0:1), not the
   canvas's `#5E6774` (3.3:1).
+
+## One-time teaching tips
+
+The first time they matter, one-time teaching tips ([design-system › Teaching tips](design-system.md#teaching-tips)) point at: `files.checkout` on a project's branch picker once an agent has a worktree (browse and edit the agent's files).

@@ -13,6 +13,7 @@ import { baseName } from './diff';
 import { DeployActions } from '../../extensions/DeployActions';
 import { ResizableAside } from '../../components/ResizableAside';
 import { PANELS } from '../../lib/panels';
+import { OnceTip } from '../../components/OnceTip';
 import { MergeDialog, MergeStatus, SensitiveWarning } from './MergeDialog';
 import { archiveAgent } from '../../stores/archive';
 import { canArchive, worksInProjectFolder } from '../Wall/logic';
@@ -43,6 +44,8 @@ export function SummaryPanel({ agent, worktree, comments, prAvailable, prReason,
   const branch = worktree?.branch ?? agent.branch ?? '';
   const base = (worktree?.baseRef ?? agent.baseRef ?? 'main').replace(/^origin\//, '');
   const pending = comments.filter((c) => !c.sent);
+  const sendRef = useRef<HTMLButtonElement>(null);
+  const mergeRef = useRef<HTMLButtonElement>(null);
   const [sendState, setSendState] = useState<'idle' | 'busy' | 'sent'>('idle');
   // New comments after a send are not delivered yet: leave the 'sent' state when the pending count grows.
   const prevPending = useRef(pending.length);
@@ -234,9 +237,13 @@ export function SummaryPanel({ agent, worktree, comments, prAvailable, prReason,
       <DeployActions agent={agent} />
       {sensitiveFiles.length > 0 && <SensitiveWarning files={sensitiveFiles} onJump={onJump} />}
       <div className="flex flex-col gap-2">
-        <Button variant="secondary" size={36} className="rounded-md" disabled={sendState === 'busy' || pending.length === 0} onClick={() => void send()}>
+        <Button ref={sendRef} variant="secondary" size={36} className="rounded-md" disabled={sendState === 'busy' || pending.length === 0} onClick={() => void send()}>
           {sendLabel}
         </Button>
+        <OnceTip id="review.feedback" anchorRef={sendRef} placement="left" title="Ask for changes">
+          Click any line in the diff to comment on it. Your comments collect here; send them all at once and the agent
+          revises its work in the same worktree. Come back when it is ready again.
+        </OnceTip>
         <span role="status" aria-live="polite" className="text-[11.5px] text-ink-3 leading-[1.45] empty:hidden">
           {revising ? 'Feedback sent · agent is revising' : ''}
         </span>
@@ -263,9 +270,13 @@ export function SummaryPanel({ agent, worktree, comments, prAvailable, prReason,
               </Button>
             )}
             <MergeStatus agent={agent} prediction={prediction} />
-            <Button variant="ghost" size={32} className="rounded-md text-[12.5px]!" onClick={openMerge}>
+            <Button ref={mergeRef} variant="ghost" size={32} className="rounded-md text-[12.5px]!" onClick={openMerge}>
               Merge worktree into {target} locally
             </Button>
+            <OnceTip id="review.merge-locally" anchorRef={mergeRef} placement="left" title="No pull request needed">
+              Happy with it? Merge the agent's branch straight into {target} on this computer. oIDE checks for conflicts
+              first and, if there are any, can send them back to the agent to resolve.
+            </OnceTip>
           </>
         )}
       </div>

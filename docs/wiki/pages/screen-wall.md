@@ -242,3 +242,7 @@ once, so one bad agent never empties `agents.list`; unreadable rows are skipped 
 `stores/rehydrate.test.ts`, `screens/Wall/Archive.test.tsx`, `screens/Focus/Archived.test.tsx`,
 `test/integration/archive.test.ts`, `services/pr-watch.test.ts`, `e2e/archive.spec.ts` (reload with a
 live agent, archive → Archived → unarchive).
+
+## One-time teaching tips
+
+The first time they matter, one-time teaching tips ([design-system › Teaching tips](design-system.md#teaching-tips)) point at: `wall.keyboard` (filter chips: the triage keys), `wall.project-scope` (first project row: scope and right-click actions), `wall.archived` (the Archived switch), and on tiles `wall.permission`, `wall.review`, `wall.context` (the context ring past the warn level), `wall.subagents` and `wall.resume`. Tile tips are mounted on every tile; only the first copy shows.

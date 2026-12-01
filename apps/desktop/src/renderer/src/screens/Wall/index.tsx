@@ -29,6 +29,8 @@ import { ArtifactsAside } from './components/ArtifactsAside';
 import { CompactDialog } from './components/CompactDialog';
 import { ProjectSidebar, openProject } from './components/ProjectSidebar';
 import { openNewProject } from '../../stores/newProject';
+import { OnceTip } from '../../components/OnceTip';
+import { useShortcutLabel } from '../../lib/useKeymap';
 import { allowedFromTile, filterCounts, matchesFilter, matchesQuery, queryWords } from './logic';
 import { useWall, type WallFilter, type WallView } from './wallState';
 
@@ -106,6 +108,16 @@ export default function WallScreen() {
     ),
   );
   const searchRef = useRef<HTMLInputElement>(null);
+  const filterRef = useRef<HTMLDivElement>(null);
+  const viewRef = useRef<HTMLDivElement>(null);
+  const keys = {
+    next: useShortcutLabel('agent.next'),
+    prev: useShortcutLabel('agent.prev'),
+    needs: useShortcutLabel('agent.nextNeedsYou'),
+    allow: useShortcutLabel('permission.allow'),
+    deny: useShortcutLabel('permission.deny'),
+    help: useShortcutLabel('shortcuts.show'),
+  };
   const archiveSearchRef = useRef<HTMLInputElement>(null);
   const counts = useAgents(
     useShallow((s) => filterCounts(s.order.map((id) => s.byId[id]!).filter((a) => a && (scope === 'all' || a.projectId === scope)))),
@@ -221,7 +233,11 @@ export default function WallScreen() {
         {/* One row down to the 1100px window minimum. */}
         <div className="flex items-center gap-3 flex-nowrap min-w-0 min-h-8">
           <h1 className="m-0 min-w-0 truncate text-[18px] font-semibold tracking-[-0.01em]">{title}</h1>
-          {!noProjects && <SegmentedControl label="Show agents" options={viewOptions} value={view} onChange={(v) => useWall.getState().setView(v)} size={28} className="shrink-0" />}
+          {!noProjects && (
+            <div ref={viewRef} className="shrink-0 flex">
+              <SegmentedControl label="Show agents" options={viewOptions} value={view} onChange={(v) => useWall.getState().setView(v)} size={28} className="shrink-0" />
+            </div>
+          )}
           {archived && (
             <TextField
               ref={archiveSearchRef}
@@ -236,7 +252,7 @@ export default function WallScreen() {
               autoComplete="off"
             />
           )}
-          <div role="group" aria-label="Filter" className={cn('flex gap-1.5 flex-wrap shrink-0', (counts.all === 0 || archived) && 'hidden')}>
+          <div ref={filterRef} role="group" aria-label="Filter" className={cn('flex gap-1.5 flex-wrap shrink-0', (counts.all === 0 || archived) && 'hidden')}>
             {FILTERS.map((f) => (
               <FilterChip key={f.id} selected={filter === f.id} tone={f.tone} onClick={() => useWall.getState().setFilter(f.id)}>
                 {f.label} · {counts[f.id]}
@@ -354,6 +370,14 @@ export default function WallScreen() {
       </main>
       <ArtifactsAside />
       <CompactDialog />
+      <OnceTip id="wall.keyboard" anchorRef={filterRef} when={!archived && counts.all >= 2} placement="bottom" width={300} title="Triage from the keyboard">
+        {keys.next} / {keys.prev} move between agents, {keys.needs} jumps to the next one that needs you, {keys.allow} / {keys.deny}{' '}
+        allow or deny its request, Enter opens it. Press {keys.help} for every shortcut.
+      </OnceTip>
+      <OnceTip id="wall.archived" anchorRef={viewRef} when={!archived && (archivedCount ?? 0) > 0} placement="bottom" title="Finished agents move here">
+        Agents you merge, discard or archive leave the Wall for Archived, with their transcript, branch and changes.
+        Unarchive one to put it back on the Wall.
+      </OnceTip>
     </>
   );
 }

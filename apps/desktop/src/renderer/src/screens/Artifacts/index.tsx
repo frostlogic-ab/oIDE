@@ -27,6 +27,7 @@ import { ArtifactThumbnail } from './Thumbnail';
 import { ProjectPrompt, RetrievalCardLine, RetrievalStatus, useRetrieval } from './Retrieval';
 import { Viewer, type CompareSide, type ViewerMode } from './Viewer';
 import { BoardViewer } from './Board/BoardViewer';
+import { OnceTip } from '../../components/OnceTip';
 import {
   KIND_LABEL,
   KIND_TABS,
@@ -487,6 +488,8 @@ function DetailPane({ detail, selected, ...rest }: DetailPaneProps) {
 function DetailContent({ detail, projectName, agentTitle, agentStatus, onOpen, onRestored, onMeta, onReplaced, onRename, onDelete }: Omit<DetailPaneProps, 'detail' | 'selected'> & { detail: Detail }) {
   const [viewing, setViewing] = useState<{ version: number; content: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  const giveRef = useRef<HTMLAnchorElement>(null);
+  const historyRef = useRef<HTMLUListElement>(null);
   const { meta, versions } = detail;
   const retrieval = useRetrieval(meta, onMeta);
 
@@ -579,6 +582,7 @@ function DetailContent({ detail, projectName, agentTitle, agentStatus, onOpen, o
           Open
         </Button>
         <LinkButton
+          ref={giveRef}
           href="#spawn"
           size={32}
           className="rounded-md"
@@ -589,6 +593,10 @@ function DetailContent({ detail, projectName, agentTitle, agentStatus, onOpen, o
         >
           Give to an agent
         </LinkButton>
+        <OnceTip id="artifacts.give-to-agent" anchorRef={giveRef} when={!meta.brokenImport && !noFiles} placement="bottom" title="Put it to work">
+          Give to an agent opens Spawn with this artifact attached as context: build the design, follow the doc, work
+          through the board.
+        </OnceTip>
         {canUpdate && (
           <Button
             size={32}
@@ -667,7 +675,7 @@ function DetailContent({ detail, projectName, agentTitle, agentStatus, onOpen, o
           )}
         </div>
         {versions.length === 0 && <span className="text-[12.5px] text-ink-3">No versions yet.</span>}
-        <ul className="m-0 p-0 list-none flex flex-col gap-1">
+        <ul ref={historyRef} className="m-0 p-0 list-none flex flex-col gap-1">
           {versions.map((v) => {
             const current = v.version === meta.version;
             const on = viewing ? viewing.version === v.version : current;
@@ -686,6 +694,10 @@ function DetailContent({ detail, projectName, agentTitle, agentStatus, onOpen, o
             );
           })}
         </ul>
+        <OnceTip id="artifacts.history" anchorRef={historyRef} when={versions.length > 1} placement="left" closeOnAnchorClick={false} title="Nothing is lost">
+          Every save, yours or an agent's, is a new version. Click one to view it, then compare it with the latest or
+          restore it.
+        </OnceTip>
       </section>
     </ResizableAside>
   );

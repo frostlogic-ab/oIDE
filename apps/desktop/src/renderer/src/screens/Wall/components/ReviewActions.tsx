@@ -3,7 +3,7 @@
  * to the PR. Shared by the Wall tile's footer and the suggestions above the Focus composer, so both
  * offer the same buttons under the same conditions.
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type Ref } from 'react';
 import type { AgentSummary } from '@oide/protocol';
 import { Button, LinkButton } from '@oide/ui';
 import { invokeOr } from '../../../lib/bridge';
@@ -15,9 +15,10 @@ import { openPullRequest, pushToPullRequest } from '../actions';
 import { worksInProjectFolder } from '../logic';
 
 /** "Review diff": the agent's changes in the Review screen. */
-export function ReviewDiffLink({ agent }: { agent: AgentSummary }) {
+export function ReviewDiffLink({ agent, ref }: { agent: AgentSummary; ref?: Ref<HTMLAnchorElement> }) {
   return (
     <LinkButton
+      ref={ref}
       href={`#review/${agent.id}`}
       variant="review"
       onClick={(e) => {

@@ -72,6 +72,68 @@ export const TIP_IDS = [
   'spawn.minimized',
   /** First launch: the rail's Settings button (coding CLI, customizing oIDE). */
   'settings.intro',
+  // App frame
+  /** The header's command bar trigger: spawn, jump to a session, run a command (Ctrl/⌘ K). */
+  'commandbar.intro',
+  /** Status bar › Tokens today: the only way into the Usage screen. */
+  'status.usage',
+  /** Status bar bell: pause desktop notifications (Do not disturb). */
+  'status.notifications',
+  /** Status bar plan meter: the CLI's own Session / Week limits, reset times on hover. */
+  'status.plan-meter',
+  /** Status bar "Rate limited": agents wait for the reset, they do not retry. */
+  'status.rate-limited',
+  // Wall
+  /** Wall filter chips: J / K / N / Y / D and ? from the keyboard. */
+  'wall.keyboard',
+  /** Wall sidebar project row: click to scope Wall, Files and Source control; right-click for actions. */
+  'wall.project-scope',
+  /** A tile waiting on a permission: Allow once, Always in the project (a saved rule), Deny. */
+  'wall.permission',
+  /** A tile ready for review: Review diff (comment, send feedback, open a PR or merge). */
+  'wall.review',
+  /** A tile's context ring once it fills up: click to /compact. */
+  'wall.context',
+  /** A tile's subagent chips: one per subagent, letter = model, click to open its view. */
+  'wall.subagents',
+  /** Wall › Archived: finished, merged and discarded agents, with their history. */
+  'wall.archived',
+  /** Resume on a paused, stopped or interrupted agent: continues the same session. */
+  'wall.resume',
+  // Focus
+  /** Focus inspector tabs: Plan, Subagents, Changes, Artifacts, Terminal. */
+  'focus.inspector',
+  /** Focus composer: / commands, attach files and artifacts. */
+  'focus.composer',
+  /** Focus › Plan: select text in the plan to comment on it. */
+  'focus.plan-comments',
+  // Spawn
+  /** Spawn › Minimize: keep the draft while looking something up. */
+  'spawn.minimize',
+  /** Spawn › Add context: artifacts, files, links; paste or drop files. */
+  'spawn.context',
+  /** Spawn › Work in: own worktree (default) or the project folder. */
+  'spawn.work-in',
+  // Source control and Review
+  /** Source control: an agent's worktree row (Review, and the ··· menu: open folder, remove). */
+  'source-control.worktrees',
+  /** Review: comment on lines, then send the comments to the agent. */
+  'review.feedback',
+  /** Review: merge the worktree locally without a pull request. */
+  'review.merge-locally',
+  // Files
+  /** Files: a project's tree can show an agent's worktree instead of main. */
+  'files.checkout',
+  // Artifacts and boards
+  /** Artifacts: Give to an agent starts Spawn with the artifact as context. */
+  'artifacts.give-to-agent',
+  /** Artifacts: every save is a version; view, compare or restore. */
+  'artifacts.history',
+  /** Kanban card: Start an agent on it; the card follows the agent. */
+  'board.start-agent',
+  // Marketplace
+  /** Marketplace › Add custom: any MCP server by URL, command or JSON, or a local extension. */
+  'marketplace.add-custom',
 ] as const;
 export const TipId = z.enum(TIP_IDS);
 export type TipId = z.infer<typeof TipId>;

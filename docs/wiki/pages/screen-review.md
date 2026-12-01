@@ -212,3 +212,7 @@ comment sits under that removed line, and the summary list and the feedback mess
 ## Gaps
 
 - The design's summary text differs from the shared fixture's (the Wall uses the shorter one).
+
+## One-time teaching tips
+
+The first time they matter, one-time teaching tips ([design-system › Teaching tips](design-system.md#teaching-tips)) point at: `review.feedback` (Send feedback: click a line to comment, send them all) and `review.merge-locally` (merge without a pull request; conflicts are checked first).

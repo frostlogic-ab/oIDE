@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { AgentEvent, AgentSummary, ArtifactMeta, ArtifactUse, FileDiff, InstalledExtension } from '@oide/protocol';
 import { Button, ContextMeter, EmptyState, Icon, Spinner, Tabs, contextFraction, modelFamily, subagentStatusMeta, tabPanelProps } from '@oide/ui';
 import { invokeOr, ipcErrorMessage, oide } from '../../../lib/bridge';
@@ -10,6 +10,7 @@ import { InspectorPanelFrames, useInspectorPanels } from '../../../extensions/In
 import { PlanWithComments } from './PlanComments';
 import { ResizableAside } from '../../../components/ResizableAside';
 import { PANELS } from '../../../lib/panels';
+import { OnceTip } from '../../../components/OnceTip';
 
 import { TerminalTabs } from '../../../components/terminal/TerminalTabs';
 
@@ -37,6 +38,7 @@ export function Inspector({ agent, events, subEvents, tab, onTab, now, stopReque
     if (tab === 'term') setTermMounted(true);
   }, [tab]);
 
+  const tabsRef = useRef<HTMLDivElement>(null);
   const extTabs = useInspectorPanels(agent, onTab, ID);
   const isExt = tab.startsWith('ext:');
   const tabs: Array<{ id: InspectorTab; label: string }> = [
@@ -52,7 +54,7 @@ export function Inspector({ agent, events, subEvents, tab, onTab, now, stopReque
     // A size container: below its 340px maximum (the 1100–1280px windows) the five tabs tighten
     // their padding so "Terminal" is never clipped.
     <ResizableAside panel={PANELS.focusInspector} aria-label="Inspector" className="@container flex flex-col bg-panel border-l border-line box-border min-h-0">
-      <div className="px-2 @max-[339px]:px-1 pt-2 border-b border-line">
+      <div ref={tabsRef} className="px-2 @max-[339px]:px-1 pt-2 border-b border-line">
         <Tabs
           tabs={tabs}
           value={tab}
@@ -65,6 +67,10 @@ export function Inspector({ agent, events, subEvents, tab, onTab, now, stopReque
           tabClassName={extTabs.length ? 'px-1' : '@max-[339px]:px-1'}
         />
       </div>
+      <OnceTip id="focus.inspector" anchorRef={tabsRef} placement="left" closeOnAnchorClick={false} title="Everything about this agent">
+        Plan is its to-do list (comment on a plan before you approve it), Subagents its helpers, Changes the files it
+        touched, Artifacts what it read or made, and Terminal a shell in its worktree.
+      </OnceTip>
       <div className="flex-1 min-h-0 overflow-y-auto flex flex-col" hidden={tab === 'term' || isExt}>
         {tab === 'plan' && <PlanPanel agent={agent} events={events} />}
         {tab === 'subs' && <SubagentsPanel agent={agent} subEvents={subEvents} now={now} stopRequested={stopRequested} onOpen={onOpenSubagent} onStop={onStopSubagent} />}

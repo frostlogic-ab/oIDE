@@ -84,8 +84,12 @@ index entry with its real sha512, served through `Platform.fetch`.
 `launchApp` also sets `OIDE_E2E_TIPS=off` (unpackaged builds only): main marks every one-time teaching
 tip seen before the window opens, so a tip never covers what a test looks for (a tip is a non-modal
 `role="dialog"` and would match a bare `getByRole('dialog')`). `tips.spec.ts` opts back in with
-`OIDE_E2E_TIPS: ''`: the Settings tip on a fresh profile (shown once, saved, gone after a reload) and the
-Spawn dock tab tip (shown on the first Minimize, closed by restoring the draft, not shown again).
+`OIDE_E2E_TIPS: ''`: the Settings tip on a fresh profile (shown once, saved, gone after a reload), then
+the command bar tip after the pause between tips, and the Spawn dock tab tip (shown on the first
+Minimize, closed by restoring the draft, not shown again).
+Unit tests do the same: the renderer's fixture settings (`lib/mock/fixtures.ts`) start with every tip
+seen, so a tip never appears in a test about something else (and never sends a `settings.update` its
+mock bridge does not expect). `OnceTip.test.tsx` opts back in; the browser mock bridge clears the list.
 
 The windows stay off the desktop: `launchApp` sets `OIDE_E2E_HIDDEN=1` (unpackaged builds only), so a run
 never pops up windows, takes focus, flashes the taskbar or shows desktop notifications while you work.

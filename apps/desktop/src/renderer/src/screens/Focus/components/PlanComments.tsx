@@ -15,6 +15,7 @@ import { toast } from '../../../stores/ui';
 import { passageOf, rangeAt, type PlanSelection } from '../model/planSelection';
 import { useAgentPlanComments, usePlanComments, type PlanComment } from '../planComments';
 import { Markdown } from './Markdown';
+import { OnceTip } from '../../../components/OnceTip';
 
 export const PLAN_COMMENT_HIGHLIGHT = 'oide-plan-comment';
 export const PLAN_COMMENT_DRAFT_HIGHLIGHT = 'oide-plan-comment-draft';
@@ -147,6 +148,10 @@ export function PlanWithComments({ agent, plan }: PlanWithCommentsProps) {
         <div ref={view}>
           <Markdown text={plan} />
         </div>
+        <OnceTip id="focus.plan-comments" anchorRef={view} placement="left" closeOnAnchorClick={false} title="Comment on the plan">
+          Select any passage of the plan to comment on it, as in a document review. Send your comments and the agent
+          revises its plan before it starts the work.
+        </OnceTip>
         {!draft && (
           <p className="m-0 mt-1 text-[11.5px] text-ink-3" id={`${agentId}-plan-hint`}>
             Select text in the plan to comment on it.

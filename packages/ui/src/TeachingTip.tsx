@@ -7,6 +7,7 @@ import {
   useState,
   type ReactNode,
   type RefObject,
+  type SyntheticEvent,
 } from 'react';
 import { createPortal } from 'react-dom';
 import { Button } from './Button.js';
@@ -28,6 +29,11 @@ export interface TeachingTipProps {
   closeText?: string;
   /** Bubble width in px. */
   width?: number;
+  /**
+   * `page` (default): under modal dialogs (z-40), so a dialog that opens covers the tip.
+   * `dialog`: over them (z-60), for a tip that points into an open dialog.
+   */
+  layer?: 'page' | 'dialog';
   className?: string;
 }
 
@@ -98,6 +104,8 @@ const ARROW_SIDE: Record<TeachingTipPlacement, string> = {
   right: 'right-full translate-x-1/2 -translate-y-1/2 border-b border-l',
 };
 
+const stop = (e: SyntheticEvent) => e.stopPropagation();
+
 const same = (a: TeachingTipPosition | null, b: TeachingTipPosition) =>
   !!a && a.top === b.top && a.left === b.left && a.arrow === b.arrow;
 
@@ -115,6 +123,7 @@ export function TeachingTip({
   onClose,
   closeText = 'Got it',
   width = 280,
+  layer = 'page',
   className,
 }: TeachingTipProps) {
   const titleId = useId();
@@ -164,16 +173,24 @@ export function TeachingTip({
       aria-labelledby={titleId}
       aria-describedby={bodyId}
       data-placement={placement}
+      // Portalled out of the DOM, but React still bubbles its events up the component tree: a tip
+      // inside a clickable card (a Wall tile) must not open that card when it is clicked.
+      onClick={stop}
+      onMouseDown={stop}
+      onPointerDown={stop}
+      onContextMenu={stop}
       onKeyDown={(e) => {
+        e.stopPropagation();
         if (e.key !== 'Escape') return;
         e.preventDefault();
-        e.stopPropagation();
         onClose();
       }}
       style={{ width, top: pos?.top ?? 0, left: pos?.left ?? 0 }}
       className={cn(
-        // Under dialogs (z-50): a modal that opens covers the tip instead of the other way round.
-        'fixed z-40 box-border rounded-[10px] border border-accent bg-card shadow-dialog text-left',
+        // Under dialogs (z-50): a modal that opens covers the tip instead of the other way round;
+        // a tip pointing into a dialog sits over it.
+        layer === 'dialog' ? 'z-[60]' : 'z-40',
+        'fixed box-border rounded-[10px] border border-accent bg-card shadow-dialog text-left',
         pos ? 'visible motion-safe:animate-toast-in' : 'invisible',
         className,
       )}
