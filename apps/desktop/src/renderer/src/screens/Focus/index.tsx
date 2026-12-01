@@ -9,7 +9,7 @@
  */
 import './focus.css';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { AgentSummary, PermissionMode, SubagentInfo } from '@oide/protocol';
+import { goalEditable, type AgentSummary, type PermissionMode, type SubagentInfo } from '@oide/protocol';
 import { Button, EmptyState, contextFraction } from '@oide/ui';
 import { ipcErrorMessage, oide } from '../../lib/bridge';
 import { useKeymapScope, useShortcutLabel } from '../../lib/useKeymap';
@@ -27,6 +27,7 @@ import { CompactDialog } from './components/CompactDialog';
 import { Composer } from './components/Composer';
 import { Inspector, type InspectorTab } from './components/Inspector';
 import { PermissionPrompt } from './components/PermissionPrompt';
+import { QueuedGoal } from './components/QueuedGoal';
 import type { RowContext, ViewRow } from './components/rows';
 import { LeadHeader, SubagentHeader } from './components/SessionHeader';
 import { Streaming } from './components/Streaming';
@@ -346,6 +347,7 @@ function FocusBody({ agent, subagentId, list, projectName, warnAt, dangerAt, lab
                 </span>
               </div>
             )}
+            {!readOnly && !sub && goalEditable(agent) && <QueuedGoal key={agent.id} agent={agent} />}
             {!readOnly && !sub && !pending && <SuggestedActions agent={agent} />}
             {readOnly ? (
               <div role="note" className="flex items-center gap-3 px-3.5 py-2.5 rounded-lg border border-line bg-card text-[12.5px] text-ink-3">

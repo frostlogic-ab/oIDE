@@ -660,6 +660,79 @@ describe('Focus header: rename, Run again and More actions', () => {
   });
 });
 
+describe('Focus: editing the goal of a queued agent that has not started', () => {
+  const queued = AgentSummary.parse({ ...bridge, status: 'queued', pendingPermission: undefined, subagents: [], worktreePath: undefined, branch: undefined, contextUsed: 0 });
+  const show = (a: AgentSummary) => useAgents.setState({ byId: { [a.id]: a }, order: [a.id] });
+
+  it('shows the goal it will start with, and saves an edit through agents.setGoal', async () => {
+    show(queued);
+    render(<FocusScreen />);
+    const card = await screen.findByRole('region', { name: 'Waiting for a free slot' });
+    expect((await screen.findByLabelText('Goal')).textContent).toBe('Wire the CLI bridge up');
+    expect(calls('agents.goal')).toEqual([{ agentId: 'a-bridge' }]);
+    fireEvent.click(screen.getByRole('button', { name: 'Edit goal' }));
+    const field = screen.getByRole('textbox', { name: 'Goal' }) as HTMLTextAreaElement;
+    expect(field.value).toBe('Wire the CLI bridge up');
+    expect(document.activeElement).toBe(field);
+    // Unchanged or empty: nothing to save.
+    expect((screen.getByRole('button', { name: 'Save goal' }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(field, { target: { value: '   ' } });
+    expect((screen.getByRole('button', { name: 'Save goal' }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(field, { target: { value: '  Wire the CLI bridge up\nand test it  ' } });
+    fireEvent.keyDown(field, { key: 'Enter', ctrlKey: true });
+    await waitFor(() => expect(calls('agents.setGoal')).toEqual([{ agentId: 'a-bridge', goal: 'Wire the CLI bridge up\nand test it' }]));
+    await waitFor(() => expect(screen.queryByRole('textbox', { name: 'Goal' })).toBeNull());
+    expect(screen.getByLabelText('Goal').textContent).toBe('Wire the CLI bridge up\nand test it');
+    expect(card.isConnected).toBe(true);
+  });
+
+  it('Esc cancels without a call', async () => {
+    show(queued);
+    render(<FocusScreen />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit goal' }));
+    const field = screen.getByRole('textbox', { name: 'Goal' });
+    fireEvent.change(field, { target: { value: 'Something else' } });
+    fireEvent.keyDown(field, { key: 'Escape' });
+    expect(screen.queryByRole('textbox', { name: 'Goal' })).toBeNull();
+    expect(calls('agents.setGoal')).toEqual([]);
+    // Still on Focus: Esc in the editor does not go back to the wall.
+    expect(useRouter.getState().route.screen).toBe('focus');
+  });
+
+  it('says so when it started before the edit was saved', async () => {
+    show(queued);
+    const base = invoke.getMockImplementation()!;
+    invoke.mockImplementation(async (command, input) => {
+      if (command === 'agents.setGoal') throw new Error('[conflict] This agent has already started; its goal can no longer be edited. Send it a message instead.');
+      return base(command, input);
+    });
+    try {
+      render(<FocusScreen />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Edit goal' }));
+      fireEvent.change(screen.getByRole('textbox', { name: 'Goal' }), { target: { value: 'Too late' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Save goal' }));
+      await waitFor(() => expect(useUi.getState().toasts.some((t) => t.message.includes('already started'))).toBe(true));
+      expect(screen.queryByRole('textbox', { name: 'Goal' })).toBeNull();
+    } finally {
+      invoke.mockImplementation(base);
+    }
+  });
+
+  it('is not offered once it has run, nor for a reviewer', () => {
+    show(AgentSummary.parse({ ...queued, worktreePath: '/w/cli-bridge' }));
+    const { unmount } = render(<FocusScreen />);
+    expect(screen.queryByRole('region', { name: 'Waiting for a free slot' })).toBeNull();
+    unmount();
+    show(AgentSummary.parse({ ...queued, reviewOf: 'a-builder' }));
+    const second = render(<FocusScreen />);
+    expect(screen.queryByRole('region', { name: 'Waiting for a free slot' })).toBeNull();
+    second.unmount();
+    show(bridge);
+    render(<FocusScreen />);
+    expect(screen.queryByRole('button', { name: 'Edit goal' })).toBeNull();
+  });
+});
+
 describe('Composer: a message that stops the verification gate (ADR 0036)', () => {
   const gate = (state: AgentVerification['state']): AgentVerification => ({ state, round: 0, maxRounds: 3, checks: 'running', reviewer: 'off', startedAt: 1 });
   function setVerification(verification: AgentVerification | undefined) {

@@ -196,6 +196,7 @@ The source of truth is `TELEMETRY_EVENTS` in `packages/protocol/src/telemetry.ts
 | `cli_unknown_event` | main | `event_type` (`type/subtype` of the CLI), `count` | Which CLI events does oIDE not understand yet? Top 5 every 30 min. |
 | `wall_promo_clicked` | renderer | `promo` [marketplace, product_hunt, discord] | Do people act on the Wall's rotating promo card (oIDE's own promos, not ads: Marketplace, Product Hunt, Discord), and on which one? One per click on the card's button, badge or invite; the 30-minute rotation and the dots send nothing. Never the URL. |
 | `agent_renamed` | main | `archived`, `was_auto_title` | Do people rename agents after Spawn (or after the agent named itself), and archived ones? Never the old or new title. |
+| `agent_goal_edited` | main | `title_remade` | Do people correct the goal of a queued agent before it starts (Focus › Edit goal), and was its title still a stand-in from the goal? Never the goal or title. |
 | `agent_run_again` | renderer | `from` [archived, error, stopped, other] | Do people start an agent again with the same goal (Focus › Run again), and from which state? Never the goal. |
 | `focus_transcript_copied` | renderer | `events` (bucket), `archived` | Do people copy an agent's transcript out as Markdown, and how long are those transcripts? Never the text. |
 | `focus_transcript_find` | renderer | `results` (bucket) | Is Find in transcript used in Focus, and does it find anything? One per find session (when the bar closes); never the query. |

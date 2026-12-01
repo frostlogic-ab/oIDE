@@ -143,6 +143,9 @@ export const MessageAttachments = z.array(MessageAttachment).max(ATTACHMENT_LIMI
 export const CustomModelRef = z.object({ id: Id });
 export type CustomModelRef = z.infer<typeof CustomModelRef>;
 
+/** Longest goal an agent may be given (Spawn, `agents.setGoal`). */
+export const AGENT_GOAL_MAX = 100_000;
+
 /** Everything Spawn collects. The supervisor turns this into flags, env and the first message. */
 export const AgentSpec = z.object({
   /**
@@ -158,7 +161,7 @@ export const AgentSpec = z.object({
    * the task itself through `mcp__oide__set_title`. Cleared once it has. Unset when a title was given.
    */
   autoTitle: z.boolean().optional(),
-  goal: z.string().min(1).max(100_000),
+  goal: z.string().min(1).max(AGENT_GOAL_MAX),
   context: z.array(ContextChip).default([]),
   /** Images and files sent with the first message (not persisted with the spec; see supervisor). */
   attachments: MessageAttachments.optional(),
@@ -849,6 +852,15 @@ export const AgentSummary = z.object({
   updatedAt: z.number(),
 });
 export type AgentSummary = z.infer<typeof AgentSummary>;
+
+/**
+ * A queued agent that has not started yet: it is waiting for a free slot and never launched (no
+ * worktree made, no process). Its goal can still be edited (`agents.setGoal`, Focus). A reviewer's
+ * goal is oIDE's own (ADR 0034), so it is never editable. Main checks the same, and more.
+ */
+export function goalEditable(a: Pick<AgentSummary, 'status' | 'worktreePath' | 'reviewOf' | 'archived'>): boolean {
+  return a.status === 'queued' && !a.worktreePath && a.reviewOf === undefined && !a.archived;
+}
 
 export interface SummaryRepair {
   /** The summary, valid against the current contract, or undefined when it cannot be repaired. */

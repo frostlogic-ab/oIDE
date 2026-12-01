@@ -13,6 +13,7 @@ import { isLockedFileError, isRetryableDeleteError, lockedFolderMessage, type Cl
 import { describeHolders, primaryCategory, type FindHoldersOptions, type HolderResult } from '../reliability/folder-holders.js';
 import type { Redactor } from '../reliability/redact.js';
 import { BufferedWriter, StorageErrorReporter } from '../reliability/storage-errors.js';
+import { titleFromGoal } from './agent-starter.js';
 import { copyAttachments, validateAttachments } from './attachments.js';
 import type { AccountsService } from './accounts.js';
 import type { ChecksService } from './checks.js';
@@ -954,6 +955,25 @@ export class AgentsService {
     o.ctx.emit('agents.archived', next);
     o.ctx.telemetry?.service.track('agent_renamed', { archived: true, was_auto_title: autoTitle === true });
     return next;
+  }
+
+  /**
+   * Edit the goal of a queued agent that has not started (Focus). The supervisor refuses once it is
+   * starting or has run (`conflict`); the spec is stored at once, so a restart starts it with the new goal.
+   */
+  setGoal(agentId: string, goal: string): AgentSummary {
+    this.require(agentId);
+    let res: { titleChanged: boolean };
+    try {
+      res = this.supervisor.setGoal(agentId, goal, titleFromGoal);
+    } catch (err) {
+      if (err instanceof LaunchError) throw new IpcError(err.message, 'conflict');
+      throw err;
+    }
+    const spec = this.supervisor.spec(agentId);
+    if (spec && this.ensureRow(agentId)) this.o.store.agents.saveSpec(agentId, spec);
+    this.o.ctx.telemetry?.service.track('agent_goal_edited', { title_remade: res.titleChanged });
+    return this.require(agentId);
   }
 
   /** The goal and project an agent was spawned with (Wall or archived), for Run again. */

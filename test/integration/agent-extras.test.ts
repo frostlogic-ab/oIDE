@@ -70,6 +70,34 @@ describe('agent extras (rename, goal, notifications, badge)', () => {
     expect((await h2.call('agents.getArchived', { agentId: a.id })).title).toBe('Archived greeting');
   });
 
+  it('edits the goal of a queued agent through IPC; the edit survives a restart; refused once it started', async () => {
+    const repo = makeRepo();
+    dirs.push(repo);
+    // Setting --fake-scenario extra flags is confirmed natively (SEC-07): accept.
+    const h1 = await harness({ confirm: 'accept' });
+    await h1.call('settings.update', { patch: { claude: { extraFlags: '--fake-scenario permission' }, agents: { maxRunning: 1 } } });
+    h1.allowOpen(repo);
+    const project = (await h1.call('projects.open', { path: repo }))!;
+    const [a] = await h1.call('agents.spawn', { projectId: project.id, title: 'First', goal: 'Run tests', mode: 'default', strategy });
+    await waitFor(async () => (await agent(h1, a!.id))?.status === 'needs-permission', 'a holds the only slot');
+    const [b] = await h1.call('agents.spawn', { projectId: project.id, title: 'Old stand-in', autoTitle: true, goal: 'Old stand-in', mode: 'default', strategy });
+    expect((await agent(h1, b!.id))?.status).toBe('queued');
+
+    expect(await h1.fails('agents.setGoal', { agentId: a!.id, goal: 'Too late' })).toBe('conflict');
+    expect(await h1.fails('agents.setGoal', { agentId: b!.id, goal: '   ' })).toBe('invalid_input');
+    expect(await h1.fails('agents.setGoal', { agentId: 'no-such-agent', goal: 'x' })).toBe('not_found');
+    const goal = 'Update the README\nMention the new flag.';
+    const edited = await h1.call('agents.setGoal', { agentId: b!.id, goal: `  ${goal}  ` });
+    expect(edited.title).toBe('Update the README');
+    expect(await h1.call('agents.goal', { agentId: b!.id })).toEqual({ projectId: project.id, goal });
+
+    open.splice(open.indexOf(h1), 1);
+    await h1.close();
+    const h2 = await harness({ userData: h1.userData, confirm: 'accept' });
+    expect((await h2.call('agents.goal', { agentId: b!.id })).goal).toBe(goal);
+    expect((await agent(h2, b!.id))?.title).toBe('Update the README');
+  });
+
   it('badges agents restored waiting on you right after a restart', async () => {
     const h1 = await harness();
     await spawnIdle(h1);

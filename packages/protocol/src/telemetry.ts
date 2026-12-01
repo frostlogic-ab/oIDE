@@ -976,6 +976,11 @@ export const TELEMETRY_EVENTS = {
     question: 'Do people rename agents after Spawn (or after the agent named itself), and do they rename archived ones?',
     props: z.object({ archived: z.boolean(), was_auto_title: z.boolean() }),
   }),
+  agent_goal_edited: def({
+    from: 'main',
+    question: 'Do people correct the goal of a queued agent before it starts, and was its title still a stand-in from the goal?',
+    props: z.object({ title_remade: z.boolean() }),
+  }),
   agent_run_again: def({
     from: 'renderer',
     question: 'Do people start an agent again with the same goal, and from which state (archived, error, stopped)?',
