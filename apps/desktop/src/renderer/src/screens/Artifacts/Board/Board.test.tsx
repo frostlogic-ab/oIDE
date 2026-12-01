@@ -24,6 +24,8 @@ let refuse: string | null = null;
 /** Main's approvals (ADR 0037), as `artifacts.boardApprovals` returns them. */
 let approvals: Record<string, { at: number; state: 'approved' | 'changed' }>;
 const approveCalls: unknown[] = [];
+/** Main's flow line for the board (`usage.boardFlow`). */
+let boardFlow: { shipped: number; medianLeadMs?: number; leadFrom?: 'approval' | 'start' | 'mixed' };
 /** Main's Autopilot state for this board (ADR 0039), as `autopilot.status` returns it. */
 let autopilot: { enabled: boolean; next?: string; holding?: string; eligible: number; waiting: number; unapproved: number; running: number; startsToday: number };
 const autopilotCalls: unknown[] = [];
@@ -48,6 +50,7 @@ const invoke = vi.fn(async (command: string, input: unknown): Promise<unknown> =
     return { meta: meta(), board, results: out.results, ...(approved.length ? { approved } : {}) };
   }
   if (command === 'artifacts.boardApprovals') return { cards: { ...approvals } };
+  if (command === 'usage.boardFlow') return boardFlow;
   if (command === 'autopilot.status') return { paused: false, boards: [{ boardId: 'art-b', ...autopilot }] };
   if (command === 'autopilot.setEnabled') {
     autopilotCalls.push(input);
@@ -90,6 +93,7 @@ beforeEach(() => {
   approveCalls.length = 0;
   seenCalls.length = 0;
   approvals = {};
+  boardFlow = { shipped: 0 };
   autopilot = { enabled: false, eligible: 0, waiting: 0, unapproved: 0, running: 0, startsToday: 0 };
   autopilotCalls.length = 0;
   useAutopilot.setState({ paused: false, boards: {} });
@@ -113,6 +117,18 @@ describe('BoardViewer (ADR 0022)', () => {
     expect(within(approved).getByRole('button', { name: 'Fix login' })).toBeTruthy();
     expect(within(approved).getByText('P1')).toBeTruthy();
     expect(column(/^Proposed, 0 cards/)).toBeTruthy();
+  });
+
+  it('shows one quiet flow line in the header when cards shipped in the last 30 days, and none otherwise', async () => {
+    boardFlow = { shipped: 14, medianLeadMs: 5 * 3_600_000, leadFrom: 'approval' };
+    const { unmount } = render(<Harness />);
+    expect((await screen.findByTestId('board-flow')).textContent).toBe('Last 30 days: 14 shipped · median 5 h from approval to merge');
+    expect(invoke).toHaveBeenCalledWith('usage.boardFlow', { id: 'art-b' });
+    unmount();
+    boardFlow = { shipped: 0 };
+    render(<Harness />);
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('usage.boardFlow', { id: 'art-b' }));
+    expect(screen.queryByTestId('board-flow')).toBeNull();
   });
 
   it('moves a card to the next column with Alt+ArrowRight, saved as one operation, and keeps focus on it', async () => {
@@ -599,6 +615,66 @@ describe('Board teaching tips', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Fix login' }));
     await noTip();
     fireEvent.click(screen.getByRole('button', { name: 'Dark mode' }));
+    await noTip();
+  });
+
+  it('board.autopilot-next points at the "Next" chip of the queue card Autopilot starts first', async () => {
+    autopilot = { ...autopilot, enabled: true, next: board.cards[0]!.id, eligible: 1 };
+    only('board.autopilot-next');
+    render(<Harness />);
+    const t = await tip('Starts next');
+    expect(t.textContent).toContain('as soon as a slot is free and your plan allows it');
+  });
+
+  it('board.autopilot-next stays away while paused or when the project is not trusted (the chip shows, nothing starts)', async () => {
+    autopilot = { ...autopilot, enabled: true, next: board.cards[0]!.id, holding: 'untrusted', eligible: 1 };
+    only('board.autopilot-next');
+    render(<Harness />);
+    await waitFor(() => expect(within(column(/^Approved/)).getByText('Next')).toBeTruthy());
+    await noTip();
+    act(() => useAutopilot.getState().apply({ paused: true, boards: [{ boardId: 'art-b', ...autopilot, holding: 'paused' }] }));
+    await noTip();
+    act(() => useAutopilot.getState().apply({ paused: false, boards: [{ boardId: 'art-b', ...autopilot, holding: 'no_slot' }] }));
+    expect(await tip('Starts next')).toBeTruthy();
+  });
+
+  for (const [holding, line] of [
+    ['usage_ceiling', 'Holding: plan usage above 80%'],
+    ['no_slot', 'Next: Fix login · waiting for a free slot'],
+    ['untrusted', 'Holding: the project is not trusted'],
+  ] as const) {
+    it(`board.autopilot-holding points at the state line when it reads "${line}"`, async () => {
+      autopilot = { ...autopilot, enabled: true, holding, eligible: 1, ...(holding === 'untrusted' ? {} : { next: board.cards[0]!.id }) };
+      only('board.autopilot-holding');
+      render(<Harness />);
+      const t = await tip('Waiting, not stuck');
+      expect(screen.getByText(line).getAttribute('role')).toBe('status');
+      expect(t.textContent).toContain('It starts again on its own when that changes');
+    });
+  }
+
+  it('board.autopilot-holding stays away while the line reads "starting", "Paused" or "nothing to start"', async () => {
+    autopilot = { ...autopilot, enabled: true, next: board.cards[0]!.id, eligible: 1 };
+    only('board.autopilot-holding');
+    render(<Harness />);
+    await waitFor(() => expect(screen.getByText('Next: Fix login · starting')).toBeTruthy());
+    await noTip();
+    // Paused everywhere, while main's last status for this board still names a governor reason.
+    act(() => useAutopilot.getState().apply({ paused: true, boards: [{ boardId: 'art-b', ...autopilot, holding: 'usage_ceiling' }] }));
+    expect(screen.getByText('Paused · next: Fix login')).toBeTruthy();
+    await noTip();
+    act(() => useAutopilot.getState().apply({ paused: false, boards: [{ boardId: 'art-b', enabled: true, holding: 'nothing_eligible', eligible: 0, waiting: 0, unapproved: 2, running: 0, startsToday: 0 }] }));
+    expect(screen.getByText('2 cards are not approved by a person')).toBeTruthy();
+    await noTip();
+  });
+
+  it('a board with Autopilot off shows neither Autopilot tip', async () => {
+    autopilot = { ...autopilot, enabled: false, next: board.cards[0]!.id, holding: 'usage_ceiling', eligible: 1 };
+    useSettings.setState({ settings: Settings.parse({ ...structuredClone(fxSettings), ui: { ...fxSettings.ui, tipsSeen: TIP_IDS.filter((t) => t !== 'board.autopilot-next' && t !== 'board.autopilot-holding') } }) });
+    render(<Harness />);
+    const sw = await screen.findByRole('switch', { name: /Autopilot/ });
+    expect(sw.getAttribute('aria-checked')).toBe('false');
+    expect(screen.queryByText('Next')).toBeNull();
     await noTip();
   });
 

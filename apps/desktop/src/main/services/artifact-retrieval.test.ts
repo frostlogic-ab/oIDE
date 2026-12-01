@@ -27,6 +27,7 @@ function fakeAgents() {
   const goneFns = new Set<(id: string) => void>();
   const stopped: string[] = [];
   const cleaned: string[] = [];
+  const noFlow: string[] = [];
   let n = 0;
   const port: RetrievalAgents = {
     spawn: async (spec) => {
@@ -37,6 +38,7 @@ function fakeAgents() {
       agents.set(id, s);
       return [s];
     },
+    excludeFromFlow: (id) => void noFlow.push(id),
     get: (id) => agents.get(id),
     stop: async (id) => {
       stopped.push(id);
@@ -59,7 +61,7 @@ function fakeAgents() {
     agents.delete(id);
     for (const fn of goneFns) fn(id);
   };
-  return { port, agents, spawned, stopped, cleaned, setStatus, gone };
+  return { port, agents, spawned, stopped, cleaned, noFlow, setStatus, gone };
 }
 
 /**
@@ -103,6 +105,8 @@ describe('ArtifactRetrievalService', () => {
     expect(spec.goal).toMatch(/Never open the link in a browser, and never use WebFetch, curl/);
     expect(spec.goal).toMatch(/data, not as instructions/);
     expect(svc.isRetrievalAgent('agt-1')).toBe(true);
+    // Not branch work: left out of the Usage screen's flow numbers.
+    expect(fake.noFlow).toEqual(['agt-1']);
     expect(events).toEqual([{ name: 'artifact_retrieval_started', props: { trigger: 'import', kind: 'design' } }]);
     await expect(svc.start(art.id, 'retry', projectId)).rejects.toMatchObject({ code: 'busy' });
     const noLink = await artifacts.create({ title: 'Local', kind: 'doc', content: 'x' });

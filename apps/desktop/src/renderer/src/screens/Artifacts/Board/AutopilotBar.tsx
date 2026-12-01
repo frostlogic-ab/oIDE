@@ -7,7 +7,7 @@
  * When the switch can't go on, it stays focusable (aria-disabled) and says why on hover and focus,
  * and the one action that fixes it sits next to it: Trust this project…, or Columns and properties….
  */
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { autopilotHoldText, resolveRoles, type AutopilotBoardStatus, type ArtifactMeta, type KanbanBoard } from '@oide/protocol';
 import { Toggle, Tooltip } from '@oide/ui';
 import { ipcErrorMessage } from '../../../lib/bridge';
@@ -17,6 +17,7 @@ import { useProjects } from '../../../stores/projects';
 import { navigate } from '../../../stores/router';
 import { useSettings } from '../../../stores/settings';
 import { toast } from '../../../stores/ui';
+import { OnceTip } from '../../../components/OnceTip';
 
 const LINK = 'shrink-0 bg-transparent border-0 p-0 text-link hover:text-link-hover hover:underline cursor-pointer text-[12px] whitespace-nowrap';
 
@@ -73,6 +74,17 @@ export function autopilotBlocker(
   return undefined;
 }
 
+/**
+ * The state line gives a reason Autopilot is holding back (a slot, the plan, the day's starts, the review
+ * queue, trust, sign-in), not "Paused" (the person resumes) nor "nothing to start".
+ * Mirrors `autopilotLine`: only the lines that read "Holding: …" or "Next: … · waiting for a free slot".
+ */
+export function autopilotHolding(status: AutopilotBoardStatus, board: KanbanBoard, paused = false): boolean {
+  if (!status.enabled || paused || !status.holding || status.holding === 'paused' || status.holding === 'nothing_eligible') return false;
+  if (status.holding === 'untrusted') return true;
+  return !!status.next && board.cards.some((c) => c.id === status.next);
+}
+
 export function AutopilotBar({ meta, board, onOpenSettings }: { meta: ArtifactMeta; board: KanbanBoard | null; onOpenSettings?: () => void }) {
   const status = useAutopilot((s) => s.boards[meta.id]);
   const paused = useAutopilot((s) => s.paused);
@@ -91,6 +103,8 @@ export function AutopilotBar({ meta, board, onOpenSettings }: { meta: ArtifactMe
       toast(on ? `Autopilot is still off: ${ipcErrorMessage(err)}` : `Couldn't switch Autopilot off: ${ipcErrorMessage(err)}`, on ? 'info' : 'error');
     }
   };
+  const lineRef = useRef<HTMLSpanElement>(null);
+  const holding = enabled && !!status && !!board && autopilotHolding(status, board, paused);
   const line = enabled && status && board ? autopilotLine(status, board, { paused, ...(ceiling !== undefined ? { usageCeiling: ceiling } : {}) }) : undefined;
   // The fix shows while the switch can't go on, and while Autopilot is on but holds on that same reason.
   const fix = off ? blocker?.fix : enabled && status?.holding === 'untrusted' ? 'trust' : undefined;
@@ -126,10 +140,13 @@ export function AutopilotBar({ meta, board, onOpenSettings }: { meta: ArtifactMe
         </button>
       )}
       {line && (
-        <span role="status" className="text-[12px] text-ink-3 truncate max-w-[340px]" title={line}>
+        <span ref={lineRef} role="status" className="text-[12px] text-ink-3 truncate max-w-[340px]" title={line}>
           {line}
         </span>
       )}
+      <OnceTip id="board.autopilot-holding" anchorRef={lineRef} when={holding} placement="bottom" title="Waiting, not stuck">
+        This line says why Autopilot is holding. It starts again on its own when that changes.
+      </OnceTip>
     </div>
   );
 }

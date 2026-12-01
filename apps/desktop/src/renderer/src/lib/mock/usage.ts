@@ -1,4 +1,4 @@
-import { USAGE_RANGE_DAYS, type UsageRange, type UsageStats } from '@oide/protocol';
+import { USAGE_RANGE_DAYS, type UsageFlow, type UsageRange, type UsageStats } from '@oide/protocol';
 import { projects } from './fixtures';
 
 /** Plausible, deterministic `usage.stats` for the browser mock (`pnpm dev:web`). */
@@ -60,5 +60,39 @@ export function mockUsageStats(range: UsageRange, now = Date.now()): UsageStats 
       const t = d.tokens.input + d.tokens.output + d.tokens.cacheRead + d.tokens.cacheCreation;
       return t > b.tokens ? { date: d.date, tokens: t } : b;
     }, { date: days[0]!.date, tokens: 0 }),
+    flow: mockFlow(days.map((d) => d.date), Math.round(sessions * 0.55), rand),
+  };
+}
+
+const H = 3_600_000;
+
+/** Flow numbers for the mock: weeks from the days (Monday first), plausible lead times and yield. */
+function mockFlow(dates: string[], merged: number, rand: () => number): UsageFlow {
+  const weeks: UsageFlow['weeks'] = [];
+  dates.forEach((date, i) => {
+    const [y, m, d] = date.split('-').map(Number);
+    if (i === 0 || new Date(y!, m! - 1, d!).getDay() === 1) {
+      const gated = Math.round(3 + rand() * 6);
+      weeks.push({ start: date, merged: Math.round(2 + rand() * 6), leadMs: Math.round((3 + rand() * 20) * H), gated, firstPass: Math.round(gated * (0.4 + rand() * 0.5)) });
+    }
+  });
+  const gated = weeks.reduce((n, w) => n + w.gated, 0);
+  const firstPass = weeks.reduce((n, w) => n + w.firstPass, 0);
+  const rest = gated - firstPass;
+  const numbers = {
+    outcome: { merged, discarded: Math.round(merged * 0.2), closed: 2, open: 4 },
+    shipped: merged,
+    leadMs: { median: 5 * H, p90: 26 * H, n: merged, fromApproval: Math.round(merged * 0.6) },
+    workingMs: { median: 1.4 * H, p90: 4 * H, n: merged },
+    waitingMs: { median: 3.2 * H, p90: 19 * H, n: merged + 6 },
+    gated,
+    firstPass,
+    rounds: [firstPass, Math.round(rest * 0.6), Math.round(rest * 0.3), rest - Math.round(rest * 0.6) - Math.round(rest * 0.3)],
+    tokensPerMerge: { median: 1_850_000, n: merged },
+  };
+  return {
+    ...numbers,
+    weeks,
+    projects: projects.slice(0, 2).map((p, i) => ({ ...numbers, projectId: p.id, name: p.name, shipped: Math.round(merged * (i ? 0.35 : 0.65)) })),
   };
 }

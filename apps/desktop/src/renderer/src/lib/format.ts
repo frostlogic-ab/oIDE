@@ -45,3 +45,21 @@ export function formatResetWhen(ts: number, now = Date.now()): string {
 export function plural(n: number, one: string, many = `${one}s`): string {
   return `${n} ${n === 1 ? one : many}`;
 }
+
+/** "45m", "5 h", "2.5 d": a lead or waiting time at a glance (Usage › Flow, the board header). */
+export function flowDuration(ms: number): string {
+  const m = Math.round(ms / 60_000);
+  if (m < 60) return `${m}m`;
+  const h = ms / 3_600_000;
+  if (h < 48) return `${h < 10 ? Math.round(h * 10) / 10 : Math.round(h)} h`;
+  const d = h / 24;
+  return `${d < 10 ? Math.round(d * 10) / 10 : Math.round(d)} d`;
+}
+
+/** The board header's flow line: "Last 30 days: 14 shipped · median 5 h from approval to merge". Undefined with nothing shipped. */
+export function boardFlowLine(f: { shipped: number; medianLeadMs?: number; leadFrom?: 'approval' | 'start' | 'mixed' }): string | undefined {
+  if (f.shipped <= 0) return undefined;
+  const from = f.leadFrom === 'approval' ? 'approval' : f.leadFrom === 'start' ? 'start' : 'approval or start';
+  const lead = f.medianLeadMs !== undefined ? ` · median ${flowDuration(f.medianLeadMs)} from ${from} to merge` : '';
+  return `Last 30 days: ${f.shipped} shipped${lead}`;
+}

@@ -12,7 +12,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { applyBoardOps, cardContentHash, parseBoard, resolveRoles, serializeBoard, type ArtifactMeta, type BoardOp, type BoardOpResult, type CommandOutput, type KanbanBoard } from '@oide/protocol';
 import { Button, Dialog, Icon, Menu } from '@oide/ui';
 import { ipcErrorMessage, oide } from '../../../lib/bridge';
-import { plural } from '../../../lib/format';
+import { boardFlowLine, plural } from '../../../lib/format';
 import { useKeymapScope } from '../../../lib/useKeymap';
 import { useAgents } from '../../../stores/agents';
 import { useAutopilot } from '../../../stores/autopilot';
@@ -44,6 +44,10 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
   const panelOpen = useArtifactFeedback((s) => s.panelOpen);
   /** With Autopilot on: the queue card that starts first (ADR 0039). */
   const nextCardId = useAutopilot((s) => (s.boards[meta.id]?.enabled ? s.boards[meta.id]?.next : undefined));
+  const nextStarts = useAutopilot((s) => {
+    const holding = s.boards[meta.id]?.holding;
+    return !s.paused && holding !== 'paused' && holding !== 'untrusted' && holding !== 'signed_out';
+  });
 
   const saved = useMemo((): { board: KanbanBoard } | { error: string } => {
     try {
@@ -105,6 +109,24 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
       }),
     [loadApprovals, meta.id],
   );
+  /**
+   * The quiet flow line (the board's cards merged in the last 30 days): local numbers from main's
+   * `flow_events`, never sent. Absent until loaded, and when nothing shipped.
+   */
+  const [flowLine, setFlowLine] = useState<string | undefined>();
+  /** Bumped when an agent is archived (a merge may have shipped one of the board's cards). */
+  const [flowTick, setFlowTick] = useState(0);
+  useEffect(() => oide.on('agents.archived', () => setFlowTick((n) => n + 1)), []);
+  useEffect(() => {
+    let live = true;
+    oide
+      .invoke('usage.boardFlow', { id: meta.id })
+      .then((f) => live && setFlowLine(boardFlowLine(f)))
+      .catch(() => live && setFlowLine(undefined));
+    return () => {
+      live = false;
+    };
+  }, [meta.id, meta.version, flowTick]);
   const approve = useCallback(
     async (cardId: string): Promise<boolean> => {
       // What the user is looking at: main refuses if the card changed since.
@@ -219,6 +241,11 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
             {board && ` · ${plural(board.cards.length, 'card')}`}
             {last && ` · last change by ${authorLabel(last.author, agentTitle)} ${relativeTime(last.ts)}`}
           </span>
+          {flowLine && (
+            <span className="text-[12px] text-ink-3" data-testid="board-flow">
+              {flowLine}
+            </span>
+          )}
         </div>
         <div className="flex-1" />
         <AutopilotBar meta={meta} board={'board' in saved ? saved.board : null} onOpenSettings={() => setSettings(true)} />
@@ -270,6 +297,7 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
               agents={agents}
               approvals={approvals}
               nextCardId={nextCardId}
+              nextStarts={nextStarts}
               onOpenCard={goTo}
               apply={apply}
               announce={announce}

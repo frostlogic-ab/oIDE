@@ -1,5 +1,6 @@
 import { USAGE_RANGE_DAYS, tokenSum, type TokenUsage, type UsageRange, type UsageStats } from '@oide/protocol';
-import { localOffsetMs, type AgentSessionRow, type Store, type UsageDay } from '@oide/store';
+import { localOffsetMs, type AgentSessionRow, type FlowEvent, type Store, type UsageDay } from '@oide/store';
+import { buildBoardFlow, buildUsageFlow } from './usage-flow.js';
 
 /**
  * The Usage screen's numbers (`usage.stats`), from oIDE's own store: token samples (and their daily
@@ -32,6 +33,8 @@ export interface UsageStatsInput {
   sessions: AgentSessionRow[];
   subagents: number;
   projects: Array<{ id: string; name: string }>;
+  /** Whole flow trails of the agents with a flow event in the range (`FlowRepo.trailsSince`). */
+  flow?: readonly FlowEvent[];
 }
 
 /** The first local day of `range` ending today, and the epoch ms it starts at. */
@@ -43,7 +46,7 @@ export function rangeStart(range: UsageRange, now: number, offsetMs: number): { 
 
 export function buildUsageStats(input: UsageStatsInput): UsageStats {
   const { range, now, offsetMs } = input;
-  const { sinceDay } = rangeStart(range, now, offsetMs);
+  const { sinceDay, today } = rangeStart(range, now, offsetMs);
   const n = USAGE_RANGE_DAYS[range];
   const dayOf = (ts: number) => Math.floor((ts + offsetMs) / DAY_MS);
 
@@ -132,6 +135,8 @@ export function buildUsageStats(input: UsageStatsInput): UsageStats {
     if (t > 0 && (!busiestDay || t > busiestDay.tokens)) busiestDay = { date: d.date, tokens: t };
   }
 
+  const flow = input.flow ? buildUsageFlow({ events: input.flow, sinceDay, today, offsetMs, now, projects: input.projects }) : undefined;
+
   durations.sort((a, b) => a - b);
   const medianMs = durations.length ? durations[Math.floor((durations.length - 1) / 2)]! : undefined;
 
@@ -149,6 +154,7 @@ export function buildUsageStats(input: UsageStatsInput): UsageStats {
     longestStreak,
     currentStreak,
     ...(busiestDay ? { busiestDay } : {}),
+    ...(flow ? { flow } : {}),
   };
 }
 
@@ -164,5 +170,12 @@ export function usageStats(store: Store, range: UsageRange, now = Date.now()): U
     sessions: store.agents.sessionsSince(sinceTs),
     subagents: store.subagents.countSince(sinceTs),
     projects: store.projects.list().map((p) => ({ id: p.id, name: p.name })),
+    flow: store.flow.trailsSince(sinceTs),
   });
+}
+
+/** `usage.boardFlow`: the board header's line, over the last 30 days (local calendar days). */
+export function boardFlow(store: Store, boardId: string, now = Date.now()) {
+  const { sinceTs } = rangeStart('30d', now, localOffsetMs(now));
+  return buildBoardFlow(store.flow.trailsForBoard(boardId), boardId, sinceTs, now);
 }

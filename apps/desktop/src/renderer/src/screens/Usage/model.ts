@@ -1,5 +1,7 @@
-import { tokenSum, type UsageRange, type UsageStats, type UsageStatsDay } from '@oide/protocol';
-import { formatDuration, formatTokens, plural } from '../../lib/format';
+import { tokenSum, type FlowNumbers, type UsageFlow, type UsageFlowWeek, type UsageRange, type UsageStats, type UsageStatsDay } from '@oide/protocol';
+import { flowDuration, formatDuration, formatTokens, plural } from '../../lib/format';
+
+export { flowDuration };
 
 /** One bar of a chart: `label` names it in the tooltip and table, `tick` on the x axis (sparse). */
 export interface Bar {
@@ -7,6 +9,8 @@ export interface Bar {
   label: string;
   tick?: string;
   value: number;
+  /** Nothing to measure in this period (shown as "No data", not as 0). */
+  missing?: boolean;
 }
 
 /** Local date of a `YYYY-MM-DD` day (not UTC midnight, which is the day before west of Greenwich). */
@@ -138,4 +142,63 @@ export function facts(s: UsageStats): Fact[] {
 export function changeText(s: UsageStats): string | undefined {
   const c = change(tokenSum(s.totals), s.previousTotal);
   return c ? `${c} vs ${PERIOD[s.range]}` : undefined;
+}
+
+/* ------------------------------------------------------------------ flow */
+
+/** The Flow tiles: only numbers the range has data for (no empty tiles). */
+export function flowTiles(f: FlowNumbers): Fact[] {
+  const out: Fact[] = [];
+  if (f.leadMs) {
+    const from = f.leadMs.fromApproval === f.leadMs.n ? 'approval' : f.leadMs.fromApproval === 0 ? 'start' : 'approval or start';
+    out.push({ id: 'lead', label: 'Lead time', value: flowDuration(f.leadMs.median), detail: `median, ${from} to merge · 90th percentile ${flowDuration(f.leadMs.p90)}` });
+  }
+  if (f.workingMs) out.push({ id: 'working', label: 'Working time', value: flowDuration(f.workingMs.median), detail: `median, start to last submit · 90th ${flowDuration(f.workingMs.p90)}` });
+  if (f.waitingMs) out.push({ id: 'waiting', label: 'Waiting for you', value: flowDuration(f.waitingMs.median), detail: `median, ready to your feedback or merge · ${plural(f.waitingMs.n, 'wait')}` });
+  if (f.gated > 0) out.push({ id: 'yield', label: 'First-pass yield', value: percent(f.firstPass, f.gated), detail: `${f.firstPass} of ${plural(f.gated, 'gated submission')} Verified in round 1` });
+  if (f.tokensPerMerge) out.push({ id: 'tokens', label: 'Tokens per merged change', value: formatTokens(f.tokensPerMerge.median), detail: `median of ${plural(f.tokensPerMerge.n, 'merge')}` });
+  const o = f.outcome;
+  if (o.merged + o.discarded + o.closed + o.open > 0) {
+    const closed = o.closed ? ` · ${o.closed} archived` : '';
+    out.push({ id: 'outcome', label: 'Outcome', value: `${o.merged} merged`, detail: `${o.discarded} discarded${closed} · ${o.open} still open, of agents started in this range` });
+  }
+  return out;
+}
+
+/** The fix-round rows, by send-backs (all four, so a zero reads as zero). Row 0 also holds gates handed over or needing a person at once. */
+export const ROUND_LABELS = ['No send-back', '1 send-back', '2 send-backs', '3 or more'];
+
+function weekLabel(start: string): string {
+  return `Week of ${fmt(start, { day: 'numeric', month: 'short' })}`;
+}
+
+function weekTick(weeks: UsageFlowWeek[], i: number): string | undefined {
+  const every = weeks.length > 20 ? 8 : weeks.length > 6 ? 2 : 1;
+  return (weeks.length - 1 - i) % every === 0 ? fmt(weeks[i]!.start, { day: 'numeric', month: 'short' }) : undefined;
+}
+
+/** Median lead time per week, in ms (a week without merges is "No data"). */
+export function leadBars(weeks: UsageFlowWeek[]): Bar[] {
+  return weeks.map((w, i) => {
+    const tick = weekTick(weeks, i);
+    return { key: w.start, label: weekLabel(w.start), ...(tick ? { tick } : {}), value: w.leadMs ?? 0, ...(w.leadMs === undefined ? { missing: true } : {}) };
+  });
+}
+
+/** First-pass yield per week, in percent (a week without gate ends is "No data"). */
+export function yieldBars(weeks: UsageFlowWeek[]): Bar[] {
+  return weeks.map((w, i) => {
+    const tick = weekTick(weeks, i);
+    return { key: w.start, label: weekLabel(w.start), ...(tick ? { tick } : {}), value: w.gated > 0 ? Math.round((w.firstPass / w.gated) * 100) : 0, ...(w.gated === 0 ? { missing: true } : {}) };
+  });
+}
+
+/** A weekly chart is worth drawing with two or more weeks and data in at least one. */
+export function chartable(bars: Bar[]): boolean {
+  return bars.length > 1 && bars.some((b) => !b.missing);
+}
+
+/** The per-project rows, when more than one project has flow. */
+export function flowProjects(f: UsageFlow): UsageFlow['projects'] {
+  return f.projects.length > 1 ? f.projects : [];
 }

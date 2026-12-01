@@ -200,6 +200,22 @@ as after a click; the toast "Opened PR #12 for <title> (verified)" offers View (
 the PR badge's and View PR's tooltips say "Opened by oIDE after verification". A failing `gh pr create`
 is one warning toast with gh's reason, never retried for the same fingerprint; Open PR stays.
 
+**Auto-merge through the forge (landing, 2026-12-01).** Settings › Projects › "Ask the forge to merge
+verified pull requests" (`agents.landing.autoMerge[projectId]`, off by default, local only, trusted
+projects; [ADR 0038](../../adr/0038-landing-policy.md#auto-merge-through-the-forge)). The PR lookup also
+asks for `autoMergeRequest` (an older gh that rejects it keeps the other fields; auto-merge is then
+unknown and never asked for) into `summary.pr.autoMerge = { on, method?, byOide? }`. After auto-fix, the
+watcher's `onPr` hands each PR to `GitService.autoMergePr`, which runs `gh pr merge <n> --auto
+--squash|--merge|--rebase` once for a PR oIDE opened (button or landing; `pr-opened:<agent>` in
+`ui_state`), open, whose head commit's tree is the tree the agent was Verified on, with no path that
+needs a person, on a base branch that requires a check or a review. oIDE never merges itself; GitHub
+merges once its rules pass, and the watcher then archives the agent with reason `merged` as for any
+merged PR. A new head that is not the verified work (a push, a PR fix on its way, the gate running
+again) turns the request off (`--disable-auto`) and it is asked again once the new head is Verified.
+The PR badge shows **Auto-merge on** (tooltip "oIDE asked GitHub to merge this when its checks pass"
+when oIDE asked); gh refusing is one warning toast with its message, and that project backs off
+(10 min × 2^n, at most 2 h).
+
 **CI checks on a PR (2026-11-27).** The same `gh pr view` lookup asks for `statusCheckRollup` (an
 older gh that rejects the field is asked without it from then on) and counts it into
 `summary.pr.checks = { state: pending | success | failure, total, completed, failed }`

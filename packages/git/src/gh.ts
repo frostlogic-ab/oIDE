@@ -22,6 +22,28 @@ export interface PrInfo {
   headSha?: string;
   /** The branch the PR merges into. */
   baseBranch?: string;
+  /**
+   * GitHub's auto-merge on this PR (`autoMergeRequest`): `on`, with the method it will use. Absent when
+   * unknown (a gh too old for the field): then oIDE never asks for auto-merge.
+   */
+  autoMerge?: { on: boolean; method?: MergeMethod };
+}
+
+/** How the forge merges a pull request (`gh pr merge --squash | --merge | --rebase`). */
+export type MergeMethod = 'squash' | 'merge' | 'rebase';
+export const MERGE_METHODS: readonly MergeMethod[] = ['squash', 'merge', 'rebase'];
+
+/**
+ * What a base branch requires before GitHub merges into it (classic branch protection and rulesets).
+ * `protected`: at least one required status check or required approving review was found.
+ * `unprotected`: the rules were read and require neither, so `gh pr merge --auto` would merge at once.
+ * `unknown`: the rules could not be read (no rights, gh failed); `error` says why.
+ */
+export interface BranchRules {
+  state: 'protected' | 'unprotected' | 'unknown';
+  requiredChecks: number;
+  requiredReviews: number;
+  error?: string;
 }
 
 /** GitHub's status check rollup (check runs + commit statuses), counted. */
@@ -51,17 +73,22 @@ export interface PrLookup {
 const PR_FIELDS = 'state,number,url,isDraft,mergeCommit';
 /** Asked for alongside the basics; a gh that rejects one of them gets the basics only. */
 const EXTRA_FIELDS = 'statusCheckRollup,mergeable,headRefOid,baseRefName';
+/** Asked for on top of EXTRA_FIELDS; a gh that rejects it still gets the others (auto-merge then stays unknown). */
+const AUTO_MERGE_FIELD = 'autoMergeRequest';
+/** gh's message for a branch without classic protection (`gh api …/protection`). */
+const NOT_PROTECTED = /branch not protected/i;
 /** gh's message for a `--json` field it does not know. */
 const UNKNOWN_FIELD = /unknown json field/i;
 
 /** gh's message when a branch has no pull request. */
 const NO_PR = /no (open )?pull requests? found|could not find any pull requests/i;
 
-interface Run {
+export interface GhRun {
   stdout: string;
   stderr: string;
   code: number | null;
 }
+type Run = GhRun;
 
 export class GhCli {
   private readonly bin: string;
@@ -69,13 +96,19 @@ export class GhCli {
   private availableCache: Promise<boolean> | undefined;
   /** gh rejected one of EXTRA_FIELDS (older gh): PR lookups go without CI checks or mergeability. */
   private noRollup = false;
+  /** gh rejected `autoMergeRequest` (older gh): PR lookups say nothing about auto-merge. */
+  private noAutoMerge = false;
+  private readonly runner: ((args: string[], cwd?: string) => Promise<Run>) | undefined;
 
-  constructor(opts: { ghBinary?: string; timeoutMs?: number } = {}) {
+  /** `run`: test seam that stands in for the gh process. */
+  constructor(opts: { ghBinary?: string; timeoutMs?: number; run?: (args: string[], cwd?: string) => Promise<GhRun> } = {}) {
     this.bin = opts.ghBinary ?? resolveTool('gh');
     this.timeoutMs = opts.timeoutMs ?? 30_000;
+    this.runner = opts.run;
   }
 
   private run(args: string[], cwd?: string): Promise<Run> {
+    if (this.runner) return this.runner(args, cwd);
     return new Promise((resolve) => {
       execFile(
         this.bin,
@@ -130,14 +163,20 @@ export class GhCli {
   /** PR for a branch, telling "none" apart from a failure (for backoff). */
   async prLookup(cwd: string, branch: string): Promise<PrLookup> {
     if (!(await this.available())) return { unavailable: true };
-    let r = await this.run(['pr', 'view', branch, '--json', this.noRollup ? PR_FIELDS : `${PR_FIELDS},${EXTRA_FIELDS}`], cwd);
+    const fields = () => (this.noRollup ? PR_FIELDS : this.noAutoMerge ? `${PR_FIELDS},${EXTRA_FIELDS}` : `${PR_FIELDS},${EXTRA_FIELDS},${AUTO_MERGE_FIELD}`);
+    let r = await this.run(['pr', 'view', branch, '--json', fields()], cwd);
+    if (r.code !== 0 && !this.noRollup && !this.noAutoMerge && UNKNOWN_FIELD.test(r.stderr || r.stdout)) {
+      // A gh too old for `autoMergeRequest`: ask without it from now on (auto-merge stays unknown, never asked for).
+      this.noAutoMerge = true;
+      r = await this.run(['pr', 'view', branch, '--json', fields()], cwd);
+    }
     if (r.code !== 0 && !this.noRollup && UNKNOWN_FIELD.test(r.stderr || r.stdout)) {
       // A gh too old for these fields: ask without them from now on (no CI indicator, no auto-fix).
       this.noRollup = true;
       r = await this.run(['pr', 'view', branch, '--json', PR_FIELDS], cwd);
     }
     if (r.code === 0) {
-      const pr = parsePrView(r.stdout);
+      const pr = parsePrView(r.stdout, { autoMerge: !this.noRollup && !this.noAutoMerge });
       return pr ? { pr } : { error: 'gh pr view returned no state' };
     }
     const msg = (r.stderr || r.stdout).trim();
@@ -157,9 +196,176 @@ export class GhCli {
     const url = r.stdout.trim().split(/\r?\n/).reverse().find((l) => /^https?:\/\//.test(l.trim()));
     return { url: (url ?? r.stdout).trim() };
   }
+
+  /**
+   * Ask the forge to merge the PR once its own rules are met: `gh pr merge <n> --auto --<method>
+   * --match-head-commit <headSha>`. Never without `--auto`; pinned to the head the caller checked, so
+   * GitHub refuses when the branch moved in between. On a base branch that requires nothing GitHub
+   * merges at once, so callers check `branchRules` first. False when gh is unavailable; throws with
+   * gh's message on failure.
+   */
+  async prMerge(cwd: string, number: number, opts: { method: MergeMethod; headSha: string }): Promise<boolean> {
+    if (!Number.isInteger(number) || number <= 0) throw new Error('gh pr merge: not a pull request number');
+    if (!MERGE_METHODS.includes(opts.method)) throw new Error('gh pr merge: unknown merge method');
+    if (!/^[0-9a-f]{40,64}$/i.test(opts.headSha)) throw new Error('gh pr merge: not a head commit');
+    if (!(await this.available())) return false;
+    const r = await this.run(['pr', 'merge', String(number), '--auto', `--${opts.method}`, '--match-head-commit', opts.headSha], cwd);
+    if (r.code !== 0) throw new Error(`gh pr merge failed: ${(r.stderr || r.stdout).trim().slice(0, 500)}`);
+    return true;
+  }
+
+  /**
+   * Turn GitHub's auto-merge off for the PR: `gh pr merge <n|url> --disable-auto`. With the PR's URL gh
+   * needs no repository, so `cwd` can be a neutral folder (an untrusted checkout is never touched).
+   * False when gh is unavailable.
+   */
+  async prAutoMergeOff(cwd: string, pr: number | string): Promise<boolean> {
+    if (typeof pr === 'number' ? !Number.isInteger(pr) || pr <= 0 : !/^https:\/\/[^\s/]+\/[^\s/]+\/[^\s/]+\/pull\/\d+$/.test(pr)) throw new Error('gh pr merge: not a pull request number');
+    if (!(await this.available())) return false;
+    const r = await this.run(['pr', 'merge', String(pr), '--disable-auto'], cwd);
+    if (r.code !== 0) throw new Error(`gh pr merge --disable-auto failed: ${(r.stderr || r.stdout).trim().slice(0, 500)}`);
+    return true;
+  }
+
+  /**
+   * What the base branch requires before a merge: classic branch protection
+   * (`repos/{owner}/{repo}/branches/<b>/protection`, which needs admin rights to read) and the rulesets
+   * that apply to it (`repos/{owner}/{repo}/rules/branches/<b>`, readable with read access). `protected`
+   * as soon as either source shows a required status check or a required approving review;
+   * `unprotected` only when both were read and show none; `unknown` otherwise (fail closed).
+   */
+  async branchRules(cwd: string, branch: string): Promise<BranchRules> {
+    const unknown = (error: string): BranchRules => ({ state: 'unknown', requiredChecks: 0, requiredReviews: 0, error: error.slice(0, 300) });
+    if (!isBranchName(branch)) return unknown('not a branch name');
+    if (!(await this.available())) return unknown('gh is not installed or not signed in');
+    const enc = branch.split('/').map(encodeURIComponent).join('/');
+    const accept = ['-H', 'Accept: application/vnd.github+json'];
+    let checks = 0;
+    let reviews = 0;
+    let classicRead = false;
+    let classicError = '';
+    const p = await this.run(['api', ...accept, `repos/{owner}/{repo}/branches/${enc}/protection`], cwd);
+    if (p.code === 0) {
+      const c = parseProtection(p.stdout);
+      if (c) {
+        classicRead = true;
+        checks += c.checks;
+        reviews = Math.max(reviews, c.reviews);
+      } else classicError = 'gh returned branch protection oIDE could not read';
+    } else if (NOT_PROTECTED.test(p.stderr || p.stdout)) classicRead = true;
+    else {
+      classicError = (p.stderr || p.stdout).trim() || `gh exited with ${p.code}`;
+      // Without admin rights: the branch itself (read access) says whether it is protected and which
+      // status checks it requires, though not its review rules.
+      const b = await this.run(['api', ...accept, `repos/{owner}/{repo}/branches/${enc}`], cwd);
+      const c = b.code === 0 ? parseBranchSummary(b.stdout) : undefined;
+      if (c && !c.protected) {
+        classicRead = true;
+        classicError = '';
+      } else if (c && c.checks > 0) {
+        checks += c.checks;
+        classicError = '';
+      }
+    }
+    let rulesRead = false;
+    let rulesError = '';
+    const r = await this.run(['api', ...accept, `repos/{owner}/{repo}/rules/branches/${enc}?per_page=100`], cwd);
+    if (r.code === 0) {
+      const c = parseBranchRulesets(r.stdout);
+      if (c) {
+        rulesRead = true;
+        checks += c.checks;
+        reviews = Math.max(reviews, c.reviews);
+      } else rulesError = 'gh returned rulesets oIDE could not read';
+    } else rulesError = (r.stderr || r.stdout).trim() || `gh exited with ${r.code}`;
+    if (checks > 0 || reviews > 0) return { state: 'protected', requiredChecks: checks, requiredReviews: reviews };
+    if (classicRead && rulesRead) return { state: 'unprotected', requiredChecks: 0, requiredReviews: 0 };
+    return unknown(classicError || rulesError || 'the branch rules could not be read');
+  }
 }
 
-export function parsePrView(json: string): PrInfo | undefined {
+/** A plain branch name to put in a gh api path (no spaces, control characters, `..`, or a leading dash). */
+function isBranchName(b: string): boolean {
+  if (!b || b.length > 255 || b.startsWith('-') || b.startsWith('/') || b.includes('..')) return false;
+  for (const ch of b) {
+    const c = ch.charCodeAt(0);
+    if (c <= 32 || c === 127 || '~^:?*[\\'.includes(ch)) return false;
+  }
+  return true;
+}
+
+/** `gh api …/branches/<b>/protection` → required checks and approving reviews, or undefined when unreadable. */
+export function parseProtection(json: string): { checks: number; reviews: number } | undefined {
+  try {
+    const v = JSON.parse(json) as { required_status_checks?: { contexts?: unknown; checks?: unknown } | null; required_pull_request_reviews?: { required_approving_review_count?: unknown } | null } | null;
+    if (!v || typeof v !== 'object' || Array.isArray(v)) return undefined;
+    const names = new Set<string>();
+    const rsc = v.required_status_checks;
+    if (rsc && Array.isArray(rsc.contexts)) for (const c of rsc.contexts) if (typeof c === 'string' && c) names.add(c);
+    if (rsc && Array.isArray(rsc.checks)) for (const c of rsc.checks as Array<{ context?: unknown } | null>) if (c && typeof c.context === 'string' && c.context) names.add(c.context);
+    return { checks: names.size, reviews: reviewCount(v.required_pull_request_reviews?.required_approving_review_count) };
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * `gh api …/branches/<b>` (read access) → whether the branch is protected and how many status checks
+ * its classic protection requires (`protection.required_status_checks`), or undefined when unreadable.
+ */
+export function parseBranchSummary(json: string): { protected: boolean; checks: number } | undefined {
+  try {
+    const v = JSON.parse(json) as { protected?: unknown; protection?: { required_status_checks?: { contexts?: unknown; checks?: unknown } | null } | null } | null;
+    if (!v || typeof v !== 'object' || Array.isArray(v) || typeof v.protected !== 'boolean') return undefined;
+    const names = new Set<string>();
+    const rsc = v.protection?.required_status_checks;
+    if (rsc && Array.isArray(rsc.contexts)) for (const c of rsc.contexts) if (typeof c === 'string' && c) names.add(c);
+    if (rsc && Array.isArray(rsc.checks)) for (const c of rsc.checks as Array<{ context?: unknown } | null>) if (c && typeof c.context === 'string' && c.context) names.add(c.context);
+    return { protected: v.protected, checks: names.size };
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * `gh api …/rules/branches/<b>` (a list of rules; a list of such pages is accepted too) → the required
+ * status checks and approving reviews of the rulesets in force, or undefined when unreadable.
+ */
+export function parseBranchRulesets(json: string): { checks: number; reviews: number } | undefined {
+  let v: unknown;
+  try {
+    v = JSON.parse(json);
+  } catch {
+    return undefined;
+  }
+  if (!Array.isArray(v)) return undefined;
+  const rules: unknown[] = v.every((x) => Array.isArray(x)) ? (v as unknown[][]).flat() : v;
+  const names = new Set<string>();
+  let reviews = 0;
+  for (const raw of rules) {
+    if (!raw || typeof raw !== 'object') continue;
+    const r = raw as { type?: unknown; parameters?: { required_status_checks?: unknown; required_approving_review_count?: unknown } | null };
+    if (r.type === 'required_status_checks' && Array.isArray(r.parameters?.required_status_checks)) {
+      for (const c of r.parameters.required_status_checks as Array<{ context?: unknown } | null>) if (c && typeof c.context === 'string' && c.context) names.add(c.context);
+    } else if (r.type === 'pull_request') reviews = Math.max(reviews, reviewCount(r.parameters?.required_approving_review_count));
+  }
+  return { checks: names.size, reviews };
+}
+
+function reviewCount(n: unknown): number {
+  return typeof n === 'number' && Number.isFinite(n) && n > 0 ? Math.min(100, Math.floor(n)) : 0;
+}
+
+/** `autoMergeRequest` from `gh pr view --json` (null when off) → on/off with the method GitHub will use. */
+export function parseAutoMerge(v: unknown): { on: boolean; method?: MergeMethod } {
+  if (!v || typeof v !== 'object') return { on: false };
+  const m = (v as { mergeMethod?: unknown }).mergeMethod;
+  const method = typeof m === 'string' ? (m.toLowerCase() as MergeMethod) : undefined;
+  return { on: true, ...(method && MERGE_METHODS.includes(method) ? { method } : {}) };
+}
+
+/** `opts.autoMerge`: `autoMergeRequest` was asked for, so its absence means off (else auto-merge stays unknown). */
+export function parsePrView(json: string, opts: { autoMerge?: boolean } = {}): PrInfo | undefined {
   try {
     const v = JSON.parse(json) as {
       state?: string;
@@ -171,6 +377,7 @@ export function parsePrView(json: string): PrInfo | undefined {
       mergeable?: unknown;
       headRefOid?: unknown;
       baseRefName?: unknown;
+      autoMergeRequest?: unknown;
     };
     if (!v.state) return undefined;
     const state = v.isDraft && v.state === 'OPEN' ? 'draft' : v.state.toLowerCase();
@@ -188,6 +395,7 @@ export function parsePrView(json: string): PrInfo | undefined {
       ...(mergeable ? { mergeable } : {}),
       ...(headSha ? { headSha } : {}),
       ...(baseBranch ? { baseBranch } : {}),
+      ...(opts.autoMerge || 'autoMergeRequest' in v ? { autoMerge: parseAutoMerge(v.autoMergeRequest) } : {}),
     };
   } catch {
     return undefined;
