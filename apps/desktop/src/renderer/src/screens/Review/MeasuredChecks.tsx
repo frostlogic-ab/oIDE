@@ -1,0 +1,263 @@
+import { useEffect, useState } from 'react';
+import type { AgentSummary, ChecksRun, ChecksRunCheck } from '@oide/protocol';
+import { Button, Icon, Spinner } from '@oide/ui';
+import { invokeOr, ipcErrorMessage, oide } from '../../lib/bridge';
+import { navigate } from '../../stores/router';
+import { toast } from '../../stores/ui';
+import { agentWorking, checkFinished, formatDuration, hasOwnWorktree, runActive } from './checks';
+import { ChecksAcceptBanner, useProjectChecks } from './ProjectChecks';
+
+const SECTION_LABEL = 'text-[11px] font-semibold tracking-[0.08em] uppercase text-ink-3';
+const NOTE = 'text-[12.5px] text-ink-3 leading-[1.45]';
+const LINK = 'bg-transparent border-0 p-0 text-link hover:text-link-hover hover:underline cursor-pointer text-[12.5px]';
+
+/**
+ * Review › "Checks oIDE ran" (ADR 0033): the project's own check commands, run by oIDE on this agent's
+ * worktree (on submit, or with Run checks). One row per check with its result and duration, its
+ * output on demand (plain text), Run / Run again / Cancel, a note when the worktree changed since,
+ * and the accept banner when the project's list is not accepted on this computer.
+ */
+export function MeasuredChecks({ agent }: { agent: AgentSummary }) {
+  const run = agent.checksRun;
+  const own = hasOwnWorktree(agent);
+  const { info, reload } = useProjectChecks(own ? agent.projectId : undefined);
+  const changed = useChangedSinceRun(agent, run);
+  const [busy, setBusy] = useState<'run' | 'cancel' | null>(null);
+
+  if (agent.artifactId) return null;
+
+  const heading = <h2 className={`m-0 ${SECTION_LABEL}`}>Checks oIDE ran</h2>;
+  if (!own)
+    return (
+      <div className="flex flex-col gap-2">
+        {heading}
+        <span className={NOTE}>oIDE runs the project's checks in agent worktrees only; this agent works in the project folder.</span>
+      </div>
+    );
+
+  const active = runActive(run);
+  const working = agentWorking(agent);
+  const declared = info?.trusted ? info.checks.length : 0;
+  const ready = Boolean(info?.trusted && info.accepted && declared > 0);
+  const reason = working ? `${agent.title} is still working. Run the checks once it stops or submits for review.` : undefined;
+
+  const start = async () => {
+    setBusy('run');
+    try {
+      await oide.invoke('checks.run', { agentId: agent.id });
+    } catch (err) {
+      toast(`Couldn't run the checks: ${ipcErrorMessage(err)}`, 'error');
+      void reload();
+    } finally {
+      setBusy(null);
+    }
+  };
+  const cancel = async () => {
+    setBusy('cancel');
+    try {
+      await oide.invoke('checks.cancel', { agentId: agent.id });
+    } catch (err) {
+      toast(`Couldn't cancel the checks: ${ipcErrorMessage(err)}`, 'error');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <div className="flex flex-col gap-2">
+      {heading}
+      {info && !info.trusted && (
+        <span className={NOTE}>
+          Checks never run in untrusted projects. Trust this project in{' '}
+          <button type="button" className={LINK} onClick={() => navigate('settings', { section: 'projects' })}>
+            Settings › Projects
+          </button>{' '}
+          to run them.
+        </span>
+      )}
+      {info?.trusted && declared === 0 && !run && (
+        <span className={NOTE}>
+          No checks declared for this project.{' '}
+          <button type="button" className={LINK} onClick={() => navigate('settings', { section: 'projects' })}>
+            Add checks in Settings › Projects
+          </button>
+        </span>
+      )}
+      {info && info.errors.length > 0 && (
+        <ul className="list-none m-0 p-0 flex flex-col gap-0.5 text-[12px] text-warn">
+          {info.errors.map((e, i) => (
+            <li key={i}>
+              <span className="font-mono">.oide/checks.json</span>: {e}
+            </li>
+          ))}
+        </ul>
+      )}
+      {info && <ChecksAcceptBanner projectId={agent.projectId} info={info} onAccepted={reload} />}
+
+      {run && (
+        <>
+          {run.state === 'queued' && <span className={NOTE}>Waiting for a free slot (oIDE runs checks for at most 2 agents at once).</span>}
+          {run.state === 'cancelled' && <span className={NOTE}>This run was cancelled.</span>}
+          <ul className="list-none m-0 p-0 flex flex-col gap-2" aria-label="Checks oIDE ran">
+            {run.checks.map((c) => (
+              <RunRow key={`${run.startedAt}-${c.id}`} agentId={agent.id} check={c} />
+            ))}
+          </ul>
+          {changed && !active && (
+            <span className="flex items-start gap-1.5 text-[12px] text-warn leading-[1.45]">
+              <Icon name="info" size={14} className="mt-px shrink-0" />
+              Changed since these checks ran. Run them again to check the current work.
+            </span>
+          )}
+        </>
+      )}
+
+      {active ? (
+        <Button variant="danger" size={28} className="self-start" icon="stop" loading={busy === 'cancel'} onClick={() => void cancel()}>
+          Cancel
+        </Button>
+      ) : (
+        ready && (
+          <>
+            <Button
+              variant="secondary"
+              size={28}
+              className="self-start"
+              icon={run ? 'refresh' : 'play'}
+              loading={busy === 'run'}
+              disabled={working}
+              {...(reason ? { 'aria-describedby': `checks-run-reason-${agent.id}` } : {})}
+              onClick={() => void start()}
+            >
+              {run ? 'Run again' : 'Run checks'}
+            </Button>
+            {reason && (
+              <span id={`checks-run-reason-${agent.id}`} className="text-[11.5px] text-ink-3 leading-[1.45]">
+                {reason}
+              </span>
+            )}
+          </>
+        )
+      )}
+    </div>
+  );
+}
+
+/**
+ * Whether the worktree changed since the last finished run (`checks.changed`): asked when a finished
+ * run shows, and again when the diff or the run changes.
+ */
+function useChangedSinceRun(agent: AgentSummary, run: ChecksRun | undefined): boolean {
+  // Keyed by the run it answers for: a newer run never shows the previous run's answer.
+  const [changed, setChanged] = useState<{ run: string; changed: boolean } | null>(null);
+  const finished = run && !runActive(run) ? `${agent.id}:${run.startedAt}:${run.finishedAt ?? ''}:${run.state}` : '';
+  const diffKey = agent.diff ? `${agent.diff.files}:${agent.diff.additions}:${agent.diff.deletions}` : '';
+  useEffect(() => {
+    if (!finished) return;
+    let live = true;
+    invokeOr('checks.changed', { agentId: agent.id }, { changed: false }).then(
+      (r) => live && setChanged({ run: finished, changed: r.changed }),
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+  }, [agent.id, finished, diffKey]);
+  return Boolean(finished) && changed?.run === finished && changed.changed;
+}
+
+const STATUS: Record<ChecksRunCheck['status'], { label: string; className: string }> = {
+  pending: { label: 'Waiting', className: 'text-ink-3' },
+  running: { label: 'Running', className: 'text-ink-2' },
+  passed: { label: 'Passed', className: 'text-ink' },
+  failed: { label: 'Failed', className: 'text-bad' },
+  'timed-out': { label: 'Timed out', className: 'text-bad' },
+  cancelled: { label: 'Cancelled', className: 'text-ink-3' },
+};
+
+function StatusIcon({ status }: { status: ChecksRunCheck['status'] }) {
+  const label = STATUS[status].label;
+  switch (status) {
+    case 'passed':
+      return <Icon name="check" size={16} className="text-ok shrink-0" title={label} />;
+    case 'failed':
+      return <Icon name="close" size={16} className="shrink-0" title={label} />;
+    case 'timed-out':
+      return <Icon name="alert-circle" size={16} className="shrink-0" title={label} />;
+    case 'running':
+      return <Spinner size={14} label={label} className="w-4 justify-center shrink-0" />;
+    case 'cancelled':
+      return <Icon name="stop" size={16} className="shrink-0" title={label} />;
+    case 'pending':
+      return <Icon name="more" size={16} className="shrink-0" title={label} />;
+  }
+}
+
+/** One check of the run: icon, name, result detail and duration; View output for finished ones. */
+function RunRow({ agentId, check: c }: { agentId: string; check: ChecksRunCheck }) {
+  const [output, setOutput] = useState<{ state: 'loading' } | { state: 'error'; message: string } | { state: 'ok'; text: string; truncated: boolean } | null>(null);
+  const finished = checkFinished(c);
+  const detail = [
+    c.status === 'pending' ? 'waiting' : c.status === 'running' ? 'running…' : c.status === 'timed-out' ? 'timed out' : c.status === 'cancelled' ? 'cancelled' : undefined,
+    c.status === 'failed' && c.exitCode !== undefined ? `exit code ${c.exitCode}` : undefined,
+    c.durationMs !== undefined && c.status !== 'running' && c.status !== 'pending' ? formatDuration(c.durationMs) : undefined,
+  ].filter(Boolean);
+  const outputId = `check-output-${agentId}-${c.id}`;
+
+  const toggle = async () => {
+    if (output) {
+      setOutput(null);
+      return;
+    }
+    setOutput({ state: 'loading' });
+    try {
+      const r = await oide.invoke('checks.output', { agentId, checkId: c.id });
+      setOutput({ state: 'ok', text: r.text, truncated: r.truncated });
+    } catch (err) {
+      setOutput({ state: 'error', message: ipcErrorMessage(err) });
+    }
+  };
+
+  return (
+    <li className="flex flex-col gap-1.5 min-w-0">
+      <div className={`flex gap-2 items-center min-w-0 ${STATUS[c.status].className}`}>
+        <StatusIcon status={c.status} />
+        <span className="min-w-0 truncate" title={c.name}>
+          {c.name}
+        </span>
+        {detail.length > 0 && <span className="text-ink-3 text-[12px] whitespace-nowrap">· {detail.join(' · ')}</span>}
+        {finished && (
+          <button
+            type="button"
+            className="ml-auto shrink-0 bg-transparent border-0 p-0 text-link hover:text-link-hover hover:underline text-[12px] cursor-pointer"
+            aria-expanded={output !== null}
+            aria-controls={outputId}
+            aria-label={`${output ? 'Hide' : 'View'} output of ${c.name}`}
+            onClick={() => void toggle()}
+          >
+            {output ? 'Hide output' : 'View output'}
+          </button>
+        )}
+      </div>
+      {output && (
+        <div id={outputId} className="flex flex-col gap-1">
+          {output.state === 'loading' && <span className="text-[12px] text-ink-3">Loading the output…</span>}
+          {output.state === 'error' && <span className="text-[12px] text-bad">Couldn't load the output: {output.message}</span>}
+          {output.state === 'ok' && (
+            <>
+              {output.truncated && <span className="text-[11.5px] text-ink-3">Showing the last 64 KB</span>}
+              {/* Plain text only: the output is whatever the command printed, never HTML or markdown. */}
+              <pre
+                tabIndex={0}
+                aria-label={`Output of ${c.name}`}
+                className="m-0 p-2.5 rounded-md bg-chrome border border-line-2 font-mono text-[11.5px] leading-[1.5] text-ink-2 whitespace-pre-wrap break-all max-h-[320px] overflow-auto"
+              >
+                {output.text || '(no output)'}
+              </pre>
+            </>
+          )}
+        </div>
+      )}
+    </li>
+  );
+}

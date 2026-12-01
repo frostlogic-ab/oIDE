@@ -16,7 +16,7 @@ Design: [../raw/design/Review.dc.html](../raw/design/Review.dc.html). Route `rev
 - Right (`SummaryPanel.tsx`): status, title, `worktree <short branch> → <base>`, Agent's summary
   and Checks the agent ran (from `AgentSummary.review`, the `submit_for_review` payload), Your
   feedback list (click → jump to file/line), Send feedback to agent, Open pull request, Merge
-  worktree into main locally.
+  worktree into main locally. Under the agent's checks sits **Checks oIDE ran** (below).
 
 ## Unified diff (`diff.ts`, `UnifiedDiff.tsx`)
 
@@ -128,6 +128,28 @@ fails, both sides are rebuilt from the hunks with blank padding so line numbers 
   disabled and the note says to archive once it stops. Archived sessions can be unarchived from
   Wall › Archived.
 
+## Checks oIDE ran
+
+The summary panel block under "Checks the agent ran" (the agent's claim) shows what oIDE measured
+([verification](verification.md), [ADR 0033](../../adr/0033-measured-checks-from-the-projects-checkout-accepted-by-a-person.md)). Data: `AgentSummary.checksRun`, `checks.forProject`, `checks.changed`.
+
+- A row per check: name, status (pending, running, passed, failed with the exit code, timed out,
+  cancelled) and duration. **View output** opens a mono panel with the last 64 KB, as plain text
+  (`checks.output`, read on demand, never HTML or a link).
+- **Run checks** (nothing ran yet) / **Run again** (`checks.run`), **Cancel** while queued or running
+  (`checks.cancel`). Refused with the reason while the agent is working, or for an agent in the
+  project folder.
+- **Changed since these checks ran** when the worktree's fingerprint differs from the one recorded
+  after the run (`checks.changed`; [git-worktrees](git-worktrees.md#worktree-fingerprint)).
+- The accept banner "This project's checks changed" lists the commands with **Accept**
+  (`checks.accept`); nothing runs until it is accepted. Untrusted project: a line says checks need a
+  trusted project, linking to Settings. No checks declared: a line linking to Settings › Projects ›
+  Checks.
+- The Wall tile's review line reads "oIDE checks: 3 of 3 passed", "1 of 3 failed" or "running…"
+  ([screen-wall](screen-wall.md)).
+- A run starts on its own when the agent submits (Settings › Agents switch, on by default). No fix
+  loop yet: nothing is sent back to the agent.
+
 ## Merge conflicts
 
 "If there's a conflict, send it back to the agent to solve, then I click Merge again" (2026-11-25).
@@ -191,6 +213,28 @@ fails, both sides are rebuilt from the hunks with blank padding so line numbers 
 - The send button in the summary reads "Send N comments to agent" and is enabled only while comments
   are pending. After a send with nothing pending it is disabled and a polite live region says
   "Feedback sent · agent is revising"; a new comment brings the button back.
+
+## Request a review
+
+[ADR 0034](../../adr/0034-reviewer-agents.md), [verification](verification.md). The summary panel offers
+**Request a review**: an independent, read-only reviewer agent reads this agent's branch and hands back a
+verdict. The renderer asks `review.reviewerState { agentId }` and shows:
+
+- The button, disabled with the reason as its tooltip and a line under it when the review cannot start
+  (the agent is still working, runs in the project folder, is on Antigravity, its project is untrusted,
+  it has no changes, or a review already runs). `review.requestReview { agentId }` commits the agent's
+  pending files first, then starts the reviewer.
+- While it runs, "Reviewing…" with a link to the reviewer in [Focus](screen-focus.md); the reviewer also
+  has a tile on the Wall ([screen-wall](screen-wall.md#reviewer-agents)).
+- The verdict (`AgentSummary.reviewVerdict`): Pass or Fail, the summary, the findings by severity
+  (blocker, major, minor), and "Changed since this review" when `changedSinceReview` is true (the
+  branch or its uncommitted files moved since the reviewer read them).
+- The findings also appear in the diff as review comments by the reviewer with their severity
+  (`ReviewComment.author = 'reviewer'`); `review.commentsChanged` reloads them. They are unsent like
+  your own, and Send feedback gives them to the agent with the prefix "Reviewer (<severity>): ". A finding
+  on a file outside the diff is in the verdict summary instead.
+
+A verdict never merges, pushes or blocks anything: Merge locally and Open pull request work as before.
 
 ## Keys
 

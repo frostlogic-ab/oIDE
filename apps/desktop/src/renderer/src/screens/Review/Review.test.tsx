@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { FileDiff } from '@oide/protocol';
 import { setupMockApp } from '../SourceControl/testing';
@@ -60,7 +60,7 @@ describe('UnifiedDiff', () => {
   });
 
   it('a comment on a removed line sits under that removed line, not under the new line with the same number', () => {
-    const at = (id: string, line: number, side: 'old' | 'new', body: string) => ({ id, agentId: 'a', path: 'src/x.ts', line, side, body, sent: false, createdAt: 1 });
+    const at = (id: string, line: number, side: 'old' | 'new', body: string) => ({ id, agentId: 'a', path: 'src/x.ts', line, side, body, sent: false, createdAt: 1, author: 'user' as const });
     const { container } = render(
       <UnifiedDiff
         file={FILE}
@@ -76,6 +76,18 @@ describe('UnifiedDiff', () => {
     expect(within(delRow).getByRole('note', { name: 'Your comment on removed line 2' }).textContent).toContain('Keep b');
     expect(within(addRow).getByRole('note', { name: 'Your comment on line 2' }).textContent).toContain('Why B?');
     expect(within(delRow).queryByText('Why B?')).toBeNull();
+  });
+
+  it('a reviewer comment is labelled "Reviewer" with its severity, and can be deleted', () => {
+    const del = vi.fn();
+    const c = { id: 'rv1', agentId: 'a', path: 'src/x.ts', line: 3, side: 'new' as const, body: 'Handle the empty case', sent: false, createdAt: 1, author: 'reviewer' as const, severity: 'blocker' as const };
+    render(<UnifiedDiff file={FILE} comments={[c]} composer={null} onOpenComposer={() => {}} onCancelComposer={() => {}} onAddComment={() => {}} onDeleteComment={del} />);
+    const note = screen.getByRole('note', { name: 'Reviewer comment on line 3' });
+    expect(within(note).getByText('Reviewer')).toBeTruthy();
+    expect(within(note).getByText('blocker')).toBeTruthy();
+    expect(note.textContent).toContain('Handle the empty case');
+    fireEvent.click(within(note).getByRole('button', { name: 'Delete comment' }));
+    expect(del).toHaveBeenCalledWith('rv1');
   });
 
   it('clicking a line opens the composer for that line', () => {
@@ -160,6 +172,25 @@ describe('Review screen', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Add to feedback' }));
     await waitFor(() => expect(invoke).toHaveBeenCalledWith('review.addComment', expect.objectContaining({ line, side: 'old', body: 'Keep this' })));
     expect(await screen.findByRole('note', { name: `Your comment on removed line ${line}` })).toBeTruthy();
+  });
+
+  it('refetches the comments when main stores a the reviewer findings', async () => {
+    const { bridge, invoke, real } = await setupMockApp({ screen: 'review', params: { agentId: 'a-webhook' } });
+    let reviewer = false;
+    invoke.mockImplementation(async (command, input) => {
+      const list = (await real(command, input as never)) as unknown;
+      if (command !== 'review.comments' || !reviewer) return list as never;
+      return [...(list as object[]), { id: 'rv1', agentId: 'a-webhook', path: 'src/webhooks/retry.ts', line: 12, side: 'new', body: 'Cap the delay', sent: false, createdAt: 2, author: 'reviewer', severity: 'major' }] as never;
+    });
+    render(<ReviewScreen />);
+    expect(await screen.findByRole('heading', { name: 'Your feedback · 1 comment' })).toBeTruthy();
+    reviewer = true;
+    act(() => bridge.emit('review.commentsChanged', { agentId: 'a-webhook' }));
+    expect(await screen.findByRole('heading', { name: 'Your feedback · 2 comments' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Send 2 comments to agent' })).toBeTruthy();
+    expect(await screen.findByRole('note', { name: 'Reviewer comment on line 12' })).toBeTruthy();
+    // another agent's comments are not fetched
+    act(() => bridge.emit('review.commentsChanged', { agentId: 'someone-else' }));
   });
 
   describe('comment drafts', () => {

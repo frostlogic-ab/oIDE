@@ -107,6 +107,7 @@ const FLAG_FEATURES = [
   'strict-mcp-config',
   'settings',
   'allow-dangerously-skip-permissions',
+  'tools',
 ];
 
 /** Parse `claude --help` into feature flags (`effort`, `mode:auto`, …). */

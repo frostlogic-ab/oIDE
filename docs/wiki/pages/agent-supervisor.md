@@ -255,3 +255,26 @@ then `start`; see [mcp-server](mcp-server.md)):
 
 Tests: `apps/desktop/src/main/services/agent-starter.test.ts`, `test/integration/agents-start-agents.test.ts`,
 `packages/mcp-server/src/server.test.ts` (agent tools), `packages/agent-core/src/args.test.ts`.
+
+## Reviewer agents
+
+[ADR 0034](../../adr/0034-reviewer-agents.md), [verification](verification.md). A spec with `reviewOf`
+(the builder's id; `AgentSummary.reviewOf` too) is a reviewer. Main's `ReviewerService` is the only
+caller of `AgentsService.spawn(spec, { reviewer: true })`; any other `reviewOf` is refused
+(`forbidden`), and the spawn also refuses a shape main does not fix (untrusted project, not a
+worktree from the builder's branch, a mode other than `default`, several attempts, an artifact,
+`startedBy`, techniques, extensions, a provider other than Claude Code).
+
+- `buildLaunch`: the system prompt is `reviewerContract` alone (no techniques, no oIDE contract);
+  `--tools Read,Grep,Glob,ToolSearch` when the CLI has `--tools`; allowed = `REVIEWER_TOOLS` +
+  `REVIEWER_OIDE_TOOLS` and nothing from the project or Settings; disallowed `REVIEWER_DISALLOWED_TOOLS`
+  + deny rules; `--setting-sources user --strict-mcp-config` always; the Bypass flag is never added; a
+  mode other than `default` throws `LaunchError` (also in `setMode`).
+- The supervisor gives a reviewer oIDE's MCP server only (no extra servers, extension tools or env, no
+  `startAgents`). In `onPermissionRequest` a reviewer's request is answered `deny` at once with
+  `REVIEWER_DENY` and a stderr line, never a prompt. `setReviewVerdict(agentId, verdict)` sets
+  `AgentSummary.reviewVerdict` on the builder (publishes only on a change).
+- `AgentsService`: no setup script for a reviewer; reviewers are not resumed after a restart
+  (`ReviewerService.recover` archives them); a reviewer's turn ending raises no notification (only its
+  errors do).
+- Tests: `packages/agent-core/src/args.test.ts`, `supervisor.test.ts`, `apps/desktop/src/main/services/reviewer.test.ts`.

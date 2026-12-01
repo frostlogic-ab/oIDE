@@ -8,6 +8,7 @@ import {
   BUILTIN_PRESETS,
   BUILTIN_TECHNIQUES,
   KvRepo,
+  OIDE_FILES,
   SettingsService,
   deepMerge,
   defaultSettings,
@@ -221,6 +222,64 @@ describe('.oide files', () => {
     expect(all.errors.join('\n')).toMatch(/permissions.json: allow.0/);
     expect(all.errors.join('\n')).toMatch(/extensions.json: invalid JSON/);
     expect(all.errors.join('\n')).toMatch(/config.json: unsupported version 2/);
+  });
+
+  it('reads checks.json: defaults when missing, errors when invalid, round-trips, refuses version 2', async () => {
+    const repo = tempDir();
+    expect(OIDE_FILES.checks.file).toBe('checks.json');
+    expect(await readOideFile(repo, 'checks')).toEqual({ value: { version: 1, checks: [] }, exists: false, errors: [] });
+
+    const checks = [
+      { id: 'lint', name: 'Lint', command: 'pnpm lint', timeoutSec: 120 },
+      { id: 'test', name: 'Tests', command: 'pnpm test', timeoutSec: 900 },
+    ];
+    await writeOideFile(repo, 'checks', { checks });
+    const text = readFileSync(join(repo, '.oide', 'checks.json'), 'utf8');
+    expect(JSON.parse(text)).toEqual({ version: 1, checks });
+    expect(await readOideFile(repo, 'checks')).toEqual({ value: { version: 1, checks }, exists: true, errors: [] });
+    // A check without a timeout gets the default when read.
+    writeFileSync(join(repo, '.oide', 'checks.json'), JSON.stringify({ version: 1, checks: [{ id: 'a', name: 'A', command: 'true' }] }));
+    expect((await readOideFile(repo, 'checks')).value.checks[0]?.timeoutSec).toBe(900);
+
+    writeFileSync(join(repo, '.oide', 'checks.json'), JSON.stringify({ version: 1, checks: [{ id: 'a b', name: 'A', command: 'true' }] }));
+    const bad = await readOideFile(repo, 'checks');
+    expect(bad.value).toEqual({ version: 1, checks: [] });
+    expect(bad.errors.join('\n')).toMatch(/checks.json: checks.0.id/);
+
+    writeFileSync(join(repo, '.oide', 'checks.json'), JSON.stringify({ version: 1, checks: [{ id: 'a', name: 'A', command: 'x' }, { id: 'a', name: 'B', command: 'y' }] }));
+    expect((await readOideFile(repo, 'checks')).errors.join('\n')).toMatch(/checks.json: .*unique/);
+
+    writeFileSync(join(repo, '.oide', 'checks.json'), '{ nope');
+    expect((await readOideFile(repo, 'checks')).errors.join('\n')).toMatch(/checks.json: invalid JSON/);
+
+    writeFileSync(join(repo, '.oide', 'checks.json'), JSON.stringify({ version: 2, checks }));
+    const v2 = await readOideFile(repo, 'checks');
+    expect(v2.value).toEqual({ version: 1, checks: [] });
+    expect(v2.errors.join('\n')).toMatch(/checks.json: unsupported version 2/);
+
+    await expect(writeOideFile(repo, 'checks', { checks: [{ id: 'x', name: 'X', command: 'a\nb' }] })).rejects.toThrow();
+  });
+
+  it('readAllOideFiles includes checks and their errors', async () => {
+    const repo = tempDir();
+    expect((await readAllOideFiles(repo)).checks).toEqual({ version: 1, checks: [] });
+    await writeOideFile(repo, 'checks', { checks: [{ id: 'lint', name: 'Lint', command: 'pnpm lint' }] });
+    const all = await readAllOideFiles(repo);
+    expect(all.checks.checks.map((c) => c.id)).toEqual(['lint']);
+    expect(all.errors).toEqual([]);
+    writeFileSync(join(repo, '.oide', 'checks.json'), '{ "checks": "no" }');
+    const broken = await readAllOideFiles(repo);
+    expect(broken.checks.checks).toEqual([]);
+    expect(broken.errors.join('\n')).toMatch(/checks.json/);
+  });
+
+  it('forProject returns the checks for trusted projects only', async () => {
+    const repo = tempDir();
+    const svc = new SettingsService({ db: openDatabase(':memory:') });
+    expect((await svc.forProject(repo, { trusted: true })).checks).toEqual([]);
+    await writeOideFile(repo, 'checks', { checks: [{ id: 'test', name: 'Tests', command: 'pnpm test' }] });
+    expect((await svc.forProject(repo, { trusted: true })).checks).toEqual([{ id: 'test', name: 'Tests', command: 'pnpm test', timeoutSec: 900 }]);
+    expect((await svc.forProject(repo, { trusted: false })).checks).toEqual([]);
   });
 
   it('writes with version, keeps an existing $schema, validates input', async () => {

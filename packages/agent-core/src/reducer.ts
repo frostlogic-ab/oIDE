@@ -170,6 +170,8 @@ export interface NewSummaryInput {
   workIn?: WorkIn;
   artifactId?: string;
   startedBy?: string;
+  /** A reviewer: the builder agent it reviews (ADR 0034). */
+  reviewOf?: string;
   effort?: Effort;
   now?: number;
 }
@@ -189,6 +191,7 @@ export function createSummary(input: NewSummaryInput): AgentSummary {
     ...(input.workIn ? { workIn: input.workIn } : {}),
     ...(input.artifactId ? { artifactId: input.artifactId } : {}),
     ...(input.startedBy ? { startedBy: input.startedBy } : {}),
+    ...(input.reviewOf ? { reviewOf: input.reviewOf } : {}),
     ...(input.effort ? { effort: input.effort } : {}),
     activity: [],
     contextUsed: 0,

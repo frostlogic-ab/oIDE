@@ -290,7 +290,8 @@ export function tileBodyKind(a: AgentSummary): TileBodyKind {
   if (a.interrupted && a.status === 'stopped') return 'interrupted-run';
   if (a.status === 'has-question') return 'question';
   // An artifact agent's finished turn: its changes are versions of the artifact (no branch, diff or PR).
-  if (a.status === 'ready-for-review') return a.artifactId ? 'artifact-review' : 'review';
+  // A reviewer (ADR 0034) has nothing to review, merge or open a pull request for: it reports to its builder.
+  if (a.status === 'ready-for-review') return a.artifactId ? 'artifact-review' : a.reviewOf ? 'activity' : 'review';
   if (a.status === 'queued') return 'queued';
   if (a.status === 'rate-limited') return 'rate-limited';
   if (a.status === 'error') return 'error';

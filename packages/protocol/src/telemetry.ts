@@ -248,6 +248,7 @@ export const TELEMETRY_SETTING_KEYS = [
   'agents.fetchIntervalMinutes',
   'agents.autoFixPrs',
   'agents.agentsCanStartAgents',
+  'agents.verification.checks',
   'permissions.defaults',
   'ui.accent',
   'ui.crashReports',
@@ -271,7 +272,7 @@ export function settingKeysOf(patch: unknown): TelemetrySettingKey[] {
       out.add(hit);
       return;
     }
-    if (depth >= 2 || !v || typeof v !== 'object' || Array.isArray(v)) return;
+    if (depth >= 3 || !v || typeof v !== 'object' || Array.isArray(v)) return;
     for (const k of Object.keys(v as Record<string, unknown>))
       walk((v as Record<string, unknown>)[k], path ? `${path}.${k}` : k, depth + 1);
   };
@@ -591,6 +592,16 @@ export const TELEMETRY_EVENTS = {
       attempt: CountBucket,
     }),
   }),
+  checks_run: def({
+    from: 'main',
+    question:
+      "How often does oIDE run a project's own checks on an agent's work (on submit or by hand), how many checks do projects declare, and how often do they pass, fail, time out or get cancelled?",
+    props: z.object({
+      trigger: z.enum(['submit', 'manual']),
+      outcome: z.enum(['passed', 'failed', 'timed_out', 'cancelled']),
+      checks: CountBucket,
+    }),
+  }),
   pr_checks_opened: def({
     from: 'main',
     question: "Do people open a pull request's CI checks from the tile's CI indicator?",
@@ -775,6 +786,16 @@ export const TELEMETRY_EVENTS = {
       outcome: z.enum(['ready', 'failed', 'cancelled', 'agent_stopped']),
       kind: ArtifactKind,
       files: CountBucket,
+    }),
+  }),
+  review_agent_run: def({
+    from: 'main',
+    question:
+      'Do independent reviewer agents (ADR 0034) end with a verdict: how often do reviews pass, fail, end without a verdict, get cancelled or fail to run, what starts them, and how many findings do they report?',
+    props: z.object({
+      trigger: z.enum(['manual', 'gate']),
+      outcome: z.enum(['pass', 'fail', 'no_verdict', 'cancelled', 'error']),
+      findings: CountBucket,
     }),
   }),
   artifact_thumbnail_rendered: def({
