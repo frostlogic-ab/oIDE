@@ -6,7 +6,9 @@
  */
 import { useEffect } from 'react';
 import { autopilotHoldText, resolveRoles, type AutopilotBoardStatus, type ArtifactMeta, type KanbanBoard } from '@oide/protocol';
-import { Toggle } from '@oide/ui';
+import { Toggle, Tooltip } from '@oide/ui';
+import { TIP_TRIGGER, TipLines } from '../../../components/TipLines';
+import { AUTOPILOT_HOLD_TIPS } from '../../../lib/badgeTips';
 import { ipcErrorMessage } from '../../../lib/bridge';
 import { plural } from '../../../lib/format';
 import { useAutopilot } from '../../../stores/autopilot';
@@ -30,10 +32,27 @@ export function autopilotLine(status: AutopilotBoardStatus, board: KanbanBoard, 
   return `Holding: ${autopilotHoldText(reason, opts)}`;
 }
 
+/**
+ * The state line's tooltip: the whole line (it truncates), then, while Autopilot holds, why and the
+ * number behind it ("Plan usage 84%, ceiling 80%.").
+ */
+export function autopilotLineTip(
+  line: string,
+  status: AutopilotBoardStatus,
+  opts: { paused?: boolean; usageCeiling?: number; startsPerDay?: number; reviewWip?: number; maxRunning?: number } = {},
+): string[] {
+  const reason = opts.paused ? 'paused' : status.holding;
+  if (!reason) return [line];
+  const { usageCeiling, startsPerDay, reviewWip, maxRunning } = opts;
+  return [line, ...AUTOPILOT_HOLD_TIPS[reason]({ usageCeiling, startsPerDay, reviewWip, maxRunning, usage: status.usage, startsToday: status.startsToday })];
+}
+
 export function AutopilotBar({ meta, board }: { meta: ArtifactMeta; board: KanbanBoard | null }) {
   const status = useAutopilot((s) => s.boards[meta.id]);
   const paused = useAutopilot((s) => s.paused);
-  const ceiling = useSettings((s) => s.settings?.agents.autopilot?.usageCeiling);
+  const limits = useSettings((s) => s.settings?.agents.autopilot);
+  const maxRunning = useSettings((s) => s.settings?.agents.maxRunning);
+  const ceiling = limits?.usageCeiling;
   useEffect(() => {
     void useAutopilot.getState().refresh(meta.id);
   }, [meta.id]);
@@ -57,10 +76,20 @@ export function AutopilotBar({ meta, board }: { meta: ArtifactMeta; board: Kanba
         label={<span className="text-[12.5px] text-ink-2">Autopilot</span>}
         title={why ?? (enabled ? 'Autopilot starts agents for cards you approve into the queue. Click to switch it off.' : 'Start agents for cards you approve into the queue, on their own')}
       />
-      {line && (
-        <span role="status" className="text-[12px] text-ink-3 truncate max-w-[340px]" title={line}>
-          {line}
-        </span>
+      {line && status && (
+        <Tooltip
+          content={
+            <TipLines
+              lines={autopilotLineTip(line, status, { paused, usageCeiling: ceiling, startsPerDay: limits?.startsPerDay, reviewWip: limits?.reviewWip, maxRunning })}
+            />
+          }
+          placement="bottom-start"
+          portal
+        >
+          <span role="status" tabIndex={0} className={`${TIP_TRIGGER} text-[12px] text-ink-3 truncate max-w-[340px] rounded-sm`} data-testid="autopilot-line">
+            {line}
+          </span>
+        </Tooltip>
       )}
     </div>
   );

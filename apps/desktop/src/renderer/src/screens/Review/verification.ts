@@ -13,26 +13,26 @@ export function roundText(v: Pick<AgentVerification, 'round' | 'maxRounds'>): st
 export interface VerificationBadge {
   label: string;
   tone: BadgeTone;
-  /** Tooltip: the round, and the reason when there is one. */
-  title: string;
 }
 
-/** The Wall badge: Checking, In review, Fixing checks / Fixing review findings, Verified, Gate failed. */
+/**
+ * The Wall badge: Checking, In review, Fixing checks / Fixing review findings, Verified, Gate failed.
+ * Its tooltip (round, reason, what the state means) is `gateTip` in lib/badgeTips.ts.
+ */
 export function verificationBadge(v: AgentVerification): VerificationBadge {
-  const title = [roundText(v), v.reason].filter(Boolean).join('. ');
   switch (v.state) {
     case 'checking':
-      return { label: 'Checking', tone: 'review', title };
+      return { label: 'Checking', tone: 'review' };
     case 'reviewing':
-      return { label: 'In review', tone: 'review', title };
+      return { label: 'In review', tone: 'review' };
     case 'fixing':
-      return { label: v.fixing === 'review' ? 'Fixing review findings' : 'Fixing checks', tone: 'warn', title };
+      return { label: v.fixing === 'review' ? 'Fixing review findings' : 'Fixing checks', tone: 'warn' };
     case 'verified':
-      return { label: 'Verified', tone: 'ok', title };
+      return { label: 'Verified', tone: 'ok' };
     case 'failed':
-      return { label: 'Gate failed', tone: 'warn', title };
+      return { label: 'Gate failed', tone: 'warn' };
     case 'needs-person':
-      return { label: 'Checked, needs a person', tone: 'warn', title };
+      return { label: 'Checked, needs a person', tone: 'warn' };
   }
 }
 

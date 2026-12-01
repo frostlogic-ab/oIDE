@@ -14,6 +14,7 @@ import { useSettings } from '../../stores/settings';
 import { resetTips } from '../../stores/tips';
 import WallScreen from './index';
 import { useWall } from './wallState';
+import { GATE_TIPS, REVIEWER_TIP } from '../../lib/badgeTips';
 import { useGit } from '../SourceControl/gitStore';
 import { trackWallSearch } from '../../lib/telemetry';
 
@@ -63,6 +64,10 @@ afterEach(() => {
   cleanup();
   detach();
 });
+
+
+/** A badge's tooltip text: its accessible description (the kit's `Tooltip`). */
+const tipOf = (el: Element) => document.getElementById(el.getAttribute('aria-describedby') ?? '')?.textContent;
 
 describe('Wall tiles', () => {
   it('an artifact agent that finished its turn is ready for review, opens its artifact and commits a repo artifact', async () => {
@@ -219,7 +224,8 @@ describe('Wall tile: paths that always need a person', () => {
     flag('a-webhook');
     render(<WallScreen />);
     const badge = within(tile('a-webhook')).getByText('Needs a person');
-    expect(badge.closest('[title]')?.getAttribute('title')).toBe("2 changed files always need a person's review");
+    expect(tipOf(badge)).toBe(`2 changed files always need a person's review. ${GATE_TIPS['needs-person'].body}`);
+    expect(badge.hasAttribute('title')).toBe(false);
     expect(within(tile('a-webhook')).queryByText(/verified/i)).toBeNull();
     expect(screen.getByRole('button', { name: 'Needs you · 3' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Needs you · 3' }));
@@ -247,7 +253,7 @@ describe('Wall tile: paths that always need a person', () => {
   it('uses the singular tooltip for one file', () => {
     flag('a-webhook', { needsPerson: { count: 1, sample: [{ path: '', pattern: 'unusual path', source: 'unreadable' }], submittedAt: 1 } });
     render(<WallScreen />);
-    expect(within(tile('a-webhook')).getByText('Needs a person').closest('[title]')?.getAttribute('title')).toBe("1 changed file always needs a person's review");
+    expect(tipOf(within(tile('a-webhook')).getByText('Needs a person'))).toMatch(/^1 changed file always needs a person's review\. /);
   });
 });
 
@@ -373,7 +379,9 @@ describe('Reviewer agents on the Wall', () => {
     addReviewer('ready-for-review');
     render(<WallScreen />);
     const t = tile('a-rev');
-    expect(within(t).getByTitle('A read-only Claude Code reviewer for Retry failed Stripe webhooks').textContent).toBe('Reviewer · Claude Code');
+    const reviewer = within(t).getByTestId('reviewer-badge');
+    expect(reviewer.textContent).toBe('Reviewer · Claude Code');
+    expect(tipOf(reviewer)).toBe(`A read-only Claude Code reviewer for Retry failed Stripe webhooks. ${REVIEWER_TIP}`);
     expect(within(t).getByText('Reviewing Retry failed Stripe webhooks')).toBeTruthy();
     expect(within(t).queryByRole('link', { name: 'Review diff' })).toBeNull();
     expect(within(t).queryByRole('button', { name: /pull request/i })).toBeNull();
@@ -445,8 +453,21 @@ describe('Verification gate on the Wall (ADR 0036)', () => {
     for (const [v, label, title, status] of cases) {
       act(() => setGate(v, status));
       expect(badge()?.textContent).toBe(label);
-      expect(badge()?.getAttribute('title')).toBe(title);
+      expect(tipOf(badge()!)).toBe(`${title}${title.endsWith('.') ? '' : '.'} ${GATE_TIPS[v.state].body}`);
+      expect(badge()!.hasAttribute('title')).toBe(false);
     }
+    // The badge is a tab stop: keyboard focus opens the same tooltip as hover.
+    const bubble = document.getElementById(badge()!.getAttribute('aria-describedby')!)!;
+    expect(bubble.getAttribute('role')).toBe('tooltip');
+    expect(bubble.className).toContain('hidden');
+    act(() => badge()!.focus());
+    expect(document.activeElement).toBe(badge());
+    expect(bubble.className).not.toContain('hidden');
+    act(() => badge()!.blur());
+    expect(bubble.className).toContain('hidden');
+    fireEvent.pointerEnter(badge()!.parentElement!);
+    expect(bubble.className).not.toContain('hidden');
+    fireEvent.pointerLeave(badge()!.parentElement!);
     // Verified is green, a failed gate amber (Badge tones).
     act(() => setGate(gate('verified', { checks: 'passed' })));
     expect(badge()!.className).toContain('text-ok');
@@ -694,7 +715,7 @@ describe('Verification gate tips on the Wall (ADR 0036)', () => {
     ['wall.verifying', gate('reviewing', { checks: 'passed', reviewer: 'running' }), 'oIDE is checking this work', 'ready-for-review', /then the reviewer/],
     ['wall.gate-fixing', gate('fixing', { round: 1, checks: 'failed', fixing: 'checks' }), 'Fixing what failed', 'running', /fixing them/],
     ['wall.verified', gate('verified', { checks: 'passed', fingerprint: 'fp', finishedAt: 2 }), 'Verified', 'ready-for-review', /evidence, not proof/],
-    ['wall.gate-failed', gate('failed', { round: 3, checks: 'failed', finishedAt: 2 }), 'Over to you', 'ready-for-review', /press N to jump/],
+    ['wall.gate-failed', gate('failed', { round: 3, checks: 'failed', finishedAt: 2 }), 'Over to you', 'ready-for-review', /Press N to jump/],
     ['wall.needs-person', gate('needs-person', { checks: 'passed', finishedAt: 2 }), 'Needs your review', 'ready-for-review', /always needing a person/],
   ];
   for (const [id, v, title, status, body] of cases) {
@@ -723,7 +744,7 @@ describe('Verification gate tips on the Wall (ADR 0036)', () => {
     setAgent({ verification: gate('failed', { round: 3, checks: 'failed', finishedAt: 2 }), status: 'ready-for-review' });
     render(<WallScreen />);
     const tip = await screen.findByRole('dialog', { name: 'Over to you' });
-    expect(tip.textContent).toMatch(/press G to jump/);
+    expect(tip.textContent).toMatch(/Press G to jump/);
   });
 
   it('shows none of them with the gate off, even on work that needs a person', async () => {

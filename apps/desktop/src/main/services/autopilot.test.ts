@@ -351,10 +351,12 @@ describe('AutopilotService (ADR 0039)', () => {
     h.usage[0]!.windows = [{ window: 'five_hour', status: 'allowed_warning', utilization: 0.85, seenAt: T0 }];
     await ready(h, 'First');
     expect(h.spawned).toHaveLength(0);
-    expect(await h.status()).toMatchObject({ holding: 'usage_ceiling', next: h.cardOf('First') });
+    // The number behind the hold, for the board's tooltip ("Plan usage 85%, ceiling 80%").
+    expect(await h.status()).toMatchObject({ holding: 'usage_ceiling', usage: 0.85, next: h.cardOf('First') });
     h.usage[0]!.windows = [{ window: 'five_hour', status: 'allowed', utilization: 0.5, seenAt: T0 }];
     await h.svc.evaluate();
     expect(h.spawned).toHaveLength(1);
+    expect((await h.status()).usage).toBeUndefined();
 
     const agy = harness({ provider: 'antigravity' });
     agy.usage[0]!.windows = [{ window: 'five_hour', status: 'allowed_warning', utilization: 0.95, seenAt: T0 }];

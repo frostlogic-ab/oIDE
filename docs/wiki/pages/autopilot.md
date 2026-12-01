@@ -88,8 +88,9 @@ start, that it runs only while oIDE is open. Declined: `forbidden`, still off.
 ## IPC
 
 - `autopilot.status { boardId? }` → `{ paused, boards: AutopilotBoardStatus[] }`: every board with it
-  on, plus `boardId` when given. Per board `{ boardId, enabled, next?, holding?, eligible, waiting,
-  unapproved, running, startsToday }`.
+  on, plus `boardId` when given. Per board `{ boardId, enabled, next?, holding?, usage?, eligible, waiting,
+  unapproved, running, startsToday }`. `usage` (0..1) is the account's tightest plan window, set only
+  with `holding: 'usage_ceiling'`, so the board can say "Plan usage 84%, ceiling 80%".
 - `autopilot.setEnabled { boardId, enabled }`, `autopilot.pause { paused }` → the same status.
 - Event `autopilot.changed` (the status, whenever it differs from the last one sent).
 
@@ -100,11 +101,14 @@ No MCP tool, extension API or file reaches these ([security](security.md#autopil
 - **Board header** (`Board/AutopilotBar.tsx`): an Autopilot switch (disabled without a project or a
   queue column) and a state line (`autopilotLine`): "Next: <card> · waiting for a free slot", "Next:
   <card> · starting", "Holding: plan usage above 80%", "3 cards are not approved by a person",
-  "Paused".
-- **Queue column**: a "Next" chip on the card that starts first (`BoardView`, `nextCardId`).
+  "Paused". The line is a tab stop with a `Tooltip` (`autopilotLineTip`): the whole line, then, while
+  Autopilot holds, why and its number ("Plan usage 84%, ceiling 80%.", "20 of 20 starts used today.",
+  "Max running 3") from `AUTOPILOT_HOLD_TIPS` in `lib/badgeTips.ts`.
+- **Queue column**: a "Next" chip on the card that starts first (`BoardView`, `nextCardId`), with a
+  keyboard-reachable tooltip.
 - **Status bar** (`StatusBar.tsx` › `AutopilotStatus`): "Autopilot · 2 running · 4 waiting" (Autopilot
   agents working; eligible cards) with Pause / Resume, only while a board has it on.
-- **Wall tile**: a "Started by Autopilot" badge; **Focus header**: "Started by Autopilot · <card title>".
+- **Wall tile**: a "Started by Autopilot" badge (tooltip: the card it was started for); **Focus header**: "Started by Autopilot · <card title>".
 - **Settings › Agents › Autopilot**: the usage ceiling (%), starts per board per day, the review limit
   ([screen-settings](screen-settings.md)).
 

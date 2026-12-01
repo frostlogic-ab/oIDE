@@ -1,0 +1,175 @@
+/**
+ * The words behind the Autopilot line's badges and chips: the Wall tile's verification, reviewer,
+ * verdict, Needs a person and Started by Autopilot badges, the board's Next, Blocked, Not approved and
+ * Changed since approved chips, and the Autopilot hold line. One place, so a badge's tooltip, the
+ * one-time tip (`OnceTip`) that teaches it and the wiki say the same thing.
+ *
+ * A tooltip is a list of lines: first the specifics of this badge (round, reason, file count, blockers,
+ * a number), then the fixed sentence. Pure: no React, no stores.
+ */
+import { AGENT_PROVIDER_LABELS, reviewedByLine, type AgentProvider, type AgentVerification, type AutopilotHoldReason, type ReviewVerdict } from '@oide/protocol';
+import { roundText } from '../screens/Review/verification';
+
+/** A one-time tip's title and the fixed sentence it shares with the badge's tooltip. */
+export interface TipText {
+  title: string;
+  body: string;
+}
+
+// ── Verification gate (ADR 0036) ─────────────────────────────────────────────
+
+export type GateState = AgentVerification['state'];
+
+/** Every gate state's fixed wording. `wall.verifying` teaches both `checking` and `reviewing`. */
+export const GATE_TIPS: Record<GateState, TipText> = {
+  checking: {
+    title: 'oIDE is checking this work',
+    body: "It runs the project's checks, then the reviewer if it's on, and sends failures back to the agent before you see it.",
+  },
+  reviewing: {
+    title: 'An independent reviewer reads it',
+    body: 'A read-only reviewer agent reads the change. What it finds goes back to the agent before you see it.',
+  },
+  fixing: {
+    title: 'Fixing what failed',
+    body: 'The agent got the failures from oIDE and is fixing them. After a few rounds it hands over to you.',
+  },
+  verified: {
+    title: 'Verified',
+    body: "Checks passed and the reviewer agreed. It's evidence, not proof: still read the change.",
+  },
+  failed: {
+    title: 'Over to you',
+    body: "The agent couldn't fix this on its own. It waits under Needs you.",
+  },
+  'needs-person': {
+    title: 'Needs your review',
+    body: "This change touches paths your project marks as always needing a person, so it can't be Verified on its own.",
+  },
+};
+
+/** The gate badge's tooltip: the round and the reason when there is one, then what the state means. */
+export function gateTip(v: Pick<AgentVerification, 'state' | 'round' | 'maxRounds' | 'reason'>): string[] {
+  const reason = v.reason?.trim();
+  return [`${roundText(v)}${reason ? `. ${reason}` : ''}${/[.!?]$/.test(reason ?? '') ? '' : '.'}`, GATE_TIPS[v.state].body];
+}
+
+// ── Reviewer agents and their verdict (ADR 0034) ─────────────────────────────
+
+export const REVIEWER_TIP = 'It reads the change read-only and gives one verdict, pass or fail. A verdict never merges anything.';
+
+/** A reviewer tile's badge: whose work it reviews, then what a reviewer does. */
+export function reviewerTip(provider: AgentProvider, builderTitle: string | undefined): string[] {
+  return [`A read-only ${AGENT_PROVIDER_LABELS[provider]} reviewer for ${builderTitle ?? 'another agent'}.`, REVIEWER_TIP];
+}
+
+export const VERDICT_TIPS: Record<ReviewVerdict['result'], string> = {
+  pass: "The reviewer found nothing that blocks it. It's an opinion, not proof: still read the change.",
+  fail: 'Open Review to read each finding.',
+};
+
+/** A builder tile's verdict badge: who reviewed it and its summary, then what the verdict means. */
+export function verdictTip(v: Pick<ReviewVerdict, 'result' | 'summary' | 'provider' | 'builderProvider' | 'fallbackReason'>): string[] {
+  const summary = v.summary.trim().slice(0, 200);
+  return [`${reviewedByLine(v)}.`, ...(summary ? [summary] : []), VERDICT_TIPS[v.result]];
+}
+
+// ── Paths that always need a person (ADR 0035) ───────────────────────────────
+
+/** "3 changed files always need a person's review.", then the gate's needs-person sentence. */
+export function needsPersonTip(files: number): string[] {
+  return [`${files} changed ${files === 1 ? 'file always needs' : 'files always need'} a person's review.`, GATE_TIPS['needs-person'].body];
+}
+
+// ── Autopilot (ADR 0039) ─────────────────────────────────────────────────────
+
+export const STARTED_BY_AUTOPILOT_TIP = 'Autopilot starts an agent for each card you approve into the board\'s queue, when the plan allows it.';
+
+export function startedByAutopilotTip(cardTitle: string): string[] {
+  return [`Started for the card ${cardTitle}, which you approved.`, STARTED_BY_AUTOPILOT_TIP];
+}
+
+export const NEXT_CHIP_TIP = 'Autopilot starts an agent for this card first, when there is room.';
+
+/** What a hold's tooltip may give as its number; each is optional (an older main sends fewer). */
+export interface HoldNumbers {
+  /** The account's tightest plan window, 0..1 (only with `usage_ceiling`). */
+  usage?: number;
+  /** Settings › Agents › Autopilot's plan usage ceiling, 0..1. */
+  usageCeiling?: number;
+  /** Starts from this board today, and the cap per day. */
+  startsToday?: number;
+  startsPerDay?: number;
+  /** Settings › Agents › Autopilot's review limit. */
+  reviewWip?: number;
+  /** Settings › Agents › Max running. */
+  maxRunning?: number;
+}
+
+const pct = (n: number) => `${Math.round(n * 100)}%`;
+
+/** Every hold reason's tooltip, with its number when there is one ("Plan usage 84%, ceiling 80%."). */
+export const AUTOPILOT_HOLD_TIPS: Record<AutopilotHoldReason, (n: HoldNumbers) => string[]> = {
+  no_slot: (n) => [
+    n.maxRunning !== undefined ? `Every running slot is in use (Max running ${n.maxRunning}), an agent is queued, or Autopilot started one less than a minute ago.` : 'Every running slot is in use, an agent is queued, or Autopilot started one less than a minute ago.',
+    'It starts the next card when a slot frees up.',
+  ],
+  rate_limited: () => ['The plan is rate-limited.', 'Autopilot waits until two minutes after the reset; it never retries in a loop.'],
+  usage_ceiling: (n) => {
+    const ceiling = pct(n.usageCeiling ?? 0.8);
+    return [n.usage !== undefined ? `Plan usage ${pct(n.usage)}, ceiling ${ceiling}.` : `Plan usage is at or above the ceiling of ${ceiling}.`, 'Autopilot starts again once usage drops below it (Settings › Agents › Autopilot).'];
+  },
+  daily_cap: (n) => [
+    n.startsToday !== undefined && n.startsPerDay !== undefined ? `${n.startsToday} of ${n.startsPerDay} starts used today.` : "Today's starts for this board are used up.",
+    'Autopilot starts again tomorrow (Settings › Agents › Autopilot).',
+  ],
+  review_wip: (n) => [
+    n.reviewWip !== undefined ? `${n.reviewWip} or more Autopilot agents wait for your review.` : 'Too many Autopilot agents wait for your review.',
+    'Review one to let Autopilot start the next card.',
+  ],
+  paused: () => ['Autopilot is paused from the status bar.', 'Agents already running keep running. Resume it there.'],
+  nothing_eligible: () => ['No card in the queue is approved, unchanged, unblocked and without a live agent.'],
+  untrusted: () => ["The board's project is not trusted, or not open, so nothing starts."],
+  signed_out: () => ['The Claude Code CLI is not signed in, so every start would fail.', 'Sign in from Settings › Claude Code.'],
+};
+
+// ── Board approvals and blockers (ADR 0037) ──────────────────────────────────
+
+export type ApprovalState = 'approved' | 'changed' | 'none';
+
+/**
+ * A queue card's approval states: the one-time tip (title, body), the card panel's approval line
+ * (`chip`, `approvalText`) and the board chip's tooltip (`approvalTip`).
+ */
+export const APPROVAL_TIPS: Record<ApprovalState, TipText & { chip: string }> = {
+  approved: {
+    title: 'Approved by you',
+    chip: 'Approved by a person',
+    body: "Moving a card into this column approves it for an agent. Only a move you make yourself counts: agents and pulled files can't approve.",
+  },
+  changed: {
+    title: 'Changed after you approved it',
+    chip: 'Changed since you approved it',
+    body: 'Read what changed, then approve it again in the card.',
+  },
+  none: {
+    title: 'Waiting for your approval',
+    chip: 'Not approved by a person',
+    body: 'Something other than you put this card here, an agent or a pull. Read it, then press Approve if it should run.',
+  },
+};
+
+export function approvalTip(state: ApprovalState): string[] {
+  return [`${APPROVAL_TIPS[state].chip}.`, APPROVAL_TIPS[state].body];
+}
+
+export const BLOCKED_TIP: TipText = {
+  title: 'Waiting on other cards',
+  body: 'This card waits until every card in Blocked by reaches a done column.',
+};
+
+/** The Blocked chip: each card it still waits for, by title and column, then the fixed sentence. */
+export function blockedTip(waitingFor: ReadonlyArray<{ title: string; column?: string }>): string[] {
+  const list = waitingFor.map((c) => (c.column ? `${c.title} (${c.column})` : c.title)).join(', ');
+  return [`Waiting for ${list || 'other cards'}.`, BLOCKED_TIP.body];
+}

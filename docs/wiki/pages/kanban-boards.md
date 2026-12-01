@@ -93,7 +93,8 @@ a card that blocks itself and loops are refused with the cards named ("Blocked b
 "A" waits for "B" waits for "A""). The card panel's **Blocked by** field searches the board's cards
 by title (never the card itself, one it already waits for, or one that already waits for it), shows
 each blocker with its column and a remove button, and lists what the card **Blocks** (read-only). The
-board shows a **Blocked** chip on blocked cards.
+board shows a **Blocked** chip on blocked cards; its tooltip lists the cards it still waits for by
+title and column ("Waiting for Schema (Proposed).").
 
 ## Approval by a person
 
@@ -136,6 +137,10 @@ nothing in the file counts (SEC-26).
   on "Approved by you", `board.not-approved` on the chip, `board.changed-since-approved` on Approve,
   `board.blocked` on the Blocked chip and `board.roles` on the first role select in Columns. A board
   without a queue role shows none of the approval tips.
+- **Chip tooltips**: the Blocked, Not approved, Changed since approved and Next chips are tab stops
+  with the kit's `Tooltip` (hover and keyboard focus; the accessible description), never a native
+  `title`. Their words, the approval line's and the tips' come from one place, `lib/badgeTips.ts`
+  (`APPROVAL_TIPS`, `BLOCKED_TIP`, `NEXT_CHIP_TIP`; see [screen-wall](screen-wall.md)).
 
 ## Autopilot
 

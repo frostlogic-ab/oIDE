@@ -11,6 +11,7 @@ import { useAgents } from '../../../stores/agents';
 import { useAutopilot } from '../../../stores/autopilot';
 import { useRouter } from '../../../stores/router';
 import { BoardViewer } from './BoardViewer';
+import { APPROVAL_TIPS, BLOCKED_TIP, NEXT_CHIP_TIP } from '../../../lib/badgeTips';
 
 type Detail = CommandOutput<'artifacts.get'>;
 const now = Date.now();
@@ -105,6 +106,10 @@ beforeEach(() => {
 afterEach(cleanup);
 
 const column = (name: RegExp) => screen.getByRole('listitem', { name });
+
+
+/** A chip's tooltip text: its accessible description (the kit's `Tooltip`). */
+const tipOf = (el: Element) => document.getElementById(el.getAttribute('aria-describedby') ?? '')?.textContent;
 
 describe('BoardViewer (ADR 0022)', () => {
   it('shows the columns with their counts and the cards with their property chips', () => {
@@ -335,7 +340,11 @@ describe('BoardViewer (ADR 0022)', () => {
     const darkTile = within(approved).getByRole('button', { name: 'Dark mode' }).closest('li')!;
     expect(within(darkTile).getByText('Not approved')).toBeTruthy();
     expect(within(darkTile).getByText('Blocked')).toBeTruthy();
-    expect(darkTile.textContent).toContain('waiting for Schema');
+    // The Blocked chip's tooltip (its accessible description) names each blocker and its column.
+    const blockedChip = within(darkTile).getByText('Blocked');
+    expect(blockedChip.hasAttribute('title')).toBe(false);
+    expect(tipOf(blockedChip)).toBe(`Waiting for Schema (Proposed). ${BLOCKED_TIP.body}`);
+    expect(tipOf(within(darkTile).getByText('Not approved'))).toBe(`Not approved by a person. ${APPROVAL_TIPS.none.body}`);
     // Shipping the blocker unblocks it.
     board = applyBoardOps(board, [{ op: 'move_card', cardId: schema.id, column: 'Shipped' }], { author: 'user' }).board;
     cleanup();
@@ -347,6 +356,7 @@ describe('BoardViewer (ADR 0022)', () => {
     cleanup();
     render(<Harness />);
     await waitFor(() => expect(within(column(/^Approved/)).getByText('Changed since approved')).toBeTruthy());
+    expect(tipOf(within(column(/^Approved/)).getByText('Changed since approved'))).toBe(`Changed since you approved it. ${APPROVAL_TIPS.changed.body}`);
   });
 
   it('moving a card into the queue approves it at once; the card panel shows it, and Approve restores a changed one', async () => {
@@ -448,14 +458,30 @@ describe('BoardViewer (ADR 0022)', () => {
     fireEvent.click(sw);
     await waitFor(() => expect(screen.getByRole('switch', { name: /Autopilot/ }).getAttribute('aria-checked')).toBe('true'));
     expect(autopilotCalls).toEqual([{ boardId: 'art-b', enabled: true }]);
-    expect(screen.getByText('Next: Fix login · waiting for a free slot')).toBeTruthy();
+    const line = () => screen.getByTestId('autopilot-line');
+    expect(line().textContent).toBe('Next: Fix login · waiting for a free slot');
+    expect(line().hasAttribute('title')).toBe(false);
+    expect(tipOf(line())).toMatch(/^Next: Fix login · waiting for a free slot Every running slot is in use/);
     const tile = within(column(/^Approved/)).getByRole('button', { name: 'Fix login' }).closest('li')!;
-    expect(within(tile).getByText('Next')).toBeTruthy();
+    const next = within(tile).getByText('Next');
+    expect(tipOf(next)).toBe(NEXT_CHIP_TIP);
+    // The chip is a tab stop: focus opens its tooltip, as hover does.
+    const bubble = document.getElementById(next.getAttribute('aria-describedby')!)!;
+    expect(bubble.className).toContain('hidden');
+    act(() => next.focus());
+    expect(document.activeElement).toBe(next);
+    expect(bubble.className).not.toContain('hidden');
+    act(() => next.blur());
+    expect(bubble.className).toContain('hidden');
     // Other holds and an empty queue read in plain words.
     act(() => useAutopilot.getState().apply({ paused: false, boards: [{ boardId: 'art-b', ...autopilot, holding: 'usage_ceiling' }] }));
-    expect(screen.getByText('Holding: plan usage above 80%')).toBeTruthy();
+    expect(line().textContent).toBe('Holding: plan usage above 80%');
+    expect(tipOf(line())).toBe('Holding: plan usage above 80% Plan usage is at or above the ceiling of 80%. Autopilot starts again once usage drops below it (Settings › Agents › Autopilot).');
+    // With the number main measured: "Plan usage 84%, ceiling 80%".
+    act(() => useAutopilot.getState().apply({ paused: false, boards: [{ boardId: 'art-b', ...autopilot, holding: 'usage_ceiling', usage: 0.84 }] }));
+    expect(tipOf(line())).toContain('Plan usage 84%, ceiling 80%.');
     act(() => useAutopilot.getState().apply({ paused: false, boards: [{ boardId: 'art-b', enabled: true, holding: 'nothing_eligible', eligible: 0, waiting: 3, unapproved: 3, running: 0, startsToday: 0 }] }));
-    expect(screen.getByText('3 cards are not approved by a person')).toBeTruthy();
+    expect(line().textContent).toBe('3 cards are not approved by a person');
     expect(within(column(/^Approved/)).queryByText('Next')).toBeNull();
   });
 
