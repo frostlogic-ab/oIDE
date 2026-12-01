@@ -120,6 +120,8 @@ export interface CoreOptions {
   gh?: GhCli;
   /** Test seam: the holder scan (default: the real one in the app, none in plain Node). */
   findHolders?: (dir: string, opts?: FindHoldersOptions) => Promise<HolderResult>;
+  /** Test seam: Autopilot's clock (its pace, daily cap and rate-limit margin), default `Date.now`. */
+  autopilotNow?: () => number;
   /** Test seam: how the MCP server starts (default `mcp.start()`), e.g. to simulate a failed bind. */
   startMcp?: (mcp: OideMcpServer) => Promise<{ port: number }>;
 }
@@ -634,6 +636,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     notify: (level, message, agentId) => void ctx.emit('notify', { level, message, ...(agentId ? { agentId } : {}) }),
     track: (name, props) => void ctx.telemetry?.service.track(name, props),
     log: (m, d) => ctx.log.warn(m, d ?? ''),
+    ...(opts.autopilotNow ? { now: opts.autopilotNow } : {}),
   });
   late.autopilot = autopilot;
   // Re-evaluate when an agent's status or gate state changes (not on every activity line), or it leaves the Wall.
