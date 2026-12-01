@@ -257,6 +257,7 @@ export const TELEMETRY_SETTING_KEYS = [
   'agents.autopilot.reviewWip',
   'agents.verification.reviewerCli',
   'agents.landing.openPr',
+  'agents.landing.autoMerge',
   'permissions.defaults',
   'ui.accent',
   'ui.crashReports',
@@ -618,6 +619,14 @@ export const TELEMETRY_EVENTS = {
       'With Settings › Agents › Open pull requests on their own on, how often does oIDE open a pull request (or push to the open one) for work that reached Verified, and how often does gh refuse?',
     props: z.object({
       outcome: z.enum(['opened', 'pushed', 'failed']),
+    }),
+  }),
+  pr_auto_merge: def({
+    from: 'main',
+    question:
+      'With Settings › Projects › Ask the forge to merge verified pull requests on, how often does oIDE ask GitHub to auto-merge, refuse because the base branch requires nothing, turn auto-merge off for unverified work, hit a gh error, and see the PR merged?',
+    props: z.object({
+      outcome: z.enum(['requested', 'refused_unprotected', 'turned_off_stale', 'error', 'merged']),
     }),
   }),
   checks_run: def({

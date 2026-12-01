@@ -577,7 +577,8 @@ export class AgentsService {
     // The verification gate: start on the summary after the submitting turn ended; follow a fix turn.
     this.verification?.noteSummary(s);
     // PR auto-fix: push a submitted fix once the agent stops (and the gate passed), or drop one it ended without submitting.
-    if (s.prFix) this.git?.noteSummary(s);
+    // Auto-merge oIDE asked for: turned off as soon as the agent works again or leaves Verified.
+    if (s.prFix || (s.pr?.autoMerge?.on && s.pr.autoMerge.byOide)) this.git?.noteSummary(s);
     const prev = this.lastStatus.get(s.id);
     if (prev === s.status) {
       // The paths check lands after the status change: a review that needs a person joins the badge then.

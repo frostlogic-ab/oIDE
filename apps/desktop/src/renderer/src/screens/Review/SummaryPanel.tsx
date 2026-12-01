@@ -21,7 +21,36 @@ import { pushToPullRequest } from '../Wall/actions';
 import { MeasuredChecks } from './MeasuredChecks';
 import { CriteriaChecklist } from './CriteriaChecklist';
 import { VerificationSection } from './VerificationSection';
-import { OPENED_BY_OIDE } from '../../components/PrLink';
+import { AUTO_MERGE_BY_OIDE, OPENED_BY_OIDE } from '../../components/PrLink';
+
+/**
+ * Auto-merge through the forge (ADR 0038): oIDE asked GitHub to merge this open PR once its checks
+ * pass. Turn off = `gh pr merge --disable-auto`; oIDE then does not ask again for this pull request.
+ */
+function AutoMergeNote({ agent }: { agent: AgentSummary }) {
+  const [busy, setBusy] = useState(false);
+  const pr = agent.pr;
+  if (!pr?.autoMerge?.on || !pr.autoMerge.byOide || (pr.state !== 'open' && pr.state !== 'draft')) return null;
+  const turnOff = async () => {
+    setBusy(true);
+    try {
+      await oide.invoke('git.autoMergeOff', { agentId: agent.id });
+      toast(`Auto-merge turned off for PR #${pr.number}. oIDE will not ask again for this pull request.`, 'info');
+    } catch (err) {
+      toast(`Could not turn auto-merge off: ${ipcErrorMessage(err)}`, 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <span className="flex items-center gap-2 text-[11.5px] text-ink-3 leading-[1.45]">
+      <span className="flex-1 min-w-0">{AUTO_MERGE_BY_OIDE}.</span>
+      <Button variant="ghost" size={28} className="rounded-md text-[12px]! shrink-0" loading={busy} onClick={() => void turnOff()} aria-label={`Turn off auto-merge for pull request #${pr.number}`}>
+        Turn off
+      </Button>
+    </span>
+  );
+}
 
 const SECTION_LABEL = 'text-[11px] font-semibold tracking-[0.08em] uppercase text-ink-3';
 
@@ -292,6 +321,7 @@ export function SummaryPanel({ agent, worktree, comments, prAvailable, prReason,
               </Button>
             )}
             {agent.pr?.openedBy === 'oide' && <span className="text-[11.5px] text-ink-3 leading-[1.45]">{OPENED_BY_OIDE}</span>}
+            <AutoMergeNote agent={agent} />
             <MergeStatus agent={agent} prediction={prediction} />
             <Button ref={mergeRef} variant="ghost" size={32} className="rounded-md text-[12.5px]!" onClick={openMerge}>
               Merge worktree into {target} locally

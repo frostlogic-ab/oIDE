@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import {
   GhCli,
   Git,
@@ -30,6 +31,7 @@ import {
   syncState,
   type DivergedPullResult,
   type DivergedStrategy,
+  type BranchRules,
   type LiveWorktree,
   type MergeForecast,
   type PrInfo,
@@ -156,6 +158,38 @@ class LandingChanged extends Error {
     this.name = 'LandingChanged';
   }
 }
+/**
+ * Auto-merge through the forge (ADR 0038): per agent, in `ui_state`. `pr`: the PR it is about.
+ * `requestedHead`: the head oIDE asked GitHub to auto-merge (cleared when oIDE turns it off again).
+ * `failed`: `on:<head>` / `off:<head>` gh refused (said once; a request is never retried for that head).
+ * `personOff`: a person turned it off in Review: never asked again for this PR.
+ */
+const AUTOMERGE_KEY = (agentId: string) => `automerge:${agentId}`;
+/** The PR oIDE created for the agent (Open pull request, or landing): only those are auto-merged. */
+const OPENED_KEY = (agentId: string) => `pr-opened:${agentId}`;
+interface AutoMergeState {
+  pr: number;
+  requestedHead?: string;
+  failed: string[];
+  personOff?: boolean;
+}
+const AUTOMERGE_FAILED_MAX = 20;
+/** How long what oIDE found about a base branch's rules is trusted (per project and base). */
+export const BRANCH_RULES_TTL_MS = 60 * 60_000;
+/** After gh refused an auto-merge call: wait this long × 2^(n-1) before the next one in that project (at most 2 h). */
+const AUTOMERGE_BACKOFF_MS = 10 * 60_000;
+const AUTOMERGE_MAX_BACKOFF_MS = 2 * 60 * 60_000;
+/** A turn-off gh refused is tried again on a later lookup, at most this often per agent. */
+const AUTOMERGE_OFF_RETRY_MS = 2 * 60_000;
+export type AutoMergeOutcome = 'requested' | 'turned_off' | 'refused_unprotected' | 'failed' | 'skipped';
+export interface BaseRules {
+  base: string;
+  state: BranchRules['state'];
+  requiredChecks: number;
+  requiredReviews: number;
+  error?: string;
+  checkedAt: number;
+}
 const REMOTE_TTL_MS = 10 * 60_000;
 /** A project fetched this recently has a fresh `origin/<base>`: the PR-conflict fix does not fetch it again. */
 const BASE_FRESH_MS = 2 * 60_000;
@@ -219,6 +253,12 @@ export class GitService {
   /** Agents with an auto-open in flight (one at a time per agent), and those Verified again meanwhile. */
   private readonly landingBusy = new Set<string>();
   private readonly landingAgain = new Set<string>();
+  /** Auto-merge: agents with a gh call in flight; base branch rules per project and base; gh failures per project. */
+  private readonly autoMergeBusy = new Set<string>();
+  private readonly branchRulesCache = new Map<string, BaseRules>();
+  private readonly autoMergeBackoff = new Map<string, { failures: number; until: number }>();
+  /** A turn-off gh refused: tried again per agent after this time (never held back by the project backoff). */
+  private readonly autoMergeOffRetryAt = new Map<string, number>();
 
   constructor(
     private readonly o: {
@@ -249,6 +289,9 @@ export class GitService {
       disposeWaitMs?: number;
       /** Delay of the first background fetch after launch (default STARTUP_FETCH_MS). */
       startupFetchMs?: number;
+      /** Test seam: the tree of a commit in a worktree (`git rev-parse <sha>^{tree}`), undefined when unknown. */
+      treeOf?: (cwd: string, sha: string) => Promise<string | undefined>;
+      now?: () => number;
     },
   ) {
     this.gh = o.gh ?? new GhCli();
@@ -261,7 +304,11 @@ export class GitService {
       intervalMinutes: () => this.o.settings.get().agents.fetchIntervalMinutes,
       ...(o.isOnline ? { isOnline: o.isOnline } : {}),
       onMerged: (a, pr) => this.archiveForMergedPr(a, pr),
-      onPr: (a, pr) => this.autoFixPr(a, pr),
+      // PR auto-fix, then auto-merge through the forge (it sees a fix just sent, and turns auto-merge off).
+      onPr: async (a, pr) => {
+        await this.autoFixPr(a, pr).catch((err: unknown) => this.o.ctx.log.warn('PR auto-fix failed', a.id, (err as Error).message));
+        await this.autoMergePr(a, pr);
+      },
       log: o.ctx.log,
     });
     if (o.background) {
@@ -755,6 +802,8 @@ export class GitService {
     }
     if (!created) throw new IpcError('The GitHub CLI (gh) is not available.', 'unavailable');
     const number = Number(/\/pull\/(\d+)/.exec(created.url)?.[1]);
+    // Opened through oIDE for this agent: the only PRs auto-merge through the forge may ask about.
+    if (number > 0) this.o.store.ui.kv.set(OPENED_KEY(a.id), { number });
     const pr = (await existing()) ?? (number > 0 ? { number, url: created.url, state: 'open' as const, checkedAt: Date.now() } : undefined);
     if (!pr) {
       this.prCache.delete(prKey(a.projectId, branch));
@@ -1044,6 +1093,12 @@ export class GitService {
    * once the agent stops working; one that ended without a submit is dropped (the user takes over).
    */
   noteSummary(s: AgentSummary): void {
+    // Auto-merge oIDE asked for, and the agent works again or left Verified: turned off now, not at the
+    // next PR lookup (autoMergePr checks everything again; one at a time per agent).
+    const am = s.pr?.autoMerge;
+    if (s.pr && am?.on && am.byOide && !this.closed && !this.autoMergeBusy.has(s.id) && (WORKING.has(s.status) || s.prFix || s.verification?.state !== 'verified')) {
+      void this.autoMergePr(s, s.pr);
+    }
     const fix = s.prFix;
     if (!fix || this.closed) return;
     if (WORKING.has(s.status)) {
@@ -1244,6 +1299,357 @@ export class GitService {
       this.o.ctx.log.debug('landing failed; left to the Open PR button', { agent: a.id });
       return 'failed';
     }
+  }
+
+  // ---------------------------------------------------------------- auto-merge through the forge (ADR 0038)
+
+  private nowMs(): number {
+    return (this.o.now ?? Date.now)();
+  }
+
+  private autoMergeState(agentId: string, pr: number): AutoMergeState {
+    const raw = this.o.store.ui.kv.get<Partial<AutoMergeState>>(AUTOMERGE_KEY(agentId));
+    if (!raw || typeof raw !== 'object' || raw.pr !== pr) return { pr, failed: [] };
+    const head = typeof raw.requestedHead === 'string' && /^[0-9a-f]{7,64}$/.test(raw.requestedHead) ? raw.requestedHead : undefined;
+    const failed = Array.isArray(raw.failed) ? raw.failed.filter((k): k is string => typeof k === 'string').slice(-AUTOMERGE_FAILED_MAX) : [];
+    return { pr, failed, ...(head ? { requestedHead: head } : {}), ...(raw.personOff === true ? { personOff: true } : {}) };
+  }
+
+  private saveAutoMerge(agentId: string, st: AutoMergeState): void {
+    this.o.store.ui.kv.set(AUTOMERGE_KEY(agentId), { ...st, failed: st.failed.slice(-AUTOMERGE_FAILED_MAX) });
+  }
+
+  /** The PR was created by oIDE for this agent (Open pull request or landing), not found on the branch. */
+  private openedByOide(a: AgentSummary, number: number): boolean {
+    if (a.pr?.number === number && a.pr.openedBy === 'oide') return true;
+    const raw = this.o.store.ui.kv.get<{ number?: unknown }>(OPENED_KEY(a.id));
+    return !!raw && typeof raw === 'object' && raw.number === number;
+  }
+
+  private async treeOf(cwd: string, sha: string): Promise<string | undefined> {
+    if (!/^[0-9a-f]{7,64}$/.test(sha)) return undefined;
+    if (this.o.treeOf) return this.o.treeOf(cwd, sha);
+    const r = await new Git({ cwd }).run(['rev-parse', '--verify', '--quiet', '--end-of-options', `${sha}^{tree}`], { okExitCodes: [0, 1, 128], env: { GIT_OPTIONAL_LOCKS: '0' } });
+    const tree = r.exitCode === 0 ? r.stdout.trim() : '';
+    return /^[0-9a-f]{40,64}$/.test(tree) ? tree : undefined;
+  }
+
+  /**
+   * Conditions 2 to 4 for this PR head. `ok`: opened by oIDE for this agent, open (not a draft), the
+   * agent idle and `verified`, the PR head's tree exactly the tree it was verified on, and no path that
+   * needs a person. `stale`: the PR's work is not (or no longer) the verified work: a head commit that
+   * is not the verified tree (or not in the worktree at all), the agent working again, the gate running
+   * again, a PR fix on its way, a path that needs a person. `no`: nothing to merge or check against (not
+   * oIDE's PR, not open, no worktree any more). `unknown`: a check failed this time (git, the paths
+   * check) or the agent is paused: neither asked nor turned off this round.
+   */
+  private async mergeReady(a: AgentSummary, pr: AgentPrInfo): Promise<'ok' | 'stale' | 'no' | 'unknown'> {
+    const cur = this.o.agents.get(a.id);
+    if (!cur || cur.archived || !this.openedByOide(cur, pr.number) || pr.state !== 'open') return 'no';
+    if (!pr.headSha || !cur.worktreePath || !existsSync(cur.worktreePath) || samePath(cur.worktreePath, this.o.projects.get(cur.projectId)?.path ?? '')) return 'no';
+    if (WORKING.has(cur.status) || cur.prFix || cur.mergeConflict || this.autoFixBusy.has(a.id)) return 'stale';
+    const v = cur.verification;
+    if (v?.state !== 'verified' || !v.fingerprint) return 'stale';
+    let tree: string | undefined;
+    try {
+      tree = await this.treeOf(cur.worktreePath, pr.headSha);
+    } catch {
+      return 'unknown';
+    }
+    if (!tree || tree !== v.fingerprint) return 'stale';
+    // Paused on the verified head: nothing is asked while paused, but nothing changed either.
+    if (cur.status === 'paused') return 'unknown';
+    if (!this.landing) return 'unknown';
+    let person: boolean;
+    try {
+      person = await this.landing.needsPerson(a.id);
+    } catch {
+      return 'unknown';
+    }
+    if (person) return 'stale';
+    // Still the same agent state after the awaits.
+    const now = this.o.agents.get(a.id);
+    if (!now || WORKING.has(now.status) || now.prFix || now.verification?.state !== 'verified' || now.verification.fingerprint !== v.fingerprint) return 'stale';
+    return 'ok';
+  }
+
+  /** The base branch's rules, cached BRANCH_RULES_TTL_MS per project and base. `fresh`: read from GitHub just now. */
+  private async rulesFor(projectId: string, cwd: string, base: string, refresh = false): Promise<{ rules: BaseRules; fresh: boolean }> {
+    const key = prKey(projectId, base);
+    const hit = this.branchRulesCache.get(key);
+    if (hit && !refresh && this.nowMs() - hit.checkedAt < BRANCH_RULES_TTL_MS) return { rules: hit, fresh: false };
+    const r = await this.gh.branchRules(cwd, base).catch((err: unknown): BranchRules => ({ state: 'unknown', requiredChecks: 0, requiredReviews: 0, error: (err as Error).message.slice(0, 300) }));
+    const rules: BaseRules = { base, state: r.state, requiredChecks: r.requiredChecks, requiredReviews: r.requiredReviews, ...(r.error ? { error: r.error } : {}), checkedAt: this.nowMs() };
+    this.branchRulesCache.set(key, rules);
+    return { rules, fresh: true };
+  }
+
+  private autoMergeFailed(projectId: string): void {
+    const b = this.autoMergeBackoff.get(projectId) ?? { failures: 0, until: 0 };
+    b.failures++;
+    b.until = this.nowMs() + Math.min(AUTOMERGE_MAX_BACKOFF_MS, AUTOMERGE_BACKOFF_MS * 2 ** (b.failures - 1));
+    this.autoMergeBackoff.set(projectId, b);
+  }
+
+  /** Keep the summary's auto-merge in step with what oIDE just did (the next lookup confirms it). */
+  private noteAutoMerge(agentId: string, number: number, autoMerge: NonNullable<AgentPrInfo['autoMerge']>): void {
+    const cur = this.o.agents.get(agentId)?.pr;
+    if (cur?.number === number) this.o.agents.setPr?.(agentId, { ...cur, autoMerge });
+  }
+
+  /**
+   * Settings › Projects › Ask the forge to merge verified pull requests, after every PR lookup (the PR
+   * watcher's `onPr`). oIDE never merges itself: it asks GitHub to merge once GitHub's own rules are
+   * met (`gh pr merge --auto`). In order: the switch is on for the project and the project is trusted
+   * (and the machine online); the PR was opened through oIDE for this agent, is open and not a draft; the
+   * agent's verification is `verified` and the PR head's tree is the verified tree; the work needs no
+   * person; auto-merge is not on yet and was not asked for this head before. Then the guard: the base
+   * branch must require a check or a review (else GitHub would merge at once), unless the project's
+   * "Merge even without required checks" is on. When the PR's head is no longer the verified work, an
+   * auto-merge oIDE asked for is turned off again; it is asked again once the new head is verified.
+   * gh refusing is said once and backs off. Never throws.
+   */
+  autoMergePr(a: AgentSummary, pr: AgentPrInfo): Promise<AutoMergeOutcome> {
+    if (this.closed) return Promise.resolve('skipped');
+    return this.track(() =>
+      this.autoMergePrNow(a, pr).catch((err: unknown) => {
+        this.o.ctx.log.warn('auto-merge failed', a.id, (err as Error).message);
+        return 'skipped' as const;
+      }),
+    );
+  }
+
+  private async autoMergePrNow(a: AgentSummary, pr: AgentPrInfo): Promise<AutoMergeOutcome> {
+    if (pr.state === 'merged' || pr.state === 'closed') {
+      // After the merge: counted when oIDE had asked GitHub for it; the record goes either way.
+      const raw = this.o.store.ui.kv.get<Partial<AutoMergeState>>(AUTOMERGE_KEY(a.id));
+      if (raw && typeof raw === 'object' && raw.pr === pr.number) {
+        if (pr.state === 'merged' && typeof raw.requestedHead === 'string') this.o.ctx.telemetry?.service.track('pr_auto_merge', { outcome: 'merged' });
+        this.o.store.ui.kv.delete(AUTOMERGE_KEY(a.id));
+      }
+      return 'skipped';
+    }
+    if (this.closed) return 'skipped';
+    const p = this.o.projects.get(a.projectId);
+    if (!p?.trusted) return 'skipped';
+    if (this.o.isOnline && !this.o.isOnline()) return 'skipped';
+    const cfg = this.o.settings.get().agents.landing?.autoMerge?.[a.projectId];
+    const st = this.autoMergeState(a.id, pr.number);
+    const ours = !!st.requestedHead && pr.autoMerge?.on === true;
+    // Nothing to do (the switch is off and oIDE asked for nothing on this PR): no git, no gh.
+    if (!cfg?.on && !ours) return 'skipped';
+    if (this.autoMergeBusy.has(a.id)) return 'skipped';
+    this.autoMergeBusy.add(a.id);
+    try {
+      const backoff = this.autoMergeBackoff.get(a.projectId);
+      const backingOff = !!backoff && this.nowMs() < backoff.until;
+      const ready = await this.mergeReady(a, pr);
+      if ((ready === 'stale' || ready === 'no' || st.personOff) && ours) {
+        // oIDE's request no longer holds (the head is not the verified work, or there is nothing left to
+        // check it against): turned off, fail closed. The project's backoff never holds this back; a failed
+        // turn-off is tried again on a later lookup, at most every AUTOMERGE_OFF_RETRY_MS.
+        const key = `off:${pr.headSha ?? 'unknown'}`;
+        if (this.nowMs() < (this.autoMergeOffRetryAt.get(a.id) ?? 0)) return 'skipped';
+        const cwd = a.worktreePath && existsSync(a.worktreePath) ? a.worktreePath : p.path;
+        try {
+          if (!(await this.gh.prAutoMergeOff(cwd, pr.number))) return 'skipped';
+          this.autoMergeOffRetryAt.delete(a.id);
+        } catch (err) {
+          this.autoMergeOffRetryAt.set(a.id, this.nowMs() + AUTOMERGE_OFF_RETRY_MS);
+          if (!st.failed.includes(key)) {
+            st.failed.push(key);
+            this.saveAutoMerge(a.id, st);
+            const why = st.personOff ? 'You turned auto-merge off' : `PR #${pr.number} is no longer exactly the verified work`;
+            this.o.ctx.emit('notify', { level: 'warning', message: `${why}, but oIDE could not turn it off on GitHub: ${(err as Error).message}`, agentId: a.id, ...this.viewUrl(pr.url) });
+            this.o.ctx.telemetry?.service.track('pr_auto_merge', { outcome: 'error' });
+          }
+          return 'failed';
+        }
+        delete st.requestedHead;
+        this.saveAutoMerge(a.id, st);
+        this.noteAutoMerge(a.id, pr.number, { on: false });
+        // A person's Turn off that failed before, done now: said already, nothing to count.
+        if (st.personOff) return 'turned_off';
+        this.o.ctx.emit('notify', { level: 'info', message: `PR #${pr.number} is no longer exactly the verified work, so oIDE turned its auto-merge off. It asks again once the work is verified.`, agentId: a.id });
+        this.o.ctx.telemetry?.service.track('pr_auto_merge', { outcome: 'turned_off_stale' });
+        this.o.ctx.log.debug('auto-merge: turned off for unverified work', { agent: a.id });
+        return 'turned_off';
+      }
+      if (ready !== 'ok' || !cfg?.on || !pr.headSha || !/^[0-9a-f]{40,64}$/.test(pr.headSha)) return 'skipped';
+      // Condition 5. gh too old to say whether auto-merge is on: it cannot be checked, so not asked.
+      if (!pr.autoMerge) return 'skipped';
+      if (pr.autoMerge.on) {
+        // Already on. When oIDE asked for it on an earlier head, the verified new head is still its request.
+        if (st.requestedHead && st.requestedHead !== pr.headSha) {
+          st.requestedHead = pr.headSha;
+          this.saveAutoMerge(a.id, st);
+        }
+        if (st.requestedHead && !this.o.agents.get(a.id)?.pr?.autoMerge?.byOide) this.noteAutoMerge(a.id, pr.number, { ...pr.autoMerge, byOide: true });
+        return 'skipped';
+      }
+      if (st.personOff || st.requestedHead === pr.headSha || st.failed.includes(`on:${pr.headSha}`) || backingOff) return 'skipped';
+      // The guard: GitHub merges at once into a base branch that requires nothing.
+      const base = pr.baseBranch;
+      if (!base) return 'skipped';
+      const { rules, fresh } = await this.rulesFor(a.projectId, p.path, base);
+      if (rules.state !== 'protected' && !cfg.withoutRequiredChecks) {
+        if (fresh) {
+          this.o.ctx.telemetry?.service.track('pr_auto_merge', { outcome: 'refused_unprotected' });
+          this.o.ctx.log.debug('auto-merge: base branch requires no check or review (or its rules could not be read); not asked', { agent: a.id, state: rules.state });
+        }
+        return 'refused_unprotected';
+      }
+      // Everything again right before asking (the rules lookup took a while).
+      const cfgNow = this.o.settings.get().agents.landing?.autoMerge?.[a.projectId];
+      if (this.closed || !cfgNow?.on || (rules.state !== 'protected' && !cfgNow.withoutRequiredChecks) || !this.o.projects.get(a.projectId)?.trusted) return 'skipped';
+      if ((await this.mergeReady(a, pr)) !== 'ok') return 'skipped';
+      const cur = this.o.agents.get(a.id);
+      if (!cur?.worktreePath || (cur.pr && (cur.pr.number !== pr.number || cur.pr.headSha !== pr.headSha))) return 'skipped';
+      // Recorded before asking: the same head is never asked for twice, a failure is said once.
+      st.requestedHead = pr.headSha;
+      this.saveAutoMerge(a.id, st);
+      const method = cfgNow.method;
+      try {
+        // Pinned to the head checked above: GitHub refuses when the branch moved in between.
+        if (!(await this.gh.prMerge(cur.worktreePath, pr.number, { method, headSha: pr.headSha }))) {
+          const now = this.autoMergeState(a.id, pr.number);
+          delete now.requestedHead;
+          this.saveAutoMerge(a.id, now);
+          return 'skipped';
+        }
+      } catch (err) {
+        const now = this.autoMergeState(a.id, pr.number);
+        delete now.requestedHead;
+        now.failed.push(`on:${pr.headSha}`);
+        this.saveAutoMerge(a.id, now);
+        this.autoMergeFailed(a.projectId);
+        this.o.ctx.emit('notify', { level: 'warning', message: `Could not ask GitHub to merge PR #${pr.number}: ${(err as Error).message}`, agentId: a.id, ...this.viewUrl(pr.url) });
+        this.o.ctx.telemetry?.service.track('pr_auto_merge', { outcome: 'error' });
+        return 'failed';
+      }
+      this.autoMergeBackoff.delete(a.projectId);
+      // A person pressed Turn off, or took the project's trust away, while the request was in flight:
+      // their choice wins. By URL from a neutral folder (the checkout may be untrusted now).
+      const after = this.autoMergeState(a.id, pr.number);
+      if (after.personOff || !this.o.projects.get(a.projectId)?.trusted) {
+        try {
+          if (!(await this.gh.prAutoMergeOff(tmpdir(), pr.url))) throw new Error('gh is not available');
+        } catch (err) {
+          // Still on at GitHub: kept as oIDE's request, so the next lookup turns it off (and a stale head too).
+          after.requestedHead = pr.headSha;
+          this.saveAutoMerge(a.id, after);
+          this.noteAutoMerge(a.id, pr.number, { on: true, method, byOide: true });
+          this.o.ctx.emit('notify', { level: 'warning', message: `Auto-merge for PR #${pr.number} could not be turned off: ${(err as Error).message}`, agentId: a.id, ...this.viewUrl(pr.url) });
+          return 'failed';
+        }
+        delete after.requestedHead;
+        this.saveAutoMerge(a.id, after);
+        this.noteAutoMerge(a.id, pr.number, { on: false });
+        return 'skipped';
+      }
+      this.noteAutoMerge(a.id, pr.number, { on: true, method, byOide: true });
+      this.o.ctx.emit('notify', { level: 'info', message: `Asked GitHub to merge PR #${pr.number} (${cur.title}) when its checks pass`, agentId: a.id, ...this.viewUrl(pr.url) });
+      this.o.ctx.telemetry?.service.track('pr_auto_merge', { outcome: 'requested' });
+      this.o.ctx.log.debug('auto-merge: asked GitHub to merge a verified PR', { agent: a.id });
+      return 'requested';
+    } finally {
+      this.autoMergeBusy.delete(a.id);
+    }
+  }
+
+  /** Review › Turn off: a person turns GitHub's auto-merge off; oIDE does not ask again for this PR. */
+  async autoMergeOff(agentId: string): Promise<void> {
+    const a = this.agent(agentId);
+    const p = this.project(a.projectId);
+    if (!p.trusted) throw new IpcError('oIDE does not run gh for untrusted projects.', 'forbidden');
+    const pr = a.pr;
+    if (!pr || (pr.state !== 'open' && pr.state !== 'draft')) throw new IpcError('This agent has no open pull request.', 'conflict');
+    // `personOff` first: a request in flight sees it and turns auto-merge off again itself. oIDE's request
+    // (`requestedHead`) is kept until gh confirms, so a failed Turn off is retried on the next lookup and
+    // a stale head is still turned off.
+    const st = this.autoMergeState(agentId, pr.number);
+    st.personOff = true;
+    this.saveAutoMerge(agentId, st);
+    const cwd = a.worktreePath && existsSync(a.worktreePath) ? a.worktreePath : p.path;
+    let ok: boolean;
+    try {
+      ok = await this.gh.prAutoMergeOff(cwd, pr.number);
+    } catch (err) {
+      throw new IpcError((err as Error).message, 'git_failed');
+    }
+    if (!ok) throw new IpcError('The GitHub CLI (gh) is not installed or not signed in.', 'unavailable');
+    const done = this.autoMergeState(agentId, pr.number);
+    delete done.requestedHead;
+    this.saveAutoMerge(agentId, done);
+    this.noteAutoMerge(agentId, pr.number, { on: false });
+  }
+
+  /**
+   * The project lost its trust: oIDE stops watching its PRs, so every auto-merge it asked for there is
+   * turned off now. gh gets the PR's URL and runs from a neutral folder, so nothing in the (now
+   * untrusted) checkout is read or run. Failures are toasted.
+   */
+  async autoMergeOffForProject(projectId: string): Promise<number> {
+    let n = 0;
+    const offline = !!this.o.isOnline && !this.o.isOnline();
+    for (const a of this.o.agents.list()) {
+      const pr = a.pr;
+      if (a.projectId !== projectId || !pr || (pr.state !== 'open' && pr.state !== 'draft')) continue;
+      const st = this.autoMergeState(a.id, pr.number);
+      if ((!st.requestedHead && !pr.autoMerge?.byOide) || !pr.autoMerge?.on) continue;
+      if (offline) {
+        // Nothing reaches GitHub offline, and oIDE stops watching this PR: the person is told to turn it off.
+        this.o.ctx.emit('notify', { level: 'warning', message: `Offline: auto-merge oIDE asked for on PR #${pr.number} (${a.title}) is still on at GitHub. Turn it off on GitHub.`, agentId: a.id, ...this.viewUrl(pr.url) });
+        continue;
+      }
+      try {
+        if (!(await this.gh.prAutoMergeOff(tmpdir(), pr.url))) continue;
+      } catch (err) {
+        this.o.ctx.emit('notify', { level: 'warning', message: `Could not turn auto-merge off for PR #${pr.number}: ${(err as Error).message}`, agentId: a.id, ...this.viewUrl(pr.url) });
+        continue;
+      }
+      delete st.requestedHead;
+      this.saveAutoMerge(a.id, st);
+      this.noteAutoMerge(a.id, pr.number, { on: false });
+      this.o.ctx.telemetry?.service.track('pr_auto_merge', { outcome: 'turned_off_stale' });
+      n++;
+    }
+    return n;
+  }
+
+  /**
+   * Settings › Projects: what oIDE found about the rules of the project's base branches: the remote's
+   * default branch, the bases of its agents' open PRs and any looked up before (each cached an hour).
+   */
+  async autoMergeGuard(projectId: string, refresh = false): Promise<{ bases: BaseRules[]; reason?: string }> {
+    const p = this.project(projectId);
+    if (!p.trusted) return { bases: [], reason: 'oIDE does not run gh for untrusted projects.' };
+    if (this.o.isOnline && !this.o.isOnline()) return { bases: [...this.cachedRules(projectId)], reason: 'Offline: the branch rules are read again once you are back online.' };
+    const avail = await this.prAvailable(projectId).catch(() => ({ available: false, reason: 'gh could not be asked.' }));
+    if (!avail.available) return { bases: [], ...(avail.reason ? { reason: avail.reason } : {}) };
+    const bases = new Set<string>();
+    const def = await this.defaultBase(p.path);
+    if (def) bases.add(def);
+    for (const a of this.o.agents.list()) if (a.projectId === projectId && a.pr?.baseBranch && (a.pr.state === 'open' || a.pr.state === 'draft')) bases.add(a.pr.baseBranch);
+    for (const r of this.cachedRules(projectId)) bases.add(r.base);
+    const out: BaseRules[] = [];
+    for (const base of [...bases].slice(0, 10)) out.push((await this.rulesFor(projectId, p.path, base, refresh)).rules);
+    return { bases: out };
+  }
+
+  private *cachedRules(projectId: string): Iterable<BaseRules> {
+    for (const [k, v] of this.branchRulesCache) if (k.startsWith(`${projectId}\0`)) yield v;
+  }
+
+  /** The remote's default branch (`origin/HEAD`), else the main checkout's branch. */
+  private async defaultBase(cwd: string): Promise<string | undefined> {
+    const git = new Git({ cwd });
+    const head = await git.run(['symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD'], { okExitCodes: [0, 1, 128] }).catch(() => undefined);
+    const fromOrigin = head?.exitCode === 0 ? head.stdout.trim().replace(/^origin\//, '') : '';
+    if (fromOrigin && isSafeRef(fromOrigin)) return fromOrigin;
+    const cur = await git.run(['rev-parse', '--abbrev-ref', 'HEAD'], { okExitCodes: [0, 128] }).catch(() => undefined);
+    const branch = cur?.exitCode === 0 ? cur.stdout.trim() : '';
+    return branch && branch !== 'HEAD' && isSafeRef(branch) ? branch : undefined;
   }
 
   async pruneOrphans(projectId: string): Promise<{ removed: string[] }> {
