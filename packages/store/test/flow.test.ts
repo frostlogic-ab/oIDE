@@ -19,7 +19,7 @@ describe('migration 6: flow_events', () => {
     const file = join(tempDir(), 'oide.db');
     openDatabase(file, { migrations: MIGRATIONS.filter((m) => m.version <= 5) }).close();
     const d = openDatabase(file);
-    expect(d.version).toBe(6);
+    expect(d.version).toBeGreaterThanOrEqual(6);
     const cols = (d.db.prepare('PRAGMA table_info(flow_events)').all() as Array<{ name: string }>).map((c) => c.name);
     expect(cols).toEqual(['id', 'agent_id', 'project_id', 'kind', 'at', 'value', 'board_id', 'card_id']);
     const fk = d.db.prepare('PRAGMA foreign_key_list(flow_events)').all() as Array<{ table: string; on_delete: string }>;

@@ -1,5 +1,8 @@
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { openStore } from '../src/index.js';
+import { MIGRATIONS, openDatabase, openStore } from '../src/index.js';
 
 const strategy = { kind: 'single' as const, lead: { model: 'sonnet' } };
 
@@ -10,6 +13,17 @@ function setup() {
 }
 
 describe('schedules (migration 7, ADR 0039 Schedules)', () => {
+  it('adds the table to a database at version 6, with no rows and the project foreign key', () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'oide-sched-')), 'oide.db');
+    openDatabase(file, { migrations: MIGRATIONS.filter((m) => m.version <= 6) }).close();
+    const d = openDatabase(file);
+    expect(d.version).toBeGreaterThanOrEqual(7);
+    const fk = d.db.prepare('PRAGMA foreign_key_list(schedules)').all() as Array<{ table: string; on_delete: string }>;
+    expect(fk).toEqual([expect.objectContaining({ table: 'projects', on_delete: 'CASCADE' })]);
+    expect((d.db.prepare('SELECT COUNT(*) AS n FROM schedules').get() as { n: number }).n).toBe(0);
+    d.close();
+  });
+
   it('stores a schedule whole, updates it in place and lists it', () => {
     const { s, p } = setup();
     expect(s.database.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'schedules'").get()).toBeTruthy();
