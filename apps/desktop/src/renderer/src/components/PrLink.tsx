@@ -79,11 +79,27 @@ export function PrButton({ pr, size = 28 }: { pr: AgentPrInfo; size?: 28 | 32 })
   );
 }
 
-/** The PR's state badge and CI checks, kept together (they never wrap apart). */
+/** Auto-merge through the forge (ADR 0038): what Review says when oIDE asked GitHub to merge the PR. */
+export const AUTO_MERGE_BY_OIDE = 'oIDE asked GitHub to merge this when its checks pass';
+
+/** "Auto-merge on": GitHub merges this open PR by itself once its required checks and reviews pass. */
+export function AutoMergeBadge({ pr }: { pr: AgentPrInfo }) {
+  if (!pr.autoMerge?.on || (pr.state !== 'open' && pr.state !== 'draft')) return null;
+  const how = pr.autoMerge.method ? ` (${pr.autoMerge.method})` : '';
+  const title = pr.autoMerge.byOide ? `${AUTO_MERGE_BY_OIDE}${how}.` : `GitHub merges pull request #${pr.number} once its required checks and reviews pass${how}.`;
+  return (
+    <Badge tone="review" title={title}>
+      Auto-merge on
+    </Badge>
+  );
+}
+
+/** The PR's state badge, auto-merge and CI checks, kept together (they never wrap apart). */
 export function PrStatus({ pr }: { pr: AgentPrInfo }) {
   return (
     <span className="inline-flex items-center gap-1.5 shrink-0">
       <PrStateBadge pr={pr} />
+      <AutoMergeBadge pr={pr} />
       <PrChecks pr={pr} />
     </span>
   );

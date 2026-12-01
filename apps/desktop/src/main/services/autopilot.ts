@@ -115,6 +115,8 @@ export interface AutopilotDeps {
   notify?(level: 'info' | 'warning', message: string, agentId?: string): void;
   track?<K extends TelemetryEventName>(name: K, props: TelemetryEventProps<K>): void;
   log?(message: string, detail?: unknown): void;
+  /** An agent started on a card, with the time the person approved it: a flow moment (local only, never sent). */
+  onStarted?(agentId: string, boardId: string, cardId: string, approvedAt: number | undefined): void;
   now?(): number;
   /** Timers (tests use fake ones). Default: Node's, unref'd. */
   timers?: AutopilotTimers;
@@ -199,6 +201,8 @@ interface BoardEval {
   status: AutopilotBoardStatus;
   /** Eligible cards in start order. */
   eligible: BoardCard[];
+  /** When a person approved each eligible card (for the flow numbers). */
+  approvedAt?: Record<string, number>;
 }
 
 export class AutopilotService {
@@ -426,7 +430,7 @@ export class AutopilotService {
     base.running = live.filter((a) => this.d.spec(a.id)?.autopilot?.boardId === meta.id && WORKING.has(a.status)).length;
     const project = meta.projectId ? this.d.project(meta.projectId) : undefined;
     let board: KanbanBoard;
-    let approvals: Record<string, { state: 'approved' | 'changed' }>;
+    let approvals: Record<string, { at?: number; state: 'approved' | 'changed' }>;
     try {
       ({ board } = await this.d.readBoard(meta.id));
       approvals = await this.d.approvals(meta.id);
@@ -443,18 +447,26 @@ export class AutopilotService {
     }));
     const eligible: BoardCard[] = [];
     let unapproved = 0;
+    let blocked = 0;
+    let withAgent = 0;
     for (const c of inQueue) {
       const approved = approvals[c.id]?.state === 'approved';
-      if (!approved) unapproved++;
+      if (!approved) {
+        unapproved++;
+        continue;
+      }
       // No live agent linked to it, nor a live Autopilot agent started for it (a link batch that failed).
       const busy = c.agents.some((id) => liveIds.has(id)) || autopilotCards.has(c.id);
-      if (approved && !isBlocked(board, c) && !busy) eligible.push(c);
+      if (isBlocked(board, c)) blocked++;
+      else if (busy) withAgent++;
+      else eligible.push(c);
     }
     const ordered = orderQueue(board, eligible);
-    const status: AutopilotBoardStatus = { ...base, eligible: ordered.length, waiting: inQueue.length - ordered.length, unapproved, ...(ordered[0] ? { next: ordered[0].id } : {}) };
+    const status: AutopilotBoardStatus = { ...base, eligible: ordered.length, waiting: inQueue.length - ordered.length, unapproved, blocked, busy: withAgent, ...(ordered[0] ? { next: ordered[0].id } : {}) };
     if (!project?.trusted) status.holding = 'untrusted';
     else if (!ordered.length) status.holding = 'nothing_eligible';
-    return { meta, board, status, eligible: project?.trusted ? ordered : [] };
+    const approvedAt = Object.fromEntries(ordered.flatMap((c) => (approvals[c.id]?.at !== undefined ? [[c.id, approvals[c.id]!.at!]] : [])));
+    return { meta, board, status, eligible: project?.trusted ? ordered : [], approvedAt };
   }
 
   /**
@@ -602,6 +614,10 @@ export class AutopilotService {
     }
     if (!agent) return false;
     this.d.track?.('autopilot_start', { outcome: 'started' });
+    // Flow (Usage › Flow): the card it started on and when the person approved it (the approval is spent now).
+    try {
+      this.d.onStarted?.(agent.id, meta.id, card.id, ev.approvedAt?.[card.id]);
+    } catch {}
     // Link the agent and move the card to the in-progress column, in one batch (author `oide`).
     const doing = resolveRoles(board).inProgress;
     const ops: BoardOp[] = [{ op: 'link_agent', cardId: card.id, agentId: agent.id }];

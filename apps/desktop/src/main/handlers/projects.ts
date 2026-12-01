@@ -6,16 +6,27 @@ import type { Services } from '../services/index.js';
 const OK = { ok: true as const };
 
 /** projects.* and scope.* */
-export function registerProjectHandlers(router: IpcRouter, s: Services, _ctx: MainContext): void {
+export function registerProjectHandlers(router: IpcRouter, s: Services, ctx: MainContext): void {
   router.register('projects.list', () => s.projects.list());
   // No path: native folder picker. First open asks for trust with a native dialog (see security.md).
   router.register('projects.open', ({ path }) => s.projects.open(path));
+  // A project oIDE stops watching (removed, deleted, untrusted): auto-merge it asked for there is turned off (ADR 0038).
+  const autoMergeOff = (projectId: string) => s.git.autoMergeOffForProject(projectId).catch((err: unknown) => ctx.log.warn('auto-merge: turning off for a project no longer watched failed', (err as Error).message));
   router.register('projects.remove', async ({ projectId }) => {
+    s.projects.require(projectId);
+    await autoMergeOff(projectId);
     await s.projects.remove(projectId);
     return OK;
   });
-  router.register('projects.delete', ({ projectId, confirmName }) => s.projects.delete(projectId, confirmName));
-  router.register('projects.trust', ({ projectId, trusted }) => s.projects.trust(projectId, trusted));
+  router.register('projects.delete', async ({ projectId, confirmName }) => {
+    if (s.projects.require(projectId).name === confirmName) await autoMergeOff(projectId);
+    return s.projects.delete(projectId, confirmName);
+  });
+  router.register('projects.trust', async ({ projectId, trusted }) => {
+    const p = await s.projects.trust(projectId, trusted);
+    if (!trusted) await autoMergeOff(projectId);
+    return p;
+  });
   // New project: picked folders only (SEC-08); clones ask for trust, new repositories are trusted.
   router.register('projects.initFolder', ({ path, commitFiles }) => s.projects.initFolder(path, commitFiles));
   router.register('projects.create', ({ parent, name, readme }) => s.projects.create(parent, name, readme));

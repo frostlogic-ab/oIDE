@@ -76,6 +76,7 @@ function harness(o: Opts = {}) {
   const specs: Record<string, AgentSpec> = {};
   const spawned: AgentSpecInput[] = [];
   const events: Array<{ name: string; props: unknown }> = [];
+  const started: Array<{ agentId: string; boardId: string; cardId: string; approvedAt: number | undefined }> = [];
   const emitted: AutopilotStatus[] = [];
   const notices: string[] = [];
   const confirms: string[] = [];
@@ -147,6 +148,7 @@ function harness(o: Opts = {}) {
     emit: (s) => void emitted.push(s),
     notify: (_l, m) => void notices.push(m),
     track: (name, props) => void events.push({ name, props }),
+    onStarted: (agentId, boardId, cardId, approvedAt) => void started.push({ agentId, boardId, cardId, approvedAt }),
     now: () => clock.now,
     timers,
   };
@@ -171,6 +173,7 @@ function harness(o: Opts = {}) {
     },
     approve,
     approvals,
+    started,
     live,
     specs,
     spawned,
@@ -227,6 +230,8 @@ describe('AutopilotService (ADR 0039)', () => {
     expect(h.approvals.has(c.id)).toBe(false);
     expect(h.events).toContainEqual({ name: 'autopilot_toggled', props: { enabled: true } });
     expect(h.events).toContainEqual({ name: 'autopilot_start', props: { outcome: 'started' } });
+    // Flow (Usage › Flow): the card and the time the person approved it, reported once.
+    expect(h.started).toEqual([{ agentId: 'agt-1', boardId: 'board-1', cardId: c.id, approvedAt: 1 }]);
   });
 
   it('never starts in Bypass, keeps a stricter project mode, and only one start per evaluation', async () => {
@@ -264,7 +269,7 @@ describe('AutopilotService (ADR 0039)', () => {
     await h.svc.setEnabled('board-1', true);
     expect(h.spawned).toHaveLength(0);
     const st = await h.status();
-    expect(st).toMatchObject({ enabled: true, holding: 'nothing_eligible', eligible: 0, unapproved: 2 });
+    expect(st).toMatchObject({ enabled: true, holding: 'nothing_eligible', eligible: 0, unapproved: 2, blocked: 1, busy: 1, waiting: 4 });
     expect(st.next).toBeUndefined();
 
     // The blocker reaches a done column: the blocked card starts.

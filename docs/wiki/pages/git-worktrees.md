@@ -162,6 +162,21 @@ holders ([reliability](reliability.md#windows)).
   `prCreate(cwd, { title, body, base, head, draft })`. Everything is `undefined` when gh is missing
   or signed out, so the UI hides PR state. `ghArgs` go before every command (tests run
   `node test/fixtures/fake-gh.mjs`, a scripted stand-in that logs what it was asked).
+- Auto-merge through the forge ([ADR 0038](../../adr/0038-landing-policy.md#auto-merge-through-the-forge)):
+  `prMerge(cwd, n, { method, headSha })` runs `gh pr merge <n> --auto --squash|--merge|--rebase
+  --match-head-commit <headSha>` (never without `--auto`; oIDE does not merge itself; pinned to the head
+  it checked), `prAutoMergeOff(cwd, n | url)` runs `gh pr merge <n|url> --disable-auto` (with the URL gh needs no checkout),
+  and PR lookups ask for `autoMergeRequest` (`PrInfo.autoMerge = { on, method? }`; an older gh that
+  rejects the field keeps the other fields and auto-merge stays unknown). `branchRules(cwd, base)` reads
+  `gh api repos/{owner}/{repo}/branches/<base>/protection` (needs admin rights; "Branch not protected"
+  counts as read; without admin rights `…/branches/<base>` gives `protected` and the required status
+  checks) and `…/rules/branches/<base>` (rulesets, read access): `protected` when either shows a
+  required status check or a required approving review, `unprotected` when both were read and show
+  none, `unknown` otherwise. `new GhCli({ run })` is the test seam for the gh process.
+- `GitService.autoMergePr(agent, pr)` checks the PR head is the verified work by comparing
+  `git rev-parse <headSha>^{tree}` in the worktree with the verification fingerprint (a
+  [worktree fingerprint](#worktree-fingerprint) is the tree id `git add -A` would commit), so a commit
+  of exactly the verified files matches and anything else does not.
 - Issues (board sources, [kanban-boards](kanban-boards.md#sources-github-issues)): `issueList(cwd, { label, limit, state })`
   (`gh issue list --state open|closed --label=<label> --json number,title,body,url,author,updatedAt --limit ≤100`,
   parsed by `parseIssueList` with a Zod row schema; rows that do not fit are skipped), `issueView(cwd, url)` (Refresh

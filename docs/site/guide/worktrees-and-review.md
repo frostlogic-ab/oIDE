@@ -138,6 +138,28 @@ push on its own, both in **Settings > Agents**:
   project. The toast offers View, Review says "Opened by oIDE after verification", and if `gh` refuses
   you get one warning and the Open PR button stays.
 
+### Letting GitHub merge verified pull requests
+
+oIDE never merges a pull request itself. Per project, it can ask GitHub to merge one once GitHub's own
+rules pass: **Settings > Projects > Ask the forge to merge verified pull requests** (off by default, on
+this computer only, trusted projects only; the first time you turn it on, oIDE asks you to confirm).
+Pick the merge method (Squash by default, Merge commit or Rebase).
+
+oIDE then runs `gh pr merge --auto` for a pull request when all of these are true:
+
+- oIDE opened it for the agent (Open PR, or on its own), and it is open, not a draft;
+- the agent's work is Verified, and the pull request's latest commit is exactly that verified work;
+- the work touches no path that always needs a person;
+- the base branch requires at least one check or review. Without any, GitHub would merge at once, so
+  oIDE does not ask, and Settings says so ("main has no required checks: GitHub would merge at once.").
+  For a repository only you work in, **Merge even without required checks** lifts that guard.
+
+GitHub does the merge when its required checks and reviews pass; the agent is then archived as merged.
+If a commit that was not verified reaches the branch (you pushed, or a CI fix is on its way), oIDE turns
+auto-merge off again, and asks again once the new work is Verified. The PR badge shows **Auto-merge on**,
+and Review lets you **Turn off** auto-merge for that pull request. If `gh` refuses (auto-merge is not
+allowed in the repository, or the method is not), you get one warning, and oIDE waits before trying again.
+
 ## Cleanup
 
 After a merge, the worktree is removed according to **Settings > Agents > Clean up** (after 7 days,
