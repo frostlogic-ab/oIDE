@@ -98,6 +98,10 @@ one by one: an unreadable row is skipped (`skipped`) and a stale summary repaire
 
 ## `.oide/` files (`oide-files.ts`)
 
+`config.json` holds `defaultMode`, `presetId`, `setup` and `humanPaths` (patterns that always need a
+person, add-only, read leniently: entries that are not strings are dropped, not the whole file;
+[human-paths](human-paths.md)). Settings holds the global list in `permissions.humanPaths`.
+
 `readOideFile(repo, kind)` → `{ value, exists, errors }` for `config`, `permissions`, `techniques`,
 `extensions`, `checks`; never throws (missing → defaults; bad JSON, unsupported `version` or schema errors →
 defaults + messages). `readAllOideFiles(repo)`, `writeOideFile(repo, kind, value)` (validated,

@@ -14,6 +14,11 @@ The verification gate is a sequence of cards: check, review, send back, until Ve
 **measured checks** (below) and **reviewer agents** ([further down](#reviewer-agents)). "Checks the agent ran" is still the agent's claim
 (`submit_for_review`); "Checks oIDE ran" is what oIDE measured.
 
+Some work never ends Verified whatever the checks and the reviewer say: diffs that touch
+[paths that always need a person](human-paths.md) (`.oide/**` included, so an agent that rewrites
+`.oide/checks.json` cannot pass its own checks) carry `AgentSummary.needsPerson`; the gate reads it
+through `needsPerson(summary)` ([ADR 0035](../../adr/0035-paths-that-always-need-a-person.md)).
+
 ### What a project declares
 
 `<repo>/.oide/checks.json`, one of the `.oide/` files ([storage](storage.md)):

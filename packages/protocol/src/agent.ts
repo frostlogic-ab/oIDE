@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { AccountId } from './accounts.js';
+import { NeedsPerson } from './human-paths.js';
 
 /**
  * Agent-level schemas shared by main, renderer and extensions.
@@ -684,6 +685,11 @@ export const AgentSummary = z.object({
   pr: AgentPrInfo.optional(),
   /** Resolving merge conflicts oIDE sent it (tile badge "Resolving merge conflicts"). */
   mergeConflict: AgentMergeConflict.optional(),
+  /**
+   * Its submitted diff touches paths that always need a person (ADR 0035): never Verified, never opened
+   * or merged on its own. Main sets it at each submit_for_review; read it through `needsPerson(summary)`.
+   */
+  needsPerson: NeedsPerson.optional(),
   /** Fixing its PR's conflicts or failing CI on its own (tile badge "Fixing CI" / "Fixing PR conflicts"). */
   prFix: AgentPrFix.optional(),
   /** The project's checks oIDE last ran on this agent's worktree (Review › Checks oIDE ran). */

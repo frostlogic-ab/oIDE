@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { CustomModel, Settings, type OideBridge } from '@oide/protocol';
+import { BUILTIN_HUMAN_PATHS, CustomModel, Settings, type OideBridge } from '@oide/protocol';
 import { installFallbackBridge } from '../../lib/bridge';
 import { builtInPresets, builtInTechniques, seedLibrarySettings } from '../../lib/mock/library';
 import { useRouter } from '../../stores/router';
 import { useSettings } from '../../stores/settings';
+import { useProjects } from '../../stores/projects';
 import { useCli } from '../../stores/cli';
 import { useTerminals } from '../../stores/terminals';
 import SettingsScreen from './index';
@@ -43,10 +44,23 @@ const invoke = vi.fn(async (command: string, input: unknown): Promise<unknown> =
       useSettings.getState().apply(current);
       return saved;
     }
+    case 'settings.humanPaths': {
+      const { projectId } = input as { projectId?: string };
+      const project = useProjects.getState().list.find((p) => p.id === projectId);
+      return {
+        builtIn: [...BUILTIN_HUMAN_PATHS],
+        global: current.permissions.humanPaths,
+        ...(project ? { project: projectHumanPaths, projectTrusted: project.trusted } : {}),
+      };
+    }
+    case 'settings.saveProjectConfig':
+      projectHumanPaths = (input as { humanPaths: string[] }).humanPaths;
+      return { ok: true };
     default:
       throw new Error(`[not_implemented] ${command}`);
   }
 });
+let projectHumanPaths: string[] = [];
 
 const bridge: OideBridge = { invoke: invoke as unknown as OideBridge['invoke'], on: () => () => {}, platform: 'win32' };
 
@@ -58,6 +72,8 @@ function open(section: string) {
 beforeEach(() => {
   installFallbackBridge(bridge);
   invoke.mockClear();
+  projectHumanPaths = [];
+  useProjects.setState({ list: [], loaded: true });
   current = seedLibrarySettings(Settings.parse({ claude: {}, models: {}, agents: { notifications: {} }, techniques: [], permissions: {}, ui: {} }));
   useSettings.setState({ settings: current });
 });
@@ -178,5 +194,60 @@ describe('Settings â€º Claude Code â€º Accounts', () => {
     expect((radios[0] as HTMLInputElement).checked).toBe(true);
     fireEvent.click(radios[1]!);
     expect(updates()).toContainEqual({ accounts: { spawnDefault: 'acc-work01' } });
+  });
+});
+
+describe('Settings › Permissions › Paths that always need a person', () => {
+  const project = (trusted: boolean) => ({ id: 'prj-one0001', name: 'Shop', path: '/p/shop', trusted, createdAt: 1 });
+  const saved = () => invoke.mock.calls.filter(([c]) => c === 'settings.saveProjectConfig').map(([, i]) => i);
+
+  it('lists the built-ins read-only, with no remove button', async () => {
+    open('perms');
+    const list = screen.getByRole('list', { name: 'Built in' });
+    expect(Array.from(list.querySelectorAll('li')).map((li) => li.textContent)).toEqual(BUILTIN_HUMAN_PATHS.map((p) => `${p}Built in`));
+    expect(screen.queryByRole('button', { name: /^Remove \.oide/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Add to Built in' })).toBeNull();
+  });
+
+  it('adds and removes a global pattern through settings.update', async () => {
+    open('perms');
+    fireEvent.change(screen.getByLabelText('Add a path pattern to Your list (all projects)'), { target: { value: ' src/billing/** ' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add to Your list (all projects)' }));
+    await waitFor(() => expect(updates()).toContainEqual({ permissions: { humanPaths: ['src/billing/**'] } }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Remove src/billing/**' })).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: 'Remove src/billing/**' }));
+    await waitFor(() => expect(updates()).toContainEqual({ permissions: { humanPaths: [] } }));
+  });
+
+  it('refuses a "!x" pattern with a message and saves nothing', () => {
+    open('perms');
+    fireEvent.change(screen.getByLabelText('Add a path pattern to Your list (all projects)'), { target: { value: '!x' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add to Your list (all projects)' }));
+    expect(screen.getByText(/Patterns can only add paths/)).toBeTruthy();
+    expect(screen.getByLabelText('Add a path pattern to Your list (all projects)').getAttribute('aria-invalid')).toBe('true');
+    expect(updates()).toEqual([]);
+  });
+
+  it("saves a trusted project's list with settings.saveProjectConfig", async () => {
+    useProjects.setState({ list: [project(true)] });
+    open('perms');
+    const input = await screen.findByLabelText('Add a path pattern to In Shop');
+    fireEvent.change(input, { target: { value: 'db/migrations/**' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add to In Shop' }));
+    await waitFor(() => expect(saved()).toEqual([{ projectId: 'prj-one0001', humanPaths: ['db/migrations/**'] }]));
+    expect(screen.getByRole('button', { name: 'Remove db/migrations/**' })).toBeTruthy();
+  });
+
+  it("shows an untrusted project's list read-only with a note and no add input", async () => {
+    projectHumanPaths = ['auth/**'];
+    useProjects.setState({ list: [project(false)] });
+    open('perms');
+    await screen.findByRole('list', { name: 'In Shop' });
+    expect(screen.getByText('auth/**')).toBeTruthy();
+    expect(screen.getByText(/Trust this project to change its list/)).toBeTruthy();
+    expect(screen.queryByLabelText('Add a path pattern to In Shop')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Remove auth/**' })).toBeNull();
+    // The global list is still editable.
+    expect(screen.getByLabelText('Add a path pattern to Your list (all projects)')).toBeTruthy();
   });
 });

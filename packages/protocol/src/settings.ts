@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { AgentProvider, Effort, Id, ModelStrategy, PermissionMode } from './agent.js';
+import { HUMAN_PATHS_LIMITS, HumanPathPattern } from './human-paths.js';
 import { UpdateChannel } from './updates.js';
 import { AccountsSettings } from './accounts.js';
 import { ArtifactHost } from './artifacts.js';
@@ -261,6 +262,11 @@ export const Settings = z.object({
         network: z.enum(['ask', 'allow', 'block']).default('ask'),
       })
       .default({ editFiles: 'allow', shell: 'ask', network: 'ask' }),
+    /**
+     * Settings › Permissions › Paths that always need a person: gitignore-style patterns for every
+     * project, on top of the built-ins (`BUILTIN_HUMAN_PATHS`, never stored) (ADR 0035).
+     */
+    humanPaths: z.array(HumanPathPattern).max(HUMAN_PATHS_LIMITS.patterns).default([]),
   }),
   ui: z.object({
     accent: z.string().default('#7AA2F7'),
@@ -354,6 +360,15 @@ export const ProjectConfig = z.object({
   defaultMode: PermissionMode.optional(),
   presetId: Id.optional(),
   setup: z.string().optional(),
+  /**
+   * Paths that always need a person in this project (gitignore-style, ADR 0035). Read from the main
+   * checkout only; it can only add to the built-ins and the global list. Lenient: entries that are not
+   * strings are dropped rather than failing the whole file (that would drop the other entries too).
+   */
+  humanPaths: z.preprocess(
+    (v) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && x.trim() !== '').slice(0, HUMAN_PATHS_LIMITS.patterns).map((x) => x.trim().slice(0, HUMAN_PATHS_LIMITS.patternLength)) : v),
+    z.array(z.string()).optional(),
+  ),
 });
 export type ProjectConfig = z.infer<typeof ProjectConfig>;
 
