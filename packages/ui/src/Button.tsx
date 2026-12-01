@@ -54,7 +54,14 @@ interface CommonProps {
   children?: ReactNode;
 }
 
-export type ButtonProps = CommonProps & ButtonHTMLAttributes<HTMLButtonElement>;
+export type ButtonProps = CommonProps &
+  ButtonHTMLAttributes<HTMLButtonElement> & {
+    /**
+     * Work in flight: a spinner replaces the leading icon and the button is disabled and
+     * `aria-busy` until it clears, so a slow action cannot be started twice.
+     */
+    loading?: boolean;
+  };
 export type LinkButtonProps = CommonProps & AnchorHTMLAttributes<HTMLAnchorElement> & { href: string };
 
 export function buttonClass(
@@ -74,11 +81,22 @@ export function buttonClass(
   );
 }
 
-function Inner({ icon, kbd, children, variant, size }: CommonProps) {
+/** A spinner in the button's own text colour, so it reads on filled and outline variants alike. */
+function ButtonSpinner({ size }: { size: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true" className="animate-spin shrink-0">
+      <circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" strokeOpacity="0.3" strokeWidth="2.5" />
+      <path d="M21 12a9 9 0 0 0-9-9" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+function Inner({ icon, kbd, children, variant, size, loading }: CommonProps & { loading?: boolean }) {
   const onFill = variant === 'primary' || variant === 'accent' || variant === 'warn' || variant === 'review';
+  const iconSize = size === 36 ? 18 : size === 32 ? 15 : 14;
   return (
     <>
-      {icon && <Icon name={icon} size={size === 36 ? 18 : size === 32 ? 15 : 14} />}
+      {loading ? <ButtonSpinner size={iconSize} /> : icon && <Icon name={icon} size={iconSize} />}
       {children}
       {kbd && <Kbd tone={onFill ? 'on-fill' : 'default'}>{kbd}</Kbd>}
     </>
@@ -86,12 +104,19 @@ function Inner({ icon, kbd, children, variant, size }: CommonProps) {
 }
 
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
-  { variant = 'secondary', size = 28, icon, kbd, className, children, type = 'button', ...rest },
+  { variant = 'secondary', size = 28, icon, kbd, className, children, type = 'button', loading = false, disabled, ...rest },
   ref,
 ) {
   return (
-    <button ref={ref} type={type} className={buttonClass(variant, size, className)} {...rest}>
-      <Inner icon={icon} kbd={kbd} variant={variant} size={size}>
+    <button
+      ref={ref}
+      type={type}
+      className={buttonClass(variant, size, cn(loading && 'disabled:cursor-progress', className))}
+      disabled={disabled || loading}
+      aria-busy={loading || undefined}
+      {...rest}
+    >
+      <Inner icon={icon} kbd={kbd} variant={variant} size={size} loading={loading}>
         {children}
       </Inner>
     </button>

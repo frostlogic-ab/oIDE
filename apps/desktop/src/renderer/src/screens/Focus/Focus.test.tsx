@@ -489,6 +489,31 @@ describe('FocusScreen', () => {
     expect(useRouter.getState().route).toMatchObject({ screen: 'review', params: { agentId: 'a-bridge' } });
   });
 
+  it('keeps Open PR loading and disabled until the browser has the pull request page', async () => {
+    const impl = invoke.getMockImplementation()!;
+    let opened: () => void = () => {};
+    invoke.mockImplementation(async (command: string, input?: unknown) => {
+      if (command === 'git.openPr') return { url: 'https://github.com/o/r/pull/7', number: 7, existing: false };
+      if (command === 'shell.openExternal') return new Promise<{ ok: true }>((resolve) => (opened = () => resolve({ ok: true })));
+      return impl(command, input);
+    });
+    try {
+      act(() => useAgents.getState().applySummary({ ...bridge, status: 'ready-for-review' as const, pendingPermission: undefined }));
+      render(<FocusScreen />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Open PR' }));
+      const busy = (await screen.findByRole('button', { name: 'Opening PR…' })) as HTMLButtonElement;
+      await waitFor(() => expect(calls('shell.openExternal')).toEqual([{ url: 'https://github.com/o/r/pull/7' }]));
+      expect(busy.disabled).toBe(true);
+      expect(busy.getAttribute('aria-busy')).toBe('true');
+      fireEvent.click(busy);
+      expect(calls('git.openPr')).toHaveLength(1);
+      act(() => opened());
+      await waitFor(() => expect((screen.getByRole('button', { name: 'Open PR' }) as HTMLButtonElement).disabled).toBe(false));
+    } finally {
+      invoke.mockImplementation(impl);
+    }
+  });
+
   it('suggests nothing while the agent is still working', () => {
     render(<FocusScreen />);
     expect(screen.queryByRole('group', { name: 'Suggested actions' })).toBeNull();

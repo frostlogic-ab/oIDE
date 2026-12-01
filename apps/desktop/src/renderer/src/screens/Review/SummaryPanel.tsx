@@ -110,8 +110,9 @@ export function SummaryPanel({ agent, worktree, comments, prAvailable, prReason,
       // Main writes the title and body: the agent's draft, else the project's PR template and title rules.
       const { url } = await oide.invoke('git.openPr', { agentId: agent.id });
       toast('Pull request opened', 'success', { action: { label: 'View', run: () => void oide.invoke('shell.openExternal', { url }).catch(() => {}) } });
-      void oide.invoke('shell.openExternal', { url }).catch(() => {});
       void useGit.getState().load(agent.projectId);
+      // Stay busy until the browser has the page, so the button cannot open a second one meanwhile.
+      await oide.invoke('shell.openExternal', { url }).catch(() => {});
     } catch (err) {
       toast(`Couldn't open a pull request: ${ipcErrorMessage(err)}`, 'error');
     } finally {
@@ -265,7 +266,7 @@ export function SummaryPanel({ agent, worktree, comments, prAvailable, prReason,
             ) : openPrInfo ? (
               <PushToPr agent={agent} pr={openPrInfo} worktree={worktree} onView={() => void openPr()} />
             ) : (
-              <Button variant="primary" size={36} className="rounded-md" disabled={prBusy} onClick={() => void openPr()}>
+              <Button variant="primary" size={36} className="rounded-md" loading={prBusy} onClick={() => void openPr()}>
                 {prLabel}
               </Button>
             )}

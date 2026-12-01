@@ -94,14 +94,18 @@ function OpenPrButton({ agent }: { agent: AgentSummary }) {
   return (
     <Button
       variant="review-outline"
-      disabled={busy}
+      loading={busy}
       onClick={async () => {
+        // Busy until the browser has the PR page: pushing, `gh pr create` and the hand-off take a while.
         setBusy(true);
-        await openPullRequest(agent.id);
-        setBusy(false);
+        try {
+          await openPullRequest(agent.id);
+        } finally {
+          setBusy(false);
+        }
       }}
     >
-      Open PR
+      {busy ? 'Opening PR…' : 'Open PR'}
     </Button>
   );
 }
