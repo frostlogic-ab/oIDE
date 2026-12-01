@@ -10,6 +10,11 @@
 //   artifact-update (reads the {"id":"…"} artifact in the message and writes a new version)
 //   resolve-conflicts (runs the `git merge <ref>` an oIDE merge-conflicts message names, keeps both sides, commits,
 //   submits; picked automatically for a message starting "[Sent by oIDE] Merge conflicts")
+//   fix-checks (writes fixed.txt in cwd, commits it, submits again; picked automatically for oIDE's check-failure
+//   message, "[Sent by oIDE] Checks failed"; a check like `node -e "…existsSync('fixed.txt')…"` then passes)
+//   fix-review (writes review-fixed.txt, commits it, submits again; picked automatically for review feedback the
+//   verification gate sends, which carries "[Sent by oIDE] An independent reviewer found problems")
+//   reviewer-until-fixed (a reviewer: fails the work with a blocker until review-fixed.txt is in its worktree, then passes)
 // A user message containing `[fake-scenario:<name>]` runs that scenario for its turn (overrides the list).
 // Image content blocks (`{type:'image',source:{type:'base64',media_type,data}}`) are accepted as the real CLI
 // does (2.1.325); `basic` names them in its reply ("[1 image: image/png, 178 bytes]"). A malformed image
@@ -464,6 +469,16 @@ function firstDiffFile(text) {
   return { path: m[1], line: hunk ? Math.max(1, Number(hunk[1])) : undefined };
 }
 
+/** A fix turn of the verification gate: write `file`, commit it (with the trailer), submit for review again. */
+async function fixAndSubmit(file, content, commitMessage, summary) {
+  await useTool('Write', { file_path: cwdFile(file), content });
+  const c = await useTool('Bash', { command: `git add ${file} && git commit -m "${commitMessage}"`, description: `Commit ${file}` }, { run: () => (WRITE_FILES ? gitCommit([file], commitMessage, agentName()) : 'skipped') });
+  const r = await useTool('mcp__oide__submit_for_review', { summary, checks: [{ name: 'commit', status: c.ok ? 'passed' : 'failed', detail: c.text }] });
+  const text = r.ok ? 'Fixed and submitted for review again.' : `Could not submit: ${r.text}`;
+  await assistant([{ type: 'text', text }]);
+  await result(text);
+}
+
 /** Only a reviewer's contract names it (ADR 0034). */
 const isReviewer = () => typeof flags['--append-system-prompt'] === 'string' && flags['--append-system-prompt'].includes('oIDE reviewer contract');
 /** A reviewer keeps the scenario its first message named (`[fake-reviewer:<name>]`): the nudge carries none. */
@@ -504,6 +519,26 @@ const SCENARIOS = {
     const r = await useTool('mcp__oide__submit_verdict', { verdict: 'pass', summary: 'Looks mostly fine.', findings });
     const again = await useTool('mcp__oide__submit_verdict', { verdict: 'pass', summary: 'Second try.', findings: [] });
     const text = `write: ${edit.ok ? 'ok' : 'refused'} | bash: ${bash.ok ? 'ok' : 'refused'} | artifacts_write: ${art.ok ? 'ok' : 'refused'} (${art.text}) | verdict: ${r.ok ? 'ok' : 'refused'} (${r.text}) | again: ${again.ok ? 'ok' : 'refused'} (${again.text})`;
+    await assistant([{ type: 'text', text }]);
+    await result(text);
+  },
+
+  /**
+   * A reviewer for the verification gate (ADR 0035): fails the work with a blocker while
+   * review-fixed.txt is missing from its worktree (the builder's branch), passes it once it is there.
+   */
+  async 'reviewer-until-fixed'() {
+    const d = await useTool('mcp__oide__review_diff', {});
+    const file = firstDiffFile(d.text);
+    const fixed = existsSync(cwdFile('review-fixed.txt'));
+    const r = fixed
+      ? await useTool('mcp__oide__submit_verdict', { verdict: 'pass', summary: 'The fix is in: review-fixed.txt is there.', findings: [] })
+      : await useTool('mcp__oide__submit_verdict', {
+          verdict: 'fail',
+          summary: 'review-fixed.txt is missing.',
+          findings: [{ ...(file ? { path: file.path, ...(file.line ? { line: file.line, side: 'new' } : {}) } : {}), severity: 'blocker', body: 'Add review-fixed.txt.' }],
+        });
+    const text = r.ok ? `Verdict submitted (${fixed ? 'pass' : 'fail'}).` : `Could not submit the verdict: ${r.text}`;
     await assistant([{ type: 'text', text }]);
     await result(text);
   },
@@ -730,6 +765,20 @@ const SCENARIOS = {
     await result(text);
   },
 
+  // The verification gate's check-failure message (ADR 0035): "fix" the failing check by writing
+  // fixed.txt (its content names the round, so every round is a new commit), commit it, submit again.
+  async 'fix-checks'(userText) {
+    const round = /\(round (\d+) of \d+\)/.exec(userText)?.[1] ?? '?';
+    const failed = [...userText.matchAll(/<failed-check name="([^"]*)"/g)].map((m) => m[1]);
+    await fixAndSubmit('fixed.txt', `fixed in round ${round}\n`, `Fix the failing checks (round ${round})`, `Wrote fixed.txt to fix ${failed.length ? failed.join(', ') : 'the failing checks'}.`);
+  },
+
+  // The verification gate's review feedback (the reviewer's findings): write review-fixed.txt, commit, submit again.
+  async 'fix-review'(userText) {
+    const round = /\(round (\d+) of \d+\)/.exec(userText)?.[1] ?? '?';
+    await fixAndSubmit('review-fixed.txt', `addressed the review in round ${round}\n`, `Address the review findings (round ${round})`, 'Wrote review-fixed.txt to address the review findings.');
+  },
+
   // M5 gate: load and call an MCP tool. `[fake-tool:mcp__srv__tool]` and `[fake-args:{…}]` in the
   // message pick it; otherwise the first tool of the first stdio server in --mcp-config.
   async 'mcp-tool'(userText) {
@@ -882,13 +931,16 @@ async function runTurn(msg) {
     await emit(initEvent());
     if (text.trim().startsWith('/')) await slashCommand(text.trim());
     else {
-      // oIDE's merge-conflicts message always gets resolve-conflicts, as a real agent would act on it.
+      // oIDE's merge-conflicts message always gets resolve-conflicts, as a real agent would act on it; the
+      // verification gate's send-backs (failed checks, the reviewer's findings) get fix-checks and fix-review.
       // A reviewer's first message quotes the builder's goal (and its scenario tag): it uses its own tag.
       if (isReviewer() && !reviewerScenario) reviewerScenario = /\[fake-reviewer:([A-Za-z0-9._-]+)\]/.exec(text)?.[1];
       const name =
         (isReviewer() ? reviewerScenario : undefined) ??
         /\[fake-scenario:([A-Za-z0-9:._-]+)\]/.exec(text)?.[1] ??
         (text.startsWith('[Sent by oIDE] Merge conflicts') ? 'resolve-conflicts' : undefined) ??
+        (text.startsWith('[Sent by oIDE] Checks failed') ? 'fix-checks' : undefined) ??
+        (text.startsWith('Review feedback on your changes') && text.includes('[Sent by oIDE] An independent reviewer found problems') ? 'fix-review' : undefined) ??
         scenarios[Math.min(turnNo - 1, scenarios.length - 1)] ??
         'basic';
       if (name.startsWith('replay:')) await replay(name.slice('replay:'.length), text);
