@@ -101,6 +101,18 @@ export const TIP_IDS = [
   'wall.archived',
   /** Resume on a paused, stopped or interrupted agent: continues the same session. */
   'wall.resume',
+  /** Verification gate (ADR 0036): a tile's gate is checking or reviewing the work before the user sees it. */
+  'wall.verifying',
+  /** Verification gate: the failures went back to the agent, which is fixing them. */
+  'wall.gate-fixing',
+  /** Verification gate: Verified is evidence, not proof. */
+  'wall.verified',
+  /** Verification gate: failed after its rounds, over to the user under Needs you (N). */
+  'wall.gate-failed',
+  /** Verification gate: the work touches paths that always need a person (ADR 0035), never Verified. */
+  'wall.needs-person',
+  /** Focus composer: the user's message stopped a running verification gate. */
+  'wall.gate-cancelled',
   // Focus
   /** Focus inspector tabs: Plan, Subagents, Changes, Artifacts, Terminal. */
   'focus.inspector',
@@ -122,6 +134,8 @@ export const TIP_IDS = [
   'review.feedback',
   /** Review: merge the worktree locally without a pull request. */
   'review.merge-locally',
+  /** Review › Verification: the work changed after it was Verified, so it counts as not verified. */
+  'review.changed-since-verified',
   // Files
   /** Files: a project's tree can show an agent's worktree instead of main. */
   'files.checkout',

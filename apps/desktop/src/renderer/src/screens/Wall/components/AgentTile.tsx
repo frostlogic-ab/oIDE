@@ -1,4 +1,4 @@
-import { memo, useId, useRef, type KeyboardEvent, type MouseEvent, type PointerEvent } from 'react';
+import { memo, useId, useRef, type KeyboardEvent, type MouseEvent, type PointerEvent, type RefObject } from 'react';
 import { AGENT_PROVIDER_LABELS, needsPerson, providerOf, reviewedByLine, type AgentSummary } from '@oide/protocol';
 import { Badge, Card, ContextRingButton, Icon, ModelLetterChip, StatusLabel, agentStatusMeta, cn, contextFraction, contextTooltip } from '@oide/ui';
 import { isGateFailed, useAgent, useAgents } from '../../../stores/agents';
@@ -10,6 +10,7 @@ import { useWall } from '../wallState';
 import { TileBody, TileFooter } from './TileBody';
 import { OnceTip } from '../../../components/OnceTip';
 import { verificationBadge } from '../../Review/verification';
+import { useShortcutLabel } from '../../../lib/useKeymap';
 
 export const tileDomId = (agentId: string) => `wall-tile-${agentId}`;
 
@@ -56,6 +57,7 @@ function TileView({ agent, projectName, focused, highlighted }: TileViewProps) {
   const builderTitle = useAgents((s) => (agent.reviewOf ? (s.byId[agent.reviewOf]?.title ?? agent.reviewOf) : undefined));
   const verdict = agent.reviewVerdict;
   const gate = agent.verification ? verificationBadge(agent.verification) : undefined;
+  const gateRef = useRef<HTMLSpanElement>(null);
 
   const open = () => navigate('focus', { agentId: agent.id });
   // A press on a button can end elsewhere: focusing the tile adds the Y / D key hints to its prompt buttons,
@@ -185,16 +187,47 @@ function TileView({ agent, projectName, focused, highlighted }: TileViewProps) {
             </Badge>
           )}
           {gate && (
-            <Badge tone={gate.tone} icon={gate.tone === 'ok' ? 'check' : gate.tone === 'warn' ? 'warning' : 'eye'} title={gate.title} data-testid="verification-badge">
-              {gate.label}
-            </Badge>
+            <span ref={gateRef} className="inline-flex">
+              <Badge tone={gate.tone} icon={gate.tone === 'ok' ? 'check' : gate.tone === 'warn' ? 'warning' : 'eye'} title={gate.title} data-testid="verification-badge">
+                {gate.label}
+              </Badge>
+            </span>
           )}
         </div>
       )}
+      {gate && <GateTips agent={agent} anchorRef={gateRef} />}
       <TileBody agent={agent} />
       <SubagentChips agent={agent} now={now} />
       <TileFooter agent={agent} projectName={projectName} focused={focused} />
     </Card>
+  );
+}
+
+/**
+ * The verification gate's states, taught once each where they first appear (ADR 0036): on the tile's
+ * gate badge. Only mounted while the tile has a gate state, so with the gate off none of them shows.
+ */
+function GateTips({ agent, anchorRef }: { agent: AgentSummary; anchorRef: RefObject<HTMLSpanElement | null> }) {
+  const needsKey = useShortcutLabel('agent.nextNeedsYou');
+  const state = agent.verification?.state;
+  return (
+    <>
+      <OnceTip id="wall.verifying" anchorRef={anchorRef} when={state === 'checking' || state === 'reviewing'} placement="bottom" title="oIDE is checking this work">
+        It runs the project's checks, then the reviewer if it's on, and sends failures back to the agent before you see it.
+      </OnceTip>
+      <OnceTip id="wall.gate-fixing" anchorRef={anchorRef} when={state === 'fixing'} placement="bottom" title="Fixing what failed">
+        The agent got the failures from oIDE and is fixing them. After a few rounds it hands over to you.
+      </OnceTip>
+      <OnceTip id="wall.verified" anchorRef={anchorRef} when={state === 'verified'} placement="bottom" title="Verified">
+        Checks passed and the reviewer agreed. It's evidence, not proof: still read the change.
+      </OnceTip>
+      <OnceTip id="wall.gate-failed" anchorRef={anchorRef} when={isGateFailed(agent)} placement="bottom" title="Over to you">
+        The agent couldn't fix this on its own. It waits under Needs you: press {needsKey} to jump to the next one.
+      </OnceTip>
+      <OnceTip id="wall.needs-person" anchorRef={anchorRef} when={state === 'needs-person'} placement="bottom" title="Needs your review">
+        This change touches paths your project marks as always needing a person, so it can't be Verified on its own.
+      </OnceTip>
+    </>
   );
 }
 
