@@ -248,7 +248,7 @@ export const Settings = z.object({
       })
       .default({ checks: true, reviewer: false, maxRounds: 3 }),
     /**
-     * Landing (ADR 0037, wiki autopilot.md): what oIDE publishes on its own. `openPr`: `verified` opens
+     * Landing (ADR 0037, wiki verification.md): what oIDE publishes on its own. `openPr`: `verified` opens
      * (or pushes to) the agent's pull request once the verification gate reaches Verified, on the
      * worktree it verified; `never` leaves it to the Open PR button. Local settings only: nothing in a
      * repository can switch it on.

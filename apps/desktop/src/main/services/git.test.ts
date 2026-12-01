@@ -841,6 +841,56 @@ describe('GitService PR auto-open (landing, ADR 0037)', { timeout: 60_000 }, () 
     await t.svc.dispose();
   });
 
+  it('work that changed after the check (a save, a new turn) is not published, right up to the commit', async () => {
+    const t = lander();
+    // Verified when landing starts; the worktree moved by the time the push queue gets to it.
+    t.verified.mockResolvedValueOnce(FP).mockResolvedValue(undefined);
+    writeFileSync(join(t.wt, 'unverified.txt'), 'saved after Verified\n');
+    expect(await t.svc.autoOpenPr(t.agent)).toBe('skipped');
+    expect(t.created).toEqual([]);
+    expect(t.onRemote('work.txt')).toBeUndefined();
+    expect(t.onRemote('unverified.txt')).toBeUndefined();
+    expect(t.notes).toEqual([]);
+    // Not marked handled: nothing was published for it.
+    expect(t.kv.get('landing:a1')).toEqual({ handled: [] });
+    await t.svc.dispose();
+  });
+
+  it('a Verified that arrives while a landing is in flight is looked at once it is over', async () => {
+    const t = lander();
+    const gates = [0, 1].map(() => {
+      let release!: () => void;
+      const held = new Promise<void>((r) => (release = r));
+      return { held, release };
+    });
+    for (const g of gates)
+      t.needsPerson.mockImplementationOnce(async () => {
+        await g.held;
+        return false;
+      });
+    const first = t.svc.autoOpenPr(t.agent);
+    // Verified again on new content meanwhile.
+    expect(await t.svc.autoOpenPr(t.agent)).toBe('skipped');
+    gates[0]!.release();
+    expect(await first).toBe('opened');
+    // The second look waits on its own gate until the new content is there.
+    writeFileSync(join(t.wt, 'more.txt'), 'second verified round\n');
+    t.verified.mockResolvedValue('fp-verified-2');
+    gates[1]!.release();
+    await vi.waitFor(() => expect(t.onRemote('more.txt')).toBe('second verified round\n'), { timeout: 20_000 });
+    expect(t.created).toHaveLength(1);
+    await vi.waitFor(() => expect(t.kv.get('landing:a1')).toEqual({ handled: [FP, 'fp-verified-2'] }));
+    await t.svc.dispose();
+  });
+
+  it('a PR URL the external-link allow-list would refuse gets no View, but the toast still shows', async () => {
+    const t = lander();
+    t.gh.prCreate.mockResolvedValue({ url: 'https://evil.example/pull/7' });
+    expect(await t.svc.autoOpenPr(t.agent)).toBe('opened');
+    expect(t.notes).toEqual([{ level: 'info', message: 'Opened PR #7 for Agent a1 (verified)', agentId: 'a1' }]);
+    await t.svc.dispose();
+  });
+
   it('a PR a person closed is not reopened', async () => {
     const t = lander({ agent: { pr: { ...PR, state: 'closed' } } });
     expect(await t.svc.autoOpenPr(t.agent)).toBe('skipped');

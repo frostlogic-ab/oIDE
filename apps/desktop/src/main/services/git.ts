@@ -38,6 +38,7 @@ import {
 import {
   countBucket,
   sensitivePathReason,
+  type AgentPrInfo,
   type AgentStatus,
   type CiFailureMessage,
   type AgentSummary,
@@ -54,6 +55,7 @@ import {
 import type { SettingsService, Store } from '@oide/store';
 import type { MainContext } from '../context.js';
 import { IpcError } from '../ipc/router.js';
+import { isAllowedExternalUrl } from '../security/external.js';
 import type { ProjectsService } from './projects.js';
 import { CHECKS_POLL_MS, PrWatcher, toAgentPr } from './pr-watch.js';
 
@@ -207,8 +209,9 @@ export class GitService {
         commentOnCard?(a: AgentSummary, text: string): Promise<void>;
       }
     | undefined;
-  /** Agents with an auto-open in flight (one at a time per agent). */
+  /** Agents with an auto-open in flight (one at a time per agent), and those Verified again meanwhile. */
   private readonly landingBusy = new Set<string>();
+  private readonly landingAgain = new Set<string>();
 
   constructor(
     private readonly o: {
@@ -1095,6 +1098,16 @@ export class GitService {
     return raw && typeof raw === 'object' && Array.isArray(raw.handled) ? raw.handled.filter((k): k is string => typeof k === 'string').slice(-LANDING_HANDLED_MAX) : [];
   }
 
+  private forgetHandled(agentId: string, fp: string): void {
+    const handled = this.landingHandled(agentId).filter((k) => k !== fp);
+    this.o.store.ui.kv.set(LANDING_KEY(agentId), { handled });
+  }
+
+  /** A PR page for a toast's View: only what main's external-link allow-list would open anyway. */
+  private viewUrl(url: string | undefined): { url: string } | Record<string, never> {
+    return url && isAllowedExternalUrl(url) ? { url } : {};
+  }
+
   /**
    * Settings › Agents › Open pull requests on their own (`agents.landing.openPr: 'verified'`): called
    * by the verification gate when an agent reaches Verified. In order: the setting is on; the project is
@@ -1102,10 +1115,17 @@ export class GitService {
    * verification `verified`; its work needs no person; the worktree still matches what was verified;
    * `gh` and a remote are there (else nothing, silently); this fingerprint was not handled before. Then
    * the same path as the buttons: Open pull request when the branch has none, Push to PR when an open
-   * one lacks work. A failure is said once (the fingerprint is recorded first) and the buttons stay.
-   * Never a draft, never a PR a person closed, never under a PR fix (auto-fix pushes that itself).
+   * one lacks work, each checking again inside the push queue, right before it commits, that the worktree
+   * is still the verified one. A failure is said once (the fingerprint is recorded first) and the buttons
+   * stay. Never a draft, never a PR a person closed, never under a PR fix (auto-fix pushes that itself).
    */
-  async autoOpenPr(a: AgentSummary): Promise<AutoOpenOutcome> {
+  autoOpenPr(a: AgentSummary): Promise<AutoOpenOutcome> {
+    if (this.closed) return Promise.resolve('skipped');
+    // Tracked: dispose() waits for a commit or push in flight (worktree locks on Windows).
+    return this.track(() => this.autoOpenPrNow(a));
+  }
+
+  private async autoOpenPrNow(a: AgentSummary): Promise<AutoOpenOutcome> {
     if (this.closed || !this.landing) return 'skipped';
     if (this.o.settings.get().agents.landing.openPr !== 'verified') return 'skipped';
     const p = this.o.projects.get(a.projectId);
@@ -1114,9 +1134,14 @@ export class GitService {
     if (!cur || cur.archived || !cur.branch || !cur.worktreePath || samePath(cur.worktreePath, p.path) || !existsSync(cur.worktreePath)) return 'skipped';
     if (WORKING.has(cur.status) || cur.status === 'paused' || cur.mergeConflict || cur.verification?.state !== 'verified') return 'skipped';
     // A PR fix that passed the gate is PR auto-fix's to push (noteSummary), not a new landing.
-    if (cur.prFix || this.autoFixBusy.has(a.id) || this.landingBusy.has(a.id)) return 'skipped';
+    if (cur.prFix || this.autoFixBusy.has(a.id)) return 'skipped';
     // A person closed the branch's PR (or it is merged): not reopened behind their back.
     if (cur.pr && (cur.pr.state === 'closed' || cur.pr.state === 'merged')) return 'skipped';
+    // One at a time per agent; a Verified that arrives meanwhile is looked at once this one is over.
+    if (this.landingBusy.has(a.id)) {
+      this.landingAgain.add(a.id);
+      return 'skipped';
+    }
     this.landingBusy.add(a.id);
     try {
       if (await this.landing.needsPerson(a.id).catch(() => true)) return 'skipped';
@@ -1128,18 +1153,41 @@ export class GitService {
       if (handled.includes(fp)) return 'skipped';
       // Still the same agent state after the awaits (a new turn, a person's message, a PR fix).
       const now = this.o.agents.get(a.id);
-      if (!now?.worktreePath || !now.branch || WORKING.has(now.status) || now.verification?.state !== 'verified' || now.prFix || this.autoFixBusy.has(a.id)) return 'skipped';
+      if (this.closed || !now?.worktreePath || !now.branch || WORKING.has(now.status) || now.verification?.state !== 'verified' || now.prFix || this.autoFixBusy.has(a.id)) return 'skipped';
       // Recorded before acting: a failure is toasted once, not on every evaluation.
       this.o.store.ui.kv.set(LANDING_KEY(a.id), { handled: [...handled, fp].slice(-LANDING_HANDLED_MAX) });
-      return await this.landNow(now, now.worktreePath, now.branch);
+      const out = await this.landNow(now, now.worktreePath, now.branch, fp);
+      // Nothing was published because the work moved on (or the agent went back to work): not handled.
+      if (out === 'changed') {
+        this.forgetHandled(a.id, fp);
+        return 'skipped';
+      }
+      return out;
     } finally {
       this.landingBusy.delete(a.id);
+      if (this.landingAgain.delete(a.id) && !this.closed) {
+        const again = this.o.agents.get(a.id);
+        if (again) void this.autoOpenPr(again);
+      }
     }
   }
 
-  private async landNow(a: AgentSummary, cwd: string, branch: string): Promise<AutoOpenOutcome> {
+  /**
+   * Inside the push queue, right before anything is committed or pushed: the agent is not working, is
+   * still Verified, and its worktree is still exactly the verified one. A fingerprint that cannot be
+   * computed counts as changed.
+   */
+  private async stillVerified(agentId: string, fp: string): Promise<boolean> {
+    if (this.closed) return false;
+    const now = this.o.agents.get(agentId);
+    if (!now || WORKING.has(now.status) || now.status === 'paused' || now.verification?.state !== 'verified' || now.prFix) return false;
+    return (await this.landing?.verified(agentId).catch(() => undefined)) === fp;
+  }
+
+  private async landNow(a: AgentSummary, cwd: string, branch: string, fp: string): Promise<AutoOpenOutcome | 'changed'> {
+    let open: AgentPrInfo | undefined;
     try {
-      let open = a.pr && (a.pr.state === 'open' || a.pr.state === 'draft') ? a.pr : undefined;
+      open = a.pr && (a.pr.state === 'open' || a.pr.state === 'draft') ? a.pr : undefined;
       if (!open) {
         const found = toAgentPr((await this.gh.prLookup(cwd, branch)).pr, Date.now());
         if (found && (found.state === 'closed' || found.state === 'merged')) return 'skipped';
@@ -1149,23 +1197,26 @@ export class GitService {
         // The PR already holds all of it: nothing to publish.
         const st: { unpushed?: number; uncommitted?: number } = await pushState(cwd, branch).catch(() => ({}));
         if (st.unpushed === 0 && st.uncommitted === 0) return 'skipped';
-        const r = await this.pushToPr(a.id);
-        this.o.ctx.emit('notify', { level: 'info', message: `Pushed ${a.title}'s verified work to PR #${r.number}`, agentId: a.id, url: r.url });
+        const r = await this.serialPush(a.id, async () => ((await this.stillVerified(a.id, fp)) ? this.pushToPrNow(a.id) : undefined));
+        if (!r) return 'changed';
+        if (!r.pushed && !r.committed) return 'skipped';
+        this.o.ctx.emit('notify', { level: 'info', message: `Pushed ${a.title}'s verified work to PR #${r.number}`, agentId: a.id, ...this.viewUrl(r.url) });
         this.o.ctx.telemetry?.service.track('pr_auto_opened', { outcome: 'pushed' });
         this.o.ctx.log.debug('landing: pushed verified work to the open PR', { agent: a.id });
         return 'pushed';
       }
-      const r = await this.openPr(a.id);
+      const r = await this.serialPush(a.id, async () => ((await this.stillVerified(a.id, fp)) ? this.openPrNow(a.id) : undefined));
+      if (!r) return 'changed';
       const label = r.number !== undefined ? `PR #${r.number}` : 'a pull request';
       if (r.existing) {
         // A PR appeared in between (opened outside oIDE): the branch went up to it.
-        this.o.ctx.emit('notify', { level: 'info', message: `Pushed ${a.title}'s verified work to ${label}`, agentId: a.id, url: r.url });
+        this.o.ctx.emit('notify', { level: 'info', message: `Pushed ${a.title}'s verified work to ${label}`, agentId: a.id, ...this.viewUrl(r.url) });
         this.o.ctx.telemetry?.service.track('pr_auto_opened', { outcome: 'pushed' });
         return 'pushed';
       }
       const pr = this.o.agents.get(a.id)?.pr;
       if (pr && pr.url === r.url) this.o.agents.setPr?.(a.id, { ...pr, openedBy: 'oide' });
-      this.o.ctx.emit('notify', { level: 'info', message: `Opened ${label} for ${a.title} (verified)`, agentId: a.id, url: r.url });
+      this.o.ctx.emit('notify', { level: 'info', message: `Opened ${label} for ${a.title} (verified)`, agentId: a.id, ...this.viewUrl(r.url) });
       this.o.ctx.telemetry?.service.track('pr_auto_opened', { outcome: 'opened' });
       this.o.ctx.log.debug('landing: opened a PR for verified work', { agent: a.id });
       if (this.landing?.commentOnCard) {
@@ -1174,7 +1225,8 @@ export class GitService {
       return 'opened';
     } catch (err) {
       const reason = ((err as Error).message || 'gh gave no reason.').slice(0, 500);
-      this.o.ctx.emit('notify', { level: 'warning', message: `Could not open a pull request for ${a.title}: ${reason}`, agentId: a.id });
+      const what = open ? `push ${a.title}'s verified work to PR #${open.number}` : `open a pull request for ${a.title}`;
+      this.o.ctx.emit('notify', { level: 'warning', message: `Could not ${what}: ${reason}`, agentId: a.id });
       this.o.ctx.telemetry?.service.track('pr_auto_opened', { outcome: 'failed' });
       this.o.ctx.log.debug('landing failed; left to the Open PR button', { agent: a.id });
       return 'failed';

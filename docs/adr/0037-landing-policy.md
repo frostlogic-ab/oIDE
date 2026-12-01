@@ -40,7 +40,9 @@ person's click.
    working, paused or resolving merge conflicts, and its verification is `verified`.
 4. The work needs no person (ADR 0035, `HumanPathsService`; a check that cannot answer counts as
    needing one).
-5. The worktree still matches the fingerprint it was Verified on (not "Changed since verified").
+5. The worktree still matches the fingerprint it was Verified on (not "Changed since verified"),
+   checked again inside the push queue right before anything is committed or pushed. A fingerprint
+   that cannot be computed counts as changed.
 6. `gh` is installed and signed in, and the project has a git remote (`git.prAvailable`). Otherwise
    nothing happens and nothing is toasted; Settings says why the feature is idle.
 7. This verified fingerprint was not handled before (`landing:<agentId>` in `ui_state`, the last 20).

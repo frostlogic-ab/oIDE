@@ -413,6 +413,12 @@ to an open PR with CI running, with no click.
   an info toast "Opened PR #12 for <title> (verified)" with View, and an oIDE comment (author `oide`)
   on the board card the agent is linked to. An open PR that lacks work: `pushToPr` ("Pushed <title>'s
   verified work to PR #12"). An open PR that has it all: nothing.
+- **Only the verified work.** Inside the push queue (`serialPush`), right before anything is committed
+  or pushed, landing checks again that the agent is not working and that the worktree's content
+  fingerprint (`worktreeFingerprint`) still equals the verified one; a fingerprint that cannot be
+  computed counts as changed (fails closed). Changed work is not published and not marked handled. A
+  Verified that arrives while a landing is in flight is looked at once it ends. The toast's View is
+  offered only for a URL main's external-link allow-list accepts. Tracked, so shutdown waits for it.
 - **Failure.** One warning toast with gh's reason; the fingerprint was recorded before acting, so it is
   not tried again. Open PR stays.
 - **Telemetry.** `pr_auto_opened { outcome: opened | pushed | failed }`, setting key

@@ -702,10 +702,15 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   agents.verification = verification;
   git.prGate = (id) => verification.prPush(id);
   git.landing = {
-    // The fingerprint it was Verified on, while the worktree still matches it ("Changed since verified" = no).
+    // The fingerprint it was Verified on, while the worktree still matches it exactly. A fingerprint that
+    // cannot be computed (git failed, timed out) counts as changed: landing fails closed.
     verified: async (id) => {
-      const v = agents.supervisor.get(id)?.verification;
-      return v?.state === 'verified' && v.fingerprint && (await verification.isVerified(id)) ? v.fingerprint : undefined;
+      const s = agents.supervisor.get(id);
+      const v = s?.verification;
+      if (v?.state !== 'verified' || !v.fingerprint || !s?.worktreePath || !existsSync(s.worktreePath)) return undefined;
+      const now = await worktreeFingerprint(s.worktreePath).catch(() => undefined);
+      const after = agents.supervisor.get(id)?.verification;
+      return now !== undefined && now.slice(0, 100) === v.fingerprint && after?.state === 'verified' && after.fingerprint === v.fingerprint ? v.fingerprint : undefined;
     },
     needsPerson: async (id) => {
       const s = agents.supervisor.get(id);
