@@ -339,6 +339,14 @@ class AcpAgentHandle implements AgentHandle {
       if (this.launch.modelId && cur.models?.currentModelId !== this.launch.modelId) {
         await this.peer.request('session/set_model', { sessionId: session.id, modelId: this.launch.modelId }, CONTROL_TIMEOUT_MS);
       }
+      // A mode agy does not offer falls back to the launch's next choice (a reviewer: Plan, else Default).
+      const offered = cur.modes?.availableModes.map((m) => m.id) ?? [];
+      if (this.launch.modeId && this.launch.modeFallbacks && offered.length && !offered.includes(this.launch.modeId)) {
+        // None offered: the mode asked for is still requested, and agy's refusal ends the launch rather than
+        // leaving the agent in a mode that may approve more on its own.
+        const next = this.launch.modeFallbacks.find((m) => offered.includes(m));
+        if (next) this.launch.modeId = next;
+      }
       if (this.launch.modeId && cur.modes?.currentModeId !== this.launch.modeId) {
         await this.peer.request('session/set_mode', { sessionId: session.id, modeId: this.launch.modeId }, CONTROL_TIMEOUT_MS);
       }

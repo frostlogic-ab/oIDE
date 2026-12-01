@@ -4,7 +4,7 @@ import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { AGY_DEFAULT_MODEL, type AgentDriver, type detectAntigravity } from '@oide/agent-core';
 import { Git, WorktreeManager, commit as gitCommit, isInside, resolveTool, samePath, setRepoTrustResolver, status as gitStatus, worktreeFingerprint, type GhCli } from '@oide/git';
 import { OideMcpServer, type ArtifactsBackend as McpArtifactsBackend } from '@oide/mcp-server';
-import { boardOpsArea, countBucket, DEFAULT_ACCOUNT, parseBoard, providerOf, resolveModel, serializeBoard, type AgentArtifactFileInput, type ArtifactMeta, type BoardOp, type AgentProvider, type ModelStrategy, type PermissionMode } from '@oide/protocol';
+import { BOARD_OIDE_AUTHOR, BOARD_OIDE_AUTHOR_NAME, boardOpsArea, countBucket, DEFAULT_ACCOUNT, parseBoard, providerOf, resolveModel, serializeBoard, type AgentArtifactFileInput, type ArtifactMeta, type BoardOp, type AgentProvider, type ModelStrategy, type PermissionMode } from '@oide/protocol';
 import { ArtifactStore, SqliteSecretStore, openStore, readOideFile, type Store } from '@oide/store';
 import type { MainContext } from '../context.js';
 import { CleanupQueue, CleanupScheduler, folderName } from '../reliability/cleanup-queue.js';
@@ -29,7 +29,7 @@ import { OpenFiles } from './open-files.js';
 import type { Platform } from './platform.js';
 import { HumanPathsService } from './human-paths.js';
 import { ProjectsService } from './projects.js';
-import { ReviewerService } from './reviewer.js';
+import { ReviewerService, reviewerCliProblem } from './reviewer.js';
 import { sendReviewFeedback } from './review-feedback.js';
 import { VerificationService } from './verification.js';
 import type { TerminalService } from './terminals.js';
@@ -667,6 +667,11 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       return undefined;
     },
     reviewerModel: () => settings.get().agents.verification.reviewerModel,
+    reviewerAgyModel: () => settings.get().agents.verification.reviewerAgyModel,
+    reviewerCli: () => settings.get().agents.verification.reviewerCli,
+    // Cross-vendor review: the CLI must be found, not known to be signed out, and not out of quota (its default
+    // account for Claude Code, where a Claude Code reviewer of an Antigravity builder runs).
+    cliProblem: async (provider) => reviewerCliProblem(provider, provider === 'antigravity' ? await agy.ensure() : await cli.ensure(), accounts.snapshot().find((a) => a.accountId === DEFAULT_ACCOUNT)),
     notify: (level, message, agentId) => ctx.emit('notify', { level, message, ...(agentId ? { agentId } : {}) }),
     track: (name, props) => void ctx.telemetry?.service.track(name, props),
     log: ctx.log,
@@ -724,11 +729,42 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       const s = agents.supervisor.get(id);
       if (s?.prFix) git.noteSummary(s);
     },
+    // Landing (ADR 0038): Settings › Agents › Open pull requests on their own. GitService checks the rest.
+    onVerified: (id) => {
+      const s = agents.supervisor.get(id);
+      if (s) void git.autoOpenPr(s).catch((err: unknown) => ctx.log.warn('landing failed', (err as Error).message));
+    },
     track: (props) => ctx.telemetry?.service.track('verification_gate', props),
     log: ctx.log,
   });
   agents.verification = verification;
   git.prGate = (id) => verification.prPush(id);
+  git.landing = {
+    // The fingerprint it was Verified on, while the worktree still matches it exactly. A fingerprint that
+    // cannot be computed (git failed, timed out) counts as changed: landing fails closed.
+    verified: async (id) => {
+      const s = agents.supervisor.get(id);
+      const v = s?.verification;
+      if (v?.state !== 'verified' || !v.fingerprint || !s?.worktreePath || !existsSync(s.worktreePath)) return undefined;
+      const now = await worktreeFingerprint(s.worktreePath).catch(() => undefined);
+      const after = agents.supervisor.get(id)?.verification;
+      return now !== undefined && now.slice(0, 100) === v.fingerprint && after?.state === 'verified' && after.fingerprint === v.fingerprint ? v.fingerprint : undefined;
+    },
+    needsPerson: async (id) => {
+      const s = agents.supervisor.get(id);
+      return s ? humanPaths.verdictFor(s) : true;
+    },
+    // The board card the agent is linked to (started from it), in its own project: an oIDE comment.
+    commentOnCard: async (a, text) => {
+      for (const m of await artifacts.list({ kind: 'board' })) {
+        if (m.projectId && m.projectId !== a.projectId) continue;
+        const card = (await artifacts.readBoard(m.id).catch(() => undefined))?.board.cards.find((c) => c.agents.includes(a.id));
+        if (!card) continue;
+        await artifacts.updateBoard(m.id, [{ op: 'add_comment', cardId: card.id, text }], { author: BOARD_OIDE_AUTHOR, authorName: BOARD_OIDE_AUTHOR_NAME });
+        return;
+      }
+    },
+  };
   const thumbnails = new ArtifactThumbnails({
     artifacts,
     dir: join(ctx.userDataDir, 'artifact-thumbnails'),

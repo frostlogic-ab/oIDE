@@ -14,9 +14,12 @@ export function openPrPage(url: string): void {
   oide.invoke('shell.openExternal', { url }).catch((err: unknown) => toast(`Could not open the pull request page: ${ipcErrorMessage(err)}`, 'error'));
 }
 
+/** Landing (ADR 0038): the PR was opened by oIDE on its own once the work was Verified. */
+export const OPENED_BY_OIDE = 'Opened by oIDE after verification';
+
 export function PrStateBadge({ pr }: { pr: AgentPrInfo }) {
   return (
-    <Badge tone={PR_STATE_TONE[pr.state]} title={`Pull request #${pr.number} is ${pr.state}`}>
+    <Badge tone={PR_STATE_TONE[pr.state]} title={`Pull request #${pr.number} is ${pr.state}${pr.openedBy === 'oide' ? `. ${OPENED_BY_OIDE}` : ''}`}>
       {pr.state === 'closed' ? 'PR closed' : PR_STATE_LABEL[pr.state]}
     </Badge>
   );
@@ -63,7 +66,14 @@ export function PrChecks({ pr }: { pr: AgentPrInfo }) {
 /** Just the "View PR #12" button; tiles lay it out apart from the state badge and CI so their footer wraps cleanly. */
 export function PrButton({ pr, size = 28 }: { pr: AgentPrInfo; size?: 28 | 32 }) {
   return (
-    <Button variant="review-outline" size={size} icon="external-link" onClick={() => openPrPage(pr.url)} aria-label={`View pull request #${pr.number} (${pr.state})`}>
+    <Button
+      variant="review-outline"
+      size={size}
+      icon="external-link"
+      onClick={() => openPrPage(pr.url)}
+      aria-label={`View pull request #${pr.number} (${pr.state})`}
+      {...(pr.openedBy === 'oide' ? { title: OPENED_BY_OIDE } : {})}
+    >
       View PR #{pr.number}
     </Button>
   );

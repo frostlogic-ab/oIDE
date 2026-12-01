@@ -190,6 +190,16 @@ merged PR archives the agent (reason `merged`, process stopped, cleanup as for a
 including the 7-day sweep) and toasts "PR #12 merged · <title> archived". A closed PR only shows its
 badge; Archive stays on the tile.
 
+**Opened on its own once Verified (landing, 2026-12-01).** Settings › Agents › "Open pull requests on
+their own" (`agents.landing.openPr`, `never` by default, local only; [ADR 0038](../../adr/0038-landing-policy.md),
+[verification](verification.md#landing-open-the-pull-request-once-verified)): when an agent's work
+reaches Verified, main's `GitService.autoOpenPr` runs the Open PR path itself (or Push to PR when an
+open PR lacks the work), once per verified fingerprint. The tile then shows View PR and the CI state
+as after a click; the toast "Opened PR #12 for <title> (verified)" offers View (`notify.url`).
+`summary.pr.openedBy = 'oide'` marks such a PR (kept by `setPr` across later lookups of the same PR):
+the PR badge's and View PR's tooltips say "Opened by oIDE after verification". A failing `gh pr create`
+is one warning toast with gh's reason, never retried for the same fingerprint; Open PR stays.
+
 **CI checks on a PR (2026-11-27).** The same `gh pr view` lookup asks for `statusCheckRollup` (an
 older gh that rejects the field is asked without it from then on) and counts it into
 `summary.pr.checks = { state: pending | success | failure, total, completed, failed }`
@@ -275,12 +285,14 @@ projects; their tiles are unchanged.
 
 [ADR 0034](../../adr/0034-reviewer-agents.md), [verification](verification.md). While a review runs, the
 reviewer is an agent on the Wall like any other (`AgentSummary.reviewOf` = the builder's id), titled
-"Review: <builder title>", with a "Reviewer" badge in the badge row naming the builder. It runs in a
+"Review: <builder title>", with a "Reviewer · Antigravity" or "Reviewer · Claude Code" badge in the badge row naming its CLI and, in its
+tooltip, the builder (an Antigravity reviewer shows no separate Antigravity badge). It runs in a
 throwaway worktree, never asks the user anything (every permission request is denied at once), and its
 turn ending raises no notification. When the review ends it is archived (reason completed) and its
 worktree is deleted; the transcript stays in Archived. The builder's tile shows its latest verdict
 (`AgentSummary.reviewVerdict`): "Review: pass" or "Review: fail · N findings" (N = the verdict's finding
-count), or "Review: fail · 1 of 4 criteria unmet" when acceptance criteria were unmet (`verdictLabel`). A review that ends without a verdict shows a warning toast. Start a review from
+count), or "Review: fail · 1 of 4 criteria unmet" when acceptance criteria were unmet (`verdictLabel`); its tooltip
+starts with the CLI that reviewed ("Reviewed by Antigravity", `reviewedByLine`). A review that ends without a verdict shows a warning toast. Start a review from
 [Review](screen-review.md#request-a-review).
 
 ## One-time teaching tips
