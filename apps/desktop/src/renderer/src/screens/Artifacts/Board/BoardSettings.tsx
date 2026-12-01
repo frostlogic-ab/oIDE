@@ -5,18 +5,21 @@
  * board operation saved at once; names save when the field loses focus or on Enter.
  */
 import { useEffect, useId, useRef, useState, type RefObject } from 'react';
-import { BOARD_COLORS, BOARD_PROPERTY_TYPES, type BoardColor, type BoardColumn, type BoardOp, type BoardOpResult, type BoardProperty, type BoardPropertyType, type BoardRole, type KanbanBoard } from '@oide/protocol';
+import { BOARD_COLORS, BOARD_PROPERTY_TYPES, BOARD_SOURCES_MAX, ISSUE_SYNC_REASON_TEXT, IssueLabel, resolveRoles, type BoardColor, type BoardColumn, type BoardOp, type BoardOpResult, type BoardProperty, type BoardPropertyType, type BoardRole, type BoardSource, type KanbanBoard } from '@oide/protocol';
 import { Button, Checkbox, Dialog, IconButton, Select, Tabs, tabPanelProps } from '@oide/ui';
 import { OnceTip } from '../../../components/OnceTip';
 import { plural } from '../../../lib/format';
+import { lastSyncText, type IssueSync } from './issueSync';
 import { chipStyle, COLOR_LABEL, PROPERTY_TYPE_LABEL, roleOfColumn, ROLE_LABEL, setRoleOp, typeChangeLoss } from './boardModel';
 
 type Apply = (ops: BoardOp[]) => Promise<BoardOpResult[] | null>;
 const COLOR_OPTIONS = BOARD_COLORS.map((c) => ({ value: c, label: COLOR_LABEL[c] }));
 const ROLE_OPTIONS = [{ value: '', label: 'No role' }, ...(['queue', 'inProgress', 'inReview', 'done'] as const).map((r) => ({ value: r, label: ROLE_LABEL[r] }))];
 
-export function BoardSettings({ board, apply, onClose, initialTab = 'properties' }: { board: KanbanBoard; apply: Apply; onClose: () => void; initialTab?: 'columns' | 'properties' }) {
-  const [tab, setTab] = useState<'columns' | 'properties'>(initialTab);
+type SettingsTab = 'columns' | 'properties' | 'sources';
+
+export function BoardSettings({ board, apply, onClose, initialTab = 'properties', issues }: { board: KanbanBoard; apply: Apply; onClose: () => void; initialTab?: SettingsTab; issues?: IssueSync }) {
+  const [tab, setTab] = useState<SettingsTab>(initialTab);
   const tabsId = useId();
   return (
     <Dialog
@@ -40,10 +43,11 @@ export function BoardSettings({ board, apply, onClose, initialTab = 'properties'
           tabs={[
             { id: 'properties' as const, label: 'Properties' },
             { id: 'columns' as const, label: 'Columns' },
+            { id: 'sources' as const, label: 'Sources' },
           ]}
         />
         <div {...tabPanelProps(tabsId, tab)} className="flex flex-col gap-3 max-h-[52vh] overflow-y-auto pr-1">
-          {tab === 'columns' ? <ColumnsTab board={board} apply={apply} /> : <PropertiesTab board={board} apply={apply} />}
+          {tab === 'columns' ? <ColumnsTab board={board} apply={apply} /> : tab === 'sources' ? <SourcesTab board={board} apply={apply} issues={issues} /> : <PropertiesTab board={board} apply={apply} />}
         </div>
       </div>
     </Dialog>
@@ -321,5 +325,88 @@ function PropertyRow({ board, property: p, index: i, apply }: { board: KanbanBoa
         </div>
       )}
     </li>
+  );
+}
+
+/** The `set_sources` op for a whole list (columns by id). */
+function sourcesOp(list: readonly BoardSource[]): BoardOp {
+  return { op: 'set_sources', sources: list.map((x) => ({ kind: x.kind, label: x.label, ...(x.column ? { column: x.column } : {}) })) };
+}
+
+/**
+ * Sources (kanban-boards.md › Sources): GitHub issues with a label become cards, read with the user's own
+ * gh. Only the user sets them (main refuses `set_sources` from agents). New cards never land in the queue.
+ */
+function SourcesTab({ board, apply, issues }: { board: KanbanBoard; apply: Apply; issues?: IssueSync | undefined }) {
+  const [label, setLabel] = useState('oide');
+  const [column, setColumn] = useState('');
+  const sources = board.sources ?? [];
+  const queue = resolveRoles(board).queue;
+  const columns = board.columns.filter((c) => c.id !== queue);
+  const status = issues?.status ?? null;
+  // gh missing, an untrusted project or a board outside a project: nothing can sync, so nothing is added.
+  const blocked = status?.reason === 'gh-missing' || status?.reason === 'untrusted' || status?.reason === 'no-project' ? status.reason : undefined;
+  const full = sources.length >= BOARD_SOURCES_MAX;
+  const parsed = IssueLabel.safeParse(label);
+  const duplicate = parsed.success && sources.some((x) => x.label.toLowerCase() === parsed.data.toLowerCase());
+  const problem = !parsed.success ? (parsed.error.issues[0]?.message ?? 'Not a label') : duplicate ? 'This board already has a source for that label.' : undefined;
+  const columnOptions = [{ value: '', label: 'Default (Proposed)' }, ...columns.map((c) => ({ value: c.id, label: c.name }))];
+  const setColumnOf = (i: number, to: string) => void apply([sourcesOp(sources.map((x, j) => (j === i ? { kind: x.kind, label: x.label, ...(to ? { column: to } : {}) } : x)))]);
+  return (
+    <>
+      <p className="m-0 text-[12px] text-ink-3 leading-[1.5]">
+        Bring GitHub issues onto this board as cards, through the GitHub CLI (gh) you are signed in to. Only issues with the label become cards: on a public repository anyone can open an
+        issue, but only people with triage rights can label one. New cards land in the column you pick, never in the queue, so a person reads them before an agent starts. A changed or
+        closed issue gets a comment on its card; the card itself changes only when you click Refresh from issue.
+      </p>
+      {status?.reason && status.reason !== 'no-source' && (
+        <p role="status" className="m-0 rounded-md border border-warn-line bg-warn-bg px-3 py-2 text-[12.5px] text-ink-2">
+          {ISSUE_SYNC_REASON_TEXT[status.reason]}
+        </p>
+      )}
+      {sources.length > 0 && (
+        <ul aria-label="Sources" className="list-none m-0 p-0 flex flex-col gap-2">
+          {sources.map((src, i) => (
+            <li key={src.label} className="flex items-center gap-2 rounded-lg border border-line-2 bg-card p-2 text-[12.5px]">
+              <span className="text-ink-3 shrink-0">GitHub issues labelled</span>
+              <code className="font-mono text-[12px] text-ink px-1.5 py-0.5 rounded bg-panel border border-line-2 truncate">{src.label}</code>
+              <span className="text-ink-3 shrink-0">into</span>
+              <Select label={`Column for issues labelled ${src.label}`} hideLabel size={28} value={src.column ?? ''} onChange={(e) => setColumnOf(i, e.target.value)} options={columnOptions} className="w-[150px]" />
+              <span className="flex-1" />
+              <IconButton icon="trash" aria-label={`Remove the source for ${src.label}`} title="Remove source (its cards stay)" onClick={() => void apply([sourcesOp(sources.filter((_, j) => j !== i))])} />
+            </li>
+          ))}
+        </ul>
+      )}
+      {status && sources.length > 0 && <p className="m-0 text-[12px] text-ink-3">{lastSyncText(status)}</p>}
+      <form
+        className="flex items-end gap-2 pt-1 flex-wrap"
+        aria-label="Add a GitHub Issues source"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (problem || !parsed.success || blocked || full) return;
+          const next: BoardSource[] = [...sources, { kind: 'github-issues', label: parsed.data, ...(column ? { column } : {}) }];
+          void apply([sourcesOp(next)]).then((r) => r && setLabel(''));
+        }}
+      >
+        <label className="flex flex-col gap-1 flex-1 min-w-[160px] text-[12px] text-ink-3">
+          Label
+          <input
+            value={label}
+            maxLength={50}
+            onChange={(e) => setLabel(e.target.value)}
+            disabled={!!blocked || full}
+            aria-invalid={!!problem && label.trim() !== ''}
+            className="h-8 px-2 rounded-md border border-line-3 bg-card text-[13px] text-ink outline-none focus:border-accent font-mono disabled:opacity-60"
+          />
+        </label>
+        <Select label="Into column" size={34} value={column} onChange={(e) => setColumn(e.target.value)} options={columnOptions} disabled={!!blocked || full} />
+        <Button size={32} type="submit" icon="plus" disabled={!!problem || !!blocked || full} title={blocked ? ISSUE_SYNC_REASON_TEXT[blocked] : problem}>
+          Add GitHub Issues source
+        </Button>
+      </form>
+      {full && <p className="m-0 text-[12px] text-ink-3">A board has at most {BOARD_SOURCES_MAX} sources.</p>}
+      {label.trim() !== '' && problem && <p className="m-0 text-[12px] text-bad">{problem}</p>}
+    </>
   );
 }

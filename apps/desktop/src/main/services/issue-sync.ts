@@ -10,6 +10,8 @@ import {
   ISSUE_PROPERTY,
   ISSUE_SYNC_MIN_MS,
   ISSUE_SYNC_REASON_TEXT,
+  cardIssueUrl,
+  issueProperty,
   IssueSyncResult,
   countBucket,
   parseIssueUrl,
@@ -19,7 +21,6 @@ import {
   type BoardCard,
   type BoardOp,
   type BoardOpContext,
-  type BoardProperty,
   type BoardSource,
   type CountBucket,
   type IssueSyncReason,
@@ -63,6 +64,13 @@ const IssueMemory = z.object({
   closed: z.boolean().optional(),
   /** Changed on GitHub since the card's body was taken (Refresh from issue). */
   changed: z.boolean().optional(),
+  /**
+   * The card oIDE made for the issue. Only this card closes the issue in a pull request and can be
+   * refreshed from it: an agent that sets another card's Issue link (or this card's to another issue)
+   * does not choose what a pull request closes. Missing for a card found linked (by hand, or imported
+   * on another machine): it is matched, but never closes or refreshes.
+   */
+  cardId: z.string().max(64).optional(),
 });
 type IssueMemory = z.infer<typeof IssueMemory>;
 
@@ -84,7 +92,7 @@ export interface IssueSyncDeps {
   metaOf: (id: string) => ArtifactMeta | undefined;
   readBoard: (id: string) => Promise<{ board: KanbanBoard }>;
   /** `ArtifactStore.updateBoardFrom`: the batch decided under the artifact's lock; null when there is none. */
-  updateBoardFrom: (id: string, make: (board: KanbanBoard) => BoardOp[], ctx: BoardOpContext) => Promise<{ board: KanbanBoard } | null>;
+  updateBoardFrom: (id: string, make: (board: KanbanBoard) => BoardOp[], ctx: BoardOpContext) => Promise<{ board: KanbanBoard; results: ReadonlyArray<{ cardId?: string }> } | null>;
   /** The board's project: its folder (gh runs there) and whether the user trusts it. */
   project: (id: string) => { path: string; trusted: boolean } | undefined;
   /** False for a project without a git remote (cached by the git service). */
@@ -141,18 +149,6 @@ export function issueCardBody(issue: Pick<GhIssue, 'url' | 'author' | 'body'>): 
   return `${head}\n\n${body.slice(0, Math.max(0, room)).trimEnd()}\n\n${ISSUE_CUT_NOTE}`;
 }
 
-/** The board's `Issue` property (by name, any case), if any. */
-export function issueProperty(board: KanbanBoard): BoardProperty | undefined {
-  return board.properties.find((p) => p.name.trim().toLowerCase() === ISSUE_PROPERTY.toLowerCase());
-}
-
-/** A card's issue link (the value of the `Issue` property), if it is one. */
-export function cardIssueUrl(board: KanbanBoard, card: BoardCard): string | undefined {
-  const p = issueProperty(board);
-  const v = p ? card.props[p.id] : undefined;
-  return typeof v === 'string' && parseIssueUrl(v) ? v.trim() : undefined;
-}
-
 /**
  * Where a source's new issues go: its column, else a column named Proposed, else the first column that
  * is not the queue. Never the queue (undefined when every column is the queue).
@@ -176,6 +172,8 @@ interface Plan {
   added: number;
   changed: number;
   closed: number;
+  /** The add_card ops (index in `ops`) and their issue: the new card's id is kept once written. */
+  imported: Array<{ op: number; url: string }>;
 }
 
 /**
@@ -210,6 +208,12 @@ export function planSync(board: KanbanBoard, fetched: readonly Fetched[], memory
     ops.push({ op: 'add_comment', cardId: card.id, text });
     return true;
   };
+  /** The card of an issue: the one oIDE made for it while it still links there, else the first card linking there. */
+  const cardOf = (url: string, had: IssueMemory | undefined): BoardCard | undefined => {
+    const own = had?.cardId ? board.cards.find((c) => c.id === had.cardId) : undefined;
+    return own && cardIssueUrl(board, own) === url ? own : byUrl.get(url);
+  };
+  const imported: Plan['imported'] = [];
   let needProperty = !prop;
   const seen = new Set<string>();
   for (const f of fetched) {
@@ -220,7 +224,7 @@ export function planSync(board: KanbanBoard, fetched: readonly Fetched[], memory
       seen.add(url);
       const hash = issueHash(issue);
       const had = issues[url];
-      const card = byUrl.get(url);
+      const card = cardOf(url, had);
       if (card) {
         if (!had) {
           // Linked by hand, or imported on another machine: remember it as it is now, say nothing.
@@ -251,6 +255,7 @@ export function planSync(board: KanbanBoard, fetched: readonly Fetched[], memory
         ops.push({ op: 'add_property', name: ISSUE_PROPERTY, type: 'url', showOnCard: true });
         needProperty = false;
       }
+      imported.push({ op: ops.length, url });
       ops.push({ op: 'add_card', title: issueCardTitle(issue), column, body: issueCardBody(issue), props: { [ISSUE_PROPERTY]: url } });
       issues[url] = { hash };
       added++;
@@ -263,13 +268,13 @@ export function planSync(board: KanbanBoard, fetched: readonly Fetched[], memory
       seen.add(url);
       const had = issues[url];
       if (!had || had.closed) continue;
-      const card = byUrl.get(url);
+      const card = cardOf(url, had);
       if (card && !comment(card, ISSUE_CLOSED_COMMENT)) continue;
       issues[url] = { ...had, closed: true };
       if (card) closed++;
     }
   }
-  return { ops, issues: pruneMemory(issues, byUrl), added, changed, closed };
+  return { ops, issues: pruneMemory(issues, byUrl), added, changed, closed, imported };
 }
 
 /** At most ISSUE_MEMORY_MAX issues: those without a card on the board go first. */
@@ -317,9 +322,15 @@ export class IssueSyncService {
     this.backoffUntil.delete(boardId);
   }
 
-  /** Whether oIDE imported this card's issue (or found it linked) on this board: Closes and Refresh trust only those. */
-  isTracked(boardId: string, url: string): boolean {
-    return Object.prototype.hasOwnProperty.call(this.state(boardId).issues, url.trim());
+  /**
+   * The issue this card was imported from, when oIDE made the card for it (on this machine) and the card
+   * still links there; else undefined. Closes #n and Refresh from issue trust only this.
+   */
+  importedIssue(boardId: string, board: KanbanBoard, card: BoardCard): string | undefined {
+    const url = cardIssueUrl(board, card);
+    if (!url) return undefined;
+    const mem = this.state(boardId).issues[url];
+    return mem && Object.prototype.hasOwnProperty.call(this.state(boardId).issues, url) && mem.cardId === card.id ? url : undefined;
   }
 
   /** Why the board cannot sync now (none: it can). */
@@ -353,12 +364,16 @@ export class IssueSyncService {
     const prop = issueProperty(board);
     let issues = 0;
     const changedCards: string[] = [];
+    const importedCards: string[] = [];
     if (prop) {
       for (const c of board.cards) {
         const v = c.props[prop.id];
         if (typeof v !== 'string' || !parseIssueUrl(v)) continue;
         issues++;
-        if (st.issues[v.trim()]?.changed) changedCards.push(c.id);
+        const mem = st.issues[v.trim()];
+        if (mem?.cardId !== c.id) continue;
+        importedCards.push(c.id);
+        if (mem.changed) changedCards.push(c.id);
       }
     }
     const started = this.lastStart.get(boardId);
@@ -370,6 +385,7 @@ export class IssueSyncService {
       ...(st.last ? { last: st.last } : {}),
       issues,
       changedCards: changedCards.slice(0, BOARD_LIMITS.cards),
+      importedCards: importedCards.slice(0, BOARD_LIMITS.cards),
       ...(nextAt > this.now() ? { nextAt } : {}),
       syncing: this.running.has(boardId),
     };
@@ -438,6 +454,11 @@ export class IssueSyncService {
       );
       if (out) board = out.board;
       const p = plan!;
+      // The cards oIDE just made: each is bound to its issue (only it closes or refreshes from it).
+      for (const { op, url } of p.imported) {
+        const cardId = out?.results[op]?.cardId;
+        if (cardId && p.issues[url]) p.issues[url] = { ...p.issues[url], cardId };
+      }
       const open = new Set(fetched.flatMap((f) => f.open.map((i) => i.url))).size;
       const last: IssueSyncResult = { at: this.now(), outcome: 'ok', added: p.added, changed: p.changed, closed: p.closed, open };
       this.d.kv.set(this.key(boardId), { ...this.state(boardId), issues: p.issues, last });
@@ -492,8 +513,8 @@ export class IssueSyncService {
     const { board } = await this.d.readBoard(boardId);
     const card = board.cards.find((c) => c.id === cardId);
     if (!card) throw new IssueSyncError('That card is no longer on the board.', 'not_found');
-    const url = cardIssueUrl(board, card);
-    if (!url || !this.isTracked(boardId, url)) throw new IssueSyncError('This card was not imported from a GitHub issue on this board.');
+    const url = this.importedIssue(boardId, board, card);
+    if (!url) throw new IssueSyncError('oIDE did not import this card from a GitHub issue on this board (on this computer), so it cannot refresh it.');
     const why = await this.reason(meta, board);
     if (why.reason === 'no-source' && meta.projectId) {
       // A board whose sources were removed can still refresh the cards it imported.
@@ -519,7 +540,7 @@ export class IssueSyncService {
       { author: BOARD_OIDE_AUTHOR, authorName: BOARD_OIDE_AUTHOR_NAME },
     );
     const st = this.state(boardId);
-    st.issues[url] = { hash: issueHash(issue), ...(issue.state === 'closed' || st.issues[url]?.closed ? { closed: true } : {}) };
+    st.issues[url] = { hash: issueHash(issue), cardId, ...(issue.state === 'closed' || st.issues[url]?.closed ? { closed: true } : {}) };
     this.d.kv.set(this.key(boardId), st);
     const after = out?.board ?? board;
     this.emit(boardId, after, undefined);

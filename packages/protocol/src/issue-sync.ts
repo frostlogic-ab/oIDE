@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { BoardCard, BoardProperty, KanbanBoard } from './board.js';
 
 /**
  * GitHub issues as a source of board cards (kanban-boards.md › Sources). Main reads the issues with
@@ -95,8 +96,22 @@ export const IssueSyncStatus = z.object({
   issues: z.number().int().nonnegative(),
   /** Cards whose issue changed on GitHub since their body was taken (Refresh from issue). */
   changedCards: z.array(z.string()).max(2000),
+  /** Cards oIDE made from an issue on this machine (Refresh from issue; their pull requests close the issue). */
+  importedCards: z.array(z.string()).max(2000),
   /** The next sync this board may run (the 2-minute limit or a back-off after errors). */
   nextAt: z.number().optional(),
   syncing: z.boolean(),
 });
 export type IssueSyncStatus = z.infer<typeof IssueSyncStatus>;
+
+/** The board's `Issue` property (by name, any case), if any. */
+export function issueProperty(board: KanbanBoard): BoardProperty | undefined {
+  return board.properties.find((p) => p.name.trim().toLowerCase() === ISSUE_PROPERTY.toLowerCase());
+}
+
+/** A card's issue link (the value of the `Issue` property), when it is a GitHub issue URL. */
+export function cardIssueUrl(board: KanbanBoard, card: BoardCard): string | undefined {
+  const p = issueProperty(board);
+  const v = p ? card.props[p.id] : undefined;
+  return typeof v === 'string' && parseIssueUrl(v) ? v.trim() : undefined;
+}

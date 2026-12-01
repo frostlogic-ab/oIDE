@@ -135,7 +135,7 @@ export const IssueLabel = z
   .trim()
   .min(1, 'Give the label the issues carry (for example oide).')
   .max(50, 'GitHub labels are at most 50 characters.')
-  .regex(/^[^,\x00-\x1f\x7f]+$/, 'A label has no commas or control characters.');
+  .refine((s) => ![...s].some((ch) => ch === ',' || ch.charCodeAt(0) < 32 || ch.charCodeAt(0) === 127), 'A label has no commas or control characters.');
 
 /**
  * Where a board's cards come from besides people and agents (kanban-boards.md › Sources). Only the user

@@ -14,7 +14,7 @@ import { confirmNative, safeDialogText } from '../security/confirm.js';
 import { AgentsService } from './agents.js';
 import { AgentStarterService } from './agent-starter.js';
 import { AutopilotService } from './autopilot.js';
-import { IssueSyncService, cardIssueUrl } from './issue-sync.js';
+import { IssueSyncService } from './issue-sync.js';
 import { BoardFollowService } from './board-follow.js';
 import { ArtifactAgentService } from './artifact-agent.js';
 import { agentFileBytes, ArtifactRetrievalService } from './artifact-retrieval.js';
@@ -187,7 +187,7 @@ export function mcpArtifacts(store: ArtifactStore, trusted: (projectId: string) 
   };
   /**
    * A board an agent creates is attributed to that agent, whatever its JSON says: every card and
-   * comment is the agent's (author, name), no card links an agent, and it has no column roles (only
+   * comment is the agent's (author, name), no card links an agent, and it has no column roles or sources (only
    * the user sets them, ADR 0037: the queue is where a person's approval counts). Approvals are never
    * in the file, so nothing here can approve a card. Returns the content to store.
    */
@@ -197,6 +197,8 @@ export function mcpArtifacts(store: ArtifactStore, trusted: (projectId: string) 
     if (input.content === undefined) return undefined;
     const board = parseBoard(input.content);
     delete board.roles;
+    // Sources pick which strangers' text becomes cards (GitHub issues): only the user sets them.
+    delete board.sources;
     const author = `agent:${agentId}`;
     const name = extras.agentTitle?.(agentId);
     for (const c of board.cards) {
@@ -701,9 +703,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       const board = (await artifacts.readBoard(m.id).catch(() => undefined))?.board;
       const card = board?.cards.find((c) => c.agents.includes(a.id));
       if (!board || !card) continue;
-      const url = cardIssueUrl(board, card);
-      // Only a link oIDE imported (or found) on this board: an agent editing the Issue property cannot pick what the PR closes.
-      return url && issueSync.isTracked(m.id, url) ? url : undefined;
+      // Only the card oIDE made for the issue, still linking there: an agent editing an Issue link cannot pick what the PR closes.
+      return issueSync.importedIssue(m.id, board, card);
     }
     return undefined;
   };
