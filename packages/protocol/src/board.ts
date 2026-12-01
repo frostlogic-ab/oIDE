@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { sha256Hex } from './sha256.js';
 
 /**
  * Kanban boards (artifact kind `board`, ADR 0022). A board is one JSON file (`board.json`) in an
@@ -793,9 +794,9 @@ export interface ResolvedBoardRoles {
 
 /**
  * The roles in effect. The queue comes only from `roles`. In progress and in review fall back to the
- * first column whose name looks like one (`IN_PROGRESS_NAME`, `IN_REVIEW_NAME`). A board with no
- * `roles` at all treats columns named like Shipped, Done or Won't do as done, so blockers on older
- * boards still clear; once roles are set, only `roles.done` counts.
+ * first column whose name looks like one (`IN_PROGRESS_NAME`, `IN_REVIEW_NAME`). Without `roles.done`
+ * (older boards, or roles set without Done), columns named like Shipped, Done or Won't do are done,
+ * so blockers still clear; `done: []` means no column is done.
  */
 export function resolveRoles(b: KanbanBoard): ResolvedBoardRoles {
   const r = b.roles;
@@ -804,7 +805,7 @@ export function resolveRoles(b: KanbanBoard): ResolvedBoardRoles {
   const queue = known(r?.queue);
   const inProgress = known(r?.inProgress) ?? byName(IN_PROGRESS_NAME);
   const inReview = known(r?.inReview) ?? byName(IN_REVIEW_NAME);
-  const done = r ? (r.done ?? []).filter((id) => known(id)) : b.columns.filter((c) => DONE_NAME.test(c.name)).map((c) => c.id);
+  const done = r?.done !== undefined ? r.done.filter((id) => known(id)) : b.columns.filter((c) => DONE_NAME.test(c.name)).map((c) => c.id);
   return { ...(queue ? { queue } : {}), ...(inProgress ? { inProgress } : {}), ...(inReview ? { inReview } : {}), done };
 }
 
@@ -833,6 +834,11 @@ export function cardApprovalContent(card: Pick<BoardCard, 'title' | 'body' | 'bl
   return JSON.stringify([card.title, card.body ?? '', [...(card.blockedBy ?? [])]]);
 }
 
+/** sha256 (hex) of `cardApprovalContent`: what an approval stores, and what the screen sends as "seen". */
+export function cardContentHash(card: Pick<BoardCard, 'title' | 'body' | 'blockedBy'>): string {
+  return sha256Hex(cardApprovalContent(card));
+}
+
 /** Parse and check a board file. Throws `BoardOpError` with a readable reason. */
 export function parseBoard(text: string): KanbanBoard {
   let raw: unknown;
@@ -846,8 +852,41 @@ export function parseBoard(text: string): KanbanBoard {
     const first = r.error.issues[0];
     throw new BoardOpError(`Not an oIDE board (${first ? `${first.path.join('.') || 'file'}: ${first.message}` : 'invalid'}).`);
   }
+  repairBoard(r.data);
   checkBoard(r.data);
   return r.data;
+}
+
+/**
+ * A board file can arrive with blockers or roles that no operation would allow: a git merge of two
+ * branches (one deleted card B, the other made A wait for B; or A waits for B on one side and B for A
+ * on the other), or a hand edit. Rather than a board that no longer opens, a file is mended when it
+ * is read: blockers that are not cards on the board, the card itself or repeats are dropped, loops
+ * are broken (the edge that closes each one goes), roles that name unknown columns are dropped, and
+ * a column with two roles keeps the first (queue, in progress, in review, done). Operations stay strict.
+ */
+function repairBoard(b: KanbanBoard): void {
+  const columns = new Set(b.columns.map((c) => c.id));
+  if (b.roles) {
+    const taken = new Set<string>();
+    const keep = (id: string | undefined) => (id !== undefined && columns.has(id) && !taken.has(id) ? (taken.add(id), true) : false);
+    for (const r of BOARD_SINGLE_ROLES) if (b.roles[r] !== undefined && !keep(b.roles[r])) delete b.roles[r];
+    if (b.roles.done) b.roles.done = b.roles.done.filter((id) => keep(id));
+  }
+  const ids = new Set(b.cards.map((c) => c.id));
+  for (const c of b.cards) {
+    if (!c.blockedBy) continue;
+    const list = [...new Set(c.blockedBy)].filter((id) => id !== c.id && ids.has(id));
+    if (list.length) c.blockedBy = list;
+    else delete c.blockedBy;
+  }
+  for (let cycle = blockerCycle(b); cycle; cycle = blockerCycle(b)) {
+    const from = b.cards.find((c) => c.id === cycle[cycle.length - 2])!;
+    const to = cycle[cycle.length - 1]!;
+    const list = (from.blockedBy ?? []).filter((id) => id !== to);
+    if (list.length) from.blockedBy = list;
+    else delete from.blockedBy;
+  }
 }
 
 /** True when the text parses as an oIDE board. */

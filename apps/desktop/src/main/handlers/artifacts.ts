@@ -62,8 +62,9 @@ export function registerArtifactHandlers(router: IpcRouter, s: Services, ctx: Ma
   // A card the user moves or adds into the queue column here is approved by the user (ADR 0037): the
   // approval is kept in oIDE's database, never in board.json, and only this path (and boardApprove)
   // writes one. The same move from an agent (board_update) approves nothing.
-  router.register('artifacts.boardApply', async ({ id, ops }) => {
-    const out = await wrap(a.updateBoard(id, ops, { author: 'user' }, { approveEntered: true }));
+  // A card that already existed is approved only if it still reads as the screen showed it (`seen`).
+  router.register('artifacts.boardApply', async ({ id, ops, seen }) => {
+    const out = await wrap(a.updateBoard(id, ops, { author: 'user' }, { approve: { seen: seen ?? {} } }));
     return { meta: out.meta, board: out.board, results: out.results, ...(out.approved.length ? { approved: out.approved } : {}) };
   });
   router.register('artifacts.boardApprovals', async ({ id }) => {

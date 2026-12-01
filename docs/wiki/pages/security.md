@@ -297,9 +297,13 @@ everything in `board.json` is untrusted text).
 - Approvals are kept in oIDE's database (`ui_state`), never in `board.json`; an `approved`-like field
   in a board file is stripped when parsed and approves nothing, whether it arrives by import, raw save,
   restore, rescan or an agent-created board.
-- Only main writes one, in the user's path: `artifacts.boardApply` (cards the user moved or added into
-  the queue) and `artifacts.boardApprove` (under the board's lock, in the queue only, refused with
-  `conflict` when the card differs from what the user saw). `board_update` never approves.
+- Only main writes one, in the user's path, for content the user saw: `artifacts.boardApply` (cards
+  the user added into the queue, or moved there when their hash before the batch equals the `seen`
+  hash the screen sent) and `artifacts.boardApprove` (under the board's lock, in the queue only,
+  `seen` required, `conflict` when the card differs). `board_update` never approves. Spending one
+  checks it is still valid under the lock.
+- Accepted risk (ADR 0037): roles are in the file, so an agent can move the queue through git; no
+  approval survives that, and a new one still needs the user.
 - An approval ends when the card leaves the queue column, whoever moved it, even within one batch;
   it is tied to a sha256 of the card's title, body and blockers, so an agent's edit voids it
   ("Changed since you approved it").

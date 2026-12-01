@@ -10,8 +10,7 @@ import {
   describeBoardOps,
   parseBoard,
   serializeBoard,
-  cardApprovalContent,
-  type BoardCard,
+  cardContentHash,
   type BoardCardMove,
   type BoardOp,
   type BoardOpContext,
@@ -1313,7 +1312,11 @@ export class ArtifactStore {
     id: string,
     ops: readonly BoardOp[],
     ctx: BoardOpContext,
-    opts: { approveEntered?: boolean } = {},
+    /**
+     * The user's own batch (main's `artifacts.boardApply` only): approve the cards it puts into the
+     * queue that the user saw as they are (`seen`: card id → `cardContentHash`), ADR 0037.
+     */
+    opts: { approve?: { seen: Readonly<Record<string, string>> } } = {},
   ): Promise<{ meta: ArtifactMeta; board: KanbanBoard; results: BoardOpResult[]; approved: string[] }> {
     return this.withLock(id, async () => {
       const cur = this.metaFromIndex(id);
@@ -1339,7 +1342,7 @@ export class ArtifactStore {
       // only the user's own batch (main's artifacts.boardApply) approves the cards it put into the queue.
       let approved: string[] = [];
       if (this.approvals) {
-        if (opts.approveEntered && ctx.author === 'user') approved = this.approvals.afterUserApply(id, after.board, after.moves);
+        if (opts.approve && ctx.author === 'user') approved = this.approvals.afterUserApply(id, before, after.board, after.moves, opts.approve.seen);
         else this.approvals.prune(id, after.board, after.moves);
       }
       return { meta, board: after.board, results: after.results, approved };
@@ -1349,17 +1352,17 @@ export class ArtifactStore {
   /**
    * The Approve button (main calls this only for `artifacts.boardApprove`, the user's path): record a
    * person's approval of the card as it is now, under the board's lock so no change slips in between.
-   * `seen` is the card as the user saw it: refused (`conflict`) when its title, body or blockers have
-   * changed since. Refused unless the card is in the queue column.
+   * `seen` is the `cardContentHash` of the card as the user saw it: refused (`conflict`) when its
+   * title, body or blockers have changed since. Refused unless the card is in the queue column.
    */
-  async approveBoardCard(id: string, cardId: string, seen?: Pick<BoardCard, 'title' | 'body' | 'blockedBy'>): Promise<BoardApprovalRecord> {
+  async approveBoardCard(id: string, cardId: string, seen: string): Promise<BoardApprovalRecord> {
     const approvals = this.approvals;
     if (!approvals) throw new ArtifactError('Card approvals are not available.', 'invalid_input');
     const record = await this.withLock(id, async () => {
       const { board } = await this.readBoard(id);
       const card = board.cards.find((c) => c.id === cardId);
       if (!card) throw new ArtifactError(`No card with id ${cardId}: it may have been deleted.`, 'invalid_input');
-      if (seen && cardApprovalContent(seen) !== cardApprovalContent(card)) {
+      if (seen !== cardContentHash(card)) {
         throw new ArtifactError('The card changed while you were reading it. Read it again, then approve.', 'conflict');
       }
       try {
@@ -1387,9 +1390,19 @@ export class ArtifactStore {
     return this.approvals.states(id, board);
   }
 
-  /** Use up a card's approval (Autopilot starting an agent on it). True when there was one. */
-  consumeBoardApproval(id: string, cardId: string): boolean {
-    const used = this.approvals?.consume(id, cardId) ?? false;
+  /**
+   * Use up a card's approval (Autopilot starting an agent on it), under the board's lock: true only
+   * when the card holds a valid one (`approved`); a `changed` or missing one is never spent.
+   */
+  async consumeBoardApproval(id: string, cardId: string): Promise<boolean> {
+    const approvals = this.approvals;
+    if (!approvals) return false;
+    const used = await this.withLock(id, async () => {
+      const { board } = await this.readBoard(id);
+      const card = board.cards.find((c) => c.id === cardId);
+      if (!card || approvals.stateOf(id, board, card) !== 'approved') return false;
+      return approvals.consume(id, cardId);
+    });
     if (used) this.onChange?.(id, { change: 'approval' });
     return used;
   }

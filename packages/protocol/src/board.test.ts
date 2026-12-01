@@ -392,7 +392,9 @@ describe('kanban boards: column roles', () => {
     void _r;
     const old = rest as KanbanBoard;
     expect(resolveRoles(old)).toEqual({ inProgress: col(b, 'In progress').id, inReview: col(b, 'In review').id, done: [col(b, 'Shipped').id, col(b, "Won't do").id] });
-    expect(resolveRoles({ ...old, roles: {} })).toEqual({ inProgress: col(b, 'In progress').id, inReview: col(b, 'In review').id, done: [] });
+    // Roles set without Done keep the name fallback (setting only a queue must not block every card); done: [] means none.
+    expect(resolveRoles({ ...old, roles: {} }).done).toEqual([col(b, 'Shipped').id, col(b, "Won't do").id]);
+    expect(resolveRoles({ ...old, roles: { done: [] } }).done).toEqual([]);
   });
 
   it('set_roles sets, clears and replaces roles by name or id; deleting a column drops its role', () => {
@@ -412,6 +414,26 @@ describe('kanban boards: column roles', () => {
     expect(() => run(board, [{ op: 'set_roles', done: ['Shipped', 'Approved'] }])).toThrow(/one role/);
     const ok = run(board, [{ op: 'set_roles', queue: null, inProgress: 'Approved' }]).board;
     expect(ok.roles?.inProgress).toBe(col(ok, 'Approved').id);
+  });
+
+  it('a file is mended when read: unknown or repeated blockers, loops and roles on unknown columns (a git merge)', () => {
+    const b = defaultBoard(ids());
+    const card = (id: string, blockedBy: string[]) => ({ id, title: id, column: b.columns[0]!.id, props: {}, body: '', comments: [], agents: [], createdAt: 1, updatedAt: 1, blockedBy });
+    const merged = {
+      ...b,
+      roles: { ...b.roles, queue: 'col_gone', inProgress: b.roles!.inReview },
+      cards: [card('c_a', ['c_b', 'c_gone', 'c_a', 'c_b']), card('c_b', ['c_c']), card('c_c', ['c_a'])],
+    };
+    const read = parseBoard(JSON.stringify(merged));
+    expect(read.roles?.queue).toBeUndefined();
+    expect(read.roles?.inProgress).toBe(b.roles!.inReview);
+    expect(read.roles?.inReview).toBeUndefined();
+    expect(read.cards[0]!.blockedBy).toEqual(['c_b']);
+    // The loop a → b → c → a is broken at the edge that closes it.
+    expect(read.cards[2]!.blockedBy).toBeUndefined();
+    expect(() => checkBoard(read)).not.toThrow();
+    // Operations stay strict.
+    expect(() => checkBoard(merged as KanbanBoard)).toThrow();
   });
 
   it('checkBoard refuses roles that name unknown columns', () => {

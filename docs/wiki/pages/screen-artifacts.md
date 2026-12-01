@@ -253,8 +253,9 @@ Model, operations and agent tools: [kanban-boards.md](kanban-boards.md). Code: `
   toggle chips with `aria-pressed` and "Add an option…"; checkbox; text, number, date and link
   fields saved on blur / Enter, Esc puts the value back), **Edit properties**, in the queue column an
   **Approval** row ("Approved by you · <date>" in green, or "Not approved by a person" / "Changed since
-  you approved it" in amber with **Approve**; Approve sends what you see as `seen` and is refused when
-  the card changed meanwhile), **Blocked by** (one row per blocker: its title as a link that opens
+  you approved it" in amber with **Approve**; Approve sends the hash of what you see as `seen` and is
+  refused when the card changed meanwhile; a card moved into the queue sends its `seen` hash too, so a
+  card changed meanwhile is moved but not approved), **Blocked by** (one row per blocker: its title as a link that opens
   it, its column chip and "Stop waiting for <title>"; a search box "Add a blocker: search cards by
   title…" lists the cards it may wait for, never itself, one it waits for already or one that waits
   for it; "Waits for no other card" when empty; hidden at 20) and a read-only **Blocks** list,
@@ -280,9 +281,9 @@ Model, operations and agent tools: [kanban-boards.md](kanban-boards.md). Code: `
 - **Saving**: every change is a board operation sent with `artifacts.boardApply`, applied locally at
   once and replaced by main's answer; calls go in order; a refusal puts the board back with an error
   toast. An agent's change reloads the board through `artifacts.changed`. Approvals load with
-  `artifacts.boardApprovals` on open and on every new version, and again on `artifacts.changed` with
-  `change: 'approval'` (which does not reload the artifact itself); an answer older than a local
-  change is dropped. History and restore work
+  `artifacts.boardApprovals` on open and whenever its content changes, and again on `artifacts.changed` with
+  `change: 'approval'` (which does not reload the artifact itself), and after a refused change; an
+  answer older than a local change is dropped. History and restore work
   as for every artifact.
 
 ## Data flow

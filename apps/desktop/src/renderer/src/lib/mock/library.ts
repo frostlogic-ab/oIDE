@@ -23,6 +23,7 @@ import {
   IMPORT_NEEDS_CONTENT,
   applyBoardOps,
   cardApprovalContent,
+  cardContentHash,
   resolveRoles,
   BoardOpError,
   classifyClaudeLink,
@@ -848,12 +849,13 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
       ctx.emit('artifacts.changed', { id, change: 'renamed', version: a.meta.version });
       return a.meta;
     },
-    'artifacts.boardApply': ({ id, ops }) => {
+    'artifacts.boardApply': ({ id, ops, seen }) => {
       const a = getArt(id);
       if (a.meta.kind !== 'board') fail('invalid_input', `${a.meta.title} is not a board.`);
       let out: ReturnType<typeof applyBoardOps>;
+      const before = parseBoard(a.content);
       try {
-        out = applyBoardOps(parseBoard(a.content), ops, { author: 'user' });
+        out = applyBoardOps(before, ops, { author: 'user' });
       } catch (err) {
         fail('invalid_input', err instanceof BoardOpError ? err.message : String(err));
       }
@@ -869,7 +871,13 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
         const card = out!.board.cards.find((c) => c.id === cardId);
         if (!card || card.column !== r.columnId || r.columnId !== queue || out!.moves.some((m) => m.cardId === cardId && m.from === r.columnId)) delete recs[cardId];
       }
-      const approved = queue ? [...new Set(out!.moves.filter((m) => m.to === queue).map((m) => m.cardId))].filter((cid) => out!.board.cards.find((c) => c.id === cid)?.column === queue) : [];
+      const approved = queue
+        ? [...new Set(out!.moves.filter((m) => m.to === queue).map((m) => m.cardId))].filter((cid) => {
+            if (out!.board.cards.find((c) => c.id === cid)?.column !== queue) return false;
+            const was = before.cards.find((c) => c.id === cid);
+            return was ? seen?.[cid] === cardContentHash(was) : true;
+          })
+        : [];
       for (const cid of approved) recs[cid] = { columnId: queue!, content: cardApprovalContent(out!.board.cards.find((c) => c.id === cid)!), at: Date.now() };
       boardApprovals.set(id, recs);
       ctx.emit('artifacts.changed', { id, change: 'saved', version: next, author: 'user' });
@@ -893,7 +901,7 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
       const card = b.cards.find((c) => c.id === cardId);
       const queue = resolveRoles(b).queue;
       if (!card || !queue || card.column !== queue) fail('invalid_input', 'Only a card in the queue column can be approved.');
-      if (seen && cardApprovalContent(seen) !== cardApprovalContent(card!)) fail('conflict', 'The card changed while you were reading it. Read it again, then approve.');
+      if (seen !== cardContentHash(card!)) fail('conflict', 'The card changed while you were reading it. Read it again, then approve.');
       const at = Date.now();
       boardApprovals.set(id, { ...(boardApprovals.get(id) ?? {}), [cardId]: { columnId: queue!, content: cardApprovalContent(card!), at } });
       ctx.emit('artifacts.changed', { id, change: 'approval' });

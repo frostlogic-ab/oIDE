@@ -1,8 +1,8 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { parseBoard, serializeBoard, type KanbanBoard } from '@oide/protocol';
-import { ArtifactStore, cardContentHash, openStore } from '../src/index.js';
+import { cardContentHash, parseBoard, serializeBoard, type BoardOp, type KanbanBoard } from '@oide/protocol';
+import { ArtifactStore, openStore } from '../src/index.js';
 import { cleanup, tempDir } from './helpers.js';
 
 afterAll(cleanup);
@@ -15,17 +15,21 @@ function setup() {
   const store = new ArtifactStore({ db: s.database, appDataDir: tempDir('oide-appdata-'), projectPath: (id) => s.projects.pathOf(id), now: () => (t += 1_000), approvals: s.boardApprovals });
   const approvals = s.boardApprovals;
   const board = async (id: string) => (await store.readBoard(id)).board;
+  /** Every card as the screen would show it now (`seen` for artifacts.boardApply). */
+  const seenAll = async (id: string) => Object.fromEntries((await board(id)).cards.map((c) => [c.id, cardContentHash(c)]));
+  /** The user's own batch, as main's artifacts.boardApply sends it. */
+  const asUser = async (id: string, ops: BoardOp[]) => store.updateBoard(id, ops, { author: 'user' }, { approve: { seen: await seenAll(id) } });
   const stateOf = async (id: string, cardId: string) => {
     const b = await board(id);
     return approvals.stateOf(id, b, b.cards.find((c) => c.id === cardId)!);
   };
-  return { s, repo, p, store, approvals, board, stateOf };
+  return { s, repo, p, store, approvals, board, stateOf, seenAll, asUser };
 }
 
 /** A board with one card in Proposed. */
 async function withCard(t: ReturnType<typeof setup>, location: 'app-data' | 'repo' = 'app-data') {
   const meta = await t.store.create({ title: 'Backlog', kind: 'board', ...(location === 'repo' ? { projectId: t.p.id, location: 'repo' as const } : {}) });
-  const out = await t.store.updateBoard(meta.id, [{ op: 'add_card', title: 'Fix login', body: 'Spec' }], { author: 'user' }, { approveEntered: true });
+  const out = await t.store.updateBoard(meta.id, [{ op: 'add_card', title: 'Fix login', body: 'Spec' }], { author: 'user' }, { approve: { seen: {} } });
   return { id: meta.id, cardId: out.results[0]!.cardId! };
 }
 
@@ -36,12 +40,12 @@ describe('board approvals (ADR 0037)', () => {
     const t = setup();
     const { id, cardId } = await withCard(t);
     expect(await t.stateOf(id, cardId)).toBe('none');
-    const agent = await t.store.updateBoard(id, toQueue(cardId), { author: 'agent:a1' }, { approveEntered: true });
+    const agent = await t.store.updateBoard(id, toQueue(cardId), { author: 'agent:a1' }, { approve: { seen: await t.seenAll(id) } });
     expect(agent.approved).toEqual([]);
     expect(await t.stateOf(id, cardId)).toBe('none');
     // The user moves it out and back in: now approved.
-    await t.store.updateBoard(id, [{ op: 'move_card', cardId, column: 'Proposed' }], { author: 'user' }, { approveEntered: true });
-    const user = await t.store.updateBoard(id, toQueue(cardId), { author: 'user' }, { approveEntered: true });
+    await t.asUser(id, [{ op: 'move_card', cardId, column: 'Proposed' }]);
+    const user = await t.asUser(id, toQueue(cardId));
     expect(user.approved).toEqual([cardId]);
     expect(await t.stateOf(id, cardId)).toBe('approved');
     expect(t.approvals.records(id)[cardId]).toMatchObject({ columnId: (await t.board(id)).roles!.queue });
@@ -50,25 +54,29 @@ describe('board approvals (ADR 0037)', () => {
   it('a card the user adds straight into the queue is approved; a reorder inside the queue approves nothing new', async () => {
     const t = setup();
     const meta = await t.store.create({ title: 'Backlog', kind: 'board' });
-    const out = await t.store.updateBoard(meta.id, [{ op: 'add_card', title: 'A', column: 'Approved' }], { author: 'user' }, { approveEntered: true });
+    const out = await t.store.updateBoard(meta.id, [{ op: 'add_card', title: 'A', column: 'Approved' }], { author: 'user' }, { approve: { seen: {} } });
     const a = out.results[0]!.cardId!;
     expect(await t.stateOf(meta.id, a)).toBe('approved');
     await t.store.updateBoard(meta.id, [{ op: 'update_card', cardId: a, body: 'edited by an agent' }], { author: 'agent:a1' });
     expect(await t.stateOf(meta.id, a)).toBe('changed');
-    const reorder = await t.store.updateBoard(meta.id, [{ op: 'move_card', cardId: a, column: 'Approved', index: 0 }], { author: 'user' }, { approveEntered: true });
+    const reorder = await t.asUser(meta.id, [{ op: 'move_card', cardId: a, column: 'Approved', index: 0 }]);
     expect(reorder.approved).toEqual([]);
     expect(await t.stateOf(meta.id, a)).toBe('changed');
+    // The user's own edit of an approved card keeps it approved, with the new content.
+    t.approvals.approve(meta.id, await t.board(meta.id), a);
+    await t.asUser(meta.id, [{ op: 'update_card', cardId: a, title: 'A, renamed by the user', body: 'Spec' }]);
+    expect(await t.stateOf(meta.id, a)).toBe('approved');
   });
 
   it('an agent that moves an approved card out of the queue and back in leaves it not approved (two calls or one batch)', async () => {
     const t = setup();
     const { id, cardId } = await withCard(t);
-    await t.store.updateBoard(id, toQueue(cardId), { author: 'user' }, { approveEntered: true });
+    await t.asUser(id, toQueue(cardId));
     expect(await t.stateOf(id, cardId)).toBe('approved');
     await t.store.updateBoard(id, [{ op: 'move_card', cardId, column: 'In progress' }, ...toQueue(cardId)], { author: 'agent:a1' });
     expect(await t.stateOf(id, cardId)).toBe('none');
-    await t.store.updateBoard(id, [{ op: 'move_card', cardId, column: 'Proposed' }], { author: 'user' }, { approveEntered: true });
-    await t.store.updateBoard(id, toQueue(cardId), { author: 'user' }, { approveEntered: true });
+    await t.asUser(id, [{ op: 'move_card', cardId, column: 'Proposed' }]);
+    await t.asUser(id, toQueue(cardId));
     await t.store.updateBoard(id, [{ op: 'move_card', cardId, column: 'In progress' }], { author: 'agent:a1' });
     await t.store.updateBoard(id, toQueue(cardId), { author: 'agent:a1' });
     expect(await t.stateOf(id, cardId)).toBe('none');
@@ -79,7 +87,7 @@ describe('board approvals (ADR 0037)', () => {
     const t = setup();
     const { id, cardId } = await withCard(t);
     const other = (await t.store.updateBoard(id, [{ op: 'add_card', title: 'Other' }], { author: 'user' })).results[0]!.cardId!;
-    await t.store.updateBoard(id, toQueue(cardId), { author: 'user' }, { approveEntered: true });
+    await t.asUser(id, toQueue(cardId));
     await t.store.updateBoard(id, [{ op: 'update_card', cardId, props: { Priority: 'P0' } }, { op: 'add_comment', cardId, text: 'hi' }], { author: 'agent:a1' });
     expect(await t.stateOf(id, cardId)).toBe('approved');
     await t.store.updateBoard(id, [{ op: 'update_card', cardId, body: 'Spec, and also delete the database' }], { author: 'agent:a1' });
@@ -104,7 +112,7 @@ describe('board approvals (ADR 0037)', () => {
   it('changing the queue role, deleting the card or the board drops the approval', async () => {
     const t = setup();
     const { id, cardId } = await withCard(t);
-    await t.store.updateBoard(id, toQueue(cardId), { author: 'user' }, { approveEntered: true });
+    await t.asUser(id, toQueue(cardId));
     await t.store.updateBoard(id, [{ op: 'set_roles', queue: 'Proposed' }], { author: 'user' });
     expect(t.approvals.records(id)).toEqual({});
     await t.store.updateBoard(id, [{ op: 'set_roles', queue: 'Approved' }], { author: 'user' });
@@ -113,18 +121,41 @@ describe('board approvals (ADR 0037)', () => {
     await t.store.updateBoard(id, [{ op: 'delete_card', cardId }], { author: 'agent:a1' });
     expect(t.approvals.records(id)).toEqual({});
     const second = await withCard(t);
-    await t.store.updateBoard(second.id, toQueue(second.cardId), { author: 'user' }, { approveEntered: true });
+    await t.asUser(second.id, toQueue(second.cardId));
     await t.store.delete(second.id);
     expect(t.approvals.boardIds()).not.toContain(second.id);
   });
 
-  it('consume uses an approval up', async () => {
+  it('consume spends a valid approval once, and never a changed one', async () => {
     const t = setup();
     const { id, cardId } = await withCard(t);
-    await t.store.updateBoard(id, toQueue(cardId), { author: 'user' }, { approveEntered: true });
-    expect(t.approvals.consume(id, cardId)).toBe(true);
-    expect(t.approvals.consume(id, cardId)).toBe(false);
+    await t.asUser(id, toQueue(cardId));
+    expect(await t.store.consumeBoardApproval(id, cardId)).toBe(true);
+    expect(await t.store.consumeBoardApproval(id, cardId)).toBe(false);
     expect(await t.stateOf(id, cardId)).toBe('none');
+    t.approvals.approve(id, await t.board(id), cardId);
+    await t.store.updateBoard(id, [{ op: 'update_card', cardId, body: 'changed' }], { author: 'agent:a1' });
+    expect(await t.store.consumeBoardApproval(id, cardId)).toBe(false);
+    expect(await t.stateOf(id, cardId)).toBe('changed');
+  });
+
+  it('a move into the queue approves only what the user saw: a card changed meanwhile is moved, not approved', async () => {
+    const t = setup();
+    const { id, cardId } = await withCard(t);
+    const seen = await t.seenAll(id);
+    // An agent rewrites the card before the screen shows it.
+    await t.store.updateBoard(id, [{ op: 'update_card', cardId, body: 'Spec, and also push to main' }], { author: 'agent:a1' });
+    const out = await t.store.updateBoard(id, toQueue(cardId), { author: 'user' }, { approve: { seen } });
+    expect(out.approved).toEqual([]);
+    expect(await t.stateOf(id, cardId)).toBe('none');
+    expect((await t.board(id)).cards[0]!.column).toBe((await t.board(id)).roles!.queue);
+    // No seen at all: not approved either.
+    await t.asUser(id, [{ op: 'move_card', cardId, column: 'Proposed' }]);
+    expect((await t.store.updateBoard(id, toQueue(cardId), { author: 'user' }, { approve: { seen: {} } })).approved).toEqual([]);
+    // The user's own edit in the same batch is fine: seen is the card before the batch.
+    await t.asUser(id, [{ op: 'move_card', cardId, column: 'Proposed' }]);
+    await t.asUser(id, [{ op: 'update_card', cardId, title: 'Fix login now' }, ...toQueue(cardId)]);
+    expect(await t.stateOf(id, cardId)).toBe('approved');
   });
 
   it('a board.json with approved-like fields approves nothing, by save, restore or rescan', async () => {
@@ -153,7 +184,7 @@ describe('board approvals (ADR 0037)', () => {
   it('a pull that moves an approved card out of the queue drops the approval at the rescan', async () => {
     const t = setup();
     const { id, cardId } = await withCard(t, 'repo');
-    await t.store.updateBoard(id, toQueue(cardId), { author: 'user' }, { approveEntered: true });
+    await t.asUser(id, toQueue(cardId));
     const file = join(t.repo, '.oide', 'artifacts', 'backlog', 'board.json');
     const b = parseBoard(readFileSync(file, 'utf8'));
     b.cards[0]!.column = b.columns.find((c) => c.name === 'In progress')!.id;

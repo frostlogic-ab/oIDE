@@ -1,6 +1,5 @@
-import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import { cardApprovalContent, resolveRoles, type BoardCard, type BoardCardMove, type KanbanBoard } from '@oide/protocol';
+import { cardContentHash, resolveRoles, type BoardCard, type BoardCardMove, type KanbanBoard } from '@oide/protocol';
 import type { KvRepo } from './repos/misc.js';
 
 /**
@@ -29,10 +28,6 @@ export type BoardApprovalState = 'approved' | 'changed' | 'none';
 
 const KEY_PREFIX = 'boardapproval:';
 const keyOf = (boardId: string) => `${KEY_PREFIX}${boardId}`;
-
-export function cardContentHash(card: Pick<BoardCard, 'title' | 'body' | 'blockedBy'>): string {
-  return createHash('sha256').update(cardApprovalContent(card), 'utf8').digest('hex');
-}
 
 export class BoardApprovals {
   constructor(
@@ -98,7 +93,7 @@ export class BoardApprovals {
     return record;
   }
 
-  /** Use up an approval (Autopilot starting an agent on the card). True when there was one. */
+  /** Drop a card's record (whatever its state). `ArtifactStore.consumeBoardApproval` checks it first. */
   consume(boardId: string, cardId: string): boolean {
     const records = this.records(boardId);
     if (!records[cardId]) return false;
@@ -131,21 +126,38 @@ export class BoardApprovals {
   }
 
   /**
-   * The user's own batch (`artifacts.boardApply`): prune, then approve every card this batch put into
-   * the queue column (moved or added there) that is still there. Returns the approved card ids.
+   * The user's own batch (`artifacts.boardApply`), from `before` to `board`:
+   * 1. a card that held a valid approval before the batch and stays in the queue keeps it, with its
+   *    new content (the user's own edit of an approved card does not void the approval);
+   * 2. the rest is pruned (`prune`);
+   * 3. every card the batch put into the queue column and that is still there is approved, if the
+   *    batch added it, or if `seen[cardId]` (the `cardContentHash` of the card as the screen showed
+   *    it) matches the card before the batch: a card an agent or a pull changed after the user last
+   *    saw it is moved but not approved.
+   * Returns the approved card ids.
    */
-  afterUserApply(boardId: string, board: KanbanBoard, moves: readonly BoardCardMove[]): string[] {
-    this.prune(boardId, board, moves);
+  afterUserApply(boardId: string, before: KanbanBoard, board: KanbanBoard, moves: readonly BoardCardMove[], seen: Readonly<Record<string, string>> = {}): string[] {
     const queue = resolveRoles(board).queue;
+    const prior = this.records(boardId);
+    const kept = Object.keys(prior).filter((id) => {
+      const was = before.cards.find((c) => c.id === id);
+      const now = board.cards.find((c) => c.id === id);
+      return !!was && !!now && !!queue && now.column === queue && this.stateOf(boardId, before, was, prior) === 'approved' && prior[id]!.columnId === queue && !moves.some((m) => m.cardId === id && m.from === queue);
+    });
+    this.prune(boardId, board, moves);
     if (!queue) return [];
-    const entered = [...new Set(moves.filter((m) => m.to === queue).map((m) => m.cardId))];
-    const approved = entered.filter((id) => board.cards.find((c) => c.id === id)?.column === queue);
-    if (!approved.length) return [];
+    const entered = [...new Set(moves.filter((m) => m.to === queue).map((m) => m.cardId))].filter((id) => {
+      if (board.cards.find((c) => c.id === id)?.column !== queue) return false;
+      const was = before.cards.find((c) => c.id === id);
+      return was ? seen[id] === cardContentHash(was) : moves.some((m) => m.cardId === id && m.from === null);
+    });
+    if (!kept.length && !entered.length) return [];
     const records = this.records(boardId);
     const at = this.now();
-    for (const id of approved) records[id] = { columnId: queue, contentHash: cardContentHash(board.cards.find((c) => c.id === id)!), approvedAt: at };
+    for (const id of kept) records[id] = { ...prior[id]!, contentHash: cardContentHash(board.cards.find((c) => c.id === id)!) };
+    for (const id of entered) records[id] = { columnId: queue, contentHash: cardContentHash(board.cards.find((c) => c.id === id)!), approvedAt: at };
     this.write(boardId, records);
-    return approved;
+    return entered;
   }
 
   /** The board is gone: drop its records. */

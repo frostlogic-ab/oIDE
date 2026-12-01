@@ -80,6 +80,12 @@ describe('board helpers', () => {
     expect(setRoleOp(b, approved!, 'done')).toEqual({ op: 'set_roles', queue: null, done: [...b.roles!.done!, approved] });
     expect(setRoleOp(b, shipped!, null)).toEqual({ op: 'set_roles', done: b.roles!.done!.filter((x) => x !== shipped) });
     expect(setRoleOp(b, shipped!, 'inReview')).toEqual({ op: 'set_roles', done: b.roles!.done!.filter((x) => x !== shipped), inReview: shipped });
+    // A board without roles.done: its done-looking columns show as Done and stay Done when another is added.
+    const { roles: _r, ...old } = b;
+    void _r;
+    const legacy = old as typeof b;
+    expect(roleOfColumn(legacy, shipped!)).toBe('done');
+    expect(setRoleOp(legacy, approved!, 'done')).toEqual({ op: 'set_roles', done: [...b.roles!.done!, approved] });
     // Every one of them applies.
     for (const op of [setRoleOp(b, proposed!, 'queue'), setRoleOp(b, approved!, 'done'), setRoleOp(b, shipped!, 'inReview')]) expect(() => applyBoardOps(b, [op], { author: 'user' })).not.toThrow();
   });

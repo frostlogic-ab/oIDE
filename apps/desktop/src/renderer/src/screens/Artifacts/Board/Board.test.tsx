@@ -2,7 +2,7 @@
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { AgentSummary, applyBoardOps, ArtifactMeta, defaultBoard, parseBoard, serializeBoard, type BoardOp, type CommandOutput, type KanbanBoard, type OideBridge } from '@oide/protocol';
+import { AgentSummary, applyBoardOps, ArtifactMeta, cardContentHash, defaultBoard, parseBoard, serializeBoard, type BoardOp, type CommandOutput, type KanbanBoard, type OideBridge } from '@oide/protocol';
 import { installFallbackBridge } from '../../../lib/bridge';
 import { useAgents } from '../../../stores/agents';
 import { useRouter } from '../../../stores/router';
@@ -18,14 +18,16 @@ let refuse: string | null = null;
 /** Main's approvals (ADR 0037), as `artifacts.boardApprovals` returns them. */
 let approvals: Record<string, { at: number; state: 'approved' | 'changed' }>;
 const approveCalls: unknown[] = [];
+const seenCalls: Array<Record<string, string>> = [];
 
 const meta = () => ArtifactMeta.parse({ id: 'art-b', slug: 'backlog', title: 'Product Backlog', kind: 'board', projectId: 'oide', location: 'repo', version, entry: 'board.json', createdAt: now, updatedAt: now });
 const detailNow = (): Detail => ({ meta: meta(), content: serializeBoard(board), uses: [], versions: [{ version, ts: now, author: 'user' }] });
 
 const invoke = vi.fn(async (command: string, input: unknown): Promise<unknown> => {
   if (command === 'artifacts.boardApply') {
-    const { ops } = input as { ops: BoardOp[] };
+    const { ops, seen } = input as { ops: BoardOp[]; seen?: Record<string, string> };
     calls.push(ops);
+    if (seen) seenCalls.push(seen);
     if (refuse) throw new Error(`[invalid_input] ${refuse}`);
     const out = applyBoardOps(board, ops, { author: 'user' });
     board = out.board;
@@ -67,6 +69,7 @@ beforeEach(() => {
   version = 3;
   calls.length = 0;
   approveCalls.length = 0;
+  seenCalls.length = 0;
   approvals = {};
   refuse = null;
   invoke.mockClear();
@@ -246,8 +249,9 @@ describe('BoardViewer (ADR 0022)', () => {
     fireEvent.keyDown(tile, { key: 'ArrowRight', altKey: true });
     await waitFor(() => expect(within(column(/^Approved, 2 cards/)).getByRole('button', { name: 'Dark mode' })).toBeTruthy());
     await waitFor(() => expect(within(column(/^Approved/)).getByRole('button', { name: 'Dark mode' }).closest('li')!.textContent).not.toContain('Not approved'));
-    // Main's answer agrees.
+    // Main's answer agrees; the move said what the card looked like on screen.
     await waitFor(() => expect(approvals[dark.id]).toMatchObject({ state: 'approved' }));
+    expect(seenCalls).toEqual([{ [dark.id]: cardContentHash(board.cards.find((c) => c.id === dark.id)!) }]);
     expect(within(column(/^Approved/)).getByRole('button', { name: 'Dark mode' }).closest('li')!.textContent).not.toContain('Not approved');
 
     fireEvent.click(screen.getByRole('button', { name: 'Fix login' }));
@@ -256,7 +260,7 @@ describe('BoardViewer (ADR 0022)', () => {
     expect(row.textContent).toContain('Changed since you approved it');
     fireEvent.click(within(row).getByRole('button', { name: 'Approve' }));
     await waitFor(() => expect(within(panel).getByRole('region', { name: 'Approval' }).textContent).toMatch(/Approved by you · /));
-    expect(approveCalls).toEqual([{ id: 'art-b', cardId: board.cards[0]!.id, seen: { title: 'Fix login', body: 'Users are logged out.' } }]);
+    expect(approveCalls).toEqual([{ id: 'art-b', cardId: board.cards[0]!.id, seen: cardContentHash({ title: 'Fix login', body: 'Users are logged out.' }) }]);
     expect(within(panel).queryByRole('button', { name: 'Approve' })).toBeNull();
   });
 

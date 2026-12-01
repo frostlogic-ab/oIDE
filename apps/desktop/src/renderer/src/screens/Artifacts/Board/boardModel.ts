@@ -119,14 +119,17 @@ function roleColumn(board: KanbanBoard, role: 'inProgress' | 'inReview'): BoardC
 
 export const ROLE_LABEL: Record<BoardRole, string> = { queue: 'Queue', inProgress: 'In progress', inReview: 'In review', done: 'Done' };
 
-/** The role a column has in `board.roles` (no fallbacks: what Board settings shows and sets). */
+/**
+ * The role a column has, as Board settings shows and sets it: the queue, in progress and in review
+ * from `board.roles` only; Done as in effect (`resolveRoles`: without `roles.done`, columns named
+ * like Shipped or Won't do), so a column that already closes cards says so.
+ */
 export function roleOfColumn(board: KanbanBoard, columnId: string): BoardRole | null {
   const r = board.roles;
-  if (!r) return null;
-  if (r.queue === columnId) return 'queue';
-  if (r.inProgress === columnId) return 'inProgress';
-  if (r.inReview === columnId) return 'inReview';
-  if (r.done?.includes(columnId)) return 'done';
+  if (r?.queue === columnId) return 'queue';
+  if (r?.inProgress === columnId) return 'inProgress';
+  if (r?.inReview === columnId) return 'inReview';
+  if (resolveRoles(board).done.includes(columnId)) return 'done';
   return null;
 }
 
@@ -136,7 +139,8 @@ export function roleOfColumn(board: KanbanBoard, columnId: string): BoardRole | 
  */
 export function setRoleOp(board: KanbanBoard, columnId: string, role: BoardRole | null): Extract<BoardOp, { op: 'set_roles' }> {
   const had = roleOfColumn(board, columnId);
-  const done = board.roles?.done ?? [];
+  // The Done columns in effect (the name fallback included), so changing one keeps the others.
+  const done = resolveRoles(board).done;
   const op: Extract<BoardOp, { op: 'set_roles' }> = { op: 'set_roles' };
   if (had === 'done' && role !== 'done') op.done = done.filter((x) => x !== columnId);
   else if (had && had !== 'done' && had !== role) op[had] = null;

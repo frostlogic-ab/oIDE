@@ -36,6 +36,9 @@ import { WindowOpenTrigger } from './windows.js';
 import { AppMenuWindowItem } from './menu.js';
 import { WebBrowseResult, WebDialogAnswer, WebDialogRequest } from './web.js';
 
+/** A `cardContentHash` (sha256 hex): a kanban card as the user saw it (ADR 0037). */
+const ContentHash = z.string().regex(/^[0-9a-f]{64}$/);
+
 /**
  * The IPC contract. Every renderer → main command is a request/response pair, validated with Zod
  * in main (input) and optionally in the renderer (output). Every main → renderer event is streamed.
@@ -664,7 +667,18 @@ export const Commands = {
    * through `board_update` approves nothing.
    */
   'artifacts.boardApply': cmd(
-    z.object({ id: Id, ops: BoardOps }),
+    z.object({
+      id: Id,
+      ops: BoardOps,
+      /**
+       * The `cardContentHash` of each existing card this batch moves into the queue column, as the
+       * screen showed it: main approves such a card only when it still reads that way (ADR 0037).
+       */
+      seen: z
+        .record(z.string().max(64), ContentHash)
+        .refine((r) => Object.keys(r).length <= BOARD_LIMITS.cards, 'Too many cards')
+        .optional(),
+    }),
     z.object({
       meta: ArtifactMeta,
       board: KanbanBoard,
@@ -684,15 +698,11 @@ export const Commands = {
   ),
   /**
    * The Approve button: the user approves a card in the queue column as it is now (refused unless the
-   * card is in the queue). `seen` is the card as the user read it: `conflict` when it changed since.
-   * Sends `artifacts.changed` with `change: 'approval'`.
+   * card is in the queue). `seen` is the `cardContentHash` of the card as the user read it: `conflict`
+   * when it changed since. Sends `artifacts.changed` with `change: 'approval'`.
    */
   'artifacts.boardApprove': cmd(
-    z.object({
-      id: Id,
-      cardId: z.string().min(1).max(64),
-      seen: z.object({ title: z.string().max(BOARD_LIMITS.title), body: z.string().max(BOARD_LIMITS.body), blockedBy: z.array(z.string().max(64)).max(BOARD_LIMITS.blockedBy).optional() }).optional(),
-    }),
+    z.object({ id: Id, cardId: z.string().min(1).max(64), seen: ContentHash }),
     z.object({ at: z.number() }),
   ),
   'artifacts.previewUrl': cmd(z.object({ id: Id }), z.object({ url: z.string() })),
