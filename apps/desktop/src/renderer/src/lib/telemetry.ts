@@ -158,6 +158,12 @@ export function trackDependencyUpgrade(bump: 'major' | 'minor' | 'patch' | 'prer
   send({ type: 'event', name: 'files_dependency_upgrade', props: { bump, via } });
 }
 
+/** Files: "Fix with an agent" opened Spawn with a goal to fix language-server problems. Never the messages, codes or the file. */
+export function trackProblemFix(via: 'row' | 'all' | 'editor' | 'editor_all', severity: 'error' | 'warning' | 'info' | 'hint', problems: number): void {
+  if (!usageOn()) return;
+  send({ type: 'event', name: 'files_problem_fix', props: { via, severity, problems: countBucket(problems) } });
+}
+
 export type PromoId = 'marketplace' | 'product_hunt' | 'discord';
 
 /** The Wall's promo card (Artifacts aside) was clicked: which promo only. */

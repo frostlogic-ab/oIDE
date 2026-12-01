@@ -106,3 +106,19 @@ test('the editor context menu is an opaque card, not see-through', async () => {
   await page.screenshot({ path: join(shots, 'files-context-menu.png') });
   await page.keyboard.press('Escape');
 });
+
+test('Fix with an agent: the quick fix on a problem opens Spawn with a goal to fix it', async () => {
+  const { page } = ctx;
+  await page.keyboard.press('Escape');
+  // Put the cursor on the reported `ERR` and ask for quick fixes (Ctrl/Cmd+.).
+  await page.locator('.monaco-editor .view-lines span', { hasText: 'ERR' }).first().click();
+  await expect(async () => {
+    await page.keyboard.press(`${mod}+Period`);
+    await expect(page.locator('.action-widget').getByText('Fix with an agent', { exact: true })).toBeVisible({ timeout: 3_000 });
+  }).toPass({ timeout: 20_000 });
+  await page.screenshot({ path: join(shots, 'files-lsp-fix-with-agent.png') });
+  await page.locator('.action-widget').getByText('Fix with an agent', { exact: true }).click();
+  const goal = page.getByLabel('Goal');
+  await expect(goal).toHaveValue(/^Fix this error in src\/app\.ts at line 2, column \d+, reported by the language server \(fake-lsp E1\):/, { timeout: 10_000 });
+  await expect(goal).toHaveValue(/> ERR on line 2/);
+});

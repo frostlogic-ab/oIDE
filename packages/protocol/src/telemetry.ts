@@ -690,6 +690,17 @@ export const TELEMETRY_EVENTS = {
       via: z.enum(['click', 'menu']),
     }),
   }),
+  files_problem_fix: def({
+    from: 'renderer',
+    question: 'Do people hand language-server problems to an agent ("Fix with an agent"), from where, one problem or a whole file, and how severe are they?',
+    props: z.object({
+      /** row: a Problems row; all: the Problems header; editor / editor_all: the editor's quick fix (the problems under the cursor, or the whole file). */
+      via: z.enum(['row', 'all', 'editor', 'editor_all']),
+      /** The most severe problem handed over. */
+      severity: z.enum(['error', 'warning', 'info', 'hint']),
+      problems: CountBucket,
+    }),
+  }),
   file_managed: def({
     from: 'main',
     question: 'Do people manage files from the Files tree (new, rename, copy, move, delete), and which actions?',

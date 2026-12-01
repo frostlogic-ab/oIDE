@@ -33,3 +33,16 @@
 .monaco-editor .oide-dep-hint-latest {
   color: #7a8494;
 }
+
+/*
+ * The quick fix menu (Ctrl/Cmd+., the light bulb, a problem hover's Quick Fix): Monaco sizes it from
+ * a measurement that comes out short in the app's UI font, cutting "Fix with an agent" off.
+ */
+.action-widget {
+  min-width: 200px !important;
+}
+.action-widget .monaco-list,
+.action-widget .monaco-list .monaco-scrollable-element,
+.action-widget .monaco-list-rows {
+  min-width: 100%;
+}
