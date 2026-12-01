@@ -249,4 +249,9 @@ Each points at a spot that is easy to miss or to misread, the first time it matt
 | `artifacts.give-to-agent` | Artifacts › Give to an agent | an artifact with files | Spawn with the artifact as context |
 | `artifacts.history` | Artifacts › History | 2+ versions | every save is a version; view, compare, restore |
 | `board.start-agent` | first card on a board | a card, its panel closed | open a card, Start an agent; drag between columns |
+| `board.queue-approves` | card panel › "Approved by you" | a queue card the user approved | moving a card into the queue yourself approves it; agents and pulls can't ([kanban-boards](kanban-boards.md#approval-by-a-person)) |
+| `board.not-approved` | a card's "Not approved" chip | an agent or a pull put a card in the queue | read it, then press Approve if it should run |
+| `board.changed-since-approved` | card panel › Approve | the card changed since its approval | read what changed, approve it again |
+| `board.blocked` | a card's "Blocked" chip | a card waits on others | it waits until every Blocked by card reaches a done column |
+| `board.roles` | board settings › Columns › first role select | a column has a role (`inDialog`) | roles mark the queue and done columns; approvals, Blocked by and Autopilot use them |
 | `marketplace.add-custom` | Marketplace › + Add custom | Marketplace | any MCP server by URL, command or JSON, or a local extension |
