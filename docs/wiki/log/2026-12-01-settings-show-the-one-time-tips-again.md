@@ -8,6 +8,11 @@ still one at a time. One fix in `OnceTip`: a tip closed earlier in the same wind
 `commandbar.intro`, mounted for the whole session) kept its "closed here" flag, so it now clears that
 flag when its id goes from seen to not seen.
 
+Review fixes: a tip now also waits for its window to have focus, so after a reset two open windows do
+not both show `commandbar.intro`. The row clears the local `tipsSeen` before saving, so a tip that
+shows meanwhile (`markTipSeen` writes the whole list) does not write the old ids back. A tip on screen
+during the reset is saved again. Ids from a newer oIDE stay in the list.
+
 Telemetry: `tips_reset` (renderer, `seen` = how many known tips had been seen). Pages:
 [design-system › Teaching tips](../pages/design-system.md#teaching-tips),
 [screen-settings](../pages/screen-settings.md), [telemetry](../pages/telemetry.md).

@@ -23,6 +23,7 @@ let current: Settings;
 const invoke = vi.fn(async (command: string, input: unknown): Promise<unknown> => {
   switch (command) {
     case 'settings.update':
+      if (failSettingsUpdate) throw new Error('disk full');
       current = Settings.parse(deepMerge(current, (input as { patch: unknown }).patch));
       return current;
     case 'settings.builtIns':
@@ -64,6 +65,7 @@ const invoke = vi.fn(async (command: string, input: unknown): Promise<unknown> =
   }
 });
 let projectHumanPaths: string[] = [];
+let failSettingsUpdate = false;
 let ghAvailable: { available: boolean; reason?: string } = { available: true };
 
 const bridge: OideBridge = { invoke: invoke as unknown as OideBridge['invoke'], on: () => () => {}, platform: 'win32' };
@@ -77,6 +79,7 @@ beforeEach(() => {
   installFallbackBridge(bridge);
   invoke.mockClear();
   projectHumanPaths = [];
+  failSettingsUpdate = false;
   ghAvailable = { available: true };
   useProjects.setState({ list: [], loaded: true });
   current = seedLibrarySettings(Settings.parse({ claude: {}, models: {}, agents: { notifications: {} }, techniques: [], permissions: {}, ui: {} }));
@@ -207,6 +210,34 @@ describe('Settings / Appearance / Teaching tips', () => {
     expect(current.ui.tipsSeen).toEqual([]);
     expect(useUi.getState().toasts.some((t) => t.message === 'Tips will show again as you use oIDE')).toBe(true);
     await waitFor(() => expect((screen.getByRole('button', { name: 'Show tips again' }) as HTMLButtonElement).disabled).toBe(true));
+  });
+
+  it('keeps ids from a newer oIDE, and is off when no known tip was seen', async () => {
+    current = { ...current, ui: { ...current.ui, tipsSeen: ['future.tip', 'wall.review'] } };
+    useSettings.setState({ settings: current });
+    open('look');
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Show tips again' }));
+    });
+    expect(current.ui.tipsSeen).toEqual(['future.tip']);
+    await waitFor(() => expect(screen.getByText(/No tips seen yet/)).toBeTruthy());
+    expect((screen.getByRole('button', { name: 'Show tips again' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('when saving fails, says so and puts the list back', async () => {
+    current = { ...current, ui: { ...current.ui, tipsSeen: ['commandbar.intro'] } };
+    useSettings.setState({ settings: current });
+    useUi.setState({ toasts: [] });
+    failSettingsUpdate = true;
+    open('look');
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Show tips again' }));
+    });
+    const toasts = useUi.getState().toasts;
+    expect(toasts.some((t) => t.level === 'error' && t.message.startsWith('Could not save'))).toBe(true);
+    expect(toasts.some((t) => t.message === 'Tips will show again as you use oIDE')).toBe(false);
+    expect(useSettings.getState().settings?.ui.tipsSeen).toEqual(['commandbar.intro']);
+    expect((screen.getByRole('button', { name: 'Show tips again' }) as HTMLButtonElement).disabled).toBe(false);
   });
 });
 

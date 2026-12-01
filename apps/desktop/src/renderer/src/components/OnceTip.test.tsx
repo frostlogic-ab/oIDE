@@ -131,6 +131,30 @@ describe('OnceTip', () => {
     expect(screen.getAllByRole('dialog')).toHaveLength(1);
   });
 
+  it('a tip on screen when Show tips again clears tipsSeen is saved again (this showing counts)', async () => {
+    render(<Harness id="status.usage" />);
+    await advance(TIP_DELAY_MS);
+    expect(screen.getByRole('dialog')).toBeTruthy();
+    expect(useSettings.getState().settings?.ui.tipsSeen).toEqual(['status.usage']);
+    await act(async () => {
+      withSeen([]);
+    });
+    expect(useSettings.getState().settings?.ui.tipsSeen).toEqual(['status.usage']);
+    expect(screen.getAllByRole('dialog')).toHaveLength(1);
+  });
+
+  it('waits until its window has focus (several windows: the focused one shows it)', async () => {
+    const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(false);
+    render(<Harness />);
+    await advance(TIP_DELAY_MS + TIP_MODAL_RETRY_MS * 3);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(tipSaved('spawn.minimized')).toBe(false);
+    focus.mockReturnValue(true);
+    await advance(TIP_MODAL_RETRY_MS);
+    expect(screen.getByRole('dialog')).toBeTruthy();
+    focus.mockRestore();
+  });
+
   it('waits for settings to load', async () => {
     useSettings.setState({ settings: null });
     render(<Harness />);

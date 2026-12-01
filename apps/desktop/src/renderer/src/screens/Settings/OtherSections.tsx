@@ -4,6 +4,7 @@ import { ACCENT_OPTIONS, Toggle, cn } from '@oide/ui';
 import { invokeOr, ipcErrorMessage, oide } from '../../lib/bridge';
 import { INCLUDED, NEVER_SENT } from '../../components/TelemetryConsent';
 import { useProjects } from '../../stores/projects';
+import { useSettings } from '../../stores/settings';
 import { navigate } from '../../stores/router';
 import { toast } from '../../stores/ui';
 import { trackTipsReset } from '../../lib/telemetry';
@@ -185,13 +186,26 @@ function SidebarWidthsRow({ settings }: { settings: Settings }) {
  * shows once more when its moment comes, still one at a time. No new mechanism.
  */
 function TeachingTipsRow({ settings }: { settings: Settings }) {
+  const known: readonly string[] = TIP_IDS;
   const seen = TIP_IDS.filter((id) => settings.ui.tipsSeen.includes(id)).length;
   const [busy, setBusy] = useState(false);
   const reset = async () => {
+    const before = useSettings.getState().settings;
+    if (!before) return;
+    // Ids from a newer oIDE (not in this build's TIP_IDS) stay: this build cannot show them again.
+    const tipsSeen = before.ui.tipsSeen.filter((id) => !known.includes(id));
     setBusy(true);
-    const saved = await savePatch({ ui: { tipsSeen: [] } });
+    // Clear the local copy first: a tip that shows meanwhile saves itself on top of the cleared list
+    // (`markTipSeen` writes the whole list) instead of writing every old id back.
+    useSettings.setState({ settings: { ...before, ui: { ...before.ui, tipsSeen } } });
+    const saved = await savePatch({ ui: { tipsSeen } });
     setBusy(false);
-    if (!saved) return;
+    if (!saved) {
+      // Not saved: put the list back unless something else changed it since.
+      const now = useSettings.getState().settings;
+      if (now && now.ui.tipsSeen === tipsSeen) useSettings.setState({ settings: { ...now, ui: { ...now.ui, tipsSeen: before.ui.tipsSeen } } });
+      return;
+    }
     trackTipsReset(seen);
     toast('Tips will show again as you use oIDE', 'success');
   };
@@ -201,7 +215,7 @@ function TeachingTipsRow({ settings }: { settings: Settings }) {
       desc={`Short tips point out a feature the first time you meet it, once each. ${seen === 0 ? 'No tips seen yet.' : `${seen} of ${TIP_IDS.length} seen.`}`}
     >
       {({ descId }) => (
-        <button type="button" className={outlineBtn} aria-describedby={descId} disabled={busy || settings.ui.tipsSeen.length === 0} onClick={() => void reset()}>
+        <button type="button" className={outlineBtn} aria-describedby={descId} disabled={busy || seen === 0} onClick={() => void reset()}>
           Show tips again
         </button>
       )}
