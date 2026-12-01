@@ -67,11 +67,11 @@ beforeEach(() => {
 afterEach(() => cleanup());
 
 describe('Settings nav grouped by agent CLI', () => {
-  it('lists Claude Code and Antigravity under Agent CLIs, and the rest under Work and App', () => {
+  it('lists Claude Code, Antigravity and Codex under Agent CLIs, and the rest under Work and App', () => {
     open('cli');
     const nav = screen.getByRole('navigation', { name: 'Settings' });
     const clis = within(nav).getByRole('group', { name: 'Agent CLIs' });
-    expect(within(clis).getAllByRole('button').map((b) => b.textContent)).toEqual(['Claude Code', 'Antigravity']);
+    expect(within(clis).getAllByRole('button').map((b) => b.textContent)).toEqual(['Claude Code', 'Antigravity', 'Codex']);
     expect(within(within(nav).getByRole('group', { name: 'Work' })).getByRole('button', { name: 'Agents' })).toBeTruthy();
     expect(within(within(nav).getByRole('group', { name: 'App' })).getByRole('button', { name: 'Privacy' })).toBeTruthy();
     // Models is a tab of Claude Code now, not its own nav entry.

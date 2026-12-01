@@ -9,6 +9,8 @@ agent is doing.
 | What | Version | Notes |
 | --- | --- | --- |
 | [Claude Code CLI](https://docs.claude.com/en/docs/claude-code) | 2.1.x tested | Installed and signed in. oIDE warns when your version is outside the tested range (2.1.0 to 2.99.99). |
+| Antigravity CLI `agy` | optional, 1.5 or later | For Antigravity agents. Installed and signed in with Google. |
+| Codex CLI `codex` | optional, 0.172 or later | For Codex agents (OpenAI). Installed and signed in (`codex login`). |
 | git | 2.38 or newer | Needed for worktrees and for `git merge-tree --write-tree` (conflict prediction). |
 | GitHub CLI `gh` | optional | Only for opening and showing pull requests. Run `gh auth login` once. |
 | OS | Windows 10/11, macOS 12+, Linux | x64 and arm64. |
@@ -87,6 +89,15 @@ oIDE has no login screen. Signing in always happens in Anthropic's own flow, ins
 2. If you are not signed in, click **Sign in**. oIDE opens a terminal running your `claude`; sign in
    there (or type `/login`). oIDE never sees the credentials.
 3. If oIDE cannot find the CLI, set **CLI path** in the same section, then **Check again**.
+
+### Codex and Antigravity (optional)
+
+oIDE can also run Codex agents (OpenAI's `codex`) and Antigravity agents (Google's `agy`), each on your own
+CLI and your own plan. Open **Settings > Codex** (or **Settings > Antigravity**): the status card shows whether
+oIDE found the CLI and whether it is signed in. **Sign in** opens a terminal running your own `codex login` (or
+`agy`); oIDE never sees the credentials. Once a CLI is found, Spawn shows an **Agent CLI** picker. Codex and
+Antigravity agents always work in their own worktree, ask before commands through oIDE's usual prompts, and Max
+running applies to each sign-in on its own.
 
 ## Open your first project
 

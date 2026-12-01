@@ -353,8 +353,8 @@ export class CodexTranslator {
   /** What a stream left unfinished (an interrupted message): shown as it stands. */
   flush(): AgentEventDraft[] {
     const out: AgentEventDraft[] = [];
-    for (const [id, text] of this.thoughts) if (text.trim()) out.push({ type: 'thinking', text });
-    for (const [id, text] of this.streaming) {
+    for (const text of this.thoughts.values()) if (text.trim()) out.push({ type: 'thinking', text });
+    for (const text of this.streaming.values()) {
       if (!text.trim()) continue;
       this.turnText = text;
       out.push({ type: 'assistant-text', text });
