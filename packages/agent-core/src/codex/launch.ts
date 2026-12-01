@@ -201,7 +201,7 @@ export function buildCodexLaunch(spec: AgentSpec, ctx: LaunchContext & { acpServ
   const autoDeny = ext.filter((t) => !t.enabled).map(toolName);
   const denyRules = [...(ctx.projectRules?.deny ?? []), ...settings.permissions.alwaysDenied];
   if ((denyRules.length || autoDeny.length) && (bypass || spec.mode === 'auto')) {
-    warnings.push(`Codex runs some tool calls on its own in ${bypass ? 'Bypass' : 'Auto'} mode, without asking oIDE: deny rules and tools switched off apply only to the calls it asks about. Use Manual, Edit automatically or Plan to have file changes and other commands checked.`);
+    warnings.push(`Codex runs some tool calls on its own in ${bypass ? 'Bypass' : 'Auto'} mode, without asking oIDE: deny rules and tools switched off apply only to the calls it asks about. Manual, Edit automatically and Plan have file changes and commands checked, except commands Codex considers safe (reading files, listing folders), which it runs without asking in every mode.`);
   } else if (denyRules.some((r) => /^\s*(?:Bash|PowerShell)\b/.test(r))) {
     // Recorded on 0.172.0 (real-tools.jsonl): in every mode Codex runs commands it knows to be safe (reading a file,
     // listing a folder) without asking, so a command deny rule never sees them.

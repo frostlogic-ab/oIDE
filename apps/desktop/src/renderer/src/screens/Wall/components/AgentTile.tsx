@@ -43,7 +43,7 @@ function TileView({ agent, projectName, focused, highlighted }: TileViewProps) {
   // The mode badge hides the CLI's own default mode; an Antigravity or Codex agent compares with its CLI's (ADR 0030, 0040).
   const agy = agent.provider === 'antigravity';
   const codex = agent.provider === 'codex';
-  const defaultMode = useSetting((s) => (agy ? s.antigravity.defaultMode : codex ? s.codex.defaultMode : s.claude.defaultMode), 'auto');
+  const defaultMode = useSetting((s) => (agy ? s.antigravity.defaultMode : codex ? s.codex.defaultMode : s.claude.defaultMode), codex ? 'acceptEdits' : 'auto');
   const meta = agentStatusMeta(agent.status);
   // A failed verification gate is over to you (ADR 0036): the tile reads as Needs you, like the N key.
   const tone = isGateFailed(agent) ? 'needs' : meta.tone;

@@ -526,7 +526,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       // Settings › Codex (ADR 0040): its own default mode and model (`default` = Codex's own choice).
       const cx = eff.settings.codex;
       const wanted = (p.trusted ? eff.config.defaultMode : undefined) ?? cx.defaultMode;
-      const cxMode = wanted === 'bypassPermissions' && !cx.allowBypass ? 'auto' : wanted;
+      // Without Allow Bypass, Edit automatically: Auto would let Codex skip oIDE's checks (ADR 0040).
+      const cxMode = wanted === 'bypassPermissions' && !cx.allowBypass ? 'acceptEdits' : wanted;
       return { mode: cxMode, strategy: { kind: 'single', lead: { model: cx.defaultModel ?? CODEX_DEFAULT_MODEL } } };
     }
     const mode = eff.settings.claude.defaultMode === 'bypassPermissions' && !eff.settings.claude.allowBypass ? 'auto' : eff.settings.claude.defaultMode;

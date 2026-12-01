@@ -255,7 +255,8 @@ export class AgentStarterService implements AgentsBackend {
       if (known?.length && !known.includes(req.model)) throw new AgentStartError(`Codex has no model ${req.model}. Leave model out to use yours, or name one of: ${known.join(', ')}.`, 'refused');
     }
     const defaults = await this.d.defaults(caller.projectId, provider);
-    const fallback = defaults.mode === 'bypassPermissions' ? 'auto' : defaults.mode;
+    // Never Bypass for a started agent; a Codex agent falls back to Edit automatically, never Auto (ADR 0040).
+    const fallback = defaults.mode === 'bypassPermissions' ? (provider === 'codex' ? 'acceptEdits' : 'auto') : defaults.mode;
     const mode: PermissionMode = req.mode ?? (MODE_RANK[fallback] > MODE_RANK[cap] ? cap : fallback);
     return { title: req.title ?? titleFromGoal(req.goal), autoTitle: !req.title, mode, ...(baseRef ? { baseRef } : {}) };
   }

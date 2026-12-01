@@ -579,8 +579,10 @@ function StartAgent({ meta, version, onCollapse }: { meta: ArtifactMeta; version
       ? (projectDefaults?.projectMode ?? settings?.antigravity.defaultMode)
       : codexStart
         ? (projectDefaults?.projectMode ?? settings?.codex.defaultMode)
-        : (projectDefaults?.defaultMode ?? settings?.claude.defaultMode)) ?? 'auto';
-  const effectiveMode: PermissionMode = mode ?? (allowed(wantedMode) ? wantedMode : allowed('auto') ? 'auto' : 'default');
+        : (projectDefaults?.defaultMode ?? settings?.claude.defaultMode)) ?? (codexStart ? 'acceptEdits' : 'auto');
+  // Codex falls back to Edit automatically, never Auto (ADR 0040).
+  const fallbackMode: PermissionMode = codexStart ? 'acceptEdits' : 'auto';
+  const effectiveMode: PermissionMode = mode ?? (allowed(wantedMode) ? wantedMode : allowed(fallbackMode) ? fallbackMode : 'default');
   const effectiveSlot =
     slot ?? (agyStart ? { model: settings?.antigravity.defaultModel ?? AGY_DEFAULT } : codexStart ? { model: settings?.codex.defaultModel ?? CODEX_DEFAULT_MODEL } : defaultLeadSlot(settings, projectDefaults?.presetId));
 

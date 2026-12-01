@@ -40,7 +40,9 @@ Checked on this machine with the user's own, signed-in `codex-cli 0.172.0` (2026
   | Bypass | `never` | `danger-full-access` | none (Settings › Codex › Allow Bypass, off by default) |
 
   New Codex agents start in Edit automatically (Settings › Codex › Default mode): Auto would let Codex change
-  protected paths and run commands without oIDE checking them. In every mode Codex runs commands it considers safe
+  protected paths and run commands without oIDE checking them. A Bypass default without Allow Bypass also falls
+  back to Edit automatically. A trusted project's own `defaultMode` (`.oide/config.json`) still wins, as for
+  Antigravity: the project chose it, Auto included. In every mode Codex runs commands it considers safe
   (reads) without asking, so command deny rules cover only the commands it asks about; the launch says so.
 
   Plan declines file changes in oIDE because Codex's read-only sandbox does not stop a change the client accepts

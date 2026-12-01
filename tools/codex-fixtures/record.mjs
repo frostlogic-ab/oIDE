@@ -56,7 +56,8 @@ export function scrub(entries, { cwd, mcpUrl, home = homedir(), host = hostname(
     if (Array.isArray(v)) return v.forEach(walk);
     if (!v || typeof v !== 'object') return;
     for (const [k, x] of Object.entries(v)) {
-      if (typeof x === 'string' && /^(?:account|user|chatgptAccount|workspace|org(?:anization)?)Id$/i.test(k)) accounts.add(x);
+      // Short values are left alone: replacing them everywhere could change unrelated text (the guard below still checks).
+      if ((typeof x === 'string' || typeof x === 'number') && String(x).length >= 6 && /^(?:account|user|chatgptAccount|workspace|org(?:anization)?)Id$/i.test(k)) accounts.add(String(x));
       else walk(x);
     }
   };
@@ -95,7 +96,7 @@ export function scrub(entries, { cwd, mcpUrl, home = homedir(), host = hostname(
   }
   if (host && text.includes(host)) throw new Error('The scrubbed recording still contains the machine name');
   // Account data (an email, a user or account id) must never reach a fixture.
-  if (/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[a-z]{2,}/.test(text) || /"email"\s*:/.test(text) || /"(?:userId|accountId|chatgptAccountId|workspaceId|orgId|organizationId)"\s*:\s*"(?!<ACCOUNT_ID>)/i.test(text)) {
+  if (/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[a-z]{2,}/.test(text) || /"email"\s*:/.test(text) || /"(?:userId|accountId|chatgptAccountId|workspaceId|orgId|organizationId)"\s*:\s*(?!"<ACCOUNT_ID>"|null\b)/i.test(text) || /"account"\s*:\s*\{/.test(text)) {
     throw new Error('The scrubbed recording contains account data (an email or an account id)');
   }
   return text;

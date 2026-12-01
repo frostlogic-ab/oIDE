@@ -7,7 +7,7 @@ import { toStreamJson, type StreamJsonUserMessage } from '../messages.js';
 import { JsonRpcClosedError, JsonRpcPeer, JsonRpcRequestError, type IncomingRequest } from '../acp/jsonrpc.js';
 import { codexMcpConfig, codexOideTool, type CodexLaunch } from './launch.js';
 import { codexRuleMatches } from './rules.js';
-import { CodexCommandApproval, CodexElicitation, CodexErrorNotification, CodexFileChangeApproval, CodexThreadResult, CodexTurnStartResult } from './schemas.js';
+import { CodexCommandApproval, CodexElicitation, CodexItem, CodexErrorNotification, CodexFileChangeApproval, CodexThreadResult, CodexTurnStartResult } from './schemas.js';
 import { codexCommandForms, codexCommandText, codexFileChangeTool, codexMcpToolName, codexModeSettings, codexPlanType, codexSandboxPolicy, CodexTranslator, turnFailure, type CodexModeSettings } from './translate.js';
 
 /**
@@ -201,9 +201,11 @@ class CodexAgentHandle implements AgentHandle {
     // Codex may host other threads (subagents); only this agent's thread is shown. Their file changes are kept, so an
     // approval request for one names its files rather than an empty path.
     if (this.thread && typeof p?.threadId === 'string' && p.threadId !== this.thread) {
-      if (method === 'item/started' && p.item?.type === 'fileChange' && typeof p.item.id === 'string' && Array.isArray(p.item.changes)) {
-        const changes = p.item.changes.filter((c): c is { path: string; kind: { type: string } } => !!c && typeof (c as { path?: unknown }).path === 'string' && typeof (c as { kind?: { type?: unknown } }).kind?.type === 'string');
-        this.otherFileChanges.set(p.item.id, codexFileChangeTool(changes));
+      if (method === 'item/started' && p.item?.type === 'fileChange' && typeof p.item.id === 'string') {
+        // Parsed as strictly as this thread's own items: one malformed change and no path is known (`''` is never
+        // auto-accepted and the user is asked), rather than checking only the changes that parsed.
+        const item = CodexItem.safeParse(p.item);
+        this.otherFileChanges.set(p.item.id, item.success && item.data.type === 'fileChange' && item.data.changes.length ? codexFileChangeTool(item.data.changes) : { name: 'Edit', input: { file_path: '' } });
         if (this.otherFileChanges.size > 200) this.otherFileChanges.delete(this.otherFileChanges.keys().next().value!);
       }
       return;

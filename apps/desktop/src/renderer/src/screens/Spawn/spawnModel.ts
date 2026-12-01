@@ -373,9 +373,11 @@ export function modesFor(provider: AgentProvider, settings: Settings | null, cli
 export function defaultModeFor(provider: AgentProvider, settings: Settings | null, project?: { defaultMode?: PermissionMode; projectMode?: PermissionMode }): PermissionMode {
   // Antigravity and Codex: the project's own mode, else that CLI's Settings section (ADR 0030, ADR 0040).
   const other = provider === 'claude' ? undefined : settings?.[provider];
-  const wanted = (provider !== 'claude' ? (project?.projectMode ?? other?.defaultMode) : (project?.defaultMode ?? settings?.claude.defaultMode)) ?? 'auto';
+  // Codex falls back to Edit automatically, never Auto, which would let it skip oIDE's checks (ADR 0040).
+  const fallback: PermissionMode = provider === 'codex' ? 'acceptEdits' : 'auto';
+  const wanted = (provider !== 'claude' ? (project?.projectMode ?? other?.defaultMode) : (project?.defaultMode ?? settings?.claude.defaultMode)) ?? fallback;
   const bypassOk = provider !== 'claude' ? (other?.allowBypass ?? false) : (settings?.claude.allowBypass ?? false);
-  return wanted === 'bypassPermissions' && !bypassOk ? 'auto' : wanted;
+  return wanted === 'bypassPermissions' && !bypassOk ? fallback : wanted;
 }
 
 /**
@@ -385,7 +387,8 @@ export function defaultModeFor(provider: AgentProvider, settings: Settings | nul
 export function startModeFor(provider: AgentProvider, settings: Settings | null, cli: CliInfo | null | undefined, project?: { defaultMode?: PermissionMode; projectMode?: PermissionMode }): PermissionMode {
   const modes = modesFor(provider, settings, cli);
   const wanted = defaultModeFor(provider, settings, project);
-  return modes.includes(wanted) ? wanted : modes.includes('auto') ? 'auto' : (modes[0] ?? 'default');
+  const fallback: PermissionMode = provider === 'codex' ? 'acceptEdits' : 'auto';
+  return modes.includes(wanted) ? wanted : modes.includes(fallback) ? fallback : (modes[0] ?? 'default');
 }
 
 export function initialForm({ settings, projects, scope, params, cli, agy, codex, projectDefaults }: InitialInput): SpawnForm {

@@ -92,6 +92,9 @@ describe('Spawn › Agent CLI › Codex', () => {
     const form = initialForm({ settings: s, projects, scope: 'all', params: { projectId: 'oide' }, cli: null, agy: null, codex });
     expect(form).toMatchObject({ provider: 'codex', mode: 'plan', codexModel: 'gpt-6-luna' });
     expect(modesFor('codex', s, null)).not.toContain('bypassPermissions');
+    // A Bypass default without Allow Bypass falls back to Edit automatically, never Auto (ADR 0040).
+    const bp = { ...s, codex: { ...s.codex, defaultMode: 'bypassPermissions' as const } };
+    expect(initialForm({ settings: bp, projects, scope: 'all', params: { projectId: 'oide' }, cli: null, agy: null, codex }).mode).toBe('acceptEdits');
   });
 
   it('refuses the project folder and Bypass unless Settings › Codex allows it', () => {
