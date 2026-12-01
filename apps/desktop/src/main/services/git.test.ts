@@ -1311,7 +1311,7 @@ describe('GitService auto-merge through the forge (ADR 0038)', () => {
     t.trees.set(sha(2), tree(2));
     t.gh.prAutoMergeOff.mockRejectedValueOnce(new Error('gh pr merge --disable-auto failed: HTTP 502'));
     expect(await t.look({ headSha: sha(2), autoMerge: { on: true } })).toBe('failed');
-    expect(t.notes.at(-1)).toMatchObject({ level: 'warning', message: expect.stringContaining('could not turn its auto-merge off') });
+    expect(t.notes.at(-1)).toMatchObject({ level: 'warning', message: expect.stringContaining('is no longer exactly the verified work, but oIDE could not turn it off on GitHub') });
     // Right away again: waits a little (no loop), says nothing more.
     expect(await t.look({ headSha: sha(2), autoMerge: { on: true } })).toBe('skipped');
     expect(t.gh.prAutoMergeOff).toHaveBeenCalledTimes(1);

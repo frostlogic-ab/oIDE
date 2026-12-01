@@ -1459,7 +1459,8 @@ export class GitService {
           if (!st.failed.includes(key)) {
             st.failed.push(key);
             this.saveAutoMerge(a.id, st);
-            this.o.ctx.emit('notify', { level: 'warning', message: `PR #${pr.number} is no longer exactly the verified work, but oIDE could not turn its auto-merge off: ${(err as Error).message}`, agentId: a.id, ...this.viewUrl(pr.url) });
+            const why = st.personOff ? 'You turned auto-merge off' : `PR #${pr.number} is no longer exactly the verified work`;
+            this.o.ctx.emit('notify', { level: 'warning', message: `${why}, but oIDE could not turn it off on GitHub: ${(err as Error).message}`, agentId: a.id, ...this.viewUrl(pr.url) });
             this.o.ctx.telemetry?.service.track('pr_auto_merge', { outcome: 'error' });
           }
           return 'failed';
@@ -1590,6 +1591,8 @@ export class GitService {
    */
   async autoMergeOffForProject(projectId: string): Promise<number> {
     let n = 0;
+    // Offline nothing can reach GitHub: no gh call (that would only time out).
+    if (this.o.isOnline && !this.o.isOnline()) return n;
     for (const a of this.o.agents.list()) {
       const pr = a.pr;
       if (a.projectId !== projectId || !pr || (pr.state !== 'open' && pr.state !== 'draft')) continue;
