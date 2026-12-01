@@ -126,7 +126,7 @@ GitHub pull request.
 | `.github/workflows/release-please.yml` | Push to `main`: release PR or draft release; calls `release.yml` when a release was created |
 | `.github/workflows/release.yml` | Reusable (`workflow_call` with `tag`) and manual (`workflow_dispatch`): verify, build per OS, finalize and publish |
 | `.github/workflows/pr-title.yml` | Conventional Commit check on PR titles |
-| `CHANGELOG.md` | Written by release-please; do not edit by hand |
+| `CHANGELOG.md` | Written by release-please; do not edit by hand. Bundled into each build and shown in What's new after an update ([whats-new](whats-new.md)) |
 
 `release.yml` has no `push: tags` trigger: release-please calls it directly. A tag created with
 `GITHUB_TOKEN` would not start a workflow anyway, and one created with a personal token would start

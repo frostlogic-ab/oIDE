@@ -1,0 +1,36 @@
+/* What's new after an update (WhatsNew.tsx): release-please Markdown (### Added / ### Fixed + lists). */
+.oide-whats-new {
+  color: var(--color-ink-prose);
+  font-size: 13px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.oide-whats-new section + section { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--color-line); }
+.oide-whats-new-version {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0 0 6px;
+  color: var(--color-ink);
+  font-size: 14px;
+  font-weight: 600;
+}
+.oide-whats-new-date { color: var(--color-ink-3); font-size: 11.5px; font-weight: 400; }
+.oide-whats-new h3:not(.oide-whats-new-version) {
+  margin: 12px 0 4px;
+  color: var(--color-ink-3);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.oide-whats-new section > div > :first-child { margin-top: 0; }
+.oide-whats-new p, .oide-whats-new ul, .oide-whats-new ol { margin: 0 0 8px; }
+.oide-whats-new ul, .oide-whats-new ol { padding-left: 18px; }
+.oide-whats-new ul { list-style: disc; }
+.oide-whats-new ol { list-style: decimal; }
+.oide-whats-new li { margin: 3px 0; }
+.oide-whats-new strong { color: var(--color-ink); font-weight: 600; }
+.oide-whats-new a { color: var(--color-link); text-underline-offset: 2px; }
+.oide-whats-new code { font-family: var(--font-mono); font-size: 12px; background: var(--color-chrome); border: 1px solid var(--color-line-2); border-radius: 4px; padding: 0 4px; }
+.oide-whats-new-more { margin: 14px 0 0; color: var(--color-ink-3); font-size: 12px; }

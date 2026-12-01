@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { AppFrame } from './components/frame/AppFrame';
 import { TelemetryConsent } from './components/TelemetryConsent';
+import { WhatsNew } from './components/WhatsNew';
 import { NewProjectDialog } from './components/NewProjectDialog';
 import { ShortcutsOverlay } from './components/ShortcutsOverlay';
 import { DivergedDialog } from './screens/SourceControl/DivergedDialog';
@@ -32,6 +33,7 @@ export function App() {
     <>
       <AppFrame />
       <TelemetryConsent />
+      <WhatsNew />
       <NewProjectDialog />
       <ShortcutsOverlay />
       <DivergedDialog />

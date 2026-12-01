@@ -23,6 +23,13 @@ export function registerAppHandlers(router: IpcRouter, services: Services, ctx: 
     userData: ctx.userDataDir,
   }));
 
+  // What's new after an update (services/whats-new.ts): the same answer for every window until closed.
+  router.register('app.whatsNew', () => services.whatsNew.get());
+  router.register('app.whatsNewSeen', ({ via }) => {
+    services.whatsNew.seen(via);
+    return { ok: true as const };
+  });
+
   const redactor = () => ctx.reliability?.logs.redactor ?? new Redactor({ paths: { [ctx.userDataDir]: '<userData>' } });
 
   router.register('app.diagnostics', () =>

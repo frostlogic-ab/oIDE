@@ -28,6 +28,7 @@ import type { Platform } from './platform.js';
 import { ProjectsService } from './projects.js';
 import type { TerminalService } from './terminals.js';
 import type { UpdaterService } from './updater.js';
+import { bundledChangelog, WhatsNewService } from './whats-new.js';
 
 export interface Services {
   platform: Platform;
@@ -66,6 +67,8 @@ export interface Services {
   findHolders?: (dir: string, opts?: FindHoldersOptions) => Promise<HolderResult>;
   /** Auto-update (Electron only; set by services/index.ts, absent in plain Node). */
   updates?: UpdaterService;
+  /** What's new after an update: the bundled changelog since the last version that ran. */
+  whatsNew: WhatsNewService;
   /** The oIDE MCP server's loopback port, or undefined when it could not start. */
   mcpPort(): number | undefined;
   /** Paths the user picked in a native dialog (only these may be imported / loaded as extensions). */
@@ -694,6 +697,17 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
         }
       },
       track: (props) => ctx.telemetry?.service.track('files_opened_from_outside', props),
+    }),
+    // Before any window asks: a fresh profile records its version now, so it never sees What's new.
+    whatsNew: new WhatsNewService({
+      currentVersion: ctx.appVersion,
+      changelog: bundledChangelog(),
+      kv: store.ui.kv,
+      usedBefore: () => {
+        const p = store.settings.get().privacy;
+        return list.length > 0 || p.consentAnswered || p.consentPromptsShown > 0;
+      },
+      onClosed: (e) => void ctx.telemetry?.service.track('whats_new_closed', { via: e.via, releases: countBucket(e.releases) }),
     }),
     notices,
     flushNotices() {

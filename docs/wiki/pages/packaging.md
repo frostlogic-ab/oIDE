@@ -61,6 +61,8 @@ packaged build; e2e tests run against `out/` (unpackaged), and a packaged build 
 
 ## Auto-update (M7)
 
+After an update installs, the first start shows the new versions' changelog: see [whats-new](whats-new.md).
+
 `apps/desktop/src/main/services/updater.ts` (`UpdaterService`) wraps electron-updater (lazy
 `import('electron-updater')`, externalized from the main bundle). Created in `services/index.ts` as
 `services.updates` (Electron only; plain-Node integration tests have none and `handlers/updates.ts`

@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { AgentProvider, ArchiveReason, Effort, PermissionMode, WorkIn } from './agent.js';
 import { ArtifactKind } from './artifacts.js';
 import { ScriptRunner } from './scripts.js';
-import { UpdateChannel, UpdateInstallTrigger } from './updates.js';
+import { UpdateChannel, UpdateInstallTrigger, WhatsNewClose } from './updates.js';
 import { WindowOpenTrigger } from './windows.js';
 import { AppMenuItem } from './menu.js';
 import { TipId } from './settings.js';
@@ -380,6 +380,12 @@ export const TELEMETRY_EVENTS = {
     from: 'main',
     question: 'How do people apply updates: from the header Update button, from Settings, or by quitting oIDE?',
     props: z.object({ trigger: UpdateInstallTrigger, channel: UpdateChannel }),
+  }),
+  whats_new_closed: def({
+    from: 'main',
+    question:
+      "After an update, do people read What's new: do they close it at once, close it with Got it, or open the full changelog, and how many versions did it cover?",
+    props: z.object({ via: WhatsNewClose, releases: CountBucket }),
   }),
   window_opened: def({
     from: 'main',
