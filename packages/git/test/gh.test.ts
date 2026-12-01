@@ -140,13 +140,14 @@ describe('auto-merge through the forge (gh pr merge --auto)', () => {
 
 describe('branchRules (the guard for unprotected branches)', () => {
   type Answer = { stdout?: string; stderr?: string; code?: number };
-  function rules(protection: Answer, rulesets: Answer) {
+  function rules(protection: Answer, rulesets: Answer, branch: Answer = { code: 1, stderr: 'HTTP 404' }) {
     const calls: string[][] = [];
     const gh = new GhCli({
       run: async (args) => {
         calls.push(args);
         if (args[0] !== 'api') return { stdout: '', stderr: '', code: 0 };
-        const a = args.at(-1)!.includes('/protection') ? protection : rulesets;
+        const path = args.at(-1)!;
+        const a = path.includes('/protection') ? protection : path.includes('/rules/') ? rulesets : branch;
         return { stdout: a.stdout ?? '', stderr: a.stderr ?? '', code: a.code ?? 0 };
       },
     });
@@ -165,7 +166,21 @@ describe('branchRules (the guard for unprotected branches)', () => {
   it('a ruleset is enough even when classic protection cannot be read (no admin rights)', async () => {
     const t = rules(NO_RIGHTS, { stdout: JSON.stringify([{ type: 'required_status_checks', parameters: { required_status_checks: [{ context: 'build' }] } }, { type: 'deletion' }]) });
     expect(await t.gh.branchRules('/r', 'release/1.x')).toEqual({ state: 'protected', requiredChecks: 1, requiredReviews: 0 });
-    expect(t.calls.filter((c) => c[0] === 'api').map((c) => c.at(-1))).toEqual(['repos/{owner}/{repo}/branches/release/1.x/protection', 'repos/{owner}/{repo}/rules/branches/release/1.x?per_page=100']);
+    expect(t.calls.filter((c) => c[0] === 'api').map((c) => c.at(-1))).toEqual([
+      'repos/{owner}/{repo}/branches/release/1.x/protection',
+      'repos/{owner}/{repo}/branches/release/1.x',
+      'repos/{owner}/{repo}/rules/branches/release/1.x?per_page=100',
+    ]);
+  });
+
+  it('without admin rights, the branch itself tells whether it is protected and its required checks', async () => {
+    const withChecks = rules(NO_RIGHTS, { stdout: '[]' }, { stdout: JSON.stringify({ name: 'main', protected: true, protection: { enabled: true, required_status_checks: { contexts: ['ci'], checks: [{ context: 'ci' }] } } }) });
+    expect(await withChecks.gh.branchRules('/r', 'main')).toEqual({ state: 'protected', requiredChecks: 1, requiredReviews: 0 });
+    const open = rules(NO_RIGHTS, { stdout: '[]' }, { stdout: JSON.stringify({ name: 'main', protected: false }) });
+    expect(await open.gh.branchRules('/r', 'main')).toEqual({ state: 'unprotected', requiredChecks: 0, requiredReviews: 0 });
+    // Protected without required checks: its review rules cannot be read, so it stays unknown.
+    const reviewsOnly = rules(NO_RIGHTS, { stdout: '[]' }, { stdout: JSON.stringify({ name: 'main', protected: true, protection: { enabled: true, required_status_checks: { contexts: [], checks: [] } } }) });
+    expect((await reviewsOnly.gh.branchRules('/r', 'main')).state).toBe('unknown');
   });
 
   it('nothing required on either side: unprotected (GitHub would merge at once)', async () => {

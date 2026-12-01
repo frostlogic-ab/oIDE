@@ -76,6 +76,20 @@ describe('auto-merge through the forge is local and guarded', () => {
     expect(seen.map((o) => o.title)).toEqual([expect.stringMatching(/^Ask GitHub to merge/), expect.stringMatching(/^Merge even without required checks/), expect.stringMatching(/^Merge even without required checks/)]);
   });
 
+  it('the first-time confirmation counts only once the setting was saved; null resets it to off', async () => {
+    const { h, p } = await setup();
+    const seen: ConfirmOptions[] = [];
+    setConfirmOverride((o) => (seen.push(o), true));
+    // Confirmed, but the patch is invalid: nothing saved, so the next turn-on asks again.
+    expect(await h.fails('settings.update', { patch: { agents: { landing: { autoMerge: { [p.id]: { on: true, method: 'octopus' } } } } } })).toBe('invalid_input');
+    expect(h.services.store.ui.kv.get(`automerge-confirmed:${p.id}`)).toBeUndefined();
+    await h.call('settings.update', { patch: { agents: { landing: { autoMerge: { [p.id]: { on: true } } } } } });
+    expect(seen).toHaveLength(2);
+    expect(h.services.store.ui.kv.get(`automerge-confirmed:${p.id}`)).toBeTruthy();
+    const s = await h.call('settings.update', { patch: { agents: { landing: { autoMerge: null } } } });
+    expect(s.agents.landing.autoMerge).toEqual({});
+  });
+
   it('an untrusted or unknown project cannot have it turned on, even when confirmed', async () => {
     const { h, p } = await setup({ trust: false });
     setConfirmOverride(() => true);

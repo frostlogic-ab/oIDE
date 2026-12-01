@@ -164,11 +164,12 @@ holders ([reliability](reliability.md#windows)).
 - Auto-merge through the forge ([ADR 0038](../../adr/0038-landing-policy.md#auto-merge-through-the-forge)):
   `prMerge(cwd, n, { method, headSha })` runs `gh pr merge <n> --auto --squash|--merge|--rebase
   --match-head-commit <headSha>` (never without `--auto`; oIDE does not merge itself; pinned to the head
-  it checked), `prAutoMergeOff(cwd, n)` runs `gh pr merge <n> --disable-auto`,
+  it checked), `prAutoMergeOff(cwd, n | url)` runs `gh pr merge <n|url> --disable-auto` (with the URL gh needs no checkout),
   and PR lookups ask for `autoMergeRequest` (`PrInfo.autoMerge = { on, method? }`; an older gh that
   rejects the field keeps the other fields and auto-merge stays unknown). `branchRules(cwd, base)` reads
   `gh api repos/{owner}/{repo}/branches/<base>/protection` (needs admin rights; "Branch not protected"
-  counts as read) and `…/rules/branches/<base>` (rulesets, read access): `protected` when either shows a
+  counts as read; without admin rights `…/branches/<base>` gives `protected` and the required status
+  checks) and `…/rules/branches/<base>` (rulesets, read access): `protected` when either shows a
   required status check or a required approving review, `unprotected` when both were read and show
   none, `unknown` otherwise. `new GhCli({ run })` is the test seam for the gh process.
 - `GitService.autoMergePr(agent, pr)` checks the PR head is the verified work by comparing

@@ -66,9 +66,11 @@ export function registerSettingsHandlers(router: IpcRouter, s: Services, ctx: Ma
 
   router.register('settings.get', () => withKeys(svc.get()));
   router.register('settings.update', async ({ patch }) => {
-    await confirmExecSettings(s, ctx, patch);
+    const afterSave = await confirmExecSettings(s, ctx, patch);
     try {
-      return withKeys(svc.update(patch));
+      const saved = withKeys(svc.update(patch));
+      afterSave();
+      return saved;
     } catch (err) {
       if (err instanceof ZodError) throw new IpcError(`Invalid settings: ${err.issues[0]?.path.join('.')}: ${err.issues[0]?.message}`, 'invalid_input');
       throw err;
@@ -214,8 +216,8 @@ export function registerSettingsHandlers(router: IpcRouter, s: Services, ctx: Ma
  * user:password part, the dialog shows its origin in full, and every value is escaped
  * (`safeDialogText`), so a crafted value cannot add lines or push the origin out of view.
  */
-export async function confirmExecSettings(s: Services, ctx: MainContext, patch: Record<string, unknown>): Promise<void> {
-  await confirmAutoMerge(s, ctx, patch.agents);
+export async function confirmExecSettings(s: Services, ctx: MainContext, patch: Record<string, unknown>): Promise<() => void> {
+  const confirmed = await confirmAutoMerge(s, ctx, patch.agents);
   await confirmCustomModels(s, ctx, patch.models);
   await confirmMarketplaceIndex(s, ctx, patch.marketplace);
   const all = s.store.settings.get();
@@ -249,6 +251,10 @@ export async function confirmExecSettings(s: Services, ctx: MainContext, patch: 
       if (!ok) throw new IpcError('The extra CLI flags were not changed.', 'forbidden');
     }
   }
+  // Recorded only once the patch was saved: a refused or invalid save asks again next time.
+  return () => {
+    for (const id of confirmed) s.store.ui.kv.set(AUTOMERGE_CONFIRMED_KEY(id), Date.now());
+  };
 }
 
 /** Set once a person confirmed turning auto-merge on for a project (main writes it, never the renderer). */
@@ -260,8 +266,10 @@ export const AUTOMERGE_CONFIRMED_KEY = (projectId: string) => `automerge-confirm
  * without required checks" goes on, a native confirmation in main says exactly what will happen.
  * Turning things off needs nothing.
  */
-async function confirmAutoMerge(s: Services, ctx: MainContext, agents: unknown): Promise<void> {
-  if (!isObj(agents) || !isObj(agents.landing) || agents.landing.autoMerge === undefined) return;
+async function confirmAutoMerge(s: Services, ctx: MainContext, agents: unknown): Promise<string[]> {
+  const confirmed: string[] = [];
+  // `null` resets it to the default (off everywhere): nothing to confirm.
+  if (!isObj(agents) || !isObj(agents.landing) || agents.landing.autoMerge === undefined || agents.landing.autoMerge === null) return confirmed;
   const patch = agents.landing.autoMerge;
   if (!isObj(patch)) throw new IpcError('Invalid settings: agents.landing.autoMerge', 'invalid_input');
   const current = s.store.settings.get().agents.landing.autoMerge;
@@ -290,7 +298,7 @@ async function confirmAutoMerge(s: Services, ctx: MainContext, agents: unknown):
         danger: true,
       });
       if (!ok) throw new IpcError('Auto-merge was not turned on.', 'forbidden');
-      s.store.ui.kv.set(AUTOMERGE_CONFIRMED_KEY(projectId), Date.now());
+      confirmed.push(projectId);
     }
     if (unguarded) {
       const ok = await confirmNative(ctx, {
@@ -303,6 +311,7 @@ async function confirmAutoMerge(s: Services, ctx: MainContext, agents: unknown):
       if (!ok) throw new IpcError('“Merge even without required checks” was not turned on.', 'forbidden');
     }
   }
+  return confirmed;
 }
 
 /**

@@ -106,7 +106,9 @@ condition is required; one that cannot be checked means oIDE does not ask:
 ### The guard
 `gh pr merge --auto` into a base branch that requires nothing merges **at once**. Before asking, oIDE
 reads the base branch's rules: classic protection (`gh api repos/{owner}/{repo}/branches/<base>/protection`,
-needs admin rights) and the rulesets that apply to it (`…/rules/branches/<base>`, read access). It asks
+needs admin rights; without them `…/branches/<base>` still says whether the branch is protected and
+which status checks it requires) and the rulesets that apply to it (`…/rules/branches/<base>`, read
+access). It asks
 only when one of them shows a required status check or a required approving review. When both show
 none, or neither can be read, it does not ask, and Settings says why ("main has no required checks:
 GitHub would merge at once."). A second switch, "Merge even without required checks" (off; a native
@@ -118,7 +120,12 @@ When the PR's head is no longer the verified work (someone pushed, a PR fix is o
 again, the work now needs a person), or that can no longer be checked (the worktree is gone), and oIDE had
 asked for auto-merge on this PR, it runs `gh pr merge <n> --disable-auto` (fail closed; the project's
 backoff never holds a turn-off back, a refused one is tried again every 2 minutes at most), and asks
-again once the new head is verified. Auto-merge a person
+again once the new head is verified. It does not wait for the next lookup when it can tell sooner: the
+agent working again or leaving Verified turns it off at once (`GitService.noteSummary`), and a PR oIDE
+asked to auto-merge is looked at every minute (like running CI) so a push oIDE did not make is seen
+quickly. A check that merely failed this time (git busy, the paths check throwing) changes nothing that
+round. When a project loses its trust, every auto-merge oIDE asked for there is turned off at once, by
+the PR's URL from a neutral folder (nothing in the now untrusted checkout is read or run). Auto-merge a person
 turned on themselves is left alone.
 
 ### After the merge, and errors

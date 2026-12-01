@@ -1126,6 +1126,7 @@ describe('GitService auto-merge through the forge (ADR 0038)', () => {
     const notes: Array<{ level: string; message: string }> = [];
     const tracked: Array<[string, unknown]> = [];
     const trees = new Map<string, string>([[sha(1), tree(1)]]);
+    const treeFails = { current: false };
     let clock = 1_000_000;
     const rules = { current: opts.rules ?? PROTECTED };
     const gh = {
@@ -1160,7 +1161,10 @@ describe('GitService auto-merge through the forge (ADR 0038)', () => {
       removeWorktreeOf: async () => false,
       gh: gh as never,
       isOnline: () => opts.online ?? true,
-      treeOf: async (_cwd, s) => trees.get(s),
+      treeOf: async (_cwd, s) => {
+        if (treeFails.current) throw new Error('git: index.lock exists');
+        return trees.get(s);
+      },
       now: () => clock,
     });
     const needsPerson = vi.fn(async () => opts.needsPerson ?? false);
@@ -1172,7 +1176,7 @@ describe('GitService auto-merge through the forge (ADR 0038)', () => {
       return svc.autoMergePr(agent, pr);
     };
     const advance = (ms: number) => void (clock += ms);
-    return { svc, agent, kv, gh, notes, tracked, trees, rules, look, advance, project, needsPerson, autoMerge, wt };
+    return { svc, agent, kv, gh, notes, tracked, trees, treeFails, rules, look, advance, project, needsPerson, autoMerge, wt };
   }
 
   it('switch on, protected base, verified PR opened by oIDE: asks once with --auto and the method; the badge shows it', async () => {
@@ -1315,6 +1319,60 @@ describe('GitService auto-merge through the forge (ADR 0038)', () => {
     expect(await t.look({ headSha: sha(2), autoMerge: { on: true } })).toBe('turned_off');
     expect(t.gh.prAutoMergeOff).toHaveBeenCalledTimes(2);
     expect(t.notes.filter((n) => n.level === 'warning')).toHaveLength(1);
+    await t.svc.dispose();
+  });
+
+  it('a check that fails this time (git busy, the paths check throwing) neither asks nor turns off', async () => {
+    const t = merger();
+    t.treeFails.current = true;
+    expect(await t.look()).toBe('skipped');
+    expect(t.gh.prMerge).not.toHaveBeenCalled();
+    t.treeFails.current = false;
+    expect(await t.look()).toBe('requested');
+    t.treeFails.current = true;
+    expect(await t.look({ autoMerge: { on: true } })).toBe('skipped');
+    t.treeFails.current = false;
+    t.needsPerson.mockRejectedValueOnce(new Error('config unreadable'));
+    expect(await t.look({ autoMerge: { on: true } })).toBe('skipped');
+    expect(t.gh.prAutoMergeOff).not.toHaveBeenCalled();
+    expect(t.notes.filter((n) => /turned its auto-merge off/.test(n.message))).toEqual([]);
+    await t.svc.dispose();
+  });
+
+  it('the agent working again turns it off right away (noteSummary), not at the next PR lookup', async () => {
+    const t = merger();
+    expect(await t.look()).toBe('requested');
+    expect(t.agent.pr?.autoMerge).toMatchObject({ on: true, byOide: true });
+    t.agent.status = 'running';
+    t.svc.noteSummary(t.agent);
+    await vi.waitFor(() => expect(t.gh.prAutoMergeOff).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(t.agent.pr?.autoMerge).toEqual({ on: false }));
+    await t.svc.dispose();
+  });
+
+  it('Turn off while a request is in flight: the person wins, auto-merge ends off', async () => {
+    const t = merger();
+    let release!: () => void;
+    t.gh.prMerge.mockImplementationOnce(() => new Promise<boolean>((r) => (release = () => r(true))));
+    const pending = t.look();
+    await vi.waitFor(() => expect(t.gh.prMerge).toHaveBeenCalledTimes(1));
+    await t.svc.autoMergeOff('a1');
+    release();
+    expect(await pending).toBe('skipped');
+    expect(t.gh.prAutoMergeOff).toHaveBeenCalledTimes(2);
+    expect(t.agent.pr?.autoMerge).toEqual({ on: false });
+    expect(t.kv.get('automerge:a1')).toMatchObject({ personOff: true });
+    expect(t.kv.get('automerge:a1')).not.toHaveProperty('requestedHead');
+    await t.svc.dispose();
+  });
+
+  it('a project that loses its trust: auto-merge oIDE asked for is turned off by URL, from outside the checkout', async () => {
+    const t = merger();
+    expect(await t.look()).toBe('requested');
+    expect(await t.svc.autoMergeOffForProject('p1')).toBe(1);
+    expect(t.gh.prAutoMergeOff).toHaveBeenCalledWith(tmpdir(), PR_URL);
+    expect(t.agent.pr?.autoMerge).toEqual({ on: false });
+    expect(await t.svc.autoMergeOffForProject('p1')).toBe(0);
     await t.svc.dispose();
   });
 

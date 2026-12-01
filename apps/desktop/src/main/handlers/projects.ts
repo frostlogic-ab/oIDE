@@ -6,7 +6,7 @@ import type { Services } from '../services/index.js';
 const OK = { ok: true as const };
 
 /** projects.* and scope.* */
-export function registerProjectHandlers(router: IpcRouter, s: Services, _ctx: MainContext): void {
+export function registerProjectHandlers(router: IpcRouter, s: Services, ctx: MainContext): void {
   router.register('projects.list', () => s.projects.list());
   // No path: native folder picker. First open asks for trust with a native dialog (see security.md).
   router.register('projects.open', ({ path }) => s.projects.open(path));
@@ -15,7 +15,12 @@ export function registerProjectHandlers(router: IpcRouter, s: Services, _ctx: Ma
     return OK;
   });
   router.register('projects.delete', ({ projectId, confirmName }) => s.projects.delete(projectId, confirmName));
-  router.register('projects.trust', ({ projectId, trusted }) => s.projects.trust(projectId, trusted));
+  router.register('projects.trust', async ({ projectId, trusted }) => {
+    const p = await s.projects.trust(projectId, trusted);
+    // Untrusted projects are not watched any more: auto-merge oIDE asked for there is turned off now (ADR 0038).
+    if (!trusted) await s.git.autoMergeOffForProject(projectId).catch((err: unknown) => ctx.log.warn('auto-merge: turning off for an untrusted project failed', (err as Error).message));
+    return p;
+  });
   // New project: picked folders only (SEC-08); clones ask for trust, new repositories are trusted.
   router.register('projects.initFolder', ({ path, commitFiles }) => s.projects.initFolder(path, commitFiles));
   router.register('projects.create', ({ parent, name, readme }) => s.projects.create(parent, name, readme));

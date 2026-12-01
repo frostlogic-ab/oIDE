@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import {
   GhCli,
   Git,
@@ -1092,6 +1093,12 @@ export class GitService {
    * once the agent stops working; one that ended without a submit is dropped (the user takes over).
    */
   noteSummary(s: AgentSummary): void {
+    // Auto-merge oIDE asked for, and the agent works again or left Verified: turned off now, not at the
+    // next PR lookup (autoMergePr checks everything again; one at a time per agent).
+    const am = s.pr?.autoMerge;
+    if (s.pr && am?.on && am.byOide && !this.closed && !this.autoMergeBusy.has(s.id) && (WORKING.has(s.status) || s.prFix || s.verification?.state !== 'verified')) {
+      void this.autoMergePr(s, s.pr);
+    }
     const fix = s.prFix;
     if (!fix || this.closed) return;
     if (WORKING.has(s.status)) {
@@ -1330,20 +1337,35 @@ export class GitService {
   /**
    * Conditions 2 to 4 for this PR head. `ok`: opened by oIDE for this agent, open (not a draft), the
    * agent idle and `verified`, the PR head's tree exactly the tree it was verified on, and no path that
-   * needs a person. `stale`: the PR's work is not (or no longer) the verified work: a new commit, the
-   * gate running again, a PR fix on its way, a path that needs a person. `no`: anything else, or it
-   * cannot be checked (no head, no worktree).
+   * needs a person. `stale`: the PR's work is not (or no longer) the verified work: a head commit that
+   * is not the verified tree (or not in the worktree at all), the agent working again, the gate running
+   * again, a PR fix on its way, a path that needs a person. `no`: nothing to merge or check against (not
+   * oIDE's PR, not open, no worktree any more). `unknown`: a check failed this time (git, the paths
+   * check) or the agent is paused: neither asked nor turned off this round.
    */
-  private async mergeReady(a: AgentSummary, pr: AgentPrInfo): Promise<'ok' | 'stale' | 'no'> {
+  private async mergeReady(a: AgentSummary, pr: AgentPrInfo): Promise<'ok' | 'stale' | 'no' | 'unknown'> {
     const cur = this.o.agents.get(a.id);
     if (!cur || cur.archived || !this.openedByOide(cur, pr.number) || pr.state !== 'open') return 'no';
     if (!pr.headSha || !cur.worktreePath || !existsSync(cur.worktreePath) || samePath(cur.worktreePath, this.o.projects.get(cur.projectId)?.path ?? '')) return 'no';
-    if (WORKING.has(cur.status) || cur.status === 'paused' || cur.prFix || cur.mergeConflict || this.autoFixBusy.has(a.id)) return 'stale';
+    if (WORKING.has(cur.status) || cur.prFix || cur.mergeConflict || this.autoFixBusy.has(a.id)) return 'stale';
     const v = cur.verification;
     if (v?.state !== 'verified' || !v.fingerprint) return 'stale';
-    const tree = await this.treeOf(cur.worktreePath, pr.headSha).catch(() => undefined);
+    if (cur.status === 'paused') return 'unknown';
+    let tree: string | undefined;
+    try {
+      tree = await this.treeOf(cur.worktreePath, pr.headSha);
+    } catch {
+      return 'unknown';
+    }
     if (!tree || tree !== v.fingerprint) return 'stale';
-    if (!this.landing || (await this.landing.needsPerson(a.id).catch(() => true))) return 'stale';
+    if (!this.landing) return 'unknown';
+    let person: boolean;
+    try {
+      person = await this.landing.needsPerson(a.id);
+    } catch {
+      return 'unknown';
+    }
+    if (person) return 'stale';
     // Still the same agent state after the awaits.
     const now = this.o.agents.get(a.id);
     if (!now || WORKING.has(now.status) || now.prFix || now.verification?.state !== 'verified' || now.verification.fingerprint !== v.fingerprint) return 'stale';
@@ -1421,9 +1443,9 @@ export class GitService {
       const backoff = this.autoMergeBackoff.get(a.projectId);
       const backingOff = !!backoff && this.nowMs() < backoff.until;
       const ready = await this.mergeReady(a, pr);
-      if (ready !== 'ok' && ours) {
-        // oIDE's request no longer holds (the head is not the verified work, or that cannot be checked
-        // any more): turned off, fail closed. The project's backoff never holds this back; a failed
+      if ((ready === 'stale' || ready === 'no') && ours) {
+        // oIDE's request no longer holds (the head is not the verified work, or there is nothing left to
+        // check it against): turned off, fail closed. The project's backoff never holds this back; a failed
         // turn-off is tried again on a later lookup, at most every AUTOMERGE_OFF_RETRY_MS.
         const key = `off:${pr.headSha ?? 'unknown'}`;
         if (this.nowMs() < (this.autoMergeOffRetryAt.get(a.id) ?? 0)) return 'skipped';
@@ -1436,7 +1458,7 @@ export class GitService {
           if (!st.failed.includes(key)) {
             st.failed.push(key);
             this.saveAutoMerge(a.id, st);
-            this.o.ctx.emit('notify', { level: 'warning', message: `PR #${pr.number} changed since it was verified, but oIDE could not turn its auto-merge off: ${(err as Error).message}`, agentId: a.id, ...this.viewUrl(pr.url) });
+            this.o.ctx.emit('notify', { level: 'warning', message: `PR #${pr.number} is no longer exactly the verified work, but oIDE could not turn its auto-merge off: ${(err as Error).message}`, agentId: a.id, ...this.viewUrl(pr.url) });
             this.o.ctx.telemetry?.service.track('pr_auto_merge', { outcome: 'error' });
           }
           return 'failed';
@@ -1444,7 +1466,7 @@ export class GitService {
         delete st.requestedHead;
         this.saveAutoMerge(a.id, st);
         this.noteAutoMerge(a.id, pr.number, { on: false });
-        this.o.ctx.emit('notify', { level: 'info', message: `PR #${pr.number} changed since it was verified, so oIDE turned its auto-merge off. It asks again once the new work is verified.`, agentId: a.id });
+        this.o.ctx.emit('notify', { level: 'info', message: `PR #${pr.number} is no longer exactly the verified work, so oIDE turned its auto-merge off. It asks again once the work is verified.`, agentId: a.id });
         this.o.ctx.telemetry?.service.track('pr_auto_merge', { outcome: 'turned_off_stale' });
         this.o.ctx.log.debug('auto-merge: turned off for unverified work', { agent: a.id });
         return 'turned_off';
@@ -1486,20 +1508,28 @@ export class GitService {
       try {
         // Pinned to the head checked above: GitHub refuses when the branch moved in between.
         if (!(await this.gh.prMerge(cur.worktreePath, pr.number, { method, headSha: pr.headSha }))) {
-          delete st.requestedHead;
-          this.saveAutoMerge(a.id, st);
+          const now = this.autoMergeState(a.id, pr.number);
+          delete now.requestedHead;
+          this.saveAutoMerge(a.id, now);
           return 'skipped';
         }
       } catch (err) {
-        delete st.requestedHead;
-        st.failed.push(`on:${pr.headSha}`);
-        this.saveAutoMerge(a.id, st);
+        const now = this.autoMergeState(a.id, pr.number);
+        delete now.requestedHead;
+        now.failed.push(`on:${pr.headSha}`);
+        this.saveAutoMerge(a.id, now);
         this.autoMergeFailed(a.projectId);
         this.o.ctx.emit('notify', { level: 'warning', message: `Could not ask GitHub to merge PR #${pr.number}: ${(err as Error).message}`, agentId: a.id, ...this.viewUrl(pr.url) });
         this.o.ctx.telemetry?.service.track('pr_auto_merge', { outcome: 'error' });
         return 'failed';
       }
       this.autoMergeBackoff.delete(a.projectId);
+      // A person pressed Turn off while the request was in flight: their choice wins.
+      if (this.autoMergeState(a.id, pr.number).personOff) {
+        await this.gh.prAutoMergeOff(cur.worktreePath, pr.number).catch((err: unknown) => this.o.ctx.log.warn('auto-merge: could not turn off after Turn off', (err as Error).message));
+        this.noteAutoMerge(a.id, pr.number, { on: false });
+        return 'skipped';
+      }
       this.noteAutoMerge(a.id, pr.number, { on: true, method, byOide: true });
       this.o.ctx.emit('notify', { level: 'info', message: `Asked GitHub to merge PR #${pr.number} (${cur.title}) when its checks pass`, agentId: a.id, ...this.viewUrl(pr.url) });
       this.o.ctx.telemetry?.service.track('pr_auto_merge', { outcome: 'requested' });
@@ -1517,6 +1547,11 @@ export class GitService {
     if (!p.trusted) throw new IpcError('oIDE does not run gh for untrusted projects.', 'forbidden');
     const pr = a.pr;
     if (!pr || (pr.state !== 'open' && pr.state !== 'draft')) throw new IpcError('This agent has no open pull request.', 'conflict');
+    // Recorded first: a request in flight sees it and turns auto-merge off again itself.
+    const st = this.autoMergeState(agentId, pr.number);
+    delete st.requestedHead;
+    st.personOff = true;
+    this.saveAutoMerge(agentId, st);
     const cwd = a.worktreePath && existsSync(a.worktreePath) ? a.worktreePath : p.path;
     let ok: boolean;
     try {
@@ -1525,11 +1560,34 @@ export class GitService {
       throw new IpcError((err as Error).message, 'git_failed');
     }
     if (!ok) throw new IpcError('The GitHub CLI (gh) is not installed or not signed in.', 'unavailable');
-    const st = this.autoMergeState(agentId, pr.number);
-    delete st.requestedHead;
-    st.personOff = true;
-    this.saveAutoMerge(agentId, st);
     this.noteAutoMerge(agentId, pr.number, { on: false });
+  }
+
+  /**
+   * The project lost its trust: oIDE stops watching its PRs, so every auto-merge it asked for there is
+   * turned off now. gh gets the PR's URL and runs from a neutral folder, so nothing in the (now
+   * untrusted) checkout is read or run. Failures are toasted.
+   */
+  async autoMergeOffForProject(projectId: string): Promise<number> {
+    let n = 0;
+    for (const a of this.o.agents.list()) {
+      const pr = a.pr;
+      if (a.projectId !== projectId || !pr || (pr.state !== 'open' && pr.state !== 'draft')) continue;
+      const st = this.autoMergeState(a.id, pr.number);
+      if (!st.requestedHead && !pr.autoMerge?.byOide) continue;
+      try {
+        if (!(await this.gh.prAutoMergeOff(tmpdir(), pr.url))) continue;
+      } catch (err) {
+        this.o.ctx.emit('notify', { level: 'warning', message: `Could not turn auto-merge off for PR #${pr.number}: ${(err as Error).message}`, agentId: a.id, ...this.viewUrl(pr.url) });
+        continue;
+      }
+      delete st.requestedHead;
+      this.saveAutoMerge(a.id, st);
+      this.noteAutoMerge(a.id, pr.number, { on: false });
+      this.o.ctx.telemetry?.service.track('pr_auto_merge', { outcome: 'turned_off_stale' });
+      n++;
+    }
+    return n;
   }
 
   /**

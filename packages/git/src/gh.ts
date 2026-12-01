@@ -214,11 +214,15 @@ export class GhCli {
     return true;
   }
 
-  /** Turn GitHub's auto-merge off for the PR: `gh pr merge <n> --disable-auto`. False when gh is unavailable. */
-  async prAutoMergeOff(cwd: string, number: number): Promise<boolean> {
-    if (!Number.isInteger(number) || number <= 0) throw new Error('gh pr merge: not a pull request number');
+  /**
+   * Turn GitHub's auto-merge off for the PR: `gh pr merge <n|url> --disable-auto`. With the PR's URL gh
+   * needs no repository, so `cwd` can be a neutral folder (an untrusted checkout is never touched).
+   * False when gh is unavailable.
+   */
+  async prAutoMergeOff(cwd: string, pr: number | string): Promise<boolean> {
+    if (typeof pr === 'number' ? !Number.isInteger(pr) || pr <= 0 : !/^https:\/\/[^\s/]+\/[^\s/]+\/[^\s/]+\/pull\/\d+$/.test(pr)) throw new Error('gh pr merge: not a pull request number');
     if (!(await this.available())) return false;
-    const r = await this.run(['pr', 'merge', String(number), '--disable-auto'], cwd);
+    const r = await this.run(['pr', 'merge', String(pr), '--disable-auto'], cwd);
     if (r.code !== 0) throw new Error(`gh pr merge --disable-auto failed: ${(r.stderr || r.stdout).trim().slice(0, 500)}`);
     return true;
   }
@@ -249,7 +253,20 @@ export class GhCli {
         reviews = Math.max(reviews, c.reviews);
       } else classicError = 'gh returned branch protection oIDE could not read';
     } else if (NOT_PROTECTED.test(p.stderr || p.stdout)) classicRead = true;
-    else classicError = (p.stderr || p.stdout).trim() || `gh exited with ${p.code}`;
+    else {
+      classicError = (p.stderr || p.stdout).trim() || `gh exited with ${p.code}`;
+      // Without admin rights: the branch itself (read access) says whether it is protected and which
+      // status checks it requires, though not its review rules.
+      const b = await this.run(['api', ...accept, `repos/{owner}/{repo}/branches/${enc}`], cwd);
+      const c = b.code === 0 ? parseBranchSummary(b.stdout) : undefined;
+      if (c && !c.protected) {
+        classicRead = true;
+        classicError = '';
+      } else if (c && c.checks > 0) {
+        checks += c.checks;
+        classicError = '';
+      }
+    }
     let rulesRead = false;
     let rulesError = '';
     const r = await this.run(['api', ...accept, `repos/{owner}/{repo}/rules/branches/${enc}?per_page=100`], cwd);
@@ -287,6 +304,24 @@ export function parseProtection(json: string): { checks: number; reviews: number
     if (rsc && Array.isArray(rsc.contexts)) for (const c of rsc.contexts) if (typeof c === 'string' && c) names.add(c);
     if (rsc && Array.isArray(rsc.checks)) for (const c of rsc.checks as Array<{ context?: unknown } | null>) if (c && typeof c.context === 'string' && c.context) names.add(c.context);
     return { checks: names.size, reviews: reviewCount(v.required_pull_request_reviews?.required_approving_review_count) };
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * `gh api …/branches/<b>` (read access) → whether the branch is protected and how many status checks
+ * its classic protection requires (`protection.required_status_checks`), or undefined when unreadable.
+ */
+export function parseBranchSummary(json: string): { protected: boolean; checks: number } | undefined {
+  try {
+    const v = JSON.parse(json) as { protected?: unknown; protection?: { required_status_checks?: { contexts?: unknown; checks?: unknown } | null } | null } | null;
+    if (!v || typeof v !== 'object' || Array.isArray(v) || typeof v.protected !== 'boolean') return undefined;
+    const names = new Set<string>();
+    const rsc = v.protection?.required_status_checks;
+    if (rsc && Array.isArray(rsc.contexts)) for (const c of rsc.contexts) if (typeof c === 'string' && c) names.add(c);
+    if (rsc && Array.isArray(rsc.checks)) for (const c of rsc.checks as Array<{ context?: unknown } | null>) if (c && typeof c.context === 'string' && c.context) names.add(c.context);
+    return { protected: v.protected, checks: names.size };
   } catch {
     return undefined;
   }

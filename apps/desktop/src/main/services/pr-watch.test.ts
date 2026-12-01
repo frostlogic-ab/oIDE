@@ -264,6 +264,17 @@ describe('PrWatcher', () => {
     expect(toAgentPr({ number: 3, url: URL1, state: 'open' }, 5)).not.toHaveProperty('autoMerge'); // a gh too old to say
   });
 
+  it('follows a PR oIDE asked GitHub to auto-merge every CHECKS_POLL_MS, so a push it did not make is seen quickly', async () => {
+    const pr = { number: 12, url: URL1, state: 'open' as const, checks: { state: 'success' as const, total: 1, completed: 1, failed: 0 } };
+    const ours = watcher([agent('a', { pr: { ...pr, autoMerge: { on: true, byOide: true } } })]);
+    expect(ours.w.hasRunningChecks()).toBe(true);
+    ours.gh.prs.set('oide/a', { ...pr, autoMerge: { on: true } });
+    expect(await ours.w.poll('checks')).toEqual({ checked: 1 });
+    // Someone else's auto-merge, or none: only the usual polling.
+    expect(watcher([agent('b', { pr: { ...pr, autoMerge: { on: true } } })]).w.hasRunningChecks()).toBe(false);
+    expect(watcher([agent('c', { pr })]).w.hasRunningChecks()).toBe(false);
+  });
+
   it('the hook (GitService): every PR looked at goes to PR auto-fix, then to auto-merge, even when auto-fix throws', async () => {
     const repo = mkdtempSync(join(tmpdir(), 'oide-pr-hook-'));
     try {
