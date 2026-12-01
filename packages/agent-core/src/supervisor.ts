@@ -30,7 +30,7 @@ import { agyAskRuleCovers, agyRuleMatches } from './acp/rules.js';
 import { agyOideTool, buildAntigravityLaunch } from './acp/launch.js';
 import { ContextWindowBook } from './context-window.js';
 import { AgentReducer, createSummary } from './reducer.js';
-import { ciFailureText, claudeOideTool, isOideMessage, mergeConflictsText, messageText, planFeedbackText } from './messages.js';
+import { checkFailureText, ciFailureText, claudeOideTool, isOideMessage, mergeConflictsText, messageText, planFeedbackText } from './messages.js';
 import type { AttachmentProvider, EventSink, PermissionBroker, SecretProvider, SettingsProvider, TitleResult, WorktreeProvider, WorktreeResult } from './ports.js';
 
 /**
@@ -934,9 +934,11 @@ export class Supervisor {
               ? mergeConflictsText(msg, tool)
               : msg.kind === 'ci-failure'
                 ? ciFailureText(msg, tool)
-                : `Artifact ${msg.artifactId}`;
+                : msg.kind === 'check-failure'
+                  ? checkFailureText(msg, tool)
+                  : `Artifact ${msg.artifactId}`;
     const attachments = msg.kind === 'text' || msg.kind === 'artifact' ? msg.attachments : undefined;
-    // Merge conflicts and CI failures are written by oIDE: the transcript shows the whole message, marked "Sent by oIDE".
+    // Merge conflicts, CI and check failures are written by oIDE: the transcript shows the whole message, marked "Sent by oIDE".
     this.emitDraft(rec, { type: 'user-text', text, ...(attachments?.length ? { attachments } : {}), ...(isOideMessage(msg) ? { origin: 'oide' as const } : {}) });
     this.emitDraft(rec, { type: 'status', status: 'running', ...(isCompact ? { detail: 'compact' } : {}) });
   }
@@ -1186,6 +1188,21 @@ export class Supervisor {
     if (verdict && cur && JSON.stringify(verdict) === JSON.stringify(cur)) return;
     if (verdict) rec.reducer.summary.reviewVerdict = verdict;
     else delete rec.reducer.summary.reviewVerdict;
+    this.publishSummary(rec);
+  }
+
+  /**
+   * The verification gate on this agent (ADR 0035): set by main's VerificationService, like setPrFix.
+   * Publishes only on a change.
+   */
+  setVerification(agentId: string, v: AgentSummary['verification']): void {
+    const rec = this.agents.get(agentId);
+    if (!rec) return;
+    const cur = rec.reducer.summary.verification;
+    if (!v && !cur) return;
+    if (v && cur && JSON.stringify(v) === JSON.stringify(cur)) return;
+    if (v) rec.reducer.summary.verification = v;
+    else delete rec.reducer.summary.verification;
     this.publishSummary(rec);
   }
 

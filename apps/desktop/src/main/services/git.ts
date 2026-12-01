@@ -185,6 +185,11 @@ export class GitService {
   /** PR auto-fix: agents with a send or push in flight, and agents seen working on their fix. */
   private readonly autoFixBusy = new Set<string>();
   private readonly fixWorking = new Set<string>();
+  /**
+   * The verification gate (set by core, ADR 0035): a submitted PR fix is pushed only once the gate
+   * reached Verified (`push`), or when it does not apply; `wait` while it works; `hand-over` when it failed.
+   */
+  prGate: ((agentId: string) => 'push' | 'wait' | 'hand-over') | undefined;
 
   constructor(
     private readonly o: {
@@ -927,6 +932,8 @@ export class GitService {
       if (!kind || !pr.headSha) return;
       const now = this.o.agents.get(a.id) ?? cur;
       if (now.prFix || this.autoFixBusy.has(a.id) || !AUTOFIX_FROM.has(now.status) || now.mergeConflict) return;
+      // Never in the middle of the verification gate: its checks and reviewer run on this work.
+      if (this.prGate?.(a.id) === 'wait') return;
       const p = this.o.projects.get(now.projectId);
       if (!p?.trusted || !now.branch || !now.worktreePath || samePath(now.worktreePath, p.path) || !existsSync(now.worktreePath) || now.resumeBlocked) return;
       const key = `${kind}:${pr.headSha}`;
@@ -1010,6 +1017,16 @@ export class GitService {
     }
     if (!FIX_OVER.has(s.status) || this.autoFixBusy.has(s.id)) return;
     if (fix.submitted) {
+      // The verification gate checks the fix first; a failed gate leaves the push to the user.
+      const gate = this.prGate?.(s.id) ?? 'push';
+      if (gate === 'wait') return;
+      if (gate === 'hand-over') {
+        this.fixWorking.delete(s.id);
+        this.o.agents.setPrFix?.(s.id, undefined);
+        this.o.ctx.emit('notify', { level: 'warning', message: `${s.title}'s ${fix.kind === 'ci' ? 'CI fix' : 'conflict fix'} did not pass verification, so oIDE did not push it to PR #${fix.pr}. Over to you.`, agentId: s.id });
+        this.o.ctx.telemetry?.service.track('pr_autofix', { kind: fix.kind, outcome: 'gave_up', attempt: countBucket(fix.attempt) });
+        return;
+      }
       void this.track(() => this.pushPrFix(s.id));
       return;
     }

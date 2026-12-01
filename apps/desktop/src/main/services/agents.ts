@@ -16,6 +16,7 @@ import { BufferedWriter, StorageErrorReporter } from '../reliability/storage-err
 import { copyAttachments, validateAttachments } from './attachments.js';
 import type { AccountsService } from './accounts.js';
 import type { ChecksService } from './checks.js';
+import type { VerificationService } from './verification.js';
 import type { AgyCliService, CliService } from './cli.js';
 import type { ExtensionsService } from './extensions.js';
 import type { GitService } from './git.js';
@@ -151,6 +152,8 @@ export class AgentsService {
   git: GitService | undefined;
   /** Measured checks (set by core after construction): runs on submit, cancels when the agent works. */
   checks: ChecksService | undefined;
+  /** The verification gate (set by core): checks, review, send back, until Verified (ADR 0035). */
+  verification: VerificationService | undefined;
   /** Set by core once AgentStarterService exists: may this agent start agents (ADR 0027)? */
   canStartAgents: ((agentId: string) => boolean) | undefined;
   /** Let go of a worktree folder before it is deleted (language servers running in it). */
@@ -184,6 +187,7 @@ export class AgentsService {
     this.supervisor.on('summary', (s) => this.onSummary(s));
     this.supervisor.on('removed', (id) => {
       void this.checks?.forget(id);
+      this.verification?.forget(id);
       this.lastStatus.delete(id);
       this.editing.clear(id);
       this.extensions?.revokeAgent(id);
@@ -192,6 +196,7 @@ export class AgentsService {
     });
     this.supervisor.on('archived', (s) => {
       this.checks?.noteArchived(s.id);
+      this.verification?.forget(s.id);
       this.lastStatus.delete(s.id);
       this.editing.clear(s.id);
       this.extensions?.revokeAgent(s.id);
@@ -424,13 +429,17 @@ export class AgentsService {
         if (fp && a) this.editing.note(a, fp);
         break;
       }
-      case 'review-submitted':
+      case 'review-submitted': {
+        // The verification gate (ADR 0035) takes the submit first: its checks are the run on submit, and
+        // a PR fix waits for it.
+        const gated = this.verification?.noteSubmitted(e.agentId) ?? false;
         // A PR fix oIDE sent (conflicts, failing CI) is pushed to the PR once the agent stops working.
         this.git?.notePrFixSubmitted(e.agentId);
         this.git?.scheduleDiff(e.agentId);
         // Settings › Agents › Run the project's checks when an agent submits: once the turn ends.
-        this.checks?.noteSubmitted(e.agentId);
+        if (!gated) this.checks?.noteSubmitted(e.agentId);
         break;
+      }
       case 'tool-result':
         this.git?.scheduleDiff(e.agentId);
         break;
@@ -440,6 +449,7 @@ export class AgentsService {
         this.git?.scheduleDiff(e.agentId);
         // A submit during this turn: its checks run now that the turn has ended.
         this.checks?.noteTurnEnded(e.agentId);
+        this.verification?.noteTurnEnded(e.agentId);
         break;
       case 'title-changed': {
         // The supervisor updated the spec (new title, no autoTitle) before emitting: store it so a
@@ -559,10 +569,15 @@ export class AgentsService {
       if (p && !samePath(p.path, s.worktreePath)) o.ctx.roots.add(s.worktreePath, 'worktree');
       if (p?.trusted) this.git?.watch(s.worktreePath, s.projectId);
     }
-    // PR auto-fix: push a submitted fix once the agent stops, or drop one it ended without submitting.
-    if (s.prFix) this.git?.noteSummary(s);
+    // The gate holds "ready for review" back while it works; asked before it sees this summary (which
+    // may end it, and then it sends the notice itself).
+    const gateHolds = this.verification?.holdsReadyNotice(s.id) ?? false;
     // Measured checks: cancel a run when the agent works again or is stopped; start a run on submit.
     this.checks?.noteSummary(s);
+    // The verification gate: start on the summary after the submitting turn ended; follow a fix turn.
+    this.verification?.noteSummary(s);
+    // PR auto-fix: push a submitted fix once the agent stops (and the gate passed), or drop one it ended without submitting.
+    if (s.prFix) this.git?.noteSummary(s);
     const prev = this.lastStatus.get(s.id);
     if (prev === s.status) return;
     this.lastStatus.set(s.id, s.status);
@@ -580,7 +595,34 @@ export class AgentsService {
     if (prev === undefined && s.status !== 'needs-permission' && s.status !== 'error') return;
     // A reviewer's turn ending is the review's business (ADR 0034): only its errors notify.
     if (this.supervisor.spec(s.id)?.reviewOf !== undefined && s.status !== 'error') return;
+    // With the gate on, "ready for review" fires when the gate ends (notifyGateEnded), not on the submit.
+    if (s.status === 'ready-for-review' && gateHolds) return;
     this.notifyFor(s);
+  }
+
+  /**
+   * The verification gate ended on this agent (ADR 0035): the "ready for review" notice its submit held
+   * back. Verified says so; a failed gate is a warning with the reason (over to you).
+   */
+  notifyGateEnded(agentId: string, end: { outcome: 'verified' | 'failed' | 'skipped'; message?: string }): void {
+    const s = this.supervisor.get(agentId);
+    if (!s) return;
+    if (end.outcome === 'skipped') {
+      if (s.status === 'ready-for-review') this.notifyFor(s);
+      return;
+    }
+    const n = this.o.settings.get().agents.notifications;
+    const message = end.outcome === 'verified' ? `${s.title} is ready for review · Verified` : (end.message ?? `${s.title}: verification failed. Over to you.`);
+    if (end.outcome === 'failed') this.o.ctx.emit('notify', { level: 'warning', message, agentId, kind: 'ready-for-review' });
+    else if (n.readyForReview) this.o.ctx.emit('notify', { level: 'info', message, agentId, kind: 'ready-for-review' });
+    if (!n.readyForReview || notificationsSnoozed(n)) return;
+    this.o.platform.notify(end.outcome === 'verified' ? `${s.title} is ready for review` : `${s.title} needs you`, end.outcome === 'verified' ? 'Verified: its checks and review passed.' : message, () => {
+      const w = this.o.ctx.getWindow();
+      if (w && !w.isDestroyed()) {
+        if (w.isMinimized()) w.restore();
+        w.focus();
+      }
+    });
   }
 
   /**

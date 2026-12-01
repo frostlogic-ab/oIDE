@@ -12,6 +12,10 @@ export function registerAgentHandlers(router: IpcRouter, s: Services, ctx: MainC
   router.register('agents.spawn', (spec) => a.spawn(spec));
   // Attachments are checked (picked/dropped paths only, sizes, image bytes) and files copied into the agent's folder.
   router.register('agents.send', async ({ agentId, message }) => {
+    a.require(agentId);
+    // A message from the user takes over from the verification gate (ADR 0035): before the send, so
+    // the gate never reads the agent starting to work as its own send-back.
+    s.verification.noteUserAction(agentId);
     await a.send(agentId, message);
     return OK;
   });
@@ -31,11 +35,13 @@ export function registerAgentHandlers(router: IpcRouter, s: Services, ctx: MainC
   });
   router.register('agents.stop', async ({ agentId }) => {
     a.require(agentId);
+    s.verification.noteUserAction(agentId);
     await a.supervisor.stop(agentId);
     return OK;
   });
   router.register('agents.pause', async ({ agentId }) => {
     a.require(agentId);
+    s.verification.noteUserAction(agentId);
     await a.supervisor.pause(agentId);
     return OK;
   });

@@ -195,8 +195,19 @@ export const Commands = {
   'agents.list': cmd(Void, z.array(AgentSummary)),
   /** Spawn: `artifactId` and `workIn: 'artifact-folder'` are refused here (artifact agents start with `artifacts.startAgent`). */
   'agents.spawn': cmd(AgentSpec, z.array(AgentSummary)),
-  /** `merge-conflicts` and `ci-failure` messages come from main only (`git.askToResolve`, PR auto-fix): the renderer cannot send one. */
-  'agents.send': cmd(z.object({ agentId: Id, message: UserMessage.refine((m) => m.kind !== 'merge-conflicts' && m.kind !== 'ci-failure', { message: 'merge-conflicts and ci-failure messages are sent by oIDE only' }) }), Ok),
+  /**
+   * `merge-conflicts`, `ci-failure` and `check-failure` messages come from main only (`git.askToResolve`,
+   * PR auto-fix, the verification gate): the renderer cannot send one.
+   */
+  'agents.send': cmd(
+    z.object({
+      agentId: Id,
+      message: UserMessage.refine((m) => m.kind !== 'merge-conflicts' && m.kind !== 'ci-failure' && m.kind !== 'check-failure', {
+        message: 'merge-conflicts, ci-failure and check-failure messages are sent by oIDE only',
+      }),
+    }),
+    Ok,
+  ),
   'agents.answerPermission': cmd(z.object({ agentId: Id, answer: PermissionAnswer }), Ok),
   'agents.setMode': cmd(z.object({ agentId: Id, mode: PermissionMode }), Ok),
   /**
@@ -363,6 +374,8 @@ export const Commands = {
   'checks.output': cmd(z.object({ agentId: Id, checkId: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$/) }), z.object({ text: z.string(), truncated: z.boolean() })),
   /** Whether the worktree changed since the last run (tracked edits and untracked files count). */
   'checks.changed': cmd(z.object({ agentId: Id }), z.object({ changed: z.boolean() })),
+  /** The verification gate (ADR 0035): whether the worktree changed since the agent was Verified ("Changed since verified"). */
+  'verification.changed': cmd(z.object({ agentId: Id }), z.object({ changed: z.boolean() })),
   'review.comments': cmd(z.object({ agentId: Id }), z.array(ReviewComment)),
   'review.addComment': cmd(z.object({ agentId: Id, path: z.string(), line: z.number().int().optional(), side: z.enum(['old', 'new']).default('new'), body: z.string().min(1) }), ReviewComment),
   'review.deleteComment': cmd(z.object({ commentId: Id }), Ok),
