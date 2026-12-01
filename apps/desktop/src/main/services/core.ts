@@ -171,13 +171,16 @@ export function mcpArtifacts(store: ArtifactStore, trusted: (projectId: string) 
   };
   /**
    * A board an agent creates is attributed to that agent, whatever its JSON says: every card and
-   * comment is the agent's (author, name), and no card links an agent. Returns the content to store.
+   * comment is the agent's (author, name), no card links an agent, and it has no column roles (only
+   * the user sets them, ADR 0036: the queue is where a person's approval counts). Approvals are never
+   * in the file, so nothing here can approve a card. Returns the content to store.
    */
   const ownNewBoard = (agentId: string, input: { kind: string; content?: string; files?: unknown[] }): string | undefined => {
     if (input.kind !== 'board') return input.content;
     if (input.files?.length) throw new Error('A board is one file: give its JSON as content, or leave content out for the default board.');
     if (input.content === undefined) return undefined;
     const board = parseBoard(input.content);
+    delete board.roles;
     const author = `agent:${agentId}`;
     const name = extras.agentTitle?.(agentId);
     for (const c of board.cards) {
@@ -237,6 +240,10 @@ export function mcpArtifacts(store: ArtifactStore, trusted: (projectId: string) 
       const name = extras.agentTitle?.(ctx.agentId);
       // An agent can't pin itself (or another agent) to a card: the user starts agents from a card.
       if (ops.some((o) => o.op === 'link_agent' || o.op === 'unlink_agent')) throw new Error('Agents are linked to cards when the user starts them from a card.');
+      // Roles say which column is the queue a person approves cards into (ADR 0036): only the user sets them.
+      if (ops.some((o) => o.op === 'set_roles')) throw new Error('Only the user sets column roles (Board settings > Columns). Leave set_roles out.');
+      // Never approves anything (no approveEntered): a card the agent moves into the queue is not
+      // approved, and a card it moves out of the queue loses its approval (the store drops it).
       const out = await store.updateBoard(id, ops, { author: `agent:${ctx.agentId}`, ...(name ? { authorName: name } : {}) });
       extras.onBoardChange?.(ops);
       return out;
@@ -285,6 +292,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     appDataDir: ctx.userDataDir,
     projectPath: (id) => store.projects.pathOf(id),
     onChange: (id, info) => ctx.emit('artifacts.changed', id ? { id, ...info } : {}),
+    // A person's card approvals (ADR 0036): pruned on every board change, added only by the user's path.
+    approvals: store.boardApprovals,
   });
   ctx.roots.add(artifacts.root('app-data'), 'artifact');
 

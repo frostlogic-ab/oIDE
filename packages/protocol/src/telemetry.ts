@@ -835,6 +835,12 @@ export const TELEMETRY_EVENTS = {
       ops: CountBucket,
     }),
   }),
+  board_card_approved: def({
+    from: 'main',
+    question:
+      'Do people approve kanban cards for agents to pick up (ADR 0036), by moving them into the queue column or with the Approve button (after a change, or on a card already there), and how many at once?',
+    props: z.object({ via: z.enum(['move', 'button']), cards: CountBucket }),
+  }),
   artifact_agent_started: def({
     from: 'main',
     question: 'Do people work on artifacts with an agent in the open view, on which kinds, and in which permission mode?',

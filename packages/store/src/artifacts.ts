@@ -10,6 +10,8 @@ import {
   describeBoardOps,
   parseBoard,
   serializeBoard,
+  cardApprovalContent,
+  type BoardCard,
   type BoardCardMove,
   type BoardOp,
   type BoardOpContext,
@@ -40,7 +42,7 @@ import { z } from 'zod';
 import { ArtifactPathError, foldPath, isTextBytes, isTextFile, kindOfEntry, pickEntry, resolveInside, walkFolder, type WalkedFile } from './artifact-files.js';
 import { fromJson, type Database } from './db.js';
 import { newId, num, pathKey, type Row } from './util.js';
-import type { BoardApprovals } from './board-approvals.js';
+import type { BoardApprovalRecord, BoardApprovals, BoardApprovalState } from './board-approvals.js';
 
 /**
  * Local artifacts (ADR 0004, ADR 0014). Each artifact is a folder of files:
@@ -103,7 +105,7 @@ export interface ArtifactStoreOptions {
 
 /** What changed, passed to `onChange` (the `artifacts.changed` event payload minus the id). */
 export interface ArtifactChange {
-  change: 'created' | 'saved' | 'renamed' | 'deleted' | 'retrieval';
+  change: 'created' | 'saved' | 'renamed' | 'deleted' | 'retrieval' | 'approval';
   version?: number;
   author?: string;
 }
@@ -1342,6 +1344,54 @@ export class ArtifactStore {
       }
       return { meta, board: after.board, results: after.results, approved };
     });
+  }
+
+  /**
+   * The Approve button (main calls this only for `artifacts.boardApprove`, the user's path): record a
+   * person's approval of the card as it is now, under the board's lock so no change slips in between.
+   * `seen` is the card as the user saw it: refused (`conflict`) when its title, body or blockers have
+   * changed since. Refused unless the card is in the queue column.
+   */
+  async approveBoardCard(id: string, cardId: string, seen?: Pick<BoardCard, 'title' | 'body' | 'blockedBy'>): Promise<BoardApprovalRecord> {
+    const approvals = this.approvals;
+    if (!approvals) throw new ArtifactError('Card approvals are not available.', 'invalid_input');
+    const record = await this.withLock(id, async () => {
+      const { board } = await this.readBoard(id);
+      const card = board.cards.find((c) => c.id === cardId);
+      if (!card) throw new ArtifactError(`No card with id ${cardId}: it may have been deleted.`, 'invalid_input');
+      if (seen && cardApprovalContent(seen) !== cardApprovalContent(card)) {
+        throw new ArtifactError('The card changed while you were reading it. Read it again, then approve.', 'conflict');
+      }
+      try {
+        return approvals.approve(id, board, cardId);
+      } catch (e) {
+        throw new ArtifactError((e as Error).message, 'invalid_input');
+      }
+    });
+    this.onChange?.(id, { change: 'approval' });
+    return record;
+  }
+
+  /** Whether a card holds a person's approval (ADR 0036): `approved`, `changed` since, or `none`. */
+  async boardApprovalOf(id: string, cardId: string): Promise<BoardApprovalState> {
+    if (!this.approvals) return 'none';
+    const { board } = await this.readBoard(id);
+    const card = board.cards.find((c) => c.id === cardId);
+    return card ? this.approvals.stateOf(id, board, card) : 'none';
+  }
+
+  /** The approvals of a board's cards in the queue (cards without one are left out). */
+  async boardApprovals(id: string): Promise<Record<string, { at: number; state: 'approved' | 'changed' }>> {
+    if (!this.approvals) return {};
+    const { board } = await this.readBoard(id);
+    return this.approvals.states(id, board);
+  }
+
+  /** Use up a card's approval (Autopilot starting an agent on it). True when there was one. */
+  consumeBoardApproval(id: string, cardId: string): boolean {
+    const used = this.approvals?.consume(id, cardId) ?? false;
+    if (used) this.onChange?.(id, { change: 'approval' });
+    return used;
   }
 
   /** Drop the approvals of a board that no longer hold, given its current `board.json` text. */

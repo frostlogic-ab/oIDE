@@ -483,6 +483,54 @@ describe('board tools (ADR 0022)', () => {
     expect(uses.map((u) => u.op)).toEqual(['write', 'read', 'read']);
   });
 
+  it('board_update sets blockers, board_read shows them with the roles, and set_roles is refused (ADR 0036)', async () => {
+    const { applyBoardOps, defaultBoard } = await import('@oide/protocol');
+    let board = defaultBoard();
+    const meta: ArtifactMeta = { id: 'art-b', slug: 'backlog', title: 'Backlog', kind: 'board', location: 'app-data', version: 1, entry: 'board.json', createdAt: 1, updatedAt: 1 };
+    const seen: unknown[] = [];
+    const backend: ArtifactsBackend = {
+      ...memoryArtifacts(),
+      readBoard: async () => ({ meta, board }),
+      updateBoard: async (_c, _id, ops) => {
+        seen.push(ops);
+        const out = applyBoardOps(board, ops, { author: 'agent:agent-1' });
+        board = out.board;
+        meta.version++;
+        return { meta, results: out.results };
+      },
+    };
+    const server = new OideMcpServer({ appDataDir: mkdtempSync(join(tmpdir(), 'oide-mcp-')), artifacts: backend });
+    servers.push(server);
+    await server.start();
+    const reg = await server.registerAgent('agent-1', recorder().handlers);
+    const client = await connect(reg.url, reg.secret);
+    const tools = (await client.listTools()).tools;
+    const update = tools.find((t) => t.name === 'board_update')!;
+    expect(update.description).toMatch(/blockedBy is the whole list of card ids/);
+    expect(update.description).toMatch(/Column roles are set only by the user/);
+    expect(update.description).toMatch(/only the user approves cards/);
+    expect(tools.find((t) => t.name === 'board_read')!.description).toMatch(/blocked: true/);
+
+    const up = JSON.parse(textOf(await client.callTool({ name: 'board_update', arguments: { id: 'art-b', ops: [{ op: 'add_card', title: 'Schema' }, { op: 'add_card', title: 'API' }] } })));
+    const [a, b] = up.results.map((r: { cardId: string }) => r.cardId);
+    expect((await client.callTool({ name: 'board_update', arguments: { id: 'art-b', ops: [{ op: 'update_card', cardId: b, blockedBy: [a] }] } })).isError).toBeFalsy();
+    const read = JSON.parse(textOf(await client.callTool({ name: 'board_read', arguments: { id: 'art-b' } })));
+    expect(read.roles).toEqual({ queue: 'Approved', inProgress: 'In progress', inReview: 'In review', done: ['Shipped', "Won't do"] });
+    expect(read.cards.find((c: { id: string }) => c.id === b)).toMatchObject({ blockedBy: [{ id: a, title: 'Schema' }], blocked: true });
+    expect(JSON.stringify(read)).not.toMatch(/approvedAt|"approved"|contentHash/);
+
+    // A loop is refused with a reason the agent can act on.
+    const loop = await client.callTool({ name: 'board_update', arguments: { id: 'art-b', ops: [{ op: 'update_card', cardId: a, blockedBy: [b] }] } });
+    expect(loop.isError).toBe(true);
+    expect(textOf(loop)).toMatch(/would make a loop/);
+    // set_roles never reaches main.
+    const calls = seen.length;
+    const roles = await client.callTool({ name: 'board_update', arguments: { id: 'art-b', ops: [{ op: 'set_roles', queue: 'Proposed' }] } });
+    expect(roles.isError).toBe(true);
+    expect(textOf(roles)).toMatch(/Only the user sets column roles/);
+    expect(seen).toHaveLength(calls);
+  });
+
   it('artifacts_create makes a default board without content (and still wants content for other kinds)', async () => {
     const { reg } = await setup({ artifacts: true });
     const client = await connect(reg.url, reg.secret);

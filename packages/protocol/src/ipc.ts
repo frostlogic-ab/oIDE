@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { AgentProvider, AgentSpec, AgentStatus, AgentSummary, Effort, GitRef, Id, MessageAttachments, ModelSlot, PermissionAnswer, PermissionMode, UserMessage } from './agent.js';
 import { ArtifactFile, ArtifactFileContent, ArtifactHost, ArtifactHostScope, ArtifactKind, ArtifactMeta, ArtifactPath, ArtifactRepoState, ArtifactUse, ArtifactVersion, ARTIFACT_LIMITS, IMPORT_NEEDS_CONTENT } from './artifacts.js';
-import { BoardOps, KanbanBoard } from './board.js';
+import { BOARD_LIMITS, BoardOps, KanbanBoard } from './board.js';
 import { AgentEvent } from './events.js';
 import { CustomServer, ExtensionSettingField, ExtensionSettingValue, ExtensionUpdate, InstalledExtension, MarketplaceEntry } from './extensions.js';
 import { CloneProgress, CloneUrl, FolderName, GithubRepo } from './newProject.js';
@@ -646,7 +646,9 @@ export const Commands = {
   /**
    * Kanban boards (ADR 0022): apply operations (the ones agents send with `board_update`) as one new
    * version, under the artifact's lock. All or nothing: `invalid_input` with the reason when one can't
-   * apply. Returns the new board and what each operation made (new card ids).
+   * apply. Returns the new board and what each operation made (new card ids). This is the user's path:
+   * a card it moves or adds into the queue column is approved by the user (ADR 0036); the same move
+   * through `board_update` approves nothing.
    */
   'artifacts.boardApply': cmd(
     z.object({ id: Id, ops: BoardOps }),
@@ -654,7 +656,31 @@ export const Commands = {
       meta: ArtifactMeta,
       board: KanbanBoard,
       results: z.array(z.object({ op: z.string(), cardId: z.string().optional(), columnId: z.string().optional(), propertyId: z.string().optional(), optionId: z.string().optional(), commentId: z.string().optional() })),
+      /** Cards this batch put into the queue column: the user approved them (ADR 0036). */
+      approved: z.array(z.string()).optional(),
     }),
+  ),
+  /**
+   * A person's approvals of the cards in the board's queue column (ADR 0036). Kept in oIDE's database,
+   * never in board.json. Cards without an approval are left out; `changed` means the title, body or
+   * blockers changed after the approval (it no longer holds until the person approves again).
+   */
+  'artifacts.boardApprovals': cmd(
+    z.object({ id: Id }),
+    z.object({ cards: z.record(z.string(), z.object({ at: z.number(), state: z.enum(['approved', 'changed']) })) }),
+  ),
+  /**
+   * The Approve button: the user approves a card in the queue column as it is now (refused unless the
+   * card is in the queue). `seen` is the card as the user read it: `conflict` when it changed since.
+   * Sends `artifacts.changed` with `change: 'approval'`.
+   */
+  'artifacts.boardApprove': cmd(
+    z.object({
+      id: Id,
+      cardId: z.string().min(1).max(64),
+      seen: z.object({ title: z.string().max(BOARD_LIMITS.title), body: z.string().max(BOARD_LIMITS.body), blockedBy: z.array(z.string().max(64)).max(BOARD_LIMITS.blockedBy).optional() }).optional(),
+    }),
+    z.object({ at: z.number() }),
   ),
   'artifacts.previewUrl': cmd(z.object({ id: Id }), z.object({ url: z.string() })),
   /**
@@ -859,7 +885,7 @@ export const Events = {
    * An artifact (or the list) changed. `change` says what happened; for `saved`, `version` and
    * `author` (`user` or `agent:<id>`) let an open editor say "updated by <agent>" without a refetch.
    */
-  'artifacts.changed': z.object({ id: Id.optional(), change: z.enum(['created', 'saved', 'renamed', 'deleted', 'used', 'retrieval']).optional(), version: z.number().int().nonnegative().optional(), author: z.string().optional() }),
+  'artifacts.changed': z.object({ id: Id.optional(), change: z.enum(['created', 'saved', 'renamed', 'deleted', 'used', 'retrieval', 'approval']).optional(), version: z.number().int().nonnegative().optional(), author: z.string().optional() }),
   'notify': z.object({
     level: z.enum(['info', 'warning', 'error']),
     message: z.string(),
