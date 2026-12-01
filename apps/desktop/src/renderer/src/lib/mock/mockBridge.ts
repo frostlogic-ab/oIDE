@@ -21,6 +21,7 @@ import {
   type OideBridge,
   type Scope,
 } from '@oide/protocol';
+import { checksHandlers } from './checks';
 import * as fx from './fixtures';
 import { focusDiffs, focusEvents, focusHandlers, patchFocusAgent, startFocusDemo } from './focus';
 import { libraryHandlers, seedLibrarySettings } from './library';
@@ -254,6 +255,8 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
     'files.openDialog': () => [],
     // Attach file: the mock has no files on disk; it returns one pretend file.
     'dialog.pickFiles': () => ({ attachments: [{ kind: 'file' as const, path: '/Users/you/Downloads/requirements.pdf', name: 'requirements.pdf', size: 248_000 }], rejected: [] }),
+    // Review › Checks oIDE ran and Settings › Projects › Checks (lib/mock/checks.ts).
+    ...checksHandlers({ agents, updateAgent, getProjects: () => projectList }),
     // Focus: Terminal tab shell, Stop subagent (lib/mock/focus.ts).
     ...focusHandlers(emit),
     // Wall and Spawn: agents.spawn, projects.open (lib/mock/wall.ts).

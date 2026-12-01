@@ -10,6 +10,7 @@ import type { LoadError } from './index';
 import { themeOptions } from '../../extensions/model';
 import { useExtensions } from '../../extensions/store';
 import { H1, Rd, Row, Sec, outlineBtn, savePatch } from './ui';
+import { ProjectChecksEditor } from './ProjectChecksEditor';
 
 /* ---------------------------------------------------------------- Projects */
 
@@ -27,34 +28,36 @@ export function ProjectsSection({ projects, errors }: { projects: Project[]; err
       <H1>Projects</H1>
       <Rd>
         Each open project can carry its own settings in a <span className="font-mono">.oide/</span> folder (config, permissions, techniques, extensions). Untrusted projects ignore its setup command, allow rules
-        and project MCP servers.
+        and project MCP servers. Checks (<span className="font-mono">.oide/checks.json</span>) run only in trusted projects, and only after you accept the list on this computer.
       </Rd>
       <Sec>Open projects</Sec>
       {projects.length === 0 && <Rd className="mt-3">No projects open.</Rd>}
       {projects.map((p) => {
         const errs = errors.filter((e) => e.projectId === p.id);
         return (
-          <Row
-            key={p.id}
-            title={p.name}
-            desc={
-              <>
-                <span className="font-mono text-[11.5px]">{p.path}</span>
-                {errs.map((e) => (
-                  <span key={e.file} className="block mt-1 text-warn">
-                    <span className="font-mono">{e.file}</span>: {e.message}
-                  </span>
-                ))}
-              </>
-            }
-          >
-            {({ titleId }) => (
-              <label className="flex items-center gap-2 cursor-pointer">
-                <input type="checkbox" className="accent-accent" aria-describedby={titleId} checked={p.trusted} onChange={(e) => void setTrust(p, e.target.checked)} />
-                Trusted
-              </label>
-            )}
-          </Row>
+          <div key={p.id} className="pb-3.5 border-b border-line-6">
+            <Row
+              title={p.name}
+              desc={
+                <>
+                  <span className="font-mono text-[11.5px]">{p.path}</span>
+                  {errs.map((e) => (
+                    <span key={e.file} className="block mt-1 text-warn">
+                      <span className="font-mono">{e.file}</span>: {e.message}
+                    </span>
+                  ))}
+                </>
+              }
+            >
+              {({ titleId }) => (
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input type="checkbox" className="accent-accent" aria-describedby={titleId} checked={p.trusted} onChange={(e) => void setTrust(p, e.target.checked)} />
+                  Trusted
+                </label>
+              )}
+            </Row>
+            <ProjectChecksEditor project={p} />
+          </div>
         );
       })}
     </>

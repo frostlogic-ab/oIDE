@@ -1,5 +1,5 @@
 import { useId, useRef, useState, type FormEvent, type MouseEvent, type ReactNode } from 'react';
-import { ASK_USER_QUESTION_TOOL, type AgentSummary } from '@oide/protocol';
+import { ASK_USER_QUESTION_TOOL, type AgentSummary, type ChecksRun } from '@oide/protocol';
 import { Button, DiffStat, IconButton, LinkButton, Tooltip } from '@oide/ui';
 import { formatResetTime } from '../../../lib/format';
 import { useShortcutLabel } from '../../../lib/useKeymap';
@@ -14,6 +14,7 @@ import { PrLink, PrStatus } from '../../../components/PrLink';
 import { answerPermission, resumeAgent, sendReply, type PermissionChoice } from '../actions';
 import { CommitArtifactAction, OpenArtifactLink, PrActions, ReviewDiffLink } from './ReviewActions';
 import { isPlanApproval } from '../../Focus/model/focus';
+import { checksRunLine, type ChecksTone } from '../../Review/checks';
 import { OnceTip } from '../../../components/OnceTip';
 import { allowedFromTile, canArchive, interruptionText, parseActivity, permissionView, tileBodyKind } from '../logic';
 
@@ -81,7 +82,8 @@ export function TileBody({ agent }: { agent: AgentSummary }) {
     case 'review':
       return (
         <div className={`${BOX} p-2.5 flex flex-col gap-1.5 text-[12px] text-ink-2`}>
-          <span className="line-clamp-3">{agent.review?.summary ?? agent.lastMessage ?? 'Submitted for review.'}</span>
+          <span className={agent.checksRun ? 'line-clamp-2' : 'line-clamp-3'}>{agent.review?.summary ?? agent.lastMessage ?? 'Submitted for review.'}</span>
+          {agent.checksRun && <ChecksLine run={agent.checksRun} />}
           <span className="flex items-center gap-2 min-w-0 text-[11.5px]">
             {agent.diff && <DiffStat mono files={agent.diff.files} additions={agent.diff.additions} deletions={agent.diff.deletions} className="text-ink-3 shrink-0" />}
             <MergeFreshness agent={agent} />
@@ -120,6 +122,14 @@ export function TileBody({ agent }: { agent: AgentSummary }) {
     case 'activity':
       return <ActivityBody agent={agent} />;
   }
+}
+
+const CHECKS_TONE: Record<ChecksTone, string> = { ok: 'text-ok', bad: 'text-bad', running: 'text-ink-3', muted: 'text-ink-3' };
+
+/** "oIDE checks: 3 of 3 passed" / "1 of 3 failed" / "running…" / "cancelled": the project's checks oIDE ran (ADR 0033). */
+function ChecksLine({ run }: { run: ChecksRun }) {
+  const { text, tone } = checksRunLine(run);
+  return <span className={`truncate text-[11.5px] ${CHECKS_TONE[tone]}`}>{text}</span>;
 }
 
 /** "Up to date with main" / "Behind main by 2 · would conflict": main's cached prediction, refreshed on git.changed. */

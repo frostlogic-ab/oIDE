@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { AGENT_PROVIDER_LABELS, AGENT_START_LIMITS, type AgentProvider, type Settings } from '@oide/protocol';
-import { cn } from '@oide/ui';
+import { Toggle, cn } from '@oide/ui';
 import { useAgy } from '../../stores/agy';
 import { H1, Pills, Rd, Row, Sec, describedBy, inp, inpInvalid, savePatch } from './ui';
 
@@ -149,6 +149,19 @@ export function AgentsSection({ settings }: { settings: Settings }) {
               </label>
             ))}
           </fieldset>
+        )}
+      </Row>
+      <Row
+        title="Run the project's checks when an agent submits"
+        desc="oIDE runs the commands in the project's .oide/checks.json in the agent's worktree and shows the results in Review. Trusted projects only, once you accept the list. You can always run them from Review."
+      >
+        {({ titleId, descId }) => (
+          <Toggle
+            aria-labelledby={titleId}
+            aria-describedby={descId}
+            checked={a.verification.checks}
+            onChange={(on) => void savePatch({ agents: { verification: { checks: on } } })}
+          />
         )}
       </Row>
       <Row
