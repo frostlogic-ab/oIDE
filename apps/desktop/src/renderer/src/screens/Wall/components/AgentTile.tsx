@@ -1,4 +1,4 @@
-import { memo, useId, useRef, type KeyboardEvent, type MouseEvent, type PointerEvent } from 'react';
+import { memo, useId, useRef, type KeyboardEvent, type MouseEvent, type PointerEvent, type RefObject } from 'react';
 import { AGENT_PROVIDER_LABELS, needsPerson, providerOf, reviewedByLine, type AgentSummary } from '@oide/protocol';
 import { Badge, Card, ContextRingButton, Icon, ModelLetterChip, StatusLabel, agentStatusMeta, cn, contextFraction, contextTooltip } from '@oide/ui';
 import { isGateFailed, useAgent, useAgents } from '../../../stores/agents';
@@ -10,6 +10,7 @@ import { useWall } from '../wallState';
 import { TileBody, TileFooter } from './TileBody';
 import { OnceTip } from '../../../components/OnceTip';
 import { verificationBadge } from '../../Review/verification';
+import { useShortcutLabel } from '../../../lib/useKeymap';
 
 export const tileDomId = (agentId: string) => `wall-tile-${agentId}`;
 
@@ -56,6 +57,7 @@ function TileView({ agent, projectName, focused, highlighted }: TileViewProps) {
   const builderTitle = useAgents((s) => (agent.reviewOf ? (s.byId[agent.reviewOf]?.title ?? agent.reviewOf) : undefined));
   const verdict = agent.reviewVerdict;
   const gate = agent.verification ? verificationBadge(agent.verification) : undefined;
+  const gateRef = useRef<HTMLSpanElement>(null);
 
   const open = () => navigate('focus', { agentId: agent.id });
   // A press on a button can end elsewhere: focusing the tile adds the Y / D key hints to its prompt buttons,
@@ -138,7 +140,7 @@ function TileView({ agent, projectName, focused, highlighted }: TileViewProps) {
       <h2 id={titleId} className="m-0 mx-3 mt-1 mb-2 min-w-0 text-[14px] font-semibold leading-[1.35] break-words">
         {agent.title}
       </h2>
-      {(badge || agy || agent.mergeConflict || agent.prFix || agent.reviewOf || verdict || gate || personFiles > 0) && (
+      {(badge || agy || agent.mergeConflict || agent.prFix || agent.reviewOf || agent.autopilot || verdict || gate || personFiles > 0) && (
         <div className="flex flex-wrap items-center gap-1.5 mx-3 -mt-1 mb-2">
           {agent.reviewOf && (
             <Badge tone="review" icon="eye" title={`A read-only ${AGENT_PROVIDER_LABELS[providerOf(agent)]} reviewer for ${builderTitle}`}>
@@ -146,6 +148,11 @@ function TileView({ agent, projectName, focused, highlighted }: TileViewProps) {
             </Badge>
           )}
           {agent.reviewOf && <span className="text-[11.5px] text-ink-3 min-w-0 truncate">Reviewing {builderTitle}</span>}
+          {agent.autopilot && (
+            <Badge tone="neutral" title={`Started by Autopilot for the card ${agent.autopilot.cardTitle ?? agent.autopilot.cardId}, which you approved`}>
+              Started by Autopilot
+            </Badge>
+          )}
           {verdict && (
             <Badge tone={verdict.result === 'pass' ? 'ok' : 'bad'} title={`${reviewedByLine(verdict)}. ${verdict.summary.slice(0, 200)}`}>
               {verdictLabel(verdict)}
@@ -185,16 +192,47 @@ function TileView({ agent, projectName, focused, highlighted }: TileViewProps) {
             </Badge>
           )}
           {gate && (
-            <Badge tone={gate.tone} icon={gate.tone === 'ok' ? 'check' : gate.tone === 'warn' ? 'warning' : 'eye'} title={gate.title} data-testid="verification-badge">
-              {gate.label}
-            </Badge>
+            <span ref={gateRef} className="inline-flex">
+              <Badge tone={gate.tone} icon={gate.tone === 'ok' ? 'check' : gate.tone === 'warn' ? 'warning' : 'eye'} title={gate.title} data-testid="verification-badge">
+                {gate.label}
+              </Badge>
+            </span>
           )}
         </div>
       )}
+      {gate && <GateTips agent={agent} anchorRef={gateRef} />}
       <TileBody agent={agent} />
       <SubagentChips agent={agent} now={now} />
       <TileFooter agent={agent} projectName={projectName} focused={focused} />
     </Card>
+  );
+}
+
+/**
+ * The verification gate's states, taught once each where they first appear (ADR 0036): on the tile's
+ * gate badge. Only mounted while the tile has a gate state, so with the gate off none of them shows.
+ */
+function GateTips({ agent, anchorRef }: { agent: AgentSummary; anchorRef: RefObject<HTMLSpanElement | null> }) {
+  const needsKey = useShortcutLabel('agent.nextNeedsYou');
+  const state = agent.verification?.state;
+  return (
+    <>
+      <OnceTip id="wall.verifying" anchorRef={anchorRef} when={state === 'checking' || state === 'reviewing'} placement="bottom" title="oIDE is checking this work">
+        It runs the project's checks, then the reviewer if it's on, and sends failures back to the agent before you see it.
+      </OnceTip>
+      <OnceTip id="wall.gate-fixing" anchorRef={anchorRef} when={state === 'fixing'} placement="bottom" title="Fixing what failed">
+        The agent got the failures from oIDE and is fixing them. After a few rounds it hands over to you.
+      </OnceTip>
+      <OnceTip id="wall.verified" anchorRef={anchorRef} when={state === 'verified'} placement="bottom" title="Verified">
+        Checks passed and the reviewer agreed. It's evidence, not proof: still read the change.
+      </OnceTip>
+      <OnceTip id="wall.gate-failed" anchorRef={anchorRef} when={isGateFailed(agent)} placement="bottom" title="Over to you">
+        The agent couldn't fix this on its own. It waits under Needs you: press {needsKey} to jump to the next one.
+      </OnceTip>
+      <OnceTip id="wall.needs-person" anchorRef={anchorRef} when={state === 'needs-person'} placement="bottom" title="Needs your review">
+        This change touches paths your project marks as always needing a person, so it can't be Verified on its own.
+      </OnceTip>
+    </>
   );
 }
 

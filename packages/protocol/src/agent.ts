@@ -76,6 +76,10 @@ export const ModelStrategy = z.discriminatedUnion('kind', [
 ]);
 export type ModelStrategy = z.infer<typeof ModelStrategy>;
 
+/** The board card an Autopilot agent was started for (ADR 0039); the title as it was when it started. */
+export const AutopilotMark = z.object({ boardId: Id, cardId: z.string().min(1).max(64), cardTitle: z.string().max(500).optional() });
+export type AutopilotMark = z.infer<typeof AutopilotMark>;
+
 export const ContextChip = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('artifact'), id: Id, title: z.string() }),
   z.object({ kind: z.literal('file'), path: z.string(), title: z.string().optional() }),
@@ -187,6 +191,11 @@ export const AgentSpec = z.object({
    * main only (refused from Spawn). An agent started by an agent cannot start agents itself.
    */
   startedBy: Id.optional(),
+  /**
+   * Started by Autopilot (ADR 0039) for this card of this board, which a person approved. Set by main
+   * only (refused from Spawn and from agents). Such an agent cannot start agents (one level, ADR 0027).
+   */
+  autopilot: AutopilotMark.optional(),
   /**
    * A reviewer (ADR 0034): it reviews this builder agent's work, read-only, in a throwaway worktree
    * from the builder's branch, and ends with `mcp__oide__submit_verdict`. Set by main only
@@ -758,6 +767,8 @@ export const AgentSummary = z.object({
   artifactId: Id.optional(),
   /** The agent that started this one through `mcp__oide__agents_start` (from its spec, ADR 0027). */
   startedBy: Id.optional(),
+  /** Started by Autopilot for a board card (from its spec, ADR 0039). */
+  autopilot: AutopilotMark.optional(),
   /** A reviewer: the builder agent whose work it reviews (from its spec, ADR 0034). */
   reviewOf: Id.optional(),
   /** The lead's effort (from its spec), when one was picked; else the CLI's default applies. */

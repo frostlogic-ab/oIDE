@@ -313,6 +313,27 @@ everything in `board.json` is untrusted text).
 - Tests: `test/security/board-approval.test.ts` (every forgery path),
   `packages/store/test/board-approvals.test.ts`.
 
+## Autopilot
+
+[ADR 0039](../../adr/0039-autopilot-dispatch.md), [autopilot](autopilot.md). Autopilot starts agents on
+the user's plan without a click, so:
+
+- **The switch is local**: per board, in oIDE's database (`ui_state` `autopilot:state`), off by default,
+  never read from `board.json` or `.oide/` (a pulled file that claims it is on changes nothing). The
+  limits are global settings only. Only the user's IPC path (`autopilot.setEnabled`, `autopilot.pause`)
+  changes it; the first switch-on per board asks in a native dialog in main. No MCP tool, extension API
+  or file reaches the switch, the Pause or the limits (`test/security/autopilot.test.ts` also scans the
+  MCP server and extension packages).
+- **Trusted projects only**: switching on is refused (`forbidden`) for an untrusted project, and a board
+  whose project loses its trust starts nothing (`untrusted`).
+- **Only what a person approved**: an approved, unchanged card (ADR 0037). The approval is spent under
+  the board's lock before the spawn, and only while the card still hashes to the content the goal was
+  built from. The goal holds only the approved title and body (no properties, comments or names an
+  agent can change).
+- **Never Bypass**, always its own worktree; `AgentSpec.autopilot` is set by main only (refused from
+  Spawn and from agents). An Autopilot agent cannot start agents, and Autopilot answers no permission
+  prompt or question.
+
 ## Workspace trust
 
 - First open of a repo shows a native dialog in main ("Trust project" / "Not now", default Not now).

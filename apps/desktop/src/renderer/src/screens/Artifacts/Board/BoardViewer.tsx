@@ -15,10 +15,12 @@ import { ipcErrorMessage, oide } from '../../../lib/bridge';
 import { plural } from '../../../lib/format';
 import { useKeymapScope } from '../../../lib/useKeymap';
 import { useAgents } from '../../../stores/agents';
+import { useAutopilot } from '../../../stores/autopilot';
 import { toast } from '../../../stores/ui';
 import { AgentPanel, AgentPanelStrip } from '../AgentPanel';
 import { useArtifactFeedback } from '../feedbackStore';
 import { authorLabel, relativeTime } from '../model';
+import { AutopilotBar } from './AutopilotBar';
 import { approvalsAfterUserMove, filterCards, type CardApproval } from './boardModel';
 import { BoardSettings } from './BoardSettings';
 import { BoardView } from './BoardView';
@@ -40,6 +42,8 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
   const agents = useAgents((s) => s.byId);
   const agentTitle = (id: string) => agents[id]?.title;
   const panelOpen = useArtifactFeedback((s) => s.panelOpen);
+  /** With Autopilot on: the queue card that starts first (ADR 0039). */
+  const nextCardId = useAutopilot((s) => (s.boards[meta.id]?.enabled ? s.boards[meta.id]?.next : undefined));
 
   const saved = useMemo((): { board: KanbanBoard } | { error: string } => {
     try {
@@ -217,6 +221,7 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
           </span>
         </div>
         <div className="flex-1" />
+        <AutopilotBar meta={meta} board={'board' in saved ? saved.board : null} />
         <label className="flex items-center gap-1.5 h-8 px-2.5 rounded-md border border-line-3 bg-card text-ink-3 focus-within:border-accent">
           <Icon name="search" size={14} />
           <span className="sr-only">Search cards</span>
@@ -264,6 +269,7 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
               selectedCardId={openCard}
               agents={agents}
               approvals={approvals}
+              nextCardId={nextCardId}
               onOpenCard={goTo}
               apply={apply}
               announce={announce}

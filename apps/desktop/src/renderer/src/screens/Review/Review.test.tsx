@@ -1,14 +1,14 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { Settings, TIP_IDS, type AgentSummary, type FileDiff, type TipId } from '@oide/protocol';
+import { Settings, TIP_IDS, type AgentSummary, type AgentVerification, type FileDiff, type TipId } from '@oide/protocol';
 import { setupMockApp } from '../SourceControl/testing';
 import { useAgents } from '../../stores/agents';
 import { useArchive } from '../../stores/archive';
 import { useRouter } from '../../stores/router';
 import { useSettings } from '../../stores/settings';
 import { resetTips } from '../../stores/tips';
-import { settings as fxSettings } from '../../lib/mock/fixtures';
+import { settings } from '../../lib/mock/fixtures';
 import { SummaryPanel } from './SummaryPanel';
 import { parseHunks, reverseApply, sidesFromHunks } from './diff';
 import ReviewScreen from './index';
@@ -437,7 +437,7 @@ describe('Review tips: checks, verdict and acceptance criteria', () => {
       return mock.real(command, input as never);
     });
     resetTips();
-    useSettings.setState({ settings: Settings.parse({ ...structuredClone(fxSettings), ui: { ...fxSettings.ui, tipsSeen: TIP_IDS.filter((t) => t !== id) } }) });
+    useSettings.setState({ settings: Settings.parse({ ...structuredClone(settings), ui: { ...settings.ui, tipsSeen: TIP_IDS.filter((t) => t !== id) } }) });
   }
   /** The sample agent in a worktree of its own (earlier tests in this file move it to the project folder). */
   const panel = (patch: Partial<AgentSummary>) =>
@@ -506,5 +506,41 @@ describe('Review tips: checks, verdict and acceptance criteria', () => {
     const tip = await shows('From the card');
     expect(tip.textContent).toContain("Each line comes from the card's acceptance criteria. Not met means the reviewer found no evidence for it.");
     expect(seen('review.criteria')).toBe(true);
+  });
+});
+
+describe('Review: the "Changed since verified" tip (ADR 0036)', () => {
+  const verified: AgentVerification = { state: 'verified', round: 0, maxRounds: 3, checks: 'passed', reviewer: 'off', fingerprint: 'fp', startedAt: 1, finishedAt: Date.now() };
+  async function open(verification: AgentVerification | undefined, changed: boolean) {
+    const mock = await setupMockApp({ screen: 'review', params: { agentId: 'a-webhook' } });
+    mock.invoke.mockImplementation((async (command: string, input: unknown) =>
+      command === 'verification.changed' ? { changed } : mock.real(command as never, input as never)) as never);
+    resetTips();
+    useSettings.setState({ settings: { ...settings, ui: { ...settings.ui, tipsSeen: TIP_IDS.filter((t) => t !== 'review.changed-since-verified') } } });
+    const a = useAgents.getState().byId['a-webhook']!;
+    useAgents.setState({ byId: { ...useAgents.getState().byId, 'a-webhook': { ...a, status: 'ready-for-review', verification } } });
+    render(<ReviewScreen />);
+    return mock;
+  }
+  const tip = () => screen.queryByRole('dialog', { name: 'Changed since verified' });
+
+  it('shows once Review says the work changed since it was verified', async () => {
+    await open(verified, true);
+    const t = await screen.findByRole('dialog', { name: 'Changed since verified' });
+    expect(t.textContent).toMatch(/counts as not verified until it is checked again/);
+  });
+
+  it('does not show while the verified work is unchanged', async () => {
+    const { invoke } = await open(verified, false);
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('verification.changed', { agentId: 'a-webhook' }));
+    await new Promise((r) => setTimeout(r, 700));
+    expect(tip()).toBeNull();
+  });
+
+  it('does not show with the gate off', async () => {
+    const { invoke } = await open(undefined, true);
+    await new Promise((r) => setTimeout(r, 700));
+    expect(tip()).toBeNull();
+    expect(invoke).not.toHaveBeenCalledWith('verification.changed', expect.anything());
   });
 });

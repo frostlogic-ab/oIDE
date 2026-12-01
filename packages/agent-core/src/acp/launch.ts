@@ -197,7 +197,7 @@ export function buildAntigravityLaunch(spec: AgentSpec, ctx: LaunchContext & { a
   // The contract and system-prompt techniques (agy's systemPrompt.append extension). A reviewer gets no techniques.
   const picked = reviewer ? [] : (ctx.techniques ?? []).filter((t) => spec.techniques.includes(t.id));
   const agentName = ctx.agentName ?? spec.title;
-  const startAgents = ctx.startAgents ?? (settings.agents.agentsCanStartAgents !== false && !spec.startedBy);
+  const startAgents = ctx.startAgents ?? (settings.agents.agentsCanStartAgents !== false && !spec.startedBy && !spec.autopilot);
   const contract = reviewer
     ? reviewerContract({ agentName, agentId: ctx.agentId, cwd: ctx.cwd, ...(ctx.branch ? { branch: ctx.branch } : {}), builderId: spec.reviewOf!, antigravity: true })
     : spec.artifactId
