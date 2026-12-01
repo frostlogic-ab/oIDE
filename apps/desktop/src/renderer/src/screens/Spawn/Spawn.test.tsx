@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { AgentSummary, type AgentSpec, type OideBridge } from '@oide/protocol';
 import { installFallbackBridge } from '../../lib/bridge';
@@ -23,6 +23,10 @@ const invoke = vi.fn(async (command: string, input?: unknown): Promise<unknown> 
     return Array.from({ length: spec.attempts ?? 1 }, (_, i) =>
       AgentSummary.parse({ id: `new-${i}`, projectId: spec.projectId, title: spec.title, status: 'queued', mode: spec.mode ?? 'auto', model: spec.strategy.lead.model, createdAt: Date.now() + i, updatedAt: Date.now() }),
     );
+  }
+  if (command === 'schedules.save') {
+    const i = input as { spec: unknown; rule: unknown; enabled: boolean };
+    return { id: 'sch-1', spec: i.spec, rule: i.rule, enabled: i.enabled, anchorAt: 1, createdAt: 1, updatedAt: 1 };
   }
   if (command === 'settings.forProject') {
     const d = projectDefaults[(input as { projectId: string }).projectId];
@@ -154,6 +158,30 @@ describe('Spawn', () => {
     expect(bypass.getAttribute('aria-disabled')).toBe('true');
     fireEvent.click(bypass);
     expect(screen.getByRole('radio', { name: /^Auto/ }).getAttribute('aria-checked')).toBe('true');
+  });
+
+  it('Save as schedule… refuses Bypass, then saves the spec Spawn would start with the chosen rule', async () => {
+    render(<SpawnScreen />);
+    fireEvent.change(screen.getByLabelText('Goal'), { target: { value: 'Bump the dependencies.' } });
+    fireEvent.click(screen.getByRole('radio', { name: /Bypass permissions/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save as schedule…' }));
+    expect(screen.getByText(/A schedule never runs in Bypass/)).toBeTruthy();
+    expect(screen.queryByRole('dialog', { name: 'Save as schedule' })).toBeNull();
+
+    fireEvent.click(screen.getByRole('radio', { name: /^Auto/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save as schedule…' }));
+    const dialog = screen.getByRole('dialog', { name: 'Save as schedule' });
+    fireEvent.click(within(dialog).getByRole('radio', { name: 'Daily' }));
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Save schedule' }));
+    });
+    const call = invoke.mock.calls.find((c) => c[0] === 'schedules.save')?.[1] as { spec: Record<string, unknown>; rule: unknown; enabled: boolean };
+    expect(call.rule).toEqual({ kind: 'daily', time: '02:00' });
+    expect(call.enabled).toBe(true);
+    expect(call.spec).toMatchObject({ projectId: 'oide', goal: 'Bump the dependencies.', mode: 'auto' });
+    expect(call.spec).not.toHaveProperty('attempts');
+    expect(call.spec).not.toHaveProperty('workIn');
+    expect(spawnCall()).toBeUndefined();
   });
 
   it('hides Bypass when Settings › Allow Bypass is off', () => {
