@@ -84,6 +84,8 @@ export const TIP_IDS = [
   'status.plan-meter',
   /** Status bar "Rate limited": agents wait for the reset, they do not retry. */
   'status.rate-limited',
+  /** Status bar › Autopilot › Pause (ADR 0039): stops every Autopilot start at once; running agents keep going. */
+  'status.autopilot',
   // Wall
   /** Wall filter chips: J / K / N / Y / D and ? from the keyboard. */
   'wall.keyboard',
@@ -113,6 +115,8 @@ export const TIP_IDS = [
   'wall.needs-person',
   /** Focus composer: the user's message stopped a running verification gate. */
   'wall.gate-cancelled',
+  /** A tile's "Started by Autopilot" badge (ADR 0039): started for a card you approved; never Bypass, can't start agents. */
+  'wall.started-by-autopilot',
   // Focus
   /** Focus inspector tabs: Plan, Subagents, Changes, Artifacts, Terminal. */
   'focus.inspector',
@@ -164,6 +168,10 @@ export const TIP_IDS = [
   'board.roles',
   /** Card panel of a queued card with no acceptance criteria (reviewer on): Add acceptance criteria. */
   'board.add-criteria',
+  /** Kanban "Next" chip (ADR 0039): Autopilot starts this queue card as soon as a slot is free. */
+  'board.autopilot-next',
+  /** Board header › Autopilot's state line holding back: it starts again on its own when the reason changes. */
+  'board.autopilot-holding',
   // Marketplace
   /** Marketplace › Add custom: any MCP server by URL, command or JSON, or a local extension. */
   'marketplace.add-custom',

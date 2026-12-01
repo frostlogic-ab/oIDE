@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { Settings, type AccountUsage, type CliInfo, type OideBridge } from '@oide/protocol';
+import { Settings, TIP_IDS, type AccountUsage, type CliInfo, type OideBridge } from '@oide/protocol';
 import { installFallbackBridge } from '../../lib/bridge';
 import { agents, projects, settings as fxSettings } from '../../lib/mock/fixtures';
 import { useAccounts } from '../../stores/accounts';
@@ -12,7 +12,11 @@ import { useCli } from '../../stores/cli';
 import { useProjects } from '../../stores/projects';
 import { useRouter } from '../../stores/router';
 import { useAgy } from '../../stores/agy';
+import { resetTips } from '../../stores/tips';
+import { trackTipClosed } from '../../lib/telemetry';
 import { StatusBar } from './StatusBar';
+
+vi.mock('../../lib/telemetry', async (orig) => ({ ...(await orig<typeof import('../../lib/telemetry')>()), trackTipClosed: vi.fn() }));
 
 const invoke = vi.fn(async (command: string, input: unknown): Promise<unknown> => {
   if (command !== 'settings.update') return null;
@@ -65,6 +69,47 @@ describe('StatusBar', () => {
     await act(async () => fireEvent.click(within(group).getByRole('button', { name: 'Pause Autopilot' })));
     expect(within(screen.getByRole('group', { name: 'Autopilot' })).getByRole('button', { name: 'Resume Autopilot' })).toBeTruthy();
     expect(screen.getByRole('group', { name: 'Autopilot' }).textContent).toContain('Autopilot paused');
+  });
+
+  describe('status.autopilot tip', () => {
+    const board = { boardId: 'a', enabled: true, running: 1, eligible: 2, waiting: 0, unapproved: 0, startsToday: 0 };
+    const base = invoke.getMockImplementation()!;
+    afterEach(() => void invoke.mockImplementation(base));
+    beforeEach(() => {
+      resetTips();
+      vi.mocked(trackTipClosed).mockClear();
+      useSettings.setState({ settings: Settings.parse({ ...structuredClone(fxSettings), ui: { ...fxSettings.ui, tipsSeen: TIP_IDS.filter((t) => t !== 'status.autopilot') } }) });
+    });
+
+    it('points at Pause once the status bar shows Autopilot; pressing Pause closes it (acted) and pauses', async () => {
+      useAutopilot.setState({ paused: false, boards: { a: board } });
+      const pauses: unknown[] = [];
+      invoke.mockImplementation(async (command: string, input: unknown) => {
+        if (command !== 'autopilot.pause') return base(command, input);
+        pauses.push(input);
+        return { paused: true, boards: [board] };
+      });
+      render(<StatusBar />);
+      const tip = await screen.findByRole('dialog', { name: 'Stop Autopilot any time' }, { timeout: 3000 });
+      expect(tip.textContent).toContain('Pause stops every Autopilot start at once. Agents already running keep going.');
+      await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Pause Autopilot' })));
+      expect(screen.queryByRole('dialog', { name: 'Stop Autopilot any time' })).toBeNull();
+      expect(trackTipClosed).toHaveBeenCalledWith('status.autopilot', 'acted');
+      expect(screen.getByRole('button', { name: 'Resume Autopilot' })).toBeTruthy();
+      expect(useAutopilot.getState().paused).toBe(true);
+      expect(pauses).toEqual([{ paused: true }]);
+    });
+
+    it('stays away while no board has Autopilot on, and while it is paused', async () => {
+      useAutopilot.setState({ paused: false, boards: { a: { ...board, enabled: false } } });
+      render(<StatusBar />);
+      await act(() => new Promise((r) => setTimeout(r, 900)));
+      expect(screen.queryByRole('dialog', { name: 'Stop Autopilot any time' })).toBeNull();
+      act(() => useAutopilot.setState({ paused: true, boards: { a: board } }));
+      expect(screen.getByRole('button', { name: 'Resume Autopilot' })).toBeTruthy();
+      await act(() => new Promise((r) => setTimeout(r, 900)));
+      expect(screen.queryByRole('dialog', { name: 'Stop Autopilot any time' })).toBeNull();
+    });
   });
 
   it('counts sessions, subagents and projects from the live stores (same as the header), tokens from usage', () => {

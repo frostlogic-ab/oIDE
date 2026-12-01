@@ -347,6 +347,7 @@ function CardTile({ board, card, column, selected, dragging, draggable, pending,
   const tileRef = useRef<HTMLDivElement>(null);
   const blockedRef = useRef<HTMLLIElement>(null);
   const notApprovedRef = useRef<HTMLLIElement>(null);
+  const nextRef = useRef<HTMLLIElement>(null);
   return (
     <>
       {/* The first card on screen teaches the rest: open it to hand it to an agent. */}
@@ -404,6 +405,7 @@ function CardTile({ board, card, column, selected, dragging, draggable, pending,
           <ul aria-label="Status" className="list-none m-0 p-0 flex flex-wrap gap-1">
             {next && (
               <li
+                ref={nextRef}
                 title="Autopilot starts an agent for this card first, when there is room"
                 className="h-5 px-1.5 rounded-[4px] border border-accent/40 bg-accent/15 text-accent text-[11px] leading-[18px] inline-flex items-center gap-1 max-w-full truncate"
               >
@@ -434,6 +436,10 @@ function CardTile({ board, card, column, selected, dragging, draggable, pending,
         {/* One copy per card; the first card with the chip shows each tip, once. */}
         <OnceTip id="board.blocked" anchorRef={blockedRef} when={blocked && !dragging} placement="bottom" title="Waiting on other cards">
           This card waits until every card in Blocked by reaches a done column.
+        </OnceTip>
+        {/* Only with Autopilot on: `next` is set only for a board whose Autopilot is on (BoardViewer). */}
+        <OnceTip id="board.autopilot-next" anchorRef={nextRef} when={next && !dragging} placement="bottom" title="Starts next">
+          Autopilot starts this card as soon as a slot is free and your plan allows it.
         </OnceTip>
         <OnceTip id="board.not-approved" anchorRef={notApprovedRef} when={notApproved === 'none' && !dragging} placement="bottom" title="Waiting for your approval">
           Something other than you put this card here, an agent or a pull. Read it, then press Approve if it should run.
