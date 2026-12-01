@@ -35,7 +35,8 @@ export function autopilotLine(status: AutopilotBoardStatus, board: KanbanBoard, 
 
 /**
  * The state line's tooltip, while Autopilot holds: why, and the number behind it ("Plan usage 84%,
- * ceiling 80%."). Empty when nothing holds it.
+ * ceiling 80%."). It does not repeat the line, which a screen reader already reads. Empty when
+ * nothing holds it (the line then keeps a plain `title` for when it is cut short).
  */
 export function autopilotLineTip(
   status: AutopilotBoardStatus,
@@ -90,21 +91,20 @@ export function AutopilotBar({ meta, board }: { meta: ArtifactMeta; board: Kanba
         label={<span className="text-[12.5px] text-ink-2">Autopilot</span>}
         title={why ?? (enabled ? 'Autopilot starts agents for cards you approve into the queue. Click to switch it off.' : 'Start agents for cards you approve into the queue, on their own')}
       />
-      {line && status && (
-        // The whole line (it truncates) shows in the bubble but stays out of the description: a
-        // screen reader already reads the line itself.
-        <Tooltip content={<TipLines lead={line} lines={tip} />} placement="bottom-start" portal>
-          <span
-            ref={lineRef}
-            role="status"
-            tabIndex={tip.length ? 0 : undefined}
-            className={`${TIP_TRIGGER} text-[12px] text-ink-3 truncate max-w-[340px] rounded-sm`}
-            data-testid="autopilot-line"
-          >
+      {line &&
+        (tip.length ? (
+          // While Autopilot holds: a tab stop whose tooltip (and accessible description) says why, with its number.
+          <Tooltip content={<TipLines lines={tip} />} placement="bottom-start" portal>
+            <span ref={lineRef} role="status" tabIndex={0} className={`${TIP_TRIGGER} text-[12px] text-ink-3 truncate max-w-[340px] rounded-sm`} data-testid="autopilot-line">
+              {line}
+            </span>
+          </Tooltip>
+        ) : (
+          // Nothing to explain: the title only shows a line cut short in full.
+          <span ref={lineRef} role="status" className="text-[12px] text-ink-3 truncate max-w-[340px]" title={line} data-testid="autopilot-line">
             {line}
           </span>
-        </Tooltip>
-      )}
+        ))}
       <OnceTip id="board.autopilot-holding" anchorRef={lineRef} when={holding} placement="bottom" title={AUTOPILOT_HOLDING_TIP.title}>
         {AUTOPILOT_HOLDING_TIP.body}
       </OnceTip>

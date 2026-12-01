@@ -247,7 +247,7 @@ export function LeadHeader({ agent, project, now, warnAt, dangerAt, modeShortcut
           {agent.autopilot && (
             <span className="contents @max-[700px]:hidden">
               {SEP}
-              <span className="truncate min-w-[3ch]" title={startedByAutopilotTip(agent.autopilot.cardTitle ?? agent.autopilot.cardId).join(' ')}>
+              <span className="truncate min-w-[3ch]" title={startedByAutopilotTip(agent.autopilot.cardTitle ?? agent.autopilot.cardId)[0]}>
                 Started by Autopilot{agent.autopilot.cardTitle ? ` · ${agent.autopilot.cardTitle}` : ''}
               </span>
             </span>

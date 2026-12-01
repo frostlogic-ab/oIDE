@@ -12,7 +12,7 @@ import { isImeComposing } from '../../../lib/ime';
 import { cardChips, cardStyle, chipStyle, COLOR_LABEL, dropIndex, laneStyle, type CardApproval } from './boardModel';
 import { OnceTip } from '../../../components/OnceTip';
 import { TIP_TRIGGER, TipLines } from '../../../components/TipLines';
-import { APPROVAL_TIPS, BLOCKED_TIP, NEXT_CHIP_TIP, approvalTip, blockedTip } from '../../../lib/badgeTips';
+import { APPROVAL_TIPS, BLOCKED_TIP, NEXT_CHIP_HELD_TIP, NEXT_CHIP_TIP, approvalTip, blockedTip } from '../../../lib/badgeTips';
 
 const CARD_TYPE = 'application/x-oide-board-card';
 const COLUMN_TYPE = 'application/x-oide-board-column';
@@ -418,7 +418,7 @@ function CardTile({ board, card, column, selected, dragging, draggable, pending,
           <ul aria-label="Status" className="list-none m-0 p-0 flex flex-wrap gap-1">
             {next && (
               <li ref={nextRef} className="flex max-w-full min-w-0">
-                <Tooltip content={<TipLines lines={[NEXT_CHIP_TIP.body]} />} placement="bottom-start" portal>
+                <Tooltip content={<TipLines lines={[nextStarts ? NEXT_CHIP_TIP.body : NEXT_CHIP_HELD_TIP]} />} placement="bottom-start" portal>
                   <span
                     tabIndex={0}
                     className={cn(TIP_TRIGGER, 'h-5 px-1.5 rounded-[4px] border border-accent/40 bg-accent/15 text-accent text-[11px] leading-[18px] inline-flex items-center gap-1 max-w-full truncate')}

@@ -99,6 +99,9 @@ export const NEXT_CHIP_TIP: TipText = {
   body: 'Autopilot starts this card as soon as a slot is free and your plan allows it.',
 };
 
+/** The Next chip while Autopilot holds (paused, the plan, a slot, trust, sign-in, the day's starts). */
+export const NEXT_CHIP_HELD_TIP = 'Autopilot starts this card first once it can. The line beside the Autopilot switch says what it waits for.';
+
 /** The board header's state line while Autopilot holds (`board.autopilot-holding`). */
 export const AUTOPILOT_HOLDING_TIP: TipText = {
   title: 'Waiting, not stuck',
@@ -139,7 +142,7 @@ export const AUTOPILOT_HOLD_TIPS: Record<AutopilotHoldReason, (n: HoldNumbers) =
   ],
   review_wip: (n) => [
     n.reviewWip !== undefined ? `${n.reviewWip} or more Autopilot agents wait for you.` : 'Too many Autopilot agents wait for you.',
-    'Each waits under Needs you: a review, a permission, a question or an error. Deal with one to let Autopilot start the next card.',
+    'Each waits for your review, a permission, an answer, or after an error or a failed gate. Deal with one to let Autopilot start the next card.',
   ],
   paused: () => ['Autopilot is paused from the status bar.', 'Agents already running keep running. Resume it there.'],
   nothing_eligible: () => ['No card in the queue is approved, unchanged, unblocked and without a live agent.'],

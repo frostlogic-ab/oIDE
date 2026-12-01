@@ -11,7 +11,7 @@ import { useAgents } from '../../../stores/agents';
 import { useAutopilot } from '../../../stores/autopilot';
 import { useRouter } from '../../../stores/router';
 import { BoardViewer } from './BoardViewer';
-import { APPROVAL_TIPS, BLOCKED_TIP, NEXT_CHIP_TIP } from '../../../lib/badgeTips';
+import { APPROVAL_TIPS, BLOCKED_TIP, NEXT_CHIP_HELD_TIP, NEXT_CHIP_TIP } from '../../../lib/badgeTips';
 
 type Detail = CommandOutput<'artifacts.get'>;
 const now = Date.now();
@@ -461,7 +461,8 @@ describe('BoardViewer (ADR 0022)', () => {
     const line = () => screen.getByTestId('autopilot-line');
     expect(line().textContent).toBe('Next: Fix login · waiting for a free slot');
     expect(line().hasAttribute('title')).toBe(false);
-    expect(tipOf(line())).toMatch(/^Next: Fix login · waiting for a free slot Every running slot is in use/);
+    expect(line().tabIndex).toBe(0);
+    expect(tipOf(line())).toMatch(/^Every running slot is in use/);
     const tile = within(column(/^Approved/)).getByRole('button', { name: 'Fix login' }).closest('li')!;
     const next = within(tile).getByText('Next');
     expect(tipOf(next)).toBe(NEXT_CHIP_TIP.body);
@@ -476,7 +477,7 @@ describe('BoardViewer (ADR 0022)', () => {
     // Other holds and an empty queue read in plain words.
     act(() => useAutopilot.getState().apply({ paused: false, boards: [{ boardId: 'art-b', ...autopilot, holding: 'usage_ceiling' }] }));
     expect(line().textContent).toBe('Holding: plan usage above 80%');
-    expect(tipOf(line())).toBe('Holding: plan usage above 80% Plan usage is at or above the ceiling of 80%. Autopilot starts again once usage drops below it (Settings › Agents › Autopilot).');
+    expect(tipOf(line())).toBe('Plan usage is at or above the ceiling of 80%. Autopilot starts again once usage drops below it (Settings › Agents › Autopilot).');
     // With the number main measured: "Plan usage 84%, ceiling 80%".
     act(() => useAutopilot.getState().apply({ paused: false, boards: [{ boardId: 'art-b', ...autopilot, holding: 'usage_ceiling', usage: 0.84 }] }));
     expect(tipOf(line())).toContain('Plan usage 84%, ceiling 80%.');
@@ -609,6 +610,9 @@ describe('Board teaching tips', () => {
     // Paused everywhere, while main's last status for this board still names a governor reason.
     act(() => useAutopilot.getState().apply({ paused: true, boards: [{ boardId: 'art-b', ...autopilot, holding: 'usage_ceiling' }] }));
     expect(screen.getByTestId('autopilot-line').textContent).toBe('Paused · next: Fix login');
+    // Paused, the Next chip promises no start: it points at the state line instead.
+    const chip = within(column(/^Approved/)).getByText('Next');
+    expect(document.getElementById(chip.getAttribute('aria-describedby')!)!.textContent).toBe(NEXT_CHIP_HELD_TIP);
     await noTip();
     act(() => useAutopilot.getState().apply({ paused: false, boards: [{ boardId: 'art-b', enabled: true, holding: 'nothing_eligible', eligible: 0, waiting: 0, unapproved: 2, running: 0, startsToday: 0 }] }));
     expect(screen.getByTestId('autopilot-line').textContent).toBe('2 cards are not approved by a person');

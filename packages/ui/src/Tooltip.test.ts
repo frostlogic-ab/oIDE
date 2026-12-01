@@ -75,6 +75,22 @@ describe('Tooltip portal', () => {
     expect(tip.className).not.toContain('hidden');
   });
 
+  it('Escape dismisses a bubble that only hover opened, wherever focus is', () => {
+    const { tip, button } = mount();
+    fireEvent.pointerEnter(button);
+    expect(tip.className).not.toContain('hidden');
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(tip.className).toContain('hidden');
+  });
+
+  it('a press that ends outside the trigger does not swallow the next keyboard focus', () => {
+    const { tip, button } = mount();
+    fireEvent.pointerDown(button);
+    fireEvent.pointerLeave(button);
+    fireEvent.focus(button);
+    expect(tip.className).not.toContain('hidden');
+  });
+
   it('Escape dismisses it', () => {
     const { tip, button } = mount();
     fireEvent.focus(button);
@@ -88,6 +104,16 @@ describe('Tooltip portal', () => {
     const spy = vi.spyOn(tip, 'getBoundingClientRect').mockReturnValue({ left: window.innerWidth - 100, right: window.innerWidth + 200, top: 0, bottom: 20, width: 300, height: 20, x: 0, y: 0, toJSON: () => ({}) });
     fireEvent.focus(button);
     expect(tip.style.marginLeft).toBe('-208px');
+    spy.mockRestore();
+  });
+
+  it('moves an end-placed bubble (placed by `right`) through its right margin', () => {
+    const { getByRole } = render(createElement(Tooltip, { content: 'Hello', portal: true, placement: 'top-end', children: createElement('button', null, 'x') }));
+    const tip = document.body.querySelector<HTMLElement>('[role="tooltip"]')!;
+    const spy = vi.spyOn(tip, 'getBoundingClientRect').mockReturnValue({ left: -50, right: 250, top: 0, bottom: 20, width: 300, height: 20, x: 0, y: 0, toJSON: () => ({}) });
+    fireEvent.focus(getByRole('button'));
+    expect(tip.style.marginRight).toBe('-58px');
+    expect(tip.style.marginLeft).toBe('');
     spy.mockRestore();
   });
 });

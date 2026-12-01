@@ -101,13 +101,14 @@ No MCP tool, extension API or file reaches these ([security](security.md#autopil
 - **Board header** (`Board/AutopilotBar.tsx`): an Autopilot switch (disabled without a project or a
   queue column) and a state line (`autopilotLine`): "Next: <card> · waiting for a free slot", "Next:
   <card> · starting", "Holding: plan usage above 80%", "3 cards are not approved by a person",
-  "Paused". The line has a `Tooltip`: the whole line (it truncates; kept out of the accessible
-  description), then, while Autopilot holds (`autopilotLineTip`), why and its number ("Plan usage 84%,
-  ceiling 80%.", "20 of 20 starts used today.", "Max running 3") from `AUTOPILOT_HOLD_TIPS` in
-  `lib/badgeTips.ts`; only then is the line a tab stop. The one-time tips `board.autopilot-next`,
+  "Paused". While Autopilot holds, the line is a tab stop with a `Tooltip` (`autopilotLineTip`, also
+  its accessible description): why, and its number ("Plan usage 84%, ceiling 80%.", "20 of 20 starts
+  used today.", "Max running 3") from `AUTOPILOT_HOLD_TIPS` in `lib/badgeTips.ts`. Otherwise it keeps
+  a plain `title` that shows a line cut short in full. The one-time tips `board.autopilot-next`,
   `board.autopilot-holding` and `wall.started-by-autopilot` take their words from the same module.
 - **Queue column**: a "Next" chip on the card that starts first (`BoardView`, `nextCardId`), with a
-  keyboard-reachable tooltip.
+  keyboard-reachable tooltip; while paused, untrusted or signed out (`nextStarts` false) it promises no
+  start and points at the state line instead.
 - **Status bar** (`StatusBar.tsx` › `AutopilotStatus`): "Autopilot · 2 running · 4 waiting" (Autopilot
   agents working; eligible cards) with Pause / Resume, only while a board has it on.
 - **Wall tile**: a "Started by Autopilot" badge (tooltip: the card it was started for); **Focus header**: "Started by Autopilot · <card title>".

@@ -2,18 +2,13 @@
  * Content for the kit's `Tooltip` on a badge or chip (lib/badgeTips.ts): one line each, wrapped at
  * 300px. The first line carries the badge's specifics, the rest the fixed sentence.
  */
-export function TipLines({ lines, lead }: { lines: readonly string[]; /** Shown first, kept out of the accessible description (the trigger already reads it). */ lead?: string }) {
+export function TipLines({ lines }: { lines: readonly string[] }) {
   return (
     <span className="block w-max max-w-[300px] whitespace-normal text-left">
-      {lead && (
-        <span aria-hidden="true" className="block">
-          {lead}
-        </span>
-      )}
       {lines.map((line, i) => (
-        <span key={i} className={i === 0 && !lead ? 'block' : 'block mt-1 font-normal'}>
+        <span key={i} className={i === 0 ? 'block' : 'block mt-1 font-normal'}>
           {/* A space between lines, so the accessible description reads as sentences. */}
-          {(i > 0 || lead) && ' '}
+          {i > 0 && ' '}
           {line}
         </span>
       ))}

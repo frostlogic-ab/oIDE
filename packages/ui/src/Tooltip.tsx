@@ -123,26 +123,40 @@ function PortalTooltip({ id, content, placement, className, children }: PortalTo
     hide();
   };
 
-  // Kept inside the window: a wide bubble near the right (or left) edge slides back in.
+  // Kept inside the window: a wide bubble near the right (or left) edge slides back in. Measured after
+  // every render while open, so content that changes while it shows is measured again. A bubble placed
+  // by `right` (the -end placements) moves through its right margin, the others through the left one.
   useLayoutEffect(() => {
     const el = bubble.current;
     if (!style || !el) return;
     el.style.marginLeft = '';
+    el.style.marginRight = '';
     const r = el.getBoundingClientRect();
     const max = window.innerWidth - EDGE;
     let dx = r.right > max ? max - r.right : 0;
     if (r.left + dx < EDGE) dx = EDGE - r.left;
-    if (dx) el.style.marginLeft = `${dx}px`;
-  }, [style]);
+    if (!dx) return;
+    if (style.right !== undefined) el.style.marginRight = `${-dx}px`;
+    else el.style.marginLeft = `${dx}px`;
+  });
 
   // The bubble is pinned to where the trigger was: any scroll (the list, the Wall) hides it.
+  // Escape dismisses it wherever focus is, also when only hover opened it (WCAG 1.4.13). The event
+  // goes on: the Wall's or a dialog's own Escape still runs.
   useEffect(() => {
     if (!style) return;
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      holds.current = { hover: false, focus: false };
+      hide();
+    };
     window.addEventListener('scroll', hide, { capture: true, passive: true });
     window.addEventListener('resize', hide);
+    window.addEventListener('keydown', onKey, true);
     return () => {
       window.removeEventListener('scroll', hide, { capture: true });
       window.removeEventListener('resize', hide);
+      window.removeEventListener('keydown', onKey, true);
     };
   }, [style]);
 
@@ -151,7 +165,11 @@ function PortalTooltip({ id, content, placement, className, children }: PortalTo
       ref={anchor}
       className="relative inline-flex min-w-0 max-w-full"
       onPointerEnter={() => show('hover')}
-      onPointerLeave={() => release('hover')}
+      onPointerLeave={() => {
+        // A press that ends outside the trigger (and never focused it) must not swallow a later keyboard focus.
+        pressed.current = false;
+        release('hover');
+      }}
       onPointerDown={press}
       onPointerUp={() => (pressed.current = false)}
       onFocus={() => {
@@ -160,13 +178,6 @@ function PortalTooltip({ id, content, placement, className, children }: PortalTo
       onBlur={() => {
         pressed.current = false;
         release('focus');
-      }}
-      onKeyDown={(e) => {
-        // Escape dismisses it without moving focus (WCAG 1.4.13); other Escape handlers still run.
-        if (e.key === 'Escape' && style) {
-          holds.current = { hover: false, focus: false };
-          hide();
-        }
       }}
     >
       {children}

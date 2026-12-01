@@ -20,3 +20,8 @@ Autopilot one-time tips (`board.autopilot-next`, `board.autopilot-holding`,
 `wall.started-by-autopilot`) now take their words from `lib/badgeTips.ts`; the kit's portal `Tooltip`
 closes on a press and on Escape and stays inside the window ([design-system](../pages/design-system.md));
 main rounds `usage` to whole percents so a drift does not re-send the status.
+
+Second review: the review-limit sentence no longer sends the person to Needs you only; the Next chip
+promises no start while Autopilot is paused, untrusted or signed out; the Autopilot line's tooltip no
+longer repeats the line (it only explains a hold); the portal `Tooltip` shift works for `-end`
+placements and re-measures while open, and Escape closes a hover-opened bubble.
