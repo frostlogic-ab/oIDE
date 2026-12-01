@@ -10,6 +10,7 @@ import {
   describeBoardOps,
   parseBoard,
   serializeBoard,
+  type BoardCardMove,
   type BoardOp,
   type BoardOpContext,
   type BoardOpResult,
@@ -39,6 +40,7 @@ import { z } from 'zod';
 import { ArtifactPathError, foldPath, isTextBytes, isTextFile, kindOfEntry, pickEntry, resolveInside, walkFolder, type WalkedFile } from './artifact-files.js';
 import { fromJson, type Database } from './db.js';
 import { newId, num, pathKey, type Row } from './util.js';
+import type { BoardApprovals } from './board-approvals.js';
 
 /**
  * Local artifacts (ADR 0004, ADR 0014). Each artifact is a folder of files:
@@ -92,6 +94,11 @@ export interface ArtifactStoreOptions {
   boardKeepVersions?: number;
   /** Called after any change (main forwards it as the `artifacts.changed` event). */
   onChange?: (id?: string, info?: ArtifactChange) => void;
+  /**
+   * A person's approvals of board cards (ADR 0036). Every board commit, whatever its path, drops the
+   * approvals that no longer hold; only `updateBoard` with `approveEntered` (the user's own batch) adds any.
+   */
+  approvals?: BoardApprovals;
 }
 
 /** What changed, passed to `onChange` (the `artifacts.changed` event payload minus the id). */
@@ -429,6 +436,7 @@ export class ArtifactStore {
   private readonly onChange: ((id?: string, info?: ArtifactChange) => void) | undefined;
   private readonly locks = new Map<string, Promise<unknown>>();
   private readonly boardKeep: number;
+  private readonly approvals: BoardApprovals | undefined;
 
   constructor(opts: ArtifactStoreOptions) {
     this.d = opts.db;
@@ -437,6 +445,7 @@ export class ArtifactStore {
     this.now = opts.now ?? Date.now;
     this.onChange = opts.onChange;
     this.boardKeep = Math.max(1, opts.boardKeepVersions ?? BOARD_KEEP_VERSIONS);
+    this.approvals = opts.approvals;
   }
 
   /* ---------------------------------------------------------- locations */
@@ -575,6 +584,8 @@ export class ArtifactStore {
     for (const r of this.d.db.prepare('SELECT id, dir FROM artifacts').all() as Row[]) {
       if (!existsSync(join(String(r.dir), 'artifact.json'))) this.d.db.prepare('DELETE FROM artifacts WHERE id = ?').run(String(r.id));
     }
+    // A pull may have moved or edited approved cards: drop the approvals that no longer hold.
+    await this.pruneAllApprovals();
     this.onChange?.();
     return found;
   }
@@ -1051,6 +1062,13 @@ export class ArtifactStore {
     await this.syncRoot(dir, version, plan);
     await rm(join(versionsDir, SYNC_MARKER), { force: true });
     if (kind === 'board') await this.pruneVersions(dir, versionsDir, versions, version - this.boardKeep).catch(() => undefined);
+    // Any new version of a board (a save, a restore, an operation): approvals of cards that left the
+    // queue or are gone are dropped. Nothing here ever adds one.
+    if (kind === 'board' && this.approvals) {
+      const bytes = plan.get(foldPath(entry))?.bytes;
+      const text = bytes ? bytes.toString('utf8') : await readFile(await this.filePath(id, entry), 'utf8').catch(() => '');
+      this.pruneApprovals(id, text);
+    }
     this.onChange?.(id, { change: o.change ?? 'saved', version, author: o.author });
     return meta;
   }
@@ -1146,6 +1164,7 @@ export class ArtifactStore {
       await rm(dir, { recursive: true, force: true, maxRetries: 3 });
       this.d.db.prepare('DELETE FROM artifacts WHERE id = ?').run(id);
       this.d.db.prepare('DELETE FROM artifact_uses WHERE artifact_id = ?').run(id);
+      this.approvals?.forget(id);
       this.onChange?.(id, { change: 'deleted' });
       return true;
     });
@@ -1288,14 +1307,19 @@ export class ArtifactStore {
    * other. All or nothing: an operation that cannot apply refuses the batch (`invalid_input`, with the
    * reason) and nothing is written. The version note says what changed ("Moved "X" to In review").
    */
-  async updateBoard(id: string, ops: readonly BoardOp[], ctx: BoardOpContext): Promise<{ meta: ArtifactMeta; board: KanbanBoard; results: BoardOpResult[] }> {
+  async updateBoard(
+    id: string,
+    ops: readonly BoardOp[],
+    ctx: BoardOpContext,
+    opts: { approveEntered?: boolean } = {},
+  ): Promise<{ meta: ArtifactMeta; board: KanbanBoard; results: BoardOpResult[]; approved: string[] }> {
     return this.withLock(id, async () => {
       const cur = this.metaFromIndex(id);
       if (cur.kind !== 'board') throw new ArtifactError(`${cur.title} is a ${cur.kind}, not a board.`, 'invalid_input', 'wrong_kind');
       if (cur.version === 0) throw new ArtifactError(`${cur.title} has no files yet.`, 'invalid_input', 'no_content');
       const entry = safeEntry(cur);
       let before: KanbanBoard;
-      let after: { board: KanbanBoard; results: BoardOpResult[] };
+      let after: { board: KanbanBoard; results: BoardOpResult[]; moves: BoardCardMove[] };
       try {
         before = parseBoard(await readFile(await this.filePath(id, entry), 'utf8'));
         after = applyBoardOps(before, ops, { ...ctx, now: ctx.now ?? this.now });
@@ -1309,8 +1333,45 @@ export class ArtifactStore {
       const note = describeBoardOps(before, after.board, ops, after.results);
       const meta = await this.commit(cur, plan, { entry, author: ctx.author, ...(note ? { note } : {}) });
       if (ctx.author.startsWith('agent:')) this.recordUse(id, ctx.author.slice('agent:'.length), 'write');
-      return { meta, board: after.board, results: after.results };
+      // ADR 0036: a card that left the queue during this batch loses its approval even if it came back;
+      // only the user's own batch (main's artifacts.boardApply) approves the cards it put into the queue.
+      let approved: string[] = [];
+      if (this.approvals) {
+        if (opts.approveEntered && ctx.author === 'user') approved = this.approvals.afterUserApply(id, after.board, after.moves);
+        else this.approvals.prune(id, after.board, after.moves);
+      }
+      return { meta, board: after.board, results: after.results, approved };
     });
+  }
+
+  /** Drop the approvals of a board that no longer hold, given its current `board.json` text. */
+  private pruneApprovals(id: string, text: string): void {
+    if (!this.approvals) return;
+    try {
+      this.approvals.prune(id, parseBoard(text));
+    } catch {
+      // Not a board any more (or unreadable): nothing on it can be approved.
+      this.approvals.forget(id);
+    }
+  }
+
+  /** Every board with approvals, after a rescan: boards that are gone lose them; the rest are pruned. */
+  private async pruneAllApprovals(): Promise<void> {
+    if (!this.approvals) return;
+    for (const id of this.approvals.boardIds()) {
+      const r = this.d.db.prepare('SELECT meta FROM artifacts WHERE id = ?').get(id) as Row | undefined;
+      if (!r) {
+        this.approvals.forget(id);
+        continue;
+      }
+      try {
+        const meta = ArtifactMeta.parse(fromJson(r.meta));
+        if (meta.kind !== 'board' || meta.version === 0) throw new Error('not a board');
+        this.pruneApprovals(id, await readFile(await this.filePath(id, safeEntry(meta)), 'utf8'));
+      } catch {
+        this.approvals.forget(id);
+      }
+    }
   }
 
   /** The board of a board artifact (parsed and checked). */

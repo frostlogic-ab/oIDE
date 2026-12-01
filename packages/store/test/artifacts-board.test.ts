@@ -87,7 +87,11 @@ describe('ArtifactStore: kanban boards (ADR 0022)', () => {
     await expect(store.save(meta.id, '{"type":"excalidraw"}')).rejects.toThrow(/Not an oIDE board/);
     await expect(store.create({ title: 'Bad', kind: 'board', content: 'nope' })).rejects.toThrow(/must be JSON/);
     const b = defaultBoard();
-    const ok = await store.save(meta.id, serializeBoard({ ...b, columns: b.columns.slice(0, 2) }));
+    const { roles: _roles, ...noRoles } = b;
+    void _roles;
+    const ok = await store.save(meta.id, serializeBoard({ ...noRoles, columns: b.columns.slice(0, 2) }));
+    // Roles must name columns that are there.
+    await expect(store.save(meta.id, serializeBoard({ ...b, columns: b.columns.slice(0, 1) }))).rejects.toThrow(/unknown column/);
     expect(ok.version).toBe(2);
   });
 

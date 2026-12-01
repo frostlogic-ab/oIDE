@@ -628,6 +628,9 @@ export function applyBoardOps(board: KanbanBoard, ops: readonly BoardOp[], ctx: 
         break;
       }
       case 'set_roles': {
+        // Roles say which column is the queue a person approves cards into: only the user sets them
+        // (main refuses the op from agents too; this covers every other caller).
+        if (ctx.author !== 'user') throw new BoardOpError('Only the user sets column roles (in Board settings > Columns).');
         const roles: BoardRoles = { ...(b.roles ?? {}) };
         for (const r of BOARD_SINGLE_ROLES) {
           const ref = op[r];
