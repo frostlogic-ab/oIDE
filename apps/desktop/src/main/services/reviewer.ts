@@ -1,4 +1,4 @@
-import { agyContract } from '@oide/agent-core';
+import { agyContract, agyWorkspaceExecFiles } from '@oide/agent-core';
 import {
   acceptanceCriteria,
   countBucket,
@@ -81,6 +81,8 @@ export interface ReviewerOptions {
    * not known to be signed out, not out of quota.
    */
   cliProblem?: (provider: AgentProvider) => Promise<string | undefined>;
+  /** The agy workspace hooks and MCP config files in a folder (agyWorkspaceExecFiles; a fake in tests). */
+  agyWorkspaceFiles?: (dir: string) => string[];
   notify?: (level: 'info' | 'warning' | 'error', message: string, agentId?: string) => void;
   track?: <K extends TelemetryEventName>(name: K, props: TelemetryEventProps<K>) => void;
   log?: { warn: (...a: unknown[]) => void };
@@ -449,6 +451,10 @@ export class ReviewerService {
     if (forced) return { provider: forced.provider, builderProvider, fallbackReason: forced.fallbackReason };
     const wanted = wantedReviewerCli(this.o.reviewerCli?.(), builderProvider);
     if (wanted === builderProvider) return { provider: wanted, builderProvider };
+    // agy runs a workspace's hooks and MCP config on its own: a branch that ships them is reviewed by Claude Code,
+    // which never loads the repo's configuration for a reviewer (the launch refuses it too).
+    const shipped = wanted === 'antigravity' && builder.worktreePath ? (this.o.agyWorkspaceFiles ?? agyWorkspaceExecFiles)(builder.worktreePath) : [];
+    if (shipped.length) return { provider: builderProvider, builderProvider, fallbackReason: `the branch contains ${shipped.join(' and ')}, which Antigravity would run on its own` };
     const problem = this.o.cliProblem
       ? await this.o.cliProblem(wanted).catch((err) => {
           this.o.log?.warn('could not check the reviewer CLI', err);

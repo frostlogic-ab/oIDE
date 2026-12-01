@@ -151,6 +151,11 @@ export const AGY_WORKSPACE_EXEC_FILES = [
   join('.gemini', 'antigravity-cli', 'settings.json'),
 ] as const;
 
+/** The files of AGY_WORKSPACE_EXEC_FILES that exist in this folder. */
+export function agyWorkspaceExecFiles(cwd: string): string[] {
+  return AGY_WORKSPACE_EXEC_FILES.filter((f) => existsSync(join(cwd, f)));
+}
+
 export function buildAntigravityLaunch(spec: AgentSpec, ctx: LaunchContext & { acpServers?: AcpMcpServer[] }): LaunchPlan & { acp: AcpLaunch } {
   const warnings: string[] = [];
   const { cli, settings } = ctx;
@@ -170,8 +175,14 @@ export function buildAntigravityLaunch(spec: AgentSpec, ctx: LaunchContext & { a
   if (bypass && !ag.allowBypass) throw new LaunchError('Bypass mode is off in Settings › Antigravity › Allow Bypass permissions');
   // SEC-02 for agy: it loads a workspace's .agents/hooks.json and .agents/mcp_config.json by itself and
   // has no flag to skip them, so an untrusted project that ships them cannot run Antigravity agents.
+  // A reviewer never loads the repo's own configuration, in any project (ADR 0034, layer 6): the branch it reviews
+  // may ship these files, and agy would run them in the reviewer's session.
+  if (reviewer) {
+    const found = agyWorkspaceExecFiles(ctx.cwd);
+    if (found.length) throw new LaunchError(`The branch under review contains ${found.join(' and ')}, which Antigravity would run on its own. An Antigravity agent cannot review it.`);
+  }
   if (ctx.trusted === false) {
-    const found = AGY_WORKSPACE_EXEC_FILES.filter((f) => existsSync(join(ctx.cwd, f)));
+    const found = agyWorkspaceExecFiles(ctx.cwd);
     if (found.length) throw new LaunchError(`This project is not trusted and contains ${found.join(' and ')}, which Antigravity would run on its own. Trust the project in Settings › Projects, or remove the file.`);
   }
 
