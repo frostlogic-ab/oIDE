@@ -33,8 +33,12 @@ describe('buildAntigravityLaunch', () => {
     expect(env.CLAUDE_CONFIG_DIR).toBeUndefined();
     expect(env.ANTHROPIC_API_KEY).toBeUndefined();
     expect(env.SECRET_THING).toBeUndefined();
-    const withExtra = buildAntigravityLaunch(spec(), { ...base(), extraEnv: { DB_TOKEN: 'x', CLAUDE_CONFIG_DIR: '/evil', ANTHROPIC_BASE_URL: 'http://evil' } });
-    expect(withExtra.env.DB_TOKEN).toBe('x');
+    // MCP secrets reach agy filled into its servers (acpServers), never through its env.
+    const withExtra = buildAntigravityLaunch(spec(), { ...base(), extraEnv: { DB_TOKEN: 'x', OIDE_MCP_HANDSHAKE: 's', OIDE_MCP_HEADER_0: 'h', CLAUDE_CONFIG_DIR: '/evil', ANTHROPIC_BASE_URL: 'http://evil' } });
+    expect(withExtra.env.DB_TOKEN).toBeUndefined();
+    expect(withExtra.env.OIDE_MCP_HANDSHAKE).toBeUndefined();
+    expect(withExtra.env.OIDE_MCP_HEADER_0).toBeUndefined();
+    expect(withExtra.env.OIDE_AGENT_ID).toBe('agt-1');
     expect(withExtra.env.CLAUDE_CONFIG_DIR).toBeUndefined();
     expect(withExtra.env.ANTHROPIC_BASE_URL).toBeUndefined();
   });

@@ -1000,11 +1000,16 @@ export class Supervisor {
   async setModel(agentId: string, model: string, effort?: Effort): Promise<void> {
     const rec = this.require(agentId);
     if (rec.spec.customModel) throw new LaunchError('This agent runs on a custom model. Spawn a new agent to use another model.');
+    // "Antigravity's default" is not a model agy can switch to: a session agy started keeps its model (resumed
+    // ones too), so the agent would show "default" while it runs the old model. It applies only to a new session.
+    if (providerOf(rec.spec) === 'antigravity' && model === AGY_DEFAULT_MODEL && rec.started && rec.spec.strategy.lead.model !== AGY_DEFAULT_MODEL) {
+      throw new LaunchError('An Antigravity session cannot go back to agy’s default model. Pick one of agy’s models.');
+    }
     const lead: ModelSlot = { model, ...(effort ? { effort } : {}) };
     rec.spec = { ...rec.spec, strategy: { ...rec.spec.strategy, lead } };
     this.emitDraft(rec, { type: 'model-changed', model, ...(effort ? { effort } : {}) });
     if (!rec.handle?.alive && !rec.launching) return;
-    // "Antigravity's default" is not a model agy can switch to: the session keeps its model until a new one.
+    // Not started yet (agy reported no session): a new session opens on agy's default; there is nothing to switch.
     if (providerOf(rec.spec) === 'antigravity' && model === AGY_DEFAULT_MODEL) return;
     // ACP agents switch the model of the live session (`session/set_model`); the next turn uses it.
     if (rec.handle?.alive && !rec.launching && rec.handle.setModel) {

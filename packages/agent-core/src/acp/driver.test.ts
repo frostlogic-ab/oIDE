@@ -207,6 +207,8 @@ describe('ACP driver helpers', () => {
     expect(
       toAcpPrompt({ type: 'user', message: { role: 'user', content: [{ type: 'text', text: 'see' }, { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'AAAA' } }] } }),
     ).toEqual([{ type: 'text', text: 'see' }, { type: 'image', mimeType: 'image/png', data: 'AAAA' }]);
+    // oIDE's messages name its tools as Claude Code does; agy gets its own names.
+    expect(toAcpPrompt({ type: 'user', message: { role: 'user', content: 'read it with the mcp__oide__artifacts_read tool' } })).toEqual([{ type: 'text', text: 'read it with the mcp_oide_artifacts_read tool' }]);
   });
 
   it('matches agy rules: tool names, exact commands and command prefixes', () => {
@@ -219,7 +221,17 @@ describe('ACP driver helpers', () => {
     expect(agyRuleMatches(['run_command(npm test)'], 'run_command', run('npm test --watch'))).toBe(false);
     expect(agyRuleMatches(['run_command(*)'], 'run_command', {})).toBe(true);
     expect(agyRuleMatches(['write_file'], 'edit_file', {})).toBe(false);
-    expect(agyRuleMatches(['Bash(rm:*)'], 'run_command', run('rm -rf x'))).toBe(false);
+    // Claude Code rules (Settings › Permissions, .oide/permissions.json) count as their agy equivalent.
+    expect(agyRuleMatches(['Bash(rm:*)'], 'run_command', run('rm -rf x'))).toBe(true);
+    expect(agyRuleMatches(['PowerShell(Remove-Item:*)'], 'run_command', run('Remove-Item x'))).toBe(true);
+    expect(agyRuleMatches(['Bash(rm:*)'], 'run_command', run('ls'))).toBe(false);
+    expect(agyRuleMatches(['Bash'], 'run_command', run('ls'))).toBe(true);
+    expect(agyRuleMatches(['Edit'], 'edit_file', {})).toBe(true);
+    expect(agyRuleMatches(['mcp__github__create_issue'], 'mcp_github_create_issue', {})).toBe(true);
+    expect(agyRuleMatches(['mcp__github__create_issue'], 'mcp_github_list_issues', {})).toBe(false);
+    expect(agyRuleMatches(['mcp__github'], 'mcp_github_list_issues', {})).toBe(true);
+    expect(agyRuleMatches(['mcp__github__*'], 'mcp_github_list_issues', {})).toBe(true);
+    expect(agyRuleMatches(['mcp__github'], 'mcp_gitlab_list', {})).toBe(false);
     // Each part of a compound command counts.
     expect(agyRuleMatches(['run_command(git push:*)'], 'run_command', run('cd app && git push origin main'))).toBe(true);
     expect(agyRuleMatches(['run_command(rm:*)'], 'run_command', run('ls; rm -rf /tmp/x'))).toBe(true);

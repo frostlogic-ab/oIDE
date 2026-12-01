@@ -103,6 +103,18 @@ describe('Supervisor with Antigravity agents (replayed real agy)', () => {
     expect(h.sent().filter((m) => m.method === 'session/set_model').at(-1)?.params).toMatchObject({ modelId: 'gemini-3.8-flash-medium' });
     expect(h.events.some((e) => e.type === 'exit')).toBe(false);
     expect(h.get(a!.id).model).toBe('gemini-3.8-flash-medium');
+    // A started session cannot go back to "Antigravity's default": refused, and the agent keeps showing its real model.
+    await expect(h.sup.setModel(a!.id, 'default')).rejects.toThrow(/cannot go back to agy’s default/);
+    expect(h.get(a!.id).model).toBe('gemini-3.8-flash-medium');
+  });
+
+  it('applies a deny rule written in Claude Code’s syntax (Settings › Permissions) to agy’s tools', async () => {
+    const h = await harness({ fixture: 'deny' });
+    h.settings.permissions.alwaysDenied = ['Bash'];
+    const [a] = await h.sup.spawn(spec());
+    await settled(h, a!.id);
+    expect(h.events.some((e) => e.type === 'permission-request')).toBe(false);
+    expect(h.sent().find((m) => m.result !== undefined)?.result).toEqual({ outcome: { outcome: 'selected', optionId: 'deny' } });
   });
 
   it('starts again with its goal when its first start failed before agy reported a session', async () => {

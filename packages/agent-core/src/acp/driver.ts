@@ -18,19 +18,52 @@ import { AcpTranslator, acpToolInput, acpToolName, agyModeId, oideModeOf } from 
 /** ACP prompt content blocks (text, and images: agy advertises `promptCapabilities.image`). */
 type AcpPromptBlock = { type: 'text'; text: string } | { type: 'image'; mimeType: string; data: string };
 
+/**
+ * oIDE's messages name its tools as the Claude Code CLI does (`mcp__oide__artifacts_read` in context chips,
+ * artifact messages, review feedback); agy names the same tools `mcp_oide_artifacts_read` (as agyContract does
+ * for the system prompt).
+ */
+function agyToolNames(text: string): string {
+  return text.replace(/mcp__oide__/g, 'mcp_oide_');
+}
+
 export function toAcpPrompt(msg: StreamJsonUserMessage): AcpPromptBlock[] {
   const c = msg.message.content;
-  if (typeof c === 'string') return [{ type: 'text', text: c }];
-  return c.map((b) => (b.type === 'text' ? { type: 'text' as const, text: b.text } : { type: 'image' as const, mimeType: b.source.media_type, data: b.source.data }));
+  if (typeof c === 'string') return [{ type: 'text', text: agyToolNames(c) }];
+  return c.map((b) => (b.type === 'text' ? { type: 'text' as const, text: agyToolNames(b.text) } : { type: 'image' as const, mimeType: b.source.media_type, data: b.source.data }));
 }
 
 /** Errors of a turn: the agent CLI's sign-in is missing, or the plan's quota ran out. */
 const AUTH = /authentication required|unauthenticated|not (?:signed|logged) in|please (?:sign|log) in|\b401\b/i;
 const RATE = /RESOURCE_EXHAUSTED|\b429\b|quota|rate.?limit|too many requests/i;
 
+/** Claude Code's tools whose bare-name rule means the same agy tool (agy 1.5.20 names, recorded). */
+const CLAUDE_TOOL_TO_AGY: Readonly<Record<string, string>> = { Read: 'read_file', Write: 'write_file', Edit: 'edit_file', MultiEdit: 'edit_file' };
+
+/**
+ * A rule written in Claude Code's syntax, as agy would name it: `Bash(git push:*)` / `PowerShell(…)` →
+ * `run_command(git push:*)`, `mcp__github__create_issue` → `mcp_github_create_issue`, `mcp__github` and
+ * `mcp__github__*` → every `mcp_github_` tool, `Edit` → `edit_file`. Settings › Permissions and
+ * `.oide/permissions.json` hold Claude Code rules (written before agy existed), so a deny rule there must
+ * not stop protecting the project when the agent runs on agy. Undefined for a rule that is already agy's.
+ */
+export function claudeRuleForAgy(rule: string): { rule: string } | { toolPrefix: string } | undefined {
+  const shell = /^(?:Bash|PowerShell)(\(.*\))?$/s.exec(rule);
+  if (shell) return { rule: `run_command${shell[1] ?? ''}` };
+  if (CLAUDE_TOOL_TO_AGY[rule]) return { rule: CLAUDE_TOOL_TO_AGY[rule] };
+  if (!rule.startsWith('mcp__')) return undefined;
+  const rest = rule.slice(5);
+  const i = rest.indexOf('__', 1);
+  if (i === -1) return rest ? { toolPrefix: `mcp_${rest}_` } : undefined;
+  const server = rest.slice(0, i);
+  const tool = rest.slice(i + 2);
+  return !tool || tool === '*' ? { toolPrefix: `mcp_${server}_` } : { rule: `mcp_${server}_${tool}` };
+}
+
 /**
  * True when one of `rules` covers an agy tool call: the bare tool name, its exact suggested rule
- * (`run_command(npm test)`), or a command prefix ending in `:*` (`run_command(git push:*)`).
+ * (`run_command(npm test)`), or a command prefix ending in `:*` (`run_command(git push:*)`). Rules in Claude
+ * Code's syntax count as their agy equivalent (`claudeRuleForAgy`); this is only used for deny rules.
  */
 export function agyRuleMatches(rules: readonly string[], toolName: string, input: unknown): boolean {
   const cmd = toolName === 'run_command' && input && typeof input === 'object' ? (input as { CommandLine?: unknown }).CommandLine : undefined;
@@ -39,7 +72,12 @@ export function agyRuleMatches(rules: readonly string[], toolName: string, input
   // Best effort, like Claude Code's own: `bash -c "…"` and similar wrappers are not looked into.
   const parts = command === undefined ? [] : [command, ...command.split(/&&?|\|\|?|;|\r?\n|\$\(|`|\(|\)/).map((p) => p.trim()).filter(Boolean)];
   for (const raw of rules) {
-    const rule = raw.trim();
+    const translated = claudeRuleForAgy(raw.trim());
+    if (translated && 'toolPrefix' in translated) {
+      if (toolName.startsWith(translated.toolPrefix)) return true;
+      continue;
+    }
+    const rule = translated?.rule ?? raw.trim();
     if (rule === toolName) return true;
     const m = /^([^()]+)\((.*)\)$/s.exec(rule);
     if (!m || m[1] !== toolName) continue;
@@ -102,6 +140,8 @@ class AcpAgentHandle implements AgentHandle {
   private ready = false;
   private session?: string;
   private initInfo?: { model: string; mode: PermissionMode; cliVersion?: string; slashCommands?: string[]; planName?: string };
+  /** agy's latest slash command list, also from before the session was ready. */
+  private slashCommands?: string[];
   /** Prompts waiting for the running turn to end (ACP runs one prompt at a time). */
   private readonly prompts: AcpPromptBlock[][] = [];
   private turnRunning = false;
@@ -138,6 +178,9 @@ class AcpAgentHandle implements AgentHandle {
     this.events = { [Symbol.asyncIterator]: () => ({ next: () => this.next() }) };
     this.translator = new AcpTranslator(opts.log);
     this.translator.onCommands = (names) => {
+      // Kept even before the session is ready: the translator reports each list once, so a list agy sends while
+      // the session starts (session/load) would otherwise never reach the init event.
+      this.slashCommands = names;
       if (!this.initInfo) return;
       this.initInfo.slashCommands = names;
       this.emitInit();
@@ -258,6 +301,13 @@ class AcpAgentHandle implements AgentHandle {
 
   private onNotification(method: string, params: unknown): void {
     if (method === 'session/update') {
+      if (!this.ready) {
+        // Before the session is ready no turn runs: what agy sends is the history it replays for session/load (the
+        // fallback when it cannot session/resume). The agent's transcript already holds it, so it is read (tool ids,
+        // slash commands) but not shown a second time.
+        this.translator.update(params);
+        return;
+      }
       // A late update for a tool call that already finished is not new work.
       const working = this.translator.isWork(params);
       if (working && this.idleForBackground()) {
@@ -354,10 +404,12 @@ class AcpAgentHandle implements AgentHandle {
         model: this.launch.modelId ?? cur.models?.currentModelId ?? this.opts.launch.model,
         mode: this.launch.bypass ? 'bypassPermissions' : (oideModeOf(this.launch.modeId ?? cur.modes?.currentModeId) ?? 'default'),
         ...(init.agentInfo?.version ? { cliVersion: init.agentInfo.version } : {}),
+        ...(this.slashCommands ? { slashCommands: this.slashCommands } : {}),
         ...(session.planName ? { planName: session.planName } : {}),
       };
-      // What a replayed session (session/load) left open, such as a command it was killed in, never holds a turn open.
-      this.emitAll(this.translator.closeTurn());
+      // What a replayed session (session/load) left open, such as a command it was killed in, never holds a turn
+      // open. Its text is history the transcript already has (see onNotification): dropped, not shown again.
+      this.translator.closeTurn();
       this.ready = true;
       this.emitInit();
       void this.pump();

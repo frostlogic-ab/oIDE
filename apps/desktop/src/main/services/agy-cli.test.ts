@@ -49,6 +49,37 @@ describe('AgyCliService', () => {
     expect(detect).toHaveBeenLastCalledWith('/test/agy');
   });
 
+  it('keeps the newest detection when an older one answers after it', async () => {
+    const st = settingsService({ cliPath: '/a/agy' });
+    const pending: Array<{ path: string | undefined; resolve: (i: CliInfo) => void }> = [];
+    const detect = vi.fn((p?: string) => new Promise<CliInfo>((resolve) => pending.push({ path: p, resolve })));
+    const emit = vi.fn();
+    const svc = new AgyCliService({ settings: st.svc, emit, detect });
+    const first = svc.ensure();
+    st.set({ cliPath: '/b/agy' });
+    await vi.waitFor(() => expect(pending).toHaveLength(2));
+    pending[1]!.resolve(found('/b/agy'));
+    // The old path's slow answer (agy models) comes in last: it neither replaces nor is announced.
+    pending[0]!.resolve(found('/a/agy'));
+    expect((await first).path).toBe('/b/agy');
+    expect(svc.current().path).toBe('/b/agy');
+    expect(emit).toHaveBeenCalledTimes(1);
+    expect(emit).toHaveBeenLastCalledWith('providers.cliChanged', expect.objectContaining({ path: '/b/agy' }));
+  });
+
+  it('counts a detection that lists agy’s models as signed in (after Sign in, Check again clears "not signed in")', async () => {
+    const st = settingsService();
+    let models: CliInfo['models'];
+    const svc = new AgyCliService({ settings: st.svc, emit: vi.fn(), detect: async () => ({ ...found(), ...(models ? { models } : {}) }) });
+    await svc.ensure();
+    svc.noteSignedIn('no');
+    await svc.detect();
+    expect(svc.current().signedIn).toBe('no');
+    models = [{ id: 'gemini-3.8-flash-low', label: 'Gemini 3.8 Flash (Low)' }];
+    await svc.detect();
+    expect(svc.current().signedIn).toBe('yes');
+  });
+
   it('keeps the plan and a used-up quota learned from agents, across a re-detect, until a turn goes through', async () => {
     const st = settingsService();
     const emit = vi.fn();

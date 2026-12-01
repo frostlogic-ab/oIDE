@@ -1070,10 +1070,12 @@ export function acpServers(servers: Record<string, McpServerEntry>, env: Record<
     // (`mcp_oide_x_read` = oIDE's `x_read`), which oIDE answers without a prompt. Such names are left out.
     // `-` too, in case agy maps it to `_` in tool names (not recorded).
     if (name !== 'oide' && /^oide[_-]/i.test(name)) continue;
-    if ('command' in s) out.push({ name, command: s.command, args: (s.args ?? []).map(fill), env: pairs(s.env) });
+    // Every field the Claude Code CLI expands in an --mcp-config file (command, args, env, url, headers) is filled
+    // in: agy gets these values as they are, so a `${VAR}` left in a url or command would reach it literally.
+    if ('command' in s) out.push({ name, command: fill(s.command), args: (s.args ?? []).map(fill), env: pairs(s.env) });
     // agy speaks Streamable HTTP only (its docs: the legacy HTTP+SSE transport is not supported).
     else if (s.type === 'sse') continue;
-    else out.push({ type: 'http', name, url: s.url, headers: pairs(s.headers) });
+    else out.push({ type: 'http', name, url: fill(s.url), headers: pairs(s.headers) });
   }
   return out;
 }

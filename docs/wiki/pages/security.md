@@ -309,11 +309,13 @@ in the app's document and never reach IPC directly.
   `.oide/` and `.claude/` cannot be enforced; in a worktree every change is reviewed before it merges.
   `.agents/` and `.gemini/` count as protected paths for oIDE's own "Always" answers (`pathMayBeProtected`).
 - Their env is the shared allow-list plus Google's own sign-in variables (`GEMINI_API_KEY`, ADC: `AGY_ENV_ALLOW_LIST`)
-  and `OIDE_AGENT_ID`; `CLAUDE_*` and `ANTHROPIC_*` never reach agy, not even from extension env.
+  and `OIDE_AGENT_ID`; `CLAUDE_*` and `ANTHROPIC_*` never reach agy. Extension env and MCP secrets do not reach
+  its env either: they reach agy only filled into its MCP servers over stdin (`acpServers`).
 - Settings › Antigravity › CLI path and Extra flags need the same native confirmation as Claude Code's (SEC-07,
   SEC-29); `filterAgyFlags` drops oIDE's own flags (`--dangerously-skip-permissions`, `--app-data-dir`,
   `--add-dir`, `--ide-mcp-port`, …) in any spelling, and bare words; a separate value only after agy's value flags.
-- Deny rules are checked before oIDE's auto-allowed tools, but only for calls agy asks about: in Auto and Bypass
+- Deny rules are checked before oIDE's auto-allowed tools, and Claude Code-syntax deny rules (`Bash(rm:*)`) count as
+  their agy equivalent (`run_command(rm:*)`), but only for calls agy asks about: in Auto and Bypass
   agy runs some calls without asking, so the launch warns when deny rules or switched-off tools exist. MCP
   servers named `oide_*` are not passed to agy (their tools would look like oIDE's own, which are auto-allowed).
 - Sign-in is a terminal running the user's `agy`; oIDE never calls ACP `authenticate`, never reads the keyring

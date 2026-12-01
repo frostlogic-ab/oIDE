@@ -48,6 +48,14 @@ describe('registerAgent for ACP agents', () => {
   it('acpServers fills placeholders from the env and keeps unknown ones empty', () => {
     expect(acpServers({ s: { command: 'x', args: ['${A}', '${B:-dflt}', '${C}'] } }, { A: 'a' })).toEqual([{ name: 's', command: 'x', args: ['a', 'dflt', ''], env: [] }]);
   });
+
+  it('acpServers fills placeholders in urls and commands too, as the Claude Code CLI expands them', () => {
+    const out = acpServers({ h: { type: 'http', url: 'https://${HOST:-api.example.invalid}/mcp?k=${KEY}' }, s: { command: '${BIN}/server' } }, { KEY: 'k1', BIN: '/opt/x' });
+    expect(out).toEqual([
+      { type: 'http', name: 'h', url: 'https://api.example.invalid/mcp?k=k1', headers: [] },
+      { name: 's', command: '/opt/x/server', args: [], env: [] },
+    ]);
+  });
 });
 
 describe('requestPermission (ACP session/request_permission)', () => {

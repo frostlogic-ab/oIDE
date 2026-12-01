@@ -42,7 +42,7 @@ import {
   WORK_IN_OPTIONS,
   applyVersions,
   availableAgyModes,
-  defaultModeFor,
+  startModeFor,
   availableEfforts,
   availableModes,
   availableStrategies,
@@ -188,7 +188,7 @@ export default function SpawnScreen() {
       const next = initialForm({ settings, projects, scope, params, cli, agy, projectDefaults: pd });
       return {
         ...f,
-        ...(modeTouched.current ? {} : { mode: defaultModeFor(f.provider, settings, pd) }),
+        ...(modeTouched.current ? {} : { mode: startModeFor(f.provider, settings, cli, pd) }),
         ...(strategyTouched.current ? {} : { kind: next.kind, slots: next.slots, customPicked: false }),
       };
     });
@@ -269,11 +269,12 @@ export default function SpawnScreen() {
   /** Switch the agent CLI: its own default mode (unless picked), never the project folder for Antigravity. */
   const setProvider = (provider: AgentProvider) => {
     if (provider === form.provider) return;
-    const mode = modeTouched.current ? form.mode : defaultModeFor(provider, settings, projectDefaults?.projectId === form.projectId ? projectDefaults : undefined);
+    const pd = projectDefaults?.projectId === form.projectId ? projectDefaults : undefined;
     const nextModes = provider === 'antigravity' ? availableAgyModes(agyAllowBypass) : availableModes(cli, allowBypass);
     update({
       provider,
-      mode: nextModes.includes(mode) ? mode : 'auto',
+      // A mode the user picked carries over when the other CLI offers it; else that CLI's own start mode.
+      mode: modeTouched.current && nextModes.includes(form.mode) ? form.mode : startModeFor(provider, settings, cli, pd),
       ...(provider === 'antigravity' && form.workIn === 'project-folder' ? { workIn: 'worktree-from-main' as const } : {}),
     });
   };

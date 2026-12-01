@@ -181,12 +181,14 @@ export function buildAntigravityLaunch(spec: AgentSpec, ctx: LaunchContext & { a
   }
 
   // Env: the shared allow-list plus Google's own sign-in alternatives (API key, ADC), never logged.
-  // CLAUDE_CONFIG_DIR and Anthropic variables are never passed to agy.
+  // CLAUDE_CONFIG_DIR and Anthropic variables are never passed to agy. `ctx.extraEnv` (this agent's oIDE MCP
+  // secret, header values, extension secrets) is not passed either: the Claude Code CLI needs it to expand its
+  // mcp.json placeholders, but agy gets its servers over stdin with those values already filled in
+  // (`acpServers`), so putting them in its env would only hand them to every command agy runs.
   const env = allowListEnv(ctx.baseEnv ?? process.env);
   delete env.CLAUDE_CONFIG_DIR;
   const source = ctx.baseEnv ?? process.env;
   for (const k of AGY_ENV_ALLOW_LIST) if (source[k] !== undefined) env[k] = source[k]!;
-  for (const [k, v] of Object.entries(ctx.extraEnv ?? {})) if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(k) && !/^(CLAUDE_|ANTHROPIC_)/i.test(k)) env[k] = v;
   env.OIDE_AGENT_ID = ctx.agentId;
   // SEC-01: agy's own spawns never pick a program from the worktree.
   if ((ctx.platform ?? process.platform) === 'win32') env.NoDefaultCurrentDirectoryInExePath = '1';
