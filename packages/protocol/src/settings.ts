@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { AgentProvider, Effort, Id, ModelStrategy, PermissionMode } from './agent.js';
 import { UpdateChannel } from './updates.js';
 import { AccountsSettings } from './accounts.js';
+import { ArtifactHost } from './artifacts.js';
 
 export const Technique = z.object({
   id: Id,
@@ -242,6 +243,14 @@ export const Settings = z.object({
       npmVersions: z.boolean().default(true),
     })
     .default({ npmVersions: true }),
+  /**
+   * Artifact previews (ADR 0032). `allowedHosts`: web hosts every artifact preview may load assets
+   * from (fonts, images, scripts, styles), added with "Always allow" in a preview's "Allow this site?"
+   * bar and removed in Settings › Privacy. Any other host stays blocked until the user allows it.
+   */
+  artifacts: z
+    .object({ allowedHosts: z.array(ArtifactHost).max(500).default([]) })
+    .default({ allowedHosts: [] }),
   /** Settings › Updates (M7). Defaulted as a whole so settings saved before M7 still parse. */
   updates: z
     .object({

@@ -106,6 +106,12 @@ export function trackArtifactAgentMessage(kind: ArtifactKind, feedback: number, 
   send({ type: 'event', name: 'artifact_agent_message', props: { kind, feedback: Math.max(0, Math.min(10_000, Math.round(feedback))), has_text: hasText } });
 }
 
+/** An answer to an artifact preview's "Allow this site?" bar (ADR 0032). Never the host. */
+export function trackArtifactHostAnswered(decision: 'once' | 'always' | 'deny'): void {
+  if (!usageOn()) return;
+  send({ type: 'event', name: 'artifact_host_answered', props: { decision } });
+}
+
 /** A Markdown or SVG tab in Files switched between its preview and editing beside it. Never the file. */
 export function trackMarkdownView(view: 'preview' | 'edit', via: 'button' | 'shortcut', file: 'markdown' | 'svg' = 'markdown'): void {
   if (!usageOn()) return;

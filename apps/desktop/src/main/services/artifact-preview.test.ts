@@ -5,7 +5,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import type { ArtifactMeta } from '@oide/protocol';
 import type { ArtifactStore } from '@oide/store';
 import { ARTIFACT_CSP } from './core.js';
-import { PICKER_PATH, PICKER_SOURCE, previewUrlOf, reactPreviewPage, resolveArtifactRequest, REACT_RUNTIME_PATH, withPicker } from './artifact-preview.js';
+import { artifactIdOfUrl, NET_PATH, NET_SOURCE, PICKER_PATH, PICKER_SOURCE, previewUrlOf, reactPreviewPage, resolveArtifactRequest, REACT_RUNTIME_PATH, withNetReporter, withPicker } from './artifact-preview.js';
 
 const root = mkdtempSync(join(tmpdir(), 'oide-preview-'));
 const reactDir = join(root, 'react');
@@ -45,10 +45,49 @@ describe('React design preview page', () => {
     expect(block).not.toBeNull();
     expect(block[1]).not.toMatch(/[<\u2028]/);
     expect(JSON.parse(block[1]!)).toBe(SOURCE);
-    // Exactly the three script tags main writes: the data block, the runtime and the picker.
-    expect(page.match(/<script/g)).toHaveLength(3);
+    // Exactly the four script tags main writes: the network reporter (first, in <head>), the data
+    // block, the runtime and the picker.
+    expect(page.match(/<script/g)).toHaveLength(4);
+    expect(page.indexOf(`<script src="/${NET_PATH}"></script>`)).toBeLessThan(page.indexOf('</head>'));
     expect(page).toContain(`<script src="/${REACT_RUNTIME_PATH}"></script>`);
     expect(page).toContain(`<script src="/${PICKER_PATH}"></script>`);
+  });
+});
+
+describe('network reporter (ADR 0032)', () => {
+  const TAG = `<script src="/${NET_PATH}"></script>`;
+  it('goes first: after <head>, else after the doctype (no quirks mode), else at the start', () => {
+    expect(withNetReporter('<!doctype html><html><HEAD lang="x"><link href="https://a.example/x.css"></head></html>')).toBe(
+      `<!doctype html><html><HEAD lang="x">${TAG}<link href="https://a.example/x.css"></head></html>`,
+    );
+    expect(withNetReporter('<header>x</header>')).toBe(`${TAG}<header>x</header>`);
+    expect(withNetReporter('  <!-- hi -->\n<!DOCTYPE html>\n<p>x</p>')).toBe(`  <!-- hi -->\n<!DOCTYPE html>${TAG}\n<p>x</p>`);
+    expect(withNetReporter('<p>x</p>')).toBe(`${TAG}<p>x</p>`);
+    expect(withNetReporter('<!-- a --><!-- b --><!doctype html><p>x</p>')).toBe(`<!-- a --><!-- b --><!doctype html>${TAG}<p>x</p>`);
+    expect(withNetReporter('<!-- open <!doctype html>')).toBe(`${TAG}<!-- open <!doctype html>`);
+    expect(withNetReporter('<p>x</p><!doctype html>')).toBe(`${TAG}<p>x</p><!doctype html>`);
+  });
+
+  it('stays fast on many comments before a missing doctype (no regex backtracking)', () => {
+    const html = `<!--${'--><!--'.repeat(50_000)}`;
+    const t = performance.now();
+    expect(withNetReporter(html).startsWith(TAG)).toBe(true);
+    expect(performance.now() - t).toBeLessThan(1000);
+  });
+
+  it('is served for an artifact that exists, and only reports grantable https hosts to the parent', async () => {
+    const js = await resolveArtifactRequest(store, `oide-artifact://h1/${NET_PATH}`, runtime);
+    expect(js && 'body' in js && js.body).toBe(NET_SOURCE);
+    expect(await resolveArtifactRequest(store, `oide-artifact://nope/${NET_PATH}`, runtime)).toBeNull();
+    expect(NET_SOURCE).toContain("u.protocol !== 'https:' || u.port");
+    expect(NET_SOURCE).not.toMatch(/frame-src|worker-src/);
+    expect(NET_SOURCE).not.toMatch(/fetch\(|XMLHttpRequest|sendBeacon/);
+  });
+
+  it('reads the artifact id of a preview URL', () => {
+    expect(artifactIdOfUrl('oide-artifact://abc/index.html')).toBe('abc');
+    expect(artifactIdOfUrl('https://abc/index.html')).toBeUndefined();
+    expect(artifactIdOfUrl('not a url')).toBeUndefined();
   });
 });
 
@@ -67,7 +106,7 @@ describe('point-and-comment picker', () => {
     expect(js?.mime).toMatch(/javascript/);
     expect(await resolveArtifactRequest(store, `oide-artifact://nope/${PICKER_PATH}`, runtime)).toBeNull();
     const page = await resolveArtifactRequest(store, 'oide-artifact://h1/index.html', runtime);
-    expect(page && 'body' in page && page.body).toBe(`<p>x</p>
+    expect(page && 'body' in page && page.body).toBe(`<script src="/${NET_PATH}"></script><p>x</p>
 <script src="/${PICKER_PATH}"></script>
 `);
     // Not a page: served as the file, untouched.

@@ -765,6 +765,12 @@ export const TELEMETRY_EVENTS = {
     question: 'How long does main take to snapshot a design for its Artifacts card (once per version), and how often does the snapshot fail or time out?',
     props: z.object({ outcome: z.enum(['ok', 'failed', 'timeout']), duration_ms: Ms, react: z.boolean() }),
   }),
+  artifact_host_answered: def({
+    from: 'renderer',
+    question:
+      'Do artifact previews need web assets (fonts, images, scripts from other sites), and when oIDE asks, do people allow a site once, always, or deny it?',
+    props: z.object({ decision: z.enum(['once', 'always', 'deny']) }),
+  }),
   board_changed: def({
     from: 'main',
     question:

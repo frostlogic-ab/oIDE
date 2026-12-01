@@ -64,7 +64,7 @@ Server environment: `OIDE_WEB_HOST` (default `127.0.0.1`), `OIDE_WEB_PORT` (8317
   48 MB cap), `/_oide/events` (SSE: a `hello` with the server instance, then `{ event, payload }`
   messages, 20 s heartbeats; a stream more than 32 MB behind is dropped), `/_frame/<key>/artifact/…`,
   `/_frame/<key>/ext/…` (`<key>`: a random per-run frame key, so other sites cannot embed frame files;
-  frame responses have no CORP header because a sandboxed frame's own files are cross-origin to it), `/__oide/picker.js`, `/__oide/react-runtime.js`, `/_oide/health`, static files.
+  frame responses have no CORP header because a sandboxed frame's own files are cross-origin to it; artifact frames carry that artifact's CSP, `artifactCsp` from `ArtifactNetwork`, with the sites the user allowed, ADR 0032), `/__oide/net.js`, `/__oide/picker.js`, `/__oide/react-runtime.js`, `/_oide/health`, static files.
   Only `artifacts.previewUrl` and `extensions.uiUrl` outputs are rewritten (`oide-artifact://x` →
   `/_frame/<key>/artifact/x`).
 - `server/dialogs.ts` (`WebDialogBroker`): `web.dialog` to every tab, first valid `web.dialogAnswer`

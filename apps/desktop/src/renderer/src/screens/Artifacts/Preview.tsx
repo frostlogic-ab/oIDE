@@ -1,20 +1,22 @@
 /**
  * Artifact previews:
  * - design: sandboxed <iframe> on `artifacts.previewUrl` (oide-artifact:// served by main with a
- *   no-network CSP; HTML as is, React through main's generated page and the bundled offline
+ *   CSP that allows no network but the sites the user allowed, ADR 0032: the full-size frame asks
+ *   "Allow this site?" when the page is blocked from one, see HostPrompt.tsx; HTML as is, React through main's generated page and the bundled offline
  *   runtime). `sandbox="allow-scripts"` without `allow-same-origin` keeps it an opaque origin. When
  *   main has no preview URL (dev:web mock, or a past version) HTML goes in via `srcdoc` with an
  *   empty sandbox (no scripts at all); React source never does, a short notice shows instead.
  * - doc: Markdown rendered with `marked`, sanitised with DOMPurify.
  * - whiteboard: read-only SVG render of the Excalidraw JSON (v1; no embedded Excalidraw editor).
  */
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type Ref } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Ref } from 'react';
 import { looksLikeReact, type ArtifactKind } from '@oide/protocol';
 import { cn } from '@oide/ui';
 import { invokeOr, ipcErrorMessage, oide } from '../../lib/bridge';
 import { renderMarkdown } from '../../lib/markdown';
 import { toast } from '../../stores/ui';
 import { BoardMini } from './Board/BoardMini';
+import { HostPromptBar, useHostPrompts } from './HostPrompt';
 import { WhiteboardSvg } from './Whiteboard';
 
 export function MarkdownView({ source, className, viewRef, onClickCapture }: { source: string; className?: string; viewRef?: Ref<HTMLDivElement>; onClickCapture?: (e: React.MouseEvent<HTMLDivElement>) => void }) {
@@ -117,6 +119,18 @@ export function DesignFrame({ artifactId, title, html, forceInline, scaled, vers
   const source: DesignSource = react ? 'react' : inline ? 'inline' : url ? 'url' : 'loading';
   useEffect(() => onSource?.(source), [source, onSource]);
 
+  // The full-size preview asks before the page loads from a site (thumbnails show what is allowed).
+  const own = useRef<HTMLIFrameElement | null>(null);
+  const setFrame = useCallback(
+    (el: HTMLIFrameElement | null) => {
+      own.current = el;
+      if (typeof frameRef === 'function') frameRef(el);
+      else if (frameRef) (frameRef as React.MutableRefObject<HTMLIFrameElement | null>).current = el;
+    },
+    [frameRef],
+  );
+  const hosts = useHostPrompts(artifactId, own, !scaled && source === 'url');
+
   return (
     <div ref={ref} className={cn('relative overflow-hidden', className)}>
       {inline && fallback !== undefined ? (
@@ -124,10 +138,11 @@ export function DesignFrame({ artifactId, title, html, forceInline, scaled, vers
       ) : react ? (
         <ReactNotice text={forceInline ? 'Only the saved version of a React design can be previewed. Save your changes, or use Compare to see older versions.' : 'React designs preview in the desktop app.'} scaled={scaled} />
       ) : inline ? (
-        <iframe ref={frameRef} {...common} sandbox="" srcDoc={html} />
+        <iframe ref={setFrame} {...common} sandbox="" srcDoc={html} />
       ) : url ? (
-        <iframe ref={frameRef} key={`${url}#${version ?? 0}`} {...common} sandbox="allow-scripts" src={url} />
+        <iframe ref={setFrame} key={`${url}#${version ?? 0}#${hosts.reloads}`} {...common} sandbox="allow-scripts" src={url} />
       ) : null}
+      {!scaled && source === 'url' && <HostPromptBar prompts={hosts} />}
     </div>
   );
 }

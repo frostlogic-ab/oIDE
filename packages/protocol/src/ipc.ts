@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { AgentProvider, AgentSpec, AgentStatus, AgentSummary, Effort, GitRef, Id, MessageAttachments, ModelSlot, PermissionAnswer, PermissionMode, UserMessage } from './agent.js';
-import { ArtifactFile, ArtifactFileContent, ArtifactKind, ArtifactMeta, ArtifactPath, ArtifactRepoState, ArtifactUse, ArtifactVersion, ARTIFACT_LIMITS, IMPORT_NEEDS_CONTENT } from './artifacts.js';
+import { ArtifactFile, ArtifactFileContent, ArtifactHost, ArtifactHostScope, ArtifactKind, ArtifactMeta, ArtifactPath, ArtifactRepoState, ArtifactUse, ArtifactVersion, ARTIFACT_LIMITS, IMPORT_NEEDS_CONTENT } from './artifacts.js';
 import { BoardOps, KanbanBoard } from './board.js';
 import { AgentEvent } from './events.js';
 import { CustomServer, ExtensionSettingField, ExtensionSettingValue, ExtensionUpdate, InstalledExtension, MarketplaceEntry } from './extensions.js';
@@ -595,6 +595,14 @@ export const Commands = {
     }),
   ),
   'artifacts.previewUrl': cmd(z.object({ id: Id }), z.object({ url: z.string() })),
+  /**
+   * The user answered a preview's "Allow this site?" bar (ADR 0032): let the artifact load assets
+   * from `host`, for this view (`once`, until `artifacts.forgetOnceHosts`) or for every artifact from
+   * now on (`always`, kept in `settings.artifacts.allowedHosts`). Reload the frame afterwards.
+   */
+  'artifacts.allowHost': cmd(z.object({ id: Id, host: ArtifactHost, scope: ArtifactHostScope }), Ok),
+  /** The view closed: drop the artifact's `once` grants. */
+  'artifacts.forgetOnceHosts': cmd(z.object({ id: Id }), Ok),
   /**
    * What an Artifacts grid card (and the Wall's Artifacts aside) shows, without running the design or
    * reading a big file: a design is a JPEG snapshot that main renders once per version in a hidden,

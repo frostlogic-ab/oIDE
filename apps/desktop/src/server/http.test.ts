@@ -4,7 +4,8 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { IPC_EVENT_CHANNEL } from '@oide/protocol';
+import { IPC_EVENT_CHANNEL, type ArtifactMeta } from '@oide/protocol';
+import type { ArtifactStore } from '@oide/store';
 import { IpcRouter } from '../main/ipc/router.js';
 import { appCsp, createWebServer, frameCsp, isSameOrigin, webFrameUrl, webIndexHtml, webOutput, type WebServer } from './http.js';
 
@@ -24,14 +25,17 @@ function makeRouter(): IpcRouter {
   return router;
 }
 
-async function start(extra: { allowedHosts?: string[] | null } = {}): Promise<void> {
+async function start(extra: { allowedHosts?: string[] | null; artifacts?: () => ArtifactStore; artifactCsp?: (id: string) => string } = {}): Promise<void> {
   web = createWebServer({
     router: makeRouter(),
     rendererDir: join(dir, 'renderer'),
     runtimeFile: join(dir, 'missing-runtime.js'),
-    artifacts: () => {
-      throw new Error('artifacts not used');
-    },
+    artifacts:
+      extra.artifacts ??
+      (() => {
+        throw new Error('artifacts not used');
+      }),
+    ...(extra.artifactCsp ? { artifactCsp: extra.artifactCsp } : {}),
     extensionUi: () => undefined,
     openDialogs: () => [],
     platform: 'linux',
@@ -198,6 +202,29 @@ describe('web server: static files', () => {
     }
     // With the key, the extension resolver is asked (and finds nothing here).
     expect((await fetch(`${base}/_frame/FK/ext/e/p.html`)).status).toBe(404);
+  });
+
+  it("serves an artifact page with that artifact's CSP (the hosts the user allowed, ADR 0032) and the network reporter", async () => {
+    const art = join(dir, 'art');
+    mkdirSync(art);
+    writeFileSync(join(art, 'index.html'), '<html><head></head><body>hi</body></html>');
+    const meta: ArtifactMeta = { id: 'abc', slug: 'abc', title: 'abc', kind: 'design', location: 'app-data', version: 1, entry: 'index.html', createdAt: 1, updatedAt: 1 };
+    const store = { metaOf: () => meta, dirOf: () => art } as unknown as ArtifactStore;
+    const asked: string[] = [];
+    const artifactCsp = (id: string) => {
+      asked.push(id);
+      return "default-src 'none'; img-src https://img.example.com";
+    };
+    await start({ artifacts: () => store, artifactCsp });
+    const res = await fetch(`${base}/_frame/FK/artifact/abc/index.html`);
+    expect(res.status).toBe(200);
+    expect(asked).toEqual(['abc']);
+    expect(res.headers.get('content-security-policy')).toContain('img-src https://img.example.com');
+    expect(res.headers.get('content-security-policy')).toMatch(/^sandbox allow-scripts; /);
+    expect(await res.text()).toContain('<head><script src="/__oide/net.js"></script>');
+    const js = await fetch(`${base}/__oide/net.js`);
+    expect(js.status).toBe(200);
+    expect(await js.text()).toContain('oide-blocked-host');
   });
 
   it('serves hashed assets with an immutable cache header and the right type', async () => {
