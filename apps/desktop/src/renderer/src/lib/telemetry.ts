@@ -231,6 +231,12 @@ export function trackTipClosed(tip: TipId, how: 'dismissed' | 'acted' | 'gone'):
   send({ type: 'event', name: 'tip_closed', props: { tip, how } });
 }
 
+/** Settings › Appearance › Show tips again: how many known tips had been seen, nothing else. */
+export function trackTipsReset(seen: number): void {
+  if (!usageOn()) return;
+  send({ type: 'event', name: 'tips_reset', props: { seen } });
+}
+
 // ----------------------------------------------------------------------------- vitals
 
 interface Visit {

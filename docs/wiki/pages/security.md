@@ -407,6 +407,33 @@ oIDE runs the commands in a project's `.oide/checks.json` in an agent's worktree
   agent's own changes can run when the checks do. That is what a check measures, and the diff is what
   the person reviews; the command line itself cannot be changed by the agent.
 
+## Auto-merge through the forge
+
+[ADR 0038](../../adr/0038-landing-policy.md#auto-merge-through-the-forge). The riskiest switch of
+Autopilot: a merge is not reversible in practice. What keeps it safe:
+
+- oIDE never merges a pull request: it only runs `gh pr merge --auto` (the user's own gh, ADR 0006), so
+  GitHub merges when the branch's own required checks and reviews pass. `test/security/auto-merge-local.test.ts`
+  checks that gh's `pr merge` is only ever called with `--auto` or `--disable-auto`.
+- Off by default, per project, in local settings only (`agents.landing.autoMerge[projectId]`). Nothing in
+  a repository can turn it on: `.oide/config.json` (`ProjectConfig`) has no such field,
+  `settings.forProject` never reads it from the repo, and board files are not settings.
+- Turning it on needs a trusted project and, the first time per project, a native confirmation in main
+  that says when oIDE asks and that GitHub merges (`automerge-confirmed:<projectId>` in `ui_state`,
+  written by main only). "Merge even without required checks" asks every time it goes on. A refused
+  dialog or an untrusted or unknown project fails `settings.update` with `forbidden`.
+- Every condition is required, and one that cannot be checked counts as "do not ask": a gh too old to
+  report `autoMergeRequest`, a head commit not in the worktree, base branch rules that cannot be read
+  (unless the second switch is on), a paths check that fails (counts as needing a person).
+- Never for untrusted projects, never offline, never for a PR oIDE did not open, a draft, unverified
+  work or work that touches a path that always needs a person. The request is pinned to the checked head
+  (`--match-head-commit`). A new unverified head, or one that can no longer be checked, turns an
+  auto-merge oIDE asked for off again (fail closed; the project backoff never holds a turn-off back).
+  gh errors are toasted once per head; new requests back off per project. The agent working again turns
+  it off at once, and removing a project's trust (or the project) turns off every request oIDE made there, by PR URL from
+  a neutral folder (never inside the untrusted checkout); offline, a warning names each PR left on.
+- The first-time confirmation is recorded only after the settings patch was saved.
+
 ## Verification gate
 
 [ADR 0036](../../adr/0036-verification-gate.md), [verification](verification.md#the-verification-gate). The

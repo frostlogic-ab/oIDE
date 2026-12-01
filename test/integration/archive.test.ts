@@ -126,8 +126,12 @@ describe('archived agents (main services, fake-claude)', () => {
     expect((await h.call('agents.listArchived', { query: 'COUNT' })).items.map((x) => x.id)).toEqual([a!.id]);
     expect((await h.call('agents.listArchived', { query: 'nothing like it' })).total).toBe(0);
 
+    // Flow (Usage › Flow): archived by hand is closed; back on the Wall it is open again.
+    const flowKinds = () => h.services.store.flow.forAgent(a!.id).map((e) => e.kind);
+    expect(flowKinds()).toEqual(['started', 'archived']);
     const back = await h.call('agents.unarchive', { agentId: a!.id });
     expect(back.resumeBlocked).toBeUndefined();
+    expect(flowKinds()).toEqual(['started']);
     await h.call('agents.send', { agentId: a!.id, message: { kind: 'text', text: 'where were we?' } });
     await waitFor(async () => (await agent(h, a!.id))?.lastMessage === `Resumed session ${idle.sessionId}.`, 'resumed after unarchive');
     const launches = readFileSync(record, 'utf8').trim().split(/\r?\n/).map((l) => JSON.parse(l) as { argv?: string[] }).filter((l) => l.argv);
