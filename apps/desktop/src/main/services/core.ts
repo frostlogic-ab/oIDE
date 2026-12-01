@@ -23,6 +23,7 @@ import { GitService, parcelWatch, type WatchFn } from './git.js';
 import { bundledInitializationOptions, bundledServerScript } from '@oide/language-servers';
 import { ArtifactNetwork } from './artifact-network.js';
 import { ArtifactThumbnails } from './artifact-thumbnails.js';
+import { PageCaptureService } from './page-capture.js';
 import { NpmRegistryService } from './npm-registry.js';
 import { OpenFiles } from './open-files.js';
 import type { Platform } from './platform.js';
@@ -70,6 +71,8 @@ export interface Services {
   verification: VerificationService;
   /** Artifacts grid thumbnails: cached design snapshots, doc excerpts (artifact-thumbnails.ts). */
   thumbnails: ArtifactThumbnails;
+  /** Screenshots of the agent's dev server as evidence on its review (`capture_page`, ADR 0037); desktop only. */
+  capture: PageCaptureService;
   /** Web hosts artifact previews may load assets from: CSP per artifact, proxy bypass (ADR 0032). */
   artifactNetwork: ArtifactNetwork;
   /** Worktree folders waiting to be removed, retried in the background (reliability/cleanup-queue.ts). */
@@ -301,6 +304,14 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     agentTitle: (agentId) => late.agents?.supervisor.get(agentId)?.title,
     onBoardChange: (ops) => ctx.telemetry?.service.track('board_changed', { by: 'agent', area: boardOpsArea(ops), ops: countBucket(ops.length) }),
   });
+  // Screenshots of the agent's running app (ADR 0037). No renderer in web mode: capture_page is not offered there.
+  const capture = new PageCaptureService({
+    appDataDir: ctx.userDataDir,
+    ...(platform.capturePage ? { render: platform.capturePage } : {}),
+    // The outcome only: never the URL, the caption or the image.
+    track: (outcome) => void ctx.telemetry?.service.track('page_captured', { outcome }),
+    log: ctx.log,
+  });
   const mcp = new OideMcpServer({
     appDataDir: ctx.userDataDir,
     artifacts: agentArtifacts,
@@ -318,6 +329,15 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       diff: (c) => (late.reviewer ? late.reviewer.diff(c.agentId) : Promise.reject(new Error('oIDE is still starting. Try again in a moment.'))),
       submitVerdict: (c, input) => (late.reviewer ? late.reviewer.submitVerdict(c.agentId, input) : Promise.reject(new Error('oIDE is still starting. Try again in a moment.'))),
     },
+    ...(capture.available
+      ? {
+          capture: {
+            capture: (c, input, signal) => capture.capture(c.agentId, input, signal),
+            checkEvidence: (c, evidence) => capture.checkEvidence(c.agentId, evidence),
+            refused: () => capture.refused(),
+          },
+        }
+      : {}),
     onArtifactUse: (u) => ctx.emit('artifacts.changed', u.artifactId && u.artifactId !== '*' ? { id: u.artifactId, change: 'used' } : {}),
     log: (m, d) => ctx.log.debug('[mcp]', m, d ?? ''),
     // SEC-11: secret-bearing custom stdio servers start through the launcher (needs an absolute node).
@@ -567,6 +587,13 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   });
   late.starter = agentStarter;
   agents.canStartAgents = (id) => agentStarter.canStart(id);
+  agents.capturePages = () => capture.available;
+  // At most EVIDENCE_LIMITS.perTurn captures per agent turn: the count starts again when a turn ends.
+  agents.supervisor.on('event', (e) => {
+    if (e.type === 'result' && !e.parentToolUseId) capture.endTurn(e.agentId);
+  });
+  agents.supervisor.on('removed', (id) => capture.forget(id));
+  agents.supervisor.on('archived', (s) => capture.forget(s.id));
   const retrieval = new ArtifactRetrievalService({
     artifacts,
     stagingRoot: join(ctx.userDataDir, 'artifact-staging'),
@@ -634,6 +661,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       return undefined;
     },
     reviewerModel: () => settings.get().agents.verification.reviewerModel,
+    // The builder's screenshots (ADR 0037), as images on the reviewer's first message.
+    evidence: (builderId, evidence, limits) => capture.attachments(builderId, evidence, limits),
     notify: (level, message, agentId) => ctx.emit('notify', { level, message, ...(agentId ? { agentId } : {}) }),
     track: (name, props) => void ctx.telemetry?.service.track(name, props),
     log: ctx.log,
@@ -844,6 +873,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     reviewer,
     verification,
     thumbnails,
+    capture,
     artifactNetwork,
     humanPaths,
     cleanup: cleanupScheduler,

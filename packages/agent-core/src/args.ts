@@ -58,6 +58,8 @@ export interface LaunchContext {
    * knows retrieval agents. Default: Settings › Agents › "Agents can start agents" and no `startedBy`.
    */
   startAgents?: boolean;
+  /** `mcp__oide__capture_page` is offered (desktop only, ADR 0037): the contract asks for screenshots as evidence. */
+  capturePages?: boolean;
   /** Attachments for the first message (files already copied into the agent's folder). Default: `spec.attachments`. */
   firstAttachments?: readonly MessageAttachment[];
 }
@@ -510,7 +512,11 @@ export function startAgentsContract(opts: { boardId?: string } = {}): string[] {
   ];
 }
 
-export function oideContract(opts: { agentName: string; agentId: string; cwd: string; branch?: string; baseRef?: string; routed: boolean; autoTitle?: boolean; startAgents?: boolean }): string {
+/** ADR 0037: screenshots of the running app as evidence on the review (only where `capture_page` is offered). */
+export const CAPTURE_CONTRACT =
+  '- When the task changes what a user sees and a local dev server can run, start it, capture the changed screens with mcp__oide__capture_page (http://localhost with its port), look at them, and pass their ids with a short caption as `evidence` to submit_for_review.';
+
+export function oideContract(opts: { agentName: string; agentId: string; cwd: string; branch?: string; baseRef?: string; routed: boolean; autoTitle?: boolean; startAgents?: boolean; capturePages?: boolean }): string {
   const lines = [
     `You are running inside oIDE as the agent "${opts.agentName}" (oIDE agent id ${opts.agentId}).`,
     `You work in ${opts.branch ? `your own git worktree on branch ${opts.branch}` : 'this directory'} (${opts.cwd}). Other agents work in parallel in their own worktrees; stay inside yours.`,
@@ -523,6 +529,7 @@ export function oideContract(opts: { agentName: string; agentId: string; cwd: st
     ...syncContract(opts),
     ...prContract(opts),
     ...(opts.startAgents ? startAgentsContract() : []),
+    ...(opts.capturePages ? [CAPTURE_CONTRACT] : []),
   ];
   if (opts.autoTitle) {
     lines.push(
@@ -876,7 +883,7 @@ export function buildLaunch(spec: AgentSpec, ctx: LaunchContext): LaunchPlan {
     : [
     spec.artifactId
       ? artifactContract({ agentName, agentId: ctx.agentId, cwd: ctx.cwd, artifactId: spec.artifactId, routed, startAgents, ...(ctx.resolveArtifact?.(spec.artifactId)?.kind ? { kind: ctx.resolveArtifact(spec.artifactId)!.kind! } : {}) })
-      : oideContract({ agentName, agentId: ctx.agentId, cwd: ctx.cwd, ...(ctx.branch ? { branch: ctx.branch } : {}), ...(ctx.baseRef ? { baseRef: ctx.baseRef } : {}), routed, startAgents, ...(spec.autoTitle ? { autoTitle: true } : {}) }),
+      : oideContract({ agentName, agentId: ctx.agentId, cwd: ctx.cwd, ...(ctx.branch ? { branch: ctx.branch } : {}), ...(ctx.baseRef ? { baseRef: ctx.baseRef } : {}), routed, startAgents, ...(spec.autoTitle ? { autoTitle: true } : {}), ...(ctx.capturePages ? { capturePages: true } : {}) }),
     ...picked.filter((t) => t.placement === 'system-prompt').map((t) => t.text.trim()),
   ];
   const appendSystemPrompt = systemParts.filter(Boolean).join('\n\n');

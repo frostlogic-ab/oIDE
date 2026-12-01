@@ -512,7 +512,7 @@ export class Supervisor {
         {
           onPermissionRequest: (req) => this.onPermissionRequest(rec, req),
           onPermissionResolved: (requestId, behavior, reason) => this.onPermissionResolved(rec, requestId, behavior, reason),
-          onReview: (review) => this.emitDraft(rec, { type: 'review-submitted', review: { agentId: rec.id, summary: review.summary, checks: review.checks, ...(review.pr ? { pr: review.pr } : {}), submittedAt: Date.now() } }),
+          onReview: (review) => this.emitDraft(rec, { type: 'review-submitted', review: { agentId: rec.id, summary: review.summary, checks: review.checks, ...(review.pr ? { pr: review.pr } : {}), ...(review.evidence?.length ? { evidence: review.evidence } : {}), submittedAt: Date.now() } }),
           onTitle: (title) => this.setOwnTitle(rec, title),
         },
         extra,
@@ -566,6 +566,7 @@ export class Supervisor {
         ...(this.deps.settings.resolveArtifact ? { resolveArtifact: this.deps.settings.resolveArtifact } : {}),
         ...(reviewer ? { startAgents: false } : this.deps.settings.startAgents ? { startAgents: this.deps.settings.startAgents(rec.spec, rec.id) } : {}),
         ...(firstAttachments ? { firstAttachments } : {}),
+        ...(!reviewer && this.deps.settings.capturePages?.() ? { capturePages: true } : {}),
       };
       const plan = antigravity ? buildAntigravityLaunch(rec.spec, { ...launchCtx, acpServers: reg.acpServers ?? [] }) : buildLaunch(rec.spec, launchCtx);
       rec.askRules = plan.askRules;

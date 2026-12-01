@@ -1,6 +1,7 @@
 import type { ForkFn } from '@oide/extension-host';
 import type { Cipher } from '@oide/store';
 import type { SnapshotPage } from './artifact-thumbnails.js';
+import type { CapturePageFn } from './page-capture.js';
 import type { TerminalService } from './terminals.js';
 
 /**
@@ -60,6 +61,11 @@ export interface Platform {
   terminals: Pick<TerminalService, 'create'>;
   /** Renders an artifact page in a hidden window for its grid thumbnail; none in plain Node (cards keep their placeholder). */
   snapshotPage?: SnapshotPage;
+  /**
+   * Renders a loopback page of the agent's dev server in a hidden, sandboxed window with its own
+   * session, for `capture_page` (ADR 0037). None in web mode and plain Node: the tool is not offered.
+   */
+  capturePage?: CapturePageFn;
   /** Start background work (watchers, periodic fetch). Off in most unit tests. */
   background?: boolean;
   /** Fetch for third-party calls (custom model test, marketplace). Default global fetch. */

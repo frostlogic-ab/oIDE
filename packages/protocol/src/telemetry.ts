@@ -825,7 +825,15 @@ export const TELEMETRY_EVENTS = {
       criteria: CountBucket,
       /** Criteria the reviewer found unmet (0 without a verdict). */
       unmet: CountBucket,
+      /** Screenshots of the running app the reviewer was shown (ADR 0037; never an image, caption or URL). */
+      evidence: CountBucket.optional(),
     }),
+  }),
+  page_captured: def({
+    from: 'main',
+    question:
+      'Do agents capture screenshots of the pages they build (capture_page, ADR 0037), and how often is a capture refused (not loopback, a redirect to another site, the per-turn limit), timed out or failed?',
+    props: z.object({ outcome: z.enum(['ok', 'refused', 'timeout', 'error']) }),
   }),
   artifact_thumbnail_rendered: def({
     from: 'main',

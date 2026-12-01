@@ -1,0 +1,198 @@
+import { randomUUID } from 'node:crypto';
+import { BrowserWindow, session, type Session, type WebContents } from 'electron';
+import { ATTACHMENT_LIMITS, EVIDENCE_LIMITS, sameCaptureOrigin } from '@oide/protocol';
+import { allowCaptureOrigin } from '../security/hardening.js';
+import { NO_NETWORK_PROXY } from '../security/proxy.js';
+import type { CaptureOutcome, CaptureRequest } from './page-capture.js';
+
+/**
+ * The hidden window that renders a page of the project's dev server for `capture_page` (ADR 0037).
+ * The page is the project's own code, possibly written by the agent: it is treated as hostile.
+ *
+ * - The window: offscreen, never shown; `contextIsolation`, `sandbox`, no Node, `webSecurity` on,
+ *   no preload, no devtools, no `<webview>`.
+ * - Its own in-memory session per capture (`session.fromPartition` without `persist:`): no cookies,
+ *   storage, cache or permissions shared with the app or another capture; cleared and dropped after.
+ *   Every permission is denied, every download cancelled, and the session's network ends at loopback
+ *   (the same dead proxy as the app's session, SEC-33): the page cannot load or send anything off
+ *   this computer.
+ * - Each response of the page gets a CSP `sandbox` (scripts and same-origin kept, no modals, popups,
+ *   downloads, forms to other targets or top navigation by frames), so alert/confirm/print cannot stall
+ *   or show a dialog; `window.open` is refused as well.
+ * - It may navigate or redirect only within the origin it was opened on; anything else cuts the
+ *   capture off and is reported (`refused`).
+ * - EVIDENCE_LIMITS.timeoutMs to load and settle, and the image is at most maxWidth x maxHeight.
+ */
+
+/** After load: time for a dev server's app to render, and for fonts and images to paint. */
+const SETTLE_MS = 1000;
+/** After resizing for a full-page capture. */
+const RESIZE_SETTLE_MS = 300;
+/** The response CSP added to every page of the capture session (with the page's own, never instead). */
+export const CAPTURE_SANDBOX_CSP = 'sandbox allow-scripts allow-same-origin';
+
+/** webPreferences of every hidden window that renders a page (design thumbnails and captures). */
+export const HIDDEN_PAGE_PREFERENCES = {
+  offscreen: true,
+  contextIsolation: true,
+  sandbox: true,
+  nodeIntegration: false,
+  nodeIntegrationInWorker: false,
+  nodeIntegrationInSubFrames: false,
+  webSecurity: true,
+  allowRunningInsecureContent: false,
+  webviewTag: false,
+  spellcheck: false,
+  devTools: false,
+  backgroundThrottling: false,
+  navigateOnDragDrop: false,
+} as const;
+
+const captureWindows = new Set<BrowserWindow>();
+
+/** A fresh in-memory session for one capture, with nothing allowed. */
+export async function captureSession(): Promise<Session> {
+  const ses = session.fromPartition(`oide-capture-${randomUUID()}`, { cache: false });
+  ses.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
+  ses.setPermissionCheckHandler(() => false);
+  ses.setDevicePermissionHandler(() => false);
+  ses.on('will-download', (event, item) => {
+    event.preventDefault();
+    item.cancel();
+  });
+  ses.webRequest.onHeadersReceived((details, callback) => {
+    const headers = { ...details.responseHeaders };
+    if (details.resourceType === 'mainFrame' || details.resourceType === 'subFrame') {
+      const key = Object.keys(headers).find((k) => k.toLowerCase() === 'content-security-policy') ?? 'Content-Security-Policy';
+      headers[key] = [...(headers[key] ?? []), CAPTURE_SANDBOX_CSP];
+    }
+    callback({ responseHeaders: headers });
+  });
+  // Loopback is bypassed implicitly by Chromium; every other host goes to a proxy that does not exist.
+  await ses.setProxy({ ...NO_NETWORK_PROXY });
+  return ses;
+}
+
+/** Render `req.url` in a hidden window and return a PNG of it (`Platform.capturePage`). */
+export async function captureLoopbackPage(req: CaptureRequest, signal?: AbortSignal): Promise<CaptureOutcome> {
+  const first = new URL(req.url);
+  const ses = await captureSession();
+  return new Promise<CaptureOutcome>((resolve) => {
+    const win = new BrowserWindow({
+      width: req.width,
+      height: req.height,
+      useContentSize: true,
+      show: false,
+      skipTaskbar: true,
+      focusable: false,
+      paintWhenInitiallyHidden: true,
+      enableLargerThanScreen: true,
+      webPreferences: { ...HIDDEN_PAGE_PREFERENCES, session: ses },
+    });
+    captureWindows.add(win);
+    const wc = win.webContents;
+    let done = false;
+    const finish = (r: CaptureOutcome) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
+      captureWindows.delete(win);
+      if (!win.isDestroyed()) win.destroy();
+      void ses.clearStorageData().catch(() => undefined);
+      void ses.clearCache().catch(() => undefined);
+      resolve(r);
+    };
+    const offOrigin = () =>
+      finish({ ok: false, reason: 'refused', message: `The page tried to leave ${first.origin} (a redirect or navigation to another site or port), so oIDE cut the capture off. Capture a page that stays on your dev server.` });
+    const onAbort = () => finish({ ok: false, reason: 'error', message: 'The capture was cancelled.' });
+    const timer = setTimeout(() => finish({ ok: false, reason: 'timeout', message: `The page did not load and settle within ${EVIDENCE_LIMITS.timeoutMs / 1000} seconds.` }), EVIDENCE_LIMITS.timeoutMs);
+    if (signal?.aborted) return onAbort();
+    signal?.addEventListener('abort', onAbort, { once: true });
+
+    // hardening.ts lets this window navigate within its first origin only, and never opens the system browser.
+    allowCaptureOrigin(wc, first.origin);
+    guardCaptureContents(wc, first, offOrigin);
+    wc.setAudioMuted(true);
+    wc.on('render-process-gone', () => finish({ ok: false, reason: 'error', message: 'The page crashed while it was being captured.' }));
+    wc.on('unresponsive', () => finish({ ok: false, reason: 'timeout', message: 'The page stopped responding.' }));
+    wc.on('did-fail-load', (_e, code, _desc, _url, isMainFrame) => {
+      if (!isMainFrame || code === -3) return; // -3: aborted (by a later load, or a navigation cut off above)
+      finish({ ok: false, reason: 'error', message: code === -102 ? `Nothing answered at ${first.origin}. Start the dev server first, then capture again.` : `The page did not load (error ${code}).` });
+    });
+    wc.once('did-finish-load', () => {
+      setTimeout(() => void shoot(), SETTLE_MS);
+    });
+    const shoot = async () => {
+      try {
+        if (done || win.isDestroyed()) return;
+        if (req.fullPage) {
+          // The page's own answer: a number, clamped (a hostile page could say anything).
+          const raw: unknown = await wc.executeJavaScript('Math.max(document.documentElement ? document.documentElement.scrollHeight : 0, document.body ? document.body.scrollHeight : 0)', false);
+          const h = Math.min(EVIDENCE_LIMITS.maxHeight, Math.max(req.height, Math.round(typeof raw === 'number' && Number.isFinite(raw) ? raw : req.height)));
+          if (done || win.isDestroyed()) return;
+          if (h > req.height) {
+            win.setContentSize(req.width, h);
+            await new Promise((r) => setTimeout(r, RESIZE_SETTLE_MS));
+          }
+        }
+        if (done || win.isDestroyed()) return;
+        const img = await wc.capturePage();
+        if (done) return;
+        if (img.isEmpty()) return finish({ ok: false, reason: 'error', message: 'The page rendered nothing.' });
+        const png = fitPng(img);
+        finish(png ? { ok: true, ...png } : { ok: false, reason: 'error', message: 'The screenshot is too large to keep.' });
+      } catch {
+        finish({ ok: false, reason: 'error', message: 'The page could not be captured.' });
+      }
+    };
+    win.loadURL(first.href).catch(() => undefined); // failures arrive as did-fail-load (or the timeout)
+  });
+}
+
+/**
+ * The capture window's own navigation rules, on top of hardening.ts: no window.open, and any
+ * navigation or redirect of the top page to another origin ends the capture (`offOrigin`).
+ */
+export function guardCaptureContents(wc: WebContents, first: URL, offOrigin: () => void): void {
+  wc.setWindowOpenHandler(() => ({ action: 'deny' }));
+  wc.on('will-navigate', (event, url) => {
+    if (sameCaptureOrigin(first, url)) return;
+    event.preventDefault();
+    offOrigin();
+  });
+  wc.on('will-redirect', (event, url, _inPlace, isMainFrame) => {
+    if (sameCaptureOrigin(first, url)) return;
+    event.preventDefault();
+    if (isMainFrame !== false) offOrigin();
+  });
+  // Anything that starts another top-level document elsewhere (a backstop for both events above).
+  wc.on('did-start-navigation', (details) => {
+    if (details.isMainFrame && !details.isSameDocument && !sameCaptureOrigin(first, details.url)) offOrigin();
+  });
+  wc.on('will-attach-webview', (event) => event.preventDefault());
+}
+
+/**
+ * The image as a PNG within EVIDENCE_LIMITS.maxWidth x maxHeight and the per-image attachment limit
+ * (so the reviewer can be shown it): scaled down when it is bigger. Undefined when it cannot fit.
+ */
+function fitPng(img: Electron.NativeImage): { png: Buffer; width: number; height: number } | undefined {
+  let { width, height } = img.getSize();
+  const scale = Math.min(1, EVIDENCE_LIMITS.maxWidth / width, EVIDENCE_LIMITS.maxHeight / height);
+  let cur = scale < 1 ? img.resize({ width: Math.max(1, Math.floor(width * scale)), height: Math.max(1, Math.floor(height * scale)), quality: 'good' }) : img;
+  for (let i = 0; i < 4; i++) {
+    const png = cur.toPNG();
+    ({ width, height } = cur.getSize());
+    if (png.length <= ATTACHMENT_LIMITS.imageBytes) return { png, width, height };
+    const f = Math.sqrt(ATTACHMENT_LIMITS.imageBytes / png.length) * 0.9;
+    cur = cur.resize({ width: Math.max(1, Math.floor(width * f)), height: Math.max(1, Math.floor(height * f)), quality: 'good' });
+  }
+  return undefined;
+}
+
+/** The last app window closed: drop hidden capture windows so `window-all-closed` (quit) fires. */
+export function closeCaptureWindows(): void {
+  for (const w of [...captureWindows]) if (!w.isDestroyed()) w.destroy();
+  captureWindows.clear();
+}
