@@ -15,7 +15,7 @@ import { useRouter } from '../../../stores/router';
 import { MarkdownView } from '../Preview';
 import { relativeTime } from '../model';
 import { CriteriaChecklist } from '../../Review/CriteriaChecklist';
-import { approvalText, blockerCandidates, chipStyle, withAcceptanceCriteria, type CardApproval } from './boardModel';
+import { approvalText, blockerCandidates, chipStyle, commentAuthorLabel, withAcceptanceCriteria, type CardApproval } from './boardModel';
 
 export interface CardPanelProps {
   meta: ArtifactMeta;
@@ -664,12 +664,7 @@ function Comments({
       onDirty(false);
     }
   };
-  const who = (author: string, name: string | undefined) => {
-    if (author === 'user') return 'You';
-    if (author === 'oide') return 'oIDE';
-    const id = author.startsWith('agent:') ? author.slice(6) : author;
-    return agents[id]?.title ?? name ?? 'An agent';
-  };
+  const who = (author: string, name: string | undefined) => commentAuthorLabel(author, name, (id) => agents[id]?.title);
   return (
     <section aria-label="Comments" className="flex flex-col gap-2">
       <h4 className="m-0 text-[11px] font-semibold text-ink-3 uppercase tracking-[0.04em]">Comments{card.comments.length ? ` (${card.comments.length})` : ''}</h4>

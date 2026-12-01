@@ -64,6 +64,31 @@ describe('ArtifactStore: kanban boards (ADR 0022)', () => {
     expect(after.version).toBe(9);
   });
 
+  it('updateBoardFrom decides the batch from the board under the lock; an empty batch writes nothing', async () => {
+    const { store } = setup();
+    const meta = await store.create({ title: 'Backlog', kind: 'board' });
+    const cardId = (await store.updateBoard(meta.id, [{ op: 'add_card', title: 'Fix login' }], { author: 'user' })).results[0]!.cardId!;
+    // Queued behind a user's move: `make` sees the board after it.
+    const user = store.updateBoard(meta.id, [{ op: 'move_card', cardId, column: 'Shipped' }], { author: 'user' });
+    const seen: string[] = [];
+    const oide = store.updateBoardFrom(
+      meta.id,
+      (b) => {
+        const col = b.columns.find((c) => c.id === b.cards[0]!.column)!.name;
+        seen.push(col);
+        return col === 'Shipped' ? [] : [{ op: 'move_card', cardId, column: 'In review' }];
+      },
+      { author: 'oide', authorName: 'oIDE' },
+    );
+    await user;
+    expect(await oide).toBeNull();
+    expect(seen).toEqual(['Shipped']);
+    expect((await store.readBoard(meta.id)).meta.version).toBe(3);
+    const out = await store.updateBoardFrom(meta.id, () => [{ op: 'add_comment', cardId, text: 'Merged' }], { author: 'oide', authorName: 'oIDE' });
+    expect(out?.meta.version).toBe(4);
+    expect((await store.versions(meta.id))[0]).toMatchObject({ author: 'oide', note: 'Commented on "Fix login"' });
+  });
+
   it('a refused operation writes nothing and says why', async () => {
     const { store } = setup();
     const meta = await store.create({ title: 'Backlog', kind: 'board' });

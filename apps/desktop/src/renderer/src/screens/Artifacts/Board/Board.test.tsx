@@ -174,6 +174,22 @@ describe('BoardViewer (ADR 0022)', () => {
     expect(params.goal).toContain('Users are logged out.');
   });
 
+  it('a comment oIDE wrote when the card followed its agent is labelled oIDE, shown as plain text, and the user can delete it', async () => {
+    const id = board.cards[0]!.id;
+    board = applyBoardOps(board, [{ op: 'move_card', cardId: id, column: 'In review' }, { op: 'add_comment', cardId: id, text: 'Added <b>login</b> fix' }], { author: 'oide', authorName: 'oIDE' }).board;
+    render(<Harness />);
+    fireEvent.click(screen.getByRole('button', { name: 'Fix login' }));
+    const panel = screen.getByRole('complementary', { name: 'Card' });
+    const comments = within(panel).getByRole('region', { name: 'Comments' });
+    expect(within(comments).getByText('oIDE')).toBeTruthy();
+    // Untrusted text (SEC-26): the markup shows as characters, never as HTML.
+    expect(within(comments).getByText('Added <b>login</b> fix')).toBeTruthy();
+    expect(comments.querySelector('b')).toBeNull();
+    fireEvent.click(within(comments).getByRole('button', { name: 'Delete comment by oIDE' }));
+    await waitFor(() => expect(calls.at(-1)).toEqual([{ op: 'delete_comment', cardId: id, commentId: expect.any(String) }]));
+    expect(board.cards.find((c) => c.id === id)!.comments).toEqual([]);
+  });
+
   it('Add acceptance criteria inserts the heading and an empty item once, with the cursor on the item', async () => {
     render(<Harness />);
     fireEvent.click(screen.getByRole('button', { name: 'Fix login' }));

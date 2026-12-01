@@ -3,7 +3,7 @@
  * card shows, search, roles and approvals. No React, no bridge. (The goal of a card's agent,
  * `goalForCard`, lives in @oide/protocol: main builds the same text for Autopilot.)
  */
-import { applyBoardOps, displayValue, hasAcceptanceCriteriaHeading, resolveRoles, type BoardCard, type BoardCardMove, type BoardOp, type BoardPropertyType, type BoardColor, type BoardProperty, type BoardRole, type KanbanBoard } from '@oide/protocol';
+import { applyBoardOps, BOARD_OIDE_AUTHOR, BOARD_OIDE_AUTHOR_NAME, displayValue, hasAcceptanceCriteriaHeading, resolveRoles, type BoardCard, type BoardCardMove, type BoardOp, type BoardPropertyType, type BoardColor, type BoardProperty, type BoardRole, type KanbanBoard } from '@oide/protocol';
 
 /**
  * Base hues on the oIDE palette: gray, yellow, green, blue, purple and red are design tokens (ink-3,
@@ -203,6 +203,14 @@ export function withAcceptanceCriteria(body: string): { body: string; cursor: nu
   const before = body.trimEnd();
   const next = `${before}${before ? '\n\n' : ''}## Acceptance criteria\n\n- [ ] `;
   return { body: next, cursor: next.length };
+}
+
+/** Who wrote a comment, as the card shows it: You, oIDE, or the agent (its live title, else the name it had). */
+export function commentAuthorLabel(author: string, name: string | undefined, agentTitle: (id: string) => string | undefined): string {
+  if (author === 'user') return 'You';
+  if (author === BOARD_OIDE_AUTHOR) return BOARD_OIDE_AUTHOR_NAME;
+  const id = author.startsWith('agent:') ? author.slice(6) : author;
+  return agentTitle(id) ?? name ?? 'An agent';
 }
 
 /**

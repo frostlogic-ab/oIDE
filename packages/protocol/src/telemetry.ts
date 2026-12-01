@@ -886,6 +886,12 @@ export const TELEMETRY_EVENTS = {
       'Do people approve kanban cards for agents to pick up (ADR 0037), by moving them into the queue column or with the Approve button (after a change, or on a card already there), and how many at once?',
     props: z.object({ via: z.enum(['move', 'button']), cards: CountBucket }),
   }),
+  board_card_followed: def({
+    from: 'main',
+    question:
+      'Do kanban cards follow their agents without anyone moving them: how often does oIDE move a linked card to in progress, in review or done (or note that its agent was discarded), and how often was the card already there or further along?',
+    props: z.object({ step: z.enum(['in_progress', 'in_review', 'done', 'discarded']), moved: z.boolean() }),
+  }),
   artifact_agent_started: def({
     from: 'main',
     question: 'Do people work on artifacts with an agent in the open view, on which kinds, and in which permission mode?',
