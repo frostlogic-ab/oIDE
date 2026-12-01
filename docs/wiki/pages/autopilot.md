@@ -1,0 +1,122 @@
+# Autopilot dispatch
+
+The board is the queue. With Autopilot on for a [kanban board](kanban-boards.md), oIDE starts an agent
+for the next card a person approved into the board's queue column, whenever there is room, with no
+click. Decision: [ADR 0038](../../adr/0038-autopilot-dispatch.md). It is the second station of the
+Autopilot line sketched in [software-factory-gap](software-factory-gap.md); the first is the
+[verification gate](verification.md#the-verification-gate), the last (landing pull requests) is not built.
+
+Code: `apps/desktop/src/main/services/autopilot.ts` (`AutopilotService`, created in `services/core.ts`
+next to `AgentStarterService`), `packages/protocol/src/autopilot.ts` (hold reasons, status schema,
+constants), IPC handlers `apps/desktop/src/main/handlers/autopilot.ts`, renderer store
+`stores/autopilot.ts`.
+
+## When a card starts
+
+Eligible, all of:
+
+- its board has Autopilot on (local switch, below) and belongs to an open, **trusted** project;
+- it is in the board's queue column (`roles.queue`, [column roles](kanban-boards.md#column-roles));
+- a person approved it and it is unchanged since (`approved`, [approval](kanban-boards.md#approval-by-a-person));
+- it is not blocked (`isBlocked`, [Blocked by](kanban-boards.md#blocked-by));
+- no live agent (on the Wall) is linked to it.
+
+Order: the board's select property named Priority (`P<n>` names by number, P0 first; other names in
+option order; cards without one last), then position in the column (`orderQueue`).
+
+## The start
+
+1. The approval is spent first (`ArtifactStore.consumeBoardApproval(board, card, seen)`, under the
+   board's lock, only if the card still hashes to the content the goal was built from). One approval,
+   one start; a crash or a restart after this never starts the card again.
+2. `AgentsService.spawn(spec, { autopilot: true })` with Spawn's defaults: the project's default model
+   strategy, the techniques on by default, the CLI Spawn preselects (`spawn.defaultProvider` when that
+   CLI is found) and its account (`spawnDefaultAccount`), `workIn: 'worktree-from-main'`, the board as a
+   context chip, the project's default mode **capped at Auto** (never Bypass), title = the card's title,
+   `autopilot: { boardId, cardId, cardTitle }`.
+3. One board batch, author `oide` (`authorName` "Autopilot"): `link_agent`, and `move_card` to the
+   in-progress column. A failed spawn leaves the card in the queue, unapproved, with a warning notice
+   ("approve it again to retry"); nothing retries it.
+
+The goal is `goalForCard(board, card, ids, { approvedOnly: true })` (`@oide/protocol`): only the title and
+body (what the approval covers), the board and columns by id. No properties, comments or names an
+agent could change without voiding the approval.
+
+An Autopilot agent is an ordinary agent otherwise: it asks the person for permissions and questions
+(Autopilot answers nothing), goes through the gate when it submits, and cannot start agents
+(`agents_start` is not offered: `AgentStarterService.canStart` and the launch contract check
+`spec.autopilot`, as for `startedBy`).
+
+## The governor (hard rule 6)
+
+At most one start per evaluation, only when every line holds; otherwise each board records one reason
+(`AutopilotHoldReason`):
+
+| Line | Holds with | Rule |
+| --- | --- | --- |
+| Pause | `paused` | the status bar's Pause (global, local state) |
+| Back pressure | `review_wip` | fewer than `agents.autopilot.reviewWip` (5) Autopilot agents wait for the person: ready for review and not Verified (and not in the gate), gate failed or needs a person, has a question, needs permission (`waitsForPerson`) |
+| Trust | `untrusted` | the board's project is open and trusted |
+| Something to start | `nothing_eligible` | an eligible card |
+| Daily cap | `daily_cap` | fewer than `agents.autopilot.startsPerDay` (20) starts from this board today (local day) |
+| Rate limit | `rate_limited` | no `rateLimitedUntil` ahead for the account, nor less than 2 minutes after it (`AUTOPILOT_RATE_LIMIT_MARGIN_MS`), and no agent on it `rate-limited` |
+| Usage ceiling | `usage_ceiling` | the account's `tightestWindow` below `agents.autopilot.usageCeiling` (0.8); Antigravity has no windows |
+| Slot | `no_slot` | `supervisor.runningCount(account) < maxRunning`, no agent queued on the account, and one start per account per minute (`AUTOPILOT_PACE_MS`) |
+
+The account is the one Spawn would preselect (Claude Code: `spawnDefaultAccount`; Antigravity: its one
+sign-in). The board is the queue: Autopilot never adds a second queue in the supervisor.
+
+**Evaluation** is serial and event-driven: an agent's status or gate state change, an agent archived
+or removed, `artifacts.changed` for a board with Autopilot on (and the list), a plan-usage or
+rate-limit change (`AccountsService` `onChange`, not token counts), a settings change, a trust change,
+plus a 60 second safety net (`AUTOPILOT_TICK_MS`) and a wake-up at the end of the pace or the margin.
+Events are coalesced (250 ms). A failed start counts toward the pace. A rate-limited agent is never
+resumed by oIDE.
+
+## On or off is local
+
+Per board, on this machine, off by default: `ui_state` key `autopilot:state` (`boards`, `confirmed`,
+`paused`, start times per board, last start per account). Never read from `board.json` or `.oide/`; the
+limits are global settings only (`agents.autopilot`). A deleted board loses its switch.
+
+`autopilot.setEnabled { boardId, enabled: true }` needs a board of an open, trusted project with a queue
+column; the first time per board main asks in a native dialog (`confirmNative`): the queue column, the
+mode agents start in, the limits, that it uses the plan, that only cards the person moved into the queue
+start, that it runs only while oIDE is open. Declined: `forbidden`, still off.
+
+## IPC
+
+- `autopilot.status { boardId? }` → `{ paused, boards: AutopilotBoardStatus[] }`: every board with it
+  on, plus `boardId` when given. Per board `{ boardId, enabled, next?, holding?, eligible, waiting,
+  unapproved, running, startsToday }`.
+- `autopilot.setEnabled { boardId, enabled }`, `autopilot.pause { paused }` → the same status.
+- Event `autopilot.changed` (the status, whenever it differs from the last one sent).
+
+No MCP tool, extension API or file reaches these ([security](security.md#autopilot)).
+
+## UI
+
+- **Board header** (`Board/AutopilotBar.tsx`): an Autopilot switch (disabled without a project or a
+  queue column) and a state line (`autopilotLine`): "Next: <card> · waiting for a free slot", "Next:
+  <card> · starting", "Holding: plan usage above 80%", "3 cards are not approved by a person",
+  "Paused".
+- **Queue column**: a "Next" chip on the card that starts first (`BoardView`, `nextCardId`).
+- **Status bar** (`StatusBar.tsx` › `AutopilotStatus`): "Autopilot · 2 running · 4 waiting" (Autopilot
+  agents working; eligible cards) with Pause / Resume, only while a board has it on.
+- **Wall tile**: a "Started by Autopilot" badge; **Focus header**: "Started by Autopilot · <card title>".
+- **Settings › Agents › Autopilot**: the usage ceiling (%), starts per board per day, the review limit
+  ([screen-settings](screen-settings.md)).
+
+## Telemetry
+
+`autopilot_toggled { enabled }`, `autopilot_start { outcome: started | held, reason? }` (a hold once
+per change of reason per board), setting keys `agents.autopilot.*` ([telemetry](telemetry.md)).
+
+## Tests
+
+`apps/desktop/src/main/services/autopilot.test.ts` (fake clock and timers, fakes for the supervisor,
+accounts and store: eligibility, order, every governor line, reasons, the switch, restart),
+`test/integration/autopilot.test.ts` (fake-claude `review` scenario: two cards with Max running 1, a
+card an agent moved or edited, a blocked card, restart), `test/security/autopilot.test.ts` (no agent,
+extension or file reaches the switch; untrusted projects; Spawn cannot forge the mark),
+`Board.test.tsx`, `StatusBar.test.tsx`, `Settings.test.tsx`.

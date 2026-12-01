@@ -124,6 +124,22 @@ describe('Settings screen', () => {
     expect(updates()).toEqual([]);
   });
 
+  it('Autopilot limits save under agents.autopilot (usage ceiling as a fraction) and refuse out-of-range values', async () => {
+    open('agents');
+    const ceiling = screen.getByRole('spinbutton', { name: 'Hold starts at plan usage' });
+    expect((ceiling as HTMLInputElement).value).toBe('80');
+    fireEvent.change(ceiling, { target: { value: '70' } });
+    await waitFor(() => expect(updates()).toContainEqual({ agents: { autopilot: { usageCeiling: 0.7 } } }));
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Starts per board per day' }), { target: { value: '10' } });
+    await waitFor(() => expect(updates()).toContainEqual({ agents: { autopilot: { startsPerDay: 10 } } }));
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Hold starts when agents wait for you' }), { target: { value: '3' } });
+    await waitFor(() => expect(updates()).toContainEqual({ agents: { autopilot: { reviewWip: 3 } } }));
+    invoke.mockClear();
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Starts per board per day' }), { target: { value: '0' } });
+    expect(screen.getByText('Choose between 1 and 200')).toBeTruthy();
+    expect(updates()).toEqual([]);
+  });
+
   it('a custom model key goes to saveCustomModel and is never rendered afterwards', async () => {
     open('models');
     fireEvent.click(screen.getByRole('button', { name: '+ Add model' }));

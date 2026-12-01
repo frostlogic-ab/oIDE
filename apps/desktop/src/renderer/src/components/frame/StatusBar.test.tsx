@@ -5,6 +5,7 @@ import { Settings, type AccountUsage, type CliInfo, type OideBridge } from '@oid
 import { installFallbackBridge } from '../../lib/bridge';
 import { agents, projects, settings as fxSettings } from '../../lib/mock/fixtures';
 import { useAccounts } from '../../stores/accounts';
+import { useAutopilot } from '../../stores/autopilot';
 import { useSettings } from '../../stores/settings';
 import { countAgents, useAgents } from '../../stores/agents';
 import { useCli } from '../../stores/cli';
@@ -30,6 +31,7 @@ beforeEach(() => {
   useCli.setState({ usage: { sessions: 6, worktrees: 6, subagentsActive: 6, projectsOpen: 3, tokensToday: 1_300_000 } });
   useSettings.setState({ settings: structuredClone(fxSettings) });
   useAccounts.setState({ usage: [] });
+  useAutopilot.setState({ paused: false, boards: {} });
 });
 
 const HOUR = 3_600_000;
@@ -46,6 +48,25 @@ afterEach(() => {
 });
 
 describe('StatusBar', () => {
+  it('Autopilot shows only while a board has it on: running and waiting, with Pause and Resume (ADR 0038)', async () => {
+    render(<StatusBar />);
+    expect(screen.queryByRole('group', { name: 'Autopilot' })).toBeNull();
+    cleanup();
+    const board = (id: string, enabled: boolean, running: number, eligible: number) => ({ boardId: id, enabled, running, eligible, waiting: 0, unapproved: 0, startsToday: 0 });
+    useAutopilot.setState({ paused: false, boards: { a: board('a', true, 2, 3), b: board('b', true, 0, 1), c: board('c', false, 5, 5) } });
+    invoke.mockImplementationOnce(async (command: string, input: unknown) => {
+      expect(command).toBe('autopilot.pause');
+      expect(input).toEqual({ paused: true });
+      return { paused: true, boards: Object.values(useAutopilot.getState().boards) };
+    });
+    render(<StatusBar />);
+    const group = screen.getByRole('group', { name: 'Autopilot' });
+    expect(group.textContent).toContain('Autopilot · 2 running · 4 waiting');
+    await act(async () => fireEvent.click(within(group).getByRole('button', { name: 'Pause Autopilot' })));
+    expect(within(screen.getByRole('group', { name: 'Autopilot' })).getByRole('button', { name: 'Resume Autopilot' })).toBeTruthy();
+    expect(screen.getByRole('group', { name: 'Autopilot' }).textContent).toContain('Autopilot paused');
+  });
+
   it('counts sessions, subagents and projects from the live stores (same as the header), tokens from usage', () => {
     render(<StatusBar />);
     const list = Object.values(useAgents.getState().byId);

@@ -257,6 +257,18 @@ then `start`; see [mcp-server](mcp-server.md)):
 Tests: `apps/desktop/src/main/services/agent-starter.test.ts`, `test/integration/agents-start-agents.test.ts`,
 `packages/mcp-server/src/server.test.ts` (agent tools), `packages/agent-core/src/args.test.ts`.
 
+## Autopilot agents
+
+[ADR 0038](../../adr/0038-autopilot-dispatch.md), [autopilot](autopilot.md). `AutopilotService`
+(`apps/desktop/src/main/services/autopilot.ts`) starts an agent for a card a person approved on a board
+with Autopilot on, through `AgentsService.spawn(spec, { autopilot: true })`. The spec carries
+`autopilot { boardId, cardId, cardTitle }` (also on `AgentSummary.autopilot`), set by main only:
+`agents.spawn` from the renderer and `byAgent` starts refuse it (`forbidden`), and Autopilot's own path
+refuses Bypass, untrusted projects, attempts and any `workIn` but `worktree-from-main`. Such an agent is
+not offered `agents_start` (`AgentStarterService.canStart`, and the launch default in `args.ts` /
+`acp/launch.ts`). Autopilot never queues inside the supervisor: it starts only when
+`runningCount(account) < maxRunning` and nothing is queued on that account, so its agents start at once.
+
 ## Reviewer agents
 
 [ADR 0034](../../adr/0034-reviewer-agents.md), [verification](verification.md). A spec with `reviewOf`
