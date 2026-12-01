@@ -9,6 +9,35 @@ Conventional Commit titles of merged pull requests, in the release pull request 
 `main`. Do not add entries by hand; give your pull request a good title instead. The pipeline is
 described in [docs/wiki/pages/release-pipeline.md](docs/wiki/pages/release-pipeline.md).
 
+## [0.12.0](https://github.com/frostlogic-ab/oIDE/compare/v0.11.0...v0.12.0) (2026-12-01)
+
+
+### Added
+
+* **artifacts:** ask before an artifact preview loads from a site ([#135](https://github.com/frostlogic-ab/oIDE/issues/135)) ([caee540](https://github.com/frostlogic-ab/oIDE/commit/caee540462284bf17e6d68b0d3d7b1e294fd6a05))
+* comment on an agent's plan and send the comments together ([#124](https://github.com/frostlogic-ab/oIDE/issues/124)) ([f9b07f1](https://github.com/frostlogic-ab/oIDE/commit/f9b07f1994d889a21e912a0589a4e3f420605d4b))
+* **files:** fix language-server problems with an agent ([#142](https://github.com/frostlogic-ab/oIDE/issues/142)) ([7f18580](https://github.com/frostlogic-ab/oIDE/commit/7f18580927b9a9f836c51d41eeacc9724e112723))
+* one-time teaching tips for the Spawn dock tab and Settings ([#133](https://github.com/frostlogic-ab/oIDE/issues/133)) ([dbf243d](https://github.com/frostlogic-ab/oIDE/commit/dbf243d3fcfaea082fefa286b8a49fb173b3953d))
+* one-time teaching tips where user flows are easy to miss ([#139](https://github.com/frostlogic-ab/oIDE/issues/139)) ([fed15f2](https://github.com/frostlogic-ab/oIDE/commit/fed15f2758e767816ad0d7a2ca18712b6c35ed56))
+* run Antigravity agents over ACP and group Settings by agent CLI ([#128](https://github.com/frostlogic-ab/oIDE/issues/128)) ([3b17281](https://github.com/frostlogic-ab/oIDE/commit/3b17281aad3f6aae01a1f9f0ad67aafd1e2649ea))
+* **settings:** turn Allow Bypass on by default ([#131](https://github.com/frostlogic-ab/oIDE/issues/131)) ([dd9a8fd](https://github.com/frostlogic-ab/oIDE/commit/dd9a8fde90ed658551feddc0f7edd3e33c385977))
+* **spawn:** minimize the Spawn dialog to a status bar tab ([#122](https://github.com/frostlogic-ab/oIDE/issues/122)) ([c3b8934](https://github.com/frostlogic-ab/oIDE/commit/c3b893470f177a7a7448b559bda0608c61fbd384))
+* treat the ExitPlanMode prompt as a plan approval that starts implementation ([#125](https://github.com/frostlogic-ab/oIDE/issues/125)) ([fe81bf8](https://github.com/frostlogic-ab/oIDE/commit/fe81bf815e6b94cbe5bc1b14a62a3d52c6d6e593))
+* **ui:** loading state on Open PR until the browser has the PR page ([#141](https://github.com/frostlogic-ab/oIDE/issues/141)) ([e6d31a5](https://github.com/frostlogic-ab/oIDE/commit/e6d31a5d82853c47329f707e6601d20c1e890257))
+* **updates:** show What's new with the changelog after an update ([#140](https://github.com/frostlogic-ab/oIDE/issues/140)) ([8299da6](https://github.com/frostlogic-ab/oIDE/commit/8299da68831e0974a9d5e20f2c864129ed4c6ae6))
+* **wall:** right-click menu on projects with git actions, remove and delete ([#127](https://github.com/frostlogic-ab/oIDE/issues/127)) ([2a02a90](https://github.com/frostlogic-ab/oIDE/commit/2a02a9096dad94f8d9c04f6db275c078ecc9dde8))
+
+
+### Fixed
+
+* answer an agent's AskUserQuestion in a question form ([#123](https://github.com/frostlogic-ab/oIDE/issues/123)) ([a28bbf5](https://github.com/frostlogic-ab/oIDE/commit/a28bbf5b9f3caa006acf07623ff6d7b15b6c6cae))
+* **antigravity:** ten fixes from a review of the agy support ([#137](https://github.com/frostlogic-ab/oIDE/issues/137)) ([4e882b3](https://github.com/frostlogic-ab/oIDE/commit/4e882b3969476434a3a6db0a20e4f8a3721375c4))
+* **desktop:** Open artifact opens the artifact's Viewer, not only the grid ([#134](https://github.com/frostlogic-ab/oIDE/issues/134)) ([6c1f64b](https://github.com/frostlogic-ab/oIDE/commit/6c1f64bcd11d78a52e397a90cc7d5590cae07d5c))
+* **desktop:** run pnpm dev on its own profile beside the installed oIDE ([#129](https://github.com/frostlogic-ab/oIDE/issues/129)) ([cbe7542](https://github.com/frostlogic-ab/oIDE/commit/cbe754294fa3cd149aafb8f1597a497b0516cc1c))
+* **desktop:** stop terminal kill on Windows from forking under the runAsNode fuse ([#132](https://github.com/frostlogic-ab/oIDE/issues/132)) ([2ef29b1](https://github.com/frostlogic-ab/oIDE/commit/2ef29b199e360de5261770aaa580ccd2e254e825))
+* show the weekly plan window and reset times in the status bar ([#121](https://github.com/frostlogic-ab/oIDE/issues/121)) ([b620a48](https://github.com/frostlogic-ab/oIDE/commit/b620a48fad9723f7fdeed891ce769a9861cba00c))
+* **usage:** count each API request once in usage totals ([#143](https://github.com/frostlogic-ab/oIDE/issues/143)) ([f50b762](https://github.com/frostlogic-ab/oIDE/commit/f50b762ad2d7bdb98eb3923541493ba9033c20b3))
+
 ## [0.11.0](https://github.com/frostlogic-ab/oIDE/compare/v0.10.0...v0.11.0) (2026-11-30)
 
 
