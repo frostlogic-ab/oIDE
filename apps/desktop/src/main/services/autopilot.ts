@@ -524,6 +524,11 @@ export class AutopilotService {
         this.d.log?.('autopilot: the start failed', err);
       }
     }
+    if (!dispatch) {
+      // A status read before the first evaluation: an answer, never an event (a real pass may be newer).
+      if (!this.evaluated) this.last = { paused: this.state.paused, boards: evals.map((e) => e.status) };
+      return;
+    }
     this.publish(evals);
     // A start changes the slots and the pace: look again (the next start waits for the pace anyway).
     if (started) this.again = true;

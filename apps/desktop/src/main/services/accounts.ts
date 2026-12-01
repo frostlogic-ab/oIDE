@@ -183,6 +183,20 @@ export class AccountsService {
     this.o.onChange?.();
   }
 
+  /**
+   * The person opened the sign-in terminal for this account: a "not signed in" learned from an earlier
+   * auth error is no longer known to hold (back to `unknown` until an agent reports again). Autopilot
+   * holds starts only while it is `no` (ADR 0038), so signing in again lets it go on.
+   */
+  signInStarted(key: AccountKey): void {
+    const st = this.state[key];
+    if (this.disposed || st?.signedIn !== 'no') return;
+    st.signedIn = 'unknown';
+    this.save();
+    this.publish();
+    this.o.onChange?.();
+  }
+
   /** The account is rate-limited now (its last `rate_limit_event` said so and the reset is ahead). */
   limited(key: AccountKey): boolean {
     const until = this.state[key]?.rateLimitedUntil;

@@ -74,6 +74,6 @@ export function autopilotHoldText(reason: AutopilotHoldReason, opts: { usageCeil
     case 'untrusted':
       return 'the project is not trusted';
     case 'signed_out':
-      return 'the Claude Code CLI is not signed in';
+      return 'the Claude Code CLI is not signed in (sign in from Settings › Claude Code)';
   }
 }
