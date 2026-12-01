@@ -239,6 +239,11 @@ describe('Antigravity subagents and quota (real-wake.jsonl: an oIDE agent’s li
     const [a] = await h.sup.spawn(spec());
     // agy woke the lead (its subagents reported): the woken turn runs until 5 s of quiet.
     await waitFor(() => h.get(a!.id).subagents.length === 3 && h.get(a!.id).subagents.every((x) => x.status === 'done'), 15_000, 'agy woke the lead');
+    // The subagents are done as soon as the woken turn starts (its first update); the reply goes out once agy has sent
+    // all of that turn (its two quota notices, after the prompt's own one), as in the recording. Sent earlier, a slow
+    // machine (Windows CI) read the woken turn's last notice inside the reply's turn.
+    const notices = () => h.events.filter((e) => e.type === 'partial' && e.kind === 'text' && /quota reached/.test(e.delta)).length;
+    await waitFor(() => notices() === 3, 15_000, 'all of the woken turn’s updates');
     expect(h.events.filter((e) => e.type === 'result')).toHaveLength(1);
     await h.sup.send(a!.id, { kind: 'text', text: 'Carry on' });
     const from = h.events.findIndex((e) => e.type === 'user-text' && e.text === 'Carry on');
