@@ -44,7 +44,7 @@ export function PrActions({ agent, showView = true }: { agent: AgentSummary; sho
   );
 }
 
-/** "Open artifact": the artifact's versions, compare and restore. */
+/** "Open artifact": the artifact itself, in the Artifacts Viewer. */
 export function OpenArtifactLink({ artifactId }: { artifactId: string }) {
   return (
     <LinkButton
@@ -52,7 +52,7 @@ export function OpenArtifactLink({ artifactId }: { artifactId: string }) {
       variant="review"
       onClick={(e) => {
         e.preventDefault();
-        navigate('artifacts', { artifactId });
+        navigate('artifacts', { artifactId, open: true });
       }}
     >
       Open artifact

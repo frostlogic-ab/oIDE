@@ -81,6 +81,11 @@ index entry with its real sha512, served through `Platform.fetch`.
 `launchApp(env)` takes extra env: `OIDE_CLAUDE_PATH` (CLI override; `FAKE_CLAUDE` is
 `tools/fake-claude/bin/fake-claude.cmd` on Windows, `.mjs` elsewhere) and `OIDE_E2E_TRUST=trust|untrusted`
 (answers the first-open trust dialog; honoured only by unpackaged builds).
+`launchApp` also sets `OIDE_E2E_TIPS=off` (unpackaged builds only): main marks every one-time teaching
+tip seen before the window opens, so a tip never covers what a test looks for (a tip is a non-modal
+`role="dialog"` and would match a bare `getByRole('dialog')`). `tips.spec.ts` opts back in with
+`OIDE_E2E_TIPS: ''`: the Settings tip on a fresh profile (shown once, saved, gone after a reload) and the
+Spawn dock tab tip (shown on the first Minimize, closed by restoring the draft, not shown again).
 
 The windows stay off the desktop: `launchApp` sets `OIDE_E2E_HIDDEN=1` (unpackaged builds only), so a run
 never pops up windows, takes focus, flashes the taskbar or shows desktop notifications while you work.

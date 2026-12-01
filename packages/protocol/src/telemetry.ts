@@ -5,6 +5,7 @@ import { ScriptRunner } from './scripts.js';
 import { UpdateChannel, UpdateInstallTrigger } from './updates.js';
 import { WindowOpenTrigger } from './windows.js';
 import { AppMenuItem } from './menu.js';
+import { TipId } from './settings.js';
 
 /**
  * Opt-in usage analytics and error reports (docs/wiki/pages/telemetry.md, ADR 0011).
@@ -764,6 +765,12 @@ export const TELEMETRY_EVENTS = {
     question: 'How long does main take to snapshot a design for its Artifacts card (once per version), and how often does the snapshot fail or time out?',
     props: z.object({ outcome: z.enum(['ok', 'failed', 'timeout']), duration_ms: Ms, react: z.boolean() }),
   }),
+  artifact_host_answered: def({
+    from: 'renderer',
+    question:
+      'Do artifact previews need web assets (fonts, images, scripts from other sites), and when oIDE asks, do people allow a site once, always, or deny it?',
+    props: z.object({ decision: z.enum(['once', 'always', 'deny']) }),
+  }),
   board_changed: def({
     from: 'main',
     question:
@@ -888,6 +895,12 @@ export const TELEMETRY_EVENTS = {
     from: 'renderer',
     question: 'Do people minimize the Spawn dialog to the status bar dock while writing a goal, and do they come back to the draft or discard it?',
     props: z.object({ action: z.enum(['minimize', 'restore', 'discard']) }),
+  }),
+  tip_closed: def({
+    from: 'renderer',
+    question:
+      'Do the one-time teaching tips work: do people read and close them, act on what they point at, or does the thing go away first?',
+    props: z.object({ tip: TipId, how: z.enum(['dismissed', 'acted', 'gone']) }),
   }),
   command_palette_used: def({
     from: 'renderer',

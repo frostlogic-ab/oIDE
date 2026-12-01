@@ -159,6 +159,16 @@ export default function ArtifactsScreen() {
     if (id !== routeId) useRouter.getState().replace('artifacts', { artifactId: id });
     setOpened({});
   }, [list, loaded, routeId, leftOpen]);
+  // Open artifact (Wall tile, Focus suggestions, Review): open the Viewer, not only the card. The flag is
+  // dropped from the route once used, so closing the Viewer stays on the grid.
+  const openRequested = route.screen === 'artifacts' && route.params.open === true;
+  useEffect(() => {
+    if (!openRequested || !routeId || !list || !loaded) return;
+    useRouter.getState().replace('artifacts', { artifactId: routeId });
+    if (!list.some((a) => a.id === routeId)) return;
+    resume.current = routeId;
+    setOpened({});
+  }, [openRequested, routeId, list, loaded]);
   useEffect(() => {
     // The resume above changes the selection once; that is not the user picking another artifact.
     if (resume.current) {

@@ -94,6 +94,17 @@ export function registerArtifactHandlers(router: IpcRouter, s: Services, ctx: Ma
   // Meta from the index only: building the URL never reads the artifact's files.
   // Each path segment encoded, so relative links resolve; a React design opens on the generated page.
   router.register('artifacts.previewUrl', ({ id }) => ({ url: previewUrlOf(metaOf(id)) }));
+  // ADR 0032: the user answered a preview's "Allow this site?" bar. The renderer reloads the frame,
+  // which main then serves with the host in its CSP (and, on desktop, past the no-network proxy).
+  router.register('artifacts.allowHost', ({ id, host, scope }) => {
+    metaOf(id);
+    s.artifactNetwork.allow(id, host, scope);
+    return OK;
+  });
+  router.register('artifacts.forgetOnceHosts', ({ id }) => {
+    s.artifactNetwork.forgetOnce(id);
+    return OK;
+  });
   // Grid cards: a cached snapshot of a design, the start of a doc (artifact-thumbnails.ts).
   router.register('artifacts.thumbnail', ({ id }) => {
     metaOf(id);

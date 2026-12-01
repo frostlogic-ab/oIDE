@@ -112,6 +112,23 @@ describe('Artifacts screen', () => {
     expect(cardTitles()).toEqual(['Session lifecycle']);
   });
 
+  it('Open artifact (route with open) opens the Viewer, then drops the flag so closing stays on the grid', async () => {
+    useRouter.setState({ route: { screen: 'artifacts', params: { artifactId: 'a-doc', open: true } }, back: [], forward: [] });
+    render(<ArtifactsScreen />);
+    const viewer = await screen.findByRole('region', { name: /Webhook retry design \(open\)/ });
+    expect(useRouter.getState().route).toEqual({ screen: 'artifacts', params: { artifactId: 'a-doc' } });
+    fireEvent.click(within(viewer).getByRole('button', { name: 'Artifacts' }));
+    await waitFor(() => expect(screen.queryByRole('region', { name: /\(open\)/ })).toBeNull());
+    expect(screen.getByRole('heading', { name: 'Webhook retry design', level: 2 })).toBeTruthy();
+  });
+
+  it('a route with only an artifact selects its card without opening it', async () => {
+    useRouter.setState({ route: { screen: 'artifacts', params: { artifactId: 'a-doc' } }, back: [], forward: [] });
+    render(<ArtifactsScreen />);
+    expect(await screen.findByRole('heading', { name: 'Webhook retry design', level: 2 })).toBeTruthy();
+    expect(screen.queryByRole('region', { name: /\(open\)/ })).toBeNull();
+  });
+
   it('has one way to create an artifact in the toolbar', async () => {
     render(<ArtifactsScreen />);
     await screen.findByRole('heading', { name: 'Main window v2', level: 2 });

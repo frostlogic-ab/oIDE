@@ -167,9 +167,33 @@ colours come from `agentStatusMeta(status)` / `subagentStatusMeta(status)` (`lab
 | `Menu` | dropdowns | menu button, `role="menu"`, arrow keys, Esc; `checked` makes pick-one items `menuitemradio` with a tick; `portal` renders the list in `document.body` for triggers inside clipping boxes (closes on window resize or when a box holding the trigger scrolls); pick-one menus open on the checked item; `triggerTitle` is a native hover hint; the item under the pointer or keyboard focus gets `bg-selected` |
 | `ContextMenu` | right-click menus (Files tree) | `role="menu"` at a viewport point in `document.body`, kept inside the window; entries are `MenuItem`s or `{ id, separator: true }`; first item focused, arrow keys / Home / End, Enter picks, Esc / Tab close and refocus the opener; closes on a click outside, scroll, resize or window blur; the item under the pointer or keyboard focus gets `bg-selected` |
 | `Tooltip` | `.tip` bubbles | light bubble, hover and keyboard focus, sets `aria-describedby`; `portal` renders it fixed in `document.body` for triggers inside scroll boxes |
+| `TeachingTip` | one-time tips (coach marks) | dark card with an accent border and an arrow pointing at `anchorRef`; `placement` top / bottom / left / right, kept inside the window (the arrow still points at the anchor); title, body, × and "Got it"; Esc closes while focus is inside; non-modal (`role="dialog"`, `aria-modal="false"`), never takes focus; follows its anchor on resize, scroll and layout shifts; `z-40`, under modal dialogs. Presentational: use the app's `OnceTip` to show it once |
 | `EmptyState`, `Spinner` | empty lists, loading | |
 
 The app frame (header, rail, status bar, command bar, toasts) lives in the desktop renderer, not in
 the kit; see [desktop-shell](desktop-shell.md).
 Toasts are dark raised cards (status icon and border per level, kit buttons), not the canvas's light pill:
 [ADR 0022](../../adr/0022-dark-toasts.md). Only tooltips use the light `--color-toast` bubble.
+
+## Teaching tips
+
+Teach a part of the UI once, the first time it matters, with the desktop renderer's
+`OnceTip` (`apps/desktop/src/renderer/src/components/OnceTip.tsx`) around the kit's `TeachingTip`:
+
+```tsx
+<OnceTip id="spawn.minimized" anchorRef={tabRef} when={docked} placement="top" title="Your draft is parked here">
+  The Spawn dialog is minimized to this tab. Click it to pick up your draft; × discards the draft.
+</OnceTip>
+```
+
+- Add the id to `TIP_IDS` in `packages/protocol/src/settings.ts` (telemetry's `tip_closed` uses it too).
+- Shown once, ever: when it appears its id is saved in settings `ui.tipsSeen`, so it never comes back
+  (any window, any restart), even if the app quits while it is open. It waits for settings to load,
+  for `when` (default true) plus `delayMs` (400 ms), and for no modal dialog to be open.
+- One at a time (`stores/tips.ts`): a tip that becomes due while another shows waits its turn.
+- It closes on ×, Got it or Esc (`dismissed`), a click on the anchor (`acted`, opt out with
+  `closeOnAnchorClick={false}`), or when `when` turns false or it unmounts (`gone`).
+- E2E launches start with every tip seen (`OIDE_E2E_TIPS=off`, see [testing](testing.md)); add the new
+  tip's case to `apps/desktop/e2e/tips.spec.ts`.
+- Current tips: `spawn.minimized` (the status bar dock tab, [screen-spawn](screen-spawn.md)) and
+  `settings.intro` (the rail's Settings button on first launch, [desktop-shell](desktop-shell.md)).

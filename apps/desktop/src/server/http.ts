@@ -8,7 +8,7 @@ import type { ArtifactStore } from '@oide/store';
 import type { EventTarget } from '../main/ipc/emit.js';
 import type { IpcRouter, Logger } from '../main/ipc/router.js';
 import { buildCsp } from '../main/security/csp.js';
-import { PICKER_PATH, PICKER_SOURCE, REACT_RUNTIME_PATH, resolveArtifactRequest } from '../main/services/artifact-preview.js';
+import { artifactIdOfUrl, NET_PATH, NET_SOURCE, PICKER_PATH, PICKER_SOURCE, REACT_RUNTIME_PATH, resolveArtifactRequest } from '../main/services/artifact-preview.js';
 import { ARTIFACT_CSP, ARTIFACT_SCHEME } from '../main/services/core.js';
 import { EXTENSION_SCHEME, resolveExtensionUrl, type ExtensionUiLookup } from '../main/services/extension-ui.js';
 
@@ -24,7 +24,7 @@ import { EXTENSION_SCHEME, resolveExtensionUrl, type ExtensionUiLookup } from '.
  * `<key>` is a random per-run frame key (not the session token: frame pages can read their own URL).
  * Relative links inside a frame page keep it; another site cannot guess it, so it cannot embed
  * artifact or extension files. Frame responses carry no CORP header (see frameResponse).
- *   GET  /__oide/picker.js, /__oide/react-runtime.js   the files artifact pages load root-relative
+ *   GET  /__oide/net.js, /__oide/picker.js, /__oide/react-runtime.js   the files artifact pages load root-relative
  *
  * There is no login here: the docker-compose nginx (HTTP basic auth) or another proxy authenticates.
  * What this layer adds: the session token (only in the app page, so another site cannot call
@@ -39,6 +39,8 @@ export interface WebServerOptions {
   rendererDir: string;
   runtimeFile: string;
   artifacts: () => ArtifactStore;
+  /** The CSP of an artifact's preview pages: no network but the hosts the user allowed (ADR 0032). */
+  artifactCsp?: (id: string) => string;
   extensionUi: ExtensionUiLookup;
   /** Dialogs still open, sent to a tab when it connects. */
   openDialogs: () => WebDialogRequest[];
@@ -293,7 +295,8 @@ export function createWebServer(o: WebServerOptions): WebServer {
     const hit = await resolveArtifactRequest(o.artifacts(), `${ARTIFACT_SCHEME}://${rest}`, runtime);
     if (!hit) return send(res, 404, 'Not found');
     const body = 'body' in hit ? hit.body : await readFile(hit.file);
-    frameResponse(res, body, hit.mime, ARTIFACT_CSP);
+    const id = artifactIdOfUrl(`${ARTIFACT_SCHEME}://${rest}`);
+    frameResponse(res, body, hit.mime, id && o.artifactCsp ? o.artifactCsp(id) : ARTIFACT_CSP);
   };
 
   const onExtensionFrame = async (res: ServerResponse, rest: string) => {
@@ -337,6 +340,7 @@ export function createWebServer(o: WebServerOptions): WebServer {
         return send(res, 404, 'Not found');
       }
       if (path === `/${PICKER_PATH}`) return send(res, 200, PICKER_SOURCE, { 'content-type': 'text/javascript; charset=utf-8' });
+      if (path === `/${NET_PATH}`) return send(res, 200, NET_SOURCE, { 'content-type': 'text/javascript; charset=utf-8' });
       if (path === `/${REACT_RUNTIME_PATH}`) {
         const runtime = await readFile(o.runtimeFile).catch(() => null);
         if (!runtime) return send(res, 404, 'Not found');

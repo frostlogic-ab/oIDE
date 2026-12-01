@@ -20,6 +20,7 @@ import { ExtensionsService } from './extensions.js';
 import { LanguageServerService, lspLanguageBucket, type LanguageServerDef } from './lsp/language-servers.js';
 import { GitService, parcelWatch, type WatchFn } from './git.js';
 import { bundledInitializationOptions, bundledServerScript } from '@oide/language-servers';
+import { ArtifactNetwork } from './artifact-network.js';
 import { ArtifactThumbnails } from './artifact-thumbnails.js';
 import { NpmRegistryService } from './npm-registry.js';
 import { OpenFiles } from './open-files.js';
@@ -57,6 +58,8 @@ export interface Services {
   agentStarter: AgentStarterService;
   /** Artifacts grid thumbnails: cached design snapshots, doc excerpts (artifact-thumbnails.ts). */
   thumbnails: ArtifactThumbnails;
+  /** Web hosts artifact previews may load assets from: CSP per artifact, proxy bypass (ADR 0032). */
+  artifactNetwork: ArtifactNetwork;
   /** Worktree folders waiting to be removed, retried in the background (reliability/cleanup-queue.ts). */
   cleanup: CleanupScheduler;
   /** Which programs hold a folder open; unset in plain-Node runs. */
@@ -562,6 +565,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     onSnapshot: (e) => void ctx.telemetry?.service.track('artifact_thumbnail_rendered', { outcome: e.outcome, duration_ms: Math.min(e.durationMs, 86_400_000), react: e.react }),
     log: ctx.log,
   });
+  const artifactNetwork = new ArtifactNetwork(store.settings);
   const hostLog = ctx.reliability?.logs.channel('extension-host');
   extensions.host?.onState((s) => {
     const line = { extension: s.name, state: s.state, ...(s.error ? { error: s.error } : {}) };
@@ -670,6 +674,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     artifactAgents,
     agentStarter,
     thumbnails,
+    artifactNetwork,
     cleanup: cleanupScheduler,
     ...(findHolders ? { findHolders } : {}),
     mcpPort: () => mcpPort,
@@ -700,6 +705,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       cleanupScheduler.stop();
       // Before agents stop: a running retrieval must not fail on the stop at quit (it resumes next start).
       retrieval.dispose();
+      artifactNetwork.dispose();
       await agents.shutdown().catch((err) => ctx.log.warn('agent shutdown failed', err));
       // After agents: closes watchers and waits for in-flight git work, so nothing holds files
       // in a worktree when the process exits or the caller deletes it.
@@ -744,18 +750,8 @@ const MIME: Record<string, string> = {
   '.woff': 'font/woff',
 };
 
-/**
- * CSP for artifact previews: inline scripts/styles of the artifact itself, no network at all.
- * `'self'` (not the whole `oide-artifact:` scheme) so one artifact cannot load another's scripts
- * (SEC-18). WebRTC is not covered by CSP; the session's WebRTC policy turns it off (hardening.ts).
- * `'unsafe-eval'` because claude.ai design exports (`*.dc.html` + `_runtime/support.js`) compile
- * their component with `new Function`; inline scripts already run, so it grants nothing new inside
- * the sandboxed, opaque-origin, network-less frame (ADR 0015). The app's own CSP stays eval-free.
- * `sandbox allow-scripts` repeats the iframe's sandbox on the page itself, so a page loaded as a
- * top-level document (the hidden window that snapshots grid thumbnails) is just as confined: an
- * opaque origin with no storage, dialogs, popups, forms or top navigation.
- */
-export const ARTIFACT_CSP = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' 'self'; style-src 'unsafe-inline' 'self'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data: blob:; connect-src 'none'; frame-src 'none'; worker-src 'none'; form-action 'none'; base-uri 'none'";
+/** The artifact preview CSP (artifact-network.ts, ADR 0032): re-exported for the protocol handlers. */
+export { ARTIFACT_CSP, artifactCsp } from './artifact-network.js';
 
 /**
  * Resolve `oide-artifact://<id>/<path>` to a file of the artifact's current version (any file: a

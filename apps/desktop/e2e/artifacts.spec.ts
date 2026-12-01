@@ -253,6 +253,46 @@ test('point and comment: pick an element in the design preview and queue the com
   await page.screenshot({ path: join(shots, 'artifact-point-and-comment.png') });
 });
 
+test('the preview asks before loading from a site: Allow once, Always allow, and the CSP that follows (ADR 0032)', async () => {
+  const { page } = ctx;
+  await openArtifacts(page);
+  // Loopback hosts only: an allowed request is refused on this machine, nothing reaches the network.
+  await page.evaluate(async () => {
+    const oide = (window as unknown as { oide: { invoke: Invoke } }).oide;
+    await oide.invoke('artifacts.create', {
+      title: 'E2E web assets',
+      kind: 'design',
+      location: 'app-data',
+      content: '<!doctype html><html><head><link rel="stylesheet" href="https://localhost/e2e.css"></head><body><h1>Uses web assets</h1><img alt="" src="https://127.0.0.1/e2e.png"></body></html>',
+    });
+  });
+  await page.getByRole('button', { name: /E2E web assets/ }).first().dblclick();
+  const viewer = page.getByRole('region', { name: 'E2E web assets (open)' });
+  await expect(viewer.frameLocator('iframe').getByRole('heading', { name: 'Uses web assets' })).toBeVisible({ timeout: 20_000 });
+  const bar = viewer.getByRole('alertdialog');
+  await expect(bar).toContainText('localhost');
+  await expect(bar).toContainText('1 more site is waiting');
+  await page.screenshot({ path: join(shots, 'artifact-allow-site.png') });
+
+  await bar.getByRole('button', { name: 'Allow once' }).click();
+  await expect(bar).toContainText('127.0.0.1');
+  await bar.getByRole('button', { name: 'Always allow' }).click();
+  await expect(bar).toHaveCount(0);
+  // The frame reloaded with both hosts in its CSP: nothing is reported again.
+  await expect(viewer.frameLocator('iframe').getByRole('heading', { name: 'Uses web assets' })).toBeVisible({ timeout: 20_000 });
+  await page.waitForTimeout(500);
+  await expect(bar).toHaveCount(0);
+  const allowed = await page.evaluate(async () => {
+    const oide = (window as unknown as { oide: { invoke: Invoke } }).oide;
+    return ((await oide.invoke('settings.get', undefined)) as { artifacts: { allowedHosts: string[] } }).artifacts.allowedHosts;
+  });
+  expect(allowed).toEqual(['127.0.0.1']);
+  await page.evaluate(async () => {
+    const oide = (window as unknown as { oide: { invoke: Invoke } }).oide;
+    await oide.invoke('settings.update', { patch: { artifacts: { allowedHosts: [] } } });
+  });
+});
+
 test('grid cards show a design as a snapshot main took once, not a live frame', async () => {
   const { page } = ctx;
   await openArtifacts(page);

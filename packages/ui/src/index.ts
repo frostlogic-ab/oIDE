@@ -80,6 +80,14 @@ export { Dialog, type DialogProps } from './Dialog.js';
 export { Menu, type MenuProps, type MenuItem } from './Menu.js';
 export { ContextMenu, type ContextMenuProps, type ContextMenuEntry } from './ContextMenu.js';
 export { Tooltip, type TooltipProps, type TooltipPlacement } from './Tooltip.js';
+export {
+  TeachingTip,
+  teachingTipPosition,
+  TEACHING_TIP_GAP,
+  type TeachingTipProps,
+  type TeachingTipPlacement,
+  type TeachingTipPosition,
+} from './TeachingTip.js';
 export { Logo, type LogoProps } from './Logo.js';
 export { FrostlogicLogo, FROSTLOGIC_BLUE, type FrostlogicLogoProps } from './FrostlogicLogo.js';
 export { LOGO_COLORS, LOGO_SHAPES, type LogoShapes } from './logoGeometry.js';

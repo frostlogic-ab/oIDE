@@ -29,3 +29,19 @@ describe('Settings › agents.autoFixPrs (Fix pull requests on their own)', () =
     expect(Settings.parse({ ...base, agents: { notifications: {}, autoFixPrs: { ci: false } } }).agents.autoFixPrs).toEqual({ conflicts: true, ci: false });
   });
 });
+
+describe('Settings › ui.tipsSeen (one-time teaching tips)', () => {
+  it('is empty by default, also for settings saved before it existed', () => {
+    expect(Settings.parse(base).ui.tipsSeen).toEqual([]);
+  });
+
+  it('keeps ids it does not know (a newer build) and drops bad entries and duplicates', () => {
+    const ui = { tipsSeen: ['spawn.minimized', 'future.tip', 'spawn.minimized', 42, 'Bad Id', ''] };
+    expect(Settings.parse({ ...base, ui }).ui.tipsSeen).toEqual(['spawn.minimized', 'future.tip']);
+  });
+
+  it('does not fail the rest of ui when the list is malformed', () => {
+    const s = Settings.parse({ ...base, ui: { accent: '#7FC8A9', tipsSeen: 'nope' } });
+    expect(s.ui).toMatchObject({ accent: '#7FC8A9', tipsSeen: [] });
+  });
+});

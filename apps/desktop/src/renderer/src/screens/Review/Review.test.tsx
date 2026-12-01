@@ -119,7 +119,7 @@ describe('Review screen for an agent that is not on the Wall', () => {
     expect(await screen.findByText(/works on an artifact/)).toBeTruthy();
     expect(screen.queryByText(/Open pull request/)).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Open artifact' }));
-    expect(useRouter.getState().route).toMatchObject({ screen: 'artifacts', params: { artifactId: 'art-site' } });
+    expect(useRouter.getState().route).toMatchObject({ screen: 'artifacts', params: { artifactId: 'art-site', open: true } });
   });
 });
 
