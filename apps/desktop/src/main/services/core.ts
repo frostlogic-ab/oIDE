@@ -585,7 +585,11 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       },
       link: async (c, boardId, cardId, agentId) => {
         const name = agents.supervisor.get(c.agentId)?.title;
+        // Flow: read the card's approval before the board changes (a change can drop it, ADR 0037); only one that still holds counts.
+        const ap = (await artifacts.boardApprovals(boardId).catch(() => ({}) as Awaited<ReturnType<typeof artifacts.boardApprovals>>))[cardId];
+        const approvedAt = ap?.state === 'approved' ? ap.at : undefined;
         await artifacts.updateBoard(boardId, [{ op: 'link_agent', cardId, agentId }], { author: `agent:${c.agentId}`, ...(name ? { authorName: name } : {}) });
+        agents.noteCardStarted(agentId, boardId, cardId, approvedAt);
       },
     },
     track: (name, props) => void ctx.telemetry?.service.track(name, props),
@@ -642,6 +646,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       return (await settings.forProject(p.path, { trusted: p.trusted })).techniques.filter((t) => t.enabledByDefault).map((t) => t.id);
     },
     spawn: (spec) => agents.spawn(spec, { autopilot: true }),
+    onStarted: (id, boardId, cardId, approvedAt) => agents.noteCardStarted(id, boardId, cardId, approvedAt),
     confirmEnable: (info) =>
       confirmNative(ctx, {
         title: 'Switch Autopilot on for this board?',
@@ -684,6 +689,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     stagingRoot: join(ctx.userDataDir, 'artifact-staging'),
     agents: {
       spawn: (spec) => agents.spawn(spec),
+      excludeFromFlow: (id) => agents.excludeFromFlow(id),
       get: (id) => agents.supervisor.get(id),
       stop: (id) => agents.supervisor.stop(id),
       cleanup: async (id) => {
@@ -814,10 +820,14 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       if (s) void git.autoOpenPr(s).catch((err: unknown) => ctx.log.warn('landing failed', (err as Error).message));
     },
     track: (props) => ctx.telemetry?.service.track('verification_gate', props),
+    // Flow (Usage › Flow): local only, never in the telemetry event above.
+    onEnded: (id, end) => agents.noteFlow(id, end.outcome === 'failed' ? 'gate_failed' : end.outcome === 'needs_person' ? 'gate_needs_person' : 'gate_verified', { value: end.rounds }),
     log: ctx.log,
   });
   agents.verification = verification;
   git.prGate = (id) => verification.prPush(id);
+  // Flow (Usage › Flow): every pull request oIDE creates, by the button or by landing (ADR 0038).
+  git.onPrOpened = (id) => agents.noteFlow(id, 'pr_opened');
   git.landing = {
     // The fingerprint it was Verified on, while the worktree still matches it exactly. A fingerprint that
     // cannot be computed (git failed, timed out) counts as changed: landing fails closed.

@@ -4,12 +4,12 @@
  * it is measured locally by oIDE (`usage.stats`); see docs/wiki/pages/screen-usage.md.
  */
 import { useEffect, useId, useMemo, useState } from 'react';
-import { tokenSum, type UsageRange, type UsageStats } from '@oide/protocol';
+import { tokenSum, type UsageFlow, type UsageRange, type UsageStats } from '@oide/protocol';
 import { Button, EmptyState, SegmentedControl, Spinner, cn } from '@oide/ui';
 import { ipcErrorMessage, oide } from '../../lib/bridge';
 import { formatTokens, plural } from '../../lib/format';
 import { navigate, useRouter } from '../../stores/router';
-import { RANGE_LABEL, changeText, dayBars, facts, hourBars, niceMax, percent, weekdayBars, type Bar } from './model';
+import { RANGE_LABEL, ROUND_LABELS, changeText, chartable, dayBars, facts, flowDuration, flowProjects, flowTiles, hourBars, leadBars, niceMax, percent, weekdayBars, yieldBars, type Bar } from './model';
 
 const RANGES: Array<{ value: UsageRange; label: string }> = [
   { value: '7d', label: '7 days' },
@@ -192,7 +192,84 @@ function Stats({ stats, stale }: { stats: UsageStats; stale: boolean }) {
           )}
         </>
       )}
+
+      {stats.flow && <Flow flow={stats.flow} />}
     </div>
+  );
+}
+
+/**
+ * Flow: what came out of the agents' work, from oIDE's local `flow_events` (lead time, waiting time,
+ * first-pass yield, fix rounds, outcome, tokens per merged change). Only numbers with data show.
+ */
+function Flow({ flow }: { flow: UsageFlow }) {
+  const tiles = flowTiles(flow);
+  const lead = useMemo(() => leadBars(flow.weeks), [flow]);
+  const passed = useMemo(() => yieldBars(flow.weeks), [flow]);
+  const projects = flowProjects(flow);
+  if (!tiles.length && flow.gated === 0) return null;
+  return (
+    <Card title="Flow" aside="From start or a card's approval to merge">
+      <dl className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 m-0" data-testid="flow-tiles">
+        {tiles.map((t) => (
+          <div key={t.id} className="flex flex-col gap-0.5 px-3 py-2.5 rounded-[10px] bg-card border border-line min-w-0" data-testid={`flow-${t.id}`}>
+            <dt className="text-[11.5px] text-ink-3">{t.label}</dt>
+            <dd className="m-0 text-[18px] leading-6 font-semibold text-ink font-mono truncate">{t.value}</dd>
+            {t.detail && (
+              <dd className="m-0 text-[11.5px] text-ink-3 truncate" title={t.detail}>
+                {t.detail}
+              </dd>
+            )}
+          </div>
+        ))}
+      </dl>
+
+      {(chartable(lead) || chartable(passed)) && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 mt-4">
+          {chartable(lead) && (
+            <div className="min-w-0">
+              <h3 className="mt-0 mb-2 text-[11px] font-semibold uppercase tracking-[0.04em] text-ink-3">Lead time per week</h3>
+              <BarChart bars={lead} name="Median lead time" format={flowDuration} height={110} />
+            </div>
+          )}
+          {chartable(passed) && (
+            <div className="min-w-0">
+              <h3 className="mt-0 mb-2 text-[11px] font-semibold uppercase tracking-[0.04em] text-ink-3">First-pass yield per week</h3>
+              <BarChart bars={passed} name="First-pass yield" format={(n) => `${Math.round(n)}%`} height={110} max={100} />
+            </div>
+          )}
+        </div>
+      )}
+
+      {flow.gated > 0 && (
+        <>
+          <h3 className="mt-4 mb-2 text-[11px] font-semibold uppercase tracking-[0.04em] text-ink-3">Fix rounds</h3>
+          <MeterList
+            caption="Gated submissions by send-back rounds"
+            rows={flow.rounds.map((n, i) => ({ key: String(i), name: ROUND_LABELS[i]!, value: n, cells: [plural(n, 'submission'), percent(n, flow.gated)] }))}
+            headers={['Submissions', 'Share']}
+            empty=""
+          />
+        </>
+      )}
+
+      {projects.length > 0 && (
+        <>
+          <h3 className="mt-4 mb-2 text-[11px] font-semibold uppercase tracking-[0.04em] text-ink-3">By project</h3>
+          <MeterList
+            caption="Flow per project"
+            rows={projects.map((p) => ({
+              key: p.projectId ?? 'unknown',
+              name: p.name,
+              value: p.shipped,
+              cells: [`${p.shipped} merged`, p.leadMs ? `${flowDuration(p.leadMs.median)} lead` : '—', p.gated ? `${percent(p.firstPass, p.gated)} first pass` : '—'],
+            }))}
+            headers={['Merged', 'Median lead time', 'First-pass yield']}
+            empty=""
+          />
+        </>
+      )}
+    </Card>
   );
 }
 
@@ -226,9 +303,11 @@ function Card({ title, aside, children }: { title: string; aside?: string; child
  * A single-series column chart in HTML: accent bars on a recessive grid, a tooltip on hover and
  * keyboard focus (each column, wider than its bar, is the hit target), and a table for screen readers.
  */
-export function BarChart({ bars, name, format, height }: { bars: Bar[]; name: string; format: (n: number) => string; height: number }) {
+export function BarChart({ bars, name, format, height, max: fixedMax }: { bars: Bar[]; name: string; format: (n: number) => string; height: number; max?: number }) {
   const [hover, setHover] = useState<number | null>(null);
-  const max = niceMax(Math.max(0, ...bars.map((b) => b.value)));
+  const max = fixedMax ?? niceMax(Math.max(0, ...bars.map((b) => b.value)));
+  // A period with nothing to measure reads "No data", never as a zero.
+  const show = (b: Bar) => (b.missing ? 'No data' : format(b.value));
   const ticks = [max, max / 2, 0];
   const active = hover !== null ? bars[hover] : undefined;
 
@@ -252,7 +331,7 @@ export function BarChart({ bars, name, format, height }: { bars: Bar[]; name: st
                 key={b.key}
                 tabIndex={0}
                 role="img"
-                aria-label={`${b.label}: ${format(b.value)} ${name.toLowerCase()}`}
+                aria-label={b.missing ? `${b.label}: no data` : `${b.label}: ${format(b.value)} ${name.toLowerCase()}`}
                 onMouseEnter={() => setHover(i)}
                 onFocus={() => setHover(i)}
                 onBlur={() => setHover((h) => (h === i ? null : h))}
@@ -261,7 +340,7 @@ export function BarChart({ bars, name, format, height }: { bars: Bar[]; name: st
               >
                 <div
                   className={cn('w-[calc(100%-2px)] max-w-[28px] rounded-t-[4px] bg-accent transition-opacity', hover !== null && hover !== i && 'opacity-55')}
-                  style={{ height: b.value > 0 ? `max(${pct}%, 2px)` : 0 }}
+                  style={{ height: b.value > 0 && !b.missing ? `max(${Math.min(pct, 100)}%, 2px)` : 0 }}
                 />
                 {hover === i && active && (
                   <div
@@ -272,7 +351,7 @@ export function BarChart({ bars, name, format, height }: { bars: Bar[]; name: st
                     )}
                     style={{ bottom: `calc(${Math.min(pct, 100)}% + 6px)` }}
                   >
-                    <div className="text-[12.5px] font-semibold text-ink font-mono">{format(active.value)}</div>
+                    <div className="text-[12.5px] font-semibold text-ink font-mono">{show(active)}</div>
                     <div className="text-[11px] text-ink-3">
                       {active.label} · {name}
                     </div>
@@ -302,7 +381,7 @@ export function BarChart({ bars, name, format, height }: { bars: Bar[]; name: st
           {bars.map((b) => (
             <tr key={b.key}>
               <th scope="row">{b.label}</th>
-              <td>{format(b.value)}</td>
+              <td>{show(b)}</td>
             </tr>
           ))}
         </tbody>

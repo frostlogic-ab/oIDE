@@ -237,6 +237,8 @@ export class GitService {
    * reached Verified (`push`), or when it does not apply; `wait` while it works; `hand-over` when it failed.
    */
   prGate: ((agentId: string) => 'push' | 'wait' | 'hand-over') | undefined;
+  /** A pull request oIDE created (by the button or by landing; not one already open): a flow moment (Usage › Flow). Set by core. */
+  onPrOpened: ((agentId: string) => void) | undefined;
   /**
    * Landing (set by core, ADR 0038): what `autoOpenPr` asks before it publishes anything. `verified`:
    * the fingerprint the gate reached Verified on, when the worktree still matches it (else undefined).
@@ -801,6 +803,9 @@ export class GitService {
       throw new IpcError((err as Error).message, 'git_failed');
     }
     if (!created) throw new IpcError('The GitHub CLI (gh) is not available.', 'unavailable');
+    try {
+      this.onPrOpened?.(agentId);
+    } catch {}
     const number = Number(/\/pull\/(\d+)/.exec(created.url)?.[1]);
     // Opened through oIDE for this agent: the only PRs auto-merge through the forge may ask about.
     if (number > 0) this.o.store.ui.kv.set(OPENED_KEY(a.id), { number });

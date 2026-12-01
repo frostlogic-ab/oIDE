@@ -113,6 +113,13 @@ No MCP tool, extension API or file reaches these ([security](security.md#autopil
 `autopilot_toggled { enabled }`, `autopilot_start { outcome: started | held, reason? }` (a hold once
 per change of reason per board), setting keys `agents.autopilot.*` ([telemetry](telemetry.md)).
 
+## Flow numbers
+
+Each start is reported through the `onStarted` dependency, with the card and the time the person
+approved it (read during the evaluation, before the approval is spent). Core records it as the
+agent's `card_started` and `card_approved` flow events, so the Usage screen's lead time and the
+board header's line run from the approval ([screen-usage](screen-usage.md#flow)). Local only, never sent.
+
 ## Tests
 
 `apps/desktop/src/main/services/autopilot.test.ts` (fake clock and timers, fakes for the supervisor,

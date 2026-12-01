@@ -32,7 +32,7 @@ import {
 } from './lsp.js';
 import { DependencyVersions, DependencyVersionsInput } from './dependencies.js';
 import { TelemetryConsentInput, TelemetryStatus, TelemetryTrackInput } from './telemetry.js';
-import { UsageRange, UsageStats } from './usage.js';
+import { BoardFlow, UsageRange, UsageStats } from './usage.js';
 import { WindowOpenTrigger } from './windows.js';
 import { AppMenuWindowItem } from './menu.js';
 import { WebBrowseResult, WebDialogAnswer, WebDialogRequest } from './web.js';
@@ -605,6 +605,11 @@ export const Commands = {
   })),
   /** The Usage screen (status bar › Tokens today): tokens, sessions and habits over the last 7 days, 30 days or year. */
   'usage.stats': cmd(z.object({ range: UsageRange }), UsageStats),
+  /**
+   * The board header's flow line: the board's cards merged in the last 30 days and their median lead
+   * time (from `flow_events`, local only; never sent).
+   */
+  'usage.boardFlow': cmd(z.object({ id: Id }), BoardFlow),
 
   // Extensions & marketplace
   'extensions.installed': cmd(Void, z.array(InstalledExtension)),

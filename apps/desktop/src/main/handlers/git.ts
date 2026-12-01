@@ -125,6 +125,8 @@ export function registerReviewHandlers(router: IpcRouter, s: Services, _ctx: Mai
       agentId,
       note,
     );
+    // Flow (Usage › Flow): the person answered the work; the time it waited ends here.
+    s.agents.noteFlow(agentId, 'feedback_sent');
     return OK;
   });
   router.register('review.setViewed', ({ agentId, path, viewed }) => {
