@@ -726,9 +726,9 @@ export class AgentsService {
    * spawned from the renderer's Spawn, so its narrower contract and folder are always main's choice.
    * `byAgent` only by AgentStarterService (`mcp__oide__agents_start`). `reviewer` only by
    * ReviewerService (ADR 0034): a reviewer is never spawned from the renderer. `autopilot` only by
-   * AutopilotService (ADR 0039).
+   * AutopilotService (ADR 0039). `schedule` only by ScheduleService (ADR 0039, Schedules).
    */
-  async spawn(input: AgentSpecInput, opts: { artifactAgent?: boolean; byAgent?: boolean; reviewer?: boolean; autopilot?: boolean } = {}): Promise<AgentSummary[]> {
+  async spawn(input: AgentSpecInput, opts: { artifactAgent?: boolean; byAgent?: boolean; reviewer?: boolean; autopilot?: boolean; schedule?: boolean } = {}): Promise<AgentSummary[]> {
     const p = this.o.projects.require(input.projectId);
     // `reviewOf` is set only by main's reviewer service, never from Spawn or by an agent.
     if (input.reviewOf !== undefined && !opts.reviewer) throw new IpcError('Only oIDE starts reviewer agents (Review › Request a review).', 'forbidden');
@@ -768,6 +768,24 @@ export class AgentsService {
         input.reviewOf !== undefined)
     ) {
       throw new IpcError('An Autopilot agent works in its own worktree of a trusted project, never in Bypass.', 'invalid_input');
+    }
+    // `schedule` is set only by main's ScheduleService (ADR 0039, Schedules): never from Spawn, an agent
+    // or an extension. A scheduled agent works in its own worktree of a trusted project, never in Bypass.
+    if (input.schedule !== undefined && !opts.schedule) throw new IpcError('Only a schedule marks an agent as started by a schedule.', 'forbidden');
+    if (
+      opts.schedule &&
+      (input.schedule === undefined ||
+        !p.trusted ||
+        input.workIn !== 'worktree-from-main' ||
+        input.mode === 'bypassPermissions' ||
+        (input.attempts ?? 1) > 1 ||
+        input.artifactId !== undefined ||
+        input.startedBy !== undefined ||
+        input.autopilot !== undefined ||
+        input.reviewOf !== undefined ||
+        input.attachments !== undefined)
+    ) {
+      throw new IpcError('A scheduled agent works in its own worktree of a trusted project, never in Bypass.', 'invalid_input');
     }
     const isArtifact = input.workIn === 'artifact-folder' || input.artifactId !== undefined;
     if (isArtifact && !opts.artifactAgent) throw new IpcError('Artifact agents start from the artifact (Artifacts › open view).', 'forbidden');

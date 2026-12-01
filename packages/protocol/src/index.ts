@@ -9,6 +9,7 @@ export * from './extensions.js';
 export * from './artifacts.js';
 export * from './board.js';
 export * from './autopilot.js';
+export * from './schedules.js';
 export * from './sha256.js';
 export * from './updates.js';
 export * from './distribution.js';

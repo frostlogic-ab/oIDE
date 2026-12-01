@@ -3,6 +3,7 @@ import { AgentProvider, AgentSpec, AgentStatus, AgentSummary, Effort, GitRef, Id
 import { ArtifactFile, ArtifactFileContent, ArtifactHost, ArtifactHostScope, ArtifactKind, ArtifactMeta, ArtifactPath, ArtifactRepoState, ArtifactUse, ArtifactVersion, ARTIFACT_LIMITS, IMPORT_NEEDS_CONTENT } from './artifacts.js';
 import { BOARD_LIMITS, BoardOps, KanbanBoard } from './board.js';
 import { AutopilotStatus } from './autopilot.js';
+import { ScheduleSaveInput, ScheduleView } from './schedules.js';
 import { AgentEvent } from './events.js';
 import { CustomServer, ExtensionSettingField, ExtensionSettingValue, ExtensionUpdate, InstalledExtension, MarketplaceEntry } from './extensions.js';
 import { CloneProgress, CloneUrl, FolderName, GithubRepo } from './newProject.js';
@@ -720,6 +721,24 @@ export const Commands = {
   'autopilot.setEnabled': cmd(z.object({ boardId: Id, enabled: z.boolean() }), AutopilotStatus),
   /** Pause (or resume) every Autopilot start, at once. */
   'autopilot.pause': cmd(z.object({ paused: z.boolean() }), AutopilotStatus),
+  /**
+   * Schedules (ADR 0039, Schedules): saved Spawns that start at set times while oIDE is open. Local to
+   * this machine, the user's path only: no MCP tool, extension or repository file reaches them.
+   */
+  'schedules.list': cmd(Void, z.array(ScheduleView)),
+  /**
+   * Create (no id) or update a schedule. Refused (`forbidden`) for an untrusted or closed project and
+   * for Bypass. Saving it on asks the person in a native dialog the first time any schedule is on.
+   */
+  'schedules.save': cmd(ScheduleSaveInput, ScheduleView),
+  'schedules.delete': cmd(z.object({ id: Id }), z.object({ ok: z.literal(true) })),
+  /** Switch a schedule on (its next time counts from now) or off. On asks the first time, as save does. */
+  'schedules.setEnabled': cmd(z.object({ id: Id, enabled: z.boolean() }), ScheduleView),
+  /**
+   * Start the schedule's agent now, through the same checks as a timed run (trusted, never Bypass, no
+   * live previous run, the governor). Its next time does not change. `conflict` with the reason when held.
+   */
+  'schedules.runNow': cmd(z.object({ id: Id }), z.object({ agentId: Id })),
   'artifacts.previewUrl': cmd(z.object({ id: Id }), z.object({ url: z.string() })),
   /**
    * The user answered a preview's "Allow this site?" bar (ADR 0032): let the artifact load assets
@@ -910,6 +929,8 @@ export const Events = {
   'accounts.usage': z.array(AccountUsage),
   /** Autopilot's state changed (a board switched, a start, a new hold reason, Pause). */
   'autopilot.changed': AutopilotStatus,
+  /** A schedule was saved, switched, deleted, ran or was skipped (the whole list). */
+  'schedules.changed': z.array(ScheduleView),
   'terminal.data': z.object({ terminalId: Id, data: z.string() }),
   'terminal.exit': z.object({ terminalId: Id, code: z.number().nullable() }),
   'extensions.changed': z.array(InstalledExtension),

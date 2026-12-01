@@ -12,6 +12,8 @@ export interface Platform {
   isOnline?: () => boolean;
   /** `safeStorage` (writes refused when `available()` is false). */
   cipher: Cipher;
+  /** The computer goes to sleep and wakes (Electron `powerMonitor`); returns an unsubscribe. Absent in plain Node. */
+  onPower?(handlers: { suspend: () => void; resume: () => void }): () => void;
   /** Native folder picker; null when cancelled. */
   pickFolder(title?: string): Promise<string | null>;
   /** Native file picker; null when cancelled. */

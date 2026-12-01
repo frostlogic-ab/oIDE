@@ -4,6 +4,7 @@ import { AgentsRepo, SubagentsRepo } from './repos/agents.js';
 import { EventsRepo } from './repos/events.js';
 import { CustomServersRepo, ExtensionsRepo, ReviewRepo, UiStateRepo, UsageRepo } from './repos/misc.js';
 import { ProjectsRepo } from './repos/projects.js';
+import { SchedulesRepo } from './repos/schedules.js';
 import { SettingsService } from './settings.js';
 
 /** Every repository over one database. Main creates one at startup: `openStore(join(userData, 'oide.db'))`. */
@@ -20,6 +21,8 @@ export interface Store {
   boardApprovals: BoardApprovals;
   extensions: ExtensionsRepo;
   customServers: CustomServersRepo;
+  /** Saved Spawns with a time rule (ADR 0039, Schedules): local to this machine. */
+  schedules: SchedulesRepo;
   settings: SettingsService;
   close(): void;
 }
@@ -38,6 +41,7 @@ export function createStore(database: Database): Store {
     boardApprovals: new BoardApprovals(ui.kv),
     extensions: new ExtensionsRepo(database),
     customServers: new CustomServersRepo(database),
+    schedules: new SchedulesRepo(database),
     settings: new SettingsService({ db: database }),
     close: () => database.close(),
   };

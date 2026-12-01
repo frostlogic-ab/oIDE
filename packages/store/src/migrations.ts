@@ -216,4 +216,23 @@ ALTER TABLE review_comments ADD COLUMN author TEXT NOT NULL DEFAULT 'user' CHECK
 ALTER TABLE review_comments ADD COLUMN severity TEXT CHECK (severity IS NULL OR severity IN ('blocker', 'major', 'minor'));
 `,
   },
+  {
+    version: 6,
+    name: 'schedules',
+    // Saved Spawns that start at set times while oIDE is open (ADR 0039, Schedules). Local to this
+    // machine, never read from a repository. `data` is the whole Schedule (spec, rule, last run);
+    // a removed project takes its schedules with it.
+    up: `
+CREATE TABLE schedules (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  next_run_at INTEGER,
+  data TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX schedules_next ON schedules(next_run_at) WHERE enabled = 1;
+`,
+  },
 ];
