@@ -22,6 +22,9 @@ import {
   Technique,
   IMPORT_NEEDS_CONTENT,
   applyBoardOps,
+  cardApprovalContent,
+  cardContentHash,
+  resolveRoles,
   BoardOpError,
   classifyClaudeLink,
   defaultBoard,
@@ -641,6 +644,8 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
   const authorized = new Set<string>(['custom-team-wiki']);
 
   const changedExt = () => ctx.emit('extensions.changed', installed);
+  /** Card approvals by board id (main keeps them in its database, ADR 0037). */
+  const boardApprovals = new Map<string, Record<string, { columnId: string; content: string; at: number }>>();
   const getArt = (id: string) => artifacts.get(id) ?? fail('not_found', `No artifact ${id}`);
 
   /** A new version holding `set` (every file), with `entry` as its entry. */
@@ -844,12 +849,13 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
       ctx.emit('artifacts.changed', { id, change: 'renamed', version: a.meta.version });
       return a.meta;
     },
-    'artifacts.boardApply': ({ id, ops }) => {
+    'artifacts.boardApply': ({ id, ops, seen }) => {
       const a = getArt(id);
       if (a.meta.kind !== 'board') fail('invalid_input', `${a.meta.title} is not a board.`);
       let out: ReturnType<typeof applyBoardOps>;
+      const before = parseBoard(a.content);
       try {
-        out = applyBoardOps(parseBoard(a.content), ops, { author: 'user' });
+        out = applyBoardOps(before, ops, { author: 'user' });
       } catch (err) {
         fail('invalid_input', err instanceof BoardOpError ? err.message : String(err));
       }
@@ -858,8 +864,48 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
       a.snapshots[next] = a.content;
       a.versions = [ArtifactVersion.parse({ version: next, ts: Date.now(), author: 'user', note: 'Edited the board' }), ...a.versions];
       a.meta = { ...a.meta, version: next, updatedAt: Date.now() };
+      // Like main (ADR 0037): approvals of cards that left the queue go; cards the user put there are approved.
+      const queue = resolveRoles(out!.board).queue;
+      const recs = boardApprovals.get(id) ?? {};
+      for (const [cardId, r] of Object.entries(recs)) {
+        const card = out!.board.cards.find((c) => c.id === cardId);
+        if (!card || card.column !== r.columnId || r.columnId !== queue || out!.moves.some((m) => m.cardId === cardId && m.from === r.columnId)) delete recs[cardId];
+      }
+      const approved = queue
+        ? [...new Set(out!.moves.filter((m) => m.to === queue).map((m) => m.cardId))].filter((cid) => {
+            if (out!.board.cards.find((c) => c.id === cid)?.column !== queue) return false;
+            const was = before.cards.find((c) => c.id === cid);
+            return was ? seen?.[cid] === cardContentHash(was) : true;
+          })
+        : [];
+      for (const cid of approved) recs[cid] = { columnId: queue!, content: cardApprovalContent(out!.board.cards.find((c) => c.id === cid)!), at: Date.now() };
+      boardApprovals.set(id, recs);
       ctx.emit('artifacts.changed', { id, change: 'saved', version: next, author: 'user' });
-      return { meta: a.meta, board: out!.board, results: out!.results };
+      return { meta: a.meta, board: out!.board, results: out!.results, ...(approved.length ? { approved } : {}) };
+    },
+    'artifacts.boardApprovals': ({ id }) => {
+      const a = getArt(id);
+      if (a.meta.kind !== 'board') fail('invalid_input', 'Only kanban boards have card approvals.');
+      const b = parseBoard(a.content);
+      const queue = resolveRoles(b).queue;
+      const cards: Record<string, { at: number; state: 'approved' | 'changed' }> = {};
+      for (const [cardId, r] of Object.entries(boardApprovals.get(id) ?? {})) {
+        const card = b.cards.find((c) => c.id === cardId);
+        if (card && queue && card.column === queue && r.columnId === queue) cards[cardId] = { at: r.at, state: r.content === cardApprovalContent(card) ? 'approved' : 'changed' };
+      }
+      return { cards };
+    },
+    'artifacts.boardApprove': ({ id, cardId, seen }) => {
+      const a = getArt(id);
+      const b = parseBoard(a.content);
+      const card = b.cards.find((c) => c.id === cardId);
+      const queue = resolveRoles(b).queue;
+      if (!card || !queue || card.column !== queue) fail('invalid_input', 'Only a card in the queue column can be approved.');
+      if (seen !== cardContentHash(card!)) fail('conflict', 'The card changed while you were reading it. Read it again, then approve.');
+      const at = Date.now();
+      boardApprovals.set(id, { ...(boardApprovals.get(id) ?? {}), [cardId]: { columnId: queue!, content: cardApprovalContent(card!), at } });
+      ctx.emit('artifacts.changed', { id, change: 'approval' });
+      return { at };
     },
     'artifacts.create': ({ title, kind, projectId, location, content }) => {
       if (location === 'repo' && !projectId) fail('invalid_input', 'A repo artifact needs a project');

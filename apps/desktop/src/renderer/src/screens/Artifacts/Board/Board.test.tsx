@@ -2,7 +2,7 @@
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { AgentSummary, applyBoardOps, ArtifactMeta, defaultBoard, parseBoard, serializeBoard, type BoardOp, type CommandOutput, type KanbanBoard, type OideBridge } from '@oide/protocol';
+import { AgentSummary, applyBoardOps, ArtifactMeta, cardContentHash, defaultBoard, parseBoard, serializeBoard, type BoardOp, type CommandOutput, type KanbanBoard, type OideBridge } from '@oide/protocol';
 import { installFallbackBridge } from '../../../lib/bridge';
 import { useAgents } from '../../../stores/agents';
 import { useRouter } from '../../../stores/router';
@@ -15,19 +15,35 @@ let board: KanbanBoard;
 let version: number;
 const calls: BoardOp[][] = [];
 let refuse: string | null = null;
+/** Main's approvals (ADR 0037), as `artifacts.boardApprovals` returns them. */
+let approvals: Record<string, { at: number; state: 'approved' | 'changed' }>;
+const approveCalls: unknown[] = [];
+const seenCalls: Array<Record<string, string>> = [];
 
 const meta = () => ArtifactMeta.parse({ id: 'art-b', slug: 'backlog', title: 'Product Backlog', kind: 'board', projectId: 'oide', location: 'repo', version, entry: 'board.json', createdAt: now, updatedAt: now });
 const detailNow = (): Detail => ({ meta: meta(), content: serializeBoard(board), uses: [], versions: [{ version, ts: now, author: 'user' }] });
 
 const invoke = vi.fn(async (command: string, input: unknown): Promise<unknown> => {
   if (command === 'artifacts.boardApply') {
-    const { ops } = input as { ops: BoardOp[] };
+    const { ops, seen } = input as { ops: BoardOp[]; seen?: Record<string, string> };
     calls.push(ops);
+    if (seen) seenCalls.push(seen);
     if (refuse) throw new Error(`[invalid_input] ${refuse}`);
     const out = applyBoardOps(board, ops, { author: 'user' });
     board = out.board;
     version++;
-    return { meta: meta(), board, results: out.results };
+    const queue = board.roles?.queue;
+    const approved = out.moves.filter((m) => m.to === queue).map((m) => m.cardId);
+    for (const id of approved) approvals[id] = { at: now, state: 'approved' };
+    for (const m of out.moves) if (m.from === queue && !approved.includes(m.cardId)) delete approvals[m.cardId];
+    return { meta: meta(), board, results: out.results, ...(approved.length ? { approved } : {}) };
+  }
+  if (command === 'artifacts.boardApprovals') return { cards: { ...approvals } };
+  if (command === 'artifacts.boardApprove') {
+    approveCalls.push(input);
+    const { cardId } = input as { cardId: string };
+    approvals[cardId] = { at: now, state: 'approved' };
+    return { at: now };
   }
   throw new Error(`[not_implemented] ${command}`);
 });
@@ -52,6 +68,9 @@ beforeEach(() => {
   ).board;
   version = 3;
   calls.length = 0;
+  approveCalls.length = 0;
+  seenCalls.length = 0;
+  approvals = {};
   refuse = null;
   invoke.mockClear();
   useAgents.setState({ byId: {} });
@@ -193,6 +212,110 @@ describe('BoardViewer (ADR 0022)', () => {
     const menu = await screen.findByRole('menu');
     expect(within(menu).queryByRole('menuitem', { name: /Move up/ })).toBeNull();
     expect(within(menu).getByRole('menuitem', { name: 'Move to Shipped' })).toBeTruthy();
+  });
+
+  it('in the queue column, cards without a valid approval show "Not approved"; blocked cards show "Blocked"', async () => {
+    const [fix, dark] = board.cards as [KanbanBoard['cards'][number], KanbanBoard['cards'][number]];
+    board = applyBoardOps(board, [{ op: 'add_card', title: 'Schema', column: 'Proposed' }], { author: 'user' }).board;
+    const schema = board.cards.find((c) => c.title === 'Schema')!;
+    board = applyBoardOps(board, [{ op: 'update_card', cardId: dark.id, blockedBy: [schema.id] }], { author: 'user' }).board;
+    approvals = { [fix.id]: { at: now, state: 'approved' } };
+    render(<Harness />);
+    const approved = column(/^Approved/);
+    await waitFor(() => expect(within(approved).getAllByText('Not approved')).toHaveLength(1));
+    const darkTile = within(approved).getByRole('button', { name: 'Dark mode' }).closest('li')!;
+    expect(within(darkTile).getByText('Not approved')).toBeTruthy();
+    expect(within(darkTile).getByText('Blocked')).toBeTruthy();
+    expect(darkTile.textContent).toContain('waiting for Schema');
+    // Shipping the blocker unblocks it.
+    board = applyBoardOps(board, [{ op: 'move_card', cardId: schema.id, column: 'Shipped' }], { author: 'user' }).board;
+    cleanup();
+    render(<Harness />);
+    await waitFor(() => expect(within(column(/^Approved/)).getAllByText('Not approved')).toHaveLength(1));
+    expect(within(column(/^Approved/)).queryByText('Blocked')).toBeNull();
+    // A changed approval reads so.
+    approvals = { [fix.id]: { at: now, state: 'changed' } };
+    cleanup();
+    render(<Harness />);
+    await waitFor(() => expect(within(column(/^Approved/)).getByText('Changed since approved')).toBeTruthy());
+  });
+
+  it('moving a card into the queue approves it at once; the card panel shows it, and Approve restores a changed one', async () => {
+    const dark = board.cards[1]!;
+    board = applyBoardOps(board, [{ op: 'move_card', cardId: dark.id, column: 'Proposed' }], { author: 'user' }).board;
+    approvals = { [board.cards[0]!.id]: { at: now, state: 'changed' } };
+    render(<Harness />);
+    const tile = screen.getByRole('button', { name: 'Dark mode' });
+    fireEvent.keyDown(tile, { key: 'ArrowRight', altKey: true });
+    await waitFor(() => expect(within(column(/^Approved, 2 cards/)).getByRole('button', { name: 'Dark mode' })).toBeTruthy());
+    await waitFor(() => expect(within(column(/^Approved/)).getByRole('button', { name: 'Dark mode' }).closest('li')!.textContent).not.toContain('Not approved'));
+    // Main's answer agrees; the move said what the card looked like on screen.
+    await waitFor(() => expect(approvals[dark.id]).toMatchObject({ state: 'approved' }));
+    expect(seenCalls).toEqual([{ [dark.id]: cardContentHash(board.cards.find((c) => c.id === dark.id)!) }]);
+    expect(within(column(/^Approved/)).getByRole('button', { name: 'Dark mode' }).closest('li')!.textContent).not.toContain('Not approved');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Fix login' }));
+    const panel = screen.getByRole('complementary', { name: 'Card' });
+    const row = await within(panel).findByRole('region', { name: 'Approval' });
+    expect(row.textContent).toContain('Changed since you approved it');
+    fireEvent.click(within(row).getByRole('button', { name: 'Approve' }));
+    await waitFor(() => expect(within(panel).getByRole('region', { name: 'Approval' }).textContent).toMatch(/Approved by you · /));
+    expect(approveCalls).toEqual([{ id: 'art-b', cardId: board.cards[0]!.id, seen: cardContentHash({ title: 'Fix login', body: 'Users are logged out.' }) }]);
+    expect(within(panel).queryByRole('button', { name: 'Approve' })).toBeNull();
+  });
+
+  it('a card outside the queue shows no approval row', async () => {
+    board = applyBoardOps(board, [{ op: 'move_card', cardId: board.cards[0]!.id, column: 'Proposed' }], { author: 'user' }).board;
+    render(<Harness />);
+    fireEvent.click(screen.getByRole('button', { name: 'Fix login' }));
+    const panel = screen.getByRole('complementary', { name: 'Card' });
+    await act(async () => undefined);
+    expect(within(panel).queryByRole('region', { name: 'Approval' })).toBeNull();
+    expect(within(panel).queryByText('Not approved by a person')).toBeNull();
+  });
+
+  it('the Blocked by field adds a blocker found by title, removes it, and lists what the card blocks', async () => {
+    board = applyBoardOps(board, [{ op: 'add_card', title: 'Schema migration', column: 'Proposed' }], { author: 'user' }).board;
+    const [fix, dark, schema] = board.cards.map((c) => c.id) as [string, string, string];
+    board = applyBoardOps(board, [{ op: 'update_card', cardId: dark, blockedBy: [fix] }], { author: 'user' }).board;
+    render(<Harness />);
+    fireEvent.click(screen.getByRole('button', { name: 'Fix login' }));
+    const panel = screen.getByRole('complementary', { name: 'Card' });
+    const field = within(panel).getByRole('region', { name: 'Blocked by' });
+    // What this card blocks, read-only.
+    expect(within(within(field).getByRole('list', { name: 'Blocks' })).getByText('Dark mode')).toBeTruthy();
+    const search = within(field).getByRole('searchbox', { name: 'Add a card this one waits for' });
+    fireEvent.focus(search);
+    // Dark mode waits for Fix login: offering it would make a loop.
+    const options = within(field).getByRole('list', { name: 'Cards to wait for' });
+    expect(within(options).queryByRole('button', { name: /Dark mode/ })).toBeNull();
+    fireEvent.change(search, { target: { value: 'schema' } });
+    fireEvent.click(within(within(field).getByRole('list', { name: 'Cards to wait for' })).getByRole('button', { name: /Schema migration/ }));
+    await waitFor(() => expect(calls.at(-1)).toEqual([{ op: 'update_card', cardId: fix, blockedBy: [schema] }]));
+    await waitFor(() => expect(within(field).getByRole('button', { name: 'Stop waiting for Schema migration' })).toBeTruthy());
+    // Its column shows beside it, and the card is now blocked on the board.
+    expect(within(field).getByText('Proposed')).toBeTruthy();
+    expect(within(column(/^Approved/)).getByRole('button', { name: 'Fix login' }).closest('li')!.textContent).toContain('Blocked');
+    fireEvent.click(within(field).getByRole('button', { name: 'Stop waiting for Schema migration' }));
+    await waitFor(() => expect(calls.at(-1)).toEqual([{ op: 'update_card', cardId: fix, blockedBy: [] }]));
+  });
+
+  it('Columns sets a role per column: one column per role, several Done', async () => {
+    render(<Harness />);
+    fireEvent.click(screen.getByRole('button', { name: 'Columns and properties' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('tab', { name: 'Columns' }));
+    const role = (name: string) => within(dialog).getByRole('combobox', { name: `Role of ${name}` }) as HTMLSelectElement;
+    expect(role('Approved').value).toBe('queue');
+    expect(role("Won't do").value).toBe('done');
+    expect(role('Proposed').value).toBe('');
+    fireEvent.change(role('Proposed'), { target: { value: 'queue' } });
+    await waitFor(() => expect(calls.at(-1)).toEqual([{ op: 'set_roles', queue: board.columns[0]!.id }]));
+    await waitFor(() => expect(role('Approved').value).toBe(''));
+    fireEvent.change(role('Approved'), { target: { value: 'done' } });
+    await waitFor(() => expect(board.roles?.done).toEqual([board.columns[4]!.id, board.columns[5]!.id, board.columns[1]!.id]));
+    fireEvent.change(role('Shipped'), { target: { value: '' } });
+    await waitFor(() => expect(board.roles?.done).toEqual([board.columns[5]!.id, board.columns[1]!.id]));
   });
 
   it('Columns and properties adds a property', async () => {

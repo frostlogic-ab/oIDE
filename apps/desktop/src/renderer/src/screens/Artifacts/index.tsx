@@ -96,6 +96,8 @@ function useDetail(id: string | undefined) {
       if (e.id && e.id !== id) return;
       // Deleted (by an agent, or in another window): drop it instead of reporting a failed load.
       if (e.change === 'deleted') return setDetail(null);
+      // A card approval changes no file: the open board reloads its approvals itself.
+      if (e.change === 'approval') return;
       void load();
     });
   }, [id, load]);
