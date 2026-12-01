@@ -434,6 +434,9 @@ describe('kanban boards: column roles', () => {
     expect(() => checkBoard(read)).not.toThrow();
     // Operations stay strict.
     expect(() => checkBoard(merged as KanbanBoard)).toThrow();
+    // A file with a repeated card id and a loop is refused, never stuck mending it.
+    const twice = { ...b, cards: [card('c_a', ['c_b']), card('c_b', ['c_a']), card('c_a', ['c_b'])] };
+    expect(() => parseBoard(JSON.stringify(twice))).toThrow(/used twice|loop/);
   });
 
   it('checkBoard refuses roles that name unknown columns', () => {

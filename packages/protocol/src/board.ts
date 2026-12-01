@@ -874,16 +874,21 @@ function repairBoard(b: KanbanBoard): void {
     if (b.roles.done) b.roles.done = b.roles.done.filter((id) => keep(id));
   }
   const ids = new Set(b.cards.map((c) => c.id));
+  // Repeated card ids are refused by checkBoard; mending blockers then would edit the wrong card.
+  if (ids.size !== b.cards.length) return;
   for (const c of b.cards) {
     if (!c.blockedBy) continue;
     const list = [...new Set(c.blockedBy)].filter((id) => id !== c.id && ids.has(id));
     if (list.length) c.blockedBy = list;
     else delete c.blockedBy;
   }
-  for (let cycle = blockerCycle(b); cycle; cycle = blockerCycle(b)) {
-    const from = b.cards.find((c) => c.id === cycle[cycle.length - 2])!;
+  // Each round removes one edge, so there are at most as many rounds as edges.
+  let budget = b.cards.reduce((n, c) => n + (c.blockedBy?.length ?? 0), 0);
+  for (let cycle = blockerCycle(b); cycle && budget-- > 0; cycle = blockerCycle(b)) {
+    const from = b.cards.find((c) => c.id === cycle[cycle.length - 2]);
     const to = cycle[cycle.length - 1]!;
-    const list = (from.blockedBy ?? []).filter((id) => id !== to);
+    if (!from?.blockedBy?.includes(to)) return; // never expected; checkBoard reports the loop
+    const list = from.blockedBy.filter((id) => id !== to);
     if (list.length) from.blockedBy = list;
     else delete from.blockedBy;
   }
