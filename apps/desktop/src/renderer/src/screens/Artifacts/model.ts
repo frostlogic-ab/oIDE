@@ -164,6 +164,7 @@ export function validateContent(kind: ArtifactKind, content: string): string | n
 /** "you", "Window shell layout agent", or the raw author string. */
 export function authorLabel(author: string | undefined, agentTitle: (id: string) => string | undefined): string {
   if (!author || author === 'user') return 'you';
+  if (author === 'oide') return 'oIDE';
   if (author.startsWith('agent:')) {
     const id = author.slice(6);
     return `${agentTitle(id) ?? id} agent`;

@@ -346,7 +346,8 @@ export const Commands = {
   'git.reconcile': cmd(z.object({ projectId: Id, agentIds: z.tuple([Id, Id]) }), z.array(AgentSummary)),
   'git.pruneOrphans': cmd(z.object({ projectId: Id }), z.object({ removed: z.array(z.string()) })),
   /** Whether PRs can be opened for this project (gh installed and signed in). Source control hides PR state and Review disables Open pull request when false. */
-  'git.prAvailable': cmd(z.object({ projectId: Id }), z.object({ available: z.boolean(), reason: z.string().optional() })),
+  /** Without `projectId`: only whether `gh` is installed and signed in (Settings › Agents › landing). */
+  'git.prAvailable': cmd(z.object({ projectId: Id.optional() }), z.object({ available: z.boolean(), reason: z.string().optional() })),
 
   // Review
   // Measured checks (ADR 0033, wiki verification.md): the project's `.oide/checks.json`, run by oIDE.
@@ -917,6 +918,8 @@ export const Events = {
     kind: z.enum(['needs-permission', 'ready-for-review', 'agent-error', 'has-question']).optional(),
     /** The permission request a `needs-permission` notice is for. */
     requestId: z.string().optional(),
+    /** A pull request page the notice is about: the toast offers View (opened in the system browser). */
+    url: z.string().url().max(2000).regex(/^https:\/\//).optional(),
   }),
   'command.invoke': z.object({ commandId: z.string() }),
   /** A macOS menu bar item was chosen; sent to the window the user used last (main/app-menu.ts). */
