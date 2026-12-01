@@ -73,7 +73,7 @@ one file per entry (entries up to 2026-11-27 are in the frozen [log.md](log.md))
 
 ## Queries
 
-- [pages/software-factory-gap.md](pages/software-factory-gap.md): query (2026-12-01): the biggest missing feature for a software factory. oIDE station by station, the competition that day with sources, why a verification gate comes first, a sketch of "Autopilot" (gate, dispatch from a board, landing) and the decisions it needs; nothing built or decided.
+- [pages/software-factory-gap.md](pages/software-factory-gap.md): query (2026-12-01): the biggest missing feature for a software factory. oIDE station by station, the competition that day with sources, why a verification gate comes first, a sketch of "Autopilot" (gate, dispatch from a board, landing), the decisions it needs, and the 17 tickets it was split into with the principles they settled; nothing built or decided.
 
 ## Decisions
 

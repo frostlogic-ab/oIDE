@@ -83,7 +83,8 @@ What the table says:
 Per project, opt-in, never for untrusted projects. Three stations, each on parts that exist.
 
 1. **Gate** (`submit_for_review` → Verified). Main runs the project's check commands in the agent's
-   worktree (declared in `.oide/`, trusted projects only, like `.oide/setup`) and records them as
+   worktree (declared in `.oide/`, trusted projects only, like the `setup` command in
+   `.oide/config.json`) and records them as
    measured checks beside the reported ones. A reviewer agent (fresh context, read-only, the other
    CLI when both are set up) gets the card, its acceptance criteria and the diff and returns a
    verdict with findings. Findings become Review comments and go back to the builder through the
@@ -119,6 +120,52 @@ then schedules.
   buckets only.
 - Security ([security](security.md)): cards and diffs are untrusted text for the reviewer; Bypass is
   never implied by Autopilot.
+
+## Tickets (2026-12-01)
+
+The sketch was split into 17 tickets on the kanban board "Software factory backlog (Autopilot)", a
+local artifact of the maintainer's install (not in the repo), all in Proposed. Each ticket says what
+to build, where, the rules that apply, acceptance criteria and tests. In build order:
+
+| # | Ticket | Station | Blocked by |
+| --- | --- | --- | --- |
+| 1 | Measured checks: oIDE runs the project's check commands on an agent's work | Gate | |
+| 2 | Reviewer agent: an independent read-only review with a verdict | Gate | |
+| 3 | Verification gate: check, review, send back, until Verified | Gate | 1, 2 |
+| 4 | Paths that always need a person | Gate | 3 |
+| 5 | Acceptance criteria: from the card to the reviewer's verdict | Gate | 2 |
+| 6 | Cross-vendor review: the other agent CLI reviews the work | Gate | 2 |
+| 7 | Board cards: Blocked by, column roles and a person's approval | Dispatch | |
+| 8 | Autopilot dispatch: the board starts agents for approved cards | Dispatch | 7 |
+| 9 | Open the pull request on its own once work is Verified | Landing | 3 |
+| 10 | Cards follow their agents to In review and Shipped | Dispatch | 7 |
+| 11 | Opt-in auto-merge through the forge | Landing | 4, 9 |
+| 12 | GitHub Issues as a source of cards (through the user's gh) | Sources | |
+| 13 | Codex CLI as a third agent provider | Reach | |
+| 14 | Flow numbers: lead time, first-pass yield, fix rounds, tokens per merged change | Insight | 3 for yield |
+| 15 | Schedules: start a saved goal at set times | Sources | 8 |
+| 16 | Evidence in the gate: screenshots of the running app | Gate | 2 for its last part |
+| 17 | Answer agents from a phone (web mode) | Reach | |
+
+What writing them settled (proposals until their ADRs are accepted):
+
+- **What lets oIDE act on its own is local.** Autopilot on a board, opening a PR on its own,
+  auto-merge and the gate's switches are settings of this install. They are never read from
+  `board.json` or `.oide/`, so a pull or an agent's branch cannot turn them on.
+- **A person's approval is local and tied to the content.** A card is approved when a person moved
+  it into the queue column on this machine; the record holds a hash of its title, body and blockers,
+  is used up by one start and is void when an agent changes the card. The project's check commands
+  run only while their hash is the one a person accepted.
+- **Check commands come from the project's main checkout**, never from the copy in the agent's
+  worktree (the way the `setup` command is read today).
+- **The reviewer works in its own throwaway worktree** made from the builder's branch, with write
+  tools disallowed and every prompt denied. A CLI that cannot be made read-only (agy, ADR 0030)
+  still cannot change the work.
+- **A verdict is evidence, not proof.** Nothing merges on a verdict alone; work that touches a path
+  that always needs a person never ends Verified; oIDE never merges a pull request itself (it may
+  ask the forge to, opt-in per project).
+- **Hard rule 6 is part of dispatch**, not an add-on: a free slot and nobody queued, no start while
+  rate-limited, a plan-usage ceiling, a pace, a daily cap and a limit on work waiting for the person.
 
 ## Not the biggest gap
 

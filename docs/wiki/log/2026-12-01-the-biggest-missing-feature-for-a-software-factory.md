@@ -10,3 +10,10 @@ Automations, Claude Code's own scheduled tasks, Antigravity 2.0, Conductor, Emda
 Aperant as read that day (sources listed), sketches the feature on parts that exist (board,
 `AgentStarterService`, review comments, PR auto-fix, the two agent CLIs) and lists the decisions it
 needs. No code changed; nothing is decided. New "Queries" section in the [index](../index.md).
+
+Follow-up the same day: the sketch was split into 17 tickets on a local kanban board ("Software
+factory backlog (Autopilot)", all in Proposed), written against the code so agents can pick them up.
+The page lists them in build order with their blockers, and the principles they settled: what lets
+oIDE act on its own is local to the install, a person's approval is local and tied to the content,
+check commands come from the project's main checkout, the reviewer works in a throwaway worktree,
+and a verdict never merges anything by itself.
