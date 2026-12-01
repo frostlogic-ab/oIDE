@@ -108,6 +108,11 @@ export interface VerificationOptions {
   needsPerson?(agentId: string): Promise<boolean>;
   /** The gate ended (or did not apply): the "ready for review" notice the submit held back. */
   notifyReady(agentId: string, end: { outcome: 'verified' | 'failed' | 'skipped' | 'needs-person'; message?: string }): void;
+  /**
+   * The gate ended Verified (or passed but needs a person) or was handed over, after `rounds` send-backs:
+   * a flow moment (Usage › Flow, first-pass yield and fix rounds). Not called when it was cancelled.
+   */
+  onEnded?(agentId: string, end: { outcome: 'verified' | 'failed' | 'needs_person'; rounds: number }): void;
   track?(props: { outcome: 'verified' | 'failed' | 'cancelled' | 'needs_person'; rounds: ReturnType<typeof countBucket>; checks: 'none' | 'passed' | 'failed'; reviewer: 'off' | 'pass' | 'fail' | 'no_verdict' }): void;
   log?: { debug(...a: unknown[]): void; warn(...a: unknown[]): void };
   now?: () => number;
@@ -534,6 +539,11 @@ export class VerificationService {
   }
 
   private trackEnd(g: Gate, outcome: 'verified' | 'failed' | 'cancelled' | 'needs_person'): void {
+    if (outcome !== 'cancelled') {
+      try {
+        this.o.onEnded?.(g.agentId, { outcome, rounds: g.round });
+      } catch {}
+    }
     try {
       this.o.track?.({
         outcome,

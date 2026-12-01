@@ -568,7 +568,10 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       },
       link: async (c, boardId, cardId, agentId) => {
         const name = agents.supervisor.get(c.agentId)?.title;
+        // Flow: read the card's approval before the board changes (a change can drop it, ADR 0037).
+        const approvedAt = store.boardApprovals.records(boardId)[cardId]?.approvedAt;
         await artifacts.updateBoard(boardId, [{ op: 'link_agent', cardId, agentId }], { author: `agent:${c.agentId}`, ...(name ? { authorName: name } : {}) });
+        agents.noteCardStarted(agentId, boardId, cardId, approvedAt);
       },
     },
     track: (name, props) => void ctx.telemetry?.service.track(name, props),
@@ -701,6 +704,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       if (s?.prFix) git.noteSummary(s);
     },
     track: (props) => ctx.telemetry?.service.track('verification_gate', props),
+    // Flow (Usage › Flow): local only, never in the telemetry event above.
+    onEnded: (id, end) => agents.noteFlow(id, end.outcome === 'failed' ? 'gate_failed' : 'gate_verified', { value: end.rounds }),
     log: ctx.log,
   });
   agents.verification = verification;

@@ -1,0 +1,257 @@
+import type { BoardFlow, FlowNumbers, UsageFlow, UsageFlowWeek } from '@oide/protocol';
+import type { FlowEvent } from '@oide/store';
+
+/**
+ * The Flow numbers of the Usage screen and the board header, from `flow_events` (FlowRepo): lead time,
+ * working and waiting time, first-pass yield, fix rounds, outcome and tokens per merged change. Pure:
+ * the store is read by `usage-stats.ts`. Local only; nothing here is ever sent (wiki screen-usage.md).
+ */
+
+const DAY_MS = 86_400_000;
+
+/** One agent's trail, read once. */
+interface Trail {
+  agentId: string;
+  projectId: string;
+  startedAt?: number;
+  /** A person approved the card it was started on (ADR 0037). */
+  approvedAt?: number;
+  mergedAt?: number;
+  tokens?: number;
+  discardedAt?: number;
+  /** The last submit at or before the merge. */
+  lastSubmitAt?: number;
+  /** Time work waited for a person: ready (submit or gate end) → feedback or merge. */
+  waits: Array<{ end: number; ms: number }>;
+  gateEnds: Array<{ at: number; verified: boolean; rounds: number }>;
+  boards: Set<string>;
+}
+
+/** Events grouped per agent (`events` oldest first per agent, as FlowRepo returns them). */
+export function trails(events: readonly FlowEvent[]): Trail[] {
+  const by = new Map<string, FlowEvent[]>();
+  for (const e of events) {
+    let list = by.get(e.agentId);
+    if (!list) by.set(e.agentId, (list = []));
+    list.push(e);
+  }
+  const out: Trail[] = [];
+  for (const [agentId, list] of by) {
+    list.sort((a, b) => a.at - b.at);
+    const t: Trail = { agentId, projectId: list[0]!.projectId, waits: [], gateEnds: [], boards: new Set() };
+    let readyAt: number | undefined;
+    for (const e of list) {
+      switch (e.kind) {
+        case 'started':
+          t.startedAt ??= e.at;
+          break;
+        case 'card_started':
+          if (e.boardId) t.boards.add(e.boardId);
+          break;
+        case 'card_approved':
+          if (e.boardId) t.boards.add(e.boardId);
+          if (t.approvedAt === undefined || e.at < t.approvedAt) t.approvedAt = e.at;
+          break;
+        case 'submitted':
+          readyAt = e.at;
+          if (t.mergedAt === undefined) t.lastSubmitAt = e.at;
+          break;
+        case 'gate_verified':
+        case 'gate_failed':
+          readyAt = e.at;
+          t.gateEnds.push({ at: e.at, verified: e.kind === 'gate_verified', rounds: e.value ?? 0 });
+          break;
+        case 'feedback_sent':
+        case 'merged':
+          if (readyAt !== undefined && e.at >= readyAt) t.waits.push({ end: e.at, ms: e.at - readyAt });
+          readyAt = undefined;
+          if (e.kind === 'merged' && t.mergedAt === undefined) {
+            t.mergedAt = e.at;
+            if (e.value !== undefined) t.tokens = e.value;
+          }
+          break;
+        case 'discarded':
+          t.discardedAt ??= e.at;
+          readyAt = undefined;
+          break;
+        case 'pr_opened':
+          break;
+      }
+    }
+    out.push(t);
+  }
+  return out;
+}
+
+/** Nearest-rank percentile of sorted values (p in 0..1). */
+function rank(sorted: readonly number[], p: number): number {
+  return sorted[Math.max(0, Math.ceil(p * sorted.length) - 1)]!;
+}
+
+function spread(values: number[]): { median: number; p90: number; n: number } | undefined {
+  if (!values.length) return undefined;
+  const s = [...values].sort((a, b) => a - b);
+  return { median: rank(s, 0.5), p90: rank(s, 0.9), n: s.length };
+}
+
+/** Lead time of a merged trail: from the person's approval, or (without a card) from its start. */
+function leadOf(t: Trail): { ms: number; fromApproval: boolean } | undefined {
+  if (t.mergedAt === undefined) return undefined;
+  const from = t.approvedAt ?? t.startedAt;
+  if (from === undefined || from > t.mergedAt) return undefined;
+  return { ms: t.mergedAt - from, fromApproval: t.approvedAt !== undefined };
+}
+
+/** The numbers of a set of trails over `[since, until]`. */
+export function flowNumbers(list: readonly Trail[], since: number, until: number): FlowNumbers {
+  const inRange = (ts: number | undefined): ts is number => ts !== undefined && ts >= since && ts <= until;
+  const outcome = { merged: 0, discarded: 0, open: 0 };
+  const lead: number[] = [];
+  let fromApproval = 0;
+  const working: number[] = [];
+  const waiting: number[] = [];
+  const tokens: number[] = [];
+  const rounds = [0, 0, 0, 0];
+  let gated = 0;
+  let firstPass = 0;
+  let shipped = 0;
+  for (const t of list) {
+    if (inRange(t.startedAt)) {
+      if (t.mergedAt !== undefined) outcome.merged++;
+      else if (t.discardedAt !== undefined) outcome.discarded++;
+      else outcome.open++;
+    }
+    if (inRange(t.mergedAt)) {
+      shipped++;
+      const l = leadOf(t);
+      if (l) {
+        lead.push(l.ms);
+        if (l.fromApproval) fromApproval++;
+      }
+      if (t.startedAt !== undefined && t.lastSubmitAt !== undefined && t.lastSubmitAt >= t.startedAt) working.push(t.lastSubmitAt - t.startedAt);
+      if (t.tokens !== undefined) tokens.push(t.tokens);
+    }
+    for (const w of t.waits) if (inRange(w.end)) waiting.push(w.ms);
+    for (const g of t.gateEnds) {
+      if (!inRange(g.at)) continue;
+      gated++;
+      if (g.verified && g.rounds === 0) firstPass++;
+      rounds[Math.min(3, g.rounds)]!++;
+    }
+  }
+  const leadSpread = spread(lead);
+  const workingSpread = spread(working);
+  const waitingSpread = spread(waiting);
+  const tokenSpread = spread(tokens);
+  return {
+    outcome,
+    shipped,
+    ...(leadSpread ? { leadMs: { ...leadSpread, fromApproval } } : {}),
+    ...(workingSpread ? { workingMs: workingSpread } : {}),
+    ...(waitingSpread ? { waitingMs: waitingSpread } : {}),
+    gated,
+    firstPass,
+    rounds,
+    ...(tokenSpread ? { tokensPerMerge: { median: tokenSpread.median, n: tokenSpread.n } } : {}),
+  };
+}
+
+/** Whether a scope has anything to show (a project row with nothing is left out). */
+function hasFlow(n: FlowNumbers): boolean {
+  return n.shipped > 0 || n.gated > 0 || n.outcome.merged + n.outcome.discarded + n.outcome.open > 0 || !!n.waitingMs;
+}
+
+/** `YYYY-MM-DD` of a local day number. */
+const dayDate = (day: number) => new Date(day * DAY_MS).toISOString().slice(0, 10);
+
+export interface UsageFlowInput {
+  events: readonly FlowEvent[];
+  /** First local day of the range and today (local day numbers), and the local UTC offset. */
+  sinceDay: number;
+  today: number;
+  offsetMs: number;
+  now: number;
+  projects: ReadonlyArray<{ id: string; name: string }>;
+}
+
+/**
+ * Weeks of the range, Monday first (the first one starts on the range's first day): the merges and
+ * gate ends of each, for the two Flow charts.
+ */
+function flowWeeks(list: readonly Trail[], input: UsageFlowInput): UsageFlowWeek[] {
+  const { sinceDay, today, offsetMs } = input;
+  const dayOf = (ts: number) => Math.floor((ts + offsetMs) / DAY_MS);
+  // 1970-01-01 was a Thursday: (day + 3) % 7 is 0 on Mondays.
+  const weekOf = (day: number) => Math.max(sinceDay, day - ((((day + 3) % 7) + 7) % 7));
+  const starts: number[] = [];
+  for (let d = sinceDay; d <= today; d++) if (d === sinceDay || weekOf(d) === d) starts.push(d);
+  const index = new Map(starts.map((d, i) => [d, i]));
+  const weeks = starts.map(() => ({ leads: [] as number[], merged: 0, gated: 0, firstPass: 0 }));
+  const at = (ts: number) => {
+    const d = dayOf(ts);
+    if (d < sinceDay || d > today) return undefined;
+    return weeks[index.get(weekOf(d))!];
+  };
+  for (const t of list) {
+    if (t.mergedAt !== undefined) {
+      const w = at(t.mergedAt);
+      if (w) {
+        w.merged++;
+        const l = leadOf(t);
+        if (l) w.leads.push(l.ms);
+      }
+    }
+    for (const g of t.gateEnds) {
+      const w = at(g.at);
+      if (!w) continue;
+      w.gated++;
+      if (g.verified && g.rounds === 0) w.firstPass++;
+    }
+  }
+  return starts.map((d, i) => {
+    const w = weeks[i]!;
+    const s = spread(w.leads);
+    return { start: dayDate(d), merged: w.merged, ...(s ? { leadMs: s.median } : {}), gated: w.gated, firstPass: w.firstPass };
+  });
+}
+
+/** The `flow` part of `usage.stats`: overall, per week and per project. Undefined when the range has no flow at all. */
+export function buildUsageFlow(input: UsageFlowInput): UsageFlow | undefined {
+  const since = input.sinceDay * DAY_MS - input.offsetMs;
+  const list = trails(input.events);
+  const overall = flowNumbers(list, since, input.now);
+  if (!hasFlow(overall)) return undefined;
+  const names = new Map(input.projects.map((p) => [p.id, p.name]));
+  const byProject = new Map<string | undefined, Trail[]>();
+  for (const t of list) {
+    const key = names.has(t.projectId) ? t.projectId : undefined;
+    let l = byProject.get(key);
+    if (!l) byProject.set(key, (l = []));
+    l.push(t);
+  }
+  const projects: UsageFlow['projects'] = [];
+  for (const [id, l] of byProject) {
+    const n = flowNumbers(l, since, input.now);
+    if (!hasFlow(n)) continue;
+    projects.push(id === undefined ? { name: 'Removed or unknown project', ...n } : { projectId: id, name: names.get(id)!, ...n });
+  }
+  projects.sort((a, b) => b.shipped - a.shipped || b.gated - a.gated || a.name.localeCompare(b.name));
+  return { ...overall, weeks: flowWeeks(list, input), projects };
+}
+
+/** The board header's line: the board's cards merged since `since`, and their median lead time. */
+export function buildBoardFlow(events: readonly FlowEvent[], boardId: string, since: number, now: number): BoardFlow {
+  const leads: number[] = [];
+  let shipped = 0;
+  let approved = 0;
+  for (const t of trails(events)) {
+    if (!t.boards.has(boardId) || t.mergedAt === undefined || t.mergedAt < since || t.mergedAt > now) continue;
+    shipped++;
+    const l = leadOf(t);
+    if (!l) continue;
+    leads.push(l.ms);
+    if (l.fromApproval) approved++;
+  }
+  const s = spread(leads);
+  return { shipped, ...(s ? { medianLeadMs: s.median } : {}), fromApproval: leads.length > 0 && approved === leads.length };
+}

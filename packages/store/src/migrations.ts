@@ -216,4 +216,26 @@ ALTER TABLE review_comments ADD COLUMN author TEXT NOT NULL DEFAULT 'user' CHECK
 ALTER TABLE review_comments ADD COLUMN severity TEXT CHECK (severity IS NULL OR severity IN ('blocker', 'major', 'minor'));
 `,
   },
+  {
+    version: 6,
+    name: 'flow events',
+    // Moments of an agent's flow (Usage › Flow, the board header): ids, kinds, times and one small
+    // number; never titles, goals or paths. Go with the agent ("Delete permanently", its project
+    // removed); archived agents keep them. Local only: nothing here is ever sent.
+    up: `
+CREATE TABLE flow_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+  project_id TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('started', 'submitted', 'gate_verified', 'gate_failed', 'feedback_sent', 'pr_opened', 'merged', 'discarded', 'card_approved', 'card_started')),
+  at INTEGER NOT NULL,
+  value INTEGER,
+  board_id TEXT,
+  card_id TEXT
+);
+CREATE INDEX flow_events_agent ON flow_events(agent_id, at);
+CREATE INDEX flow_events_at ON flow_events(at);
+CREATE INDEX flow_events_board ON flow_events(board_id) WHERE board_id IS NOT NULL;
+`,
+  },
 ];

@@ -2,6 +2,7 @@ import { BoardApprovals } from './board-approvals.js';
 import { openDatabase, type Database, type OpenDatabaseOptions } from './db.js';
 import { AgentsRepo, SubagentsRepo } from './repos/agents.js';
 import { EventsRepo } from './repos/events.js';
+import { FlowRepo } from './repos/flow.js';
 import { CustomServersRepo, ExtensionsRepo, ReviewRepo, UiStateRepo, UsageRepo } from './repos/misc.js';
 import { ProjectsRepo } from './repos/projects.js';
 import { SettingsService } from './settings.js';
@@ -15,6 +16,8 @@ export interface Store {
   events: EventsRepo;
   usage: UsageRepo;
   review: ReviewRepo;
+  /** Moments of agents' flow (Usage › Flow); local only. */
+  flow: FlowRepo;
   ui: UiStateRepo;
   /** A person's approvals of kanban cards (ADR 0037), in `ui_state`, never in board.json. */
   boardApprovals: BoardApprovals;
@@ -34,6 +37,7 @@ export function createStore(database: Database): Store {
     events: new EventsRepo(database),
     usage: new UsageRepo(database),
     review: new ReviewRepo(database),
+    flow: new FlowRepo(database),
     ui,
     boardApprovals: new BoardApprovals(ui.kv),
     extensions: new ExtensionsRepo(database),

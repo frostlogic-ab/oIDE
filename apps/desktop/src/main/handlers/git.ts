@@ -27,7 +27,12 @@ export function registerGitHandlers(router: IpcRouter, s: Services, _ctx: MainCo
     s.verification.noteUserAction(agentId);
     return g.askToResolve(agentId, source);
   });
-  router.register('git.openPr', ({ agentId, title, body }) => g.openPr(agentId, title, body));
+  router.register('git.openPr', async ({ agentId, title, body }) => {
+    const out = await g.openPr(agentId, title, body);
+    // Flow (Usage › Flow): a pull request oIDE opened (not one that was already open).
+    if (!out.existing) s.agents.noteFlow(agentId, 'pr_opened');
+    return out;
+  });
   router.register('git.pushToPr', ({ agentId }) => g.pushToPr(agentId));
   router.register('git.prAvailable', ({ projectId }) => {
     s.projects.require(projectId);
@@ -117,6 +122,8 @@ export function registerReviewHandlers(router: IpcRouter, s: Services, _ctx: Mai
       agentId,
       note,
     );
+    // Flow (Usage › Flow): the person answered the work; the time it waited ends here.
+    s.agents.noteFlow(agentId, 'feedback_sent');
     return OK;
   });
   router.register('review.setViewed', ({ agentId, path, viewed }) => {

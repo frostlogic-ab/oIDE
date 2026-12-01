@@ -5,7 +5,7 @@ import { LaunchError, Supervisor, WORKTREE_GONE, type AgentDriver, type EventSin
 import { Git, isInside, pathKey, samePath, type WorktreeManager } from '@oide/git';
 import type { OideMcpServer } from '@oide/mcp-server';
 import { ENTRY_FILES, entryFileOf, readOideFile, type SecretStore, type SettingsService, type Store } from '@oide/store';
-import { askedQuestions, cleanAgentTitle, DEFAULT_ACCOUNT, isEmptyOideBoard, providerOf, isImportStubContent, modelFamilyOf, needsPerson, isSafeArtifactPath, LEGACY_IMPORT_STUB_MAX_BYTES, repairAgentSummary, type AgentEvent, type AgentSpecInput, type AgentStatus, type AgentSummary, type ArchiveReason, type ArtifactKind, type Effort, type PermissionAnswer, type PermissionMode, type UserMessage } from '@oide/protocol';
+import { askedQuestions, cleanAgentTitle, DEFAULT_ACCOUNT, isEmptyOideBoard, providerOf, isImportStubContent, modelFamilyOf, needsPerson, isSafeArtifactPath, LEGACY_IMPORT_STUB_MAX_BYTES, repairAgentSummary, type AgentEvent, type AgentSpecInput, type AgentStatus, type AgentSummary, type ArchiveReason, type ArtifactKind, type Effort, type FlowEventKind, type PermissionAnswer, type PermissionMode, type UserMessage } from '@oide/protocol';
 import type { MainContext } from '../context.js';
 import { IpcError } from '../ipc/router.js';
 import { boundModelKey } from '../security/model-keys.js';
@@ -152,7 +152,9 @@ export class AgentsService {
   git: GitService | undefined;
   /** Measured checks (set by core after construction): runs on submit, cancels when the agent works. */
   checks: ChecksService | undefined;
-  /** The verification gate (set by core): checks, review, send back, until Verified (ADR 0036). */
+  /** Agents whose `started` flow event this run has written (or found written). */
+  private readonly flowStarted = new Set<string>();
+    /** The verification gate (set by core): checks, review, send back, until Verified (ADR 0036). */
   verification: VerificationService | undefined;
   /** Set by core once AgentStarterService exists: may this agent start agents (ADR 0027)? */
   canStartAgents: ((agentId: string) => boolean) | undefined;
@@ -188,6 +190,7 @@ export class AgentsService {
     this.supervisor.on('removed', (id) => {
       void this.checks?.forget(id);
       this.verification?.forget(id);
+      this.flowStarted.delete(id);
       this.lastStatus.delete(id);
       this.editing.clear(id);
       this.extensions?.revokeAgent(id);
@@ -195,6 +198,10 @@ export class AgentsService {
       this.updateAttention();
     });
     this.supervisor.on('archived', (s) => {
+      // Flow (Usage › Flow): a merge carries the agent's tokens then, so tokens per merged change
+      // survive the 90-day sample retention.
+      if (s.archived?.reason === 'merged') this.noteFlow(s.id, 'merged', { at: s.archived.at, value: o.store.usage.totals({ agentId: s.id }).total });
+      else if (s.archived?.reason === 'discarded') this.noteFlow(s.id, 'discarded', { at: s.archived.at });
       this.checks?.noteArchived(s.id);
       this.verification?.forget(s.id);
       this.lastStatus.delete(s.id);
@@ -430,6 +437,7 @@ export class AgentsService {
         break;
       }
       case 'review-submitted': {
+        this.noteFlow(e.agentId, 'submitted', { at: e.ts });
         // The verification gate (ADR 0036) takes the submit first: its checks are the run on submit, and
         // a PR fix waits for it.
         const gated = this.verification?.noteSubmitted(e.agentId) ?? false;
@@ -564,6 +572,11 @@ export class AgentsService {
     const { o } = this;
     const safe = this.contractSafe(s);
     if (safe) o.ctx.emit('agents.summary', safe);
+    // Flow: the agent first runs (once per agent, across restarts: the store keeps the first).
+    if ((s.status === 'starting' || s.status === 'running') && !this.flowStarted.has(s.id) && this.ensureRow(s.id)) {
+      this.flowStarted.add(s.id);
+      this.noteFlow(s.id, 'started', {}, { once: true });
+    }
     if (s.worktreePath && s.workIn !== 'artifact-folder' && !o.ctx.roots.list('worktree').some((r) => samePath(r, s.worktreePath!))) {
       const p = o.projects.get(s.projectId);
       if (p && !samePath(p.path, s.worktreePath)) o.ctx.roots.add(s.worktreePath, 'worktree');
@@ -1019,6 +1032,46 @@ export class AgentsService {
     const safe = this.contractSafe(next);
     if (safe) this.o.ctx.emit('agents.archived', safe);
     return true;
+  }
+
+  // ---------------------------------------------------------------- flow (Usage › Flow)
+
+  /**
+   * Record a moment of an agent's flow in `flow_events` (ids, kinds, times, one small number; never
+   * titles, goals or paths). Only branch work counts: reviewers and artifact agents are left out.
+   * Local only: no telemetry event carries any of it. Never throws.
+   */
+  noteFlow(agentId: string, kind: FlowEventKind, extra: { at?: number; value?: number; boardId?: string; cardId?: string } = {}, opts: { once?: boolean } = {}): void {
+    try {
+      const spec = this.supervisor.spec(agentId) ?? this.o.store.agents.get(agentId)?.spec;
+      if (!spec || spec.reviewOf !== undefined || spec.artifactId !== undefined || spec.workIn === 'artifact-folder') return;
+      const value = extra.value === undefined ? undefined : Math.max(0, Math.round(extra.value));
+      this.o.store.flow.add(
+        {
+          agentId,
+          projectId: spec.projectId,
+          kind,
+          at: Math.round(extra.at ?? Date.now()),
+          ...(value !== undefined ? { value } : {}),
+          ...(extra.boardId ? { boardId: extra.boardId } : {}),
+          ...(extra.cardId ? { cardId: extra.cardId } : {}),
+        },
+        opts,
+      );
+    } catch (err) {
+      this.o.ctx.log.warn('flow event not recorded', kind, err instanceof Error ? err.name : 'error');
+    }
+  }
+
+  /**
+   * The agent was started on a board card (Spawn from a card, or an agent's start_agent with a card):
+   * `card_started`, and `card_approved` at the time a person approved that card (ADR 0037), when they
+   * did. Autopilot, which spends the approval before it starts the agent, passes `approvedAt` itself.
+   */
+  noteCardStarted(agentId: string, boardId: string, cardId: string, approvedAt?: number): void {
+    const at = approvedAt ?? this.o.store.boardApprovals.records(boardId)[cardId]?.approvedAt;
+    this.noteFlow(agentId, 'card_started', { boardId, cardId }, { once: true });
+    if (at !== undefined) this.noteFlow(agentId, 'card_approved', { at, boardId, cardId }, { once: true });
   }
 
   /**

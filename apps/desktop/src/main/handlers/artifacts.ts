@@ -64,7 +64,12 @@ export function registerArtifactHandlers(router: IpcRouter, s: Services, ctx: Ma
   // writes one. The same move from an agent (board_update) approves nothing.
   // A card that already existed is approved only if it still reads as the screen showed it (`seen`).
   router.register('artifacts.boardApply', async ({ id, ops, seen }) => {
+    // Flow (Usage › Flow): an agent the user started from a card (Spawn links it here). The card's
+    // approval is read before the change, which may drop it.
+    const links = ops.flatMap((op) => (op.op === 'link_agent' ? [{ cardId: op.cardId, agentId: op.agentId }] : []));
+    const approvals = links.length ? s.store.boardApprovals.records(id) : {};
     const out = await wrap(a.updateBoard(id, ops, { author: 'user' }, { approve: { seen: seen ?? {} } }));
+    for (const l of links) s.agents.noteCardStarted(l.agentId, id, l.cardId, approvals[l.cardId]?.approvedAt);
     return { meta: out.meta, board: out.board, results: out.results, ...(out.approved.length ? { approved: out.approved } : {}) };
   });
   router.register('artifacts.boardApprovals', async ({ id }) => {
