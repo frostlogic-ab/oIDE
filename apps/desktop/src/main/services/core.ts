@@ -691,11 +691,37 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       const s = agents.supervisor.get(id);
       if (s?.prFix) git.noteSummary(s);
     },
+    // Landing (ADR 0037): Settings › Agents › Open pull requests on their own. GitService checks the rest.
+    onVerified: (id) => {
+      const s = agents.supervisor.get(id);
+      if (s) void git.autoOpenPr(s).catch((err: unknown) => ctx.log.warn('landing failed', (err as Error).message));
+    },
     track: (props) => ctx.telemetry?.service.track('verification_gate', props),
     log: ctx.log,
   });
   agents.verification = verification;
   git.prGate = (id) => verification.prPush(id);
+  git.landing = {
+    // The fingerprint it was Verified on, while the worktree still matches it ("Changed since verified" = no).
+    verified: async (id) => {
+      const v = agents.supervisor.get(id)?.verification;
+      return v?.state === 'verified' && v.fingerprint && (await verification.isVerified(id)) ? v.fingerprint : undefined;
+    },
+    needsPerson: async (id) => {
+      const s = agents.supervisor.get(id);
+      return s ? humanPaths.verdictFor(s) : true;
+    },
+    // The board card the agent is linked to (started from it), in its own project: an oIDE comment.
+    commentOnCard: async (a, text) => {
+      for (const m of await artifacts.list({ kind: 'board' })) {
+        if (m.projectId && m.projectId !== a.projectId) continue;
+        const card = (await artifacts.readBoard(m.id).catch(() => undefined))?.board.cards.find((c) => c.agents.includes(a.id));
+        if (!card) continue;
+        await artifacts.updateBoard(m.id, [{ op: 'add_comment', cardId: card.id, text }], { author: 'oide', authorName: 'oIDE' });
+        return;
+      }
+    },
+  };
   const thumbnails = new ArtifactThumbnails({
     artifacts,
     dir: join(ctx.userDataDir, 'artifact-thumbnails'),

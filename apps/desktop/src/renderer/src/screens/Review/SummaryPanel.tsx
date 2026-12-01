@@ -21,6 +21,7 @@ import { pushToPullRequest } from '../Wall/actions';
 import { MeasuredChecks } from './MeasuredChecks';
 import { CriteriaChecklist } from './CriteriaChecklist';
 import { VerificationSection } from './VerificationSection';
+import { OPENED_BY_OIDE } from '../../components/PrLink';
 
 const SECTION_LABEL = 'text-[11px] font-semibold tracking-[0.08em] uppercase text-ink-3';
 
@@ -290,6 +291,7 @@ export function SummaryPanel({ agent, worktree, comments, prAvailable, prReason,
                 {prLabel}
               </Button>
             )}
+            {agent.pr?.openedBy === 'oide' && <span className="text-[11.5px] text-ink-3 leading-[1.45]">{OPENED_BY_OIDE}</span>}
             <MergeStatus agent={agent} prediction={prediction} />
             <Button ref={mergeRef} variant="ghost" size={32} className="rounded-md text-[12.5px]!" onClick={openMerge}>
               Merge worktree into {target} locally

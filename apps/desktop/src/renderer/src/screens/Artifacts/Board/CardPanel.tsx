@@ -474,6 +474,7 @@ function Comments({
   };
   const who = (author: string, name: string | undefined) => {
     if (author === 'user') return 'You';
+    if (author === 'oide') return 'oIDE';
     const id = author.startsWith('agent:') ? author.slice(6) : author;
     return agents[id]?.title ?? name ?? 'An agent';
   };
