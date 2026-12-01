@@ -7,8 +7,10 @@ const settingsBase = { claude: {}, models: {}, agents: { notifications: {} }, pe
 
 describe('Settings › agents.verification.checks (oIDE runs the project checks)', () => {
   it('is on by default, also for settings saved before it existed', () => {
-    expect(Settings.parse(settingsBase).agents.verification).toEqual({ checks: true });
+    expect(Settings.parse(settingsBase).agents.verification).toEqual({ checks: true, reviewerCli: 'other' });
     expect(Settings.parse({ ...settingsBase, agents: { notifications: {}, verification: {} } }).agents.verification.checks).toBe(true);
+    // Cross-vendor review is the default, also for settings saved before the Reviewer choice existed.
+    expect(Settings.parse({ ...settingsBase, agents: { notifications: {}, verification: { checks: false, reviewerModel: 'opus' } } }).agents.verification).toEqual({ checks: false, reviewerModel: 'opus', reviewerCli: 'other' });
   });
 
   it('keeps the switch turned off', () => {
