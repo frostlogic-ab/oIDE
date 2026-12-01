@@ -161,8 +161,18 @@ export const KanbanBoard = z.object({
   cards: z.array(BoardCard).max(BOARD_LIMITS.cards),
   /** What some columns mean (missing on boards from older builds: no queue, see `resolveRoles`). */
   roles: BoardRoles.optional(),
-  /** Where cards come from on their own (GitHub issues). Missing means none. */
-  sources: z.array(BoardSource).max(BOARD_SOURCES_MAX).optional(),
+  /**
+   * Where cards come from on their own (GitHub issues). Missing means none. Read leniently, as a file is
+   * mended rather than refused (a git merge of two branches that each added sources, a hand edit, a kind a
+   * later build adds): entries that do not fit are dropped and at most BOARD_SOURCES_MAX are kept. The
+   * `set_sources` op stays strict.
+   */
+  sources: z
+    .preprocess(
+      (v) => (Array.isArray(v) ? v.filter((x) => BoardSource.safeParse(x).success).slice(0, BOARD_SOURCES_MAX) : v === undefined ? undefined : []),
+      z.array(BoardSource).max(BOARD_SOURCES_MAX),
+    )
+    .optional(),
 });
 export type KanbanBoard = z.infer<typeof KanbanBoard>;
 

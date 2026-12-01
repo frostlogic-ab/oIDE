@@ -186,6 +186,8 @@ token, no direct call to GitHub's API from oIDE ([ADR 0006](../../adr/0006-pull-
   board.json): per issue URL a hash of its title and body, whether it was seen closed, whether it changed
   since the body was taken, and the card oIDE made for it (`cardId`), plus the last sync's result. At most
   2000 issues; closed ones without a card are forgotten first. Nothing is written for a board deleted mid-sync.
+- **Reading a file**: `sources` is read leniently (entries that do not fit, such as an unknown kind or a bad
+  label, are dropped; at most 5 are kept), so a merge or a hand edit never stops a board from opening.
 - **Refresh from issue** (`issues.refreshCard`, the user's click only): `gh issue view <url>` and the card's
   body becomes the issue's text now. On an approved card in the queue this voids the approval
   ("Changed since you approved it"), as any body change does.

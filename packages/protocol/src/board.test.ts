@@ -618,6 +618,15 @@ describe('kanban boards: sources (GitHub issues)', () => {
     expect(() => checkBoard(raw as KanbanBoard)).toThrow(/unknown column col_gone/);
   });
 
+  it('a board file with sources that do not fit still opens: bad entries dropped, at most five kept', () => {
+    const b = defaultBoard(ids());
+    const ok = (label: string) => ({ kind: 'github-issues', label });
+    const raw = { ...b, sources: [ok('a'), { kind: 'linear', team: 'x' }, ok('bad,label'), ok('b'), ok('c'), ok('d'), ok('e'), ok('f')] };
+    expect(parseBoard(JSON.stringify(raw)).sources?.map((s) => s.label)).toEqual(['a', 'b', 'c', 'd', 'e']);
+    expect(parseBoard(JSON.stringify({ ...b, sources: 'nope' })).sources).toEqual([]);
+    expect(parseBoard(JSON.stringify(b)).sources).toBeUndefined();
+  });
+
   it('a column that becomes the queue is no longer a source column', () => {
     const { board, run } = setup();
     let b = run(board, [{ op: 'set_sources', sources: [{ kind: 'github-issues', label: 'oide', column: 'Proposed' }, { kind: 'github-issues', label: 'bug', column: 'In review' }] }]).board;
