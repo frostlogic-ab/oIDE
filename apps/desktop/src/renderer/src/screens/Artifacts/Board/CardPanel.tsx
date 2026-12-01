@@ -5,10 +5,11 @@
  */
 import { useEffect, useId, useRef, useState } from 'react';
 import { BOARD_LIMITS, blockersOf, cardsBlockedBy, goalForCard, hasAcceptanceCriteriaHeading, resolveRoles, type AgentSummary, type ArtifactMeta, type BoardCard, type BoardOp, type BoardOpResult, type BoardProperty, type BoardValueInput, type KanbanBoard } from '@oide/protocol';
-import { agentStatusMeta, Button, Checkbox, Dialog, Icon, IconButton, Select, StatusDot, cn } from '@oide/ui';
+import { agentStatusMeta, Button, Checkbox, Dialog, Icon, IconButton, Select, StatusDot, Tooltip, cn } from '@oide/ui';
 import { OnceTip } from '../../../components/OnceTip';
 import { ResizableAside } from '../../../components/ResizableAside';
 import { PANELS } from '../../../lib/panels';
+import { useSettings } from '../../../stores/settings';
 import { isImeComposing } from '../../../lib/ime';
 import { useRouter } from '../../../stores/router';
 import { MarkdownView } from '../Preview';
@@ -38,7 +39,14 @@ export interface CardPanelProps {
 }
 
 export function CardPanel({ meta, board, card, agents, approval, onApprove, onOpenCard, apply, announce, onClose, guard, onDirtyChange, onEditProperties }: CardPanelProps) {
-  const inQueue = resolveRoles(board).queue === card.column;
+  const roles = resolveRoles(board);
+  const inQueue = roles.queue === card.column;
+  const queueColumn = board.columns.find((c) => c.id === roles.queue);
+  // A card in a column without a role (a backlog) can be approved once it moves to the queue: say so.
+  const roleColumns = new Set([roles.queue, roles.inProgress, roles.inReview, ...roles.done]);
+  const showOutsideQueue = !inQueue && !!queueColumn && !!onApprove && !roleColumns.has(card.column);
+  // The verification gate asks a reviewer, who answers each acceptance criterion (ADR 0036).
+  const reviewerOn = useSettings((s) => s.settings?.agents.verification.reviewer === true);
   const headingId = useId();
   const [descDirty, setDescDirty] = useState(false);
   const [commentDirty, setCommentDirty] = useState(false);
@@ -98,6 +106,7 @@ export function CardPanel({ meta, board, card, agents, approval, onApprove, onOp
         </div>
 
         {inQueue && approval !== undefined && <ApprovalRow card={card} approval={approval} onApprove={onApprove} announce={announce} />}
+        {showOutsideQueue && <OutsideQueueRow queueName={queueColumn!.name} />}
 
         <BlockersField board={board} card={card} apply={apply} announce={announce} onOpenCard={onOpenCard} />
 
@@ -151,7 +160,7 @@ export function CardPanel({ meta, board, card, agents, approval, onApprove, onOp
           <p className="m-0 text-[11.5px] text-ink-3 leading-[1.5]">The agent gets the card as its task and keeps it up to date on the board.</p>
         </section>
 
-        <DescriptionField key={`body-${card.id}`} body={card.body} onSave={(body) => update({ body })} onDirty={setDescDirty} />
+        <DescriptionField key={`body-${card.id}`} body={card.body} onSave={(body) => update({ body })} onDirty={setDescDirty} criteriaTip={inQueue && reviewerOn} />
 
         <Comments card={card} agents={agents} apply={apply} onDirty={setCommentDirty} />
       </div>
@@ -233,6 +242,23 @@ function ApprovalRow({ card, approval, onApprove, announce }: { card: BoardCard;
   );
 }
 
+/**
+ * A card outside the queue column: Approve shows, but can't be pressed yet; it says why on hover and
+ * focus (aria-disabled keeps it focusable). Moving the card into the queue yourself approves it.
+ */
+function OutsideQueueRow({ queueName }: { queueName: string }) {
+  return (
+    <section aria-label="Approval" className="flex items-center gap-2 flex-wrap rounded-lg border border-line-2 px-3 py-2 text-[12.5px]">
+      <span className="flex-1 min-w-0 text-ink-3">Not in {queueName}, so no agent picks it up.</span>
+      <Tooltip content={`Move this card to ${queueName} to approve it for an agent.`} placement="top-end" portal className="whitespace-normal! w-max max-w-[300px]">
+        <Button size={28} variant="secondary" aria-disabled="true" className="opacity-50 cursor-not-allowed hover:bg-transparent!" onClick={(e) => e.preventDefault()}>
+          Approve
+        </Button>
+      </Tooltip>
+    </section>
+  );
+}
+
 /** "Blocked by": the cards this one waits for (search by title, remove), and the read-only "Blocks". */
 function BlockersField({
   board,
@@ -299,7 +325,7 @@ function BlockersField({
           )}
         </ul>
       ) : (
-        <p className="m-0 text-[12.5px] text-ink-3">Waits for no other card.</p>
+        <p className="m-0 text-[12.5px] text-ink-3">Pick cards this one waits for.</p>
       )}
       {!full && (
         <div className="flex flex-col gap-1">
@@ -519,8 +545,11 @@ function MultiSelect({ id, property: p, value, onChange }: { id: string; propert
   );
 }
 
-/** The card's Markdown description: rendered, with Edit (Ctrl/Cmd+Enter saves, Esc cancels). */
-function DescriptionField({ body, onSave, onDirty }: { body: string; onSave: (body: string) => Promise<BoardOpResult[] | null>; onDirty: (dirty: boolean) => void }) {
+/**
+ * The card's Markdown description: rendered, with Edit (Ctrl/Cmd+Enter saves, Esc cancels).
+ * `criteriaTip`: the card is in the queue and the reviewer is on, so teach Add acceptance criteria.
+ */
+function DescriptionField({ body, onSave, onDirty, criteriaTip = false }: { body: string; onSave: (body: string) => Promise<BoardOpResult[] | null>; onDirty: (dirty: boolean) => void; criteriaTip?: boolean }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(body);
   useEffect(() => onDirty(editing && draft !== startedFrom.current), [editing, draft, onDirty]);
@@ -539,6 +568,7 @@ function DescriptionField({ body, onSave, onDirty }: { body: string; onSave: (bo
     setEditing(true);
   };
   const textarea = useRef<HTMLTextAreaElement>(null);
+  const addCriteriaRef = useRef<HTMLButtonElement>(null);
   /** Where to put the cursor once the text box shows the new draft (after "Add acceptance criteria"). */
   const [cursor, setCursor] = useState<number | null>(null);
   useEffect(() => {
@@ -550,6 +580,7 @@ function DescriptionField({ body, onSave, onDirty }: { body: string; onSave: (bo
     setCursor(null);
   }, [cursor, draft, editing]);
   const current = editing ? draft : body;
+  const hasCriteria = hasAcceptanceCriteriaHeading(current);
   /** Appends the heading and one empty item (once: the button goes when the text has the heading). */
   const addCriteria = () => {
     const next = withAcceptanceCriteria(current);
@@ -617,13 +648,16 @@ function DescriptionField({ body, onSave, onDirty }: { body: string; onSave: (bo
           Add a description: the spec an agent builds from (Markdown).
         </button>
       )}
-      {!hasAcceptanceCriteriaHeading(current) && (
+      {!hasCriteria && (
         <div>
-          <Button size={28} variant="ghost" icon="plus" onClick={addCriteria} title="Adds an Acceptance criteria list: the reviewer answers each item">
+          <Button ref={addCriteriaRef} size={28} variant="ghost" icon="plus" onClick={addCriteria} title="Adds an Acceptance criteria list: the reviewer answers each item">
             Add acceptance criteria
           </Button>
         </div>
       )}
+      <OnceTip id="board.add-criteria" anchorRef={addCriteriaRef} when={criteriaTip && !hasCriteria} placement="left" title="Tell the reviewer what done means">
+        Add acceptance criteria as a checklist: the reviewer checks each one.
+      </OnceTip>
     </section>
   );
 }

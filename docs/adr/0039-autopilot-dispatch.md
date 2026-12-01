@@ -97,7 +97,7 @@ a card just now. The person's act is saving the schedule and switching it on.
 - A schedule is a saved Spawn (project, goal, CLI, account, model strategy, techniques, extensions,
   context, mode) plus a rule: daily at HH:MM, on chosen weekdays at HH:MM, or every N hours (N ≥ 1,
   counted from when it was saved or switched on). Local time. Stored in oIDE's database (`schedules`
-  table, migration 6), never read from a repository or `.oide/`. Trusted projects only. **Never
+  table, migration 7), never read from a repository or `.oide/`. Trusted projects only. **Never
   Bypass**: refused by the schema when saved, and again when run.
 - `ScheduleService` (main) keeps one timer for the soonest due schedule, re-armed at least every minute.
   **Missed times are skipped, never caught up**: a time that passed while oIDE was closed, the computer

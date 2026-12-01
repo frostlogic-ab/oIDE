@@ -109,6 +109,11 @@ export interface VerificationOptions {
   /** The gate ended (or did not apply): the "ready for review" notice the submit held back. */
   notifyReady(agentId: string, end: { outcome: 'verified' | 'failed' | 'skipped' | 'needs-person'; message?: string }): void;
   /**
+   * The gate ended Verified (or passed but needs a person) or was handed over, after `rounds` send-backs:
+   * a flow moment (Usage › Flow, first-pass yield and fix rounds). Not called when it was cancelled.
+   */
+  onEnded?(agentId: string, end: { outcome: 'verified' | 'failed' | 'needs_person'; rounds: number }): void;
+  /**
    * The agent reached `verified` (only then): landing (ADR 0038) may open its pull request
    * (GitService.autoOpenPr), which checks the setting and everything else itself.
    */
@@ -544,6 +549,11 @@ export class VerificationService {
   }
 
   private trackEnd(g: Gate, outcome: 'verified' | 'failed' | 'cancelled' | 'needs_person'): void {
+    if (outcome !== 'cancelled') {
+      try {
+        this.o.onEnded?.(g.agentId, { outcome, rounds: g.round });
+      } catch {}
+    }
     try {
       this.o.track?.({
         outcome,

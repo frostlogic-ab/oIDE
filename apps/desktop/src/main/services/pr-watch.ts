@@ -11,11 +11,13 @@ import type { AgentPrInfo, AgentSummary } from '@oide/protocol';
  *   (at most every FOCUS_MIN_MS); never while offline, never when gh is missing or signed out.
  * - While a PR's CI checks are still running, `poll('checks')` (every CHECKS_POLL_MS from the git
  *   service) looks at just those PRs, so the tile's CI indicator follows the run. It stops by itself
- *   once every check finished; offline, backoff and a missing gh skip it like any other round.
+ *   once every check finished; offline, backoff and a missing gh skip it like any other round. A PR
+ *   oIDE asked GitHub to auto-merge is followed the same way until it merges or auto-merge is off.
  * - A gh error stops the round and backs off exponentially (interval × 2^n, capped at MAX_BACKOFF_MS).
  *
  * A PR seen merged hands the agent to `onMerged` (archive with reason `merged`), once. Every PR
- * looked at goes to `onPr` (PR auto-fix: conflicts with the base, failing CI) after it was stored.
+ * looked at goes to `onPr` (PR auto-fix: conflicts with the base, failing CI; auto-merge through the
+ * forge) after it was stored.
  */
 export const FOCUS_MIN_MS = 2 * 60_000;
 export const MAX_BACKOFF_MS = 2 * 60 * 60_000;
@@ -66,6 +68,7 @@ export function toAgentPr(pr: PrInfo | undefined, now: number): AgentPrInfo | un
     ...(live && pr.mergeable ? { mergeable: pr.mergeable } : {}),
     ...(pr.headSha && /^[0-9a-f]{7,64}$/.test(pr.headSha) ? { headSha: pr.headSha } : {}),
     ...(pr.baseBranch ? { baseBranch: pr.baseBranch } : {}),
+    ...(live && pr.autoMerge ? { autoMerge: { on: pr.autoMerge.on, ...(pr.autoMerge.method ? { method: pr.autoMerge.method } : {}) } } : {}),
     checkedAt: now,
   };
 }
@@ -115,6 +118,8 @@ export class PrWatcher {
   private checksRunning(a: AgentSummary): boolean {
     if (!a.pr || (a.pr.state !== 'open' && a.pr.state !== 'draft')) return false;
     if (a.pr.checks?.state === 'pending') return true;
+    // oIDE asked GitHub to auto-merge: a push it did not make must be seen (and turned off) quickly.
+    if (a.pr.state === 'open' && a.pr.autoMerge?.on && a.pr.autoMerge.byOide) return true;
     const until = this.expecting.get(a.id);
     if (until === undefined) return false;
     if (until > this.now() && !a.pr.checks) return true;

@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { AgentSummary, ChecksRun, ChecksRunCheck } from '@oide/protocol';
-import { Button, Icon, Spinner } from '@oide/ui';
+import { Button, EmptyState, Icon, Spinner } from '@oide/ui';
 import { invokeOr, ipcErrorMessage, oide } from '../../lib/bridge';
 import { navigate } from '../../stores/router';
 import { toast } from '../../stores/ui';
+import { OnceTip } from '../../components/OnceTip';
 import { agentWorking, checkFinished, formatDuration, hasOwnWorktree, runActive } from './checks';
 import { ChecksAcceptBanner, useProjectChecks } from './ProjectChecks';
 
@@ -23,10 +24,15 @@ export function MeasuredChecks({ agent }: { agent: AgentSummary }) {
   const { info, reload } = useProjectChecks(own ? agent.projectId : undefined);
   const changed = useChangedSinceRun(agent, run);
   const [busy, setBusy] = useState<'run' | 'cancel' | null>(null);
+  const headingRef = useRef<HTMLHeadingElement>(null);
 
   if (agent.artifactId) return null;
 
-  const heading = <h2 className={`m-0 ${SECTION_LABEL}`}>Checks oIDE ran</h2>;
+  const heading = (
+    <h2 ref={headingRef} className={`m-0 ${SECTION_LABEL}`}>
+      Checks oIDE ran
+    </h2>
+  );
   if (!own)
     return (
       <div className="flex flex-col gap-2">
@@ -66,6 +72,9 @@ export function MeasuredChecks({ agent }: { agent: AgentSummary }) {
   return (
     <div className="flex flex-col gap-2">
       {heading}
+      <OnceTip id="review.checks" anchorRef={headingRef} when={Boolean(run?.checks.some(checkFinished))} placement="left" title="Checked by oIDE">
+        oIDE ran your project's check commands on this worktree itself. These are real exit codes, not the agent's report.
+      </OnceTip>
       {info && !info.trusted && (
         <span className={NOTE}>
           Checks never run in untrusted projects. Trust this project in{' '}
@@ -76,12 +85,17 @@ export function MeasuredChecks({ agent }: { agent: AgentSummary }) {
         </span>
       )}
       {info?.trusted && declared === 0 && !run && (
-        <span className={NOTE}>
-          No checks declared for this project.{' '}
-          <button type="button" className={LINK} onClick={() => navigate('settings', { section: 'projects' })}>
-            Add checks in Settings › Projects
-          </button>
-        </span>
+        <EmptyState
+          size="compact"
+          icon="check"
+          title="No checks declared"
+          description="Declare your check commands and oIDE runs them on every submit."
+          action={
+            <Button size={28} variant="secondary" onClick={() => navigate('settings', { section: 'projects' })}>
+              Declare checks…
+            </Button>
+          }
+        />
       )}
       {info && info.errors.length > 0 && (
         <ul className="list-none m-0 p-0 flex flex-col gap-0.5 text-[12px] text-warn">

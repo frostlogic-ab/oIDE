@@ -32,7 +32,14 @@ describe('Settings › agents.autoFixPrs (Fix pull requests on their own)', () =
 
 describe('Settings › agents.landing (Open pull requests on their own, ADR 0038)', () => {
   it('is off by default, also for settings saved before it existed', () => {
-    expect(Settings.parse(base).agents.landing).toEqual({ openPr: 'never' });
+    expect(Settings.parse(base).agents.landing).toEqual({ openPr: 'never', autoMerge: {} });
+    expect(Settings.parse({ ...base, agents: { notifications: {}, landing: { openPr: 'verified' } } }).agents.landing.autoMerge).toEqual({});
+  });
+
+  it('auto-merge through the forge: per project, off, squash and guarded by default', () => {
+    const s = Settings.parse({ ...base, agents: { notifications: {}, landing: { autoMerge: { p1: { on: true } } } } });
+    expect(s.agents.landing.autoMerge).toEqual({ p1: { on: true, method: 'squash', withoutRequiredChecks: false } });
+    expect(Settings.safeParse({ ...base, agents: { notifications: {}, landing: { autoMerge: { p1: { on: true, method: 'octopus' } } } } }).success).toBe(false);
   });
 
   it('keeps "verified" and refuses anything else', () => {

@@ -1,17 +1,20 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { TIP_IDS, type AgentVerification, type FileDiff } from '@oide/protocol';
+import { Settings, TIP_IDS, type AgentSummary, type AgentVerification, type FileDiff, type TipId } from '@oide/protocol';
 import { setupMockApp } from '../SourceControl/testing';
 import { useAgents } from '../../stores/agents';
 import { useArchive } from '../../stores/archive';
+import { useProjects } from '../../stores/projects';
 import { useRouter } from '../../stores/router';
 import { useSettings } from '../../stores/settings';
 import { resetTips } from '../../stores/tips';
 import { settings } from '../../lib/mock/fixtures';
+import { SummaryPanel } from './SummaryPanel';
 import { parseHunks, reverseApply, sidesFromHunks } from './diff';
 import ReviewScreen from './index';
 import { UnifiedDiff } from './UnifiedDiff';
+import { gateNotApplying } from './verification';
 
 afterEach(cleanup);
 
@@ -427,6 +430,87 @@ describe('Review of an agent that worked in the project folder', () => {
   });
 });
 
+describe('Review tips: checks, verdict and acceptance criteria', () => {
+  /** Every tip seen but `id`, so only that one can show. */
+  async function only(id: TipId) {
+    const mock = await setupMockApp();
+    mock.invoke.mockImplementation(async (command, input) => {
+      if (command === 'review.reviewerState') return { canStart: true };
+      return mock.real(command, input as never);
+    });
+    resetTips();
+    useSettings.setState({ settings: Settings.parse({ ...structuredClone(settings), ui: { ...settings.ui, tipsSeen: TIP_IDS.filter((t) => t !== id) } }) });
+  }
+  /** The sample agent in a worktree of its own (earlier tests in this file move it to the project folder). */
+  const panel = (patch: Partial<AgentSummary>) =>
+    render(
+      <SummaryPanel
+        agent={{ ...useAgents.getState().byId['a-webhook']!, workIn: 'worktree-from-main', branch: 'billing-api/webhook-retry', worktreePath: '/Users/you/.oide/worktrees/billing-api/webhook-retry', ...patch }}
+        comments={[]}
+        onSendFeedback={async () => {}}
+        onJump={() => {}}
+      />,
+    );
+  /** Longer than any of these tips' delays: a tip that is due has shown by then. */
+  const settle = () => act(() => new Promise((r) => setTimeout(r, 1300)));
+  const shows = (name: string) => screen.findByRole('dialog', { name }, { timeout: 3000 });
+  const seen = (id: TipId) => useSettings.getState().settings!.ui.tipsSeen.includes(id);
+  const verdict = (over: Record<string, unknown> = {}) => ({
+    result: 'fail' as const,
+    summary: 'Retries never stop.',
+    findings: 1,
+    severities: { blocker: 0, major: 1, minor: 0 },
+    reviewerId: 'a-rev',
+    provider: 'claude' as const,
+    fingerprint: 'fp',
+    trigger: 'manual' as const,
+    at: 1,
+    ...over,
+  });
+
+  afterEach(() => useSettings.setState({ settings: null }));
+
+  it('review.checks: shows once a check oIDE ran has a result, not while the run is only queued or running', async () => {
+    await only('review.checks');
+    const running = panel({ checksRun: { state: 'running', trigger: 'submit', startedAt: 1, checks: [{ id: 'tests', name: 'Tests', status: 'running' }] } });
+    await settle();
+    expect(screen.queryByRole('dialog', { name: 'Checked by oIDE' })).toBeNull();
+    expect(seen('review.checks')).toBe(false);
+    running.unmount();
+
+    panel({ checksRun: { state: 'done', trigger: 'submit', startedAt: 1, finishedAt: 2, checks: [{ id: 'tests', name: 'Tests', status: 'failed', exitCode: 1, durationMs: 1_000 }] } });
+    const tip = await shows('Checked by oIDE');
+    expect(tip.textContent).toContain("oIDE ran your project's check commands on this worktree itself. These are real exit codes, not the agent's report.");
+    expect(seen('review.checks')).toBe(true);
+  });
+
+  it('review.verdict: shows when Review has a reviewer verdict, not before', async () => {
+    await only('review.verdict');
+    const none = panel({ reviewVerdict: undefined });
+    await settle();
+    expect(screen.queryByRole('dialog', { name: 'A second opinion' })).toBeNull();
+    none.unmount();
+
+    panel({ reviewVerdict: verdict() });
+    const tip = await shows('A second opinion');
+    expect(tip.textContent).toContain('A separate agent reviewed this work read-only. Send its findings back to the builder, or dismiss them.');
+    expect(seen('review.verdict')).toBe(true);
+  });
+
+  it('review.criteria: shows when the verdict has acceptance criteria marked met or not, not for a verdict without them', async () => {
+    await only('review.criteria');
+    const plain = panel({ reviewVerdict: verdict() });
+    await settle();
+    expect(screen.queryByRole('dialog', { name: 'From the card' })).toBeNull();
+    plain.unmount();
+
+    panel({ reviewVerdict: verdict({ criteria: [{ text: 'Reload keeps the session', met: true }, { text: 'A test covers it', met: false }] }) });
+    const tip = await shows('From the card');
+    expect(tip.textContent).toContain("Each line comes from the card's acceptance criteria. Not met means the reviewer found no evidence for it.");
+    expect(seen('review.criteria')).toBe(true);
+  });
+});
+
 describe('Review: the "Changed since verified" tip (ADR 0036)', () => {
   const verified: AgentVerification = { state: 'verified', round: 0, maxRounds: 3, checks: 'passed', reviewer: 'off', fingerprint: 'fp', startedAt: 1, finishedAt: Date.now() };
   async function open(verification: AgentVerification | undefined, changed: boolean) {
@@ -460,5 +544,71 @@ describe('Review: the "Changed since verified" tip (ADR 0036)', () => {
     await new Promise((r) => setTimeout(r, 700));
     expect(tip()).toBeNull();
     expect(invoke).not.toHaveBeenCalledWith('verification.changed', expect.anything());
+  });
+});
+
+describe('Review › Verification says why the gate does not apply (instead of hiding)', () => {
+  const branchAgent: Partial<AgentSummary> = { workIn: 'worktree-from-main', branch: 'oide/retry', worktreePath: '/wt/retry', verification: undefined };
+  async function open(patch: Partial<AgentSummary>, opts: { trusted?: boolean; steps?: { checks: boolean; reviewer: boolean } } = {}) {
+    await setupMockApp({ screen: 'review', params: { agentId: 'a-webhook' } });
+    useProjects.setState({ list: useProjects.getState().list.map((p) => (p.id === 'billing-api' ? { ...p, trusted: opts.trusted ?? true } : p)) });
+    const s = useSettings.getState().settings ?? settings;
+    useSettings.setState({ settings: { ...s, agents: { ...s.agents, verification: { ...s.agents.verification, ...(opts.steps ?? { checks: true, reviewer: false }) } } } });
+    const a = useAgents.getState().byId['a-webhook']!;
+    useAgents.setState({ byId: { ...useAgents.getState().byId, 'a-webhook': { ...a, ...patch } } });
+    render(<ReviewScreen />);
+  }
+  const block = () => screen.queryByRole('group', { name: 'Verification' });
+
+  it('an untrusted project: says so, and Trust this project… opens Settings › Projects', async () => {
+    await open(branchAgent, { trusted: false });
+    await waitFor(() => expect(block()).not.toBeNull());
+    expect(within(block()!).getByText('Verification runs only in trusted projects: trust this project and oIDE checks the work before review.')).toBeTruthy();
+    fireEvent.click(within(block()!).getByRole('button', { name: 'Trust this project…' }));
+    expect(useRouter.getState().route).toMatchObject({ screen: 'settings', params: { section: 'projects' } });
+  });
+
+  it('a project-folder agent: says the gate checks branch agents only, with no action', async () => {
+    await open({ workIn: 'project-folder', branch: undefined, worktreePath: '/p/billing-api', verification: undefined });
+    await waitFor(() => expect(block()).not.toBeNull());
+    expect(within(block()!).getByText(/this agent works in the project folder, so nothing is checked before review/)).toBeTruthy();
+    expect(within(block()!).queryByRole('button')).toBeNull();
+  });
+
+  it('both steps off: says so, and the button opens Settings › Agents', async () => {
+    await open(branchAgent, { steps: { checks: false, reviewer: false } });
+    await waitFor(() => expect(block()).not.toBeNull());
+    expect(within(block()!).getByText(/Verification is off/)).toBeTruthy();
+    fireEvent.click(within(block()!).getByRole('button', { name: 'Open Verify work before review…' }));
+    expect(useRouter.getState().route).toMatchObject({ screen: 'settings', params: { section: 'agents' } });
+  });
+
+  it('a branch agent in a trusted project with a step on: nothing to explain before it submits', async () => {
+    await open(branchAgent);
+    await act(async () => undefined);
+    expect(block()).toBeNull();
+  });
+});
+
+describe('gateNotApplying (Review › Verification reasons)', () => {
+  const branch = { workIn: 'worktree-from-main' as const, branch: 'oide/x', worktreePath: '/wt/x' };
+  const on = { checks: true, reviewer: false };
+  it('names the kind of agent the gate never checks, and the fix where there is one', () => {
+    expect(gateNotApplying({ ...branch, artifactId: 'art-1' }, { trusted: true }, on)?.reason).toMatch(/this agent edits an artifact/);
+    expect(gateNotApplying({ workIn: 'artifact-folder', worktreePath: '/a' }, { trusted: true }, on)?.fix).toBeUndefined();
+    expect(gateNotApplying({ workIn: 'project-folder', worktreePath: '/p' }, { trusted: true }, on)?.reason).toMatch(/works in the project folder/);
+    expect(gateNotApplying(branch, { trusted: false }, on)?.fix).toBe('trust');
+    expect(gateNotApplying(branch, { trusted: true }, { checks: false, reviewer: false })?.fix).toBe('settings');
+    // Both off and untrusted: the steps first, as main checks them (trusting alone would not help).
+    expect(gateNotApplying(branch, { trusted: false }, { checks: false, reviewer: false })?.fix).toBe('settings');
+    // An agent from before `workIn`: no branch but a worktree path is the project folder.
+    expect(gateNotApplying({ worktreePath: '/p' }, { trusted: true }, on)?.reason).toMatch(/works in the project folder/);
+  });
+  it('says nothing when the gate applies, for a reviewer agent, or before the agent has a worktree', () => {
+    expect(gateNotApplying(branch, { trusted: true }, on)).toBeUndefined();
+    expect(gateNotApplying({ ...branch, reviewOf: 'a-1' }, { trusted: false }, on)).toBeUndefined();
+    expect(gateNotApplying({ workIn: 'worktree-from-main', branch: 'oide/x' }, { trusted: true }, on)).toBeUndefined();
+    // Trust not known yet: no claim about it.
+    expect(gateNotApplying(branch, undefined, on)).toBeUndefined();
   });
 });

@@ -6,7 +6,7 @@ a saved Spawn plus a time rule (daily, chosen weekdays, every N hours; local tim
 missed times (oIDE closed, asleep, the clock jumped) are recorded as "Missed" and never caught up; one live
 run per schedule; the governor's account lines moved out of `AutopilotService` into a shared
 `AccountGovernor` (`services/governor.ts`) and a held run is skipped 30 minutes after its time. The next
-time is written before the spawn, so nothing starts twice. Stored in a `schedules` table (migration 6),
+time is written before the spawn, so nothing starts twice. Stored in a `schedules` table (migration 7),
 never in a repository; trusted projects only; never Bypass; `AgentSpec.schedule` is main-only and such an
 agent cannot start agents. IPC `schedules.*`; UI: Spawn › Save as schedule…, Settings › Agents ›
 Schedules, "Started by schedule" on the tile and in Focus, a native dialog the first time one is switched

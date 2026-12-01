@@ -8,7 +8,7 @@ and pull request flow. Decision: [ADR 0039, amendment "Schedules"](../../adr/003
 It shares [Autopilot](autopilot.md)'s governor.
 
 Code: `packages/protocol/src/schedules.ts` (schemas, `nextRunAfter`, `describeRule`, texts),
-`packages/store/src/repos/schedules.ts` (`SchedulesRepo`, migration 6), `apps/desktop/src/main/services/schedules.ts`
+`packages/store/src/repos/schedules.ts` (`SchedulesRepo`, migration 7), `apps/desktop/src/main/services/schedules.ts`
 (`ScheduleService`), `services/governor.ts` (`AccountGovernor`, shared with Autopilot), IPC handlers
 `main/handlers/schedules.ts`, renderer `stores/schedules.ts`, `components/ScheduleDialog.tsx`,
 `screens/Settings/SchedulesBlock.tsx`.

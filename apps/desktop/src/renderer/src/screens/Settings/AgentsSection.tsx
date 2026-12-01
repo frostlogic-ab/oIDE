@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react';
 import { AGENT_PROVIDER_LABELS, AGENT_START_LIMITS, type AgentProvider, type ReviewerCli, type Settings } from '@oide/protocol';
-import { Toggle, cn } from '@oide/ui';
+import { Button, Toggle, cn } from '@oide/ui';
 import { useAgy } from '../../stores/agy';
 import { useCli } from '../../stores/cli';
+import { useProjects } from '../../stores/projects';
+import { useRouter } from '../../stores/router';
 import { invokeOr } from '../../lib/bridge';
 import { H1, Pills, Rd, Row, Sec, describedBy, inp, inpInvalid, savePatch } from './ui';
 import { SchedulesBlock } from './SchedulesBlock';
@@ -139,6 +141,9 @@ export function AgentsSection({ settings }: { settings: Settings }) {
   const agyDetected = useAgy((s) => s.detected);
   const claudeInfo = useCli((s) => s.info);
   const claudeDetected = useCli((s) => s.detected);
+  // The gate runs in trusted projects only: with none open, the checks and reviewer switches apply nowhere yet.
+  const noTrusted = useProjects((s) => s.loaded && !s.list.some((p) => p.trusted));
+  const noProjects = useProjects((s) => s.loaded && s.list.length === 0);
   const reviewerOptions = reviewerCliOptions({ claudeFound: !claudeDetected || Boolean(claudeInfo?.found), agyFound: !agyDetected || agyFound });
   const providers: Array<{ value: AgentProvider; label: string }> = [
     { value: 'claude', label: AGENT_PROVIDER_LABELS.claude },
@@ -246,6 +251,18 @@ export function AgentsSection({ settings }: { settings: Settings }) {
         When a branch agent submits for review, oIDE checks the work first and sends failures back to the agent, before it tells you the work
         is ready. Trusted projects only.
       </Rd>
+      {noTrusted && (
+        <div className="flex items-center gap-3 flex-wrap mt-2.5 px-3 py-2 rounded-lg bg-card border border-line-2 text-[12.5px] text-ink-3 leading-[1.45]">
+          <span id="verify-applies-nowhere" className="flex-1 min-w-[240px]">
+            {noProjects ? 'No project is open, so these steps check nothing yet: open a project and trust it.' : 'No open project is trusted, so these steps check nothing yet: trust a project to use them.'}
+          </span>
+          {!noProjects && (
+            <Button size={28} variant="secondary" onClick={() => useRouter.getState().replace('settings', { section: 'projects' })}>
+              Trust a project…
+            </Button>
+          )}
+        </div>
+      )}
       <Row
         title="Run the project's checks when an agent submits"
         desc="oIDE runs the commands in the project's .oide/checks.json in the agent's worktree and shows the results in Review. Trusted projects only, once you accept the list. You can always run them from Review."
@@ -253,7 +270,7 @@ export function AgentsSection({ settings }: { settings: Settings }) {
         {({ titleId, descId }) => (
           <Toggle
             aria-labelledby={titleId}
-            aria-describedby={descId}
+            aria-describedby={noTrusted ? `${descId} verify-applies-nowhere` : descId}
             checked={a.verification.checks}
             onChange={(on) => void savePatch({ agents: { verification: { checks: on } } })}
           />
@@ -266,7 +283,7 @@ export function AgentsSection({ settings }: { settings: Settings }) {
         {({ titleId, descId }) => (
           <Toggle
             aria-labelledby={titleId}
-            aria-describedby={descId}
+            aria-describedby={noTrusted ? `${descId} verify-applies-nowhere` : descId}
             checked={a.verification.reviewer}
             onChange={(on) => void savePatch({ agents: { verification: { reviewer: on } } })}
           />

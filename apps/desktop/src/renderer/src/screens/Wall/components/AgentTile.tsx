@@ -58,6 +58,7 @@ function TileView({ agent, projectName, focused, highlighted }: TileViewProps) {
   const verdict = agent.reviewVerdict;
   const gate = agent.verification ? verificationBadge(agent.verification) : undefined;
   const gateRef = useRef<HTMLSpanElement>(null);
+  const autopilotRef = useRef<HTMLSpanElement>(null);
 
   const open = () => navigate('focus', { agentId: agent.id });
   // A press on a button can end elsewhere: focusing the tile adds the Y / D key hints to its prompt buttons,
@@ -149,9 +150,11 @@ function TileView({ agent, projectName, focused, highlighted }: TileViewProps) {
           )}
           {agent.reviewOf && <span className="text-[11.5px] text-ink-3 min-w-0 truncate">Reviewing {builderTitle}</span>}
           {agent.autopilot && (
-            <Badge tone="neutral" title={`Started by Autopilot for the card ${agent.autopilot.cardTitle ?? agent.autopilot.cardId}, which you approved`}>
-              Started by Autopilot
-            </Badge>
+            <span ref={autopilotRef} className="inline-flex">
+              <Badge tone="neutral" title={`Started by Autopilot for the card ${agent.autopilot.cardTitle ?? agent.autopilot.cardId}, which you approved`}>
+                Started by Autopilot
+              </Badge>
+            </span>
           )}
           {agent.schedule && (
             <Badge tone="neutral" title="Started by one of your schedules (Settings › Agents › Schedules), with nobody watching">
@@ -206,6 +209,9 @@ function TileView({ agent, projectName, focused, highlighted }: TileViewProps) {
         </div>
       )}
       {gate && <GateTips agent={agent} anchorRef={gateRef} />}
+      <OnceTip id="wall.started-by-autopilot" anchorRef={autopilotRef} when={!!agent.autopilot} placement="bottom" title="Started for a card you approved">
+        Autopilot started this agent. It never runs in Bypass and can't start other agents.
+      </OnceTip>
       <TileBody agent={agent} />
       <SubagentChips agent={agent} now={now} />
       <TileFooter agent={agent} projectName={projectName} focused={focused} />

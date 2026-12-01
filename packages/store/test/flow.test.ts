@@ -1,0 +1,126 @@
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { afterEach, describe, expect, it } from 'vitest';
+import { MIGRATIONS, openDatabase, openStore } from '../src/index.js';
+import { cleanup, spec, tempDir } from './helpers.js';
+
+afterEach(cleanup);
+
+function setup() {
+  const s = openStore(':memory:');
+  const p = s.projects.open('/code/oide', { name: 'oide' });
+  s.agents.insert({ id: 'a1', projectId: p.id, spec: spec(p.id), status: 'running' });
+  s.agents.insert({ id: 'a2', projectId: p.id, spec: spec(p.id, 'Other'), status: 'running' });
+  return { s, p };
+}
+
+describe('migration 6: flow_events', () => {
+  it('adds the table to a database at version 5, with no rows and the agent foreign key', () => {
+    const file = join(tempDir(), 'oide.db');
+    openDatabase(file, { migrations: MIGRATIONS.filter((m) => m.version <= 5) }).close();
+    const d = openDatabase(file);
+    expect(d.version).toBe(6);
+    const cols = (d.db.prepare('PRAGMA table_info(flow_events)').all() as Array<{ name: string }>).map((c) => c.name);
+    expect(cols).toEqual(['id', 'agent_id', 'project_id', 'kind', 'at', 'value', 'board_id', 'card_id']);
+    const fk = d.db.prepare('PRAGMA foreign_key_list(flow_events)').all() as Array<{ table: string; on_delete: string }>;
+    expect(fk).toEqual([expect.objectContaining({ table: 'agents', on_delete: 'CASCADE' })]);
+    expect((d.db.prepare('SELECT COUNT(*) AS n FROM flow_events').get() as { n: number }).n).toBe(0);
+    d.close();
+  });
+
+  it('refuses a kind it does not know', () => {
+    const { s, p } = setup();
+    expect(() => s.database.db.prepare("INSERT INTO flow_events (agent_id, project_id, kind, at) VALUES ('a1', ?, 'title', 1)").run(p.id)).toThrow(/CHECK/);
+  });
+
+  it('holds no titles, goals or paths: only ids, kinds, times and small numbers', () => {
+    const file = join(tempDir(), 'oide.db');
+    openDatabase(file).close();
+    const db = new DatabaseSync(file);
+    const cols = (db.prepare('PRAGMA table_info(flow_events)').all() as Array<{ name: string; type: string }>).map((c) => `${c.name}:${c.type}`);
+    db.close();
+    expect(cols).toEqual(['id:INTEGER', 'agent_id:TEXT', 'project_id:TEXT', 'kind:TEXT', 'at:INTEGER', 'value:INTEGER', 'board_id:TEXT', 'card_id:TEXT']);
+  });
+});
+
+describe('FlowRepo', () => {
+  it('records moments in order and reads an agent trail', () => {
+    const { s, p } = setup();
+    expect(s.flow.add({ agentId: 'a1', projectId: p.id, kind: 'started', at: 10 })).toBe(true);
+    expect(s.flow.add({ agentId: 'a1', projectId: p.id, kind: 'submitted', at: 20 })).toBe(true);
+    expect(s.flow.add({ agentId: 'a1', projectId: p.id, kind: 'gate_verified', at: 30, value: 0 })).toBe(true);
+    expect(s.flow.add({ agentId: 'a1', projectId: p.id, kind: 'merged', at: 40, value: 12_345 })).toBe(true);
+    expect(s.flow.forAgent('a1')).toEqual([
+      { agentId: 'a1', projectId: p.id, kind: 'started', at: 10 },
+      { agentId: 'a1', projectId: p.id, kind: 'submitted', at: 20 },
+      { agentId: 'a1', projectId: p.id, kind: 'gate_verified', at: 30, value: 0 },
+      { agentId: 'a1', projectId: p.id, kind: 'merged', at: 40, value: 12_345 },
+    ]);
+  });
+
+  it('`once` writes a kind once per agent (and per card); an unknown agent writes nothing', () => {
+    const { s, p } = setup();
+    expect(s.flow.add({ agentId: 'a1', projectId: p.id, kind: 'started', at: 1 }, { once: true })).toBe(true);
+    expect(s.flow.add({ agentId: 'a1', projectId: p.id, kind: 'started', at: 2 }, { once: true })).toBe(false);
+    expect(s.flow.add({ agentId: 'a1', projectId: p.id, kind: 'card_started', at: 3, boardId: 'b1', cardId: 'c1' }, { once: true })).toBe(true);
+    expect(s.flow.add({ agentId: 'a1', projectId: p.id, kind: 'card_started', at: 4, boardId: 'b1', cardId: 'c1' }, { once: true })).toBe(false);
+    expect(s.flow.add({ agentId: 'a1', projectId: p.id, kind: 'card_started', at: 5, boardId: 'b1', cardId: 'c2' }, { once: true })).toBe(true);
+    expect(s.flow.add({ agentId: 'gone', projectId: p.id, kind: 'started', at: 1 })).toBe(false);
+    expect(s.flow.forAgent('a1').map((e) => e.at)).toEqual([1, 3, 5]);
+    expect(s.flow.forAgent('gone')).toEqual([]);
+  });
+
+  it('rejects values that are not small whole numbers', () => {
+    const { s, p } = setup();
+    expect(() => s.flow.add({ agentId: 'a1', projectId: p.id, kind: 'merged', at: 1, value: -1 })).toThrow();
+    expect(() => s.flow.add({ agentId: 'a1', projectId: p.id, kind: 'merged', at: 1, value: 1.5 })).toThrow();
+    expect(() => s.flow.add({ agentId: 'a1', projectId: p.id, kind: 'nope' as 'merged', at: 1 })).toThrow();
+  });
+
+  it('trailsSince returns whole trails of the agents with an event in the range', () => {
+    const { s, p } = setup();
+    s.flow.add({ agentId: 'a1', projectId: p.id, kind: 'started', at: 10 });
+    s.flow.add({ agentId: 'a1', projectId: p.id, kind: 'merged', at: 100 });
+    s.flow.add({ agentId: 'a2', projectId: p.id, kind: 'started', at: 20 });
+    expect(s.flow.trailsSince(50).map((e) => [e.agentId, e.kind])).toEqual([
+      ['a1', 'started'],
+      ['a1', 'merged'],
+    ]);
+    expect(s.flow.trailsSince(0)).toHaveLength(3);
+    expect(s.flow.trailsSince(101)).toEqual([]);
+  });
+
+  it('trailsForBoard returns whole trails of the agents started on that board', () => {
+    const { s, p } = setup();
+    s.flow.add({ agentId: 'a1', projectId: p.id, kind: 'started', at: 10 });
+    s.flow.add({ agentId: 'a1', projectId: p.id, kind: 'card_started', at: 11, boardId: 'b1', cardId: 'c1' });
+    s.flow.add({ agentId: 'a2', projectId: p.id, kind: 'card_started', at: 12, boardId: 'b2', cardId: 'c9' });
+    expect(s.flow.trailsForBoard('b1').map((e) => e.kind)).toEqual(['started', 'card_started']);
+    expect(s.flow.trailsForBoard('b3')).toEqual([]);
+  });
+
+  it('deleteAgent drops an agent’s events, or only some kinds', () => {
+    const { s, p } = setup();
+    for (const kind of ['started', 'archived', 'discarded', 'merged'] as const) s.flow.add({ agentId: 'a1', projectId: p.id, kind, at: 1 });
+    s.flow.add({ agentId: 'a2', projectId: p.id, kind: 'started', at: 1 });
+    expect(s.flow.deleteAgent('a1', ['archived', 'discarded'])).toBe(2);
+    expect(s.flow.forAgent('a1').map((e) => e.kind)).toEqual(['started', 'merged']);
+    expect(s.flow.deleteAgent('a1', [])).toBe(0);
+    expect(s.flow.deleteAgent('a1')).toBe(2);
+    expect(s.flow.forAgent('a1')).toEqual([]);
+    expect(s.flow.forAgent('a2')).toHaveLength(1);
+  });
+
+  it('goes with the agent on delete (and with its project); archiving keeps it', () => {
+    const { s, p } = setup();
+    s.flow.add({ agentId: 'a1', projectId: p.id, kind: 'started', at: 10 });
+    s.flow.add({ agentId: 'a2', projectId: p.id, kind: 'started', at: 10 });
+    s.agents.update('a1', { archivedAt: 50, archiveReason: 'merged' });
+    expect(s.flow.forAgent('a1')).toHaveLength(1);
+    expect(s.agents.remove('a1')).toBe(true);
+    expect(s.flow.forAgent('a1')).toEqual([]);
+    expect(s.flow.forAgent('a2')).toHaveLength(1);
+    s.projects.remove(p.id);
+    expect(s.flow.forAgent('a2')).toEqual([]);
+  });
+});

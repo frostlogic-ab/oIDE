@@ -218,12 +218,34 @@ ALTER TABLE review_comments ADD COLUMN severity TEXT CHECK (severity IS NULL OR 
   },
   {
     version: 6,
+    name: 'flow events',
+    // Moments of an agent's flow (Usage › Flow, the board header): ids, kinds, times and one small
+    // number; never titles, goals or paths. Go with the agent ("Delete permanently", its project
+    // removed); archived agents keep them. Local only: nothing here is ever sent.
+    up: `
+CREATE TABLE flow_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+  project_id TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('started', 'submitted', 'gate_verified', 'gate_needs_person', 'gate_failed', 'feedback_sent', 'pr_opened', 'merged', 'discarded', 'archived', 'card_approved', 'card_started')),
+  at INTEGER NOT NULL,
+  value INTEGER,
+  board_id TEXT,
+  card_id TEXT
+);
+CREATE INDEX flow_events_agent ON flow_events(agent_id, at);
+CREATE INDEX flow_events_at ON flow_events(at);
+CREATE INDEX flow_events_board ON flow_events(board_id) WHERE board_id IS NOT NULL;
+`,
+  },
+  {
+    version: 7,
     name: 'schedules',
     // Saved Spawns that start at set times while oIDE is open (ADR 0039, Schedules). Local to this
     // machine, never read from a repository. `data` is the whole Schedule (spec, rule, last run);
     // a removed project takes its schedules with it.
     up: `
-CREATE TABLE schedules (
+CREATE TABLE IF NOT EXISTS schedules (
   id TEXT PRIMARY KEY,
   project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
   enabled INTEGER NOT NULL DEFAULT 1,
@@ -232,7 +254,7 @@ CREATE TABLE schedules (
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
 );
-CREATE INDEX schedules_next ON schedules(next_run_at) WHERE enabled = 1;
+CREATE INDEX IF NOT EXISTS schedules_next ON schedules(next_run_at) WHERE enabled = 1;
 `,
   },
 ];

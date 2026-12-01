@@ -9,7 +9,7 @@ function setup() {
   return { s, p };
 }
 
-describe('schedules (migration 6, ADR 0039 Schedules)', () => {
+describe('schedules (migration 7, ADR 0039 Schedules)', () => {
   it('stores a schedule whole, updates it in place and lists it', () => {
     const { s, p } = setup();
     expect(s.database.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'schedules'").get()).toBeTruthy();

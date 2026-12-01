@@ -92,8 +92,8 @@ is true while one of them is outside the done columns; `blockersOf(board, card)`
 a card that blocks itself and loops are refused with the cards named ("Blocked by would make a loop:
 "A" waits for "B" waits for "A""). The card panel's **Blocked by** field searches the board's cards
 by title (never the card itself, one it already waits for, or one that already waits for it), shows
-each blocker with its column and a remove button, and lists what the card **Blocks** (read-only). The
-board shows a **Blocked** chip on blocked cards.
+each blocker with its column and a remove button, and lists what the card **Blocks** (read-only); with
+no blocker it says "Pick cards this one waits for." The board shows a **Blocked** chip on blocked cards.
 
 ## Approval by a person
 
@@ -130,7 +130,11 @@ nothing in the file counts (SEC-26).
   lists the queue's cards that have one. Approvals are never shown to agents.
 - **UI**: in the queue column, a **Not approved** (or **Changed since approved**) chip on cards
   without a valid approval; the card panel says "Approved by you · <date>", "Not approved by a
-  person" or "Changed since you approved it" with **Approve**. `artifacts.changed` with
+  person" or "Changed since you approved it" with **Approve**. A card in a column without a role (a
+  backlog) shows "Not in <Queue>, so no agent picks it up." with Approve shown but `aria-disabled`,
+  its tooltip (hover and focus) saying "Move this card to <Queue> to approve it for an agent."; cards
+  in the in-progress, in-review and done columns show no approval row. The empty queue column says
+  "Move a card here to approve it for an agent." `artifacts.changed` with
   `change: 'approval'` refreshes open boards. One-time teaching tips explain each rule the first
   time it shows ([design-system › Current tips](design-system.md#current-tips)): `board.queue-approves`
   on "Approved by you", `board.not-approved` on the chip, `board.changed-since-approved` on Approve,
@@ -263,7 +267,10 @@ code fences (``` or ~~~) is never read, so a heading inside an example is not th
 
 - **Card panel**: **Add acceptance criteria** under the description while it has no such heading
   (`withAcceptanceCriteria` in `boardModel.ts`): appends the heading and one empty item and puts the
-  cursor there. Pressing it again adds nothing (the button goes once the heading is there).
+  cursor there. Pressing it again adds nothing (the button goes once the heading is there). Saving
+  is an ordinary user edit of the body, so on a queued card it needs a new approval like any other.
+  With Settings › Agents › Ask an independent reviewer on, the one-time tip `board.add-criteria` points at the button
+  on a queued card with no criteria: "Tell the reviewer what done means".
 - **Builder**: when the card has criteria, `goalForCard` adds one line after the ticket: "The
   acceptance criteria above are how this work will be judged." An empty heading adds nothing.
 - **Reviewer** ([verification](verification.md#acceptance-criteria)): the reviewer gets the criteria
