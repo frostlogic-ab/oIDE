@@ -84,6 +84,8 @@ export interface LaunchPlan {
   warnings: string[];
   /** ACP agents (Antigravity, ADR 0030): what the driver sends over stdin to start the session. */
   acp?: import('./acp/launch.js').AcpLaunch;
+  /** Codex agents (ADR 0040): what the driver sends in `thread/start` and how it answers Codex's requests. */
+  codex?: import('./codex/launch.js').CodexLaunch;
 }
 
 export class LaunchError extends Error {

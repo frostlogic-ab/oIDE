@@ -240,6 +240,21 @@ export const Settings = z.object({
       defaultModel: z.string().min(1).max(200).optional(),
     })
     .default({ defaultMode: 'auto', allowBypass: false, extraFlags: '' }),
+  /**
+   * Settings › Agent CLIs › Codex (ADR 0040): the user's own OpenAI `codex`, driven over its app-server
+   * protocol. Defaulted as a whole so older settings files parse.
+   */
+  codex: z
+    .object({
+      cliPath: z.string().optional(),
+      defaultMode: PermissionMode.default('auto'),
+      allowBypass: z.boolean().default(false),
+      /** Extra `codex app-server` flags (filtered: oIDE's own flags cannot be overridden). */
+      extraFlags: z.string().default(''),
+      /** Codex model slug for new agents (`model/list`); unset = the CLI's own default. */
+      defaultModel: z.string().min(1).max(200).optional(),
+    })
+    .default({ defaultMode: 'auto', allowBypass: false, extraFlags: '' }),
   models: z.object({
     defaultPresetId: Id.default('balanced'),
     presets: z.array(FocusPreset).default([]),
@@ -543,12 +558,17 @@ export const CliInfo = z.object({
   signedIn: z.enum(['yes', 'no', 'unknown']).default('unknown'),
   /** Flags detected from `claude --help`, used to hide unsupported controls. */
   features: z.record(z.string(), z.boolean()).default({}),
-  /** Models the CLI lists (Antigravity: `agy models`). Claude Code models come from Settings › Models. */
+  /** Models the CLI lists (Antigravity: `agy models`; Codex: `model/list`). Claude Code models come from Settings › Models. */
   models: z.array(CliModel).max(200).optional(),
-  /** Antigravity: the plan agy reported when a session started ("Antigravity Starter Quota"). */
+  /** Antigravity: the plan agy reported when a session started ("Antigravity Starter Quota"). Codex: the plan type ("free", "plus"). */
   planName: z.string().max(200).optional(),
-  /** Antigravity: agy said the quota is used up; it resets at this time (ms), when agy said when. */
+  /** Antigravity, Codex: the CLI said the quota is used up; it resets at this time (ms), when it said when. */
   rateLimitedUntil: z.number().optional(),
+  /** Codex: its plan usage windows (`account/rateLimits/updated`): percent used, window length and reset time. */
+  usage: z
+    .array(z.object({ usedPercent: z.number().min(0).max(1000), windowMinutes: z.number().int().min(0).optional(), resetsAt: z.number().optional() }))
+    .max(4)
+    .optional(),
 });
 export type CliInfo = z.infer<typeof CliInfo>;
 
@@ -560,6 +580,12 @@ export const AGY_DEFAULT_MODEL = 'default';
 
 /** Tested Antigravity CLI range (`agy --version`; recorded fixtures are from 1.5.20). */
 export const TESTED_AGY_RANGE = { min: '1.5.0', max: '1.99.99' } as const;
+
+/** A Codex agent's model that leaves the choice to Codex (no `model` sent; ADR 0040). */
+export const CODEX_DEFAULT_MODEL = 'default';
+
+/** Tested Codex CLI range (`codex --version`; recorded fixtures are from 0.172.0). */
+export const TESTED_CODEX_RANGE = { min: '0.172.0', max: '0.999.999' } as const;
 
 /**
  * Context windows by model, used for the context ring until the CLI reports the real one
