@@ -66,7 +66,7 @@ export const Settings = z.object({
   claude: z.object({
     cliPath: z.string().optional(),
     defaultMode: PermissionMode.default('auto'),
-    allowBypass: z.boolean().default(false),
+    allowBypass: z.boolean().default(true),
     extraFlags: z.string().default(''),
   }),
   /**

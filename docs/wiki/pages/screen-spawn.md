@@ -37,7 +37,8 @@ router returns to the Wall (back if it came from there, else replace) with `high
   `models.lastUsedStrategy`; modes from `availableAgyModes` (Auto, Manual, Edit automatically, Plan, and
   Bypass when Settings › Antigravity › Allow Bypass is on); system-prompt techniques and extension tools are
   offered (they reach agy through ACP). The footer says "Runs agy acp in its own worktree".
-- **Bypass**: offered only when that CLI's Settings › Allow Bypass is on; never with the project folder. When
+- **Bypass**: offered only when that CLI's Settings › Allow Bypass is on (on by default for Claude Code,
+  off for Antigravity); never with the project folder. When
   Bypass is picked, "Project folder directly" is disabled in Work in; when the project folder is
   picked, the Bypass card is disabled. `buildSpec` refuses both cases anyway. The red warning shows
   while Bypass is selected.

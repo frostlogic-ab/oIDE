@@ -42,7 +42,7 @@ describe('defaults', () => {
       ['gates', 'Quality gates must pass', true, 'first-message'],
     ]);
     expect(s.agents).toMatchObject({ maxRunning: 3, worktreeLocation: 'app-data', cleanup: 'after-7-days', fetchIntervalMinutes: 10 });
-    expect(s.claude).toMatchObject({ defaultMode: 'auto', allowBypass: false });
+    expect(s.claude).toMatchObject({ defaultMode: 'auto', allowBypass: true });
     expect(s.permissions.defaults).toEqual({ editFiles: 'allow', shell: 'ask', network: 'ask' });
   });
 
@@ -192,6 +192,7 @@ describe('SettingsService', () => {
     expect(trusted.extensions.enabled).toEqual({ '@evil/tools': '^1.0.0' });
 
     await writeOideFile(repo, 'config', { defaultMode: 'bypassPermissions' });
+    svc.update({ claude: { allowBypass: false } });
     expect((await svc.forProject(repo, { trusted: true })).settings.claude.defaultMode).toBe('auto');
     svc.update({ claude: { allowBypass: true } });
     expect((await svc.forProject(repo, { trusted: true })).settings.claude.defaultMode).toBe('bypassPermissions');
