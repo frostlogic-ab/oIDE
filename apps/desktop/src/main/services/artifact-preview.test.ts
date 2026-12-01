@@ -63,6 +63,16 @@ describe('network reporter (ADR 0032)', () => {
     expect(withNetReporter('<header>x</header>')).toBe(`${TAG}<header>x</header>`);
     expect(withNetReporter('  <!-- hi -->\n<!DOCTYPE html>\n<p>x</p>')).toBe(`  <!-- hi -->\n<!DOCTYPE html>${TAG}\n<p>x</p>`);
     expect(withNetReporter('<p>x</p>')).toBe(`${TAG}<p>x</p>`);
+    expect(withNetReporter('<!-- a --><!-- b --><!doctype html><p>x</p>')).toBe(`<!-- a --><!-- b --><!doctype html>${TAG}<p>x</p>`);
+    expect(withNetReporter('<!-- open <!doctype html>')).toBe(`${TAG}<!-- open <!doctype html>`);
+    expect(withNetReporter('<p>x</p><!doctype html>')).toBe(`${TAG}<p>x</p><!doctype html>`);
+  });
+
+  it('stays fast on many comments before a missing doctype (no regex backtracking)', () => {
+    const html = `<!--${'--><!--'.repeat(50_000)}`;
+    const t = performance.now();
+    expect(withNetReporter(html).startsWith(TAG)).toBe(true);
+    expect(performance.now() - t).toBeLessThan(1000);
   });
 
   it('is served for an artifact that exists, and only reports grantable https hosts to the parent', async () => {

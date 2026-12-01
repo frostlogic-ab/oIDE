@@ -210,9 +210,26 @@ export function withPicker(html: string): string {
  */
 export function withNetReporter(html: string): string {
   const head = /<head(?:\s[^>]*)?>/i.exec(html);
-  const doctype = head ? null : /^(?:\s|<!--[\s\S]*?-->)*<!doctype[^>]*>/i.exec(html);
-  const at = head ? head.index + head[0].length : doctype ? doctype[0].length : 0;
+  const at = head ? head.index + head[0].length : afterDoctype(html);
   return `${html.slice(0, at)}${NET_TAG}${html.slice(at)}`;
+}
+
+/**
+ * The index just after a leading `<!doctype …>` (only whitespace and comments before it), else 0.
+ * A plain scan, not one regex: a lazy comment body inside a repeated group backtracks exponentially.
+ */
+function afterDoctype(html: string): number {
+  let i = 0;
+  for (;;) {
+    while (i < html.length && /\s/.test(html[i]!)) i++;
+    if (!html.startsWith('<!--', i)) break;
+    const end = html.indexOf('-->', i + 4);
+    if (end === -1) return 0;
+    i = end + 3;
+  }
+  if (html.slice(i, i + 9).toLowerCase() !== '<!doctype') return 0;
+  const close = html.indexOf('>', i);
+  return close === -1 ? 0 : close + 1;
 }
 
 /** Every HTML page main serves: the network reporter first, the picker last. */
