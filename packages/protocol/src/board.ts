@@ -882,16 +882,23 @@ function repairBoard(b: KanbanBoard): void {
     if (list.length) c.blockedBy = list;
     else delete c.blockedBy;
   }
-  // Each round removes one edge, so there are at most as many rounds as edges.
-  let budget = b.cards.reduce((n, c) => n + (c.blockedBy?.length ?? 0), 0);
-  for (let cycle = blockerCycle(b); cycle && budget-- > 0; cycle = blockerCycle(b)) {
-    const from = b.cards.find((c) => c.id === cycle[cycle.length - 2]);
-    const to = cycle[cycle.length - 1]!;
-    if (!from?.blockedBy?.includes(to)) return; // never expected; checkBoard reports the loop
-    const list = from.blockedBy.filter((id) => id !== to);
-    if (list.length) from.blockedBy = list;
-    else delete from.blockedBy;
-  }
+  // Loops: one depth-first pass that drops each edge closing a loop as it finds it (linear in cards
+  // and blockers, never a search per edge: a crafted file must not stall every read).
+  const byId = new Map(b.cards.map((c) => [c.id, c] as const));
+  const state = new Map<string, 1 | 2>(); // 1: on the current path, 2: finished
+  const visit = (card: BoardCard): void => {
+    state.set(card.id, 1);
+    for (const next of [...(card.blockedBy ?? [])]) {
+      const s = state.get(next);
+      if (s === 1) {
+        const list = (card.blockedBy ?? []).filter((id) => id !== next);
+        if (list.length) card.blockedBy = list;
+        else delete card.blockedBy;
+      } else if (s === undefined) visit(byId.get(next)!);
+    }
+    state.set(card.id, 2);
+  };
+  for (const c of b.cards) if (!state.has(c.id)) visit(c);
 }
 
 /** True when the text parses as an oIDE board. */

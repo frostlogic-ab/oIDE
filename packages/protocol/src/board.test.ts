@@ -439,6 +439,19 @@ describe('kanban boards: column roles', () => {
     expect(() => parseBoard(JSON.stringify(twice))).toThrow(/used twice|loop/);
   });
 
+  it('mending a crafted file is linear: 2000 cards in groups that all wait for each other', () => {
+    const b = defaultBoard(ids());
+    const cards = Array.from({ length: 2000 }, (_, i) => {
+      const g = Math.floor(i / 20) * 20;
+      return { id: `c_${i}`, title: `${i}`, column: b.columns[0]!.id, props: {}, body: '', comments: [], agents: [], createdAt: 1, updatedAt: 1, blockedBy: Array.from({ length: 20 }, (_, k) => `c_${g + k}`).filter((x) => x !== `c_${i}`) };
+    });
+    const t0 = performance.now();
+    const read = parseBoard(JSON.stringify({ ...b, cards }));
+    expect(performance.now() - t0).toBeLessThan(1000);
+    expect(() => checkBoard(read)).not.toThrow();
+    expect(read.cards.some((c) => c.blockedBy?.length)).toBe(true);
+  });
+
   it('checkBoard refuses roles that name unknown columns', () => {
     const b = defaultBoard(ids());
     expect(() => checkBoard({ ...b, roles: { queue: 'col_gone' } })).toThrow(/unknown column col_gone/);
