@@ -39,6 +39,22 @@ rules in [constraints](constraints.md). Where things live: [desktop-shell](deskt
   `producthunt.com/products/oide` and the invite `discord.gg/CNJC7vt9K5` (the Wall promo card), never
   the rest of Product Hunt (user content, `/r/...` redirect links) or other servers' Discord invites.
 
+## Board sources (GitHub issues)
+
+Issues reach cards through the user's own `gh` (no token, no call to GitHub's API from oIDE;
+[kanban-boards](kanban-boards.md#sources-github-issues)). Their text is written by strangers and treated as untrusted:
+
+- Only the user sets a source (`set_sources`: refused by `applyBoardOps` for any other author, by
+  `mcpArtifacts.updateBoard` for agents, and dropped from boards agents create). A label is required: only people
+  with triage rights can label an issue on a public repository.
+- Imported cards never land in the queue column; an agent starts on one only after a person acts (Start an agent,
+  or approving that exact text into the queue, ADR 0037). Refreshing an approved card's body voids the approval.
+- gh runs only in trusted projects, never offline, with `--label=<label>` (a label is never read as a flag) and the
+  issue URL checked before `gh issue view`. Bodies render as Markdown with no HTML trusted.
+- `Closes #<n>` goes into a pull request only for the card oIDE made for the issue (bound by card id on this
+  machine) and only when `gh repo view` names the same repository as the issue: an agent editing an Issue link
+  cannot choose what a pull request closes.
+
 ## Web mode
 
 The web server ([web-mode](web-mode.md), ADR 0025) has no login: docker-compose puts nginx with HTTP

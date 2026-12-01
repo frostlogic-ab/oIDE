@@ -229,6 +229,14 @@ Model, operations and agent tools: [kanban-boards.md](kanban-boards.md). Code: `
   columns (`BoardView.tsx`) and, when a card is open, the card panel (`CardPanel.tsx`, a
   `ResizableAside`, panel `artifacts.board-card`, 420px, 320 to 760). Esc closes the card, then the
   board. A `role="status"` live region says what moved.
+- **GitHub issues** ([kanban-boards](kanban-boards.md#sources-github-issues)): Columns and properties has a
+  **Sources** tab (also More actions › Sources): add a GitHub Issues source (label, default `oide`; target
+  column, never the queue), change its column, remove it; the last sync's result; the form is disabled with the
+  reason when gh is missing, the project is not trusted or the board has no project. With a source, the header
+  shows **Sync now** (disabled with the reason, or until the 2-minute limit passes) and "12 issues · synced 3m
+  ago" (or why it does not sync, or the last error). The card panel shows the **Issue** link ("Imported from
+  #7 in owner/repo", opened in the browser), a note when the issue changed on GitHub, and **Refresh from
+  issue** for cards oIDE imported (`issueSync.ts`, `useIssueSync`).
 - **Columns**: 280px lanes tinted with the column colour, a header with the coloured name chip and
   count (an `h3`), **+** (new card) and a menu (Rename inline, New card, Move left / right, the nine
   colours as a pick-one list, Delete column; delete asks where its cards go). Headers drag to
