@@ -39,7 +39,9 @@ first card, **measured checks**, exists. "Checks the agent ran" is still the age
   `checks:accepted:<projectId>`). Checks run only while the current list's hash equals it. A new or
   changed file (a pull, a merged PR) shows "This project's checks changed" in Review and Settings,
   with the commands and **Accept** (`checks.accept { projectId, hash }`). Saving from Settings ›
-  Projects › Checks writes the file (trusted projects only) and accepts it.
+  Projects › Checks writes the file (trusted projects only) and accepts it. Either way the person
+  confirms in a native dialog in main that lists the commands (skipped when saving an unchanged
+  or empty list).
 
 ## The runner (`ChecksService`, `apps/desktop/src/main/services/checks.ts`)
 

@@ -324,7 +324,10 @@ oIDE runs the commands in a project's `.oide/checks.json` in an agent's worktree
   `name`, `command`, `timeoutSec`, in order) is stored per project in the local database
   (`ui_state` key `checks:accepted:<projectId>`). Checks run only while the current hash equals it; a
   new or changed file (a pull, a merged PR) shows the commands and waits for Accept. Saving from
-  Settings writes the file and accepts it (trusted projects only).
+  Settings writes the file and accepts it (trusted projects only). Accepting, and saving a list
+  that differs from the accepted one, ends in a native confirmation in main that lists the
+  commands (`handlers/checks.ts`, `safeDialogText`), so a compromised renderer cannot accept
+  commands on its own.
 - All `checks.*` IPC is Zod-validated; agent and project ids resolve through the store, and no path
   comes from the renderer. Commands are one line, at most 2000 characters, at most 20 checks, a
   timeout of at most 3600 s; a timed-out or cancelled check has its whole process tree killed

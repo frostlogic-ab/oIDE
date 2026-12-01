@@ -36,7 +36,10 @@ person's machine, outside the agent's permission prompts.
   list's hash equals the accepted one. A file that is new or changed (a pull, a merged PR) shows
   "This project's checks changed" in Review and Settings, with the commands and an Accept button.
   Saving the list from Settings › Projects › Checks writes the file (trusted projects only) and
-  accepts it, because the person just wrote it.
+  accepts it, because the person just wrote it. Both steps end in a native confirmation in main
+  that lists the commands (`checks.accept`, and `checks.save` when the list differs from the
+  accepted one), the same pattern as the CLI path and extra flags: a renderer alone cannot accept
+  commands that then run unattended.
 - **Where and how they run.** `ChecksService.run(agentId, 'submit' | 'manual')` refuses unless the
   agent has its own existing worktree (not the project folder, not an artifact agent), the project is
   trusted, the list is accepted and not empty, and the agent is not working (starting, running,
