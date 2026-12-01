@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
-import { DEFAULT_ACCOUNT } from '@oide/protocol';
+import { DEFAULT_ACCOUNT, providerOf } from '@oide/protocol';
 import { StatusDot, Tooltip } from '@oide/ui';
 import { cliHealth, useCli } from '../../stores/cli';
 import { countAgents, useAgents } from '../../stores/agents';
 import { useProjects } from '../../stores/projects';
 import { navigate } from '../../stores/router';
-import { formatResetTime, formatTokens, plural } from '../../lib/format';
+import { formatResetIn, formatResetTime, formatTokens, plural } from '../../lib/format';
 import { meterWindows } from '../../lib/planWindows';
 import { PlanUsageMeter, latestPlanUsage } from './PlanUsage';
 import { AccountChip, AccountsUsage } from './AccountsUsage';
@@ -13,6 +13,7 @@ import { NotificationsMenu } from './NotificationsMenu';
 import { SpawnDockTab } from './SpawnDockTab';
 import { useAccounts } from '../../stores/accounts';
 import { useTerminals } from '../../stores/terminals';
+import { useAgy } from '../../stores/agy';
 import { useSettings } from '../../stores/settings';
 
 /**
@@ -52,7 +53,8 @@ export function StatusBar() {
       sessions: list.length,
       worktrees: list.filter((a) => a.worktreePath || a.branch).length,
       subagentsActive: countAgents(list).subagentsActive,
-      rateLimitResetAt: list.map((a) => a.rateLimitResetAt ?? 0).reduce((m, x) => Math.max(m, x), 0) || undefined,
+      // Claude Code's plan limit; an Antigravity quota shows on the Antigravity chip (AgyStatus).
+      rateLimitResetAt: list.map((a) => (providerOf(a) === 'antigravity' ? 0 : (a.rateLimitResetAt ?? 0))).reduce((m, x) => Math.max(m, x), 0) || undefined,
       planUsage: latestPlanUsage(list),
     };
   }, [byId]);
@@ -68,6 +70,7 @@ export function StatusBar() {
   return (
     <footer className="h-status shrink-0 flex items-center gap-4 px-3.5 bg-chrome border-t border-line text-ink-3 text-[11.5px] whitespace-nowrap overflow-hidden">
       <CliStatus health={cliHealth(info, detected)} version={info?.version} />
+      <AgyStatus now={now} />
       <SpawnDockTab />
       {/* The left text gives way first when the bar is narrow (1100px with a rate limit). */}
       <span className="min-w-0 truncate" data-testid="status-counts">
@@ -144,5 +147,52 @@ function CliStatus({ health, version }: { health: ReturnType<typeof cliHealth>; 
       <StatusDot color={meta.color} size={6} />
       {meta.text}
     </span>
+  );
+}
+
+/**
+ * Antigravity's `agy` (ADR 0030), only once it is installed: connected, a sign-in link when an agent
+ * reported that agy is signed out, or its used-up quota. agy reports no usage meters over ACP, only its
+ * plan's name when a session starts and a notice when the quota is used up, with its reset time, so
+ * this chip shows that rather than a Session / Week meter. Opens Settings › Antigravity.
+ */
+function AgyStatus({ now }: { now: number }) {
+  const info = useAgy((s) => s.info);
+  const openSignIn = useTerminals((s) => s.openSignIn);
+  if (!info?.found) return null;
+  // Main's state: set by agy's notice (and at start from agents still waiting on it), cleared by a turn that went through.
+  const until = info.rateLimitedUntil ?? 0;
+  if (until > now) {
+    return (
+      <Tooltip
+        content={`${info.planName ? `${info.planName}: ` : ''}quota used up. It resets ${formatResetIn(until, now)} (${formatResetTime(until, now)}). Antigravity agents wait; oIDE does not retry.`}
+        placement="top-start"
+        portal
+      >
+        <button type="button" onClick={() => navigate('settings', { section: 'antigravity' })} className="flex items-center gap-1.5 shrink-0 border-0 bg-transparent p-0 text-warn text-[11.5px] hover:underline">
+          <StatusDot color="var(--color-warn)" size={6} />
+          Antigravity quota used up · resets {formatResetIn(until, now)}
+        </button>
+      </Tooltip>
+    );
+  }
+  if (info.signedIn === 'no') {
+    return (
+      <button type="button" onClick={() => openSignIn(undefined, 'Antigravity', 'antigravity')} className="flex items-center gap-1.5 shrink-0 border-0 bg-transparent p-0 text-warn text-[11.5px] hover:underline">
+        <StatusDot color="var(--color-warn)" size={6} />
+        Sign in to Antigravity
+      </button>
+    );
+  }
+  return (
+    <button
+      type="button"
+      onClick={() => navigate('settings', { section: 'antigravity' })}
+      title={[info.version ? `agy ${info.version}` : undefined, info.planName].filter(Boolean).join(' · ') || undefined}
+      className="flex items-center gap-1.5 shrink-0 border-0 bg-transparent p-0 text-ink-3 text-[11.5px] hover:underline"
+    >
+      <StatusDot color={info.inTestedRange ? 'var(--color-ok)' : 'var(--color-warn)'} size={6} />
+      {info.inTestedRange ? 'Antigravity CLI connected' : `Antigravity CLI ${info.version ?? ''} (untested version)`}
+    </button>
   );
 }

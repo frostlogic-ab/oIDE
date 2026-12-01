@@ -54,6 +54,8 @@ export interface Platform {
   openablePaths?: string[];
   /** Path override for the CLI (`OIDE_CLAUDE_PATH`, tests); wins over Settings. */
   cliPathOverride?: string;
+  /** Path override for the Antigravity CLI (`OIDE_AGY_PATH`, tests); wins over Settings. */
+  agyPathOverride?: string;
   /** Terminal service (node-pty), for the sign-in terminal. */
   terminals: Pick<TerminalService, 'create'>;
   /** Renders an artifact page in a hidden window for its grid thumbnail; none in plain Node (cards keep their placeholder). */

@@ -3,9 +3,11 @@ import {
   AgentEvent,
   AgentSpec,
   cleanAgentTitle,
+  AGY_DEFAULT_MODEL,
   DEFAULT_ACCOUNT,
+  providerOf,
   EXIT_PLAN_TOOL,
-  type AccountKey,
+  type AgentProvider,
   type AgentEventDraft,
   type AgentSpecInput,
   type AgentInterruption,
@@ -23,13 +25,15 @@ import {
 } from '@oide/protocol';
 import { askRuleCovers, buildLaunch, cliPermissionMode, editStaysInside, requestTargetsProtectedPath, subagentTiers, LaunchError } from './args.js';
 import { ClaudeCliDriver, rawJsonOf, type AgentDriver, type AgentHandle } from './driver.js';
+import { AcpDriver, agyRuleMatches } from './acp/driver.js';
+import { buildAntigravityLaunch } from './acp/launch.js';
 import { ContextWindowBook } from './context-window.js';
 import { AgentReducer, createSummary } from './reducer.js';
 import { ciFailureText, isOideMessage, mergeConflictsText, messageText, planFeedbackText } from './messages.js';
 import type { AttachmentProvider, EventSink, PermissionBroker, SecretProvider, SettingsProvider, TitleResult, WorktreeProvider, WorktreeResult } from './ports.js';
 
 /**
- * The Supervisor turns Spawn requests into long-lived `claude` processes, queues them under
+ * The Supervisor turns Spawn requests into long-lived agent CLI processes (the user's `claude`, or`n * `agy acp` for Antigravity agents: ADR 0030), queues them under
  * Settings › Agents › Max running, reduces their events into summaries and maps tile controls to the CLI.
  */
 
@@ -41,7 +45,10 @@ export interface SupervisorDeps {
   broker: PermissionBroker;
   /** Copies file attachments into the agent's folder (main). */
   attachments?: AttachmentProvider;
+  /** The Claude Code driver (default: the user's `claude` in stream-json mode). */
   driver?: AgentDriver;
+  /** Drivers of the other agent CLIs (ADR 0030). Default: `AcpDriver` for Antigravity. */
+  drivers?: Partial<Record<Exclude<AgentProvider, 'claude'>, AgentDriver>>;
   log?: (message: string, detail?: unknown) => void;
   /** Override for tests. */
   newId?: () => string;
@@ -71,11 +78,18 @@ const ACTIVE: ReadonlySet<AgentStatus> = new Set(['starting', 'running', 'needs-
 const IDLE_AFTER_RESUME: AgentStatus = 'has-question';
 
 /**
- * The Claude Code account whose "Max running" slots an agent uses. Each account is its own plan, so
- * the limit applies per account (two accounts with Max running 3 run up to 6 agents, 3 on each).
+ * The CLI account whose "Max running" slots an agent uses. Each account is its own plan, so the limit
+ * applies per account (two Claude Code accounts with Max running 3 run up to 6 agents, 3 on each).
+ * Antigravity has one sign-in (agy keeps it in the OS keyring, ADR 0030): its agents share `antigravity`.
  */
-function accountOf(rec: { spec: Pick<AgentSpec, 'accountId'> }): AccountKey {
-  return rec.spec.accountId ?? DEFAULT_ACCOUNT;
+function accountOf(rec: { spec: Pick<AgentSpec, 'accountId' | 'provider'> }): string {
+  const provider = providerOf(rec.spec);
+  return provider === 'claude' ? (rec.spec.accountId ?? DEFAULT_ACCOUNT) : provider;
+}
+
+/** Settings › <CLI> › Allow Bypass permissions, for the CLI this agent runs on. */
+function bypassSetting(settings: { claude: { allowBypass: boolean }; antigravity: { allowBypass: boolean } }, spec: Pick<AgentSpec, 'provider'>): boolean {
+  return providerOf(spec) === 'antigravity' ? settings.antigravity.allowBypass : settings.claude.allowBypass;
 }
 
 interface QueueEntry {
@@ -104,6 +118,14 @@ interface AgentRecord {
   pendingPermissions: Map<string, PermissionRequest>;
   /** Rules this agent's launch marked "always ask" (never answered by an "Always"). */
   askRules: string[];
+  /**
+   * This process run showed the goal already (an ACP relaunch before agy reported a session sends it again
+   * without showing it twice). In memory only: a restored agent that never launched still shows its goal.
+   */
+  goalShown?: boolean;
+  /** ACP agents: the project's (trusted only) and Settings' allow and deny rules, applied by oIDE. */
+  ruleAllow?: Set<string>;
+  ruleDeny?: Set<string>;
   /** Status to show after a resume spawn that has nothing to send. */
   idleStatus: AgentStatus;
   /** Spawn's attachments for the first message. Kept in memory only (never in the stored spec), dropped once sent. */
@@ -154,7 +176,7 @@ function specFromSaved(spec: AgentSpec, s: AgentSummary): AgentSpec {
 }
 
 /** Writes that only touch an artifact agent's own artifact, from the artifact tools (and the board tool, ADR 0022). */
-const ARTIFACT_WRITE_TOOLS: ReadonlySet<string> = new Set(['mcp__oide__artifacts_write', 'mcp__oide__board_update']);
+const ARTIFACT_WRITE_TOOLS: ReadonlySet<string> = new Set(['mcp__oide__artifacts_write', 'mcp__oide__board_update', 'mcp_oide_artifacts_write', 'mcp_oide_board_update']);
 /** Modes in which an artifact agent's writes to its own artifact go without a prompt (they are its edits). */
 const ARTIFACT_EDIT_MODES: ReadonlySet<PermissionMode> = new Set(['acceptEdits', 'auto', 'bypassPermissions']);
 
@@ -174,6 +196,7 @@ export class Supervisor {
   private readonly queue: QueueEntry[] = [];
   private readonly listeners: { [K in keyof SupervisorEvents]: Set<SupervisorEvents[K]> } = { event: new Set(), summary: new Set(), removed: new Set(), archived: new Set() };
   private readonly driver: AgentDriver;
+  private readonly drivers: Partial<Record<AgentProvider, AgentDriver>>;
   /** Context windows the CLI reported, shared so one agent's result fixes the next agent's first turn. */
   private readonly contextWindows = new ContextWindowBook();
   /**
@@ -188,6 +211,20 @@ export class Supervisor {
 
   constructor(private readonly deps: SupervisorDeps) {
     this.driver = deps.driver ?? new ClaudeCliDriver(deps.log ? { log: deps.log } : {});
+    this.drivers = { claude: this.driver, antigravity: deps.drivers?.antigravity ?? new AcpDriver(deps.log ? { log: deps.log } : {}) };
+  }
+
+  private driverFor(spec: Pick<AgentSpec, 'provider'>): AgentDriver {
+    return this.drivers[providerOf(spec)] ?? this.driver;
+  }
+
+  /** The CLI an agent runs on (ADR 0030). Antigravity's must have been found, or the launch fails. */
+  private async cliFor(spec: Pick<AgentSpec, 'provider'>) {
+    const provider = providerOf(spec);
+    if (provider === 'claude') return this.deps.settings.cli();
+    const cli = await this.deps.settings.providerCli?.(provider);
+    if (!cli?.found) throw new LaunchError('The Antigravity CLI (agy) was not found. Install it, or set its path in Settings › Antigravity.');
+    return cli;
   }
 
   // ------------------------------------------------------------------ emitter
@@ -231,8 +268,8 @@ export class Supervisor {
   pendingPermissions(agentId: string): PermissionRequest[] {
     return [...(this.agents.get(agentId)?.pendingPermissions.values() ?? [])];
   }
-  /** Agents holding a running slot: on one Claude Code account when `account` is given, else on all of them. */
-  runningCount(account?: AccountKey): number {
+  /** Agents holding a running slot: on one CLI account when `account` is given (see accountOf), else on all of them. */
+  runningCount(account?: string): number {
     let n = 0;
     for (const r of this.agents.values()) {
       if (account !== undefined && accountOf(r) !== account) continue;
@@ -250,8 +287,14 @@ export class Supervisor {
     const attemptGroup = spec.attemptGroup ?? (n > 1 ? this.newId() : undefined);
     const out: AgentSummary[] = [];
     const settings = await this.deps.settings.get();
+    if (providerOf(spec) === 'antigravity') {
+      if (spec.customModel) throw new LaunchError('Antigravity agents cannot use a custom model.');
+      if (spec.accountId) throw new LaunchError('Antigravity agents run on the Antigravity sign-in, not on a Claude Code account.');
+      if (spec.strategy.kind !== 'single') throw new LaunchError('Antigravity agents use one model (no subagent or routed strategies).');
+      if (spec.workIn === 'project-folder') throw new LaunchError('Antigravity agents work in a worktree, never in the project folder.');
+    }
     if (spec.mode === 'bypassPermissions') {
-      if (!settings.claude.allowBypass) throw new LaunchError('Bypass mode is off in Settings');
+      if (!bypassSetting(settings, spec)) throw new LaunchError('Bypass mode is off in Settings');
       if (spec.workIn === 'project-folder') throw new LaunchError('Bypass agents must run in a worktree');
     }
     // Refuse up front (no worktree or setup run) when the chosen custom model is gone.
@@ -271,8 +314,11 @@ export class Supervisor {
         title: s.title,
         mode: s.mode,
         model,
+        ...(s.provider ? { provider: s.provider } : {}),
         status: 'queued',
-        sessionId: randomUUID(),
+        // An ACP agent's session id is agy's own, known only once its session started (init). Until then the
+        // summary has none, so a restart before that starts it afresh, with its goal, instead of resuming.
+        ...(providerOf(s) === 'claude' ? { sessionId: randomUUID() } : {}),
         workIn: s.workIn,
         ...(attemptGroup ? { attemptGroup } : {}),
         ...(s.artifactId ? { artifactId: s.artifactId } : {}),
@@ -355,7 +401,7 @@ export class Supervisor {
           this.queue.splice(i, 1);
           if (rec.handle?.alive) {
             // An idle process that waited for a slot (wake()): hand it its messages, no relaunch.
-            if (rec.held.length) this.flushHeld(rec);
+            if (rec.held.length || rec.handle.hasHeld?.()) this.flushHeld(rec);
             else this.emitDraft(rec, { type: 'status', status: rec.idleStatus, detail: 'resume' });
             continue;
           }
@@ -389,9 +435,17 @@ export class Supervisor {
     rec.launching = true;
     const token = ++rec.launchToken;
     try {
+      // A process that is no longer alive but still exiting (an ACP session that could not start): let its
+      // exit land first, so it cannot overwrite this launch's status or deny this launch's prompts.
+      const old = rec.handle;
+      if (old && !old.alive) {
+        await Promise.race([old.exited, new Promise((r) => setTimeout(r, 5000).unref())]);
+        // Stopped, archived or removed while it waited: leave the status to that.
+        if (this.launchAbandoned(rec, token)) return;
+      }
       this.emitDraft(rec, { type: 'status', status: 'starting', ...(resume ? { detail: 'resume' } : {}) });
       const settings = await this.deps.settings.get();
-      const cli = await this.deps.settings.cli();
+      const cli = await this.cliFor(rec.spec);
       if (!rec.worktree) {
         const slug = slugify(rec.spec.title);
         rec.worktree = await this.deps.worktrees.create({ agentId: rec.id, slug, spec: rec.spec });
@@ -472,15 +526,21 @@ export class Supervisor {
       }
       const customModelSecret = customModel?.hasKey ? await this.deps.secrets?.customModelKey(customModel.id) : undefined;
       let firstAttachments: MessageAttachment[] | undefined;
-      if (!(resume || rec.started) && rec.firstAttachments?.length) {
+      // ACP agents resend their goal (with its files) until agy reported a session, whatever the queue said.
+      const sendsGoal = providerOf(rec.spec) === 'antigravity' ? !rec.started : !(resume || rec.started);
+      if (sendsGoal && rec.firstAttachments?.length) {
         const cwd = rec.worktree.path;
         firstAttachments = this.deps.attachments ? await this.deps.attachments.materialize({ agentId: rec.id, projectId: rec.spec.projectId, cwd, attachments: rec.firstAttachments }) : rec.firstAttachments;
       }
       const launchedMode = rec.spec.mode;
-      const plan = buildLaunch(rec.spec, {
+      const antigravity = providerOf(rec.spec) === 'antigravity';
+      // An ACP agent resumes only a session agy reported (init): a launch that failed before that, or was
+      // restarted for a mode change while booting, starts again with its goal.
+      const resuming = antigravity ? rec.started : resume || rec.started;
+      const launchCtx: Parameters<typeof buildLaunch>[1] = {
         agentId: rec.id,
         sessionId: rec.sessionId,
-        resume: resume || rec.started,
+        resume: resuming,
         cwd: rec.worktree.path,
         ...(rec.worktree.branch ? { branch: rec.worktree.branch } : {}),
         ...(rec.worktree.baseRef ? { baseRef: rec.worktree.baseRef } : {}),
@@ -499,14 +559,22 @@ export class Supervisor {
         ...(this.deps.settings.resolveArtifact ? { resolveArtifact: this.deps.settings.resolveArtifact } : {}),
         ...(this.deps.settings.startAgents ? { startAgents: this.deps.settings.startAgents(rec.spec, rec.id) } : {}),
         ...(firstAttachments ? { firstAttachments } : {}),
-      });
+      };
+      const plan = antigravity ? buildAntigravityLaunch(rec.spec, { ...launchCtx, acpServers: reg.acpServers ?? [] }) : buildLaunch(rec.spec, launchCtx);
       rec.askRules = plan.askRules;
+      // ACP agents ask oIDE before every tool call, so the project's and Settings' rules are applied here
+      // (the Claude Code CLI applies them itself from --allowedTools / --disallowedTools).
+      if (antigravity) {
+        rec.ruleAllow = new Set([...(project?.trusted && project.rules ? project.rules.allow : []), ...settings.permissions.alwaysAllowed]);
+        rec.ruleDeny = new Set([...(project?.rules?.deny ?? []), ...settings.permissions.alwaysDenied]);
+      }
       for (const w of plan.warnings) this.emitDraft(rec, { type: 'stderr', text: `[oide] ${w}` });
       if (this.launchAbandoned(rec, token)) {
         await this.dropAbandonedRegistration(rec);
         return;
       }
-      const handle = await this.driver.start(rec.spec, {
+      const broker = this.deps.broker;
+      const handle = await this.driverFor(rec.spec).start(rec.spec, {
         agentId: rec.id,
         sessionId: rec.sessionId,
         cwd: rec.worktree.path,
@@ -515,6 +583,7 @@ export class Supervisor {
         ...(this.deps.settings.resolveArtifact ? { resolveArtifact: this.deps.settings.resolveArtifact } : {}),
         ...(this.deps.sink.appendRaw ? { onRawLine: (line: string) => void this.deps.sink.appendRaw!(rec.id, line) } : {}),
         ...(this.deps.log ? { log: this.deps.log } : {}),
+        ...(broker.requestPermission ? { requestPermission: (toolName: string, input: unknown, toolUseId: string | undefined, signal: AbortSignal) => broker.requestPermission!(rec.id, toolName, input, toolUseId, signal) } : {}),
       });
       if (this.launchAbandoned(rec, token)) {
         // Stopped, archived, removed or quit while the process started: end it before it does any work.
@@ -531,11 +600,14 @@ export class Supervisor {
       // Running again: no longer "Interrupted" (the next status event publishes this).
       delete rec.reducer.summary.interrupted;
       const wasStarted = rec.started;
-      rec.started = true;
+      // ACP agents count as started once agy reported their session (init, in ingest).
+      if (!antigravity) rec.started = true;
       void this.consume(rec, handle);
       if (plan.firstMessage) {
-        delete rec.firstAttachments;
-        this.emitDraft(rec, { type: 'user-text', text: messageText(plan.firstMessage), ...(firstAttachments?.length ? { attachments: firstAttachments } : {}) });
+        // An ACP agent keeps them until agy reports its session (init), for a relaunch that sends the goal again.
+        if (!antigravity) delete rec.firstAttachments;
+        if (!rec.goalShown) this.emitDraft(rec, { type: 'user-text', text: messageText(plan.firstMessage), ...(firstAttachments?.length ? { attachments: firstAttachments } : {}) });
+        rec.goalShown = true;
         this.emitDraft(rec, { type: 'status', status: 'running' });
         if (rec.held.length) this.flushHeld(rec);
       }
@@ -561,8 +633,11 @@ export class Supervisor {
       this.deps.log?.('agent event stream failed', err);
     }
     if (rec.handle === handle) delete rec.handle;
-    for (const [id] of rec.pendingPermissions) this.deps.broker.answer(id, { requestId: id, behavior: 'deny', message: 'The agent process exited' });
-    rec.pendingPermissions.clear();
+    // A newer process of this agent owns any prompts now pending: leave them alone.
+    if (!rec.handle) {
+      for (const [id] of rec.pendingPermissions) this.deps.broker.answer(id, { requestId: id, behavior: 'deny', message: 'The agent process exited' });
+      rec.pendingPermissions.clear();
+    }
     void this.pump();
   }
 
@@ -579,7 +654,11 @@ export class Supervisor {
       this.deps.log?.('event sink failed', err);
     }
     const res = rec.reducer.apply(e);
-    if (e.type === 'init' && e.sessionId) rec.sessionId = e.sessionId;
+    if (e.type === 'init' && e.sessionId) {
+      rec.sessionId = e.sessionId;
+      rec.started = true;
+      delete rec.firstAttachments;
+    }
     // The CLI changes mode on its own (plan → manual after the plan is approved). Keep the spec in
     // step so a resume relaunches in the mode the agent is really in, not the one it was spawned with.
     if ((e.type === 'init' || e.type === 'mode-changed') && rec.reducer.summary.mode !== rec.spec.mode) {
@@ -665,6 +744,11 @@ export class Supervisor {
       this.deps.broker.answer(req.requestId, { requestId: req.requestId, behavior: 'deny', message: 'Stopped by the user. Do not continue; report back to the lead agent now.' });
       return;
     }
+    // ACP agents: a deny rule of the project or Settings names the tool, or the exact rule it would suggest.
+    if (rec.ruleDeny && agyRuleMatches([...rec.ruleDeny], request.toolName, request.input)) {
+      this.deps.broker.answer(req.requestId, { requestId: req.requestId, behavior: 'deny', message: 'A deny rule of this project or of Settings › Permissions blocks this tool call.' });
+      return;
+    }
     if (this.alwaysAllows(rec, request) || ownArtifactWrite(rec, request)) {
       this.deps.broker.answer(req.requestId, { requestId: req.requestId, behavior: 'allow', always: false });
       return;
@@ -716,7 +800,8 @@ export class Supervisor {
   /** Answered without a prompt: an "Always" rule covers it, and an edit stays inside the agent's worktree. */
   private alwaysAllows(rec: AgentRecord, req: PermissionRequest): boolean {
     const rules = this.alwaysAllowed.get(rec.spec.projectId);
-    if (!req.suggestedRule || !rules?.has(req.suggestedRule) || !this.canAlwaysAllow(rec, req)) return false;
+    const rule = req.suggestedRule;
+    if (!rule || !(rules?.has(rule) || rec.ruleAllow?.has(rule)) || !this.canAlwaysAllow(rec, req)) return false;
     return editStaysInside(req.toolName, req.input, rec.worktree?.path);
   }
 
@@ -782,7 +867,7 @@ export class Supervisor {
     } finally {
       rec.waking = false;
     }
-    if (this.closed || this.agents.get(rec.id) !== rec || !rec.held.length) return;
+    if (this.closed || this.agents.get(rec.id) !== rec || (!rec.held.length && !rec.handle?.hasHeld?.())) return;
     const status = rec.reducer.summary.status;
     // Paused or queued meanwhile: the held messages go out on resume or when the queue starts it.
     if (status === 'paused' || status === 'queued') return;
@@ -841,6 +926,10 @@ export class Supervisor {
   private flushHeld(rec: AgentRecord): void {
     const msgs = rec.held.splice(0);
     for (const m of msgs) this.deliver(rec, m);
+    if (!msgs.length && rec.handle?.hasHeld?.()) {
+      rec.handle.releaseHeld?.();
+      this.emitDraft(rec, { type: 'status', status: 'running' });
+    }
   }
 
   private enqueueResume(rec: AgentRecord): void {
@@ -880,7 +969,7 @@ export class Supervisor {
 
   private async applyMode(rec: AgentRecord, mode: PermissionMode): Promise<void> {
     const settings = await this.deps.settings.get();
-    if (mode === 'bypassPermissions' && (!settings.claude.allowBypass || rec.spec.workIn === 'project-folder')) {
+    if (mode === 'bypassPermissions' && (!bypassSetting(settings, rec.spec) || rec.spec.workIn === 'project-folder')) {
       throw new LaunchError('Bypass mode is not allowed for this agent');
     }
     rec.spec = { ...rec.spec, mode };
@@ -888,9 +977,9 @@ export class Supervisor {
       this.emitDraft(rec, { type: 'mode-changed', mode });
       return;
     }
-    const cli = await this.deps.settings.cli();
     try {
-      await rec.handle.setMode(cliPermissionMode(mode, cli, []) as PermissionMode);
+      const cliMode = providerOf(rec.spec) === 'claude' ? (cliPermissionMode(mode, await this.deps.settings.cli(), []) as PermissionMode) : mode;
+      await rec.handle.setMode(cliMode);
     } catch (err) {
       this.deps.log?.('set_permission_mode failed; restarting with --resume', (err as Error).message);
       const idle = rec.reducer.summary.status;
@@ -915,6 +1004,17 @@ export class Supervisor {
     rec.spec = { ...rec.spec, strategy: { ...rec.spec.strategy, lead } };
     this.emitDraft(rec, { type: 'model-changed', model, ...(effort ? { effort } : {}) });
     if (!rec.handle?.alive && !rec.launching) return;
+    // "Antigravity's default" is not a model agy can switch to: the session keeps its model until a new one.
+    if (providerOf(rec.spec) === 'antigravity' && model === AGY_DEFAULT_MODEL) return;
+    // ACP agents switch the model of the live session (`session/set_model`); the next turn uses it.
+    if (rec.handle?.alive && !rec.launching && rec.handle.setModel) {
+      try {
+        await rec.handle.setModel(model);
+        return;
+      } catch (err) {
+        this.deps.log?.('set_model failed; restarting the session', (err as Error).message);
+      }
+    }
     rec.relaunch = true;
     await this.relaunchIfIdle(rec);
   }
@@ -978,7 +1078,8 @@ export class Supervisor {
     if (rec.handle?.alive) {
       // Messages sent while paused: back to idle first, then they go out once a running slot is free.
       if (status === 'paused') this.emitDraft(rec, { type: 'status', status: rec.idleStatus, detail: 'resume' });
-      if (rec.held.length) void this.wake(rec);
+      // An ACP agent paused while starting still holds its goal in the driver: it goes out the same way.
+      if (rec.held.length || rec.handle.hasHeld?.()) void this.wake(rec);
       return;
     }
     if (ACTIVE.has(status) || status === 'queued') return;

@@ -205,6 +205,20 @@ describe('permission answers', () => {
     expect(invoke).toHaveBeenCalledWith('agents.answerPermission', { agentId: 'a-bridge', answer });
   });
 
+  it('a press on a prompt button never opens Focus, even when the click lands beside it', () => {
+    render(<WallScreen />);
+    const t = tile('a-bridge');
+    const deny = within(t).getByRole('button', { name: 'Deny' });
+    // Pressing does not move focus to the tile (its key hints would shift the buttons under the pointer).
+    const down = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
+    deny.dispatchEvent(down);
+    expect(down.defaultPrevented).toBe(true);
+    // The press started on the button, the click ended on the footer: not an open click.
+    fireEvent.pointerDown(deny);
+    fireEvent.click(deny.parentElement!);
+    expect(useRouter.getState().route.screen).not.toBe('focus');
+  });
+
   it('Y and D answer the focused tile only', async () => {
     render(<WallScreen />);
     act(() => tile('a-shell').focus());

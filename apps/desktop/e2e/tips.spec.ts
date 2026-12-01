@@ -14,7 +14,11 @@ test.afterAll(async () => {
 
 const tipsSeen = () =>
   ctx.page.evaluate(async () => {
-    const oide = (window as unknown as { oide: { invoke(c: string, i: unknown): Promise<{ ui: { tipsSeen: string[] } }> } }).oide;
+    const oide = (
+      window as unknown as {
+        oide: { invoke(c: string, i: unknown): Promise<{ ui: { tipsSeen: string[] } }> };
+      }
+    ).oide;
     return (await oide.invoke('settings.get', undefined)).ui.tipsSeen;
   });
 

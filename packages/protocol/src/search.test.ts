@@ -117,6 +117,7 @@ describe('replace', () => {
     expect(applyReplacements(text, o, '$2:$<k> [$&] $$', ms).content).toBe('1:a [a=1] $ 22:b [b=22] $');
     const m = /(x)(y)/.exec('xy')!;
     expect(expandReplacement('$1$2$3$10', m)).toBe('xy$3x0');
+    expect(expandReplacement('$0$00', m)).toBe('$0$00');
   });
 
   it('counts matches that moved and leaves them alone', () => {

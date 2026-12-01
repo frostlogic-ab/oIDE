@@ -16,6 +16,8 @@ import { TerminalService, type PtyLike } from '../../apps/desktop/src/main/servi
 
 export const REPO = fileURLToPath(new URL('../../', import.meta.url));
 export const FAKE_CLAUDE = join(REPO, 'tools', 'fake-claude', 'bin', 'fake-claude.mjs');
+/** Replays real Antigravity `agy acp` recordings (tools/agy-fixtures; pick one with `--replay-fixture`). */
+export const AGY_REPLAY = join(REPO, 'tools', 'agy-fixtures', 'bin', 'agy-replay.mjs');
 
 export function tempDir(prefix: string): string {
   return mkdtempSync(join(tmpdir(), prefix));
@@ -78,6 +80,8 @@ export interface HarnessOptions {
   keepEvents?: boolean;
   /** A fake GitHub CLI (pull request state) instead of the user's `gh`. */
   gh?: import('../../packages/git/src/index.js').GhCli;
+  /** Antigravity's `agy` is the replayer of real recordings (default: no agy, never the machine's own). */
+  agy?: boolean;
   /** The folder-holder scan (off by default in plain Node). */
   findHolders?: import('../../apps/desktop/src/main/services/core.js').CoreOptions['findHolders'];
 }
@@ -125,6 +129,8 @@ export async function startHarness(opts: HarnessOptions = {}): Promise<Harness> 
     openExternal: async () => {},
     builtinExtensionDirs: [],
     cliPathOverride: FAKE_CLAUDE,
+    // Never the agy installed on this machine: the replayer, or a path that does not exist.
+    agyPathOverride: opts.agy ? AGY_REPLAY : join(REPO, 'tools', 'agy-fixtures', 'no-agy'),
     openablePaths: [],
     terminals,
     background: false,

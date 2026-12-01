@@ -20,6 +20,12 @@ agents in parallel, across many projects, in one window. Each agent is the user'
 6. Respect plan limits: queue agents beyond Settings > Agents > Max running (default 3, per Claude Code
    account, ADR 0024); never retry in a tight loop on rate-limit errors.
 
+Other agent CLIs (ADR 0030: Antigravity's `agy` over the Agent Client Protocol; later Codex, Cursor) follow the
+same rules: drive the user's own unmodified CLI; sign-in only in the CLI itself (a terminal running `agy`, never ACP
+`authenticate` from oIDE); never read its keyring item or `~/.gemini` credentials (the credentials test covers them);
+no direct calls to the vendor's model API; Max running per CLI sign-in. Tests replay real recordings only
+(`tools/agy-fixtures`), never invented CLI behaviour.
+
 ## Security rules (every milestone)
 
 - Every BrowserWindow: `contextIsolation: true`, `sandbox: true`, `nodeIntegration: false`, strict CSP,
@@ -59,6 +65,7 @@ packages/extension-host/ Extension loader, registry, installer, custom tools, ut
 packages/ui/             Shared React components, icons and design tokens
 extensions/              Built-in extensions (git, browser-preview, themes)
 tools/fake-claude/       Scriptable fake CLI that replays stream-json fixtures (tests never need a login)
+tools/agy-fixtures/      Real Antigravity `agy acp` recordings, their recorder and a replayer (ADR 0030)
 tools/marketplace-index/ Builds and validates the static marketplace index
 docs/wiki/               The product wiki (see below); docs/adr/ holds ADRs
 ```

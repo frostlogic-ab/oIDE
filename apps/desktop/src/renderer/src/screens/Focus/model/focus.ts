@@ -78,6 +78,8 @@ export interface ModeOptions {
   allowBypass?: boolean;
   inWorktree?: boolean;
   hasAuto?: boolean;
+  /** The agent CLI's Settings section that holds Allow Bypass (`Claude Code` or `Antigravity`). */
+  cliLabel?: string;
 }
 
 export interface ModeChoice {
@@ -92,7 +94,7 @@ export interface ModeChoice {
  */
 export function modeChoices(opts: ModeOptions = {}): ModeChoice[] {
   const out: ModeChoice[] = MODE_CYCLE.filter((m) => m !== 'auto' || opts.hasAuto !== false).map((mode) => ({ mode }));
-  if (!opts.allowBypass) out.push({ mode: 'bypassPermissions', disabled: { hint: 'Off in Settings', reason: 'Turn on Settings › Claude Code › Allow Bypass permissions to use Bypass mode.' } });
+  if (!opts.allowBypass) out.push({ mode: 'bypassPermissions', disabled: { hint: 'Off in Settings', reason: `Turn on Settings › ${opts.cliLabel ?? 'Claude Code'} › Allow Bypass permissions to use Bypass mode.` } });
   else if (!opts.inWorktree) out.push({ mode: 'bypassPermissions', disabled: { hint: 'Worktree only', reason: 'Bypass mode runs only in a worktree, never in the project folder.' } });
   else out.push({ mode: 'bypassPermissions' });
   return out;
@@ -226,17 +228,21 @@ export function permissionAnswer(req: Pick<PermissionRequest, 'requestId' | 'too
 /** `fields` and `body` (the full text, scrollable): a structured prompt instead of the one-line `detail`. */
 export function permissionCopy(req: PermissionRequest): { verb: string; detail: string; fields?: PromptField[]; body?: string } {
   const input = req.input;
-  const cmd = input && typeof input === 'object' ? (input as Record<string, unknown>).command : undefined;
+  // agy's run_command names its command CommandLine (agy 1.5.20).
+  const cmd = input && typeof input === 'object' ? ((input as Record<string, unknown>).command ?? (input as Record<string, unknown>).CommandLine) : undefined;
   const url = input && typeof input === 'object' ? (input as Record<string, unknown>).url : undefined;
   switch (req.toolName) {
     case 'Bash':
     case 'PowerShell':
+    case 'run_command':
       return { verb: 'wants to run a command', detail: typeof cmd === 'string' ? cmd : req.summary };
     case 'Edit':
     case 'MultiEdit':
     case 'NotebookEdit':
+    case 'edit_file':
       return { verb: 'wants to edit a file', detail: toolPath(input) ?? req.summary };
     case 'Write':
+    case 'write_file':
       return { verb: 'wants to write a file', detail: toolPath(input) ?? req.summary };
     case 'WebFetch':
       return { verb: 'wants to fetch a page', detail: typeof url === 'string' ? url : req.summary };
@@ -248,6 +254,7 @@ export function permissionCopy(req: PermissionRequest): { verb: string; detail: 
     }
     default: {
       const m = /^mcp__(.+?)__(.+)$/.exec(req.toolName);
+      if (!m && req.toolName.startsWith('mcp_')) return { verb: `wants to use MCP: ${req.toolName.slice(4)}`, detail: req.summary };
       return { verb: m ? `wants to use ${m[1]}: ${m[2]}` : `wants to use ${req.toolName}`, detail: req.summary };
     }
   }

@@ -150,6 +150,50 @@ describe('helpers', () => {
     expect(toolLabel('mcp__github__create_pr', {})).toBe('github: create pr');
   });
 
+  it('labels Antigravity’s tools like Claude Code’s: the command, the file, the role (agy 1.5.20 inputs)', () => {
+    expect(toolLabel('run_command', { CommandLine: 'git status; git merge main', WaitMsBeforeAsync: 5000, toolSummary: 'Sync with main' })).toBe('Run git status; git merge main');
+    expect(toolLabel('run_command', { toolSummary: 'List files' })).toBe('Run List files');
+    expect(toolLabel('read_file', { Path: 'C:\\wt\\CLAUDE.md' })).toBe('Read C:\\wt\\CLAUDE.md');
+    expect(toolLabel('edit_file', { Path: '/wt/README.md', Target: 'a', Replacement: 'b' })).toBe('Edit /wt/README.md');
+    expect(toolLabel('write_file', { Path: '/wt/notes.txt', Content: 'hello' })).toBe('Write /wt/notes.txt');
+    expect(toolLabel('update_steps', { steps: [] })).toBe('Update plan');
+    expect(toolLabel('invoke_subagent', { Prompt: 'Audit', Role: 'Store Auditor', TypeName: 'research' })).toBe('Delegate Store Auditor');
+    expect(toolLabel('mcp_oide_submit_for_review', { summary: 's' })).toBe('Submit for review');
+    expect(toolLabel('mcp_oide_set_title', { title: 'Fix it' })).toBe('Set title: Fix it');
+    expect(toolLabel('mcp_github_create_pr', {})).toBe('MCP: github create pr');
+    // An agy tool oIDE does not know yet: its own summary, else its name.
+    expect(toolLabel('search_web', { toolSummary: 'Search the docs' })).toBe('Search the docs');
+    expect(toolLabel('search_web', {})).toBe('search_web');
+  });
+
+  it('shows run_command’s exit code, inline diffs for edit_file / write_file, and merges read_file lines', () => {
+    const line = (name: string, input: unknown, content: string, isError = false) => ({ key: 'k', calls: [{ id: 'c', name, input, seq: 1, result: { content, isError, seq: 2 } }] });
+    // agy's real output shape (real-tools.jsonl).
+    const out = (code: number) => `Created At: 2026-11-30T23:10:01+01:00\nCompleted At: 2026-11-30T23:10:10+01:00\nCommand exited with code ${code}.\n\nCommand output:\nx`;
+    expect(toolMeta(line('run_command', { CommandLine: 'git status' }, out(0)))).toEqual({ text: 'exit 0', tone: 'dim' });
+    expect(toolMeta(line('run_command', { CommandLine: 'git merge main' }, out(1)))).toEqual({ text: 'exit 1', tone: 'bad' });
+    expect(toolMeta(line('read_file', { Path: '/a' }, 'Showing lines 1-10 of 10'))).toEqual({ text: '', tone: 'dim' });
+    expect(toolDiff('edit_file', { Path: '/wt/README.md', Target: '# scratch', Replacement: '# scratch\nedited' })).toEqual([
+      { t: ' ', s: '# scratch' },
+      { t: '+', s: 'edited' },
+    ]);
+    expect(toolDiff('write_file', { Path: '/wt/notes.txt', Content: 'hello' })).toEqual([{ t: '+', s: 'hello' }]);
+    const ev = (seq: number, d: AgentEventDraft) => AgentEvent.parse({ ...d, agentId: 'a', seq, ts: seq });
+    const rows = buildRows([
+      ev(1, { type: 'tool-use', toolUseId: 'r1', name: 'read_file', input: { Path: '/wt/a.md' } }),
+      ev(2, { type: 'tool-use', toolUseId: 'r2', name: 'read_file', input: { Path: '/wt/b.md' } }),
+    ]);
+    const tools = rows.find((r) => r.kind === 'tools') as Extract<TranscriptRow, { kind: 'tools' }>;
+    expect(tools.lines).toHaveLength(1);
+    expect(tools.lines[0]!.calls.map((c) => c.id)).toEqual(['r1', 'r2']);
+  });
+
+  it('shows invoke_subagent as a subagent card with its role and task', () => {
+    const ev = (seq: number, d: AgentEventDraft) => AgentEvent.parse({ ...d, agentId: 'a', seq, ts: seq });
+    const rows = buildRows([ev(1, { type: 'tool-use', toolUseId: 's1', name: 'invoke_subagent', input: { Prompt: 'Audit packages/store', Role: 'Store Auditor', TypeName: 'research' } })]);
+    expect(rows.find((r) => r.kind === 'subagent')).toMatchObject({ description: 'Store Auditor', prompt: 'Audit packages/store', subagentType: 'research' });
+  });
+
   it('diffs lines with context', () => {
     expect(lineDiff('a\nb\nc', 'a\nB\nc\nd')).toEqual([
       { t: ' ', s: 'a' },

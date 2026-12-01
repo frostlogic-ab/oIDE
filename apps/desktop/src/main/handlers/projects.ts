@@ -42,12 +42,29 @@ export function registerCliHandlers(router: IpcRouter, s: Services, ctx: MainCon
   router.register('cli.openSignIn', async (size) =>
     s.platform.terminals.create({ cwd: ctx.userDataDir, command: signInCommand(await s.cli.ensure(), ctx.platform), cols: size?.cols, rows: size?.rows }),
   );
+  // Any agent CLI (ADR 0030). `refresh` re-runs detection (Settings › Check again).
+  // Without `refresh`: the current state, which includes the sign-in learned from agents since detection.
+  router.register('providers.detect', async ({ provider, refresh }) => {
+    const svc = provider === 'antigravity' ? s.agy : s.cli;
+    if (refresh) return svc.detect();
+    await svc.ensure();
+    return svc.current();
+  });
+  // Sign-in only through the vendor's own flow: a terminal running the user's `agy` (Google sign-in on
+  // its first run) or `claude`. oIDE never signs in for a CLI and never reads its credentials.
+  router.register('providers.openSignIn', async ({ provider, cols, rows }) => {
+    const command = provider === 'antigravity' ? signInCommand(await s.agy.ensure(), ctx.platform, 'agy') : signInCommand(await s.cli.ensure(), ctx.platform);
+    return s.platform.terminals.create({ cwd: ctx.userDataDir, command, cols, rows });
+  });
 }
 
-/** The user's `claude`, quoted for their shell (PowerShell on Windows, a POSIX shell elsewhere); no other input. */
-function signInCommand(info: CliInfo, platform: NodeJS.Platform): string {
+/**
+ * The user's agent CLI (`claude`, or `agy` for Antigravity), quoted for their shell (PowerShell on
+ * Windows, a POSIX shell elsewhere); no other input. Run bare, it starts the CLI's own sign-in.
+ */
+export function signInCommand(info: CliInfo, platform: NodeJS.Platform, bare = 'claude'): string {
   const p = info.found && info.path && !/\.(mjs|cjs|js)$/i.test(info.path) ? info.path : undefined;
-  return !p ? 'claude' : platform === 'win32' ? `& '${p.replace(/'/g, "''")}'` : `'${p.replace(/'/g, `'\\''`)}'`;
+  return !p ? bare : platform === 'win32' ? `& '${p.replace(/'/g, "''")}'` : `'${p.replace(/'/g, `'\\''`)}'`;
 }
 
 /** accounts.* (ADR 0021): Claude Code accounts, each its own CLAUDE_CONFIG_DIR. */

@@ -45,7 +45,7 @@ export class UsageRepo {
   totalsByAccount(since: number): Map<string, number> {
     const rows = cachedStatement(
       this.d.db,
-      `SELECT COALESCE(json_extract(a.spec, '$.accountId'), 'default') AS acc, COALESCE(SUM(u.t), 0) AS t
+      `SELECT CASE WHEN json_extract(a.spec, '$.provider') = 'antigravity' THEN 'antigravity' ELSE COALESCE(json_extract(a.spec, '$.accountId'), 'default') END AS acc, COALESCE(SUM(u.t), 0) AS t
        FROM (SELECT agent_id, SUM(input + output + cache_read + cache_creation) AS t FROM usage_samples WHERE ts >= ? GROUP BY agent_id) u
        LEFT JOIN agents a ON a.id = u.agent_id GROUP BY acc`,
     ).all(since) as Row[];
