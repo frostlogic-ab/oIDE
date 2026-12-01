@@ -305,6 +305,62 @@ describe('Wall keys', () => {
   });
 });
 
+describe('Reviewer agents on the Wall', () => {
+  const verdict = (over: Record<string, unknown> = {}) => ({
+    result: 'fail' as const,
+    summary: 'Needs work.',
+    findings: 3,
+    severities: { blocker: 1, major: 1, minor: 1 },
+    reviewerId: 'a-rev',
+    provider: 'claude' as const,
+    fingerprint: 'fp',
+    trigger: 'manual' as const,
+    at: 1,
+    ...over,
+  });
+  function addReviewer(status: 'running' | 'ready-for-review' = 'running') {
+    const builder = useAgents.getState().byId['a-webhook']!;
+    const reviewer = { ...structuredClone(builder), id: 'a-rev', title: 'Review: webhooks', status, reviewOf: builder.id, reviewVerdict: undefined, review: undefined, pr: undefined };
+    useAgents.setState((s) => ({ byId: { ...s.byId, 'a-rev': reviewer }, order: [...s.order, 'a-rev'] }));
+  }
+
+  it('a reviewer tile has a Reviewer badge naming the builder, and no Review or merge actions', async () => {
+    addReviewer('ready-for-review');
+    render(<WallScreen />);
+    const t = tile('a-rev');
+    expect(within(t).getByTitle('A read-only reviewer for Retry failed Stripe webhooks').textContent).toBe('Reviewer');
+    expect(within(t).getByText('Reviewing Retry failed Stripe webhooks')).toBeTruthy();
+    expect(within(t).queryByRole('link', { name: 'Review diff' })).toBeNull();
+    expect(within(t).queryByRole('button', { name: /pull request/i })).toBeNull();
+    expect(within(t).getByRole('link', { name: 'Open Review: webhooks' })).toBeTruthy();
+  });
+
+  it('falls back to the builder id when the builder is not on the Wall', async () => {
+    addReviewer();
+    useAgents.setState((s) => {
+      const { 'a-webhook': _gone, ...byId } = s.byId;
+      return { byId, order: s.order.filter((id) => id !== 'a-webhook') };
+    });
+    render(<WallScreen />);
+    expect(within(tile('a-rev')).getByText('Reviewing a-webhook')).toBeTruthy();
+  });
+
+  it('the builder tile shows the verdict: "Review: fail · 3 findings", "1 finding", "Review: pass"', async () => {
+    const set = (v: unknown) => {
+      const a = useAgents.getState().byId['a-webhook']!;
+      useAgents.setState({ byId: { ...useAgents.getState().byId, 'a-webhook': { ...a, reviewVerdict: v as never } } });
+    };
+    set(verdict());
+    const { unmount } = render(<WallScreen />);
+    expect(within(tile('a-webhook')).getByText('Review: fail · 3 findings')).toBeTruthy();
+    act(() => set(verdict({ findings: 1 })));
+    expect(within(tile('a-webhook')).getByText('Review: fail · 1 finding')).toBeTruthy();
+    act(() => set(verdict({ result: 'pass', findings: 0, severities: { blocker: 0, major: 0, minor: 0 } })));
+    expect(within(tile('a-webhook')).getByText('Review: pass')).toBeTruthy();
+    unmount();
+  });
+});
+
 describe('Wall review tile: Push to an open PR', () => {
   const pr = { state: 'open' as const, number: 21, url: 'https://github.com/you/billing-api/pull/21' };
   const base = invoke.getMockImplementation()!;

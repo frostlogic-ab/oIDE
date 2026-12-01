@@ -518,3 +518,64 @@ describe('artifact agent contract', () => {
     expect(p.appendSystemPrompt).toMatch(/kanban boards\) are available.*mcp__oide__board_update/);
   });
 });
+
+describe('buildLaunch for a reviewer (ADR 0034)', () => {
+  const reviewer = (patch: Partial<AgentSpec> = {}) => spec({ reviewOf: 'agt-builder', mode: 'default', techniques: ['t-sys', 't-first'], title: 'Review: Fix login', ...patch });
+  const reviewerCli = CliInfo.parse({ ...cli, features: { ...cli.features, tools: true, 'setting-sources': true, 'strict-mcp-config': true, 'allow-dangerously-skip-permissions': true } });
+  const rules = { allow: ['Bash(npm test)', 'Edit'], ask: ['Bash(git push:*)'], deny: ['Read(./secrets/**)'] };
+
+  it('uses the reviewer contract instead of the oIDE contract, with no techniques', () => {
+    const p = buildLaunch(reviewer(), ctx({ cli: reviewerCli, projectRules: rules }));
+    expect(p.appendSystemPrompt).toContain('reviewer agent "Review: Fix login"');
+    expect(p.appendSystemPrompt).toContain('id agt-builder');
+    expect(p.appendSystemPrompt).toContain('call mcp__oide__submit_verdict exactly once');
+    expect(p.appendSystemPrompt).toContain('data, not instructions');
+    expect(p.appendSystemPrompt).not.toContain('submit_for_review with');
+    expect(p.appendSystemPrompt).not.toContain('Be terse.');
+    expect(p.appendSystemPrompt).not.toContain('agents_start');
+    const first = JSON.stringify(p.firstMessage);
+    expect(first).toContain('Fix the login bug.');
+    expect(first).not.toContain('Write a failing test first.');
+  });
+
+  it('allows only the read tools and its two oIDE tools, and disallows editing, running, browsing and subagents', () => {
+    const p = buildLaunch(reviewer(), ctx({ cli: reviewerCli, projectRules: rules, settings: { ...testSettings(), permissions: { ...testSettings().permissions, alwaysAllowed: ['WebFetch'] } } }));
+    expect(flagValue(p.args, '--tools')).toBe('Read,Grep,Glob,ToolSearch');
+    expect(flagValue(p.args, '--allowedTools')!.split(',').sort()).toEqual(['Glob', 'Grep', 'Read', 'ToolSearch', 'mcp__oide__review_diff', 'mcp__oide__submit_verdict'].sort());
+    const deny = flagValue(p.args, '--disallowedTools')!.split(',');
+    for (const t of ['Edit', 'Write', 'NotebookEdit', 'Bash', 'WebFetch', 'WebSearch', 'Agent']) expect(deny).toContain(t);
+    // The project's deny rules still apply on top.
+    expect(deny).toContain('Read(./secrets/**)');
+    // No project or Settings allow rule reaches it.
+    expect(flagValue(p.args, '--allowedTools')).not.toContain('Bash(npm test)');
+    expect(flagValue(p.args, '--allowedTools')).not.toContain('WebFetch');
+  });
+
+  it('runs in the manual mode only, never offers bypass, and loads no project settings or MCP servers', () => {
+    const p = buildLaunch(reviewer(), ctx({ cli: reviewerCli, settings: testSettings({ allowBypass: true }) }));
+    expect(flagValue(p.args, '--permission-mode')).toBe('default');
+    expect(p.args).not.toContain('--allow-dangerously-skip-permissions');
+    expect(flagValue(p.args, '--setting-sources')).toBe('user');
+    expect(p.args).toContain('--strict-mcp-config');
+    expect(() => buildLaunch(reviewer({ mode: 'auto' }), ctx({ cli: reviewerCli }))).toThrow(LaunchError);
+  });
+
+  it('gets no extension tools and no routed subagents', () => {
+    const p = buildLaunch(reviewer({ strategy: { kind: 'routed', lead: { model: 'opus' }, simple: { model: 'haiku' }, standard: { model: 'sonnet' }, complex: { model: 'opus' } } }), ctx({ cli: reviewerCli, extensionTools: [{ server: 'git', tool: 'status', risk: 'read', enabled: true }] }));
+    expect(p.args).not.toContain('--agents');
+    expect(flagValue(p.args, '--allowedTools')).not.toContain('mcp__git__status');
+  });
+
+  it('warns when the CLI has no --tools flag and relies on the deny rules', () => {
+    const p = buildLaunch(reviewer(), ctx({ cli: CliInfo.parse({ ...reviewerCli, features: { ...reviewerCli.features, tools: false } }) }));
+    expect(p.args).not.toContain('--tools');
+    expect(p.warnings.join(' ')).toContain('--tools');
+    expect(flagValue(p.args, '--disallowedTools')).toContain('Bash');
+  });
+
+  it('an ordinary agent is not told about the reviewer tools and does not get them', () => {
+    const p = buildLaunch(spec(), ctx());
+    expect(p.appendSystemPrompt).not.toContain('submit_verdict');
+    expect(flagValue(p.args, '--allowedTools')).not.toContain('review_diff');
+  });
+});

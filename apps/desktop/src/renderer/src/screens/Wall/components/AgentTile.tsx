@@ -1,7 +1,7 @@
 import { memo, useId, useRef, type KeyboardEvent, type MouseEvent, type PointerEvent } from 'react';
 import type { AgentSummary } from '@oide/protocol';
 import { Badge, Card, ContextRingButton, Icon, ModelLetterChip, StatusLabel, agentStatusMeta, cn, contextFraction, contextTooltip } from '@oide/ui';
-import { useAgent } from '../../../stores/agents';
+import { useAgent, useAgents } from '../../../stores/agents';
 import { navigate } from '../../../stores/router';
 import { useSetting } from '../../../stores/settings';
 import { useNow } from '../actions';
@@ -47,6 +47,9 @@ function TileView({ agent, projectName, focused, highlighted }: TileViewProps) {
   const badge = modeBadge(agent.mode, defaultMode);
   const statusLabel = tileStatusLabel(agent, meta.label);
   const ringRef = useRef<HTMLSpanElement>(null);
+  // A reviewer names the builder it reviews; the builder's tile carries the verdict.
+  const builderTitle = useAgents((s) => (agent.reviewOf ? (s.byId[agent.reviewOf]?.title ?? agent.reviewOf) : undefined));
+  const verdict = agent.reviewVerdict;
 
   const open = () => navigate('focus', { agentId: agent.id });
   // A press on a button can end elsewhere: focusing the tile adds the Y / D key hints to its prompt buttons,
@@ -129,8 +132,19 @@ function TileView({ agent, projectName, focused, highlighted }: TileViewProps) {
       <h2 id={titleId} className="m-0 mx-3 mt-1 mb-2 min-w-0 text-[14px] font-semibold leading-[1.35] break-words">
         {agent.title}
       </h2>
-      {(badge || agy || agent.mergeConflict || agent.prFix) && (
+      {(badge || agy || agent.mergeConflict || agent.prFix || agent.reviewOf || verdict) && (
         <div className="flex flex-wrap items-center gap-1.5 mx-3 -mt-1 mb-2">
+          {agent.reviewOf && (
+            <Badge tone="review" icon="eye" title={`A read-only reviewer for ${builderTitle}`}>
+              Reviewer
+            </Badge>
+          )}
+          {agent.reviewOf && <span className="text-[11.5px] text-ink-3 min-w-0 truncate">Reviewing {builderTitle}</span>}
+          {verdict && (
+            <Badge tone={verdict.result === 'pass' ? 'ok' : 'bad'} title={verdict.summary.slice(0, 200)}>
+              {verdictLabel(verdict)}
+            </Badge>
+          )}
           {agy && (
             <Badge tone="neutral" title="Runs on your Antigravity CLI (agy)">
               Antigravity
@@ -166,6 +180,12 @@ function TileView({ agent, projectName, focused, highlighted }: TileViewProps) {
       <TileFooter agent={agent} projectName={projectName} focused={focused} />
     </Card>
   );
+}
+
+/** "Review: pass" or "Review: fail · 3 findings". */
+export function verdictLabel(v: NonNullable<AgentSummary['reviewVerdict']>): string {
+  const n = v.findings;
+  return v.result === 'pass' ? 'Review: pass' : `Review: fail${n > 0 ? ` · ${n} ${n === 1 ? 'finding' : 'findings'}` : ''}`;
 }
 
 function SubagentChips({ agent, now }: { agent: AgentSummary; now: number }) {

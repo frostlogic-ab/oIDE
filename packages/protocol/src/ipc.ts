@@ -369,6 +369,21 @@ export const Commands = {
   'review.sendFeedback': cmd(z.object({ agentId: Id, note: z.string().optional() }), Ok),
   'review.setViewed': cmd(z.object({ agentId: Id, path: z.string(), viewed: z.boolean() }), Ok),
   'review.viewed': cmd(z.object({ agentId: Id }), z.array(z.string())),
+  /**
+   * Request a review (ADR 0034): main commits the agent's pending files and starts a read-only
+   * reviewer agent on its branch. Refused with the reason when it cannot start (see `review.reviewerState`).
+   */
+  'review.requestReview': cmd(z.object({ agentId: Id }), AgentSummary),
+  /** Whether a review can start for this agent (and why not), its live reviewer, and whether the work changed since the last verdict. */
+  'review.reviewerState': cmd(
+    z.object({ agentId: Id }),
+    z.object({
+      canStart: z.boolean(),
+      reason: z.string().optional(),
+      reviewerId: Id.optional(),
+      changedSinceReview: z.boolean().optional(),
+    }),
+  ),
 
   // Files
   'files.tree': cmd(z.object({ root: z.string(), dir: z.string().default('') }), z.array(FileNode)),
@@ -811,6 +826,8 @@ export const Events = {
   /** Progress of the running `projects.clone`. */
   'projects.cloneProgress': CloneProgress,
   'git.changed': z.object({ projectId: Id }),
+  /** An agent's review comments changed in main (a reviewer agent's findings arrived). */
+  'review.commentsChanged': z.object({ agentId: Id }),
   'settings.changed': Settings,
   'cli.changed': CliInfo,
   /** Any agent CLI's detection changed (ADR 0030); provider is always set. */

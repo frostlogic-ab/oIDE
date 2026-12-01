@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { Button, Icon, agentStatusMeta } from '@oide/ui';
-import type { AgentSummary, CheckResult, ReviewComment, WorktreeInfo } from '@oide/protocol';
+import type { AgentSummary, CheckResult, CommandOutput, ReviewComment, WorktreeInfo } from '@oide/protocol';
 import { ipcErrorMessage, oide } from '../../lib/bridge';
 import { targetName, useMergePrediction, useMergePredictions } from '../../stores/mergePrediction';
 import { navigate, useRouter } from '../../stores/router';
@@ -214,6 +214,8 @@ export function SummaryPanel({ agent, worktree, comments, prAvailable, prReason,
 
       <MeasuredChecks agent={agent} />
 
+      {!agent.reviewOf && <ReviewerSection agent={agent} />}
+
       <div className="flex flex-col gap-1.5">
         <h2 className={`m-0 ${SECTION_LABEL}`}>
           Your feedback · {comments.length} {comments.length === 1 ? 'comment' : 'comments'}
@@ -228,6 +230,7 @@ export function SummaryPanel({ agent, worktree, comments, prAvailable, prReason,
                 className={`w-full text-left bg-transparent border-0 p-0 text-[12.5px] truncate cursor-pointer hover:text-ink ${c.sent ? 'text-ink-3' : 'text-ink-2'}`}
                 title={c.body}
               >
+                {c.author === 'reviewer' ? `Reviewer${c.severity ? ` (${c.severity})` : ''} · ` : ''}
                 {baseName(c.path)}
                 {c.line !== undefined ? (c.side === 'old' ? ` (removed line ${c.line})` : `:${c.line}`) : ''} · {c.body}
                 {c.sent ? ' (sent)' : ''}
@@ -300,6 +303,96 @@ export function SummaryPanel({ agent, worktree, comments, prAvailable, prReason,
         onHandOff={(files) => handConflicts(files)}
       />
     </ResizableAside>
+  );
+}
+
+type ReviewerState = CommandOutput<'review.reviewerState'>;
+
+/** A reviewer agent that is still working (finished ones keep their verdict on the builder). */
+const REVIEWER_DONE = new Set<AgentSummary['status']>(['done', 'stopped', 'error']);
+
+const SEVERITY_ORDER = ['blocker', 'major', 'minor'] as const;
+
+/** "1 blocker · 2 major · 0 minor". */
+export function severityLine(sev: { blocker: number; major: number; minor: number }): string {
+  return SEVERITY_ORDER.map((k) => `${sev[k]} ${k}`).join(' · ');
+}
+
+/**
+ * Independent review (ADR 0034): ask a read-only reviewer agent to check the work, follow it while
+ * it runs, and show the verdict it recorded. The verdict summary is the reviewer's text: untrusted,
+ * rendered as plain text only.
+ */
+function ReviewerSection({ agent }: { agent: AgentSummary }) {
+  const reasonId = useId();
+  const [state, setState] = useState<ReviewerState>();
+  const [busy, setBusy] = useState(false);
+  const liveId = useAgents((s) => Object.values(s.byId).find((a) => a.reviewOf === agent.id && !REVIEWER_DONE.has(a.status))?.id);
+  const verdict = agent.reviewVerdict;
+  const diff = agent.diff;
+  useEffect(() => {
+    let cancelled = false;
+    oide.invoke('review.reviewerState', { agentId: agent.id }).then(
+      (r) => {
+        if (!cancelled) setState(r);
+      },
+      () => {
+        if (!cancelled) setState(undefined);
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [agent.id, agent.status, verdict?.at, diff?.files, diff?.additions, diff?.deletions, liveId]);
+
+  const reviewerId = liveId ?? state?.reviewerId;
+  const request = async () => {
+    setBusy(true);
+    try {
+      await oide.invoke('review.requestReview', { agentId: agent.id });
+    } catch (err) {
+      toast(`Couldn't start a review: ${ipcErrorMessage(err)}`, 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const reviewing = Boolean(reviewerId);
+  const canStart = Boolean(state?.canStart) && !reviewing;
+  const reason = !reviewing && state && !state.canStart ? state.reason : undefined;
+  return (
+    <div className="flex flex-col gap-2" role="group" aria-label="Independent review">
+      <h2 className={`m-0 ${SECTION_LABEL}`}>Independent review</h2>
+      {verdict && (
+        <div className="flex flex-col gap-1.5 p-3 rounded-lg bg-card border border-line-2 leading-normal" data-testid="review-verdict">
+          <span className="text-[12.5px] font-semibold" style={{ color: verdict.result === 'pass' ? '#7FC8A9' : '#F08A8A' }}>
+            {verdict.result === 'pass' ? 'Pass' : 'Fail'}
+          </span>
+          <span className="text-[12px] text-ink-3">{severityLine(verdict.severities)}</span>
+          {verdict.summary && <span className="text-ink-2 whitespace-pre-wrap break-words">{verdict.summary}</span>}
+          {state?.changedSinceReview && <span className="text-[12px] text-warn">Changed since this review</span>}
+        </div>
+      )}
+      {reviewing ? (
+        <div className="flex items-center gap-2 text-[12.5px] text-ink-2">
+          <span>Reviewing…</span>
+          <Button variant="ghost" size={28} className="rounded-md" onClick={() => navigate('focus', { agentId: reviewerId! })}>
+            Open the reviewer
+          </Button>
+        </div>
+      ) : (
+        <>
+          <Button variant="secondary" size={36} className="rounded-md" loading={busy} disabled={!canStart} aria-describedby={reason ? reasonId : undefined} onClick={() => void request()}>
+            Request a review
+          </Button>
+          {reason && (
+            <span id={reasonId} className="text-[11.5px] text-ink-3 leading-[1.45]">
+              {reason}
+            </span>
+          )}
+        </>
+      )}
+    </div>
   );
 }
 

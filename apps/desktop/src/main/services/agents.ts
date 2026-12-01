@@ -245,7 +245,8 @@ export class AgentsService {
       runSetup: async ({ path, spec, onStart, onOutput }) => {
         const p = o.projects.get(spec.projectId);
         // Workspace trust: an untrusted repo's .oide/setup never runs. Nor in the user's own checkout.
-        if (!p?.trusted || spec.workIn === 'project-folder' || spec.workIn === 'artifact-folder' || samePath(path, p.path)) return { ok: true };
+        // Nor for a reviewer (ADR 0034): it only reads its throwaway copy of the builder's branch.
+        if (!p?.trusted || spec.workIn === 'project-folder' || spec.workIn === 'artifact-folder' || spec.reviewOf !== undefined || samePath(path, p.path)) return { ok: true };
         const eff = await o.settings.forProject(p.path, { trusted: true });
         if (!eff.setup) return { ok: true };
         onStart?.();
@@ -577,6 +578,8 @@ export class AgentsService {
     if (s.status === 'done' && prev !== undefined) setTimeout(() => void this.archiveAgent(s.id, { reason: 'completed' }).catch((err) => o.ctx.log.warn('auto-archive failed', s.id, err)), 0);
     this.updateAttention(prev === undefined ? undefined : s.status);
     if (prev === undefined && s.status !== 'needs-permission' && s.status !== 'error') return;
+    // A reviewer's turn ending is the review's business (ADR 0034): only its errors notify.
+    if (this.supervisor.spec(s.id)?.reviewOf !== undefined && s.status !== 'error') return;
     this.notifyFor(s);
   }
 
@@ -661,10 +664,29 @@ export class AgentsService {
   /**
    * Spawn. `artifactAgent` is set only by `artifacts.startAgent` (main): an artifact agent cannot be
    * spawned from the renderer's Spawn, so its narrower contract and folder are always main's choice.
-   * `byAgent` only by AgentStarterService (`mcp__oide__agents_start`).
+   * `byAgent` only by AgentStarterService (`mcp__oide__agents_start`). `reviewer` only by
+   * ReviewerService (ADR 0034): a reviewer is never spawned from the renderer.
    */
-  async spawn(input: AgentSpecInput, opts: { artifactAgent?: boolean; byAgent?: boolean } = {}): Promise<AgentSummary[]> {
+  async spawn(input: AgentSpecInput, opts: { artifactAgent?: boolean; byAgent?: boolean; reviewer?: boolean } = {}): Promise<AgentSummary[]> {
     const p = this.o.projects.require(input.projectId);
+    // `reviewOf` is set only by main's reviewer service, never from Spawn or by an agent.
+    if (input.reviewOf !== undefined && !opts.reviewer) throw new IpcError('Only oIDE starts reviewer agents (Review › Request a review).', 'forbidden');
+    if (
+      opts.reviewer &&
+      (input.reviewOf === undefined ||
+        !p.trusted ||
+        input.workIn !== 'worktree-from-main' ||
+        !input.baseRef ||
+        input.mode !== 'default' ||
+        (input.attempts ?? 1) > 1 ||
+        input.artifactId !== undefined ||
+        input.startedBy !== undefined ||
+        (input.provider ?? 'claude') !== 'claude' ||
+        input.techniques?.length ||
+        input.extensions?.length)
+    ) {
+      throw new IpcError("A reviewer works read-only in its own worktree of the builder's branch, in a trusted project, on Claude Code.", 'invalid_input');
+    }
     // `startedBy` is set only by main for `mcp__oide__agents_start` (ADR 0027), never from Spawn.
     if (input.startedBy !== undefined && !opts.byAgent) throw new IpcError('Only oIDE marks an agent as started by another agent.', 'forbidden');
     if (opts.byAgent && (input.startedBy === undefined || input.workIn === 'artifact-folder' || input.workIn === 'project-folder' || input.artifactId !== undefined || input.mode === 'bypassPermissions')) {
@@ -990,7 +1012,8 @@ export class AgentsService {
         const interruption = !working ? undefined : mcpDown ? ('mcp-down' as const) : marked.has(s.id) ? ('restart' as const) : ('crash' as const);
         return { spec: r.spec, summary: s, lastSeq: this.o.store.events.lastSeq(r.id), ...(interruption ? { interruption } : {}) };
       });
-    const wasActive = entries.filter((e) => e.interruption).map((e) => e.summary.id);
+    // A reviewer is not resumed: its review ended with the last run (ReviewerService.recover archives it).
+    const wasActive = entries.filter((e) => e.interruption && e.spec.reviewOf === undefined).map((e) => e.summary.id);
     for (const e of entries) {
       this.rows.add(e.summary.id);
       // An artifact agent's folder is app data, never a worktree root (as in onSummary).

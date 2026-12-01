@@ -232,9 +232,11 @@ export const Settings = z.object({
       .default({ conflicts: true, ci: true }),
     /**
      * The verification gate. `checks`: run the project's `.oide/checks.json` in the agent's worktree
-     * when it submits for review (trusted projects, accepted list only; ADR 0033).
+     * when it submits for review (trusted projects, accepted list only; ADR 0033). `reviewerModel`:
+     * the model a Claude Code reviewer agent uses (ADR 0034); unset or empty = the lead model of the
+     * project's default preset.
      */
-    verification: z.object({ checks: z.boolean().default(true) }).default({ checks: true }),
+    verification: z.object({ checks: z.boolean().default(true), reviewerModel: z.string().max(200).optional() }).default({ checks: true }),
   }),
   techniques: z.array(Technique).default([]),
   /** Settings › Claude Code › Accounts: extra Claude Code sign-ins, each its own CLAUDE_CONFIG_DIR (ADR 0021). */

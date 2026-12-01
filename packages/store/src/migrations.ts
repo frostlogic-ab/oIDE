@@ -207,4 +207,13 @@ CREATE TABLE usage_daily (
 CREATE INDEX agents_created ON agents(created_at);
 `,
   },
+  {
+    version: 5,
+    name: 'reviewer comments',
+    // A reviewer agent's findings become review comments (ADR 0034): who wrote each, and its severity.
+    up: `
+ALTER TABLE review_comments ADD COLUMN author TEXT NOT NULL DEFAULT 'user' CHECK (author IN ('user', 'reviewer'));
+ALTER TABLE review_comments ADD COLUMN severity TEXT CHECK (severity IS NULL OR severity IN ('blocker', 'major', 'minor'));
+`,
+  },
 ];

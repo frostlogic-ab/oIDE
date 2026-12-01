@@ -214,6 +214,28 @@ The summary panel block under "Checks the agent ran" (the agent's claim) shows w
   are pending. After a send with nothing pending it is disabled and a polite live region says
   "Feedback sent · agent is revising"; a new comment brings the button back.
 
+## Request a review
+
+[ADR 0034](../../adr/0034-reviewer-agents.md), [verification](verification.md). The summary panel offers
+**Request a review**: an independent, read-only reviewer agent reads this agent's branch and hands back a
+verdict. The renderer asks `review.reviewerState { agentId }` and shows:
+
+- The button, disabled with the reason as its tooltip and a line under it when the review cannot start
+  (the agent is still working, runs in the project folder, is on Antigravity, its project is untrusted,
+  it has no changes, or a review already runs). `review.requestReview { agentId }` commits the agent's
+  pending files first, then starts the reviewer.
+- While it runs, "Reviewing…" with a link to the reviewer in [Focus](screen-focus.md); the reviewer also
+  has a tile on the Wall ([screen-wall](screen-wall.md#reviewer-agents)).
+- The verdict (`AgentSummary.reviewVerdict`): Pass or Fail, the summary, the findings by severity
+  (blocker, major, minor), and "Changed since this review" when `changedSinceReview` is true (the
+  branch or its uncommitted files moved since the reviewer read them).
+- The findings also appear in the diff as review comments by the reviewer with their severity
+  (`ReviewComment.author = 'reviewer'`); `review.commentsChanged` reloads them. They are unsent like
+  your own, and Send feedback gives them to the agent with the prefix "Reviewer (<severity>): ". A finding
+  on a file outside the diff is in the verdict summary instead.
+
+A verdict never merges, pushes or blocks anything: Merge locally and Open pull request work as before.
+
 ## Keys
 
 `review.nextFile` J, `review.prevFile` K, `review.nextHunk` `]`, `review.prevHunk` `[` (defined with

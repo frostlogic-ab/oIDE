@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { CustomServer, InstalledExtension, ReviewComment, Scope, TokenUsage } from '@oide/protocol';
+import { CustomServer, InstalledExtension, ReviewComment, Scope, TokenUsage, type FindingSeverity } from '@oide/protocol';
 import { cachedStatement, fromJson, type Database } from '../db.js';
 import { newId, num, opt, type Row } from '../util.js';
 
@@ -132,7 +132,19 @@ export interface UsageDay {
 /* ----------------------------------------------------------------- review */
 
 function toComment(r: Row): ReviewComment {
-  return ReviewComment.parse({ id: r.id, agentId: r.agent_id, path: r.path, line: opt(num(r.line)), side: r.side === 'old' ? 'old' : 'new', body: r.body, sent: num(r.sent) === 1, createdAt: num(r.created_at) });
+  const severity = r.severity === 'blocker' || r.severity === 'major' || r.severity === 'minor' ? r.severity : undefined;
+  return ReviewComment.parse({
+    id: r.id,
+    agentId: r.agent_id,
+    path: r.path,
+    line: opt(num(r.line)),
+    side: r.side === 'old' ? 'old' : 'new',
+    body: r.body,
+    sent: num(r.sent) === 1,
+    createdAt: num(r.created_at),
+    author: r.author === 'reviewer' ? 'reviewer' : 'user',
+    ...(severity ? { severity } : {}),
+  });
 }
 
 export class ReviewRepo {
@@ -143,12 +155,17 @@ export class ReviewRepo {
   }
 
   /** `side: 'old'` for a comment on a removed line (its `line` is the old-side number). */
-  addComment(input: { agentId: string; path: string; line?: number; side?: 'old' | 'new'; body: string }, now = Date.now()): ReviewComment {
+  addComment(input: { agentId: string; path: string; line?: number; side?: 'old' | 'new'; body: string; author?: 'user' | 'reviewer'; severity?: FindingSeverity }, now = Date.now()): ReviewComment {
     const c = ReviewComment.parse({ id: newId(), ...input, sent: false, createdAt: now });
     this.d.db
-      .prepare('INSERT INTO review_comments (id, agent_id, path, line, side, body, sent, created_at) VALUES (?, ?, ?, ?, ?, ?, 0, ?)')
-      .run(c.id, c.agentId, c.path, c.line ?? null, c.side, c.body, c.createdAt);
+      .prepare('INSERT INTO review_comments (id, agent_id, path, line, side, body, sent, created_at, author, severity) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?)')
+      .run(c.id, c.agentId, c.path, c.line ?? null, c.side, c.body, c.createdAt, c.author, c.severity ?? null);
     return c;
+  }
+
+  /** A reviewer agent's findings, stored as comments in one transaction (ADR 0034). */
+  addReviewerComments(agentId: string, findings: Array<{ path: string; line?: number; side?: 'old' | 'new'; body: string; severity: FindingSeverity }>, now = Date.now()): ReviewComment[] {
+    return this.d.transaction(() => findings.map((f, i) => this.addComment({ agentId, ...f, author: 'reviewer' }, now + i)));
   }
 
   deleteComment(id: string): boolean {

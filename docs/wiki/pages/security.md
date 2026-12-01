@@ -362,6 +362,32 @@ oIDE runs the commands in a project's `.oide/checks.json` in an agent's worktree
 - Sign-in is a terminal running the user's `agy`; oIDE never calls ACP `authenticate`, never reads the keyring
   or `~/.gemini`; `test/no-credentials.test.ts` also fails on Gemini/Antigravity credential paths.
 
+## Reviewer agents
+
+[ADR 0034](../../adr/0034-reviewer-agents.md), [verification](verification.md). A reviewer reads
+untrusted text (the diff, the card, the builder's summary, repo files) with the user's own CLI, so it is
+read-only in layers, each assuming the one before failed:
+
+- `--tools Read,Grep,Glob,ToolSearch`; the allow list is those and `mcp__oide__review_diff` /
+  `mcp__oide__submit_verdict` only (no project `.oide/permissions.json` rule, no Settings "always
+  allowed" rule, no extension tool); `Edit`, `Write`, `MultiEdit`, `NotebookEdit`, `Bash`, `PowerShell`,
+  `WebFetch`, `WebSearch`, `Agent` and `Task` are disallowed.
+- Manual mode only (a mode change is refused, Bypass never): whatever still asks is denied by the
+  supervisor at once (`REVIEWER_DENY`), with no prompt to a person.
+- A throwaway worktree of the builder's branch, deleted when the review ends; never the project folder.
+  No setup script runs.
+- `--setting-sources user --strict-mcp-config` always: the repo's `.claude` settings (hooks, allow rules)
+  and `.mcp.json` are not loaded; the only MCP server is oIDE's, with no extension or custom server and no
+  `agents_start`.
+- Only main can make one: `agents.spawn` and `agents_start` refuse `reviewOf`; untrusted projects never get
+  a reviewer. oIDE's MCP server lists a reviewer only its three tools, refuses the rest on the call, and
+  refuses `review_diff` / `submit_verdict` to ordinary agents; main checks every reviewer tool call against
+  `reviewOf` (only the reviewer started for that builder, while its review runs). One verdict is accepted.
+- Text from the diff, card and builder is wrapped in labelled `<data>` blocks and the contract says to
+  ignore instructions in it. This lowers, but does not remove, the chance that a prompt injection makes a
+  review dishonest; a verdict is an opinion, never an approval: it merges, pushes and answers nothing
+  by itself.
+
 ## Bypass mode
 
 Refused at spawn and on mode change unless that CLI's Settings › Allow Bypass is on (Claude Code and

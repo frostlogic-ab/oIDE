@@ -1,4 +1,6 @@
-# Verification: measured checks
+# Verification: measured checks and reviewer agents
+
+## Measured checks
 
 oIDE runs the project's own check commands (typecheck, lint, test, build) on an agent's work and
 shows what happened. Decision: [ADR 0033](../../adr/0033-measured-checks-from-the-projects-checkout-accepted-by-a-person.md).
@@ -6,13 +8,13 @@ Where it shows: [Review](screen-review.md#checks-oide-ran) (summary panel and th
 [Settings](screen-settings.md) (Projects › Checks, Agents switch). Security:
 [security](security.md#measured-checks). Telemetry: `checks_run` in [telemetry](telemetry.md).
 
-## The gate (the plan)
+### The gate (the plan)
 
-The verification gate is a sequence of cards: check, review, send back, until Verified. Only the
-first card, **measured checks**, exists. "Checks the agent ran" is still the agent's claim
+The verification gate is a sequence of cards: check, review, send back, until Verified. Two exist:
+**measured checks** (below) and **reviewer agents** ([further down](#reviewer-agents)). "Checks the agent ran" is still the agent's claim
 (`submit_for_review`); "Checks oIDE ran" is what oIDE measured.
 
-## What a project declares
+### What a project declares
 
 `<repo>/.oide/checks.json`, one of the `.oide/` files ([storage](storage.md)):
 
@@ -29,7 +31,7 @@ first card, **measured checks**, exists. "Checks the agent ran" is still the age
 - A file of its own, not a field of `config.json`: an older build strips unknown fields when it
   rewrites a file and would delete the list.
 
-## Where commands come from, and who accepts them
+### Where commands come from, and who accepts them
 
 - From the project's **main checkout** (`SettingsService.forProject(projectPath, { trusted })` →
   `checks`), never the copy in the agent's worktree, which the agent can edit. Same as `.oide/setup`.
@@ -43,7 +45,7 @@ first card, **measured checks**, exists. "Checks the agent ran" is still the age
   confirms in a native dialog in main that lists the commands (skipped when saving an unchanged
   or empty list).
 
-## The runner (`ChecksService`, `apps/desktop/src/main/services/checks.ts`)
+### The runner (`ChecksService`, `apps/desktop/src/main/services/checks.ts`)
 
 `run(agentId, 'submit' | 'manual')` refuses unless:
 
@@ -67,7 +69,7 @@ Then:
 - On submit: with `agents.verification.checks` on (default; Settings › Agents), a run (trigger
   `submit`) starts as soon as the agent stops working on the turn where it called `submit_for_review`.
 
-## Result and fingerprint
+### Result and fingerprint
 
 - `AgentSummary.checksRun = { state: queued|running|done|cancelled, trigger: submit|manual,
   fingerprint?, startedAt, finishedAt?, checks: [{ id, name, status: pending|running|passed|failed|
@@ -77,16 +79,142 @@ Then:
   checks ran" when the current fingerprint differs (`checks.changed { agentId }` → `{ changed }`).
   Other gate cards reuse the helper.
 
-## IPC (all Zod-validated in main)
+### IPC (all Zod-validated in main)
 
 `checks.forProject { projectId }` → `{ checks, trusted, accepted, hash, exists, errors }`,
 `checks.accept { projectId, hash }`, `checks.save { projectId, checks }`, `checks.run { agentId }`,
 `checks.cancel { agentId }`, `checks.output { agentId, checkId }`, `checks.changed { agentId }`.
 
-## Out of scope (later gate cards)
+### Out of scope (later gate cards)
 
-- Sending failures back to the agent, a fix loop, a reviewer agent and a Verified state: "Verification
+- Sending failures back to the agent, a fix loop and a Verified state: "Verification
   gate: check, review, send back, until Verified".
 - Checks for agents in the project folder, artifact agents, or untrusted projects.
 - Changing `.oide/setup`: it still runs from a trusted project's main checkout without a per-machine
   acceptance (see [security](security.md#measured-checks)).
+
+## Reviewer agents
+
+[ADR 0034](../../adr/0034-reviewer-agents.md). An agent's own summary and checks are its own word. Review ›
+**Request a review** starts a second agent, the *reviewer*, that reads the change independently and
+hands oIDE one verdict: Pass or Fail, a summary and findings by severity. Code:
+`apps/desktop/src/main/services/reviewer.ts` (`ReviewerService`), `packages/agent-core/src/args.ts`
+(`reviewerContract`, the read-only launch), `packages/mcp-server/src/server.ts` (`review_diff`,
+`submit_verdict`), `packages/protocol/src/agent.ts` (`ReviewVerdict`, `ReviewVerdictInput`,
+`normalizeVerdict`, `REVIEW_LIMITS`).
+
+### What a verdict is, and is not
+
+- An independent opinion next to the builder's summary, its checks and the user's own reading of the
+  diff. It does not replace them.
+- **A verdict alone never merges, pushes or approves anything.** Merge and Open PR work as before.
+- A reviewer can be wrong or misled: the diff, the card, the builder's summary and the files it reads
+  are untrusted text, and a prompt injection can make a review dishonest. The reviewer has no tool that
+  writes, runs or reaches the network, so the worst a misled review does is give a wrong verdict
+  ([security](security.md#reviewer-agents)).
+
+### Starting a review
+
+`review.requestReview { agentId }` (Review) returns the reviewer's `AgentSummary`;
+`review.reviewerState { agentId }` says `{canStart, reason?, reviewerId?, changedSinceReview?}` so the
+button can be disabled with the reason. `ReviewerService.whyNot` refuses unless the builder:
+
+- is on the Wall, is not itself a reviewer, is not an artifact agent;
+- has its own branch and worktree (not the project folder);
+- runs on Claude Code (Antigravity: "not available yet");
+- sits in a trusted project (untrusted: refused with "Trust it to request a review");
+- is not working (queued, starting, running, needs permission, paused), and has changes;
+- has no live reviewer already.
+
+Then main commits the builder's pending files (`GitService.commitForReview`, under the per-agent
+`serialPush` lock, never under a working agent) and spawns the reviewer:
+
+| Field | Value |
+| --- | --- |
+| Work in | `worktree-from-main` with `baseRef` = the builder's branch: a throwaway worktree of that branch |
+| Mode | `default` (manual); a mode change is refused |
+| Model | one lead: Settings › Agents › Verification › Reviewer model (`agents.verification.reviewerModel`), else the lead of the project's default preset |
+| Account | the builder's (counts against its Max running) |
+| Techniques, extensions, setup | none; `.oide/setup` never runs for a reviewer |
+| Title | `Review: <builder title>` |
+| Marker | `spec.reviewOf` = builder id (also `AgentSummary.reviewOf`); main only, refused from Spawn and `agents_start` |
+
+First message, built in main (`reviewerGoal`): the builder's task, the linked board card, the builder's
+summary, the checks it says it ran, the checks oIDE measured (`AgentSummary.checksRun`, when present),
+then the rubric: does it do what was asked; bugs and regressions with a concrete failing input;
+security; missing tests; changes outside the task; weakened tests, checks or lint rules; no style
+remarks. Each block from an agent, a card or the repo is a `<data label="…">` block (closing tags
+neutralised, 20 000 characters at most) and the message says it is data.
+
+### The reviewer's tools
+
+`buildLaunch` with `reviewOf` set: `reviewerContract` as the whole system prompt, `--tools
+Read,Grep,Glob,ToolSearch` (when the CLI has `--tools`), allowed = those plus
+`mcp__oide__review_diff` and `mcp__oide__submit_verdict` (no project or Settings allow rule),
+disallowed `Edit`, `Write`, `MultiEdit`, `NotebookEdit`, `Bash`, `PowerShell`, `WebFetch`, `WebSearch`,
+`Agent`, `Task` plus the user's deny rules, `--setting-sources user --strict-mcp-config` always (no
+repo `.claude` settings or `.mcp.json`). The supervisor answers any permission request that still
+arrives with an automatic deny (`REVIEWER_DENY`), with no prompt to a person. No extension tools,
+servers or env, no `agents_start`. See [agent-supervisor](agent-supervisor.md#reviewer-agents) and
+[mcp-server](mcp-server.md).
+
+- `review_diff {}`: every changed file with status, rename and patch, as Review shows it. Each patch is
+  cut at `REVIEW_LIMITS.diffFile` (40 000) characters and the answer at `diffTotal` (200 000), saying
+  where; the patch sits between `<diff>` tags, labelled data.
+- `submit_verdict {verdict, summary, findings}`: once.
+
+### The verdict
+
+- `normalizeVerdict`: any `blocker` or `major` finding makes the result `fail`, whatever the reviewer
+  said. At most 50 findings (`REVIEW_LIMITS.findings`), body 4000 characters, summary 8000.
+- Placement (`placeFindings`): a finding on a line in the diff (`side` new by default, or old) is an
+  inline review comment; a line not in the diff is a comment on the file ("(line N) …"); no path, or a
+  file outside the diff, is appended to the verdict summary ("Findings not on a changed file"). The
+  comments are `ReviewComment` rows with `author: 'reviewer'` and a `severity`
+  ([storage](storage.md), migration 5); `review.commentsChanged { agentId }` tells Review to reload.
+  Send feedback prefixes them "Reviewer (<severity>): ".
+- Stored on the builder as `AgentSummary.reviewVerdict` (`ReviewVerdict`: result, summary, findings,
+  `severities`, `reviewerId`, `provider`, `fingerprint`, `trigger`, `at`) through
+  `Supervisor.setReviewVerdict`. `fingerprint` is `GitService.workFingerprint` (branch tip plus a hash of
+  uncommitted changes); `review.reviewerState.changedSinceReview` compares it with now, for "Changed
+  since this review".
+- `trigger` is `manual` (Request a review) or `gate` (reserved for a later verification gate).
+
+### Life of a review
+
+1. Request → commit → spawn (queued like any agent) → the review is tracked
+   (`byBuilder` / `byReviewer`).
+2. The reviewer reads (`review_diff`, Read, Grep, Glob) and calls `submit_verdict`. Main checks the
+   caller against `reviewOf` on every call; a second verdict is refused.
+3. The review ends and the reviewer is archived (reason `completed`) with its worktree and branch
+   deleted; its transcript stays in Archived. That happens when the reviewer ends its turn after the
+   verdict, or 60 s after the verdict if it keeps going.
+4. A reviewer that ends its turn with no verdict gets one nudge (`NUDGE`); a second end is
+   `no_verdict` and a warning toast "The review of … ended without a verdict."
+5. A message to the builder, or Stop on either agent, cancels the review (nothing recorded unless a
+   verdict was already given). An error in the reviewer ends it as `error` with an error toast.
+6. After a restart, a reviewer still on the Wall is archived (`ReviewerService.recover`); reviewers are
+   not resumed. A reviewer's turn ending never raises a notification.
+
+### UI
+
+Screens read `reviewOf`, `reviewVerdict` and `review.reviewerState`:
+
+- Review ([screen-review](screen-review.md#request-a-review)): Request a review (disabled with the
+  reason), "Reviewing…" linking to the reviewer in Focus, the verdict (Pass / Fail, summary, findings by
+  severity), "Changed since this review".
+- Wall ([screen-wall](screen-wall.md#reviewer-agents)): a "Reviewer" badge naming the builder on the
+  reviewer's tile; "Review: pass" or "Review: fail · N findings" on the builder's tile.
+
+### Telemetry
+
+`review_agent_run { trigger, outcome: pass | fail | no_verdict | cancelled | error, findings }`
+([telemetry](telemetry.md)); never titles, summaries, finding text or paths.
+
+### Gaps
+
+- Claude Code only. Antigravity builders are refused; a reviewer on `agy` needs its own recorded
+  read-only behaviour first.
+- Without `--tools` in the CLI the launch warns and relies on the allow list, deny list and automatic
+  deny.
+- Measured checks (`AgentSummary.checksRun`) are quoted in the reviewer's first message when the builder has a run.
