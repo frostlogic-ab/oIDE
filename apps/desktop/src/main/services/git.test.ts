@@ -1127,6 +1127,7 @@ describe('GitService auto-merge through the forge (ADR 0038)', () => {
     const tracked: Array<[string, unknown]> = [];
     const trees = new Map<string, string>([[sha(1), tree(1)]]);
     const treeFails = { current: false };
+    const online = { current: opts.online ?? true };
     let clock = 1_000_000;
     const rules = { current: opts.rules ?? PROTECTED };
     const gh = {
@@ -1160,7 +1161,7 @@ describe('GitService auto-merge through the forge (ADR 0038)', () => {
       archiveMerged: async () => {},
       removeWorktreeOf: async () => false,
       gh: gh as never,
-      isOnline: () => opts.online ?? true,
+      isOnline: () => online.current,
       treeOf: async (_cwd, s) => {
         if (treeFails.current) throw new Error('git: index.lock exists');
         return trees.get(s);
@@ -1176,7 +1177,7 @@ describe('GitService auto-merge through the forge (ADR 0038)', () => {
       return svc.autoMergePr(agent, pr);
     };
     const advance = (ms: number) => void (clock += ms);
-    return { svc, agent, kv, gh, notes, tracked, trees, treeFails, rules, look, advance, project, needsPerson, autoMerge, wt };
+    return { svc, agent, kv, gh, notes, tracked, trees, treeFails, online, rules, look, advance, project, needsPerson, autoMerge, wt };
   }
 
   it('switch on, protected base, verified PR opened by oIDE: asks once with --auto and the method; the badge shows it', async () => {
@@ -1404,6 +1405,16 @@ describe('GitService auto-merge through the forge (ADR 0038)', () => {
     t.agent.verification = VERIFIED(2);
     expect(await t.look({ headSha: sha(2), autoMerge: { on: false } })).toBe('skipped');
     expect(t.gh.prMerge).toHaveBeenCalledTimes(1);
+    await t.svc.dispose();
+  });
+
+  it('a project no longer watched while offline: no gh call, but a warning names each PR left on', async () => {
+    const t = merger();
+    expect(await t.look()).toBe('requested');
+    t.online.current = false;
+    expect(await t.svc.autoMergeOffForProject('p1')).toBe(0);
+    expect(t.gh.prAutoMergeOff).not.toHaveBeenCalled();
+    expect(t.notes.at(-1)).toMatchObject({ level: 'warning', message: expect.stringMatching(/^Offline: auto-merge oIDE asked for on PR #12 \(Agent a1\) is still on/) });
     await t.svc.dispose();
   });
 

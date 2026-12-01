@@ -1591,13 +1591,17 @@ export class GitService {
    */
   async autoMergeOffForProject(projectId: string): Promise<number> {
     let n = 0;
-    // Offline nothing can reach GitHub: no gh call (that would only time out).
-    if (this.o.isOnline && !this.o.isOnline()) return n;
+    const offline = !!this.o.isOnline && !this.o.isOnline();
     for (const a of this.o.agents.list()) {
       const pr = a.pr;
       if (a.projectId !== projectId || !pr || (pr.state !== 'open' && pr.state !== 'draft')) continue;
       const st = this.autoMergeState(a.id, pr.number);
       if ((!st.requestedHead && !pr.autoMerge?.byOide) || !pr.autoMerge?.on) continue;
+      if (offline) {
+        // Nothing reaches GitHub offline, and oIDE stops watching this PR: the person is told to turn it off.
+        this.o.ctx.emit('notify', { level: 'warning', message: `Offline: auto-merge oIDE asked for on PR #${pr.number} (${a.title}) is still on at GitHub. Turn it off on GitHub.`, agentId: a.id, ...this.viewUrl(pr.url) });
+        continue;
+      }
       try {
         if (!(await this.gh.prAutoMergeOff(tmpdir(), pr.url))) continue;
       } catch (err) {
