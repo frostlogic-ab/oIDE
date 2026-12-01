@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from 'react';
+import { useCallback, useMemo, useRef } from 'react';
 import { Icon, Kbd, Logo, SegmentedControl } from '@oide/ui';
 import type { Scope } from '@oide/protocol';
 import { useProjects } from '../../stores/projects';
@@ -8,8 +8,11 @@ import { useShortcutLabel } from '../../lib/useKeymap';
 import type { ScreenDef } from '../../screens/registry';
 import { UpdateButton } from './UpdateButton';
 import { ipcErrorMessage, oide } from '../../lib/bridge';
+import { OnceTip } from '../OnceTip';
 
 const SITE_URL = 'https://getoide.com';
+/** After the first-launch Settings tip (Rail.tsx), so that one comes first. */
+const COMMAND_TIP_DELAY_MS = 3000;
 
 /** 44px title bar: logo (opens getoide.com in the system browser), the Update button when an update is ready, title/breadcrumb slot and/or command-bar trigger, scope switcher, actions slot. No agent counters: the Wall already shows them. */
 export function Header({ def }: { def: ScreenDef }) {
@@ -54,18 +57,26 @@ export function Header({ def }: { def: ScreenDef }) {
 function CommandTrigger({ label = 'Spawn an agent, jump to a session, or run a command' }: { label?: string }) {
   const open = useUi((s) => s.openCommandBar);
   const shortcut = useShortcutLabel('commandBar.open');
+  const ref = useRef<HTMLButtonElement>(null);
   return (
-    <button
-      type="button"
-      onClick={() => open()}
-      aria-haspopup="dialog"
-      aria-keyshortcuts={shortcut.replace(' ', '+')}
-      className="flex-[1_1_320px] min-w-0 max-w-[560px] mx-auto h-[30px] flex items-center gap-2 px-3 bg-card border border-line-2 rounded-md text-ink-3 text-[13px] text-left hover:border-line-3"
-    >
-      <Icon name="search" />
-      <span className="flex-1 truncate">{label}</span>
-      <Kbd className="text-[11px]! px-1.5! py-0.5!">{shortcut}</Kbd>
-    </button>
+    <>
+      <button
+        ref={ref}
+        type="button"
+        onClick={() => open()}
+        aria-haspopup="dialog"
+        aria-keyshortcuts={shortcut.replace(' ', '+')}
+        className="flex-[1_1_320px] min-w-0 max-w-[560px] mx-auto h-[30px] flex items-center gap-2 px-3 bg-card border border-line-2 rounded-md text-ink-3 text-[13px] text-left hover:border-line-3"
+      >
+        <Icon name="search" />
+        <span className="flex-1 truncate">{label}</span>
+        <Kbd className="text-[11px]! px-1.5! py-0.5!">{shortcut}</Kbd>
+      </button>
+      <OnceTip id="commandbar.intro" anchorRef={ref} placement="bottom" delayMs={COMMAND_TIP_DELAY_MS} title="One box for everything">
+        Spawn an agent, jump to any session, open a file or run any oIDE command from here. Press {shortcut} from
+        anywhere.
+      </OnceTip>
+    </>
   );
 }
 

@@ -108,3 +108,7 @@ sends `provider`, the picked agy slug as a single strategy, no account or custom
 disabled and left when switching; Settings › Agents › Agent CLI for new agents preselects Antigravity with its
 default model; `buildSpec` checks Bypass against Settings › Antigravity, refuses the project folder, sends
 `default` for agy's own model, and ignores a removed Claude Code account.
+
+## One-time teaching tips
+
+The first time they matter, one-time teaching tips ([design-system › Teaching tips](design-system.md#teaching-tips)) point at: inside the dialog (`inDialog`, one at a time): `spawn.context` (+ Artifact, file or URL), `spawn.work-in` (own worktree vs the project folder; Claude Code agents) and `spawn.minimize` (park the draft).

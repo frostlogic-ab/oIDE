@@ -3,6 +3,7 @@ import type { ArtifactMeta, UserMessage } from '@oide/protocol';
 import { Chip, Icon } from '@oide/ui';
 import { AttachFileButton, AttachmentTray, useAttachments } from '../../../components/Attachments';
 import { SlashMenu, useSlashMenu } from '../../../components/SlashMenu';
+import { OnceTip } from '../../../components/OnceTip';
 import { invokeOr, ipcErrorMessage, oide } from '../../../lib/bridge';
 import { insertText } from '../../../lib/slash';
 import { isImeComposing } from '../../../lib/ime';
@@ -60,6 +61,7 @@ export function Composer({ agentId, projectId, placeholder, commands, subagentNa
   const [pickerOpen, setPickerOpen] = useState(false);
   const ref = useRef<HTMLTextAreaElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const boxRef = useRef<HTMLDivElement>(null);
   const inputId = useId();
   const pickerId = useId();
   const disabled = !!disabledReason;
@@ -158,6 +160,11 @@ export function Composer({ agentId, projectId, placeholder, commands, subagentNa
   return (
     <div className="relative" {...atts.dropProps}>
       <SlashMenu menu={menu} />
+      {/* Focus only: the Artifacts agent panel's narrow composer has its own context. */}
+      <OnceTip id="focus.composer" anchorRef={boxRef} when={!compact && !disabled} placement="top" closeOnAnchorClick={false} title="Talk to the agent">
+        Messages go to the agent, even while it works. Type / for the Claude Code CLI's commands, paste or drop files to
+        attach them, and Attach artifact to hand it a design or doc.
+      </OnceTip>
       {pickerOpen && (
         <ArtifactPicker
           id={pickerId}
@@ -172,6 +179,7 @@ export function Composer({ agentId, projectId, placeholder, commands, subagentNa
         />
       )}
       <div
+        ref={boxRef}
         className={`flex flex-col gap-2 py-2 pr-2 pl-3.5 border bg-card rounded-xl ${atts.dragging ? 'border-accent' : 'border-line-3'} ${disabled ? 'opacity-60' : ''}`}
       >
         <AttachmentTray state={atts} className="pr-1.5" />

@@ -250,3 +250,7 @@ nothing pending they go as a message).
 - Scroll-position keeping on prepend is approximate while new rows are still being measured.
 - "Always in &lt;project&gt;" does not show the rule it will save except in a tooltip.
 - Agent tools lists enabled extensions only; MCP servers from Add custom are not shown.
+
+## One-time teaching tips
+
+The first time they matter, one-time teaching tips ([design-system › Teaching tips](design-system.md#teaching-tips)) point at: `focus.inspector` (what each inspector tab holds), `focus.composer` (/ commands, attaching files and artifacts) and `focus.plan-comments` (select text in the plan to comment).

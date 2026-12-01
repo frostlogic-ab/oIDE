@@ -46,7 +46,8 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
   // Wall › Archived: a few finished agents (dev:web), newest first.
   const archived = new Map<string, AgentSummary>(seedArchived(fx.agents).map((a) => [a.id, a]));
   let scope: Scope = 'all';
-  let settings = seedLibrarySettings(structuredClone(fx.settings));
+  // A browser preview shows the teaching tips (the shared fixture marks them seen for unit tests).
+  let settings = seedLibrarySettings({ ...structuredClone(fx.settings), ui: { ...fx.settings.ui, tipsSeen: [] } });
   const latency = opts.latency ?? 40;
 
   const emit = <K extends EventName>(event: K, payload: EventPayload<K>) => {

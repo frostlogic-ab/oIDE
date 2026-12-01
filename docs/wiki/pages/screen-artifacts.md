@@ -465,3 +465,7 @@ packaged-CSP build and save v2 with bundled fonts and no CSP violations.
   removes blocks above a pin moves its marker. Design pins point at the saved version's elements
   by selector; after the agent changes the page a selector may match another element or none. Pins
   live in memory only (lost when oIDE quits). Whiteboards have no point and comment.
+
+## One-time teaching tips
+
+The first time they matter, one-time teaching tips ([design-system › Teaching tips](design-system.md#teaching-tips)) point at: `artifacts.give-to-agent`, `artifacts.history` (2+ versions: view, compare, restore) and, on boards, `board.start-agent` (open a card, Start an agent).

@@ -13,6 +13,7 @@ import {
   FileDiff,
   Project,
   Settings,
+  TIP_IDS,
   type AgentEventDraft,
   type SubagentInfo,
 } from '@oide/protocol';
@@ -259,11 +260,17 @@ export const usage = {
   rateLimitResetAt: undefined as number | undefined,
 };
 
+/**
+ * Tests start with every one-time teaching tip seen (as e2e does with `OIDE_E2E_TIPS=off`): a tip
+ * would otherwise appear in a test about something else, and saving it seen would send a
+ * `settings.update` that test does not expect. OnceTip.test.tsx opts back in; the mock bridge
+ * (browser preview) clears it so the tips show there.
+ */
 export const settings: Settings = Settings.parse({
   claude: {},
   models: {},
   agents: { notifications: {} },
   techniques: [],
   permissions: {},
-  ui: {},
+  ui: { tipsSeen: [...TIP_IDS] },
 });

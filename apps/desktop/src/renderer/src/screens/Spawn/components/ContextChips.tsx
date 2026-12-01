@@ -5,6 +5,10 @@ import { AttachFileButton, useImagePreview, type AttachmentsState } from '../../
 import { attachmentBytes, attachmentName, formatSize, imageSrc } from '../../../lib/attachments';
 import { invokeOr } from '../../../lib/bridge';
 import { isImeComposing } from '../../../lib/ime';
+import { OnceTip } from '../../../components/OnceTip';
+
+/** The first of the Spawn dialog's tips (then Work in and Minimize, see Spawn/index.tsx). */
+const CONTEXT_TIP_DELAY_MS = 800;
 
 type Kind = ContextChip['kind'];
 
@@ -80,6 +84,10 @@ export function ContextChips({ value, onChange, projectId, attachments }: { valu
         </button>
         {attachments && <AttachFileButton state={attachments} variant="pill" />}
       </div>
+      <OnceTip id="spawn.context" anchorRef={triggerRef} inDialog placement="bottom" delayMs={CONTEXT_TIP_DELAY_MS} title="Give it what it needs">
+        Add an artifact (a design, doc or board), a file in the project or a link, and the agent reads it before it
+        starts. You can also paste or drop files and screenshots into the goal.
+      </OnceTip>
       {attachments?.error && (
         <span className="text-[12px] text-bad" role="alert">
           {attachments.error}

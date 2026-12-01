@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { DEFAULT_ACCOUNT, providerOf } from '@oide/protocol';
 import { StatusDot, Tooltip } from '@oide/ui';
 import { cliHealth, useCli } from '../../stores/cli';
@@ -15,6 +15,7 @@ import { useAccounts } from '../../stores/accounts';
 import { useTerminals } from '../../stores/terminals';
 import { useAgy } from '../../stores/agy';
 import { useSettings } from '../../stores/settings';
+import { OnceTip } from '../OnceTip';
 
 /**
  * 26px status bar. The plan meters (Session and Week) show only the utilization the CLI reported in
@@ -66,6 +67,11 @@ export function StatusBar() {
   const projectsOpen = projects.length;
   const resetAt = usage?.rateLimitResetAt ?? derived.rateLimitResetAt;
   const limited = resetAt !== undefined && resetAt > now;
+  const meterRef = useRef<HTMLSpanElement>(null);
+  const tokensRef = useRef<HTMLButtonElement>(null);
+  const limitRef = useRef<HTMLButtonElement>(null);
+  const bellRef = useRef<HTMLSpanElement>(null);
+  const meterShown = perAccount || singleHasWindows || !!derived.planUsage;
 
   return (
     <footer className="h-status shrink-0 flex items-center gap-4 px-3.5 bg-chrome border-t border-line text-ink-3 text-[11.5px] whitespace-nowrap overflow-hidden">
@@ -79,31 +85,49 @@ export function StatusBar() {
       <div className="flex-1" />
       <div role="group" aria-label="Usage" className="h-[22px] flex items-center gap-1 shrink-0">
         {/* Plan meter only from the CLI's own rate_limit_event utilization (never a guessed %). */}
-        {perAccount ? (
-          <AccountsUsage accounts={accountUsage} now={now} />
-        ) : singleHasWindows ? (
-          <AccountChip account={single} now={now} label={false} />
-        ) : (
-          derived.planUsage && <PlanUsageMeter usage={derived.planUsage} />
-        )}
+        <span ref={meterRef} className="h-[22px] flex items-center gap-1 empty:hidden">
+          {perAccount ? (
+            <AccountsUsage accounts={accountUsage} now={now} />
+          ) : singleHasWindows ? (
+            <AccountChip account={single} now={now} label={false} />
+          ) : (
+            derived.planUsage && <PlanUsageMeter usage={derived.planUsage} />
+          )}
+        </span>
         {usage && (
           <Tooltip content="Tokens used by oIDE agents today (cache included). Open Usage for charts and stats." placement="top-end" portal>
-            <button type="button" onClick={() => navigate('usage', {})} className="h-[22px] flex items-center gap-1.5 px-2 border-0 rounded-[5px] bg-transparent text-ink-3 text-[11.5px] hover:bg-selected hover:text-ink focus-visible:bg-selected">
+            <button ref={tokensRef} type="button" onClick={() => navigate('usage', {})} className="h-[22px] flex items-center gap-1.5 px-2 border-0 rounded-[5px] bg-transparent text-ink-3 text-[11.5px] hover:bg-selected hover:text-ink focus-visible:bg-selected">
               Tokens today <span className="text-ink font-mono text-[11px]">{formatTokens(usage.tokensToday)}</span>
             </button>
           </Tooltip>
         )}
         {limited && !perAccount && (
           <Tooltip content={`Rate limit resets ${formatResetTime(resetAt)}. Agents wait, they do not retry in a loop.`} placement="top-end" portal>
-            <button type="button" className="h-[22px] flex items-center gap-1.5 px-2 border-0 rounded-[5px] bg-transparent text-warn text-[11.5px] hover:bg-selected focus-visible:bg-selected">
+            <button ref={limitRef} type="button" className="h-[22px] flex items-center gap-1.5 px-2 border-0 rounded-[5px] bg-transparent text-warn text-[11.5px] hover:bg-selected focus-visible:bg-selected">
               <StatusDot color="var(--color-warn)" size={6} />
               Rate limited · resets {formatResetTime(resetAt)}
             </button>
           </Tooltip>
         )}
       </div>
-      <NotificationsMenu />
+      <span ref={bellRef} className="inline-flex shrink-0">
+        <NotificationsMenu />
+      </span>
       <span className="shrink-0">{plural(projectsOpen, 'project')} open</span>
+      <OnceTip id="status.plan-meter" anchorRef={meterRef} when={meterShown} placement="top" title="Your plan's limits">
+        How much of your Claude plan's session and weekly limits your agents have used, as the Claude Code CLI reports
+        them. Hover the meter for when each one resets.
+      </OnceTip>
+      <OnceTip id="status.rate-limited" anchorRef={limitRef} when={limited && !perAccount} placement="top" title="Agents are waiting">
+        Your plan's limit was reached. Agents pause until it resets and then carry on; oIDE never retries in a loop.
+        Nothing is lost.
+      </OnceTip>
+      <OnceTip id="status.usage" anchorRef={tokensRef} when={!!usage && sessions > 0} placement="top" title="See your usage">
+        Click Tokens today for charts of tokens and sessions per day, by project and model. All measured on this computer.
+      </OnceTip>
+      <OnceTip id="status.notifications" anchorRef={bellRef} when={sessions > 0} placement="top" title="Pause notifications">
+        oIDE notifies you when an agent needs you or finishes. Use the bell to pause desktop notifications for a while.
+      </OnceTip>
     </footer>
   );
 }

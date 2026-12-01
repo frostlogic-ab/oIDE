@@ -6,7 +6,7 @@ import { Settings, type OideBridge, type TipId } from '@oide/protocol';
 import { installFallbackBridge } from '../lib/bridge';
 import { settings as fxSettings } from '../lib/mock/fixtures';
 import { useSettings } from '../stores/settings';
-import { useTips } from '../stores/tips';
+import { resetTips, TIP_GAP_MS, useTips } from '../stores/tips';
 import { OnceTip, TIP_DELAY_MS, TIP_MODAL_RETRY_MS } from './OnceTip';
 
 const invoke = vi.fn(async (command: string, input: unknown): Promise<unknown> => {
@@ -55,7 +55,7 @@ const tipSaved = (id: string) =>
 beforeEach(() => {
   vi.useFakeTimers();
   invoke.mockClear();
-  useTips.setState({ active: null, waiting: [] });
+  resetTips();
   withSeen([]);
 });
 afterEach(() => {
@@ -108,7 +108,7 @@ describe('OnceTip', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
 
     cleanup();
-    useTips.setState({ active: null, waiting: [] });
+    resetTips();
     render(<Harness id="settings.intro" />);
     await advance(TIP_DELAY_MS);
     fireEvent.keyDown(screen.getByRole('button', { name: 'Close tip' }), { key: 'Escape' });
@@ -155,7 +155,127 @@ describe('OnceTip', () => {
     expect(screen.getAllByRole('dialog')).toHaveLength(1);
     expect(screen.getByRole('dialog', { name: 'Title settings.intro' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Got it' }));
+    // A short pause between tips, so a few due at once never feel like a guided tour.
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await advance(TIP_GAP_MS);
     expect(screen.getByRole('dialog', { name: 'Title spawn.minimized' })).toBeTruthy();
+  });
+
+  it('shows a tip mounted many times (one per tile) once, on the first copy', async () => {
+    function Copies() {
+      const a = useRef<HTMLButtonElement>(null);
+      const b = useRef<HTMLButtonElement>(null);
+      return (
+        <>
+          <button ref={a} type="button">
+            Tile A
+          </button>
+          <button ref={b} type="button">
+            Tile B
+          </button>
+          <OnceTip id="wall.review" anchorRef={a} title="Review A">
+            Body
+          </OnceTip>
+          <OnceTip id="wall.review" anchorRef={b} title="Review B">
+            Body
+          </OnceTip>
+        </>
+      );
+    }
+    render(<Copies />);
+    await advance(TIP_DELAY_MS);
+    expect(screen.getAllByRole('dialog')).toHaveLength(1);
+    expect(screen.getByRole('dialog', { name: 'Review A' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Got it' }));
+    await advance(TIP_GAP_MS + TIP_DELAY_MS * 5);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(useTips.getState()).toMatchObject({ active: null, waiting: [] });
+  });
+
+  it('hands the turn to another copy when the first leaves before it showed', async () => {
+    function Copies({ first }: { first: boolean }) {
+      const a = useRef<HTMLButtonElement>(null);
+      const b = useRef<HTMLButtonElement>(null);
+      return (
+        <>
+          <OnceTip id="settings.intro" anchorRef={a} title="Other tip">
+            Body
+          </OnceTip>
+          <button ref={a} type="button">
+            Other
+          </button>
+          <button ref={b} type="button">
+            Tile B
+          </button>
+          {first && (
+            <OnceTip id="wall.review" anchorRef={b} title="Review A">
+              Body
+            </OnceTip>
+          )}
+          <OnceTip id="wall.review" anchorRef={b} title="Review B">
+            Body
+          </OnceTip>
+        </>
+      );
+    }
+    const view = render(<Copies first />);
+    await advance(TIP_DELAY_MS);
+    // Both copies of wall.review wait behind the other tip; then the first copy goes away.
+    view.rerender(<Copies first={false} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Got it' }));
+    await advance(TIP_GAP_MS);
+    expect(screen.getByRole('dialog', { name: 'Review B' })).toBeTruthy();
+  });
+
+  it('waits until its anchor is in the page and displayed', async () => {
+    function Late({ shown }: { shown: boolean }) {
+      const ref = useRef<HTMLButtonElement>(null);
+      return (
+        <>
+          <div style={{ display: shown ? 'block' : 'none' }}>
+            <button ref={ref} type="button">
+              Anchor
+            </button>
+          </div>
+          <OnceTip id="wall.context" anchorRef={ref} title="Late tip">
+            Body
+          </OnceTip>
+        </>
+      );
+    }
+    const view = render(<Late shown={false} />);
+    await advance(TIP_DELAY_MS + TIP_MODAL_RETRY_MS * 3);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(tipSaved('wall.context')).toBe(false);
+    view.rerender(<Late shown />);
+    await advance(TIP_MODAL_RETRY_MS);
+    expect(screen.getByRole('dialog', { name: 'Late tip' })).toBeTruthy();
+  });
+
+  it('an inDialog tip shows over the dialog that holds its anchor, and waits for a dialog on top of it', async () => {
+    function InDialog({ nested }: { nested: boolean }) {
+      const ref = useRef<HTMLButtonElement>(null);
+      return (
+        <>
+          <div aria-modal="true">
+            <button ref={ref} type="button">
+              Minimize
+            </button>
+          </div>
+          {nested && <div aria-modal="true">Leave without spawning?</div>}
+          <OnceTip id="spawn.minimize" anchorRef={ref} inDialog title="In the dialog">
+            Body
+          </OnceTip>
+        </>
+      );
+    }
+    const view = render(<InDialog nested />);
+    await advance(TIP_DELAY_MS + TIP_MODAL_RETRY_MS * 3);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    view.rerender(<InDialog nested={false} />);
+    await advance(TIP_MODAL_RETRY_MS);
+    const tip = screen.getByRole('dialog', { name: 'In the dialog' });
+    expect(tip.className).toContain('z-[60]');
   });
 
   it('waits while a modal dialog is open', async () => {
