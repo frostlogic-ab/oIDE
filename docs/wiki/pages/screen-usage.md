@@ -79,8 +79,9 @@ Main writes `flow_events` ([storage](storage.md)) where it already reacts; only 
 - `card_started` and `card_approved` (the time a person approved the card, [ADR 0037](../../adr/0037-board-approvals-are-local-and-tied-to-the-card.md)):
   when an agent is linked to a card (Spawn from a card through `artifacts.boardApply`, or an agent's
   `start_agent` with a card), read before the board changes. Only an approval that still holds counts
-  (not one marked changed since, ADR 0037). Autopilot, which spends the approval
-  before starting the agent, passes the approval time to `AgentsService.noteCardStarted` itself.
+  (not one marked changed since, ADR 0037). [Autopilot](autopilot.md), which spends the approval
+  before starting the agent, reports the start and the approval time through its `onStarted`
+  dependency (core wires it to `AgentsService.noteCardStarted`).
 
 Agents from before migration 6 have no trail; a merge without a `started` has no lead or working time.
 **Local only**: no telemetry event carries any of these numbers; the `/usage` page view is all that is sent.

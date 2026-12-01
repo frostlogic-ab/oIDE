@@ -55,7 +55,7 @@ export interface LaunchContext {
   resolveArtifact?: ArtifactResolver;
   /**
    * The agent may start agents (`mcp__oide__agents_start`, ADR 0027): main's own check, which also
-   * knows retrieval agents. Default: Settings › Agents › "Agents can start agents" and no `startedBy`.
+   * knows retrieval agents. Default: Settings › Agents › "Agents can start agents", no `startedBy` and no `autopilot` (ADR 0039).
    */
   startAgents?: boolean;
   /** Attachments for the first message (files already copied into the agent's folder). Default: `spec.attachments`. */
@@ -873,7 +873,7 @@ export function buildLaunch(spec: AgentSpec, ctx: LaunchContext): LaunchPlan {
   const routed = spec.strategy.kind === 'routed';
   const agentName = ctx.agentName ?? spec.title;
   // ADR 0027: one level only (an agent started by an agent does not start agents).
-  const startAgents = ctx.startAgents ?? (ctx.settings.agents.agentsCanStartAgents !== false && !spec.startedBy);
+  const startAgents = ctx.startAgents ?? (ctx.settings.agents.agentsCanStartAgents !== false && !spec.startedBy && !spec.autopilot);
   const systemParts = reviewer
     ? [reviewerContract({ agentName, agentId: ctx.agentId, cwd: ctx.cwd, ...(ctx.branch ? { branch: ctx.branch } : {}), builderId: spec.reviewOf! })]
     : [
