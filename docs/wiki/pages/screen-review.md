@@ -57,7 +57,9 @@ fails, both sides are rebuilt from the hunks with blank padding so line numbers 
   heading, or summary + checks without a template. When the project uses Conventional Commits
   (commitlint, release-please or semantic-release config, a PR-title workflow, or 60% of recent
   commits) the title gets a `type(scope):` from the branch's own commits or the title's words.
-  The Wall tile's Open PR takes the same path. With an existing PR it reads "View pull request #n". When `git.prAvailable`
+  The Wall tile's Open PR takes the same path. Both buttons stay `loading` (spinner, disabled,
+  `aria-busy`; "Opening…" / "Opening PR…") until `shell.openExternal` resolves, so the slow push,
+  `gh pr create` and browser hand-off cannot start a second PR. With an existing PR it reads "View pull request #n". When `git.prAvailable`
   answers `available: false` it is disabled with the reason (default: install gh and `gh auth login`).
   Since 2026-11-29 `git.openPr` first commits the worktree's uncommitted files on the agent's behalf
   (as Merge locally and Push to PR do), so the PR holds the whole change Review showed; it used to

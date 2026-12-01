@@ -98,6 +98,10 @@ they are not told apart by colour alone. Every screen works at the 1100×700 win
 clipped labels, no mid-phrase wraps, no status-bar item past the edge (container queries narrow the
 Focus header, prompt and inspector).
 
+`Button` takes `loading` for slow actions (Open PR): a spinner in the button's own text colour
+replaces the leading icon, and the button is disabled and `aria-busy` until it clears; pair it with an
+"…ing" label.
+
 A disabled `Button` / `IconButton` keeps pointer events (not-allowed cursor, no hover style), so its
 `title` shows on hover: give a disabled button a `title` that says why ("Choose a location first.").
 Text cut off with `truncate` / `line-clamp` carries the full value as its `title`. A `Dialog` leaves
@@ -143,7 +147,7 @@ colours come from `agentStatusMeta(status)` / `subagentStatusMeta(status)` (`lab
 | Component | Canvas source | Notes |
 | --- | --- | --- |
 | `Icon` | every `.ico` SVG | `name` from `ICON_NAMES`: agents, artifacts, file, source-control, marketplace, settings, search, chevron-left/right, terminal, pause, info, alert-circle, warning, arrow-up, check, plus, close, projects, folder, subagents; extras in the same style: chevron-down/up, stop, play, refresh, external-link, more, copy, trash, link, branch. `size` default 18; `title` makes it announced |
-| `Button`, `LinkButton` | Spawn agent, Open, Allow once, Review diff, Stop | variants `primary`/`accent`, `secondary`/`outline`, `ghost`, `warn`, `warn-outline`, `danger`, `review`, `review-outline`; sizes 28 / 32 / 36; `icon`, `kbd` (e.g. "Y") |
+| `Button`, `LinkButton` | Spawn agent, Open, Allow once, Review diff, Stop | variants `primary`/`accent`, `secondary`/`outline`, `ghost`, `warn`, `warn-outline`, `danger`, `review`, `review-outline`; sizes 28 / 32 / 36; `icon`, `kbd` (e.g. "Y"), `loading` (`Button` only) |
 | `IconButton` | Open project (+), dialog close | `aria-label` required; sizes 28 / 32 / 40 |
 | `StatusDot` | 6–8px dots | from `status`, `subagentStatus` or `color` |
 | `StatusLabel` | "Running · 14m", "Needs permission" | 11px, status colour |
