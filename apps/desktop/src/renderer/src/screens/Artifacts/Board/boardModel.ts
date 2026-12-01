@@ -1,8 +1,9 @@
 /**
  * Pure helpers for kanban boards (artifact kind `board`, ADR 0022): colours on the dark UI, the chips a
- * card shows, search, and the goal an agent started from a card gets. No React, no bridge.
+ * card shows, search, roles and approvals. No React, no bridge. (The goal of a card's agent,
+ * `goalForCard`, lives in @oide/protocol: main builds the same text for Autopilot.)
  */
-import { acceptanceCriteria, applyBoardOps, BOARD_OIDE_AUTHOR, BOARD_OIDE_AUTHOR_NAME, displayValue, hasAcceptanceCriteriaHeading, resolveRoles, type BoardCard, type BoardCardMove, type BoardOp, type BoardPropertyType, type BoardColor, type BoardColumn, type BoardProperty, type BoardRole, type KanbanBoard } from '@oide/protocol';
+import { applyBoardOps, BOARD_OIDE_AUTHOR, BOARD_OIDE_AUTHOR_NAME, displayValue, hasAcceptanceCriteriaHeading, resolveRoles, type BoardCard, type BoardCardMove, type BoardOp, type BoardPropertyType, type BoardColor, type BoardProperty, type BoardRole, type KanbanBoard } from '@oide/protocol';
 
 /**
  * Base hues on the oIDE palette: gray, yellow, green, blue, purple and red are design tokens (ink-3,
@@ -111,12 +112,6 @@ export function filterCards(board: KanbanBoard, query: string): BoardCard[] {
   });
 }
 
-/** The column a role points at (`resolveRoles`: the board's roles, then the name patterns for in progress and in review). */
-function roleColumn(board: KanbanBoard, role: 'inProgress' | 'inReview'): BoardColumn | undefined {
-  const id = resolveRoles(board)[role];
-  return id ? board.columns.find((c) => c.id === id) : undefined;
-}
-
 export const ROLE_LABEL: Record<BoardRole, string> = { queue: 'Queue', inProgress: 'In progress', inReview: 'In review', done: 'Done' };
 
 /**
@@ -198,9 +193,6 @@ export function approvalText(a: CardApproval | undefined, date: (ts: number) => 
   return a.state === 'approved' ? `Approved by you · ${date(a.at)}` : 'Changed since you approved it';
 }
 
-/** Biggest goal a card hands to Spawn (the protocol allows 100 000 characters). */
-const MAX_GOAL = 60_000;
-
 /**
  * "Add acceptance criteria": `body` with an `## Acceptance criteria` heading and one empty item
  * appended, and where the cursor goes (the end of that item). A body that already has the heading
@@ -213,64 +205,12 @@ export function withAcceptanceCriteria(body: string): { body: string; cursor: nu
   return { body: next, cursor: next.length };
 }
 
-/**
- * Whether the board has column roles for agents' work (Board settings > Columns: In progress, In
- * review or Done). Then main moves a card after its agent and comments on it (kanban-boards.md › Cards
- * follow their agents), so the goal no longer asks the agent to.
- */
-export function boardHasWorkRoles(board: KanbanBoard): boolean {
-  const r = board.roles;
-  return !!r && (r.inProgress !== undefined || r.inReview !== undefined || (r.done?.length ?? 0) > 0);
-}
-
 /** Who wrote a comment, as the card shows it: You, oIDE, or the agent (its live title, else the name it had). */
 export function commentAuthorLabel(author: string, name: string | undefined, agentTitle: (id: string) => string | undefined): string {
   if (author === 'user') return 'You';
   if (author === BOARD_OIDE_AUTHOR) return BOARD_OIDE_AUTHOR_NAME;
   const id = author.startsWith('agent:') ? author.slice(6) : author;
   return agentTitle(id) ?? name ?? 'An agent';
-}
-
-/** The line a goal gets after the ticket when the card has acceptance criteria. */
-export const CRITERIA_LINE = 'The acceptance criteria above are how this work will be judged.';
-
-/**
- * The goal of an agent started from a card ("Start an agent"): the ticket (title, properties, body,
- * the latest comments), a line saying the acceptance criteria are how the work will be judged (when
- * the card has some) and how to read the card with the board tools. On a board without work roles
- * (`boardHasWorkRoles`) it also asks the agent to move the card and comment on it; with roles, main
- * does both (kanban-boards.md › Cards follow their agents).
- */
-export function goalForCard(board: KanbanBoard, card: BoardCard, ids: { boardId: string; boardTitle: string }): string {
-  const props = board.properties
-    .map((p) => {
-      const v = displayValue(p, card.props[p.id]);
-      return v === undefined ? null : `${p.name}: ${Array.isArray(v) ? v.join(', ') : String(v)}`;
-    })
-    .filter((x): x is string => x !== null);
-  // The board's roles first (Board settings > Columns), then a column named like one.
-  const doing = roleColumn(board, 'inProgress');
-  const review = roleColumn(board, 'inReview');
-  const comments = card.comments.slice(-5).map((m) => `- ${m.authorName ?? (m.author === 'user' ? 'User' : m.author)}: ${m.text}`);
-  const ticket = [`# ${card.title}`, props.length ? props.join(' · ') : '', card.body.trim(), comments.length ? `Latest comments:\n${comments.join('\n')}` : '']
-    .filter(Boolean)
-    .join('\n\n');
-  // oIDE's tools by their own names (board_read, board_update): the goal is written before the agent CLI is picked,
-  // and each CLI prefixes them its own way (Claude Code `mcp__oide__board_read`, Antigravity `mcp_oide_board_read`).
-  const steps = [
-    `This task is a ticket on the oIDE kanban board "${ids.boardTitle}" (board id ${ids.boardId}, card id ${card.id}). Read the card in full with oIDE's board_read tool {"id":"${ids.boardId}","cardId":"${card.id}"}.`,
-    // With roles, oIDE moves the card and comments on it as the agent works: no board_update (and no permission prompt) needed.
-    ...(boardHasWorkRoles(board)
-      ? []
-      : [
-          doing ? `When you start, move the card to "${doing.name}" with oIDE's board_update tool (op move_card).` : "When you start, move the card to the column that means work is in progress with oIDE's board_update tool (op move_card), if there is one.",
-          `When you finish, add a comment on the card (op add_comment) with what you did${review ? `, and move it to "${review.name}" when you submit for review` : ''}.`,
-        ]),
-  ];
-  // The card's acceptance criteria (kanban-boards.md › Acceptance criteria) are what the reviewer will judge.
-  const judged = acceptanceCriteria(card.body).length ? `\n\n${CRITERIA_LINE}` : '';
-  const text = `${ticket}${judged}\n\n---\n${steps.join('\n')}`;
-  return text.length > MAX_GOAL ? `${ticket.slice(0, MAX_GOAL - 2000)}\n\n[…the card is longer: read it with board_read]${judged}\n\n---\n${steps.join('\n')}` : text;
 }
 
 /**

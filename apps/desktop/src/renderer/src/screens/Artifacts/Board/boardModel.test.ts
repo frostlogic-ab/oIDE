@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { applyBoardOps, defaultBoard } from '@oide/protocol';
-import { approvalsAfterUserMove, approvalText, blockerCandidates, boardHasWorkRoles, commentAuthorLabel, CRITERIA_LINE, cardChips, cardsByColumn, dropIndex, filterCards, goalForCard, roleOfColumn, setRoleOp, typeChangeLoss, withAcceptanceCriteria } from './boardModel';
+import { applyBoardOps, boardHasWorkRoles, CRITERIA_LINE, defaultBoard, goalForCard } from '@oide/protocol';
+import { approvalsAfterUserMove, approvalText, blockerCandidates, cardChips, cardsByColumn, commentAuthorLabel, dropIndex, filterCards, roleOfColumn, setRoleOp, typeChangeLoss, withAcceptanceCriteria } from './boardModel';
 
 function sample() {
   let n = 0;
@@ -73,6 +73,22 @@ describe('board helpers', () => {
     const generic = goalForCard(plain, plain.cards[0]!, { boardId: 'art-b', boardTitle: 'Backlog' });
     expect(generic).toContain('the column that means work is in progress');
     expect(generic).not.toContain('when you submit for review');
+  });
+
+  it('goalForCard approvedOnly (Autopilot): title and body only; no move lines with roles, columns by id without', () => {
+    const b = sample();
+    const card = b.cards[0]!;
+    const ids = { boardId: 'art-b', boardTitle: 'Backlog' };
+    const goal = goalForCard(b, card, ids, { approvedOnly: true });
+    expect(goal).toContain('Users are logged out on reload.');
+    expect(goal).not.toContain('Priority: P1');
+    expect(goal).not.toContain('board_update');
+    expect(goal).not.toContain('Backlog');
+    const { roles: _r, ...old } = b;
+    void _r;
+    const legacy = goalForCard(old as typeof b, card, ids, { approvedOnly: true });
+    expect(legacy).toContain(`move the card to the column with id ${b.columns.find((c) => c.name === 'In progress')!.id}`);
+    expect(legacy).not.toContain('"In progress"');
   });
 
   it('commentAuthorLabel: You, oIDE, the agent by its live title or the name it had', () => {

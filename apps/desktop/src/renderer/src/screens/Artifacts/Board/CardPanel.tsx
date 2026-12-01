@@ -4,7 +4,7 @@
  * is a board operation, saved at once (text fields when they lose focus or on Enter).
  */
 import { useEffect, useId, useRef, useState } from 'react';
-import { BOARD_LIMITS, blockersOf, cardsBlockedBy, hasAcceptanceCriteriaHeading, resolveRoles, type AgentSummary, type ArtifactMeta, type BoardCard, type BoardOp, type BoardOpResult, type BoardProperty, type BoardValueInput, type KanbanBoard } from '@oide/protocol';
+import { BOARD_LIMITS, blockersOf, cardsBlockedBy, goalForCard, hasAcceptanceCriteriaHeading, resolveRoles, type AgentSummary, type ArtifactMeta, type BoardCard, type BoardOp, type BoardOpResult, type BoardProperty, type BoardValueInput, type KanbanBoard } from '@oide/protocol';
 import { agentStatusMeta, Button, Checkbox, Dialog, Icon, IconButton, Select, StatusDot, cn } from '@oide/ui';
 import { ResizableAside } from '../../../components/ResizableAside';
 import { PANELS } from '../../../lib/panels';
@@ -13,7 +13,7 @@ import { useRouter } from '../../../stores/router';
 import { MarkdownView } from '../Preview';
 import { relativeTime } from '../model';
 import { CriteriaChecklist } from '../../Review/CriteriaChecklist';
-import { approvalText, blockerCandidates, chipStyle, commentAuthorLabel, goalForCard, withAcceptanceCriteria, type CardApproval } from './boardModel';
+import { approvalText, blockerCandidates, chipStyle, commentAuthorLabel, withAcceptanceCriteria, type CardApproval } from './boardModel';
 
 export interface CardPanelProps {
   meta: ArtifactMeta;

@@ -1412,15 +1412,18 @@ export class ArtifactStore {
 
   /**
    * Use up a card's approval (Autopilot starting an agent on it), under the board's lock: true only
-   * when the card holds a valid one (`approved`); a `changed` or missing one is never spent.
+   * when the card holds a valid one (`approved`); a `changed` or missing one is never spent. `seen`
+   * (the `cardContentHash` of the card the caller built its goal from): spent only when the card
+   * still reads that way, so what starts is exactly what the person approved.
    */
-  async consumeBoardApproval(id: string, cardId: string): Promise<boolean> {
+  async consumeBoardApproval(id: string, cardId: string, seen?: string): Promise<boolean> {
     const approvals = this.approvals;
     if (!approvals) return false;
     const used = await this.withLock(id, async () => {
       const { board } = await this.readBoard(id);
       const card = board.cards.find((c) => c.id === cardId);
       if (!card || approvals.stateOf(id, board, card) !== 'approved') return false;
+      if (seen !== undefined && cardContentHash(card) !== seen) return false;
       return approvals.consume(id, cardId);
     });
     if (used) this.onChange?.(id, { change: 'approval' });

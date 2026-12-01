@@ -9,6 +9,7 @@ import {
   type AgentEvent,
   type AgentStatus,
   type AgentSummary,
+  type AutopilotMark,
   type Effort,
   type SubagentInfo,
   type TokenUsage,
@@ -170,6 +171,8 @@ export interface NewSummaryInput {
   workIn?: WorkIn;
   artifactId?: string;
   startedBy?: string;
+  /** Started by Autopilot for a board card (ADR 0039). */
+  autopilot?: AutopilotMark;
   /** A reviewer: the builder agent it reviews (ADR 0034). */
   reviewOf?: string;
   effort?: Effort;
@@ -191,6 +194,7 @@ export function createSummary(input: NewSummaryInput): AgentSummary {
     ...(input.workIn ? { workIn: input.workIn } : {}),
     ...(input.artifactId ? { artifactId: input.artifactId } : {}),
     ...(input.startedBy ? { startedBy: input.startedBy } : {}),
+    ...(input.autopilot ? { autopilot: input.autopilot } : {}),
     ...(input.reviewOf ? { reviewOf: input.reviewOf } : {}),
     ...(input.effort ? { effort: input.effort } : {}),
     activity: [],

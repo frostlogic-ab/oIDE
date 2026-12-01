@@ -125,12 +125,21 @@ nothing in the file counts (SEC-26).
 - **States** (`stateOf`): `approved` (in the queue, a record for that column, same hash), `changed`
   (the title, body or blockers changed since: "Changed since you approved it"), `none`.
   `ArtifactStore.boardApprovalOf(id, cardId)` and `consumeBoardApproval(id, cardId)` (under the
-  board's lock, only an `approved` one, never a `changed` one) are what Autopilot dispatch uses. `artifacts.boardApprovals { id } → { cards: { [cardId]: { at, state } } }`
+  board's lock, only an `approved` one, never a `changed` one, and with `seen` only while the card
+  still hashes to it) are what [Autopilot dispatch](autopilot.md) uses. `artifacts.boardApprovals { id } → { cards: { [cardId]: { at, state } } }`
   lists the queue's cards that have one. Approvals are never shown to agents.
 - **UI**: in the queue column, a **Not approved** (or **Changed since approved**) chip on cards
   without a valid approval; the card panel says "Approved by you · <date>", "Not approved by a
   person" or "Changed since you approved it" with **Approve**. `artifacts.changed` with
   `change: 'approval'` refreshes open boards.
+
+## Autopilot
+
+With Autopilot on for a board (its header's switch, local to this machine), oIDE starts an agent for
+each card a person approved into the queue column, within the plan's limits, links it and moves the
+card to the in-progress column (author `oide`). See [autopilot](autopilot.md) and
+[ADR 0039](../../adr/0039-autopilot-dispatch.md). The queue column shows "Next" on the card that starts
+first.
 
 ## Store and main
 
@@ -169,9 +178,11 @@ nothing in the file counts (SEC-26).
   `boardArtifactContract`: change it only with `board_update`, close a ticket by moving it to the done
   (or won't do) column, never rewrite the file.
 - **Start an agent** (card panel) opens Spawn with the board's project, the board as a context chip
-  and the goal `goalForCard`: the ticket (title, properties, description, the last five comments),
-  then "read the card with board_read". On a board with work roles (`boardHasWorkRoles`: in progress,
-  in review or done set) that is all: main moves the card and comments
+  and the goal `goalForCard` (in `@oide/protocol`, so main builds the same text for
+  [Autopilot](autopilot.md), which passes `approvedOnly`: title and body only, columns by id): the
+  ticket (title, properties, description, the last five comments), then "read the card with
+  board_read". On a board with work roles (`boardHasWorkRoles`: in progress, in review or done set)
+  that is all: main moves the card and comments
   ([Cards follow their agents](#cards-follow-their-agents)), so the agent needs no `board_update` and
   gets no permission prompt for it. A board without them keeps "move it to In progress when you
   start; comment and move it to In review when you submit" (columns found by name, else generic
@@ -230,6 +241,8 @@ relying on the agent:
   followed from where they are; one from a build before this (no record, created before oIDE
   started) is baselined, not replayed: the user may have placed its card since. Without a record, a
   review submitted before oIDE started is never replayed as new (an older agent unarchived later). A record goes when its agent is removed, and at startup when the agent no longer exists.
+- **Autopilot** ([autopilot](autopilot.md)) links its agent and moves the card to in progress itself
+  in one batch; from there the card follows the agent like any other (in review, done).
 - **Telemetry**: `board_card_followed { step, moved }` ([telemetry](telemetry.md)).
 
 ## Acceptance criteria

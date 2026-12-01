@@ -243,6 +243,14 @@ export function LeadHeader({ agent, project, now, warnAt, dangerAt, modeShortcut
               <StartedBy id={agent.startedBy} />
             </span>
           )}
+          {agent.autopilot && (
+            <span className="contents @max-[700px]:hidden">
+              {SEP}
+              <span className="truncate min-w-[3ch]" title={`Started by Autopilot for the card ${agent.autopilot.cardTitle ?? agent.autopilot.cardId}, which you approved`}>
+                Started by Autopilot{agent.autopilot.cardTitle ? ` · ${agent.autopilot.cardTitle}` : ''}
+              </span>
+            </span>
+          )}
           {SEP}
           <ModeMenu current={agent.mode} modes={modes} shortcut={modeShortcut} onSetMode={onSetMode} />
           {/* Antigravity agents (ADR 0030): the CLI and a menu of agy's models (applies from the next turn), at every width. */}

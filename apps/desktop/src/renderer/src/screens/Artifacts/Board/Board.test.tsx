@@ -5,6 +5,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { AgentSummary, applyBoardOps, ArtifactMeta, cardContentHash, defaultBoard, parseBoard, serializeBoard, type BoardOp, type CommandOutput, type KanbanBoard, type OideBridge } from '@oide/protocol';
 import { installFallbackBridge } from '../../../lib/bridge';
 import { useAgents } from '../../../stores/agents';
+import { useAutopilot } from '../../../stores/autopilot';
 import { useRouter } from '../../../stores/router';
 import { BoardViewer } from './BoardViewer';
 
@@ -18,6 +19,9 @@ let refuse: string | null = null;
 /** Main's approvals (ADR 0037), as `artifacts.boardApprovals` returns them. */
 let approvals: Record<string, { at: number; state: 'approved' | 'changed' }>;
 const approveCalls: unknown[] = [];
+/** Main's Autopilot state for this board (ADR 0039), as `autopilot.status` returns it. */
+let autopilot: { enabled: boolean; next?: string; holding?: string; eligible: number; waiting: number; unapproved: number; running: number; startsToday: number };
+const autopilotCalls: unknown[] = [];
 const seenCalls: Array<Record<string, string>> = [];
 
 const meta = () => ArtifactMeta.parse({ id: 'art-b', slug: 'backlog', title: 'Product Backlog', kind: 'board', projectId: 'oide', location: 'repo', version, entry: 'board.json', createdAt: now, updatedAt: now });
@@ -39,6 +43,12 @@ const invoke = vi.fn(async (command: string, input: unknown): Promise<unknown> =
     return { meta: meta(), board, results: out.results, ...(approved.length ? { approved } : {}) };
   }
   if (command === 'artifacts.boardApprovals') return { cards: { ...approvals } };
+  if (command === 'autopilot.status') return { paused: false, boards: [{ boardId: 'art-b', ...autopilot }] };
+  if (command === 'autopilot.setEnabled') {
+    autopilotCalls.push(input);
+    autopilot = { ...autopilot, enabled: (input as { enabled: boolean }).enabled };
+    return { paused: false, boards: [{ boardId: 'art-b', ...autopilot }] };
+  }
   if (command === 'artifacts.boardApprove') {
     approveCalls.push(input);
     const { cardId } = input as { cardId: string };
@@ -71,6 +81,9 @@ beforeEach(() => {
   approveCalls.length = 0;
   seenCalls.length = 0;
   approvals = {};
+  autopilot = { enabled: false, eligible: 0, waiting: 0, unapproved: 0, running: 0, startsToday: 0 };
+  autopilotCalls.length = 0;
+  useAutopilot.setState({ paused: false, boards: {} });
   refuse = null;
   invoke.mockClear();
   useAgents.setState({ byId: {} });
@@ -344,5 +357,33 @@ describe('BoardViewer (ADR 0022)', () => {
     await waitFor(() => expect(calls.at(-1)).toEqual([{ op: 'add_property', name: 'Due', type: 'date' }]));
     await act(async () => undefined);
     expect(within(dialog).getByRole('textbox', { name: 'Name of property Due' })).toBeTruthy();
+  });
+
+  it('Autopilot: the switch in the header, the state line, and "Next" on the card that starts first (ADR 0039)', async () => {
+    const fix = board.cards[0]!;
+    render(<Harness />);
+    const sw = await screen.findByRole('switch', { name: /Autopilot/ });
+    expect(sw.getAttribute('aria-checked')).toBe('false');
+    autopilot = { ...autopilot, next: fix.id, holding: 'no_slot', eligible: 2 };
+    fireEvent.click(sw);
+    await waitFor(() => expect(screen.getByRole('switch', { name: /Autopilot/ }).getAttribute('aria-checked')).toBe('true'));
+    expect(autopilotCalls).toEqual([{ boardId: 'art-b', enabled: true }]);
+    expect(screen.getByText('Next: Fix login · waiting for a free slot')).toBeTruthy();
+    const tile = within(column(/^Approved/)).getByRole('button', { name: 'Fix login' }).closest('li')!;
+    expect(within(tile).getByText('Next')).toBeTruthy();
+    // Other holds and an empty queue read in plain words.
+    act(() => useAutopilot.getState().apply({ paused: false, boards: [{ boardId: 'art-b', ...autopilot, holding: 'usage_ceiling' }] }));
+    expect(screen.getByText('Holding: plan usage above 80%')).toBeTruthy();
+    act(() => useAutopilot.getState().apply({ paused: false, boards: [{ boardId: 'art-b', enabled: true, holding: 'nothing_eligible', eligible: 0, waiting: 3, unapproved: 3, running: 0, startsToday: 0 }] }));
+    expect(screen.getByText('3 cards are not approved by a person')).toBeTruthy();
+    expect(within(column(/^Approved/)).queryByText('Next')).toBeNull();
+  });
+
+  it('Autopilot cannot be switched on for a board without a queue column', async () => {
+    board = { ...board, roles: { ...board.roles, queue: undefined } } as KanbanBoard;
+    delete board.roles!.queue;
+    render(<Harness />);
+    const sw = await screen.findByRole('switch', { name: /Autopilot/ });
+    expect((sw as HTMLButtonElement).disabled).toBe(true);
   });
 });
