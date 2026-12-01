@@ -128,8 +128,8 @@ describe('Review › Checks oIDE ran', () => {
     first.unmount();
     reply = { checks: [], trusted: true, accepted: true, hash: '', exists: false, errors: [] };
     panel(agentWith({ checksRun: undefined }));
-    expect(await screen.findByText(/No checks declared for this project/)).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Add checks in Settings › Projects' }));
+    expect(await screen.findByText('Declare your check commands and oIDE runs them on every submit.')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Declare checks…' }));
     expect(useRouter.getState().route).toMatchObject({ screen: 'settings', params: { section: 'projects' } });
   });
 

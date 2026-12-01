@@ -104,9 +104,26 @@ export interface EmptyStateProps extends Omit<HTMLAttributes<HTMLDivElement>, 't
   title: ReactNode;
   description?: ReactNode;
   action?: ReactNode;
+  /**
+   * `compact`: a left-aligned block for side panels and sections (Review, a card): smaller padding, a
+   * card background, the title at section size. Default: centred, for a whole empty area.
+   */
+  size?: 'default' | 'compact';
 }
 
-export function EmptyState({ icon, title, description, action, className, ...rest }: EmptyStateProps) {
+export function EmptyState({ icon, title, description, action, size = 'default', className, ...rest }: EmptyStateProps) {
+  if (size === 'compact') {
+    return (
+      <div className={cn('flex flex-col items-start gap-1 px-3 py-2.5 rounded-lg bg-card border border-line-2 text-ink-3', className)} {...rest}>
+        <div className="flex items-center gap-1.5 text-[12.5px] font-semibold text-ink-2">
+          {icon && <Icon name={icon} size={14} className="text-ink-3 shrink-0" />}
+          {title}
+        </div>
+        {description && <div className="text-[12.5px] leading-[1.45]">{description}</div>}
+        {action && <div className="mt-1">{action}</div>}
+      </div>
+    );
+  }
   return (
     <div className={cn('flex flex-col items-center justify-center text-center gap-2 px-6 py-10 text-ink-3', className)} {...rest}>
       {icon && (

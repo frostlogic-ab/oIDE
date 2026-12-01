@@ -258,7 +258,7 @@ Model, operations and agent tools: [kanban-boards.md](kanban-boards.md). Code: `
   card changed meanwhile is moved but not approved), **Blocked by** (one row per blocker: its title as a link that opens
   it, its column chip and "Stop waiting for <title>"; a search box "Add a blocker: search cards by
   title…" lists the cards it may wait for, never itself, one it waits for already or one that waits
-  for it; "Waits for no other card" when empty; hidden at 20) and a read-only **Blocks** list,
+  for it; "Pick cards this one waits for." when empty; hidden at 20) and a read-only **Blocks** list,
   **Agents** (each
   linked agent with its status and a link to Focus; one no longer on the Wall can be removed),
   **Start an agent** (Spawn with the ticket, see [kanban-boards.md](kanban-boards.md)),

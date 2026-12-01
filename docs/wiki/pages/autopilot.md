@@ -97,11 +97,21 @@ No MCP tool, extension API or file reaches these ([security](security.md#autopil
 
 ## UI
 
-- **Board header** (`Board/AutopilotBar.tsx`): an Autopilot switch (disabled without a project or a
-  queue column) and a state line (`autopilotLine`): "Next: <card> · waiting for a free slot", "Next:
-  <card> · starting", "Holding: plan usage above 80%", "3 cards are not approved by a person",
-  "Paused".
-- **Queue column**: a "Next" chip on the card that starts first (`BoardView`, `nextCardId`).
+- **Board header** (`Board/AutopilotBar.tsx`): an Autopilot switch and a state line (`autopilotLine`):
+  "Next: <card> · waiting for a free slot", "Next: <card> · starting", "Holding: plan usage above
+  80%", "Paused". When the switch can't go on (`autopilotBlocker`) it stays focusable
+  (`aria-disabled`) and says why in a tooltip on hover and focus, with the fix next to it: "Autopilot
+  works only in trusted projects." + **Trust this project…** (Settings › Projects; also shown while
+  Autopilot is on but holds on `untrusted`), "Set a Queue column in Columns and properties." + **Set
+  a Queue column…** (opens the board's Columns and properties), or "Open this board's project…" /
+  "Autopilot needs a board of a project…" / "This board can't be read…" (no action).
+- **Nothing eligible** (`nothingEligibleText`): the line names the reason with a count, from the
+  status counts `unapproved`, `blocked` (approved, waiting for a blocker) and `busy` (approved,
+  unblocked, a live agent already): "2 cards are not approved by a person", "1 card waits for its
+  blockers", "3 cards have an agent already", several at once as "Nothing to start: 1 not approved ·
+  2 blocked · 1 has an agent", an empty queue as "Nothing to start: approve cards into <Queue>".
+- **Queue column**: a "Next" chip on the card that starts first (`BoardView`, `nextCardId`); empty,
+  it says "Move a card here to approve it for an agent."
 - **Status bar** (`StatusBar.tsx` › `AutopilotStatus`): "Autopilot · 2 running · 4 waiting" (Autopilot
   agents working; eligible cards) with Pause / Resume, only while a board has it on.
 - **Wall tile**: a "Started by Autopilot" badge; **Focus header**: "Started by Autopilot · <card title>".
