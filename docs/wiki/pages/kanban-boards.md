@@ -80,7 +80,8 @@ like Shipped, Done, Complete, Closed, Won't do or Cancelled as done (also when r
 `done` is not, so setting only a queue blocks nothing; `done: []` means no column is done), so
 blockers on older boards still clear; Board settings shows those columns as Done. Set in **Columns and properties › Columns** (a role select per column: No role, Queue, In
 progress, In review, Done; giving a role to a column takes it from the column that had it).
-`goalForCard` uses the roles for its "move the card to …" lines.
+Main uses them to move cards after their agents ([Cards follow their agents](#cards-follow-their-agents));
+on a board without work roles `goalForCard` still asks the agent to move the card ("move the card to …").
 
 ## Blocked by
 
@@ -183,15 +184,70 @@ first.
 - **Start an agent** (card panel) opens Spawn with the board's project, the board as a context chip
   and the goal `goalForCard` (in `@oide/protocol`, so main builds the same text for
   [Autopilot](autopilot.md), which passes `approvedOnly`: title and body only, columns by id): the
-  ticket (title, properties, description, the last five comments),
-  then "read the card with board_read; move it to In progress when you start; comment and move it to
-  In review when you submit" (the in progress and in review roles, else columns found by name, else
-  generic wording). After the spawn, the
-  new agents are linked to the card (`link_agent`; a failure is a warning toast).
+  ticket (title, properties, description, the last five comments), then "read the card with
+  board_read". On a board with work roles (`boardHasWorkRoles`: in progress, in review or done set)
+  that is all: main moves the card and comments
+  ([Cards follow their agents](#cards-follow-their-agents)), so the agent needs no `board_update` and
+  gets no permission prompt for it. A board without them keeps "move it to In progress when you
+  start; comment and move it to In review when you submit" (columns found by name, else generic
+  wording). After the spawn, the new agents are linked to the card (`link_agent`; a failure is a
+  warning toast).
 - **Agents start agents for tickets** ([ADR 0027](../../adr/0027-agents-start-agents.md)): when the user
   asks, a board's artifact agent calls `agents_start { goal, card: { boardId, cardId } }`; main checks
   the card is on its own board, starts an ordinary worktree agent of the project and links it to the
   card (author `agent:<id>`). Rules: [agent-supervisor](agent-supervisor.md#agents-started-by-agents).
+
+## Cards follow their agents
+
+`BoardFollowService` (`apps/desktop/src/main/services/board-follow.ts`, created in `services/core.ts`)
+moves a card linked to an agent (`card.agents`) as the agent works, so the board is true without
+relying on the agent:
+
+| Agent | Card |
+| --- | --- |
+| starts working for the first time (running, asking, …) | to the in-progress column |
+| reaches `ready-for-review` (each new `submit_for_review`) | to the in-review column, with a comment "Ready for review. The agent's summary:" and the start of its review summary (500 characters at most) |
+| is archived with reason `merged` (Merge in oIDE, or its PR merged on the forge) | to the first done column, with a comment "Merged (pull request #N)" or "Merged (<short commit>)" |
+| is archived as `discarded`, or removed | no move; a comment "The agent was discarded" |
+| ends in `error` | nothing (the Wall already calls the user) |
+
+- **Columns**: `followTargets`. In progress and in review from the roles, else the name patterns of
+  `resolveRoles`. The done column for a merge: among `roles.done` (board order) the first named like
+  Shipped, Done, Merged or Released, else the first; without `roles.done`, the first column named
+  like that. `roles.done: []` means a merge moves nothing. A board where none of the three resolves
+  is left alone; a step whose column is missing does nothing (no comment either).
+- **Never backwards** (in progress < in review < done; every done column counts as done): a second
+  agent starting on a card in review leaves it there; with parallel attempts the card is in review
+  when the first is ready and done when one merges. A card the user moved by hand stays until the
+  next transition. The comment still goes when the move does not; a card with 200 comments still moves.
+- **Author `oide`** (`BOARD_OIDE_AUTHOR`, name `oIDE`): one batch per step through
+  `ArtifactStore.updateBoardFrom`, which decides the batch from the board as it is under the
+  artifact's lock (a card the user dragged a moment before is never pulled back), so each step is one
+  version with a readable note. The card panel, the version history and `board_read` show the author
+  as **oIDE**; the user can delete such comments; agents cannot (not theirs).
+  The review comment is plain text cut from the agent's own summary, shown as text, never HTML
+  (SEC-26), and framed as a quote after a fixed oIDE line: the comment is signed oIDE, so an agent
+  reading the card later (`board_read`, the goal's latest comments) must not take the agent's words
+  for oIDE's.
+- **Finding the card**: an in-memory index agent id → `{ boardId, cardId }` built from every board
+  at startup (before agents are restored) and refreshed on `artifacts.changed` for a board (a rescan
+  rebuilds it all, built aside and swapped in at the end so no event meets a half-built index). Boards of projects no longer in oIDE are skipped. Spawn links the card after the
+  agent started, so an agent newly found on a card is caught up on where it is.
+- **Visibility**: the rules of `mcpArtifacts` (`requireVisible`): only boards of the agent's own
+  project (or project-less ones), never a repo board of an untrusted project. Moving a card runs no
+  code, so every project is followed.
+- **Once each**: what main did per agent (its project, `started`, the `submittedAt` of the last
+  review it followed, `merged`, `discarded`) is decided in memory at once and written to `ui_state`
+  (`boardfollow:<agent id>`) once the step is applied (only what that step did), so a restart repeats
+  nothing; a start or review lost to a crash is done again when the live agent is followed next (a
+  merge or discard lost to a crash is not: the agent is archived or gone). At quit, queued steps
+  finish before the database closes (up to 5 s). After agents are restored, the linked ones are
+  followed from where they are; one from a build before this (no record, created before oIDE
+  started) is baselined, not replayed: the user may have placed its card since. Without a record, a
+  review submitted before oIDE started is never replayed as new (an older agent unarchived later). A record goes when its agent is removed, and at startup when the agent no longer exists.
+- **Autopilot** ([autopilot](autopilot.md)) links its agent and moves the card to in progress itself
+  in one batch; from there the card follows the agent like any other (in review, done).
+- **Telemetry**: `board_card_followed { step, moved }` ([telemetry](telemetry.md)).
 
 ## Acceptance criteria
 
