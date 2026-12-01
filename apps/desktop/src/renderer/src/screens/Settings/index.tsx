@@ -11,9 +11,9 @@ import { useProjects } from '../../stores/projects';
 import { useRouter } from '../../stores/router';
 import { useSettings } from '../../stores/settings';
 import { AgentsSection } from './AgentsSection';
+import { AntigravitySection } from './AntigravitySection';
 import { ClaudeCodeSection } from './ClaudeCodeSection';
 import { DiagnosticsSection } from './DiagnosticsSection';
-import { ModelsSection } from './ModelsSection';
 import { KeysSection } from './KeysSection';
 import { AppearanceSection, ArtifactsSection, PrivacySection, ProjectsSection } from './OtherSections';
 import { PermissionsSection } from './PermissionsSection';
@@ -23,30 +23,44 @@ import { ExtensionSettingsSection } from '../../extensions/ExtensionSettingsSect
 import { ResizableAside } from '../../components/ResizableAside';
 import { PANELS } from '../../lib/panels';
 
-export type SectionId = 'cli' | 'models' | 'agents' | 'tech' | 'perms' | 'projects' | 'artifacts' | 'ext' | 'keys' | 'look' | 'privacy' | 'updates' | 'diag';
+export type SectionId = 'cli' | 'models' | 'antigravity' | 'agents' | 'tech' | 'perms' | 'projects' | 'artifacts' | 'ext' | 'keys' | 'look' | 'privacy' | 'updates' | 'diag';
 export interface LoadError {
   projectId?: string;
   file: string;
   message: string;
 }
 
-/** Sections in design order, with the words their rows contain (for Search settings). */
-export const SECTIONS: Array<{ id: SectionId; label: string; keywords: string }> = [
-  { id: 'cli', label: 'Claude Code', keywords: 'cli path version account accounts subscription sign in plan default mode bypass permissions extra flags' },
-  { id: 'models', label: 'Models', keywords: 'default focus presets cheap balanced quality effort opus sonnet haiku fable versions latest pinned your models custom local bedrock vertex api key endpoint test connection' },
-  { id: 'agents', label: 'Agents', keywords: 'max running queue worktree location clean up context amber compact notifications fetch remotes' },
-  { id: 'tech', label: 'Techniques', keywords: 'techniques prompt adversarial review docs tests quality gates system prompt first message' },
-  { id: 'perms', label: 'Permissions', keywords: 'permissions edit files shell commands network allowed denied rules' },
-  { id: 'projects', label: 'Projects', keywords: 'projects trust trusted .oide folder' },
-  { id: 'artifacts', label: 'Artifacts & claude.ai', keywords: 'artifacts claude.ai import sync designs docs whiteboards' },
-  { id: 'ext', label: 'Extensions', keywords: 'extensions extension settings secret token keychain browser preview default url marketplace index url' },
-  { id: 'keys', label: 'Keyboard shortcuts', keywords: 'keyboard shortcuts keys bindings' },
-  { id: 'look', label: 'Appearance', keywords: 'appearance accent colour color theme sidebar width resize' },
-  { id: 'privacy', label: 'Privacy', keywords: 'privacy telemetry analytics usage statistics crash error reports send share npm registry package versions dependencies' },
-  { id: 'updates', label: 'Updates', keywords: 'updates version upgrade channel stable beta check now release download install' },
-  { id: 'diag', label: 'Diagnostics', keywords: 'diagnostics logs log folder git version gh node keychain database mcp port report troubleshooting' },
-];
+/**
+ * Nav groups (ADR 0030): each agent CLI has its own section under "Agent CLIs" (Claude Code, Antigravity,
+ * later Codex and Cursor); what applies to every agent sits under "Work"; the app itself under "App".
+ */
+export const SECTION_GROUPS = [
+  { id: 'clis', label: 'Agent CLIs' },
+  { id: 'work', label: 'Work' },
+  { id: 'app', label: 'App' },
+] as const;
+export type SectionGroup = (typeof SECTION_GROUPS)[number]['id'];
 
+/**
+ * Sections in nav order, with the words their rows contain (for Search settings). A section with a
+ * `parent` is a tab of that section: the nav shows the parent (search results show the tab too).
+ */
+export const SECTIONS: Array<{ id: SectionId; label: string; keywords: string; group: SectionGroup; parent?: SectionId }> = [
+  { id: 'cli', label: 'Claude Code', group: 'clis', keywords: 'claude cli path version account accounts subscription sign in plan default mode bypass permissions extra flags' },
+  { id: 'models', label: 'Claude Code › Models', group: 'clis', parent: 'cli', keywords: 'models default focus presets cheap balanced quality effort opus sonnet haiku fable versions latest pinned your models custom local bedrock vertex api key endpoint test connection' },
+  { id: 'antigravity', label: 'Antigravity', group: 'clis', keywords: 'antigravity agy google gemini cli path version sign in subscription plan default model thinking level mode bypass permissions extra flags acp' },
+  { id: 'agents', label: 'Agents', group: 'work', keywords: 'max running queue worktree location clean up context amber compact notifications fetch remotes default agent cli' },
+  { id: 'tech', label: 'Techniques', group: 'work', keywords: 'techniques prompt adversarial review docs tests quality gates system prompt first message' },
+  { id: 'perms', label: 'Permissions', group: 'work', keywords: 'permissions edit files shell commands network allowed denied rules' },
+  { id: 'projects', label: 'Projects', group: 'work', keywords: 'projects trust trusted .oide folder' },
+  { id: 'artifacts', label: 'Artifacts & claude.ai', group: 'work', keywords: 'artifacts claude.ai import sync designs docs whiteboards' },
+  { id: 'ext', label: 'Extensions', group: 'app', keywords: 'extensions extension settings secret token keychain browser preview default url marketplace index url' },
+  { id: 'keys', label: 'Keyboard shortcuts', group: 'app', keywords: 'keyboard shortcuts keys bindings' },
+  { id: 'look', label: 'Appearance', group: 'app', keywords: 'appearance accent colour color theme sidebar width resize' },
+  { id: 'privacy', label: 'Privacy', group: 'app', keywords: 'privacy telemetry analytics usage statistics crash error reports send share npm registry package versions dependencies' },
+  { id: 'updates', label: 'Updates', group: 'app', keywords: 'updates version upgrade channel stable beta check now release download install' },
+  { id: 'diag', label: 'Diagnostics', group: 'app', keywords: 'diagnostics logs log folder git version gh node keychain database mcp port report troubleshooting' },
+];
 const isSection = (s: string | undefined): s is SectionId => SECTIONS.some((x) => x.id === s);
 
 export default function SettingsScreen() {
@@ -70,11 +84,14 @@ export default function SettingsScreen() {
     if (!settings) void useSettings.getState().load().catch(() => undefined);
   }, [settings]);
 
+  // Without a query the nav lists top-level sections; a search also finds tabs (Claude Code › Models).
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return SECTIONS;
+    if (!q) return SECTIONS.filter((s) => !s.parent);
     return SECTIONS.filter((s) => `${s.label} ${s.keywords}`.toLowerCase().includes(q));
   }, [query]);
+  const current = SECTIONS.find((s) => s.id === section);
+  const isCurrent = (id: SectionId) => id === section || (!query.trim() && current?.parent === id);
 
   return (
     <div className="flex-1 min-w-0 flex min-h-0">
@@ -94,20 +111,28 @@ export default function SettingsScreen() {
           className="h-[34px] px-2.5 mb-2.5 rounded-md border border-line-3 bg-card text-ink text-[13px] outline-none focus:border-accent placeholder:text-ink-3"
         />
         <nav aria-label="Settings" className="flex flex-col gap-0.5">
-          {visible.map((s) => (
-            <button
-              key={s.id}
-              type="button"
-              aria-current={s.id === section ? 'page' : undefined}
-              onClick={() => go(s.id)}
-              className={cn(
-                'h-8 px-2.5 border-0 rounded-[7px] text-left text-[13px]',
-                s.id === section ? 'bg-selected text-ink' : 'bg-transparent text-ink-2 hover:bg-raised',
-              )}
-            >
-              {s.label}
-            </button>
-          ))}
+          {SECTION_GROUPS.map((g) => {
+            const items = visible.filter((s) => s.group === g.id);
+            if (!items.length) return null;
+            return (
+              <div key={g.id} role="group" aria-labelledby={`sset-group-${g.id}`} className="flex flex-col gap-0.5 mb-2">
+                <span id={`sset-group-${g.id}`} className="px-2.5 pt-1 pb-0.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-3">
+                  {g.label}
+                </span>
+                {items.map((s) => (
+                  <button
+                    key={s.id}
+                    type="button"
+                    aria-current={isCurrent(s.id) ? 'page' : undefined}
+                    onClick={() => go(s.id)}
+                    className={cn('h-8 px-2.5 border-0 rounded-[7px] text-left text-[13px]', isCurrent(s.id) ? 'bg-selected text-ink' : 'bg-transparent text-ink-2 hover:bg-raised')}
+                  >
+                    {s.label}
+                  </button>
+                ))}
+              </div>
+            );
+          })}
           {visible.length === 0 && <span className="px-2.5 py-2 text-[12.5px] text-ink-3">No settings match "{query}".</span>}
         </nav>
         <div className="flex-1" />
@@ -123,10 +148,10 @@ export default function SettingsScreen() {
             <div className="flex items-center gap-2 text-ink-3 text-[12.5px] py-10">
               <Spinner /> Loading settings…
             </div>
-          ) : section === 'cli' ? (
-            <ClaudeCodeSection settings={settings} goModels={() => go('models')} />
-          ) : section === 'models' ? (
-            <ModelsSection settings={settings} builtIns={builtIns?.presets ?? null} />
+          ) : section === 'cli' || section === 'models' ? (
+            <ClaudeCodeSection settings={settings} tab={section} onTab={(t) => go(t)} builtIns={builtIns?.presets ?? null} />
+          ) : section === 'antigravity' ? (
+            <AntigravitySection settings={settings} />
           ) : section === 'agents' ? (
             <AgentsSection settings={settings} />
           ) : section === 'tech' ? (

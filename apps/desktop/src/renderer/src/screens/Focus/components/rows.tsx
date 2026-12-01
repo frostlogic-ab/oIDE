@@ -226,7 +226,7 @@ function ToolLineView({ line, first, ctx }: { line: ToolLine; first: boolean; ct
           <span className={`shrink-0 max-w-[45%] truncate text-[11px] ${meta.tone === 'bad' ? 'text-bad' : 'text-ink-3'}`}>{meta.text}</span>
         ) : null}
       </button>
-      {diff && diff.length > 0 && <DiffBlock lines={diff} all={allDiff} onToggle={toggleDiff} preview={call.name === 'Write' ? 6 : DIFF_PREVIEW} />}
+      {diff && diff.length > 0 && <DiffBlock lines={diff} all={allDiff} onToggle={toggleDiff} preview={call.name === 'Write' || call.name === 'write_file' ? 6 : DIFF_PREVIEW} />}
       {open && canExpand && (
         <pre className="m-0 max-h-[240px] overflow-auto px-3 py-2 border-t border-line bg-chrome font-mono text-[11.5px] leading-[1.6] text-ink-3 whitespace-pre-wrap break-words">
           {output.length > 20_000 ? `${output.slice(0, 20_000)}\n… ${output.length - 20_000} more characters` : output}

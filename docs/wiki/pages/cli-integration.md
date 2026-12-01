@@ -9,6 +9,9 @@ against them. Source for the flags: [raw/claude-cli-help-2.1.325.txt](../raw/cla
 Related: [agent-supervisor](agent-supervisor.md), [subagents](subagents.md), [mcp-server](mcp-server.md),
 [open-questions](open-questions.md), [testing](testing.md).
 
+This page is the Claude Code CLI. Antigravity's `agy`, driven over the Agent Client Protocol behind the
+same `AgentDriver` seam, is on [antigravity](antigravity.md) ([ADR 0030](../../adr/0030-agent-cli-providers-and-antigravity-over-acp.md)).
+
 ## Launch line (what `buildLaunch` produces)
 
 ```

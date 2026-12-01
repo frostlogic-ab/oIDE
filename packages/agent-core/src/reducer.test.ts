@@ -57,6 +57,8 @@ describe('AgentReducer', () => {
     expect(s.activity).toEqual(['Run npm test', 'Edit /w/src/x.ts', 'Writing…']);
     expect(describeToolUse('Read', { file_path: 'C:\\w\\src\\a.ts' }, 'C:\\w')).toBe('Read src/a.ts');
     expect(describeToolUse('mcp__github__create_pr', {})).toBe('github: create_pr');
+    // Antigravity (agy 1.5.20): its subagent tool by role.
+    expect(describeToolUse('invoke_subagent', { Prompt: 'Audit', Role: 'Store Auditor', TypeName: 'research' })).toBe('Delegate: Store Auditor');
   });
 
   it('todos from TodoWrite input and plan text from ExitPlanMode', () => {

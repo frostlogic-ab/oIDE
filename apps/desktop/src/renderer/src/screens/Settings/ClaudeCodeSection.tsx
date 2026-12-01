@@ -1,14 +1,15 @@
 import { useEffect, useState } from 'react';
-import { TESTED_CLI_RANGE, type PermissionMode, type Settings } from '@oide/protocol';
-import { cn } from '@oide/ui';
+import { TESTED_CLI_RANGE, type FocusPreset, type PermissionMode, type Settings } from '@oide/protocol';
+import { Tabs, cn, tabPanelProps } from '@oide/ui';
 import { ipcErrorMessage, oide } from '../../lib/bridge';
 import { cliHealth, useCli } from '../../stores/cli';
 import { useTerminals } from '../../stores/terminals';
 import { toast } from '../../stores/ui';
 import { AccountsList } from './AccountsList';
+import { ModelsSection } from './ModelsSection';
 import { H1, Rd, Row, Sec, describedBy, inp, inpSm, outlineBtn, savePatch } from './ui';
 
-const MODE_OPTIONS: Array<{ value: PermissionMode; label: string }> = [
+export const MODE_OPTIONS: Array<{ value: PermissionMode; label: string }> = [
   { value: 'auto', label: 'Auto: approves safe actions, pauses on risky ones' },
   { value: 'default', label: 'Manual: asks before every edit' },
   { value: 'acceptEdits', label: 'Edit automatically' },
@@ -16,7 +17,36 @@ const MODE_OPTIONS: Array<{ value: PermissionMode; label: string }> = [
   { value: 'bypassPermissions', label: 'Bypass permissions' },
 ];
 
-export function ClaudeCodeSection({ settings, goModels }: { settings: Settings; goModels: () => void }) {
+export type ClaudeTab = 'cli' | 'models';
+
+/**
+ * Settings › Agent CLIs › Claude Code: two tabs, "CLI & accounts" (route section `cli`) and "Models"
+ * (route section `models`, the focus presets and your models, which only Claude Code agents use).
+ */
+export function ClaudeCodeSection({ settings, tab, onTab, builtIns }: { settings: Settings; tab: ClaudeTab; onTab: (t: ClaudeTab) => void; builtIns: FocusPreset[] | null }) {
+  return (
+    <>
+      <H1>Claude Code</H1>
+      <Rd>oIDE runs your installed Claude Code CLI for every Claude Code agent. It uses your own sign-in and plan.</Rd>
+      <Tabs
+        label="Claude Code settings"
+        idPrefix="claude-settings"
+        className="mt-4 border-b border-line"
+        tabs={[
+          { id: 'cli', label: 'CLI & accounts' },
+          { id: 'models', label: 'Models' },
+        ]}
+        value={tab}
+        onChange={onTab}
+      />
+      <div {...tabPanelProps('claude-settings', tab)} className="outline-none flex flex-col">
+        {tab === 'models' ? <ModelsSection settings={settings} builtIns={builtIns} embedded /> : <ClaudeCliTab settings={settings} goModels={() => onTab('models')} />}
+      </div>
+    </>
+  );
+}
+
+function ClaudeCliTab({ settings, goModels }: { settings: Settings; goModels: () => void }) {
   const info = useCli((s) => s.info);
   const detected = useCli((s) => s.detected);
   const health = cliHealth(info, detected);
@@ -56,9 +86,6 @@ export function ClaudeCodeSection({ settings, goModels }: { settings: Settings; 
 
   return (
     <>
-      <H1>Claude Code</H1>
-      <Rd>oIDE runs your installed Claude Code CLI for every agent. It uses your own sign-in and plan.</Rd>
-
       <div
         role="status"
         className={cn(
@@ -100,14 +127,14 @@ export function ClaudeCodeSection({ settings, goModels }: { settings: Settings; 
 
       <Sec>CLI</Sec>
       <Row title="CLI path" desc="Leave empty to find claude on your shell's PATH or where its installer puts it.">
-        {({ titleId, descId }) => <CliPathInput value={settings.claude.cliPath ?? ''} labelledBy={titleId} describedById={descId} />}
+        {({ titleId, descId }) => <CliPathInput section="claude" value={settings.claude.cliPath ?? ''} labelledBy={titleId} describedById={descId} />}
       </Row>
 
       <Sec>Defaults for new agents</Sec>
-      <Row title="Models" desc="Focus presets and the default focus live in their own section.">
+      <Row title="Models" desc="Focus presets and the default focus live in the Models tab.">
         {() => (
           <button type="button" onClick={goModels} className={cn(outlineBtn, 'h-8 rounded-md')}>
-            Open Models settings
+            Open Models
           </button>
         )}
       </Row>
@@ -158,25 +185,26 @@ export function ClaudeCodeSection({ settings, goModels }: { settings: Settings; 
         )}
       </Row>
       <Row title="Extra CLI flags" desc="Added to every session.">
-        {({ titleId, descId }) => <ExtraFlagsInput value={settings.claude.extraFlags} labelledBy={titleId} describedById={descId} />}
+        {({ titleId, descId }) => <ExtraFlagsInput section="claude" value={settings.claude.extraFlags} labelledBy={titleId} describedById={descId} />}
       </Row>
     </>
   );
 }
 
-function CliPathInput({ value, labelledBy, describedById }: { value: string; labelledBy: string; describedById?: string }) {
+/** The CLI path of an agent CLI (`claude.cliPath` or `antigravity.cliPath`). */
+export function CliPathInput({ section, value, labelledBy, describedById }: { section: 'claude' | 'antigravity'; value: string; labelledBy: string; describedById?: string }) {
   const [draft, setDraft] = useState(value);
   useEffect(() => setDraft(value), [value]);
   const commit = () => {
     const v = draft.trim();
     if (v === value) return;
-    void savePatch({ claude: { cliPath: v ? v : null } });
+    void savePatch({ [section]: { cliPath: v ? v : null } });
   };
   // SEC-29: a typed path asks for a native confirmation in main; one chosen here does not.
   const browse = async () => {
     try {
-      const p = await oide.invoke('dialog.pickCli', undefined);
-      if (p) void savePatch({ claude: { cliPath: p } });
+      const p = await oide.invoke('dialog.pickCli', section === 'claude' ? undefined : { provider: section });
+      if (p) void savePatch({ [section]: { cliPath: p } });
     } catch (err) {
       toast(`Could not open the file picker: ${ipcErrorMessage(err)}`, 'error');
     }
@@ -201,12 +229,13 @@ function CliPathInput({ value, labelledBy, describedById }: { value: string; lab
   );
 }
 
-function ExtraFlagsInput({ value, labelledBy, describedById }: { value: string; labelledBy: string; describedById?: string }) {
+/** Extra flags of an agent CLI (`claude.extraFlags` or `antigravity.extraFlags`). */
+export function ExtraFlagsInput({ section, value, labelledBy, describedById, placeholder = '--verbose' }: { section: 'claude' | 'antigravity'; value: string; labelledBy: string; describedById?: string; placeholder?: string }) {
   const [draft, setDraft] = useState(value);
   useEffect(() => setDraft(value), [value]);
   const commit = () => {
     if (draft.trim() === value) return;
-    void savePatch({ claude: { extraFlags: draft.trim() } });
+    void savePatch({ [section]: { extraFlags: draft.trim() } });
   };
   return (
     <input
@@ -214,7 +243,7 @@ function ExtraFlagsInput({ value, labelledBy, describedById }: { value: string; 
       aria-labelledby={labelledBy}
       aria-describedby={describedById}
       className={cn(inpSm, 'w-[282px]')}
-      placeholder="--verbose"
+      placeholder={placeholder}
       value={draft}
       onChange={(e) => setDraft(e.target.value)}
       onBlur={commit}

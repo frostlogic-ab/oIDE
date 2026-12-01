@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
-import { AGENT_START_LIMITS, type Settings } from '@oide/protocol';
+import { AGENT_PROVIDER_LABELS, AGENT_START_LIMITS, type AgentProvider, type Settings } from '@oide/protocol';
 import { cn } from '@oide/ui';
-import { H1, Rd, Row, Sec, describedBy, inp, inpInvalid, savePatch } from './ui';
+import { useAgy } from '../../stores/agy';
+import { H1, Pills, Rd, Row, Sec, describedBy, inp, inpInvalid, savePatch } from './ui';
 
 /**
  * A number field that saves on every valid change and shows why an invalid value is not saved.
@@ -68,15 +69,25 @@ export function AgentsSection({ settings }: { settings: Settings }) {
   const a = settings.agents;
   const warnPct = Math.round(a.contextWarnAt * 100);
   const compactPct = Math.round(a.contextSuggestCompactAt * 100);
+  const agyFound = useAgy((s) => Boolean(s.info?.found));
+  const providers: Array<{ value: AgentProvider; label: string }> = [
+    { value: 'claude', label: AGENT_PROVIDER_LABELS.claude },
+    { value: 'antigravity', label: agyFound ? AGENT_PROVIDER_LABELS.antigravity : `${AGENT_PROVIDER_LABELS.antigravity} (not found)` },
+  ];
 
   return (
     <>
       <H1>Agents</H1>
       <Rd>How oIDE runs many sessions at once.</Rd>
       <Sec>Running</Sec>
+      <Row title="Agent CLI for new agents" desc="Which CLI Spawn picks first. You can still choose another one for each agent. Claude Code is used when the chosen CLI is not found.">
+        {() => (
+          <Pills label="Agent CLI for new agents" options={providers} value={settings.spawn.defaultProvider} onChange={(v) => void savePatch({ spawn: { defaultProvider: v } })} />
+        )}
+      </Row>
       <NumberSetting
         title="Max agents running at once"
-        desc="Per Claude Code account: each account runs up to this many. Extra agents wait in a queue on the wall."
+        desc="Per CLI account: each Claude Code account, and your Antigravity sign-in, runs up to this many. Extra agents wait in a queue on the wall."
         value={a.maxRunning}
         min={1}
         max={32}

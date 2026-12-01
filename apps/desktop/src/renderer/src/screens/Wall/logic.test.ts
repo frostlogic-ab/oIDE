@@ -59,6 +59,12 @@ describe('permissionView', () => {
     const v = permissionView({ requestId: 'r', agentId: 'a', toolName: 'Edit', input: { file_path: 'src/a.ts' }, summary: 'Edit src/a.ts', createdAt: 0 }, []);
     expect(v).toEqual({ subagent: undefined, verb: 'wants to edit:', target: 'src/a.ts', note: undefined });
   });
+  it('shows an Antigravity command or file, not the tool name (agy 1.5.20 inputs)', () => {
+    const run = permissionView({ requestId: 'r', agentId: 'a', toolName: 'run_command', input: { CommandLine: 'git push origin main', toolSummary: 'Push' }, summary: 'Run git push origin main', createdAt: 0 }, []);
+    expect(run).toMatchObject({ verb: 'wants to run:', target: 'git push origin main' });
+    const edit = permissionView({ requestId: 'r', agentId: 'a', toolName: 'edit_file', input: { Path: '/wt/a.ts', Target: 'a', Replacement: 'b' }, summary: 'Edit a.ts', createdAt: 0 }, []);
+    expect(edit).toMatchObject({ verb: 'wants to edit:', target: '/wt/a.ts' });
+  });
   it('an agent start is not allowed from the tile: it sends the user to the whole goal (ADR 0027)', () => {
     const req = { requestId: 'r', agentId: 'a', toolName: 'mcp__oide__agents_start', input: { title: 'Fix login', goal: 'rm -rf it all', mode: 'auto' }, summary: 'Start an agent: Fix login', createdAt: 0 };
     expect(permissionView(req, [])).toEqual({ subagent: undefined, verb: 'wants to start a new agent:', target: 'Start an agent: Fix login', note: 'Open the agent to read the whole goal, then allow or deny it there.' });

@@ -98,6 +98,39 @@ index entry with its real sha512, served through `Platform.fetch`.
   Repos live in fixed folders listed in `OIDE_E2E_OPEN_PATHS` (SEC-08 stand-in), and `OIDE_E2E_CONFIRM=accept`
   answers the extra-flags confirmation (SEC-07).
 
+## agy fixtures (`tools/agy-fixtures`)
+
+Antigravity agents ([antigravity](antigravity.md)) are tested only against **real** `agy` recordings, never invented
+scenarios:
+
+- `record.mjs` records sessions with the user's own signed-in agy (by hand, it uses their quota) into
+  `fixtures/real-<scenario>.jsonl` (`{dir: out \| in \| mcp, msg}`), scrubbed: the scratch repo path, home folder,
+  MCP URL and secret become `<CWD>`, `<CWD_FWD>`, `<CWD_URL>`, `<HOME>`, `<MCP_URL>`, `<MCP_SECRET>`; it fails if
+  the user name is left. Also `version.txt` and `models.txt`. Recorded on agy 1.5.20: `basic`, `tools`, `deny`,
+  `bypass`, `mcp`, `cancel`, `modes`, `badmodel`, `resume`, `system-prompt`, `compact`, and `quota` (agy's
+  "⚠ Individual quota reached … Resets in …" notice, recorded while the quota was used up). `AGY_MODEL=<slug>`
+  picks the model; `subagent` and `search` are scenarios for when quota is left. `load-subagents` is
+  `session/load` of a session an oIDE agent ran (`--scrub <raw> <name>`): three `invoke_subagent` calls and the
+  notices. `wake` is assembled by `record.mjs --assemble-wake` from `quota` and `load-subagents` in the order oIDE
+  received that agent's turn live (the notices agy sent after the prompt's response, with no prompt open); nothing
+  in it is written by hand, but the position of the prompt's response comes from oIDE's stored events, not a raw
+  capture. Provisional: replace it with a raw recording of a live wake once quota allows. Not yet covered by a
+  recording, so not tested: a Stop during a woken turn (the 2 s quiet window), a permission request that opens a
+  woken turn, and a late prompt callback (`promptSeq`).
+- `bin/agy-replay.mjs` (`.cmd` shim) stands in for agy: `--version`, `models`, `acp`. It replays one recording,
+  driven by the client: recorded client requests are awaited by method (ids mapped), agent messages are sent as
+  recorded, permission requests wait for the client's answer, and recorded oIDE MCP tool calls are made for real
+  against the server from `session/new`. A client that skips a recorded request (no `set_mode` when the mode is
+  already right) makes it jump ahead; an unrecorded request gets `{}`. Pick the recording with
+  `--replay-fixture <name>` (through Settings › Antigravity › Extra flags, as the agent env is allow-listed) and log
+  the client's lines with `--replay-log <file>`.
+- Used by `packages/agent-core/src/acp/*.test.ts`, `supervisor-antigravity.test.ts`,
+  `test/integration/antigravity.test.ts` (`startHarness({ agy: true })`; otherwise the harness points `agyPathOverride`
+  at a missing path, never the machine's own agy) and `apps/desktop/e2e/antigravity.spec.ts` (`OIDE_AGY_PATH`; every
+  other e2e launch sets a missing path).
+- Live: `test/conformance/real-agy.test.ts` runs the same flows against the user's signed-in agy, opt-in only:
+  `OIDE_REAL_AGY=1 node node_modules/vitest/vitest.mjs run test/conformance/real-agy.test.ts`.
+
 ## fake-claude (`tools/fake-claude`)
 
 A scriptable stand-in for the `claude` CLI in `-p --input-format stream-json --output-format stream-json`

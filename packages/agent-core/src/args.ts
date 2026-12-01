@@ -82,6 +82,8 @@ export interface LaunchPlan {
    */
   askRules: string[];
   warnings: string[];
+  /** ACP agents (Antigravity, ADR 0030): what the driver sends over stdin to start the session. */
+  acp?: import('./acp/launch.js').AcpLaunch;
 }
 
 export class LaunchError extends Error {
@@ -674,13 +676,14 @@ export function targetsProtectedPath(rule: string): boolean {
   return !!m && /(^|[\\/])\.(oide|claude)([\\/]|$)|(^|[\\/])\.mcp\.json$/i.test(m[1]!.replace(/\*+/g, 'x'));
 }
 
-const EDIT_TOOLS: ReadonlySet<string> = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
+/** Claude Code's edit tools, and Antigravity's (`edit_file`, `write_file`: recorded on agy 1.5.20, path in `Path`). */
+export const EDIT_TOOLS: ReadonlySet<string> = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'edit_file', 'write_file']);
 
 /** The paths an edit tool call writes, or undefined for a tool that is not an edit tool. */
 export function editPaths(toolName: string, input: unknown): string[] | undefined {
   if (!EDIT_TOOLS.has(toolName)) return undefined;
   const rec = input && typeof input === 'object' ? (input as Record<string, unknown>) : {};
-  return [rec.file_path, rec.notebook_path, rec.path].filter((v): v is string => typeof v === 'string');
+  return [rec.file_path, rec.notebook_path, rec.path, rec.Path].filter((v): v is string => typeof v === 'string');
 }
 
 /**
@@ -693,7 +696,8 @@ function pathMayBeProtected(p: string): boolean {
   const parts = p.split(/[\\/]+/).filter((c) => c !== '' && c !== '.' && c !== '..');
   if (parts.some((c) => /[. ]$/.test(c))) return true;
   const lower = parts.map((c) => c.toLowerCase());
-  return lower.some((c) => c === '.oide' || c === '.claude') || lower[lower.length - 1] === '.mcp.json';
+  // `.agents/` and `.gemini/` configure Antigravity (hooks, MCP servers, settings) the way `.claude/` configures Claude Code.
+  return lower.some((c) => c === '.oide' || c === '.claude' || c === '.agents' || c === '.gemini') || lower[lower.length - 1] === '.mcp.json';
 }
 
 /**
