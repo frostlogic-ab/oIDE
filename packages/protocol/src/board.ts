@@ -124,6 +124,34 @@ export const BOARD_SINGLE_ROLES = ['queue', 'inProgress', 'inReview'] as const;
 export type BoardSingleRole = (typeof BOARD_SINGLE_ROLES)[number];
 export type BoardRole = BoardSingleRole | 'done';
 
+/** At most this many sources on one board. */
+export const BOARD_SOURCES_MAX = 5;
+/**
+ * A GitHub label as `gh issue list --label` takes it: GitHub allows 50 characters; no commas (gh splits
+ * the flag on them) and no control characters.
+ */
+export const IssueLabel = z
+  .string()
+  .trim()
+  .min(1, 'Give the label the issues carry (for example oide).')
+  .max(50, 'GitHub labels are at most 50 characters.')
+  .regex(/^[^,\x00-\x1f\x7f]+$/, 'A label has no commas or control characters.');
+
+/**
+ * Where a board's cards come from besides people and agents (kanban-boards.md › Sources). Only the user
+ * sets sources (`set_sources`). `github-issues`: the open issues with `label` in the GitHub repository
+ * of the board's project, read through the user's own `gh` (never a token, never GitHub's API from
+ * oIDE). A label is required: on a public repository anyone can open an issue, but only people with
+ * triage rights can label one. New issues land in `column` (default: Proposed, or the first column
+ * that is not the queue), never in the queue.
+ */
+export const BoardSource = z.object({
+  kind: z.literal('github-issues'),
+  label: IssueLabel,
+  column: BoardId.optional(),
+});
+export type BoardSource = z.infer<typeof BoardSource>;
+
 export const KanbanBoard = z.object({
   type: z.literal(BOARD_FORMAT),
   version: z.literal(1),
@@ -133,6 +161,8 @@ export const KanbanBoard = z.object({
   cards: z.array(BoardCard).max(BOARD_LIMITS.cards),
   /** What some columns mean (missing on boards from older builds: no queue, see `resolveRoles`). */
   roles: BoardRoles.optional(),
+  /** Where cards come from on their own (GitHub issues). Missing means none. */
+  sources: z.array(BoardSource).max(BOARD_SOURCES_MAX).optional(),
 });
 export type KanbanBoard = z.infer<typeof KanbanBoard>;
 
@@ -210,6 +240,11 @@ export const BoardOp = z.discriminatedUnion('op', [
     inProgress: RoleRef.optional(),
     inReview: RoleRef.optional(),
     done: z.array(ColumnRef).max(BOARD_LIMITS.columns).nullable().optional(),
+  }),
+  /** The board's whole list of sources (only the user: main refuses it from agents). [] removes them all. */
+  z.object({
+    op: z.literal('set_sources'),
+    sources: z.array(z.object({ kind: z.literal('github-issues'), label: IssueLabel, column: ColumnRef.optional() })).max(BOARD_SOURCES_MAX),
   }),
 ]);
 export type BoardOp = z.infer<typeof BoardOp>;
@@ -561,6 +596,8 @@ export function applyBoardOps(board: KanbanBoard, ops: readonly BoardOp[], ctx: 
           for (const r of BOARD_SINGLE_ROLES) if (b.roles[r] === column.id) delete b.roles[r];
           if (b.roles.done?.includes(column.id)) b.roles.done = b.roles.done.filter((x) => x !== column.id);
         }
+        // A source whose column is gone imports into the default column again.
+        for (const src of b.sources ?? []) if (src.column === column.id) delete src.column;
         results.push({ op: op.op, columnId: column.id });
         break;
       }
@@ -658,6 +695,24 @@ export function applyBoardOps(board: KanbanBoard, ops: readonly BoardOp[], ctx: 
         results.push({ op: op.op });
         break;
       }
+      case 'set_sources': {
+        // A source decides which strangers' text becomes cards: only the user sets one (main refuses
+        // the op from agents too; this covers every other caller).
+        if (ctx.author !== 'user') throw new BoardOpError('Only the user sets the sources of a board (in Board settings > Sources).');
+        const queue = resolveRoles(b).queue;
+        const seen = new Set<string>();
+        const list: BoardSource[] = op.sources.map((src) => {
+          if (seen.has(fold(src.label))) throw new BoardOpError(`There is already a source for the label "${src.label}".`);
+          seen.add(fold(src.label));
+          const column = src.column ? findColumn(b, src.column) : undefined;
+          if (column && column.id === queue) throw new BoardOpError(`Issues never land in the queue column (${column.name}): pick another column.`);
+          return { kind: src.kind, label: src.label, ...(column ? { column: column.id } : {}) };
+        });
+        if (list.length) b.sources = list;
+        else delete b.sources;
+        results.push({ op: op.op });
+        break;
+      }
     }
   }
   checkBoard(b);
@@ -721,6 +776,9 @@ export function checkBoard(b: KanbanBoard): void {
       if (id !== undefined) claim(id, r);
     }
     for (const id of b.roles.done ?? []) claim(id, 'done');
+  }
+  for (const src of b.sources ?? []) {
+    if (src.column !== undefined && !columns.has(src.column)) throw new BoardOpError(`The source for "${src.label}" names an unknown column ${src.column}.`);
   }
   const cardIds = new Set(b.cards.map((c) => c.id));
   for (const card of b.cards) {
@@ -884,6 +942,7 @@ function repairBoard(b: KanbanBoard): void {
     for (const r of BOARD_SINGLE_ROLES) if (b.roles[r] !== undefined && !keep(b.roles[r])) delete b.roles[r];
     if (b.roles.done) b.roles.done = b.roles.done.filter((id) => keep(id));
   }
+  for (const src of b.sources ?? []) if (src.column !== undefined && !columns.has(src.column)) delete src.column;
   const ids = new Set(b.cards.map((c) => c.id));
   // Repeated card ids are refused by checkBoard; mending blockers then would edit the wrong card.
   if (ids.size !== b.cards.length) return;
@@ -1029,12 +1088,13 @@ function commentAuthor(m: BoardComment): string {
 }
 
 /** What a batch of operations is about, for telemetry (`board_changed.area`): never names or text. */
-export function boardOpsArea(ops: readonly BoardOp[]): 'cards' | 'comments' | 'columns' | 'properties' | 'agent_link' | 'roles' | 'blockers' | 'mixed' {
+export function boardOpsArea(ops: readonly BoardOp[]): 'cards' | 'comments' | 'columns' | 'properties' | 'agent_link' | 'roles' | 'blockers' | 'sources' | 'mixed' {
   const areaOf = (o: BoardOp) => {
     const op = o.op;
     if (op === 'add_comment' || op === 'delete_comment') return 'comments';
     if (op === 'link_agent' || op === 'unlink_agent') return 'agent_link';
     if (op === 'set_roles') return 'roles';
+    if (op === 'set_sources') return 'sources';
     // An edit that sets only the blockers (the Blocked by field, or a planning agent laying out a chain).
     if (op === 'update_card' && o.blockedBy !== undefined && o.title === undefined && o.body === undefined && !o.props) return 'blockers';
     if (op.endsWith('_card')) return 'cards';
@@ -1082,6 +1142,8 @@ export function describeBoardOps(before: KanbanBoard, after: KanbanBoard, ops: r
         return `Deleted column ${column(r?.columnId)}`;
       case 'set_roles':
         return 'Changed the column roles';
+      case 'set_sources':
+        return 'Changed the sources';
       default:
         return 'Edited the properties';
     }
