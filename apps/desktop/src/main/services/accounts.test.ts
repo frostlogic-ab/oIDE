@@ -106,6 +106,22 @@ describe('AccountsService', () => {
     expect(svc.limited(a.id)).toBe(false);
   });
 
+  it('opening the sign-in terminal clears an old "not signed in", keeps the rest, and tells Autopilot', () => {
+    const { store, userDataDir } = setup();
+    let changes = 0;
+    const svc = new AccountsService({ settings: store.settings, kv: store.ui.kv, usage: store.usage, emit: (() => true) as never, userDataDir, onChange: () => void changes++ });
+    svc.observe('default', ev({ type: 'error', code: 'auth', message: 'Not logged in' } as never));
+    expect(svc.snapshot()[0]!.signedIn).toBe('no');
+    const before = changes;
+    svc.signInStarted('default');
+    expect(svc.snapshot()[0]!.signedIn).toBe('unknown');
+    expect(changes).toBe(before + 1);
+    // Signed in (or unknown): nothing to clear.
+    svc.observe('default', ev({ type: 'init', sessionId: 's', model: 'opus', tools: [], cwd: '/' } as never));
+    svc.signInStarted('default');
+    expect(svc.snapshot()[0]!.signedIn).toBe('yes');
+  });
+
   it('stops its throttled tokens-today push on dispose, so nothing reads a closed store', () => {
     vi.useFakeTimers();
     try {

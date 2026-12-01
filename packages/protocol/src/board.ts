@@ -75,7 +75,7 @@ export type BoardValue = z.infer<typeof BoardValue>;
 
 export const BoardComment = z.object({
   id: BoardId,
-  /** `user`, or `agent:<agent id>`. */
+  /** `user`, `agent:<agent id>`, or `oide` (main, when a card follows its agent: `BOARD_OIDE_AUTHOR`). */
   author: z.string().max(200),
   /** The agent's title when it wrote the comment (agents come and go; the comment stays readable). */
   authorName: z.string().max(200).optional(),
@@ -243,8 +243,19 @@ export interface BoardCardMove {
   to: string;
 }
 
+/**
+ * The author of the changes main makes itself (kanban-boards.md › Cards follow their agents): a card
+ * moved to in progress, in review or done as its agent works, and the comment that goes with it.
+ */
+export const BOARD_OIDE_AUTHOR = 'oide';
+/** How a comment by `BOARD_OIDE_AUTHOR` is labelled (the board UI and `board_read`). */
+export const BOARD_OIDE_AUTHOR_NAME = 'oIDE';
+
 export interface BoardOpContext {
-  /** `user` or `agent:<agent id>`. */
+  /**
+   * `user`, `agent:<agent id>`, or `oide` (`BOARD_OIDE_AUTHOR`: main moving a card after its agent;
+   * only main's own code uses it, never an IPC or MCP caller).
+   */
   author: string;
   /** The agent's title, kept on its comments. */
   authorName?: string;
@@ -978,7 +989,7 @@ export function boardForAgent(b: KanbanBoard, opts: { cardId?: string; column?: 
       ...blockers(card),
       ...(blocks.length ? { blocks: blocks.map((c) => ({ id: c.id, title: c.title })) } : {}),
       body: card.body,
-      comments: card.comments.map((m) => ({ id: m.id, author: m.authorName ? `${m.authorName} (${m.author})` : m.author, ts: new Date(m.ts).toISOString(), text: m.text })),
+      comments: card.comments.map((m) => ({ id: m.id, author: commentAuthor(m), ts: new Date(m.ts).toISOString(), text: m.text })),
       agents: card.agents,
       createdAt: new Date(card.createdAt).toISOString(),
       updatedAt: new Date(card.updatedAt).toISOString(),
@@ -1009,6 +1020,12 @@ export function boardForAgent(b: KanbanBoard, opts: { cardId?: string; column?: 
         ...(c.agents.length ? { agents: c.agents } : {}),
       })),
   };
+}
+
+/** A comment's author as `board_read` shows it: `oIDE` for main's own comments, else the name and the author id. */
+function commentAuthor(m: BoardComment): string {
+  if (m.author === BOARD_OIDE_AUTHOR) return BOARD_OIDE_AUTHOR_NAME;
+  return m.authorName ? `${m.authorName} (${m.author})` : m.author;
 }
 
 /** What a batch of operations is about, for telemetry (`board_changed.area`): never names or text. */
@@ -1154,4 +1171,74 @@ export function acceptanceCriteria(markdown: string): string[] {
   }
   flush();
   return items.slice(0, ACCEPTANCE_CRITERIA_LIMITS.items);
+}
+
+/* ---------------------------------------------------------------- the goal of a card's agent */
+
+/** Biggest goal a card hands to an agent (the protocol allows 100 000 characters). */
+const MAX_CARD_GOAL = 60_000;
+
+/** The line a goal gets after the ticket when the card has acceptance criteria. */
+export const CRITERIA_LINE = 'The acceptance criteria above are how this work will be judged.';
+
+/**
+ * Whether the board has column roles for agents' work (Board settings > Columns: In progress, In
+ * review or Done). Then main moves a card after its agent and comments on it (kanban-boards.md › Cards
+ * follow their agents), so `goalForCard` no longer asks the agent to.
+ */
+export function boardHasWorkRoles(board: KanbanBoard): boolean {
+  const r = board.roles;
+  return !!r && (r.inProgress !== undefined || r.inReview !== undefined || (r.done?.length ?? 0) > 0);
+}
+
+/**
+ * The goal of an agent started from a card (the card's Start an agent, and Autopilot): the ticket
+ * (title, properties, body, the latest comments), a line saying the acceptance criteria are how the
+ * work will be judged (when the card has some) and how to read the card with the board tools. On a
+ * board without work roles (`boardHasWorkRoles`) it also asks the agent to move the card and comment
+ * on it; with roles, main does both. Main and the renderer both build it here, so they produce the
+ * same text.
+ *
+ * `approvedOnly` (Autopilot, ADR 0039): only what a person's approval covers (ADR 0037: the title and
+ * the body). No property values, no comments, and the board and its columns by id, not by name: an
+ * agent can change those without voiding the approval, and nothing it wrote may become part of a
+ * goal that starts without a person.
+ */
+export function goalForCard(board: KanbanBoard, card: BoardCard, ids: { boardId: string; boardTitle: string }, opts: { approvedOnly?: boolean } = {}): string {
+  const approvedOnly = opts.approvedOnly === true;
+  const props = approvedOnly
+    ? []
+    : board.properties
+        .map((p) => {
+          const v = displayValue(p, card.props[p.id]);
+          return v === undefined ? null : `${p.name}: ${Array.isArray(v) ? v.join(', ') : String(v)}`;
+        })
+        .filter((x): x is string => x !== null);
+  // The board's roles first (Board settings > Columns), then a column named like one.
+  const roles = resolveRoles(board);
+  const doing = board.columns.find((c) => c.id === roles.inProgress);
+  const review = board.columns.find((c) => c.id === roles.inReview);
+  const columnRef = (c: BoardColumn) => (approvedOnly ? `the column with id ${c.id}` : `"${c.name}"`);
+  const comments = approvedOnly ? [] : card.comments.slice(-5).map((m) => `- ${m.authorName ?? (m.author === 'user' ? 'User' : m.author)}: ${m.text}`);
+  const ticket = [`# ${card.title}`, props.length ? props.join(' · ') : '', card.body.trim(), comments.length ? `Latest comments:\n${comments.join('\n')}` : '']
+    .filter(Boolean)
+    .join('\n\n');
+  // oIDE's tools by their own names (board_read, board_update): the goal is written before the agent CLI is picked,
+  // and each CLI prefixes them its own way (Claude Code `mcp__oide__board_read`, Antigravity `mcp_oide_board_read`).
+  const where = approvedOnly ? `an oIDE kanban board (board id ${ids.boardId}, card id ${card.id}); a person approved this card for work` : `the oIDE kanban board "${ids.boardTitle}" (board id ${ids.boardId}, card id ${card.id})`;
+  const steps = [
+    `This task is a ticket on ${where}. Read the card in full with oIDE's board_read tool {"id":"${ids.boardId}","cardId":"${card.id}"}.`,
+    // With work roles, main moves the card and comments on it as the agent works (kanban-boards.md ›
+    // Cards follow their agents): no board_update, and no permission prompt for it.
+    ...(boardHasWorkRoles(board)
+      ? []
+      : [
+          doing ? `When you start, move the card to ${columnRef(doing)} with oIDE's board_update tool (op move_card).` : "When you start, move the card to the column that means work is in progress with oIDE's board_update tool (op move_card), if there is one.",
+          `When you finish, add a comment on the card (op add_comment) with what you did${review ? `, and move it to ${columnRef(review)} when you submit for review` : ''}.`,
+        ]),
+  ];
+  // The card's acceptance criteria (kanban-boards.md › Acceptance criteria) are what the reviewer will judge.
+  const judged = acceptanceCriteria(card.body).length ? `\n\n${CRITERIA_LINE}` : '';
+  const text = `${ticket}${judged}\n\n---\n${steps.join('\n')}`;
+  return text.length > MAX_CARD_GOAL ? `${ticket.slice(0, MAX_CARD_GOAL - 2000)}\n\n[…the card is longer: read it with board_read]${judged}\n\n---\n${steps.join('\n')}` : text;
 }

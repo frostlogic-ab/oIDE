@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { AgentProvider, ArchiveReason, Effort, PermissionMode, WorkIn } from './agent.js';
 import { ArtifactKind } from './artifacts.js';
+import { AUTOPILOT_HOLD_REASONS } from './autopilot.js';
 import { ScriptRunner } from './scripts.js';
 import { UpdateChannel, UpdateInstallTrigger, WhatsNewClose } from './updates.js';
 import { WindowOpenTrigger } from './windows.js';
@@ -251,6 +252,9 @@ export const TELEMETRY_SETTING_KEYS = [
   'agents.verification.checks',
   'agents.verification.reviewer',
   'agents.verification.maxRounds',
+  'agents.autopilot.usageCeiling',
+  'agents.autopilot.startsPerDay',
+  'agents.autopilot.reviewWip',
   'agents.verification.reviewerCli',
   'agents.landing.openPr',
   'permissions.defaults',
@@ -812,6 +816,20 @@ export const TELEMETRY_EVENTS = {
       files: CountBucket,
     }),
   }),
+  autopilot_toggled: def({
+    from: 'main',
+    question: 'Do people switch Autopilot (ADR 0039) on for their boards, and do they switch it off again?',
+    props: z.object({ enabled: z.boolean() }),
+  }),
+  autopilot_start: def({
+    from: 'main',
+    question:
+      'Does Autopilot (ADR 0039) start agents for approved cards, and when it holds back, which line of the governor holds it (a full slot, a rate limit, the usage ceiling, the daily cap, the review limit, Pause, nothing approved)? A hold is sent once per change of reason per board.',
+    props: z.object({
+      outcome: z.enum(['started', 'held']),
+      reason: z.enum(AUTOPILOT_HOLD_REASONS).optional(),
+    }),
+  }),
   verification_gate: def({
     from: 'main',
     question:
@@ -867,6 +885,12 @@ export const TELEMETRY_EVENTS = {
     question:
       'Do people approve kanban cards for agents to pick up (ADR 0037), by moving them into the queue column or with the Approve button (after a change, or on a card already there), and how many at once?',
     props: z.object({ via: z.enum(['move', 'button']), cards: CountBucket }),
+  }),
+  board_card_followed: def({
+    from: 'main',
+    question:
+      'Do kanban cards follow their agents without anyone moving them: how often does oIDE move a linked card to in progress, in review or done (or note that its agent was discarded), and how often was the card already there or further along?',
+    props: z.object({ step: z.enum(['in_progress', 'in_review', 'done', 'discarded']), moved: z.boolean() }),
   }),
   artifact_agent_started: def({
     from: 'main',

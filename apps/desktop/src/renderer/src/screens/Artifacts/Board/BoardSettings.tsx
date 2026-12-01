@@ -4,9 +4,10 @@
  * type, shown on cards, order, delete; options of selects with name and colour). Each change is a
  * board operation saved at once; names save when the field loses focus or on Enter.
  */
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState, type RefObject } from 'react';
 import { BOARD_COLORS, BOARD_PROPERTY_TYPES, type BoardColor, type BoardColumn, type BoardOp, type BoardOpResult, type BoardProperty, type BoardPropertyType, type BoardRole, type KanbanBoard } from '@oide/protocol';
 import { Button, Checkbox, Dialog, IconButton, Select, Tabs, tabPanelProps } from '@oide/ui';
+import { OnceTip } from '../../../components/OnceTip';
 import { plural } from '../../../lib/format';
 import { chipStyle, COLOR_LABEL, PROPERTY_TYPE_LABEL, roleOfColumn, ROLE_LABEL, setRoleOp, typeChangeLoss } from './boardModel';
 
@@ -97,6 +98,8 @@ function ColorPick({ label, value, onChange }: { label: string; value: BoardColo
 
 function ColumnsTab({ board, apply }: { board: KanbanBoard; apply: Apply }) {
   const [name, setName] = useState('');
+  const firstRole = useRef<HTMLSelectElement>(null);
+  const hasRoles = board.columns.some((c) => roleOfColumn(board, c.id) !== null);
   const counts = new Map(board.columns.map((c) => [c.id, board.cards.filter((x) => x.column === c.id).length]));
   return (
     <>
@@ -107,9 +110,12 @@ function ColumnsTab({ board, apply }: { board: KanbanBoard; apply: Apply }) {
       </p>
       <ol className="list-none m-0 p-0 flex flex-col gap-2">
         {board.columns.map((c, i) => (
-          <ColumnRow key={c.id} board={board} column={c} index={i} count={counts.get(c.id) ?? 0} apply={apply} />
+          <ColumnRow key={c.id} board={board} column={c} index={i} count={counts.get(c.id) ?? 0} apply={apply} roleRef={i === 0 ? firstRole : undefined} />
         ))}
       </ol>
+      <OnceTip id="board.roles" anchorRef={firstRole} when={hasRoles} placement="bottom" title="Column roles" inDialog>
+        Roles tell oIDE which column is the queue and which columns mean done. Approvals, Blocked by and Autopilot use them.
+      </OnceTip>
       <form
         className="flex items-center gap-2 pt-1"
         onSubmit={(e) => {
@@ -134,7 +140,7 @@ function ColumnsTab({ board, apply }: { board: KanbanBoard; apply: Apply }) {
   );
 }
 
-function ColumnRow({ board, column: c, index: i, count, apply }: { board: KanbanBoard; column: BoardColumn; index: number; count: number; apply: Apply }) {
+function ColumnRow({ board, column: c, index: i, count, apply, roleRef }: { board: KanbanBoard; column: BoardColumn; index: number; count: number; apply: Apply; roleRef?: RefObject<HTMLSelectElement | null> }) {
   const [deleting, setDeleting] = useState(false);
   const others = board.columns.filter((x) => x.id !== c.id);
   const [to, setTo] = useState(others[0]?.id ?? '');
@@ -144,6 +150,7 @@ function ColumnRow({ board, column: c, index: i, count, apply }: { board: Kanban
         <ColorPick label={`Colour of ${c.name}`} value={c.color} onChange={(color) => void apply([{ op: 'update_column', column: c.id, color }])} />
         <NameField label={`Name of column ${c.name}`} value={c.name} onSave={(n) => void apply([{ op: 'update_column', column: c.id, name: n }])} />
         <Select
+          ref={roleRef}
           label={`Role of ${c.name}`}
           hideLabel
           size={28}

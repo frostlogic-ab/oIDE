@@ -26,6 +26,8 @@ export interface BoardViewProps {
   agents: Record<string, AgentSummary | undefined>;
   /** A person's approvals of queue cards (ADR 0037); null while loading (no chips then). */
   approvals?: Record<string, CardApproval> | null;
+  /** With Autopilot on (ADR 0039): the card in the queue that starts first. */
+  nextCardId?: string | undefined;
   onOpenCard: (id: string) => void;
   apply: (ops: BoardOp[]) => Promise<BoardOpResult[] | null>;
   /** Says something to screen readers (a card moved). */
@@ -34,7 +36,7 @@ export interface BoardViewProps {
 
 type Drag = { kind: 'card'; id: string } | { kind: 'column'; id: string } | null;
 
-export function BoardView({ board, cards, searching, pendingIds, selectedCardId, agents, approvals = null, onOpenCard, apply, announce }: BoardViewProps) {
+export function BoardView({ board, cards, searching, pendingIds, selectedCardId, agents, approvals = null, nextCardId, onOpenCard, apply, announce }: BoardViewProps) {
   const queue = resolveRoles(board).queue;
   const [drag, setDrag] = useState<Drag>(null);
   /** Where a dragged card would land: column and index among the other cards. */
@@ -184,6 +186,7 @@ export function BoardView({ board, cards, searching, pendingIds, selectedCardId,
                       draggable={!searching && !pendingIds.has(card.id)}
                       pending={pendingIds.has(card.id)}
                       agents={agents}
+                      next={col.id === queue && nextCardId === card.id}
                       notApproved={!!approvals && col.id === queue && approvals[card.id]?.state !== 'approved' ? (approvals[card.id]?.state === 'changed' ? 'changed' : 'none') : null}
                       onOpen={() => onOpenCard(card.id)}
                       onKeyDown={(e) => onCardKey(e, card)}
@@ -327,6 +330,8 @@ interface CardTileProps {
   agents: Record<string, AgentSummary | undefined>;
   /** In the queue without a person's valid approval: never approved (`none`) or changed since. */
   notApproved: 'none' | 'changed' | null;
+  /** Autopilot starts this card first (ADR 0039). */
+  next?: boolean;
   menu: MenuItem[];
   onOpen: () => void;
   onKeyDown: (e: KeyboardEvent) => void;
@@ -334,12 +339,14 @@ interface CardTileProps {
   onDragEnd: () => void;
 }
 
-function CardTile({ board, card, column, selected, dragging, draggable, pending, agents, notApproved, menu, onOpen, onKeyDown, onDragStart, onDragEnd }: CardTileProps) {
+function CardTile({ board, card, column, selected, dragging, draggable, pending, agents, notApproved, next = false, menu, onOpen, onKeyDown, onDragStart, onDragEnd }: CardTileProps) {
   const chips = cardChips(board, card);
   const blocked = isBlocked(board, card);
   const waitingFor = blocked ? blockersOf(board, card).map((c) => c.title) : [];
   const linked = card.agents.map((id) => agents[id]).filter((a): a is AgentSummary => !!a);
   const tileRef = useRef<HTMLDivElement>(null);
+  const blockedRef = useRef<HTMLLIElement>(null);
+  const notApprovedRef = useRef<HTMLLIElement>(null);
   return (
     <>
       {/* The first card on screen teaches the rest: open it to hand it to an agent. */}
@@ -393,10 +400,19 @@ function CardTile({ board, card, column, selected, dragging, draggable, pending,
             />
           </span>}
         </div>
-        {(blocked || notApproved) && (
+        {(blocked || notApproved || next) && (
           <ul aria-label="Status" className="list-none m-0 p-0 flex flex-wrap gap-1">
+            {next && (
+              <li
+                title="Autopilot starts an agent for this card first, when there is room"
+                className="h-5 px-1.5 rounded-[4px] border border-accent/40 bg-accent/15 text-accent text-[11px] leading-[18px] inline-flex items-center gap-1 max-w-full truncate"
+              >
+                Next<span className="sr-only"> for Autopilot</span>
+              </li>
+            )}
             {blocked && (
               <li
+                ref={blockedRef}
                 title={`Waiting for ${waitingFor.join(', ')}`}
                 className="h-5 px-1.5 rounded-[4px] border border-bad-line bg-bad-bg text-bad text-[11px] leading-[18px] inline-flex items-center gap-1 max-w-full truncate"
               >
@@ -406,6 +422,7 @@ function CardTile({ board, card, column, selected, dragging, draggable, pending,
             )}
             {notApproved && (
               <li
+                ref={notApprovedRef}
                 title={notApproved === 'changed' ? 'Changed since you approved it: approve it again in the card' : 'Not approved by a person: open the card to approve it'}
                 className="h-5 px-1.5 rounded-[4px] border border-warn-line bg-warn-bg text-warn text-[11px] leading-[18px] max-w-full truncate"
               >
@@ -414,6 +431,13 @@ function CardTile({ board, card, column, selected, dragging, draggable, pending,
             )}
           </ul>
         )}
+        {/* One copy per card; the first card with the chip shows each tip, once. */}
+        <OnceTip id="board.blocked" anchorRef={blockedRef} when={blocked && !dragging} placement="bottom" title="Waiting on other cards">
+          This card waits until every card in Blocked by reaches a done column.
+        </OnceTip>
+        <OnceTip id="board.not-approved" anchorRef={notApprovedRef} when={notApproved === 'none' && !dragging} placement="bottom" title="Waiting for your approval">
+          Something other than you put this card here, an agent or a pull. Read it, then press Approve if it should run.
+        </OnceTip>
         {chips.length > 0 && (
           <ul aria-label="Properties" className="list-none m-0 p-0 flex flex-wrap gap-1">
             {chips.map((c) => (

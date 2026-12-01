@@ -101,6 +101,18 @@ export const TIP_IDS = [
   'wall.archived',
   /** Resume on a paused, stopped or interrupted agent: continues the same session. */
   'wall.resume',
+  /** Verification gate (ADR 0036): a tile's gate is checking or reviewing the work before the user sees it. */
+  'wall.verifying',
+  /** Verification gate: the failures went back to the agent, which is fixing them. */
+  'wall.gate-fixing',
+  /** Verification gate: Verified is evidence, not proof. */
+  'wall.verified',
+  /** Verification gate: failed after its rounds, over to the user under Needs you (N). */
+  'wall.gate-failed',
+  /** Verification gate: the work touches paths that always need a person (ADR 0035), never Verified. */
+  'wall.needs-person',
+  /** Focus composer: the user's message stopped a running verification gate. */
+  'wall.gate-cancelled',
   // Focus
   /** Focus inspector tabs: Plan, Subagents, Changes, Artifacts, Terminal. */
   'focus.inspector',
@@ -122,6 +134,8 @@ export const TIP_IDS = [
   'review.feedback',
   /** Review: merge the worktree locally without a pull request. */
   'review.merge-locally',
+  /** Review › Verification: the work changed after it was Verified, so it counts as not verified. */
+  'review.changed-since-verified',
   // Files
   /** Files: a project's tree can show an agent's worktree instead of main. */
   'files.checkout',
@@ -132,6 +146,16 @@ export const TIP_IDS = [
   'artifacts.history',
   /** Kanban card: Start an agent on it; the card follows the agent. */
   'board.start-agent',
+  /** Kanban card panel: moving a card into the queue column yourself approves it for an agent. */
+  'board.queue-approves',
+  /** Kanban "Not approved" chip: an agent or a pull put the card in the queue; press Approve. */
+  'board.not-approved',
+  /** Kanban card panel › Approve: the card changed after you approved it; read it, approve again. */
+  'board.changed-since-approved',
+  /** Kanban "Blocked" chip: the card waits until every Blocked by card reaches a done column. */
+  'board.blocked',
+  /** Board settings › Columns: roles mark the queue and the done columns. */
+  'board.roles',
   // Marketplace
   /** Marketplace › Add custom: any MCP server by URL, command or JSON, or a local extension. */
   'marketplace.add-custom',
@@ -272,6 +296,19 @@ export const Settings = z.object({
         openPr: z.enum(['never', 'verified']).default('never'),
       })
       .default({ openPr: 'never' }),
+    /**
+     * Autopilot's limits (ADR 0039): no start while the account's tightest plan window is at or above
+     * `usageCeiling` (0..1), at most `startsPerDay` starts per board per local day, and none while
+     * `reviewWip` Autopilot agents wait for the person. Local settings only: whether a board's Autopilot
+     * is on is kept per board on this machine, never in a repository or in these settings' project layer.
+     */
+    autopilot: z
+      .object({
+        usageCeiling: z.number().min(0.1).max(1).default(0.8),
+        startsPerDay: z.number().int().min(1).max(200).default(20),
+        reviewWip: z.number().int().min(1).max(50).default(5),
+      })
+      .default({ usageCeiling: 0.8, startsPerDay: 20, reviewWip: 5 }),
   }),
   techniques: z.array(Technique).default([]),
   /** Settings › Claude Code › Accounts: extra Claude Code sign-ins, each its own CLAUDE_CONFIG_DIR (ADR 0021). */

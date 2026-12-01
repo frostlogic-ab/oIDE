@@ -1,11 +1,14 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { FileDiff } from '@oide/protocol';
+import { TIP_IDS, type AgentVerification, type FileDiff } from '@oide/protocol';
 import { setupMockApp } from '../SourceControl/testing';
 import { useAgents } from '../../stores/agents';
 import { useArchive } from '../../stores/archive';
 import { useRouter } from '../../stores/router';
+import { useSettings } from '../../stores/settings';
+import { resetTips } from '../../stores/tips';
+import { settings } from '../../lib/mock/fixtures';
 import { parseHunks, reverseApply, sidesFromHunks } from './diff';
 import ReviewScreen from './index';
 import { UnifiedDiff } from './UnifiedDiff';
@@ -421,5 +424,41 @@ describe('Review of an agent that worked in the project folder', () => {
     expect(await screen.findByText(/Nothing uncommitted · Up to date/)).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Archive session' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: /^Push|^Pull/ })).toBeNull();
+  });
+});
+
+describe('Review: the "Changed since verified" tip (ADR 0036)', () => {
+  const verified: AgentVerification = { state: 'verified', round: 0, maxRounds: 3, checks: 'passed', reviewer: 'off', fingerprint: 'fp', startedAt: 1, finishedAt: Date.now() };
+  async function open(verification: AgentVerification | undefined, changed: boolean) {
+    const mock = await setupMockApp({ screen: 'review', params: { agentId: 'a-webhook' } });
+    mock.invoke.mockImplementation((async (command: string, input: unknown) =>
+      command === 'verification.changed' ? { changed } : mock.real(command as never, input as never)) as never);
+    resetTips();
+    useSettings.setState({ settings: { ...settings, ui: { ...settings.ui, tipsSeen: TIP_IDS.filter((t) => t !== 'review.changed-since-verified') } } });
+    const a = useAgents.getState().byId['a-webhook']!;
+    useAgents.setState({ byId: { ...useAgents.getState().byId, 'a-webhook': { ...a, status: 'ready-for-review', verification } } });
+    render(<ReviewScreen />);
+    return mock;
+  }
+  const tip = () => screen.queryByRole('dialog', { name: 'Changed since verified' });
+
+  it('shows once Review says the work changed since it was verified', async () => {
+    await open(verified, true);
+    const t = await screen.findByRole('dialog', { name: 'Changed since verified' });
+    expect(t.textContent).toMatch(/counts as not verified until it is checked again/);
+  });
+
+  it('does not show while the verified work is unchanged', async () => {
+    const { invoke } = await open(verified, false);
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('verification.changed', { agentId: 'a-webhook' }));
+    await new Promise((r) => setTimeout(r, 700));
+    expect(tip()).toBeNull();
+  });
+
+  it('does not show with the gate off', async () => {
+    const { invoke } = await open(undefined, true);
+    await new Promise((r) => setTimeout(r, 700));
+    expect(tip()).toBeNull();
+    expect(invoke).not.toHaveBeenCalledWith('verification.changed', expect.anything());
   });
 });
