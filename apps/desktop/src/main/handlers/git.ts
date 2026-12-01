@@ -106,7 +106,8 @@ export function registerReviewHandlers(router: IpcRouter, s: Services, _ctx: Mai
     // Deliver first, then mark sent, so a failed delivery leaves the comments unsent.
     s.agents.send(agentId, {
       kind: 'review-feedback',
-      comments: pending.map((c) => ({ path: c.path, ...(c.line !== undefined ? { line: c.line, side: c.side } : {}), body: c.body })),
+      // A reviewer agent's finding says so, with its severity (ADR 0034); the user kept it by sending it.
+      comments: pending.map((c) => ({ path: c.path, ...(c.line !== undefined ? { line: c.line, side: c.side } : {}), body: c.author === 'reviewer' ? `Reviewer (${c.severity ?? 'finding'}): ${c.body}` : c.body })),
       ...(note?.trim() ? { note: note.trim() } : {}),
     });
     r.takeUnsent(agentId);
@@ -117,4 +118,10 @@ export function registerReviewHandlers(router: IpcRouter, s: Services, _ctx: Mai
     return OK;
   });
   router.register('review.viewed', ({ agentId }) => r.viewed(agentId));
+  // Request a review (ADR 0034): a read-only reviewer agent on the agent's branch.
+  router.register('review.requestReview', async ({ agentId }) => {
+    s.agents.require(agentId);
+    return s.reviewer.start(agentId, 'manual');
+  });
+  router.register('review.reviewerState', ({ agentId }) => s.reviewer.state(agentId));
 }

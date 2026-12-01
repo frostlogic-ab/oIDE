@@ -777,6 +777,16 @@ export const TELEMETRY_EVENTS = {
       files: CountBucket,
     }),
   }),
+  review_agent_run: def({
+    from: 'main',
+    question:
+      'Do independent reviewer agents (ADR 0034) end with a verdict: how often do reviews pass, fail, end without a verdict, get cancelled or fail to run, what starts them, and how many findings do they report?',
+    props: z.object({
+      trigger: z.enum(['manual', 'gate']),
+      outcome: z.enum(['pass', 'fail', 'no_verdict', 'cancelled', 'error']),
+      findings: CountBucket,
+    }),
+  }),
   artifact_thumbnail_rendered: def({
     from: 'main',
     question: 'How long does main take to snapshot a design for its Artifacts card (once per version), and how often does the snapshot fail or time out?',

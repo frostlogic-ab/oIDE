@@ -230,6 +230,13 @@ export const Settings = z.object({
         ci: z.boolean().default(true),
       })
       .default({ conflicts: true, ci: true }),
+    /** Independent verification of an agent's work (ADR 0034). */
+    verification: z
+      .object({
+        /** The model a Claude Code reviewer agent uses. Unset or empty = the lead model of the project's default preset. */
+        reviewerModel: z.string().max(200).optional(),
+      })
+      .default({}),
   }),
   techniques: z.array(Technique).default([]),
   /** Settings › Claude Code › Accounts: extra Claude Code sign-ins, each its own CLAUDE_CONFIG_DIR (ADR 0021). */
