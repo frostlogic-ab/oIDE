@@ -5,11 +5,7 @@ Anything left out is listed below.
 
 ## Contents
 
-- `Direct.dc.html`
-- `Features.dc.html`
-- `Main.dc.html`
-- `More.dc.html`
-- `Phone.dc.html`
+- `Full.dc.html` — the whole home page in one file
 - `canvas.json` — the canvas: its pages, where each artboard sits, its notes and shapes
 - `shots/add-custom.jpg`
 - `shots/artifacts.jpg`

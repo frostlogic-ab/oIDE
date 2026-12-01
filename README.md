@@ -67,7 +67,7 @@ pnpm dev          # run the app with hot reload (own profile, "oIDE Dev", beside
 pnpm test         # unit tests (agents run against tools/fake-claude, no login needed)
 pnpm typecheck
 pnpm lint
-pnpm e2e          # Playwright end-to-end against the built app
+pnpm e2e          # Playwright end-to-end against the built app (hidden windows; OIDE_E2E_HEADED=1 shows them)
 pnpm --filter @oide/desktop dist   # build installers for this OS
 ```
 
