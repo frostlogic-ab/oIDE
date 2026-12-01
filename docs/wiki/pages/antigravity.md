@@ -35,7 +35,9 @@ It then runs two commands:
   `gpt-oss-120b-medium`.
 
 `AgyCliService` in main detects agy at start and when the path changes. It emits `providers.cliChanged` and
-learns the sign-in state from agents. `OIDE_AGY_PATH` overrides the path for tests and e2e.
+learns the sign-in state from agents. Only the latest detection counts: an older one that answers later (`agy models`
+can take 30 s) is dropped. Check again and closing the sign-in dialog call `recheck()`: an agent's earlier "not
+signed in" reads "unknown" again (the user may just have signed in) until an agent reports again.
 
 ## Sign-in
 
@@ -55,7 +57,12 @@ when the user set them.
 Antigravity › Extra flags. `filterAgyFlags` drops oIDE's own flags in any spelling and drops bare words. A separate value is allowed only for agy's value flags (`--log-file`, `--cli_log_file`); any other value must be written `--flag=value`.
 
 **Env.** The shared allow-list, plus Google's sign-in variables, plus `OIDE_AGENT_ID`. `CLAUDE_*` and
-`ANTHROPIC_*` are never passed.
+`ANTHROPIC_*` are never passed. Neither is the launch's `extraEnv` (the agent's MCP handshake secret, header values,
+extension secrets): the Claude Code CLI needs it to expand its `mcp.json`, but agy gets its MCP servers over stdin
+with the placeholders already filled in by `acpServers`. A stdio server whose secrets go through oIDE's launcher
+gets the handshake secret in its own env entry (agy already holds it as the `oide` server's header); the server's
+secrets reach only the server's own process. Launch nonces are single-use: if agy started the same stdio server twice
+in one launch, the second start would be refused (not seen in any recording).
 
 **Refused launches.** It refuses a custom model, a Claude Code account, a subagent-model or routed
 strategy, and the project folder. It refuses Bypass unless Settings › Antigravity › Allow Bypass is on.
@@ -81,16 +88,24 @@ In an untrusted project it also refuses a worktree with `.agents/hooks.json`, `.
 **Starting.** It sends `initialize` with `clientCapabilities.fs` and `terminal` off; agy uses its own
 tools either way. Then it sends:
 - `session/new` with `{cwd, mcpServers, _meta.antigravity.systemPrompt.append}`.
-- `session/resume` instead after a restart. It resumes without replaying history. `session/load` replays and is the fallback.
+- `session/resume` instead after a restart. It resumes without replaying history. `session/load` replays and is the fallback;
+  what it replays before its response line is read but not emitted, since the transcript already holds it. Updates
+  after that response (slash commands, context usage) are the session's own and are shown.
 - `session/set_model`, then `session/set_mode`, only when they differ from the session's own.
 
-It then emits `init`, with the session id, model, mode, `cliVersion`, agy's slash commands once listed, and
+It then emits `init`, with the session id, model, mode, `cliVersion`, agy's slash commands once listed (also a list
+agy sent while the session started), and
 `planName`: the plan agy names in the session's `_meta.antigravity.tier` ("Antigravity Starter Quota").
 
 **Prompts.** One `session/prompt` runs at a time; later messages wait their turn. The turn ends as its response
 line is read (`JsonRpcPeer.request`'s `settled` callback), before the next line: agy may start a turn of its own
 right after it. Images go as
-`{type:'image', mimeType, data}`. `/compact` works as a prompt.
+`{type:'image', mimeType, data}`. `/compact` works as a prompt. oIDE's own text (context chips, artifact messages,
+review feedback, merge-conflict and CI-failure instructions) names its tools as agy does (`mcp_oide_artifacts_read`):
+`toStreamJson` and `describeContext` take an `OideToolName`, and the driver and launch pass `agyOideTool`, as
+`agyContract` does for the system prompt. The user's own words are sent as they are. A goal built from a kanban card
+(`goalForCard`) is written before the CLI is picked, so it names the tools without either prefix ("oIDE's board_read
+tool"). Merge-conflict and CI-failure messages show in the transcript with the names this agent's CLI got.
 
 **Stop.** `session/cancel` ends the turn with `stopReason: cancelled`. An open permission request is
 answered `{outcome:'cancelled'}`.
@@ -106,7 +121,7 @@ answered `{outcome:'cancelled'}`.
 
 Bypass is a launch flag, so switching into or out of it restarts the session.
 
-**Model.** A model change uses `session/set_model` on the live session (`AgentHandle.setModel`), with no restart. The Focus header and the artifact panel have a menu of agy's models. "Antigravity's default" only updates the spec: the session keeps its model.
+**Model.** A model change uses `session/set_model` on the live session (`AgentHandle.setModel`), with no restart. The Focus header and the artifact panel have a menu of agy's models. "Antigravity's default" is not a model agy can switch to: for an agent whose session agy already reported, the supervisor refuses it (the agent would show "default" while its session keeps the old model), and the artifact panel does not offer it for a running agent. Before that it only updates the spec, and the new session opens on agy's default.
 
 **Starting.** An agent counts as started only once agy reported its session (`init`). Until then its summary has no session id. A launch that failed before that, or a restart for a mode change while booting, starts again with `session/new` and the goal (with its attachments, shown once in the transcript), never `session/resume` of an id agy never gave. A session that cannot start ends its process at once and is no longer alive, so Resume launches a new one. A Pause before the first prompt went out holds it in the driver (`hasHeld`); Resume releases it (`releaseHeld`) once a running slot is free, like held messages.
 
@@ -201,7 +216,7 @@ answers it in this order:
 That gives the same prompt as a Claude Code agent: on the tile, in Focus, as a notification. The
 supervisor then applies the project's rules (trusted only) and Settings' rules, using agy's
 `Tool(specifier)` names (`run_command(npm test)`, from `suggestRule`). "Always in <project>" saves such
-a rule. Deny rules also match `run_command(git push:*)` prefixes, in every part of a compound command (`cd app && git push`), and they beat oIDE's own auto-allowed tools. Rules use agy's tool names: a Claude Code rule such as `Bash(rm:*)` does not apply to agy.
+a rule. Deny rules also match `run_command(git push:*)` prefixes, in every part of a compound command (`cd app && git push`), and they beat oIDE's own auto-allowed tools. Deny and ask rules written in Claude Code's syntax count as their agy equivalent (`claudeRuleForAgy`, `acp/rules.ts`), so the Settings › Permissions and `.oide/permissions.json` rules written before agy existed keep protecting the project: `Bash(rm:*)` and `PowerShell(…)` → `run_command(rm:*)`, `mcp__github__create_issue` → `mcp_github_create_issue`, `mcp__github` / `mcp__github__*` → every `mcp_github_` tool, `Read` → `read_file`, `Write` → `write_file`, and `Edit` / `MultiEdit` → `edit_file` and `write_file` (as in Claude Code, an Edit rule covers every file-editing tool). Ask rules match broadly (`agyAskRuleCovers`, like Claude Code's `askRuleCovers`): they keep a tool out of the auto-allowed ones and "Always" is never offered for it. Rules with no agy equivalent (`WebFetch`, `Grep`) or with a file path (`Read(./.env)`: agy's file tools are matched by name only) do not apply, and the launch lists them in a warning. Allow rules are not translated: only agy's own (`run_command(npm test)`) allow.
 
 **Limit:** agy asks only for what its mode does not approve by itself. In Auto ("approve edits and safe commands")
 and Bypass it runs some calls without asking, and oIDE never sees them, so deny rules and extension tools that are

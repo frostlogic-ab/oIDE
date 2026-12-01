@@ -103,6 +103,18 @@ describe('Supervisor with Antigravity agents (replayed real agy)', () => {
     expect(h.sent().filter((m) => m.method === 'session/set_model').at(-1)?.params).toMatchObject({ modelId: 'gemini-3.8-flash-medium' });
     expect(h.events.some((e) => e.type === 'exit')).toBe(false);
     expect(h.get(a!.id).model).toBe('gemini-3.8-flash-medium');
+    // A started session cannot go back to "Antigravity's default": refused, and the agent keeps showing its real model.
+    await expect(h.sup.setModel(a!.id, 'default')).rejects.toThrow(/cannot go back to agy’s default/);
+    expect(h.get(a!.id).model).toBe('gemini-3.8-flash-medium');
+  });
+
+  it('applies a deny rule written in Claude Code’s syntax (Settings › Permissions) to agy’s tools', async () => {
+    const h = await harness({ fixture: 'deny' });
+    h.settings.permissions.alwaysDenied = ['Bash'];
+    const [a] = await h.sup.spawn(spec());
+    await settled(h, a!.id);
+    expect(h.events.some((e) => e.type === 'permission-request')).toBe(false);
+    expect(h.sent().find((m) => m.result !== undefined)?.result).toEqual({ outcome: { outcome: 'selected', optionId: 'deny' } });
   });
 
   it('starts again with its goal when its first start failed before agy reported a session', async () => {
@@ -227,6 +239,11 @@ describe('Antigravity subagents and quota (real-wake.jsonl: an oIDE agent’s li
     const [a] = await h.sup.spawn(spec());
     // agy woke the lead (its subagents reported): the woken turn runs until 5 s of quiet.
     await waitFor(() => h.get(a!.id).subagents.length === 3 && h.get(a!.id).subagents.every((x) => x.status === 'done'), 15_000, 'agy woke the lead');
+    // The subagents are done as soon as the woken turn starts (its first update); the reply goes out once agy has sent
+    // all of that turn (its two quota notices, after the prompt's own one), as in the recording. Sent earlier, a slow
+    // machine (Windows CI) read the woken turn's last notice inside the reply's turn.
+    const notices = () => h.events.filter((e) => e.type === 'partial' && e.kind === 'text' && /quota reached/.test(e.delta)).length;
+    await waitFor(() => notices() === 3, 15_000, 'all of the woken turn’s updates');
     expect(h.events.filter((e) => e.type === 'result')).toHaveLength(1);
     await h.sup.send(a!.id, { kind: 'text', text: 'Carry on' });
     const from = h.events.findIndex((e) => e.type === 'user-text' && e.text === 'Carry on');

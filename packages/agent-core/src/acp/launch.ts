@@ -2,8 +2,9 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { AGY_DEFAULT_MODEL, type AgentSpec } from '@oide/protocol';
 import { allowListEnv, artifactContract, cliCommand, LaunchError, oideContract, shellSplit, type ExtensionToolRef, type LaunchContext, type LaunchPlan } from '../args.js';
-import { describeContext, textMessage } from '../messages.js';
+import { describeContext, textMessage, type OideToolName } from '../messages.js';
 import type { AcpMcpServer } from '../ports.js';
+import { agyAskRuleCovers, agyIgnoredRules } from './rules.js';
 import { agyModeId } from './translate.js';
 
 /**
@@ -112,6 +113,9 @@ export function agyMcpToolName(server: string, tool: string): string {
   return `mcp_${server}_${tool}`;
 }
 
+/** oIDE's own tools as agy names them, for the text oIDE writes to an Antigravity agent (context chips, messages). */
+export const agyOideTool: OideToolName = (tool) => agyMcpToolName('oide', tool);
+
 /** oIDE's own tools that never need a prompt (the same set the Claude Code CLI gets in --allowedTools). */
 const OIDE_AUTO_ALLOW = ['submit_for_review', 'set_title', 'artifacts_list', 'artifacts_read', 'board_read', 'agents_list', 'agents_start'].map((t) => agyMcpToolName('oide', t));
 
@@ -172,21 +176,28 @@ export function buildAntigravityLaunch(spec: AgentSpec, ctx: LaunchContext & { a
   const ext = ctx.extensionTools ?? [];
   const toolName = (t: ExtensionToolRef) => agyMcpToolName(t.server, t.tool);
   const askRules = [...ext.filter((t) => t.risk === 'ask').map(toolName), ...(ctx.projectRules?.ask ?? [])];
-  // A tool marked "asks first" (or a project ask rule naming it) is never answered for the user.
-  const autoAllow = [...OIDE_AUTO_ALLOW, ...ext.filter((t) => t.enabled && t.risk === 'read').map(toolName)].filter((t) => !askRules.includes(t));
+  // A tool marked "asks first" (or a project ask rule naming it, in agy's or Claude Code's syntax) is never answered for the user.
+  const autoAllow = [...OIDE_AUTO_ALLOW, ...ext.filter((t) => t.enabled && t.risk === 'read').map(toolName)].filter((t) => !askRules.some((r) => agyAskRuleCovers(r, t, {})));
   const autoDeny = ext.filter((t) => !t.enabled).map(toolName);
   const denyRules = [...(ctx.projectRules?.deny ?? []), ...settings.permissions.alwaysDenied];
   if ((denyRules.length || autoDeny.length) && (bypass || spec.mode === 'auto')) {
     warnings.push(`Antigravity approves some tool calls on its own in ${bypass ? 'Bypass' : 'Auto'} mode, without asking oIDE: deny rules and tools switched off apply only to the calls it asks about. Use Manual, Edit automatically or Plan to have every command checked.`);
   }
+  // Claude Code rules count as their agy equivalent (rules.ts). These have none, so the user is told they do not apply.
+  const ignored = agyIgnoredRules([...denyRules, ...(ctx.projectRules?.ask ?? [])]);
+  if (ignored.length) {
+    warnings.push(`These permission rules do not apply to Antigravity agents (they name no Antigravity tool, or a file path, which agy's file tools are not matched on): ${ignored.join(' | ')}`);
+  }
 
   // Env: the shared allow-list plus Google's own sign-in alternatives (API key, ADC), never logged.
-  // CLAUDE_CONFIG_DIR and Anthropic variables are never passed to agy.
+  // CLAUDE_CONFIG_DIR and Anthropic variables are never passed to agy. `ctx.extraEnv` (this agent's oIDE MCP
+  // secret, header values, extension secrets) is not passed either: the Claude Code CLI needs it to expand its
+  // mcp.json placeholders, but agy gets its servers over stdin with those values already filled in
+  // (`acpServers`), so putting them in its env would only hand them to every command agy runs.
   const env = allowListEnv(ctx.baseEnv ?? process.env);
   delete env.CLAUDE_CONFIG_DIR;
   const source = ctx.baseEnv ?? process.env;
   for (const k of AGY_ENV_ALLOW_LIST) if (source[k] !== undefined) env[k] = source[k]!;
-  for (const [k, v] of Object.entries(ctx.extraEnv ?? {})) if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(k) && !/^(CLAUDE_|ANTHROPIC_)/i.test(k)) env[k] = v;
   env.OIDE_AGENT_ID = ctx.agentId;
   // SEC-01: agy's own spawns never pick a program from the worktree.
   if ((ctx.platform ?? process.platform) === 'win32') env.NoDefaultCurrentDirectoryInExePath = '1';
@@ -195,7 +206,7 @@ export function buildAntigravityLaunch(spec: AgentSpec, ctx: LaunchContext & { a
   let firstMessage: LaunchPlan['firstMessage'] = null;
   if (!ctx.resume) {
     const parts = [spec.goal.trim(), ...picked.filter((t) => t.placement === 'first-message').map((t) => t.text.trim())];
-    const context = describeContext(spec.context, ctx.resolveArtifact);
+    const context = describeContext(spec.context, ctx.resolveArtifact, agyOideTool);
     if (context) parts.push(context);
     firstMessage = textMessage(parts.filter(Boolean).join('\n\n'), ctx.firstAttachments ?? spec.attachments);
   }

@@ -349,6 +349,16 @@ export function defaultModeFor(provider: AgentProvider, settings: Settings | nul
   return wanted === 'bypassPermissions' && !bypassOk ? 'auto' : wanted;
 }
 
+/**
+ * The mode Spawn starts an agent on `provider` in: `defaultModeFor`, when that CLI offers it (the Claude Code CLI
+ * may not list auto, for one), else auto, else the first mode it offers.
+ */
+export function startModeFor(provider: AgentProvider, settings: Settings | null, cli: CliInfo | null | undefined, project?: { defaultMode?: PermissionMode; projectMode?: PermissionMode }): PermissionMode {
+  const modes = provider === 'antigravity' ? availableAgyModes(settings?.antigravity.allowBypass ?? false) : availableModes(cli, settings?.claude.allowBypass ?? false);
+  const wanted = defaultModeFor(provider, settings, project);
+  return modes.includes(wanted) ? wanted : modes.includes('auto') ? 'auto' : (modes[0] ?? 'default');
+}
+
 export function initialForm({ settings, projects, scope, params, cli, agy, projectDefaults }: InitialInput): SpawnForm {
   const presets = presetsOf(settings);
   const preferred = projectDefaults?.presetId ?? settings?.models.defaultPresetId ?? 'balanced';
@@ -358,9 +368,7 @@ export function initialForm({ settings, projects, scope, params, cli, agy, proje
   const projectId =
     (params.projectId && projects.some((p) => p.id === params.projectId) && params.projectId) || (scope !== 'all' && projects.some((p) => p.id === scope) ? scope : projects[0]?.id) || '';
   const provider = initialProvider(settings, agy);
-  const modes = provider === 'antigravity' ? availableAgyModes(settings?.antigravity.allowBypass ?? false) : availableModes(cli, settings?.claude.allowBypass ?? false);
-  const wanted = defaultModeFor(provider, settings, projectDefaults);
-  const mode = modes.includes(wanted) ? wanted : modes.includes('auto') ? 'auto' : (modes[0] ?? 'default');
+  const mode = startModeFor(provider, settings, cli, projectDefaults);
   return {
     goal: params.goal ?? '',
     context: params.context ? [...params.context] : [],

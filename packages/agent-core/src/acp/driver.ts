@@ -4,7 +4,8 @@ import { resolveSpawn } from '../cli.js';
 import { ControlError, killTree, LineSplitter, type AgentDriver, type AgentHandle, type DriverStartOptions, type ExitInfo } from '../driver.js';
 import { toStreamJson, type StreamJsonUserMessage } from '../messages.js';
 import { JsonRpcClosedError, JsonRpcPeer, JsonRpcRequestError, type IncomingRequest, type JsonRpcSettled } from './jsonrpc.js';
-import type { AcpLaunch } from './launch.js';
+import { agyOideTool, type AcpLaunch } from './launch.js';
+import { agyRuleMatches } from './rules.js';
 import { AcpInitializeResult, AcpPromptResult, AcpRequestPermission, AcpSessionResult, agyPlanName, type AcpInitializeResult as InitResult } from './schemas.js';
 import { AcpTranslator, acpToolInput, acpToolName, agyModeId, oideModeOf } from './translate.js';
 
@@ -28,29 +29,7 @@ export function toAcpPrompt(msg: StreamJsonUserMessage): AcpPromptBlock[] {
 const AUTH = /authentication required|unauthenticated|not (?:signed|logged) in|please (?:sign|log) in|\b401\b/i;
 const RATE = /RESOURCE_EXHAUSTED|\b429\b|quota|rate.?limit|too many requests/i;
 
-/**
- * True when one of `rules` covers an agy tool call: the bare tool name, its exact suggested rule
- * (`run_command(npm test)`), or a command prefix ending in `:*` (`run_command(git push:*)`).
- */
-export function agyRuleMatches(rules: readonly string[], toolName: string, input: unknown): boolean {
-  const cmd = toolName === 'run_command' && input && typeof input === 'object' ? (input as { CommandLine?: unknown }).CommandLine : undefined;
-  const command = typeof cmd === 'string' ? cmd.replace(/\s+/g, ' ').trim() : undefined;
-  // Each part of a compound command is checked too (`cd app && git push`, `a & b`, `(b)`, `$(b)`), as the Claude Code CLI does.
-  // Best effort, like Claude Code's own: `bash -c "…"` and similar wrappers are not looked into.
-  const parts = command === undefined ? [] : [command, ...command.split(/&&?|\|\|?|;|\r?\n|\$\(|`|\(|\)/).map((p) => p.trim()).filter(Boolean)];
-  for (const raw of rules) {
-    const rule = raw.trim();
-    if (rule === toolName) return true;
-    const m = /^([^()]+)\((.*)\)$/s.exec(rule);
-    if (!m || m[1] !== toolName) continue;
-    const spec = m[2]!.trim();
-    if (spec === '*' || spec === '') return true;
-    if (command === undefined) continue;
-    const prefix = spec.endsWith(':*') ? spec.slice(0, -2).trim() : undefined;
-    if (parts.some((p) => (prefix !== undefined ? p === prefix || p.startsWith(`${prefix} `) : p === spec))) return true;
-  }
-  return false;
-}
+export { agyAskRuleCovers, agyIgnoredRules, agyRuleMatches, claudeRuleForAgy } from './rules.js';
 
 /** -32000 is ACP's "Authentication required" (agentclientprotocol.com, agy docs). */
 export function classifyAcpError(err: JsonRpcRequestError): 'auth' | 'rate-limit' | 'model' | 'other' {
@@ -102,6 +81,10 @@ class AcpAgentHandle implements AgentHandle {
   private ready = false;
   private session?: string;
   private initInfo?: { model: string; mode: PermissionMode; cliVersion?: string; slashCommands?: string[]; planName?: string };
+  /** agy's latest slash command list, also from before the session was ready. */
+  private slashCommands?: string[];
+  /** agy is replaying the session's history (session/load): read, not shown again. */
+  private replaying = false;
   /** Prompts waiting for the running turn to end (ACP runs one prompt at a time). */
   private readonly prompts: AcpPromptBlock[][] = [];
   private turnRunning = false;
@@ -138,6 +121,9 @@ class AcpAgentHandle implements AgentHandle {
     this.events = { [Symbol.asyncIterator]: () => ({ next: () => this.next() }) };
     this.translator = new AcpTranslator(opts.log);
     this.translator.onCommands = (names) => {
+      // Kept even before the session is ready: the translator reports each list once, so a list agy sends while
+      // the session starts (session/load) would otherwise never reach the init event.
+      this.slashCommands = names;
       if (!this.initInfo) return;
       this.initInfo.slashCommands = names;
       this.emitInit();
@@ -258,6 +244,12 @@ class AcpAgentHandle implements AgentHandle {
 
   private onNotification(method: string, params: unknown): void {
     if (method === 'session/update') {
+      if (this.replaying) {
+        // The history agy replays while it answers session/load (the fallback when it cannot session/resume). The
+        // agent's transcript already holds it, so it is read (tool ids, slash commands) but not shown a second time.
+        this.translator.update(params);
+        return;
+      }
       // A late update for a tool call that already finished is not new work.
       const working = this.translator.isWork(params);
       if (working && this.idleForBackground()) {
@@ -354,6 +346,7 @@ class AcpAgentHandle implements AgentHandle {
         model: this.launch.modelId ?? cur.models?.currentModelId ?? this.opts.launch.model,
         mode: this.launch.bypass ? 'bypassPermissions' : (oideModeOf(this.launch.modeId ?? cur.modes?.currentModeId) ?? 'default'),
         ...(init.agentInfo?.version ? { cliVersion: init.agentInfo.version } : {}),
+        ...(this.slashCommands ? { slashCommands: this.slashCommands } : {}),
         ...(session.planName ? { planName: session.planName } : {}),
       };
       // What a replayed session (session/load) left open, such as a command it was killed in, never holds a turn open.
@@ -386,8 +379,20 @@ class AcpAgentHandle implements AgentHandle {
       const method = caps?.sessionCapabilities?.resume !== undefined ? 'session/resume' : caps?.loadSession ? 'session/load' : undefined;
       if (method) {
         try {
-          const raw = await this.peer.request(method, { sessionId: resumeId, cwd: this.opts.cwd, mcpServers: this.launch.mcpServers, ...meta }, SESSION_TIMEOUT_MS);
-          return { id: resumeId, result: AcpSessionResult.parse(raw ?? {}), ...withPlan(raw) };
+          // Only session/load replays history, and only until its response line: what follows is the session's own.
+          const endReplay = () => {
+            if (!this.replaying) return;
+            this.replaying = false;
+            // What the replay left collecting (its last text) is history too.
+            this.translator.closeTurn();
+          };
+          this.replaying = method === 'session/load';
+          try {
+            const raw = await this.peer.request(method, { sessionId: resumeId, cwd: this.opts.cwd, mcpServers: this.launch.mcpServers, ...meta }, SESSION_TIMEOUT_MS, endReplay);
+            return { id: resumeId, result: AcpSessionResult.parse(raw ?? {}), ...withPlan(raw) };
+          } finally {
+            endReplay();
+          }
         } catch (err) {
           if (err instanceof JsonRpcClosedError) throw err;
           this.opts.log?.('acp: resuming the session failed; starting a new one', (err as Error).message);
@@ -453,7 +458,8 @@ class AcpAgentHandle implements AgentHandle {
   }
 
   send(msg: UserMessage): void {
-    this.sendRaw(toStreamJson(msg, this.opts.resolveArtifact));
+    // oIDE's own text names its tools as agy does (`mcp_oide_artifacts_read`); the user's words are left as they are.
+    this.sendRaw(toStreamJson(msg, this.opts.resolveArtifact, agyOideTool));
   }
 
   private async pump(): Promise<void> {

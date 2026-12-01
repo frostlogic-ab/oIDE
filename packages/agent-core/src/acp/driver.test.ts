@@ -4,7 +4,9 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import { AgentSpec, Settings, type AgentEvent, type AgentSpecInput, type CliInfo } from '@oide/protocol';
-import { AcpDriver, agyRuleMatches, classifyAcpError, toAcpPrompt } from './driver.js';
+import { toStreamJson } from '../messages.js';
+import { AcpDriver, agyAskRuleCovers, agyIgnoredRules, agyRuleMatches, classifyAcpError, toAcpPrompt } from './driver.js';
+import { agyOideTool } from './launch.js';
 import { JsonRpcRequestError } from './jsonrpc.js';
 import { buildAntigravityLaunch } from './launch.js';
 import type { AgentHandle } from '../driver.js';
@@ -39,7 +41,7 @@ async function start(fixture: string, opts: { spec?: AgentSpec; resume?: string;
   const log = join(cwd, '..', `${cwd.split(/[\\/]/).pop()}-replay.log`);
   const s = opts.spec ?? spec();
   const plan = buildAntigravityLaunch(s, { agentId: 'agt-1', sessionId: opts.resume ?? 'new', ...(opts.resume ? { resume: true } : {}), cwd, cli, settings, trusted: true, baseEnv: { ...process.env, AGY_REPLAY_FIXTURE: fixture, AGY_REPLAY_LOG: log } });
-  // The replayer's own env names are not on the allow-list: tests pass them through extraEnv's path.
+  // The replayer's own env names are not on the allow-list (and agy gets no extraEnv): tests set them on the plan.
   plan.env.AGY_REPLAY_FIXTURE = fixture;
   plan.env.AGY_REPLAY_LOG = log;
   if (opts.deny) plan.acp.denyRules = opts.deny;
@@ -207,6 +209,18 @@ describe('ACP driver helpers', () => {
     expect(
       toAcpPrompt({ type: 'user', message: { role: 'user', content: [{ type: 'text', text: 'see' }, { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'AAAA' } }] } }),
     ).toEqual([{ type: 'text', text: 'see' }, { type: 'image', mimeType: 'image/png', data: 'AAAA' }]);
+    // The user's own words are sent as they are.
+    expect(toAcpPrompt({ type: 'user', message: { role: 'user', content: 'rename mcp__oide__set_title' } })).toEqual([{ type: 'text', text: 'rename mcp__oide__set_title' }]);
+  });
+
+  it('names oIDE’s tools as agy does in the text oIDE writes, never in the user’s', () => {
+    const artifact = toStreamJson({ kind: 'artifact', artifactId: 'art-1', note: 'see mcp__oide__x' }, () => ({ id: 'art-1', title: 'Spec' }), agyOideTool);
+    const text = (artifact.message.content as { type: string; text: string }[]).at(-1)!.text;
+    expect(text).toContain('mcp_oide_artifacts_read');
+    expect(text).not.toContain('mcp__oide__artifacts');
+    expect(text).toContain('see mcp__oide__x');
+    const review = toStreamJson({ kind: 'review-feedback', comments: [] }, undefined, agyOideTool);
+    expect(JSON.stringify(review)).toContain('mcp_oide_submit_for_review');
   });
 
   it('matches agy rules: tool names, exact commands and command prefixes', () => {
@@ -219,7 +233,20 @@ describe('ACP driver helpers', () => {
     expect(agyRuleMatches(['run_command(npm test)'], 'run_command', run('npm test --watch'))).toBe(false);
     expect(agyRuleMatches(['run_command(*)'], 'run_command', {})).toBe(true);
     expect(agyRuleMatches(['write_file'], 'edit_file', {})).toBe(false);
-    expect(agyRuleMatches(['Bash(rm:*)'], 'run_command', run('rm -rf x'))).toBe(false);
+    // Claude Code rules (Settings › Permissions, .oide/permissions.json) count as their agy equivalent.
+    expect(agyRuleMatches(['Bash(rm:*)'], 'run_command', run('rm -rf x'))).toBe(true);
+    expect(agyRuleMatches(['PowerShell(Remove-Item:*)'], 'run_command', run('Remove-Item x'))).toBe(true);
+    expect(agyRuleMatches(['Bash(rm:*)'], 'run_command', run('ls'))).toBe(false);
+    expect(agyRuleMatches(['Bash'], 'run_command', run('ls'))).toBe(true);
+    expect(agyRuleMatches(['Edit'], 'edit_file', {})).toBe(true);
+    // As in Claude Code, Edit covers every tool that edits files.
+    expect(agyRuleMatches(['Edit'], 'write_file', {})).toBe(true);
+    expect(agyRuleMatches(['Write'], 'edit_file', {})).toBe(false);
+    expect(agyRuleMatches(['mcp__github__create_issue'], 'mcp_github_create_issue', {})).toBe(true);
+    expect(agyRuleMatches(['mcp__github__create_issue'], 'mcp_github_list_issues', {})).toBe(false);
+    expect(agyRuleMatches(['mcp__github'], 'mcp_github_list_issues', {})).toBe(true);
+    expect(agyRuleMatches(['mcp__github__*'], 'mcp_github_list_issues', {})).toBe(true);
+    expect(agyRuleMatches(['mcp__github'], 'mcp_gitlab_list', {})).toBe(false);
     // Each part of a compound command counts.
     expect(agyRuleMatches(['run_command(git push:*)'], 'run_command', run('cd app && git push origin main'))).toBe(true);
     expect(agyRuleMatches(['run_command(rm:*)'], 'run_command', run('ls; rm -rf /tmp/x'))).toBe(true);
@@ -228,6 +255,37 @@ describe('ACP driver helpers', () => {
     expect(agyRuleMatches(['run_command(git push:*)'], 'run_command', run('(git push)'))).toBe(true);
     expect(agyRuleMatches(['run_command(git push:*)'], 'run_command', run('echo $(git push)'))).toBe(true);
     expect(agyRuleMatches(['run_command(git push:*)'], 'run_command', run('git status'))).toBe(false);
+  });
+
+  it('lists the rules that cannot apply to agy', () => {
+    expect(agyIgnoredRules(['Bash(rm:*)', 'run_command(git push:*)', 'mcp__github', 'mcp_db_query', 'Edit', 'edit_file', 'run_command(*)'])).toEqual([]);
+    expect(agyIgnoredRules(['WebFetch', 'Read(./.env)', 'Edit(src/**)', 'edit_file(src/x.ts)', 'Grep'])).toEqual(['WebFetch', 'Read(./.env)', 'Edit(src/**)', 'edit_file(src/x.ts)', 'Grep']);
+    // An empty or `*` specifier names the whole tool (the last parenthesis counts), whitespace around it too.
+    expect(agyIgnoredRules(['edit_file()', 'edit_file( * )', 'edit_file(\t)', 'mcp_db_query(x)(*)'])).toEqual([]);
+    expect(agyIgnoredRules(['edit_file(a(b)', 'mcp_db_query(*)(x)'])).toEqual(['edit_file(a(b)', 'mcp_db_query(*)(x)']);
+  });
+
+  it('stays fast on rules built to make a regex backtrack (CodeQL js/polynomial-redos)', () => {
+    const evil = ['(' + '\t'.repeat(50_000), '(' + '('.repeat(50_000), `edit_file${'('.repeat(50_000)}`, `edit_file(${'\t'.repeat(50_000)}x)`, `run_command(${'('.repeat(50_000)}`, `mcp__${'_'.repeat(50_000)}`];
+    const t = Date.now();
+    agyIgnoredRules(evil);
+    for (const r of evil) {
+      agyRuleMatches([r], 'edit_file', {});
+      agyRuleMatches([r], 'run_command', { CommandLine: `${'( '.repeat(5_000)}x` });
+      agyAskRuleCovers(r, 'run_command', { CommandLine: 'git push' });
+    }
+    expect(Date.now() - t).toBeLessThan(2000);
+  });
+
+  it('matches ask rules broadly, in agy’s syntax or Claude Code’s', () => {
+    const run = (CommandLine: string) => ({ CommandLine });
+    expect(agyAskRuleCovers('Bash(git push:*)', 'run_command', run('git push origin main'))).toBe(true);
+    expect(agyAskRuleCovers('Bash(git push:*)', 'run_command', run('git status'))).toBe(false);
+    // Like Claude Code's askRuleCovers: a rule naming the tool with an exact command covers every call of it.
+    expect(agyAskRuleCovers('run_command(npm test)', 'run_command', run('npm ci'))).toBe(true);
+    expect(agyAskRuleCovers('mcp__db__query', 'mcp_db_query', {})).toBe(true);
+    expect(agyAskRuleCovers('mcp__db', 'mcp_db_query', {})).toBe(true);
+    expect(agyAskRuleCovers('mcp__db__query', 'mcp_db_list', {})).toBe(false);
   });
 
   it('classifies turn errors', () => {

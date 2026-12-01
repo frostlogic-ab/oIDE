@@ -68,8 +68,10 @@ rules it applies are in [agent-supervisor](agent-supervisor.md#agents-started-by
 
 **ACP agents** (Antigravity, [ADR 0030](../../adr/0030-agent-cli-providers-and-antigravity-over-acp.md)): `registerAgent` also returns
 `acpServers`, the same servers in ACP `session/new` form (`oide` first as `{type:'http', url, headers:[{name:'X-Oide-Secret',
-value}]}`, `` placeholders filled from the agent env, SSE entries left out). They travel over the agent's stdin,
-so the secret is never on disk or in the agent's env. `requestPermission` turns agy's `session/request_permission` into
+value}]}`, `` placeholders filled from the agent env in command, args, env, url and headers (a url or command
+keeps a placeholder it has no value for), SSE entries left out). They travel over the agent's stdin, so the secret is
+never on disk or in the agent's env. A stdio server started through the launcher gets the handshake secret in its own
+env entry (the launcher authenticates with it and removes it from its child); its own secrets stay in oIDE. `requestPermission` turns agy's `session/request_permission` into
 the same pending prompt as `permission_prompt` (exact-id `answer`, `maxPendingPerAgent`, deny on unregister or close,
 `signal` = the turn was cancelled). agy names oIDE's tools `mcp_oide_<tool>`; `summarizeTool` / `suggestRule` know agy's
 own tools (`run_command` → `run_command(<command>)`, `read_file`, `write_file`, `edit_file`). agy's MCP client sends
