@@ -183,7 +183,7 @@ describe('PageCaptureService (ADR 0037)', () => {
   it('refuses bytes that are not a PNG, or bigger than the limit', async () => {
     const appDataDir = mkdtempSync(join(tmpdir(), 'oide-capture-'));
     const tracked: string[] = [];
-    let png = Buffer.from('<script>alert(1)</script>');
+    let png: Buffer = Buffer.from('<script>alert(1)</script>');
     const capture = new PageCaptureService({ appDataDir, render: async () => ({ ok: true, png, width: 1, height: 1 }), track: (o) => void tracked.push(o) });
     await expect(capture.capture('agt-1', { url: 'http://localhost:5173/' })).rejects.toThrow(/not produce a valid image/);
     png = makePng(EVIDENCE_LIMITS.maxWidth + 1, 1);
