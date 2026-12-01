@@ -335,7 +335,7 @@ export function scriptsChanged(base: string | undefined, head: string | undefine
   const scriptsOf = (text: string | undefined): { ok: boolean; value: string } => {
     if (text === undefined) return { ok: true, value: canonical(undefined) };
     try {
-      const j: unknown = JSON.parse(text.replace(/^﻿/, ''));
+      const j: unknown = JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text);
       const s = j && typeof j === 'object' && !Array.isArray(j) ? (j as Record<string, unknown>).scripts : undefined;
       return { ok: true, value: canonical(s) };
     } catch {

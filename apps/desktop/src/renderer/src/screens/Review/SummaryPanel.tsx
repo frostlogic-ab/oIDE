@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button, Icon, agentStatusMeta } from '@oide/ui';
-import type { AgentSummary, CheckResult, ReviewComment, WorktreeInfo } from '@oide/protocol';
+import { needsPerson, type AgentSummary, type CheckResult, type HumanPathMatch, type ReviewComment, type WorktreeInfo } from '@oide/protocol';
 import { ipcErrorMessage, oide } from '../../lib/bridge';
 import { targetName, useMergePrediction, useMergePredictions } from '../../stores/mergePrediction';
 import { navigate, useRouter } from '../../stores/router';
@@ -199,6 +199,8 @@ export function SummaryPanel({ agent, worktree, comments, prAvailable, prReason,
         <span className="text-ink-2">{agent.review?.summary ?? "The agent hasn't submitted this for review yet. You can still read the diff and leave feedback."}</span>
       </div>
 
+      {needsPerson(agent) && <NeedsPersonBlock info={agent.needsPerson!} onJump={onJump} />}
+
       {agent.review && (
         <div className="flex flex-col gap-2">
           <h2 className={`m-0 ${SECTION_LABEL}`}>Checks the agent ran</h2>
@@ -297,6 +299,56 @@ export function SummaryPanel({ agent, worktree, comments, prAvailable, prReason,
         onHandOff={(files) => handConflicts(files)}
       />
     </ResizableAside>
+  );
+}
+
+/** Why a changed file always needs a person, in the words of Settings and the project's config. */
+export function humanPathReason(m: HumanPathMatch): string {
+  switch (m.source) {
+    case 'scripts':
+      return 'changes the scripts of package.json (the checks run them)';
+    case 'unreadable':
+      return m.path ? 'its path could not be checked safely' : 'the changes could not be checked';
+    case 'global':
+      return `matches ${m.pattern} (your settings)`;
+    case 'project':
+      return `matches ${m.pattern} (this project's .oide/config.json)`;
+    default:
+      return `matches ${m.pattern} (built in)`;
+  }
+}
+
+/**
+ * Work that touches paths that always need a person (ADR 0033): the files and the pattern that caught
+ * each one. Amber, never green: this work is not Verified and oIDE never opens or merges it on its own.
+ */
+function NeedsPersonBlock({ info, onJump }: { info: NonNullable<AgentSummary['needsPerson']>; onJump(path: string): void }) {
+  const more = info.count - info.sample.length;
+  return (
+    <section aria-labelledby="needs-person-title" className="flex flex-col gap-1.5 p-3 rounded-lg border border-warn text-[12.5px] leading-normal">
+      <h2 id="needs-person-title" className="m-0 flex gap-2 items-center text-[12.5px] font-semibold text-warn">
+        <Icon name="eye" size={16} />
+        Needs a person
+      </h2>
+      <span className="text-ink-2">
+        {info.count === 1 ? 'This change touches a path' : 'These changes touch paths'} that always need a person. This work is never marked Verified and is never opened or merged on its own.
+      </span>
+      <ul className="list-none m-0 p-0 flex flex-col gap-1.5">
+        {info.sample.map((m, i) => (
+          <li key={`${m.path}-${i}`} className="min-w-0 flex flex-col">
+            {m.path && m.source !== 'unreadable' ? (
+              <button type="button" onClick={() => onJump(m.path)} className="bg-transparent border-0 p-0 text-left font-mono text-[12px] text-ink cursor-pointer hover:underline break-all">
+                {m.path}
+              </button>
+            ) : m.path ? (
+              <span className="font-mono text-[12px] text-ink break-all">{m.path}</span>
+            ) : null}
+            <span className="text-[11.5px] text-ink-3">{humanPathReason(m)}</span>
+          </li>
+        ))}
+      </ul>
+      {more > 0 && <span className="text-[11.5px] text-ink-3">and {more} more</span>}
+    </section>
   );
 }
 

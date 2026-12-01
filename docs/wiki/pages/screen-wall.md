@@ -57,7 +57,7 @@ Context ring: `contextUsed / contextWindow`, amber from Settings `contextWarnAt`
 `agents.compact` and then toasts "Sent /compact to … Compacting…". oIDE never compacts without it.
 
 Merge conflicts ([screen-review](screen-review.md#merge-conflicts)): a tile whose agent is resolving conflicts oIDE sent it
-(`summary.mergeConflict`) carries a "Resolving merge conflicts" badge in the badge row under the title, after the mode badge; one fixing its PR on its own (`summary.prFix`, see PR auto-fix below) carries "Fixing CI" or "Fixing PR conflicts". A Ready-for-review tile
+(`summary.mergeConflict`) carries a "Resolving merge conflicts" badge in the badge row under the title, after the mode badge; one fixing its PR on its own (`summary.prFix`, see PR auto-fix below) carries "Fixing CI" or "Fixing PR conflicts"; a Ready-for-review one whose diff touches [paths that always need a person](human-paths.md) (`needsPerson(summary)`) carries an amber "Needs a person" badge (tooltip: how many files), never anything green, and counts under Needs you (`isNeedsYou` in `stores/agents.ts`; main's app icon badge counts it too). A Ready-for-review tile
 shows, next to its diff stat, how its branch stands against the main checkout ("Up to date with main",
 "Behind main by 2 · would conflict"), from the cached `git.predictMerge` answer (`stores/mergePrediction.ts`).
 

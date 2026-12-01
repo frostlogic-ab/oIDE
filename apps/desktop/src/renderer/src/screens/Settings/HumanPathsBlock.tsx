@@ -80,7 +80,7 @@ export function HumanPathsBlock({ settings, project }: { settings: Settings; pro
                 patterns={lists.project}
                 onChange={lists.trusted ? (next) => void saveProject(next) : undefined}
                 emptyText={`No paths of its own yet. Stored in the project's .oide/config.json.`}
-                note={lists.trusted ? undefined : 'Trust this project to change its list (Settings › Projects). Until then the list is shown, not applied.'}
+                note={lists.trusted ? undefined : 'Trust this project to change its list here (Settings › Projects). Its patterns apply either way: a list can only add paths.'}
               />
             </>
           )}
