@@ -78,6 +78,9 @@ section without `mcp-config`.
   forward) changes nothing. Focus moves to the tab on minimize. A crash in the Spawn screen shows the
   error panel over the screen area and drops a docked tab (with an error toast when docked).
   Telemetry: `spawn_dock_used` (`minimize`; `restore` whenever a docked draft comes back; `discard`).
+  The first time ever a draft is docked, a one-time teaching tip (`OnceTip` id `spawn.minimized`,
+  see [design-system](design-system.md#teaching-tips)) points up at the tab: "Your draft is parked
+  here", click it to pick the draft up again, × discards it. Clicking the tab or its × closes the tip.
 - The "Edit techniques in Settings" link opens Settings › Techniques (section id `tech`; a wrong id used to open Claude Code).
 - Esc inside the inline "Add context" panel closes only that panel and returns focus to its
   "+ Artifact, file or URL" trigger.

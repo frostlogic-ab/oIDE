@@ -10,6 +10,7 @@
  *   and Wall render time with the number of agents on it;
  * - built-in command bar commands (never extension commands);
  * - clicks on the Wall's promo card (which promo only);
+ * - one-time teaching tips closing (which tip, and closed, acted on, or its anchor went away);
  * - messages to an artifact agent (kind, number of preview comments, whether text was typed);
  * - uncaught errors and unhandled rejections (main scrubs them before anything leaves).
  *   Screen error boundaries already report through `app.reportError`.
@@ -22,6 +23,7 @@ import {
   type ArtifactKind,
   type TelemetryScreen,
   type TelemetryTrackInput,
+  type TipId,
 } from '@oide/protocol';
 import { useAgents } from '../stores/agents';
 import { useRouter, type Route } from '../stores/router';
@@ -206,6 +208,12 @@ export function trackShortcutsOverlay(via: 'key' | 'command'): void {
 export function trackSpawnDock(action: 'minimize' | 'restore' | 'discard'): void {
   if (!usageOn()) return;
   send({ type: 'event', name: 'spawn_dock_used', props: { action } });
+}
+
+/** A one-time teaching tip (components/OnceTip.tsx) closed: which tip and how, never anything else. */
+export function trackTipClosed(tip: TipId, how: 'dismissed' | 'acted' | 'gone'): void {
+  if (!usageOn()) return;
+  send({ type: 'event', name: 'tip_closed', props: { tip, how } });
 }
 
 // ----------------------------------------------------------------------------- vitals

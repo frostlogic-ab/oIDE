@@ -308,6 +308,10 @@ agent already on screen (Focus). The region is `aria-live="polite"`; errors are 
 ### Screens and the frame
 
 `AppFrame` = 44px `Header`, 56px `Rail`, the screen, 26px `StatusBar`, plus `CommandBar` and `Toasts`.
+On first launch (and only then) the rail's Settings button gets a one-time teaching tip, `OnceTip`
+`settings.intro` ("Make oIDE yours": go to Settings to configure your coding CLI and customize oIDE),
+1.5 s after the window settles, after any first-run dialog, never while Settings is open; see
+[design-system](design-system.md#teaching-tips).
 `screens/registry.tsx` describes each screen: `title`, which `rail` item is current, the header kind
 (`command`: command-bar trigger, Wall/Focus; no agent counters, the Wall shows those; `title`: screen title), `scopeSwitcher`
 (Files, Source control), `commandTrigger` (a `title` header that also shows the command-bar trigger
