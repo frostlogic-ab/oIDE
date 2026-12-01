@@ -7,6 +7,7 @@ import type { ArtifactStore } from '@oide/store';
 import type { MainContext } from '../context.js';
 import { TRUST_DETAIL, trustPromptText } from '../security/confirm.js';
 import { blockExternalOpen } from '../security/hardening.js';
+import { windowsHidden } from '../hidden-windows.js';
 import { resolveArtifactRequest } from './artifact-preview.js';
 import type { SnapshotOutcome } from './artifact-thumbnails.js';
 import { ARTIFACT_CSP, ARTIFACT_SCHEME } from './core.js';
@@ -232,7 +233,8 @@ export function electronPlatform(ctx: MainContext, terminals: TerminalService): 
       return r.response === 0;
     },
     notify: (title, body, onClick) => {
-      if (!Notification.isSupported()) return;
+      // A hidden e2e run (main/hidden-windows.ts) shows no desktop notifications either.
+      if (windowsHidden || !Notification.isSupported()) return;
       const n = new Notification({ title, body });
       if (onClick) n.on('click', onClick);
       n.show();

@@ -26,6 +26,7 @@ import { hardenApp } from './security/hardening.js';
 import { AllowedRoots } from './security/roots.js';
 import { loadWindowState, MIN_HEIGHT, MIN_WIDTH, trackWindowState } from './window-state.js';
 import { cascadePosition, NEW_WINDOW_ARG, WindowRegistry } from './windows.js';
+import { keepHiddenWindowsRendering, keepWindowHidden, windowsHidden } from './hidden-windows.js';
 import { APP_USER_MODEL_ID, DEV_APP_USER_MODEL_ID, appUserModelId, brandAppShortcuts, releaseForeignShortcuts, resolveAppIcon } from './app-icon.js';
 import { CrashReports, LogManager, openWithRecovery, parseLevel, readCrashReportsPref, Redactor, runShutdown, watchRenderer, writeCrashReportsPref, type ReliabilityContext } from './reliability/index.js';
 import { electronTransport, fileSinkTransport, isOnline } from './telemetry/electron.js';
@@ -47,6 +48,7 @@ if (profile) app.setPath('userData', profile);
 // electron-builder's appId as AppUserModelID (the installer's shortcuts carry it); unpackaged runs use their
 // own, so a dev shortcut left behind by a deleted worktree can never take over the installed app's icon.
 if (process.platform === 'win32') app.setAppUserModelId(appUserModelId(app.isPackaged));
+keepHiddenWindowsRendering();
 const appIcon = resolveAppIcon({ packaged: app.isPackaged, platform: process.platform, appPath: join(import.meta.dirname, '..', '..'), resourcesPath: process.resourcesPath, exists: existsSync });
 
 // ---------------------------------------------------------------- logs and crash reports (before ready)
@@ -610,6 +612,8 @@ function createWindow(userDataDir: string, from?: BrowserWindow): BrowserWindow 
     backgroundColor: '#0E1013',
     ...(appIcon.window ? { icon: appIcon.window } : {}),
     show: false,
+    // E2E (OIDE_E2E_HIDDEN): never shown, not in the taskbar, still painting (main/hidden-windows.ts).
+    ...(windowsHidden ? { skipTaskbar: true, paintWhenInitiallyHidden: true } : {}),
     autoHideMenuBar: true,
     webPreferences: {
       preload: join(import.meta.dirname, '../preload/index.cjs'),
@@ -622,8 +626,10 @@ function createWindow(userDataDir: string, from?: BrowserWindow): BrowserWindow 
       allowRunningInsecureContent: false,
       webviewTag: false,
       spellcheck: false,
+      ...(windowsHidden ? { backgroundThrottling: false } : {}),
     },
   });
+  keepWindowHidden(win);
   if (state.maximized) win.maximize();
   win.once('ready-to-show', () => win.show());
   trackWindowState(win, userDataDir);
