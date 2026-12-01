@@ -132,6 +132,12 @@ export const TIP_IDS = [
   'source-control.worktrees',
   /** Review: comment on lines, then send the comments to the agent. */
   'review.feedback',
+  /** Review › Checks oIDE ran: real exit codes from oIDE's own run, not the agent's report. */
+  'review.checks',
+  /** Review › Independent review: a separate read-only agent's verdict; send its findings back or dismiss. */
+  'review.verdict',
+  /** Review › the verdict's acceptance criteria: each line is from the card; not met = no evidence found. */
+  'review.criteria',
   /** Review: merge the worktree locally without a pull request. */
   'review.merge-locally',
   /** Review › Verification: the work changed after it was Verified, so it counts as not verified. */
@@ -156,6 +162,8 @@ export const TIP_IDS = [
   'board.blocked',
   /** Board settings › Columns: roles mark the queue and the done columns. */
   'board.roles',
+  /** Card panel of a queued card with no acceptance criteria (reviewer on): Add acceptance criteria. */
+  'board.add-criteria',
   // Marketplace
   /** Marketplace › Add custom: any MCP server by URL, command or JSON, or a local extension. */
   'marketplace.add-custom',

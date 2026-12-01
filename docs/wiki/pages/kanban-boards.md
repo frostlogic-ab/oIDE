@@ -263,7 +263,10 @@ code fences (``` or ~~~) is never read, so a heading inside an example is not th
 
 - **Card panel**: **Add acceptance criteria** under the description while it has no such heading
   (`withAcceptanceCriteria` in `boardModel.ts`): appends the heading and one empty item and puts the
-  cursor there. Pressing it again adds nothing (the button goes once the heading is there).
+  cursor there. Pressing it again adds nothing (the button goes once the heading is there). Saving
+  is an ordinary user edit of the body, so on a queued card it needs a new approval like any other.
+  With Settings › Agents › Ask an independent reviewer on, the one-time tip `board.add-criteria` points at the button
+  on a queued card with no criteria: "Tell the reviewer what done means".
 - **Builder**: when the card has criteria, `goalForCard` adds one line after the ticket: "The
   acceptance criteria above are how this work will be judged." An empty heading adds nothing.
 - **Reviewer** ([verification](verification.md#acceptance-criteria)): the reviewer gets the criteria
