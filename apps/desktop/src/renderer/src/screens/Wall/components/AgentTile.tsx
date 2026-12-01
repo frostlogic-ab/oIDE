@@ -189,8 +189,10 @@ function TileView({ agent, projectName, focused, highlighted }: TileViewProps) {
   );
 }
 
-/** "Review: pass" or "Review: fail · 3 findings". */
+/** "Review: pass", "Review: fail · 3 findings", or with acceptance criteria unmet "Review: fail · 1 of 4 criteria unmet". */
 export function verdictLabel(v: NonNullable<AgentSummary['reviewVerdict']>): string {
+  const unmet = (v.criteria ?? []).filter((c) => !c.met).length;
+  if (v.result === 'fail' && unmet > 0) return `Review: fail · ${unmet} of ${v.criteria!.length} ${v.criteria!.length === 1 ? 'criterion' : 'criteria'} unmet`;
   const n = v.findings;
   return v.result === 'pass' ? 'Review: pass' : `Review: fail${n > 0 ? ` · ${n} ${n === 1 ? 'finding' : 'findings'}` : ''}`;
 }

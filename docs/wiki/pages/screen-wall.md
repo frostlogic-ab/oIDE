@@ -252,7 +252,7 @@ throwaway worktree, never asks the user anything (every permission request is de
 turn ending raises no notification. When the review ends it is archived (reason completed) and its
 worktree is deleted; the transcript stays in Archived. The builder's tile shows its latest verdict
 (`AgentSummary.reviewVerdict`): "Review: pass" or "Review: fail · N findings" (N = the verdict's finding
-count). A review that ends without a verdict shows a warning toast. Start a review from
+count), or "Review: fail · 1 of 4 criteria unmet" when acceptance criteria were unmet (`verdictLabel`). A review that ends without a verdict shows a warning toast. Start a review from
 [Review](screen-review.md#request-a-review).
 
 ## One-time teaching tips

@@ -803,11 +803,15 @@ export const TELEMETRY_EVENTS = {
   review_agent_run: def({
     from: 'main',
     question:
-      'Do independent reviewer agents (ADR 0034) end with a verdict: how often do reviews pass, fail, end without a verdict, get cancelled or fail to run, what starts them, and how many findings do they report?',
+      'Do independent reviewer agents (ADR 0034) end with a verdict: how often do reviews pass, fail, end without a verdict, get cancelled or fail to run, what starts them, how many findings do they report, and how many acceptance criteria do they judge and find unmet?',
     props: z.object({
       trigger: z.enum(['manual', 'gate']),
       outcome: z.enum(['pass', 'fail', 'no_verdict', 'cancelled', 'error']),
       findings: CountBucket,
+      /** Acceptance criteria the review had (never their text). */
+      criteria: CountBucket,
+      /** Criteria the reviewer found unmet (0 without a verdict). */
+      unmet: CountBucket,
     }),
   }),
   artifact_thumbnail_rendered: def({

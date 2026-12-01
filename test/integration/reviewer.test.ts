@@ -1,7 +1,9 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { messageText, toStreamJson } from '../../packages/agent-core/src/messages.js';
 import type { AgentSummary } from '../../packages/protocol/src/index.js';
+import { goalForCard } from '../../apps/desktop/src/renderer/src/screens/Artifacts/Board/boardModel.js';
 import { cleanup, git, makeRepo, startHarness, waitFor, type Harness } from './harness.js';
 
 /**
@@ -107,6 +109,57 @@ describe('reviewer agents (main services, fake-claude)', () => {
       return ev.find((e) => e.type === 'user-text' && e.text.startsWith('Review feedback'));
     }, 'feedback delivered');
     expect(sent).toBeDefined();
+  });
+
+  it('acceptance criteria: card → builder → reviewer answers each → verdict with criteria → unmet ones first in the feedback', async () => {
+    const { h, project } = await setup();
+    const board = await h.call('artifacts.create', { title: 'Backlog', kind: 'board', projectId: project.id, location: 'app-data' });
+    const criteria = ['feature.txt exists', 'It says feature', 'It ends with a newline', 'A test covers it'];
+    const body = `Add feature.txt.\n\n## Acceptance criteria\n\n${criteria.map((c) => `- [ ] ${c}`).join('\n')}`;
+    const added = await h.call('artifacts.boardApply', { id: board.id, ops: [{ op: 'add_card', title: 'Add a feature', body }] });
+    const cardId = added.results[0]!.cardId!;
+    const { board: kb } = await h.services.artifacts.readBoard(board.id);
+    // The goal Start an agent gives (goalForCard), plus the fake CLI's scenario tags.
+    const goal = `${goalForCard(kb, kb.cards.find((c) => c.id === cardId)!, { boardId: board.id, boardTitle: 'Backlog' })}\n\n[fake-scenario:review] [fake-reviewer:reviewer-criteria]`;
+    expect(goal).toContain('The acceptance criteria above are how this work will be judged.');
+    const [spawned] = await h.call('agents.spawn', { projectId: project.id, title: 'Add a feature', goal, mode: 'bypassPermissions', strategy });
+    await h.call('artifacts.boardApply', { id: board.id, ops: [{ op: 'link_agent', cardId, agentId: spawned!.id }] });
+    const b = await until(h, spawned!.id, (s) => s.status === 'ready-for-review', 'builder ready for review');
+
+    const r = await h.call('review.requestReview', { agentId: b.id });
+    const builderAfter = await waitFor(async () => {
+      const s = await live(h, b.id);
+      return s?.reviewVerdict && s;
+    }, 'verdict on the builder');
+    // A "pass" with an unmet criterion is stored as fail, with the criteria text as reviewed.
+    expect(builderAfter.reviewVerdict).toMatchObject({
+      result: 'fail',
+      criteria: [
+        { text: 'feature.txt exists', met: true, note: 'Done in the change.' },
+        { text: 'It says feature', met: true },
+        { text: 'It ends with a newline', met: true },
+        { text: 'A test covers it', met: false, note: 'No test covers it.' },
+      ],
+    });
+    expect(builderAfter.reviewVerdict!.criteriaChanged).toBeUndefined();
+    await waitFor(async () => !(await live(h, r.id)), 'reviewer archived');
+    const transcript = JSON.stringify(await h.call('agents.events', { agentId: r.id, limit: 500 }));
+    // The reviewer saw the 4 criteria, and a verdict with 3 answers was refused with the reason.
+    expect(transcript).toContain('criteria: 4 | first: refused');
+    expect(transcript).toContain('Answer criteria 1 to 4');
+    expect(transcript).toContain('recorded as fail because it has an unmet acceptance criterion');
+
+    // Send feedback: the unmet criterion and the reviewer's note are the first lines, sent once.
+    const send = vi.spyOn(h.services.agents, 'send');
+    await h.call('review.sendFeedback', { agentId: b.id });
+    expect(send).toHaveBeenCalledWith(b.id, { kind: 'review-feedback', criteria: [{ index: 4, text: 'A test covers it', note: 'No test covers it.' }], comments: [] });
+    expect(messageText(toStreamJson(send.mock.calls[0]![1]))).toMatch(/^Acceptance criteria not met \(from the review\):\n- Criterion 4: A test covers it\n {2}Reviewer: No test covers it\./);
+    await waitFor(async () => {
+      const ev = await h.call('agents.events', { agentId: b.id, limit: 500 });
+      return ev.find((e) => e.type === 'user-text' && e.text === 'Review feedback (1 unmet criterion, 0 comments)');
+    }, 'feedback delivered');
+    expect((await live(h, b.id))?.reviewVerdict?.criteriaSent).toBe(true);
+    expect(await h.fails('review.sendFeedback', { agentId: b.id })).toBe('invalid_input');
   });
 
   it('a message to the builder while its review runs cancels the review', async () => {

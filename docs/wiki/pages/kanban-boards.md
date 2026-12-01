@@ -90,6 +90,34 @@ of the column (0 = top; past the end = bottom). `describeBoardOps` writes the ve
   the card is on its own board, starts an ordinary worktree agent of the project and links it to the
   card (author `agent:<id>`). Rules: [agent-supervisor](agent-supervisor.md#agents-started-by-agents).
 
+## Acceptance criteria
+
+A light convention, never forced (a new card's description stays empty): a heading
+`Acceptance criteria` (any level, any case, an optional trailing colon) in a card's description or a
+goal, followed by a list (`- [ ]`, `- [x]`, plain `-`, `*`, `+` or `1.` items).
+`acceptanceCriteria(markdown)` (`packages/protocol/src/board.ts`) returns the items of the first such
+heading: checkbox stripped, indented continuation lines and nested items joined to their item, empty
+items and an introduction paragraph skipped. The list ends at the next heading, a thematic break
+(`---`) or a paragraph after it (in a goal, the card's "Latest comments" are not criteria), at most 30 items of at most 500 characters. Text in
+code fences (``` or ~~~) is never read, so a heading inside an example is not the card's criteria;
+`hasAcceptanceCriteriaHeading` says whether the heading is there at all (even with no item yet).
+
+- **Card panel**: **Add acceptance criteria** under the description while it has no such heading
+  (`withAcceptanceCriteria` in `boardModel.ts`): appends the heading and one empty item and puts the
+  cursor there. Pressing it again adds nothing (the button goes once the heading is there).
+- **Builder**: when the card has criteria, `goalForCard` adds one line after the ticket: "The
+  acceptance criteria above are how this work will be judged." An empty heading adds nothing.
+- **Reviewer** ([verification](verification.md#acceptance-criteria)): the reviewer gets the criteria
+  of the builder's goal (else of the card) numbered, as data, and must answer each one in
+  `submit_verdict` (`criteria[{index, met, note}]`); a verdict that leaves one out is refused with the
+  reason, and any unmet criterion makes it `fail`. The verdict keeps the text as reviewed. Unmet
+  criteria go first in Send feedback.
+- **Card panel**: under **Agents**, each linked agent with a verdict shows "N of M criteria met" and
+  the reviewer's answer and note for each criterion; "The card's criteria changed since this agent
+  started" when they no longer match.
+- **Review** and **Wall**: [screen-review](screen-review.md#request-a-review) (the checklist),
+  [screen-wall](screen-wall.md#reviewer-agents) ("Review: fail · 1 of 4 criteria unmet").
+
 ## UI
 
 [screen-artifacts.md](screen-artifacts.md) › Boards. Code: `apps/desktop/src/renderer/src/screens/Artifacts/Board/`.

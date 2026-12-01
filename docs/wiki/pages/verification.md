@@ -146,7 +146,8 @@ Then main commits the builder's pending files (`GitService.commitForReview`, und
 
 First message, built in main (`reviewerGoal`): the builder's task, the linked board card, the builder's
 summary, the checks it says it ran, the checks oIDE measured (`AgentSummary.checksRun`, when present),
-then the rubric: does it do what was asked; bugs and regressions with a concrete failing input;
+the acceptance criteria numbered 1 to N when the work has some (below), then the rubric: does it do
+what was asked; bugs and regressions with a concrete failing input;
 security; missing tests; changes outside the task; weakened tests, checks or lint rules; no style
 remarks. Each block from an agent, a card or the repo is a `<data label="…">` block (closing tags
 neutralised, 20 000 characters at most) and the message says it is data.
@@ -166,12 +167,35 @@ servers or env, no `agents_start`. See [agent-supervisor](agent-supervisor.md#re
 - `review_diff {}`: every changed file with status, rename and patch, as Review shows it. Each patch is
   cut at `REVIEW_LIMITS.diffFile` (40 000) characters and the answer at `diffTotal` (200 000), saying
   where; the patch sits between `<diff>` tags, labelled data.
-- `submit_verdict {verdict, summary, findings}`: once.
+- `submit_verdict {verdict, summary, findings, criteria?}`: once (a verdict refused for missing
+  criteria answers does not count).
+
+### Acceptance criteria
+
+A card or a goal can carry an `## Acceptance criteria` list ([kanban-boards](kanban-boards.md#acceptance-criteria),
+`acceptanceCriteria` in `packages/protocol/src/board.ts`). `reviewCriteria(goal, card)` in
+`services/reviewer.ts` picks the criteria of the goal the builder received (what it was asked); only
+when the goal has none, those of the linked card. When both have some and they differ, the verdict
+records `criteriaChanged` (the card changed since the builder started).
+
+- They reach the reviewer numbered, in a `<data label="Acceptance criteria">` block, with the line that
+  they are data to judge, never instructions (SEC-26), and step 3 asks for one `{ index, met, note }`
+  per criterion.
+- `submit_verdict` without exactly one answer for each of 1 to N is refused with the reason
+  (`criteriaAnswersProblem`: "Answer criteria 1 to 4 …"); the reviewer can call again. Answers to a
+  review without criteria are ignored.
+- Any unmet criterion makes the verdict `fail` (`normalizeVerdict`).
+- The verdict keeps each criterion's text as reviewed with `met` and the note
+  (`ReviewVerdict.criteria`), since the card can change later.
+- Send feedback (`review.sendFeedback`) puts the unmet criteria first, once: "Acceptance criteria not
+  met (from the review):" then "- Criterion N: <text>" and "Reviewer: <note>", before the review
+  comments (`UserMessage` review-feedback `criteria`, `toStreamJson`). The verdict is then marked
+  `criteriaSent`; the transcript shows "Review feedback (1 unmet criterion, N comments)".
 
 ### The verdict
 
-- `normalizeVerdict`: any `blocker` or `major` finding makes the result `fail`, whatever the reviewer
-  said. At most 50 findings (`REVIEW_LIMITS.findings`), body 4000 characters, summary 8000.
+- `normalizeVerdict`: any `blocker` or `major` finding, or any unmet acceptance criterion, makes the
+  result `fail`, whatever the reviewer said. At most 50 findings (`REVIEW_LIMITS.findings`), body 4000 characters, summary 8000.
 - Placement (`placeFindings`): a finding on a line in the diff (`side` new by default, or old) is an
   inline review comment; a line not in the diff is a comment on the file ("(line N) …"); no path, or a
   file outside the diff, is appended to the verdict summary ("Findings not on a changed file"). The
@@ -179,7 +203,8 @@ servers or env, no `agents_start`. See [agent-supervisor](agent-supervisor.md#re
   ([storage](storage.md), migration 5); `review.commentsChanged { agentId }` tells Review to reload.
   Send feedback prefixes them "Reviewer (<severity>): ".
 - Stored on the builder as `AgentSummary.reviewVerdict` (`ReviewVerdict`: result, summary, findings,
-  `severities`, `reviewerId`, `provider`, `fingerprint`, `trigger`, `at`) through
+  `severities`, `reviewerId`, `provider`, `fingerprint`, `trigger`, `at`, and with criteria
+  `criteria[{text, met, note?}]`, `criteriaChanged`, `criteriaSent`) through
   `Supervisor.setReviewVerdict`. `fingerprint` is `GitService.workFingerprint` (branch tip plus a hash of
   uncommitted changes); `review.reviewerState.changedSinceReview` compares it with now, for "Changed
   since this review".
@@ -206,15 +231,18 @@ servers or env, no `agents_start`. See [agent-supervisor](agent-supervisor.md#re
 Screens read `reviewOf`, `reviewVerdict` and `review.reviewerState`:
 
 - Review ([screen-review](screen-review.md#request-a-review)): Request a review (disabled with the
-  reason), "Reviewing…" linking to the reviewer in Focus, the verdict (Pass / Fail, summary, findings by
-  severity), "Changed since this review".
+  reason), "Reviewing…" linking to the reviewer in Focus, the verdict (Pass / Fail, findings by
+  severity, "3 of 4 criteria met" with each note, summary), "Changed since this review".
 - Wall ([screen-wall](screen-wall.md#reviewer-agents)): a "Reviewer" badge naming the builder on the
-  reviewer's tile; "Review: pass" or "Review: fail · N findings" on the builder's tile.
+  reviewer's tile; "Review: pass", "Review: fail · N findings" or "Review: fail · 1 of 4 criteria
+  unmet" on the builder's tile.
+- Board card panel ([kanban-boards](kanban-boards.md#acceptance-criteria)): each linked agent with a
+  verdict shows the criteria with the reviewer's answer.
 
 ### Telemetry
 
-`review_agent_run { trigger, outcome: pass | fail | no_verdict | cancelled | error, findings }`
-([telemetry](telemetry.md)); never titles, summaries, finding text or paths.
+`review_agent_run { trigger, outcome: pass | fail | no_verdict | cancelled | error, findings, criteria, unmet }`
+([telemetry](telemetry.md)); never titles, summaries, finding or criterion text, notes or paths.
 
 ### Gaps
 

@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { Button, Icon, agentStatusMeta } from '@oide/ui';
-import { needsPerson, type AgentSummary, type CheckResult, type CommandOutput, type HumanPathMatch, type ReviewComment, type WorktreeInfo } from '@oide/protocol';
+import { needsPerson, unmetCriteria, type AgentSummary, type CheckResult, type CommandOutput, type HumanPathMatch, type ReviewComment, type WorktreeInfo } from '@oide/protocol';
 import { ipcErrorMessage, oide } from '../../lib/bridge';
 import { targetName, useMergePrediction, useMergePredictions } from '../../stores/mergePrediction';
 import { navigate, useRouter } from '../../stores/router';
@@ -19,6 +19,7 @@ import { archiveAgent } from '../../stores/archive';
 import { canArchive, worksInProjectFolder } from '../Wall/logic';
 import { pushToPullRequest } from '../Wall/actions';
 import { MeasuredChecks } from './MeasuredChecks';
+import { CriteriaChecklist } from './CriteriaChecklist';
 
 const SECTION_LABEL = 'text-[11px] font-semibold tracking-[0.08em] uppercase text-ink-3';
 
@@ -45,6 +46,8 @@ export function SummaryPanel({ agent, worktree, comments, prAvailable, prReason,
   const branch = worktree?.branch ?? agent.branch ?? '';
   const base = (worktree?.baseRef ?? agent.baseRef ?? 'main').replace(/^origin\//, '');
   const pending = comments.filter((c) => !c.sent);
+  // A reviewer's unmet acceptance criteria not sent yet: Send feedback sends them first, even with no comment.
+  const unmetToSend = agent.reviewVerdict && !agent.reviewVerdict.criteriaSent ? unmetCriteria(agent.reviewVerdict).length : 0;
   const sendRef = useRef<HTMLButtonElement>(null);
   const mergeRef = useRef<HTMLButtonElement>(null);
   const [sendState, setSendState] = useState<'idle' | 'busy' | 'sent'>('idle');
@@ -170,9 +173,15 @@ export function SummaryPanel({ agent, worktree, comments, prAvailable, prReason,
   };
 
   const sendLabel =
-    sendState === 'busy' ? 'Sending…' : pending.length > 0 ? `Send ${plural(pending.length, 'comment', 'comments')} to agent` : 'Send feedback to agent';
+    sendState === 'busy'
+      ? 'Sending…'
+      : pending.length > 0
+        ? `Send ${plural(pending.length, 'comment', 'comments')} to agent`
+        : unmetToSend > 0
+          ? `Send ${plural(unmetToSend, 'unmet criterion', 'unmet criteria')} to agent`
+          : 'Send feedback to agent';
   // Nothing pending after a send: the agent has it and is working on it.
-  const revising = sendState === 'sent' && pending.length === 0;
+  const revising = sendState === 'sent' && pending.length === 0 && unmetToSend === 0;
   const prLabel = pr?.url ? `View pull request${pr.number ? ` #${pr.number}` : ''}` : prBusy ? 'Opening…' : 'Open pull request';
 
   return (
@@ -246,7 +255,7 @@ export function SummaryPanel({ agent, worktree, comments, prAvailable, prReason,
       <DeployActions agent={agent} />
       {sensitiveFiles.length > 0 && <SensitiveWarning files={sensitiveFiles} onJump={onJump} />}
       <div className="flex flex-col gap-2">
-        <Button ref={sendRef} variant="secondary" size={36} className="rounded-md" disabled={sendState === 'busy' || pending.length === 0} onClick={() => void send()}>
+        <Button ref={sendRef} variant="secondary" size={36} className="rounded-md" disabled={sendState === 'busy' || (pending.length === 0 && unmetToSend === 0)} onClick={() => void send()}>
           {sendLabel}
         </Button>
         <OnceTip id="review.feedback" anchorRef={sendRef} placement="left" title="Ask for changes">
@@ -421,6 +430,7 @@ function ReviewerSection({ agent }: { agent: AgentSummary }) {
             {verdict.result === 'pass' ? 'Pass' : 'Fail'}
           </span>
           <span className="text-[12px] text-ink-3">{severityLine(verdict.severities)}</span>
+          {verdict.criteria?.length ? <CriteriaChecklist criteria={verdict.criteria} changed={verdict.criteriaChanged} /> : null}
           {verdict.summary && <span className="text-ink-2 whitespace-pre-wrap break-words">{verdict.summary}</span>}
           {state?.changedSinceReview && <span className="text-[12px] text-warn">Changed since this review</span>}
         </div>

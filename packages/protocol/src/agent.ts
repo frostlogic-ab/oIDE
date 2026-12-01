@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { AccountId } from './accounts.js';
+import { ACCEPTANCE_CRITERIA_LIMITS } from './board.js';
 import { NeedsPerson } from './human-paths.js';
 
 /**
@@ -400,10 +401,20 @@ export const REVIEW_LIMITS = {
   findings: 50,
   findingBody: 4000,
   summary: 8000,
+  /** A reviewer's note on one acceptance criterion. */
+  criterionNote: 2000,
   /** `review_diff`: characters of one file's patch, and of the whole answer. */
   diffFile: 40_000,
   diffTotal: 200_000,
 } as const;
+
+/** An acceptance criterion as reviewed: its text then, and the reviewer's answer. */
+export const ReviewedCriterion = z.object({
+  text: z.string().min(1).max(ACCEPTANCE_CRITERIA_LIMITS.item),
+  met: z.boolean(),
+  note: z.string().max(2000).optional(),
+});
+export type ReviewedCriterion = z.infer<typeof ReviewedCriterion>;
 
 /**
  * The verdict of an independent reviewer agent on a builder's work (ADR 0034). Recorded by main;
@@ -424,8 +435,51 @@ export const ReviewVerdict = z.object({
   /** What started the review: Request a review (`manual`) or the verification gate (`gate`). */
   trigger: z.enum(['manual', 'gate']).default('manual'),
   at: z.number(),
+  /**
+   * The acceptance criteria the reviewer answered (`acceptanceCriteria` of the builder's goal, else of
+   * its card), with the text as it was when reviewed: the card can change later. Absent when the work
+   * had no criteria.
+   */
+  criteria: z.array(ReviewedCriterion).max(ACCEPTANCE_CRITERIA_LIMITS.items).optional(),
+  /** The linked card's criteria are no longer the ones the builder was given (the card changed since it started). */
+  criteriaChanged: z.boolean().optional(),
+  /** The unmet criteria went to the builder with Send feedback (they go once, first). */
+  criteriaSent: z.boolean().optional(),
 });
 export type ReviewVerdict = z.infer<typeof ReviewVerdict>;
+
+/** The unmet criteria of a verdict, numbered as the reviewer saw them (1-based). */
+export function unmetCriteria(verdict: Pick<ReviewVerdict, 'criteria'> | undefined): Array<{ index: number; text: string; note?: string }> {
+  return (verdict?.criteria ?? []).flatMap((c, i) => (c.met ? [] : [{ index: i + 1, text: c.text, ...(c.note ? { note: c.note } : {}) }]));
+}
+
+/**
+ * Why a reviewer's criteria answers do not cover `count` criteria, or undefined when there is exactly
+ * one answer for each of 1 to `count`. The reason names what to do: "answer criteria 1 to 4".
+ */
+export function criteriaAnswersProblem(count: number, answers: readonly ReviewCriterionAnswer[] | undefined): string | undefined {
+  if (count === 0) return undefined;
+  const range = count === 1 ? 'criterion 1' : `criteria 1 to ${count}`;
+  const how = `Answer ${range} in criteria: [{ index, met, note? }], one answer per criterion, then call submit_verdict again.`;
+  const seen = new Set<number>();
+  for (const a of answers ?? []) {
+    if (a.index > count) return `This review has ${count} acceptance ${count === 1 ? 'criterion' : 'criteria'}: there is no criterion ${a.index}. ${how}`;
+    if (seen.has(a.index)) return `Criterion ${a.index} is answered twice. ${how}`;
+    seen.add(a.index);
+  }
+  const missing = Array.from({ length: count }, (_, i) => i + 1).filter((i) => !seen.has(i));
+  if (!missing.length) return undefined;
+  return `Your verdict is not recorded: this review has ${count} acceptance ${count === 1 ? 'criterion' : 'criteria'} and ${missing.length === count ? 'none is answered' : `${missing.length === 1 ? 'criterion' : 'criteria'} ${missing.join(', ')} ${missing.length === 1 ? 'is' : 'are'} not answered`}. ${how}`;
+}
+
+/** A reviewer's answer to one acceptance criterion (`mcp__oide__submit_verdict`), numbered from 1. */
+export const ReviewCriterionAnswer = z.object({
+  index: z.number().int().min(1).max(ACCEPTANCE_CRITERIA_LIMITS.items),
+  met: z.boolean(),
+  /** Longer notes are cut to REVIEW_LIMITS.criterionNote. */
+  note: z.string().trim().max(100_000).transform((n) => (n.length > REVIEW_LIMITS.criterionNote ? `${n.slice(0, REVIEW_LIMITS.criterionNote - 1)}…` : n)).optional(),
+});
+export type ReviewCriterionAnswer = z.infer<typeof ReviewCriterionAnswer>;
 
 /** One finding as a reviewer hands it over (`mcp__oide__submit_verdict`). */
 export const ReviewFindingInput = z.object({
@@ -443,12 +497,14 @@ export const ReviewVerdictInput = z.object({
   verdict: z.enum(['pass', 'fail']),
   summary: z.string().trim().min(1).max(100_000).transform((t) => (t.length > REVIEW_LIMITS.summary ? `${t.slice(0, REVIEW_LIMITS.summary - 1)}…` : t)),
   findings: z.array(ReviewFindingInput).max(REVIEW_LIMITS.findings, `At most ${REVIEW_LIMITS.findings} findings`).default([]),
+  /** One answer per acceptance criterion of the review (required by main when it has criteria). */
+  criteria: z.array(ReviewCriterionAnswer).max(ACCEPTANCE_CRITERIA_LIMITS.items).optional(),
 });
 export type ReviewVerdictInput = z.infer<typeof ReviewVerdictInput>;
 
-/** The verdict main records: any blocker or major finding makes it `fail`, whatever the reviewer said. */
-export function normalizeVerdict(input: Pick<ReviewVerdictInput, 'verdict' | 'findings'>): 'pass' | 'fail' {
-  return input.verdict === 'fail' || input.findings.some((f) => f.severity === 'blocker' || f.severity === 'major') ? 'fail' : 'pass';
+/** The verdict main records: any blocker or major finding, or any unmet criterion, makes it `fail`, whatever the reviewer said. */
+export function normalizeVerdict(input: Pick<ReviewVerdictInput, 'verdict' | 'findings'> & { criteria?: ReadonlyArray<{ met: boolean }> | undefined }): 'pass' | 'fail' {
+  return input.verdict === 'fail' || input.findings.some((f) => f.severity === 'blocker' || f.severity === 'major') || (input.criteria ?? []).some((c) => !c.met) ? 'fail' : 'pass';
 }
 
 /**
@@ -835,6 +891,8 @@ export const UserMessage = z.discriminatedUnion('kind', [
     kind: z.literal('review-feedback'),
     comments: z.array(z.object({ path: z.string(), line: z.number().int().optional(), side: z.enum(['old', 'new']).optional(), body: z.string() })),
     note: z.string().optional(),
+    /** Acceptance criteria the reviewer found unmet, with its note: the first lines of the feedback. */
+    criteria: z.array(z.object({ index: z.number().int().positive(), text: z.string(), note: z.string().optional() })).max(30).optional(),
   }),
   z.object({ kind: z.literal('artifact'), artifactId: Id, note: z.string().optional(), attachments: MessageAttachments.optional() }),
   PlanFeedbackMessage,

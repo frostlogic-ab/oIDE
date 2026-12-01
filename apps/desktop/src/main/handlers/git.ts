@@ -1,3 +1,4 @@
+import { unmetCriteria } from '@oide/protocol';
 import type { MainContext } from '../context.js';
 import { IpcError, type IpcRouter } from '../ipc/router.js';
 import type { Services } from '../services/index.js';
@@ -100,17 +101,22 @@ export function registerReviewHandlers(router: IpcRouter, s: Services, _ctx: Mai
     return OK;
   });
   router.register('review.sendFeedback', ({ agentId, note }) => {
-    s.agents.require(agentId);
+    const agent = s.agents.require(agentId);
     const pending = r.comments(agentId).filter((c) => !c.sent);
-    if (!pending.length && !note?.trim()) throw new IpcError('No unsent comments and no note to send.', 'invalid_input');
+    // A reviewer's unmet acceptance criteria go once, as the first lines of the feedback.
+    const verdict = agent.reviewVerdict;
+    const unmet = verdict && !verdict.criteriaSent ? unmetCriteria(verdict) : [];
+    if (!pending.length && !note?.trim() && !unmet.length) throw new IpcError('No unsent comments and no note to send.', 'invalid_input');
     // Deliver first, then mark sent, so a failed delivery leaves the comments unsent.
     s.agents.send(agentId, {
       kind: 'review-feedback',
+      ...(unmet.length ? { criteria: unmet } : {}),
       // A reviewer agent's finding says so, with its severity (ADR 0034); the user kept it by sending it.
       comments: pending.map((c) => ({ path: c.path, ...(c.line !== undefined ? { line: c.line, side: c.side } : {}), body: c.author === 'reviewer' ? `Reviewer (${c.severity ?? 'finding'}): ${c.body}` : c.body })),
       ...(note?.trim() ? { note: note.trim() } : {}),
     });
     r.takeUnsent(agentId);
+    if (verdict && unmet.length) s.agents.supervisor.setReviewVerdict(agentId, { ...verdict, criteriaSent: true });
     return OK;
   });
   router.register('review.setViewed', ({ agentId, path, viewed }) => {

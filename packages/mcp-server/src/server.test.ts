@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { normalizeVerdict, REVIEW_LIMITS, type ArtifactMeta, type ArtifactUse, type CheckResult, type PermissionRequest, type ReviewVerdictInput } from '@oide/protocol';
+import { criteriaAnswersProblem, normalizeVerdict, REVIEW_LIMITS, type ArtifactMeta, type ArtifactUse, type CheckResult, type PermissionRequest, type ReviewVerdictInput } from '@oide/protocol';
 import { applyTextEdits, formatReviewDiff, OideMcpServer } from './server.js';
 import type { AgentsBackend, AgentToolHandlers, ArtifactsBackend, ReviewsBackend, StartAgentRequest } from './types.js';
 import { suggestRule, summarizeTool } from './rules.js';
@@ -691,7 +691,8 @@ describe('agent tools (ADR 0027)', () => {
 });
 
 describe('reviewer tools (ADR 0034)', () => {
-  async function withReviews() {
+  /** `criteria`: how many acceptance criteria the review has (main refuses a verdict that does not answer each, as ReviewerService does). */
+  async function withReviews(criteria = 0) {
     const verdicts: Array<{ agentId: string; input: ReviewVerdictInput }> = [];
     const reviews: ReviewsBackend = {
       isReviewer: (id) => id === 'agent-rev',
@@ -703,6 +704,8 @@ describe('reviewer tools (ADR 0034)', () => {
         ];
       },
       submitVerdict: async (ctx, input) => {
+        const problem = criteriaAnswersProblem(criteria, input.criteria);
+        if (problem) throw new Error(problem);
         verdicts.push({ agentId: ctx.agentId, input });
         return { result: normalizeVerdict(input), findings: input.findings.length, comments: input.findings.length, inSummary: 0 };
       },
@@ -770,6 +773,29 @@ describe('reviewer tools (ADR 0034)', () => {
     expect(again.isError).toBe(true);
     expect(textOf(again)).toMatch(/already recorded/);
     expect(verdicts).toHaveLength(1);
+  });
+
+  it('submit_verdict with acceptance criteria: main refuses a verdict that leaves one out, with the reason; an unmet one makes it fail', async () => {
+    const { reviewer, verdicts } = await withReviews(4);
+    const three = [1, 2, 3].map((index) => ({ index, met: true }));
+    const refused = await reviewer.callTool({ name: 'submit_verdict', arguments: { verdict: 'pass', summary: 'Fine.', findings: [], criteria: three } });
+    expect(refused.isError).toBe(true);
+    expect(textOf(refused)).toMatch(/not recorded: this review has 4 acceptance criteria and criterion 4 is not answered\. Answer criteria 1 to 4/);
+    expect(verdicts).toEqual([]);
+    // Not recorded, so the reviewer can call again: one unmet criterion makes the pass a fail.
+    const ok = JSON.parse(
+      textOf(await reviewer.callTool({ name: 'submit_verdict', arguments: { verdict: 'pass', summary: 'Fine.', findings: [], criteria: [...three, { index: 4, met: false, note: 'No test for the refusal.' }] } })),
+    );
+    expect(ok).toMatchObject({ ok: true, verdict: 'fail' });
+    expect(ok.next).toMatch(/recorded as fail because it has an unmet acceptance criterion/);
+    expect(verdicts[0]!.input).toMatchObject({ verdict: 'fail', criteria: [{ index: 1, met: true }, { index: 2, met: true }, { index: 3, met: true }, { index: 4, met: false, note: 'No test for the refusal.' }] });
+  });
+
+  it('submit_verdict lists criteria in its input schema', async () => {
+    const { reviewer } = await withReviews();
+    const tool = (await reviewer.listTools()).tools.find((t) => t.name === 'submit_verdict')!;
+    expect(Object.keys(tool.inputSchema.properties ?? {})).toContain('criteria');
+    expect(tool.description).toMatch(/unmet criterion, makes the verdict fail/);
   });
 
   it('formatReviewDiff cuts long patches and long diffs and says so', () => {

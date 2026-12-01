@@ -401,6 +401,10 @@ describe('Reviewer agents on the Wall', () => {
     expect(within(tile('a-webhook')).getByText('Review: fail · 1 finding')).toBeTruthy();
     act(() => set(verdict({ result: 'pass', findings: 0, severities: { blocker: 0, major: 0, minor: 0 } })));
     expect(within(tile('a-webhook')).getByText('Review: pass')).toBeTruthy();
+    // With acceptance criteria, an unmet one is what the tile says.
+    const criteria = [{ text: 'a', met: true }, { text: 'b', met: false }, { text: 'c', met: true }, { text: 'd', met: true }];
+    act(() => set(verdict({ findings: 0, severities: { blocker: 0, major: 0, minor: 0 }, criteria })));
+    expect(within(tile('a-webhook')).getByText('Review: fail · 1 of 4 criteria unmet')).toBeTruthy();
     unmount();
   });
 });

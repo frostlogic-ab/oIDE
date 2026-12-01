@@ -172,3 +172,18 @@ describe('plan-feedback (comments on the plan, Focus › Plan)', () => {
     expect(isOideMessage(UserMessage.parse({ kind: 'plan-feedback', comments: [{ quote: 'x', body: 'y' }] }))).toBe(false);
   });
 });
+
+describe('review-feedback with unmet acceptance criteria', () => {
+  it('puts each unmet criterion and the reviewer note first, then the comments', () => {
+    const text = messageText(
+      toStreamJson({ kind: 'review-feedback', criteria: [{ index: 4, text: 'A verdict with 3 answers is refused', note: 'No test covers it.' }], comments: [{ path: 'src/a.ts', line: 3, body: 'Reviewer (major): off by one' }] }),
+    );
+    expect(text.startsWith('Acceptance criteria not met (from the review):\n- Criterion 4: A verdict with 3 answers is refused\n  Reviewer: No test covers it.')).toBe(true);
+    expect(text.indexOf('Criterion 4')).toBeLessThan(text.indexOf('src/a.ts:3: Reviewer (major): off by one'));
+  });
+
+  it('with only criteria, asks to meet them; without, stays as before', () => {
+    expect(messageText(toStreamJson({ kind: 'review-feedback', criteria: [{ index: 1, text: 'Works' }], comments: [] }))).toMatch(/^Acceptance criteria not met \(from the review\):\n- Criterion 1: Works\n\nMeet each criterion above\./);
+    expect(messageText(toStreamJson({ kind: 'review-feedback', comments: [{ path: 'a.ts', body: 'x' }] }))).toMatch(/^Review feedback on your changes\./);
+  });
+});
