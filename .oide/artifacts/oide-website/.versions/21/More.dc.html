@@ -63,7 +63,7 @@ body{margin:0}
       <div class="sec-head">
         <span class="label"><i></i>How it works</span>
         <h2><span class="s">oIDE directs.</span> <span class="s">Your own CLI does the work.</span></h2>
-        <p>oIDE has no model of its own and no sign-in of its own. It starts the Claude Code CLI you already installed, one process per agent, and shows you what each one is doing.</p>
+        <p>oIDE has no model of its own and no sign-in of its own. It starts the Claude Code or Antigravity CLI you already installed, one process per agent, and shows you what each one is doing.</p>
       </div>
       <div class="flow">
         <div class="node"><span class="who">You</span><b>Set the goals</b><p>Spawn agents, answer them, review what they made.</p></div>
@@ -72,14 +72,14 @@ body{margin:0}
         <div class="link">starts it, reads its events</div>
         <div class="yours">
           <span class="yours-tag">Your side: sign-in and tokens stay here</span>
-          <div class="node"><span class="who">Your <code>claude</code> CLI</span><b>Does the work</b><p>The official CLI, unmodified, with its own permission modes, hooks and settings.</p></div>
+          <div class="node"><span class="who">Your agent CLI</span><b>Does the work</b><p>The official <code>claude</code> or <code>agy</code> CLI, unmodified, with its own permissions, hooks and settings.</p></div>
           <div class="link">your sign-in</div>
-          <div class="node"><span class="who">Anthropic</span><b>Your Claude plans</b><p>Usage counts against the subscription each agent runs on, the same way it does in a terminal.</p></div>
+          <div class="node"><span class="who">Anthropic or Google</span><b>Your own plans</b><p>Usage counts against the subscription each agent runs on, the same way it does in a terminal.</p></div>
         </div>
       </div>
       <ul class="facts">
-        <li><b>oIDE never holds your credentials</b><span>You sign in through Anthropic's own flow in the CLI. oIDE does not read, store or send tokens.</span></li>
-        <li><b>The same rules as your terminal</b><span>Permissions, hooks and project settings are Claude Code's own. oIDE only shows the prompts.</span></li>
+        <li><b>oIDE never holds your credentials</b><span>You sign in through Anthropic's or Google's own flow in the CLI. oIDE does not read, store or send tokens.</span></li>
+        <li><b>The same rules as your terminal</b><span>Permissions, hooks and project settings are the CLI's own. oIDE only shows the prompts.</span></li>
         <li><b>Local first, or self-hosted</b><span>Sessions, history and settings live on your machine, or on your own server when you run oIDE in Docker, and in each project's <span class="mono">.oide/</span> folder.</span></li>
       </ul>
     </div>
@@ -96,7 +96,7 @@ body{margin:0}
       <div class="table-scroll">
         <table>
           <thead><tr><th scope="col"></th><th scope="col" class="us">oIDE</th><th scope="col">AI code editors</th><th scope="col">Agent desktop apps</th><th scope="col">Terminal tabs</th></tr></thead>
-          <tbody><tr><th scope="row">Uses your Claude plan through the official CLI</th><td class="us"><span class="yes">Yes</span></td><td><span class="some">Often API pricing</span></td><td><span class="yes">Yes</span></td><td><span class="yes">Yes</span></td></tr><tr><th scope="row">Agents from many projects in one window</th><td class="us"><span class="yes">Yes</span></td><td><span class="no">One project per window</span></td><td><span class="some">Some</span></td><td><span class="some">By hand</span></td></tr><tr><th scope="row">A worktree per agent, with overlap warnings</th><td class="us"><span class="yes">Yes</span></td><td><span class="some">Some</span></td><td><span class="some">Worktrees, no warnings</span></td><td><span class="no">By hand</span></td></tr><tr><th scope="row">A marketplace of tools made for agents</th><td class="us"><span class="yes">Yes</span></td><td><span class="some">Editor extensions</span></td><td><span class="no">No</span></td><td><span class="no">No</span></td></tr><tr><th scope="row">claude.ai designs, docs and whiteboards inside</th><td class="us"><span class="yes">Yes</span></td><td><span class="no">No</span></td><td><span class="no">No</span></td><td><span class="no">No</span></td></tr><tr><th scope="row">Model routing per subagent task</th><td class="us"><span class="yes">Yes</span></td><td><span class="some">One model picker</span></td><td><span class="some">One model picker</span></td><td><span class="some">Flags and config</span></td></tr><tr><th scope="row">Self-host for a team, with pooled Claude plans</th><td class="us"><span class="yes">Yes, in Docker</span></td><td><span class="some">Hosted team plans</span></td><td><span class="no">No</span></td><td><span class="some">A shared server, by hand</span></td></tr><tr><th scope="row">Free and open source</th><td class="us"><span class="yes">Yes, MIT</span></td><td><span class="no">Mostly not</span></td><td><span class="some">Some</span></td><td><span class="yes">Yes</span></td></tr></tbody>
+          <tbody><tr><th scope="row">Uses your own plan through the official CLI</th><td class="us"><span class="yes">Yes</span></td><td><span class="some">Often API pricing</span></td><td><span class="yes">Yes</span></td><td><span class="yes">Yes</span></td></tr><tr><th scope="row">Agents from many projects in one window</th><td class="us"><span class="yes">Yes</span></td><td><span class="no">One project per window</span></td><td><span class="some">Some</span></td><td><span class="some">By hand</span></td></tr><tr><th scope="row">A worktree per agent, with overlap warnings</th><td class="us"><span class="yes">Yes</span></td><td><span class="some">Some</span></td><td><span class="some">Worktrees, no warnings</span></td><td><span class="no">By hand</span></td></tr><tr><th scope="row">A marketplace of tools made for agents</th><td class="us"><span class="yes">Yes</span></td><td><span class="some">Editor extensions</span></td><td><span class="no">No</span></td><td><span class="no">No</span></td></tr><tr><th scope="row">claude.ai designs, docs and whiteboards inside</th><td class="us"><span class="yes">Yes</span></td><td><span class="no">No</span></td><td><span class="no">No</span></td><td><span class="no">No</span></td></tr><tr><th scope="row">Model routing per subagent task</th><td class="us"><span class="yes">Yes</span></td><td><span class="some">One model picker</span></td><td><span class="some">One model picker</span></td><td><span class="some">Flags and config</span></td></tr><tr><th scope="row">Self-host for a team, with pooled Claude plans</th><td class="us"><span class="yes">Yes, in Docker</span></td><td><span class="some">Hosted team plans</span></td><td><span class="no">No</span></td><td><span class="some">A shared server, by hand</span></td></tr><tr><th scope="row">Free and open source</th><td class="us"><span class="yes">Yes, MIT</span></td><td><span class="no">Mostly not</span></td><td><span class="some">Some</span></td><td><span class="yes">Yes</span></td></tr></tbody>
         </table>
       </div>
       <p class="fine">These are categories, not specific products. Last checked November 2026. <a href="#compare">Open an issue</a> if a row is out of date.</p>
@@ -148,7 +148,7 @@ body{margin:0}
           <p class="os-req">Docker Compose 2.17 or newer. Set a password in <span class="mono">.env</span>, then open port 8080. Notifications and auto-update stay in the desktop app. <a href="#team">How a team server works</a></p>
         </div>
       </div>
-      <p class="need"><i aria-hidden="true"></i><span><b>You also need Claude Code.</b> oIDE uses the Claude Code CLI that you install and sign in to yourself, with a Claude Pro or Max plan or your own API key. Have more than one subscription? oIDE can use them side by side. On first launch oIDE looks for it and points you to Anthropic's install guide if it is missing. <a href="#open">Getting started</a></span></p>
+      <p class="need"><i aria-hidden="true"></i><span><b>You also need Claude Code or Antigravity.</b> oIDE uses the CLI that you install and sign in to yourself: Claude Code on a Claude Pro or Max plan or an API key, Antigravity on your Google account. Have more than one Claude subscription? oIDE can use them side by side. On first launch oIDE looks for both and points you to the install guide if neither is there. <a href="#open">Getting started</a></span></p>
     </div>
   </section>
 
@@ -175,12 +175,13 @@ body{margin:0}
       <div class="sec-head"><span class="label"><i></i>FAQ</span><h2>Questions people ask first</h2></div>
       <div class="faq">
         <details open="open"><summary>What is a Developer Cowork?</summary><p>It is our name for a workspace that you share with coding agents. An AI code editor helps you write code. oIDE also holds the work around the code: the boards, designs and docs your agents work from, the sessions that do the work, and the review before anything merges.</p></details>
+        <details><summary>Which coding agents does oIDE run?</summary><p>Claude Code and Antigravity. oIDE starts the official CLI of each one, the copy you installed and signed in to yourself, and you choose which one does the work when you start an agent. Both show up on the same wall and go through the same review.</p></details>
         <details><summary>What is a board?</summary><p>A board is the project backlog as an oIDE artifact. You and your agents add items, link the design or doc behind each one and keep them in order. When an item is ready, start an agent on it with the item and its spec as the goal.</p></details>
         <details><summary>Can I use more than one Claude subscription?</summary><p>Yes. oIDE can use several Claude subscriptions at the same time. When you spawn an agent, you choose which subscription it runs on, and its usage counts against that one. Max running counts per account too, so agents on one plan never wait for another plan's slots.</p></details>
         <details><summary>Can my team share one oIDE?</summary><p>Yes. Run oIDE with Docker Compose on a server and your team opens it in the browser, behind a password. Everyone works in the same IDE, with the same agent wall, boards and artifacts. Each teammate adds their own Claude Code account and signs in through Anthropic's own flow, and when you spawn an agent you choose which account it runs on.</p></details>
-        <details><summary>Do I need an Anthropic API key?</summary><p>No. oIDE runs the Claude Code CLI you already use, so it works with whatever that CLI is signed in to: a Claude Pro or Max plan, or an API key if you prefer one. Usage counts against that account the same way it does in your terminal.</p></details>
-        <details><summary>Can oIDE see my credentials?</summary><p>No. You sign in through Anthropic's own flow in the CLI. oIDE starts the CLI and reads its event stream. It does not touch tokens and it does not modify the CLI.</p></details>
-        <details><summary>Is oIDE made by Anthropic?</summary><p>No. oIDE is an independent open-source project that works with Claude Code. It is not affiliated with or endorsed by Anthropic.</p></details>
+        <details><summary>Do I need an API key?</summary><p>No. oIDE runs the Claude Code or Antigravity CLI you already use, so it works with whatever that CLI is signed in to: a Claude Pro or Max plan, a Google AI plan, or an API key if you prefer one. Usage counts against that account the same way it does in your terminal.</p></details>
+        <details><summary>Can oIDE see my credentials?</summary><p>No. You sign in through Anthropic's or Google's own flow in the CLI. oIDE starts the CLI and reads its event stream. It does not touch tokens and it does not modify the CLI.</p></details>
+        <details><summary>Is oIDE made by Anthropic or Google?</summary><p>No. oIDE is an independent open-source project that works with Claude Code and Antigravity. It is not affiliated with or endorsed by Anthropic or Google.</p></details>
         <details><summary>Can I still edit files myself?</summary><p>Yes. There is a file editor with tabs, search and a terminal. It is simple on purpose, because most of your time in oIDE goes into directing and reviewing agents.</p></details>
         <details><summary>How many agents can I run at once?</summary><p>As many as your machine and your plan's limits allow. Settings &gt; Agents &gt; Max running (3 by default) queues the rest. The status bar shows session and weekly usage, so you can see how fast you are spending it.</p></details>
         <details><summary>Does it work with local models?</summary><p>Yes, through the CLI's own environment variables. Add an endpoint under Settings &gt; Models and it appears next to the built-in models. A model needs tool use to work well as an agent.</p></details>
@@ -210,18 +211,18 @@ body{margin:0}
   <footer class="foot-band">
     <div class="wrap">
       <div class="foot">
-        <div><a class="brand" href="Main.dc.html"><img class="on-dark" src="logo-mark.svg" width="24" height="24" alt=""><img class="on-light" src="logo-mark-light.svg" width="24" height="24" alt="">oIDE</a><p>The open-source Developer Cowork: one workspace for you, your team and your coding agents.</p></div>
-        <div><h4>Product</h4><ul><li><a href="Main.dc.html">Features</a></li><li><a href="Direct.dc.html">The agent wall</a></li><li><a href="Features.dc.html">Extensions</a></li><li><a href="#download">Download</a></li><li><a href="#open">Release notes</a></li></ul></div>
+        <div><a class="brand" href="Main.dc.html#top"><img class="on-dark" src="logo-mark.svg" width="24" height="24" alt=""><img class="on-light" src="logo-mark-light.svg" width="24" height="24" alt="">oIDE</a><p>The open-source Developer Cowork: one workspace for you, your team and your coding agents.</p></div>
+        <div><h4>Product</h4><ul><li><a href="Main.dc.html#plan">Features</a></li><li><a href="Direct.dc.html#direct">The agent wall</a></li><li><a href="Features.dc.html#extend">Extensions</a></li><li><a href="#download">Download</a></li><li><a href="#open">Release notes</a></li></ul></div>
         <div><h4>Docs</h4><ul><li><a href="#open">Getting started</a></li><li><a href="#open">Keyboard shortcuts</a></li><li><a href="#open">Writing extensions</a></li><li><a href="#how">Architecture wiki</a></li></ul></div>
         <div><h4>Community</h4><ul><li><a href="https://discord.gg/CNJC7vt9K5" target="_blank" rel="noopener noreferrer">Discord</a></li><li><a href="#open">GitHub</a></li><li><a href="#open">Discussions</a></li><li><a href="#open">Issues</a></li><li><a href="#open">Security policy</a></li></ul></div>
       </div>
-      <p class="legal">oIDE is an independent open-source project released under the MIT License. It is not affiliated with, sponsored by or endorsed by Anthropic. Claude and Claude Code are trademarks of Anthropic, PBC, and are used here only to describe compatibility.</p>
+      <p class="legal">oIDE is an independent open-source project released under the MIT License. It is not affiliated with, sponsored by or endorsed by Anthropic or Google. Claude and Claude Code are trademarks of Anthropic, PBC, and Antigravity is a trademark of Google LLC. They are used here only to describe compatibility.</p>
     </div>
   </footer>
 
 </div>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["Dark","Light"],"default":"Dark"},"visitor":{"editor":"enum","options":["Detect","macOS","Windows","Linux"],"default":"Detect","section":"Download button"},"$preview":{"width":1440,"height":6600}}'>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["Dark","Light"],"default":"Dark"},"visitor":{"editor":"enum","options":["Detect","macOS","Windows","Linux"],"default":"Detect","section":"Download button"},"$preview":{"width":1440,"height":6670}}'>
 class Component extends DCLogic {
   constructor(props) {
     super(props);

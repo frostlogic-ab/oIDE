@@ -87,6 +87,14 @@ tip seen before the window opens, so a tip never covers what a test looks for (a
 `OIDE_E2E_TIPS: ''`: the Settings tip on a fresh profile (shown once, saved, gone after a reload) and the
 Spawn dock tab tip (shown on the first Minimize, closed by restoring the draft, not shown again).
 
+The windows stay off the desktop: `launchApp` sets `OIDE_E2E_HIDDEN=1` (unpackaged builds only), so a run
+never pops up windows, takes focus, flashes the taskbar or shows desktop notifications while you work.
+Electron has no true headless mode; `apps/desktop/src/main/hidden-windows.ts` creates the windows hidden and
+out of the taskbar, turns `show`/`focus`/`restore`/`maximize`/`flashFrame` into no-ops on them, and adds
+Chromium switches (no background throttling, no occlusion tracking) so a hidden window keeps rendering and
+Playwright can drive it (`document.visibilityState` stays `visible`). `OIDE_E2E_HEADED=1 pnpm e2e` shows the
+windows again, for watching or debugging a test. On Linux CI the run still needs a display (xvfb).
+
 - `smoke.spec.ts`: window and web preferences, isolation and CSP, error codes over real IPC, rail
   navigation by `aria-current`, Ctrl+K.
 - `agents.spec.ts`: `projects.open({ path })` at the IPC level (the native picker can't be driven),
