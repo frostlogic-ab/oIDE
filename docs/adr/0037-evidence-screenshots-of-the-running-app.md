@@ -1,0 +1,85 @@
+# ADR 0037: Evidence in the gate: oIDE opens project pages in a hidden window
+
+- Status: accepted
+- Date: 2026-12-01
+- Departs from: the build brief, where oIDE never renders a project's own pages (only artifact
+  previews, which are oIDE's own `oide-artifact://` pages, and Browser preview's status-and-title
+  check); builds on ADR 0034 (reviewer agents) and ADR 0036 (the verification gate)
+
+## Context
+For work on a user interface, a picture answers "does it look right?" faster than a diff or a
+verdict. An agent could not see what it built, and neither could the reviewer or the person in
+Review. The Browser preview extension's `preview_url` reports a local page's HTTP status and title,
+nothing more.
+
+Showing a page means rendering it. The page is the project's own code, possibly written by the agent
+a minute ago, possibly steered by a prompt injection. It runs in an oIDE process, on the user's
+machine, next to the app's own session, sign-ins and IPC.
+
+## Decision
+oIDE's MCP server gains `capture_page { url, width?, height?, fullPage?, caption? }`, backed by main
+(`PageCaptureService`, `apps/desktop/src/main/services/page-capture.ts`). `submit_for_review` gains
+`evidence: [{ id, caption }]` (at most 10). Review shows the screenshots; the reviewer agent receives
+them as images on its first message.
+
+### What is allowed
+- **Loopback pages only:** `http://localhost`, `http://127.0.0.1` or `http://[::1]` with an explicit
+  port (`loopbackPageUrl` in `@oide/protocol`), checked in the MCP server and again in main. No https,
+  no other host, no `127.1`, no credentials in the URL.
+- **Navigation within the first origin:** a SPA may redirect to its own `/login`. Any navigation or
+  redirect of the top page to another origin (another site, another port, `about:`, `data:`) cuts the
+  capture off and is reported to the agent as refused.
+- **Requests:** the page and its frames only from the first origin; other subresources (scripts,
+  styles, images, fetch, the dev server's websocket) only from loopback, so an API on another local
+  port still answers. The session's proxy is the dead proxy of the app's own session (SEC-33), so
+  nothing reaches past this computer even if a rule were missed.
+- **Size and time:** 15 seconds to load and settle; at most 2000 x 8000 pixels; a PNG above the
+  per-image attachment limit (5 MB) is scaled down so the reviewer can be shown it.
+- **Count:** at most 20 captures per agent turn (the count starts again when the turn ends).
+
+### What is not
+- **The window** (`apps/desktop/src/main/services/page-capture-window.ts`): offscreen, never shown,
+  `contextIsolation`, `sandbox`, no Node (also not in workers or subframes), `webSecurity` on, no
+  preload, no devtools, no `<webview>`. It is destroyed after the capture, on a crash, on a hang, on
+  a cancelled tool call and at quit.
+- **Its session:** a new in-memory partition per capture (`session.fromPartition` without
+  `persist:`, cache off): no cookies, storage or cache shared with the app, an extension, an artifact
+  preview or another capture. It is cleared and dropped afterwards. Every permission request and
+  check is denied (camera, microphone, notifications, clipboard, devices); every download is
+  cancelled.
+- **Dialogs and popups:** every response of the page gets a second CSP, `sandbox allow-scripts
+  allow-same-origin` (the page's own CSP still applies), so `alert`, `confirm`, `prompt`, `print`,
+  popups, downloads and forms are off. `window.open` is refused and nothing opens in the system
+  browser (`allowCaptureOrigin` in `security/hardening.ts`).
+- **Not the dev server's start:** oIDE never starts a server for the agent. Not clicking through the
+  app, not video, not pages off loopback.
+- **Web mode** (`apps/desktop/src/server/`): no Electron, so no capture backend; the tool is not
+  listed and the contract does not mention it.
+
+### Where screenshots live
+The PNG (checked by its magic bytes and IHDR, and its size) and a small JSON with the caption are
+stored under `<app-data>/agents/<agent id>/evidence/`, never in the worktree. The folder is the
+agent's own: it goes when the agent is archived or removed (`OideMcpServer.unregisterAgent`).
+Evidence ids are random (`ev-` and 24 hex characters). A review carries ids and captions only.
+`submit_for_review` refuses an id this agent did not capture (another agent's, a made-up one, a path),
+and `review.evidence` serves only an id on that agent's own review. Nothing is uploaded; no URL,
+caption, image or page content reaches telemetry or logs (`page_captured { outcome }` and
+`review_agent_run.evidence` are counts and enums only).
+
+### Permission
+`capture_page` is not a read-only tool: it is not pre-allowed, so in the modes that ask it goes
+through the normal permission prompt ("Capture http://localhost:5173/settings"). Auto mode leaves
+the decision to the CLI, as for any other MCP tool.
+
+## Consequences
+- An agent sees the page it built (the tool returns the image as MCP image content) and can fix what
+  looks wrong before it submits. The oIDE contract asks for screenshots when the task changes what a
+  user sees and a local dev server can run.
+- A screenshot can show secrets from a development database. It stays on this computer, in the
+  agent's folder, and is shown to the person in Review and to the reviewer agent (through the user's
+  own CLI, as any message image is).
+- Pages that load fonts or images from a CDN render without them: the capture session has no route
+  off loopback. That is the price of rendering hostile code next to the app.
+- A page may still render anything it likes inside its own pixels, including text written to look
+  like instructions. The reviewer's first message labels the captions as data, and the rubric asks
+  only whether the screenshots show what the goal asks for.

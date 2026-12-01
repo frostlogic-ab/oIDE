@@ -154,6 +154,16 @@ The summary panel block under "Checks the agent ran" (the agent's claim) shows w
 - A run starts on its own when the agent submits (Settings › Agents switch, on by default). It is the
   first step of the [verification gate](#verification-gate): failures are sent back to the agent.
 
+## Evidence
+
+[ADR 0037](../../adr/0037-evidence-screenshots-of-the-running-app.md). Under the checks, when the agent passed screenshots of its running app as `evidence` to
+`submit_for_review` (`EvidenceBlock.tsx`): "Evidence · 3 screenshots", a grid of thumbnails with
+their captions (the agent's words, shown as text), each a button that opens the image large in the same
+preview as message attachments (`ImagePreviewDialog`). Images come from main on demand
+(`review.evidence { agentId, id }`, only ids on that agent's review, checked as PNG); one that is gone
+(the agent was archived) says so in its place. The Wall review tile shows "3 screenshots" next to the
+diff stat. Tests: `Review.test.tsx`, `Wall.test.tsx`, `e2e/evidence.spec.ts`.
+
 ## Merge conflicts
 
 "If there's a conflict, send it back to the agent to solve, then I click Merge again" (2026-11-25).

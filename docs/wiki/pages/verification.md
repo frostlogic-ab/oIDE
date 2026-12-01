@@ -383,9 +383,28 @@ With the gate on, "ready for review" fires when the gate ends, not on the first 
   The existing PR auto-fix push now waits for Verified; that is the only push.
 - It does not replace reading the diff, or CI.
 
+### Evidence: screenshots of the running app
+
+[ADR 0037](../../adr/0037-evidence-screenshots-of-the-running-app.md). For work on a user interface the gate carries pictures, not only a verdict. An agent with a
+local dev server running calls `mcp__oide__capture_page { url, width?, height?, fullPage?, caption? }`
+(loopback only; oIDE renders it in a hidden, sandboxed window with its own session; desktop only),
+looks at the image it gets back, and passes the screens that show its change to `submit_for_review` as
+`evidence: [{ id, caption }]` (at most 10). The oIDE contract asks for this when the task changes what a
+user sees and a local dev server can run (only where the tool is offered).
+
+- Review shows them under the checks ([screen-review](screen-review.md#evidence)); the Wall tile says
+  "3 screenshots".
+- The reviewer agent gets them as images on its first message (`ReviewerService.start`, up to the
+  attachment limits: 10 images, 5 MB each, 20 MB in all), the captions numbered in a data block, and the
+  rubric line "Do the screenshots show what the goal asks for?". Screenshots that are gone or too large
+  are left out, and the message says how many.
+- Main refuses an evidence id the agent did not capture. Images live in the agent's folder in app data
+  and go with it. Security: [security](security.md#capture-window-screenshots-of-the-running-app).
+
 ### Telemetry
 
 `verification_gate { outcome: verified | failed | cancelled, rounds, checks: none | passed | failed,
 reviewer: off | pass | fail | no_verdict }` once per gate that ends, and the setting keys
 `agents.verification.reviewer` and `agents.verification.maxRounds` ([telemetry](telemetry.md)). Never
-titles, check names, commands, output, findings or paths.
+titles, check names, commands, output, findings or paths. `page_captured { outcome }` per capture and
+`review_agent_run.evidence` (how many screenshots the reviewer was shown); never a URL, caption or image.
