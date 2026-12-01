@@ -579,14 +579,13 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     log: (m, d) => ctx.log.warn(m, d ?? ''),
   });
   late.starter = agentStarter;
-  // Flow (Usage › Flow): retrieval agents fetch an artifact; they are not branch work.
-  agents.flowExcluded = (id) => late.retrieval?.isRetrievalAgent(id) ?? false;
   agents.canStartAgents = (id) => agentStarter.canStart(id);
   const retrieval = new ArtifactRetrievalService({
     artifacts,
     stagingRoot: join(ctx.userDataDir, 'artifact-staging'),
     agents: {
       spawn: (spec) => agents.spawn(spec),
+      excludeFromFlow: (id) => agents.excludeFromFlow(id),
       get: (id) => agents.supervisor.get(id),
       stop: (id) => agents.supervisor.stop(id),
       cleanup: async (id) => {

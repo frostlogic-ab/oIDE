@@ -99,6 +99,18 @@ describe('FlowRepo', () => {
     expect(s.flow.trailsForBoard('b3')).toEqual([]);
   });
 
+  it('deleteAgent drops an agent’s events, or only some kinds', () => {
+    const { s, p } = setup();
+    for (const kind of ['started', 'archived', 'discarded', 'merged'] as const) s.flow.add({ agentId: 'a1', projectId: p.id, kind, at: 1 });
+    s.flow.add({ agentId: 'a2', projectId: p.id, kind: 'started', at: 1 });
+    expect(s.flow.deleteAgent('a1', ['archived', 'discarded'])).toBe(2);
+    expect(s.flow.forAgent('a1').map((e) => e.kind)).toEqual(['started', 'merged']);
+    expect(s.flow.deleteAgent('a1', [])).toBe(0);
+    expect(s.flow.deleteAgent('a1')).toBe(2);
+    expect(s.flow.forAgent('a1')).toEqual([]);
+    expect(s.flow.forAgent('a2')).toHaveLength(1);
+  });
+
   it('goes with the agent on delete (and with its project); archiving keeps it', () => {
     const { s, p } = setup();
     s.flow.add({ agentId: 'a1', projectId: p.id, kind: 'started', at: 10 });

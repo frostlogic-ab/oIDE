@@ -73,6 +73,9 @@ Main writes `flow_events` ([storage](storage.md)) where it already reacts; only 
 - `feedback_sent`: the `review.sendFeedback` handler (the user's feedback; the gate's own send-back is not one).
 - `pr_opened`: `GitService` created a pull request (Open PR, or landing on its own, ADR 0038; not one already open).
 - `merged` (with the agent's tokens) / `discarded` / `archived` (any other reason): the supervisor's `archived` event.
+  Unarchiving deletes the agent's `discarded` / `archived` events (it is open again); a merge stays.
+  A retrieval agent is left out by `AgentsService.excludeFromFlow`, which the retrieval service calls
+  right after the spawn (deleting what its first summary may already have recorded).
 - `card_started` and `card_approved` (the time a person approved the card, [ADR 0037](../../adr/0037-board-approvals-are-local-and-tied-to-the-card.md)):
   when an agent is linked to a card (Spawn from a card through `artifacts.boardApply`, or an agent's
   `start_agent` with a card), read before the board changes. Only an approval that still holds counts

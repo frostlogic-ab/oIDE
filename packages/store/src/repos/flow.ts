@@ -55,6 +55,14 @@ export class FlowRepo {
     return Number(res.changes) > 0;
   }
 
+  /** Delete an agent's events (all of them, or only these kinds). Returns how many went. */
+  deleteAgent(agentId: string, kinds?: readonly FlowEvent['kind'][]): number {
+    if (!kinds) return Number(cachedStatement(this.d.db, 'DELETE FROM flow_events WHERE agent_id = ?').run(agentId).changes);
+    if (!kinds.length) return 0;
+    const list = kinds.map((k) => FlowEventKind.parse(k));
+    return Number(this.d.db.prepare(`DELETE FROM flow_events WHERE agent_id = ? AND kind IN (${list.map(() => '?').join(', ')})`).run(agentId, ...list).changes);
+  }
+
   /** An agent's events, oldest first. */
   forAgent(agentId: string): FlowEvent[] {
     const rows = cachedStatement(this.d.db, `SELECT ${COLUMNS} FROM flow_events WHERE agent_id = ? ORDER BY at, id`).all(agentId) as Row[];

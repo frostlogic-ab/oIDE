@@ -156,8 +156,8 @@ export class AgentsService {
   private readonly flowStarted = new Set<string>();
   /** When this service started: agents spawned before it get their spawn time as `started`. */
   private readonly bootAt = Date.now();
-  /** Agents left out of the flow besides reviewers and artifact agents (retrieval agents; set by core). */
-  flowExcluded: ((agentId: string) => boolean) | undefined;
+  /** Agents left out of the flow besides reviewers and artifact agents (retrieval agents, `excludeFromFlow`). */
+  private readonly noFlow = new Set<string>();
   /** The verification gate (set by core): checks, review, send back, until Verified (ADR 0036). */
   verification: VerificationService | undefined;
   /** Set by core once AgentStarterService exists: may this agent start agents (ADR 0027)? */
@@ -1012,6 +1012,10 @@ export class AgentsService {
       ...(gone ? { resumeBlocked: WORKTREE_GONE } : noSession ? { resumeBlocked: 'This agent never started a session, so there is nothing to resume.' } : {}),
     });
     this.lastStatus.set(agentId, back.status);
+    // Flow: back on the Wall, it is open again (a merge stays: the first merge counts).
+    try {
+      this.o.store.flow.deleteAgent(agentId, ['discarded', 'archived']);
+    } catch {}
     this.o.ctx.reliability?.logs.agent(agentId).info('unarchived', { resumable: !back.resumeBlocked });
     return this.contractSafe(back) ?? back;
   }
@@ -1053,7 +1057,7 @@ export class AgentsService {
     try {
       const spec = this.supervisor.spec(agentId) ?? this.o.store.agents.get(agentId)?.spec;
       if (!spec || spec.reviewOf !== undefined || spec.artifactId !== undefined || spec.workIn === 'artifact-folder' || spec.workIn === 'project-folder') return;
-      if (this.flowExcluded?.(agentId)) return;
+      if (this.noFlow.has(agentId)) return;
       const value = extra.value === undefined ? undefined : Math.max(0, Math.round(extra.value));
       this.o.store.flow.add(
         {
@@ -1069,6 +1073,20 @@ export class AgentsService {
       );
     } catch (err) {
       this.o.ctx.log.warn('flow event not recorded', kind, err instanceof Error ? err.name : 'error');
+    }
+  }
+
+  /**
+   * Leave this agent out of the flow (a retrieval agent fetches an artifact; it is not branch work):
+   * what it recorded before the caller could say so (its first summary can come before `spawn`
+   * returns) is deleted, and nothing more is written.
+   */
+  excludeFromFlow(agentId: string): void {
+    this.noFlow.add(agentId);
+    try {
+      this.o.store.flow.deleteAgent(agentId);
+    } catch (err) {
+      this.o.ctx.log.warn('flow events not deleted', err instanceof Error ? err.name : 'error');
     }
   }
 
