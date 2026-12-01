@@ -9,7 +9,6 @@ import { agentStatusMeta, Button, Checkbox, Dialog, Icon, IconButton, Select, St
 import { OnceTip } from '../../../components/OnceTip';
 import { ResizableAside } from '../../../components/ResizableAside';
 import { PANELS } from '../../../lib/panels';
-import { OnceTip } from '../../../components/OnceTip';
 import { useSettings } from '../../../stores/settings';
 import { isImeComposing } from '../../../lib/ime';
 import { useRouter } from '../../../stores/router';
