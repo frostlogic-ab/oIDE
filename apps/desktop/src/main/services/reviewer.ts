@@ -108,19 +108,13 @@ export function dataBlock(label: string, text: string, cap = DATA_CAP): string {
   return `<data label="${label.replace(/["<>\n]/g, ' ')}">\n${t.replace(/<\/?data\b/gi, (m) => m.replace('<', '&lt;'))}\n</data>`;
 }
 
-/** Measured checks (`AgentSummary.checksRun`, the measured-checks card) when the summary carries them. */
+/** The checks oIDE ran on the builder's worktree (`AgentSummary.checksRun`, ADR 0033), when it has a run. */
 function measuredChecks(builder: AgentSummary): string | undefined {
-  const raw = (builder as Record<string, unknown>).checksRun;
-  if (raw === undefined || raw === null) return undefined;
-  const list = Array.isArray(raw) ? raw : Array.isArray((raw as { results?: unknown }).results) ? (raw as { results: unknown[] }).results : [raw];
-  const lines = list.slice(0, 50).map((c) => {
-    if (!c || typeof c !== 'object') return `- ${String(c)}`;
-    const o = c as Record<string, unknown>;
-    const name = typeof o.name === 'string' ? o.name : typeof o.command === 'string' ? o.command : 'check';
-    const status = typeof o.status === 'string' ? o.status : typeof o.outcome === 'string' ? o.outcome : typeof o.exitCode === 'number' ? `exit ${o.exitCode}` : '';
-    return `- ${name}${status ? `: ${status}` : ''}`;
-  });
-  return lines.length ? lines.join('\n') : undefined;
+  const run = builder.checksRun;
+  if (!run?.checks.length) return undefined;
+  const head = run.state === 'done' ? [] : [`(the run is ${run.state}: results so far)`];
+  const lines = run.checks.map((c) => `- ${c.name}: ${c.status}${c.exitCode !== undefined && c.status === 'failed' ? ` (exit ${c.exitCode})` : ''}`);
+  return [...head, ...lines].join('\n');
 }
 
 /**

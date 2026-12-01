@@ -1164,6 +1164,16 @@ export class Supervisor {
     this.publishSummary(rec);
   }
 
+  /** "Checks oIDE ran" (main's ChecksService sets it while it runs the project's checks, ADR 0033). */
+  setChecksRun(agentId: string, run: AgentSummary['checksRun']): void {
+    const rec = this.agents.get(agentId);
+    if (!rec) return;
+    if (!run && !rec.reducer.summary.checksRun) return;
+    if (run) rec.reducer.summary.checksRun = run;
+    else delete rec.reducer.summary.checksRun;
+    this.publishSummary(rec);
+  }
+
   /**
    * The latest independent review of this agent's work (ADR 0034): set by main's reviewer service,
    * like setPrFix. Publishes only on a change.

@@ -18,6 +18,7 @@ import { MergeDialog, MergeStatus, SensitiveWarning } from './MergeDialog';
 import { archiveAgent } from '../../stores/archive';
 import { canArchive, worksInProjectFolder } from '../Wall/logic';
 import { pushToPullRequest } from '../Wall/actions';
+import { MeasuredChecks } from './MeasuredChecks';
 
 const SECTION_LABEL = 'text-[11px] font-semibold tracking-[0.08em] uppercase text-ink-3';
 
@@ -210,6 +211,8 @@ export function SummaryPanel({ agent, worktree, comments, prAvailable, prReason,
           </ul>
         </div>
       )}
+
+      <MeasuredChecks agent={agent} />
 
       {!agent.reviewOf && <ReviewerSection agent={agent} />}
 
