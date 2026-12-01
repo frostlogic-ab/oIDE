@@ -182,7 +182,21 @@ describe('merge conflicts go back to the agent (main services, fake-claude)', ()
     // Worktree folder deleted behind oIDE's back: the prediction still runs, the action is blocked.
     await h.call('agents.stop', { agentId: a.id });
     await until(h, a.id, 'stopped');
-    rmSync(a.worktreePath!, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    // The paths-that-need-a-person check runs git in the worktree after submit_for_review (ADR 0033).
+    await h.services.humanPaths.idle();
+    // Windows: a process that just exited in the folder (the agent, a git status) may hold it for a moment.
+    await waitFor(
+      () => {
+        try {
+          rmSync(a.worktreePath!, { recursive: true, force: true, maxRetries: 2, retryDelay: 100 });
+          return true;
+        } catch {
+          return false;
+        }
+      },
+      'worktree folder deleted',
+      10_000,
+    );
     const p = await h.call('git.predictMerge', { agentId: a.id });
     expect(p).toMatchObject({ status: 'conflicts', canAsk: false });
     expect(p.askBlocked).toMatch(/worktree was deleted/);

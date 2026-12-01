@@ -22,6 +22,8 @@ export interface HumanPathsDeps {
 export class HumanPathsService {
   /** `review.submittedAt` last checked (or being checked) per agent. */
   private readonly checked = new Map<string, number>();
+  /** Checks still running (each runs git in the agent's worktree). */
+  private readonly running = new Set<Promise<unknown>>();
 
   constructor(private readonly d: HumanPathsDeps) {}
 
@@ -30,7 +32,13 @@ export class HumanPathsService {
     const at = s.review?.submittedAt;
     if (at === undefined || !s.worktreePath || !s.baseRef) return;
     if (this.checked.get(s.id) === at || s.needsPerson?.submittedAt === at) return;
-    void this.check(s, at);
+    const run = this.check(s, at).finally(() => this.running.delete(run));
+    this.running.add(run);
+  }
+
+  /** Resolves once no check is running: a folder git still has open cannot be deleted on Windows. */
+  async idle(): Promise<void> {
+    while (this.running.size) await Promise.allSettled([...this.running]);
   }
 
   forget(agentId: string): void {

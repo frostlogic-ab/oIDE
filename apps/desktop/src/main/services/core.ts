@@ -600,6 +600,12 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   agents.supervisor.on('summary', (s) => humanPaths.observe(s));
   agents.supervisor.on('removed', (id) => humanPaths.forget(id));
   agents.supervisor.on('archived', (s) => humanPaths.forget(s.id));
+  // The check runs git in the worktree: Windows cannot delete the folder under it, so let it finish first.
+  const releaseLsp = agents.releaseFolder;
+  agents.releaseFolder = async (path) => {
+    await Promise.race([humanPaths.idle(), new Promise((r) => setTimeout(r, 15_000).unref?.())]);
+    await releaseLsp?.(path);
+  };
 
   // SEC-03: the repo's own git config (hooks, filters, fsmonitor, ...) runs only in trusted checkouts.
   setRepoTrustResolver((cwd) => {
