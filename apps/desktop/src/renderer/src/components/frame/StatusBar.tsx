@@ -15,6 +15,7 @@ import { useAccounts } from '../../stores/accounts';
 import { enabledBoards, useAutopilot } from '../../stores/autopilot';
 import { useTerminals } from '../../stores/terminals';
 import { useAgy } from '../../stores/agy';
+import { useCodex } from '../../stores/codex';
 import { useSettings } from '../../stores/settings';
 import { OnceTip } from '../OnceTip';
 
@@ -78,6 +79,7 @@ export function StatusBar() {
     <footer className="h-status shrink-0 flex items-center gap-4 px-3.5 bg-chrome border-t border-line text-ink-3 text-[11.5px] whitespace-nowrap overflow-hidden">
       <CliStatus health={cliHealth(info, detected)} version={info?.version} />
       <AgyStatus now={now} />
+      <CodexStatus now={now} />
       <SpawnDockTab />
       {/* The left text gives way first when the bar is narrow (1100px with a rate limit). */}
       <span className="min-w-0 truncate" data-testid="status-counts">
@@ -254,6 +256,48 @@ function AgyStatus({ now }: { now: number }) {
     >
       <StatusDot color={info.inTestedRange ? 'var(--color-ok)' : 'var(--color-warn)'} size={6} />
       {info.inTestedRange ? 'Antigravity CLI connected' : `Antigravity CLI ${info.version ?? ''} (untested version)`}
+    </button>
+  );
+}
+/**
+ * Codex's `codex` (ADR 0040), only once it is installed: connected (with its tightest usage window), a sign-in link
+ * when Codex says it is signed out (`codex login status`, or an agent's auth error), or a reached usage limit with
+ * its reset time. Opens Settings › Codex.
+ */
+function CodexStatus({ now }: { now: number }) {
+  const info = useCodex((s) => s.info);
+  const openSignIn = useTerminals((s) => s.openSignIn);
+  if (!info?.found) return null;
+  const until = info.rateLimitedUntil ?? 0;
+  if (until > now) {
+    return (
+      <Tooltip content={`Codex usage limit reached. It resets ${formatResetIn(until, now)} (${formatResetTime(until, now)}). Codex agents wait; oIDE does not retry.`} placement="top-start" portal>
+        <button type="button" onClick={() => navigate('settings', { section: 'codex' })} className="flex items-center gap-1.5 shrink-0 border-0 bg-transparent p-0 text-warn text-[11.5px] hover:underline">
+          <StatusDot color="var(--color-warn)" size={6} />
+          Codex limit reached · resets {formatResetIn(until, now)}
+        </button>
+      </Tooltip>
+    );
+  }
+  if (info.signedIn === 'no') {
+    return (
+      <button type="button" onClick={() => openSignIn(undefined, 'Codex', 'codex')} className="flex items-center gap-1.5 shrink-0 border-0 bg-transparent p-0 text-warn text-[11.5px] hover:underline">
+        <StatusDot color="var(--color-warn)" size={6} />
+        Sign in to Codex
+      </button>
+    );
+  }
+  const top = (info.usage ?? []).reduce<{ usedPercent: number } | undefined>((a, u) => (!a || u.usedPercent > a.usedPercent ? u : a), undefined);
+  return (
+    <button
+      type="button"
+      onClick={() => navigate('settings', { section: 'codex' })}
+      title={[info.version ? `codex ${info.version}` : undefined, info.planName ? `Plan: ${info.planName}` : undefined].filter(Boolean).join(' · ') || undefined}
+      className="flex items-center gap-1.5 shrink-0 border-0 bg-transparent p-0 text-ink-3 text-[11.5px] hover:underline"
+    >
+      <StatusDot color={info.inTestedRange ? 'var(--color-ok)' : 'var(--color-warn)'} size={6} />
+      {info.inTestedRange ? 'Codex CLI connected' : `Codex CLI ${info.version ?? ''} (untested version)`}
+      {top ? ` · ${Math.round(top.usedPercent)}% used` : ''}
     </button>
   );
 }

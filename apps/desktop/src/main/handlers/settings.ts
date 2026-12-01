@@ -184,8 +184,8 @@ export function registerSettingsHandlers(router: IpcRouter, s: Services, ctx: Ma
     const agents = s.agents.list();
     const start = new Date();
     start.setHours(0, 0, 0, 0);
-    // Claude Code's plan limit only: an Antigravity agent's quota shows on its own status-bar chip (ADR 0030).
-    const resets = agents.flatMap((a) => (a.status === 'rate-limited' && a.rateLimitResetAt && providerOf(a) !== 'antigravity' ? [a.rateLimitResetAt] : []));
+    // Claude Code's plan limit only: an Antigravity or Codex agent's quota shows on its own status-bar chip (ADR 0030, 0040).
+    const resets = agents.flatMap((a) => (a.status === 'rate-limited' && a.rateLimitResetAt && providerOf(a) === 'claude' ? [a.rateLimitResetAt] : []));
     return {
       sessions: agents.filter((a) => !['stopped', 'error', 'done'].includes(a.status)).length,
       worktrees: agents.filter((a) => {
@@ -221,8 +221,8 @@ export async function confirmExecSettings(s: Services, ctx: MainContext, patch: 
   await confirmCustomModels(s, ctx, patch.models);
   await confirmMarketplaceIndex(s, ctx, patch.marketplace);
   const all = s.store.settings.get();
-  // The same two settings exist for each agent CLI (ADR 0030): Claude Code, then Antigravity.
-  for (const [key, label] of [['claude', 'Claude Code'], ['antigravity', 'Antigravity']] as const) {
+  // The same two settings exist for each agent CLI (ADR 0030, ADR 0040): Claude Code, Antigravity, then Codex.
+  for (const [key, label] of [['claude', 'Claude Code'], ['antigravity', 'Antigravity'], ['codex', 'Codex']] as const) {
     const section = patch[key];
     if (!section || typeof section !== 'object') continue;
     const cur = all[key];

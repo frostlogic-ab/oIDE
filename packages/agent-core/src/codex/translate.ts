@@ -56,15 +56,28 @@ export function codexSandboxPolicy(sandbox: CodexModeSettings['sandbox']): Recor
   return { type: 'workspaceWrite', writableRoots: [], networkAccess: false, excludeTmpdirEnvVar: false, excludeSlashTmp: false };
 }
 
-/** The command Codex runs, as a person reads it: its parsed actions (`git status`), not the shell wrapper. */
+/**
+ * The command Codex runs, as a person reads it: the command line itself without the shell wrapper (`git status`), so
+ * what is shown, matched by rules and saved as "Always" is what runs. Codex's parsed actions only when it sent no
+ * command line.
+ */
 export function codexCommandText(c: { command?: string | null | undefined; commandActions?: Array<{ command?: string | undefined }> | null | undefined }): string {
-  const parts = (c.commandActions ?? []).map((a) => a.command?.trim()).filter((x): x is string => !!x);
-  if (parts.length) return parts.join(' && ');
-  return unwrapShell(c.command ?? '');
+  const raw = c.command?.trim();
+  if (raw) return unwrapShell(raw);
+  return codexActionCommands(c).join(' && ');
+}
+
+/** Every form of a command that deny rules are checked on: the shown text, the raw line, and each parsed action. */
+export function codexCommandForms(c: { command?: string | null | undefined; commandActions?: Array<{ command?: string | undefined }> | null | undefined }): string[] {
+  return [...new Set([codexCommandText(c), c.command?.trim() ?? '', ...codexActionCommands(c)].filter(Boolean))];
+}
+
+function codexActionCommands(c: { commandActions?: Array<{ command?: string | undefined }> | null | undefined }): string[] {
+  return (c.commandActions ?? []).map((a) => a.command?.trim()).filter((x): x is string => !!x);
 }
 
 /** `"C:\…\pwsh.exe" -Command 'git status'` / `bash -lc 'git status'` → `git status` (best effort). */
-function unwrapShell(cmd: string): string {
+export function unwrapShell(cmd: string): string {
   const m = /^(?:"[^"]*"|\S+)\s+(?:-Command|-c|-lc)\s+(['"])([\s\S]*)\1\s*$/i.exec(cmd.trim());
   return (m ? m[2]! : cmd).trim();
 }

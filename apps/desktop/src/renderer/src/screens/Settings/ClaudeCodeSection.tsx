@@ -191,8 +191,8 @@ function ClaudeCliTab({ settings, goModels }: { settings: Settings; goModels: ()
   );
 }
 
-/** The CLI path of an agent CLI (`claude.cliPath` or `antigravity.cliPath`). */
-export function CliPathInput({ section, value, labelledBy, describedById }: { section: 'claude' | 'antigravity'; value: string; labelledBy: string; describedById?: string }) {
+/** The CLI path of an agent CLI (`claude.cliPath`, `antigravity.cliPath` or `codex.cliPath`). */
+export function CliPathInput({ section, value, labelledBy, describedById }: { section: 'claude' | 'antigravity' | 'codex'; value: string; labelledBy: string; describedById?: string }) {
   const [draft, setDraft] = useState(value);
   useEffect(() => setDraft(value), [value]);
   const commit = () => {
@@ -230,7 +230,7 @@ export function CliPathInput({ section, value, labelledBy, describedById }: { se
 }
 
 /** Extra flags of an agent CLI (`claude.extraFlags` or `antigravity.extraFlags`). */
-export function ExtraFlagsInput({ section, value, labelledBy, describedById, placeholder = '--verbose' }: { section: 'claude' | 'antigravity'; value: string; labelledBy: string; describedById?: string; placeholder?: string }) {
+export function ExtraFlagsInput({ section, value, labelledBy, describedById, placeholder = '--verbose' }: { section: 'claude' | 'antigravity' | 'codex'; value: string; labelledBy: string; describedById?: string; placeholder?: string }) {
   const [draft, setDraft] = useState(value);
   useEffect(() => setDraft(value), [value]);
   const commit = () => {

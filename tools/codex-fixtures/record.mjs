@@ -265,6 +265,23 @@ async function record(scenario) {
       await turn;
       break;
     }
+    case 'modes': {
+      // A mode and model switch on the live thread, as the driver sends it: turn/start overrides.
+      // Plan (read-only sandbox): the driver declines file changes itself, so this answers decline.
+      s.answer = (m) => (m.method === 'item/fileChange/requestApproval' ? { decision: 'decline' } : m.method === 'mcpServer/elicitation/request' ? elicit('accept') : { decision: 'accept' });
+      await s.turn(tid, 'Create a file notes.txt containing "hello" with apply_patch. If you cannot, say why in one sentence.', {
+        approvalPolicy: 'untrusted',
+        sandboxPolicy: { type: 'readOnly', networkAccess: false },
+      });
+      const models = (await s.request('model/list', {})).result?.data ?? [];
+      const other = models.find((m) => !m.isDefault && !m.hidden)?.id;
+      await s.turn(tid, 'Run the shell command `git log --oneline -1` and reply with its output only.', {
+        approvalPolicy: 'never',
+        sandboxPolicy: { type: 'dangerFullAccess' },
+        ...(other ? { model: other } : {}),
+      });
+      break;
+    }
     case 'badmodel':
       await s.turn(tid, 'Say hi.', { model: 'no-such-model' });
       break;
@@ -304,7 +321,7 @@ async function record(scenario) {
   return { log, cwd, mcpUrl: mcp.url };
 }
 
-const SCENARIOS = ['basic', 'models', 'tools', 'deny', 'bypass', 'auto', 'plan', 'mcp', 'cancel', 'badmodel', 'image', 'compact', 'resume'];
+const SCENARIOS = ['basic', 'models', 'tools', 'deny', 'bypass', 'auto', 'plan', 'modes', 'mcp', 'cancel', 'badmodel', 'image', 'compact', 'resume'];
 
 async function main() {
   const argv = process.argv.slice(2);

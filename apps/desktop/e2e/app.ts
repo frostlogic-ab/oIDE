@@ -37,6 +37,8 @@ export async function launchApp(extraEnv: Record<string, string> = {}, opts: { u
   env.OIDE_E2E_TIPS = 'off';
   // Never the agy installed on this machine (ADR 0030): a path that does not exist, unless a test sets one.
   env.OIDE_AGY_PATH = join(appDir, 'e2e', 'no-agy');
+  // Never the Codex CLI installed on this machine either (ADR 0040).
+  env.OIDE_CODEX_PATH = join(appDir, 'e2e', 'no-codex');
   // Windows stay off the desktop (no pop-ups, no stolen focus; main/hidden-windows.ts). OIDE_E2E_HEADED=1 shows them.
   if (process.env.OIDE_E2E_HEADED !== '1') env.OIDE_E2E_HIDDEN = '1';
   Object.assign(env, extraEnv);

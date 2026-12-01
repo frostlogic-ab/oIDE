@@ -17,7 +17,7 @@ import { copyAttachments, validateAttachments } from './attachments.js';
 import type { AccountsService } from './accounts.js';
 import type { ChecksService } from './checks.js';
 import type { VerificationService } from './verification.js';
-import type { AgyCliService, CliService } from './cli.js';
+import type { AgyCliService, CliService, CodexCliService, ProviderCliService } from './cli.js';
 import type { ExtensionsService } from './extensions.js';
 import type { GitService } from './git.js';
 import type { Platform } from './platform.js';
@@ -107,6 +107,8 @@ export interface AgentsServiceOptions {
   cli: CliService;
   /** The Antigravity CLI (ADR 0030). Without it Antigravity agents cannot start. */
   agy?: AgyCliService;
+  /** The Codex CLI (ADR 0040). Without it Codex agents cannot start. */
+  codex?: CodexCliService;
   /** Claude Code accounts (ADR 0021): config folder per account, plan usage and sign-in per account. */
   accounts?: AccountsService;
   platform: Platform;
@@ -122,6 +124,8 @@ export interface AgentsServiceOptions {
   driver?: AgentDriver;
   /** Antigravity driver override (tests). */
   agyDriver?: AgentDriver;
+  /** Codex driver override (tests). */
+  codexDriver?: AgentDriver;
   /** `Services.picked`: paths picked in a native dialog or dropped this session (attachments may use only these). */
   picked?: Set<string>;
 }
@@ -187,7 +191,7 @@ export class AgentsService {
       attachments: { materialize: ({ cwd, attachments }) => copyAttachments(cwd, attachments, this.o.picked ?? new Set()) },
       broker: guardedBroker(o.mcp, { ...(o.mcpReady ? { mcpReady: o.mcpReady } : {}), ...(o.ctx.reliability ? { redactor: o.ctx.reliability.logs.redactor } : {}) }),
       ...(o.driver ? { driver: o.driver } : {}),
-      ...(o.agyDriver ? { drivers: { antigravity: o.agyDriver } } : {}),
+      ...(o.agyDriver || o.codexDriver ? { drivers: { ...(o.agyDriver ? { antigravity: o.agyDriver } : {}), ...(o.codexDriver ? { codex: o.codexDriver } : {}) } } : {}),
       log: (m, d) => o.ctx.log.debug('[supervisor]', m, d ?? ''),
     });
     this.supervisor.on('summary', (s) => this.onSummary(s));
@@ -400,15 +404,20 @@ export class AgentsService {
     return this.supervisor.spec(agentId)?.accountId;
   }
 
-  /** True for an Antigravity agent (ADR 0030): its sign-in and usage are not a Claude Code account's. */
-  private isAntigravity(agentId: string): boolean {
-    return providerOf(this.supervisor.spec(agentId)) === 'antigravity';
+/**
+   * The CLI service of an Antigravity or Codex agent (ADR 0030, ADR 0040): their sign-in and usage are not a Claude
+   * Code account's. Undefined for a Claude Code agent.
+   */
+  private providerCliOf(agentId: string): ProviderCliService | undefined {
+    const p = providerOf(this.supervisor.spec(agentId));
+    return p === 'antigravity' ? this.o.agy : p === 'codex' ? this.o.codex : undefined;
   }
 
   private onEvent(e: AgentEvent): void {
     const { o } = this;
-    const agy = this.isAntigravity(e.agentId);
-    if (o.accounts && !agy && (e.type === 'init' || e.type === 'error' || e.type === 'plan-usage' || e.type === 'rate-limit' || e.type === 'usage')) {
+    const other = this.providerCliOf(e.agentId);
+    const rpc = providerOf(this.supervisor.spec(e.agentId)) !== 'claude';
+    if (o.accounts && !rpc && (e.type === 'init' || e.type === 'error' || e.type === 'plan-usage' || e.type === 'rate-limit' || e.type === 'usage')) {
       o.accounts.observe(this.accountOf(e.agentId) ?? DEFAULT_ACCOUNT, e);
     }
     switch (e.type) {
@@ -419,18 +428,22 @@ export class AgentsService {
         o.store.subagents.upsert(e.subagent);
         break;
       case 'init':
-        if (agy) {
-          o.agy?.noteSignedIn('yes');
-          if (e.planName) o.agy?.notePlan(e.planName);
+        if (rpc) {
+          other?.noteSignedIn('yes');
+          if (e.planName) other?.notePlan(e.planName);
         }
         else if (!this.accountOf(e.agentId)) o.cli.noteSignedIn('yes');
         break;
       case 'rate-limit':
         // agy says when its quota resets ("Resets in 165h17m45s"); without that, an hour as a reminder.
-        if (agy) o.agy?.noteRateLimit(e.resetAt ?? e.ts + 3_600_000, e.ts);
+        if (rpc) other?.noteRateLimit(e.resetAt ?? e.ts + 3_600_000, e.ts);
+        break;
+      case 'plan-usage':
+        // Codex reports its plan's usage windows (account/rateLimits/updated).
+        if (rpc) other?.noteUsage(e.window, e.utilization, e.resetsAt);
         break;
       case 'error':
-        if (e.code === 'auth' && agy) o.agy?.noteSignedIn('no');
+        if (e.code === 'auth' && rpc) other?.noteSignedIn('no');
         else if (e.code === 'auth' && !this.accountOf(e.agentId)) o.cli.noteSignedIn('no');
         break;
       case 'tool-use': {
@@ -457,8 +470,8 @@ export class AgentsService {
         this.git?.scheduleDiff(e.agentId);
         break;
       case 'result':
-        // A turn that went through: the Antigravity quota is back.
-        if (agy && !e.isError) o.agy?.noteRateLimit(undefined);
+        // A turn that went through: the Antigravity or Codex quota is back.
+        if (rpc && !e.isError) other?.noteRateLimit(undefined);
         this.git?.scheduleDiff(e.agentId);
         // A submit during this turn: its checks run now that the turn has ended.
         this.checks?.noteTurnEnded(e.agentId);
@@ -483,6 +496,7 @@ export class AgentsService {
       cli: () => o.cli.ensure(),
       providerCli: async (provider) => {
         if (provider === 'antigravity' && o.agy) return o.agy.ensure();
+        if (provider === 'codex' && o.codex) return o.codex.ensure();
         return { provider, found: false, inTestedRange: false, signedIn: 'unknown', features: {} };
       },
       techniques: async (projectId) => {

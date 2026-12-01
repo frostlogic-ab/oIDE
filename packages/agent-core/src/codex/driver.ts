@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess } from 'node:child_process';
-import { relative, resolve, isAbsolute } from 'node:path';
 import { AgentEvent, type AgentEventDraft, type AgentSpec, type PermissionMode, type UserMessage } from '@oide/protocol';
+import { editStaysInside, requestTargetsProtectedPath } from '../args.js';
 import { resolveSpawn } from '../cli.js';
 import { ControlError, killTree, LineSplitter, type AgentDriver, type AgentHandle, type DriverStartOptions, type ExitInfo } from '../driver.js';
 import { toStreamJson, type StreamJsonUserMessage } from '../messages.js';
@@ -8,7 +8,7 @@ import { JsonRpcClosedError, JsonRpcPeer, JsonRpcRequestError, type IncomingRequ
 import { codexMcpConfig, codexOideTool, type CodexLaunch } from './launch.js';
 import { codexRuleMatches } from './rules.js';
 import { CodexCommandApproval, CodexElicitation, CodexErrorNotification, CodexFileChangeApproval, CodexThreadResult, CodexTurnStartResult } from './schemas.js';
-import { codexCommandText, codexMcpToolName, codexModeSettings, codexPlanType, codexSandboxPolicy, CodexTranslator, turnFailure, type CodexModeSettings } from './translate.js';
+import { codexCommandForms, codexCommandText, codexMcpToolName, codexModeSettings, codexPlanType, codexSandboxPolicy, CodexTranslator, turnFailure, type CodexModeSettings } from './translate.js';
 
 /**
  * The Codex driver (ADR 0040): the user's own `codex app-server` process, one thread per agent, JSON-RPC over stdio
@@ -435,8 +435,12 @@ class CodexAgentHandle implements AgentHandle {
       case 'item/commandExecution/requestApproval': {
         const p = CodexCommandApproval.safeParse(req.params);
         if (!p.success) throw new JsonRpcRequestError(req.method, { code: -32602, message: 'Malformed approval request' });
-        const command = codexCommandText({ command: p.data.command, commandActions: p.data.commandActions });
-        const answer = await this.permission('Bash', { command, ...(p.data.cwd ? { cwd: p.data.cwd } : {}), ...(p.data.reason ? { description: p.data.reason } : {}) }, p.data.itemId);
+        const shape = { command: p.data.command, commandActions: p.data.commandActions };
+        const command = codexCommandText(shape);
+        const input = { command, ...(p.data.cwd ? { cwd: p.data.cwd } : {}), ...(p.data.reason ? { description: p.data.reason } : {}) };
+        // Deny rules see every form of the command: what is shown, the raw line Codex runs, and each parsed action.
+        if (codexCommandForms(shape).some((c) => this.denied('Bash', { command: c }))) return { decision: 'decline' };
+        const answer = await this.permission('Bash', input, p.data.itemId);
         return { decision: answer === 'allow' ? 'accept' : answer === 'cancel' ? 'cancel' : 'decline' };
       }
       case 'item/fileChange/requestApproval': {
@@ -450,8 +454,18 @@ class CodexAgentHandle implements AgentHandle {
           this.emit({ type: 'stderr', text: '[oide] Declined a file change: the agent is in Plan mode.' });
           return { decision: 'decline' };
         }
-        // Edit automatically: oIDE accepts file changes inside the agent's folder (Codex has no such mode itself).
-        if (this.launch.acceptEdits && !this.cancelled && !p.data.grantRoot && this.insideCwd(input) && !this.denied(name, input)) return { decision: 'accept' };
+        // Edit automatically: oIDE accepts file changes inside the agent's folder (Codex has no such mode itself): every
+        // file, through no link, and never a protected path (.oide/, .claude/, .codex/, .mcp.json…: SEC-12).
+        if (
+          this.launch.acceptEdits &&
+          !this.cancelled &&
+          !p.data.grantRoot &&
+          editStaysInside(name, input, this.opts.cwd) &&
+          !requestTargetsProtectedPath(name, input) &&
+          !this.denied(name, input)
+        ) {
+          return { decision: 'accept' };
+        }
         const answer = await this.permission(name, input, p.data.itemId);
         return { decision: answer === 'allow' ? 'accept' : answer === 'cancel' ? 'cancel' : 'decline' };
       }
@@ -477,17 +491,6 @@ class CodexAgentHandle implements AgentHandle {
 
   private denied(name: string, input: unknown): boolean {
     return this.launch.autoDeny.includes(name) || codexRuleMatches(this.launch.denyRules, name, input);
-  }
-
-  /** Every path of a file change is inside the agent's folder. */
-  private insideCwd(input: unknown): boolean {
-    const i = input as { file_path?: unknown; files?: Array<{ path?: unknown }> } | undefined;
-    const paths = [i?.file_path, ...(i?.files ?? []).map((f) => f.path)].filter((p): p is string => typeof p === 'string' && p !== '');
-    if (!paths.length) return false;
-    return paths.every((p) => {
-      const rel = relative(this.opts.cwd, resolve(this.opts.cwd, p));
-      return rel !== '' && !rel.startsWith('..') && !isAbsolute(rel);
-    });
   }
 
   /** Deny rules first, then oIDE's own tools, then the user (the supervisor applies the "Always" rules). */

@@ -259,10 +259,11 @@ export class AgentStarterService implements AgentsBackend {
     const spec = this.d.spec(ctx.agentId);
     if (!caller || !spec) throw new AgentStartError('oIDE does not know this agent.', 'refused');
     const projectId = caller.projectId;
-    // An Antigravity agent starts Antigravity agents (ADR 0030): its own model unless it names an agy model.
-    const antigravity = spec.provider === 'antigravity';
-    const defaults = await this.d.defaults(projectId, antigravity ? 'antigravity' : 'claude');
-    const strategy: ModelStrategy = antigravity
+    // An Antigravity agent starts Antigravity agents (ADR 0030), a Codex agent Codex agents (ADR 0040): its own model
+    // unless it names one of its CLI's models.
+    const other = spec.provider === 'antigravity' || spec.provider === 'codex' ? spec.provider : undefined;
+    const defaults = await this.d.defaults(projectId, other ?? 'claude');
+    const strategy: ModelStrategy = other
       ? { kind: 'single', lead: req.model ? { model: req.model } : spec.strategy.lead }
       : req.model
         ? { kind: 'single', lead: { model: (await this.d.pinModel?.(projectId, req.model)) ?? req.model } }
@@ -280,8 +281,8 @@ export class AgentStarterService implements AgentsBackend {
       mode: plan.mode,
       strategy,
       // The same agent CLI and account (plan and Max running pool) as the agent that asked.
-      ...(antigravity ? { provider: 'antigravity' as const } : {}),
-      ...(spec.accountId && !antigravity ? { accountId: spec.accountId } : {}),
+      ...(other ? { provider: other } : {}),
+      ...(spec.accountId && !other ? { accountId: spec.accountId } : {}),
       context: [],
       techniques,
       extensions: [],

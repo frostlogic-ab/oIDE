@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { AGENT_PROVIDER_LABELS, AGENT_START_LIMITS, type AgentProvider, type ReviewerCli, type Settings } from '@oide/protocol';
 import { Toggle, cn } from '@oide/ui';
 import { useAgy } from '../../stores/agy';
+import { useCodex } from '../../stores/codex';
 import { useCli } from '../../stores/cli';
 import { invokeOr } from '../../lib/bridge';
 import { H1, Pills, Rd, Row, Sec, describedBy, inp, inpInvalid, savePatch } from './ui';
@@ -74,8 +75,8 @@ function NumberSetting({
 export function reviewerCliOptions(found: { claudeFound: boolean; agyFound: boolean }): Array<{ value: ReviewerCli; label: string; desc: string; disabled: boolean; why?: string }> {
   const missing = (name: string) => `${name} is not found on this computer. Install it, or set its path in Settings › ${name}.`;
   return [
-    { value: 'other', label: 'The other CLI', desc: 'Antigravity reviews Claude Code work, and Claude Code reviews Antigravity work: a second model with other blind spots.', disabled: false },
-    { value: 'same', label: 'The same CLI', desc: 'The CLI that did the work reviews it, in a new, independent session.', disabled: false },
+    { value: 'other', label: 'The other CLI', desc: 'Antigravity reviews Claude Code work, and Claude Code reviews Antigravity and Codex work: a second model with other blind spots.', disabled: false },
+    { value: 'same', label: 'The same CLI', desc: 'The CLI that did the work reviews it, in a new, independent session. Codex cannot review yet: Claude Code reviews Codex work.', disabled: false },
     { value: 'claude', label: AGENT_PROVIDER_LABELS.claude, desc: 'Claude Code reviews all work, on your default Claude Code account for Antigravity work.', disabled: !found.claudeFound, ...(found.claudeFound ? {} : { why: missing(AGENT_PROVIDER_LABELS.claude) }) },
     {
       value: 'antigravity',
@@ -136,12 +137,14 @@ export function AgentsSection({ settings }: { settings: Settings }) {
   const compactPct = Math.round(a.contextSuggestCompactAt * 100);
   const agyFound = useAgy((s) => Boolean(s.info?.found));
   const agyDetected = useAgy((s) => s.detected);
+  const codexFound = useCodex((s) => Boolean(s.info?.found));
   const claudeInfo = useCli((s) => s.info);
   const claudeDetected = useCli((s) => s.detected);
   const reviewerOptions = reviewerCliOptions({ claudeFound: !claudeDetected || Boolean(claudeInfo?.found), agyFound: !agyDetected || agyFound });
   const providers: Array<{ value: AgentProvider; label: string }> = [
     { value: 'claude', label: AGENT_PROVIDER_LABELS.claude },
     { value: 'antigravity', label: agyFound ? AGENT_PROVIDER_LABELS.antigravity : `${AGENT_PROVIDER_LABELS.antigravity} (not found)` },
+    { value: 'codex', label: codexFound ? AGENT_PROVIDER_LABELS.codex : `${AGENT_PROVIDER_LABELS.codex} (not found)` },
   ];
 
   return (
@@ -156,7 +159,7 @@ export function AgentsSection({ settings }: { settings: Settings }) {
       </Row>
       <NumberSetting
         title="Max agents running at once"
-        desc="Per CLI account: each Claude Code account, and your Antigravity sign-in, runs up to this many. Extra agents wait in a queue on the wall."
+        desc="Per CLI account: each Claude Code account, your Antigravity sign-in and your Codex sign-in run up to this many each. Extra agents wait in a queue on the wall."
         value={a.maxRunning}
         min={1}
         max={32}
@@ -328,7 +331,7 @@ export function AgentsSection({ settings }: { settings: Settings }) {
       </Rd>
       <NumberSetting
         title="Hold starts at plan usage"
-        desc="No Autopilot start while your plan's tightest window is at or above this. Antigravity reports no plan usage."
+        desc="No Autopilot start while your Claude Code plan's tightest window is at or above this. Antigravity reports no plan usage; Codex's usage is shown in Settings › Codex but not checked here yet."
         value={Math.round((a.autopilot?.usageCeiling ?? 0.8) * 100)}
         min={10}
         max={100}

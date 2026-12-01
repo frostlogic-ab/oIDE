@@ -4,7 +4,9 @@
  * Page: docs/wiki/pages/screen-spawn.md. No React here.
  */
 import {
+  AGENT_PROVIDER_LABELS,
   AGY_DEFAULT_MODEL,
+  CODEX_DEFAULT_MODEL,
   AgentSpec,
   DEFAULT_ACCOUNT,
   accountKeys,
@@ -58,6 +60,8 @@ export interface SpawnForm {
   provider: AgentProvider;
   /** Antigravity: the `agy models` slug (model and thinking level), or `default` for agy's own choice. */
   agyModel: string;
+  /** Codex: a Codex model slug (`codex debug models`), or `default` for Codex's own choice. */
+  codexModel: string;
   /** Claude Code account (ADR 0021). The picker shows only with two or more accounts. */
   account: AccountKey;
 }
@@ -321,6 +325,8 @@ export interface InitialInput {
   cli: CliInfo | null;
   /** The Antigravity CLI (`providers.detect`); Antigravity is offered only when it was found. */
   agy?: CliInfo | null;
+  /** The Codex CLI (`providers.detect`); Codex is offered only when it was found and is not signed out. */
+  codex?: CliInfo | null;
   /** The chosen project's effective defaults (`settings.forProject`: `.oide/config.json` under trust). */
   projectDefaults?: { defaultMode?: PermissionMode; presetId?: string; projectMode?: PermissionMode };
 }
@@ -332,9 +338,31 @@ export function availableAgyModes(allowBypass: boolean): PermissionMode[] {
   return ['auto', 'default', 'acceptEdits', 'plan', ...(allowBypass ? (['bypassPermissions'] as const) : [])];
 }
 
+/**
+ * Codex's modes (ADR 0040): oIDE sets Codex's approval policy and sandbox for each (recorded on codex 0.172.0); Bypass
+ * is the `never` policy with full access.
+ */
+export function availableCodexModes(allowBypass: boolean): PermissionMode[] {
+  return ['auto', 'default', 'acceptEdits', 'plan', ...(allowBypass ? (['bypassPermissions'] as const) : [])];
+}
+
+/** Codex is offered when its CLI was found and is not known to be signed out (`codex login status`). */
+export function codexOffered(codex: CliInfo | null | undefined): boolean {
+  return Boolean(codex?.found) && codex?.signedIn !== 'no';
+}
+
 /** The CLI Spawn starts on: Settings › Agents › Agent CLI for new agents, when that CLI was found. */
-export function initialProvider(settings: Settings | null, agy: CliInfo | null | undefined): AgentProvider {
-  return settings?.spawn.defaultProvider === 'antigravity' && agy?.found ? 'antigravity' : 'claude';
+export function initialProvider(settings: Settings | null, agy: CliInfo | null | undefined, codex?: CliInfo | null): AgentProvider {
+  if (settings?.spawn.defaultProvider === 'antigravity' && agy?.found) return 'antigravity';
+  if (settings?.spawn.defaultProvider === 'codex' && codexOffered(codex)) return 'codex';
+  return 'claude';
+}
+
+/** The modes Spawn offers for an agent CLI. */
+export function modesFor(provider: AgentProvider, settings: Settings | null, cli: CliInfo | null | undefined): PermissionMode[] {
+  if (provider === 'antigravity') return availableAgyModes(settings?.antigravity.allowBypass ?? false);
+  if (provider === 'codex') return availableCodexModes(settings?.codex.allowBypass ?? false);
+  return availableModes(cli, settings?.claude.allowBypass ?? false);
 }
 
 /**
@@ -343,9 +371,10 @@ export function initialProvider(settings: Settings | null, agy: CliInfo | null |
  * else Settings › Antigravity's. Bypass only where that CLI's Settings allow it.
  */
 export function defaultModeFor(provider: AgentProvider, settings: Settings | null, project?: { defaultMode?: PermissionMode; projectMode?: PermissionMode }): PermissionMode {
-  const ag = provider === 'antigravity';
-  const wanted = (ag ? (project?.projectMode ?? settings?.antigravity.defaultMode) : (project?.defaultMode ?? settings?.claude.defaultMode)) ?? 'auto';
-  const bypassOk = ag ? (settings?.antigravity.allowBypass ?? false) : (settings?.claude.allowBypass ?? false);
+  // Antigravity and Codex: the project's own mode, else that CLI's Settings section (ADR 0030, ADR 0040).
+  const other = provider === 'claude' ? undefined : settings?.[provider];
+  const wanted = (provider !== 'claude' ? (project?.projectMode ?? other?.defaultMode) : (project?.defaultMode ?? settings?.claude.defaultMode)) ?? 'auto';
+  const bypassOk = provider !== 'claude' ? (other?.allowBypass ?? false) : (settings?.claude.allowBypass ?? false);
   return wanted === 'bypassPermissions' && !bypassOk ? 'auto' : wanted;
 }
 
@@ -354,12 +383,12 @@ export function defaultModeFor(provider: AgentProvider, settings: Settings | nul
  * may not list auto, for one), else auto, else the first mode it offers.
  */
 export function startModeFor(provider: AgentProvider, settings: Settings | null, cli: CliInfo | null | undefined, project?: { defaultMode?: PermissionMode; projectMode?: PermissionMode }): PermissionMode {
-  const modes = provider === 'antigravity' ? availableAgyModes(settings?.antigravity.allowBypass ?? false) : availableModes(cli, settings?.claude.allowBypass ?? false);
+  const modes = modesFor(provider, settings, cli);
   const wanted = defaultModeFor(provider, settings, project);
   return modes.includes(wanted) ? wanted : modes.includes('auto') ? 'auto' : (modes[0] ?? 'default');
 }
 
-export function initialForm({ settings, projects, scope, params, cli, agy, projectDefaults }: InitialInput): SpawnForm {
+export function initialForm({ settings, projects, scope, params, cli, agy, codex, projectDefaults }: InitialInput): SpawnForm {
   const presets = presetsOf(settings);
   const preferred = projectDefaults?.presetId ?? settings?.models.defaultPresetId ?? 'balanced';
   const strategies = availableStrategies(cli);
@@ -367,7 +396,7 @@ export function initialForm({ settings, projects, scope, params, cli, agy, proje
   const strategy: ModelStrategy = (!preset || !presets.some((p) => p.id === preferred)) && settings?.models.lastUsedStrategy ? settings.models.lastUsedStrategy : (preset?.strategy ?? FALLBACK_PRESETS[1]!.strategy);
   const projectId =
     (params.projectId && projects.some((p) => p.id === params.projectId) && params.projectId) || (scope !== 'all' && projects.some((p) => p.id === scope) ? scope : projects[0]?.id) || '';
-  const provider = initialProvider(settings, agy);
+  const provider = initialProvider(settings, agy, codex);
   const mode = startModeFor(provider, settings, cli, projectDefaults);
   return {
     goal: params.goal ?? '',
@@ -384,6 +413,7 @@ export function initialForm({ settings, projects, scope, params, cli, agy, proje
     account: settings ? spawnDefaultAccount(settings.accounts) : DEFAULT_ACCOUNT,
     provider,
     agyModel: settings?.antigravity.defaultModel ?? AGY_DEFAULT_MODEL,
+    codexModel: settings?.codex.defaultModel ?? CODEX_DEFAULT_MODEL,
   };
 }
 
@@ -422,6 +452,8 @@ export interface BuildContext {
   allowBypass: boolean;
   /** Settings › Antigravity › Allow Bypass permissions. */
   agyAllowBypass?: boolean;
+  /** Settings › Codex › Allow Bypass permissions. */
+  codexAllowBypass?: boolean;
   customModels?: CustomModel[];
   /** Configured Claude Code accounts; a picked account that is gone is an error, never a silent fallback. */
   accounts?: AccountsSettings;
@@ -447,21 +479,24 @@ export function buildSpec(form: SpawnForm, ctx: BuildContext): BuildResult {
   const goal = form.goal.trim();
   if (!goal) errors.goal = 'Describe what the agent should do.';
   if (!form.projectId) errors.projectId = 'Pick a project.';
-  const antigravity = form.provider === 'antigravity';
-  if (antigravity && form.workIn === 'project-folder') errors.workIn = 'Antigravity agents work in their own worktree, never in the project folder.';
+  // Antigravity and Codex agents (`other`): one model of their own CLI, their own sign-in, always a worktree.
+  const other = form.provider !== 'claude';
+  const name = AGENT_PROVIDER_LABELS[form.provider];
+  if (other && form.workIn === 'project-folder') errors.workIn = `${name} agents work in their own worktree, never in the project folder.`;
   if (form.mode === 'bypassPermissions') {
-    if (antigravity ? !ctx.agyAllowBypass : !ctx.allowBypass) errors.mode = `Bypass is off. Turn on Settings › ${antigravity ? 'Antigravity' : 'Claude Code'} › Allow Bypass to use it.`;
+    const bypassOk = form.provider === 'antigravity' ? ctx.agyAllowBypass : form.provider === 'codex' ? ctx.codexAllowBypass : ctx.allowBypass;
+    if (!bypassOk) errors.mode = `Bypass is off. Turn on Settings › ${name} › Allow Bypass to use it.`;
     else if (form.workIn === 'project-folder') errors.mode = 'Bypass agents always run in their own worktree, never in the project folder.';
   }
   if (form.attempts > 1 && form.workIn === 'project-folder') errors.workIn = 'Parallel attempts need their own worktrees. Pick a new worktree, or run one attempt.';
-  const account = antigravity || form.account === DEFAULT_ACCOUNT || !ctx.accounts ? undefined : ctx.accounts.list.find((a) => a.id === form.account)?.id;
-  if (!antigravity && form.account !== DEFAULT_ACCOUNT && ctx.accounts && !account) errors.account = 'That account was removed in Settings. Pick another one.';
+  const account = other || form.account === DEFAULT_ACCOUNT || !ctx.accounts ? undefined : ctx.accounts.list.find((a) => a.id === form.account)?.id;
+  if (!other && form.account !== DEFAULT_ACCOUNT && ctx.accounts && !account) errors.account = 'That account was removed in Settings. Pick another one.';
   if (Object.keys(errors).length) return { ok: false, errors };
 
   // Custom models ("Your models") only apply to the lead; the supervisor sets their env per agent.
   const slots: Slots = { ...form.slots };
   let customModel: { id: string } | undefined;
-  if (!antigravity && slots.lead.model.startsWith(CUSTOM_PREFIX)) {
+  if (!other && slots.lead.model.startsWith(CUSTOM_PREFIX)) {
     const id = slots.lead.model.slice(CUSTOM_PREFIX.length);
     const cm = ctx.customModels?.find((c) => c.id === id);
     customModel = { id };
@@ -476,7 +511,7 @@ export function buildSpec(form: SpawnForm, ctx: BuildContext): BuildResult {
   const attempts = Math.min(MAX_ATTEMPTS, Math.max(1, Math.round(form.attempts)));
 
   const parsed = AgentSpec.safeParse({
-    ...(antigravity ? { provider: 'antigravity' } : {}),
+    ...(other ? { provider: form.provider } : {}),
     projectId: form.projectId,
     title: titleFromGoal(goal) || 'Untitled agent',
     // A stand-in: the agent names the task itself (mcp__oide__set_title) once it starts.
@@ -486,7 +521,13 @@ export function buildSpec(form: SpawnForm, ctx: BuildContext): BuildResult {
     workIn: form.workIn,
     mode: form.mode,
     // Antigravity: one model, an agy slug that carries the thinking level (no effort, no subagent strategies).
-    strategy: antigravity ? { kind: 'single', lead: { model: form.agyModel || AGY_DEFAULT_MODEL } } : toStrategy(form.kind, slots),
+    // Codex: one model, a Codex slug (ADR 0040).
+    strategy:
+      form.provider === 'antigravity'
+        ? { kind: 'single', lead: { model: form.agyModel || AGY_DEFAULT_MODEL } }
+        : form.provider === 'codex'
+          ? { kind: 'single', lead: { model: form.codexModel || CODEX_DEFAULT_MODEL } }
+          : toStrategy(form.kind, slots),
     ...(customModel ? { customModel } : {}),
     // A custom model does not run on a Claude plan, so it has no account.
     ...(account && !customModel ? { accountId: account } : {}),
