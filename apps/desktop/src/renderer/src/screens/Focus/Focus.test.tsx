@@ -86,7 +86,7 @@ beforeEach(() => {
   invoke.mockClear();
   useAgents.setState({ byId: { [bridge.id]: bridge }, order: [bridge.id], events: {}, loaded: true });
   useProjects.setState({ list: projects, loaded: true });
-  useSettings.setState({ settings });
+  useSettings.setState({ settings: { ...settings, claude: { ...settings.claude, allowBypass: false } } });
   useScope.setState({ scope: 'all' });
   useRouter.setState({ route: { screen: 'focus', params: { agentId: 'a-bridge' } }, back: [], forward: [] });
   detach = keymap.attach(window);

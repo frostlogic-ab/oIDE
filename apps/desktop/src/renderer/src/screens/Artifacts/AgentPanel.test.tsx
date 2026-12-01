@@ -107,7 +107,7 @@ beforeEach(() => {
     list: [Project.parse({ id: 'oide', name: 'oide', path: '/code/oide', trusted: true, createdAt: now }), Project.parse({ id: 'docs', name: 'docs-site', path: '/code/docs', trusted: true, createdAt: now })],
     loaded: true,
   });
-  useSettings.setState({ settings: { ...settingsFixture, privacy: { ...settingsFixture.privacy, usageAnalytics: true } } });
+  useSettings.setState({ settings: { ...settingsFixture, claude: { ...settingsFixture.claude, allowBypass: false }, privacy: { ...settingsFixture.privacy, usageAnalytics: true } } });
   useScope.setState({ scope: 'all' });
   useRouter.setState({ route: { screen: 'artifacts', params: {} }, back: [], forward: [] });
   useAgents.setState({ byId: {}, order: [], events: {}, loaded: true });

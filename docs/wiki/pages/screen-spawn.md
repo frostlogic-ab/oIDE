@@ -30,7 +30,7 @@ router returns to the Wall (back if it came from there, else replace) with `high
 
 ## Rules
 
-- **Bypass**: offered only when Settings › Allow Bypass is on; never with the project folder. When
+- **Bypass**: offered only when Settings › Allow Bypass is on (the default); never with the project folder. When
   Bypass is picked, "Project folder directly" is disabled in Work in; when the project folder is
   picked, the Bypass card is disabled. `buildSpec` refuses both cases anyway. The red warning shows
   while Bypass is selected.

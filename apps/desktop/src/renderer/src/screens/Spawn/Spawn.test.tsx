@@ -157,7 +157,7 @@ describe('Spawn', () => {
   });
 
   it('hides Bypass when Settings › Allow Bypass is off', () => {
-    useSettings.setState({ settings });
+    useSettings.setState({ settings: { ...settings, claude: { ...settings.claude, allowBypass: false } } });
     render(<SpawnScreen />);
     expect(screen.queryByRole('radio', { name: /Bypass permissions/ })).toBeNull();
   });

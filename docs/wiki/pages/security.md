@@ -300,6 +300,8 @@ in the app's document and never reach IPC directly.
 
 Refused at spawn and on mode change unless Settings > Allow Bypass is on, and always refused for
 agents working in the project folder (supervisor, `buildLaunch` and the WorktreeProvider all check).
+Allow Bypass is on by default ([ADR 0030](../../adr/0030-allow-bypass-on-by-default.md)); the default
+mode stays Auto, so Bypass is only ever picked on purpose.
 Only one agent at a time may hold the project folder (`conflict`).
 
 ## Secrets and MCP

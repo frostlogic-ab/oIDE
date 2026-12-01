@@ -92,7 +92,7 @@ one by one: an unreadable row is skipped (`skipped`) and a stale summary repaire
 - `forProject(projectPath, { trusted })` → `EffectiveProjectSettings { settings, config,
   permissions, techniques, extensions, setup?, trusted, errors }`. Workspace trust: untrusted
   projects get no `setup`, no `allow` rules (ask/deny still apply), no default-mode override, and
-  their techniques start off. A project can never select Bypass unless Settings > Allow Bypass is on.
+  their techniques start off. A project can never select Bypass unless Settings > Allow Bypass is on (on by default, ADR 0030).
   `saveProjectPermissions`, `saveProjectConfig`.
 
 ## `.oide/` files (`oide-files.ts`)
