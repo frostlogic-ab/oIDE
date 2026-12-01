@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
-import { AGENT_PROVIDER_LABELS, AGENT_START_LIMITS, type AgentProvider, type Settings } from '@oide/protocol';
+import { AGENT_PROVIDER_LABELS, AGENT_START_LIMITS, type AgentProvider, type ReviewerCli, type Settings } from '@oide/protocol';
 import { Toggle, cn } from '@oide/ui';
 import { useAgy } from '../../stores/agy';
+import { useCli } from '../../stores/cli';
+import { invokeOr } from '../../lib/bridge';
 import { H1, Pills, Rd, Row, Sec, describedBy, inp, inpInvalid, savePatch } from './ui';
 
 /**
@@ -65,11 +67,78 @@ function NumberSetting({
   );
 }
 
+/**
+ * Settings › Agents › Reviewer (cross-vendor review): the four choices with one line each. A CLI that is not found
+ * cannot be pinned (its option is disabled with the reason); `other` and `same` always work, falling back.
+ */
+export function reviewerCliOptions(found: { claudeFound: boolean; agyFound: boolean }): Array<{ value: ReviewerCli; label: string; desc: string; disabled: boolean; why?: string }> {
+  const missing = (name: string) => `${name} is not found on this computer. Install it, or set its path in Settings › ${name}.`;
+  return [
+    { value: 'other', label: 'The other CLI', desc: 'Antigravity reviews Claude Code work, and Claude Code reviews Antigravity work: a second model with other blind spots.', disabled: false },
+    { value: 'same', label: 'The same CLI', desc: 'The CLI that did the work reviews it, in a new, independent session.', disabled: false },
+    { value: 'claude', label: AGENT_PROVIDER_LABELS.claude, desc: 'Claude Code reviews all work, on your default Claude Code account for Antigravity work.', disabled: !found.claudeFound, ...(found.claudeFound ? {} : { why: missing(AGENT_PROVIDER_LABELS.claude) }) },
+    {
+      value: 'antigravity',
+      label: AGENT_PROVIDER_LABELS.antigravity,
+      desc: 'Antigravity reviews all work, in Plan mode. agy edits without asking, so it reviews in a throwaway worktree that is deleted afterwards.',
+      disabled: !found.agyFound,
+      ...(found.agyFound ? {} : { why: missing(AGENT_PROVIDER_LABELS.antigravity) }),
+    },
+  ];
+}
+
+/**
+ * Landing (ADR 0038): open the pull request on its own once the work is Verified. Off by default and
+ * local. When it is on but cannot act (the gate is off, no `gh`), one line says why.
+ */
+function LandingSetting({ settings }: { settings: Settings }) {
+  const on = settings.agents.landing.openPr === 'verified';
+  const gateOff = !settings.agents.verification.checks && !settings.agents.verification.reviewer;
+  const [gh, setGh] = useState<{ available: boolean; reason?: string }>();
+  useEffect(() => {
+    if (!on) return;
+    let live = true;
+    invokeOr('git.prAvailable', {}, { available: true })
+      .then((r) => live && setGh(r))
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [on]);
+  const idle = !on ? undefined : gateOff ? 'Idle: the verification gate is off (below), so no work reaches Verified.' : gh && !gh.available ? `Idle: ${gh.reason ?? 'the GitHub CLI (gh) is not available.'}` : undefined;
+  return (
+    <Row
+      title="Open pull requests on their own"
+      desc="When an agent's work reaches Verified (its checks and reviewer passed, and nothing changed since), oIDE pushes its branch and opens the pull request, or pushes to the one already open. Trusted projects with a remote and the GitHub CLI only. Never for work that needs a person."
+    >
+      {({ titleId, descId }) => (
+        <span className="flex flex-col gap-1.5 items-end">
+          <Toggle
+            aria-labelledby={titleId}
+            aria-describedby={describedBy(descId, idle ? 'landing-idle' : undefined)}
+            checked={on}
+            onChange={(v) => void savePatch({ agents: { landing: { openPr: v ? 'verified' : 'never' } } })}
+          />
+          {idle && (
+            <span id="landing-idle" role="status" className="text-[11.5px] text-warn leading-[1.45] max-w-[260px] text-right">
+              {idle}
+            </span>
+          )}
+        </span>
+      )}
+    </Row>
+  );
+}
+
 export function AgentsSection({ settings }: { settings: Settings }) {
   const a = settings.agents;
   const warnPct = Math.round(a.contextWarnAt * 100);
   const compactPct = Math.round(a.contextSuggestCompactAt * 100);
   const agyFound = useAgy((s) => Boolean(s.info?.found));
+  const agyDetected = useAgy((s) => s.detected);
+  const claudeInfo = useCli((s) => s.info);
+  const claudeDetected = useCli((s) => s.detected);
+  const reviewerOptions = reviewerCliOptions({ claudeFound: !claudeDetected || Boolean(claudeInfo?.found), agyFound: !agyDetected || agyFound });
   const providers: Array<{ value: AgentProvider; label: string }> = [
     { value: 'claude', label: AGENT_PROVIDER_LABELS.claude },
     { value: 'antigravity', label: agyFound ? AGENT_PROVIDER_LABELS.antigravity : `${AGENT_PROVIDER_LABELS.antigravity} (not found)` },
@@ -151,6 +220,7 @@ export function AgentsSection({ settings }: { settings: Settings }) {
           </fieldset>
         )}
       </Row>
+      <LandingSetting settings={settings} />
       <Row
         title="Agents can start agents"
         desc={`When you ask, an agent (an artifact or board agent too) can start new agents in its own project: each in its own worktree, queued behind Max running, never in Bypass or a mode looser than its own, at most ${AGENT_START_LIMITS.live} at a time. Agents it starts cannot start more.`}
@@ -199,6 +269,35 @@ export function AgentsSection({ settings }: { settings: Settings }) {
             checked={a.verification.reviewer}
             onChange={(on) => void savePatch({ agents: { verification: { reviewer: on } } })}
           />
+        )}
+      </Row>
+      <Row
+        title="Reviewer"
+        desc="Which agent CLI gives the independent review (Review › Request a review, and the reviewer above). When the chosen CLI is not found, signed out or out of quota, the CLI that did the work reviews it, and the verdict says why."
+      >
+        {({ titleId, descId }) => (
+          <fieldset className="flex flex-col gap-2 m-0 p-0 border-0" aria-labelledby={titleId} aria-describedby={descId}>
+            {reviewerOptions.map((o) => (
+              <label key={o.value} className={cn('flex gap-2 items-start', o.disabled ? 'cursor-not-allowed opacity-60' : 'cursor-pointer')}>
+                <input
+                  type="radio"
+                  name="reviewer-cli"
+                  className="accent-accent mt-[3px]"
+                  value={o.value}
+                  checked={a.verification.reviewerCli === o.value}
+                  disabled={o.disabled}
+                  aria-describedby={`reviewer-cli-${o.value}`}
+                  onChange={() => void savePatch({ agents: { verification: { reviewerCli: o.value } } })}
+                />
+                <span className="flex flex-col">
+                  <span className="text-[13px] text-ink">{o.label}</span>
+                  <span id={`reviewer-cli-${o.value}`} className="text-[12px] text-ink-3 leading-[1.45]">
+                    {o.why ?? o.desc}
+                  </span>
+                </span>
+              </label>
+            ))}
+          </fieldset>
         )}
       </Row>
       <Row title="Send back at most" desc="How many times in a row oIDE sends failures back to the agent. Then the work is handed to you.">

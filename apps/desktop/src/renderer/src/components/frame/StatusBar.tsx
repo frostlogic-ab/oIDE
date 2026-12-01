@@ -135,7 +135,7 @@ export function StatusBar() {
 }
 
 /**
- * "Autopilot · 2 running · 4 waiting" with Pause / Resume (ADR 0038), shown only while a board has
+ * "Autopilot · 2 running · 4 waiting" with Pause / Resume (ADR 0039), shown only while a board has
  * Autopilot on. Pause stops every Autopilot start at once; agents already running keep running.
  */
 export function AutopilotStatus() {

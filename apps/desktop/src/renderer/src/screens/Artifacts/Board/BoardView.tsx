@@ -26,7 +26,7 @@ export interface BoardViewProps {
   agents: Record<string, AgentSummary | undefined>;
   /** A person's approvals of queue cards (ADR 0037); null while loading (no chips then). */
   approvals?: Record<string, CardApproval> | null;
-  /** With Autopilot on (ADR 0038): the card in the queue that starts first. */
+  /** With Autopilot on (ADR 0039): the card in the queue that starts first. */
   nextCardId?: string | undefined;
   onOpenCard: (id: string) => void;
   apply: (ops: BoardOp[]) => Promise<BoardOpResult[] | null>;
@@ -330,7 +330,7 @@ interface CardTileProps {
   agents: Record<string, AgentSummary | undefined>;
   /** In the queue without a person's valid approval: never approved (`none`) or changed since. */
   notApproved: 'none' | 'changed' | null;
-  /** Autopilot starts this card first (ADR 0038). */
+  /** Autopilot starts this card first (ADR 0039). */
   next?: boolean;
   menu: MenuItem[];
   onOpen: () => void;

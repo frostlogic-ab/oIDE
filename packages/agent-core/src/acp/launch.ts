@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { AGY_DEFAULT_MODEL, type AgentSpec } from '@oide/protocol';
-import { allowListEnv, artifactContract, cliCommand, LaunchError, oideContract, shellSplit, type ExtensionToolRef, type LaunchContext, type LaunchPlan } from '../args.js';
+import { allowListEnv, artifactContract, cliCommand, LaunchError, oideContract, reviewerContract, shellSplit, type ExtensionToolRef, type LaunchContext, type LaunchPlan } from '../args.js';
 import { describeContext, textMessage, type OideToolName } from '../messages.js';
 import type { AcpMcpServer } from '../ports.js';
 import { agyAskRuleCovers, agyIgnoredRules } from './rules.js';
@@ -23,6 +23,11 @@ export interface AcpLaunch {
   modelId?: string;
   /** `session/set_mode` after the session starts; unset for Bypass (a launch flag) . */
   modeId?: string;
+  /**
+   * Modes to fall back to, in order, when agy does not offer `modeId` (its `modes.availableModes`): a
+   * reviewer asks for Plan and falls back to Default, never to a mode that approves more on its own.
+   */
+  modeFallbacks?: string[];
   /**
    * The oIDE contract and system-prompt techniques, sent as `_meta.antigravity.systemPrompt.append`
    * in `session/new` (agy advertises `_meta.antigravity.systemPrompt.append`; verified to apply).
@@ -116,6 +121,14 @@ export function agyMcpToolName(server: string, tool: string): string {
 /** oIDE's own tools as agy names them, for the text oIDE writes to an Antigravity agent (context chips, messages). */
 export const agyOideTool: OideToolName = (tool) => agyMcpToolName('oide', tool);
 
+/**
+ * A reviewer on Antigravity (ADR 0034, cross-vendor review): oIDE's two reviewer tools and agy's file reader run
+ * without a prompt; agy's write, edit and shell tools are denied without one (names recorded on agy 1.5.20,
+ * real-tools.jsonl and real-review.jsonl). Anything else that asks is denied by the supervisor.
+ */
+export const AGY_REVIEWER_ALLOW = [agyMcpToolName('oide', 'review_diff'), agyMcpToolName('oide', 'submit_verdict'), 'read_file'] as const;
+export const AGY_REVIEWER_DENY = ['write_file', 'edit_file', 'run_command'] as const;
+
 /** oIDE's own tools that never need a prompt (the same set the Claude Code CLI gets in --allowedTools). */
 const OIDE_AUTO_ALLOW = ['submit_for_review', 'set_title', 'artifacts_list', 'artifacts_read', 'board_read', 'agents_list', 'agents_start'].map((t) => agyMcpToolName('oide', t));
 
@@ -138,6 +151,14 @@ export const AGY_WORKSPACE_EXEC_FILES = [
   join('.gemini', 'antigravity-cli', 'settings.json'),
 ] as const;
 
+/** The files of AGY_WORKSPACE_EXEC_FILES that exist in this folder. */
+export function agyWorkspaceExecFiles(cwd: string): string[] {
+  return AGY_WORKSPACE_EXEC_FILES.filter((f) => existsSync(join(cwd, f)));
+}
+
+/** The same files as a person reads them: relative paths with forward slashes on every platform. */
+const shown = (files: string[]) => files.map((f) => f.replace(/\\/g, '/')).join(' and ');
+
 export function buildAntigravityLaunch(spec: AgentSpec, ctx: LaunchContext & { acpServers?: AcpMcpServer[] }): LaunchPlan & { acp: AcpLaunch } {
   const warnings: string[] = [];
   const { cli, settings } = ctx;
@@ -149,12 +170,22 @@ export function buildAntigravityLaunch(spec: AgentSpec, ctx: LaunchContext & { a
   // not keep it from changing the project's .oide/ or .claude/ files: it works in a worktree, where
   // every change is reviewed before it is merged.
   if (spec.workIn === 'project-folder') throw new LaunchError('Antigravity agents work in a worktree, never in the project folder.');
+  // A reviewer (ADR 0034) runs in Plan (Default when agy has no Plan), never in a mode that approves on its own.
+  // Its spec says `default`; agy then reports Plan, which the supervisor keeps in the spec for a relaunch.
+  const reviewer = spec.reviewOf !== undefined;
+  if (reviewer && spec.mode !== 'default' && spec.mode !== 'plan') throw new LaunchError('A reviewer agent runs in the manual permission mode only.');
   const bypass = spec.mode === 'bypassPermissions';
   if (bypass && !ag.allowBypass) throw new LaunchError('Bypass mode is off in Settings › Antigravity › Allow Bypass permissions');
   // SEC-02 for agy: it loads a workspace's .agents/hooks.json and .agents/mcp_config.json by itself and
   // has no flag to skip them, so an untrusted project that ships them cannot run Antigravity agents.
+  // A reviewer never loads the repo's own configuration, in any project (ADR 0034, layer 6): the branch it reviews
+  // may ship these files, and agy would run them in the reviewer's session.
+  if (reviewer) {
+    const found = agyWorkspaceExecFiles(ctx.cwd);
+    if (found.length) throw new LaunchError(`The branch under review contains ${shown(found)}, which Antigravity would run on its own. An Antigravity agent cannot review it.`);
+  }
   if (ctx.trusted === false) {
-    const found = AGY_WORKSPACE_EXEC_FILES.filter((f) => existsSync(join(ctx.cwd, f)));
+    const found = agyWorkspaceExecFiles(ctx.cwd);
     if (found.length) throw new LaunchError(`This project is not trusted and contains ${found.join(' and ')}, which Antigravity would run on its own. Trust the project in Settings › Projects, or remove the file.`);
   }
 
@@ -163,22 +194,25 @@ export function buildAntigravityLaunch(spec: AgentSpec, ctx: LaunchContext & { a
   if (bypass) args.push('--dangerously-skip-permissions');
   args.push(...filterAgyFlags(ag.extraFlags ?? '', warnings));
 
-  // The contract and system-prompt techniques (agy's systemPrompt.append extension).
-  const picked = (ctx.techniques ?? []).filter((t) => spec.techniques.includes(t.id));
+  // The contract and system-prompt techniques (agy's systemPrompt.append extension). A reviewer gets no techniques.
+  const picked = reviewer ? [] : (ctx.techniques ?? []).filter((t) => spec.techniques.includes(t.id));
   const agentName = ctx.agentName ?? spec.title;
   const startAgents = ctx.startAgents ?? (settings.agents.agentsCanStartAgents !== false && !spec.startedBy && !spec.autopilot);
-  const contract = spec.artifactId
+  const contract = reviewer
+    ? reviewerContract({ agentName, agentId: ctx.agentId, cwd: ctx.cwd, ...(ctx.branch ? { branch: ctx.branch } : {}), builderId: spec.reviewOf!, antigravity: true })
+    : spec.artifactId
     ? artifactContract({ agentName, agentId: ctx.agentId, cwd: ctx.cwd, artifactId: spec.artifactId, routed: false, startAgents, ...(ctx.resolveArtifact?.(spec.artifactId)?.kind ? { kind: ctx.resolveArtifact(spec.artifactId)!.kind! } : {}) })
     : oideContract({ agentName, agentId: ctx.agentId, cwd: ctx.cwd, ...(ctx.branch ? { branch: ctx.branch } : {}), ...(ctx.baseRef ? { baseRef: ctx.baseRef } : {}), routed: false, startAgents, ...(spec.autoTitle ? { autoTitle: true } : {}) });
   const systemPromptAppend = [agyContract(contract), ...picked.filter((t) => t.placement === 'system-prompt').map((t) => t.text.trim())].filter(Boolean).join('\n\n');
 
   // Tools answered without a prompt. Project and Settings "Always" rules are matched by the supervisor.
-  const ext = ctx.extensionTools ?? [];
+  const ext = reviewer ? [] : (ctx.extensionTools ?? []);
   const toolName = (t: ExtensionToolRef) => agyMcpToolName(t.server, t.tool);
   const askRules = [...ext.filter((t) => t.risk === 'ask').map(toolName), ...(ctx.projectRules?.ask ?? [])];
   // A tool marked "asks first" (or a project ask rule naming it, in agy's or Claude Code's syntax) is never answered for the user.
-  const autoAllow = [...OIDE_AUTO_ALLOW, ...ext.filter((t) => t.enabled && t.risk === 'read').map(toolName)].filter((t) => !askRules.some((r) => agyAskRuleCovers(r, t, {})));
-  const autoDeny = ext.filter((t) => !t.enabled).map(toolName);
+  // A reviewer: only its own allow list, whatever the project's rules say (no project allow or ask rule applies to it).
+  const autoAllow = reviewer ? [...AGY_REVIEWER_ALLOW] : [...OIDE_AUTO_ALLOW, ...ext.filter((t) => t.enabled && t.risk === 'read').map(toolName)].filter((t) => !askRules.some((r) => agyAskRuleCovers(r, t, {})));
+  const autoDeny = reviewer ? [...AGY_REVIEWER_DENY] : ext.filter((t) => !t.enabled).map(toolName);
   const denyRules = [...(ctx.projectRules?.deny ?? []), ...settings.permissions.alwaysDenied];
   if ((denyRules.length || autoDeny.length) && (bypass || spec.mode === 'auto')) {
     warnings.push(`Antigravity approves some tool calls on its own in ${bypass ? 'Bypass' : 'Auto'} mode, without asking oIDE: deny rules and tools switched off apply only to the calls it asks about. Use Manual, Edit automatically or Plan to have every command checked.`);
@@ -212,7 +246,7 @@ export function buildAntigravityLaunch(spec: AgentSpec, ctx: LaunchContext & { a
   }
 
   const model = spec.strategy.lead.model;
-  const modeId = bypass ? undefined : agyModeId(spec.mode);
+  const modeId = bypass ? undefined : reviewer ? agyModeId('plan') : agyModeId(spec.mode);
   return {
     command: base.command,
     args,
@@ -229,6 +263,7 @@ export function buildAntigravityLaunch(spec: AgentSpec, ctx: LaunchContext & { a
       // `default` is oIDE's stand-in for "agy's own default model".
       ...(model && model !== AGY_DEFAULT_MODEL ? { modelId: model } : {}),
       ...(modeId ? { modeId } : {}),
+      ...(reviewer ? { modeFallbacks: [agyModeId('default')!] } : {}),
       systemPromptAppend,
       autoAllow,
       autoDeny,

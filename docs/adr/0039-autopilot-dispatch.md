@@ -1,4 +1,4 @@
-# ADR 0038: Autopilot dispatch: the board starts agents for cards a person approved
+# ADR 0039: Autopilot dispatch: the board starts agents for cards a person approved
 
 - Status: accepted
 - Date: 2026-12-01

@@ -195,7 +195,7 @@ async function ready(h: ReturnType<typeof harness>, ...titles: string[]) {
   await h.svc.setEnabled('board-1', true);
 }
 
-describe('AutopilotService (ADR 0038)', () => {
+describe('AutopilotService (ADR 0039)', () => {
   it('starts the first approved card at once: worktree, capped mode, the account Spawn preselects, only approved content in the goal', async () => {
     const h = harness({ defaultMode: 'bypassPermissions' });
     h.edit([{ op: 'update_card', cardId: h.cardOf('First'), props: { Priority: 'P1' }, body: 'Do the first thing.' }]);

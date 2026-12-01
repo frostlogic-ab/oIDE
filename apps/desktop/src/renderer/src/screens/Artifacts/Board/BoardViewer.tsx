@@ -42,7 +42,7 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
   const agents = useAgents((s) => s.byId);
   const agentTitle = (id: string) => agents[id]?.title;
   const panelOpen = useArtifactFeedback((s) => s.panelOpen);
-  /** With Autopilot on: the queue card that starts first (ADR 0038). */
+  /** With Autopilot on: the queue card that starts first (ADR 0039). */
   const nextCardId = useAutopilot((s) => (s.boards[meta.id]?.enabled ? s.boards[meta.id]?.next : undefined));
 
   const saved = useMemo((): { board: KanbanBoard } | { error: string } => {

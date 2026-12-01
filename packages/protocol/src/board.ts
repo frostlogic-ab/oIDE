@@ -1170,7 +1170,7 @@ export const CRITERIA_LINE = 'The acceptance criteria above are how this work wi
  * work will be judged (when the card has some) and how to keep the card up to date with the board
  * tools. Main and the renderer both build it here, so they produce the same text.
  *
- * `approvedOnly` (Autopilot, ADR 0038): only what a person's approval covers (ADR 0037: the title and
+ * `approvedOnly` (Autopilot, ADR 0039): only what a person's approval covers (ADR 0037: the title and
  * the body). No property values, no comments, and the board and its columns by id, not by name: an
  * agent can change those without voiding the approval, and nothing it wrote may become part of a
  * goal that starts without a person.

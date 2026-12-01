@@ -31,7 +31,7 @@ import {
 } from '@oide/protocol';
 
 /**
- * Autopilot dispatch (ADR 0038): the board is the queue. With Autopilot on for a board (on this
+ * Autopilot dispatch (ADR 0039): the board is the queue. With Autopilot on for a board (on this
  * machine only, never from board.json or `.oide/`), oIDE starts an agent for the next card a person
  * approved into the board's queue column whenever the governor allows it, one start per evaluation.
  *
@@ -589,7 +589,7 @@ export class AutopilotService {
         strategy: plan.strategy,
         ...(plan.provider === 'antigravity' ? { provider: 'antigravity' as const } : {}),
         ...(plan.accountId ? { accountId: plan.accountId } : {}),
-        // The board by id: its title is not part of what the person approved (ADR 0038).
+        // The board by id: its title is not part of what the person approved (ADR 0039).
         context: [{ kind: 'artifact', id: meta.id, title: 'The kanban board of this card' }],
         techniques,
         extensions: [],

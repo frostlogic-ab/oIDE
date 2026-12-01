@@ -2,7 +2,7 @@
 
 The board is the queue. With Autopilot on for a [kanban board](kanban-boards.md), oIDE starts an agent
 for the next card a person approved into the board's queue column, whenever there is room, with no
-click. Decision: [ADR 0038](../../adr/0038-autopilot-dispatch.md). It is the second station of the
+click. Decision: [ADR 0039](../../adr/0039-autopilot-dispatch.md). It is the second station of the
 Autopilot line sketched in [software-factory-gap](software-factory-gap.md); the first is the
 [verification gate](verification.md#the-verification-gate), the last (landing pull requests) is not built.
 

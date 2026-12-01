@@ -203,7 +203,7 @@ export class AgentStarterService implements AgentsBackend {
       throw new AgentStartError('Starting agents from an agent is off in Settings › Agents. Tell the user; they can turn it on, or start the agents themselves.', 'off');
     }
     if (spec.startedBy) throw new AgentStartError('You were started by another agent, so you cannot start agents yourself. Do the task, or tell the user what else should be started.', 'nested');
-    // ADR 0038: an Autopilot agent is one level too (a person approved its card, not the agents it would start).
+    // ADR 0039: an Autopilot agent is one level too (a person approved its card, not the agents it would start).
     if (spec.autopilot) throw new AgentStartError('You were started by Autopilot for a board card, so you cannot start agents yourself. Do the task, or tell the user what else should be started.', 'nested');
     if (this.d.isRetrievalAgent?.(caller.id)) throw new AgentStartError('A retrieval agent does not start agents.', 'refused');
     // The caller's own project, never one named by the agent (its settings and trust rules apply).

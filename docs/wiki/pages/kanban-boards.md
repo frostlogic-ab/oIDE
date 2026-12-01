@@ -137,7 +137,7 @@ nothing in the file counts (SEC-26).
 With Autopilot on for a board (its header's switch, local to this machine), oIDE starts an agent for
 each card a person approved into the queue column, within the plan's limits, links it and moves the
 card to the in-progress column (author `oide`). See [autopilot](autopilot.md) and
-[ADR 0038](../../adr/0038-autopilot-dispatch.md). The queue column shows "Next" on the card that starts
+[ADR 0039](../../adr/0039-autopilot-dispatch.md). The queue column shows "Next" on the card that starts
 first.
 
 ## Store and main

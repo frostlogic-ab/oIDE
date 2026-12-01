@@ -1,6 +1,6 @@
 ## [2026-12-01] build | Autopilot dispatch: the board starts agents for approved cards
 
-Built Autopilot's dispatch station ([ADR 0038](../../adr/0038-autopilot-dispatch.md)): with Autopilot on
+Built Autopilot's dispatch station ([ADR 0039](../../adr/0039-autopilot-dispatch.md)): with Autopilot on
 for a board (local switch, trusted projects, a native dialog the first time), main's `AutopilotService`
 starts an agent for the next card a person approved into the queue column, one per evaluation, within
 the governor (free slot and nobody queued, rate limit plus a 2 minute margin, usage ceiling, one start a

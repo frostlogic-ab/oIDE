@@ -372,7 +372,7 @@ const TOOLS = {
   review_diff: {
     name: 'review_diff',
     description:
-      'Only for a reviewer agent oIDE started: the change you review, as the user sees it in Review: every changed file with its status and unified diff patch, against the branch the work started from. Long patches are cut, and the answer says so. Read other files with Read, Grep and Glob.',
+      'Only for a reviewer agent oIDE started: the change you review, as the user sees it in Review: every changed file with its status and unified diff patch, against the branch the work started from. Long patches are cut, and the answer says so. Read other files with your own read-only tools (Read, Grep and Glob in Claude Code; read_file in Antigravity).',
     inputSchema: { type: 'object', properties: {} },
     annotations: { readOnlyHint: true },
   },

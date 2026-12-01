@@ -19,7 +19,7 @@ let refuse: string | null = null;
 /** Main's approvals (ADR 0037), as `artifacts.boardApprovals` returns them. */
 let approvals: Record<string, { at: number; state: 'approved' | 'changed' }>;
 const approveCalls: unknown[] = [];
-/** Main's Autopilot state for this board (ADR 0038), as `autopilot.status` returns it. */
+/** Main's Autopilot state for this board (ADR 0039), as `autopilot.status` returns it. */
 let autopilot: { enabled: boolean; next?: string; holding?: string; eligible: number; waiting: number; unapproved: number; running: number; startsToday: number };
 const autopilotCalls: unknown[] = [];
 const seenCalls: Array<Record<string, string>> = [];
@@ -343,7 +343,7 @@ describe('BoardViewer (ADR 0022)', () => {
     expect(within(dialog).getByRole('textbox', { name: 'Name of property Due' })).toBeTruthy();
   });
 
-  it('Autopilot: the switch in the header, the state line, and "Next" on the card that starts first (ADR 0038)', async () => {
+  it('Autopilot: the switch in the header, the state line, and "Next" on the card that starts first (ADR 0039)', async () => {
     const fix = board.cards[0]!;
     render(<Harness />);
     const sw = await screen.findByRole('switch', { name: /Autopilot/ });

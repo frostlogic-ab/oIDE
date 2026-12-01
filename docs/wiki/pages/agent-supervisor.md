@@ -259,7 +259,7 @@ Tests: `apps/desktop/src/main/services/agent-starter.test.ts`, `test/integration
 
 ## Autopilot agents
 
-[ADR 0038](../../adr/0038-autopilot-dispatch.md), [autopilot](autopilot.md). `AutopilotService`
+[ADR 0039](../../adr/0039-autopilot-dispatch.md), [autopilot](autopilot.md). `AutopilotService`
 (`apps/desktop/src/main/services/autopilot.ts`) starts an agent for a card a person approved on a board
 with Autopilot on, through `AgentsService.spawn(spec, { autopilot: true })`. The spec carries
 `autopilot { boardId, cardId, cardTitle }` (also on `AgentSummary.autopilot`), set by main only:

@@ -3,7 +3,7 @@ import type { AutopilotBoardStatus, AutopilotStatus } from '@oide/protocol';
 import { invokeOr, oide } from '../lib/bridge';
 
 /**
- * Autopilot (ADR 0038): which boards have it on (on this machine), what each one starts next or why it
+ * Autopilot (ADR 0039): which boards have it on (on this machine), what each one starts next or why it
  * holds back, and the global Pause. Main evaluates and pushes `autopilot.changed`; the switch and Pause
  * go through `autopilot.setEnabled` and `autopilot.pause` (main asks the person the first time).
  */

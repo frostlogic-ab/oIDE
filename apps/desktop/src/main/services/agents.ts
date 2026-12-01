@@ -598,7 +598,10 @@ export class AgentsService {
     this.updateAttention(prev === undefined ? undefined : s.status);
     if (prev === undefined && s.status !== 'needs-permission' && s.status !== 'error') return;
     // A reviewer's turn ending is the review's business (ADR 0034): only its errors notify.
-    if (this.supervisor.spec(s.id)?.reviewOf !== undefined && s.status !== 'error') return;
+    const reviewerSpec = this.supervisor.spec(s.id);
+    if (reviewerSpec?.reviewOf !== undefined && s.status !== 'error') return;
+    // A cross-vendor reviewer's error hands the review to the builder's own CLI (ReviewerService.fallBack): no toast.
+    if (reviewerSpec?.reviewOf !== undefined && providerOf(reviewerSpec) !== providerOf(this.supervisor.spec(reviewerSpec.reviewOf))) return;
     // With the gate on, "ready for review" fires when the gate ends (notifyGateEnded), not on the submit.
     if (s.status === 'ready-for-review' && gateHolds) return;
     this.notifyFor(s);
@@ -723,7 +726,7 @@ export class AgentsService {
    * spawned from the renderer's Spawn, so its narrower contract and folder are always main's choice.
    * `byAgent` only by AgentStarterService (`mcp__oide__agents_start`). `reviewer` only by
    * ReviewerService (ADR 0034): a reviewer is never spawned from the renderer. `autopilot` only by
-   * AutopilotService (ADR 0038).
+   * AutopilotService (ADR 0039).
    */
   async spawn(input: AgentSpecInput, opts: { artifactAgent?: boolean; byAgent?: boolean; reviewer?: boolean; autopilot?: boolean } = {}): Promise<AgentSummary[]> {
     const p = this.o.projects.require(input.projectId);
@@ -739,18 +742,17 @@ export class AgentsService {
         (input.attempts ?? 1) > 1 ||
         input.artifactId !== undefined ||
         input.startedBy !== undefined ||
-        (input.provider ?? 'claude') !== 'claude' ||
         input.techniques?.length ||
         input.extensions?.length)
     ) {
-      throw new IpcError("A reviewer works read-only in its own worktree of the builder's branch, in a trusted project, on Claude Code.", 'invalid_input');
+      throw new IpcError("A reviewer works read-only in its own worktree of the builder's branch, in a trusted project.", 'invalid_input');
     }
     // `startedBy` is set only by main for `mcp__oide__agents_start` (ADR 0027), never from Spawn.
     if (input.startedBy !== undefined && !opts.byAgent) throw new IpcError('Only oIDE marks an agent as started by another agent.', 'forbidden');
     if (opts.byAgent && (input.startedBy === undefined || input.workIn === 'artifact-folder' || input.workIn === 'project-folder' || input.artifactId !== undefined || input.mode === 'bypassPermissions')) {
       throw new IpcError('An agent started by an agent works in its own worktree, never in Bypass.', 'invalid_input');
     }
-    // `autopilot` is set only by main's AutopilotService (ADR 0038), for a card a person approved: never
+    // `autopilot` is set only by main's AutopilotService (ADR 0039), for a card a person approved: never
     // from Spawn, an agent or an extension. Such an agent works in its own worktree of a trusted
     // project, never in Bypass, and is not anything else oIDE starts.
     if (input.autopilot !== undefined && !opts.autopilot) throw new IpcError('Only Autopilot marks an agent as started by Autopilot.', 'forbidden');

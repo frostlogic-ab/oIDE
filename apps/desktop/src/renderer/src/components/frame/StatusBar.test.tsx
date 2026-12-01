@@ -48,7 +48,7 @@ afterEach(() => {
 });
 
 describe('StatusBar', () => {
-  it('Autopilot shows only while a board has it on: running and waiting, with Pause and Resume (ADR 0038)', async () => {
+  it('Autopilot shows only while a board has it on: running and waiting, with Pause and Resume (ADR 0039)', async () => {
     render(<StatusBar />);
     expect(screen.queryByRole('group', { name: 'Autopilot' })).toBeNull();
     cleanup();

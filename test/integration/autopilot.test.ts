@@ -3,7 +3,7 @@ import type { AgentSummary } from '../../packages/protocol/src/index.js';
 import { cleanup, makeRepo, startHarness, waitFor, type Harness } from './harness.js';
 
 /**
- * Autopilot dispatch (ADR 0038) end to end in plain Node: the real IPC router and services, with
+ * Autopilot dispatch (ADR 0039) end to end in plain Node: the real IPC router and services, with
  * tools/fake-claude as every agent (`review` scenario: it works, submits for review and stops). A
  * board with Autopilot on starts an agent for each card the user approved into its queue column,
  * within Max running and the pace, with no click; cards an agent put there, blocked cards and cards

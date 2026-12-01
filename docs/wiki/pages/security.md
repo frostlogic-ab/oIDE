@@ -315,7 +315,7 @@ everything in `board.json` is untrusted text).
 
 ## Autopilot
 
-[ADR 0038](../../adr/0038-autopilot-dispatch.md), [autopilot](autopilot.md). Autopilot starts agents on
+[ADR 0039](../../adr/0039-autopilot-dispatch.md), [autopilot](autopilot.md). Autopilot starts agents on
 the user's plan without a click, so:
 
 - **The switch is local**: per board, in oIDE's database (`ui_state` `autopilot:state`), off by default,

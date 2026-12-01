@@ -6,7 +6,7 @@ import { mcpArtifacts } from '../../apps/desktop/src/main/services/core.js';
 import { cleanup, git, makeRepo, REPO, startHarness, type Harness } from '../integration/harness.js';
 
 /**
- * Autopilot (ADR 0038): the switch is local state in oIDE's database, reached only through the user's
+ * Autopilot (ADR 0039): the switch is local state in oIDE's database, reached only through the user's
  * IPC path (with a native dialog the first time). Nothing an agent, an extension or a pulled file
  * controls can switch it on, approve a card or raise a limit; untrusted projects never start.
  */

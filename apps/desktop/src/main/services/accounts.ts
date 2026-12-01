@@ -41,7 +41,7 @@ export interface AccountsServiceOptions {
   userDataDir: string;
   /** Agents still on the Wall (not archived) per account, so a used account cannot be removed. */
   agentsOn?: (id: AccountId) => number;
-  /** Plan usage or a rate limit changed (Autopilot re-evaluates, ADR 0038). */
+  /** Plan usage or a rate limit changed (Autopilot re-evaluates, ADR 0039). */
   onChange?: () => void;
   now?: () => number;
 }
@@ -186,7 +186,7 @@ export class AccountsService {
   /**
    * The person opened the sign-in terminal for this account: a "not signed in" learned from an earlier
    * auth error is no longer known to hold (back to `unknown` until an agent reports again). Autopilot
-   * holds starts only while it is `no` (ADR 0038), so signing in again lets it go on.
+   * holds starts only while it is `no` (ADR 0039), so signing in again lets it go on.
    */
   signInStarted(key: AccountKey): void {
     const st = this.state[key];
@@ -205,7 +205,7 @@ export class AccountsService {
 
   /**
    * The last rate-limit reset the CLI gave for this account, even once it has passed (Autopilot keeps
-   * a margin after it, ADR 0038). Cleared when a later event says requests go through again.
+   * a margin after it, ADR 0039). Cleared when a later event says requests go through again.
    */
   rateLimitedUntil(key: AccountKey): number | undefined {
     return this.state[key]?.rateLimitedUntil;

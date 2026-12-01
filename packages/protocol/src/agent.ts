@@ -76,7 +76,7 @@ export const ModelStrategy = z.discriminatedUnion('kind', [
 ]);
 export type ModelStrategy = z.infer<typeof ModelStrategy>;
 
-/** The board card an Autopilot agent was started for (ADR 0038); the title as it was when it started. */
+/** The board card an Autopilot agent was started for (ADR 0039); the title as it was when it started. */
 export const AutopilotMark = z.object({ boardId: Id, cardId: z.string().min(1).max(64), cardTitle: z.string().max(500).optional() });
 export type AutopilotMark = z.infer<typeof AutopilotMark>;
 
@@ -192,7 +192,7 @@ export const AgentSpec = z.object({
    */
   startedBy: Id.optional(),
   /**
-   * Started by Autopilot (ADR 0038) for this card of this board, which a person approved. Set by main
+   * Started by Autopilot (ADR 0039) for this card of this board, which a person approved. Set by main
    * only (refused from Spawn and from agents). Such an agent cannot start agents (one level, ADR 0027).
    */
   autopilot: AutopilotMark.optional(),
@@ -439,6 +439,13 @@ export const ReviewVerdict = z.object({
   reviewerId: Id,
   /** The CLI the reviewer ran on. */
   provider: AgentProvider,
+  /** The CLI the builder ran on: the review is cross-vendor when it differs from `provider`. */
+  builderProvider: AgentProvider.optional(),
+  /**
+   * Why the reviewer ran on another CLI than Settings › Reviewer asked for (that CLI is not found, signed
+   * out or out of quota), as the verdict says it: "Antigravity is not signed in".
+   */
+  fallbackReason: z.string().max(300).optional(),
   /** The builder's work the review saw (its branch tip and pending changes): "Changed since this review". */
   fingerprint: z.string().min(1).max(200),
   /** What started the review: Request a review (`manual`) or the verification gate (`gate`). */
@@ -456,6 +463,18 @@ export const ReviewVerdict = z.object({
   criteriaSent: z.boolean().optional(),
 });
 export type ReviewVerdict = z.infer<typeof ReviewVerdict>;
+
+/**
+ * Which CLI gave a verdict, as Review and the tiles say it: "Reviewed by Antigravity", or when Settings › Reviewer
+ * asked for a CLI that could not run, "Reviewed by the same CLI (Claude Code): Antigravity is not signed in" (the
+ * builder's own CLI reviewed), or "Reviewed by Claude Code instead: the branch contains …" (another CLI did).
+ */
+export function reviewedByLine(v: Pick<ReviewVerdict, 'provider' | 'builderProvider' | 'fallbackReason'>): string {
+  const name = AGENT_PROVIDER_LABELS[v.provider];
+  if (!v.fallbackReason) return `Reviewed by ${name}`;
+  const same = (v.builderProvider ?? v.provider) === v.provider;
+  return same ? `Reviewed by the same CLI (${name}): ${v.fallbackReason}` : `Reviewed by ${name} instead: ${v.fallbackReason}`;
+}
 
 /** The unmet criteria of a verdict, numbered as the reviewer saw them (1-based). */
 export function unmetCriteria(verdict: Pick<ReviewVerdict, 'criteria'> | undefined): Array<{ index: number; text: string; note?: string }> {
@@ -622,6 +641,8 @@ export const AgentPrInfo = z.object({
   baseBranch: z.string().min(1).max(255).optional(),
   /** When oIDE last saw this state. */
   checkedAt: z.number().optional(),
+  /** `oide`: oIDE opened it on its own once the work was Verified (Settings › Agents › landing, ADR 0038). */
+  openedBy: z.literal('oide').optional(),
 });
 export type AgentPrInfo = z.infer<typeof AgentPrInfo>;
 
@@ -746,7 +767,7 @@ export const AgentSummary = z.object({
   artifactId: Id.optional(),
   /** The agent that started this one through `mcp__oide__agents_start` (from its spec, ADR 0027). */
   startedBy: Id.optional(),
-  /** Started by Autopilot for a board card (from its spec, ADR 0038). */
+  /** Started by Autopilot for a board card (from its spec, ADR 0039). */
   autopilot: AutopilotMark.optional(),
   /** A reviewer: the builder agent whose work it reviews (from its spec, ADR 0034). */
   reviewOf: Id.optional(),

@@ -13,7 +13,7 @@ const wrap = async <T>(p: Promise<T>): Promise<T> => {
 };
 
 /**
- * autopilot.* (ADR 0038). The user's path only: no MCP tool or extension API reaches the switch, the
+ * autopilot.* (ADR 0039). The user's path only: no MCP tool or extension API reaches the switch, the
  * Pause or the limits. Switching a board on asks the person in a native dialog the first time.
  */
 export function registerAutopilotHandlers(router: IpcRouter, s: Services, _ctx: MainContext): void {

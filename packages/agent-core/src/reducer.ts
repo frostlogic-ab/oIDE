@@ -171,7 +171,7 @@ export interface NewSummaryInput {
   workIn?: WorkIn;
   artifactId?: string;
   startedBy?: string;
-  /** Started by Autopilot for a board card (ADR 0038). */
+  /** Started by Autopilot for a board card (ADR 0039). */
   autopilot?: AutopilotMark;
   /** A reviewer: the builder agent it reviews (ADR 0034). */
   reviewOf?: string;

@@ -82,7 +82,7 @@ export interface HarnessOptions {
   gh?: import('../../packages/git/src/index.js').GhCli;
   /** Antigravity's `agy` is the replayer of real recordings (default: no agy, never the machine's own). */
   agy?: boolean;
-  /** Autopilot's clock (ADR 0038), so a test need not wait out its one-minute pace. */
+  /** Autopilot's clock (ADR 0039), so a test need not wait out its one-minute pace. */
   autopilotNow?: () => number;
   /** The folder-holder scan (off by default in plain Node). */
   findHolders?: import('../../apps/desktop/src/main/services/core.js').CoreOptions['findHolders'];

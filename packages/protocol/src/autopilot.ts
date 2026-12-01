@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 /**
- * Autopilot dispatch (ADR 0038): with Autopilot on for a board (on this machine only), oIDE starts an
+ * Autopilot dispatch (ADR 0039): with Autopilot on for a board (on this machine only), oIDE starts an
  * agent for the next card a person approved into the board's queue column whenever the governor
  * allows it. The governor's lines, each of which can hold a start back:
  *

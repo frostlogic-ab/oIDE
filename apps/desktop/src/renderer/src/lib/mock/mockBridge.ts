@@ -243,7 +243,7 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
     },
     'usage.summary': () => fx.usage,
     'accounts.usage': () => accountUsage(),
-    // Autopilot (ADR 0038): the switch and Pause only; the mock never starts agents on its own.
+    // Autopilot (ADR 0039): the switch and Pause only; the mock never starts agents on its own.
     'autopilot.status': (input) => autopilotStatus(input?.boardId),
     'autopilot.setEnabled': ({ boardId, enabled }) => {
       if (enabled) autopilot.boards.add(boardId);

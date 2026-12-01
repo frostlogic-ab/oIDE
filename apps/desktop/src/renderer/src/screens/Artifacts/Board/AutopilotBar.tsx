@@ -1,5 +1,5 @@
 /**
- * The board header's Autopilot switch and state line (ADR 0038). On or off is kept by main on this
+ * The board header's Autopilot switch and state line (ADR 0039). On or off is kept by main on this
  * machine only; the first switch-on asks in a native dialog (main's), so a click here can be declined
  * there. The line says what Autopilot does next: "Next: <card> · waiting for a free slot",
  * "Holding: plan usage above 80%", "3 cards are not approved by a person".

@@ -1,5 +1,5 @@
 import { memo, useId, useRef, type KeyboardEvent, type MouseEvent, type PointerEvent } from 'react';
-import { needsPerson, type AgentSummary } from '@oide/protocol';
+import { AGENT_PROVIDER_LABELS, needsPerson, providerOf, reviewedByLine, type AgentSummary } from '@oide/protocol';
 import { Badge, Card, ContextRingButton, Icon, ModelLetterChip, StatusLabel, agentStatusMeta, cn, contextFraction, contextTooltip } from '@oide/ui';
 import { isGateFailed, useAgent, useAgents } from '../../../stores/agents';
 import { navigate } from '../../../stores/router';
@@ -141,8 +141,8 @@ function TileView({ agent, projectName, focused, highlighted }: TileViewProps) {
       {(badge || agy || agent.mergeConflict || agent.prFix || agent.reviewOf || agent.autopilot || verdict || gate || personFiles > 0) && (
         <div className="flex flex-wrap items-center gap-1.5 mx-3 -mt-1 mb-2">
           {agent.reviewOf && (
-            <Badge tone="review" icon="eye" title={`A read-only reviewer for ${builderTitle}`}>
-              Reviewer
+            <Badge tone="review" icon="eye" title={`A read-only ${AGENT_PROVIDER_LABELS[providerOf(agent)]} reviewer for ${builderTitle}`}>
+              {`Reviewer · ${AGENT_PROVIDER_LABELS[providerOf(agent)]}`}
             </Badge>
           )}
           {agent.reviewOf && <span className="text-[11.5px] text-ink-3 min-w-0 truncate">Reviewing {builderTitle}</span>}
@@ -152,11 +152,11 @@ function TileView({ agent, projectName, focused, highlighted }: TileViewProps) {
             </Badge>
           )}
           {verdict && (
-            <Badge tone={verdict.result === 'pass' ? 'ok' : 'bad'} title={verdict.summary.slice(0, 200)}>
+            <Badge tone={verdict.result === 'pass' ? 'ok' : 'bad'} title={`${reviewedByLine(verdict)}. ${verdict.summary.slice(0, 200)}`}>
               {verdictLabel(verdict)}
             </Badge>
           )}
-          {agy && (
+          {agy && !agent.reviewOf && (
             <Badge tone="neutral" title="Runs on your Antigravity CLI (agy)">
               Antigravity
             </Badge>

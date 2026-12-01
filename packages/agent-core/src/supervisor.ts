@@ -991,6 +991,8 @@ export class Supervisor {
   private async applyMode(rec: AgentRecord, mode: PermissionMode): Promise<void> {
     const settings = await this.deps.settings.get();
     if (rec.spec.reviewOf !== undefined && mode !== 'default') throw new LaunchError('A reviewer agent runs in the manual permission mode only.');
+    // An Antigravity reviewer runs in Plan, where agy refuses edits itself: Manual (agy's Default) would let it write.
+    if (rec.spec.reviewOf !== undefined && providerOf(rec.spec) === 'antigravity') throw new LaunchError('An Antigravity reviewer stays in Plan mode.');
     if (mode === 'bypassPermissions' && (!bypassSetting(settings, rec.spec) || rec.spec.workIn === 'project-folder')) {
       throw new LaunchError('Bypass mode is not allowed for this agent');
     }
@@ -1133,13 +1135,15 @@ export class Supervisor {
     const rec = this.agents.get(agentId);
     if (!rec) return;
     const cur = rec.reducer.summary.pr;
+    // "Opened by oIDE after verification" stays with the PR: later lookups (the watcher, gh) do not know it.
+    if (pr && !pr.openedBy && cur?.openedBy && cur.number === pr.number && cur.url === pr.url) pr = { ...pr, openedBy: cur.openedBy };
     const sameChecks =
       cur?.checks?.state === pr?.checks?.state &&
       cur?.checks?.total === pr?.checks?.total &&
       cur?.checks?.completed === pr?.checks?.completed &&
       cur?.checks?.failed === pr?.checks?.failed &&
       JSON.stringify(cur?.checks?.failing ?? []) === JSON.stringify(pr?.checks?.failing ?? []);
-    const same = cur?.number === pr?.number && cur?.state === pr?.state && cur?.url === pr?.url && cur?.mergeCommit === pr?.mergeCommit;
+    const same = cur?.number === pr?.number && cur?.state === pr?.state && cur?.url === pr?.url && cur?.mergeCommit === pr?.mergeCommit && cur?.openedBy === pr?.openedBy;
     const sameMerge = cur?.mergeable === pr?.mergeable && cur?.headSha === pr?.headSha && cur?.baseBranch === pr?.baseBranch;
     if (same && sameChecks && sameMerge) return;
     if (pr) rec.reducer.summary.pr = pr;
