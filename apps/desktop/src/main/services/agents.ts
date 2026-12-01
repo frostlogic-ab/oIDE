@@ -686,11 +686,10 @@ export class AgentsService {
         (input.attempts ?? 1) > 1 ||
         input.artifactId !== undefined ||
         input.startedBy !== undefined ||
-        (input.provider ?? 'claude') !== 'claude' ||
         input.techniques?.length ||
         input.extensions?.length)
     ) {
-      throw new IpcError("A reviewer works read-only in its own worktree of the builder's branch, in a trusted project, on Claude Code.", 'invalid_input');
+      throw new IpcError("A reviewer works read-only in its own worktree of the builder's branch, in a trusted project.", 'invalid_input');
     }
     // `startedBy` is set only by main for `mcp__oide__agents_start` (ADR 0027), never from Spawn.
     if (input.startedBy !== undefined && !opts.byAgent) throw new IpcError('Only oIDE marks an agent as started by another agent.', 'forbidden');

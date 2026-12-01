@@ -430,6 +430,13 @@ export const ReviewVerdict = z.object({
   reviewerId: Id,
   /** The CLI the reviewer ran on. */
   provider: AgentProvider,
+  /** The CLI the builder ran on: the review is cross-vendor when it differs from `provider`. */
+  builderProvider: AgentProvider.optional(),
+  /**
+   * Why the reviewer ran on another CLI than Settings › Reviewer asked for (that CLI is not found, signed
+   * out or out of quota), as the verdict says it: "Antigravity is not signed in".
+   */
+  fallbackReason: z.string().max(300).optional(),
   /** The builder's work the review saw (its branch tip and pending changes): "Changed since this review". */
   fingerprint: z.string().min(1).max(200),
   /** What started the review: Request a review (`manual`) or the verification gate (`gate`). */

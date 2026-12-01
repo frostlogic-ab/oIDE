@@ -1,17 +1,21 @@
+import { agyContract } from '@oide/agent-core';
 import {
   acceptanceCriteria,
   countBucket,
   criteriaAnswersProblem,
   normalizeVerdict,
   providerOf,
+  type AgentProvider,
   type AgentSpec,
   type AgentSpecInput,
   type AgentStatus,
   type AgentSummary,
+  type CliInfo,
   type FileDiff,
   type FindingSeverity,
   type ModelStrategy,
   type ReviewComment,
+  type ReviewerCli,
   type ReviewVerdict,
   type ReviewVerdictInput,
   type TelemetryEventName,
@@ -21,8 +25,9 @@ import { IpcError } from '../ipc/router.js';
 
 /**
  * Independent reviewer agents (ADR 0034). A reviewer is an ordinary oIDE agent (the user's own
- * `claude` CLI, queued under Max running on the builder's account, on the Wall) marked with
- * `spec.reviewOf`. It works read-only in a throwaway worktree of the builder's branch, reads the change
+ * `claude` or `agy` CLI, queued under Max running on its own CLI's account, on the Wall) marked with
+ * `spec.reviewOf`. Settings › Reviewer picks its CLI (cross-vendor review: by default the other vendor's
+ * CLI reviews), falling back to the builder's own CLI when that one cannot run, and the verdict says why. It works read-only in a throwaway worktree of the builder's branch, reads the change
  * with `mcp__oide__review_diff` and hands one verdict over with `mcp__oide__submit_verdict`. Main records
  * the verdict on the builder (`AgentSummary.reviewVerdict`), turns findings into review comments, then
  * archives the reviewer and deletes its worktree and branch. A verdict never merges anything by itself.
@@ -46,8 +51,8 @@ export interface ReviewerAgents {
   onSummary(fn: (s: AgentSummary) => void): () => void;
   /** An agent left the Wall (archived or removed). */
   onGone(fn: (agentId: string) => void): () => void;
-  /** The project's default model strategy (Spawn's preset). */
-  defaults(projectId: string): Promise<{ strategy: ModelStrategy }>;
+  /** The project's default model strategy (Spawn's preset) for a CLI (Antigravity: Settings › Antigravity › Model). */
+  defaults(projectId: string, provider?: AgentProvider): Promise<{ strategy: ModelStrategy }>;
 }
 
 export interface ReviewerOptions {
@@ -65,8 +70,17 @@ export interface ReviewerOptions {
   onCommentsChanged?: (builderId: string) => void;
   /** The board card the builder works on, when one links it. */
   card?: (builder: AgentSummary) => Promise<{ title: string; body: string } | undefined>;
-  /** Settings › agents.verification.reviewerModel. */
+  /** Settings › agents.verification.reviewerModel: a Claude Code reviewer's model. */
   reviewerModel?: () => string | undefined;
+  /** Settings › agents.verification.reviewerAgyModel: an Antigravity reviewer's model. */
+  reviewerAgyModel?: () => string | undefined;
+  /** Settings › agents.verification.reviewerCli (default `other`). */
+  reviewerCli?: () => ReviewerCli | undefined;
+  /**
+   * Why this CLI cannot run a reviewer now ("Antigravity is not signed in"), or undefined when it can: found,
+   * not known to be signed out, not out of quota.
+   */
+  cliProblem?: (provider: AgentProvider) => Promise<string | undefined>;
   notify?: (level: 'info' | 'warning' | 'error', message: string, agentId?: string) => void;
   track?: <K extends TelemetryEventName>(name: K, props: TelemetryEventProps<K>) => void;
   log?: { warn: (...a: unknown[]) => void };
@@ -78,6 +92,11 @@ export interface ReviewerOptions {
 interface Review {
   builderId: string;
   reviewerId: string;
+  /** The reviewer's CLI and the builder's: a cross-vendor review when they differ. */
+  provider: AgentProvider;
+  builderProvider: AgentProvider;
+  /** Settings asked for another CLI, which could not run (the verdict says why). */
+  fallbackReason?: string;
   trigger: ReviewTrigger;
   startedAt: number;
   fingerprint: string;
@@ -104,6 +123,43 @@ const REVIEWER_WORKING: ReadonlySet<AgentStatus> = new Set(['queued', 'starting'
 
 export const NUDGE =
   'You ended your turn without a verdict. Call mcp__oide__submit_verdict exactly once now (verdict, summary, findings, and criteria when the review has acceptance criteria), then end your turn. Do nothing else.';
+
+/** The product names of the CLIs, as the verdict and messages name them. */
+export const CLI_NAME: Record<AgentProvider, string> = { claude: 'Claude Code', antigravity: 'Antigravity' };
+
+/** The CLI Settings › Reviewer asks for, for a builder on `builder`. */
+export function wantedReviewerCli(setting: ReviewerCli | undefined, builder: AgentProvider): AgentProvider {
+  switch (setting ?? 'other') {
+    case 'same':
+      return builder;
+    case 'claude':
+      return 'claude';
+    case 'antigravity':
+      return 'antigravity';
+    default:
+      return builder === 'claude' ? 'antigravity' : 'claude';
+  }
+}
+
+/**
+ * Why a CLI cannot run a reviewer now, as the verdict says it, or undefined when it can. "Signed in" is learned
+ * from agents, so an unknown state counts as signed in: a reviewer that then fails hands over to the builder's
+ * CLI (ReviewerService.fallBack). For Claude Code, `account` is the default account's state.
+ */
+export function reviewerCliProblem(provider: AgentProvider, info: CliInfo, account?: { signedIn: 'yes' | 'no' | 'unknown'; rateLimitedUntil?: number }, now = Date.now()): string | undefined {
+  const name = CLI_NAME[provider];
+  if (!info.found) return `${name} is not found`;
+  if (info.signedIn === 'no' || (provider === 'claude' && account?.signedIn === 'no')) return `${name} is not signed in`;
+  const until = provider === 'claude' ? account?.rateLimitedUntil : info.rateLimitedUntil;
+  if (until !== undefined && until > now) return `${name} is out of quota`;
+  return undefined;
+}
+
+/** Text oIDE writes to a reviewer, with oIDE's tools and the read tools named as its CLI names them. */
+export function forReviewerCli(text: string, provider: AgentProvider): string {
+  if (provider !== 'antigravity') return text;
+  return agyContract(text).replace(/with Read, Grep and Glob/g, 'with your own read-only file tools');
+}
 
 /**
  * The acceptance criteria a review judges: those of the goal the builder received (what it was asked),
@@ -289,7 +345,6 @@ export class ReviewerService {
     if (b.reviewOf !== undefined || spec?.reviewOf !== undefined) return 'This agent is a reviewer: its work is the verdict.';
     if (spec?.artifactId !== undefined || b.artifactId !== undefined || b.workIn === 'artifact-folder') return 'Artifact agents change an artifact, not code: there is nothing to review.';
     if (b.workIn === 'project-folder' || !b.branch || !b.worktreePath) return 'This agent works in the project folder: a review needs a branch and a worktree of its own.';
-    if (providerOf(b) !== 'claude') return 'Reviews of Antigravity agents are not available yet.';
     const trusted = this.o.trusted(b.projectId);
     if (trusted === undefined) return 'Its project is not open in oIDE.';
     if (!trusted) return 'This project is not trusted. Trust it to request a review.';
@@ -316,10 +371,11 @@ export class ReviewerService {
    * Start a review of `builderId`: commit its pending files, then spawn the reviewer (queued like any
    * agent) in a worktree of the builder's branch. Refused with the reason when it cannot start.
    */
-  async start(builderId: string, trigger: ReviewTrigger): Promise<AgentSummary> {
+  async start(builderId: string, trigger: ReviewTrigger, forced?: { provider: AgentProvider; fallbackReason: string }): Promise<AgentSummary> {
     const reason = this.whyNot(builderId);
     if (reason) throw new IpcError(reason, this.o.agents.get(builderId) ? 'conflict' : 'not_found');
     this.starting.add(builderId);
+    let choice: { provider: AgentProvider; builderProvider: AgentProvider; fallbackReason?: string } | undefined;
     try {
       await this.o.git.commitForReview(builderId);
       const builder = this.o.agents.get(builderId);
@@ -328,34 +384,79 @@ export class ReviewerService {
       const fingerprint = (await this.o.git.fingerprint(builderId).catch(() => undefined)) ?? `unknown-${this.now}`;
       const card = await this.o.card?.(builder).catch(() => undefined);
       const { criteria, changed } = reviewCriteria(spec?.goal, card);
-      const { strategy } = await this.o.agents.defaults(builder.projectId);
-      const chosen = this.o.reviewerModel?.()?.trim();
+      const cli = await this.reviewerCli(builder, spec, forced);
+      choice = cli;
+      const { strategy } = await this.o.agents.defaults(builder.projectId, cli.provider);
+      const chosen = (cli.provider === 'antigravity' ? this.o.reviewerAgyModel?.() : this.o.reviewerModel?.())?.trim();
       const lead = chosen ? { model: chosen } : strategy.lead;
       const [reviewer] = await this.o.agents.spawn({
         projectId: builder.projectId,
+        ...(cli.provider !== 'claude' ? { provider: cli.provider } : {}),
         title: `Review: ${builder.title}`.replace(/\s+/g, ' ').trim().slice(0, 200),
-        goal: reviewerGoal({ builder, ...(spec ? { spec } : {}), ...(card ? { card } : {}), criteria }),
+        goal: forReviewerCli(reviewerGoal({ builder, ...(spec ? { spec } : {}), ...(card ? { card } : {}), criteria }), cli.provider),
         workIn: 'worktree-from-main',
         baseRef: builder.branch,
         mode: 'default',
         strategy: { kind: 'single', lead },
-        ...(spec?.accountId ? { accountId: spec.accountId } : {}),
+        // A Claude Code reviewer of a Claude Code builder runs on the builder's account; of an Antigravity builder, on the default one.
+        ...(cli.provider === 'claude' && cli.builderProvider === 'claude' && spec?.accountId ? { accountId: spec.accountId } : {}),
         context: [],
         techniques: [],
         extensions: [],
         reviewOf: builderId,
       });
       if (!reviewer) throw new IpcError('The reviewer agent could not be started.', 'internal');
-      const review: Review = { builderId, reviewerId: reviewer.id, trigger, startedAt: this.now, fingerprint, builderStatus: builder.status, criteria, criteriaChanged: changed, nudged: false, ending: false };
+      const review: Review = {
+        builderId,
+        reviewerId: reviewer.id,
+        provider: cli.provider,
+        builderProvider: cli.builderProvider,
+        ...(cli.fallbackReason ? { fallbackReason: cli.fallbackReason } : {}),
+        trigger,
+        startedAt: this.now,
+        fingerprint,
+        builderStatus: builder.status,
+        criteria,
+        criteriaChanged: changed,
+        nudged: false,
+        ending: false,
+      };
       this.byBuilder.set(builderId, review);
       this.byReviewer.set(reviewer.id, review);
       return reviewer;
     } catch (err) {
-      this.o.track?.('review_agent_run', { trigger, outcome: 'error', findings: countBucket(0), criteria: countBucket(0), unmet: countBucket(0) });
+      this.o.track?.('review_agent_run', {
+        trigger,
+        outcome: 'error',
+        findings: countBucket(0),
+        criteria: countBucket(0),
+        unmet: countBucket(0),
+        reviewer: choice && choice.provider !== choice.builderProvider ? 'cross' : 'same',
+        fallback: (choice?.fallbackReason ?? forced?.fallbackReason) !== undefined,
+      });
       throw err;
     } finally {
       this.starting.delete(builderId);
     }
+  }
+
+  /**
+   * The CLI that reviews this builder: the one Settings › Reviewer asks for when it can run, else the builder's
+   * own, with the reason (a review never fails because the other CLI is missing). `forced`: a fallback review.
+   */
+  private async reviewerCli(builder: AgentSummary, spec: AgentSpec | undefined, forced?: { provider: AgentProvider; fallbackReason: string }): Promise<{ provider: AgentProvider; builderProvider: AgentProvider; fallbackReason?: string }> {
+    const builderProvider = providerOf(spec ?? builder);
+    if (forced) return { provider: forced.provider, builderProvider, fallbackReason: forced.fallbackReason };
+    const wanted = wantedReviewerCli(this.o.reviewerCli?.(), builderProvider);
+    if (wanted === builderProvider) return { provider: wanted, builderProvider };
+    const problem = this.o.cliProblem
+      ? await this.o.cliProblem(wanted).catch((err) => {
+          this.o.log?.warn('could not check the reviewer CLI', err);
+          return `${CLI_NAME[wanted]} could not be checked`;
+        })
+      : undefined;
+    if (!problem) return { provider: wanted, builderProvider };
+    return { provider: builderProvider, builderProvider, fallbackReason: problem };
   }
 
   /** `review_diff`: the builder's diff, only for its own live reviewer. */
@@ -394,7 +495,9 @@ export class ReviewerService {
       findings: input.findings.length,
       severities,
       reviewerId,
-      provider: providerOf(this.o.agents.get(reviewerId)),
+      provider: review.provider,
+      builderProvider: review.builderProvider,
+      ...(review.fallbackReason ? { fallbackReason: review.fallbackReason } : {}),
       fingerprint: review.fingerprint,
       trigger: review.trigger,
       at: this.now,
@@ -448,13 +551,19 @@ export class ReviewerService {
       }
       review.nudged = true;
       try {
-        this.o.agents.send(review.reviewerId, NUDGE);
+        this.o.agents.send(review.reviewerId, forReviewerCli(NUDGE, review.provider));
       } catch (err) {
         this.o.log?.warn('could not nudge the reviewer', err);
         void this.end(review, 'no_verdict');
       }
     } else if (s.status === 'stopped') void this.end(review, 'cancelled');
-    else if (s.status === 'error') void this.end(review, 'error');
+    else if (s.status === 'error' || s.status === 'rate-limited') {
+      // A cross-vendor reviewer that could not run (signed out, quota used up, an error) hands the review to the
+      // builder's own CLI once; never a retry on the CLI that failed (hard rule 6). A same-CLI reviewer that is
+      // rate-limited waits like any agent (the supervisor resumes it after the reset).
+      if (review.provider !== review.builderProvider) void this.fallBack(review, s.status);
+      else if (s.status === 'error') void this.end(review, 'error');
+    }
   }
 
   private onGone(agentId: string): void {
@@ -463,8 +572,29 @@ export class ReviewerService {
     if (review) void this.end(review, review.verdict?.result ?? 'cancelled');
   }
 
+  /**
+   * The cross-vendor reviewer could not run: end it, then start the review again on the builder's own CLI with
+   * the reason, which the verdict shows ("Reviewed by the same CLI: Antigravity is out of quota").
+   */
+  private async fallBack(review: Review, status: 'error' | 'rate-limited'): Promise<void> {
+    if (review.ending) return;
+    const name = CLI_NAME[review.provider];
+    const end = this.end(review, 'error', { quiet: true });
+    const problem = await this.o.cliProblem?.(review.provider).catch(() => undefined);
+    const reason = problem ?? (status === 'rate-limited' ? `${name} is out of quota` : `the ${name} reviewer stopped with an error`);
+    await end;
+    if (this.closed) return;
+    try {
+      await this.start(review.builderId, review.trigger, { provider: review.builderProvider, fallbackReason: reason });
+    } catch (err) {
+      this.o.log?.warn('could not start the fallback review', err);
+      const title = this.o.agents.get(review.builderId)?.title ?? 'the agent';
+      this.o.notify?.('error', `The review of ${title} could not run: ${reason}, and ${CLI_NAME[review.builderProvider]} could not start it either.`, review.builderId);
+    }
+  }
+
   /** The review is over: count it, tell the user when there is no verdict, archive the reviewer and delete its worktree. */
-  private async end(review: Review, outcome: ReviewOutcome): Promise<void> {
+  private async end(review: Review, outcome: ReviewOutcome, opts: { quiet?: boolean } = {}): Promise<void> {
     if (review.ending) return;
     review.ending = true;
     if (review.timer) clearTimeout(review.timer);
@@ -474,11 +604,14 @@ export class ReviewerService {
       findings: countBucket(review.verdict?.findings ?? 0),
       criteria: countBucket(review.criteria.length),
       unmet: countBucket((review.verdict?.criteria ?? []).filter((c) => !c.met).length),
+      reviewer: review.provider === review.builderProvider ? 'same' : 'cross',
+      fallback: review.fallbackReason !== undefined,
     });
     const builder = this.o.agents.get(review.builderId);
     const name = builder?.title ?? 'the agent';
-    if (outcome === 'no_verdict') this.o.notify?.('warning', `The review of ${name} ended without a verdict.`, review.builderId);
-    else if (outcome === 'error') this.o.notify?.('error', `The review of ${name} stopped with an error.`, review.builderId);
+    // `quiet`: a fallback review follows, so the one that could not run makes no toast.
+    if (!opts.quiet && outcome === 'no_verdict') this.o.notify?.('warning', `The review of ${name} ended without a verdict.`, review.builderId);
+    else if (!opts.quiet && outcome === 'error') this.o.notify?.('error', `The review of ${name} stopped with an error.`, review.builderId);
     try {
       await this.o.agents.cleanup(review.reviewerId);
     } catch (err) {
