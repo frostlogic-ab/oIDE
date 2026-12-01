@@ -195,10 +195,12 @@ spec and summary, and `agents.archived` updates the Archived list. `agents.goal 
 `projectId` and `goal` (Wall or archived) for Focus › Run again, which opens Spawn prefilled with them.
 **Edit a queued goal (2026-12-02).** `agents.setGoal { agentId, goal }` (Focus, queued card) calls
 `Supervisor.setGoal`, synchronous so the queue cannot launch the agent between the check and the edit. Refused
-(`LaunchError`, IPC `conflict`) unless the agent is queued and never launched: no launch under way, no worktree,
-no process, never started, goal never shown; and never for a reviewer (its goal is oIDE's own). The trimmed goal
-replaces `spec.goal`; a stand-in title (`autoTitle`) is remade from it with main's `titleFromGoal` (attempts keep
-their ` #n`) and stays a stand-in, so the agent still names the task once it starts; a given title is kept. Main
+(`LaunchError`, IPC `conflict`) unless the agent is queued (or paused while queued) and never launched: no launch
+under way, no worktree, no process, never started, goal never shown; and never for a reviewer (its goal is oIDE's
+own). An empty or too long goal is a `RangeError` (`invalid_input`). The trimmed goal replaces `spec.goal`; a
+stand-in title (`autoTitle`) is remade from it with main's `titleFromGoal` (attempts keep their ` #n`) and stays a
+stand-in, so the agent still names the task once it starts; the summary is published without a `title-changed`
+event (the transcript would say "Renamed to …"). A given title is kept. Main
 saves the spec at once (a restart starts it with the new goal) and tracks `agent_goal_edited`. Spawn attachments
 stay attached. `goalEditable(summary)` in protocol is the renderer's side of the same check.
 `agents.getArchived` registers the archived agent's kept worktree as a root again (restore registers only the

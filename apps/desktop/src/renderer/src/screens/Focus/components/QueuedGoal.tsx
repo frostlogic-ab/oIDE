@@ -1,26 +1,64 @@
 /**
  * Focus, above the composer, while an agent waits in the queue and has never started (`goalEditable`):
- * the goal it will start with, and "Edit goal" to change it before it starts (`agents.setGoal`).
- * Once it starts, main refuses the edit and this card goes away; the goal is then the first message.
+ * the goal it will start with and Edit goal (`agents.setGoal`), and the model and effort it starts on
+ * (`agents.setModel`). Title and mode are edited in the header as for any agent. Once it starts, main
+ * refuses the edit and this card goes away; the goal is then the first message of its transcript.
  */
 import { useEffect, useId, useRef, useState } from 'react';
-import { AGENT_GOAL_MAX, type AgentSummary } from '@oide/protocol';
-import { Button, TextArea } from '@oide/ui';
+import { AGENT_GOAL_MAX, type AgentSummary, type ModelSlot } from '@oide/protocol';
+import { Button, TextArea, modelFamily } from '@oide/ui';
+import { ModelPickers } from '../../../components/ModelPickers';
 import { ipcErrorCode, ipcErrorMessage, isMac, oide } from '../../../lib/bridge';
+import { useAgents } from '../../../stores/agents';
 import { toast } from '../../../stores/ui';
 
 type Goal = { state: 'loading' } | { state: 'ready'; goal: string } | { state: 'failed'; message: string };
 
-export function QueuedGoal({ agent }: { agent: Pick<AgentSummary, 'id' | 'title'> }) {
+/**
+ * An open goal editor per agent (in memory, renderer lifetime): switching agents or leaving Focus
+ * unmounts the card, and coming back reopens the editor with what was typed. Dropped on save or cancel,
+ * with the agent, or once it started (see the subscription below). `base` is the goal the edit started
+ * from; `saving` is set while `agents.setGoal` is in flight.
+ */
+const goalDrafts = new Map<string, { text: string; base: string; saving: boolean }>();
+
+/** Forget every open goal editor (tests: the map is module-level). */
+export function resetGoalDrafts(): void {
+  goalDrafts.clear();
+}
+
+// An agent with an open goal editor that starts (or is gone) drops it. A real, unsaved change is not
+// applied, so say so, whether its card is on screen or not.
+useAgents.subscribe((state, prev) => {
+  if (goalDrafts.size === 0 || state.byId === prev.byId) return;
+  for (const [agentId, d] of goalDrafts) {
+    const now = state.byId[agentId];
+    if (!now) {
+      goalDrafts.delete(agentId);
+      continue;
+    }
+    if (now.status !== 'starting' && !now.worktreePath) continue;
+    goalDrafts.delete(agentId);
+    const text = d.text.trim();
+    if (!d.saving && text && text !== d.base.trim()) toast(`${now.title} started before your goal edit was saved. Send the change as a message instead.`, 'info');
+  }
+});
+
+type Props = { agent: Pick<AgentSummary, 'id' | 'title' | 'status' | 'model' | 'effort' | 'provider' | 'sessionId' | 'attemptGroup'> };
+
+export function QueuedGoal({ agent }: Props) {
   const id = useId();
   const [goal, setGoal] = useState<Goal>({ state: 'loading' });
-  const [draft, setDraft] = useState<string | null>(null);
+  const [draft, setDraftState] = useState<string | null>(() => goalDrafts.get(agent.id)?.text ?? null);
   const [saving, setSaving] = useState(false);
   const field = useRef<HTMLTextAreaElement>(null);
   const editButton = useRef<HTMLButtonElement>(null);
-  // The latest draft, for the unmount check below (the agent started while it was being edited).
-  const pending = useRef<{ draft: string | null; goal: string | null }>({ draft: null, goal: null });
-  pending.current = { draft, goal: goal.state === 'ready' ? goal.goal : null };
+  const setDraft = (next: string | null) => {
+    const kept = goalDrafts.get(agent.id);
+    if (next === null) goalDrafts.delete(agent.id);
+    else goalDrafts.set(agent.id, { text: next, base: kept?.base ?? (goal.state === 'ready' ? goal.goal : next), saving: kept?.saving ?? false });
+    setDraftState(next);
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -33,20 +71,13 @@ export function QueuedGoal({ agent }: { agent: Pick<AgentSummary, 'id' | 'title'
     };
   }, [agent.id]);
 
-  // Unmounted with unsaved changes because the agent got its slot: say so, the edit was not applied.
-  const title = useRef(agent.title);
-  title.current = agent.title;
-  useEffect(
-    () => () => {
-      const { draft: d, goal: g } = pending.current;
-      if (d !== null && d.trim() && d.trim() !== g) toast(`${title.current} started before your edit was saved. Send the change as a message instead.`, 'info');
-    },
-    [],
-  );
-
+  // Focus the field when the editor is opened by hand, not when a kept draft comes back on remount.
+  const opened = draft !== null;
+  const wasOpen = useRef(opened);
   useEffect(() => {
-    if (draft !== null) field.current?.focus();
-  }, [draft !== null]); // eslint-disable-line react-hooks/exhaustive-deps -- focus only when the editor opens
+    if (opened && !wasOpen.current) field.current?.focus();
+    wasOpen.current = opened;
+  }, [opened]);
 
   const current = goal.state === 'ready' ? goal.goal : '';
   const trimmed = draft?.trim() ?? '';
@@ -61,27 +92,51 @@ export function QueuedGoal({ agent }: { agent: Pick<AgentSummary, 'id' | 'title'
     if (draft === null || !trimmed || saving) return;
     if (unchanged) return close();
     setSaving(true);
+    const kept = goalDrafts.get(agent.id);
+    if (kept) kept.saving = true;
     try {
       await oide.invoke('agents.setGoal', { agentId: agent.id, goal: trimmed });
       setGoal({ state: 'ready', goal: trimmed });
       close();
       toast('Goal updated. The agent starts with it once it gets a free slot.', 'success');
     } catch (err) {
-      if (ipcErrorCode(err) === 'conflict') setDraft(null);
+      // It started meanwhile: the editor closes (the card goes once its summary arrives).
+      if (ipcErrorCode(err) === 'conflict') close();
       toast(ipcErrorMessage(err), 'error');
     } finally {
       setSaving(false);
+      const left = goalDrafts.get(agent.id);
+      if (left) left.saving = false;
     }
   };
 
+  const setModel = (slot: ModelSlot) =>
+    void oide.invoke('agents.setModel', { agentId: agent.id, model: slot.model, ...(slot.effort ? { effort: slot.effort } : {}) }).then(
+      () => toast(`It starts on ${agent.provider === 'antigravity' ? slot.model : modelFamily(slot.model)}${slot.effort ? ` (${slot.effort})` : ''}.`, 'info'),
+      (err: unknown) => toast(ipcErrorMessage(err), 'error'),
+    );
+
+  const paused = agent.status === 'paused';
   return (
     <section aria-labelledby={`${id}-title`} className="flex flex-col gap-2 px-3.5 py-3 rounded-lg border border-line bg-card text-[12.5px] leading-normal">
-      <div className="flex items-center gap-3">
-        <div className="flex-1 min-w-0">
+      <div className="flex items-center gap-3 flex-wrap">
+        <div className="flex-1 min-w-[200px]">
           <h2 id={`${id}-title`} className="text-[12.5px] font-semibold text-ink">
-            Waiting for a free slot
+            {paused ? 'Paused before it started' : 'Waiting for a free slot'}
           </h2>
-          <p className="text-ink-3">It starts with this goal. You can change it until it starts.</p>
+          <p id={`${id}-hint`} className="text-ink-3">
+            You can change its goal, model and effort until it starts.{agent.attemptGroup ? ' Other attempts keep their own.' : ''}
+          </p>
+        </div>
+        <div role="group" aria-label="Model it starts on" className="flex items-center gap-1.5">
+          <ModelPickers
+            provider={agent.provider ?? 'claude'}
+            started={false}
+            slot={{ model: agent.model, ...(agent.effort ? { effort: agent.effort } : {}) }}
+            onChange={setModel}
+            hintId={`${id}-hint`}
+            hint="Model and effort it starts with."
+          />
         </div>
         {draft === null && (
           <Button ref={editButton} size={28} icon="pencil" disabled={goal.state !== 'ready'} onClick={() => setDraft(current)}>
@@ -97,9 +152,12 @@ export function QueuedGoal({ agent }: { agent: Pick<AgentSummary, 'id' | 'title'
             Could not load the goal: {goal.message}
           </p>
         ) : (
-          <p aria-label="Goal" className="max-h-[160px] overflow-y-auto whitespace-pre-wrap break-words text-ink-2">
-            {goal.goal}
-          </p>
+          <figure aria-labelledby={`${id}-goal`} className="m-0 flex flex-col gap-0.5">
+            <figcaption id={`${id}-goal`} className="sr-only">Goal</figcaption>
+            <p data-testid="queued-goal" className="max-h-[160px] overflow-y-auto whitespace-pre-wrap break-words text-ink-2">
+              {goal.goal}
+            </p>
+          </figure>
         )
       ) : (
         <div

@@ -593,18 +593,25 @@ describe('Supervisor with fake-claude and the oIDE MCP server', () => {
 
     expect(() => h.sup.setGoal(a!.id, 'Too late', stand)).toThrow(/already started/);
     expect(() => h.sup.setGoal(rev!.id, 'Do something else', stand)).toThrow(/reviewer/);
-    expect(() => h.sup.setGoal(b!.id, '  \n ', stand)).toThrow(/empty/);
+    expect(() => h.sup.setGoal(b!.id, '  \n ', stand)).toThrow(RangeError);
     expect(() => h.sup.setGoal('nope', 'x', stand)).toThrow();
 
     expect(h.sup.setGoal(b!.id, '  Fix the login page\nIt breaks on Safari.  ', stand)).toEqual({ titleChanged: true });
     expect(h.sup.spec(b!.id)).toMatchObject({ goal: 'Fix the login page\nIt breaks on Safari.', title: 'Fix the login page #1', autoTitle: true });
     expect(h.get(b!.id).title).toBe('Fix the login page #1');
     expect(h.saved.get(b!.id)?.title).toBe('Fix the login page #1');
+    // Still a stand-in, not a rename: no "Renamed to …" line in its transcript.
+    expect(h.events.some((e) => e.agentId === b!.id && e.type === 'title-changed')).toBe(false);
     // The other attempt and an agent with a title of its own keep their titles.
     expect(h.get(c!.id).title).toBe('Old goal #2');
     expect(h.sup.setGoal(given!.id, 'Another goal', stand)).toEqual({ titleChanged: false });
     expect(h.get(given!.id).title).toBe('Given title');
     expect(h.sup.spec(given!.id)!.goal).toBe('Another goal');
+    // Paused while it waited: still never launched, so still editable.
+    await h.sup.pause(given!.id);
+    expect(h.get(given!.id).status).toBe('paused');
+    h.sup.setGoal(given!.id, 'Paused goal', stand);
+    expect(h.sup.spec(given!.id)!.goal).toBe('Paused goal');
 
     // A gets its answer and finishes: b starts, with its new goal as the first message, and is no longer editable.
     await h.sup.answerPermission(a!.id, { requestId: pa.pendingPermission!.requestId, behavior: 'allow', always: false });

@@ -854,12 +854,13 @@ export const AgentSummary = z.object({
 export type AgentSummary = z.infer<typeof AgentSummary>;
 
 /**
- * A queued agent that has not started yet: it is waiting for a free slot and never launched (no
- * worktree made, no process). Its goal can still be edited (`agents.setGoal`, Focus). A reviewer's
- * goal is oIDE's own (ADR 0034), so it is never editable. Main checks the same, and more.
+ * A queued agent that has not started yet: it is waiting for a free slot (or was paused while it
+ * waited) and never launched (no worktree made, no process). Its goal can still be edited
+ * (`agents.setGoal`, Focus). A reviewer's goal is oIDE's own (ADR 0034), so it is never editable.
+ * Main checks the same, and more.
  */
 export function goalEditable(a: Pick<AgentSummary, 'status' | 'worktreePath' | 'reviewOf' | 'archived'>): boolean {
-  return a.status === 'queued' && !a.worktreePath && a.reviewOf === undefined && !a.archived;
+  return (a.status === 'queued' || a.status === 'paused') && !a.worktreePath && a.reviewOf === undefined && !a.archived;
 }
 
 export interface SummaryRepair {

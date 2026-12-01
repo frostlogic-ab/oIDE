@@ -968,6 +968,7 @@ export class AgentsService {
       res = this.supervisor.setGoal(agentId, goal, titleFromGoal);
     } catch (err) {
       if (err instanceof LaunchError) throw new IpcError(err.message, 'conflict');
+      if (err instanceof RangeError) throw new IpcError(err.message, 'invalid_input');
       throw err;
     }
     const spec = this.supervisor.spec(agentId);
