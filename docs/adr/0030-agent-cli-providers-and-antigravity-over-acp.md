@@ -63,6 +63,3 @@ Cursor later, with Settings grouped per CLI.
   or out of Bypass restarts its session (`session/resume`).
 - **Tests:** they replay real agy recordings only (`tools/agy-fixtures`); no scenario is invented. An
   opt-in conformance test runs against the user's signed-in agy (`OIDE_REAL_AGY=1`).
-- **(open) Google's terms:** whether Google's consumer-plan terms allow a companion app to drive `agy` for many
-  sessions at once is unconfirmed (agy issue #2053 asks the same). This mirrors the build brief's open
-  question for Anthropic.
