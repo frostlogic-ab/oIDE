@@ -441,6 +441,11 @@ With the gate on, "ready for review" fires when the gate ends, not on the first 
 - Review ([screen-review](screen-review.md#verification)): the Verification block with the steps, the
   round, "Verified · <time>" or the reason, and "Changed since verified".
 - Settings ([screen-settings](screen-settings.md)): "Verify work before review".
+- One-time teaching tips ([design-system › Current tips](design-system.md#current-tips)) explain each
+  state the first time it appears: on the tile's gate badge `wall.verifying`, `wall.gate-fixing`,
+  `wall.verified`, `wall.gate-failed` (names the user's Needs you key) and `wall.needs-person`; in
+  Review `review.changed-since-verified`; on the Focus composer `wall.gate-cancelled` once a message
+  stopped a running gate. They hang off `AgentSummary.verification`, so with the gate off none shows.
 
 ### What Verified means, and what it does not
 
@@ -453,7 +458,7 @@ With the gate on, "ready for review" fires when the gate ends, not on the first 
 
 ### Evidence: screenshots of the running app
 
-[ADR 0039](../../adr/0039-evidence-screenshots-of-the-running-app.md). For work on a user interface the gate carries pictures, not only a verdict. An agent with a
+[ADR 0040](../../adr/0040-evidence-screenshots-of-the-running-app.md). For work on a user interface the gate carries pictures, not only a verdict. An agent with a
 local dev server running calls `mcp__oide__capture_page { url, width?, height?, fullPage?, caption? }`
 (loopback only; oIDE renders it in a hidden, sandboxed window with its own session; desktop only),
 looks at the image it gets back, and passes the screens that show its change to `submit_for_review` as

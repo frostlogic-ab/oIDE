@@ -3,6 +3,7 @@ import { AgentProvider, AgentSpec, AgentStatus, AgentSummary, Effort, GitRef, Id
 import { ArtifactFile, ArtifactFileContent, ArtifactHost, ArtifactHostScope, ArtifactKind, ArtifactMeta, ArtifactPath, ArtifactRepoState, ArtifactUse, ArtifactVersion, ARTIFACT_LIMITS, IMPORT_NEEDS_CONTENT } from './artifacts.js';
 import { BOARD_LIMITS, BoardOps, KanbanBoard } from './board.js';
 import { EvidenceId, EvidenceImage } from './evidence.js';
+import { AutopilotStatus } from './autopilot.js';
 import { AgentEvent } from './events.js';
 import { CustomServer, ExtensionSettingField, ExtensionSettingValue, ExtensionUpdate, InstalledExtension, MarketplaceEntry } from './extensions.js';
 import { CloneProgress, CloneUrl, FolderName, GithubRepo } from './newProject.js';
@@ -388,7 +389,7 @@ export const Commands = {
   'review.sendFeedback': cmd(z.object({ agentId: Id, note: z.string().optional() }), Ok),
   'review.setViewed': cmd(z.object({ agentId: Id, path: z.string(), viewed: z.boolean() }), Ok),
   'review.viewed': cmd(z.object({ agentId: Id }), z.array(z.string())),
-  /** One screenshot of an agent's review (ADR 0039): only from that agent's own evidence folder, checked as PNG. */
+  /** One screenshot of an agent's review (ADR 0040): only from that agent's own evidence folder, checked as PNG. */
   'review.evidence': cmd(z.object({ agentId: Id, id: EvidenceId }), EvidenceImage),
   /**
    * Request a review (ADR 0034): main commits the agent's pending files and starts a read-only
@@ -709,6 +710,19 @@ export const Commands = {
     z.object({ id: Id, cardId: z.string().min(1).max(64), seen: ContentHash }),
     z.object({ at: z.number() }),
   ),
+  /**
+   * Autopilot (ADR 0039): per board (all boards with it on, plus `boardId` when given) whether it is on,
+   * the card that starts next, why it holds back, and the counts; and the global Pause.
+   */
+  'autopilot.status': cmd(z.object({ boardId: Id.optional() }).optional(), AutopilotStatus),
+  /**
+   * Switch Autopilot on or off for a board, on this machine only (never in board.json or .oide/). On:
+   * trusted projects only, and the first time for a board main asks the person in a native dialog
+   * (`forbidden` when declined). Agents and extensions have no path to this.
+   */
+  'autopilot.setEnabled': cmd(z.object({ boardId: Id, enabled: z.boolean() }), AutopilotStatus),
+  /** Pause (or resume) every Autopilot start, at once. */
+  'autopilot.pause': cmd(z.object({ paused: z.boolean() }), AutopilotStatus),
   'artifacts.previewUrl': cmd(z.object({ id: Id }), z.object({ url: z.string() })),
   /**
    * The user answered a preview's "Allow this site?" bar (ADR 0032): let the artifact load assets
@@ -897,6 +911,8 @@ export const Events = {
   /** Any agent CLI's detection changed (ADR 0030); provider is always set. */
   'providers.cliChanged': CliInfo,
   'accounts.usage': z.array(AccountUsage),
+  /** Autopilot's state changed (a board switched, a start, a new hold reason, Pause). */
+  'autopilot.changed': AutopilotStatus,
   'terminal.data': z.object({ terminalId: Id, data: z.string() }),
   'terminal.exit': z.object({ terminalId: Id, code: z.number().nullable() }),
   'extensions.changed': z.array(InstalledExtension),

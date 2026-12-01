@@ -1,4 +1,4 @@
-# ADR 0039: Evidence in the gate: oIDE opens project pages in a hidden window
+# ADR 0040: Evidence in the gate: oIDE opens project pages in a hidden window
 
 - Status: accepted
 - Date: 2026-12-01

@@ -55,10 +55,10 @@ export interface LaunchContext {
   resolveArtifact?: ArtifactResolver;
   /**
    * The agent may start agents (`mcp__oide__agents_start`, ADR 0027): main's own check, which also
-   * knows retrieval agents. Default: Settings › Agents › "Agents can start agents" and no `startedBy`.
+   * knows retrieval agents. Default: Settings › Agents › "Agents can start agents", no `startedBy` and no `autopilot` (ADR 0039).
    */
   startAgents?: boolean;
-  /** `mcp__oide__capture_page` is offered (desktop only, ADR 0039): the contract asks for screenshots as evidence. */
+  /** `mcp__oide__capture_page` is offered (desktop only, ADR 0040): the contract asks for screenshots as evidence. */
   capturePages?: boolean;
   /** Attachments for the first message (files already copied into the agent's folder). Default: `spec.attachments`. */
   firstAttachments?: readonly MessageAttachment[];
@@ -512,7 +512,7 @@ export function startAgentsContract(opts: { boardId?: string } = {}): string[] {
   ];
 }
 
-/** ADR 0039: screenshots of the running app as evidence on the review (only where `capture_page` is offered). */
+/** ADR 0040: screenshots of the running app as evidence on the review (only where `capture_page` is offered). */
 export const CAPTURE_CONTRACT =
   '- When the task changes what a user sees and a local dev server can run, start it, capture the changed screens with mcp__oide__capture_page (http://localhost with its port), look at them, and pass their ids with a short caption as `evidence` to submit_for_review.';
 
@@ -880,7 +880,7 @@ export function buildLaunch(spec: AgentSpec, ctx: LaunchContext): LaunchPlan {
   const routed = spec.strategy.kind === 'routed';
   const agentName = ctx.agentName ?? spec.title;
   // ADR 0027: one level only (an agent started by an agent does not start agents).
-  const startAgents = ctx.startAgents ?? (ctx.settings.agents.agentsCanStartAgents !== false && !spec.startedBy);
+  const startAgents = ctx.startAgents ?? (ctx.settings.agents.agentsCanStartAgents !== false && !spec.startedBy && !spec.autopilot);
   const systemParts = reviewer
     ? [reviewerContract({ agentName, agentId: ctx.agentId, cwd: ctx.cwd, ...(ctx.branch ? { branch: ctx.branch } : {}), builderId: spec.reviewOf! })]
     : [

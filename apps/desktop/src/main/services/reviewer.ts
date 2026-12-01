@@ -75,7 +75,7 @@ export interface ReviewerOptions {
   /** The board card the builder works on, when one links it. */
   card?: (builder: AgentSummary) => Promise<{ title: string; body: string } | undefined>;
   /**
-   * The builder's screenshots (ADR 0039) as image attachments, in order and within `limits`; those
+   * The builder's screenshots (ADR 0040) as image attachments, in order and within `limits`; those
    * that are gone or too large are left out. None: the reviewer is shown no images.
    */
   evidence?: (builderId: string, evidence: readonly ReviewEvidence[], limits: { imageBytes: number; imagesTotalBytes: number; count: number }) => Promise<Array<{ evidence: ReviewEvidence; image: ImageAttachment }>>;
@@ -118,7 +118,7 @@ interface Review {
   criteria: string[];
   /** The card's criteria differ from the goal's: the card changed since the builder started. */
   criteriaChanged: boolean;
-  /** Screenshots of the running app the reviewer was shown (ADR 0039). */
+  /** Screenshots of the running app the reviewer was shown (ADR 0040). */
   evidence: number;
   nudged: boolean;
   ending: boolean;
@@ -416,7 +416,7 @@ export class ReviewerService {
       const fingerprint = (await this.o.git.fingerprint(builderId).catch(() => undefined)) ?? `unknown-${this.now}`;
       const card = await this.o.card?.(builder).catch(() => undefined);
       const { criteria, changed } = reviewCriteria(spec?.goal, card);
-      // Screenshots the builder handed over with its review (ADR 0039), as images on the first message.
+      // Screenshots the builder handed over with its review (ADR 0040), as images on the first message.
       const submitted = builder.review?.evidence ?? [];
       const shots = submitted.length && this.o.evidence ? await this.o.evidence(builderId, submitted, ATTACHMENT_LIMITS).catch(() => []) : [];
       const cli = await this.reviewerCli(builder, spec, forced);

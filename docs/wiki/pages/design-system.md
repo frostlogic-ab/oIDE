@@ -235,6 +235,12 @@ Each points at a spot that is easy to miss or to misread, the first time it matt
 | `wall.context` | a tile's context ring | context past the warn level | what the ring means; click to /compact |
 | `wall.subagents` | a tile's subagent chips | it has subagents | one chip per subagent, letter = model, click to open |
 | `wall.resume` | a tile's Resume | paused, stopped or interrupted | continues the same session, does not start over |
+| `wall.verifying` | a tile's gate badge | the gate is checking or reviewing | oIDE runs the checks, then the reviewer, and sends failures back first ([verification](verification.md#ui)) |
+| `wall.gate-fixing` | a tile's gate badge | the gate is fixing | the agent got the failures and is fixing them; after a few rounds it hands over |
+| `wall.verified` | a tile's gate badge | the gate is verified | evidence, not proof: still read the change |
+| `wall.gate-failed` | a tile's gate badge | the gate failed (settled) | over to you, under Needs you; the user's Needs you key |
+| `wall.needs-person` | a tile's gate badge | the gate state is needs-person | paths that always need a person are never Verified on their own |
+| `wall.gate-cancelled` | Focus composer | a message stopped a running gate | the checks stopped; they run again when the agent submits |
 | `focus.inspector` | Focus inspector tabs | Focus | what Plan, Subagents, Changes, Artifacts and Terminal hold |
 | `focus.composer` | Focus composer | it can send | / commands, paste or drop files, Attach artifact |
 | `focus.plan-comments` | the plan in Plan | a plan exists | select text to comment; send before it starts |
@@ -244,9 +250,15 @@ Each points at a spot that is easy to miss or to misread, the first time it matt
 | `spawn.minimized` | status bar dock tab | a draft is docked | click restores, × discards ([screen-spawn](screen-spawn.md)) |
 | `source-control.worktrees` | a worktree row's Review and ··· | an agent worktree | one worktree per agent; the ··· menu opens or removes it |
 | `review.feedback` | Review › Send feedback | Review | click a line to comment; send them all; the agent revises |
+| `review.changed-since-verified` | Review › "Changed since verified" | the worktree moved on after Verified | it counts as not verified until checked again |
 | `review.merge-locally` | Review › Merge worktree locally | worktree agents | merge without a PR; conflicts are checked first |
 | `files.checkout` | a project's branch picker in Files | an agent has a worktree | browse and edit an agent's worktree |
 | `artifacts.give-to-agent` | Artifacts › Give to an agent | an artifact with files | Spawn with the artifact as context |
 | `artifacts.history` | Artifacts › History | 2+ versions | every save is a version; view, compare, restore |
 | `board.start-agent` | first card on a board | a card, its panel closed | open a card, Start an agent; drag between columns |
+| `board.queue-approves` | card panel › "Approved by you" | a queue card the user approved | moving a card into the queue yourself approves it; agents and pulls can't ([kanban-boards](kanban-boards.md#approval-by-a-person)) |
+| `board.not-approved` | a card's "Not approved" chip | an agent or a pull put a card in the queue | read it, then press Approve if it should run |
+| `board.changed-since-approved` | card panel › Approve | the card changed since its approval | read what changed, approve it again |
+| `board.blocked` | a card's "Blocked" chip | a card waits on others | it waits until every Blocked by card reaches a done column |
+| `board.roles` | board settings › Columns › first role select | a column has a role (`inDialog`) | roles mark the queue and done columns; approvals, Blocked by and Autopilot use them |
 | `marketplace.add-custom` | Marketplace › + Add custom | Marketplace | any MCP server by URL, command or JSON, or a local extension |

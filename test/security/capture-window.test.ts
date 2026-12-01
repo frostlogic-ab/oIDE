@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 /**
- * ADR 0039: `capture_page` renders a page of the project's dev server, which may be code the agent just
+ * ADR 0040: `capture_page` renders a page of the project's dev server, which may be code the agent just
  * wrote, in a hidden window. It is treated as hostile, like the BrowserWindow hardening tests treat
  * the app's own windows: sandboxed, no Node, no preload, its own in-memory session with every
  * permission denied and every download cancelled, no window.open, no navigation, redirect or frame
@@ -100,7 +100,7 @@ async function start(url = 'http://localhost:3000/settings') {
   return { p, w: state.windows.at(-1)!, ses: state.sessions.at(-1)! };
 }
 
-describe('capture window hardening (ADR 0039)', () => {
+describe('capture window hardening (ADR 0040)', () => {
   it('is a hidden, offscreen, sandboxed window with no Node, no preload and web security on', async () => {
     const { w, p } = await start();
     expect(w.opts.show).toBe(false);

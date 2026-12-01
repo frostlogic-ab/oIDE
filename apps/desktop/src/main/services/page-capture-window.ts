@@ -5,7 +5,7 @@ import { NO_NETWORK_PROXY } from '../security/proxy.js';
 import type { CaptureOutcome, CaptureRequest } from './page-capture.js';
 
 /**
- * The hidden window that renders a page of the project's dev server for `capture_page` (ADR 0039).
+ * The hidden window that renders a page of the project's dev server for `capture_page` (ADR 0040).
  * The page is the project's own code, possibly written by the agent: it is treated as hostile.
  *
  * - The window: offscreen, never shown; `contextIsolation`, `sandbox`, no Node, `webSecurity` on,

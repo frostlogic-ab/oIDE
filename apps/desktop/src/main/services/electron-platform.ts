@@ -259,7 +259,7 @@ export function electronPlatform(ctx: MainContext, terminals: TerminalService): 
     ...(openable ? { openablePaths: openable } : {}),
     terminals,
     snapshotPage: snapshotArtifactPage,
-    // Screenshots of the agent's dev server (ADR 0039): desktop only.
+    // Screenshots of the agent's dev server (ADR 0040): desktop only.
     capturePage: captureLoopbackPage,
     background: true,
   };

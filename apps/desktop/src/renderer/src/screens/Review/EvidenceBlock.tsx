@@ -15,7 +15,7 @@ function shotName(e: ReviewEvidence, i: number): string {
 }
 
 /**
- * Review › Evidence (ADR 0039): the screenshots the agent captured of its running app and handed
+ * Review › Evidence (ADR 0040): the screenshots the agent captured of its running app and handed
  * over with submit_for_review, as thumbnails with their captions. A click opens the image large (the
  * same preview as message attachments). Images come from main (`review.evidence`), checked as PNG.
  */

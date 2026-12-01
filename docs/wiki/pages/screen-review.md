@@ -156,7 +156,7 @@ The summary panel block under "Checks the agent ran" (the agent's claim) shows w
 
 ## Evidence
 
-[ADR 0039](../../adr/0039-evidence-screenshots-of-the-running-app.md). Under the checks, when the agent passed screenshots of its running app as `evidence` to
+[ADR 0040](../../adr/0040-evidence-screenshots-of-the-running-app.md). Under the checks, when the agent passed screenshots of its running app as `evidence` to
 `submit_for_review` (`EvidenceBlock.tsx`): "Evidence · 3 screenshots", a grid of thumbnails with
 their captions (the agent's words, shown as text), each a button that opens the image large in the same
 preview as message attachments (`ImagePreviewDialog`). Images come from main on demand

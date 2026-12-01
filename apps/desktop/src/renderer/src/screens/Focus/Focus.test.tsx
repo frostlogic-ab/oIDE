@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { AgentSummary, KEEP_PLANNING_MESSAGE, type OideBridge } from '@oide/protocol';
+import { AgentSummary, KEEP_PLANNING_MESSAGE, TIP_IDS, type AgentVerification, type OideBridge } from '@oide/protocol';
 import { installFallbackBridge } from '../../lib/bridge';
 import { keymap } from '../../lib/keymap';
 import { artifacts, projects, settings } from '../../lib/mock/fixtures';
@@ -11,6 +11,7 @@ import { useProjects } from '../../stores/projects';
 import { useRouter } from '../../stores/router';
 import { useScope } from '../../stores/scope';
 import { useSettings } from '../../stores/settings';
+import { resetTips } from '../../stores/tips';
 import { Composer, afterSent } from './components/Composer';
 import { clearDraft, getDraft, resetDrafts } from './composerDrafts';
 import { PermissionPrompt } from './components/PermissionPrompt';
@@ -38,6 +39,11 @@ const invoke = vi.fn(async (command: string, input?: unknown): Promise<unknown> 
       return { available: true };
     case 'git.openPr':
       return { url: '', existing: false };
+    case 'settings.update': {
+      // A teaching tip saving `ui.tipsSeen`.
+      const cur = useSettings.getState().settings!;
+      return { ...cur, ui: { ...cur.ui, ...(input as { patch: { ui?: object } }).patch.ui } };
+    }
     case 'dialog.pickFiles':
       return { attachments: [{ kind: 'file', path: '/tmp/spec.pdf', name: 'spec.pdf', size: 2048 }], rejected: [] };
     default:
@@ -651,5 +657,48 @@ describe('Focus header: rename, Run again and More actions', () => {
     await waitFor(() => expect(calls('shell.revealPath')).toEqual([{ path: '/w/cli-bridge' }]));
     pick('Open worktree in Files');
     expect(useRouter.getState().route).toEqual({ screen: 'files', params: { root: '/w/cli-bridge' } });
+  });
+});
+
+describe('Composer: a message that stops the verification gate (ADR 0036)', () => {
+  const gate = (state: AgentVerification['state']): AgentVerification => ({ state, round: 0, maxRounds: 3, checks: 'running', reviewer: 'off', startedAt: 1 });
+  function setVerification(verification: AgentVerification | undefined) {
+    const a = useAgents.getState().byId['a-bridge']!;
+    useAgents.setState({ byId: { 'a-bridge': { ...a, status: 'ready-for-review', pendingPermission: undefined, verification } } });
+  }
+  async function sendMessage() {
+    render(<Composer agentId="a-bridge" projectId="oide" placeholder="Steer" commands={[]} onCompact={() => {}} />);
+    const input = screen.getByRole('combobox', { name: 'Message this agent' });
+    fireEvent.change(input, { target: { value: 'Also handle retries' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect(calls('agents.send')).toHaveLength(1));
+  }
+  const tip = () => screen.queryByRole('dialog', { name: 'Checks stopped' });
+
+  beforeEach(() => {
+    resetTips();
+    useSettings.setState({ settings: { ...settings, ui: { ...settings.ui, tipsSeen: TIP_IDS.filter((t) => t !== 'wall.gate-cancelled') } } });
+  });
+
+  it('shows "Checks stopped" once the message has stopped a running gate', async () => {
+    setVerification(gate('checking'));
+    await sendMessage();
+    // Main clears the gate state when the message goes in (noteUserAction).
+    act(() => setVerification(undefined));
+    const t = await screen.findByRole('dialog', { name: 'Checks stopped' });
+    expect(t.textContent).toMatch(/They run again when the agent submits/);
+  });
+
+  it('does not show for a message with the gate off, or after the gate finished', async () => {
+    setVerification(undefined);
+    await sendMessage();
+    await new Promise((r) => setTimeout(r, 700));
+    expect(tip()).toBeNull();
+    cleanup();
+    invoke.mockClear();
+    setVerification(gate('verified'));
+    await sendMessage();
+    await new Promise((r) => setTimeout(r, 700));
+    expect(tip()).toBeNull();
   });
 });

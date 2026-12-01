@@ -10,7 +10,7 @@ product. Breaking any of them puts users' accounts at risk. Mirrored in [CLAUDE.
 | Never read, store or forward Claude credentials | No code touches `~/.claude/.credentials.json` or Claude keychain items. Env from an allow-list. `test/no-credentials.test.ts` enforces it. |
 | No direct calls to Anthropic's API | Every model call goes through the CLI process. |
 | No "Claude" in the product name or logo | The product is oIDE. |
-| Respect plan limits | Queue beyond Max running (default 3, per Claude Code account: ADR 0024); no tight retry loops on rate limits. |
+| Respect plan limits | Queue beyond Max running (default 3, per Claude Code account: ADR 0024); no tight retry loops on rate limits. [Autopilot](autopilot.md) ([ADR 0039](../../adr/0039-autopilot-dispatch.md)) starts only with a free slot and nobody queued, not while the account is rate-limited (nor 2 minutes after the reset: a new start then is new queued work, not a retry), not at or above the usage ceiling, at most one start a minute per account and a daily cap per board, and not while too many of its agents wait for the person; event-driven with a 60 s floor. |
 
 **Other agent CLIs** ([ADR 0030](../../adr/0030-agent-cli-providers-and-antigravity-over-acp.md), [antigravity](antigravity.md)): the same rules apply
 to Google's Antigravity CLI. oIDE drives the user's own unmodified `agy`; sign-in happens only in agy itself (a
