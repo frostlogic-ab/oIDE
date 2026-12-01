@@ -1,7 +1,8 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { AgentSummary } from '../../packages/protocol/src/index.js';
+import { cardContentHash, type AgentSummary } from '../../packages/protocol/src/index.js';
+import { mcpArtifacts } from '../../apps/desktop/src/main/services/core.js';
 import { cleanup, git, makeRepo, startHarness, waitFor, type Harness } from './harness.js';
 
 /**
@@ -77,7 +78,7 @@ describe('flow events (main services, fake-claude)', () => {
     expect(stats.flow).toBeDefined();
     const f = stats.flow!;
     expect(f.shipped).toBe(1);
-    expect(f.outcome).toEqual({ merged: 1, discarded: 0, open: 0 });
+    expect(f.outcome).toEqual({ merged: 1, discarded: 0, closed: 0, open: 0 });
     expect(f.leadMs).toMatchObject({ n: 1, fromApproval: 0 });
     expect(f.workingMs).toMatchObject({ n: 1 });
     // Two waits for the person: first submit → feedback, second submit → merge.
@@ -97,6 +98,52 @@ describe('flow events (main services, fake-claude)', () => {
     expect(h.events.some((e) => JSON.stringify(e.payload).includes('flow_events'))).toBe(false);
     expect(h.emitErrors).toEqual([]);
   }, 120_000);
+
+  it('an agent started from a card records card_started, and card_approved only for an approval that still holds', async () => {
+    const h = await harness();
+    const repo = makeRepo();
+    dirs.push(repo);
+    h.allowOpen(repo);
+    const p = (await h.call('projects.open', { path: repo }))!;
+    const board = await h.call('artifacts.create', { title: 'Backlog', kind: 'board', projectId: p.id, location: 'app-data' });
+    const added = await h.call('artifacts.boardApply', {
+      id: board.id,
+      ops: [
+        { op: 'add_card', title: 'Approved card', column: 'Proposed' },
+        { op: 'add_card', title: 'Changed card', column: 'Proposed' },
+      ],
+    });
+    const [approved, changed] = added.results.map((r) => r.cardId!);
+    const read = async () => (await h.services.artifacts.readBoard(board.id)).board;
+    const seen = async () => Object.fromEntries((await read()).cards.map((c) => [c.id, cardContentHash(c)]));
+    // The user moves both into the queue (approved); an agent then edits one: its approval no longer holds.
+    await h.call('artifacts.boardApply', { id: board.id, ops: [{ op: 'move_card', cardId: approved!, column: 'Approved' }, { op: 'move_card', cardId: changed!, column: 'Approved' }], seen: await seen() });
+    const agent = mcpArtifacts(h.services.artifacts, () => true, { agentTitle: () => 'Planner' });
+    await agent.updateBoard!({ agentId: 'planner', projectId: p.id }, board.id, [{ op: 'update_card', cardId: changed!, body: 'Now it says something else.' }]);
+    const states = (await h.call('artifacts.boardApprovals', { id: board.id })).cards;
+    expect(states[approved!]?.state).toBe('approved');
+    expect(states[changed!]?.state).toBe('changed');
+
+    const [a1] = await h.call('agents.spawn', { projectId: p.id, title: 'From approved', goal: 'Do it', mode: 'acceptEdits', strategy });
+    const [a2] = await h.call('agents.spawn', { projectId: p.id, title: 'From changed', goal: 'Do it', mode: 'acceptEdits', strategy });
+    // What Spawn does after starting agents from a card.
+    await h.call('artifacts.boardApply', { id: board.id, ops: [{ op: 'link_agent', cardId: approved!, agentId: a1!.id }] });
+    await h.call('artifacts.boardApply', { id: board.id, ops: [{ op: 'link_agent', cardId: changed!, agentId: a2!.id }] });
+
+    const e1 = h.services.store.flow.forAgent(a1!.id);
+    expect(e1.filter((e) => e.kind === 'card_started')).toEqual([expect.objectContaining({ boardId: board.id, cardId: approved })]);
+    expect(e1.filter((e) => e.kind === 'card_approved')).toEqual([expect.objectContaining({ boardId: board.id, cardId: approved, at: states[approved!]!.at })]);
+    const e2 = h.services.store.flow.forAgent(a2!.id);
+    expect(e2.filter((e) => e.kind === 'card_started')).toHaveLength(1);
+    expect(e2.filter((e) => e.kind === 'card_approved')).toEqual([]);
+
+    // The board line: nothing shipped yet. Only a board has one.
+    expect(await h.call('usage.boardFlow', { id: board.id })).toEqual({ shipped: 0 });
+    const doc = await h.call('artifacts.create', { title: 'Notes', kind: 'doc', projectId: p.id, location: 'app-data' });
+    expect(await h.fails('usage.boardFlow', { id: doc.id })).toBe('invalid_input');
+    expect(await h.fails('usage.boardFlow', { id: 'no-such-board' })).toBe('not_found');
+    expect(h.emitErrors).toEqual([]);
+  }, 60_000);
 
   it('with the gate on: a send-back and a pass record gate_verified with one round; yield and rounds match', async () => {
     const h = await harness(true);
@@ -128,7 +175,7 @@ describe('flow events (main services, fake-claude)', () => {
     expect(f.gated).toBe(1);
     expect(f.firstPass).toBe(0);
     expect(f.rounds).toEqual([0, 1, 0, 0]);
-    expect(f.outcome).toEqual({ merged: 0, discarded: 0, open: 1 });
+    expect(f.outcome).toEqual({ merged: 0, discarded: 0, closed: 0, open: 1 });
     expect(f.weeks.reduce((n, w) => n + w.gated, 0)).toBe(1);
     expect(h.emitErrors).toEqual([]);
   }, 120_000);

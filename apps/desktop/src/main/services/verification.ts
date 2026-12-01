@@ -113,6 +113,11 @@ export interface VerificationOptions {
    * a flow moment (Usage › Flow, first-pass yield and fix rounds). Not called when it was cancelled.
    */
   onEnded?(agentId: string, end: { outcome: 'verified' | 'failed' | 'needs_person'; rounds: number }): void;
+  /**
+   * The agent reached `verified` (only then): landing (ADR 0038) may open its pull request
+   * (GitService.autoOpenPr), which checks the setting and everything else itself.
+   */
+  onVerified?(agentId: string): void;
   track?(props: { outcome: 'verified' | 'failed' | 'cancelled' | 'needs_person'; rounds: ReturnType<typeof countBucket>; checks: 'none' | 'passed' | 'failed'; reviewer: 'off' | 'pass' | 'fail' | 'no_verdict' }): void;
   log?: { debug(...a: unknown[]): void; warn(...a: unknown[]): void };
   now?: () => number;
@@ -446,6 +451,11 @@ export class VerificationService {
     this.publish(g, 'verified', { ...(fingerprint ? { fingerprint: fingerprint.slice(0, 100) } : {}), finishedAt: this.now });
     this.trackEnd(g, 'verified');
     this.o.notifyReady(g.agentId, { outcome: 'verified' });
+    try {
+      this.o.onVerified?.(g.agentId);
+    } catch (err) {
+      this.o.log?.warn('landing after verification failed', err instanceof Error ? err.name : 'error');
+    }
   }
 
   /** Over to the user, with the reason. Nothing more is sent. */

@@ -9,7 +9,7 @@ import { IpcError, type IpcRouter } from '../ipc/router.js';
 import { confirmNative, dialogOrigin, safeDialogText } from '../security/confirm.js';
 import { boundModelKey, deleteModelKey, hasBoundKey, modelBinding, storeModelKey } from '../security/model-keys.js';
 import type { Services } from '../services/index.js';
-import { boardFlow, usageStats } from '../services/usage-stats.js';
+import { usageStats } from '../services/usage-stats.js';
 
 const OK = { ok: true as const };
 
@@ -197,8 +197,6 @@ export function registerSettingsHandlers(router: IpcRouter, s: Services, ctx: Ma
     };
   });
   router.register('usage.stats', ({ range }) => usageStats(s.store, range));
-  // Local only: the flow numbers are never sent (no telemetry event carries them).
-  router.register('usage.boardFlow', ({ id }) => boardFlow(s.store, id));
 }
 
 /**

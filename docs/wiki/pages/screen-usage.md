@@ -40,9 +40,9 @@ empty tiles); a week without data reads "No data" in its chart and its table, ne
 | **Lead time** | Median and 90th percentile of card approved → merged, of the merges in the range. Without a card approval: agent started → merged. The tile says which (`approval`, `start`, or `approval or start`). | `card_approved` / `started` → `merged` |
 | **Working time** | Median of started → the last submit before the merge. | `started` → last `submitted` |
 | **Waiting for you** | Median of the waits that ended in the range: ready for a person (a submit, or the gate's end after it) → the person's feedback or the merge. This is the number that says whether the person is the bottleneck. | `submitted` / `gate_*` → `feedback_sent` / `merged` |
-| **First-pass yield** | Share of gate ends in the range that were Verified with no send-back ("Verified in round 1"). Work that passed but needs a person (ADR 0035) counts as passed. | `gate_verified` with value 0 / every `gate_verified` and `gate_failed` |
-| **Fix rounds** | Gate ends by send-backs: Verified first time, 1, 2, 3 or more (a hand-over after the bound counts its rounds). | `gate_*` value |
-| **Outcome** | Of the agents started in the range: merged, discarded, still open. (The "How you work" Merged fact counts agent rows; this counts agents with a flow trail.) | `started`, `merged`, `discarded` |
+| **First-pass yield** | Share of gate ends in the range that were Verified with no send-back ("Verified in round 1"). Work that passed but touches paths that always need a person (ADR 0035) is never Verified, so it is gated but not first pass; so is a hand-over at round 0. | `gate_verified` with value 0 / every `gate_*` |
+| **Fix rounds** | Every gate end by its send-backs: none, 1, 2, 3 or more (a hand-over after the bound counts its rounds). The "No send-back" row also holds hand-overs and needs-person ends at round 0, so it can be larger than the yield's numerator. | `gate_*` value |
+| **Outcome** | Of the agents started in the range: merged, discarded, archived without a merge (done, or by hand), still open. (The "How you work" Merged fact counts agent rows; this counts agents with a flow trail.) | `started`, `merged`, `discarded`, `archived` |
 | **Tokens per merged change** | Median tokens of each merged agent, subagents included, as `usage_samples` had them at the merge (stored on the `merged` event, so the 90-day sample retention does not lose it). | `merged` value |
 
 Charts: **Lead time per week** (median of that week's merges) and **First-pass yield per week**, weeks
@@ -51,24 +51,32 @@ one has data. **By project** lists merges, median lead time and yield per projec
 project has flow; a removed project folds into one row.
 
 The **board header** (`BoardViewer`) shows one quiet line for the board's cards, "Last 30 days: 14
-shipped · median 5 h from approval to merge" (`from start` when not every merge had an approval), and
-nothing when none shipped.
+shipped · median 5 h from approval to merge" (`from start` when none had an approval, `from approval or
+start` when some did), and nothing when none shipped. It reloads when the board changes and when an
+agent is archived.
+
+Known limits: a pull request merged on GitHub counts from when oIDE noticed it (its next PR poll, or the
+next launch), so lead and waiting times include that lag. An agent unarchived and merged again keeps
+its first merge. Flow events have no retention window (they are a few small rows per agent).
 
 ### Where the flow comes from
 
 Main writes `flow_events` ([storage](storage.md)) where it already reacts; only branch work counts
-(reviewer and artifact agents are left out):
+(reviewers, artifact agents, retrieval agents and agents working in the project folder are left out):
 
 - `started`: the first summary that shows the agent starting or running (`AgentsService.onSummary`), once.
+  An agent spawned before this run of oIDE (one already in flight when the build that records flow
+  arrived, or resumed after a restart without a `started`) gets its spawn time instead.
 - `submitted`: each `review-submitted` event (`AgentsService.onEvent`).
-- `gate_verified` / `gate_failed` with the rounds: when the [verification gate](verification.md) ends
-  (`VerificationOptions.onEnded`; a cancelled gate records nothing).
+- `gate_verified` / `gate_needs_person` / `gate_failed` with the rounds: when the [verification gate](verification.md)
+  ends (`VerificationOptions.onEnded`; a cancelled gate records nothing).
 - `feedback_sent`: the `review.sendFeedback` handler (the user's feedback; the gate's own send-back is not one).
-- `pr_opened`: `git.openPr` when it opened a new pull request.
-- `merged` (with the agent's tokens) / `discarded`: the supervisor's `archived` event with that reason.
+- `pr_opened`: `GitService` created a pull request (Open PR, or landing on its own, ADR 0038; not one already open).
+- `merged` (with the agent's tokens) / `discarded` / `archived` (any other reason): the supervisor's `archived` event.
 - `card_started` and `card_approved` (the time a person approved the card, [ADR 0037](../../adr/0037-board-approvals-are-local-and-tied-to-the-card.md)):
   when an agent is linked to a card (Spawn from a card through `artifacts.boardApply`, or an agent's
-  `start_agent` with a card), read before the board changes. Autopilot, which spends the approval
+  `start_agent` with a card), read before the board changes. Only an approval that still holds counts
+  (not one marked changed since, ADR 0037). Autopilot, which spends the approval
   before starting the agent, passes the approval time to `AgentsService.noteCardStarted` itself.
 
 Agents from before migration 6 have no trail; a merge without a `started` has no lead or working time.

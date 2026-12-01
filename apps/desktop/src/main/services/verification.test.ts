@@ -114,6 +114,7 @@ function harness(opts: Opts = {}) {
   };
   const sendFeedback = vi.fn((_id: string, _note: string | undefined) => true);
   const notifyReady = vi.fn();
+  const onVerified = vi.fn();
   const track = vi.fn();
   const onEnded = vi.fn();
   const svc: VerificationService = new VerificationService({
@@ -143,6 +144,7 @@ function harness(opts: Opts = {}) {
         }
       : {}),
     notifyReady,
+    onVerified,
     track,
     onEnded,
     now: () => 1000,
@@ -173,6 +175,7 @@ function harness(opts: Opts = {}) {
     reviewer,
     sendFeedback,
     notifyReady,
+    onVerified,
     track,
     onEnded,
     setVerification,
@@ -232,6 +235,36 @@ describe('VerificationService: paths that always need a person (ADR 0035)', () =
     await h.submit();
     expect(h.ver()?.state).toBe('fixing');
     expect(h.sent).toHaveLength(1);
+  });
+});
+
+describe('VerificationService: landing (ADR 0038)', () => {
+  it('asks to open the pull request when the gate reaches Verified, after the ready notice', async () => {
+    const h = harness();
+    await h.submit();
+    expect(h.ver()?.state).toBe('verified');
+    expect(h.onVerified).toHaveBeenCalledTimes(1);
+    expect(h.onVerified).toHaveBeenCalledWith('a1');
+    expect(h.notifyReady.mock.invocationCallOrder[0]!).toBeLessThan(h.onVerified.mock.invocationCallOrder[0]!);
+  });
+
+  it('never on failed checks, a failed gate, needs-person or a gate that stepped aside', async () => {
+    const fixing = harness({ checks: FAILED });
+    await fixing.submit();
+    expect(fixing.ver()?.state).toBe('fixing');
+    const person = harness({ needsPerson: true });
+    await person.submit();
+    expect(person.ver()?.state).toBe('needs-person');
+    const nothingRan = harness();
+    nothingRan.setPlanned({ run: false, reason: 'none' });
+    await nothingRan.submit();
+    expect(nothingRan.ver()).toBeUndefined();
+    const bound = harness({ checks: FAILED, verification: { maxRounds: 1 } });
+    await bound.submit();
+    bound.work();
+    await bound.submit();
+    expect(bound.ver()?.state).toBe('failed');
+    for (const h of [fixing, person, nothingRan, bound]) expect(h.onVerified).not.toHaveBeenCalled();
   });
 });
 

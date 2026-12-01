@@ -243,7 +243,7 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
     },
     'accounts.openSignIn': () => ({ terminalId: 'term-signin' }),
     'usage.stats': ({ range }) => mockUsageStats(range),
-    'usage.boardFlow': () => ({ shipped: 14, medianLeadMs: 5 * 3_600_000, fromApproval: true }),
+    'usage.boardFlow': () => ({ shipped: 14, medianLeadMs: 5 * 3_600_000, leadFrom: 'approval' as const }),
     'updates.status': () => ({ state: 'disabled', currentVersion: '0.1.0-mock', channel: settings.updates.channel, disabledReason: 'Updates are off in development builds.', canInstall: false }),
     'extensions.installed': () => [],
     'shell.openExternal': ({ url }) => {

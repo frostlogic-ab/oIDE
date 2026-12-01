@@ -57,8 +57,9 @@ export function flowDuration(ms: number): string {
 }
 
 /** The board header's flow line: "Last 30 days: 14 shipped · median 5 h from approval to merge". Undefined with nothing shipped. */
-export function boardFlowLine(f: { shipped: number; medianLeadMs?: number; fromApproval: boolean }): string | undefined {
+export function boardFlowLine(f: { shipped: number; medianLeadMs?: number; leadFrom?: 'approval' | 'start' | 'mixed' }): string | undefined {
   if (f.shipped <= 0) return undefined;
-  const lead = f.medianLeadMs !== undefined ? ` · median ${flowDuration(f.medianLeadMs)} from ${f.fromApproval ? 'approval' : 'start'} to merge` : '';
+  const from = f.leadFrom === 'approval' ? 'approval' : f.leadFrom === 'start' ? 'start' : 'approval or start';
+  const lead = f.medianLeadMs !== undefined ? ` · median ${flowDuration(f.medianLeadMs)} from ${from} to merge` : '';
   return `Last 30 days: ${f.shipped} shipped${lead}`;
 }

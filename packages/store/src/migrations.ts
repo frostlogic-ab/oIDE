@@ -227,7 +227,7 @@ CREATE TABLE flow_events (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
   project_id TEXT NOT NULL,
-  kind TEXT NOT NULL CHECK (kind IN ('started', 'submitted', 'gate_verified', 'gate_failed', 'feedback_sent', 'pr_opened', 'merged', 'discarded', 'card_approved', 'card_started')),
+  kind TEXT NOT NULL CHECK (kind IN ('started', 'submitted', 'gate_verified', 'gate_needs_person', 'gate_failed', 'feedback_sent', 'pr_opened', 'merged', 'discarded', 'archived', 'card_approved', 'card_started')),
   at INTEGER NOT NULL,
   value INTEGER,
   board_id TEXT,

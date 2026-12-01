@@ -53,6 +53,8 @@ const invoke = vi.fn(async (command: string, input: unknown): Promise<unknown> =
         ...(project ? { project: projectHumanPaths, projectTrusted: project.trusted } : {}),
       };
     }
+    case 'git.prAvailable':
+      return ghAvailable;
     case 'settings.saveProjectConfig':
       projectHumanPaths = (input as { humanPaths: string[] }).humanPaths;
       return { ok: true };
@@ -61,6 +63,7 @@ const invoke = vi.fn(async (command: string, input: unknown): Promise<unknown> =
   }
 });
 let projectHumanPaths: string[] = [];
+let ghAvailable: { available: boolean; reason?: string } = { available: true };
 
 const bridge: OideBridge = { invoke: invoke as unknown as OideBridge['invoke'], on: () => () => {}, platform: 'win32' };
 
@@ -73,6 +76,7 @@ beforeEach(() => {
   installFallbackBridge(bridge);
   invoke.mockClear();
   projectHumanPaths = [];
+  ghAvailable = { available: true };
   useProjects.setState({ list: [], loaded: true });
   current = seedLibrarySettings(Settings.parse({ claude: {}, models: {}, agents: { notifications: {} }, techniques: [], permissions: {}, ui: {} }));
   useSettings.setState({ settings: current });
@@ -122,6 +126,29 @@ describe('Settings screen', () => {
     expect(screen.getByRole('spinbutton', { name: 'Max agents running at once' })).toHaveProperty('ariaInvalid', 'true');
     expect(screen.getByText('Choose between 1 and 32')).toBeTruthy();
     expect(updates()).toEqual([]);
+  });
+
+  it('Open pull requests on their own is off by default and saves { agents: { landing: { openPr } } }', async () => {
+    open('agents');
+    const sw = screen.getByRole('switch', { name: 'Open pull requests on their own' });
+    expect(sw.getAttribute('aria-checked')).toBe('false');
+    expect(screen.queryByText(/^Idle:/)).toBeNull();
+    fireEvent.click(sw);
+    await waitFor(() => expect(updates()).toContainEqual({ agents: { landing: { openPr: 'verified' } } }));
+  });
+
+  it('Open pull requests on their own says why it is idle: no gh, or the gate off', async () => {
+    ghAvailable = { available: false, reason: 'The GitHub CLI (gh) is not installed or not signed in.' };
+    current = Settings.parse({ ...current, agents: { ...current.agents, landing: { openPr: 'verified' } } });
+    useSettings.setState({ settings: current });
+    open('agents');
+    await waitFor(() => expect(screen.getByText('Idle: The GitHub CLI (gh) is not installed or not signed in.')).toBeTruthy());
+    expect(invoke.mock.calls).toContainEqual(['git.prAvailable', {}]);
+    cleanup();
+    current = Settings.parse({ ...current, agents: { ...current.agents, verification: { ...current.agents.verification, checks: false, reviewer: false } } });
+    useSettings.setState({ settings: current });
+    open('agents');
+    expect(screen.getByText('Idle: the verification gate is off (below), so no work reaches Verified.')).toBeTruthy();
   });
 
   it('a custom model key goes to saveCustomModel and is never rendered afterwards', async () => {

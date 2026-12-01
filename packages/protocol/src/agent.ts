@@ -430,6 +430,13 @@ export const ReviewVerdict = z.object({
   reviewerId: Id,
   /** The CLI the reviewer ran on. */
   provider: AgentProvider,
+  /** The CLI the builder ran on: the review is cross-vendor when it differs from `provider`. */
+  builderProvider: AgentProvider.optional(),
+  /**
+   * Why the reviewer ran on another CLI than Settings › Reviewer asked for (that CLI is not found, signed
+   * out or out of quota), as the verdict says it: "Antigravity is not signed in".
+   */
+  fallbackReason: z.string().max(300).optional(),
   /** The builder's work the review saw (its branch tip and pending changes): "Changed since this review". */
   fingerprint: z.string().min(1).max(200),
   /** What started the review: Request a review (`manual`) or the verification gate (`gate`). */
@@ -447,6 +454,18 @@ export const ReviewVerdict = z.object({
   criteriaSent: z.boolean().optional(),
 });
 export type ReviewVerdict = z.infer<typeof ReviewVerdict>;
+
+/**
+ * Which CLI gave a verdict, as Review and the tiles say it: "Reviewed by Antigravity", or when Settings › Reviewer
+ * asked for a CLI that could not run, "Reviewed by the same CLI (Claude Code): Antigravity is not signed in" (the
+ * builder's own CLI reviewed), or "Reviewed by Claude Code instead: the branch contains …" (another CLI did).
+ */
+export function reviewedByLine(v: Pick<ReviewVerdict, 'provider' | 'builderProvider' | 'fallbackReason'>): string {
+  const name = AGENT_PROVIDER_LABELS[v.provider];
+  if (!v.fallbackReason) return `Reviewed by ${name}`;
+  const same = (v.builderProvider ?? v.provider) === v.provider;
+  return same ? `Reviewed by the same CLI (${name}): ${v.fallbackReason}` : `Reviewed by ${name} instead: ${v.fallbackReason}`;
+}
 
 /** The unmet criteria of a verdict, numbered as the reviewer saw them (1-based). */
 export function unmetCriteria(verdict: Pick<ReviewVerdict, 'criteria'> | undefined): Array<{ index: number; text: string; note?: string }> {
@@ -613,6 +632,8 @@ export const AgentPrInfo = z.object({
   baseBranch: z.string().min(1).max(255).optional(),
   /** When oIDE last saw this state. */
   checkedAt: z.number().optional(),
+  /** `oide`: oIDE opened it on its own once the work was Verified (Settings › Agents › landing, ADR 0038). */
+  openedBy: z.literal('oide').optional(),
 });
 export type AgentPrInfo = z.infer<typeof AgentPrInfo>;
 

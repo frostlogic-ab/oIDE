@@ -27,14 +27,10 @@ export function registerGitHandlers(router: IpcRouter, s: Services, _ctx: MainCo
     s.verification.noteUserAction(agentId);
     return g.askToResolve(agentId, source);
   });
-  router.register('git.openPr', async ({ agentId, title, body }) => {
-    const out = await g.openPr(agentId, title, body);
-    // Flow (Usage › Flow): a pull request oIDE opened (not one that was already open).
-    if (!out.existing) s.agents.noteFlow(agentId, 'pr_opened');
-    return out;
-  });
+  router.register('git.openPr', ({ agentId, title, body }) => g.openPr(agentId, title, body));
   router.register('git.pushToPr', ({ agentId }) => g.pushToPr(agentId));
   router.register('git.prAvailable', ({ projectId }) => {
+    if (projectId === undefined) return g.prAvailable();
     s.projects.require(projectId);
     return g.prAvailable(projectId);
   });

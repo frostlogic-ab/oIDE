@@ -3,7 +3,7 @@ import { boardFlowLine } from '../../lib/format';
 import { chartable, flowDuration, flowTiles, leadBars, yieldBars } from './model';
 
 const H = 3_600_000;
-const none = { outcome: { merged: 0, discarded: 0, open: 0 }, shipped: 0, gated: 0, firstPass: 0, rounds: [0, 0, 0, 0] };
+const none = { outcome: { merged: 0, discarded: 0, closed: 0, open: 0 }, shipped: 0, gated: 0, firstPass: 0, rounds: [0, 0, 0, 0] };
 
 describe('flow', () => {
   it('formats lead and waiting times at a glance', () => {
@@ -20,7 +20,7 @@ describe('flow', () => {
     expect(flowTiles({ ...none, gated: 4, firstPass: 3 }).map((t) => [t.id, t.value])).toEqual([['yield', '75%']]);
     const all = flowTiles({
       ...none,
-      outcome: { merged: 3, discarded: 1, open: 2 },
+      outcome: { merged: 3, discarded: 1, closed: 1, open: 2 },
       shipped: 3,
       leadMs: { median: 5 * H, p90: 20 * H, n: 3, fromApproval: 3 },
       workingMs: { median: H, p90: 2 * H, n: 3 },
@@ -32,7 +32,7 @@ describe('flow', () => {
     expect(all.map((t) => t.id)).toEqual(['lead', 'working', 'waiting', 'yield', 'tokens', 'outcome']);
     expect(all[0]).toMatchObject({ value: '5 h', detail: 'median, approval to merge · 90th percentile 20 h' });
     expect(all.find((t) => t.id === 'tokens')!.value).toBe('1.5M');
-    expect(all.find((t) => t.id === 'outcome')).toMatchObject({ value: '3 merged', detail: '1 discarded · 2 still open, of agents started in this range' });
+    expect(all.find((t) => t.id === 'outcome')).toMatchObject({ value: '3 merged', detail: '1 discarded · 1 archived · 2 still open, of agents started in this range' });
   });
 
   it('says where lead time starts: approval, start, or both', () => {
@@ -61,9 +61,10 @@ describe('flow', () => {
   });
 
   it('the board line says what shipped and how long it took, or nothing', () => {
-    expect(boardFlowLine({ shipped: 0, fromApproval: false })).toBeUndefined();
-    expect(boardFlowLine({ shipped: 14, medianLeadMs: 5 * H, fromApproval: true })).toBe('Last 30 days: 14 shipped · median 5 h from approval to merge');
-    expect(boardFlowLine({ shipped: 2, medianLeadMs: 90 * 60_000, fromApproval: false })).toBe('Last 30 days: 2 shipped · median 1.5 h from start to merge');
-    expect(boardFlowLine({ shipped: 1, fromApproval: false })).toBe('Last 30 days: 1 shipped');
+    expect(boardFlowLine({ shipped: 0 })).toBeUndefined();
+    expect(boardFlowLine({ shipped: 14, medianLeadMs: 5 * H, leadFrom: 'approval' })).toBe('Last 30 days: 14 shipped · median 5 h from approval to merge');
+    expect(boardFlowLine({ shipped: 2, medianLeadMs: 90 * 60_000, leadFrom: 'start' })).toBe('Last 30 days: 2 shipped · median 1.5 h from start to merge');
+    expect(boardFlowLine({ shipped: 3, medianLeadMs: 2 * H, leadFrom: 'mixed' })).toBe('Last 30 days: 3 shipped · median 2 h from approval or start to merge');
+    expect(boardFlowLine({ shipped: 1 })).toBe('Last 30 days: 1 shipped');
   });
 });

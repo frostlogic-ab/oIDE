@@ -19,10 +19,13 @@ interface Trail {
   mergedAt?: number;
   tokens?: number;
   discardedAt?: number;
+  /** Archived without a merge or a discard (done, or by hand). */
+  closedAt?: number;
   /** The last submit at or before the merge. */
   lastSubmitAt?: number;
   /** Time work waited for a person: ready (submit or gate end) → feedback or merge. */
   waits: Array<{ end: number; ms: number }>;
+  /** `verified` only for `gate_verified` (needs-person work is never Verified, ADR 0035). */
   gateEnds: Array<{ at: number; verified: boolean; rounds: number }>;
   boards: Set<string>;
 }
@@ -57,6 +60,7 @@ export function trails(events: readonly FlowEvent[]): Trail[] {
           if (t.mergedAt === undefined) t.lastSubmitAt = e.at;
           break;
         case 'gate_verified':
+        case 'gate_needs_person':
         case 'gate_failed':
           readyAt = e.at;
           t.gateEnds.push({ at: e.at, verified: e.kind === 'gate_verified', rounds: e.value ?? 0 });
@@ -72,6 +76,10 @@ export function trails(events: readonly FlowEvent[]): Trail[] {
           break;
         case 'discarded':
           t.discardedAt ??= e.at;
+          readyAt = undefined;
+          break;
+        case 'archived':
+          t.closedAt ??= e.at;
           readyAt = undefined;
           break;
         case 'pr_opened':
@@ -105,7 +113,7 @@ function leadOf(t: Trail): { ms: number; fromApproval: boolean } | undefined {
 /** The numbers of a set of trails over `[since, until]`. */
 export function flowNumbers(list: readonly Trail[], since: number, until: number): FlowNumbers {
   const inRange = (ts: number | undefined): ts is number => ts !== undefined && ts >= since && ts <= until;
-  const outcome = { merged: 0, discarded: 0, open: 0 };
+  const outcome = { merged: 0, discarded: 0, closed: 0, open: 0 };
   const lead: number[] = [];
   let fromApproval = 0;
   const working: number[] = [];
@@ -119,6 +127,7 @@ export function flowNumbers(list: readonly Trail[], since: number, until: number
     if (inRange(t.startedAt)) {
       if (t.mergedAt !== undefined) outcome.merged++;
       else if (t.discardedAt !== undefined) outcome.discarded++;
+      else if (t.closedAt !== undefined) outcome.closed++;
       else outcome.open++;
     }
     if (inRange(t.mergedAt)) {
@@ -158,7 +167,7 @@ export function flowNumbers(list: readonly Trail[], since: number, until: number
 
 /** Whether a scope has anything to show (a project row with nothing is left out). */
 function hasFlow(n: FlowNumbers): boolean {
-  return n.shipped > 0 || n.gated > 0 || n.outcome.merged + n.outcome.discarded + n.outcome.open > 0 || !!n.waitingMs;
+  return n.shipped > 0 || n.gated > 0 || n.outcome.merged + n.outcome.discarded + n.outcome.closed + n.outcome.open > 0 || !!n.waitingMs;
 }
 
 /** `YYYY-MM-DD` of a local day number. */
@@ -253,5 +262,6 @@ export function buildBoardFlow(events: readonly FlowEvent[], boardId: string, si
     if (l.fromApproval) approved++;
   }
   const s = spread(leads);
-  return { shipped, ...(s ? { medianLeadMs: s.median } : {}), fromApproval: leads.length > 0 && approved === leads.length };
+  if (!s) return { shipped };
+  return { shipped, medianLeadMs: s.median, leadFrom: approved === leads.length ? 'approval' : approved === 0 ? 'start' : 'mixed' };
 }

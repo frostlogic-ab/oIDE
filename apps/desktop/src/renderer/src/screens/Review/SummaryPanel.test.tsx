@@ -167,6 +167,18 @@ describe('SummaryPanel independent review', () => {
     expect(screen.getByText(/Retries never stop\./).textContent).toContain('<img src=x onerror=alert(1)>');
     expect(container.querySelector('img')).toBeNull();
     expect(await screen.findByText('Changed since this review')).toBeTruthy();
+    expect(screen.getByTestId('review-verdict-cli').textContent).toBe('Reviewed by Claude Code');
+  });
+
+  it('names the CLI that reviewed, and why the builder’s own CLI reviewed when the other one could not', async () => {
+    await setup({ canStart: true });
+    const cross = { ...useAgents.getState().byId['a-webhook']!, reviewVerdict: verdict({ provider: 'antigravity', builderProvider: 'claude' }) };
+    const { unmount } = render(panel(cross));
+    expect((await screen.findByTestId('review-verdict-cli')).textContent).toBe('Reviewed by Antigravity');
+    unmount();
+    const fallback = { ...cross, reviewVerdict: verdict({ provider: 'claude', builderProvider: 'claude', fallbackReason: 'Antigravity is not signed in' }) };
+    render(panel(fallback));
+    expect((await screen.findByTestId('review-verdict-cli')).textContent).toBe('Reviewed by the same CLI (Claude Code): Antigravity is not signed in');
   });
 
   it('shows Pass in green and no "changed" note for an up-to-date review', async () => {

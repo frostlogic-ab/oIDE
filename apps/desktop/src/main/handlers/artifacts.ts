@@ -4,6 +4,7 @@ import { IpcError, type IpcRouter } from '../ipc/router.js';
 import { previewUrlOf } from '../services/artifact-preview.js';
 import type { Services } from '../services/index.js';
 import { wasPicked } from './extensions.js';
+import { boardFlow } from '../services/usage-stats.js';
 
 const OK = { ok: true as const };
 
@@ -65,16 +66,24 @@ export function registerArtifactHandlers(router: IpcRouter, s: Services, ctx: Ma
   // A card that already existed is approved only if it still reads as the screen showed it (`seen`).
   router.register('artifacts.boardApply', async ({ id, ops, seen }) => {
     // Flow (Usage › Flow): an agent the user started from a card (Spawn links it here). The card's
-    // approval is read before the change, which may drop it.
+    // approval is read before the change, which may drop it; only one that still holds counts.
     const links = ops.flatMap((op) => (op.op === 'link_agent' ? [{ cardId: op.cardId, agentId: op.agentId }] : []));
-    const approvals = links.length ? s.store.boardApprovals.records(id) : {};
+    const approvals = links.length ? await a.boardApprovals(id).catch(() => ({}) as Awaited<ReturnType<typeof a.boardApprovals>>) : {};
     const out = await wrap(a.updateBoard(id, ops, { author: 'user' }, { approve: { seen: seen ?? {} } }));
-    for (const l of links) s.agents.noteCardStarted(l.agentId, id, l.cardId, approvals[l.cardId]?.approvedAt);
+    for (const l of links) {
+      const ap = approvals[l.cardId];
+      s.agents.noteCardStarted(l.agentId, id, l.cardId, ap?.state === 'approved' ? ap.at : undefined);
+    }
     return { meta: out.meta, board: out.board, results: out.results, ...(out.approved.length ? { approved: out.approved } : {}) };
   });
   router.register('artifacts.boardApprovals', async ({ id }) => {
     if (metaOf(id).kind !== 'board') throw new IpcError('Only kanban boards have card approvals.', 'invalid_input');
     return { cards: await wrap(a.boardApprovals(id)) };
+  });
+  // The board header's flow line (Usage › Flow numbers for the board's cards). Local only: never sent.
+  router.register('usage.boardFlow', ({ id }) => {
+    if (metaOf(id).kind !== 'board') throw new IpcError('Only kanban boards have a flow line.', 'invalid_input');
+    return boardFlow(s.store, id);
   });
   router.register('artifacts.boardApprove', async ({ id, cardId, seen }) => {
     if (metaOf(id).kind !== 'board') throw new IpcError('Only kanban boards have card approvals.', 'invalid_input');

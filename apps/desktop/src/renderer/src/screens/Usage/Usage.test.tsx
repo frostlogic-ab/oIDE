@@ -169,7 +169,7 @@ describe('UsageScreen', () => {
 
 describe('Flow section', () => {
   const H = 3_600_000;
-  const noFlow = { outcome: { merged: 0, discarded: 0, open: 0 }, shipped: 0, gated: 0, firstPass: 0, rounds: [0, 0, 0, 0], weeks: [], projects: [] };
+  const noFlow = { outcome: { merged: 0, discarded: 0, closed: 0, open: 0 }, shipped: 0, gated: 0, firstPass: 0, rounds: [0, 0, 0, 0], weeks: [], projects: [] };
 
   it('shows the flow numbers as tiles, the fix rounds, and both weekly charts with their tables', async () => {
     install(async (_c, { range }) => stats(range));
@@ -189,7 +189,7 @@ describe('Flow section', () => {
   });
 
   it('leaves out numbers without data: no empty tiles, no charts, no rounds', async () => {
-    install(async (_c, { range }) => ({ ...stats(range), flow: { ...noFlow, outcome: { merged: 0, discarded: 0, open: 2 } } }));
+    install(async (_c, { range }) => ({ ...stats(range), flow: { ...noFlow, outcome: { merged: 0, discarded: 0, closed: 0, open: 2 } } }));
     render(<UsageScreen />);
     const flow = await screen.findByRole('region', { name: 'Flow' });
     expect(within(flow).getAllByRole('term').map((t) => t.textContent)).toEqual(['Outcome']);

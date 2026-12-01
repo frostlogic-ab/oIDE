@@ -158,12 +158,15 @@ export function flowTiles(f: FlowNumbers): Fact[] {
   if (f.gated > 0) out.push({ id: 'yield', label: 'First-pass yield', value: percent(f.firstPass, f.gated), detail: `${f.firstPass} of ${plural(f.gated, 'gated submission')} Verified in round 1` });
   if (f.tokensPerMerge) out.push({ id: 'tokens', label: 'Tokens per merged change', value: formatTokens(f.tokensPerMerge.median), detail: `median of ${plural(f.tokensPerMerge.n, 'merge')}` });
   const o = f.outcome;
-  if (o.merged + o.discarded + o.open > 0) out.push({ id: 'outcome', label: 'Outcome', value: `${o.merged} merged`, detail: `${o.discarded} discarded · ${o.open} still open, of agents started in this range` });
+  if (o.merged + o.discarded + o.closed + o.open > 0) {
+    const closed = o.closed ? ` · ${o.closed} archived` : '';
+    out.push({ id: 'outcome', label: 'Outcome', value: `${o.merged} merged`, detail: `${o.discarded} discarded${closed} · ${o.open} still open, of agents started in this range` });
+  }
   return out;
 }
 
-/** "0 send-backs" … "3 or more": the fix-round rows (all four, so a zero reads as zero). */
-export const ROUND_LABELS = ['Verified first time', '1 send-back', '2 send-backs', '3 or more'];
+/** The fix-round rows, by send-backs (all four, so a zero reads as zero). Row 0 also holds gates handed over or needing a person at once. */
+export const ROUND_LABELS = ['No send-back', '1 send-back', '2 send-backs', '3 or more'];
 
 function weekLabel(start: string): string {
   return `Week of ${fmt(start, { day: 'numeric', month: 'short' })}`;

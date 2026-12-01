@@ -106,6 +106,9 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
    * `flow_events`, never sent. Absent until loaded, and when nothing shipped.
    */
   const [flowLine, setFlowLine] = useState<string | undefined>();
+  /** Bumped when an agent is archived (a merge may have shipped one of the board's cards). */
+  const [flowTick, setFlowTick] = useState(0);
+  useEffect(() => oide.on('agents.archived', () => setFlowTick((n) => n + 1)), []);
   useEffect(() => {
     let live = true;
     oide
@@ -115,7 +118,7 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
     return () => {
       live = false;
     };
-  }, [meta.id, meta.version]);
+  }, [meta.id, meta.version, flowTick]);
   const approve = useCallback(
     async (cardId: string): Promise<boolean> => {
       // What the user is looking at: main refuses if the card changed since.

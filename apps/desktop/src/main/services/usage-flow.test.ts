@@ -43,7 +43,7 @@ describe('flow numbers', () => {
     ]);
     const f = flow(events)!;
     expect(f.shipped).toBe(1);
-    expect(f.outcome).toEqual({ merged: 1, discarded: 0, open: 0 });
+    expect(f.outcome).toEqual({ merged: 1, discarded: 0, closed: 0, open: 0 });
     expect(f.leadMs).toEqual({ median: 6 * H, p90: 6 * H, n: 1, fromApproval: 0 });
     expect(f.workingMs).toEqual({ median: 4 * H, p90: 4 * H, n: 1 });
     expect(f.waitingMs).toEqual({ median: 2 * H, p90: 2 * H, n: 2 });
@@ -66,8 +66,8 @@ describe('flow numbers', () => {
     const f = flow(events)!;
     expect(f.leadMs).toMatchObject({ median: 15 * H, fromApproval: 1 });
     expect(f.workingMs).toMatchObject({ median: 2 * H });
-    expect(buildBoardFlow(events, 'b1', now - 30 * DAY, now)).toEqual({ shipped: 1, medianLeadMs: 15 * H, fromApproval: true });
-    expect(buildBoardFlow(events, 'b2', now - 30 * DAY, now)).toEqual({ shipped: 0, fromApproval: false });
+    expect(buildBoardFlow(events, 'b1', now - 30 * DAY, now)).toEqual({ shipped: 1, medianLeadMs: 15 * H, leadFrom: 'approval' });
+    expect(buildBoardFlow(events, 'b2', now - 30 * DAY, now)).toEqual({ shipped: 0 });
   });
 
   it('first-pass yield and fix rounds follow the gate ends', () => {
@@ -88,7 +88,7 @@ describe('flow numbers', () => {
     expect(f.rounds).toEqual([2, 1, 1, 1]);
     // Waiting starts at the gate's end, not at the submit before it.
     expect(f.waitingMs).toEqual({ median: 2 * H, p90: 2 * H, n: 1 });
-    expect(f.outcome).toEqual({ merged: 0, discarded: 0, open: 4 });
+    expect(f.outcome).toEqual({ merged: 0, discarded: 0, closed: 0, open: 4 });
     expect(f.leadMs).toBeUndefined();
     expect(f.shipped).toBe(0);
     expect(f.projects.map((p) => [p.name, p.gated, p.firstPass])).toEqual([
@@ -108,7 +108,7 @@ describe('flow numbers', () => {
     expect(f.shipped).toBe(10);
     expect(f.leadMs).toMatchObject({ median: 5 * H, p90: 9 * H, n: 10 });
     expect(f.tokensPerMerge).toEqual({ median: 5000, n: 10 });
-    expect(f.outcome).toEqual({ merged: 10, discarded: 1, open: 1 });
+    expect(f.outcome).toEqual({ merged: 10, discarded: 1, closed: 0, open: 1 });
   });
 
   it('a merge in the range counts its start from before the range; an agent started before it is not in the outcome', () => {
@@ -116,7 +116,7 @@ describe('flow numbers', () => {
     const f = flow(events)!;
     expect(f.shipped).toBe(1);
     expect(f.leadMs?.median).toBe(19 * DAY);
-    expect(f.outcome).toEqual({ merged: 0, discarded: 0, open: 0 });
+    expect(f.outcome).toEqual({ merged: 0, discarded: 0, closed: 0, open: 0 });
   });
 
   it('an empty range has no flow at all, and a merge without a start has no lead time', () => {
@@ -129,6 +129,49 @@ describe('flow numbers', () => {
     expect(f.workingMs).toBeUndefined();
     expect(f.waitingMs).toBeUndefined();
     expect(f.tokensPerMerge).toEqual({ median: 900, n: 1 });
+  });
+
+  it('needs-person and round-0 hand-overs count as gated but never as first pass; rounds hold every gate end', () => {
+    const base = now - DAY;
+    const events = [
+      ...trail('a1', 'p1', base, [['started', 0], ['submitted', 1], ['gate_verified', 1.5, 0]]),
+      ...trail('a2', 'p1', base, [['started', 0], ['submitted', 1], ['gate_needs_person', 1.5, 0]]),
+      ...trail('a3', 'p1', base, [['started', 0], ['submitted', 1], ['gate_failed', 1.5, 0]]),
+    ];
+    const f = flow(events)!;
+    expect(f.gated).toBe(3);
+    expect(f.firstPass).toBe(1);
+    expect(f.rounds).toEqual([3, 0, 0, 0]);
+  });
+
+  it('archived without a merge (done, or by hand) is closed, not open', () => {
+    const base = now - DAY;
+    const f = flow([
+      ...trail('a1', 'p1', base, [['started', 0], ['archived', 3]]),
+      ...trail('a2', 'p1', base, [['started', 0], ['submitted', 1], ['archived', 3]]),
+      ...trail('a3', 'p1', base, [['started', 0]]),
+    ])!;
+    expect(f.outcome).toEqual({ merged: 0, discarded: 0, closed: 2, open: 1 });
+    // Archiving ends no wait for a person.
+    expect(f.waitingMs).toBeUndefined();
+  });
+
+  it('unarchived and merged again: the first merge counts', () => {
+    const f = flow(trail('a1', 'p1', now - DAY, [['started', 0], ['submitted', 1], ['merged', 2, 100], ['submitted', 5], ['merged', 6, 300]]))!;
+    expect(f.shipped).toBe(1);
+    expect(f.leadMs?.median).toBe(2 * H);
+    expect(f.workingMs?.median).toBe(1 * H);
+    expect(f.tokensPerMerge?.median).toBe(100);
+  });
+
+  it('the board line says where its lead time runs from when merges differ', () => {
+    const card = { boardId: 'b1', cardId: 'c1' };
+    const events = [
+      ...trail('a1', 'p1', now - DAY, [['card_approved', 0], ['started', 1], ['card_started', 1], ['merged', 4]], card),
+      ...trail('a2', 'p1', now - DAY, [['started', 0], ['card_started', 0], ['merged', 2]], card),
+    ];
+    expect(buildBoardFlow(events, 'b1', now - 30 * DAY, now)).toEqual({ shipped: 2, medianLeadMs: 2 * H, leadFrom: 'mixed' });
+    expect(buildBoardFlow(events.filter((e) => e.agentId === 'a2'), 'b1', now - 30 * DAY, now)).toEqual({ shipped: 1, medianLeadMs: 2 * H, leadFrom: 'start' });
   });
 
   it('a removed project folds into one row', () => {
@@ -188,9 +231,9 @@ describe('usage.stats and usage.boardFlow read flow_events', () => {
     const st = usageStats(s, '7d', at);
     expect(st.flow).toMatchObject({ shipped: 1, leadMs: { median: 10 * H, fromApproval: 1 }, tokensPerMerge: { median: 1234, n: 1 } });
     expect(st.flow!.projects).toEqual([expect.objectContaining({ projectId: p.id, name: 'alpha' })]);
-    expect(boardFlow(s, 'b1', at)).toEqual({ shipped: 1, medianLeadMs: 10 * H, fromApproval: true });
-    expect(boardFlow(s, 'other', at)).toEqual({ shipped: 0, fromApproval: false });
+    expect(boardFlow(s, 'b1', at)).toEqual({ shipped: 1, medianLeadMs: 10 * H, leadFrom: 'approval' });
+    expect(boardFlow(s, 'other', at)).toEqual({ shipped: 0 });
     // A merge 40 days ago is outside the board's 30 days.
-    expect(boardFlow(s, 'b1', at + 40 * DAY)).toEqual({ shipped: 0, fromApproval: false });
+    expect(boardFlow(s, 'b1', at + 40 * DAY)).toEqual({ shipped: 0 });
   });
 });

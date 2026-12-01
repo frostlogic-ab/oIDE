@@ -28,7 +28,7 @@ import { OpenFiles } from './open-files.js';
 import type { Platform } from './platform.js';
 import { HumanPathsService } from './human-paths.js';
 import { ProjectsService } from './projects.js';
-import { ReviewerService } from './reviewer.js';
+import { ReviewerService, reviewerCliProblem } from './reviewer.js';
 import { sendReviewFeedback } from './review-feedback.js';
 import { VerificationService } from './verification.js';
 import type { TerminalService } from './terminals.js';
@@ -568,8 +568,9 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       },
       link: async (c, boardId, cardId, agentId) => {
         const name = agents.supervisor.get(c.agentId)?.title;
-        // Flow: read the card's approval before the board changes (a change can drop it, ADR 0037).
-        const approvedAt = store.boardApprovals.records(boardId)[cardId]?.approvedAt;
+        // Flow: read the card's approval before the board changes (a change can drop it, ADR 0037); only one that still holds counts.
+        const ap = (await artifacts.boardApprovals(boardId).catch(() => ({}) as Awaited<ReturnType<typeof artifacts.boardApprovals>>))[cardId];
+        const approvedAt = ap?.state === 'approved' ? ap.at : undefined;
         await artifacts.updateBoard(boardId, [{ op: 'link_agent', cardId, agentId }], { author: `agent:${c.agentId}`, ...(name ? { authorName: name } : {}) });
         agents.noteCardStarted(agentId, boardId, cardId, approvedAt);
       },
@@ -578,6 +579,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     log: (m, d) => ctx.log.warn(m, d ?? ''),
   });
   late.starter = agentStarter;
+  // Flow (Usage › Flow): retrieval agents fetch an artifact; they are not branch work.
+  agents.flowExcluded = (id) => late.retrieval?.isRetrievalAgent(id) ?? false;
   agents.canStartAgents = (id) => agentStarter.canStart(id);
   const retrieval = new ArtifactRetrievalService({
     artifacts,
@@ -646,6 +649,11 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       return undefined;
     },
     reviewerModel: () => settings.get().agents.verification.reviewerModel,
+    reviewerAgyModel: () => settings.get().agents.verification.reviewerAgyModel,
+    reviewerCli: () => settings.get().agents.verification.reviewerCli,
+    // Cross-vendor review: the CLI must be found, not known to be signed out, and not out of quota (its default
+    // account for Claude Code, where a Claude Code reviewer of an Antigravity builder runs).
+    cliProblem: async (provider) => reviewerCliProblem(provider, provider === 'antigravity' ? await agy.ensure() : await cli.ensure(), accounts.snapshot().find((a) => a.accountId === DEFAULT_ACCOUNT)),
     notify: (level, message, agentId) => ctx.emit('notify', { level, message, ...(agentId ? { agentId } : {}) }),
     track: (name, props) => void ctx.telemetry?.service.track(name, props),
     log: ctx.log,
@@ -703,13 +711,46 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       const s = agents.supervisor.get(id);
       if (s?.prFix) git.noteSummary(s);
     },
+    // Landing (ADR 0038): Settings › Agents › Open pull requests on their own. GitService checks the rest.
+    onVerified: (id) => {
+      const s = agents.supervisor.get(id);
+      if (s) void git.autoOpenPr(s).catch((err: unknown) => ctx.log.warn('landing failed', (err as Error).message));
+    },
     track: (props) => ctx.telemetry?.service.track('verification_gate', props),
     // Flow (Usage › Flow): local only, never in the telemetry event above.
-    onEnded: (id, end) => agents.noteFlow(id, end.outcome === 'failed' ? 'gate_failed' : 'gate_verified', { value: end.rounds }),
+    onEnded: (id, end) => agents.noteFlow(id, end.outcome === 'failed' ? 'gate_failed' : end.outcome === 'needs_person' ? 'gate_needs_person' : 'gate_verified', { value: end.rounds }),
     log: ctx.log,
   });
   agents.verification = verification;
   git.prGate = (id) => verification.prPush(id);
+  // Flow (Usage › Flow): every pull request oIDE creates, by the button or by landing (ADR 0038).
+  git.onPrOpened = (id) => agents.noteFlow(id, 'pr_opened');
+  git.landing = {
+    // The fingerprint it was Verified on, while the worktree still matches it exactly. A fingerprint that
+    // cannot be computed (git failed, timed out) counts as changed: landing fails closed.
+    verified: async (id) => {
+      const s = agents.supervisor.get(id);
+      const v = s?.verification;
+      if (v?.state !== 'verified' || !v.fingerprint || !s?.worktreePath || !existsSync(s.worktreePath)) return undefined;
+      const now = await worktreeFingerprint(s.worktreePath).catch(() => undefined);
+      const after = agents.supervisor.get(id)?.verification;
+      return now !== undefined && now.slice(0, 100) === v.fingerprint && after?.state === 'verified' && after.fingerprint === v.fingerprint ? v.fingerprint : undefined;
+    },
+    needsPerson: async (id) => {
+      const s = agents.supervisor.get(id);
+      return s ? humanPaths.verdictFor(s) : true;
+    },
+    // The board card the agent is linked to (started from it), in its own project: an oIDE comment.
+    commentOnCard: async (a, text) => {
+      for (const m of await artifacts.list({ kind: 'board' })) {
+        if (m.projectId && m.projectId !== a.projectId) continue;
+        const card = (await artifacts.readBoard(m.id).catch(() => undefined))?.board.cards.find((c) => c.agents.includes(a.id));
+        if (!card) continue;
+        await artifacts.updateBoard(m.id, [{ op: 'add_comment', cardId: card.id, text }], { author: 'oide', authorName: 'oIDE' });
+        return;
+      }
+    },
+  };
   const thumbnails = new ArtifactThumbnails({
     artifacts,
     dir: join(ctx.userDataDir, 'artifact-thumbnails'),

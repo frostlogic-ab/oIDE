@@ -19,7 +19,7 @@ let refuse: string | null = null;
 let approvals: Record<string, { at: number; state: 'approved' | 'changed' }>;
 const approveCalls: unknown[] = [];
 /** Main's flow line for the board (`usage.boardFlow`). */
-let boardFlow: { shipped: number; medianLeadMs?: number; fromApproval: boolean };
+let boardFlow: { shipped: number; medianLeadMs?: number; leadFrom?: 'approval' | 'start' | 'mixed' };
 const seenCalls: Array<Record<string, string>> = [];
 
 const meta = () => ArtifactMeta.parse({ id: 'art-b', slug: 'backlog', title: 'Product Backlog', kind: 'board', projectId: 'oide', location: 'repo', version, entry: 'board.json', createdAt: now, updatedAt: now });
@@ -74,7 +74,7 @@ beforeEach(() => {
   approveCalls.length = 0;
   seenCalls.length = 0;
   approvals = {};
-  boardFlow = { shipped: 0, fromApproval: false };
+  boardFlow = { shipped: 0 };
   refuse = null;
   invoke.mockClear();
   useAgents.setState({ byId: {} });
@@ -95,12 +95,12 @@ describe('BoardViewer (ADR 0022)', () => {
   });
 
   it('shows one quiet flow line in the header when cards shipped in the last 30 days, and none otherwise', async () => {
-    boardFlow = { shipped: 14, medianLeadMs: 5 * 3_600_000, fromApproval: true };
+    boardFlow = { shipped: 14, medianLeadMs: 5 * 3_600_000, leadFrom: 'approval' };
     const { unmount } = render(<Harness />);
     expect((await screen.findByTestId('board-flow')).textContent).toBe('Last 30 days: 14 shipped · median 5 h from approval to merge');
     expect(invoke).toHaveBeenCalledWith('usage.boardFlow', { id: 'art-b' });
     unmount();
-    boardFlow = { shipped: 0, fromApproval: false };
+    boardFlow = { shipped: 0 };
     render(<Harness />);
     await waitFor(() => expect(invoke).toHaveBeenCalledWith('usage.boardFlow', { id: 'art-b' }));
     expect(screen.queryByTestId('board-flow')).toBeNull();

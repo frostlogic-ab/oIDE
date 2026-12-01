@@ -31,14 +31,16 @@ export type UsageStatsDay = z.infer<typeof UsageStatsDay>;
  * paths). Shown on the Usage screen's Flow section and the board header; never sent anywhere.
  *
  * - `started`: the agent first ran. `submitted`: each `review-submitted`.
- * - `gate_verified` / `gate_failed`: the verification gate (ADR 0036) ended; `value` is its send-back
- *   rounds (0 = passed the first time). Work that passed but needs a person (ADR 0035) is `gate_verified`.
- * - `feedback_sent`: the user sent review feedback. `pr_opened`: oIDE opened its pull request.
- * - `merged` (`value`: the agent's tokens then) / `discarded`: it left the Wall that way.
+ * - `gate_verified` / `gate_needs_person` / `gate_failed`: the verification gate (ADR 0036) ended Verified,
+ *   passed but touching paths that always need a person (ADR 0035, never Verified), or handed over;
+ *   `value` is its send-back rounds (0 = no send-back).
+ * - `feedback_sent`: the user sent review feedback. `pr_opened`: oIDE created its pull request.
+ * - `merged` (`value`: the agent's tokens then) / `discarded` / `archived` (done, or archived by hand):
+ *   it left the Wall that way.
  * - `card_started`: it was linked to a board card; `card_approved`: when a person approved that card
  *   (ADR 0037), recorded at link time with the approval's own time. Both carry the board and card ids.
  */
-export const FLOW_EVENT_KINDS = ['started', 'submitted', 'gate_verified', 'gate_failed', 'feedback_sent', 'pr_opened', 'merged', 'discarded', 'card_approved', 'card_started'] as const;
+export const FLOW_EVENT_KINDS = ['started', 'submitted', 'gate_verified', 'gate_needs_person', 'gate_failed', 'feedback_sent', 'pr_opened', 'merged', 'discarded', 'archived', 'card_approved', 'card_started'] as const;
 export const FlowEventKind = z.enum(FLOW_EVENT_KINDS);
 export type FlowEventKind = z.infer<typeof FlowEventKind>;
 
@@ -47,8 +49,8 @@ const Spread = z.object({ median: Ms, p90: Ms, n: Count });
 
 /** The flow numbers of one scope (overall, or one project). A spread is absent when the range has no data for it. */
 export const FlowNumbers = z.object({
-  /** Agents (on branch work) started in the range, by where they are now. */
-  outcome: z.object({ merged: Count, discarded: Count, open: Count }),
+  /** Agents (on branch work) started in the range, by where they are now: merged, discarded, archived without a merge (done or by hand), still open. */
+  outcome: z.object({ merged: Count, discarded: Count, closed: Count, open: Count }),
   /** Merges in the range. */
   shipped: Count,
   /** Card approved (or, without a card, agent started) → merged, of the merges in the range. */
@@ -57,7 +59,7 @@ export const FlowNumbers = z.object({
   workingMs: Spread.optional(),
   /** Ready for a person (last submit, or the gate's end) → the person's feedback or merge, of the waits that ended in the range. */
   waitingMs: Spread.optional(),
-  /** Verification gate ends (Verified or handed over) in the range, and those Verified with no send-back. */
+  /** Verification gate ends (Verified, needs a person, or handed over) in the range, and those Verified with no send-back. */
   gated: Count,
   firstPass: Count,
   /** Gate ends by send-back rounds: 0, 1, 2, 3 or more. */
@@ -88,9 +90,9 @@ export type UsageFlow = z.infer<typeof UsageFlow>;
 /** The board header's quiet line: the board's cards merged in the last 30 days. */
 export const BoardFlow = z.object({
   shipped: Count,
-  /** Median lead time of those merges; `fromApproval` when every one of them had a person's approval. */
+  /** Median lead time of those merges, and where it runs from: a person's approval for every one, the agent's start for every one, or some of each. */
   medianLeadMs: Ms.optional(),
-  fromApproval: z.boolean(),
+  leadFrom: z.enum(['approval', 'start', 'mixed']).optional(),
 });
 export type BoardFlow = z.infer<typeof BoardFlow>;
 

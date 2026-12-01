@@ -154,7 +154,11 @@ export class AgentsService {
   checks: ChecksService | undefined;
   /** Agents whose `started` flow event this run has written (or found written). */
   private readonly flowStarted = new Set<string>();
-    /** The verification gate (set by core): checks, review, send back, until Verified (ADR 0036). */
+  /** When this service started: agents spawned before it get their spawn time as `started`. */
+  private readonly bootAt = Date.now();
+  /** Agents left out of the flow besides reviewers and artifact agents (retrieval agents; set by core). */
+  flowExcluded: ((agentId: string) => boolean) | undefined;
+  /** The verification gate (set by core): checks, review, send back, until Verified (ADR 0036). */
   verification: VerificationService | undefined;
   /** Set by core once AgentStarterService exists: may this agent start agents (ADR 0027)? */
   canStartAgents: ((agentId: string) => boolean) | undefined;
@@ -202,6 +206,7 @@ export class AgentsService {
       // survive the 90-day sample retention.
       if (s.archived?.reason === 'merged') this.noteFlow(s.id, 'merged', { at: s.archived.at, value: o.store.usage.totals({ agentId: s.id }).total });
       else if (s.archived?.reason === 'discarded') this.noteFlow(s.id, 'discarded', { at: s.archived.at });
+      else if (s.archived) this.noteFlow(s.id, 'archived', { at: s.archived.at });
       this.checks?.noteArchived(s.id);
       this.verification?.forget(s.id);
       this.lastStatus.delete(s.id);
@@ -575,7 +580,8 @@ export class AgentsService {
     // Flow: the agent first runs (once per agent, across restarts: the store keeps the first).
     if ((s.status === 'starting' || s.status === 'running') && !this.flowStarted.has(s.id) && this.ensureRow(s.id)) {
       this.flowStarted.add(s.id);
-      this.noteFlow(s.id, 'started', {}, { once: true });
+      // An agent from before this build (or before a restart) keeps the time it was spawned.
+      this.noteFlow(s.id, 'started', { at: s.createdAt < this.bootAt ? s.createdAt : Date.now() }, { once: true });
     }
     if (s.worktreePath && s.workIn !== 'artifact-folder' && !o.ctx.roots.list('worktree').some((r) => samePath(r, s.worktreePath!))) {
       const p = o.projects.get(s.projectId);
@@ -611,7 +617,10 @@ export class AgentsService {
     this.updateAttention(prev === undefined ? undefined : s.status);
     if (prev === undefined && s.status !== 'needs-permission' && s.status !== 'error') return;
     // A reviewer's turn ending is the review's business (ADR 0034): only its errors notify.
-    if (this.supervisor.spec(s.id)?.reviewOf !== undefined && s.status !== 'error') return;
+    const reviewerSpec = this.supervisor.spec(s.id);
+    if (reviewerSpec?.reviewOf !== undefined && s.status !== 'error') return;
+    // A cross-vendor reviewer's error hands the review to the builder's own CLI (ReviewerService.fallBack): no toast.
+    if (reviewerSpec?.reviewOf !== undefined && providerOf(reviewerSpec) !== providerOf(this.supervisor.spec(reviewerSpec.reviewOf))) return;
     // With the gate on, "ready for review" fires when the gate ends (notifyGateEnded), not on the submit.
     if (s.status === 'ready-for-review' && gateHolds) return;
     this.notifyFor(s);
@@ -751,11 +760,10 @@ export class AgentsService {
         (input.attempts ?? 1) > 1 ||
         input.artifactId !== undefined ||
         input.startedBy !== undefined ||
-        (input.provider ?? 'claude') !== 'claude' ||
         input.techniques?.length ||
         input.extensions?.length)
     ) {
-      throw new IpcError("A reviewer works read-only in its own worktree of the builder's branch, in a trusted project, on Claude Code.", 'invalid_input');
+      throw new IpcError("A reviewer works read-only in its own worktree of the builder's branch, in a trusted project.", 'invalid_input');
     }
     // `startedBy` is set only by main for `mcp__oide__agents_start` (ADR 0027), never from Spawn.
     if (input.startedBy !== undefined && !opts.byAgent) throw new IpcError('Only oIDE marks an agent as started by another agent.', 'forbidden');
@@ -1044,7 +1052,8 @@ export class AgentsService {
   noteFlow(agentId: string, kind: FlowEventKind, extra: { at?: number; value?: number; boardId?: string; cardId?: string } = {}, opts: { once?: boolean } = {}): void {
     try {
       const spec = this.supervisor.spec(agentId) ?? this.o.store.agents.get(agentId)?.spec;
-      if (!spec || spec.reviewOf !== undefined || spec.artifactId !== undefined || spec.workIn === 'artifact-folder') return;
+      if (!spec || spec.reviewOf !== undefined || spec.artifactId !== undefined || spec.workIn === 'artifact-folder' || spec.workIn === 'project-folder') return;
+      if (this.flowExcluded?.(agentId)) return;
       const value = extra.value === undefined ? undefined : Math.max(0, Math.round(extra.value));
       this.o.store.flow.add(
         {
@@ -1066,12 +1075,13 @@ export class AgentsService {
   /**
    * The agent was started on a board card (Spawn from a card, or an agent's start_agent with a card):
    * `card_started`, and `card_approved` at the time a person approved that card (ADR 0037), when they
-   * did. Autopilot, which spends the approval before it starts the agent, passes `approvedAt` itself.
+   * did. The caller reads the approval before the board changes (a change can drop it) and passes it
+   * only when it still holds; Autopilot, which spends the approval before it starts the agent, passes
+   * the time it spent.
    */
   noteCardStarted(agentId: string, boardId: string, cardId: string, approvedAt?: number): void {
-    const at = approvedAt ?? this.o.store.boardApprovals.records(boardId)[cardId]?.approvedAt;
     this.noteFlow(agentId, 'card_started', { boardId, cardId }, { once: true });
-    if (at !== undefined) this.noteFlow(agentId, 'card_approved', { at, boardId, cardId }, { once: true });
+    if (approvedAt !== undefined) this.noteFlow(agentId, 'card_approved', { at: approvedAt, boardId, cardId }, { once: true });
   }
 
   /**

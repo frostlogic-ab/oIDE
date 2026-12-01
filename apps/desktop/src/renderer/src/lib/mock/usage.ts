@@ -80,7 +80,7 @@ function mockFlow(dates: string[], merged: number, rand: () => number): UsageFlo
   const firstPass = weeks.reduce((n, w) => n + w.firstPass, 0);
   const rest = gated - firstPass;
   const numbers = {
-    outcome: { merged, discarded: Math.round(merged * 0.2), open: 4 },
+    outcome: { merged, discarded: Math.round(merged * 0.2), closed: 2, open: 4 },
     shipped: merged,
     leadMs: { median: 5 * H, p90: 26 * H, n: merged, fromApproval: Math.round(merged * 0.6) },
     workingMs: { median: 1.4 * H, p90: 4 * H, n: merged },

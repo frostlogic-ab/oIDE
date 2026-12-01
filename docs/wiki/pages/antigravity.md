@@ -239,6 +239,7 @@ user's agy settings. This is why Antigravity agents stay in worktrees.
 | Model change on a running agent | yes (live, `session/set_model`; Focus header and artifact panel menus) |
 | submit_for_review, set_title, artifacts and board tools, agents start agents, extension MCP tools | yes (over ACP `mcpServers`) |
 | Artifact agents | yes (Agent CLI picker in the artifact panel) |
+| Reviewer agents (cross-vendor review) | yes: by default an Antigravity agent reviews Claude Code work and Claude Code reviews Antigravity work ([verification](verification.md#cross-vendor-review)); in Plan, reviewer tools and `read_file` allowed, `write_file` / `edit_file` / `run_command` denied without a prompt, in a throwaway worktree because agy edits without asking |
 | Stop / resume / restart restore | yes (`session/cancel`, `session/resume`) |
 | Todos, context ring, slash commands, `/compact` | yes |
 | Work in the project folder | no (see Permissions) |
@@ -256,5 +257,9 @@ These could not be recorded:
   but kept no raw lines; `real-wake.jsonl` joins two real recordings in that order (`record.mjs --assemble-wake`).
 - **Which subagent a woken turn reports**, and whether subagents of a cancelled lead keep running.
 - **`allow_always`.** agy 1.5.20 offered only allow and deny.
+- **An Antigravity reviewer outside Plan.** `real-review.jsonl` (agy 1.5.21) runs in Plan, where agy refused
+  `write_file` itself; a reviewer that falls back to Default (an agy without Plan) has not been recorded, and there agy
+  may write to its throwaway worktree.
+- **A reviewer's `edit_file`** call: denied by name like `write_file`, but agy never tried it in a recording.
 
 Re-record with `node tools/agy-fixtures/record.mjs` when agy changes.
