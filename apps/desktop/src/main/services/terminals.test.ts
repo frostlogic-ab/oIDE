@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { defaultShell, TerminalService, type PtyLike, type PtySpawn } from './terminals';
+import { defaultShell, guardWindowsPtyKill, TerminalService, type PtyLike, type PtySpawn } from './terminals';
 
 function fakePty() {
   let onData: ((d: string) => void) | undefined;
@@ -55,6 +55,27 @@ describe('TerminalService', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('on Windows, replaces the console-process lookup node-pty forks for (runAsNode fuse off)', async () => {
+    const fork = vi.fn(() => {
+      throw new Error('child_process.fork() is not supported when the runAsNode fuse is disabled');
+    });
+    const pty = Object.assign(fakePty(), { _agent: { _getConsoleProcessList: fork } });
+    const svc = new TerminalService({ emit: () => true, spawn: () => pty, platform: 'win32', baseEnv: () => ({}) });
+    await svc.create({ cwd: 'C:/w' });
+    expect(pty._agent._getConsoleProcessList).not.toBe(fork);
+
+    const killTree = vi.fn();
+    guardWindowsPtyKill(pty, killTree);
+    await expect(pty._agent._getConsoleProcessList()).resolves.toEqual([]);
+    expect(killTree).toHaveBeenCalledWith(42);
+    expect(fork).not.toHaveBeenCalled();
+  });
+
+  it('leaves a pty without the Windows agent hook alone', () => {
+    const pty = fakePty();
+    expect(() => guardWindowsPtyKill(pty, vi.fn())).not.toThrow();
   });
 
   it('kill and disposeAll kill every pty', async () => {

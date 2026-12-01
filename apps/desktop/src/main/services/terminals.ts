@@ -1,4 +1,6 @@
+import { spawn as spawnChild } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { join } from 'node:path';
 import type { Emit } from '../ipc/emit.js';
 import { IpcError } from '../ipc/router.js';
 import { SHELL_STRIP_ENV } from '../shell-path.js';
@@ -79,6 +81,35 @@ function defaultEnv(): Record<string, string> {
   return env;
 }
 
+/** Kill a process and its descendants with `taskkill /T /F` (absolute path: SEC-01). Best effort. */
+function taskkillTree(pid: number): void {
+  try {
+    const taskkill = join(process.env.SystemRoot ?? process.env.windir ?? 'C:\\Windows', 'System32', 'taskkill.exe');
+    const tk = spawnChild(taskkill, ['/pid', String(pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
+    tk.on('error', () => undefined);
+  } catch {
+    /* the pty close below still ends the console */
+  }
+}
+
+/**
+ * node-pty's Windows `kill()` lists the processes attached to the pty's console by
+ * `child_process.fork()`-ing a helper script, then kills each pid. The packaged app turns Electron's
+ * `runAsNode` fuse off, and with it `child_process.fork()` throws inside a Promise node-pty never
+ * catches: every terminal kill (closing a tab, quitting) was an unhandled rejection, and the listed
+ * processes were never killed. Replace that lookup on this pty with a process-tree kill of the shell
+ * and an empty list; node-pty then closes the pseudo console as before, which ends anything still
+ * attached to it. Does nothing for a pty without that private hook (other platforms, test fakes).
+ */
+export function guardWindowsPtyKill(pty: PtyLike, killTree: (pid: number) => void = taskkillTree): void {
+  const agent = (pty as { _agent?: { _getConsoleProcessList?: unknown } })._agent;
+  if (!agent || typeof agent._getConsoleProcessList !== 'function') return;
+  agent._getConsoleProcessList = (): Promise<number[]> => {
+    if (pty.pid > 0) killTree(pty.pid);
+    return Promise.resolve([]);
+  };
+}
+
 let ptyModule: Promise<PtySpawn> | null = null;
 async function loadNodePty(): Promise<PtySpawn> {
   ptyModule ??= import('@lydell/node-pty').then((mod) => {
@@ -121,6 +152,7 @@ export class TerminalService {
     } catch (err) {
       throw new IpcError(`Could not start a terminal: ${err instanceof Error ? err.message : String(err)}`, 'unavailable');
     }
+    if (this.platform === 'win32') guardWindowsPtyKill(pty);
     const entry: Entry = { pty, buffer: '', timer: null, disposables: [] };
     let pendingInput = input;
     entry.disposables.push(

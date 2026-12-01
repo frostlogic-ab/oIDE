@@ -100,7 +100,10 @@ returned real path for the actual file operation.
 Every command in the contract has a handler (see "Services and handlers" below);
 `shell.openExternal` (https + allow-list) and `shell.revealPath` (allowed roots only) are the
 Electron-only ones, in `handlers/shell.ts`. `TerminalService` coalesces pty output per ~8 ms into `terminal.data` and emits
-`terminal.exit`; it is also the place for the sign-in terminal (`create({ cwd, command: 'claude' })`),
+`terminal.exit`. On Windows it replaces node-pty's console-process lookup on each pty
+(`guardWindowsPtyKill`): node-pty `child_process.fork()`s a helper for it on kill, which throws in the
+packaged app (the `runAsNode` fuse is off) as an unhandled rejection; instead the shell's process tree
+is killed with `taskkill /T /F` before node-pty closes the pseudo console. It is also the place for the sign-in terminal (`create({ cwd, command: 'claude' })`),
 which the renderer's sign-in dialog (`components/terminal/SignInDialog.tsx`, `useTerminals` group
 `signin`) starts and draws like any other terminal.
 
