@@ -10,3 +10,8 @@ and `settings.intro` on the rail's Settings button on first launch. Telemetry: `
 `how`: dismissed / acted / gone). Pages: [design-system](../pages/design-system.md#teaching-tips),
 [screen-spawn](../pages/screen-spawn.md), [desktop-shell](../pages/desktop-shell.md),
 [telemetry](../pages/telemetry.md).
+
+CI follow-up: on a fresh e2e profile the Settings tip (a non-modal `role="dialog"`) also matched a
+bare `getByRole('dialog')` in `merge-conflicts.spec.ts`. E2E launches now set `OIDE_E2E_TIPS=off`
+(unpackaged builds only; main marks every tip seen before the window opens), and the new
+`e2e/tips.spec.ts` opts back in to cover both tips end to end. See [testing](../pages/testing.md).

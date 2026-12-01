@@ -20,6 +20,7 @@ export const FAKE_CLAUDE = resolve(appDir, '../../tools/fake-claude/bin', proces
 /**
  * Launches the built app (out/main/index.js) with a throwaway userData folder. `env` adds variables,
  * e.g. `OIDE_CLAUDE_PATH` (CLI override) and `OIDE_E2E_TRUST=trust` (answers the trust dialog).
+ * `OIDE_E2E_TIPS: ''` shows the one-time teaching tips (they start as seen otherwise).
  */
 export async function launchApp(extraEnv: Record<string, string> = {}, opts: { userDataPrefix?: string } = {}): Promise<LaunchedApp> {
   const userData = mkdtempSync(join(tmpdir(), opts.userDataPrefix ?? 'oide-e2e-'));
@@ -30,6 +31,8 @@ export async function launchApp(extraEnv: Record<string, string> = {}, opts: { u
   env.OIDE_TELEMETRY = '0';
   // No npm registry lookups from an open package.json (tests never reach the network).
   env.OIDE_NPM_REGISTRY = 'off';
+  // One-time teaching tips start as seen, so they never cover what a test looks for (e2e/tips.spec.ts opts in).
+  env.OIDE_E2E_TIPS = 'off';
   Object.assign(env, extraEnv);
   const app = await electron.launch({
     args: [join(appDir, 'out/main/index.js'), ...(process.platform === 'linux' ? ['--no-sandbox'] : [])],

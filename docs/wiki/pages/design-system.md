@@ -193,5 +193,7 @@ Teach a part of the UI once, the first time it matters, with the desktop rendere
 - One at a time (`stores/tips.ts`): a tip that becomes due while another shows waits its turn.
 - It closes on ×, Got it or Esc (`dismissed`), a click on the anchor (`acted`, opt out with
   `closeOnAnchorClick={false}`), or when `when` turns false or it unmounts (`gone`).
+- E2E launches start with every tip seen (`OIDE_E2E_TIPS=off`, see [testing](testing.md)); add the new
+  tip's case to `apps/desktop/e2e/tips.spec.ts`.
 - Current tips: `spawn.minimized` (the status bar dock tab, [screen-spawn](screen-spawn.md)) and
   `settings.intro` (the rail's Settings button on first launch, [desktop-shell](desktop-shell.md)).
