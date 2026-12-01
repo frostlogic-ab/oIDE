@@ -264,7 +264,7 @@ describe('AutopilotService (ADR 0039)', () => {
     await h.svc.setEnabled('board-1', true);
     expect(h.spawned).toHaveLength(0);
     const st = await h.status();
-    expect(st).toMatchObject({ enabled: true, holding: 'nothing_eligible', eligible: 0, unapproved: 2 });
+    expect(st).toMatchObject({ enabled: true, holding: 'nothing_eligible', eligible: 0, unapproved: 2, blocked: 1, busy: 1, waiting: 4 });
     expect(st.next).toBeUndefined();
 
     // The blocker reaches a done column: the blocked card starts.

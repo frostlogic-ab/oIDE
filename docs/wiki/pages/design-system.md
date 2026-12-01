@@ -172,7 +172,7 @@ colours come from `agentStatusMeta(status)` / `subagentStatusMeta(status)` (`lab
 | `ContextMenu` | right-click menus (Files tree) | `role="menu"` at a viewport point in `document.body`, kept inside the window; entries are `MenuItem`s or `{ id, separator: true }`; first item focused, arrow keys / Home / End, Enter picks, Esc / Tab close and refocus the opener; closes on a click outside, scroll, resize or window blur; the item under the pointer or keyboard focus gets `bg-selected` |
 | `Tooltip` | `.tip` bubbles | light bubble, hover and keyboard focus, sets `aria-describedby`; `portal` renders it fixed in `document.body` for triggers inside scroll boxes |
 | `TeachingTip` | one-time tips (coach marks) | dark card with an accent border and an arrow pointing at `anchorRef`; `placement` top / bottom / left / right, kept inside the window (the arrow still points at the anchor); title, body, × and "Got it"; Esc closes while focus is inside; non-modal (`role="dialog"`, `aria-modal="false"`), never takes focus; follows its anchor on resize, scroll and layout shifts; `z-40`, under modal dialogs. Presentational: use the app's `OnceTip` to show it once |
-| `EmptyState`, `Spinner` | empty lists, loading | |
+| `EmptyState`, `Spinner` | empty lists, loading | `EmptyState size="compact"`: a left-aligned card block for side panels (Review); empty and disabled states say why in one sentence and offer the one action that fixes it. A disabled control that has a reason uses `aria-disabled` (stays focusable) inside a `Tooltip`. |
 
 The app frame (header, rail, status bar, command bar, toasts) lives in the desktop renderer, not in
 the kit; see [desktop-shell](desktop-shell.md).

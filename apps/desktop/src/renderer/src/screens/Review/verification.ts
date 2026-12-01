@@ -2,7 +2,7 @@
  * The verification gate (ADR 0036, wiki verification.md): words for `AgentSummary.verification`,
  * shared by the Wall tile (badge, steps line) and Review › Verification. Pure: no React, no stores.
  */
-import type { AgentVerification } from '@oide/protocol';
+import type { AgentSummary, AgentVerification } from '@oide/protocol';
 import type { BadgeTone } from '@oide/ui';
 
 /** "Round 2 of 3" (send-backs so far, of the bound); "First pass" before anything was sent back. */
@@ -67,4 +67,32 @@ export function verificationSteps(v: Pick<AgentVerification, 'checks' | 'reviewe
     { name: 'Checks', ...CHECKS_STEP[v.checks] },
     { name: 'Review', ...REVIEWER_STEP[v.reviewer] },
   ];
+}
+
+/** Why the verification gate does not check this agent's work, and what fixes it (none for the kind of agent). */
+export interface GateNotApplying {
+  reason: string;
+  fix?: 'trust' | 'settings';
+}
+
+/**
+ * Why the gate does not apply to this agent (main: VerificationService.applies), for Review ›
+ * Verification before anything ran. Undefined when it applies (it runs on the next submit), and for a
+ * reviewer agent (it is the check). `project` undefined: not known yet (no claim about trust).
+ */
+export function gateNotApplying(
+  agent: Pick<AgentSummary, 'artifactId' | 'workIn' | 'branch' | 'worktreePath' | 'reviewOf'>,
+  project: { trusted: boolean } | undefined,
+  steps: { checks: boolean; reviewer: boolean } | undefined,
+): GateNotApplying | undefined {
+  if (agent.reviewOf !== undefined) return undefined;
+  if (agent.artifactId !== undefined || agent.workIn === 'artifact-folder')
+    return { reason: 'oIDE verifies the work of branch agents only; this agent edits an artifact, so nothing is checked before review.' };
+  if (agent.workIn ? agent.workIn === 'project-folder' : !agent.branch && Boolean(agent.worktreePath))
+    return { reason: 'oIDE verifies the work of branch agents only; this agent works in the project folder, so nothing is checked before review.' };
+  // No branch or worktree yet (still starting): nothing to say until it has one.
+  if (!agent.branch || !agent.worktreePath) return undefined;
+  if (project && !project.trusted) return { reason: 'Verification runs only in trusted projects: trust this project and oIDE checks the work before review.', fix: 'trust' };
+  if (steps && !steps.checks && !steps.reviewer) return { reason: 'Verification is off: switch on the checks or the reviewer and oIDE checks the work before review.', fix: 'settings' };
+  return undefined;
 }

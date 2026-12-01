@@ -147,8 +147,9 @@ The summary panel block under "Checks the agent ran" (the agent's claim) shows w
   after the run (`checks.changed`; [git-worktrees](git-worktrees.md#worktree-fingerprint)).
 - The accept banner "This project's checks changed" lists the commands with **Accept**
   (`checks.accept`); nothing runs until it is accepted. Untrusted project: a line says checks need a
-  trusted project, linking to Settings. No checks declared: a line linking to Settings › Projects ›
-  Checks.
+  trusted project, linking to Settings. No checks declared (trusted project): a compact `EmptyState`
+  "Declare your check commands and oIDE runs them on every submit." with **Declare checks…**
+  (Settings › Projects, where each project's checks are declared).
 - The Wall tile's review line reads "oIDE checks: 3 of 3 passed", "1 of 3 failed" or "running…"
   ([screen-wall](screen-wall.md)).
 - A run starts on its own when the agent submits (Settings › Agents switch, on by default). It is the
@@ -255,8 +256,13 @@ the same verdict block shows it, with the trigger `gate`.
 
 [ADR 0036](../../adr/0036-verification-gate.md), [verification](verification.md#the-verification-gate). The
 summary panel has a "Verification" block above the checks, read from `AgentSummary.verification`. It
-appears once the gate has run for this agent and is absent when the gate does not apply (untrusted
-project, project-folder agent, artifact agent, both switches off):
+appears once the gate has run for this agent. Before that, when the gate does not apply
+(`gateNotApplying`, mirroring main's `VerificationService.applies`), the block says why in a compact
+`EmptyState` "Not verified by oIDE" instead of hiding: an artifact agent or a project-folder agent
+("oIDE verifies the work of branch agents only; …", no action), an untrusted project (**Trust this
+project…**, Settings › Projects), or both switches off (**Open Verify work before review…**, Settings ›
+Agents). It stays absent for a reviewer agent, an agent without a worktree yet, and a branch agent the
+gate will check on its next submit:
 
 - The steps and their outcomes: Checks (running, passed, failed, skipped with the reason) and Review
   (off, running, pass, fail, no verdict, skipped), with the round ("Round 2 of 3").

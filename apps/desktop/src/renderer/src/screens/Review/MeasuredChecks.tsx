@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { AgentSummary, ChecksRun, ChecksRunCheck } from '@oide/protocol';
-import { Button, Icon, Spinner } from '@oide/ui';
+import { Button, EmptyState, Icon, Spinner } from '@oide/ui';
 import { invokeOr, ipcErrorMessage, oide } from '../../lib/bridge';
 import { navigate } from '../../stores/router';
 import { toast } from '../../stores/ui';
@@ -85,12 +85,17 @@ export function MeasuredChecks({ agent }: { agent: AgentSummary }) {
         </span>
       )}
       {info?.trusted && declared === 0 && !run && (
-        <span className={NOTE}>
-          No checks declared for this project.{' '}
-          <button type="button" className={LINK} onClick={() => navigate('settings', { section: 'projects' })}>
-            Add checks in Settings › Projects
-          </button>
-        </span>
+        <EmptyState
+          size="compact"
+          icon="check"
+          title="No checks declared"
+          description="Declare your check commands and oIDE runs them on every submit."
+          action={
+            <Button size={28} variant="secondary" onClick={() => navigate('settings', { section: 'projects' })}>
+              Declare checks…
+            </Button>
+          }
+        />
       )}
       {info && info.errors.length > 0 && (
         <ul className="list-none m-0 p-0 flex flex-col gap-0.5 text-[12px] text-warn">
