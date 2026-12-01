@@ -133,6 +133,26 @@ describe('BoardViewer (ADR 0022)', () => {
     expect(params.goal).toContain('Users are logged out.');
   });
 
+  it('Add acceptance criteria inserts the heading and an empty item once, with the cursor on the item', async () => {
+    render(<Harness />);
+    fireEvent.click(screen.getByRole('button', { name: 'Fix login' }));
+    const panel = screen.getByRole('complementary', { name: 'Card' });
+    fireEvent.click(within(panel).getByRole('button', { name: 'Add acceptance criteria' }));
+    const box = within(panel).getByRole('textbox', { name: 'Description (Markdown)' }) as HTMLTextAreaElement;
+    expect(box.value).toBe('Users are logged out.\n\n## Acceptance criteria\n\n- [ ] ');
+    await waitFor(() => expect(box.selectionStart).toBe(box.value.length));
+    expect(document.activeElement).toBe(box);
+    // The heading is there: the button goes, so pressing it again can add nothing.
+    expect(within(panel).queryByRole('button', { name: 'Add acceptance criteria' })).toBeNull();
+    fireEvent.change(box, { target: { value: `${box.value}Reload keeps the session` } });
+    fireEvent.click(within(panel).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(calls.at(-1)).toEqual([{ op: 'update_card', cardId: board.cards[0]!.id, body: 'Users are logged out.\n\n## Acceptance criteria\n\n- [ ] Reload keeps the session' }]));
+    await waitFor(() => expect(within(panel).queryByRole('textbox', { name: 'Description (Markdown)' })).toBeNull());
+    expect(within(panel).queryByRole('button', { name: 'Add acceptance criteria' })).toBeNull();
+    // A new card's description stays empty: no template is forced.
+    expect(board.cards[1]!.body).toBe('');
+  });
+
   it('switching cards with a comment typed asks before dropping it', async () => {
     render(<Harness />);
     fireEvent.click(screen.getByRole('button', { name: 'Fix login' }));

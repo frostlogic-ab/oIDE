@@ -4,7 +4,7 @@
  * is a board operation, saved at once (text fields when they lose focus or on Enter).
  */
 import { useEffect, useId, useRef, useState } from 'react';
-import type { AgentSummary, ArtifactMeta, BoardCard, BoardOp, BoardOpResult, BoardProperty, BoardValueInput, KanbanBoard } from '@oide/protocol';
+import { hasAcceptanceCriteriaHeading, type AgentSummary, type ArtifactMeta, type BoardCard, type BoardOp, type BoardOpResult, type BoardProperty, type BoardValueInput, type KanbanBoard } from '@oide/protocol';
 import { agentStatusMeta, Button, Checkbox, Dialog, Icon, IconButton, Select, StatusDot, cn } from '@oide/ui';
 import { ResizableAside } from '../../../components/ResizableAside';
 import { PANELS } from '../../../lib/panels';
@@ -12,7 +12,7 @@ import { isImeComposing } from '../../../lib/ime';
 import { useRouter } from '../../../stores/router';
 import { MarkdownView } from '../Preview';
 import { relativeTime } from '../model';
-import { chipStyle, goalForCard } from './boardModel';
+import { chipStyle, goalForCard, withAcceptanceCriteria } from './boardModel';
 
 export interface CardPanelProps {
   meta: ArtifactMeta;
@@ -350,6 +350,26 @@ function DescriptionField({ body, onSave, onDirty }: { body: string; onSave: (bo
     setDraft(body);
     setEditing(true);
   };
+  const textarea = useRef<HTMLTextAreaElement>(null);
+  /** Where to put the cursor once the text box shows the new draft (after "Add acceptance criteria"). */
+  const [cursor, setCursor] = useState<number | null>(null);
+  useEffect(() => {
+    const el = textarea.current;
+    if (cursor === null || !el) return;
+    el.focus();
+    el.setSelectionRange(cursor, cursor);
+    el.scrollTop = el.scrollHeight;
+    setCursor(null);
+  }, [cursor, draft, editing]);
+  const current = editing ? draft : body;
+  /** Appends the heading and one empty item (once: the button goes when the text has the heading). */
+  const addCriteria = () => {
+    const next = withAcceptanceCriteria(current);
+    if (!editing) startedFrom.current = body;
+    setDraft(next.body);
+    setEditing(true);
+    setCursor(next.cursor);
+  };
   const save = async () => {
     setBusy(true);
     const res = draft === body ? [] : await onSave(draft);
@@ -375,6 +395,7 @@ function DescriptionField({ body, onSave, onDirty }: { body: string; onSave: (bo
             </p>
           )}
           <textarea
+            ref={textarea}
             aria-label="Description (Markdown)"
             autoFocus
             value={draft}
@@ -407,6 +428,13 @@ function DescriptionField({ body, onSave, onDirty }: { body: string; onSave: (bo
         <button type="button" onClick={edit} className="text-left text-[12.5px] text-ink-3 rounded-md border border-dashed border-line-3 px-3 py-2.5 hover:text-ink-2">
           Add a description: the spec an agent builds from (Markdown).
         </button>
+      )}
+      {!hasAcceptanceCriteriaHeading(current) && (
+        <div>
+          <Button size={28} variant="ghost" icon="plus" onClick={addCriteria} title="Adds an Acceptance criteria list: the reviewer answers each item">
+            Add acceptance criteria
+          </Button>
+        </div>
       )}
     </section>
   );

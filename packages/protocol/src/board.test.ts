@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
+  ACCEPTANCE_CRITERIA_LIMITS,
+  acceptanceCriteria,
+  hasAcceptanceCriteriaHeading,
   applyBoardOps,
   boardForAgent,
   boardOpsArea,
@@ -301,5 +304,61 @@ describe('kanban boards: for agents, history and telemetry', () => {
     expect(boardOpsArea([{ op: 'add_option', property: 'p', name: 'x' }])).toBe('properties');
     expect(boardOpsArea([{ op: 'link_agent', cardId: 'c1', agentId: 'a1' }])).toBe('agent_link');
     expect(boardOpsArea([{ op: 'add_column', name: 'x' }, { op: 'move_card', cardId: 'c1', column: 'x' }])).toBe('mixed');
+  });
+});
+
+describe('acceptanceCriteria', () => {
+  it('returns the items of - [ ], - [x] and plain - lists under the heading, and nothing else', () => {
+    const md = [
+      '# Title',
+      'Intro text.',
+      '- not a criterion',
+      '## Acceptance criteria',
+      '',
+      '- [ ] First thing works',
+      '- [x] Second thing works',
+      '- Third thing works',
+      '',
+      '## Tests',
+      '- not a criterion either',
+    ].join('\n');
+    expect(acceptanceCriteria(md)).toEqual(['First thing works', 'Second thing works', 'Third thing works']);
+  });
+
+  it('matches any heading level and any case, and stops at the end of the text', () => {
+    expect(acceptanceCriteria('#### ACCEPTANCE CRITERIA\n* [X] One\n+ Two\n1. Three')).toEqual(['One', 'Two', 'Three']);
+    expect(acceptanceCriteria('## Acceptance criteria:\n- One')).toEqual(['One']);
+  });
+
+  it('ignores a heading and items inside a code fence', () => {
+    const fenced = '```md\n## Acceptance criteria\n- [ ] fenced\n```\n- outside';
+    expect(acceptanceCriteria(fenced)).toEqual([]);
+    expect(hasAcceptanceCriteriaHeading(fenced)).toBe(false);
+    const inside = '## Acceptance criteria\n- real\n~~~\n- fenced item\n~~~\n- also real';
+    expect(acceptanceCriteria(inside)).toEqual(['real', 'also real']);
+  });
+
+  it('joins continuation lines, skips empty items and paragraphs', () => {
+    const md = '## Acceptance criteria\n\nSome words first.\n- [ ] Long criterion\n  that wraps\n  - with a detail\n- [ ]\n-\n- Last';
+    expect(acceptanceCriteria(md)).toEqual(['Long criterion that wraps with a detail', 'Last']);
+  });
+
+  it('returns nothing without the heading, and takes the first heading only', () => {
+    expect(acceptanceCriteria('- [ ] a\n- [ ] b')).toEqual([]);
+    expect(acceptanceCriteria('## Acceptance criteria\n- a\n## Acceptance criteria\n- b')).toEqual(['a']);
+    expect(acceptanceCriteria('## Acceptance criteria and more\n- a')).toEqual([]);
+  });
+
+  it('caps the list at 30 items of 500 characters', () => {
+    const md = `## Acceptance criteria\n${Array.from({ length: 40 }, (_, i) => `- item ${i} ${'x'.repeat(600)}`).join('\n')}`;
+    const items = acceptanceCriteria(md);
+    expect(items).toHaveLength(ACCEPTANCE_CRITERIA_LIMITS.items);
+    expect(items.every((s) => s.length <= ACCEPTANCE_CRITERIA_LIMITS.item)).toBe(true);
+    expect(items[0]!.endsWith('…')).toBe(true);
+  });
+
+  it('knows an empty heading is a heading', () => {
+    expect(hasAcceptanceCriteriaHeading('Body\n\n## Acceptance criteria\n\n- [ ] ')).toBe(true);
+    expect(hasAcceptanceCriteriaHeading('Body')).toBe(false);
   });
 });

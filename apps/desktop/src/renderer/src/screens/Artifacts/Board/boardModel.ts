@@ -2,7 +2,7 @@
  * Pure helpers for kanban boards (artifact kind `board`, ADR 0022): colours on the dark UI, the chips a
  * card shows, search, and the goal an agent started from a card gets. No React, no bridge.
  */
-import { applyBoardOps, displayValue, type BoardCard, type BoardPropertyType, type BoardColor, type BoardColumn, type BoardProperty, type KanbanBoard } from '@oide/protocol';
+import { acceptanceCriteria, applyBoardOps, displayValue, hasAcceptanceCriteriaHeading, type BoardCard, type BoardPropertyType, type BoardColor, type BoardColumn, type BoardProperty, type KanbanBoard } from '@oide/protocol';
 
 /**
  * Base hues on the oIDE palette: gray, yellow, green, blue, purple and red are design tokens (ink-3,
@@ -120,8 +120,24 @@ function columnLike(columns: readonly BoardColumn[], re: RegExp): BoardColumn | 
 const MAX_GOAL = 60_000;
 
 /**
+ * "Add acceptance criteria": `body` with an `## Acceptance criteria` heading and one empty item
+ * appended, and where the cursor goes (the end of that item). A body that already has the heading
+ * comes back unchanged, with the cursor at its end.
+ */
+export function withAcceptanceCriteria(body: string): { body: string; cursor: number } {
+  if (hasAcceptanceCriteriaHeading(body)) return { body, cursor: body.length };
+  const before = body.trimEnd();
+  const next = `${before}${before ? '\n\n' : ''}## Acceptance criteria\n\n- [ ] `;
+  return { body: next, cursor: next.length };
+}
+
+/** The line a goal gets after the ticket when the card has acceptance criteria. */
+export const CRITERIA_LINE = 'The acceptance criteria above are how this work will be judged.';
+
+/**
  * The goal of an agent started from a card ("Start an agent"): the ticket (title, properties, body,
- * the latest comments) and how to keep the card up to date with the board tools.
+ * the latest comments), a line saying the acceptance criteria are how the work will be judged (when
+ * the card has some) and how to keep the card up to date with the board tools.
  */
 export function goalForCard(board: KanbanBoard, card: BoardCard, ids: { boardId: string; boardTitle: string }): string {
   const props = board.properties
@@ -143,8 +159,10 @@ export function goalForCard(board: KanbanBoard, card: BoardCard, ids: { boardId:
     doing ? `When you start, move the card to "${doing.name}" with oIDE's board_update tool (op move_card).` : "When you start, move the card to the column that means work is in progress with oIDE's board_update tool (op move_card), if there is one.",
     `When you finish, add a comment on the card (op add_comment) with what you did${review ? `, and move it to "${review.name}" when you submit for review` : ''}.`,
   ];
-  const text = `${ticket}\n\n---\n${steps.join('\n')}`;
-  return text.length > MAX_GOAL ? `${ticket.slice(0, MAX_GOAL - 2000)}\n\n[…the card is longer: read it with board_read]\n\n---\n${steps.join('\n')}` : text;
+  // The card's acceptance criteria (kanban-boards.md › Acceptance criteria) are what the reviewer will judge.
+  const judged = acceptanceCriteria(card.body).length ? `\n\n${CRITERIA_LINE}` : '';
+  const text = `${ticket}${judged}\n\n---\n${steps.join('\n')}`;
+  return text.length > MAX_GOAL ? `${ticket.slice(0, MAX_GOAL - 2000)}\n\n[…the card is longer: read it with board_read]${judged}\n\n---\n${steps.join('\n')}` : text;
 }
 
 /**

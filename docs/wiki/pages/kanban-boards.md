@@ -90,6 +90,25 @@ of the column (0 = top; past the end = bottom). `describeBoardOps` writes the ve
   the card is on its own board, starts an ordinary worktree agent of the project and links it to the
   card (author `agent:<id>`). Rules: [agent-supervisor](agent-supervisor.md#agents-started-by-agents).
 
+## Acceptance criteria
+
+A light convention, never forced (a new card's description stays empty): a heading
+`Acceptance criteria` (any level, any case, an optional trailing colon) in a card's description or a
+goal, followed by a list (`- [ ]`, `- [x]`, plain `-`, `*`, `+` or `1.` items).
+`acceptanceCriteria(markdown)` (`packages/protocol/src/board.ts`) returns the items of the first such
+heading up to the next heading: checkbox stripped, indented continuation lines and nested items joined
+to their item, empty items and paragraphs skipped, at most 30 items of at most 500 characters. Text in
+code fences (``` or ~~~) is never read, so a heading inside an example is not the card's criteria;
+`hasAcceptanceCriteriaHeading` says whether the heading is there at all (even with no item yet).
+
+- **Card panel**: **Add acceptance criteria** under the description while it has no such heading
+  (`withAcceptanceCriteria` in `boardModel.ts`): appends the heading and one empty item and puts the
+  cursor there. Pressing it again adds nothing (the button goes once the heading is there).
+- **Builder**: when the card has criteria, `goalForCard` adds one line after the ticket: "The
+  acceptance criteria above are how this work will be judged." An empty heading adds nothing.
+- **Reviewer**: the reviewer agent answers criterion by criterion (card "Acceptance criteria: from the
+  card to the reviewer's verdict"; that part lands with the reviewer agent).
+
 ## UI
 
 [screen-artifacts.md](screen-artifacts.md) › Boards. Code: `apps/desktop/src/renderer/src/screens/Artifacts/Board/`.

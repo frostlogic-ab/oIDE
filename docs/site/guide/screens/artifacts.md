@@ -114,6 +114,23 @@ Every version is a complete snapshot of all the files. Click an older version to
   the version preview show the entry file.
 - **Back to latest** leaves the old version.
 
+## Acceptance criteria on board cards
+
+A board card's description is free Markdown. To say how the work will be judged, add a heading
+**Acceptance criteria** followed by a list:
+
+```md
+## Acceptance criteria
+
+- [ ] Reloading the page keeps you signed in.
+- [ ] Signing out clears the session on every tab.
+```
+
+**Add acceptance criteria**, under the description in the card panel, appends that heading and an
+empty item for you. An agent started from the card is told the criteria are how its work will be
+judged. Only the list directly under the heading counts, up to the next heading; examples inside
+code blocks are ignored. Nothing is required: a card without criteria works as before.
+
 ## How agents use them
 
 Every agent gets oIDE's own MCP server, with the tools `artifacts_list`, `artifacts_read`,
