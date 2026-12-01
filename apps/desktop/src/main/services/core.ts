@@ -588,9 +588,10 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   late.starter = agentStarter;
   agents.canStartAgents = (id) => agentStarter.canStart(id);
   agents.capturePages = () => capture.available;
-  // At most EVIDENCE_LIMITS.perTurn captures per agent turn: the count starts again when a turn ends.
+  // At most EVIDENCE_LIMITS.perTurn captures per agent turn: the count starts again when a turn ends
+  // (its result), a new one starts (a message to it), or its process ends (Stop, Pause, a crash).
   agents.supervisor.on('event', (e) => {
-    if (e.type === 'result' && !e.parentToolUseId) capture.endTurn(e.agentId);
+    if ((e.type === 'result' && !e.parentToolUseId) || e.type === 'user-text' || e.type === 'exit') capture.endTurn(e.agentId);
   });
   agents.supervisor.on('removed', (id) => capture.forget(id));
   agents.supervisor.on('archived', (s) => capture.forget(s.id));

@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { EVIDENCE_LIMITS, EvidenceId, loopbackPageUrl, type ImageAttachment, type ReviewEvidence } from '@oide/protocol';
 import { matchesImageExt } from './image-files.js';
@@ -45,6 +45,9 @@ export interface PageCaptureOptions {
 }
 
 const AGENT_ID = /^[A-Za-z0-9._-]{1,128}$/;
+/** Screenshots kept per agent; the oldest go first (a review names at most 10, usually the latest). */
+export const MAX_KEPT_PER_AGENT = 100;
+const STORED_PNG = /^ev-[a-f0-9]{24}\.png$/;
 const PNG_HEADER = 24;
 
 /** Width and height from a PNG's IHDR chunk (bytes 16-23), or undefined when it is not one. */
@@ -145,6 +148,7 @@ export class PageCaptureService {
       this.track('error');
       throw new Error('oIDE could not store the capture.', { cause: err });
     }
+    await this.prune(dir);
     this.track('ok');
     return { id, png: out.png, width: size.width, height: size.height, caption };
   }
@@ -200,6 +204,18 @@ export class PageCaptureService {
       out.push({ evidence: e, image: { kind: 'image', mediaType: 'image/png', dataBase64: shot.png.toString('base64'), name: `screenshot-${out.length + 1}.png` } });
     }
     return out;
+  }
+
+  /** Keep the newest MAX_KEPT_PER_AGENT captures of an agent, so a long-lived agent cannot fill the disk. */
+  private async prune(dir: string): Promise<void> {
+    const pngs = (await readdir(dir).catch(() => [] as string[])).filter((n) => STORED_PNG.test(n));
+    if (pngs.length <= MAX_KEPT_PER_AGENT) return;
+    const aged = await Promise.all(pngs.map(async (n) => ({ n, t: (await stat(join(dir, n)).catch(() => undefined))?.mtimeMs ?? 0 })));
+    aged.sort((a, b) => a.t - b.t);
+    for (const { n } of aged.slice(0, pngs.length - MAX_KEPT_PER_AGENT)) {
+      await rm(join(dir, n), { force: true }).catch(() => undefined);
+      await rm(join(dir, n.replace(/png$/, 'json')), { force: true }).catch(() => undefined);
+    }
   }
 
   private dirOf(agentId: string): string {

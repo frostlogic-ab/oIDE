@@ -25,6 +25,7 @@ vi.mock('electron', () => {
     s.on = (ev: string, fn: Handler) => void ((s.events as Record<string, Handler>)[ev] = fn);
     s.webRequest = {
       onBeforeRequest: (fn: Handler) => void ((s.handlers as Record<string, Handler>).beforeRequest = fn),
+      onBeforeSendHeaders: (fn: Handler) => void ((s.handlers as Record<string, Handler>).beforeSendHeaders = fn),
       onHeadersReceived: (fn: Handler) => void ((s.handlers as Record<string, Handler>).headers = fn),
     };
     s.setProxy = async (cfg: unknown) => void (s.proxy = cfg);
@@ -106,6 +107,8 @@ describe('capture window hardening (ADR 0037)', () => {
     const wp = w.opts.webPreferences;
     expect(wp).toMatchObject({ offscreen: true, contextIsolation: true, sandbox: true, nodeIntegration: false, nodeIntegrationInWorker: false, nodeIntegrationInSubFrames: false, webSecurity: true, allowRunningInsecureContent: false, webviewTag: false, devTools: false });
     expect(wp.preload).toBeUndefined();
+    // No alert / confirm / prompt box, whatever the page's CSP.
+    expect(wp.disableDialogs).toBe(true);
     expect(w.url).toBe('http://localhost:3000/settings');
     fire(w, 'did-fail-load', {}, -102, 'refused', 'http://localhost:3000/settings', true);
     await expect(p).resolves.toMatchObject({ ok: false, reason: 'error', message: expect.stringMatching(/Nothing answered/) });
@@ -169,6 +172,14 @@ describe('capture window hardening (ADR 0037)', () => {
     (ses.handlers as Record<string, Handler>).headers!({ resourceType: 'mainFrame', responseHeaders: { 'content-security-policy': ["default-src 'self'"] } }, (r: typeof out) => void (out = r));
     expect(out!.responseHeaders['content-security-policy']).toEqual(["default-src 'self'", CAPTURE_SANDBOX_CSP]);
     expect(CAPTURE_SANDBOX_CSP).toBe('sandbox allow-scripts allow-same-origin');
+    // A service worker could build documents that never pass through webRequest (no CSP sandbox): its script is refused.
+    const send = (requestHeaders: Record<string, string>) => {
+      let r: { cancel?: boolean } | undefined;
+      (ses.handlers as Record<string, Handler>).beforeSendHeaders!({ url: 'http://localhost:3000/sw.js', requestHeaders }, (x: typeof r) => void (r = x));
+      return r;
+    };
+    expect(send({ 'Service-Worker': 'script' })).toEqual({ cancel: true });
+    expect(send({ Accept: 'text/html' })).toEqual({ requestHeaders: { Accept: 'text/html' } });
     fire(w, 'did-fail-load', {}, -2, 'x', '', true);
     await p;
   });

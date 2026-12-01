@@ -23,10 +23,12 @@ export function EvidenceBlock({ agent }: { agent: AgentSummary }) {
   const evidence = agent.review?.evidence ?? [];
   const [shots, setShots] = useState<Record<string, Shot>>({});
   const [open, setOpen] = useState<number | null>(null);
-  const key = evidence.map((e) => e.id).join(',');
+  // Ids and captions: a resubmission with new screenshots or new captions starts over.
+  const key = JSON.stringify(evidence.map((e) => [e.id, e.caption]));
 
   useEffect(() => {
-    if (!key) return;
+    setOpen(null);
+    if (!evidence.length) return;
     let live = true;
     setShots(Object.fromEntries(evidence.map((e) => [e.id, { state: 'loading' } as Shot])));
     for (const [i, e] of evidence.entries()) {

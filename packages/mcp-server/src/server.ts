@@ -452,6 +452,12 @@ const TOOLS = {
   },
 } as const;
 
+/** `submit_for_review` where oIDE cannot capture pages (web mode, ADR 0037): no `evidence` property. */
+const SUBMIT_WITHOUT_EVIDENCE = (() => {
+  const { evidence: _evidence, ...properties } = TOOLS.submit_for_review.inputSchema.properties;
+  return { ...TOOLS.submit_for_review, inputSchema: { ...TOOLS.submit_for_review.inputSchema, properties } };
+})();
+
 /** oIDE tools a reviewer agent may call (ADR 0034): nothing that writes, submits or starts anything. */
 const REVIEWER_TOOLS: ReadonlySet<string> = new Set(['permission_prompt', 'review_diff', 'submit_verdict']);
 const NOT_FOR_REVIEWERS = 'This tool is not available to a reviewer agent. Review with Read, Grep, Glob and review_diff, then call submit_verdict once and end your turn.';
@@ -850,7 +856,8 @@ export class OideMcpServer {
         ? [TOOLS.permission_prompt, TOOLS.review_diff, TOOLS.submit_verdict]
         : [
             TOOLS.permission_prompt,
-            TOOLS.submit_for_review,
+            // Without capture_page (web mode) the schema does not offer evidence either.
+            this.opts.capture ? TOOLS.submit_for_review : SUBMIT_WITHOUT_EVIDENCE,
             TOOLS.set_title,
             ...(backend ? [TOOLS.artifacts_list, TOOLS.artifacts_read, TOOLS.artifacts_write, TOOLS.artifacts_create] : []),
             ...(backend?.readBoard && backend.updateBoard ? [TOOLS.board_read, TOOLS.board_update] : []),

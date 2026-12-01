@@ -17,6 +17,8 @@ import type { CaptureOutcome, CaptureRequest } from './page-capture.js';
  *   Every permission is denied, every download cancelled, and the session's network ends at loopback
  *   (the same dead proxy as the app's session, SEC-33): the page cannot load or send anything off
  *   this computer.
+ * - Dialogs are off (`disableDialogs`) and service workers cannot register (their script requests are
+ *   cancelled), so every document comes through webRequest.
  * - Each response of the page gets a CSP `sandbox` (scripts and same-origin kept, no modals, popups,
  *   downloads, forms to other targets or top navigation by frames), so alert/confirm/print cannot stall
  *   or show a dialog; `window.open` is refused as well.
@@ -48,6 +50,8 @@ export const HIDDEN_PAGE_PREFERENCES = {
   devTools: false,
   backgroundThrottling: false,
   navigateOnDragDrop: false,
+  // No alert / confirm / prompt box from a hidden page, whatever its CSP says.
+  disableDialogs: true,
 } as const;
 
 const captureWindows = new Set<BrowserWindow>();
@@ -90,6 +94,12 @@ export async function captureSession(): Promise<Session> {
     item.cancel();
   });
   ses.webRequest.onBeforeRequest((details, callback) => callback({ cancel: !capturing || !captureRequestAllowed(capturing, details.url, details.resourceType) }));
+  // No service workers: a response a worker builds never passes through webRequest, so it would carry
+  // no CSP sandbox. Their script requests carry `Service-Worker: script` and are cancelled.
+  ses.webRequest.onBeforeSendHeaders((details, callback) => {
+    const sw = Object.entries(details.requestHeaders).some(([k, v]) => k.toLowerCase() === 'service-worker' && String(v).toLowerCase() === 'script');
+    callback(sw ? { cancel: true } : { requestHeaders: details.requestHeaders });
+  });
   ses.webRequest.onHeadersReceived((details, callback) => {
     const headers = { ...details.responseHeaders };
     if (details.resourceType === 'mainFrame' || details.resourceType === 'subFrame') {
@@ -104,9 +114,18 @@ export async function captureSession(): Promise<Session> {
   return ses;
 }
 
+/** Longest a wipe may take: one that never settles must not stall every later capture. */
+const WIPE_TIMEOUT_MS = 5000;
+
 /** Everything a page left in the capture session: storage (cookies, local storage, IndexedDB, service workers), cache, auth, open sockets. */
-async function wipe(ses: Session): Promise<void> {
-  await Promise.allSettled([ses.clearStorageData(), ses.clearCache(), ses.clearAuthCache(), ses.clearHostResolverCache(), ses.closeAllConnections()]);
+async function wipe(ses: Session): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const done = await Promise.race([
+    Promise.allSettled([ses.clearStorageData(), ses.clearCache(), ses.clearAuthCache(), ses.clearHostResolverCache(), ses.closeAllConnections()]).then(() => true),
+    new Promise<boolean>((r) => (timer = setTimeout(() => r(false), WIPE_TIMEOUT_MS))),
+  ]);
+  clearTimeout(timer);
+  return done;
 }
 
 /** Render `req.url` in a hidden window and return a PNG of it (`Platform.capturePage`). One capture at a time. */
@@ -120,7 +139,8 @@ export function captureLoopbackPage(req: CaptureRequest, signal?: AbortSignal): 
 async function captureOnce(req: CaptureRequest, signal?: AbortSignal): Promise<CaptureOutcome> {
   const first = new URL(req.url);
   const ses = await captureSession();
-  await wipe(ses);
+  // A page must never find what an earlier one left: no clean session, no capture.
+  if (!(await wipe(ses))) return { ok: false, reason: 'error', message: 'oIDE could not clear the capture session. Try again.' };
   capturing = first;
   try {
     return await renderOnce(ses, first, req, signal);

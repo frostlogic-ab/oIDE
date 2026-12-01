@@ -854,7 +854,12 @@ describe('capture_page and evidence (ADR 0037)', () => {
     const desktop = await setupCapture(true);
     expect((await desktop.clientA.listTools()).tools.map((t) => t.name)).toContain('capture_page');
     const web = await setupCapture(false);
-    expect((await web.clientA.listTools()).tools.map((t) => t.name)).not.toContain('capture_page');
+    const webTools = (await web.clientA.listTools()).tools;
+    expect(webTools.map((t) => t.name)).not.toContain('capture_page');
+    // Nor does submit_for_review offer evidence there.
+    const submitProps = (tools: typeof webTools) => Object.keys((tools.find((t) => t.name === 'submit_for_review')!.inputSchema.properties ?? {}) as object);
+    expect(submitProps(webTools)).not.toContain('evidence');
+    expect(submitProps((await desktop.clientA.listTools()).tools)).toContain('evidence');
     const res = await web.clientA.callTool({ name: 'capture_page', arguments: { url: 'http://localhost:5173' } });
     expect(res.isError).toBe(true);
     expect(textOf(res)).toMatch(/not available/);

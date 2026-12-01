@@ -49,6 +49,9 @@ them as images on its first message.
   partition is reused because Electron never frees one; a new partition per capture would leak. Every permission request and
   check is denied (camera, microphone, notifications, clipboard, devices); every download is
   cancelled.
+- **Service workers:** their script requests (`Service-Worker: script`) are cancelled, because a
+  response a worker builds never passes through webRequest and would carry no CSP sandbox. Dialogs are
+  also off in the window itself (`disableDialogs`).
 - **Dialogs and popups:** every response of the page gets a second CSP, `sandbox allow-scripts
   allow-same-origin` (the page's own CSP still applies), so `alert`, `confirm`, `prompt`, `print`,
   popups, downloads and forms are off. `window.open` is refused and nothing opens in the system
@@ -80,6 +83,13 @@ the decision to the CLI, as for any other MCP tool.
 - A screenshot can show secrets from a development database. It stays on this computer, in the
   agent's folder, and is shown to the person in Review and to the reviewer agent (through the user's
   own CLI, as any message image is).
+- The reviewer's first message carries the images like any message image, so the reviewer agent's own
+  transcript keeps a copy until that reviewer is deleted. The PNG files themselves go with the builder.
+- An agent that is archived loses its screenshot files; if it is unarchived, its old review still names
+  the ids, and Review shows "no longer available" in their place (a reviewer started then is told how
+  many are missing). It captures again when it next submits.
+- At most 100 screenshots are kept per agent (the oldest go first), and the per-turn count starts again
+  when a turn ends, a new message arrives or the agent's process ends.
 - Pages that load fonts or images from a CDN render without them: the capture session has no route
   off loopback. That is the price of rendering hostile code next to the app.
 - A page may still render anything it likes inside its own pixels, including text written to look

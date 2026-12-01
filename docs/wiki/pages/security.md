@@ -55,7 +55,9 @@ wrote, in a hidden window (`services/page-capture-window.ts`), treated as hostil
   at a time, so no cookies, storage or permissions are shared with the app or another capture. Every permission request and check is
   denied; downloads are cancelled.
 - Every response gets a second CSP, `sandbox allow-scripts allow-same-origin`: no dialogs, popups,
-  downloads or forms. `window.open` is refused, and hardening.ts lets the window navigate only within
+  downloads or forms. Dialogs are also off in the window (`disableDialogs`), and service workers cannot
+  register (their `Service-Worker: script` requests are cancelled), so every document passes webRequest.
+  At most 100 screenshots are kept per agent. `window.open` is refused, and hardening.ts lets the window navigate only within
   its first origin and never opens the system browser (`allowCaptureOrigin`).
 - 15 seconds to load and settle, at most 2000 x 8000 pixels, 20 captures per agent turn.
 - The PNG is checked (magic bytes, IHDR, size) and stored under the agent's folder in app data, never
