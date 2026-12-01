@@ -303,12 +303,41 @@ in the app's document and never reach IPC directly.
   through `artifacts_list`/`artifacts_read` until the project is trusted. An agent reaches only its
   own project's artifacts and project-less ones.
 - Setup never runs in the user's own checkout (project-folder agents).
+- Untrusted projects have no measured checks (see [Measured checks](#measured-checks)).
 
 - Untrusted projects, Antigravity ([ADR 0030](../../adr/0030-agent-cli-providers-and-antigravity-over-acp.md)): `agy acp`
   loads a workspace's `.agents/hooks.json` and `.agents/mcp_config.json` by itself and has no flag to skip them,
   so an Antigravity agent does not start in an untrusted project whose worktree has either file, or (to be safe,
   not seen being read) `.agents/settings.json`, `.gemini/settings.json` or `.gemini/antigravity-cli/settings.json`; the
   error says to trust the project or remove the file. The project's allow rules are not applied to it either.
+
+## Measured checks
+
+oIDE runs the commands in a project's `.oide/checks.json` in an agent's worktree ([verification](verification.md),
+[ADR 0033](../../adr/0033-measured-checks-from-the-projects-checkout-accepted-by-a-person.md)). They run with the user's full rights, like a terminal, so:
+
+- Trusted projects only. An untrusted project has no checks and `checks.run` refuses.
+- The commands are read from the project's **main checkout** (`SettingsService.forProject`), never
+  from the copy in the agent's worktree, which the agent can edit. A project-folder agent or an
+  artifact agent never runs checks.
+- A person accepts the list on this machine. The sha256 of the accepted list (canonical JSON of `id`,
+  `name`, `command`, `timeoutSec`, in order) is stored per project in the local database
+  (`ui_state` key `checks:accepted:<projectId>`). Checks run only while the current hash equals it; a
+  new or changed file (a pull, a merged PR) shows the commands and waits for Accept. Saving from
+  Settings writes the file and accepts it (trusted projects only).
+- All `checks.*` IPC is Zod-validated; agent and project ids resolve through the store, and no path
+  comes from the renderer. Commands are one line, at most 2000 characters, at most 20 checks, a
+  timeout of at most 3600 s; a timed-out or cancelled check has its whole process tree killed
+  (`taskkill /T /F` on Windows). A run is cancelled when the agent works again, is stopped, archived or
+  removed, and on quit.
+- Check output is untrusted text: stored as a file under `<userData>/check-output/<agentId>/`, rendered
+  as plain text only, deleted with the agent, never logged or sent in telemetry.
+- Same exposure as `.oide/setup`: setup runs from the main checkout of a trusted project with no
+  per-machine acceptance. Measured checks do not change that; they add the acceptance for themselves
+  only.
+- What a check command calls (a `package.json` script, a `Makefile`) comes from the worktree, so an
+  agent's own changes can run when the checks do. That is what a check measures, and the diff is what
+  the person reviews; the command line itself cannot be changed by the agent.
 
 ## Antigravity agents
 

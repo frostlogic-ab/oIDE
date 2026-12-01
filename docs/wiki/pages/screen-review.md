@@ -16,7 +16,7 @@ Design: [../raw/design/Review.dc.html](../raw/design/Review.dc.html). Route `rev
 - Right (`SummaryPanel.tsx`): status, title, `worktree <short branch> → <base>`, Agent's summary
   and Checks the agent ran (from `AgentSummary.review`, the `submit_for_review` payload), Your
   feedback list (click → jump to file/line), Send feedback to agent, Open pull request, Merge
-  worktree into main locally.
+  worktree into main locally. Under the agent's checks sits **Checks oIDE ran** (below).
 
 ## Unified diff (`diff.ts`, `UnifiedDiff.tsx`)
 
@@ -127,6 +127,28 @@ fails, both sides are rebuilt from the hunks with blank padding so line numbers 
   is nothing to push against the base. While the agent still works (not `canArchive`) the button is
   disabled and the note says to archive once it stops. Archived sessions can be unarchived from
   Wall › Archived.
+
+## Checks oIDE ran
+
+The summary panel block under "Checks the agent ran" (the agent's claim) shows what oIDE measured
+([verification](verification.md), [ADR 0033](../../adr/0033-measured-checks-from-the-projects-checkout-accepted-by-a-person.md)). Data: `AgentSummary.checksRun`, `checks.forProject`, `checks.changed`.
+
+- A row per check: name, status (pending, running, passed, failed with the exit code, timed out,
+  cancelled) and duration. **View output** opens a mono panel with the last 64 KB, as plain text
+  (`checks.output`, read on demand, never HTML or a link).
+- **Run checks** (nothing ran yet) / **Run again** (`checks.run`), **Cancel** while queued or running
+  (`checks.cancel`). Refused with the reason while the agent is working, or for an agent in the
+  project folder.
+- **Changed since these checks ran** when the worktree's fingerprint differs from the one recorded
+  after the run (`checks.changed`; [git-worktrees](git-worktrees.md#worktree-fingerprint)).
+- The accept banner "This project's checks changed" lists the commands with **Accept**
+  (`checks.accept`); nothing runs until it is accepted. Untrusted project: a line says checks need a
+  trusted project, linking to Settings. No checks declared: a line linking to Settings › Projects ›
+  Checks.
+- The Wall tile's review line reads "oIDE checks: 3 of 3 passed", "1 of 3 failed" or "running…"
+  ([screen-wall](screen-wall.md)).
+- A run starts on its own when the agent submits (Settings › Agents switch, on by default). No fix
+  loop yet: nothing is sent back to the agent.
 
 ## Merge conflicts
 

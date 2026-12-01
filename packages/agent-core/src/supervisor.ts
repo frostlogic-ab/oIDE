@@ -1150,6 +1150,16 @@ export class Supervisor {
     this.publishSummary(rec);
   }
 
+  /** "Checks oIDE ran" (main's ChecksService sets it while it runs the project's checks, ADR 0033). */
+  setChecksRun(agentId: string, run: AgentSummary['checksRun']): void {
+    const rec = this.agents.get(agentId);
+    if (!rec) return;
+    if (!run && !rec.reducer.summary.checksRun) return;
+    if (run) rec.reducer.summary.checksRun = run;
+    else delete rec.reducer.summary.checksRun;
+    this.publishSummary(rec);
+  }
+
   /** Stop one subagent (open question 9): deny its next tool call with a stop message. */
   stopSubagent(agentId: string, subagentId: string): boolean {
     const rec = this.require(agentId);

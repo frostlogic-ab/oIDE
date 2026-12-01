@@ -46,7 +46,25 @@ otherwise pre-approve dangerous commands. Until you trust it:
 - allow rules in `.oide/permissions.json` are ignored (ask and deny rules still apply);
 - project MCP servers in `.mcp.json` are skipped;
 - `.oide/extensions.json` cannot turn extensions on;
-- project techniques start off and stay in the first message.
+- project techniques start off and stay in the first message;
+- the project's checks never run.
+
+## Project checks
+
+oIDE can run the commands in a project's `.oide/checks.json` on an agent's work
+([Worktrees and review](/guide/worktrees-and-review#checks-oide-runs)). They run on your computer with
+your rights, like a terminal, so:
+
+- only in a project you trust;
+- the commands are always read from your own checkout of the project, never from the agent's worktree,
+  so an agent cannot change which commands run;
+- you accept the list on this computer first. oIDE remembers a fingerprint of the accepted list, and
+  asks again whenever the file is new or changed (after a pull, say);
+- what a check prints is shown as plain text, kept on your computer only while the agent exists, and
+  never sent anywhere. Telemetry only counts runs and outcomes, never names, commands or output.
+
+A project's `setup` command has the same exposure: it runs from your checkout of a trusted project
+without a separate acceptance. Project checks do not change that.
 
 ## Bypass mode
 

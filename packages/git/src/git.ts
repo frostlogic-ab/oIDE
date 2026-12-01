@@ -417,6 +417,9 @@ export function toGit(repo: Repo): Git {
   return typeof repo === 'string' ? new Git({ cwd: repo }) : repo;
 }
 
+/** After a kill: how long a process group gets before SIGKILL (and 4× that before oIDE stops waiting for its pipes). */
+const KILL_GRACE_MS = 3000;
+
 export interface StreamResult {
   exitCode: number | null;
   signal: NodeJS.Signals | null;
@@ -447,37 +450,71 @@ export function runShellCommand(
       env: buildEnv(NO_PROMPT_ENV, opts.env),
       windowsHide: true,
       windowsVerbatimArguments: isWin,
+      // Elsewhere the shell leads its own process group, so a kill reaches everything it started.
+      detached: !isWin,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     let timer: NodeJS.Timeout | undefined;
-    // Setup commands start trees (cmd → npm → node …). On Windows `child.kill()` only ends cmd.exe
-    // and the rest keeps running (and keeps the worktree locked), so end the whole tree.
-    const kill = () => {
-      if (child.exitCode !== null) return;
+    let forceTimer: NodeJS.Timeout | undefined;
+    let settled = false;
+    const finish = (r: StreamResult) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      if (forceTimer) clearTimeout(forceTimer);
+      opts.signal?.removeEventListener('abort', kill);
+      resolve(r);
+    };
+    const killGroup = (sig: NodeJS.Signals) => {
+      try {
+        if (child.pid !== undefined) process.kill(-child.pid, sig);
+        else child.kill(sig);
+      } catch {
+        try {
+          child.kill(sig);
+        } catch {}
+      }
+    };
+    // Setup and check commands start trees (cmd → npm → node …). On Windows `child.kill()` only ends
+    // cmd.exe and the rest keeps running (and keeps the worktree locked), so end the whole tree;
+    // elsewhere signal the whole process group, and SIGKILL it if it is still there after a while.
+    function kill() {
+      if (child.exitCode !== null || child.signalCode !== null) return;
       if (isWin && child.pid !== undefined) {
         try {
           const tk = spawn(windowsTaskkill(), ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
           tk.on('error', () => child.kill());
-          return;
-        } catch {}
-      }
-      child.kill();
-    };
+        } catch {
+          child.kill();
+        }
+      } else if (!isWin) {
+        killGroup('SIGTERM');
+        setTimeout(() => killGroup('SIGKILL'), KILL_GRACE_MS).unref?.();
+      } else child.kill();
+      // A grandchild that escaped the kill can hold the pipes open forever: give up waiting for them.
+      forceTimer ??= setTimeout(() => {
+        child.stdout?.destroy();
+        child.stderr?.destroy();
+        finish({ exitCode: child.exitCode, signal: child.signalCode ?? 'SIGKILL' });
+      }, KILL_GRACE_MS * 4);
+      forceTimer.unref?.();
+    }
     if (opts.timeoutMs && opts.timeoutMs > 0) timer = setTimeout(kill, opts.timeoutMs);
-    opts.signal?.addEventListener('abort', kill, { once: true });
+    if (opts.signal?.aborted) kill();
+    else opts.signal?.addEventListener('abort', kill, { once: true });
     child.stdout?.setEncoding('utf8');
     child.stderr?.setEncoding('utf8');
     child.stdout?.on('data', (d: string) => opts.onOutput?.(d, 'stdout'));
     child.stderr?.on('data', (d: string) => opts.onOutput?.(d, 'stderr'));
     child.on('error', (err) => {
+      if (settled) return;
+      settled = true;
       if (timer) clearTimeout(timer);
+      if (forceTimer) clearTimeout(forceTimer);
+      opts.signal?.removeEventListener('abort', kill);
       reject(err);
     });
-    child.on('close', (code, signal) => {
-      if (timer) clearTimeout(timer);
-      opts.signal?.removeEventListener('abort', kill);
-      resolve({ exitCode: code, signal });
-    });
+    child.on('close', (code, signal) => finish({ exitCode: code, signal }));
   });
 }
 

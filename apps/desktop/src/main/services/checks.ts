@@ -1,0 +1,490 @@
+import { createHash } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { runShellCommand, samePath, worktreeFingerprint } from '@oide/git';
+import { countBucket, type AgentStatus, type AgentSummary, type ChecksRun, type ChecksRunCheck, type Project, type ProjectCheck, type Settings } from '@oide/protocol';
+import { oideFilePath, writeOideFile } from '@oide/store';
+import { IpcError } from '../ipc/router.js';
+
+/**
+ * Measured checks (ADR 0033, wiki verification.md): oIDE runs the project's own check commands
+ * (`.oide/checks.json`) in an agent's worktree and shows the result in Review beside the agent's
+ * report.
+ *
+ * - Commands come from the project's main checkout (never the agent's copy, which it can edit), and
+ *   only for trusted projects.
+ * - They run unattended with the user's rights, so they run only while the list's hash equals the
+ *   one a person accepted on this machine (kept in oIDE's local state, never in the repo).
+ * - One run per agent, at most `maxConcurrent` in the app; the rest wait (`queued`).
+ * - A run is cancelled when the agent starts working again, is stopped, archived or removed, and on
+ *   quit. Output (the last 64 KB, ANSI codes stripped) is kept in files, read on demand; it is
+ *   untrusted text and never goes to telemetry or logs.
+ */
+
+/** Statuses in which the agent is working on a turn: no run starts, a running one is cancelled. */
+const WORKING: ReadonlySet<AgentStatus> = new Set(['starting', 'running', 'needs-permission']);
+/** Statuses a submitted agent may be in when the run on submit starts. */
+const NOT_AFTER: ReadonlySet<AgentStatus> = new Set(['stopped', 'error']);
+export const CHECK_OUTPUT_MAX_BYTES = 64 * 1024;
+const ACCEPTED_KEY = (projectId: string) => `checks:accepted:${projectId}`;
+
+export interface ChecksKv {
+  get<T = unknown>(key: string): T | undefined;
+  set(key: string, value: unknown): void;
+  delete(key: string): boolean;
+}
+
+export interface ChecksServiceOptions {
+  /** `<userData>`: output goes to `<userData>/check-output/<agentId>/`. */
+  userDataDir: string;
+  /** oIDE's local state (the accepted hash per project). */
+  kv: ChecksKv;
+  settings: {
+    get(): Settings;
+    forProject(projectPath: string, opts: { trusted: boolean }): Promise<{ checks: ProjectCheck[]; errors: string[] }>;
+  };
+  projects: { get(id: string): Project | undefined };
+  agents: {
+    get(id: string): AgentSummary | undefined;
+    setChecksRun(id: string, run: ChecksRun | undefined): void;
+  };
+  track?: (props: { trigger: ChecksRun['trigger']; outcome: 'passed' | 'failed' | 'timed_out' | 'cancelled'; checks: ReturnType<typeof countBucket> }) => void;
+  log?: { debug(...a: unknown[]): void; warn(...a: unknown[]): void };
+  /** Tests: the command runner and the fingerprint. */
+  runCommand?: typeof runShellCommand;
+  fingerprint?: (cwd: string) => Promise<string>;
+  /** Runs at once in the app (default 2). */
+  maxConcurrent?: number;
+}
+
+export interface ProjectChecksInfo {
+  checks: ProjectCheck[];
+  trusted: boolean;
+  accepted: boolean;
+  hash: string;
+  exists: boolean;
+  errors: string[];
+}
+
+interface Entry {
+  agentId: string;
+  ctrl: AbortController;
+  run: ChecksRun;
+  done: Promise<void>;
+  resolveDone: () => void;
+}
+
+/** The identity of a list a person accepts: every field that changes what runs, in order. */
+export function checksHash(checks: readonly ProjectCheck[]): string {
+  const canonical = JSON.stringify(checks.map((c) => [c.id, c.name, c.command, c.timeoutSec]));
+  return createHash('sha256').update(canonical).digest('hex');
+}
+
+// CSI (incl. private modes), OSC (to BEL or ST), and two-character escapes.
+// eslint-disable-next-line no-control-regex
+const ANSI = /\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]/g;
+// eslint-disable-next-line no-control-regex
+const CONTROL = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g;
+
+/** Plain text for the output viewer: no escape codes, `\r` progress lines collapsed to their last state. */
+export function cleanOutput(raw: string): string {
+  return raw
+    .replace(ANSI, '')
+    .replace(/\r\n/g, '\n')
+    .split('\n')
+    .map((l) => (l.includes('\r') ? l.slice(l.lastIndexOf('\r') + 1) : l))
+    .join('\n')
+    .replace(CONTROL, '');
+}
+
+/** The last `max` bytes of `text` (UTF-8), without a broken character at the start. */
+export function tailBytes(text: string, max = CHECK_OUTPUT_MAX_BYTES): { text: string; truncated: boolean } {
+  const buf = Buffer.from(text, 'utf8');
+  if (buf.length <= max) return { text, truncated: false };
+  return { text: buf.subarray(buf.length - max).toString('utf8').replace(/^�+/, ''), truncated: true };
+}
+
+/** Keeps the end of a stream: never more than about twice the limit in memory. */
+class Tail {
+  private s = '';
+  private dropped = false;
+  constructor(private readonly keep: number) {}
+  push(chunk: string): void {
+    this.s += chunk;
+    if (this.s.length > this.keep * 2) {
+      this.s = this.s.slice(-this.keep);
+      this.dropped = true;
+    }
+  }
+  result(): { text: string; truncated: boolean } {
+    // Keep extra characters for escape codes that cleaning removes.
+    const r = tailBytes(cleanOutput(this.s));
+    return { text: r.text, truncated: r.truncated || this.dropped };
+  }
+}
+
+function safeSegment(id: string): string {
+  return id.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 100) || 'x';
+}
+
+export class ChecksService {
+  private readonly entries = new Map<string, Entry>();
+  private readonly queue: string[] = [];
+  private running = 0;
+  /** Agents that submitted for review while working: their run starts once they stop. */
+  private readonly pendingSubmit = new Set<string>();
+  /** Agents whose `run` is being prepared (so two clicks cannot start two runs). */
+  private readonly preparing = new Set<string>();
+  private readonly lastStatus = new Map<string, AgentStatus>();
+  private disposed = false;
+  private readonly maxConcurrent: number;
+  private readonly runCommand: typeof runShellCommand;
+  private readonly fingerprintOf: (cwd: string) => Promise<string>;
+
+  constructor(private readonly o: ChecksServiceOptions) {
+    this.maxConcurrent = Math.max(1, o.maxConcurrent ?? 2);
+    this.runCommand = o.runCommand ?? runShellCommand;
+    this.fingerprintOf = o.fingerprint ?? ((cwd) => worktreeFingerprint(cwd));
+  }
+
+  // ------------------------------------------------------------ project lists
+
+  private project(projectId: string): Project {
+    const p = this.o.projects.get(projectId);
+    if (!p) throw new IpcError('Unknown project', 'not_found');
+    return p;
+  }
+
+  /** The list in the project's main checkout (empty when untrusted), and whether it is accepted here. */
+  async forProject(projectId: string): Promise<ProjectChecksInfo> {
+    const p = this.project(projectId);
+    const eff = await this.o.settings.forProject(p.path, { trusted: p.trusted });
+    const checks = p.trusted ? eff.checks : [];
+    const hash = checksHash(checks);
+    const stored = this.o.kv.get<string>(ACCEPTED_KEY(p.id));
+    return {
+      checks,
+      trusted: p.trusted,
+      accepted: checks.length === 0 || stored === hash,
+      hash,
+      exists: existsSync(oideFilePath(p.path, 'checks')),
+      errors: p.trusted ? eff.errors.filter((e) => e.startsWith('checks.json')) : [],
+    };
+  }
+
+  /** A person accepted the list they were shown (`hash`): refused when the file changed since. */
+  async accept(projectId: string, hash: string): Promise<void> {
+    const p = this.project(projectId);
+    if (!p.trusted) throw new IpcError("Checks run only in trusted projects. Trust the project first.", 'forbidden');
+    const cur = await this.forProject(projectId);
+    if (cur.hash !== hash) throw new IpcError("The project's checks changed again. Look at them once more before you accept.", 'conflict');
+    this.o.kv.set(ACCEPTED_KEY(p.id), hash);
+  }
+
+  /** Settings › Projects › Checks: write `.oide/checks.json` in the main checkout and accept it. */
+  async save(projectId: string, checks: ProjectCheck[]): Promise<{ hash: string }> {
+    const p = this.project(projectId);
+    if (!p.trusted) throw new IpcError("Checks run only in trusted projects. Trust the project first.", 'forbidden');
+    const saved = await writeOideFile(p.path, 'checks', { version: 1, checks });
+    const hash = checksHash(saved.checks);
+    this.o.kv.set(ACCEPTED_KEY(p.id), hash);
+    return { hash };
+  }
+
+  /** The accepted hash for a project, if any (handlers use it to decide whether to confirm). */
+  acceptedHash(projectId: string): string | undefined {
+    return this.o.kv.get<string>(ACCEPTED_KEY(projectId));
+  }
+
+  // ------------------------------------------------------------------- runs
+
+  /**
+   * Why `agentId` cannot run checks now (throws an IpcError), or the worktree and the checks to run.
+   * Same idea as GitService.refuseWhileWorking: never while the agent works on a turn.
+   */
+  private async prepare(agentId: string): Promise<{ cwd: string; checks: ProjectCheck[] }> {
+    const a = this.o.agents.get(agentId);
+    if (!a) throw new IpcError('Unknown agent', 'not_found');
+    if (a.workIn === 'artifact-folder' || a.workIn === 'project-folder' || !a.worktreePath) {
+      throw new IpcError("oIDE runs checks only in an agent's own worktree, not in the project folder.", 'forbidden');
+    }
+    const p = this.project(a.projectId);
+    if (samePath(p.path, a.worktreePath)) throw new IpcError("oIDE runs checks only in an agent's own worktree, not in the project folder.", 'forbidden');
+    if (!p.trusted) throw new IpcError("Checks never run in an untrusted project. Trust the project to run them.", 'forbidden');
+    if (!existsSync(a.worktreePath)) throw new IpcError("The agent's worktree no longer exists.", 'conflict');
+    if (WORKING.has(a.status)) throw new IpcError(`${a.title} is working. Run the checks once it stops.`, 'conflict');
+    const list = await this.forProject(p.id);
+    if (!list.checks.length) throw new IpcError('This project declares no checks (.oide/checks.json).', 'conflict');
+    if (!list.accepted) throw new IpcError("This project's checks changed. Accept them before they run.", 'forbidden');
+    return { cwd: a.worktreePath, checks: list.checks };
+  }
+
+  /** Queue a run of the project's checks on the agent's worktree. Refuses with an IpcError (see `prepare`). */
+  async run(agentId: string, trigger: ChecksRun['trigger']): Promise<void> {
+    if (this.disposed) throw new IpcError('oIDE is quitting', 'unavailable');
+    if (this.entries.has(agentId) || this.preparing.has(agentId)) throw new IpcError('Checks are already running for this agent.', 'conflict');
+    this.preparing.add(agentId);
+    let checks: ProjectCheck[];
+    try {
+      ({ checks } = await this.prepare(agentId));
+    } finally {
+      this.preparing.delete(agentId);
+    }
+    if (this.entries.has(agentId)) throw new IpcError('Checks are already running for this agent.', 'conflict');
+    let resolveDone!: () => void;
+    const done = new Promise<void>((r) => (resolveDone = r));
+    const entry: Entry = {
+      agentId,
+      ctrl: new AbortController(),
+      run: { state: 'queued', trigger, startedAt: Date.now(), checks: checks.map((c) => ({ id: c.id, name: c.name, status: 'pending' })) },
+      done,
+      resolveDone,
+    };
+    this.entries.set(agentId, entry);
+    this.publish(entry);
+    this.queue.push(agentId);
+    this.pump();
+  }
+
+  /** Cancel the agent's run (queued or running). True when there was one. */
+  cancel(agentId: string): boolean {
+    const e = this.entries.get(agentId);
+    this.pendingSubmit.delete(agentId);
+    if (!e) return false;
+    const qi = this.queue.indexOf(agentId);
+    if (qi >= 0) {
+      // Never started: finish it here.
+      this.queue.splice(qi, 1);
+      this.finish(e, true);
+      return true;
+    }
+    e.ctrl.abort();
+    return true;
+  }
+
+  /** Cancel and wait until its commands ended (before an archive or a removal deletes the worktree). */
+  async cancelAndWait(agentId: string): Promise<void> {
+    const e = this.entries.get(agentId);
+    this.cancel(agentId);
+    if (e) await e.done;
+  }
+
+  isRunning(agentId: string): boolean {
+    return this.entries.has(agentId);
+  }
+
+  /** Resolves when the agent's current run (if any) has finished. Tests and dispose. */
+  async idle(agentId?: string): Promise<void> {
+    const list = agentId ? [this.entries.get(agentId)].filter((e): e is Entry => !!e) : [...this.entries.values()];
+    await Promise.all(list.map((e) => e.done));
+  }
+
+  private pump(): void {
+    while (!this.disposed && this.running < this.maxConcurrent && this.queue.length) {
+      const id = this.queue.shift()!;
+      const e = this.entries.get(id);
+      if (!e) continue;
+      this.running++;
+      void this.execute(e)
+        .catch((err) => this.o.log?.warn('checks run failed', err instanceof Error ? err.name : 'error'))
+        .finally(() => {
+          this.running--;
+          this.pump();
+        });
+    }
+  }
+
+  private async execute(e: Entry): Promise<void> {
+    const { agentId, ctrl } = e;
+    let plan: { cwd: string; checks: ProjectCheck[] };
+    try {
+      // Again at start: the list, trust or the agent may have changed while it waited its turn.
+      plan = await this.prepare(agentId);
+    } catch (err) {
+      this.o.log?.debug('checks run not started', agentId, (err as { code?: string }).code ?? 'error');
+      return this.finish(e, true);
+    }
+    if (ctrl.signal.aborted) return this.finish(e, true);
+    e.run = { ...e.run, state: 'running', startedAt: Date.now(), checks: plan.checks.map((c) => ({ id: c.id, name: c.name, status: 'pending' })) };
+    this.publish(e);
+    const dir = this.outputDir(agentId);
+    await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+    await mkdir(dir, { recursive: true });
+    for (let i = 0; i < plan.checks.length; i++) {
+      const c = plan.checks[i]!;
+      if (ctrl.signal.aborted) break;
+      this.setCheck(e, i, { status: 'running' });
+      const r = await this.runOne(plan.cwd, c, ctrl.signal);
+      await writeFile(this.outputFile(agentId, c.id), r.output, 'utf8').catch(() => undefined);
+      if (r.truncated) await writeFile(this.truncatedMarker(agentId, c.id), '', 'utf8').catch(() => undefined);
+      this.setCheck(e, i, { status: r.status, durationMs: r.durationMs, ...(r.exitCode !== undefined ? { exitCode: r.exitCode } : {}) });
+    }
+    if (!ctrl.signal.aborted) {
+      // After the run, so files the checks wrote themselves do not count as a change.
+      try {
+        const fp = await this.fingerprintOf(plan.cwd);
+        e.run = { ...e.run, fingerprint: fp };
+      } catch (err) {
+        this.o.log?.debug('worktree fingerprint failed', agentId, err instanceof Error ? err.name : 'error');
+      }
+    }
+    this.finish(e, ctrl.signal.aborted);
+  }
+
+  private async runOne(cwd: string, c: ProjectCheck, outer: AbortSignal): Promise<{ status: ChecksRunCheck['status']; exitCode?: number; durationMs: number; output: string; truncated: boolean }> {
+    const local = new AbortController();
+    let timedOut = false;
+    const onAbort = () => local.abort();
+    outer.addEventListener('abort', onAbort, { once: true });
+    const timer = setTimeout(() => {
+      timedOut = true;
+      local.abort();
+    }, c.timeoutSec * 1000);
+    const tail = new Tail(CHECK_OUTPUT_MAX_BYTES + 16 * 1024);
+    const start = Date.now();
+    let status: ChecksRunCheck['status'];
+    let exitCode: number | undefined;
+    try {
+      const r = await this.runCommand(cwd, c.command, { signal: local.signal, onOutput: (chunk) => tail.push(chunk) });
+      if (timedOut) status = 'timed-out';
+      else if (outer.aborted) status = 'cancelled';
+      else {
+        exitCode = r.exitCode ?? undefined;
+        status = r.exitCode === 0 ? 'passed' : 'failed';
+      }
+      if (timedOut) tail.push(`\n[oIDE] Stopped after ${c.timeoutSec} s (the check's timeout).\n`);
+    } catch (err) {
+      status = 'failed';
+      tail.push(`\n[oIDE] The command could not start: ${err instanceof Error ? err.message : String(err)}\n`);
+    } finally {
+      clearTimeout(timer);
+      outer.removeEventListener('abort', onAbort);
+    }
+    const out = tail.result();
+    return { status, ...(exitCode !== undefined ? { exitCode } : {}), durationMs: Date.now() - start, output: out.text, truncated: out.truncated };
+  }
+
+  private setCheck(e: Entry, i: number, patch: Partial<ChecksRunCheck>): void {
+    const checks = e.run.checks.map((c, j) => (j === i ? { ...c, ...patch } : c));
+    e.run = { ...e.run, checks };
+    this.publish(e);
+  }
+
+  private finish(e: Entry, cancelled: boolean): void {
+    const checks = e.run.checks.map((c) => (c.status === 'pending' || c.status === 'running' ? { ...c, status: 'cancelled' as const } : c));
+    e.run = { ...e.run, state: cancelled ? 'cancelled' : 'done', finishedAt: Date.now(), checks };
+    this.entries.delete(e.agentId);
+    this.publish(e);
+    const outcome = cancelled ? 'cancelled' : checks.some((c) => c.status === 'failed') ? 'failed' : checks.some((c) => c.status === 'timed-out') ? 'timed_out' : checks.some((c) => c.status === 'cancelled') ? 'cancelled' : 'passed';
+    try {
+      this.o.track?.({ trigger: e.run.trigger, outcome, checks: countBucket(checks.length) });
+    } catch {}
+    e.resolveDone();
+  }
+
+  private publish(e: Entry): void {
+    // An agent removed meanwhile: the supervisor ignores it.
+    this.o.agents.setChecksRun(e.agentId, e.run);
+  }
+
+  // ------------------------------------------------------------ agent hooks
+
+  /** `review-submitted`: run on submit (Settings › Agents), once the agent stops working on this turn. */
+  noteSubmitted(agentId: string): void {
+    if (this.disposed || !this.o.settings.get().agents.verification.checks) return;
+    this.pendingSubmit.add(agentId);
+    const a = this.o.agents.get(agentId);
+    if (a && !WORKING.has(a.status)) this.startPendingSubmit(a);
+  }
+
+  /** Every published summary: cancel when the agent works again or is stopped, start a pending run on submit. */
+  noteSummary(s: AgentSummary): void {
+    const prev = this.lastStatus.get(s.id);
+    this.lastStatus.set(s.id, s.status);
+    const e = this.entries.get(s.id);
+    if (e && (WORKING.has(s.status) || (s.status === 'stopped' && prev !== undefined && prev !== 'stopped'))) {
+      this.cancel(s.id);
+      return;
+    }
+    // A run left `running` by a quit or a crash: nothing runs it any more.
+    if (!e && !this.preparing.has(s.id) && (s.checksRun?.state === 'running' || s.checksRun?.state === 'queued')) {
+      const checks = s.checksRun.checks.map((c) => (c.status === 'pending' || c.status === 'running' ? { ...c, status: 'cancelled' as const } : c));
+      this.o.agents.setChecksRun(s.id, { ...s.checksRun, state: 'cancelled', finishedAt: s.checksRun.finishedAt ?? Date.now(), checks });
+    }
+    if (this.pendingSubmit.has(s.id) && !WORKING.has(s.status)) this.startPendingSubmit(s);
+  }
+
+  private startPendingSubmit(a: AgentSummary): void {
+    this.pendingSubmit.delete(a.id);
+    if (NOT_AFTER.has(a.status) || this.entries.has(a.id) || this.preparing.has(a.id)) return;
+    void this.run(a.id, 'submit').catch((err) => this.o.log?.debug('checks on submit not run', a.id, (err as { code?: string }).code ?? 'error'));
+  }
+
+  /** Archived: stop its run (the result and output stay with the archived agent). */
+  noteArchived(agentId: string): void {
+    this.cancel(agentId);
+    this.lastStatus.delete(agentId);
+  }
+
+  /** Removed: stop its run and delete its output. */
+  async forget(agentId: string): Promise<void> {
+    const e = this.entries.get(agentId);
+    this.cancel(agentId);
+    this.lastStatus.delete(agentId);
+    if (e) await e.done;
+    await rm(this.outputDir(agentId), { recursive: true, force: true }).catch(() => undefined);
+  }
+
+  /** Quit: cancel every run and wait (bounded) for the commands to end. */
+  async dispose(): Promise<void> {
+    this.disposed = true;
+    this.pendingSubmit.clear();
+    const all = [...this.entries.values()];
+    for (const e of all) this.cancel(e.agentId);
+    await Promise.race([Promise.all(all.map((e) => e.done)), new Promise((r) => setTimeout(r, 15_000).unref?.())]);
+  }
+
+  // ------------------------------------------------------------ output, fingerprint
+
+  get outputRoot(): string {
+    return join(this.o.userDataDir, 'check-output');
+  }
+
+  private outputDir(agentId: string): string {
+    return join(this.outputRoot, safeSegment(agentId));
+  }
+
+  // `check-` prefix: an id like `con` or `nul` is a device name on Windows.
+  private outputFile(agentId: string, checkId: string): string {
+    return join(this.outputDir(agentId), `check-${safeSegment(checkId)}.log`);
+  }
+
+  private truncatedMarker(agentId: string, checkId: string): string {
+    return join(this.outputDir(agentId), `check-${safeSegment(checkId)}.truncated`);
+  }
+
+  /** One check's output from the agent's last run (plain text; empty when there is none). */
+  async output(agentId: string, checkId: string): Promise<{ text: string; truncated: boolean }> {
+    if (!this.o.agents.get(agentId)) throw new IpcError('Unknown agent', 'not_found');
+    try {
+      const text = await readFile(this.outputFile(agentId, checkId), 'utf8');
+      return { ...tailBytes(text), truncated: existsSync(this.truncatedMarker(agentId, checkId)) || Buffer.byteLength(text) > CHECK_OUTPUT_MAX_BYTES };
+    } catch {
+      return { text: '', truncated: false };
+    }
+  }
+
+  /** Whether the worktree changed since the last finished run ("Changed since these checks ran"). */
+  async changed(agentId: string): Promise<boolean> {
+    const a = this.o.agents.get(agentId);
+    if (!a) throw new IpcError('Unknown agent', 'not_found');
+    const fp = a.checksRun?.state === 'done' ? a.checksRun.fingerprint : undefined;
+    if (!fp || !a.worktreePath || !existsSync(a.worktreePath)) return false;
+    try {
+      return (await this.fingerprintOf(a.worktreePath)) !== fp;
+    } catch {
+      return false;
+    }
+  }
+}
