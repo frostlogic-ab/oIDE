@@ -136,9 +136,11 @@ export function goalForCard(board: KanbanBoard, card: BoardCard, ids: { boardId:
   const ticket = [`# ${card.title}`, props.length ? props.join(' · ') : '', card.body.trim(), comments.length ? `Latest comments:\n${comments.join('\n')}` : '']
     .filter(Boolean)
     .join('\n\n');
+  // oIDE's tools by their own names (board_read, board_update): the goal is written before the agent CLI is picked,
+  // and each CLI prefixes them its own way (Claude Code `mcp__oide__board_read`, Antigravity `mcp_oide_board_read`).
   const steps = [
-    `This task is a ticket on the oIDE kanban board "${ids.boardTitle}" (board id ${ids.boardId}, card id ${card.id}). Read the card in full with mcp__oide__board_read {"id":"${ids.boardId}","cardId":"${card.id}"}.`,
-    doing ? `When you start, move the card to "${doing.name}" with mcp__oide__board_update (op move_card).` : 'When you start, move the card to the column that means work is in progress with mcp__oide__board_update (op move_card), if there is one.',
+    `This task is a ticket on the oIDE kanban board "${ids.boardTitle}" (board id ${ids.boardId}, card id ${card.id}). Read the card in full with oIDE's board_read tool {"id":"${ids.boardId}","cardId":"${card.id}"}.`,
+    doing ? `When you start, move the card to "${doing.name}" with oIDE's board_update tool (op move_card).` : "When you start, move the card to the column that means work is in progress with oIDE's board_update tool (op move_card), if there is one.",
     `When you finish, add a comment on the card (op add_comment) with what you did${review ? `, and move it to "${review.name}" when you submit for review` : ''}.`,
   ];
   const text = `${ticket}\n\n---\n${steps.join('\n')}`;

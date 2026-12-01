@@ -49,6 +49,51 @@ describe('AgyCliService', () => {
     expect(detect).toHaveBeenLastCalledWith('/test/agy');
   });
 
+  it('keeps the newest detection when an older one answers after it', async () => {
+    const st = settingsService({ cliPath: '/a/agy' });
+    const pending: Array<{ path: string | undefined; resolve: (i: CliInfo) => void }> = [];
+    const detect = vi.fn((p?: string) => new Promise<CliInfo>((resolve) => pending.push({ path: p, resolve })));
+    const emit = vi.fn();
+    const svc = new AgyCliService({ settings: st.svc, emit, detect });
+    const first = svc.ensure();
+    st.set({ cliPath: '/b/agy' });
+    await vi.waitFor(() => expect(pending).toHaveLength(2));
+    pending[1]!.resolve(found('/b/agy'));
+    // The old path's slow answer (agy models) comes in last: it neither replaces nor is announced.
+    pending[0]!.resolve(found('/a/agy'));
+    expect((await first).path).toBe('/b/agy');
+    expect(svc.current().path).toBe('/b/agy');
+    expect(emit).toHaveBeenCalledTimes(1);
+    expect(emit).toHaveBeenLastCalledWith('providers.cliChanged', expect.objectContaining({ path: '/b/agy' }));
+  });
+
+  it('a re-check by the user clears an agent’s "not signed in" until an agent reports again', async () => {
+    const st = settingsService();
+    let release: (() => void) | undefined;
+    const svc = new AgyCliService({
+      settings: st.svc,
+      emit: vi.fn(),
+      detect: () => new Promise<CliInfo>((r) => (release = () => r(found()))),
+    });
+    const first = svc.ensure();
+    release!();
+    await first;
+    svc.noteSignedIn('no');
+    // A plain detection (the CLI path changed) keeps it.
+    const again = svc.detect();
+    release!();
+    await again;
+    expect(svc.current().signedIn).toBe('no');
+    // Check again after signing in: unknown, not "sign in" any more.
+    const recheck = svc.recheck();
+    expect(svc.current().signedIn).toBe('unknown');
+    // An agent's auth error while that detection runs still wins.
+    svc.noteSignedIn('no');
+    release!();
+    await recheck;
+    expect(svc.current().signedIn).toBe('no');
+  });
+
   it('keeps the plan and a used-up quota learned from agents, across a re-detect, until a turn goes through', async () => {
     const st = settingsService();
     const emit = vi.fn();

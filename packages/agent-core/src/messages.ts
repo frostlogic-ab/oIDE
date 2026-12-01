@@ -70,19 +70,27 @@ export function commandMessage(command: string): StreamJsonUserMessage {
   return { type: 'user', message: { role: 'user', content: command } };
 }
 
-export function describeArtifact(ref: ArtifactRef): string {
+/**
+ * How the agent CLI names one of oIDE's own MCP tools in the text oIDE writes to it: the Claude Code CLI
+ * `mcp__oide__<tool>`, Antigravity's agy `mcp_oide_<tool>` (ADR 0030). Only oIDE's own text uses it; the
+ * user's words are never rewritten.
+ */
+export type OideToolName = (tool: string) => string;
+export const claudeOideTool: OideToolName = (tool) => `mcp__oide__${tool}`;
+
+export function describeArtifact(ref: ArtifactRef, tool: OideToolName = claudeOideTool): string {
   const title = ref.title ? `"${ref.title}" ` : '';
   if (ref.kind === 'board') {
-    return `oIDE kanban board ${title}(id ${ref.id}): read it with the mcp__oide__board_read tool using {"id":"${ref.id}"} (add "cardId" for one card in full) and change it (add, edit, move or comment on cards) with mcp__oide__board_update.`;
+    return `oIDE kanban board ${title}(id ${ref.id}): read it with the ${tool('board_read')} tool using {"id":"${ref.id}"} (add "cardId" for one card in full) and change it (add, edit, move or comment on cards) with ${tool('board_update')}.`;
   }
   const where = ref.path ? ` It is stored at ${ref.path}.` : '';
-  return `oIDE artifact ${title}(id ${ref.id}): read it with the mcp__oide__artifacts_read tool using {"id":"${ref.id}"} and update it with mcp__oide__artifacts_write.${where}`;
+  return `oIDE artifact ${title}(id ${ref.id}): read it with the ${tool('artifacts_read')} tool using {"id":"${ref.id}"} and update it with ${tool('artifacts_write')}.${where}`;
 }
 
-export function describeContext(chips: ContextChip[], resolve?: ArtifactResolver): string {
+export function describeContext(chips: ContextChip[], resolve?: ArtifactResolver, tool: OideToolName = claudeOideTool): string {
   if (!chips.length) return '';
   const lines = chips.map((c) => {
-    if (c.kind === 'artifact') return `- ${describeArtifact({ title: c.title, ...resolve?.(c.id), id: c.id })}`;
+    if (c.kind === 'artifact') return `- ${describeArtifact({ title: c.title, ...resolve?.(c.id), id: c.id }, tool)}`;
     if (c.kind === 'file') return `- File: ${c.path}${c.title ? ` (${c.title})` : ''}`;
     return `- URL: ${c.url}${c.title ? ` (${c.title})` : ''}`;
   });
@@ -90,7 +98,7 @@ export function describeContext(chips: ContextChip[], resolve?: ArtifactResolver
 }
 
 /** Turn a UserMessage from the UI into the stream-json line content. */
-export function toStreamJson(msg: UserMessage, resolve?: ArtifactResolver): StreamJsonUserMessage {
+export function toStreamJson(msg: UserMessage, resolve?: ArtifactResolver, tool: OideToolName = claudeOideTool): StreamJsonUserMessage {
   switch (msg.kind) {
     case 'text':
       return textMessage(msg.text, msg.attachments);
@@ -103,21 +111,21 @@ export function toStreamJson(msg: UserMessage, resolve?: ArtifactResolver): Stre
       const parts = ['Review feedback on your changes. Address each comment below.'];
       if (lines.length) parts.push(lines.join('\n'));
       if (msg.note) parts.push(`Overall note: ${msg.note}`);
-      parts.push('When you are done, commit and call mcp__oide__submit_for_review again with an updated summary and checks.');
+      parts.push(`When you are done, commit and call ${tool('submit_for_review')} again with an updated summary and checks.`);
       return textMessage(parts.join('\n\n'));
     }
     case 'plan-feedback':
       return textMessage(planFeedbackText(msg));
     case 'artifact': {
       const ref = resolve?.(msg.artifactId) ?? { id: msg.artifactId };
-      const parts = [`Use this ${describeArtifact(ref)}`];
+      const parts = [`Use this ${describeArtifact(ref, tool)}`];
       if (msg.note) parts.push(msg.note);
       return textMessage(parts.join('\n\n'), msg.attachments);
     }
     case 'merge-conflicts':
-      return textMessage(mergeConflictsText(msg));
+      return textMessage(mergeConflictsText(msg, tool));
     case 'ci-failure':
-      return textMessage(ciFailureText(msg));
+      return textMessage(ciFailureText(msg, tool));
   }
 }
 
@@ -155,7 +163,7 @@ export const CI_FAILURE_HEADER = '[Sent by oIDE] CI is failing on your pull requ
  * requests): which checks failed, how to read their logs, what to do and what never to do. oIDE
  * pushes the branch to the PR after the agent submits for review.
  */
-export function ciFailureText(msg: CiFailureMessage): string {
+export function ciFailureText(msg: CiFailureMessage, tool: OideToolName = claudeOideTool): string {
   const sha = /^[0-9a-f]{7,64}$/i.test(msg.headSha) ? msg.headSha.slice(0, 7) : 'unknown';
   const parts = [CI_FAILURE_HEADER];
   const count = Math.max(msg.failedCount, msg.failed.length);
@@ -170,7 +178,7 @@ export function ciFailureText(msg: CiFailureMessage): string {
     '2. Reproduce the failure locally if you can (the same test, lint or type check), then fix the cause in your worktree.',
     "3. Run the project's checks (tests, lint, type check) and make sure they pass.",
     '4. Commit the fix.',
-    '5. Call mcp__oide__submit_for_review again with an updated summary and checks. oIDE then pushes your branch to the pull request.',
+    `5. Call ${tool('submit_for_review')} again with an updated summary and checks. oIDE then pushes your branch to the pull request.`,
   ];
   parts.push(`What to do:\n${steps.join('\n')}`);
   parts.push(
@@ -205,7 +213,7 @@ export function quoteRepoPath(f: string): string {
   return JSON.stringify(f.length > 300 ? `${f.slice(0, 300)}…` : f).replace(/`/g, '\\u0060');
 }
 
-export function mergeConflictsText(msg: MergeConflictsMessage): string {
+export function mergeConflictsText(msg: MergeConflictsMessage, tool: OideToolName = claudeOideTool): string {
   const sha = /^[0-9a-f]{7,64}$/i.test(msg.targetSha) ? msg.targetSha : '';
   const short = sha.slice(0, 7) || 'unknown';
   // Branch names come from the repository: anything outside ref-name characters falls back to the commit.
@@ -244,8 +252,8 @@ export function mergeConflictsText(msg: MergeConflictsMessage): string {
     '3. Run the project\'s checks (tests, lint, type check) if you know them.',
     '4. Commit the merge (`git commit --no-edit` keeps the merge message).',
     msg.pr
-      ? '5. Call mcp__oide__submit_for_review again with an updated summary and checks. oIDE then pushes your branch to the pull request (do not push yourself).'
-      : '5. Call mcp__oide__submit_for_review again with an updated summary and checks. The user merges by hand after that.',
+      ? `5. Call ${tool('submit_for_review')} again with an updated summary and checks. oIDE then pushes your branch to the pull request (do not push yourself).`
+      : `5. Call ${tool('submit_for_review')} again with an updated summary and checks. The user merges by hand after that.`,
   ];
   parts.push(`What to do:\n${steps.join('\n')}`);
   parts.push(

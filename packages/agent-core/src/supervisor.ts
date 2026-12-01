@@ -25,11 +25,12 @@ import {
 } from '@oide/protocol';
 import { askRuleCovers, buildLaunch, cliPermissionMode, editStaysInside, requestTargetsProtectedPath, subagentTiers, LaunchError } from './args.js';
 import { ClaudeCliDriver, rawJsonOf, type AgentDriver, type AgentHandle } from './driver.js';
-import { AcpDriver, agyRuleMatches } from './acp/driver.js';
-import { buildAntigravityLaunch } from './acp/launch.js';
+import { AcpDriver } from './acp/driver.js';
+import { agyAskRuleCovers, agyRuleMatches } from './acp/rules.js';
+import { agyOideTool, buildAntigravityLaunch } from './acp/launch.js';
 import { ContextWindowBook } from './context-window.js';
 import { AgentReducer, createSummary } from './reducer.js';
-import { ciFailureText, isOideMessage, mergeConflictsText, messageText, planFeedbackText } from './messages.js';
+import { ciFailureText, claudeOideTool, isOideMessage, mergeConflictsText, messageText, planFeedbackText } from './messages.js';
 import type { AttachmentProvider, EventSink, PermissionBroker, SecretProvider, SettingsProvider, TitleResult, WorktreeProvider, WorktreeResult } from './ports.js';
 
 /**
@@ -793,7 +794,9 @@ export class Supervisor {
   /** A request "Always" may cover: not an always-ask tool or rule, not an edit of .oide/, .claude/ or .mcp.json. */
   private canAlwaysAllow(rec: AgentRecord, req: PermissionRequest): boolean {
     if (!req.suggestedRule || requestTargetsProtectedPath(req.toolName, req.input)) return false;
-    for (const r of rec.askRules) if (askRuleCovers(r, req.toolName, req.input)) return false;
+    // Antigravity agents: ask rules in agy's syntax or Claude Code's (`Bash(git push:*)` covers run_command's `git push`).
+    const covers = providerOf(rec.spec) === 'antigravity' ? agyAskRuleCovers : askRuleCovers;
+    for (const r of rec.askRules) if (covers(r, req.toolName, req.input)) return false;
     return true;
   }
 
@@ -903,6 +906,8 @@ export class Supervisor {
   private deliver(rec: AgentRecord, msg: UserMessage): void {
     const isCompact = msg.kind === 'command' && msg.command.trim() === '/compact';
     rec.handle!.send(msg);
+    // The transcript shows oIDE's tool names as this agent's CLI got them (agy: `mcp_oide_submit_for_review`).
+    const tool = providerOf(rec.spec) === 'antigravity' ? agyOideTool : claudeOideTool;
     const text =
       msg.kind === 'text'
         ? msg.text
@@ -913,9 +918,9 @@ export class Supervisor {
             : msg.kind === 'plan-feedback'
               ? planFeedbackText(msg)
               : msg.kind === 'merge-conflicts'
-              ? mergeConflictsText(msg)
+              ? mergeConflictsText(msg, tool)
               : msg.kind === 'ci-failure'
-                ? ciFailureText(msg)
+                ? ciFailureText(msg, tool)
                 : `Artifact ${msg.artifactId}`;
     const attachments = msg.kind === 'text' || msg.kind === 'artifact' ? msg.attachments : undefined;
     // Merge conflicts and CI failures are written by oIDE: the transcript shows the whole message, marked "Sent by oIDE".
@@ -1000,11 +1005,16 @@ export class Supervisor {
   async setModel(agentId: string, model: string, effort?: Effort): Promise<void> {
     const rec = this.require(agentId);
     if (rec.spec.customModel) throw new LaunchError('This agent runs on a custom model. Spawn a new agent to use another model.');
+    // "Antigravity's default" is not a model agy can switch to: a session agy started keeps its model (resumed
+    // ones too), so the agent would show "default" while it runs the old model. It applies only to a new session.
+    if (providerOf(rec.spec) === 'antigravity' && model === AGY_DEFAULT_MODEL && rec.started && rec.spec.strategy.lead.model !== AGY_DEFAULT_MODEL) {
+      throw new LaunchError('An Antigravity session cannot go back to agy’s default model. Pick one of agy’s models.');
+    }
     const lead: ModelSlot = { model, ...(effort ? { effort } : {}) };
     rec.spec = { ...rec.spec, strategy: { ...rec.spec.strategy, lead } };
     this.emitDraft(rec, { type: 'model-changed', model, ...(effort ? { effort } : {}) });
     if (!rec.handle?.alive && !rec.launching) return;
-    // "Antigravity's default" is not a model agy can switch to: the session keeps its model until a new one.
+    // Not started yet (agy reported no session): a new session opens on agy's default; there is nothing to switch.
     if (providerOf(rec.spec) === 'antigravity' && model === AGY_DEFAULT_MODEL) return;
     // ACP agents switch the model of the live session (`session/set_model`); the next turn uses it.
     if (rec.handle?.alive && !rec.launching && rec.handle.setModel) {

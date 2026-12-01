@@ -13,7 +13,7 @@ import { useScope } from '../../stores/scope';
 import { useSettings } from '../../stores/settings';
 import { useWall } from '../Wall/wallState';
 import SpawnScreen from './index';
-import { buildSpec, defaultModeFor, initialForm } from './spawnModel';
+import { buildSpec, defaultModeFor, initialForm, startModeFor } from './spawnModel';
 
 /** Spawning Antigravity agents (ADR 0030). */
 
@@ -129,6 +129,15 @@ describe('spawnModel for Antigravity', () => {
     expect(defaultModeFor('antigravity', s, { defaultMode: 'default', projectMode: 'default' })).toBe('default');
     // Bypass only where that CLI allows it.
     expect(defaultModeFor('antigravity', { ...s, antigravity: { ...s.antigravity, defaultMode: 'bypassPermissions', allowBypass: false } })).toBe('auto');
+  });
+
+  it('starts only in a mode the CLI offers', () => {
+    // A Claude Code CLI that lists its modes without auto: Settings' auto falls back to a listed mode.
+    const cli = { found: true, inTestedRange: true, signedIn: 'yes' as const, features: { 'mode:default': true, 'mode:plan': true } };
+    expect(startModeFor('claude', settings, cli)).toBe('default');
+    expect(startModeFor('claude', settings, cli, { defaultMode: 'plan' })).toBe('plan');
+    // agy offers every mode but Bypass without Allow Bypass.
+    expect(startModeFor('antigravity', settings, null, { projectMode: 'acceptEdits' })).toBe('acceptEdits');
   });
 
   it('ignores a removed Claude Code account for an Antigravity agent', () => {

@@ -100,7 +100,7 @@ export function defaultLeadSlot(settings: Settings | null, presetId?: string): M
 
 /* ------------------------------------------------------------------ pickers */
 
-function ModelPickers({ slot, onChange, disabled, hintId, provider = 'claude' }: { slot: ModelSlot; onChange: (slot: ModelSlot) => void; disabled?: boolean; hintId: string; provider?: AgentProvider }) {
+function ModelPickers({ slot, onChange, disabled, hintId, provider = 'claude', started = false }: { slot: ModelSlot; onChange: (slot: ModelSlot) => void; disabled?: boolean; hintId: string; provider?: AgentProvider; started?: boolean }) {
   const versions = useSettings((s) => s.settings?.models.versions);
   const cli = useCli((s) => s.info);
   const agyModels = useAgy((s) => s.info?.models);
@@ -111,7 +111,8 @@ function ModelPickers({ slot, onChange, disabled, hintId, provider = 'claude' }:
     const models = agyModels ?? [];
     return (
       <select aria-label="Model" aria-describedby={hintId} title={MODEL_HINT} value={slot.model} disabled={disabled} onChange={(e) => onChange({ model: e.target.value })} className={SELECT}>
-        <option value={AGY_DEFAULT}>Antigravity’s default</option>
+        {/* A session agy started keeps its model: it cannot go back to agy's default (the supervisor refuses). */}
+        {(!started || slot.model === AGY_DEFAULT) && <option value={AGY_DEFAULT}>Antigravity’s default</option>}
         {slot.model !== AGY_DEFAULT && !models.some((m) => m.id === slot.model) && <option value={slot.model}>{slot.model}</option>}
         {models.map((m) => (
           <option key={m.id} value={m.id}>
@@ -472,7 +473,7 @@ function AgentSession({ agent, meta, version, onCollapse }: { agent: AgentSummar
           onClick={() => setCompactOpen(true)}
           className="!h-7 shrink-0"
         />
-        <ModelPickers provider={agent.provider ?? 'claude'} slot={{ model: agent.model, ...(agent.effort ? { effort: agent.effort } : {}) }} onChange={setModel} hintId={hintId} />
+        <ModelPickers provider={agent.provider ?? 'claude'} started={Boolean(agent.sessionId)} slot={{ model: agent.model, ...(agent.effort ? { effort: agent.effort } : {}) }} onChange={setModel} hintId={hintId} />
         <ModePicker mode={agent.mode} modes={modes} onChange={(m) => m !== agent.mode && setMode(m)} />
         {working && (
           <Button size={28} variant="danger" className="!h-7" onClick={() => void oide.invoke('agents.stop', { agentId: agent.id }).catch(fail)}>

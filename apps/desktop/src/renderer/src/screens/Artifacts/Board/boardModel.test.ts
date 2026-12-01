@@ -45,6 +45,9 @@ describe('board helpers', () => {
     expect(goal).toContain('board id art-b, card id');
     expect(goal).toContain('move the card to "In progress"');
     expect(goal).toContain('move it to "In review"');
+    // Neither CLI's prefix: the goal is written before Claude Code or Antigravity is picked.
+    expect(goal).toContain("oIDE's board_read tool");
+    expect(goal).not.toMatch(/mcp__oide__|mcp_oide_/);
   });
 
   it('typeChangeLoss counts the cards a type change would clear', () => {

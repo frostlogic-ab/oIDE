@@ -134,3 +134,19 @@ export function expandPlaceholders(s: string, vars: Record<string, string>): str
   }
   return out + s.slice(at);
 }
+
+/**
+ * Like `expandPlaceholders`, but a placeholder with neither a value in `vars` nor a default stays as written
+ * (`${HOME}/bin/srv`), rather than becoming empty: for a command or url, which the Claude Code CLI would have
+ * expanded from its own env, an empty value would point somewhere else.
+ */
+export function expandKnownPlaceholders(s: string, vars: Record<string, string>): string {
+  let out = '';
+  let at = 0;
+  for (const p of scanPlaceholders(s)) {
+    const value = vars[p.name] ?? p.def;
+    out += s.slice(at, p.start) + (value ?? s.slice(p.start, p.end));
+    at = p.end;
+  }
+  return out + s.slice(at);
+}
