@@ -324,6 +324,8 @@ in the app's document and never reach IPC directly.
 Refused at spawn and on mode change unless that CLI's Settings › Allow Bypass is on (Claude Code and
 Antigravity each have their own), and always refused for
 agents working in the project folder (supervisor, `buildLaunch` and the WorktreeProvider all check).
+Claude Code's Allow Bypass is on by default and Antigravity's is off ([ADR 0031](../../adr/0031-allow-bypass-on-by-default.md)); the default
+mode stays Auto, so Bypass is only ever picked on purpose.
 Only one agent at a time may hold the project folder (`conflict`).
 
 ## Secrets and MCP

@@ -167,6 +167,7 @@ describe('main services (plain Node, fake-claude)', () => {
     expect(existsSync(join(done2.worktreePath!, 'setup-ran.txt'))).toBe(true);
 
     // Bypass: refused while Allow Bypass is off, and always refused in the project folder.
+    await h.call('settings.update', { patch: { claude: { allowBypass: false } } });
     expect(await h.fails('agents.spawn', { projectId: project.id, title: 'B', goal: 'x', mode: 'bypassPermissions', strategy })).toBe('forbidden');
     await h.call('settings.update', { patch: { claude: { allowBypass: true } } });
     expect(await h.fails('agents.spawn', { projectId: project.id, title: 'B', goal: 'x', mode: 'bypassPermissions', workIn: 'project-folder', strategy })).toBe('forbidden');
