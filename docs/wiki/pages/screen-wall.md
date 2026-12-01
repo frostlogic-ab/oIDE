@@ -247,12 +247,14 @@ live agent, archive → Archived → unarchive).
 
 [ADR 0034](../../adr/0034-reviewer-agents.md), [verification](verification.md). While a review runs, the
 reviewer is an agent on the Wall like any other (`AgentSummary.reviewOf` = the builder's id), titled
-"Review: <builder title>", with a "Reviewer" badge in the badge row naming the builder. It runs in a
+"Review: <builder title>", with a "Reviewer · Antigravity" or "Reviewer · Claude Code" badge in the badge row naming its CLI and, in its
+tooltip, the builder (an Antigravity reviewer shows no separate Antigravity badge). It runs in a
 throwaway worktree, never asks the user anything (every permission request is denied at once), and its
 turn ending raises no notification. When the review ends it is archived (reason completed) and its
 worktree is deleted; the transcript stays in Archived. The builder's tile shows its latest verdict
 (`AgentSummary.reviewVerdict`): "Review: pass" or "Review: fail · N findings" (N = the verdict's finding
-count), or "Review: fail · 1 of 4 criteria unmet" when acceptance criteria were unmet (`verdictLabel`). A review that ends without a verdict shows a warning toast. Start a review from
+count), or "Review: fail · 1 of 4 criteria unmet" when acceptance criteria were unmet (`verdictLabel`); its tooltip
+starts with the CLI that reviewed ("Reviewed by Antigravity", `reviewedByLine`). A review that ends without a verdict shows a warning toast. Start a review from
 [Review](screen-review.md#request-a-review).
 
 ## One-time teaching tips

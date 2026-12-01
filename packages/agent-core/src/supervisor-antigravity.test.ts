@@ -28,10 +28,11 @@ async function harness(opts: { fixture: string; rules?: { allow: string[]; deny:
   // A reviewer's two oIDE tools answer from a fake review (main's ReviewerService in the app).
   const verdicts: ReviewVerdictInput[] = [];
   const diffs: string[] = [];
-  let sup: Supervisor | undefined;
+  // The review backend asks the supervisor, which is made after the MCP server.
+  const ref: { sup?: Supervisor } = {};
   const reviews = opts.reviewer
     ? {
-        isReviewer: (id: string) => sup?.spec(id)?.reviewOf !== undefined,
+        isReviewer: (id: string) => ref.sup?.spec(id)?.reviewOf !== undefined,
         diff: async (ctx: { agentId: string }) => (diffs.push(ctx.agentId), [{ path: 'src/sum.js', status: 'added' as const, binary: false, patch: '@@ -0,0 +1,3 @@\n+export function sum(numbers) {\n+  return numbers.reduce((a, b) => a + b);\n+}\n' }]),
         submitVerdict: async (_ctx: unknown, input: ReviewVerdictInput) => (verdicts.push(input), { result: input.verdict, findings: input.findings.length, comments: 0, inSummary: 0 }),
       }
@@ -53,9 +54,10 @@ async function harness(opts: { fixture: string; rules?: { allow: string[]; deny:
     providerCli: () => opts.agy ?? agyCli,
     project: () => ({ path: '/repo', trusted: opts.trusted ?? true, rules: opts.rules ?? { allow: [], deny: [] } }),
   };
-  sup = new Supervisor({ worktrees, sink, settings: provider, broker: mcp });
+  const sup = new Supervisor({ worktrees, sink, settings: provider, broker: mcp });
+  ref.sup = sup;
   cleanups.push(async () => {
-    await sup!.shutdown();
+    await sup.shutdown();
     await mcp.close();
   });
   const sent = () =>
@@ -65,8 +67,7 @@ async function harness(opts: { fixture: string; rules?: { allow: string[]; deny:
       .map((l) => JSON.parse(l) as { in?: string })
       .filter((x) => x.in)
       .map((x) => JSON.parse(x.in!) as { method?: string; params?: Record<string, unknown>; result?: unknown });
-  const s = sup;
-  return { sup: s, mcp, events, settings, sent, verdicts, diffs, get: (id: string) => s.get(id)! as AgentSummary };
+  return { sup, mcp, events, settings, sent, verdicts, diffs, get: (id: string) => sup.get(id)! as AgentSummary };
 }
 
 const spec = (patch: Partial<AgentSpecInput> = {}): AgentSpecInput => ({
