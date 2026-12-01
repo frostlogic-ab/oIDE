@@ -59,9 +59,22 @@ export function registerArtifactHandlers(router: IpcRouter, s: Services, ctx: Ma
   });
   // Boards (ADR 0022): the user's changes are the same operations agents send through board_update,
   // applied by the store under the artifact's lock (all or nothing, one version per call).
-  router.register('artifacts.boardApply', async ({ id, ops }) => {
-    const out = await wrap(a.updateBoard(id, ops, { author: 'user' }));
-    return { meta: out.meta, board: out.board, results: out.results };
+  // A card the user moves or adds into the queue column here is approved by the user (ADR 0037): the
+  // approval is kept in oIDE's database, never in board.json, and only this path (and boardApprove)
+  // writes one. The same move from an agent (board_update) approves nothing.
+  // A card that already existed is approved only if it still reads as the screen showed it (`seen`).
+  router.register('artifacts.boardApply', async ({ id, ops, seen }) => {
+    const out = await wrap(a.updateBoard(id, ops, { author: 'user' }, { approve: { seen: seen ?? {} } }));
+    return { meta: out.meta, board: out.board, results: out.results, ...(out.approved.length ? { approved: out.approved } : {}) };
+  });
+  router.register('artifacts.boardApprovals', async ({ id }) => {
+    if (metaOf(id).kind !== 'board') throw new IpcError('Only kanban boards have card approvals.', 'invalid_input');
+    return { cards: await wrap(a.boardApprovals(id)) };
+  });
+  router.register('artifacts.boardApprove', async ({ id, cardId, seen }) => {
+    if (metaOf(id).kind !== 'board') throw new IpcError('Only kanban boards have card approvals.', 'invalid_input');
+    const record = await wrap(a.approveBoardCard(id, cardId, seen));
+    return { at: record.approvedAt };
   });
   router.register('artifacts.restore', ({ id, version, baseVersion }) => wrap(a.restore(id, version, { author: 'user', ...(baseVersion !== undefined ? { baseVersion } : {}) })));
   router.register('artifacts.readVersion', async ({ id, version }) => ({ content: await wrap(a.readVersion(id, version)) }));

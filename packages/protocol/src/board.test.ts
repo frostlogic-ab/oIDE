@@ -6,13 +6,18 @@ import {
   applyBoardOps,
   boardForAgent,
   boardOpsArea,
+  blockersOf,
   BoardOpError,
   BoardOps,
+  cardApprovalContent,
+  cardsBlockedBy,
   checkBoard,
   defaultBoard,
   describeBoardOps,
+  isBlocked,
   isBoardContent,
   parseBoard,
+  resolveRoles,
   serializeBoard,
   type BoardOp,
   type KanbanBoard,
@@ -365,5 +370,203 @@ describe('acceptanceCriteria', () => {
   it('knows an empty heading is a heading', () => {
     expect(hasAcceptanceCriteriaHeading('Body\n\n## Acceptance criteria\n\n- [ ] ')).toBe(true);
     expect(hasAcceptanceCriteriaHeading('Body')).toBe(false);
+  });
+});
+
+describe('kanban boards: column roles', () => {
+  it('a new board has the default roles; a board without roles or blockers still parses and saves', () => {
+    const b = defaultBoard(ids());
+    expect(b.roles).toEqual({ queue: col(b, 'Approved').id, inProgress: col(b, 'In progress').id, inReview: col(b, 'In review').id, done: [col(b, 'Shipped').id, col(b, "Won't do").id] });
+    const { roles: _r, ...old } = b;
+    void _r;
+    const parsed = parseBoard(serializeBoard(old as KanbanBoard));
+    expect(parsed.roles).toBeUndefined();
+    const out = applyBoardOps(parsed, [{ op: 'add_card', title: 'A' }], { author: 'user' });
+    expect(out.board.roles).toBeUndefined();
+    expect(out.board.cards[0]!.blockedBy).toBeUndefined();
+  });
+
+  it('a board without roles has no queue; in progress and in review fall back to names; done falls back only without roles', () => {
+    const b = defaultBoard(ids());
+    const { roles: _r, ...rest } = b;
+    void _r;
+    const old = rest as KanbanBoard;
+    expect(resolveRoles(old)).toEqual({ inProgress: col(b, 'In progress').id, inReview: col(b, 'In review').id, done: [col(b, 'Shipped').id, col(b, "Won't do").id] });
+    // Roles set without Done keep the name fallback (setting only a queue must not block every card); done: [] means none.
+    expect(resolveRoles({ ...old, roles: {} }).done).toEqual([col(b, 'Shipped').id, col(b, "Won't do").id]);
+    expect(resolveRoles({ ...old, roles: { done: [] } }).done).toEqual([]);
+  });
+
+  it('set_roles sets, clears and replaces roles by name or id; deleting a column drops its role', () => {
+    const { board, run } = setup();
+    let b = run(board, [{ op: 'set_roles', queue: 'proposed', inReview: null, done: ['Shipped'] }]).board;
+    expect(b.roles).toEqual({ queue: col(b, 'Proposed').id, inProgress: col(b, 'In progress').id, done: [col(b, 'Shipped').id] });
+    b = run(b, [{ op: 'delete_column', column: 'Proposed' }]).board;
+    expect(b.roles?.queue).toBeUndefined();
+    b = run(b, [{ op: 'delete_column', column: 'Shipped' }]).board;
+    expect(b.roles?.done).toEqual([]);
+    expect(() => run(b, [{ op: 'set_roles', queue: 'Nowhere' }])).toThrow(/No column "Nowhere"/);
+  });
+
+  it('a column has one role (except done, which may name several)', () => {
+    const { board, run } = setup();
+    expect(() => run(board, [{ op: 'set_roles', inProgress: 'Approved' }])).toThrow(/one role/);
+    expect(() => run(board, [{ op: 'set_roles', done: ['Shipped', 'Approved'] }])).toThrow(/one role/);
+    const ok = run(board, [{ op: 'set_roles', queue: null, inProgress: 'Approved' }]).board;
+    expect(ok.roles?.inProgress).toBe(col(ok, 'Approved').id);
+  });
+
+  it('a file is mended when read: unknown or repeated blockers, loops and roles on unknown columns (a git merge)', () => {
+    const b = defaultBoard(ids());
+    const card = (id: string, blockedBy: string[]) => ({ id, title: id, column: b.columns[0]!.id, props: {}, body: '', comments: [], agents: [], createdAt: 1, updatedAt: 1, blockedBy });
+    const merged = {
+      ...b,
+      roles: { ...b.roles, queue: 'col_gone', inProgress: b.roles!.inReview },
+      cards: [card('c_a', ['c_b', 'c_gone', 'c_a', 'c_b']), card('c_b', ['c_c']), card('c_c', ['c_a'])],
+    };
+    const read = parseBoard(JSON.stringify(merged));
+    expect(read.roles?.queue).toBeUndefined();
+    expect(read.roles?.inProgress).toBe(b.roles!.inReview);
+    expect(read.roles?.inReview).toBeUndefined();
+    expect(read.cards[0]!.blockedBy).toEqual(['c_b']);
+    // The loop a → b → c → a is broken at the edge that closes it.
+    expect(read.cards[2]!.blockedBy).toBeUndefined();
+    expect(() => checkBoard(read)).not.toThrow();
+    // Operations stay strict.
+    expect(() => checkBoard(merged as KanbanBoard)).toThrow();
+    // A file with a repeated card id and a loop is refused, never stuck mending it.
+    const twice = { ...b, cards: [card('c_a', ['c_b']), card('c_b', ['c_a']), card('c_a', ['c_b'])] };
+    expect(() => parseBoard(JSON.stringify(twice))).toThrow(/used twice|loop/);
+  });
+
+  it('mending a crafted file is linear: 2000 cards in groups that all wait for each other', () => {
+    const b = defaultBoard(ids());
+    const cards = Array.from({ length: 2000 }, (_, i) => {
+      const g = Math.floor(i / 20) * 20;
+      return { id: `c_${i}`, title: `${i}`, column: b.columns[0]!.id, props: {}, body: '', comments: [], agents: [], createdAt: 1, updatedAt: 1, blockedBy: Array.from({ length: 20 }, (_, k) => `c_${g + k}`).filter((x) => x !== `c_${i}`) };
+    });
+    const t0 = performance.now();
+    const read = parseBoard(JSON.stringify({ ...b, cards }));
+    expect(performance.now() - t0).toBeLessThan(1000);
+    expect(() => checkBoard(read)).not.toThrow();
+    expect(read.cards.some((c) => c.blockedBy?.length)).toBe(true);
+  });
+
+  it('checkBoard refuses roles that name unknown columns', () => {
+    const b = defaultBoard(ids());
+    expect(() => checkBoard({ ...b, roles: { queue: 'col_gone' } })).toThrow(/unknown column col_gone/);
+    expect(() => checkBoard({ ...b, roles: { done: ['col_gone'] } })).toThrow(/unknown column/);
+  });
+
+  it('set_roles is its own telemetry area and says so in the history', () => {
+    const { board, run } = setup();
+    const ops: BoardOp[] = [{ op: 'set_roles', queue: 'Proposed' }];
+    const r = run(board, ops);
+    expect(boardOpsArea(ops)).toBe('roles');
+    expect(describeBoardOps(board, r.board, ops, r.results)).toBe('Changed the column roles');
+  });
+});
+
+describe('kanban boards: blocked by', () => {
+  const three = () => {
+    const s = setup();
+    const r = s.run(s.board, [
+      { op: 'add_card', title: 'A' },
+      { op: 'add_card', title: 'B' },
+      { op: 'add_card', title: 'C' },
+    ]);
+    const [a, b, c] = r.results.map((x) => x.cardId!) as [string, string, string];
+    return { ...s, board: r.board, a, b, c };
+  };
+
+  it('update_card sets the whole list (deduplicated; [] clears it)', () => {
+    const { board, run, a, b, c } = three();
+    let next = run(board, [{ op: 'update_card', cardId: c, blockedBy: [a, b, a] }]).board;
+    expect(next.cards.find((x) => x.id === c)!.blockedBy).toEqual([a, b]);
+    next = run(next, [{ op: 'update_card', cardId: c, blockedBy: [] }]).board;
+    expect(next.cards.find((x) => x.id === c)!.blockedBy).toBeUndefined();
+  });
+
+  it('refuses unknown ids, a card that blocks itself and loops, with a reason to act on', () => {
+    const { board, run, a, b, c } = three();
+    expect(() => run(board, [{ op: 'update_card', cardId: a, blockedBy: ['c_nope'] }])).toThrow(/No card with id c_nope/);
+    expect(() => run(board, [{ op: 'update_card', cardId: a, blockedBy: [a] }])).toThrow(/blocked by itself/);
+    const chain = run(board, [
+      { op: 'update_card', cardId: b, blockedBy: [a] },
+      { op: 'update_card', cardId: c, blockedBy: [b] },
+    ]).board;
+    expect(() => run(chain, [{ op: 'update_card', cardId: a, blockedBy: [c] }])).toThrow(/would make a loop: "A".*waits for "C".*waits for "B".*waits for "A"/);
+    expect(() => checkBoard({ ...board, cards: board.cards.map((x) => (x.id === a ? { ...x, blockedBy: ['c_ghost'] } : x)) })).toThrow(/unknown card c_ghost/);
+    expect(() => checkBoard({ ...board, cards: board.cards.map((x) => (x.id === a ? { ...x, blockedBy: [a] } : x)) })).toThrow(/blocked by itself/);
+  });
+
+  it('deleting a card removes it from every blockedBy', () => {
+    const { board, run, a, b, c } = three();
+    let next = run(board, [
+      { op: 'update_card', cardId: b, blockedBy: [a] },
+      { op: 'update_card', cardId: c, blockedBy: [a, b] },
+    ]).board;
+    next = run(next, [{ op: 'delete_card', cardId: a }]).board;
+    expect(next.cards.find((x) => x.id === b)!.blockedBy).toBeUndefined();
+    expect(next.cards.find((x) => x.id === c)!.blockedBy).toEqual([b]);
+  });
+
+  it('a card is blocked exactly while one of its blockers is outside the done columns', () => {
+    const { board, run, a, b, c } = three();
+    let next = run(board, [{ op: 'update_card', cardId: c, blockedBy: [a, b] }]).board;
+    const card = () => next.cards.find((x) => x.id === c)!;
+    expect(isBlocked(next, card())).toBe(true);
+    expect(blockersOf(next, card()).map((x) => x.title)).toEqual(['A', 'B']);
+    expect(cardsBlockedBy(next, next.cards.find((x) => x.id === a)!).map((x) => x.title)).toEqual(['C']);
+    next = run(next, [{ op: 'move_card', cardId: a, column: 'Shipped' }]).board;
+    expect(isBlocked(next, card())).toBe(true);
+    next = run(next, [{ op: 'move_card', cardId: b, column: "Won't do" }]).board;
+    expect(isBlocked(next, card())).toBe(false);
+    next = run(next, [{ op: 'move_card', cardId: b, column: 'In review' }]).board;
+    expect(isBlocked(next, card())).toBe(true);
+  });
+
+  it('agents read blockers by id and title, whether the card is blocked, and the roles by column name', () => {
+    const { board, run, a, c } = three();
+    const next = run(board, [{ op: 'update_card', cardId: c, blockedBy: [a] }]).board;
+    const all = boardForAgent(next) as { roles: unknown; cards: Array<Record<string, unknown>> };
+    expect(all.roles).toEqual({ queue: 'Approved', inProgress: 'In progress', inReview: 'In review', done: ['Shipped', "Won't do"] });
+    expect(all.cards.find((x) => x.id === c)).toMatchObject({ blockedBy: [{ id: a, title: 'A' }], blocked: true });
+    expect(all.cards.find((x) => x.id === a)).not.toHaveProperty('blocked');
+    const one = boardForAgent(next, { cardId: a }) as Record<string, unknown>;
+    expect(one.blocks).toEqual([{ id: c, title: 'C' }]);
+    expect(JSON.stringify(all)).not.toMatch(/"approved"|approvedAt|contentHash/);
+  });
+
+  it('an edit of only the blockers is its own telemetry area', () => {
+    expect(boardOpsArea([{ op: 'update_card', cardId: 'c1', blockedBy: [] }])).toBe('blockers');
+    expect(boardOpsArea([{ op: 'update_card', cardId: 'c1', blockedBy: [], title: 'x' }])).toBe('cards');
+  });
+
+  it('applyBoardOps reports every column change of a card, in order (an add, a move out and back, a column delete)', () => {
+    const { board, run } = setup();
+    const added = run(board, [{ op: 'add_card', title: 'A', column: 'Approved' }]);
+    const id = added.results[0]!.cardId!;
+    expect(added.moves).toEqual([{ cardId: id, from: null, to: col(board, 'Approved').id }]);
+    const out = run(added.board, [
+      { op: 'move_card', cardId: id, column: 'Proposed' },
+      { op: 'move_card', cardId: id, column: 'Approved' },
+      { op: 'move_card', cardId: id, column: 'Approved', index: 0 },
+      { op: 'delete_column', column: 'Approved', moveCardsTo: 'In progress' },
+    ]);
+    expect(out.moves.map((m) => [m.from, m.to])).toEqual([
+      [col(board, 'Approved').id, col(board, 'Proposed').id],
+      [col(board, 'Proposed').id, col(board, 'Approved').id],
+      [col(board, 'Approved').id, col(board, 'In progress').id],
+    ]);
+  });
+
+  it('the approval content covers the title, body and blockers only', () => {
+    const base = { title: 'A', body: 'x', blockedBy: ['c_1'] };
+    expect(cardApprovalContent(base)).toBe(cardApprovalContent({ ...base }));
+    expect(cardApprovalContent(base)).not.toBe(cardApprovalContent({ ...base, body: 'y' }));
+    expect(cardApprovalContent(base)).not.toBe(cardApprovalContent({ ...base, title: 'B' }));
+    expect(cardApprovalContent(base)).not.toBe(cardApprovalContent({ ...base, blockedBy: [] }));
+    expect(cardApprovalContent({ title: 'A', body: '' })).toBe(cardApprovalContent({ title: 'A', body: '', blockedBy: [] }));
   });
 });

@@ -9,7 +9,7 @@
  * changes the board, `artifacts.changed` reloads `detail` and the board follows.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { applyBoardOps, parseBoard, serializeBoard, type ArtifactMeta, type BoardOp, type BoardOpResult, type CommandOutput, type KanbanBoard } from '@oide/protocol';
+import { applyBoardOps, cardContentHash, parseBoard, resolveRoles, serializeBoard, type ArtifactMeta, type BoardOp, type BoardOpResult, type CommandOutput, type KanbanBoard } from '@oide/protocol';
 import { Button, Dialog, Icon, Menu } from '@oide/ui';
 import { ipcErrorMessage, oide } from '../../../lib/bridge';
 import { plural } from '../../../lib/format';
@@ -19,7 +19,7 @@ import { toast } from '../../../stores/ui';
 import { AgentPanel, AgentPanelStrip } from '../AgentPanel';
 import { useArtifactFeedback } from '../feedbackStore';
 import { authorLabel, relativeTime } from '../model';
-import { filterCards } from './boardModel';
+import { approvalsAfterUserMove, filterCards, type CardApproval } from './boardModel';
 import { BoardSettings } from './BoardSettings';
 import { BoardView } from './BoardView';
 import { CardPanel } from './CardPanel';
@@ -74,13 +74,72 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
   const [message, setMessage] = useState('');
   const announce = useCallback((m: string) => setMessage(m), []);
 
+  /**
+   * A person's approvals of the cards in the queue column (ADR 0037): kept by main in its database,
+   * never in board.json. Null until loaded (no "Not approved" chips flash meanwhile).
+   */
+  const [approvals, setApprovals] = useState<Record<string, CardApproval> | null>(null);
+  /** Bumped by every load and every local change: an answer older than the newest is dropped. */
+  const approvalsSeq = useRef(0);
+  const loadApprovals = useCallback(async () => {
+    const seq = ++approvalsSeq.current;
+    try {
+      const out = await oide.invoke('artifacts.boardApprovals', { id: meta.id });
+      if (seq === approvalsSeq.current) setApprovals(out.cards);
+    } catch {
+      // Older main, or the board can't be read: no approval chips.
+    }
+  }, [meta.id]);
+  // Again whenever the board's content changes (a new version, or a pull the store re-read).
+  useEffect(() => {
+    void loadApprovals();
+  }, [loadApprovals, meta.version, detail.content]);
+  useEffect(
+    () =>
+      oide.on('artifacts.changed', (e) => {
+        if (e.id === meta.id && e.change === 'approval') void loadApprovals();
+      }),
+    [loadApprovals, meta.id],
+  );
+  const approve = useCallback(
+    async (cardId: string): Promise<boolean> => {
+      // What the user is looking at: main refuses if the card changed since.
+      const seenCard = ('board' in saved ? saved.board : null)?.cards.find((c) => c.id === cardId);
+      try {
+        if (!seenCard) throw new Error('The card is not saved yet.');
+        const out = await oide.invoke('artifacts.boardApprove', { id: meta.id, cardId, seen: cardContentHash(seenCard) });
+        approvalsSeq.current++;
+        setApprovals((a) => ({ ...(a ?? {}), [cardId]: { at: out.at, state: 'approved' } }));
+        return true;
+      } catch (err) {
+        toast(`Couldn't approve the card: ${ipcErrorMessage(err)}`, 'error');
+        void loadApprovals();
+        return false;
+      }
+    },
+    [meta.id, saved, loadApprovals],
+  );
+
   const apply = useCallback(
     (ops: BoardOp[]): Promise<BoardOpResult[] | null> => {
       const current = latest.current;
       if (!current) return Promise.resolve(null);
+      /** Each existing card this batch moves into the queue, as the screen shows it now (main approves it only if it still reads so). */
+      const seen: Record<string, string> = {};
       try {
         // Shown at once; the ids made here are stand-ins until main answers.
-        setLocal(applyBoardOps(current, ops, { author: 'user' }).board);
+        const out = applyBoardOps(current, ops, { author: 'user' });
+        setLocal(out.board);
+        const queue = resolveRoles(out.board).queue;
+        for (const m of out.moves) {
+          const was = m.to === queue && m.from !== null ? current.cards.find((c) => c.id === m.cardId) : undefined;
+          if (was) seen[m.cardId] = cardContentHash(was);
+        }
+        // A card moved into the queue here is approved by this move (main records it); one moved out is not.
+        if (out.moves.length) {
+          approvalsSeq.current++;
+          setApprovals((a) => (a ? approvalsAfterUserMove(a, out.board, out.moves) : a));
+        }
       } catch (err) {
         toast((err as Error).message, 'error');
         return Promise.resolve(null);
@@ -88,11 +147,13 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
       pending.current++;
       const run = queue.current.then(async () => {
         try {
-          const out = await oide.invoke('artifacts.boardApply', { id: meta.id, ops });
+          const out = await oide.invoke('artifacts.boardApply', { id: meta.id, ops, ...(Object.keys(seen).length ? { seen } : {}) });
           onSaved(out.meta, serializeBoard(out.board));
           return out.results as BoardOpResult[];
         } catch (err) {
           toast(`Couldn't change the board: ${ipcErrorMessage(err)}`, 'error');
+          // The approvals shown at once were a guess: take main's.
+          void loadApprovals();
           return null;
         } finally {
           pending.current--;
@@ -103,7 +164,7 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
       queue.current = run.catch(() => undefined);
       return run;
     },
-    [meta.id, onSaved],
+    [meta.id, onSaved, loadApprovals],
   );
 
   // A card that is gone (deleted here, by an agent, or a restore) closes its panel.
@@ -202,6 +263,7 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
               pendingIds={pendingIds}
               selectedCardId={openCard}
               agents={agents}
+              approvals={approvals}
               onOpenCard={goTo}
               apply={apply}
               announce={announce}
@@ -220,6 +282,9 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
             board={board}
             card={card}
             agents={agents}
+            approval={approvals ? (approvals[card.id] ?? null) : undefined}
+            onApprove={approve}
+            onOpenCard={goTo}
             apply={apply}
             announce={announce}
             onClose={() => goTo(null)}
