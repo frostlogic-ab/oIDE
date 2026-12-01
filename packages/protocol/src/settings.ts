@@ -101,6 +101,18 @@ export const TIP_IDS = [
   'wall.archived',
   /** Resume on a paused, stopped or interrupted agent: continues the same session. */
   'wall.resume',
+  /** Verification gate (ADR 0036): a tile's gate is checking or reviewing the work before the user sees it. */
+  'wall.verifying',
+  /** Verification gate: the failures went back to the agent, which is fixing them. */
+  'wall.gate-fixing',
+  /** Verification gate: Verified is evidence, not proof. */
+  'wall.verified',
+  /** Verification gate: failed after its rounds, over to the user under Needs you (N). */
+  'wall.gate-failed',
+  /** Verification gate: the work touches paths that always need a person (ADR 0035), never Verified. */
+  'wall.needs-person',
+  /** Focus composer: the user's message stopped a running verification gate. */
+  'wall.gate-cancelled',
   // Focus
   /** Focus inspector tabs: Plan, Subagents, Changes, Artifacts, Terminal. */
   'focus.inspector',
@@ -122,6 +134,8 @@ export const TIP_IDS = [
   'review.feedback',
   /** Review: merge the worktree locally without a pull request. */
   'review.merge-locally',
+  /** Review › Verification: the work changed after it was Verified, so it counts as not verified. */
+  'review.changed-since-verified',
   // Files
   /** Files: a project's tree can show an agent's worktree instead of main. */
   'files.checkout',
@@ -170,6 +184,13 @@ export const AutoMergeProject = z.object({
   withoutRequiredChecks: z.boolean().default(false),
 });
 export type AutoMergeProject = z.infer<typeof AutoMergeProject>;
+
+/**
+ * Which agent CLI reviews a builder's work (Settings › Agents › Verify work before review › Reviewer).
+ * `other`: the other vendor's CLI (cross-vendor review); `same`: the builder's own; or always one CLI.
+ */
+export const ReviewerCli = z.enum(['other', 'same', 'claude', 'antigravity']);
+export type ReviewerCli = z.infer<typeof ReviewerCli>;
 
 export const Settings = z.object({
   claude: z.object({
@@ -250,7 +271,12 @@ export const Settings = z.object({
      * the model a Claude Code reviewer agent uses (ADR 0034); unset or empty = the lead model of the
      * project's default preset. `reviewer`: the gate also asks an independent reviewer agent (it uses
      * the plan; off by default). `maxRounds`: send-backs in a row before the gate hands the work over
-     * (ADR 0036). Local settings only: nothing in a repository can switch the gate off.
+     * (ADR 0036). Local settings only: nothing in a repository can switch the gate off. `reviewerCli`:
+     * which agent CLI reviews (cross-vendor review): `other` (the default) has Antigravity review a Claude
+     * Code builder and Claude Code an Antigravity one; `same` the builder's own CLI; `claude` /
+     * `antigravity` always that CLI. When the chosen CLI is not found, signed out or out of quota, the
+     * builder's own CLI reviews and the verdict says why. `reviewerAgyModel`: the model an Antigravity
+     * reviewer uses (an `agy models` slug); unset or empty = Settings › Antigravity › Model.
      */
     verification: z
       .object({
@@ -258,8 +284,10 @@ export const Settings = z.object({
         reviewer: z.boolean().default(false),
         maxRounds: z.number().int().min(1).max(5).default(3),
         reviewerModel: z.string().max(200).optional(),
+        reviewerCli: ReviewerCli.default('other'),
+        reviewerAgyModel: z.string().max(200).optional(),
       })
-      .default({ checks: true, reviewer: false, maxRounds: 3 }),
+      .default({ checks: true, reviewer: false, maxRounds: 3, reviewerCli: 'other' }),
     /**
      * Landing (ADR 0038, wiki verification.md): what oIDE publishes on its own. `openPr`: `verified` opens
      * (or pushes to) the agent's pull request once the verification gate reaches Verified, on the
@@ -276,6 +304,19 @@ export const Settings = z.object({
         autoMerge: z.record(Id, AutoMergeProject).default({}),
       })
       .default({ openPr: 'never', autoMerge: {} }),
+    /**
+     * Autopilot's limits (ADR 0039): no start while the account's tightest plan window is at or above
+     * `usageCeiling` (0..1), at most `startsPerDay` starts per board per local day, and none while
+     * `reviewWip` Autopilot agents wait for the person. Local settings only: whether a board's Autopilot
+     * is on is kept per board on this machine, never in a repository or in these settings' project layer.
+     */
+    autopilot: z
+      .object({
+        usageCeiling: z.number().min(0.1).max(1).default(0.8),
+        startsPerDay: z.number().int().min(1).max(200).default(20),
+        reviewWip: z.number().int().min(1).max(50).default(5),
+      })
+      .default({ usageCeiling: 0.8, startsPerDay: 20, reviewWip: 5 }),
   }),
   techniques: z.array(Technique).default([]),
   /** Settings › Claude Code › Accounts: extra Claude Code sign-ins, each its own CLAUDE_CONFIG_DIR (ADR 0021). */

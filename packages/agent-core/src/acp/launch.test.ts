@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { AgentSpec, Settings, type AgentSpecInput, type CliInfo } from '@oide/protocol';
-import { AGY_DEFAULT_MODEL, agyContract, buildAntigravityLaunch, filterAgyFlags } from './launch.js';
+import { AGY_DEFAULT_MODEL, AGY_REVIEWER_ALLOW, AGY_REVIEWER_DENY, agyContract, buildAntigravityLaunch, filterAgyFlags } from './launch.js';
 
 const cli: CliInfo = { provider: 'antigravity', found: true, path: '/opt/agy', version: '1.5.20', inTestedRange: true, signedIn: 'unknown', features: {} };
 const settings = (over: Partial<Settings['antigravity']> = {}): Settings =>
@@ -119,6 +119,58 @@ describe('buildAntigravityLaunch', () => {
     const plan = buildAntigravityLaunch(spec({ techniques: ['t1', 't2'] }), { ...base(), techniques });
     expect(plan.acp.systemPromptAppend.endsWith('SYS')).toBe(true);
     expect(plan.firstMessage?.message.content).toEqual([{ type: 'text', text: 'Do it\n\nFIRST' }]);
+  });
+});
+
+describe('buildAntigravityLaunch for a reviewer (cross-vendor review, ADR 0034)', () => {
+  const reviewer = (over: Partial<AgentSpecInput> = {}) => spec({ reviewOf: 'agt-builder', title: 'Review: Fix login', techniques: ['t1'], ...over });
+  const techniques = [{ id: 't1', name: 'a', description: '', text: 'SYS-TECHNIQUE', placement: 'system-prompt' as const, builtIn: false, enabledByDefault: false, scope: 'global' as const }];
+
+  it('sends the reviewer contract with agy tool names, and no technique', () => {
+    const plan = buildAntigravityLaunch(reviewer(), { ...base(), branch: 'oide/review-fix-login', techniques });
+    const text = plan.acp.systemPromptAppend;
+    expect(text).toMatch(/reviewer agent "Review: Fix login"/);
+    expect(text).toContain('agt-builder');
+    expect(text).toContain('mcp_oide_review_diff');
+    expect(text).toContain('mcp_oide_submit_verdict');
+    expect(text).toContain('read_file');
+    expect(text).not.toMatch(/mcp__oide__|ToolSearch|Read, Grep and Glob/);
+    expect(text).not.toContain('SYS-TECHNIQUE');
+    expect(text).not.toContain('submit_for_review with');
+  });
+
+  it('allows only oIDE reviewer tools and read_file, and denies agy write, edit and shell tools', () => {
+    const plan = buildAntigravityLaunch(reviewer(), {
+      ...base(),
+      extensionTools: [{ server: 'db', tool: 'schema', risk: 'read', enabled: true }],
+      projectRules: { allow: ['run_command(npm test)'], deny: ['run_command(rm:*)'], ask: [] },
+    });
+    expect(plan.acp.autoAllow).toEqual(['mcp_oide_review_diff', 'mcp_oide_submit_verdict', 'read_file']);
+    expect(plan.acp.autoAllow).toEqual([...AGY_REVIEWER_ALLOW]);
+    expect(plan.acp.autoDeny).toEqual(['write_file', 'edit_file', 'run_command']);
+    expect(plan.acp.autoDeny).toEqual([...AGY_REVIEWER_DENY]);
+    // No extension tool, no oIDE tool beyond its two; the user's deny rules still apply on top.
+    expect(plan.acp.autoAllow).not.toContain('mcp_db_schema');
+    expect(plan.acp.autoAllow).not.toContain('mcp_oide_submit_for_review');
+    expect(plan.acp.denyRules).toEqual(['run_command(rm:*)']);
+  });
+
+  it('runs in Plan, with Default as the only fallback, and never in Bypass, Auto or Edit automatically', () => {
+    const plan = buildAntigravityLaunch(reviewer(), base());
+    expect(plan.acp).toMatchObject({ modeId: 'plan', modeFallbacks: ['default'], bypass: false });
+    expect(plan.args).toEqual(['acp']);
+    // agy reports Plan, which the supervisor keeps in the spec: a relaunch in Plan is the same reviewer.
+    expect(buildAntigravityLaunch(reviewer({ mode: 'plan' }), base()).acp.modeId).toBe('plan');
+    const allowBypass = { ...base(), settings: settings({ allowBypass: true }) };
+    for (const mode of ['bypassPermissions', 'auto', 'acceptEdits'] as const) expect(() => buildAntigravityLaunch(reviewer({ mode }), allowBypass)).toThrow(/manual permission mode only/);
+  });
+
+  it('refuses a branch that ships agy hooks or MCP config, even in a trusted project', () => {
+    const cwd = dir();
+    mkdirSync(join(cwd, '.agents'));
+    writeFileSync(join(cwd, '.agents', 'mcp_config.json'), '{}');
+    expect(() => buildAntigravityLaunch(reviewer(), { ...base(cwd), trusted: true })).toThrow(/branch under review contains/);
+    expect(() => buildAntigravityLaunch(spec(), { ...base(cwd), trusted: true })).not.toThrow();
   });
 });
 

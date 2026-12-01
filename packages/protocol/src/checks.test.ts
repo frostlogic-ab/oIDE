@@ -7,8 +7,10 @@ const settingsBase = { claude: {}, models: {}, agents: { notifications: {} }, pe
 
 describe('Settings › agents.verification.checks (oIDE runs the project checks)', () => {
   it('is on by default, also for settings saved before it existed', () => {
-    expect(Settings.parse(settingsBase).agents.verification).toEqual({ checks: true, reviewer: false, maxRounds: 3 });
+    expect(Settings.parse(settingsBase).agents.verification).toEqual({ checks: true, reviewer: false, maxRounds: 3, reviewerCli: 'other' });
     expect(Settings.parse({ ...settingsBase, agents: { notifications: {}, verification: {} } }).agents.verification.checks).toBe(true);
+    // Cross-vendor review is the default, also for settings saved before the Reviewer choice existed.
+    expect(Settings.parse({ ...settingsBase, agents: { notifications: {}, verification: { checks: false, reviewerModel: 'opus' } } }).agents.verification).toEqual({ checks: false, reviewer: false, maxRounds: 3, reviewerModel: 'opus', reviewerCli: 'other' });
   });
 
   it('keeps the switch turned off', () => {
@@ -20,7 +22,7 @@ describe('Settings › agents.verification.reviewer and maxRounds (the verificat
   const parse = (verification: unknown) => Settings.safeParse({ ...settingsBase, agents: { notifications: {}, verification } });
 
   it('the reviewer is off and the bound is 3 by default, also for settings saved with only `checks`', () => {
-    expect(parse({ checks: false }).data?.agents.verification).toEqual({ checks: false, reviewer: false, maxRounds: 3 });
+    expect(parse({ checks: false }).data?.agents.verification).toEqual({ checks: false, reviewer: false, maxRounds: 3, reviewerCli: 'other' });
   });
 
   it('keeps the reviewer on and a bound between 1 and 5', () => {

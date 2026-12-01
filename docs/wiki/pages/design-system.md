@@ -235,6 +235,12 @@ Each points at a spot that is easy to miss or to misread, the first time it matt
 | `wall.context` | a tile's context ring | context past the warn level | what the ring means; click to /compact |
 | `wall.subagents` | a tile's subagent chips | it has subagents | one chip per subagent, letter = model, click to open |
 | `wall.resume` | a tile's Resume | paused, stopped or interrupted | continues the same session, does not start over |
+| `wall.verifying` | a tile's gate badge | the gate is checking or reviewing | oIDE runs the checks, then the reviewer, and sends failures back first ([verification](verification.md#ui)) |
+| `wall.gate-fixing` | a tile's gate badge | the gate is fixing | the agent got the failures and is fixing them; after a few rounds it hands over |
+| `wall.verified` | a tile's gate badge | the gate is verified | evidence, not proof: still read the change |
+| `wall.gate-failed` | a tile's gate badge | the gate failed (settled) | over to you, under Needs you; the user's Needs you key |
+| `wall.needs-person` | a tile's gate badge | the gate state is needs-person | paths that always need a person are never Verified on their own |
+| `wall.gate-cancelled` | Focus composer | a message stopped a running gate | the checks stopped; they run again when the agent submits |
 | `focus.inspector` | Focus inspector tabs | Focus | what Plan, Subagents, Changes, Artifacts and Terminal hold |
 | `focus.composer` | Focus composer | it can send | / commands, paste or drop files, Attach artifact |
 | `focus.plan-comments` | the plan in Plan | a plan exists | select text to comment; send before it starts |
@@ -244,6 +250,7 @@ Each points at a spot that is easy to miss or to misread, the first time it matt
 | `spawn.minimized` | status bar dock tab | a draft is docked | click restores, × discards ([screen-spawn](screen-spawn.md)) |
 | `source-control.worktrees` | a worktree row's Review and ··· | an agent worktree | one worktree per agent; the ··· menu opens or removes it |
 | `review.feedback` | Review › Send feedback | Review | click a line to comment; send them all; the agent revises |
+| `review.changed-since-verified` | Review › "Changed since verified" | the worktree moved on after Verified | it counts as not verified until checked again |
 | `review.merge-locally` | Review › Merge worktree locally | worktree agents | merge without a PR; conflicts are checked first |
 | `files.checkout` | a project's branch picker in Files | an agent has a worktree | browse and edit an agent's worktree |
 | `artifacts.give-to-agent` | Artifacts › Give to an agent | an artifact with files | Spawn with the artifact as context |

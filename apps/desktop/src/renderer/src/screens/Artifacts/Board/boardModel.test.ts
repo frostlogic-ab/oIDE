@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { applyBoardOps, defaultBoard } from '@oide/protocol';
-import { approvalsAfterUserMove, approvalText, blockerCandidates, CRITERIA_LINE, cardChips, cardsByColumn, dropIndex, filterCards, goalForCard, roleOfColumn, setRoleOp, typeChangeLoss, withAcceptanceCriteria } from './boardModel';
+import { applyBoardOps, CRITERIA_LINE, defaultBoard, goalForCard } from '@oide/protocol';
+import { approvalsAfterUserMove, approvalText, blockerCandidates, cardChips, cardsByColumn, dropIndex, filterCards, roleOfColumn, setRoleOp, typeChangeLoss, withAcceptanceCriteria } from './boardModel';
 
 function sample() {
   let n = 0;

@@ -4,14 +4,16 @@ import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { AGY_DEFAULT_MODEL, type AgentDriver, type detectAntigravity } from '@oide/agent-core';
 import { Git, WorktreeManager, commit as gitCommit, isInside, resolveTool, samePath, setRepoTrustResolver, status as gitStatus, worktreeFingerprint, type GhCli } from '@oide/git';
 import { OideMcpServer, type ArtifactsBackend as McpArtifactsBackend } from '@oide/mcp-server';
-import { boardOpsArea, countBucket, DEFAULT_ACCOUNT, parseBoard, providerOf, resolveModel, serializeBoard, type AgentArtifactFileInput, type ArtifactMeta, type BoardOp, type AgentProvider, type ModelStrategy, type PermissionMode } from '@oide/protocol';
+import { boardOpsArea, countBucket, DEFAULT_ACCOUNT, parseBoard, PERMISSION_MODE_LABELS, providerOf, resolveModel, serializeBoard, type AgentArtifactFileInput, type ArtifactMeta, type BoardOp, type AgentProvider, type ModelStrategy, type PermissionMode } from '@oide/protocol';
 import { ArtifactStore, SqliteSecretStore, openStore, readOideFile, type Store } from '@oide/store';
 import type { MainContext } from '../context.js';
 import { CleanupQueue, CleanupScheduler, folderName } from '../reliability/cleanup-queue.js';
 import { findFolderHolders, type FindHoldersOptions, type HolderResult } from '../reliability/folder-holders.js';
 import { redactSecretReads } from '../reliability/redact.js';
+import { confirmNative, safeDialogText } from '../security/confirm.js';
 import { AgentsService } from './agents.js';
 import { AgentStarterService } from './agent-starter.js';
+import { AutopilotService } from './autopilot.js';
 import { ArtifactAgentService } from './artifact-agent.js';
 import { agentFileBytes, ArtifactRetrievalService } from './artifact-retrieval.js';
 import { AgyCliService, CliService } from './cli.js';
@@ -28,7 +30,7 @@ import { OpenFiles } from './open-files.js';
 import type { Platform } from './platform.js';
 import { HumanPathsService } from './human-paths.js';
 import { ProjectsService } from './projects.js';
-import { ReviewerService } from './reviewer.js';
+import { ReviewerService, reviewerCliProblem } from './reviewer.js';
 import { sendReviewFeedback } from './review-feedback.js';
 import { VerificationService } from './verification.js';
 import type { TerminalService } from './terminals.js';
@@ -64,6 +66,8 @@ export interface Services {
   artifactAgents: ArtifactAgentService;
   /** Agents starting agents through `mcp__oide__agents_start` (ADR 0027). */
   agentStarter: AgentStarterService;
+  /** Autopilot: the board starts agents for cards a person approved (ADR 0039). */
+  autopilot: AutopilotService;
   /** Independent read-only reviewer agents (Review › Request a review, ADR 0034). */
   reviewer: ReviewerService;
   /** The verification gate: checks, review, send back, until Verified (ADR 0036). */
@@ -116,6 +120,8 @@ export interface CoreOptions {
   gh?: GhCli;
   /** Test seam: the holder scan (default: the real one in the app, none in plain Node). */
   findHolders?: (dir: string, opts?: FindHoldersOptions) => Promise<HolderResult>;
+  /** Test seam: Autopilot's clock (its pace, daily cap and rate-limit margin), default `Date.now`. */
+  autopilotNow?: () => number;
   /** Test seam: how the MCP server starts (default `mcp.start()`), e.g. to simulate a failed bind. */
   startMcp?: (mcp: OideMcpServer) => Promise<{ port: number }>;
 }
@@ -295,14 +301,19 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     db: store.database,
     appDataDir: ctx.userDataDir,
     projectPath: (id) => store.projects.pathOf(id),
-    onChange: (id, info) => ctx.emit('artifacts.changed', id ? { id, ...info } : {}),
+    onChange: (id, info) => {
+      ctx.emit('artifacts.changed', id ? { id, ...info } : {});
+      // A board with Autopilot on changed (a card moved, approved, edited), or the list did.
+      if (!id || late.autopilot?.watches(id)) late.autopilot?.poke();
+      if (id && info?.change === 'deleted') late.autopilot?.forget(id);
+    },
     // A person's card approvals (ADR 0037): pruned on every board change, added only by the user's path.
     approvals: store.boardApprovals,
   });
   ctx.roots.add(artifacts.root('app-data'), 'artifact');
 
   // Set below: the MCP server is created before the agents and the retrieval service it calls into.
-  const late: { agents?: AgentsService; retrieval?: ArtifactRetrievalService; starter?: AgentStarterService; reviewer?: ReviewerService } = {};
+  const late: { agents?: AgentsService; retrieval?: ArtifactRetrievalService; starter?: AgentStarterService; reviewer?: ReviewerService; autopilot?: AutopilotService } = {};
   const agentArtifacts = mcpArtifacts(artifacts, (id) => store.projects.get(id)?.trusted === true, {
     worktreeOf: (agentId) => late.agents?.supervisor.get(agentId)?.worktreePath,
     retrieval: () => late.retrieval,
@@ -359,6 +370,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     emit: ctx.emit,
     userDataDir: ctx.userDataDir,
     agentsOn: (id): number => late.agents?.supervisor.list().filter((a) => late.agents?.supervisor.spec(a.id)?.accountId === id).length ?? 0,
+    onChange: () => late.autopilot?.poke(),
   });
   // The holder scan spawns PowerShell / lsof: only in the app (not in plain-Node tests), unless injected.
   const findHolders = opts.findHolders ?? (platform.background ? findFolderHolders : undefined);
@@ -576,6 +588,75 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   });
   late.starter = agentStarter;
   agents.canStartAgents = (id) => agentStarter.canStart(id);
+  // Autopilot (ADR 0039): started agents are built like a started agent above (Spawn's defaults).
+  const autopilot = new AutopilotService({
+    settings: () => settings.get(),
+    kv: store.ui.kv,
+    boards: () => artifacts.list({ kind: 'board' }),
+    metaOf: (id) => {
+      try {
+        return artifacts.metaOf(id);
+      } catch {
+        return undefined;
+      }
+    },
+    readBoard: (id) => artifacts.readBoard(id),
+    approvals: (id) => artifacts.boardApprovals(id),
+    consumeApproval: (boardId, cardId, seen) => artifacts.consumeBoardApproval(boardId, cardId, seen),
+    applyBoard: async (boardId, ops) => void (await artifacts.updateBoard(boardId, ops, { author: 'oide', authorName: 'Autopilot' })),
+    project: (id) => {
+      const p = projects.get(id);
+      return p ? { trusted: p.trusted } : undefined;
+    },
+    agents: () => agents.supervisor.list(),
+    spec: (id) => agents.supervisor.spec(id),
+    runningCount: (account) => agents.supervisor.runningCount(account),
+    accounts: () => accounts.snapshot(),
+    rateLimitedUntil: (account) => (account === 'antigravity' ? agy.current().rateLimitedUntil : accounts.rateLimitedUntil(account)),
+    agyFound: () => agy.current().found,
+    defaults: agentDefaults,
+    defaultTechniques: async (projectId) => {
+      const p = projects.require(projectId);
+      return (await settings.forProject(p.path, { trusted: p.trusted })).techniques.filter((t) => t.enabledByDefault).map((t) => t.id);
+    },
+    spawn: (spec) => agents.spawn(spec, { autopilot: true }),
+    confirmEnable: (info) =>
+      confirmNative(ctx, {
+        title: 'Switch Autopilot on for this board?',
+        message: `oIDE will start an agent for each card you approve into "${safeDialogText(info.queueColumn, { max: 60 })}" on ${safeDialogText(info.boardTitle, { max: 80 })}, on its own, using your plan.`,
+        detail: [
+          `• Only cards you moved into "${safeDialogText(info.queueColumn, { max: 60 })}" yourself (or approved there) start, and only while they read as you approved them. Cards an agent moved or changed never start.`,
+          `• Agents start in ${PERMISSION_MODE_LABELS[info.mode]} mode (never Bypass), in their own worktree. They still ask you for permissions and questions.`,
+          `• Limits: at most ${info.maxRunning} running at once (Max running), one start a minute, ${info.limits.startsPerDay} starts a day per board, none while plan usage is at ${Math.round(info.limits.usageCeiling * 100)}% or more or the plan is rate-limited, none while ${info.limits.reviewWip} Autopilot agents wait for your review.`,
+          '• It runs only while oIDE is open. Pause it from the status bar at any time.',
+        ].join('\n'),
+        confirmLabel: 'Switch Autopilot on',
+      }),
+    emit: (status) => void ctx.emit('autopilot.changed', status),
+    notify: (level, message, agentId) => void ctx.emit('notify', { level, message, ...(agentId ? { agentId } : {}) }),
+    track: (name, props) => void ctx.telemetry?.service.track(name, props),
+    log: (m, d) => ctx.log.warn(m, d ?? ''),
+    ...(opts.autopilotNow ? { now: opts.autopilotNow } : {}),
+  });
+  late.autopilot = autopilot;
+  // Re-evaluate when an agent's status or gate state changes (not on every activity line), or it leaves the Wall.
+  const autopilotSeen = new Map<string, string>();
+  agents.supervisor.on('summary', (s) => {
+    const key = `${s.status}|${s.verification?.state ?? ''}`;
+    if (autopilotSeen.get(s.id) === key) return;
+    autopilotSeen.set(s.id, key);
+    autopilot.poke();
+  });
+  agents.supervisor.on('archived', (s) => {
+    autopilotSeen.delete(s.id);
+    autopilot.poke();
+  });
+  agents.supervisor.on('removed', (id) => {
+    autopilotSeen.delete(id);
+    autopilot.poke();
+  });
+  settings.onChange(() => autopilot.poke());
+  projects.onTrustChanged(() => autopilot.poke());
   const retrieval = new ArtifactRetrievalService({
     artifacts,
     stagingRoot: join(ctx.userDataDir, 'artifact-staging'),
@@ -643,6 +724,11 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       return undefined;
     },
     reviewerModel: () => settings.get().agents.verification.reviewerModel,
+    reviewerAgyModel: () => settings.get().agents.verification.reviewerAgyModel,
+    reviewerCli: () => settings.get().agents.verification.reviewerCli,
+    // Cross-vendor review: the CLI must be found, not known to be signed out, and not out of quota (its default
+    // account for Claude Code, where a Claude Code reviewer of an Antigravity builder runs).
+    cliProblem: async (provider) => reviewerCliProblem(provider, provider === 'antigravity' ? await agy.ensure() : await cli.ensure(), accounts.snapshot().find((a) => a.accountId === DEFAULT_ACCOUNT)),
     notify: (level, message, agentId) => ctx.emit('notify', { level, message, ...(agentId ? { agentId } : {}) }),
     track: (name, props) => void ctx.telemetry?.service.track(name, props),
     log: ctx.log,
@@ -856,6 +942,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   // A gate step that was running when oIDE quit has nobody to finish it: handed over with the reason.
   verification.recover();
   await git.sweepMerged().catch(() => undefined);
+  // After restore: agents that were running count, and cards they hold are not started again.
+  autopilot.start();
   void cli.ensure().catch((err) => ctx.log.warn('CLI detection failed', err));
   void agy.ensure().catch((err) => ctx.log.warn('Antigravity CLI detection failed', err));
 
@@ -881,6 +969,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     retrieval,
     artifactAgents,
     agentStarter,
+    autopilot,
     reviewer,
     verification,
     thumbnails,
@@ -925,6 +1014,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       if (disposed) return;
       disposed = true;
       cleanupScheduler.stop();
+      // First: nothing starts while oIDE shuts down.
+      autopilot.dispose();
       // Before agents stop: a running retrieval must not fail on the stop at quit (it resumes next start).
       retrieval.dispose();
       reviewer.dispose();

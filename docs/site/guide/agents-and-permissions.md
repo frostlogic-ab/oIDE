@@ -85,6 +85,26 @@ oIDE respects your plan's limits: it queues agents beyond Max running, shows rat
 clearly with the reset time, never retries in a loop, and shows how much of an agent's tokens its
 subagents used. Usage percentages appear only when the CLI reports them.
 
+## Autopilot: agents for the cards you approve
+
+On a kanban board, the **Autopilot** switch in the board's header makes the board a queue: oIDE starts an
+agent for each card you move into the board's queue column (or approve there), one at a time, with no
+further click.
+
+- Only cards **you** approved start, and only while they read as you approved them. A card an agent
+  moved into the queue, or whose text an agent changed, never starts until you approve it again.
+- Blocked cards wait for their blockers to reach a done column. Cards with a higher Priority go first.
+- Each agent starts in its own worktree, in the project's default mode but never looser than Auto and
+  never in Bypass. It still asks you for permissions and questions; it cannot start agents itself.
+- It respects your plan: no start without a free slot (Max running), while your plan is rate-limited
+  (and for two minutes after the reset), or while plan usage is at or above the ceiling; at most one
+  start a minute, a daily number of starts per board, and none while too many Autopilot agents wait
+  for your review. Set these in **Settings › Agents › Autopilot**.
+- The board says what comes next or why it holds back; the status bar shows Autopilot with **Pause**.
+- The switch is kept on this computer only, never in the board's file or the repository, and works
+  only for trusted projects. The first time you switch a board on, oIDE explains what will happen and
+  asks. Autopilot runs only while oIDE is open.
+
 ## Project settings in `.oide/`
 
 | File | What |

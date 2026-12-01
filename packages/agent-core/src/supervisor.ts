@@ -327,6 +327,7 @@ export class Supervisor {
         ...(attemptGroup ? { attemptGroup } : {}),
         ...(s.artifactId ? { artifactId: s.artifactId } : {}),
         ...(s.startedBy ? { startedBy: s.startedBy } : {}),
+        ...(s.autopilot ? { autopilot: s.autopilot } : {}),
         ...(s.reviewOf ? { reviewOf: s.reviewOf } : {}),
         ...(s.strategy.lead.effort ? { effort: s.strategy.lead.effort } : {}),
       });
@@ -990,6 +991,8 @@ export class Supervisor {
   private async applyMode(rec: AgentRecord, mode: PermissionMode): Promise<void> {
     const settings = await this.deps.settings.get();
     if (rec.spec.reviewOf !== undefined && mode !== 'default') throw new LaunchError('A reviewer agent runs in the manual permission mode only.');
+    // An Antigravity reviewer runs in Plan, where agy refuses edits itself: Manual (agy's Default) would let it write.
+    if (rec.spec.reviewOf !== undefined && providerOf(rec.spec) === 'antigravity') throw new LaunchError('An Antigravity reviewer stays in Plan mode.');
     if (mode === 'bypassPermissions' && (!bypassSetting(settings, rec.spec) || rec.spec.workIn === 'project-folder')) {
       throw new LaunchError('Bypass mode is not allowed for this agent');
     }

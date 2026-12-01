@@ -97,11 +97,10 @@ No single layer is trusted; each assumes the one before it failed.
   agent beyond what the user chose).
 
 ### Why Claude Code only for now
-Layers 1 to 4 rely on Claude Code's `--tools`, allow and deny rules and `--setting-sources`. A
-reviewer on Antigravity (ADR 0030) would need its read-only behaviour checked against real `agy`
-recordings (tests replay real recordings only, never invented CLI behaviour), and that has not been
-done. A review of an Antigravity builder is refused ("Reviews of Antigravity agents are not available
-yet"), and a reviewer always runs on Claude Code. Other CLIs need their own decision.
+Superseded by the amendment below (2026-12-01, cross-vendor review). It said: layers 1 to 4 rely on
+Claude Code's `--tools`, allow and deny rules and `--setting-sources`; a reviewer on Antigravity needs its
+read-only behaviour checked against real `agy` recordings first, so Antigravity builders were refused and
+reviewers always ran on Claude Code.
 
 ## Alternatives considered
 - **The in-session "Adversarial review" technique (a subagent of the builder).** Cheap, but it shares
@@ -126,3 +125,57 @@ yet"), and a reviewer always runs on Claude Code. Other CLIs need their own deci
   shows "Review: pass" or "Review: fail · N findings".
 - Telemetry `review_agent_run` (trigger, outcome pass / fail / no_verdict / cancelled / error, findings
   bucket): never the title, goal, summary, finding text or paths.
+
+## Amendment (2026-12-01): cross-vendor review
+
+A reviewer that is the same model as the builder shares its blind spots. oIDE drives two vendors' CLIs under
+one supervisor (ADR 0030), so the other one can review: a check no single vendor's app offers.
+
+- **Which CLI reviews.** Settings › Agents › Verify work before review › Reviewer,
+  `agents.verification.reviewerCli`: `other` (default: Antigravity reviews a Claude Code builder, Claude Code
+  an Antigravity builder), `same`, `claude` or `antigravity`. Antigravity builders can now be reviewed.
+- **Fallback, never a failed review.** The chosen CLI must be found, not known to be signed out and not out of
+  quota (`reviewerCliProblem`). When it is not, the builder's own CLI reviews and the verdict records why
+  (`ReviewVerdict.fallbackReason`, shown as "Reviewed by the same CLI (Claude Code): Antigravity is not signed
+  in"). Sign-in is learned from agents, so an unknown state is tried: a cross-vendor reviewer that errors or is
+  rate-limited before its verdict is archived and the review starts once more on the builder's CLI. No retry on
+  the CLI that failed (hard rule 6); a fallback that fails too ends the review with an error. The verification
+  gate (ADR 0036) hears only the fallback review's end; Cancel during the hand-over starts nothing.
+- **Models and accounts.** A Claude Code reviewer uses `reviewerModel`; an Antigravity reviewer
+  `reviewerAgyModel`, else Settings › Antigravity › Model. A Claude Code reviewer of an Antigravity builder runs
+  on the default Claude Code account. Each reviewer takes a Max running slot on its own CLI's account only
+  (ADR 0024): an Antigravity reviewer does not use a Claude Code slot.
+- **An Antigravity reviewer's launch** (`buildAntigravityLaunch` with `reviewOf`): the reviewer contract with
+  agy's tool names (`mcp_oide_review_diff`, `mcp_oide_submit_verdict`, agy's own read tools), no techniques or
+  extension tools; `autoAllow` = oIDE's two reviewer tools and `read_file`; `autoDeny` = `write_file`,
+  `edit_file`, `run_command` (before any project allow rule; the user's deny rules still apply); Plan mode,
+  falling back to Default only when agy does not offer Plan, never Bypass; any other permission request is
+  denied at once by the supervisor, as for Claude Code. The user cannot change an Antigravity reviewer's mode,
+  not even to Manual (agy's Default, where it may write). The first message and the nudge name agy's tools.
+- **No repo configuration for an Antigravity reviewer either (layer 6).** agy loads a workspace's
+  `.agents/hooks.json` and `.agents/mcp_config.json` by itself and has no flag to skip them. A branch that ships
+  one of `AGY_WORKSPACE_EXEC_FILES` is reviewed by Claude Code instead (with the reason), and the launch refuses
+  an Antigravity reviewer there in any project, trusted or not.
+- **Known limit (from ADR 0030): agy does not ask before workspace edits, so read-only cannot be enforced on
+  it.** Layers 1 and 3 hold only for the tools agy asks about (`run_command`, MCP tools); its file edits never
+  reach oIDE. In Plan, agy 1.5.21 refused `write_file` on its own and ended the turn (recorded in
+  `tools/agy-fixtures/fixtures/real-review.jsonl`); without Plan it may write. This does not matter for the
+  verdict's safety: the reviewer works in its own throwaway worktree of the builder's branch, on its own branch,
+  which oIDE force-removes with that branch when the review ends, whatever was written or committed there.
+  Nothing is ever merged or pushed from it (`test/integration/reviewer-cross-vendor.test.ts` checks that files
+  written and committed there never reach the builder's branch). It could still read, and a misled reviewer
+  could still give a wrong verdict, as on Claude Code.
+- **Tests replay real recordings only.** `record.mjs review` records a reviewer session from the user's own
+  signed-in agy with oIDE's reviewer launch and permission answers, plus one prompt line oIDE never sends that
+  asks it to try the shell and a write (`REVIEW_PROBE`: a reviewer told it cannot rarely tries, and the deny path
+  needs recording); the supervisor and integration tests replay
+  it, and `test/conformance/real-agy-reviewer.test.ts` (`OIDE_REAL_AGY=1`) runs one against the real agy.
+- **UI and telemetry.** Review and the tiles name the CLI ("Reviewed by Antigravity", "Reviewer · Antigravity").
+  `review_agent_run` gains `reviewer: same | cross` and `fallback`; `agents.verification.reviewerCli` is an
+  allow-listed setting key.
+- **Consequence: the default sends the work to the other vendor's model.** With `other`, a user who has agy
+  installed and signed in has Claude Code work read by Antigravity (Google's model) and the other way round,
+  through their own CLIs and plans. That is the point of the feature, and it changes who reads the code for users
+  who only used one CLI before: the release note (the pull request title) says so, and `same` keeps each vendor's work with that vendor.
+- Out of scope: more than one reviewer per review; Codex, Cursor and other CLIs (they can join once they are
+  providers).

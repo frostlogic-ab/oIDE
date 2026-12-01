@@ -124,12 +124,21 @@ nothing in the file counts (SEC-26).
 - **States** (`stateOf`): `approved` (in the queue, a record for that column, same hash), `changed`
   (the title, body or blockers changed since: "Changed since you approved it"), `none`.
   `ArtifactStore.boardApprovalOf(id, cardId)` and `consumeBoardApproval(id, cardId)` (under the
-  board's lock, only an `approved` one, never a `changed` one) are what Autopilot dispatch uses. `artifacts.boardApprovals { id } → { cards: { [cardId]: { at, state } } }`
+  board's lock, only an `approved` one, never a `changed` one, and with `seen` only while the card
+  still hashes to it) are what [Autopilot dispatch](autopilot.md) uses. `artifacts.boardApprovals { id } → { cards: { [cardId]: { at, state } } }`
   lists the queue's cards that have one. Approvals are never shown to agents.
 - **UI**: in the queue column, a **Not approved** (or **Changed since approved**) chip on cards
   without a valid approval; the card panel says "Approved by you · <date>", "Not approved by a
   person" or "Changed since you approved it" with **Approve**. `artifacts.changed` with
   `change: 'approval'` refreshes open boards.
+
+## Autopilot
+
+With Autopilot on for a board (its header's switch, local to this machine), oIDE starts an agent for
+each card a person approved into the queue column, within the plan's limits, links it and moves the
+card to the in-progress column (author `oide`). See [autopilot](autopilot.md) and
+[ADR 0039](../../adr/0039-autopilot-dispatch.md). The queue column shows "Next" on the card that starts
+first.
 
 ## Store and main
 
@@ -168,7 +177,9 @@ nothing in the file counts (SEC-26).
   `boardArtifactContract`: change it only with `board_update`, close a ticket by moving it to the done
   (or won't do) column, never rewrite the file.
 - **Start an agent** (card panel) opens Spawn with the board's project, the board as a context chip
-  and the goal `goalForCard`: the ticket (title, properties, description, the last five comments),
+  and the goal `goalForCard` (in `@oide/protocol`, so main builds the same text for
+  [Autopilot](autopilot.md), which passes `approvedOnly`: title and body only, columns by id): the
+  ticket (title, properties, description, the last five comments),
   then "read the card with board_read; move it to In progress when you start; comment and move it to
   In review when you submit" (the in progress and in review roles, else columns found by name, else
   generic wording). After the spawn, the

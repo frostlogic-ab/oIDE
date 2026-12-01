@@ -94,6 +94,8 @@ export function registerAccountHandlers(router: IpcRouter, s: Services, ctx: Mai
   // CLI writes in that folder.
   router.register('accounts.openSignIn', async ({ id, cols, rows }) => {
     const env = s.accounts.signInEnv(id);
+    // A sign-in clears an old "not signed in" (Autopilot holds on it, ADR 0039).
+    s.accounts.signInStarted(id);
     return s.platform.terminals.create({ cwd: ctx.userDataDir, command: signInCommand(await s.cli.ensure(), ctx.platform), cols, rows, env });
   });
   router.register('accounts.usage', () => s.accounts.snapshot());

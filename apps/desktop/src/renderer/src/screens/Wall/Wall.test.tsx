@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AgentVerification, OideBridge } from '@oide/protocol';
+import { TIP_IDS, type AgentVerification, type OideBridge, type TipId } from '@oide/protocol';
 import { installFallbackBridge } from '../../lib/bridge';
 import { keymap } from '../../lib/keymap';
 import { agents, projects, settings } from '../../lib/mock/fixtures';
@@ -11,6 +11,7 @@ import { useNewProject } from '../../stores/newProject';
 import { useRouter } from '../../stores/router';
 import { useScope } from '../../stores/scope';
 import { useSettings } from '../../stores/settings';
+import { resetTips } from '../../stores/tips';
 import WallScreen from './index';
 import { useWall } from './wallState';
 import { useGit } from '../SourceControl/gitStore';
@@ -372,7 +373,7 @@ describe('Reviewer agents on the Wall', () => {
     addReviewer('ready-for-review');
     render(<WallScreen />);
     const t = tile('a-rev');
-    expect(within(t).getByTitle('A read-only reviewer for Retry failed Stripe webhooks').textContent).toBe('Reviewer');
+    expect(within(t).getByTitle('A read-only Claude Code reviewer for Retry failed Stripe webhooks').textContent).toBe('Reviewer · Claude Code');
     expect(within(t).getByText('Reviewing Retry failed Stripe webhooks')).toBeTruthy();
     expect(within(t).queryByRole('link', { name: 'Review diff' })).toBeNull();
     expect(within(t).queryByRole('button', { name: /pull request/i })).toBeNull();
@@ -660,5 +661,81 @@ describe('Wall search', () => {
     expect(screen.queryByRole('searchbox', { name: 'Search agents' })).toBeNull();
     expect(screen.getByRole('searchbox', { name: 'Search archived agents' })).toBeTruthy();
     useWall.setState({ view: 'active' });
+  });
+});
+
+describe('Verification gate tips on the Wall (ADR 0036)', () => {
+  const GATE_TIPS: TipId[] = ['wall.verifying', 'wall.gate-fixing', 'wall.verified', 'wall.gate-failed', 'wall.needs-person'];
+  const TITLES = ['oIDE is checking this work', 'Fixing what failed', 'Verified', 'Over to you', 'Needs your review'];
+  const gate = (state: AgentVerification['state'], extra: Partial<AgentVerification> = {}): AgentVerification => ({
+    state,
+    round: 0,
+    maxRounds: 3,
+    checks: 'pending',
+    reviewer: 'off',
+    startedAt: 1,
+    ...extra,
+  });
+  function setAgent(patch: Partial<(typeof agents)[number]>) {
+    const a = useAgents.getState().byId['a-webhook']!;
+    useAgents.setState({ byId: { ...useAgents.getState().byId, 'a-webhook': { ...a, ...patch } } });
+  }
+  /** Only `unseen` is still to be shown. */
+  function only(unseen: TipId[]) {
+    useSettings.setState({ settings: { ...settings, ui: { ...settings.ui, tipsSeen: TIP_IDS.filter((t) => !unseen.includes(t)) } } });
+  }
+  const tipTitled = (title: string) => screen.queryByRole('dialog', { name: title });
+
+  beforeEach(() => resetTips());
+  afterEach(() => keymap.resetBinding('agent.nextNeedsYou'));
+
+  const cases: Array<[TipId, AgentVerification, string, 'running' | 'ready-for-review', RegExp]> = [
+    ['wall.verifying', gate('checking', { checks: 'running' }), 'oIDE is checking this work', 'ready-for-review', /runs the project's checks/],
+    ['wall.verifying', gate('reviewing', { checks: 'passed', reviewer: 'running' }), 'oIDE is checking this work', 'ready-for-review', /then the reviewer/],
+    ['wall.gate-fixing', gate('fixing', { round: 1, checks: 'failed', fixing: 'checks' }), 'Fixing what failed', 'running', /fixing them/],
+    ['wall.verified', gate('verified', { checks: 'passed', fingerprint: 'fp', finishedAt: 2 }), 'Verified', 'ready-for-review', /evidence, not proof/],
+    ['wall.gate-failed', gate('failed', { round: 3, checks: 'failed', finishedAt: 2 }), 'Over to you', 'ready-for-review', /press N to jump/],
+    ['wall.needs-person', gate('needs-person', { checks: 'passed', finishedAt: 2 }), 'Needs your review', 'ready-for-review', /always needing a person/],
+  ];
+  for (const [id, v, title, status, body] of cases) {
+    it(`shows ${id} on the gate badge when the gate is ${v.state}`, async () => {
+      only([id]);
+      setAgent({ verification: v, status });
+      render(<WallScreen />);
+      const tip = await screen.findByRole('dialog', { name: title });
+      expect(tip.textContent).toMatch(body);
+    });
+  }
+
+  it('waits for its moment: the Verified tip does not show while the gate checks', async () => {
+    only(['wall.verified']);
+    setAgent({ verification: gate('checking', { checks: 'running' }), status: 'ready-for-review' });
+    render(<WallScreen />);
+    await new Promise((r) => setTimeout(r, 700));
+    expect(tipTitled('Verified')).toBeNull();
+    act(() => setAgent({ verification: gate('verified', { checks: 'passed', fingerprint: 'fp', finishedAt: 2 }) }));
+    expect(await screen.findByRole('dialog', { name: 'Verified' })).toBeTruthy();
+  });
+
+  it("the failed gate's tip names the user's own Needs you shortcut", async () => {
+    keymap.rebind('agent.nextNeedsYou', ['G']);
+    only(['wall.gate-failed']);
+    setAgent({ verification: gate('failed', { round: 3, checks: 'failed', finishedAt: 2 }), status: 'ready-for-review' });
+    render(<WallScreen />);
+    const tip = await screen.findByRole('dialog', { name: 'Over to you' });
+    expect(tip.textContent).toMatch(/press G to jump/);
+  });
+
+  it('shows none of them with the gate off, even on work that needs a person', async () => {
+    only(GATE_TIPS);
+    setAgent({
+      verification: undefined,
+      status: 'ready-for-review',
+      needsPerson: { count: 1, sample: [{ path: 'infra/main.tf', pattern: 'infra/**', source: 'project' }], submittedAt: 1 },
+    } as Partial<(typeof agents)[number]>);
+    render(<WallScreen />);
+    expect(within(tile('a-webhook')).getByText('Needs a person')).toBeTruthy();
+    await new Promise((r) => setTimeout(r, 800));
+    for (const t of TITLES) expect(tipTitled(t)).toBeNull();
   });
 });
