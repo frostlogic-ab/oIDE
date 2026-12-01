@@ -372,7 +372,7 @@ describe('Reviewer agents on the Wall', () => {
     addReviewer('ready-for-review');
     render(<WallScreen />);
     const t = tile('a-rev');
-    expect(within(t).getByTitle('A read-only reviewer for Retry failed Stripe webhooks').textContent).toBe('Reviewer');
+    expect(within(t).getByTitle('A read-only Claude Code reviewer for Retry failed Stripe webhooks').textContent).toBe('Reviewer · Claude Code');
     expect(within(t).getByText('Reviewing Retry failed Stripe webhooks')).toBeTruthy();
     expect(within(t).queryByRole('link', { name: 'Review diff' })).toBeNull();
     expect(within(t).queryByRole('button', { name: /pull request/i })).toBeNull();

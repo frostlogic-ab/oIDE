@@ -1,5 +1,6 @@
 import { agyContract, agyWorkspaceExecFiles } from '@oide/agent-core';
 import {
+  AGENT_PROVIDER_LABELS,
   acceptanceCriteria,
   countBucket,
   criteriaAnswersProblem,
@@ -127,7 +128,7 @@ export const NUDGE =
   'You ended your turn without a verdict. Call mcp__oide__submit_verdict exactly once now (verdict, summary, findings, and criteria when the review has acceptance criteria), then end your turn. Do nothing else.';
 
 /** The product names of the CLIs, as the verdict and messages name them. */
-export const CLI_NAME: Record<AgentProvider, string> = { claude: 'Claude Code', antigravity: 'Antigravity' };
+export const CLI_NAME: Record<AgentProvider, string> = AGENT_PROVIDER_LABELS;
 
 /** The CLI Settings › Reviewer asks for, for a builder on `builder`. */
 export function wantedReviewerCli(setting: ReviewerCli | undefined, builder: AgentProvider): AgentProvider {

@@ -455,6 +455,15 @@ export const ReviewVerdict = z.object({
 });
 export type ReviewVerdict = z.infer<typeof ReviewVerdict>;
 
+/**
+ * Which CLI gave a verdict, as Review and the tiles say it: "Reviewed by Antigravity", or when Settings › Reviewer
+ * asked for a CLI that could not run, "Reviewed by the same CLI (Claude Code): Antigravity is not signed in".
+ */
+export function reviewedByLine(v: Pick<ReviewVerdict, 'provider' | 'fallbackReason'>): string {
+  const name = AGENT_PROVIDER_LABELS[v.provider];
+  return v.fallbackReason ? `Reviewed by the same CLI (${name}): ${v.fallbackReason}` : `Reviewed by ${name}`;
+}
+
 /** The unmet criteria of a verdict, numbered as the reviewer saw them (1-based). */
 export function unmetCriteria(verdict: Pick<ReviewVerdict, 'criteria'> | undefined): Array<{ index: number; text: string; note?: string }> {
   return (verdict?.criteria ?? []).flatMap((c, i) => (c.met ? [] : [{ index: i + 1, text: c.text, ...(c.note ? { note: c.note } : {}) }]));
