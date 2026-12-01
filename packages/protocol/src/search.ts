@@ -206,7 +206,7 @@ export function expandReplacement(template: string, m: RegExpExecArray): string 
     if (name !== undefined) return m.groups?.[name] ?? '';
     if (num !== undefined) {
       const two = Number(num);
-      if (num.length === 2 && two < m.length) return m[two] ?? '';
+      if (num.length === 2 && two >= 1 && two < m.length) return m[two] ?? '';
       const one = Number(num[0]);
       if (one >= 1 && one < m.length) return (m[one] ?? '') + (num.length === 2 ? num[1] : '');
       return whole;
