@@ -5,6 +5,7 @@ Autopilot controls used every day after the switch-on dialog (ADR 0039): `board.
 queue card's "Next" chip, `board.autopilot-holding` on the board header's state line when it gives a
 holding reason that clears on its own (`autopilotHolding`), `status.autopilot` on the status bar's
 Pause (pressing it closes the tip as `acted` and pauses), and `wall.started-by-autopilot` on a tile's
-"Started by Autopilot" badge. The board and status-bar tips only mount with Autopilot on. Pages:
+"Started by Autopilot" badge. The board and status-bar tips only show with Autopilot on ("Starts next"
+also not while paused, untrusted or signed out, when nothing would start). Pages:
 [design-system](../pages/design-system.md#current-tips), [autopilot](../pages/autopilot.md#ui).
 Telemetry: no new event; `tip_closed` covers the new ids through `TIP_IDS`.

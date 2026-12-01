@@ -32,8 +32,8 @@ export function autopilotLine(status: AutopilotBoardStatus, board: KanbanBoard, 
 }
 
 /**
- * The state line gives a reason Autopilot is holding back that clears on its own (a slot, the plan, the
- * day's starts, the review queue, trust, sign-in), not "Paused" (the person resumes) nor "nothing to start".
+ * The state line gives a reason Autopilot is holding back (a slot, the plan, the day's starts, the review
+ * queue, trust, sign-in), not "Paused" (the person resumes) nor "nothing to start".
  * Mirrors `autopilotLine`: only the lines that read "Holding: …" or "Next: … · waiting for a free slot".
  */
 export function autopilotHolding(status: AutopilotBoardStatus, board: KanbanBoard, paused = false): boolean {

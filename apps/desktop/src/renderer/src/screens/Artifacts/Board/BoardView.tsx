@@ -28,6 +28,8 @@ export interface BoardViewProps {
   approvals?: Record<string, CardApproval> | null;
   /** With Autopilot on (ADR 0039): the card in the queue that starts first. */
   nextCardId?: string | undefined;
+  /** The next card really starts once a slot is free: not paused, the project trusted, the CLI signed in. */
+  nextStarts?: boolean;
   onOpenCard: (id: string) => void;
   apply: (ops: BoardOp[]) => Promise<BoardOpResult[] | null>;
   /** Says something to screen readers (a card moved). */
@@ -36,7 +38,7 @@ export interface BoardViewProps {
 
 type Drag = { kind: 'card'; id: string } | { kind: 'column'; id: string } | null;
 
-export function BoardView({ board, cards, searching, pendingIds, selectedCardId, agents, approvals = null, nextCardId, onOpenCard, apply, announce }: BoardViewProps) {
+export function BoardView({ board, cards, searching, pendingIds, selectedCardId, agents, approvals = null, nextCardId, nextStarts = false, onOpenCard, apply, announce }: BoardViewProps) {
   const queue = resolveRoles(board).queue;
   const [drag, setDrag] = useState<Drag>(null);
   /** Where a dragged card would land: column and index among the other cards. */
@@ -187,6 +189,7 @@ export function BoardView({ board, cards, searching, pendingIds, selectedCardId,
                       pending={pendingIds.has(card.id)}
                       agents={agents}
                       next={col.id === queue && nextCardId === card.id}
+                      nextStarts={nextStarts}
                       notApproved={!!approvals && col.id === queue && approvals[card.id]?.state !== 'approved' ? (approvals[card.id]?.state === 'changed' ? 'changed' : 'none') : null}
                       onOpen={() => onOpenCard(card.id)}
                       onKeyDown={(e) => onCardKey(e, card)}
@@ -332,6 +335,8 @@ interface CardTileProps {
   notApproved: 'none' | 'changed' | null;
   /** Autopilot starts this card first (ADR 0039). */
   next?: boolean;
+  /** ...and nothing but a slot or the plan holds it (the "Starts next" tip is true then). */
+  nextStarts?: boolean;
   menu: MenuItem[];
   onOpen: () => void;
   onKeyDown: (e: KeyboardEvent) => void;
@@ -339,7 +344,7 @@ interface CardTileProps {
   onDragEnd: () => void;
 }
 
-function CardTile({ board, card, column, selected, dragging, draggable, pending, agents, notApproved, next = false, menu, onOpen, onKeyDown, onDragStart, onDragEnd }: CardTileProps) {
+function CardTile({ board, card, column, selected, dragging, draggable, pending, agents, notApproved, next = false, nextStarts = false, menu, onOpen, onKeyDown, onDragStart, onDragEnd }: CardTileProps) {
   const chips = cardChips(board, card);
   const blocked = isBlocked(board, card);
   const waitingFor = blocked ? blockersOf(board, card).map((c) => c.title) : [];
@@ -437,8 +442,8 @@ function CardTile({ board, card, column, selected, dragging, draggable, pending,
         <OnceTip id="board.blocked" anchorRef={blockedRef} when={blocked && !dragging} placement="bottom" title="Waiting on other cards">
           This card waits until every card in Blocked by reaches a done column.
         </OnceTip>
-        {/* Only with Autopilot on: `next` is set only for a board whose Autopilot is on (BoardViewer). */}
-        <OnceTip id="board.autopilot-next" anchorRef={nextRef} when={next && !dragging} placement="bottom" title="Starts next">
+        {/* Only with Autopilot on (`next` is set only then, BoardViewer), and not while paused, untrusted or signed out. */}
+        <OnceTip id="board.autopilot-next" anchorRef={nextRef} when={next && nextStarts && !dragging} placement="bottom" title="Starts next">
           Autopilot starts this card as soon as a slot is free and your plan allows it.
         </OnceTip>
         <OnceTip id="board.not-approved" anchorRef={notApprovedRef} when={notApproved === 'none' && !dragging} placement="bottom" title="Waiting for your approval">

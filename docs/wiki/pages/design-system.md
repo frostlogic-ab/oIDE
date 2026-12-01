@@ -267,6 +267,6 @@ Each points at a spot that is easy to miss or to misread, the first time it matt
 | `board.blocked` | a card's "Blocked" chip | a card waits on others | it waits until every Blocked by card reaches a done column |
 | `board.roles` | board settings › Columns › first role select | a column has a role (`inDialog`) | roles mark the queue and done columns; approvals, Blocked by and Autopilot use them |
 | `board.add-criteria` | card panel › Add acceptance criteria | a queued card with no criteria, reviewer on | write acceptance criteria as a checklist: the reviewer checks each one |
-| `board.autopilot-next` | a queue card's "Next" chip | Autopilot is on and names the next card | Autopilot starts it as soon as a slot is free and the plan allows it |
-| `board.autopilot-holding` | board header › Autopilot's state line | the line gives a holding reason (`autopilotHolding`: a slot, the plan, the day's starts, the review limit, trust, sign-in; not Paused or nothing to start) | waiting, not stuck: it starts again on its own when the reason changes |
+| `board.autopilot-next` | a queue card's "Next" chip | Autopilot is on and names the next card; not paused, untrusted or signed out | Autopilot starts it as soon as a slot is free and the plan allows it |
+| `board.autopilot-holding` | board header › Autopilot's state line | the line gives a holding reason (`autopilotHolding`: a slot, the plan, the day's starts, the review limit, trust, sign-in; not Paused or nothing to start) | waiting, not stuck: it starts again when the reason changes |
 | `marketplace.add-custom` | Marketplace › + Add custom | Marketplace | any MCP server by URL, command or JSON, or a local extension |
