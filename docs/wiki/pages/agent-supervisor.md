@@ -97,7 +97,7 @@ Injected interfaces (`ports.ts`):
   turns `queued` (detail `resume`) with its process still alive and its messages held, and `pump()`
   hands them over (no relaunch) when a slot frees. Replies to an agent that is already working
   (`running`, `needs-permission`) go straight in, since it already holds a slot.
-- Changing Settings › Agents › Max running takes effect at once (2026-12-02): `AgentsService` watches
+- Changing Settings › Agents › Max running takes effect at once (2026-12-01): `AgentsService` watches
   settings and calls `limitsChanged()` when the value changes, which runs `pump()`. A raised limit starts
   queued agents up to the new limit without waiting for a running one to finish; a lowered limit stops
   nothing, it only holds back further starts until enough running agents go idle or end.
