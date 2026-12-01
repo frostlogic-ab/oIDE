@@ -270,6 +270,11 @@ project, project-folder agent, artifact agent, both switches off):
   Settings › Agents › "Open pull requests on their own" on does oIDE open the PR itself once Verified
   ([ADR 0038](../../adr/0038-landing-policy.md)); the summary panel then says "Opened by oIDE after
   verification" under the pull request buttons (`summary.pr.openedBy === 'oide'`).
+- With Settings › Projects › "Ask the forge to merge verified pull requests" on, and once oIDE asked
+  GitHub to auto-merge the PR (`summary.pr.autoMerge.byOide`), the summary panel says "oIDE asked GitHub
+  to merge this when its checks pass." with **Turn off** (`git.autoMergeOff`: `gh pr merge --disable-auto`;
+  oIDE then never asks again for that PR). The PR badge shows **Auto-merge on**
+  ([ADR 0038](../../adr/0038-landing-policy.md#auto-merge-through-the-forge)).
 
 ## Keys
 

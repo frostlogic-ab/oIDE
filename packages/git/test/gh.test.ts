@@ -85,24 +85,27 @@ describe('auto-merge through the forge (gh pr merge --auto)', () => {
     return { gh, own };
   }
 
-  it('prMerge always passes --auto and the method; prAutoMergeOff passes --disable-auto', async () => {
+  it('prMerge always passes --auto, the method and the head it was checked on; prAutoMergeOff passes --disable-auto', async () => {
     const t = fake();
-    for (const method of MERGE_METHODS) expect(await t.gh.prMerge('/r', 12, { method })).toBe(true);
+    const headSha = 'a'.repeat(40);
+    for (const method of MERGE_METHODS) expect(await t.gh.prMerge('/r', 12, { method, headSha })).toBe(true);
     expect(await t.gh.prAutoMergeOff('/r', 12)).toBe(true);
     expect(t.own()).toEqual([
-      ['pr', 'merge', '12', '--auto', '--squash'],
-      ['pr', 'merge', '12', '--auto', '--merge'],
-      ['pr', 'merge', '12', '--auto', '--rebase'],
+      ['pr', 'merge', '12', '--auto', '--squash', '--match-head-commit', headSha],
+      ['pr', 'merge', '12', '--auto', '--merge', '--match-head-commit', headSha],
+      ['pr', 'merge', '12', '--auto', '--rebase', '--match-head-commit', headSha],
       ['pr', 'merge', '12', '--disable-auto'],
     ]);
   });
 
   it("refuses a bad number or method before running gh, and throws with gh's message on failure", async () => {
     const t = fake(() => ({ code: 1, stderr: 'GraphQL: Auto merge is not allowed for this repository' }));
-    await expect(t.gh.prMerge('/r', 0, { method: 'squash' })).rejects.toThrow(/not a pull request number/);
-    await expect(t.gh.prMerge('/r', 3, { method: 'fast-forward' as never })).rejects.toThrow(/unknown merge method/);
+    const headSha = 'a'.repeat(40);
+    await expect(t.gh.prMerge('/r', 0, { method: 'squash', headSha })).rejects.toThrow(/not a pull request number/);
+    await expect(t.gh.prMerge('/r', 3, { method: 'fast-forward' as never, headSha })).rejects.toThrow(/unknown merge method/);
+    await expect(t.gh.prMerge('/r', 3, { method: 'squash', headSha: '--admin' })).rejects.toThrow(/not a head commit/);
     expect(t.own()).toEqual([]);
-    await expect(t.gh.prMerge('/r', 3, { method: 'squash' })).rejects.toThrow(/Auto merge is not allowed/);
+    await expect(t.gh.prMerge('/r', 3, { method: 'squash', headSha })).rejects.toThrow(/Auto merge is not allowed/);
     await expect(t.gh.prAutoMergeOff('/r', 3)).rejects.toThrow(/disable-auto failed/);
   });
 

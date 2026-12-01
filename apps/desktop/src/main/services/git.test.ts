@@ -1132,7 +1132,7 @@ describe('GitService auto-merge through the forge (ADR 0038)', () => {
       available: async () => true,
       prLookup: async () => ({}),
       branchRules: vi.fn(async () => rules.current),
-      prMerge: vi.fn(async (_cwd: string, _n: number, _o: { method: string }) => true),
+      prMerge: vi.fn(async (_cwd: string, _n: number, _o: { method: string; headSha: string }) => true),
       prAutoMergeOff: vi.fn(async (_cwd: string, _n: number) => true),
     };
     const autoMerge: Record<string, unknown> = opts.cfg === null ? {} : { p1: { on: true, method: 'squash', withoutRequiredChecks: false, ...opts.cfg } };
@@ -1179,7 +1179,7 @@ describe('GitService auto-merge through the forge (ADR 0038)', () => {
     const t = merger({ cfg: { method: 'rebase' } });
     expect(await t.look()).toBe('requested');
     expect(t.gh.prMerge).toHaveBeenCalledTimes(1);
-    expect(t.gh.prMerge).toHaveBeenCalledWith(t.wt, 12, { method: 'rebase' });
+    expect(t.gh.prMerge).toHaveBeenCalledWith(t.wt, 12, { method: 'rebase', headSha: sha(1) });
     expect(t.agent.pr?.autoMerge).toEqual({ on: true, method: 'rebase', byOide: true });
     expect(t.notes).toEqual([expect.objectContaining({ level: 'info', message: 'Asked GitHub to merge PR #12 (Agent a1) when its checks pass' })]);
     expect(t.tracked).toEqual([['pr_auto_merge', { outcome: 'requested' }]]);
@@ -1287,6 +1287,34 @@ describe('GitService auto-merge through the forge (ADR 0038)', () => {
     t.agent.prFix = { kind: 'ci', pr: 12, headSha: sha(1), sentAt: 1, attempt: 1, submitted: false };
     expect(await t.look({ autoMerge: { on: true } })).toBe('turned_off');
     expect(t.gh.prAutoMergeOff).toHaveBeenCalledTimes(1);
+    await t.svc.dispose();
+  });
+
+  it('fails closed: when the verified head can no longer be checked (worktree gone), oIDE turns its request off', async () => {
+    const t = merger();
+    expect(await t.look()).toBe('requested');
+    rmSync(t.wt, { recursive: true, force: true });
+    expect(await t.look({ autoMerge: { on: true } })).toBe('turned_off');
+    expect(t.gh.prAutoMergeOff).toHaveBeenCalledTimes(1);
+    await t.svc.dispose();
+  });
+
+  it('a refused turn-off is said once and tried again later, never held back by the project backoff', async () => {
+    const t = merger();
+    expect(await t.look()).toBe('requested');
+    // gh refused a request in this project meanwhile: the project backs off for new requests.
+    (t.svc as unknown as { autoMergeBackoff: Map<string, unknown> }).autoMergeBackoff.set('p1', { failures: 5, until: Number.MAX_SAFE_INTEGER });
+    t.trees.set(sha(2), tree(2));
+    t.gh.prAutoMergeOff.mockRejectedValueOnce(new Error('gh pr merge --disable-auto failed: HTTP 502'));
+    expect(await t.look({ headSha: sha(2), autoMerge: { on: true } })).toBe('failed');
+    expect(t.notes.at(-1)).toMatchObject({ level: 'warning', message: expect.stringContaining('could not turn its auto-merge off') });
+    // Right away again: waits a little (no loop), says nothing more.
+    expect(await t.look({ headSha: sha(2), autoMerge: { on: true } })).toBe('skipped');
+    expect(t.gh.prAutoMergeOff).toHaveBeenCalledTimes(1);
+    t.advance(2 * 60_000 + 1);
+    expect(await t.look({ headSha: sha(2), autoMerge: { on: true } })).toBe('turned_off');
+    expect(t.gh.prAutoMergeOff).toHaveBeenCalledTimes(2);
+    expect(t.notes.filter((n) => n.level === 'warning')).toHaveLength(1);
     await t.svc.dispose();
   });
 

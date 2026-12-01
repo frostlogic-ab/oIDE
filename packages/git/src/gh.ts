@@ -198,15 +198,18 @@ export class GhCli {
   }
 
   /**
-   * Ask the forge to merge the PR once its own rules are met: `gh pr merge <n> --auto --<method>`. Never
-   * without `--auto`. On a base branch that requires nothing GitHub merges at once, so callers check
-   * `branchRules` first. False when gh is unavailable; throws with gh's message on failure.
+   * Ask the forge to merge the PR once its own rules are met: `gh pr merge <n> --auto --<method>
+   * --match-head-commit <headSha>`. Never without `--auto`; pinned to the head the caller checked, so
+   * GitHub refuses when the branch moved in between. On a base branch that requires nothing GitHub
+   * merges at once, so callers check `branchRules` first. False when gh is unavailable; throws with
+   * gh's message on failure.
    */
-  async prMerge(cwd: string, number: number, opts: { method: MergeMethod }): Promise<boolean> {
+  async prMerge(cwd: string, number: number, opts: { method: MergeMethod; headSha: string }): Promise<boolean> {
     if (!Number.isInteger(number) || number <= 0) throw new Error('gh pr merge: not a pull request number');
     if (!MERGE_METHODS.includes(opts.method)) throw new Error('gh pr merge: unknown merge method');
+    if (!/^[0-9a-f]{40,64}$/i.test(opts.headSha)) throw new Error('gh pr merge: not a head commit');
     if (!(await this.available())) return false;
-    const r = await this.run(['pr', 'merge', String(number), '--auto', `--${opts.method}`], cwd);
+    const r = await this.run(['pr', 'merge', String(number), '--auto', `--${opts.method}`, '--match-head-commit', opts.headSha], cwd);
     if (r.code !== 0) throw new Error(`gh pr merge failed: ${(r.stderr || r.stdout).trim().slice(0, 500)}`);
     return true;
   }

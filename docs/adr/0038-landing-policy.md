@@ -26,8 +26,8 @@ person's click.
    `agents.landing.openPr: 'never' | 'verified'`, default `never`.
 2. **Push a PR fix to the open PR** (PR auto-fix, 2026-11-29): only once the gate reached Verified
    again, or when the gate does not apply (ADR 0036). Unchanged.
-3. Merging through the forge is out of scope here; the card "Opt-in auto-merge through the forge"
-   extends this ADR with its own setting and conditions.
+3. **Ask the forge to merge a verified pull request** (2026-12-01, [below](#auto-merge-through-the-forge)):
+   per project, `agents.landing.autoMerge[projectId]`, off by default. oIDE never merges itself.
 
 ### Conditions for opening a pull request
 `GitService.autoOpenPr(agent)` (`apps/desktop/src/main/services/git.ts`), called by
@@ -68,8 +68,70 @@ A draft pull request for unverified work. A PR for work that is `failed`, `needs
 since it was verified. Anything in an untrusted project. A rebase or a force-push. A token read or
 stored: every call is the user's own `gh` from main (ADR 0006).
 
+## Auto-merge through the forge
+
+Amendment, 2026-12-01 (card "Opt-in auto-merge through the forge"). The last click of landing is the
+merge.
+
+### Why the forge merges
+On a repository with branch protection, GitHub can merge a pull request by itself once its required
+checks and reviews pass (auto-merge). Asking GitHub to do that keeps the decision where the team's
+rules live: the checks, the reviewers and the merge method the repository requires. **oIDE never merges
+a pull request itself**: no local merge of the PR, no `gh pr merge` without `--auto`. It only runs
+`gh pr merge <n> --auto --squash|--merge|--rebase --match-head-commit <verified head>` through the user's
+own `gh` (ADR 0006); the pin makes GitHub refuse when the branch moved after oIDE checked it.
+
+### The local switch
+Settings › Projects › "Ask the forge to merge verified pull requests", per project, on this computer:
+`agents.landing.autoMerge[projectId] = { on, method, withoutRequiredChecks }`, all off, method `squash`.
+Never read from `.oide/`, a board or anything else in the repository. Trusted projects only. The first
+time it goes on for a project, main shows a native confirmation that says exactly when oIDE asks and that
+GitHub does the merge.
+
+### When oIDE asks
+`GitService.autoMergePr(agent, pr)`, called from the PR watcher's `onPr` after PR auto-fix. Every
+condition is required; one that cannot be checked means oIDE does not ask:
+
+1. the switch is on for the project, the project is trusted, the machine is online;
+2. the pull request was opened through oIDE for this agent (the Open pull request button or landing;
+   `pr-opened:<agentId>` in `ui_state`, or `summary.pr.openedBy`), is open and is not a draft;
+3. the agent is idle, its verification is `verified`, and the tree of the PR's head commit
+   (`git rev-parse <headSha>^{tree}` in the worktree) is the verified fingerprint: the head is exactly
+   the verified work;
+4. the work needs no person (ADR 0035; a check that fails counts as needing one);
+5. GitHub reports auto-merge off (a gh too old to say counts as "cannot check"), and oIDE did not ask
+   for this head before (`automerge:<agentId>` in `ui_state`), and a person did not turn it off for this
+   PR in Review.
+
+### The guard
+`gh pr merge --auto` into a base branch that requires nothing merges **at once**. Before asking, oIDE
+reads the base branch's rules: classic protection (`gh api repos/{owner}/{repo}/branches/<base>/protection`,
+needs admin rights) and the rulesets that apply to it (`…/rules/branches/<base>`, read access). It asks
+only when one of them shows a required status check or a required approving review. When both show
+none, or neither can be read, it does not ask, and Settings says why ("main has no required checks:
+GitHub would merge at once."). A second switch, "Merge even without required checks" (off; a native
+confirmation every time it goes on), is there for solo repositories. The answer is cached per project
+and base for an hour.
+
+### When the work changes
+When the PR's head is no longer the verified work (someone pushed, a PR fix is on its way, the gate runs
+again, the work now needs a person), or that can no longer be checked (the worktree is gone), and oIDE had
+asked for auto-merge on this PR, it runs `gh pr merge <n> --disable-auto` (fail closed; the project's
+backoff never holds a turn-off back, a refused one is tried again every 2 minutes at most), and asks
+again once the new head is verified. Auto-merge a person
+turned on themselves is left alone.
+
+### After the merge, and errors
+Nothing new after the merge: the PR watcher archives the agent with reason `merged`. gh refusing
+(auto-merge not allowed in the repository, a method it does not allow) is one warning toast with gh's
+message; that head is never asked for again, and the project backs off (10 min × 2^n, at most 2 h).
+Telemetry: `pr_auto_merge { outcome: requested | refused_unprotected | turned_off_stale | error | merged }`
+and the setting key `agents.landing.autoMerge`, never repository or branch names.
+
 ## Consequences
 - With the setting on, a card goes from approved to an open PR with CI running, with no click.
+- With auto-merge on too, on a protected branch, it goes on to merged without a click once CI and the
+  required reviews pass; the person's levers are the branch rules, the gate, and Review's Turn off.
 - The person who set up the gate (checks they accepted, a reviewer they switched on) decides what
   Verified means; landing only acts on it. Weak checks mean weak landings.
 - Telemetry: `pr_auto_opened { outcome: opened | pushed | failed }` and the setting key

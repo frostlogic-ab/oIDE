@@ -178,6 +178,8 @@ export const BRANCH_RULES_TTL_MS = 60 * 60_000;
 /** After gh refused an auto-merge call: wait this long × 2^(n-1) before the next one in that project (at most 2 h). */
 const AUTOMERGE_BACKOFF_MS = 10 * 60_000;
 const AUTOMERGE_MAX_BACKOFF_MS = 2 * 60 * 60_000;
+/** A turn-off gh refused is tried again on a later lookup, at most this often per agent. */
+const AUTOMERGE_OFF_RETRY_MS = 2 * 60_000;
 export type AutoMergeOutcome = 'requested' | 'turned_off' | 'refused_unprotected' | 'failed' | 'skipped';
 export interface BaseRules {
   base: string;
@@ -254,6 +256,8 @@ export class GitService {
   private readonly autoMergeBusy = new Set<string>();
   private readonly branchRulesCache = new Map<string, BaseRules>();
   private readonly autoMergeBackoff = new Map<string, { failures: number; until: number }>();
+  /** A turn-off gh refused: tried again per agent after this time (never held back by the project backoff). */
+  private readonly autoMergeOffRetryAt = new Map<string, number>();
 
   constructor(
     private readonly o: {
@@ -1417,15 +1421,18 @@ export class GitService {
       const backoff = this.autoMergeBackoff.get(a.projectId);
       const backingOff = !!backoff && this.nowMs() < backoff.until;
       const ready = await this.mergeReady(a, pr);
-      if (ready === 'stale' && ours) {
-        // The PR's head is not the verified work any more: oIDE's request no longer holds.
+      if (ready !== 'ok' && ours) {
+        // oIDE's request no longer holds (the head is not the verified work, or that cannot be checked
+        // any more): turned off, fail closed. The project's backoff never holds this back; a failed
+        // turn-off is tried again on a later lookup, at most every AUTOMERGE_OFF_RETRY_MS.
         const key = `off:${pr.headSha ?? 'unknown'}`;
-        if (backingOff) return 'skipped';
+        if (this.nowMs() < (this.autoMergeOffRetryAt.get(a.id) ?? 0)) return 'skipped';
         const cwd = a.worktreePath && existsSync(a.worktreePath) ? a.worktreePath : p.path;
         try {
           if (!(await this.gh.prAutoMergeOff(cwd, pr.number))) return 'skipped';
+          this.autoMergeOffRetryAt.delete(a.id);
         } catch (err) {
-          this.autoMergeFailed(a.projectId);
+          this.autoMergeOffRetryAt.set(a.id, this.nowMs() + AUTOMERGE_OFF_RETRY_MS);
           if (!st.failed.includes(key)) {
             st.failed.push(key);
             this.saveAutoMerge(a.id, st);
@@ -1434,7 +1441,6 @@ export class GitService {
           }
           return 'failed';
         }
-        this.autoMergeBackoff.delete(a.projectId);
         delete st.requestedHead;
         this.saveAutoMerge(a.id, st);
         this.noteAutoMerge(a.id, pr.number, { on: false });
@@ -1443,7 +1449,7 @@ export class GitService {
         this.o.ctx.log.debug('auto-merge: turned off for unverified work', { agent: a.id });
         return 'turned_off';
       }
-      if (ready !== 'ok' || !cfg?.on || !pr.headSha) return 'skipped';
+      if (ready !== 'ok' || !cfg?.on || !pr.headSha || !/^[0-9a-f]{40,64}$/.test(pr.headSha)) return 'skipped';
       // Condition 5. gh too old to say whether auto-merge is on: it cannot be checked, so not asked.
       if (!pr.autoMerge) return 'skipped';
       if (pr.autoMerge.on) {
@@ -1478,7 +1484,8 @@ export class GitService {
       this.saveAutoMerge(a.id, st);
       const method = cfgNow.method;
       try {
-        if (!(await this.gh.prMerge(cur.worktreePath, pr.number, { method }))) {
+        // Pinned to the head checked above: GitHub refuses when the branch moved in between.
+        if (!(await this.gh.prMerge(cur.worktreePath, pr.number, { method, headSha: pr.headSha }))) {
           delete st.requestedHead;
           this.saveAutoMerge(a.id, st);
           return 'skipped';
