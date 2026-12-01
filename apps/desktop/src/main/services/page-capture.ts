@@ -143,7 +143,7 @@ export class PageCaptureService {
     } catch (err) {
       this.o.log?.warn('could not store a page capture', err);
       this.track('error');
-      throw new Error('oIDE could not store the capture.');
+      throw new Error('oIDE could not store the capture.', { cause: err });
     }
     this.track('ok');
     return { id, png: out.png, width: size.width, height: size.height, caption };

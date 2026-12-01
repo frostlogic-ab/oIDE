@@ -114,6 +114,16 @@ describe('Wall tiles', () => {
     expect(within(t).queryByText('Open PR')).toBeNull();
   });
 
+  it('a review tile says how many screenshots the agent handed over (ADR 0037)', () => {
+    const a = useAgents.getState().byId['a-webhook']!;
+    const evidence = [1, 2, 3].map((n) => ({ id: `ev-00000000000000000000000${n}`, caption: `Screen ${n}` }));
+    useAgents.setState((s) => ({ byId: { ...s.byId, [a.id]: { ...a, review: { ...a.review!, evidence } } } }));
+    render(<WallScreen />);
+    expect(within(tile('a-webhook')).getByText('3 screenshots')).toBeTruthy();
+    // Without evidence, nothing is said.
+    expect(within(tile('a-bridge')).queryByText(/screenshot/)).toBeNull();
+  });
+
   it('renders one tile per agent with its status', () => {
     render(<WallScreen />);
     expect(document.querySelectorAll('article[data-agent-id]')).toHaveLength(6);

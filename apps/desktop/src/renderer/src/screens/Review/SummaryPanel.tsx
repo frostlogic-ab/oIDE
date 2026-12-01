@@ -21,6 +21,7 @@ import { pushToPullRequest } from '../Wall/actions';
 import { MeasuredChecks } from './MeasuredChecks';
 import { CriteriaChecklist } from './CriteriaChecklist';
 import { VerificationSection } from './VerificationSection';
+import { EvidenceBlock } from './EvidenceBlock';
 
 const SECTION_LABEL = 'text-[11px] font-semibold tracking-[0.08em] uppercase text-ink-3';
 
@@ -223,6 +224,8 @@ export function SummaryPanel({ agent, worktree, comments, prAvailable, prReason,
           </ul>
         </div>
       )}
+
+      <EvidenceBlock agent={agent} />
 
       <VerificationSection agent={agent} />
 

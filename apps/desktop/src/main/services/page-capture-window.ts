@@ -20,7 +20,8 @@ import type { CaptureOutcome, CaptureRequest } from './page-capture.js';
  *   downloads, forms to other targets or top navigation by frames), so alert/confirm/print cannot stall
  *   or show a dialog; `window.open` is refused as well.
  * - It may navigate or redirect only within the origin it was opened on; anything else cuts the
- *   capture off and is reported (`refused`).
+ *   capture off and is reported (`refused`). Frames load only from that origin, and every other
+ *   request only from loopback (`captureRequestAllowed`).
  * - EVIDENCE_LIMITS.timeoutMs to load and settle, and the image is at most maxWidth x maxHeight.
  */
 
@@ -50,8 +51,29 @@ export const HIDDEN_PAGE_PREFERENCES = {
 
 const captureWindows = new Set<BrowserWindow>();
 
-/** A fresh in-memory session for one capture, with nothing allowed. */
-export async function captureSession(): Promise<Session> {
+/** Hosts a capture's subresources may come from (as the URL parser writes them). */
+const LOOPBACK_HOSTS: ReadonlySet<string> = new Set(['localhost', '127.0.0.1', '[::1]']);
+
+/**
+ * Which requests of a capture go out: the page and every frame only from the first origin (a dev page
+ * cannot frame another local service into the screenshot); other subresources (scripts, styles,
+ * images, fetch, the dev server's websocket) only from loopback, so an API on another local port still
+ * answers. `data:` and `blob:` stay inside the page. Everything else is cancelled.
+ */
+export function captureRequestAllowed(first: URL, url: string, resourceType: string): boolean {
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    return false;
+  }
+  if (u.protocol === 'data:' || u.protocol === 'blob:') return resourceType !== 'mainFrame' && resourceType !== 'subFrame';
+  if (resourceType === 'mainFrame' || resourceType === 'subFrame') return sameCaptureOrigin(first, url);
+  return ['http:', 'ws:'].includes(u.protocol) && LOOPBACK_HOSTS.has(u.hostname.toLowerCase()) && !u.username && !u.password;
+}
+
+/** A fresh in-memory session for one capture of `first`, with nothing allowed. */
+export async function captureSession(first: URL): Promise<Session> {
   const ses = session.fromPartition(`oide-capture-${randomUUID()}`, { cache: false });
   ses.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
   ses.setPermissionCheckHandler(() => false);
@@ -60,6 +82,7 @@ export async function captureSession(): Promise<Session> {
     event.preventDefault();
     item.cancel();
   });
+  ses.webRequest.onBeforeRequest((details, callback) => callback({ cancel: !captureRequestAllowed(first, details.url, details.resourceType) }));
   ses.webRequest.onHeadersReceived((details, callback) => {
     const headers = { ...details.responseHeaders };
     if (details.resourceType === 'mainFrame' || details.resourceType === 'subFrame') {
@@ -76,7 +99,7 @@ export async function captureSession(): Promise<Session> {
 /** Render `req.url` in a hidden window and return a PNG of it (`Platform.capturePage`). */
 export async function captureLoopbackPage(req: CaptureRequest, signal?: AbortSignal): Promise<CaptureOutcome> {
   const first = new URL(req.url);
-  const ses = await captureSession();
+  const ses = await captureSession(first);
   return new Promise<CaptureOutcome>((resolve) => {
     const win = new BrowserWindow({
       width: req.width,
@@ -169,6 +192,10 @@ export function guardCaptureContents(wc: WebContents, first: URL, offOrigin: () 
   // Anything that starts another top-level document elsewhere (a backstop for both events above).
   wc.on('did-start-navigation', (details) => {
     if (details.isMainFrame && !details.isSameDocument && !sameCaptureOrigin(first, details.url)) offOrigin();
+  });
+  // Frames stay on the first origin too (the session also cancels their requests).
+  wc.on('will-frame-navigate', (details) => {
+    if (!details.isMainFrame && !sameCaptureOrigin(first, details.url)) details.preventDefault();
   });
   wc.on('will-attach-webview', (event) => event.preventDefault());
 }

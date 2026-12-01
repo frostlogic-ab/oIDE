@@ -1,5 +1,5 @@
 import { useId, useRef, useState, type FormEvent, type MouseEvent, type ReactNode } from 'react';
-import { ASK_USER_QUESTION_TOOL, type AgentSummary, type AgentVerification, type ChecksRun } from '@oide/protocol';
+import { ASK_USER_QUESTION_TOOL, screenshotsLabel, type AgentSummary, type AgentVerification, type ChecksRun } from '@oide/protocol';
 import { Button, DiffStat, IconButton, LinkButton, Tooltip } from '@oide/ui';
 import { formatResetTime } from '../../../lib/format';
 import { useShortcutLabel } from '../../../lib/useKeymap';
@@ -89,6 +89,7 @@ export function TileBody({ agent }: { agent: AgentSummary }) {
           {verifying ? <VerificationLine v={verifying} /> : agent.checksRun && <ChecksLine run={agent.checksRun} />}
           <span className="flex items-center gap-2 min-w-0 text-[11.5px]">
             {agent.diff && <DiffStat mono files={agent.diff.files} additions={agent.diff.additions} deletions={agent.diff.deletions} className="text-ink-3 shrink-0" />}
+            {!!agent.review?.evidence?.length && <span className="text-ink-3 shrink-0">{screenshotsLabel(agent.review.evidence.length)}</span>}
             <MergeFreshness agent={agent} />
           </span>
         </div>
