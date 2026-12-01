@@ -87,7 +87,49 @@ Checks** (**Suggest from scripts** offers typecheck, lint, test and build from y
 - **Changed since these checks ran** appears when the worktree's files changed after the run, so you
   know the result may be out of date.
 
-oIDE only reports the result for now: it does not send failures back to the agent on its own.
+## The verification gate
+
+When an agent in its own worktree submits for review, oIDE can check the work before it tells you it
+is ready, and send problems back to the agent instead of you. This is **Settings > Agents > Verify
+work before review**.
+
+1. oIDE runs your project's checks (the list you accepted above). Nothing runs when the project has
+   none, the list is not accepted, or the project is not trusted.
+2. If a check fails, oIDE sends the agent a message marked "Sent by oIDE": the failed checks, their
+   exit codes and the end of their output. It tells the agent to fix the cause, never to skip, disable
+   or weaken a test, check or lint rule, and to submit again. If the failure has nothing to do with
+   the branch, the agent changes nothing and says so.
+3. If the checks pass and you turned on **an independent reviewer**, a second agent reads the change
+   (read-only, see "Request a review" in [Review](/guide/screens/review)). A failing verdict goes back
+   to the agent as review feedback. The reviewer is off by default because it runs another agent on
+   your Claude plan. (Adversarial review, a technique, does a similar job inside the agent's own
+   session.)
+4. When every step that ran has passed, the tile says **Verified** and you get the usual "ready for
+   review" notice.
+
+How far it goes, and who stays in charge:
+
+- **At most 3 send-backs in a row** (Settings, 1 to 5). After that the tile says **Gate failed**, you
+  get a notice such as "Fix login still fails its checks after 3 rounds. Over to you." and nothing more
+  is sent.
+- **You can step in at any time.** Sending the agent a message, **Stop**, **Pause**, **Send feedback**
+  or **Ask agent to resolve** cancels whatever the gate is running and clears its state; the count
+  starts again at your next message.
+- **Plan limits are respected.** Each send-back is a normal message that waits for a free slot under
+  Max running. If the agent or its account has hit its plan limit when a send-back is due, the gate
+  stops with that reason and sends nothing; it never retries a limited agent.
+- **No evidence, no Verified.** If no check ran and the reviewer is off, there is nothing to report:
+  the tile is Ready for review as usual.
+- It does not apply to agents working in your project folder, to artifact agents, or to projects you
+  have not trusted. Only your own settings control it; nothing in a repository can turn it off.
+- Review shows the steps under **Verification**, and **Changed since verified** if the files moved
+  after the gate finished.
+
+**Verified is evidence, not proof.** Checks only measure what your checks measure, and a reviewer can
+be wrong. oIDE never merges, pushes or opens a pull request because of it; you still read the diff and
+decide. The one exception to "oIDE never pushes" already existed: with **Fix pull requests on their
+own** on, an agent's CI or conflict fix for an open PR is pushed, and with the gate on that push waits
+until the work is Verified (or the gate does not apply). A failed gate leaves the push to you.
 
 ## Cleanup
 

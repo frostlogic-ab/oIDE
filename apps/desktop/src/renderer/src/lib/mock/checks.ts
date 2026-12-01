@@ -147,5 +147,7 @@ export function checksHandlers({ agents, updateAgent, getProjects }: ChecksMockD
     'checks.output': ({ checkId }) => ({ text: OUTPUT[checkId] ?? `(mock) output of ${checkId}\n`, truncated: false }),
     // The pretend worktree never changes after a run.
     'checks.changed': () => ({ changed: false }),
+    // The verification gate (ADR 0036): nothing in the mock changes a Verified worktree either.
+    'verification.changed': () => ({ changed: false }),
   };
 }

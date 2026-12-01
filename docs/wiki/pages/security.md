@@ -360,7 +360,26 @@ oIDE runs the commands in a project's `.oide/checks.json` in an agent's worktree
   agent's own changes can run when the checks do. That is what a check measures, and the diff is what
   the person reviews; the command line itself cannot be changed by the agent.
 
-## Antigravity agents
+## Verification gate
+
+[ADR 0036](../../adr/0036-verification-gate.md), [verification](verification.md#the-verification-gate). The
+gate runs the accepted checks (above) and an optional reviewer ([reviewer agents](#reviewer-agents)),
+then writes to the agent. What keeps that safe:
+
+- Trusted projects, branch agents in their own worktree only. No effect on untrusted projects, the
+  project folder, artifact agents or reviewers.
+- Local settings only (`agents.verification`): a repository file cannot switch the gate off, raise the
+  bound or choose the reviewer.
+- `check-failure` is an oIDE-only message kind: built in main, refused from the renderer by `agents.send`
+  (like `merge-conflicts` and `ci-failure`). Check names and output come from the repository: they sit
+  in a fenced block longer than any backticks inside, labelled data, capped (8000 characters per check,
+  20 checks). The reviewer's summary is quoted as data too.
+- A bounded loop (default 3, at most 5 send-backs in a row) and no retries: a round is a new message
+  queued under Max running, and nothing is sent while the agent or its account is rate-limited (hard
+  rule 6). The user's message, Stop or Pause cancels the gate.
+- Verified is evidence, not a permission: nothing merges, pushes or opens a PR because of it. The only
+  push it gates is PR auto-fix's, which waits for Verified.
+
 
 - They work in a worktree only: agy edits files with its own tools and did not ask before workspace edits
   (recorded on agy 1.5.20), and it ignores the ACP client file-system capability, so SEC-12's always-ask for

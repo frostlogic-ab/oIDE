@@ -2,9 +2,9 @@ import { existsSync, realpathSync, statSync } from 'node:fs';
 import { rmdir } from 'node:fs/promises';
 import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { AGY_DEFAULT_MODEL, type AgentDriver, type detectAntigravity } from '@oide/agent-core';
-import { Git, WorktreeManager, commit as gitCommit, isInside, resolveTool, samePath, setRepoTrustResolver, status as gitStatus, type GhCli } from '@oide/git';
+import { Git, WorktreeManager, commit as gitCommit, isInside, resolveTool, samePath, setRepoTrustResolver, status as gitStatus, worktreeFingerprint, type GhCli } from '@oide/git';
 import { OideMcpServer, type ArtifactsBackend as McpArtifactsBackend } from '@oide/mcp-server';
-import { boardOpsArea, countBucket, parseBoard, providerOf, resolveModel, serializeBoard, type AgentArtifactFileInput, type ArtifactMeta, type BoardOp, type AgentProvider, type ModelStrategy, type PermissionMode } from '@oide/protocol';
+import { boardOpsArea, countBucket, DEFAULT_ACCOUNT, parseBoard, providerOf, resolveModel, serializeBoard, type AgentArtifactFileInput, type ArtifactMeta, type BoardOp, type AgentProvider, type ModelStrategy, type PermissionMode } from '@oide/protocol';
 import { ArtifactStore, SqliteSecretStore, openStore, readOideFile, type Store } from '@oide/store';
 import type { MainContext } from '../context.js';
 import { CleanupQueue, CleanupScheduler, folderName } from '../reliability/cleanup-queue.js';
@@ -29,6 +29,8 @@ import type { Platform } from './platform.js';
 import { HumanPathsService } from './human-paths.js';
 import { ProjectsService } from './projects.js';
 import { ReviewerService } from './reviewer.js';
+import { sendReviewFeedback } from './review-feedback.js';
+import { VerificationService } from './verification.js';
 import type { TerminalService } from './terminals.js';
 import type { UpdaterService } from './updater.js';
 import { bundledChangelog, WhatsNewService } from './whats-new.js';
@@ -64,6 +66,8 @@ export interface Services {
   agentStarter: AgentStarterService;
   /** Independent read-only reviewer agents (Review › Request a review, ADR 0034). */
   reviewer: ReviewerService;
+  /** The verification gate: checks, review, send back, until Verified (ADR 0036). */
+  verification: VerificationService;
   /** Artifacts grid thumbnails: cached design snapshots, doc excerpts (artifact-thumbnails.ts). */
   thumbnails: ArtifactThumbnails;
   /** Web hosts artifact previews may load assets from: CSP per artifact, proxy bypass (ADR 0032). */
@@ -644,6 +648,63 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     log: ctx.log,
   });
   late.reviewer = reviewer;
+  const verification = new VerificationService({
+    settings,
+    agents: {
+      get: (id) => agents.supervisor.get(id),
+      spec: (id) => agents.supervisor.spec(id),
+      list: () => agents.supervisor.list(),
+      send: (id, msg) => agents.send(id, msg),
+      setVerification: (id, v) => agents.supervisor.setVerification(id, v),
+    },
+    projects,
+    checks: {
+      planned: async (id) => {
+        const a = agents.supervisor.get(id);
+        if (!a) return { run: false, reason: 'The agent is gone.' };
+        const list = await checks.forProject(a.projectId);
+        if (!list.checks.length) return { run: false, reason: 'This project declares no checks (.oide/checks.json).' };
+        if (!list.accepted) return { run: false, reason: "This project's checks changed and are not accepted yet." };
+        return { run: true };
+      },
+      run: (id, trigger) => checks.run(id, trigger),
+      idle: (id) => checks.idle(id),
+      cancel: (id) => checks.cancel(id),
+      output: (id, checkId) => checks.output(id, checkId),
+    },
+    reviewer: {
+      whyNot: (id) => reviewer.whyNot(id),
+      start: (id, trigger) => reviewer.start(id, trigger),
+      cancel: (id) => reviewer.cancel(id),
+      onEnded: (fn) => reviewer.onEnded(fn),
+    },
+    sendFeedback: (id, note) => sendReviewFeedback({ send: (agentId, m) => agents.send(agentId, m), review: store.review, verdict: (agentId) => agents.supervisor.get(agentId)?.reviewVerdict, setVerdict: (agentId, v) => agents.supervisor.setReviewVerdict(agentId, v) }, id, note, { onlyReviewer: true }),
+    // The worktree's content (tracked edits and untracked files; a commit of the same content keeps it).
+    fingerprint: async (id) => {
+      const wt = agents.supervisor.get(id)?.worktreePath;
+      return wt && existsSync(wt) ? worktreeFingerprint(wt) : undefined;
+    },
+    accountLimited: (id) => {
+      const spec = agents.supervisor.spec(id);
+      if (providerOf(spec) !== 'claude') return false;
+      return accounts.limited(spec?.accountId ?? DEFAULT_ACCOUNT);
+    },
+    // Paths that always need a person (ADR 0035): set up further down, asked only once a pass is over.
+    needsPerson: async (id) => {
+      const s = agents.supervisor.get(id);
+      return s ? humanPaths.verdictFor(s) : false;
+    },
+    notifyReady: (id, end) => {
+      agents.notifyGateEnded(id, end);
+      // A PR fix held for the gate: pushed now, or left to the user (GitService decides).
+      const s = agents.supervisor.get(id);
+      if (s?.prFix) git.noteSummary(s);
+    },
+    track: (props) => ctx.telemetry?.service.track('verification_gate', props),
+    log: ctx.log,
+  });
+  agents.verification = verification;
+  git.prGate = (id) => verification.prPush(id);
   const thumbnails = new ArtifactThumbnails({
     artifacts,
     dir: join(ctx.userDataDir, 'artifact-thumbnails'),
@@ -761,6 +822,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   await retrieval.recover().catch((err) => ctx.log.warn('artifact retrieval recovery failed', err));
   // Reviewers left from the last run have no review any more: archived, worktrees deleted.
   await reviewer.recover().catch((err) => ctx.log.warn('reviewer recovery failed', err));
+  // A gate step that was running when oIDE quit has nobody to finish it: handed over with the reason.
+  verification.recover();
   await git.sweepMerged().catch(() => undefined);
   void cli.ensure().catch((err) => ctx.log.warn('CLI detection failed', err));
   void agy.ensure().catch((err) => ctx.log.warn('Antigravity CLI detection failed', err));
@@ -788,6 +851,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     artifactAgents,
     agentStarter,
     reviewer,
+    verification,
     thumbnails,
     artifactNetwork,
     humanPaths,
@@ -833,6 +897,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       // Before agents stop: a running retrieval must not fail on the stop at quit (it resumes next start).
       retrieval.dispose();
       reviewer.dispose();
+      verification.dispose();
       artifactNetwork.dispose();
       // Check commands run in worktrees: end them before agents and watchers let go of the folders.
       await checks.dispose().catch(() => undefined);

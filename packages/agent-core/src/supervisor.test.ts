@@ -5,6 +5,7 @@ import { OideMcpServer } from '@oide/mcp-server';
 import type { AgentEvent, AgentSpecInput, AgentSummary, CustomModel, Settings } from '@oide/protocol';
 import { KEEP_PLANNING_MESSAGE } from '@oide/protocol';
 import { fakeCli, tempDir, testSettings, waitFor } from '../test/helpers.js';
+import { CHECK_FAILURE_HEADER } from './messages.js';
 import type { AttachmentProvider, EventSink, SettingsProvider, WorktreeProvider } from './ports.js';
 import { ownArtifactWrite, Supervisor } from './supervisor.js';
 
@@ -115,6 +116,47 @@ describe('Supervisor with fake-claude and the oIDE MCP server', () => {
     expect(h.saved.get(a!.id)?.reviewVerdict?.result).toBe('fail');
     h.sup.setReviewVerdict(a!.id, undefined);
     expect(h.get(a!.id).reviewVerdict).toBeUndefined();
+  });
+
+  it('records the verification gate on the agent and publishes only on a change (ADR 0036)', async () => {
+    const h = await harness({ extraFlags: '' });
+    const [a] = await h.sup.spawn(spec());
+    await status(h, a!.id, 'has-question');
+    const v = { state: 'fixing' as const, round: 1, maxRounds: 3, checks: 'failed' as const, reviewer: 'off' as const, fixing: 'checks' as const, startedAt: 1 };
+    let published = 0;
+    h.sup.on('summary', (s) => void (s.id === a!.id && published++));
+    h.sup.setVerification(a!.id, v);
+    h.sup.setVerification(a!.id, { ...v });
+    expect(published).toBe(1);
+    expect(h.get(a!.id).verification).toEqual(v);
+    expect(h.saved.get(a!.id)?.verification?.state).toBe('fixing');
+    h.sup.setVerification(a!.id, { ...v, state: 'verified', fingerprint: 'fp' });
+    expect(published).toBe(2);
+    h.sup.setVerification(a!.id, undefined);
+    h.sup.setVerification(a!.id, undefined);
+    expect(published).toBe(3);
+    expect(h.get(a!.id).verification).toBeUndefined();
+    // Unknown agents are ignored.
+    expect(() => h.sup.setVerification('agt-nope', v)).not.toThrow();
+  });
+
+  it('a check-failure message is delivered as oIDE’s own message: the whole text, origin oide', async () => {
+    const h = await harness({ extraFlags: '' });
+    const [a] = await h.sup.spawn(spec());
+    await status(h, a!.id, 'has-question');
+    h.sup.send(a!.id, { kind: 'check-failure', round: 1, maxRounds: 3, failed: [{ name: 'pnpm test', status: 'failed', exitCode: 1, output: 'boom' }] });
+    const sent = await waitFor(
+      () => h.events.find((e) => e.agentId === a!.id && e.type === 'user-text' && e.text.startsWith(CHECK_FAILURE_HEADER)),
+      10_000,
+      'check-failure user-text',
+    );
+    expect(sent).toMatchObject({ type: 'user-text', origin: 'oide' });
+    expect(sent!.type === 'user-text' && sent!.text).toContain('<failed-check name="pnpm test" result="exit code 1">');
+    expect(sent!.type === 'user-text' && sent!.text).toContain('mcp__oide__submit_for_review');
+    // The user's own goal is not marked.
+    const goal = h.events.find((e) => e.agentId === a!.id && e.type === 'user-text');
+    expect(goal).toMatchObject({ type: 'user-text', text: 'Make the tests pass.' });
+    expect(goal).not.toHaveProperty('origin');
   });
 
   it('queues beyond Max running and does the full permission round trip (allow + Always, deny)', async () => {

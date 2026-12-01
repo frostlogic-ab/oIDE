@@ -7,12 +7,26 @@ const settingsBase = { claude: {}, models: {}, agents: { notifications: {} }, pe
 
 describe('Settings › agents.verification.checks (oIDE runs the project checks)', () => {
   it('is on by default, also for settings saved before it existed', () => {
-    expect(Settings.parse(settingsBase).agents.verification).toEqual({ checks: true });
+    expect(Settings.parse(settingsBase).agents.verification).toEqual({ checks: true, reviewer: false, maxRounds: 3 });
     expect(Settings.parse({ ...settingsBase, agents: { notifications: {}, verification: {} } }).agents.verification.checks).toBe(true);
   });
 
   it('keeps the switch turned off', () => {
     expect(Settings.parse({ ...settingsBase, agents: { notifications: {}, verification: { checks: false } } }).agents.verification.checks).toBe(false);
+  });
+});
+
+describe('Settings › agents.verification.reviewer and maxRounds (the verification gate, ADR 0036)', () => {
+  const parse = (verification: unknown) => Settings.safeParse({ ...settingsBase, agents: { notifications: {}, verification } });
+
+  it('the reviewer is off and the bound is 3 by default, also for settings saved with only `checks`', () => {
+    expect(parse({ checks: false }).data?.agents.verification).toEqual({ checks: false, reviewer: false, maxRounds: 3 });
+  });
+
+  it('keeps the reviewer on and a bound between 1 and 5', () => {
+    expect(parse({ reviewer: true, maxRounds: 1 }).data?.agents.verification).toMatchObject({ reviewer: true, maxRounds: 1 });
+    expect(parse({ maxRounds: 5 }).data?.agents.verification.maxRounds).toBe(5);
+    for (const maxRounds of [0, 6, 2.5, '3']) expect(parse({ maxRounds }).success, String(maxRounds)).toBe(false);
   });
 });
 

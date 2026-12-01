@@ -568,6 +568,58 @@ describe('GitService PR auto-fix', () => {
     await t.svc.dispose();
   });
 
+  // ------------------------------------------------------------ the verification gate (ADR 0036)
+
+  it('a submitted fix waits while the verification gate works, then is pushed once it says push', async () => {
+    const t = fixer({ agent: { prFix: submittedFix } });
+    const push = vi.spyOn(t.svc, 'pushToPr').mockResolvedValue(pushed);
+    let gate: 'push' | 'wait' | 'hand-over' = 'wait';
+    t.svc.prGate = (id) => (id === 'a1' ? gate : 'push');
+    t.svc.noteSummary({ ...t.agent, status: 'ready-for-review' });
+    t.svc.noteSummary({ ...t.agent, status: 'done' });
+    await new Promise((r) => setTimeout(r, 10));
+    expect(push).not.toHaveBeenCalled();
+    expect(t.setPrFix).not.toHaveBeenCalled();
+    expect(t.agent.prFix).toMatchObject({ submitted: true });
+    // The gate reached Verified: the next look pushes.
+    gate = 'push';
+    t.svc.noteSummary({ ...t.agent, status: 'ready-for-review' });
+    await vi.waitFor(() => expect(t.setPrFix).toHaveBeenLastCalledWith('a1', undefined));
+    expect(push).toHaveBeenCalledTimes(1);
+    expect(t.notes.at(-1)).toMatchObject({ level: 'info', message: expect.stringMatching(/^Pushed Agent a1's CI fix to PR #12/) });
+    await t.svc.dispose();
+  });
+
+  it('a submitted fix the gate failed is handed over: no push, the marker cleared, a warning', async () => {
+    const t = fixer({ agent: { prFix: { ...submittedFix, kind: 'conflicts' } } });
+    const push = vi.spyOn(t.svc, 'pushToPr').mockResolvedValue(pushed);
+    t.svc.prGate = () => 'hand-over';
+    t.svc.noteSummary({ ...t.agent, status: 'ready-for-review' });
+    expect(t.setPrFix).toHaveBeenCalledTimes(1);
+    expect(t.setPrFix).toHaveBeenLastCalledWith('a1', undefined);
+    expect(t.agent.prFix).toBeUndefined();
+    expect(t.notes.at(-1)).toEqual(expect.objectContaining({ level: 'warning', message: "Agent a1's conflict fix did not pass verification, so oIDE did not push it to PR #12. Over to you." }));
+    // Said once: the fix is gone.
+    t.svc.noteSummary({ ...t.agent, status: 'ready-for-review' });
+    await new Promise((r) => setTimeout(r, 10));
+    expect(push).not.toHaveBeenCalled();
+    expect(t.notes.filter((n) => n.level === 'warning')).toHaveLength(1);
+    await t.svc.dispose();
+  });
+
+  it('no new fix is sent while the gate is working on the agent', async () => {
+    const t = fixer();
+    t.svc.prGate = () => 'wait';
+    await t.svc.autoFixPr(t.agent, prOf());
+    expect(t.sent).toEqual([]);
+    expect(t.setPrFix).not.toHaveBeenCalled();
+    // A failed or passed gate does not hold the next fix back.
+    t.svc.prGate = () => 'hand-over';
+    await t.svc.autoFixPr(t.agent, prOf());
+    expect(t.sent).toHaveLength(1);
+    await t.svc.dispose();
+  });
+
   it('summaries of agents without a fix are ignored', async () => {
     const t = fixer();
     const push = vi.spyOn(t.svc, 'pushToPr').mockResolvedValue(pushed);

@@ -181,16 +181,45 @@ export function agentsInScope(byId: Record<string, AgentSummary>, order: string[
   return out;
 }
 
+/** The agent's turn ended and nothing waits on the user: where the verification gate (ADR 0036) works. */
+const settled = (a: Pick<AgentSummary, 'status'>): boolean => a.status === 'ready-for-review' || a.status === 'done';
+
 /**
- * Waits on the user: the statuses in `NEEDS_YOU`, and work ready for review that touches paths that
- * always need a person (ADR 0035): it can never be merged without someone reading it.
+ * The verification gate runs a step on the submitted work (checks or the reviewer): the tile says
+ * Verifying and the agent counts under Running, not under Review.
+ */
+export function isVerifying(a: Pick<AgentSummary, 'status' | 'verification'>): boolean {
+  const s = a.verification?.state;
+  return (s === 'checking' || s === 'reviewing') && settled(a);
+}
+
+/** The verification gate handed the work over (bound reached, or a step gave no answer): it needs you. */
+export function isGateFailed(a: Pick<AgentSummary, 'status' | 'verification'>): boolean {
+  return a.verification?.state === 'failed' && settled(a);
+}
+
+/** Work ready for review that touches paths that always need a person (ADR 0035), the gate not verifying it. */
+function needsAPerson(a: AgentSummary): boolean {
+  return a.status === 'ready-for-review' && needsPerson(a) && !isVerifying(a);
+}
+
+/**
+ * Waits on the user: the statuses in `NEEDS_YOU`, a failed verification gate (ADR 0036), and work ready
+ * for review that touches paths that always need a person (ADR 0035): it can never be merged without
+ * someone reading it. Needs you, Running and Review never overlap: an agent counts under one of them at
+ * most (or none, e.g. paused or stopped).
  */
 export function isNeedsYou(a: AgentSummary): boolean {
-  return NEEDS_YOU.has(a.status) || (a.status === 'ready-for-review' && needsPerson(a));
+  return NEEDS_YOU.has(a.status) || isGateFailed(a) || needsAPerson(a);
 }
 
 export function isRunning(a: AgentSummary): boolean {
-  return a.status === 'running' || a.status === 'starting';
+  return a.status === 'running' || a.status === 'starting' || isVerifying(a);
+}
+
+/** Ready for the user's review: submitted, and the verification gate (if any) is not verifying or failed. */
+export function isReview(a: AgentSummary): boolean {
+  return a.status === 'ready-for-review' && !isVerifying(a) && !isGateFailed(a) && !needsAPerson(a);
 }
 
 export function countAgents(agents: AgentSummary[]): AgentCounts {
@@ -198,7 +227,7 @@ export function countAgents(agents: AgentSummary[]): AgentCounts {
   for (const a of agents) {
     if (isRunning(a)) c.running++;
     if (isNeedsYou(a)) c.needsYou++;
-    if (a.status === 'ready-for-review') c.review++;
+    if (isReview(a)) c.review++;
     c.subagentsActive += a.subagents.filter((s) => s.status === 'running' || s.status === 'needs-permission').length;
   }
   return c;

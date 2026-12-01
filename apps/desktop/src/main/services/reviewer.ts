@@ -244,9 +244,16 @@ export class ReviewerService {
   /** Builders whose review is being started (commit, spawn): a second click waits for nothing. */
   private readonly starting = new Set<string>();
   private readonly unsubscribe: Array<() => void> = [];
+  private readonly endedListeners = new Set<(e: { builderId: string; trigger: ReviewTrigger; outcome: ReviewOutcome; verdict?: ReviewVerdict }) => void>();
   private closed = false;
 
   constructor(private readonly o: ReviewerOptions) {}
+
+  /** A review ended (verdict, no verdict, cancelled or error): the verification gate listens (ADR 0036). */
+  onEnded(fn: (e: { builderId: string; trigger: ReviewTrigger; outcome: ReviewOutcome; verdict?: ReviewVerdict }) => void): () => void {
+    this.endedListeners.add(fn);
+    return () => this.endedListeners.delete(fn);
+  }
 
   private get now(): number {
     return (this.o.now ?? Date.now)();
@@ -486,6 +493,14 @@ export class ReviewerService {
     } finally {
       if (this.byBuilder.get(review.builderId) === review) this.byBuilder.delete(review.builderId);
       this.byReviewer.delete(review.reviewerId);
+    }
+    // After the reviewer is gone, so a gate that starts the next round finds no live review.
+    for (const fn of [...this.endedListeners]) {
+      try {
+        fn({ builderId: review.builderId, trigger: review.trigger, outcome, ...(review.verdict ? { verdict: review.verdict } : {}) });
+      } catch (err) {
+        this.o.log?.warn('a review listener failed', err);
+      }
     }
   }
 }
