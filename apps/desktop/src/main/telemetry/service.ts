@@ -39,6 +39,10 @@ import {
  * - Nothing is queued, let alone sent, unless the matching switch is on (`privacy.usageAnalytics`,
  *   `privacy.errorReports`; both default off). Before settings are known, errors wait in memory
  *   (at most 20) and are dropped unless the stored settings say yes.
+ * - One exception, asked for by the product owner (ADR 0011, amended 2026-12-01): while usage
+ *   analytics is off, screen views are still sent as bare pageviews, so Umami can count how many
+ *   copies of oIDE are open. They carry a random id made for this run only (kept in memory, never
+ *   the install id, never linked to error reports), no events, no session data and no web vitals.
  * - `unavailable` (no endpoint compiled in, DO_NOT_TRACK, OIDE_TELEMETRY=0, tests) means both
  *   switches count as off, no question is asked and no transport is ever created.
  * - Turning a switch off drops its queue at once (and cancels a request in flight when both are off).
@@ -132,6 +136,10 @@ export class TelemetryService {
   private readonly seenErrors = new Map<string, number>();
   private readonly vitalsSent = new Map<string, number>();
   private settings: SettingsSource | null = null;
+  /** Anonymous screen views while usage analytics is off (see the header). */
+  private pageviews = false;
+  /** The id of those screen views: random, made on first use, memory only, new every run. */
+  private runId: string | undefined;
 
   constructor(private readonly o: TelemetryServiceOptions) {
     this.state = this.readState();
@@ -172,8 +180,8 @@ export class TelemetryService {
     return this.state.installId;
   }
 
-  get allowed(): { usage: boolean; errors: boolean } {
-    return { usage: this.usage, errors: this.errors };
+  get allowed(): { usage: boolean; errors: boolean; pageviews: boolean } {
+    return { usage: this.usage, errors: this.errors, pageviews: this.pageviews };
   }
 
   get currentPath(): string {
@@ -208,7 +216,8 @@ export class TelemetryService {
     const wasAny = this.usage || this.errors;
     this.usage = usage;
     this.errors = errors;
-    this.client?.setAllowed({ usage, errors });
+    this.pageviews = this.available && !usage;
+    this.client?.setAllowed({ usage, errors, pageviews: this.pageviews });
     if (!usage && !errors) {
       if (this.state.installId) this.writeState({ ...this.state, installId: undefined });
       this.identified = false;
@@ -300,7 +309,10 @@ export class TelemetryService {
     return this.track(v.name, v.props as never, 'renderer');
   }
 
-  /** A screen view (synthetic URL such as `/settings/privacy`). Repeats of the current screen are skipped. */
+  /**
+   * A screen view (synthetic URL such as `/settings/privacy`). Repeats of the current screen are
+   * skipped. With usage analytics on it carries the install id; with it off, the run id (anonymous).
+   */
   pageview(screen: TelemetryScreen, section?: string): boolean {
     const path = screenPath(screen, section);
     if (path === this.path && this.pageviewSent) return false;
@@ -308,10 +320,18 @@ export class TelemetryService {
     this.path = path;
     this.title = SCREEN_TITLES[screen];
     this.pageviewSent = false;
-    if (!this.usage || !this.client || !this.state.installId) return false;
-    this.pageviewSent = this.client.enqueueUsage(
-      pageviewBody(this.fullCtx(), this.state.installId, path, this.title, referrer),
-    );
+    if (!this.client) return false;
+    if (this.usage && this.state.installId) {
+      this.pageviewSent = this.client.enqueueUsage(
+        pageviewBody(this.fullCtx(), this.state.installId, path, this.title, referrer),
+      );
+    } else if (this.pageviews) {
+      this.runId ??= (this.o.uuid ?? randomUUID)();
+      this.pageviewSent = this.client.enqueueUsage(
+        pageviewBody(this.fullCtx(), this.runId, path, this.title, referrer),
+        true,
+      );
+    }
     return this.pageviewSent;
   }
   private pageviewSent = false;

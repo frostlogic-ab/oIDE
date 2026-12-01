@@ -18,6 +18,11 @@ import type { TelemetryTarget, TelemetryValue } from '@oide/protocol';
  * `content-type`, `x-umami-website-id`, `x-umami-hostname`, and the `x-umami-cache` token the server
  * returned last (memory only).
  *
+ * Anonymous screen views (`enqueueUsage(body, true)`) are allowed on their own switch
+ * (`setAllowed({ pageviews })`): the service sends them while usage analytics is off, with a random
+ * id that lives for one run only. They never share a batch with identified usage, and never send or
+ * keep the `x-umami-cache` token, which belongs to the install id's session.
+ *
  * Resilience: in-memory queues (capped, dropped on quit: nothing is written to disk), small batches,
  * exponential backoff with jitter on network errors and 5xx (3 attempts, then the batch is dropped),
  * `Retry-After` on 429 (queues dropped, paused up to 5 min), a server answer of `disabled` or bot
@@ -271,6 +276,8 @@ export interface UmamiClientOptions {
 interface Item<B> {
   body: B;
   attempts: number;
+  /** An anonymous screen view (run id, no install id). */
+  anon?: boolean;
 }
 
 export type SendOutcome = 'ok' | 'retry' | 'drop' | 'throttled' | 'stop';
@@ -280,6 +287,7 @@ export class UmamiClient {
   private errors: Array<Item<ErrorBody>> = [];
   private allowUsage = false;
   private allowErrors = false;
+  private allowPageviews = false;
   private transport: Transport | null;
   private cache: string | undefined;
   private stopped = false;
@@ -311,21 +319,33 @@ export class UmamiClient {
     if (t && this.pending()) this.schedule(this.o.errorFlushMs ?? 2_000);
   }
 
-  /** One switch per kind. Off drops that queue at once; both off also cancels an in-flight request. */
-  setAllowed(a: { usage: boolean; errors: boolean }): void {
+  /**
+   * One switch per kind. Off drops that queue at once; all off also cancels an in-flight request.
+   * `pageviews` allows anonymous screen views only (see the header).
+   */
+  setAllowed(a: { usage: boolean; errors: boolean; pageviews?: boolean }): void {
     this.allowUsage = a.usage;
     this.allowErrors = a.errors;
-    if (!a.usage) this.usage = [];
+    this.allowPageviews = a.pageviews ?? false;
+    this.usage = this.usage.filter((i) => this.mayQueue(i.anon));
     if (!a.errors) this.errors = [];
-    if (!a.usage && !a.errors) {
+    if (!this.anyAllowed) {
       this.abort?.abort();
       this.cache = undefined;
       this.clearTimer();
     }
   }
 
-  get allowed(): { usage: boolean; errors: boolean } {
-    return { usage: this.allowUsage, errors: this.allowErrors };
+  get allowed(): { usage: boolean; errors: boolean; pageviews: boolean } {
+    return { usage: this.allowUsage, errors: this.allowErrors, pageviews: this.allowPageviews };
+  }
+
+  private get anyAllowed(): boolean {
+    return this.allowUsage || this.allowErrors || this.allowPageviews;
+  }
+
+  private mayQueue(anon: boolean | undefined): boolean {
+    return anon ? this.allowPageviews : this.allowUsage;
   }
 
   get isStopped(): boolean {
@@ -340,10 +360,11 @@ export class UmamiClient {
     return this.usage.length + this.errors.length > 0;
   }
 
-  enqueueUsage(body: UsageBody): boolean {
-    if (!this.allowUsage || this.stopped) return false;
+  /** A usage payload; `anon` marks an anonymous screen view (allowed by `pageviews`, not `usage`). */
+  enqueueUsage(body: UsageBody, anon = false): boolean {
+    if (!this.mayQueue(anon) || this.stopped) return false;
     if (this.usage.length >= (this.o.maxUsageQueue ?? 200)) return false;
-    this.usage.push({ body, attempts: 0 });
+    this.usage.push({ body, attempts: 0, ...(anon ? { anon: true } : {}) });
     const size = this.o.batchSize ?? 20;
     this.schedule(this.usage.length >= size ? 0 : (this.o.flushMs ?? 30_000));
     return true;
@@ -374,7 +395,7 @@ export class UmamiClient {
       .catch((err) => this.o.log?.debug('[telemetry] flush failed', (err as Error)?.message))
       .finally(() => {
         this.inflight = null;
-        if (this.pending() && !this.stopped && (this.allowUsage || this.allowErrors)) {
+        if (this.pending() && !this.stopped && this.anyAllowed) {
           const wait = Math.max(this.pausedUntil - this.now, 0);
           this.schedule(Math.max(wait, this.o.flushMs ?? 30_000));
         }
@@ -385,7 +406,7 @@ export class UmamiClient {
   /** On quit: one last bounded flush, then nothing more. Unsent items are dropped (never persisted). */
   async shutdown(timeoutMs = 2_000): Promise<void> {
     this.clearTimer();
-    if (this.pending() && this.transport && (this.allowUsage || this.allowErrors)) {
+    if (this.pending() && this.transport && this.anyAllowed) {
       let t: ReturnType<typeof setTimeout> | undefined;
       await Promise.race([this.flush(), new Promise<void>((r) => (t = setTimeout(r, timeoutMs)))]);
       if (t) clearTimeout(t);
@@ -430,7 +451,7 @@ export class UmamiClient {
   private async run(): Promise<void> {
     const maxReq = this.o.maxRequestsPerFlush ?? 5;
     for (let i = 0; i < maxReq; i++) {
-      if (this.stopped || !this.transport || (!this.allowUsage && !this.allowErrors)) return;
+      if (this.stopped || !this.transport || !this.anyAllowed) return;
       if (this.now < this.pausedUntil) return;
       if (this.o.isOnline && !this.o.isOnline()) {
         this.pausedUntil = this.now + (this.o.offlineRetryMs ?? 60_000);
@@ -443,10 +464,19 @@ export class UmamiClient {
         kind = 'error';
         items = this.errors.splice(0, 1);
         outcome = await this.post(this.o.target.sendUrl, JSON.stringify(items[0]!.body), false);
-      } else if (this.allowUsage && this.usage.length) {
+      } else if (this.usage.length) {
         kind = 'usage';
-        items = this.usage.splice(0, this.o.batchSize ?? 20);
-        outcome = await this.post(this.o.target.batchUrl, JSON.stringify(items.map((x) => x.body)), true);
+        // Anonymous screen views and identified usage never share a batch (nor a cache token).
+        const anon = !!this.usage[0]!.anon;
+        let n = 0;
+        while (n < this.usage.length && n < (this.o.batchSize ?? 20) && !!this.usage[n]!.anon === anon) n++;
+        items = this.usage.splice(0, n);
+        outcome = await this.post(
+          this.o.target.batchUrl,
+          JSON.stringify(items.map((x) => x.body)),
+          true,
+          anon,
+        );
       } else return;
 
       if (outcome === 'ok') {
@@ -458,7 +488,8 @@ export class UmamiClient {
         const again = items.filter((x) => ++x.attempts < (this.o.maxAttempts ?? 3));
         // Put them back in front, unless that kind was switched off meanwhile.
         if (kind === 'error' && this.allowErrors) this.errors.unshift(...(again as Array<Item<ErrorBody>>));
-        if (kind === 'usage' && this.allowUsage) this.usage.unshift(...(again as Array<Item<UsageBody>>));
+        if (kind === 'usage')
+          this.usage.unshift(...(again as Array<Item<UsageBody>>).filter((x) => this.mayQueue(x.anon)));
         this.pausedUntil = this.now + this.backoff();
         return;
       }
@@ -473,7 +504,7 @@ export class UmamiClient {
     }
   }
 
-  private async post(url: string, body: string, usage: boolean): Promise<SendOutcome> {
+  private async post(url: string, body: string, usage: boolean, anon = false): Promise<SendOutcome> {
     if (!this.transport) return 'retry';
     if (!usage && new TextEncoder().encode(body).byteLength > 48_000) return 'drop';
     const headers: Record<string, string> = { 'content-type': 'application/json' };
@@ -481,7 +512,7 @@ export class UmamiClient {
       headers['x-umami-website-id'] = this.o.target.websiteId;
       headers['x-umami-hostname'] = this.o.hostname;
     }
-    if (this.cache) headers['x-umami-cache'] = this.cache;
+    if (this.cache && !anon) headers['x-umami-cache'] = this.cache;
     const ac = new AbortController();
     this.abort = ac;
     const timeout = setTimeout(() => ac.abort(), this.o.requestTimeoutMs ?? 15_000);
@@ -519,12 +550,12 @@ export class UmamiClient {
         this.o.log?.warn('[telemetry] the server declined collection; nothing more is sent this run');
         return 'stop';
       }
-      if (typeof j.cache === 'string' && j.cache.length < 4096) this.cache = j.cache;
+      if (!anon && typeof j.cache === 'string' && j.cache.length < 4096) this.cache = j.cache;
       if (typeof j.errors === 'number' && j.errors > 0)
         this.o.log?.debug('[telemetry] batch items refused', j.errors);
       return 'ok';
     } catch (err) {
-      if (ac.signal.aborted && !this.allowUsage && !this.allowErrors) return 'drop';
+      if (ac.signal.aborted && !this.anyAllowed) return 'drop';
       this.o.log?.debug('[telemetry] send failed', (err as Error)?.message);
       return 'retry';
     } finally {

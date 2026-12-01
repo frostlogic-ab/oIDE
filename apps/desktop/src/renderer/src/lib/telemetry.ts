@@ -3,8 +3,11 @@
  * talks to the network: it reports to main over `telemetry.track`, and main validates every report
  * against the catalogue (packages/protocol/src/telemetry.ts), applies consent and may drop it.
  *
- * What it reports, only while the matching switch is on (main checks again):
- * - screen views as pageviews (screen id and, for Settings, the section id; never agent ids or paths);
+ * Screen views are always reported (screen id and, for Settings, the section id; never agent ids or
+ * paths): with usage analytics off, main sends them as bare pageviews with a per-run id only, so
+ * Umami can count open copies of oIDE.
+ *
+ * What else it reports, only while the matching switch is on (main checks again):
  * - web vitals per screen visit (FCP, LCP and TTFB of the first screen; CLS and INP of every visit);
  * - a perf summary every 30 minutes: sampled IPC round trips (p50 / p95), long tasks, JS heap bucket,
  *   and Wall render time with the number of agents on it;
@@ -341,7 +344,8 @@ export function connectTelemetry(
     endVisit();
     visit = { ...s, first, cls: 0, clsWindow: { start: 0, last: 0, value: 0 }, inp: new Map() };
     first = false;
-    if (usageOn()) send({ type: 'pageview', ...s });
+    // Always reported: main sends a bare, anonymous screen view when usage analytics is off.
+    send({ type: 'pageview', ...s });
     if (s.screen === 'wall') {
       const t0 = performance.now();
       const n = useAgents.getState().order.length;
@@ -353,7 +357,7 @@ export function connectTelemetry(
       );
     }
   };
-  // The first pageview waits for settings, so a user who already opted in is counted on launch.
+  // The first pageview waits for settings, so main knows whether it carries the install id.
   let sentInitial = false;
   const initial = () => {
     if (sentInitial || !useSettings.getState().settings) return;
