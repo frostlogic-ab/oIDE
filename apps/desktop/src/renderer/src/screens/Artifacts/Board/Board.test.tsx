@@ -9,9 +9,11 @@ import { useSettings } from '../../../stores/settings';
 import { resetTips } from '../../../stores/tips';
 import { useAgents } from '../../../stores/agents';
 import { useAutopilot } from '../../../stores/autopilot';
+import { useProjects } from '../../../stores/projects';
 import { useRouter } from '../../../stores/router';
 import { BoardViewer } from './BoardViewer';
 import { APPROVAL_TIPS, BLOCKED_TIP, NEXT_CHIP_HELD_TIP, NEXT_CHIP_TIP } from '../../../lib/badgeTips';
+import { autopilotLine } from './AutopilotBar';
 
 type Detail = CommandOutput<'artifacts.get'>;
 const now = Date.now();
@@ -100,6 +102,7 @@ beforeEach(() => {
   invoke.mockClear();
   useAgents.setState({ byId: {} });
   useSettings.setState({ settings: null });
+  useProjects.setState({ list: [], loaded: false });
   resetTips();
   useRouter.setState({ route: { screen: 'artifacts', params: { artifactId: 'art-b' } }, back: [], forward: [] });
 });
@@ -383,14 +386,41 @@ describe('BoardViewer (ADR 0022)', () => {
     expect(within(panel).queryByRole('button', { name: 'Approve' })).toBeNull();
   });
 
-  it('a card outside the queue shows no approval row', async () => {
-    board = applyBoardOps(board, [{ op: 'move_card', cardId: board.cards[0]!.id, column: 'Proposed' }], { author: 'user' }).board;
+  it('a card outside the queue shows Approve that says why it cannot be pressed, and a done card shows none', async () => {
+    const [fix, dark] = board.cards.map((c) => c.id) as [string, string];
+    board = applyBoardOps(board, [{ op: 'move_card', cardId: fix, column: 'Proposed' }, { op: 'move_card', cardId: dark, column: 'Shipped' }], { author: 'user' }).board;
+    render(<Harness />);
+    fireEvent.click(screen.getByRole('button', { name: 'Fix login' }));
+    let panel = screen.getByRole('complementary', { name: 'Card' });
+    await act(async () => undefined);
+    const row = within(panel).getByRole('region', { name: 'Approval' });
+    expect(within(panel).queryByText('Not approved by a person')).toBeNull();
+    const approve = within(row).getByRole('button', { name: 'Approve' });
+    // Focusable (aria-disabled, not disabled), and the reason is its description on hover and focus.
+    expect(approve.getAttribute('aria-disabled')).toBe('true');
+    expect((approve as HTMLButtonElement).disabled).toBe(false);
+    expect(document.getElementById(approve.getAttribute('aria-describedby')!)!.textContent).toBe('Move this card to Approved to approve it for an agent.');
+    fireEvent.click(approve);
+    await act(async () => undefined);
+    expect(approveCalls).toEqual([]);
+    fireEvent.click(screen.getByRole('button', { name: 'Dark mode' }));
+    panel = screen.getByRole('complementary', { name: 'Card' });
+    await act(async () => undefined);
+    expect(within(panel).queryByRole('region', { name: 'Approval' })).toBeNull();
+  });
+
+  it('an empty queue column says how a card gets there; other empty columns say "No cards"', async () => {
+    board = applyBoardOps(board, board.cards.map((c) => ({ op: 'move_card' as const, cardId: c.id, column: 'Proposed' })), { author: 'user' }).board;
+    render(<Harness />);
+    expect(within(column(/^Approved/)).getByText('Move a card here to approve it for an agent.')).toBeTruthy();
+    expect(within(column(/^In progress/)).getByText('No cards')).toBeTruthy();
+  });
+
+  it('an empty Blocked by field says what to do', async () => {
     render(<Harness />);
     fireEvent.click(screen.getByRole('button', { name: 'Fix login' }));
     const panel = screen.getByRole('complementary', { name: 'Card' });
-    await act(async () => undefined);
-    expect(within(panel).queryByRole('region', { name: 'Approval' })).toBeNull();
-    expect(within(panel).queryByText('Not approved by a person')).toBeNull();
+    expect(within(within(panel).getByRole('region', { name: 'Blocked by' })).getByText('Pick cards this one waits for.')).toBeTruthy();
   });
 
   it('the Blocked by field adds a blocker found by title, removes it, and lists what the card blocks', async () => {
@@ -498,7 +528,57 @@ describe('BoardViewer (ADR 0022)', () => {
     delete board.roles!.queue;
     render(<Harness />);
     const sw = await screen.findByRole('switch', { name: /Autopilot/ });
-    expect((sw as HTMLButtonElement).disabled).toBe(true);
+    expect(sw.getAttribute('aria-disabled')).toBe('true');
+    expect(document.getElementById(sw.getAttribute('aria-describedby')!)!.textContent).toBe('Set a Queue column in Columns and properties.');
+    fireEvent.click(sw);
+    await act(async () => undefined);
+    expect(autopilotCalls).toEqual([]);
+    fireEvent.click(screen.getByRole('button', { name: 'Set a Queue column…' }));
+    expect(await screen.findByRole('dialog', { name: 'Columns and properties' })).toBeTruthy();
+  });
+
+  it('Autopilot cannot be switched on in an untrusted project: it says why and links to trusting it', async () => {
+    useProjects.setState({ list: [{ id: 'oide', name: 'oide', path: '/p/oide', trusted: false, createdAt: 1 }], loaded: true });
+    render(<Harness />);
+    const sw = await screen.findByRole('switch', { name: /Autopilot/ });
+    expect(sw.getAttribute('aria-disabled')).toBe('true');
+    const bubble = document.getElementById(sw.getAttribute('aria-describedby')!)!;
+    expect(bubble.textContent).toBe('Autopilot works only in trusted projects.');
+    // Hidden until the switch has keyboard focus (or the pointer), then shown.
+    expect(bubble.classList.contains('hidden')).toBe(true);
+    act(() => sw.focus());
+    expect(bubble.classList.contains('hidden')).toBe(false);
+    fireEvent.click(sw);
+    await act(async () => undefined);
+    expect(autopilotCalls).toEqual([]);
+    fireEvent.click(screen.getByRole('button', { name: 'Trust this project…' }));
+    expect(useRouter.getState().route).toMatchObject({ screen: 'settings', params: { section: 'projects' } });
+  });
+
+  it('Autopilot in a trusted project can be switched on, with no reason shown', async () => {
+    useProjects.setState({ list: [{ id: 'oide', name: 'oide', path: '/p/oide', trusted: true, createdAt: 1 }], loaded: true });
+    render(<Harness />);
+    const sw = await screen.findByRole('switch', { name: /Autopilot/ });
+    expect(sw.hasAttribute('aria-disabled')).toBe(false);
+    expect(screen.queryByRole('button', { name: 'Trust this project…' })).toBeNull();
+    fireEvent.click(sw);
+    await waitFor(() => expect(autopilotCalls).toEqual([{ boardId: 'art-b', enabled: true }]));
+  });
+
+  it('the Autopilot line with nothing eligible says which reason holds, with a count', () => {
+    const base = { boardId: 'art-b', enabled: true, holding: 'nothing_eligible' as const, eligible: 0, running: 0, startsToday: 0 };
+    const line = (s: { waiting: number; unapproved: number; blocked?: number; busy?: number }) => autopilotLine({ ...base, ...s }, board);
+    expect(line({ waiting: 0, unapproved: 0, blocked: 0, busy: 0 })).toBe('Nothing to start: approve cards into Approved');
+    expect(line({ waiting: 2, unapproved: 2, blocked: 0, busy: 0 })).toBe('2 cards are not approved by a person');
+    expect(line({ waiting: 2, unapproved: 0, blocked: 2, busy: 0 })).toBe('2 cards wait for their blockers');
+    expect(line({ waiting: 1, unapproved: 0, blocked: 1, busy: 0 })).toBe('1 card waits for its blockers');
+    expect(line({ waiting: 3, unapproved: 0, blocked: 0, busy: 3 })).toBe('3 cards have an agent already');
+    expect(line({ waiting: 4, unapproved: 1, blocked: 2, busy: 1 })).toBe('Nothing to start: 1 not approved · 2 blocked · 1 has an agent');
+    const noQueue = { ...board, roles: { ...board.roles } } as KanbanBoard;
+    delete noQueue.roles!.queue;
+    expect(autopilotLine({ ...base, waiting: 0, unapproved: 0 }, noQueue)).toBe('Choose a queue column in Columns and properties');
+    // An older main without the split counts.
+    expect(line({ waiting: 2, unapproved: 0 })).toBe('2 cards in Approved wait for a blocker or an agent');
   });
 });
 

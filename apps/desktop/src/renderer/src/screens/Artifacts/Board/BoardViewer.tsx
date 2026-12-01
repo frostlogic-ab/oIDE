@@ -249,7 +249,7 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
           )}
         </div>
         <div className="flex-1" />
-        <AutopilotBar meta={meta} board={'board' in saved ? saved.board : null} />
+        <AutopilotBar meta={meta} board={'board' in saved ? saved.board : null} onOpenSettings={() => setSettings(true)} />
         <label className="flex items-center gap-1.5 h-8 px-2.5 rounded-md border border-line-3 bg-card text-ink-3 focus-within:border-accent">
           <Icon name="search" size={14} />
           <span className="sr-only">Search cards</span>

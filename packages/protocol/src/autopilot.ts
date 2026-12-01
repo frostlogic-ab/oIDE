@@ -43,6 +43,10 @@ export const AutopilotBoardStatus = z.object({
   waiting: z.number().int().nonnegative(),
   /** Cards in the queue column that a person has not approved (or that changed since). */
   unapproved: z.number().int().nonnegative(),
+  /** Approved cards in the queue column that wait for a blocker (a card in Blocked by not yet done). */
+  blocked: z.number().int().nonnegative().optional(),
+  /** Approved, unblocked cards in the queue column that already have a live agent. */
+  busy: z.number().int().nonnegative().optional(),
   /** Autopilot agents of this board still on the Wall and working (running, starting or queued). */
   running: z.number().int().nonnegative(),
   /** Starts from this board today (local day). */

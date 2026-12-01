@@ -449,15 +449,22 @@ export class AutopilotService {
     }));
     const eligible: BoardCard[] = [];
     let unapproved = 0;
+    let blocked = 0;
+    let withAgent = 0;
     for (const c of inQueue) {
       const approved = approvals[c.id]?.state === 'approved';
-      if (!approved) unapproved++;
+      if (!approved) {
+        unapproved++;
+        continue;
+      }
       // No live agent linked to it, nor a live Autopilot agent started for it (a link batch that failed).
       const busy = c.agents.some((id) => liveIds.has(id)) || autopilotCards.has(c.id);
-      if (approved && !isBlocked(board, c) && !busy) eligible.push(c);
+      if (isBlocked(board, c)) blocked++;
+      else if (busy) withAgent++;
+      else eligible.push(c);
     }
     const ordered = orderQueue(board, eligible);
-    const status: AutopilotBoardStatus = { ...base, eligible: ordered.length, waiting: inQueue.length - ordered.length, unapproved, ...(ordered[0] ? { next: ordered[0].id } : {}) };
+    const status: AutopilotBoardStatus = { ...base, eligible: ordered.length, waiting: inQueue.length - ordered.length, unapproved, blocked, busy: withAgent, ...(ordered[0] ? { next: ordered[0].id } : {}) };
     if (!project?.trusted) status.holding = 'untrusted';
     else if (!ordered.length) status.holding = 'nothing_eligible';
     const approvedAt = Object.fromEntries(ordered.flatMap((c) => (approvals[c.id]?.at !== undefined ? [[c.id, approvals[c.id]!.at!]] : [])));

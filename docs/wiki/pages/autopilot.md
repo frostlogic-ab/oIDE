@@ -98,18 +98,29 @@ No MCP tool, extension API or file reaches these ([security](security.md#autopil
 
 ## UI
 
-- **Board header** (`Board/AutopilotBar.tsx`): an Autopilot switch (disabled without a project or a
-  queue column) and a state line (`autopilotLine`): "Next: <card> · waiting for a free slot", "Next:
-  <card> · starting", "Holding: plan usage above 80%", "3 cards are not approved by a person",
-  "Paused". The line is a tab stop; while Autopilot holds, its `Tooltip` (`autopilotLineTip`, also
-  its accessible description) says why, with its number ("Plan usage 84%, ceiling 80%.", "20 of 20 starts
-  used today.", "Max running 3") from `AUTOPILOT_HOLD_TIPS` in `lib/badgeTips.ts`. Otherwise it keeps
-  a plain `title` that shows a line cut short in full. The one-time tips `board.autopilot-next`,
-  `board.autopilot-holding` and `wall.started-by-autopilot` take their words from the same module.
+- **Board header** (`Board/AutopilotBar.tsx`): an Autopilot switch and a state line (`autopilotLine`):
+  "Next: <card> · waiting for a free slot", "Next: <card> · starting", "Holding: plan usage above
+  80%", "Paused". When the switch can't go on (`autopilotBlocker`) it stays focusable
+  (`aria-disabled`) and says why in a tooltip on hover and focus, with the fix next to it: "Autopilot
+  works only in trusted projects." + **Trust this project…** (Settings › Projects; also shown while
+  Autopilot is on but holds on `untrusted`), "Set a Queue column in Columns and properties." + **Set
+  a Queue column…** (opens the board's Columns and properties), or "Open this board's project…" /
+  "Autopilot needs a board of a project…" / "This board can't be read…" (no action).
+- **State line tooltip**: the line is a tab stop; while Autopilot holds, its `Tooltip`
+  (`autopilotLineTip`, also its accessible description) says why, with its number ("Plan usage 84%,
+  ceiling 80%.", "20 of 20 starts used today.", "Max running 3") from `AUTOPILOT_HOLD_TIPS` in
+  `lib/badgeTips.ts`. Otherwise it keeps a plain `title` that shows a line cut short in full. The
+  one-time tips `board.autopilot-next`, `board.autopilot-holding` and `wall.started-by-autopilot` take
+  their words from the same module.
+- **Nothing eligible** (`nothingEligibleText`): the line names the reason with a count, from the
+  status counts `unapproved`, `blocked` (approved, waiting for a blocker) and `busy` (approved,
+  unblocked, a live agent already): "2 cards are not approved by a person", "1 card waits for its
+  blockers", "3 cards have an agent already", several at once as "Nothing to start: 1 not approved ·
+  2 blocked · 1 has an agent", an empty queue as "Nothing to start: approve cards into <Queue>".
 - **Queue column**: a "Next" chip on the card that starts first (`BoardView`, `nextCardId`), with a
   keyboard-reachable tooltip (`nextChipTip`): it promises a start only while nothing, a slot or the plan
   holds the card; paused, untrusted, signed out, the day's starts or the review limit point at the
-  state line instead.
+  state line instead. Empty, the queue says "Move a card here to approve it for an agent."
 - **Status bar** (`StatusBar.tsx` › `AutopilotStatus`): "Autopilot · 2 running · 4 waiting" (Autopilot
   agents working; eligible cards) with Pause / Resume, only while a board has it on.
 - **Wall tile**: a "Started by Autopilot" badge (tooltip: the card it was started for); **Focus header**: "Started by Autopilot · <card title>".

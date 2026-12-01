@@ -171,6 +171,31 @@ describe('Settings screen', () => {
     expect(screen.getByText('Idle: the verification gate is off (below), so no work reaches Verified.')).toBeTruthy();
   });
 
+  it('Verify work before review says when its switches check nothing yet, and links to trusting a project', async () => {
+    // No project open at all.
+    open('agents');
+    expect(screen.getByText('No project is open, so these steps check nothing yet: open a project and trust it.')).toBeTruthy();
+    cleanup();
+    // Open, but none trusted: the note is part of each switch's description, and its button opens Projects.
+    useProjects.setState({ list: [{ id: 'prj-one0001', name: 'Shop', path: '/p/shop', trusted: false, createdAt: 1 }], loaded: true });
+    open('agents');
+    const note = 'No open project is trusted, so these steps check nothing yet: trust a project to use them.';
+    expect(screen.getByText(note)).toBeTruthy();
+    for (const name of ["Run the project's checks when an agent submits", 'Ask an independent reviewer']) {
+      const sw = screen.getByRole('switch', { name });
+      const described = sw.getAttribute('aria-describedby')!.split(' ').map((id) => document.getElementById(id)?.textContent);
+      expect(described).toContain(note);
+    }
+    fireEvent.click(screen.getByRole('button', { name: 'Trust a project…' }));
+    expect(useRouter.getState().route).toMatchObject({ screen: 'settings', params: { section: 'projects' } });
+    cleanup();
+    // A trusted project: nothing to explain.
+    useProjects.setState({ list: [{ id: 'prj-one0001', name: 'Shop', path: '/p/shop', trusted: true, createdAt: 1 }], loaded: true });
+    open('agents');
+    expect(screen.queryByText(note)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Trust a project…' })).toBeNull();
+  });
+
   it('a custom model key goes to saveCustomModel and is never rendered afterwards', async () => {
     open('models');
     fireEvent.click(screen.getByRole('button', { name: '+ Add model' }));

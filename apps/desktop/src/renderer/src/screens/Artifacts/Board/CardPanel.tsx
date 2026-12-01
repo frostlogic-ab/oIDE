@@ -5,7 +5,7 @@
  */
 import { useEffect, useId, useRef, useState } from 'react';
 import { BOARD_LIMITS, blockersOf, cardsBlockedBy, goalForCard, hasAcceptanceCriteriaHeading, resolveRoles, type AgentSummary, type ArtifactMeta, type BoardCard, type BoardOp, type BoardOpResult, type BoardProperty, type BoardValueInput, type KanbanBoard } from '@oide/protocol';
-import { agentStatusMeta, Button, Checkbox, Dialog, Icon, IconButton, Select, StatusDot, cn } from '@oide/ui';
+import { agentStatusMeta, Button, Checkbox, Dialog, Icon, IconButton, Select, StatusDot, Tooltip, cn } from '@oide/ui';
 import { OnceTip } from '../../../components/OnceTip';
 import { APPROVAL_TIPS } from '../../../lib/badgeTips';
 import { ResizableAside } from '../../../components/ResizableAside';
@@ -40,7 +40,12 @@ export interface CardPanelProps {
 }
 
 export function CardPanel({ meta, board, card, agents, approval, onApprove, onOpenCard, apply, announce, onClose, guard, onDirtyChange, onEditProperties }: CardPanelProps) {
-  const inQueue = resolveRoles(board).queue === card.column;
+  const roles = resolveRoles(board);
+  const inQueue = roles.queue === card.column;
+  const queueColumn = board.columns.find((c) => c.id === roles.queue);
+  // A card in a column without a role (a backlog) can be approved once it moves to the queue: say so.
+  const roleColumns = new Set([roles.queue, roles.inProgress, roles.inReview, ...roles.done]);
+  const showOutsideQueue = !inQueue && !!queueColumn && !!onApprove && !roleColumns.has(card.column);
   // The verification gate asks a reviewer, who answers each acceptance criterion (ADR 0036).
   const reviewerOn = useSettings((s) => s.settings?.agents.verification.reviewer === true);
   const headingId = useId();
@@ -102,6 +107,7 @@ export function CardPanel({ meta, board, card, agents, approval, onApprove, onOp
         </div>
 
         {inQueue && approval !== undefined && <ApprovalRow card={card} approval={approval} onApprove={onApprove} announce={announce} />}
+        {showOutsideQueue && <OutsideQueueRow queueName={queueColumn!.name} />}
 
         <BlockersField board={board} card={card} apply={apply} announce={announce} onOpenCard={onOpenCard} />
 
@@ -237,6 +243,23 @@ function ApprovalRow({ card, approval, onApprove, announce }: { card: BoardCard;
   );
 }
 
+/**
+ * A card outside the queue column: Approve shows, but can't be pressed yet; it says why on hover and
+ * focus (aria-disabled keeps it focusable). Moving the card into the queue yourself approves it.
+ */
+function OutsideQueueRow({ queueName }: { queueName: string }) {
+  return (
+    <section aria-label="Approval" className="flex items-center gap-2 flex-wrap rounded-lg border border-line-2 px-3 py-2 text-[12.5px]">
+      <span className="flex-1 min-w-0 text-ink-3">Not in {queueName}, so no agent picks it up.</span>
+      <Tooltip content={`Move this card to ${queueName} to approve it for an agent.`} placement="top-end" portal className="whitespace-normal! w-max max-w-[300px]">
+        <Button size={28} variant="secondary" aria-disabled="true" className="opacity-50 cursor-not-allowed hover:bg-transparent!" onClick={(e) => e.preventDefault()}>
+          Approve
+        </Button>
+      </Tooltip>
+    </section>
+  );
+}
+
 /** "Blocked by": the cards this one waits for (search by title, remove), and the read-only "Blocks". */
 function BlockersField({
   board,
@@ -303,7 +326,7 @@ function BlockersField({
           )}
         </ul>
       ) : (
-        <p className="m-0 text-[12.5px] text-ink-3">Waits for no other card.</p>
+        <p className="m-0 text-[12.5px] text-ink-3">Pick cards this one waits for.</p>
       )}
       {!full && (
         <div className="flex flex-col gap-1">
