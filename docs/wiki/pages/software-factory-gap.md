@@ -41,7 +41,7 @@ gate, deploy, feedback).
 | **Cursor Automations** (2026-03-05; cloud) | Schedules, and events from Slack, Linear, GitHub, PagerDuty and webhooks | Bugbot reviews PRs; cloud agents with their own computers build, test and demo their work | Autofix CI |
 | **Claude Code itself** | Cloud scheduled tasks (launched 2026-04-14 as Routines): schedule, API and GitHub-event triggers; a desktop app with a sidebar of parallel sessions; a `Workflow` tool for scripted multi-agent runs | `/code-review` levels up to a cloud multi-agent review; a Claude Approvals policy file (`.claude/approvals.yml`) for its GitHub App | Not checked |
 | **Antigravity 2.0** (2026-05-19) | Cron-like scheduled tasks | Artifacts (task list, plan, diff) reviewed in Agent Manager | Not checked |
-| **Conductor** (Mac; bought by Meta on 2026-11-04) | Routines (0.85.0: "on a schedule or via GitHub action", cloud, paid plans); workspaces from Linear and GitHub issues by hand | Forwards failing checks to the agent; no review agent, merge gate or auto-merge in its changelog | PR creation |
+| **Conductor** (Mac; bought by Meta on 2026-11-04) | Routines (0.85.0: "on a schedule or via GitHub action", cloud, paid plans); workspaces from Linear and GitHub issues by hand | On a click: a Review button for an AI review of the changes (0.22.0) and failing CI checks forwarded to the agent (0.12.0); todos a person ticks block the workspace (0.28.4). Nothing described as running on its own | PR creation; no auto-merge found in its changelog |
 | **Emdash** (open source, Apache-2.0, macOS, Windows, Linux; 9 agent CLIs named, SSH remotes) | No. Tickets from 10 trackers are sent to an agent by hand | Not described; CI checks are shown | Diff review, PR, merge |
 | **Cline Kanban** (research preview) | Linked cards: "one task completes → commits → kicks off the next" | None: "skip review by enabling auto-commit / auto-PR"; relies on bypassing permissions | Auto-commit, auto-PR |
 | **Aperant** (was Auto-Claude; AGPL-3.0; status disputed) | Not checked | A built-in planner, coder and QA loop that runs before the person reviews | Not checked |
@@ -54,8 +54,9 @@ What the table says:
 1. **Starting work from a queue is becoming standard** (Symphony, Cline Kanban, Cursor, Claude Code
    scheduled tasks, Conductor Routines). Without it oIDE is a workshop, not a factory.
 2. **Verification is where the serious ones differ**, and all of them are cloud products or tied to
-   one vendor. Among the local orchestrators nobody has a gate: Emdash and Conductor leave checking
-   to the person, and Cline Kanban automates by skipping review.
+   one vendor. Among the local orchestrators none describes a gate that runs on its own: Emdash
+   shows CI checks, Conductor reviews on a click and blocks on todos a person ticks, and Cline
+   Kanban automates by skipping review.
 3. **The independent field thinned** (Vibe Kanban, Conductor) while first-party apps took over "many
    sessions in one window". A nicer wall will not hold that ground. A line that checks one vendor's
    work with another vendor's model, on the user's machine and plan, is something a vendor's own app
