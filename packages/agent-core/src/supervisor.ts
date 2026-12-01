@@ -1140,6 +1140,17 @@ export class Supervisor {
     this.publishSummary(rec);
   }
 
+  /** Paths that always need a person (ADR 0033): main sets it for each submit_for_review. */
+  setNeedsPerson(agentId: string, info: AgentSummary['needsPerson']): void {
+    const rec = this.agents.get(agentId);
+    if (!rec) return;
+    const cur = rec.reducer.summary.needsPerson;
+    if (JSON.stringify(cur) === JSON.stringify(info)) return;
+    if (info) rec.reducer.summary.needsPerson = info;
+    else delete rec.reducer.summary.needsPerson;
+    this.publishSummary(rec);
+  }
+
   /** "Fixing CI" / "Fixing PR conflicts" (main sets and clears it: PR auto-fix in the git service). */
   setPrFix(agentId: string, fix: AgentSummary['prFix']): void {
     const rec = this.agents.get(agentId);

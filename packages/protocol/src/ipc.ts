@@ -7,6 +7,7 @@ import { CustomServer, ExtensionSettingField, ExtensionSettingValue, ExtensionUp
 import { CloneProgress, CloneUrl, FolderName, GithubRepo } from './newProject.js';
 import { CommitInfo, FileChanges, FileDiff, FileNode, MergePrediction, OpenFileRequest, OverlapWarning, Project, ReviewComment, SyncState, WorktreeInfo } from './project.js';
 import { CliInfo, CustomModel, FocusPreset, Settings, Technique } from './settings.js';
+import { HUMAN_PATHS_LIMITS, HumanPathPattern } from './human-paths.js';
 import { AccountId, AccountKey, AccountLabel, AccountUsage, ClaudeAccount } from './accounts.js';
 import { UpdateInstallTrigger, UpdateStatus, WhatsNew, WhatsNewClose } from './updates.js';
 import { FindByNameInput, FindByNameOutput, ReplaceInput, ReplaceOutput, SearchContentInput, SearchResultsEvent } from './search.js';
@@ -492,6 +493,16 @@ export const Commands = {
   'settings.testCustomModel': cmd(z.object({ id: Id }), z.object({ ok: z.boolean(), detail: z.string() })),
   'settings.projectPermissions': cmd(z.object({ projectId: Id }), z.object({ allow: z.array(z.string()), ask: z.array(z.string()), deny: z.array(z.string()) })),
   'settings.saveProjectPermissions': cmd(z.object({ projectId: Id, allow: z.array(z.string()), ask: z.array(z.string()), deny: z.array(z.string()) }), Ok),
+  /**
+   * Settings › Permissions › Paths that always need a person (ADR 0033): the built-ins (read-only), the
+   * global list, and with `projectId` the project's list from its main checkout's `.oide/config.json`.
+   */
+  'settings.humanPaths': cmd(
+    z.object({ projectId: Id.optional() }),
+    z.object({ builtIn: z.array(z.string()), global: z.array(z.string()), project: z.array(z.string()).optional(), projectTrusted: z.boolean().optional(), projectError: z.string().optional() }),
+  ),
+  /** Save fields of `<project>/.oide/config.json` (trusted projects only). Only `humanPaths` for now. */
+  'settings.saveProjectConfig': cmd(z.object({ projectId: Id, humanPaths: z.array(HumanPathPattern).max(HUMAN_PATHS_LIMITS.patterns) }), Ok),
   /** Shipped focus presets and techniques, for "edited" markers and "Reset to default" (Settings › Models, Techniques). */
   'settings.builtIns': cmd(Void, z.object({ presets: z.array(FocusPreset), techniques: z.array(Technique) })),
   /** Problems found while loading settings and `.oide/*.json` (bad JSON, schema errors); shown at the top of Settings. */
