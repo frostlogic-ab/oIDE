@@ -93,13 +93,17 @@ describe('AccountsService', () => {
     const odd = svc.snapshot()[1]!.windows.at(-1)!;
     expect([odd.window.length, odd.status.length]).toEqual([64, 64]);
 
+    expect(svc.limited(a.id)).toBe(false);
     svc.observe(a.id, ev({ type: 'rate-limit', resetAt: now() + 600_000, message: 'Plan limit reached' }));
     expect(svc.snapshot()[1]!.rateLimitedUntil).toBe(now() + 600_000);
+    // The verification gate asks this before it sends anything back (hard rule 6).
+    expect([svc.limited(a.id), svc.limited('default')]).toEqual([true, false]);
     // A restart keeps what was seen.
     expect(make().snapshot()[1]).toMatchObject({ signedIn: 'no', rateLimitedUntil: now() + 600_000 });
     // Once the reset time passes the account is no longer shown as limited.
     tick(700_000);
     expect(svc.snapshot()[1]!.rateLimitedUntil).toBeUndefined();
+    expect(svc.limited(a.id)).toBe(false);
   });
 
   it('stops its throttled tokens-today push on dispose, so nothing reads a closed store', () => {

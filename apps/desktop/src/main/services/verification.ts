@@ -177,8 +177,14 @@ export class VerificationService {
    * run on submit of ChecksService is then the gate's first step, not a run of its own.
    */
   noteSubmitted(agentId: string): boolean {
-    if (this.closed || !this.applies(agentId)) return false;
+    if (this.closed) return false;
     let g = this.gates.get(agentId);
+    if (!this.applies(agentId)) {
+      // Settings turned the gate off (or the project lost trust) while the agent was fixing: this submit
+      // is not the gate's, so a send-back left waiting must not read it as "ended without submitting".
+      if (g) this.drop(g, 'cancelled');
+      return false;
+    }
     if (!g) {
       // A send-back from before a restart: the round carries on.
       const prev = this.o.agents.get(agentId)?.verification;
@@ -252,7 +258,8 @@ export class VerificationService {
   recover(): void {
     for (const a of this.o.agents.list()) {
       const v = a.verification;
-      if (v && (v.state === 'checking' || v.state === 'reviewing')) {
+      // A fix it had already submitted again (PR auto-fix marks that) lost its round with the restart too.
+      if (v && (v.state === 'checking' || v.state === 'reviewing' || (v.state === 'fixing' && a.prFix?.submitted))) {
         this.o.agents.setVerification(a.id, { ...v, state: 'failed', reason: 'oIDE quit while it was verifying this work. Submit again, or review it yourself.', finishedAt: this.now });
       }
     }
