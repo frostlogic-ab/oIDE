@@ -10,7 +10,7 @@ import { useWall } from '../wallState';
 import { TileBody, TileFooter } from './TileBody';
 import { OnceTip } from '../../../components/OnceTip';
 import { verificationBadge } from '../../Review/verification';
-import { GATE_TIPS, gateTip, needsPersonTip, reviewerTip, startedByAutopilotTip, verdictTip } from '../../../lib/badgeTips';
+import { GATE_TIPS, STARTED_BY_AUTOPILOT_TIP, gateTip, needsPersonTip, reviewerTip, startedByAutopilotTip, verdictTip } from '../../../lib/badgeTips';
 import { TIP_TRIGGER, TipLines } from '../../../components/TipLines';
 import { useShortcutLabel } from '../../../lib/useKeymap';
 
@@ -60,6 +60,7 @@ function TileView({ agent, projectName, focused, highlighted }: TileViewProps) {
   const verdict = agent.reviewVerdict;
   const gate = agent.verification ? verificationBadge(agent.verification) : undefined;
   const gateRef = useRef<HTMLSpanElement>(null);
+  const autopilotRef = useRef<HTMLSpanElement>(null);
 
   const open = () => navigate('focus', { agentId: agent.id });
   // A press on a button can end elsewhere: focusing the tile adds the Y / D key hints to its prompt buttons,
@@ -153,11 +154,13 @@ function TileView({ agent, projectName, focused, highlighted }: TileViewProps) {
           )}
           {agent.reviewOf && <span className="text-[11.5px] text-ink-3 min-w-0 truncate">Reviewing {builderTitle}</span>}
           {agent.autopilot && (
-            <Tooltip content={<TipLines lines={startedByAutopilotTip(agent.autopilot.cardTitle ?? agent.autopilot.cardId)} />} placement="bottom-start" portal>
-              <Badge tone="neutral" tabIndex={0} className={TIP_TRIGGER} data-testid="autopilot-badge">
-                Started by Autopilot
-              </Badge>
-            </Tooltip>
+            <span ref={autopilotRef} className="inline-flex">
+              <Tooltip content={<TipLines lines={startedByAutopilotTip(agent.autopilot.cardTitle ?? agent.autopilot.cardId)} />} placement="bottom-start" portal>
+                <Badge tone="neutral" tabIndex={0} className={TIP_TRIGGER} data-testid="autopilot-badge">
+                  Started by Autopilot
+                </Badge>
+              </Tooltip>
+            </span>
           )}
           {verdict && (
             <Tooltip content={<TipLines lines={verdictTip(verdict)} />} placement="bottom-start" portal>
@@ -213,6 +216,9 @@ function TileView({ agent, projectName, focused, highlighted }: TileViewProps) {
         </div>
       )}
       {gate && <GateTips agent={agent} anchorRef={gateRef} />}
+      <OnceTip id="wall.started-by-autopilot" anchorRef={autopilotRef} when={!!agent.autopilot} placement="bottom" title={STARTED_BY_AUTOPILOT_TIP.title}>
+        {STARTED_BY_AUTOPILOT_TIP.body}
+      </OnceTip>
       <TileBody agent={agent} />
       <SubagentChips agent={agent} now={now} />
       <TileFooter agent={agent} projectName={projectName} focused={focused} />

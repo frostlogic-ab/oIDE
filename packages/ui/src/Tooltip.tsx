@@ -3,6 +3,7 @@ import {
   isValidElement,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   type CSSProperties,
@@ -38,6 +39,8 @@ const PLACEMENT: Record<TooltipPlacement, string> = {
 
 const BUBBLE = 'pointer-events-none whitespace-nowrap px-2.5 py-[7px] rounded-[7px] bg-toast text-on-accent text-[12px] font-medium shadow-tip';
 const GAP = 6;
+/** A portalled bubble keeps this far from the window's edges (px). */
+const EDGE = 8;
 
 /** Fixed-position style for a portalled bubble next to `rect`, in viewport coordinates. */
 export function tooltipPosition(
@@ -97,9 +100,13 @@ interface PortalTooltipProps {
 
 function PortalTooltip({ id, content, placement, className, children }: PortalTooltipProps) {
   const anchor = useRef<HTMLSpanElement>(null);
+  const bubble = useRef<HTMLSpanElement>(null);
   const [style, setStyle] = useState<CSSProperties | null>(null);
   // Hover and focus each hold the bubble open; it closes when neither does.
   const holds = useRef({ hover: false, focus: false });
+  // A press (click, drag) closes the bubble, and the focus it gives the trigger does not reopen it:
+  // only keyboard focus does.
+  const pressed = useRef(false);
   const show = (why: 'hover' | 'focus') => {
     holds.current[why] = true;
     const rect = anchor.current?.getBoundingClientRect();
@@ -110,6 +117,23 @@ function PortalTooltip({ id, content, placement, className, children }: PortalTo
     if (!holds.current.hover && !holds.current.focus) setStyle(null);
   };
   const hide = () => setStyle(null);
+  const press = () => {
+    pressed.current = true;
+    holds.current = { hover: false, focus: false };
+    hide();
+  };
+
+  // Kept inside the window: a wide bubble near the right (or left) edge slides back in.
+  useLayoutEffect(() => {
+    const el = bubble.current;
+    if (!style || !el) return;
+    el.style.marginLeft = '';
+    const r = el.getBoundingClientRect();
+    const max = window.innerWidth - EDGE;
+    let dx = r.right > max ? max - r.right : 0;
+    if (r.left + dx < EDGE) dx = EDGE - r.left;
+    if (dx) el.style.marginLeft = `${dx}px`;
+  }, [style]);
 
   // The bubble is pinned to where the trigger was: any scroll (the list, the Wall) hides it.
   useEffect(() => {
@@ -125,17 +149,31 @@ function PortalTooltip({ id, content, placement, className, children }: PortalTo
   return (
     <span
       ref={anchor}
-      className="relative inline-flex"
+      className="relative inline-flex min-w-0 max-w-full"
       onPointerEnter={() => show('hover')}
       onPointerLeave={() => release('hover')}
-      onFocus={() => show('focus')}
-      onBlur={() => release('focus')}
+      onPointerDown={press}
+      onPointerUp={() => (pressed.current = false)}
+      onFocus={() => {
+        if (!pressed.current) show('focus');
+      }}
+      onBlur={() => {
+        pressed.current = false;
+        release('focus');
+      }}
+      onKeyDown={(e) => {
+        // Escape dismisses it without moving focus (WCAG 1.4.13); other Escape handlers still run.
+        if (e.key === 'Escape' && style) {
+          holds.current = { hover: false, focus: false };
+          hide();
+        }
+      }}
     >
       {children}
       {/* Always mounted so `aria-describedby` resolves; hidden until hover or focus. */}
       {typeof document !== 'undefined' &&
         createPortal(
-          <span id={id} role="tooltip" style={style ?? undefined} className={cn('fixed z-50', BUBBLE, !style && 'hidden', className)}>
+          <span ref={bubble} id={id} role="tooltip" style={style ?? undefined} className={cn('fixed z-50', BUBBLE, !style && 'hidden', className)}>
             {content}
           </span>,
           document.body,

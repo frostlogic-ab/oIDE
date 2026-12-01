@@ -101,9 +101,11 @@ No MCP tool, extension API or file reaches these ([security](security.md#autopil
 - **Board header** (`Board/AutopilotBar.tsx`): an Autopilot switch (disabled without a project or a
   queue column) and a state line (`autopilotLine`): "Next: <card> · waiting for a free slot", "Next:
   <card> · starting", "Holding: plan usage above 80%", "3 cards are not approved by a person",
-  "Paused". The line is a tab stop with a `Tooltip` (`autopilotLineTip`): the whole line, then, while
-  Autopilot holds, why and its number ("Plan usage 84%, ceiling 80%.", "20 of 20 starts used today.",
-  "Max running 3") from `AUTOPILOT_HOLD_TIPS` in `lib/badgeTips.ts`.
+  "Paused". The line has a `Tooltip`: the whole line (it truncates; kept out of the accessible
+  description), then, while Autopilot holds (`autopilotLineTip`), why and its number ("Plan usage 84%,
+  ceiling 80%.", "20 of 20 starts used today.", "Max running 3") from `AUTOPILOT_HOLD_TIPS` in
+  `lib/badgeTips.ts`; only then is the line a tab stop. The one-time tips `board.autopilot-next`,
+  `board.autopilot-holding` and `wall.started-by-autopilot` take their words from the same module.
 - **Queue column**: a "Next" chip on the card that starts first (`BoardView`, `nextCardId`), with a
   keyboard-reachable tooltip.
 - **Status bar** (`StatusBar.tsx` › `AutopilotStatus`): "Autopilot · 2 running · 4 waiting" (Autopilot
@@ -111,6 +113,11 @@ No MCP tool, extension API or file reaches these ([security](security.md#autopil
 - **Wall tile**: a "Started by Autopilot" badge (tooltip: the card it was started for); **Focus header**: "Started by Autopilot · <card title>".
 - **Settings › Agents › Autopilot**: the usage ceiling (%), starts per board per day, the review limit
   ([screen-settings](screen-settings.md)).
+- **Teaching tips** (`OnceTip`, once each; the board and status-bar ones only with Autopilot on;
+  [design-system](design-system.md#current-tips)): `board.autopilot-next` on the "Next" chip (not while
+  paused, untrusted or signed out), `board.autopilot-holding` on the state line when it gives a
+  holding reason (`autopilotHolding`), `status.autopilot` on the status bar's Pause (pressing it closes
+  the tip, `acted`, and pauses), `wall.started-by-autopilot` on a tile's badge.
 
 ## Telemetry
 
@@ -131,4 +138,4 @@ accounts and store: eligibility, order, every governor line, reasons, the switch
 `test/integration/autopilot.test.ts` (fake-claude `review` scenario: two cards with Max running 1, a
 card an agent moved or edited, a blocked card, restart), `test/security/autopilot.test.ts` (no agent,
 extension or file reaches the switch; untrusted projects; Spawn cannot forge the mark),
-`Board.test.tsx`, `StatusBar.test.tsx`, `Settings.test.tsx`.
+`Board.test.tsx`, `StatusBar.test.tsx`, `Wall.test.tsx` (each tip's moment, none with Autopilot off), `Settings.test.tsx`.

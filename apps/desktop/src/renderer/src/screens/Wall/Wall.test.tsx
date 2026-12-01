@@ -685,6 +685,31 @@ describe('Wall search', () => {
   });
 });
 
+describe('Autopilot tip on the Wall (ADR 0039)', () => {
+  function setAgent(patch: Partial<(typeof agents)[number]>) {
+    const a = useAgents.getState().byId['a-webhook']!;
+    useAgents.setState({ byId: { ...useAgents.getState().byId, 'a-webhook': { ...a, ...patch } } });
+  }
+  beforeEach(() => {
+    resetTips();
+    useSettings.setState({ settings: { ...settings, ui: { ...settings.ui, tipsSeen: TIP_IDS.filter((t) => t !== 'wall.started-by-autopilot') } } });
+  });
+
+  it('wall.started-by-autopilot points at the "Started by Autopilot" badge', async () => {
+    setAgent({ autopilot: { boardId: 'art-b', cardId: 'c_1', cardTitle: 'Fix login' } });
+    render(<WallScreen />);
+    const tip = await screen.findByRole('dialog', { name: 'Started for a card you approved' }, { timeout: 3000 });
+    expect(tip.textContent).toContain("It never runs in Bypass and can't start other agents.");
+  });
+
+  it('stays away while no tile was started by Autopilot', async () => {
+    render(<WallScreen />);
+    await new Promise((r) => setTimeout(r, 900));
+    expect(screen.queryByText('Started by Autopilot')).toBeNull();
+    expect(screen.queryByRole('dialog', { name: 'Started for a card you approved' })).toBeNull();
+  });
+});
+
 describe('Verification gate tips on the Wall (ADR 0036)', () => {
   const GATE_TIPS: TipId[] = ['wall.verifying', 'wall.gate-fixing', 'wall.verified', 'wall.gate-failed', 'wall.needs-person'];
   const TITLES = ['oIDE is checking this work', 'Fixing what failed', 'Verified', 'Over to you', 'Needs your review'];

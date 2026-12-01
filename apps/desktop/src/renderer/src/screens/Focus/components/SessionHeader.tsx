@@ -12,6 +12,7 @@ import { formatTokens } from '../../../lib/format';
 import type { WorktreeAction } from '../../../lib/telemetry';
 import { useRenameRequest } from '../actions';
 import { MODE_LABEL, type ModeChoice, isSubagentActive, modelEffort, routeLabel, runningText, subagentStatusText, tokenCount } from '../model/focus';
+import { startedByAutopilotTip } from '../../../lib/badgeTips';
 
 const SEP = (
   <span aria-hidden="true" className="text-ink-3 shrink-0">
@@ -246,7 +247,7 @@ export function LeadHeader({ agent, project, now, warnAt, dangerAt, modeShortcut
           {agent.autopilot && (
             <span className="contents @max-[700px]:hidden">
               {SEP}
-              <span className="truncate min-w-[3ch]" title={`Started by Autopilot for the card ${agent.autopilot.cardTitle ?? agent.autopilot.cardId}, which you approved`}>
+              <span className="truncate min-w-[3ch]" title={startedByAutopilotTip(agent.autopilot.cardTitle ?? agent.autopilot.cardId).join(' ')}>
                 Started by Autopilot{agent.autopilot.cardTitle ? ` · ${agent.autopilot.cardTitle}` : ''}
               </span>
             </span>

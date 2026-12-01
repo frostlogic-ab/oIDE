@@ -48,7 +48,7 @@ describe('badge tooltips: one source of wording', () => {
     expect(AUTOPILOT_HOLD_TIPS.usage_ceiling({ usage: 0.84, usageCeiling: 0.8 })[0]).toBe('Plan usage 84%, ceiling 80%.');
     expect(AUTOPILOT_HOLD_TIPS.usage_ceiling({})[0]).toBe('Plan usage is at or above the ceiling of 80%.');
     expect(AUTOPILOT_HOLD_TIPS.daily_cap({ startsToday: 20, startsPerDay: 20 })[0]).toBe('20 of 20 starts used today.');
-    expect(AUTOPILOT_HOLD_TIPS.review_wip({ reviewWip: 5 })[0]).toBe('5 or more Autopilot agents wait for your review.');
+    expect(AUTOPILOT_HOLD_TIPS.review_wip({ reviewWip: 5 })[0]).toBe('5 or more Autopilot agents wait for you.');
     expect(AUTOPILOT_HOLD_TIPS.no_slot({ maxRunning: 3 })[0]).toContain('Max running 3');
   });
 
@@ -59,7 +59,7 @@ describe('badge tooltips: one source of wording', () => {
     expect(reviewerTip('antigravity', 'Fix login')[0]).toBe('A read-only Antigravity reviewer for Fix login.');
     expect(verdictTip({ result: 'fail', summary: 'Two tests are missing.', provider: 'claude' })).toEqual(['Reviewed by Claude Code.', 'Two tests are missing.', 'Open Review to read each finding.']);
     expect(verdictTip({ result: 'pass', summary: '   ', provider: 'claude' })).toHaveLength(2);
-    expect(startedByAutopilotTip('Dark mode')[0]).toBe('Started for the card Dark mode, which you approved.');
+    expect(startedByAutopilotTip('Dark mode')[0]).toBe('Started by Autopilot for the card Dark mode, which you approved.');
     expect(blockedTip([{ title: 'Schema', column: 'Proposed' }, { title: 'API' }])[0]).toBe('Waiting for Schema (Proposed), API.');
   });
 });

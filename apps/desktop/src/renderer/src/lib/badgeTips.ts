@@ -36,11 +36,11 @@ export const GATE_TIPS: Record<GateState, TipText> = {
   },
   verified: {
     title: 'Verified',
-    body: "Checks passed and the reviewer agreed. It's evidence, not proof: still read the change.",
+    body: "The checks that ran passed, and the reviewer agreed if it was on. It's evidence, not proof: still read the change.",
   },
   failed: {
     title: 'Over to you',
-    body: "The agent couldn't fix this on its own. It waits under Needs you.",
+    body: "The gate couldn't get this through on its own. It waits under Needs you.",
   },
   'needs-person': {
     title: 'Needs your review',
@@ -56,7 +56,7 @@ export function gateTip(v: Pick<AgentVerification, 'state' | 'round' | 'maxRound
 
 // ── Reviewer agents and their verdict (ADR 0034) ─────────────────────────────
 
-export const REVIEWER_TIP = 'It reads the change read-only and gives one verdict, pass or fail. A verdict never merges anything.';
+export const REVIEWER_TIP = 'It reads the change read-only and gives one verdict, pass or fail. A verdict alone never merges anything.';
 
 /** A reviewer tile's badge: whose work it reviews, then what a reviewer does. */
 export function reviewerTip(provider: AgentProvider, builderTitle: string | undefined): string[] {
@@ -83,13 +83,27 @@ export function needsPersonTip(files: number): string[] {
 
 // ── Autopilot (ADR 0039) ─────────────────────────────────────────────────────
 
-export const STARTED_BY_AUTOPILOT_TIP = 'Autopilot starts an agent for each card you approve into the board\'s queue, when the plan allows it.';
+/** The Wall's "Started by Autopilot" badge (`wall.started-by-autopilot`). */
+export const STARTED_BY_AUTOPILOT_TIP: TipText = {
+  title: 'Started for a card you approved',
+  body: "Autopilot started this agent. It never runs in Bypass and can't start other agents.",
+};
 
 export function startedByAutopilotTip(cardTitle: string): string[] {
-  return [`Started for the card ${cardTitle}, which you approved.`, STARTED_BY_AUTOPILOT_TIP];
+  return [`Started by Autopilot for the card ${cardTitle}, which you approved.`, STARTED_BY_AUTOPILOT_TIP.body];
 }
 
-export const NEXT_CHIP_TIP = 'Autopilot starts an agent for this card first, when there is room.';
+/** The queue card's "Next" chip (`board.autopilot-next`). */
+export const NEXT_CHIP_TIP: TipText = {
+  title: 'Starts next',
+  body: 'Autopilot starts this card as soon as a slot is free and your plan allows it.',
+};
+
+/** The board header's state line while Autopilot holds (`board.autopilot-holding`). */
+export const AUTOPILOT_HOLDING_TIP: TipText = {
+  title: 'Waiting, not stuck',
+  body: 'This line says why Autopilot is holding. It starts again on its own when that changes.',
+};
 
 /** What a hold's tooltip may give as its number; each is optional (an older main sends fewer). */
 export interface HoldNumbers {
@@ -124,8 +138,8 @@ export const AUTOPILOT_HOLD_TIPS: Record<AutopilotHoldReason, (n: HoldNumbers) =
     'Autopilot starts again tomorrow (Settings › Agents › Autopilot).',
   ],
   review_wip: (n) => [
-    n.reviewWip !== undefined ? `${n.reviewWip} or more Autopilot agents wait for your review.` : 'Too many Autopilot agents wait for your review.',
-    'Review one to let Autopilot start the next card.',
+    n.reviewWip !== undefined ? `${n.reviewWip} or more Autopilot agents wait for you.` : 'Too many Autopilot agents wait for you.',
+    'Each waits under Needs you: a review, a permission, a question or an error. Deal with one to let Autopilot start the next card.',
   ],
   paused: () => ['Autopilot is paused from the status bar.', 'Agents already running keep running. Resume it there.'],
   nothing_eligible: () => ['No card in the queue is approved, unchanged, unblocked and without a live agent.'],
@@ -150,7 +164,7 @@ export const APPROVAL_TIPS: Record<ApprovalState, TipText & { chip: string }> = 
   changed: {
     title: 'Changed after you approved it',
     chip: 'Changed since you approved it',
-    body: 'Read what changed, then approve it again in the card.',
+    body: 'Read what changed, then approve it again.',
   },
   none: {
     title: 'Waiting for your approval',

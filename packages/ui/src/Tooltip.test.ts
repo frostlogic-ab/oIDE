@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { createElement } from 'react';
 import { cleanup, fireEvent, render } from '@testing-library/react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ModelLetterChip } from './Chip.js';
 import { Tooltip, tooltipPosition } from './Tooltip.js';
 
@@ -45,5 +45,49 @@ describe('Tooltip portal', () => {
     expect(tip.className).not.toContain('hidden');
     fireEvent.scroll(window);
     expect(tip.className).toContain('hidden');
+  });
+
+  const mount = () => {
+    const { getByRole } = render(createElement(Tooltip, { content: 'Hello', portal: true, children: createElement('button', null, 'x') }));
+    return { tip: document.body.querySelector<HTMLElement>('[role="tooltip"]')!, button: getByRole('button') };
+  };
+
+  it('a press closes it, and the focus the press gives does not reopen it; keyboard focus does', () => {
+    const { tip, button } = mount();
+    fireEvent.pointerEnter(button);
+    expect(tip.className).not.toContain('hidden');
+    fireEvent.pointerDown(button);
+    fireEvent.focus(button);
+    fireEvent.pointerUp(button);
+    expect(tip.className).toContain('hidden');
+    fireEvent.blur(button);
+    fireEvent.focus(button);
+    expect(tip.className).not.toContain('hidden');
+  });
+
+  it('a press that turns into a drag (no pointerup) still lets the next keyboard focus open it', () => {
+    const { tip, button } = mount();
+    fireEvent.pointerDown(button);
+    fireEvent.focus(button);
+    expect(tip.className).toContain('hidden');
+    fireEvent.blur(button);
+    fireEvent.focus(button);
+    expect(tip.className).not.toContain('hidden');
+  });
+
+  it('Escape dismisses it', () => {
+    const { tip, button } = mount();
+    fireEvent.focus(button);
+    expect(tip.className).not.toContain('hidden');
+    fireEvent.keyDown(button, { key: 'Escape' });
+    expect(tip.className).toContain('hidden');
+  });
+
+  it('slides a bubble that would cross the window edge back inside', () => {
+    const { tip, button } = mount();
+    const spy = vi.spyOn(tip, 'getBoundingClientRect').mockReturnValue({ left: window.innerWidth - 100, right: window.innerWidth + 200, top: 0, bottom: 20, width: 300, height: 20, x: 0, y: 0, toJSON: () => ({}) });
+    fireEvent.focus(button);
+    expect(tip.style.marginLeft).toBe('-208px');
+    spy.mockRestore();
   });
 });

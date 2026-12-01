@@ -13,3 +13,10 @@ one-time tips and the card panel's approval line use the same sentences. Main no
 `usage_ceiling` hold so the tooltip can say "Plan usage 84%, ceiling 80%". Pages updated:
 [screen-wall](../pages/screen-wall.md), [kanban-boards](../pages/kanban-boards.md),
 [autopilot](../pages/autopilot.md). No telemetry change.
+
+After review: the Verified, gate-failed, reviewer and review-limit sentences were made true to the
+gate and the governor (reviewer off, checks skipped, permission prompts count as waiting); main's new
+Autopilot one-time tips (`board.autopilot-next`, `board.autopilot-holding`,
+`wall.started-by-autopilot`) now take their words from `lib/badgeTips.ts`; the kit's portal `Tooltip`
+closes on a press and on Escape and stays inside the window ([design-system](../pages/design-system.md));
+main rounds `usage` to whole percents so a drift does not re-send the status.

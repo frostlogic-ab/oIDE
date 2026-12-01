@@ -141,6 +141,7 @@ export function StatusBar() {
 export function AutopilotStatus() {
   const boards = useAutopilot((s) => s.boards);
   const paused = useAutopilot((s) => s.paused);
+  const pauseRef = useRef<HTMLButtonElement>(null);
   const on = enabledBoards(boards);
   if (!on.length) return null;
   const running = on.reduce((n, b) => n + b.running, 0);
@@ -152,6 +153,7 @@ export function AutopilotStatus() {
         Autopilot{paused ? ' paused' : ''} · {running} running · {waiting} waiting
       </span>
       <button
+        ref={pauseRef}
         type="button"
         onClick={toggle}
         className="h-[22px] px-2 border-0 rounded-[5px] bg-transparent text-ink-3 text-[11.5px] hover:bg-selected hover:text-ink focus-visible:bg-selected"
@@ -159,6 +161,10 @@ export function AutopilotStatus() {
       >
         {paused ? 'Resume' : 'Pause'}
       </button>
+      {/* Points at Pause, so only while it reads Pause; pressing it closes the tip (`acted`) and pauses. */}
+      <OnceTip id="status.autopilot" anchorRef={pauseRef} when={!paused} placement="top" title="Stop Autopilot any time">
+        Pause stops every Autopilot start at once. Agents already running keep going.
+      </OnceTip>
     </div>
   );
 }

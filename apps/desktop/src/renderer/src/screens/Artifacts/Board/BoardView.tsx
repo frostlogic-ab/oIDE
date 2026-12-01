@@ -30,6 +30,8 @@ export interface BoardViewProps {
   approvals?: Record<string, CardApproval> | null;
   /** With Autopilot on (ADR 0039): the card in the queue that starts first. */
   nextCardId?: string | undefined;
+  /** The next card really starts once a slot is free: not paused, the project trusted, the CLI signed in. */
+  nextStarts?: boolean;
   onOpenCard: (id: string) => void;
   apply: (ops: BoardOp[]) => Promise<BoardOpResult[] | null>;
   /** Says something to screen readers (a card moved). */
@@ -38,7 +40,7 @@ export interface BoardViewProps {
 
 type Drag = { kind: 'card'; id: string } | { kind: 'column'; id: string } | null;
 
-export function BoardView({ board, cards, searching, pendingIds, selectedCardId, agents, approvals = null, nextCardId, onOpenCard, apply, announce }: BoardViewProps) {
+export function BoardView({ board, cards, searching, pendingIds, selectedCardId, agents, approvals = null, nextCardId, nextStarts = false, onOpenCard, apply, announce }: BoardViewProps) {
   const queue = resolveRoles(board).queue;
   const [drag, setDrag] = useState<Drag>(null);
   /** Where a dragged card would land: column and index among the other cards. */
@@ -189,6 +191,7 @@ export function BoardView({ board, cards, searching, pendingIds, selectedCardId,
                       pending={pendingIds.has(card.id)}
                       agents={agents}
                       next={col.id === queue && nextCardId === card.id}
+                      nextStarts={nextStarts}
                       notApproved={!!approvals && col.id === queue && approvals[card.id]?.state !== 'approved' ? (approvals[card.id]?.state === 'changed' ? 'changed' : 'none') : null}
                       onOpen={() => onOpenCard(card.id)}
                       onKeyDown={(e) => onCardKey(e, card)}
@@ -334,6 +337,8 @@ interface CardTileProps {
   notApproved: 'none' | 'changed' | null;
   /** Autopilot starts this card first (ADR 0039). */
   next?: boolean;
+  /** ...and nothing but a slot or the plan holds it (the "Starts next" tip is true then). */
+  nextStarts?: boolean;
   menu: MenuItem[];
   onOpen: () => void;
   onKeyDown: (e: KeyboardEvent) => void;
@@ -341,7 +346,7 @@ interface CardTileProps {
   onDragEnd: () => void;
 }
 
-function CardTile({ board, card, column, selected, dragging, draggable, pending, agents, notApproved, next = false, menu, onOpen, onKeyDown, onDragStart, onDragEnd }: CardTileProps) {
+function CardTile({ board, card, column, selected, dragging, draggable, pending, agents, notApproved, next = false, nextStarts = false, menu, onOpen, onKeyDown, onDragStart, onDragEnd }: CardTileProps) {
   const chips = cardChips(board, card);
   const blocked = isBlocked(board, card);
   const done = new Set(resolveRoles(board).done);
@@ -355,6 +360,7 @@ function CardTile({ board, card, column, selected, dragging, draggable, pending,
   const tileRef = useRef<HTMLDivElement>(null);
   const blockedRef = useRef<HTMLLIElement>(null);
   const notApprovedRef = useRef<HTMLLIElement>(null);
+  const nextRef = useRef<HTMLLIElement>(null);
   return (
     <>
       {/* The first card on screen teaches the rest: open it to hand it to an agent. */}
@@ -411,8 +417,8 @@ function CardTile({ board, card, column, selected, dragging, draggable, pending,
         {(blocked || notApproved || next) && (
           <ul aria-label="Status" className="list-none m-0 p-0 flex flex-wrap gap-1">
             {next && (
-              <li className="flex max-w-full min-w-0">
-                <Tooltip content={<TipLines lines={[NEXT_CHIP_TIP]} />} placement="bottom-start" portal>
+              <li ref={nextRef} className="flex max-w-full min-w-0">
+                <Tooltip content={<TipLines lines={[NEXT_CHIP_TIP.body]} />} placement="bottom-start" portal>
                   <span
                     tabIndex={0}
                     className={cn(TIP_TRIGGER, 'h-5 px-1.5 rounded-[4px] border border-accent/40 bg-accent/15 text-accent text-[11px] leading-[18px] inline-flex items-center gap-1 max-w-full truncate')}
@@ -449,6 +455,10 @@ function CardTile({ board, card, column, selected, dragging, draggable, pending,
         {/* One copy per card; the first card with the chip shows each tip, once. */}
         <OnceTip id="board.blocked" anchorRef={blockedRef} when={blocked && !dragging} placement="bottom" title={BLOCKED_TIP.title}>
           {BLOCKED_TIP.body}
+        </OnceTip>
+        {/* Only with Autopilot on (`next` is set only then, BoardViewer), and not while paused, untrusted or signed out. */}
+        <OnceTip id="board.autopilot-next" anchorRef={nextRef} when={next && nextStarts && !dragging} placement="bottom" title={NEXT_CHIP_TIP.title}>
+          {NEXT_CHIP_TIP.body}
         </OnceTip>
         <OnceTip id="board.not-approved" anchorRef={notApprovedRef} when={notApproved === 'none' && !dragging} placement="bottom" title={APPROVAL_TIPS.none.title}>
           {APPROVAL_TIPS.none.body}

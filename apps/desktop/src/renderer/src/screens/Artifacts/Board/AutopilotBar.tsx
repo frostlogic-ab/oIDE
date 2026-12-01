@@ -4,16 +4,17 @@
  * there. The line says what Autopilot does next: "Next: <card> · waiting for a free slot",
  * "Holding: plan usage above 80%", "3 cards are not approved by a person".
  */
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { autopilotHoldText, resolveRoles, type AutopilotBoardStatus, type ArtifactMeta, type KanbanBoard } from '@oide/protocol';
 import { Toggle, Tooltip } from '@oide/ui';
 import { TIP_TRIGGER, TipLines } from '../../../components/TipLines';
-import { AUTOPILOT_HOLD_TIPS } from '../../../lib/badgeTips';
+import { AUTOPILOT_HOLDING_TIP, AUTOPILOT_HOLD_TIPS } from '../../../lib/badgeTips';
 import { ipcErrorMessage } from '../../../lib/bridge';
 import { plural } from '../../../lib/format';
 import { useAutopilot } from '../../../stores/autopilot';
 import { useSettings } from '../../../stores/settings';
 import { toast } from '../../../stores/ui';
+import { OnceTip } from '../../../components/OnceTip';
 
 /** The state line for a board with Autopilot on. */
 export function autopilotLine(status: AutopilotBoardStatus, board: KanbanBoard, opts: { paused?: boolean; usageCeiling?: number } = {}): string {
@@ -33,18 +34,28 @@ export function autopilotLine(status: AutopilotBoardStatus, board: KanbanBoard, 
 }
 
 /**
- * The state line's tooltip: the whole line (it truncates), then, while Autopilot holds, why and the
- * number behind it ("Plan usage 84%, ceiling 80%.").
+ * The state line's tooltip, while Autopilot holds: why, and the number behind it ("Plan usage 84%,
+ * ceiling 80%."). Empty when nothing holds it.
  */
 export function autopilotLineTip(
-  line: string,
   status: AutopilotBoardStatus,
   opts: { paused?: boolean; usageCeiling?: number; startsPerDay?: number; reviewWip?: number; maxRunning?: number } = {},
 ): string[] {
   const reason = opts.paused ? 'paused' : status.holding;
-  if (!reason) return [line];
+  if (!reason) return [];
   const { usageCeiling, startsPerDay, reviewWip, maxRunning } = opts;
-  return [line, ...AUTOPILOT_HOLD_TIPS[reason]({ usageCeiling, startsPerDay, reviewWip, maxRunning, usage: status.usage, startsToday: status.startsToday })];
+  return AUTOPILOT_HOLD_TIPS[reason]({ usageCeiling, startsPerDay, reviewWip, maxRunning, usage: status.usage, startsToday: status.startsToday });
+}
+
+/**
+ * The state line gives a reason Autopilot is holding back (a slot, the plan, the day's starts, the review
+ * queue, trust, sign-in), not "Paused" (the person resumes) nor "nothing to start".
+ * Mirrors `autopilotLine`: only the lines that read "Holding: …" or "Next: … · waiting for a free slot".
+ */
+export function autopilotHolding(status: AutopilotBoardStatus, board: KanbanBoard, paused = false): boolean {
+  if (!status.enabled || paused || !status.holding || status.holding === 'paused' || status.holding === 'nothing_eligible') return false;
+  if (status.holding === 'untrusted') return true;
+  return !!status.next && board.cards.some((c) => c.id === status.next);
 }
 
 export function AutopilotBar({ meta, board }: { meta: ArtifactMeta; board: KanbanBoard | null }) {
@@ -66,7 +77,10 @@ export function AutopilotBar({ meta, board }: { meta: ArtifactMeta; board: Kanba
       toast(on ? `Autopilot is still off: ${ipcErrorMessage(err)}` : `Couldn't switch Autopilot off: ${ipcErrorMessage(err)}`, on ? 'info' : 'error');
     }
   };
+  const lineRef = useRef<HTMLSpanElement>(null);
+  const holding = enabled && !!status && !!board && autopilotHolding(status, board, paused);
   const line = enabled && status && board ? autopilotLine(status, board, { paused, ...(ceiling !== undefined ? { usageCeiling: ceiling } : {}) }) : undefined;
+  const tip = line && status ? autopilotLineTip(status, { paused, usageCeiling: ceiling, startsPerDay: limits?.startsPerDay, reviewWip: limits?.reviewWip, maxRunning }) : [];
   return (
     <div className="flex items-center gap-2 min-w-0">
       <Toggle
@@ -77,20 +91,23 @@ export function AutopilotBar({ meta, board }: { meta: ArtifactMeta; board: Kanba
         title={why ?? (enabled ? 'Autopilot starts agents for cards you approve into the queue. Click to switch it off.' : 'Start agents for cards you approve into the queue, on their own')}
       />
       {line && status && (
-        <Tooltip
-          content={
-            <TipLines
-              lines={autopilotLineTip(line, status, { paused, usageCeiling: ceiling, startsPerDay: limits?.startsPerDay, reviewWip: limits?.reviewWip, maxRunning })}
-            />
-          }
-          placement="bottom-start"
-          portal
-        >
-          <span role="status" tabIndex={0} className={`${TIP_TRIGGER} text-[12px] text-ink-3 truncate max-w-[340px] rounded-sm`} data-testid="autopilot-line">
+        // The whole line (it truncates) shows in the bubble but stays out of the description: a
+        // screen reader already reads the line itself.
+        <Tooltip content={<TipLines lead={line} lines={tip} />} placement="bottom-start" portal>
+          <span
+            ref={lineRef}
+            role="status"
+            tabIndex={tip.length ? 0 : undefined}
+            className={`${TIP_TRIGGER} text-[12px] text-ink-3 truncate max-w-[340px] rounded-sm`}
+            data-testid="autopilot-line"
+          >
             {line}
           </span>
         </Tooltip>
       )}
+      <OnceTip id="board.autopilot-holding" anchorRef={lineRef} when={holding} placement="bottom" title={AUTOPILOT_HOLDING_TIP.title}>
+        {AUTOPILOT_HOLDING_TIP.body}
+      </OnceTip>
     </div>
   );
 }

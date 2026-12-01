@@ -410,7 +410,9 @@ export class AutopilotService {
       // Signed out (an agent on it hit an auth error): every start would fail; the person signs in first.
       if (usage?.signedIn === 'no') return { reason: 'signed_out' };
       const w = usage ? tightestWindow(usage.windows, now) : undefined;
-      if (w?.utilization !== undefined && w.utilization >= s.agents.autopilot.usageCeiling) return { reason: 'usage_ceiling', usage: Math.min(1, Math.max(0, w.utilization)) };
+      // The usage in whole percents, so a small drift does not re-send the status on every evaluation.
+      if (w?.utilization !== undefined && w.utilization >= s.agents.autopilot.usageCeiling)
+        return { reason: 'usage_ceiling', usage: Math.round(Math.min(1, Math.max(0, w.utilization)) * 100) / 100 };
     }
     // A free slot, nobody queued on the account, and the pace.
     if (this.d.runningCount(account) >= s.agents.maxRunning) return { reason: 'no_slot' };
