@@ -38,6 +38,8 @@ export interface PageCaptureOptions {
   appDataDir: string;
   /** None in web mode and plain-Node runs: `capture_page` is not offered. */
   render?: CapturePageFn;
+  /** Evidence ids on the agent's current review: never pruned. */
+  keep?: (agentId: string) => readonly string[];
   track?: (outcome: CaptureTelemetryOutcome) => void;
   log?: { warn(msg: string, err?: unknown): void };
   /** Tests: a fixed id source. */
@@ -148,7 +150,7 @@ export class PageCaptureService {
       this.track('error');
       throw new Error('oIDE could not store the capture.', { cause: err });
     }
-    await this.prune(dir);
+    await this.prune(dir, new Set([id, ...(this.o.keep?.(agentId) ?? [])]));
     this.track('ok');
     return { id, png: out.png, width: size.width, height: size.height, caption };
   }
@@ -206,11 +208,15 @@ export class PageCaptureService {
     return out;
   }
 
-  /** Keep the newest MAX_KEPT_PER_AGENT captures of an agent, so a long-lived agent cannot fill the disk. */
-  private async prune(dir: string): Promise<void> {
+  /**
+   * Keep the newest MAX_KEPT_PER_AGENT captures of an agent, so a long-lived agent cannot fill the disk.
+   * Ids in `keep` (the new capture, those on the current review) are never removed.
+   */
+  private async prune(dir: string, keep: ReadonlySet<string>): Promise<void> {
     const pngs = (await readdir(dir).catch(() => [] as string[])).filter((n) => STORED_PNG.test(n));
     if (pngs.length <= MAX_KEPT_PER_AGENT) return;
-    const aged = await Promise.all(pngs.map(async (n) => ({ n, t: (await stat(join(dir, n)).catch(() => undefined))?.mtimeMs ?? 0 })));
+    const removable = pngs.filter((n) => !keep.has(n.slice(0, -'.png'.length)));
+    const aged = await Promise.all(removable.map(async (n) => ({ n, t: (await stat(join(dir, n)).catch(() => undefined))?.mtimeMs ?? 0 })));
     aged.sort((a, b) => a.t - b.t);
     for (const { n } of aged.slice(0, pngs.length - MAX_KEPT_PER_AGENT)) {
       await rm(join(dir, n), { force: true }).catch(() => undefined);

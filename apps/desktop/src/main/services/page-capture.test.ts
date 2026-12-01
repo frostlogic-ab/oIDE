@@ -164,18 +164,21 @@ describe('PageCaptureService (ADR 0037)', () => {
   it('keeps at most MAX_KEPT_PER_AGENT screenshots per agent, dropping the oldest', async () => {
     const appDataDir = mkdtempSync(join(tmpdir(), 'oide-capture-'));
     const png = makePng(10, 10);
-    const capture = new PageCaptureService({ appDataDir, render: async () => ({ ok: true, png, width: 10, height: 10 }) });
+    const capture = new PageCaptureService({ appDataDir, render: async () => ({ ok: true, png, width: 10, height: 10 }), keep: () => ids.slice(0, 1) });
     const ids: string[] = [];
     for (let i = 0; i < MAX_KEPT_PER_AGENT + 3; i++) {
       if (i % EVIDENCE_LIMITS.perTurn === 0) capture.endTurn('agt-1');
       ids.push((await capture.capture('agt-1', { url: 'http://localhost:5173/' })).id);
       // Distinct modification times, oldest first.
-      if (i < 3) await new Promise((r) => setTimeout(r, 15));
+      if (i < 4) await new Promise((r) => setTimeout(r, 15));
     }
     const kept = readdirSync(join(appDataDir, 'agents', 'agt-1', 'evidence'));
     expect(kept.filter((n) => n.endsWith('.png'))).toHaveLength(MAX_KEPT_PER_AGENT);
     expect(kept.filter((n) => n.endsWith('.json'))).toHaveLength(MAX_KEPT_PER_AGENT);
-    expect(await capture.read('agt-1', ids[0]!)).toBeUndefined();
+    // The oldest is on the current review: kept; the next oldest go instead.
+    expect(await capture.read('agt-1', ids[0]!)).toBeDefined();
+    expect(await capture.read('agt-1', ids[1]!)).toBeUndefined();
+    expect(await capture.read('agt-1', ids[3]!)).toBeUndefined();
     expect(await capture.read('agt-1', ids.at(-1)!)).toBeDefined();
   });
 

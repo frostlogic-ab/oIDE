@@ -88,8 +88,8 @@ the decision to the CLI, as for any other MCP tool.
 - An agent that is archived loses its screenshot files; if it is unarchived, its old review still names
   the ids, and Review shows "no longer available" in their place (a reviewer started then is told how
   many are missing). It captures again when it next submits.
-- At most 100 screenshots are kept per agent (the oldest go first), and the per-turn count starts again
-  when a turn ends, a new message arrives or the agent's process ends.
+- At most 100 screenshots are kept per agent (the oldest go first, never one on its current review),
+  and the per-turn count starts again when a turn ends (its result) or the agent's process ends.
 - Pages that load fonts or images from a CDN render without them: the capture session has no route
   off loopback. That is the price of rendering hostile code next to the app.
 - A page may still render anything it likes inside its own pixels, including text written to look

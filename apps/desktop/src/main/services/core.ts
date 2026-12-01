@@ -308,6 +308,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   const capture = new PageCaptureService({
     appDataDir: ctx.userDataDir,
     ...(platform.capturePage ? { render: platform.capturePage } : {}),
+    // Pruning never drops a screenshot the agent's current review shows.
+    keep: (agentId) => late.agents?.supervisor.get(agentId)?.review?.evidence?.map((e) => e.id) ?? [],
     // The outcome only: never the URL, the caption or the image.
     track: (outcome) => void ctx.telemetry?.service.track('page_captured', { outcome }),
     log: ctx.log,
@@ -589,9 +591,10 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   agents.canStartAgents = (id) => agentStarter.canStart(id);
   agents.capturePages = () => capture.available;
   // At most EVIDENCE_LIMITS.perTurn captures per agent turn: the count starts again when a turn ends
-  // (its result), a new one starts (a message to it), or its process ends (Stop, Pause, a crash).
+  // (its top-level result) or its process ends (Stop, Pause, a crash). Not on user text: the CLI writes
+  // some itself mid-turn (auto-compaction, interrupts).
   agents.supervisor.on('event', (e) => {
-    if ((e.type === 'result' && !e.parentToolUseId) || e.type === 'user-text' || e.type === 'exit') capture.endTurn(e.agentId);
+    if ((e.type === 'result' && !e.parentToolUseId) || e.type === 'exit') capture.endTurn(e.agentId);
   });
   agents.supervisor.on('removed', (id) => capture.forget(id));
   agents.supervisor.on('archived', (s) => capture.forget(s.id));
