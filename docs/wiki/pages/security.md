@@ -28,7 +28,10 @@ rules in [constraints](constraints.md). Where things live: [desktop-shell](deskt
   exist (`NO_NETWORK_PROXY` in `security/hardening.ts`, no direct fallback), so a preview or panel
   cannot reach a STUN or TURN host over UDP or TCP (CSP does not cover WebRTC; SEC-18, SEC-33).
   Loopback stays direct (Chromium bypasses it implicitly), so the dev server and Browser preview's
-  localhost frames work. The updater uses electron-updater's own session.
+  localhost frames work. The updater uses electron-updater's own session. The only other hosts let
+  past it are the ones the user allowed artifact previews to load from (`setPreviewHosts`,
+  `previewProxy` in `security/proxy.ts`: exact host names in `proxyBypassRules`,
+  [ADR 0032](../../adr/0032-artifact-previews-ask-before-loading-from-a-site.md)).
 - `githubusercontent.com` is not on the external-link allow-list (anyone can host there); hosts
   are `github.com`, `gitlab.com`, `bitbucket.org`, `claude.ai`, `anthropic.com`, `claude.com`,
   `npmjs.com`, `modelcontextprotocol.io`, `oide.dev`, `getoide.com`, and project remotes added at runtime.
@@ -178,7 +181,12 @@ ignored, checked again on the real path) and symlinks that resolve outside the f
 Every response carries `Content-Security-Policy: sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' 'self'; …;
 connect-src 'none'; frame-src 'none'; worker-src 'none'; form-action 'none'` (no network at all;
 `'self'` so one artifact cannot load another's scripts), `nosniff` and
-`no-store`. The renderer shows it in `<iframe sandbox="allow-scripts">` (no `allow-same-origin`), so
+`no-store`. The exception is a site the user allowed in the preview's "Allow this site?" bar
+([ADR 0032](../../adr/0032-artifact-previews-ask-before-loading-from-a-site.md)): main serves that
+artifact's pages with `artifactCsp(hosts)`, which adds `https://<host>` (validated `ArtifactHost`,
+default port, no wildcards) to the script, style, image, font, media and connect directives only;
+frames, workers, forms and `<base>` stay off. The page's `__oide/net.js` reporter only names a host;
+nothing is allowed without the user's click. The renderer shows it in `<iframe sandbox="allow-scripts">` (no `allow-same-origin`), so
 the page has an opaque origin and no access to `window.oide`. The CSP `sandbox allow-scripts` repeats
 that sandbox on the page itself, so the one place that loads it as a top-level document (the hidden,
 offscreen window that snapshots grid thumbnails, `snapshotArtifactPage` in

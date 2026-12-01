@@ -8,7 +8,8 @@ import { ARTIFACT_SCHEME, resolveArtifactUrl } from './core.js';
  * browser cannot run as is. The preview iframe loads `oide-artifact://<id>/index.html`; for a React
  * design main answers with a generated page that holds the source as JSON and loads the bundled
  * offline runtime (apps/desktop/src/artifact-runtime) from `/__oide/react-runtime.js`. The runtime
- * compiles the JSX in the sandboxed frame and renders it. The artifact CSP stays as it is: no network.
+ * compiles the JSX in the sandboxed frame and renders it. The artifact CSP stays as it is: no network
+ * beyond the web hosts the user allowed (ADR 0032).
  */
 
 /** The paths under `__oide/`; anything else there is refused. */
@@ -16,6 +17,42 @@ export const REACT_RUNTIME_PATH = '__oide/react-runtime.js';
 /** The point-and-comment picker, loaded by every HTML page main serves (see PICKER_SOURCE). */
 export const PICKER_PATH = '__oide/picker.js';
 const PICKER_TAG = `<script src="/${PICKER_PATH}"></script>`;
+/** The network reporter, loaded first by every HTML page main serves (see NET_SOURCE). */
+export const NET_PATH = '__oide/net.js';
+const NET_TAG = `<script src="/${NET_PATH}"></script>`;
+
+/**
+ * Network reporter (ADR 0032). Previews load nothing from the web unless the user allowed the host, so
+ * a design that pulls a font or an image from a CDN is silently broken. This script, the first one in
+ * every page main serves, listens for CSP violations and posts `{ type: 'oide-blocked-host', host }`
+ * to the parent (once per https host on the default port, only for the directives a grant opens:
+ * scripts, styles, images, fonts, media, fetch) so the Artifacts screen can ask "Allow
+ * this site?". It reads only the violation event, makes no requests and posts only to the parent,
+ * which validates every message (PreviewNetMessage in @oide/protocol) and lets the user decide.
+ */
+export const NET_SOURCE = String.raw`(function () {
+  'use strict';
+  if (window.__oideNet) return;
+  window.__oideNet = true;
+  var host = window.parent;
+  if (!host || host === window) return;
+  var seen = {};
+  var count = 0;
+  // Only what a grant opens: frames, workers, forms and <base> stay off whatever the user allows.
+  var grantable = /^(script-src|script-src-elem|style-src|style-src-elem|img-src|font-src|media-src|connect-src)$/;
+  document.addEventListener('securitypolicyviolation', function (e) {
+    if (!grantable.test(String(e.effectiveDirective || e.violatedDirective || ''))) return;
+    var u;
+    try { u = new URL(String(e.blockedURI || '')); } catch (err) { return; }
+    if (u.protocol !== 'https:' || u.port || !u.hostname) return;
+    var h = u.hostname.toLowerCase();
+    if (seen[h] || count >= 50) return;
+    seen[h] = true;
+    count++;
+    try { host.postMessage({ type: 'oide-blocked-host', host: h }, '*'); } catch (err) { /* parent gone */ }
+  }, true);
+})();
+`;
 
 /**
  * Point and comment (Artifacts › open view › Comment). Inert until the Artifacts screen (the frame's
@@ -167,6 +204,40 @@ export function withPicker(html: string): string {
 }
 
 /**
+ * An HTML page with the network reporter as its first script, so it hears the violations of the
+ * `<link>`s and `<img>`s that follow: right after the first `<head>` tag, else right after the
+ * doctype (a script before it would switch the page to quirks mode), else at the very start.
+ */
+export function withNetReporter(html: string): string {
+  const head = /<head(?:\s[^>]*)?>/i.exec(html);
+  const at = head ? head.index + head[0].length : afterDoctype(html);
+  return `${html.slice(0, at)}${NET_TAG}${html.slice(at)}`;
+}
+
+/**
+ * The index just after a leading `<!doctype …>` (only whitespace and comments before it), else 0.
+ * A plain scan, not one regex: a lazy comment body inside a repeated group backtracks exponentially.
+ */
+function afterDoctype(html: string): number {
+  let i = 0;
+  for (;;) {
+    while (i < html.length && /\s/.test(html[i]!)) i++;
+    if (!html.startsWith('<!--', i)) break;
+    const end = html.indexOf('-->', i + 4);
+    if (end === -1) return 0;
+    i = end + 3;
+  }
+  if (html.slice(i, i + 9).toLowerCase() !== '<!doctype') return 0;
+  const close = html.indexOf('>', i);
+  return close === -1 ? 0 : close + 1;
+}
+
+/** Every HTML page main serves: the network reporter first, the picker last. */
+export function withFrameScripts(html: string): string {
+  return withPicker(withNetReporter(html));
+}
+
+/**
  * The page that previews a React design. The source goes in a JSON script block with `<`, U+2028
  * and U+2029 escaped, so no source text can close the block or start markup (`</script>` stays a
  * string); the runtime reads it with JSON.parse. Nothing in the page comes from anywhere else.
@@ -175,7 +246,9 @@ export function reactPreviewPage(source: string): string {
   const json = JSON.stringify(source).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
   return (
     '<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n' +
-    '<meta name="viewport" content="width=device-width, initial-scale=1">\n<title>Preview</title>\n</head>\n<body>\n' +
+    '<meta name="viewport" content="width=device-width, initial-scale=1">\n' +
+    `${NET_TAG}\n` +
+    '<title>Preview</title>\n</head>\n<body>\n' +
     '<div id="root"></div>\n' +
     `<script type="application/json" id="oide-src">${json}</script>\n` +
     `<script src="/${REACT_RUNTIME_PATH}"></script>\n` +
@@ -220,6 +293,7 @@ export async function resolveArtifactRequest(artifacts: ArtifactStore, url: stri
   const first = rel.split(/[\\/]/)[0]?.toLowerCase().replace(/[. ]+$/, '');
   if (first === '__oide') {
     if (rel === PICKER_PATH) return { body: PICKER_SOURCE, mime: JS_MIME };
+    if (rel === NET_PATH) return { body: NET_SOURCE, mime: JS_MIME };
     return rel === REACT_RUNTIME_PATH && runtimeFile ? { file: runtimeFile, mime: JS_MIME } : null;
   }
   if (meta.version === 0) return null; // nothing retrieved yet
@@ -232,15 +306,27 @@ export async function resolveArtifactRequest(artifacts: ArtifactStore, url: stri
     }
   }
   const hit = resolveArtifactUrl(artifacts, url);
-  // Every HTML page gets the point-and-comment picker (inert until the Artifacts screen turns it on).
+  // Every HTML page gets the network reporter and the point-and-comment picker (inert until the
+  // Artifacts screen turns it on).
   if (hit && /^text\/html\b/i.test(hit.mime)) {
     try {
-      return { body: withPicker(await readFile(hit.file, 'utf8')), mime: hit.mime };
+      return { body: withFrameScripts(await readFile(hit.file, 'utf8')), mime: hit.mime };
     } catch {
       return null;
     }
   }
   return hit;
+}
+
+/** The artifact id of an `oide-artifact://<id>/…` URL, or undefined. */
+export function artifactIdOfUrl(url: string): string | undefined {
+  try {
+    const u = new URL(url);
+    if (u.protocol !== `${ARTIFACT_SCHEME}:`) return undefined;
+    return decodeURIComponent(u.hostname || u.host) || undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** A design that opens on React source (`App.jsx`, or any .jsx / .tsx entry): previewed through the generated page. */

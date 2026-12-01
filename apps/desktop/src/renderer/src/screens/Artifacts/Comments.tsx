@@ -237,7 +237,7 @@ export function DesignCommentPreview({ meta, saved, dirty, commenting, onComment
           ? 'Click a part of the page to comment on it. Esc stops.'
           : dirty
             ? `Showing v${saved.version}. Save to refresh the preview.`
-            : `v${saved.version}, sandboxed: no network, no access to oIDE.`}
+            : `v${saved.version}, sandboxed: no access to oIDE, no network but the sites you allow.`}
       </span>
     </div>
   );

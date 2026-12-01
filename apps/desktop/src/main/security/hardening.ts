@@ -2,22 +2,17 @@ import { app, session, shell, type WebContents } from 'electron';
 import { isAllowedExternalUrl } from './external.js';
 import { buildCsp } from './csp.js';
 import { permissionAllowed } from './permissions.js';
+import { NO_NETWORK_PROXY, previewProxy } from './proxy.js';
 
-/**
- * Process-wide Electron hardening: every webContents (current and future) refuses navigation away
- * from the app, refuses window.open and <webview>, and opens allow-listed https links in the
- * system browser. Permissions are denied except clipboard writes (and clipboard reads by the app page).
- */
-/**
- * Proxy of the default session (the app window, artifact previews and extension panels; the
- * updater has its own session). SEC-33: `disable_non_proxied_udp` still lets WebRTC reach a TURN
- * server over TCP (checked on Electron 45: a sandboxed iframe connected to `turn:…?transport=tcp`),
- * and CSP does not cover WebRTC, so a preview or panel could send data anywhere. Every non-loopback
- * connection of this session therefore goes to a proxy that does not exist and fails. Loopback
- * (the dev server, Browser preview's localhost frames) is bypassed implicitly by Chromium. Nothing
- * the window shows may load remote content anyway (CSP), so this blocks no feature.
- */
-export const NO_NETWORK_PROXY = { mode: 'fixed_servers', proxyRules: 'http://127.0.0.1:9', proxyBypassRules: '' } as const;
+export { NO_NETWORK_PROXY, previewProxy } from './proxy.js';
+
+let proxyQueue: Promise<void> = Promise.resolve();
+/** Apply `previewProxy(hosts)` to the default session; calls run in order, so the last one wins. */
+export function setPreviewHosts(hosts: readonly string[]): Promise<void> {
+  const config = previewProxy(hosts);
+  proxyQueue = proxyQueue.catch(() => undefined).then(() => session.defaultSession.setProxy(config));
+  return proxyQueue;
+}
 
 /**
  * webContents that never open anything in the system browser: the hidden windows that snapshot
@@ -30,6 +25,11 @@ export function blockExternalOpen(contents: WebContents): void {
   noExternalOpen.add(contents);
 }
 
+/**
+ * Process-wide Electron hardening: every webContents (current and future) refuses navigation away
+ * from the app, refuses window.open and <webview>, and opens allow-listed https links in the
+ * system browser. Permissions are denied except clipboard writes (and clipboard reads by the app page).
+ */
 export async function hardenApp(opts: { isAppUrl: (url: string) => boolean; dev: boolean }): Promise<void> {
   const guard = (contents: WebContents) => {
     const openIfAllowed = (url: string) => {

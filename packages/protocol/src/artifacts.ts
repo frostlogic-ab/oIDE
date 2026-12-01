@@ -514,3 +514,26 @@ export const PreviewPickerMessage = z.discriminatedUnion('type', [
   z.object({ type: z.literal('oide-picker-ready'), page: z.string().max(500).default('') }),
 ]);
 export type PreviewPickerMessage = z.infer<typeof PreviewPickerMessage>;
+
+/**
+ * A web host an artifact preview may load assets from (ADR 0032): a lowercase DNS name (punycode for
+ * international names) or an IPv4 address, as `new URL(...).hostname` gives it. No scheme, port,
+ * path or wildcard: a grant is `https://<host>` on the default port, nothing wider.
+ */
+export const ArtifactHost = z
+  .string()
+  .max(253)
+  .regex(/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/, 'Expected a host name like fonts.example.com');
+export type ArtifactHost = z.infer<typeof ArtifactHost>;
+
+/**
+ * Sent by the network reporter in every preview page (`__oide/net.js`): CSP blocked a request to an
+ * https host the artifact may not reach yet. Untrusted: the page can post anything, so it only ever
+ * names a host in the "Allow this site?" bar, and the user decides.
+ */
+export const PreviewNetMessage = z.object({ type: z.literal('oide-blocked-host'), host: ArtifactHost });
+export type PreviewNetMessage = z.infer<typeof PreviewNetMessage>;
+
+/** How long a preview's grant to a host lasts: this view of the artifact, or every artifact from now on. */
+export const ArtifactHostScope = z.enum(['once', 'always']);
+export type ArtifactHostScope = z.infer<typeof ArtifactHostScope>;

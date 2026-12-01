@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { app, BrowserWindow, crashReporter, dialog, ipcMain, Menu, Notification, screen, shell } from 'electron';
 import { openStore, type Store } from '@oide/store';
-import { AppVersion, appVersionValue, cliVersionBucket, countBucket, screenBucket, telemetryTarget, type AgentEvent, type WindowOpenTrigger } from '@oide/protocol';
+import { AppVersion, appVersionValue, cliVersionBucket, countBucket, screenBucket, telemetryTarget, TIP_IDS, type AgentEvent, type WindowOpenTrigger } from '@oide/protocol';
 import { buildAppMenuTemplate, type AppMenuDeps } from './app-menu.js';
 import type { MainContext } from './context.js';
 import { createAgentEventBatcher, createEmitter } from './ipc/emit.js';
@@ -419,6 +419,12 @@ async function start(): Promise<void> {
     log.info('crash reports', s.ui.crashReports ? 'on' : 'off');
     syncCrashPref(s.ui.crashReports);
   });
+  // E2E only (unpackaged builds): OIDE_E2E_TIPS=off marks every one-time teaching tip as seen before
+  // a window opens, so tips never cover what a test is looking at (a test about tips leaves it unset).
+  if (!app.isPackaged && process.env.OIDE_E2E_TIPS === 'off') {
+    const seen = services.store.settings.get().ui.tipsSeen;
+    services.store.settings.update({ ui: { tipsSeen: [...new Set([...seen, ...TIP_IDS])] } });
+  }
   registerAllHandlers(router, services, ctx);
   installAppMenu(
     {

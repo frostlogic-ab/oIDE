@@ -188,3 +188,15 @@ describe('isSafeArtifactPath (ADR 0014)', () => {
     ]) expect(isSafeArtifactPath(p), p).toBe(false);
   });
 });
+
+describe('ArtifactHost (ADR 0032)', () => {
+  it('accepts plain lowercase host names and IPv4 addresses only', async () => {
+    const { ArtifactHost, PreviewNetMessage } = await import('./artifacts.js');
+    for (const ok of ['fonts.googleapis.com', 'a.b-c.example', 'localhost', '127.0.0.1', 'xn--bcher-kva.example']) expect(ArtifactHost.safeParse(ok).success, ok).toBe(true);
+    for (const bad of ['', '*', '*.example.com', 'Fonts.example.com', 'a.com:443', 'https://a.com', 'a.com/x', 'a.com;b', 'a .com', '-a.com', 'a-.com', 'a..com', '.a.com', `${'a'.repeat(64)}.com`]) {
+      expect(ArtifactHost.safeParse(bad).success, bad).toBe(false);
+    }
+    expect(PreviewNetMessage.safeParse({ type: 'oide-blocked-host', host: 'cdn.example.org' }).success).toBe(true);
+    expect(PreviewNetMessage.safeParse({ type: 'oide-blocked-host', host: 'cdn.example.org:8443' }).success).toBe(false);
+  });
+});
