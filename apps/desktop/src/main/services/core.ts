@@ -2,7 +2,7 @@ import { existsSync, realpathSync, statSync } from 'node:fs';
 import { rmdir } from 'node:fs/promises';
 import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { AGY_DEFAULT_MODEL, type AgentDriver, type detectAntigravity } from '@oide/agent-core';
-import { Git, WorktreeManager, commit as gitCommit, isInside, resolveTool, samePath, setRepoTrustResolver, status as gitStatus, type GhCli } from '@oide/git';
+import { Git, WorktreeManager, commit as gitCommit, isInside, resolveTool, samePath, setRepoTrustResolver, status as gitStatus, worktreeFingerprint, type GhCli } from '@oide/git';
 import { OideMcpServer, type ArtifactsBackend as McpArtifactsBackend } from '@oide/mcp-server';
 import { boardOpsArea, countBucket, DEFAULT_ACCOUNT, parseBoard, providerOf, resolveModel, serializeBoard, type AgentArtifactFileInput, type ArtifactMeta, type BoardOp, type AgentProvider, type ModelStrategy, type PermissionMode } from '@oide/protocol';
 import { ArtifactStore, SqliteSecretStore, openStore, type Store } from '@oide/store';
@@ -667,7 +667,11 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       onEnded: (fn) => reviewer.onEnded(fn),
     },
     sendFeedback: (id, note) => sendReviewFeedback({ send: (agentId, m) => agents.send(agentId, m), review: store.review }, id, note),
-    fingerprint: (id) => git.workFingerprint(id),
+    // The worktree's content (tracked edits and untracked files; a commit of the same content keeps it).
+    fingerprint: async (id) => {
+      const wt = agents.supervisor.get(id)?.worktreePath;
+      return wt && existsSync(wt) ? worktreeFingerprint(wt) : undefined;
+    },
     accountLimited: (id) => {
       const spec = agents.supervisor.spec(id);
       if (providerOf(spec) !== 'claude') return false;

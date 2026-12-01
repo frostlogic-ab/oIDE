@@ -1,7 +1,7 @@
 import { memo, useId, useRef, type KeyboardEvent, type MouseEvent, type PointerEvent } from 'react';
 import type { AgentSummary } from '@oide/protocol';
 import { Badge, Card, ContextRingButton, Icon, ModelLetterChip, StatusLabel, agentStatusMeta, cn, contextFraction, contextTooltip } from '@oide/ui';
-import { useAgent, useAgents } from '../../../stores/agents';
+import { isGateFailed, useAgent, useAgents } from '../../../stores/agents';
 import { navigate } from '../../../stores/router';
 import { useSetting } from '../../../stores/settings';
 import { useNow } from '../actions';
@@ -43,7 +43,9 @@ function TileView({ agent, projectName, focused, highlighted }: TileViewProps) {
   const agy = agent.provider === 'antigravity';
   const defaultMode = useSetting((s) => (agy ? s.antigravity.defaultMode : s.claude.defaultMode), 'auto');
   const meta = agentStatusMeta(agent.status);
-  const needsTone = meta.tone === 'needs';
+  // A failed verification gate is over to you (ADR 0035): the tile reads as Needs you, like the N key.
+  const tone = isGateFailed(agent) ? 'needs' : meta.tone;
+  const needsTone = tone === 'needs';
   const used = contextFraction(agent.contextUsed, agent.contextWindow);
   const badge = modeBadge(agent.mode, defaultMode);
   const statusLabel = tileStatusLabel(agent, meta.label);
@@ -83,7 +85,7 @@ function TileView({ agent, projectName, focused, highlighted }: TileViewProps) {
     <Card
       as="article"
       id={tileDomId(agent.id)}
-      tone={meta.tone === 'muted' ? 'default' : meta.tone}
+      tone={tone === 'muted' ? 'default' : tone}
       tabIndex={0}
       aria-labelledby={titleId}
       data-agent-id={agent.id}

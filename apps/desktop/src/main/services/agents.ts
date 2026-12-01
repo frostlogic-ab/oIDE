@@ -607,6 +607,8 @@ export class AgentsService {
   notifyGateEnded(agentId: string, end: { outcome: 'verified' | 'failed' | 'skipped'; message?: string }): void {
     const s = this.supervisor.get(agentId);
     if (!s) return;
+    // A failed gate counts on the app icon badge (its status did not change).
+    this.updateAttention();
     if (end.outcome === 'skipped') {
       if (s.status === 'ready-for-review') this.notifyFor(s);
       return;
@@ -641,7 +643,9 @@ export class AgentsService {
     const { o } = this;
     if (!o.platform.setAttention) return;
     const n = o.settings.get().agents.notifications;
-    const count = n.badge ? this.supervisor.list().filter((a) => AgentsService.WAITS_ON_USER.has(a.status)).length : 0;
+    // A failed verification gate is over to the user too (ADR 0035), like the Wall's Needs you.
+    const waits = (a: AgentSummary) => AgentsService.WAITS_ON_USER.has(a.status) || (a.verification?.state === 'failed' && (a.status === 'ready-for-review' || a.status === 'done'));
+    const count = n.badge ? this.supervisor.list().filter(waits).length : 0;
     const flash = changed !== undefined && AgentsService.WAITS_ON_USER.has(changed) && !notificationsSnoozed(n);
     if (count === this.attentionCount && !flash) return;
     this.attentionCount = count;
