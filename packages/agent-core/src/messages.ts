@@ -108,7 +108,10 @@ export function toStreamJson(msg: UserMessage, resolve?: ArtifactResolver, tool:
       // A comment on a removed line names the old-side line: that line no longer exists in the file.
       const ref = (c: (typeof msg.comments)[number]) => (c.line === undefined ? c.path : c.side === 'old' ? `${c.path} (removed line ${c.line})` : `${c.path}:${c.line}`);
       const lines = msg.comments.map((c) => `- ${ref(c)}: ${c.body}`);
-      const parts = ['Review feedback on your changes. Address each comment below.'];
+      // Unmet acceptance criteria come first: they are how the work is judged.
+      const unmet = (msg.criteria ?? []).map((c) => `- Criterion ${c.index}: ${c.text}${c.note ? `\n  Reviewer: ${c.note}` : ''}`);
+      const parts = unmet.length ? [`Acceptance criteria not met (from the review):\n${unmet.join('\n')}`] : [];
+      parts.push(lines.length || msg.note ? 'Review feedback on your changes. Address each comment below.' : 'Meet each criterion above.');
       if (lines.length) parts.push(lines.join('\n'));
       if (msg.note) parts.push(`Overall note: ${msg.note}`);
       parts.push(`When you are done, commit and call ${tool('submit_for_review')} again with an updated summary and checks.`);
@@ -157,7 +160,7 @@ export function isOideMessage(msg: UserMessage): msg is MergeConflictsMessage | 
   return msg.kind === 'merge-conflicts' || msg.kind === 'ci-failure' || msg.kind === 'check-failure';
 }
 
-/** First line of every check-failure message (the verification gate, ADR 0035). */
+/** First line of every check-failure message (the verification gate, ADR 0036). */
 export const CHECK_FAILURE_HEADER = "[Sent by oIDE] Checks failed on your work: please fix them in your worktree.";
 
 /**

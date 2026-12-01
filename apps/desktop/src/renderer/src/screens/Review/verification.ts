@@ -1,5 +1,5 @@
 /**
- * The verification gate (ADR 0035, wiki verification.md): words for `AgentSummary.verification`,
+ * The verification gate (ADR 0036, wiki verification.md): words for `AgentSummary.verification`,
  * shared by the Wall tile (badge, steps line) and Review › Verification. Pure: no React, no stores.
  */
 import type { AgentVerification } from '@oide/protocol';
@@ -31,6 +31,8 @@ export function verificationBadge(v: AgentVerification): VerificationBadge {
       return { label: 'Verified', tone: 'ok', title };
     case 'failed':
       return { label: 'Gate failed', tone: 'warn', title };
+    case 'needs-person':
+      return { label: 'Checked, needs a person', tone: 'warn', title };
   }
 }
 

@@ -48,7 +48,8 @@ answers a product question.
 - Never send paths, project/repo/branch names, agent titles or goals, prompts, model output, tool
   inputs, commit messages, artifact contents, extension settings, env values, visited URLs, Claude
   account data, or custom/local extension ids. No remote scripts in windows; no session recording.
-- Nothing before consent; off means off at once. Tests and e2e never reach the network.
+- Nothing before consent but bare, anonymous screen views (run id only, ADR 0011 amendment 2026-12-01);
+  off means off at once. DO_NOT_TRACK / OIDE_TELEMETRY=0 send nothing. Tests and e2e never reach the network.
 - Update [docs/wiki/pages/telemetry.md](docs/wiki/pages/telemetry.md) in the same change.
 
 ## Repo layout

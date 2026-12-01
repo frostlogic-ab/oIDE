@@ -206,6 +206,50 @@ describe('Wall tiles', () => {
   });
 });
 
+describe('Wall tile: paths that always need a person', () => {
+  const flag = (id: string, over: Record<string, unknown> = {}) => {
+    const a = useAgents.getState().byId[id]!;
+    useAgents.setState({
+      byId: { ...useAgents.getState().byId, [id]: { ...a, needsPerson: { count: 2, sample: [{ path: '.github/workflows/ci.yml', pattern: '.github/workflows/**', source: 'built-in' as const }], submittedAt: 1 }, ...over } },
+    });
+  };
+
+  it('a review that touches such paths says "Needs a person" in amber with the file count, and counts under Needs you', () => {
+    flag('a-webhook');
+    render(<WallScreen />);
+    const badge = within(tile('a-webhook')).getByText('Needs a person');
+    expect(badge.closest('[title]')?.getAttribute('title')).toBe("2 changed files always need a person's review");
+    expect(within(tile('a-webhook')).queryByText(/verified/i)).toBeNull();
+    expect(screen.getByRole('button', { name: 'Needs you · 3' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Needs you · 3' }));
+    expect([...document.querySelectorAll('article[data-agent-id]')].map((e) => e.getAttribute('data-agent-id')).sort()).toEqual(['a-bridge', 'a-invoice', 'a-webhook']);
+  });
+
+  it('N reaches it', () => {
+    flag('a-webhook');
+    render(<WallScreen />);
+    const seen = new Set<string | null>();
+    for (let i = 0; i < 3; i++) {
+      press('n');
+      seen.add(useWall.getState().focusedId);
+    }
+    expect(seen).toContain('a-webhook');
+  });
+
+  it('a review with nothing flagged, and a flagged agent that is not in review, show no badge and do not count', () => {
+    flag('a-shell');
+    render(<WallScreen />);
+    expect(screen.queryByText('Needs a person')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Needs you · 2' })).toBeTruthy();
+  });
+
+  it('uses the singular tooltip for one file', () => {
+    flag('a-webhook', { needsPerson: { count: 1, sample: [{ path: '', pattern: 'unusual path', source: 'unreadable' }], submittedAt: 1 } });
+    render(<WallScreen />);
+    expect(within(tile('a-webhook')).getByText('Needs a person').closest('[title]')?.getAttribute('title')).toBe("1 changed file always needs a person's review");
+  });
+});
+
 describe('permission answers', () => {
   it.each([
     ['Allow once', { requestId: 'perm-1', behavior: 'allow', always: false }],
@@ -357,11 +401,15 @@ describe('Reviewer agents on the Wall', () => {
     expect(within(tile('a-webhook')).getByText('Review: fail · 1 finding')).toBeTruthy();
     act(() => set(verdict({ result: 'pass', findings: 0, severities: { blocker: 0, major: 0, minor: 0 } })));
     expect(within(tile('a-webhook')).getByText('Review: pass')).toBeTruthy();
+    // With acceptance criteria, an unmet one is what the tile says.
+    const criteria = [{ text: 'a', met: true }, { text: 'b', met: false }, { text: 'c', met: true }, { text: 'd', met: true }];
+    act(() => set(verdict({ findings: 0, severities: { blocker: 0, major: 0, minor: 0 }, criteria })));
+    expect(within(tile('a-webhook')).getByText('Review: fail · 1 of 4 criteria unmet')).toBeTruthy();
     unmount();
   });
 });
 
-describe('Verification gate on the Wall (ADR 0035)', () => {
+describe('Verification gate on the Wall (ADR 0036)', () => {
   const gate = (state: AgentVerification['state'], extra: Partial<AgentVerification> = {}): AgentVerification => ({
     state,
     round: 0,

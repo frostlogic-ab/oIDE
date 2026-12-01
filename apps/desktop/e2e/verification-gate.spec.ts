@@ -6,7 +6,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { FAKE_CLAUDE, launchApp, type LaunchedApp } from './app';
 
 /**
- * The verification gate (ADR 0035), as the user sees it: real Electron main + renderer with
+ * The verification gate (ADR 0036), as the user sees it: real Electron main + renderer with
  * tools/fake-claude. The project declares a check that fails until fixed.txt exists; the agent
  * submits, oIDE runs the check, sends the failure back as a message from oIDE, the fake agent writes
  * fixed.txt, commits and submits again (its fix-checks scenario), the check passes, and the Wall

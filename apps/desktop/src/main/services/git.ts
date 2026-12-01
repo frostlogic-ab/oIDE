@@ -186,7 +186,7 @@ export class GitService {
   private readonly autoFixBusy = new Set<string>();
   private readonly fixWorking = new Set<string>();
   /**
-   * The verification gate (set by core, ADR 0035): a submitted PR fix is pushed only once the gate
+   * The verification gate (set by core, ADR 0036): a submitted PR fix is pushed only once the gate
    * reached Verified (`push`), or when it does not apply; `wait` while it works; `hand-over` when it failed.
    */
   prGate: ((agentId: string) => 'push' | 'wait' | 'hand-over') | undefined;

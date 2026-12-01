@@ -787,3 +787,85 @@ export function describeBoardOps(before: KanbanBoard, after: KanbanBoard, ops: r
   const text = uniq.length > 3 ? `${uniq.slice(0, 3).join('; ')} and ${uniq.length - 3} more` : uniq.join('; ');
   return text.length > 300 ? `${text.slice(0, 299)}…` : text;
 }
+
+/**
+ * Acceptance criteria convention: a heading `Acceptance criteria` (any level, any case) in a card
+ * body or a goal, followed by a list. The reviewer answers each item; the builder is told they are
+ * how its work will be judged. Text inside code fences is never read.
+ */
+export const ACCEPTANCE_CRITERIA_LIMITS = { items: 30, item: 500 } as const;
+
+const FENCE = /^ {0,3}(`{3,}|~{3,})/;
+const ATX_HEADING = /^ {0,3}(#{1,6})(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$/;
+const CRITERIA_HEADING = /^acceptance criteria:?$/i;
+/** A top-level list item (at most one space of indent: deeper lines belong to the item above). */
+const LIST_ITEM = /^( ?)(?:[-*+]|\d{1,9}[.)])(?:[ \t]+|$)(.*)$/;
+const CHECKBOX = /^\[[ xX]\](?:[ \t]+|$)/;
+
+/** The lines of `markdown`, with every line inside a code fence (and the fence itself) replaced by null. */
+function unfencedLines(markdown: string): (string | null)[] {
+  let fence: string | null = null;
+  return markdown.split(/\r?\n/).map((line) => {
+    const m = FENCE.exec(line);
+    if (fence) {
+      if (m && m[1]![0] === fence[0] && m[1]!.length >= fence.length && line.trim() === m[1]) fence = null;
+      return null;
+    }
+    if (m) {
+      fence = m[1]!;
+      return null;
+    }
+    return line;
+  });
+}
+
+function headingText(line: string): string | null {
+  const m = ATX_HEADING.exec(line);
+  return m ? (m[2] ?? '').trim() : null;
+}
+
+/** Whether `markdown` has an `Acceptance criteria` heading outside code fences (with or without items). */
+export function hasAcceptanceCriteriaHeading(markdown: string): boolean {
+  return unfencedLines(markdown).some((l) => l !== null && CRITERIA_HEADING.test(headingText(l) ?? ''));
+}
+
+/**
+ * The items of the list under the first `Acceptance criteria` heading: the checkbox (`[ ]`, `[x]`)
+ * stripped, indented continuation lines joined, empty items skipped. The list ends at the next
+ * heading, a thematic break or a paragraph after it. At most 30 items of at most 500 characters each.
+ */
+export function acceptanceCriteria(markdown: string): string[] {
+  const lines = unfencedLines(markdown);
+  const start = lines.findIndex((l) => l !== null && CRITERIA_HEADING.test(headingText(l) ?? ''));
+  if (start < 0) return [];
+  const items: string[] = [];
+  let current: string | null = null;
+  const flush = () => {
+    if (current !== null) {
+      const text = current.replace(/\s+/g, ' ').trim();
+      if (text) items.push(text.length > ACCEPTANCE_CRITERIA_LIMITS.item ? `${text.slice(0, ACCEPTANCE_CRITERIA_LIMITS.item - 1)}…` : text);
+    }
+    current = null;
+  };
+  for (let i = start + 1; i < lines.length; i++) {
+    const line = lines[i];
+    if (line === null || line === undefined) continue; // fenced code is not a criterion
+    if (headingText(line) !== null) break;
+    const item = LIST_ITEM.exec(line);
+    if (item) {
+      flush();
+      current = (item[2] ?? '').replace(CHECKBOX, '');
+    } else if (current !== null && /^\s{2,}\S/.test(line)) {
+      // A continuation line or a nested list item: part of the criterion above.
+      current += ` ${line.trim().replace(/^(?:[-*+]|\d{1,9}[.)])[ \t]+/, '').replace(CHECKBOX, '')}`;
+    } else if (/^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/.test(line)) {
+      break; // a thematic break (`---`) ends the section
+    } else if (line.trim()) {
+      // A paragraph before the list is an introduction; one after it ends the list (in a goal, the
+      // card's "Latest comments" come next and are not criteria).
+      if (current !== null || items.length) break;
+    }
+  }
+  flush();
+  return items.slice(0, ACCEPTANCE_CRITERIA_LIMITS.items);
+}

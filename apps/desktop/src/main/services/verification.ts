@@ -14,7 +14,7 @@ import {
 import type { ReviewOutcome, ReviewTrigger } from './reviewer.js';
 
 /**
- * The verification gate (ADR 0035, wiki verification.md). When a branch agent in its own worktree
+ * The verification gate (ADR 0036, wiki verification.md). When a branch agent in its own worktree
  * submits for review, oIDE checks the work itself before a person looks at it:
  *
  * 1. the project's checks (`ChecksService.run(agentId, 'submit')`), skipped when none are declared or
@@ -101,9 +101,14 @@ export interface VerificationOptions {
   fingerprint(agentId: string): Promise<string | undefined>;
   /** The agent's Claude Code (or agy) account is rate-limited now. */
   accountLimited?(agentId: string): boolean;
+  /**
+   * Whether this submission touches paths that always need a person (ADR 0035), once main's check of
+   * it finished (HumanPathsService). Such work is never Verified.
+   */
+  needsPerson?(agentId: string): Promise<boolean>;
   /** The gate ended (or did not apply): the "ready for review" notice the submit held back. */
-  notifyReady(agentId: string, end: { outcome: 'verified' | 'failed' | 'skipped'; message?: string }): void;
-  track?(props: { outcome: 'verified' | 'failed' | 'cancelled'; rounds: ReturnType<typeof countBucket>; checks: 'none' | 'passed' | 'failed'; reviewer: 'off' | 'pass' | 'fail' | 'no_verdict' }): void;
+  notifyReady(agentId: string, end: { outcome: 'verified' | 'failed' | 'skipped' | 'needs-person'; message?: string }): void;
+  track?(props: { outcome: 'verified' | 'failed' | 'cancelled' | 'needs_person'; rounds: ReturnType<typeof countBucket>; checks: 'none' | 'passed' | 'failed'; reviewer: 'off' | 'pass' | 'fail' | 'no_verdict' }): void;
   log?: { debug(...a: unknown[]): void; warn(...a: unknown[]): void };
   now?: () => number;
 }
@@ -165,7 +170,8 @@ export class VerificationService {
   prPush(agentId: string): PrPushDecision {
     if (this.gates.has(agentId)) return 'wait';
     const v = this.o.agents.get(agentId)?.verification;
-    if (v?.state === 'failed') return 'hand-over';
+    // A person reads work that touches paths that always need one (ADR 0035): never pushed on its own.
+    if (v?.state === 'failed' || v?.state === 'needs-person') return 'hand-over';
     if (v && v.state !== 'verified') return 'wait';
     return 'push';
   }
@@ -196,7 +202,7 @@ export class VerificationService {
     g.phase = 'submitted';
     // A Verified or failed state from an earlier submit no longer describes this work.
     const cur = this.o.agents.get(agentId)?.verification;
-    if (cur && (cur.state === 'verified' || cur.state === 'failed')) this.o.agents.setVerification(agentId, undefined);
+    if (cur && (cur.state === 'verified' || cur.state === 'failed' || cur.state === 'needs-person')) this.o.agents.setVerification(agentId, undefined);
     return true;
   }
 
@@ -418,10 +424,20 @@ export class VerificationService {
       this.o.notifyReady(g.agentId, { outcome: 'skipped' });
       return;
     }
-    const fingerprint = await this.o.fingerprint(g.agentId).catch(() => undefined);
+    // Paths that always need a person (ADR 0035): passing work that touches them is never Verified. A
+    // check that cannot answer counts as touching them.
+    const person = this.o.needsPerson ? await this.o.needsPerson(g.agentId).catch(() => true) : false;
+    const fingerprint = person ? undefined : await this.o.fingerprint(g.agentId).catch(() => undefined);
     if (token !== g.token || this.gates.get(g.agentId) !== g) return;
     this.gates.delete(g.agentId);
     g.token++;
+    if (person) {
+      g.reason = 'Its checks and review passed, but it changes paths that always need a person.';
+      this.publish(g, 'needs-person', { finishedAt: this.now });
+      this.trackEnd(g, 'needs_person');
+      this.o.notifyReady(g.agentId, { outcome: 'needs-person' });
+      return;
+    }
     this.publish(g, 'verified', { ...(fingerprint ? { fingerprint: fingerprint.slice(0, 100) } : {}), finishedAt: this.now });
     this.trackEnd(g, 'verified');
     this.o.notifyReady(g.agentId, { outcome: 'verified' });
@@ -517,7 +533,7 @@ export class VerificationService {
     }
   }
 
-  private trackEnd(g: Gate, outcome: 'verified' | 'failed' | 'cancelled'): void {
+  private trackEnd(g: Gate, outcome: 'verified' | 'failed' | 'cancelled' | 'needs_person'): void {
     try {
       this.o.track?.({
         outcome,

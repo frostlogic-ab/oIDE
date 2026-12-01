@@ -376,7 +376,7 @@ const TOOLS = {
   },
   submit_verdict: {
     name: 'submit_verdict',
-    description: `Only for a reviewer agent oIDE started: hand oIDE your verdict, exactly once, then end your turn. verdict: pass or fail. summary: a few sentences. findings (at most ${REVIEW_LIMITS.findings}): { path? (relative to the repository root; leave it out for a finding about the change as a whole), line? (a line number in the diff), side? (new: an added or unchanged line, the default; old: a removed line), severity (blocker: must not merge; major: a real defect to fix first; minor: worth fixing, not blocking), body (what is wrong, with a concrete failing input for a bug) }. Any blocker or major finding makes the verdict fail. No style remarks.`,
+    description: `Only for a reviewer agent oIDE started: hand oIDE your verdict, exactly once, then end your turn. verdict: pass or fail. summary: a few sentences. findings (at most ${REVIEW_LIMITS.findings}): { path? (relative to the repository root; leave it out for a finding about the change as a whole), line? (a line number in the diff), side? (new: an added or unchanged line, the default; old: a removed line), severity (blocker: must not merge; major: a real defect to fix first; minor: worth fixing, not blocking), body (what is wrong, with a concrete failing input for a bug) }. criteria (required when your first message lists acceptance criteria): one { index (the criterion's number, from 1), met (true or false), note (why, in a sentence) } per criterion; a verdict that leaves one out is refused and you call again. Any blocker or major finding, or any unmet criterion, makes the verdict fail. No style remarks.`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -394,6 +394,18 @@ const TOOLS = {
               body: { type: 'string' },
             },
             required: ['severity', 'body'],
+          },
+        },
+        criteria: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              index: { type: 'integer', minimum: 1 },
+              met: { type: 'boolean' },
+              note: { type: 'string' },
+            },
+            required: ['index', 'met'],
           },
         },
       },
@@ -1027,7 +1039,10 @@ export class OideMcpServer {
     const result = normalizeVerdict(r.data);
     const out = await backend.submitVerdict(ctx, { ...r.data, verdict: result });
     this.verdicts.add(agent.agentId);
-    const changed = r.data.verdict === 'pass' && out.result === 'fail' ? ' It is recorded as fail because it has a blocker or major finding.' : '';
+    const unmet = (r.data.criteria ?? []).some((c) => !c.met);
+    const major = r.data.findings.some((f) => f.severity === 'blocker' || f.severity === 'major');
+    const why = [major ? 'a blocker or major finding' : '', unmet ? 'an unmet acceptance criterion' : ''].filter(Boolean).join(' and ');
+    const changed = r.data.verdict === 'pass' && out.result === 'fail' ? ` It is recorded as fail because it has ${why || 'a reason oIDE found'}.` : '';
     return text(
       JSON.stringify({
         ok: true,

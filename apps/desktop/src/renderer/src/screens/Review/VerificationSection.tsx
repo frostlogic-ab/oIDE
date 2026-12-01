@@ -22,11 +22,13 @@ function headline(v: AgentVerification): { text: string; className: string } {
       return { text: 'Verified', className: 'text-ok' };
     case 'failed':
       return { text: 'Gate failed', className: 'text-warn' };
+    case 'needs-person':
+      return { text: 'Passed, needs a person', className: 'text-warn' };
   }
 }
 
 /**
- * Review › Verification (ADR 0035): what the verification gate did with the agent's last submit. Each
+ * Review › Verification (ADR 0036): what the verification gate did with the agent's last submit. Each
  * step with its outcome, the round, "Verified · 5 min ago" or "Gate failed" with the reason, and
  * "Changed since verified" when the worktree moved on. Renders nothing without `agent.verification`.
  */
@@ -58,7 +60,7 @@ export function VerificationSection({ agent }: { agent: AgentSummary }) {
             </li>
           ))}
         </ul>
-        {v.reason && <span className={`text-[12px] leading-[1.45] ${v.state === 'failed' ? 'text-warn' : 'text-ink-3'}`}>{v.reason}</span>}
+        {v.reason && <span className={`text-[12px] leading-[1.45] ${v.state === 'failed' || v.state === 'needs-person' ? 'text-warn' : 'text-ink-3'}`}>{v.reason}</span>}
         {changed && (
           <span className="flex items-start gap-1.5 text-[12px] text-warn leading-[1.45]">
             <Icon name="info" size={14} className="mt-px shrink-0" />

@@ -57,7 +57,7 @@ Context ring: `contextUsed / contextWindow`, amber from Settings `contextWarnAt`
 `agents.compact` and then toasts "Sent /compact to … Compacting…". oIDE never compacts without it.
 
 Merge conflicts ([screen-review](screen-review.md#merge-conflicts)): a tile whose agent is resolving conflicts oIDE sent it
-(`summary.mergeConflict`) carries a "Resolving merge conflicts" badge in the badge row under the title, after the mode badge; one fixing its PR on its own (`summary.prFix`, see PR auto-fix below) carries "Fixing CI" or "Fixing PR conflicts". A Ready-for-review tile
+(`summary.mergeConflict`) carries a "Resolving merge conflicts" badge in the badge row under the title, after the mode badge; one fixing its PR on its own (`summary.prFix`, see PR auto-fix below) carries "Fixing CI" or "Fixing PR conflicts"; a Ready-for-review one whose diff touches [paths that always need a person](human-paths.md) (`needsPerson(summary)`) carries an amber "Needs a person" badge (tooltip: how many files), never anything green, and counts under Needs you (`isNeedsYou` in `stores/agents.ts`; main's app icon badge counts it too). A Ready-for-review tile
 shows, next to its diff stat, how its branch stands against the main checkout ("Up to date with main",
 "Behind main by 2 · would conflict"), from the cached `git.predictMerge` answer (`stores/mergePrediction.ts`).
 
@@ -246,7 +246,7 @@ live agent, archive → Archived → unarchive).
 
 ## Verification gate
 
-[ADR 0035](../../adr/0035-verification-gate.md), [verification](verification.md#the-verification-gate).
+[ADR 0036](../../adr/0036-verification-gate.md), [verification](verification.md#the-verification-gate).
 When a branch agent submits for review, oIDE checks the work and sends failures back before calling it
 ready. The tile reads `AgentSummary.verification`:
 
@@ -280,7 +280,7 @@ throwaway worktree, never asks the user anything (every permission request is de
 turn ending raises no notification. When the review ends it is archived (reason completed) and its
 worktree is deleted; the transcript stays in Archived. The builder's tile shows its latest verdict
 (`AgentSummary.reviewVerdict`): "Review: pass" or "Review: fail · N findings" (N = the verdict's finding
-count). A review that ends without a verdict shows a warning toast. Start a review from
+count), or "Review: fail · 1 of 4 criteria unmet" when acceptance criteria were unmet (`verdictLabel`). A review that ends without a verdict shows a warning toast. Start a review from
 [Review](screen-review.md#request-a-review).
 
 ## One-time teaching tips

@@ -512,6 +512,18 @@ export const TELEMETRY_EVENTS = {
     question: 'How long does an agent take to resolve merge conflicts and submit for review again?',
     props: z.object({ duration: DurationBucket }),
   }),
+  needs_person_flagged: def({
+    from: 'main',
+    question: 'How often does submitted work touch paths that always need a person, and which kind of rule catches it (built-in, global, project, package.json scripts)? Never a path or a pattern.',
+    props: z.object({
+      files: CountBucket,
+      built_in: z.boolean(),
+      global: z.boolean(),
+      project: z.boolean(),
+      scripts: z.boolean(),
+      unreadable: z.boolean(),
+    }),
+  }),
   agent_discarded: def({
     from: 'main',
     question: 'How often is agent work thrown away rather than merged?',
@@ -793,9 +805,9 @@ export const TELEMETRY_EVENTS = {
   verification_gate: def({
     from: 'main',
     question:
-      'Does the verification gate (ADR 0035) get agents to Verified on their own: how often does it end verified, failed or cancelled, after how many send-backs, and what did the checks and the reviewer say?',
+      'Does the verification gate (ADR 0036) get agents to Verified on their own: how often does it end verified, failed or cancelled, after how many send-backs, and what did the checks and the reviewer say?',
     props: z.object({
-      outcome: z.enum(['verified', 'failed', 'cancelled']),
+      outcome: z.enum(['verified', 'failed', 'cancelled', 'needs_person']),
       rounds: CountBucket,
       checks: z.enum(['none', 'passed', 'failed']),
       reviewer: z.enum(['off', 'pass', 'fail', 'no_verdict']),
@@ -804,11 +816,15 @@ export const TELEMETRY_EVENTS = {
   review_agent_run: def({
     from: 'main',
     question:
-      'Do independent reviewer agents (ADR 0034) end with a verdict: how often do reviews pass, fail, end without a verdict, get cancelled or fail to run, what starts them, and how many findings do they report?',
+      'Do independent reviewer agents (ADR 0034) end with a verdict: how often do reviews pass, fail, end without a verdict, get cancelled or fail to run, what starts them, how many findings do they report, and how many acceptance criteria do they judge and find unmet?',
     props: z.object({
       trigger: z.enum(['manual', 'gate']),
       outcome: z.enum(['pass', 'fail', 'no_verdict', 'cancelled', 'error']),
       findings: CountBucket,
+      /** Acceptance criteria the review had (never their text). */
+      criteria: CountBucket,
+      /** Criteria the reviewer found unmet (0 without a verdict). */
+      unmet: CountBucket,
     }),
   }),
   artifact_thumbnail_rendered: def({

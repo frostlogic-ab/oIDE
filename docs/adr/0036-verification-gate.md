@@ -1,4 +1,4 @@
-# ADR 0035: The verification gate: check, review, send back, until Verified
+# ADR 0036: The verification gate: check, review, send back, until Verified
 
 - Status: accepted
 - Date: 2026-12-01
@@ -44,7 +44,7 @@ person is told it is ready.
    count; a submit after Verified, a failed gate or a message from the user starts it at 0.
 
 ### State
-`AgentSummary.verification = { state: checking | reviewing | fixing | verified | failed, round,
+`AgentSummary.verification = { state: checking | reviewing | fixing | verified | failed | needs-person, round,
 maxRounds, checks: pending | running | passed | failed | skipped, reviewer: off | pending | running |
 pass | fail | no_verdict | skipped, fixing?: checks | review, reason?, fingerprint?, startedAt,
 finishedAt? }`, set only by main (`Supervisor.setVerification`). Nothing in a repository can set it.
@@ -109,6 +109,14 @@ apply or has no evidence, it fires on the submit as before.
   is not new.
 - It does not replace reading the diff or CI.
 
+## Paths that always need a person
+
+Work that passes every step but touches [paths that always need a person](0035-paths-that-always-need-a-person.md)
+ends in `needs-person`, never `verified` (ADR 0035 asked for this state). The gate waits for main's
+check of that submission (`HumanPathsService.verdictFor`); a check that cannot answer counts as
+touching them. Such work counts under Needs you, a PR fix is not pushed on its own, and the
+`verification_gate` event reports the outcome `needs_person`.
+
 ## Alternatives considered
 - **Run checks only, no loop.** Simple, but the person still carries every failure back by hand.
 - **An unbounded loop.** Burns the plan and can chase a flaky test forever. A small bound with a
@@ -127,7 +135,7 @@ apply or has no evidence, it fires on the submit as before.
 - The Wall, Review and notifications read `AgentSummary.verification`; see
   [verification](../wiki/pages/verification.md#the-verification-gate), [screen-wall](../wiki/pages/screen-wall.md#verification-gate)
   and [screen-review](../wiki/pages/screen-review.md#verification).
-- Telemetry `verification_gate` (outcome verified / failed / cancelled, rounds bucket, checks none /
+- Telemetry `verification_gate` (outcome verified / failed / cancelled / needs_person, rounds bucket, checks none /
   passed / failed, reviewer off / pass / fail / no_verdict), and the setting keys
   `agents.verification.reviewer` and `agents.verification.maxRounds`. Never titles, check names,
   commands, output, findings or paths.

@@ -33,7 +33,7 @@ describe('filters', () => {
     expect(agents.filter((a) => matchesFilter(a, 'needs')).map((a) => a.id).sort()).toEqual(['a-bridge', 'a-invoice']);
   });
 
-  describe('the verification gate (ADR 0035)', () => {
+  describe('the verification gate (ADR 0036)', () => {
     const gate = (state: AgentVerification['state'], extra: Partial<AgentVerification> = {}): AgentVerification => ({
       state,
       round: 0,

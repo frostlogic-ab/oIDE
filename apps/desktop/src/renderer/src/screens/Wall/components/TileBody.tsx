@@ -138,7 +138,7 @@ function ChecksLine({ run }: { run: ChecksRun }) {
 
 const STEP_TONE: Record<StepTone, string> = { ok: 'text-ok', bad: 'text-bad', running: 'text-ink-2', muted: 'text-ink-3' };
 
-/** "Checks: running · Review: waiting": the verification gate's steps while it verifies (ADR 0035). */
+/** "Checks: running · Review: waiting": the verification gate's steps while it verifies (ADR 0036). */
 function VerificationLine({ v }: { v: AgentVerification }) {
   const steps = verificationSteps(v);
   return (

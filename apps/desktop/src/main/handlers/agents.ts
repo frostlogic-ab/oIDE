@@ -13,7 +13,7 @@ export function registerAgentHandlers(router: IpcRouter, s: Services, ctx: MainC
   // Attachments are checked (picked/dropped paths only, sizes, image bytes) and files copied into the agent's folder.
   router.register('agents.send', async ({ agentId, message }) => {
     a.require(agentId);
-    // A message from the user takes over from the verification gate (ADR 0035): before the send, so
+    // A message from the user takes over from the verification gate (ADR 0036): before the send, so
     // the gate never reads the agent starting to work as its own send-back.
     s.verification.noteUserAction(agentId);
     await a.send(agentId, message);

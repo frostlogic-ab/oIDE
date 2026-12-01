@@ -37,6 +37,10 @@ const post = (data: unknown, source: Window | null = frame().contentWindow) =>
 async function renderFrame(scaled = false) {
   const r = render(<DesignFrame artifactId="a1" title="Page" html="<p>x</p>" scaled={scaled} className="w-full h-full" />);
   await waitFor(() => expect(frame()).toBeTruthy());
+  // The iframe is in the DOM once React commits, but the message listener is attached in a passive
+  // effect that may still be pending on a slow runner (CI flake: the posted messages were missed).
+  // Leaving an act scope flushes pending effects, so the listener is attached before any post.
+  await act(async () => {});
   return r;
 }
 

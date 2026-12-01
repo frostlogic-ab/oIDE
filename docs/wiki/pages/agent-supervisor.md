@@ -282,7 +282,7 @@ worktree from the builder's branch, a mode other than `default`, several attempt
 
 ## Verification gate
 
-[ADR 0035](../../adr/0035-verification-gate.md), [verification](verification.md#the-verification-gate). The
+[ADR 0036](../../adr/0036-verification-gate.md), [verification](verification.md#the-verification-gate). The
 supervisor does not run the gate; main's `VerificationService` does, and writes its state through
 `setVerification(agentId, v)` (the same pattern as `setPrFix` and `setReviewVerdict`): it sets or clears
 `AgentSummary.verification` and publishes only when the value changed.

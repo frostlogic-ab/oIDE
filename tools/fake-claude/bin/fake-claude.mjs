@@ -524,7 +524,7 @@ const SCENARIOS = {
   },
 
   /**
-   * A reviewer for the verification gate (ADR 0035): fails the work with a blocker while
+   * A reviewer for the verification gate (ADR 0036): fails the work with a blocker while
    * review-fixed.txt is missing from its worktree (the builder's branch), passes it once it is there.
    */
   async 'reviewer-until-fixed'() {
@@ -539,6 +539,23 @@ const SCENARIOS = {
           findings: [{ ...(file ? { path: file.path, ...(file.line ? { line: file.line, side: 'new' } : {}) } : {}), severity: 'blocker', body: 'Add review-fixed.txt.' }],
         });
     const text = r.ok ? `Verdict submitted (${fixed ? 'pass' : 'fail'}).` : `Could not submit the verdict: ${r.text}`;
+    await assistant([{ type: 'text', text }]);
+    await result(text);
+  },
+
+  /**
+   * A reviewer of work with acceptance criteria: counts the numbered criteria its first message lists,
+   * first answers all but the last (refused with the reason), then answers each, the last one unmet
+   * with a note (the verdict is stored as fail).
+   */
+  async 'reviewer-criteria'(userText) {
+    await useTool('mcp__oide__review_diff', {});
+    const block = /<data label="Acceptance criteria">\n([\s\S]*?)\n<\/data>/.exec(String(userText ?? ''))?.[1] ?? '';
+    const n = block.split('\n').filter((l) => /^\d+\. /.test(l)).length;
+    const answers = Array.from({ length: n }, (_, i) => ({ index: i + 1, met: i < n - 1, note: i < n - 1 ? 'Done in the change.' : 'No test covers it.' }));
+    const first = await useTool('mcp__oide__submit_verdict', { verdict: 'pass', summary: 'Meets most of what was asked.', findings: [], criteria: answers.slice(0, -1) });
+    const r = await useTool('mcp__oide__submit_verdict', { verdict: 'pass', summary: 'Meets most of what was asked.', findings: [], criteria: answers });
+    const text = `criteria: ${n} | first: ${first.ok ? 'ok' : 'refused'} (${first.text}) | verdict: ${r.ok ? 'ok' : 'refused'} (${r.text})`;
     await assistant([{ type: 'text', text }]);
     await result(text);
   },
@@ -765,7 +782,7 @@ const SCENARIOS = {
     await result(text);
   },
 
-  // The verification gate's check-failure message (ADR 0035): "fix" the failing check by writing
+  // The verification gate's check-failure message (ADR 0036): "fix" the failing check by writing
   // fixed.txt (its content names the round, so every round is a new commit), commit it, submit again.
   async 'fix-checks'(userText) {
     const round = /\(round (\d+) of \d+\)/.exec(userText)?.[1] ?? '?';

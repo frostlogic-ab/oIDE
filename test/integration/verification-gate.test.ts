@@ -5,7 +5,7 @@ import type { AgentEvent, AgentSummary, AgentVerification } from '../../packages
 import { cleanup, git, makeRepo, startHarness, waitFor, type Harness } from './harness.js';
 
 /**
- * The verification gate (ADR 0035, wiki verification.md) end to end in plain Node, through the real
+ * The verification gate (ADR 0036, wiki verification.md) end to end in plain Node, through the real
  * IPC router and services with tools/fake-claude as every agent. A branch agent in its own worktree
  * of a trusted project submits for review (`review` scenario); oIDE runs the project's accepted
  * checks, sends failures back as a check-failure message (the agent's `fix-checks` turn writes

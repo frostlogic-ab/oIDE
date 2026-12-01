@@ -43,6 +43,8 @@ interface Opts {
   planned?: { run: true } | { run: false; reason: string };
   whyNot?: string;
   accountLimited?: boolean;
+  /** Paths that always need a person (ADR 0035): the answer, or 'throw'. */
+  needsPerson?: boolean | 'throw';
 }
 
 /**
@@ -131,6 +133,14 @@ function harness(opts: Opts = {}) {
     sendFeedback,
     fingerprint: async () => fp,
     accountLimited: () => limited,
+    ...(opts.needsPerson !== undefined
+      ? {
+          needsPerson: async () => {
+            if (opts.needsPerson === 'throw') throw new Error('git failed');
+            return opts.needsPerson === true;
+          },
+        }
+      : {}),
     notifyReady,
     track,
     now: () => 1000,
@@ -189,7 +199,40 @@ function harness(opts: Opts = {}) {
   };
 }
 
-describe('VerificationService: checks (ADR 0035)', () => {
+describe('VerificationService: paths that always need a person (ADR 0035)', () => {
+  it('passing work that touches them ends needs-person, never Verified, and is never pushed on its own', async () => {
+    const h = harness({ needsPerson: true });
+    await h.submit();
+    expect(h.history).toEqual(['checking', 'needs-person']);
+    expect(h.ver()).toMatchObject({ state: 'needs-person', checks: 'passed', finishedAt: 1000 });
+    expect(h.ver()!.fingerprint).toBeUndefined();
+    expect(await h.svc.isVerified('a1')).toBe(false);
+    expect(h.notifyReady).toHaveBeenCalledWith('a1', { outcome: 'needs-person' });
+    expect(h.track).toHaveBeenCalledWith({ outcome: 'needs_person', rounds: '0', checks: 'passed', reviewer: 'off' });
+    expect(h.svc.prPush('a1')).toBe('hand-over');
+  });
+
+  it('a check of the paths that cannot answer counts as touching them', async () => {
+    const h = harness({ needsPerson: 'throw' });
+    await h.submit();
+    expect(h.ver()?.state).toBe('needs-person');
+  });
+
+  it('work that touches none of them is Verified', async () => {
+    const h = harness({ needsPerson: false });
+    await h.submit();
+    expect(h.ver()?.state).toBe('verified');
+  });
+
+  it('failing checks still go back to the agent first', async () => {
+    const h = harness({ needsPerson: true, checks: FAILED });
+    await h.submit();
+    expect(h.ver()?.state).toBe('fixing');
+    expect(h.sent).toHaveLength(1);
+  });
+});
+
+describe('VerificationService: checks (ADR 0036)', () => {
   it('failed checks go back as a check-failure message: names, exit codes, the end of the output; state fixing, round 1', async () => {
     const h = harness({ checks: FAILED });
     h.outputs.set('lint', 'x'.repeat(CHECK_FAILURE_OUTPUT_MAX + 500) + 'END');

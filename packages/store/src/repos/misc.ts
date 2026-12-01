@@ -181,7 +181,7 @@ export class ReviewRepo {
     });
   }
 
-  /** Mark these comments of the agent sent (the verification gate sends only the reviewer's, ADR 0035). */
+  /** Mark these comments of the agent sent (the verification gate sends only the reviewer's, ADR 0036). */
   markSent(agentId: string, ids: readonly string[]): void {
     if (!ids.length) return;
     this.d.transaction(() => {

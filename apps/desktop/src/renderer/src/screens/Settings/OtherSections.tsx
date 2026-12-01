@@ -244,7 +244,8 @@ export function PrivacySection({ settings }: { settings: Settings }) {
       <Sec>Usage and crash reports</Sec>
       <Rd className="mt-2 block">
         Both are off unless you turn them on. Sharing them helps us make oIDE better for you. Only how the app is used is sent, never your code, prompts or project information. Turning a switch off
-        stops sending at once.
+        stops sending at once. With usage analytics off, oIDE still sends which screen is open, with a random id that lasts until you quit and nothing else, so we can count how many copies
+        are running.
       </Rd>
       {status && !available && status.reason && (
         <Rd className="mt-2 block text-warn" id="telemetry-unavailable">

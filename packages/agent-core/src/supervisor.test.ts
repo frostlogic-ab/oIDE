@@ -118,7 +118,7 @@ describe('Supervisor with fake-claude and the oIDE MCP server', () => {
     expect(h.get(a!.id).reviewVerdict).toBeUndefined();
   });
 
-  it('records the verification gate on the agent and publishes only on a change (ADR 0035)', async () => {
+  it('records the verification gate on the agent and publishes only on a change (ADR 0036)', async () => {
     const h = await harness({ extraFlags: '' });
     const [a] = await h.sup.spawn(spec());
     await status(h, a!.id, 'has-question');

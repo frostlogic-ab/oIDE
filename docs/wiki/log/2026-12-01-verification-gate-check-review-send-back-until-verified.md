@@ -12,7 +12,7 @@ merges or pushes because of it except that PR auto-fix's push now waits for it.
 
 State `AgentSummary.verification`, set by `Supervisor.setVerification`; IPC `verification.changed`;
 settings `agents.verification.reviewer` / `maxRounds`; telemetry `verification_gate`. New ADR
-[0035](../../adr/0035-verification-gate.md). Pages: [verification](../pages/verification.md),
+[0036](../../adr/0036-verification-gate.md). Pages: [verification](../pages/verification.md),
 [screen-wall](../pages/screen-wall.md), [screen-review](../pages/screen-review.md),
 [screen-settings](../pages/screen-settings.md), [agent-supervisor](../pages/agent-supervisor.md),
 [protocol](../pages/protocol.md), [security](../pages/security.md),

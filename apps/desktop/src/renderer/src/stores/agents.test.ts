@@ -24,7 +24,7 @@ describe('agent selectors (design fixtures)', () => {
     expect(nextNeedsYou(fixtureAgents, 'a-invoice')?.id).toBe('a-bridge');
   });
 
-  describe('the verification gate (ADR 0035)', () => {
+  describe('the verification gate (ADR 0036)', () => {
     const gate = (state: AgentVerification['state']): AgentVerification => ({ state, round: 1, maxRounds: 3, checks: 'passed', reviewer: 'off', startedAt: 1 });
     const webhook = byId['a-webhook']!;
 

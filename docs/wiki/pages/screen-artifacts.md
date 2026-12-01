@@ -250,7 +250,10 @@ Model, operations and agent tools: [kanban-boards.md](kanban-boards.md). Code: `
   linked agent with its status and a link to Focus; one no longer on the Wall can be removed),
   **Start an agent** (Spawn with the ticket, see [kanban-boards.md](kanban-boards.md)),
   **Description** (rendered Markdown with **Edit**: a textarea, Ctrl/Cmd+Enter saves, Esc cancels; a
-  note when the description changed meanwhile), **Comments** (author, time, text; delete on hover;
+  note when the description changed meanwhile; **Add acceptance criteria** under it while the text has
+  no such heading: appends `## Acceptance criteria` and one empty `- [ ] ` item, opens the editor with
+  the cursor on the item, and goes away once the heading is there, see
+  [kanban-boards.md](kanban-boards.md#acceptance-criteria)), **Comments** (author, time, text; delete on hover;
   Ctrl/Cmd+Enter posts) and Delete card (asks first). Opening another card, closing the card,
   Start an agent or leaving the board with a description being edited or a comment typed asks **Discard what you
   typed?** (Keep editing / Discard).

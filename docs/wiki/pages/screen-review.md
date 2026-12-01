@@ -13,7 +13,11 @@ Design: [../raw/design/Review.dc.html](../raw/design/Review.dc.html). Route `rev
 - The optional route `path` (set by clicking a changed file in the Focus Inspector's Changes tab) selects that file when Review opens. It is applied once per navigation, so picking another file afterwards sticks, and it falls back to the first file when the path is not in the diff.
 - Middle: file path, Viewed checkbox (`review.setViewed`, initial state from `review.viewed`),
   "Open in editor" (→ Files with `{ root: worktree, path }`), then the diff.
-- Right (`SummaryPanel.tsx`): status, title, `worktree <short branch> → <base>`, Agent's summary
+- Right (`SummaryPanel.tsx`): status, title, `worktree <short branch> → <base>`, Agent's summary,
+  a **Needs a person** block (amber) when `AgentSummary.needsPerson` is set: up to five matched files
+  (click → jump to the file) each with why (`humanPathReason`: "matches `<pattern>` (built in / your
+  settings / this project's .oide/config.json)", "changes the scripts of package.json", "the changes
+  could not be checked") and "and N more" ([human-paths](human-paths.md)),
   and Checks the agent ran (from `AgentSummary.review`, the `submit_for_review` payload), Your
   feedback list (click → jump to file/line), Send feedback to agent, Open pull request, Merge
   worktree into main locally. Under the agent's checks sits **Checks oIDE ran** (below).
@@ -226,9 +230,16 @@ verdict. The renderer asks `review.reviewerState { agentId }` and shows:
   pending files first, then starts the reviewer.
 - While it runs, "Reviewing…" with a link to the reviewer in [Focus](screen-focus.md); the reviewer also
   has a tile on the Wall ([screen-wall](screen-wall.md#reviewer-agents)).
-- The verdict (`AgentSummary.reviewVerdict`): Pass or Fail, the summary, the findings by severity
-  (blocker, major, minor), and "Changed since this review" when `changedSinceReview` is true (the
-  branch or its uncommitted files moved since the reviewer read them).
+- The verdict (`AgentSummary.reviewVerdict`): Pass or Fail, the findings by severity (blocker, major,
+  minor), the summary, and "Changed since this review" when `changedSinceReview` is true (the branch or
+  its uncommitted files moved since the reviewer read them).
+- When the work had acceptance criteria ([kanban-boards](kanban-boards.md#acceptance-criteria)), the
+  verdict has a checklist "3 of 4 criteria met" (`CriteriaChecklist.tsx`, a group named by that line):
+  each criterion as reviewed, met (green check) or not (red cross, "Not met:" for screen readers), with
+  the reviewer's note, all plain text. "The card's criteria changed since this agent started" when the
+  card no longer has the criteria the builder was given. A verdict without criteria shows as before.
+- Send feedback sends the unmet criteria first (once), even with no comment: the button reads "Send 1
+  unmet criterion to agent" while only they are pending.
 - The findings also appear in the diff as review comments by the reviewer with their severity
   (`ReviewComment.author = 'reviewer'`); `review.commentsChanged` reloads them. They are unsent like
   your own, and Send feedback gives them to the agent with the prefix "Reviewer (<severity>): ". A finding
@@ -240,7 +251,7 @@ the same verdict block shows it, with the trigger `gate`.
 
 ## Verification
 
-[ADR 0035](../../adr/0035-verification-gate.md), [verification](verification.md#the-verification-gate). The
+[ADR 0036](../../adr/0036-verification-gate.md), [verification](verification.md#the-verification-gate). The
 summary panel has a "Verification" block above the checks, read from `AgentSummary.verification`. It
 appears once the gate has run for this agent and is absent when the gate does not apply (untrusted
 project, project-folder agent, artifact agent, both switches off):

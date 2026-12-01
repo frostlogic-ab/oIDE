@@ -5,7 +5,7 @@ import { LaunchError, Supervisor, WORKTREE_GONE, type AgentDriver, type EventSin
 import { Git, isInside, pathKey, samePath, type WorktreeManager } from '@oide/git';
 import type { OideMcpServer } from '@oide/mcp-server';
 import { ENTRY_FILES, entryFileOf, readOideFile, type SecretStore, type SettingsService, type Store } from '@oide/store';
-import { askedQuestions, cleanAgentTitle, DEFAULT_ACCOUNT, isEmptyOideBoard, providerOf, isImportStubContent, modelFamilyOf, isSafeArtifactPath, LEGACY_IMPORT_STUB_MAX_BYTES, repairAgentSummary, type AgentEvent, type AgentSpecInput, type AgentStatus, type AgentSummary, type ArchiveReason, type ArtifactKind, type Effort, type PermissionAnswer, type PermissionMode, type UserMessage } from '@oide/protocol';
+import { askedQuestions, cleanAgentTitle, DEFAULT_ACCOUNT, isEmptyOideBoard, providerOf, isImportStubContent, modelFamilyOf, needsPerson, isSafeArtifactPath, LEGACY_IMPORT_STUB_MAX_BYTES, repairAgentSummary, type AgentEvent, type AgentSpecInput, type AgentStatus, type AgentSummary, type ArchiveReason, type ArtifactKind, type Effort, type PermissionAnswer, type PermissionMode, type UserMessage } from '@oide/protocol';
 import type { MainContext } from '../context.js';
 import { IpcError } from '../ipc/router.js';
 import { boundModelKey } from '../security/model-keys.js';
@@ -152,7 +152,7 @@ export class AgentsService {
   git: GitService | undefined;
   /** Measured checks (set by core after construction): runs on submit, cancels when the agent works. */
   checks: ChecksService | undefined;
-  /** The verification gate (set by core): checks, review, send back, until Verified (ADR 0035). */
+  /** The verification gate (set by core): checks, review, send back, until Verified (ADR 0036). */
   verification: VerificationService | undefined;
   /** Set by core once AgentStarterService exists: may this agent start agents (ADR 0027)? */
   canStartAgents: ((agentId: string) => boolean) | undefined;
@@ -430,7 +430,7 @@ export class AgentsService {
         break;
       }
       case 'review-submitted': {
-        // The verification gate (ADR 0035) takes the submit first: its checks are the run on submit, and
+        // The verification gate (ADR 0036) takes the submit first: its checks are the run on submit, and
         // a PR fix waits for it.
         const gated = this.verification?.noteSubmitted(e.agentId) ?? false;
         // A PR fix oIDE sent (conflicts, failing CI) is pushed to the PR once the agent stops working.
@@ -579,7 +579,11 @@ export class AgentsService {
     // PR auto-fix: push a submitted fix once the agent stops (and the gate passed), or drop one it ended without submitting.
     if (s.prFix) this.git?.noteSummary(s);
     const prev = this.lastStatus.get(s.id);
-    if (prev === s.status) return;
+    if (prev === s.status) {
+      // The paths check lands after the status change: a review that needs a person joins the badge then.
+      if (s.status === 'ready-for-review') this.updateAttention();
+      return;
+    }
     this.lastStatus.set(s.id, s.status);
     // Per-agent supervisor log: status changes, exit codes and errors (never prompts or output).
     const agentLog = o.ctx.reliability?.logs.agent(s.id);
@@ -601,10 +605,10 @@ export class AgentsService {
   }
 
   /**
-   * The verification gate ended on this agent (ADR 0035): the "ready for review" notice its submit held
+   * The verification gate ended on this agent (ADR 0036): the "ready for review" notice its submit held
    * back. Verified says so; a failed gate is a warning with the reason (over to you).
    */
-  notifyGateEnded(agentId: string, end: { outcome: 'verified' | 'failed' | 'skipped'; message?: string }): void {
+  notifyGateEnded(agentId: string, end: { outcome: 'verified' | 'failed' | 'skipped' | 'needs-person'; message?: string }): void {
     const s = this.supervisor.get(agentId);
     if (!s) return;
     // A failed gate counts on the app icon badge (its status did not change).
@@ -614,8 +618,13 @@ export class AgentsService {
       return;
     }
     const n = this.o.settings.get().agents.notifications;
-    const message = end.outcome === 'verified' ? `${s.title} is ready for review · Verified` : (end.message ?? `${s.title}: verification failed. Over to you.`);
-    if (end.outcome === 'failed') this.o.ctx.emit('notify', { level: 'warning', message, agentId, kind: 'ready-for-review' });
+    const message =
+      end.outcome === 'verified'
+        ? `${s.title} is ready for review · Verified`
+        : end.outcome === 'needs-person'
+          ? `${s.title} passed its checks, but it changes paths that always need a person. Over to you.`
+          : (end.message ?? `${s.title}: verification failed. Over to you.`);
+    if (end.outcome !== 'verified') this.o.ctx.emit('notify', { level: 'warning', message, agentId, kind: 'ready-for-review' });
     else if (n.readyForReview) this.o.ctx.emit('notify', { level: 'info', message, agentId, kind: 'ready-for-review' });
     if (!n.readyForReview || notificationsSnoozed(n)) return;
     this.o.platform.notify(end.outcome === 'verified' ? `${s.title} is ready for review` : `${s.title} needs you`, end.outcome === 'verified' ? 'Verified: its checks and review passed.' : message, () => {
@@ -628,8 +637,9 @@ export class AgentsService {
   }
 
   /**
-   * Statuses that wait on the user's answer: counted on the app icon badge. Narrower than the Wall's
-   * `NEEDS_YOU` chip (which adds error and rate-limited): the badge is for agents you can unblock now.
+   * Statuses that wait on the user's answer: counted on the app icon badge, with reviews that touch
+   * paths that always need a person (ADR 0035). Narrower than the Wall's `NEEDS_YOU` chip (which adds
+   * error and rate-limited): the badge is for agents you can unblock now.
    */
   private static readonly WAITS_ON_USER: ReadonlySet<AgentStatus> = new Set(['needs-permission', 'has-question']);
   private attentionCount = -1;
@@ -643,8 +653,9 @@ export class AgentsService {
     const { o } = this;
     if (!o.platform.setAttention) return;
     const n = o.settings.get().agents.notifications;
-    // A failed verification gate is over to the user too (ADR 0035), like the Wall's Needs you.
-    const waits = (a: AgentSummary) => AgentsService.WAITS_ON_USER.has(a.status) || (a.verification?.state === 'failed' && (a.status === 'ready-for-review' || a.status === 'done'));
+    // A failed verification gate (ADR 0036) and a review that needs a person (ADR 0035) are over to the user too.
+    const waits = (a: AgentSummary) =>
+      AgentsService.WAITS_ON_USER.has(a.status) || (a.status === 'ready-for-review' && needsPerson(a)) || (a.verification?.state === 'failed' && (a.status === 'ready-for-review' || a.status === 'done'));
     const count = n.badge ? this.supervisor.list().filter(waits).length : 0;
     const flash = changed !== undefined && AgentsService.WAITS_ON_USER.has(changed) && !notificationsSnoozed(n);
     if (count === this.attentionCount && !flash) return;

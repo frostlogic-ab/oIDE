@@ -16,7 +16,7 @@ describe('Settings › agents.verification.checks (oIDE runs the project checks)
   });
 });
 
-describe('Settings › agents.verification.reviewer and maxRounds (the verification gate, ADR 0035)', () => {
+describe('Settings › agents.verification.reviewer and maxRounds (the verification gate, ADR 0036)', () => {
   const parse = (verification: unknown) => Settings.safeParse({ ...settingsBase, agents: { notifications: {}, verification } });
 
   it('the reviewer is off and the bound is 3 by default, also for settings saved with only `checks`', () => {

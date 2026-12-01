@@ -9,6 +9,7 @@
  */
 import {
   AgentSummary,
+  BUILTIN_HUMAN_PATHS,
   ArtifactMeta,
   ArtifactUse,
   ArtifactVersion,
@@ -636,6 +637,7 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
     ['billing-api', { allow: ['Bash(pnpm test)'], ask: [], deny: [] }],
     ['docs-site', { allow: [], ask: [], deny: [] }],
   ]);
+  const projectHumanPaths = new Map<string, string[]>([['billing-api', ['src/billing/**', 'migrations/']]]);
   const authorized = new Set<string>(['custom-team-wiki']);
 
   const changedExt = () => ctx.emit('extensions.changed', installed);
@@ -1226,6 +1228,19 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
     'settings.projectPermissions': ({ projectId }) => structuredClone(projectPerms.get(projectId) ?? { allow: [], ask: [], deny: [] }),
     'settings.saveProjectPermissions': ({ projectId, allow, ask, deny }) => {
       projectPerms.set(projectId, { allow, ask, deny });
+      return { ok: true as const };
+    },
+    'settings.humanPaths': ({ projectId }) => {
+      const out: { builtIn: string[]; global: string[]; project?: string[]; projectTrusted?: boolean } = { builtIn: [...BUILTIN_HUMAN_PATHS], global: [...ctx.getSettings().permissions.humanPaths] };
+      if (projectId) {
+        out.project = [...(projectHumanPaths.get(projectId) ?? [])];
+        out.projectTrusted = projects.find((x) => x.id === projectId)?.trusted ?? false;
+      }
+      return out;
+    },
+    'settings.saveProjectConfig': ({ projectId, humanPaths }) => {
+      if (!projects.find((x) => x.id === projectId)?.trusted) fail('forbidden', 'Trust this project before changing its .oide/config.json');
+      projectHumanPaths.set(projectId, [...humanPaths]);
       return { ok: true as const };
     },
     'cli.openSignIn': () => ({ terminalId: 'term-signin' }),

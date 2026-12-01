@@ -255,7 +255,7 @@ describe('usage, review, ui state', () => {
     expect(s.review.takeUnsent('a1')).toHaveLength(2);
   });
 
-  it('marks only the given comments sent (the verification gate sends the reviewer findings, ADR 0035)', () => {
+  it('marks only the given comments sent (the verification gate sends the reviewer findings, ADR 0036)', () => {
     const { s, p } = setup();
     s.agents.insert({ id: 'a1', projectId: p.id, spec: spec(p.id), status: 'ready-for-review' });
     s.review.addComment({ agentId: 'a1', path: 'src/a.ts', line: 3, body: 'Mine' }, 1);

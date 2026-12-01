@@ -927,7 +927,7 @@ export class Supervisor {
         : msg.kind === 'command'
           ? msg.command
           : msg.kind === 'review-feedback'
-            ? `Review feedback (${msg.comments.length} comments)`
+            ? `Review feedback (${msg.criteria?.length ? `${msg.criteria.length} unmet ${msg.criteria.length === 1 ? 'criterion' : 'criteria'}, ` : ''}${msg.comments.length} comments)`
             : msg.kind === 'plan-feedback'
               ? planFeedbackText(msg)
               : msg.kind === 'merge-conflicts'
@@ -1156,6 +1156,17 @@ export class Supervisor {
     this.publishSummary(rec);
   }
 
+  /** Paths that always need a person (ADR 0035): main sets it for each submit_for_review. */
+  setNeedsPerson(agentId: string, info: AgentSummary['needsPerson']): void {
+    const rec = this.agents.get(agentId);
+    if (!rec) return;
+    const cur = rec.reducer.summary.needsPerson;
+    if (JSON.stringify(cur) === JSON.stringify(info)) return;
+    if (info) rec.reducer.summary.needsPerson = info;
+    else delete rec.reducer.summary.needsPerson;
+    this.publishSummary(rec);
+  }
+
   /** "Fixing CI" / "Fixing PR conflicts" (main sets and clears it: PR auto-fix in the git service). */
   setPrFix(agentId: string, fix: AgentSummary['prFix']): void {
     const rec = this.agents.get(agentId);
@@ -1192,7 +1203,7 @@ export class Supervisor {
   }
 
   /**
-   * The verification gate on this agent (ADR 0035): set by main's VerificationService, like setPrFix.
+   * The verification gate on this agent (ADR 0036): set by main's VerificationService, like setPrFix.
    * Publishes only on a change.
    */
   setVerification(agentId: string, v: AgentSummary['verification']): void {

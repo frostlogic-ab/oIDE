@@ -133,6 +133,39 @@ describe('BoardViewer (ADR 0022)', () => {
     expect(params.goal).toContain('Users are logged out.');
   });
 
+  it('Add acceptance criteria inserts the heading and an empty item once, with the cursor on the item', async () => {
+    render(<Harness />);
+    fireEvent.click(screen.getByRole('button', { name: 'Fix login' }));
+    const panel = screen.getByRole('complementary', { name: 'Card' });
+    fireEvent.click(within(panel).getByRole('button', { name: 'Add acceptance criteria' }));
+    const box = within(panel).getByRole('textbox', { name: 'Description (Markdown)' }) as HTMLTextAreaElement;
+    expect(box.value).toBe('Users are logged out.\n\n## Acceptance criteria\n\n- [ ] ');
+    await waitFor(() => expect(box.selectionStart).toBe(box.value.length));
+    expect(document.activeElement).toBe(box);
+    // The heading is there: the button goes, so pressing it again can add nothing.
+    expect(within(panel).queryByRole('button', { name: 'Add acceptance criteria' })).toBeNull();
+    fireEvent.change(box, { target: { value: `${box.value}Reload keeps the session` } });
+    fireEvent.click(within(panel).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(calls.at(-1)).toEqual([{ op: 'update_card', cardId: board.cards[0]!.id, body: 'Users are logged out.\n\n## Acceptance criteria\n\n- [ ] Reload keeps the session' }]));
+    await waitFor(() => expect(within(panel).queryByRole('textbox', { name: 'Description (Markdown)' })).toBeNull());
+    expect(within(panel).queryByRole('button', { name: 'Add acceptance criteria' })).toBeNull();
+    // A new card's description stays empty: no template is forced.
+    expect(board.cards[1]!.body).toBe('');
+  });
+
+  it('the card panel shows the reviewer\'s answer for each criterion when a linked agent has a verdict', () => {
+    const verdict = { result: 'fail' as const, summary: 'One unmet.', findings: 0, severities: { blocker: 0, major: 0, minor: 0 }, reviewerId: 'r1', provider: 'claude' as const, fingerprint: 'fp', trigger: 'manual' as const, at: now, criteria: [{ text: 'Reload keeps the session', met: true }, { text: 'A test covers it', met: false, note: 'No test.' }] };
+    useAgents.setState({ byId: { a1: AgentSummary.parse({ id: 'a1', projectId: 'oide', title: 'Login agent', status: 'ready-for-review', mode: 'default', model: 'sonnet', createdAt: now, updatedAt: now, reviewVerdict: verdict }) } });
+    board = applyBoardOps(board, [{ op: 'link_agent', cardId: board.cards[0]!.id, agentId: 'a1' }], { author: 'user' }).board;
+    render(<Harness />);
+    fireEvent.click(screen.getByRole('button', { name: 'Fix login' }));
+    const panel = screen.getByRole('complementary', { name: 'Card' });
+    const list = within(panel).getByRole('group', { name: '1 of 2 criteria met' });
+    expect(list.textContent).toContain('Met: Reload keeps the session');
+    expect(list.textContent).toContain('Not met: A test covers it');
+    expect(list.textContent).toContain('No test.');
+  });
+
   it('switching cards with a comment typed asks before dropping it', async () => {
     render(<Harness />);
     fireEvent.click(screen.getByRole('button', { name: 'Fix login' }));

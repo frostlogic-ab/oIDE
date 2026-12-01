@@ -317,7 +317,7 @@ export function worksInProjectFolder(a: Pick<AgentSummary, 'workIn' | 'branch' |
 
 /**
  * Tile status label: "Interrupted" for an agent oIDE's restart or crash stopped mid-work, "Verifying"
- * while the verification gate checks or reviews submitted work (ADR 0035).
+ * while the verification gate checks or reviews submitted work (ADR 0036).
  */
 export function tileStatusLabel(a: AgentSummary, metaLabel: string): string {
   if (a.status === 'rate-limited') return 'Paused by plan limit';

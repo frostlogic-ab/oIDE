@@ -1,3 +1,4 @@
+import { unmetCriteria } from '@oide/protocol';
 import type { MainContext } from '../context.js';
 import { IpcError, type IpcRouter } from '../ipc/router.js';
 import type { Services } from '../services/index.js';
@@ -22,7 +23,7 @@ export function registerGitHandlers(router: IpcRouter, s: Services, _ctx: MainCo
   router.register('git.mergeLocal', ({ agentId }) => g.mergeLocal(agentId));
   router.register('git.predictMerge', ({ agentId, refresh, withMainStatus }) => g.predictMerge(agentId, { refresh, withMainStatus }));
   router.register('git.askToResolve', ({ agentId, source }) => {
-    // The user hands the agent its merge conflicts: the verification gate steps aside (ADR 0035).
+    // The user hands the agent its merge conflicts: the verification gate steps aside (ADR 0036).
     s.verification.noteUserAction(agentId);
     return g.askToResolve(agentId, source);
   });
@@ -105,12 +106,17 @@ export function registerReviewHandlers(router: IpcRouter, s: Services, _ctx: Mai
     return OK;
   });
   router.register('review.sendFeedback', ({ agentId, note }) => {
-    s.agents.require(agentId);
-    if (!r.comments(agentId).some((c) => !c.sent) && !note?.trim()) throw new IpcError('No unsent comments and no note to send.', 'invalid_input');
-    // The user takes over from the verification gate (ADR 0035): its running step stops, its state clears.
+    const agent = s.agents.require(agentId);
+    const unmet = agent.reviewVerdict && !agent.reviewVerdict.criteriaSent ? unmetCriteria(agent.reviewVerdict) : [];
+    if (!r.comments(agentId).some((c) => !c.sent) && !note?.trim() && !unmet.length) throw new IpcError('No unsent comments and no note to send.', 'invalid_input');
+    // The user takes over from the verification gate (ADR 0036): its running step stops, its state clears.
     s.verification.noteUserAction(agentId);
-    // The same code as the gate's send-back: deliver first, then mark sent.
-    sendReviewFeedback({ send: (id, m) => s.agents.send(id, m), review: r }, agentId, note);
+    // The same code as the gate's send-back: deliver first, then mark sent (unmet criteria go once, first).
+    sendReviewFeedback(
+      { send: (id, m) => s.agents.send(id, m), review: r, verdict: (id) => s.agents.supervisor.get(id)?.reviewVerdict, setVerdict: (id, v) => s.agents.supervisor.setReviewVerdict(id, v) },
+      agentId,
+      note,
+    );
     return OK;
   });
   router.register('review.setViewed', ({ agentId, path, viewed }) => {
@@ -124,7 +130,7 @@ export function registerReviewHandlers(router: IpcRouter, s: Services, _ctx: Mai
     return s.reviewer.start(agentId, 'manual');
   });
   router.register('review.reviewerState', ({ agentId }) => s.reviewer.state(agentId));
-  // The verification gate (ADR 0035): "Changed since verified".
+  // The verification gate (ADR 0036): "Changed since verified".
   router.register('verification.changed', async ({ agentId }) => {
     s.agents.require(agentId);
     return { changed: await s.verification.changed(agentId) };

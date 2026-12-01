@@ -5,7 +5,7 @@ import { AGY_DEFAULT_MODEL, type AgentDriver, type detectAntigravity } from '@oi
 import { Git, WorktreeManager, commit as gitCommit, isInside, resolveTool, samePath, setRepoTrustResolver, status as gitStatus, worktreeFingerprint, type GhCli } from '@oide/git';
 import { OideMcpServer, type ArtifactsBackend as McpArtifactsBackend } from '@oide/mcp-server';
 import { boardOpsArea, countBucket, DEFAULT_ACCOUNT, parseBoard, providerOf, resolveModel, serializeBoard, type AgentArtifactFileInput, type ArtifactMeta, type BoardOp, type AgentProvider, type ModelStrategy, type PermissionMode } from '@oide/protocol';
-import { ArtifactStore, SqliteSecretStore, openStore, type Store } from '@oide/store';
+import { ArtifactStore, SqliteSecretStore, openStore, readOideFile, type Store } from '@oide/store';
 import type { MainContext } from '../context.js';
 import { CleanupQueue, CleanupScheduler, folderName } from '../reliability/cleanup-queue.js';
 import { findFolderHolders, type FindHoldersOptions, type HolderResult } from '../reliability/folder-holders.js';
@@ -26,6 +26,7 @@ import { ArtifactThumbnails } from './artifact-thumbnails.js';
 import { NpmRegistryService } from './npm-registry.js';
 import { OpenFiles } from './open-files.js';
 import type { Platform } from './platform.js';
+import { HumanPathsService } from './human-paths.js';
 import { ProjectsService } from './projects.js';
 import { ReviewerService } from './reviewer.js';
 import { sendReviewFeedback } from './review-feedback.js';
@@ -65,7 +66,7 @@ export interface Services {
   agentStarter: AgentStarterService;
   /** Independent read-only reviewer agents (Review › Request a review, ADR 0034). */
   reviewer: ReviewerService;
-  /** The verification gate: checks, review, send back, until Verified (ADR 0035). */
+  /** The verification gate: checks, review, send back, until Verified (ADR 0036). */
   verification: VerificationService;
   /** Artifacts grid thumbnails: cached design snapshots, doc excerpts (artifact-thumbnails.ts). */
   thumbnails: ArtifactThumbnails;
@@ -79,6 +80,8 @@ export interface Services {
   updates?: UpdaterService;
   /** What's new after an update: the bundled changelog since the last version that ran. */
   whatsNew: WhatsNewService;
+  /** Paths that always need a person: checked at each submit_for_review (ADR 0035). */
+  humanPaths: HumanPathsService;
   /** The oIDE MCP server's loopback port, or undefined when it could not start. */
   mcpPort(): number | undefined;
   /** Paths the user picked in a native dialog (only these may be imported / loaded as extensions). */
@@ -666,7 +669,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       cancel: (id) => reviewer.cancel(id),
       onEnded: (fn) => reviewer.onEnded(fn),
     },
-    sendFeedback: (id, note) => sendReviewFeedback({ send: (agentId, m) => agents.send(agentId, m), review: store.review }, id, note, { onlyReviewer: true }),
+    sendFeedback: (id, note) => sendReviewFeedback({ send: (agentId, m) => agents.send(agentId, m), review: store.review, verdict: (agentId) => agents.supervisor.get(agentId)?.reviewVerdict, setVerdict: (agentId, v) => agents.supervisor.setReviewVerdict(agentId, v) }, id, note, { onlyReviewer: true }),
     // The worktree's content (tracked edits and untracked files; a commit of the same content keeps it).
     fingerprint: async (id) => {
       const wt = agents.supervisor.get(id)?.worktreePath;
@@ -676,6 +679,11 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       const spec = agents.supervisor.spec(id);
       if (providerOf(spec) !== 'claude') return false;
       return accounts.limited(spec?.accountId ?? DEFAULT_ACCOUNT);
+    },
+    // Paths that always need a person (ADR 0035): set up further down, asked only once a pass is over.
+    needsPerson: async (id) => {
+      const s = agents.supervisor.get(id);
+      return s ? humanPaths.verdictFor(s) : false;
     },
     notifyReady: (id, end) => {
       agents.notifyGateEnded(id, end);
@@ -705,6 +713,31 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     } else hostLog?.info('extension host', line);
   });
   agents.git = git;
+
+  // Paths that always need a person (ADR 0035): the project's list comes from the MAIN checkout's
+  // `.oide/config.json`, never the agent's worktree. A config that cannot be read fails the check, so the
+  // work ends "needs a person" rather than passing without the project's patterns.
+  const humanPaths = new HumanPathsService({
+    project: (id) => store.projects.get(id),
+    globalPatterns: () => settings.get().permissions.humanPaths,
+    projectPatterns: async (path) => {
+      const f = await readOideFile(path, 'config');
+      if (f.errors.length) throw new Error(f.errors.join('; '));
+      return f.value.humanPaths;
+    },
+    set: (id, info) => agents.supervisor.setNeedsPerson(id, info),
+    track: (name, props) => void ctx.telemetry?.service.track(name, props),
+    log: (m, d) => ctx.log.warn(m, d ?? ''),
+  });
+  agents.supervisor.on('summary', (s) => humanPaths.observe(s));
+  agents.supervisor.on('removed', (id) => humanPaths.forget(id));
+  agents.supervisor.on('archived', (s) => humanPaths.forget(s.id));
+  // The check runs git in the worktree: Windows cannot delete the folder under it, so let it finish first.
+  const releaseLsp = agents.releaseFolder;
+  agents.releaseFolder = async (path) => {
+    await Promise.race([humanPaths.idle(), new Promise((r) => setTimeout(r, 15_000).unref?.())]);
+    await releaseLsp?.(path);
+  };
 
   // SEC-03: the repo's own git config (hooks, filters, fsmonitor, ...) runs only in trusted checkouts.
   setRepoTrustResolver((cwd) => {
@@ -812,6 +845,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     verification,
     thumbnails,
     artifactNetwork,
+    humanPaths,
     cleanup: cleanupScheduler,
     ...(findHolders ? { findHolders } : {}),
     mcpPort: () => mcpPort,

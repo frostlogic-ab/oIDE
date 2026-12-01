@@ -3,6 +3,7 @@ import type { Project, Settings } from '@oide/protocol';
 import { cn } from '@oide/ui';
 import { invokeOr, ipcErrorMessage, oide } from '../../lib/bridge';
 import { toast } from '../../stores/ui';
+import { HumanPathsBlock } from './HumanPathsBlock';
 import { H1, LoadFailed, Rd, Row, Sec, inp, inpSm, inpInvalid, savePatch } from './ui';
 
 type Rules = { allow: string[]; ask: string[]; deny: string[] };
@@ -123,6 +124,8 @@ export function PermissionsSection({ settings, projects }: { settings: Settings;
           )}
         </>
       )}
+
+      <HumanPathsBlock settings={settings} project={project} />
     </>
   );
 }

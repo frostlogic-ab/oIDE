@@ -568,7 +568,7 @@ describe('GitService PR auto-fix', () => {
     await t.svc.dispose();
   });
 
-  // ------------------------------------------------------------ the verification gate (ADR 0035)
+  // ------------------------------------------------------------ the verification gate (ADR 0036)
 
   it('a submitted fix waits while the verification gate works, then is pushed once it says push', async () => {
     const t = fixer({ agent: { prFix: submittedFix } });
