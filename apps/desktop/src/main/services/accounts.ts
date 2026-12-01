@@ -41,6 +41,8 @@ export interface AccountsServiceOptions {
   userDataDir: string;
   /** Agents still on the Wall (not archived) per account, so a used account cannot be removed. */
   agentsOn?: (id: AccountId) => number;
+  /** Plan usage or a rate limit changed (Autopilot re-evaluates, ADR 0038). */
+  onChange?: () => void;
   now?: () => number;
 }
 
@@ -177,12 +179,22 @@ export class AccountsService {
     if (!changed) return;
     this.save();
     this.publish();
+    // Not on token counts (every few seconds): only plan windows, rate limits and sign-in.
+    this.o.onChange?.();
   }
 
   /** The account is rate-limited now (its last `rate_limit_event` said so and the reset is ahead). */
   limited(key: AccountKey): boolean {
     const until = this.state[key]?.rateLimitedUntil;
     return until !== undefined && until > this.now;
+  }
+
+  /**
+   * The last rate-limit reset the CLI gave for this account, even once it has passed (Autopilot keeps
+   * a margin after it, ADR 0038). Cleared when a later event says requests go through again.
+   */
+  rateLimitedUntil(key: AccountKey): number | undefined {
+    return this.state[key]?.rateLimitedUntil;
   }
 
   /** One entry per configured account, default first. */

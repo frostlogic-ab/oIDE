@@ -247,6 +247,19 @@ export const Settings = z.object({
         reviewerModel: z.string().max(200).optional(),
       })
       .default({ checks: true, reviewer: false, maxRounds: 3 }),
+    /**
+     * Autopilot's limits (ADR 0038): no start while the account's tightest plan window is at or above
+     * `usageCeiling` (0..1), at most `startsPerDay` starts per board per local day, and none while
+     * `reviewWip` Autopilot agents wait for the person. Local settings only: whether a board's Autopilot
+     * is on is kept per board on this machine, never in a repository or in these settings' project layer.
+     */
+    autopilot: z
+      .object({
+        usageCeiling: z.number().min(0.1).max(1).default(0.8),
+        startsPerDay: z.number().int().min(1).max(200).default(20),
+        reviewWip: z.number().int().min(1).max(50).default(5),
+      })
+      .default({ usageCeiling: 0.8, startsPerDay: 20, reviewWip: 5 }),
   }),
   techniques: z.array(Technique).default([]),
   /** Settings › Claude Code › Accounts: extra Claude Code sign-ins, each its own CLAUDE_CONFIG_DIR (ADR 0021). */

@@ -722,9 +722,10 @@ export class AgentsService {
    * Spawn. `artifactAgent` is set only by `artifacts.startAgent` (main): an artifact agent cannot be
    * spawned from the renderer's Spawn, so its narrower contract and folder are always main's choice.
    * `byAgent` only by AgentStarterService (`mcp__oide__agents_start`). `reviewer` only by
-   * ReviewerService (ADR 0034): a reviewer is never spawned from the renderer.
+   * ReviewerService (ADR 0034): a reviewer is never spawned from the renderer. `autopilot` only by
+   * AutopilotService (ADR 0038).
    */
-  async spawn(input: AgentSpecInput, opts: { artifactAgent?: boolean; byAgent?: boolean; reviewer?: boolean } = {}): Promise<AgentSummary[]> {
+  async spawn(input: AgentSpecInput, opts: { artifactAgent?: boolean; byAgent?: boolean; reviewer?: boolean; autopilot?: boolean } = {}): Promise<AgentSummary[]> {
     const p = this.o.projects.require(input.projectId);
     // `reviewOf` is set only by main's reviewer service, never from Spawn or by an agent.
     if (input.reviewOf !== undefined && !opts.reviewer) throw new IpcError('Only oIDE starts reviewer agents (Review › Request a review).', 'forbidden');
@@ -748,6 +749,23 @@ export class AgentsService {
     if (input.startedBy !== undefined && !opts.byAgent) throw new IpcError('Only oIDE marks an agent as started by another agent.', 'forbidden');
     if (opts.byAgent && (input.startedBy === undefined || input.workIn === 'artifact-folder' || input.workIn === 'project-folder' || input.artifactId !== undefined || input.mode === 'bypassPermissions')) {
       throw new IpcError('An agent started by an agent works in its own worktree, never in Bypass.', 'invalid_input');
+    }
+    // `autopilot` is set only by main's AutopilotService (ADR 0038), for a card a person approved: never
+    // from Spawn, an agent or an extension. Such an agent works in its own worktree of a trusted
+    // project, never in Bypass, and is not anything else oIDE starts.
+    if (input.autopilot !== undefined && !opts.autopilot) throw new IpcError('Only Autopilot marks an agent as started by Autopilot.', 'forbidden');
+    if (
+      opts.autopilot &&
+      (input.autopilot === undefined ||
+        !p.trusted ||
+        input.workIn !== 'worktree-from-main' ||
+        input.mode === 'bypassPermissions' ||
+        (input.attempts ?? 1) > 1 ||
+        input.artifactId !== undefined ||
+        input.startedBy !== undefined ||
+        input.reviewOf !== undefined)
+    ) {
+      throw new IpcError('An Autopilot agent works in its own worktree of a trusted project, never in Bypass.', 'invalid_input');
     }
     const isArtifact = input.workIn === 'artifact-folder' || input.artifactId !== undefined;
     if (isArtifact && !opts.artifactAgent) throw new IpcError('Artifact agents start from the artifact (Artifacts › open view).', 'forbidden');

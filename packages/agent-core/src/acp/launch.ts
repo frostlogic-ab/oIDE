@@ -166,7 +166,7 @@ export function buildAntigravityLaunch(spec: AgentSpec, ctx: LaunchContext & { a
   // The contract and system-prompt techniques (agy's systemPrompt.append extension).
   const picked = (ctx.techniques ?? []).filter((t) => spec.techniques.includes(t.id));
   const agentName = ctx.agentName ?? spec.title;
-  const startAgents = ctx.startAgents ?? (settings.agents.agentsCanStartAgents !== false && !spec.startedBy);
+  const startAgents = ctx.startAgents ?? (settings.agents.agentsCanStartAgents !== false && !spec.startedBy && !spec.autopilot);
   const contract = spec.artifactId
     ? artifactContract({ agentName, agentId: ctx.agentId, cwd: ctx.cwd, artifactId: spec.artifactId, routed: false, startAgents, ...(ctx.resolveArtifact?.(spec.artifactId)?.kind ? { kind: ctx.resolveArtifact(spec.artifactId)!.kind! } : {}) })
     : oideContract({ agentName, agentId: ctx.agentId, cwd: ctx.cwd, ...(ctx.branch ? { branch: ctx.branch } : {}), ...(ctx.baseRef ? { baseRef: ctx.baseRef } : {}), routed: false, startAgents, ...(spec.autoTitle ? { autoTitle: true } : {}) });

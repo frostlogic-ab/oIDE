@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { AgentProvider, ArchiveReason, Effort, PermissionMode, WorkIn } from './agent.js';
 import { ArtifactKind } from './artifacts.js';
+import { AUTOPILOT_HOLD_REASONS } from './autopilot.js';
 import { ScriptRunner } from './scripts.js';
 import { UpdateChannel, UpdateInstallTrigger, WhatsNewClose } from './updates.js';
 import { WindowOpenTrigger } from './windows.js';
@@ -251,6 +252,9 @@ export const TELEMETRY_SETTING_KEYS = [
   'agents.verification.checks',
   'agents.verification.reviewer',
   'agents.verification.maxRounds',
+  'agents.autopilot.usageCeiling',
+  'agents.autopilot.startsPerDay',
+  'agents.autopilot.reviewWip',
   'permissions.defaults',
   'ui.accent',
   'ui.crashReports',
@@ -800,6 +804,20 @@ export const TELEMETRY_EVENTS = {
       outcome: z.enum(['ready', 'failed', 'cancelled', 'agent_stopped']),
       kind: ArtifactKind,
       files: CountBucket,
+    }),
+  }),
+  autopilot_toggled: def({
+    from: 'main',
+    question: 'Do people switch Autopilot (ADR 0038) on for their boards, and do they switch it off again?',
+    props: z.object({ enabled: z.boolean() }),
+  }),
+  autopilot_start: def({
+    from: 'main',
+    question:
+      'Does Autopilot (ADR 0038) start agents for approved cards, and when it holds back, which line of the governor holds it (a full slot, a rate limit, the usage ceiling, the daily cap, the review limit, Pause, nothing approved)? A hold is sent once per change of reason per board.',
+    props: z.object({
+      outcome: z.enum(['started', 'held']),
+      reason: z.enum(AUTOPILOT_HOLD_REASONS).optional(),
     }),
   }),
   verification_gate: def({
