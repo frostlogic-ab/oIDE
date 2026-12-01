@@ -65,6 +65,24 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
       windows: i === 2 ? [] : [{ window: 'five_hour', status: 'allowed', utilization: [0.42, 0.78, 0.1][i % 3]!, resetsAt: Date.now() + (i + 1) * 3_600_000, seenAt: Date.now() - i * 600_000 }],
       tokensToday: [182_000, 64_500, 0][i % 3]!,
     }));
+  const autopilot = { paused: false, boards: new Set<string>() };
+  const autopilotStatus = (boardId?: string) => {
+    const ids = new Set(autopilot.boards);
+    if (boardId) ids.add(boardId);
+    return {
+      paused: autopilot.paused,
+      boards: [...ids].map((id) => ({
+        boardId: id,
+        enabled: autopilot.boards.has(id),
+        ...(autopilot.boards.has(id) ? { holding: autopilot.paused ? ('paused' as const) : ('nothing_eligible' as const) } : {}),
+        eligible: 0,
+        waiting: 0,
+        unapproved: 0,
+        running: 0,
+        startsToday: 0,
+      })),
+    };
+  };
   const saveAccounts = (accounts: typeof settings.accounts) => {
     settings = { ...settings, accounts };
     emit('settings.changed', settings);
@@ -225,6 +243,21 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
     },
     'usage.summary': () => fx.usage,
     'accounts.usage': () => accountUsage(),
+    // Autopilot (ADR 0038): the switch and Pause only; the mock never starts agents on its own.
+    'autopilot.status': (input) => autopilotStatus(input?.boardId),
+    'autopilot.setEnabled': ({ boardId, enabled }) => {
+      if (enabled) autopilot.boards.add(boardId);
+      else autopilot.boards.delete(boardId);
+      const st = autopilotStatus(boardId);
+      emit('autopilot.changed', st);
+      return st;
+    },
+    'autopilot.pause': ({ paused }) => {
+      autopilot.paused = paused;
+      const st = autopilotStatus();
+      emit('autopilot.changed', st);
+      return st;
+    },
     'accounts.add': ({ label }) => {
       const account = { id: `acc-${Math.random().toString(36).slice(2, 10).padEnd(6, '0')}`, label: label.trim() };
       saveAccounts({ ...settings.accounts, list: [...settings.accounts.list, account] });

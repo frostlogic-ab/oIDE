@@ -526,7 +526,7 @@ export class AutopilotService {
     if (!this.d.project(projectId)?.trusted) return false;
     const plan = await this.startPlan(projectId);
     const techniques = await this.d.defaultTechniques(projectId);
-    const goal = goalForCard(board, card, { boardId: meta.id, boardTitle: meta.title }, { personCommentsOnly: true });
+    const goal = goalForCard(board, card, { boardId: meta.id, boardTitle: meta.title }, { approvedOnly: true });
     // Pause, the switch and trust are checked again after the awaits: Pause stops starts at once.
     if (this.disposed || this.state.paused || !this.state.boards.includes(meta.id) || !this.d.project(projectId)?.trusted) return false;
     // One approval, one start: spend it first, under the board's lock, only if the card still reads

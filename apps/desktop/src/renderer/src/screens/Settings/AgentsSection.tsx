@@ -222,6 +222,41 @@ export function AgentsSection({ settings }: { settings: Settings }) {
         )}
       </Row>
 
+      <Sec>Autopilot</Sec>
+      <Rd className="block mt-1.5">
+        With Autopilot on for a board (its switch in the board's header, on this computer only), oIDE starts an agent for each card you
+        approve into the board's queue column, one at a time, within Max running. These limits hold it back. Trusted projects only.
+      </Rd>
+      <NumberSetting
+        title="Hold starts at plan usage"
+        desc="No Autopilot start while your plan's tightest window is at or above this. Antigravity reports no plan usage."
+        value={Math.round((a.autopilot?.usageCeiling ?? 0.8) * 100)}
+        min={10}
+        max={100}
+        suffix="%"
+        validate={(n) => (n < 10 || n > 100 ? 'Choose between 10 and 100' : undefined)}
+        onSave={(n) => void savePatch({ agents: { autopilot: { usageCeiling: n / 100 } } })}
+      />
+      <NumberSetting
+        title="Starts per board per day"
+        desc="At most this many Autopilot starts from one board each day."
+        value={a.autopilot?.startsPerDay ?? 20}
+        min={1}
+        max={200}
+        validate={(n) => (n < 1 || n > 200 ? 'Choose between 1 and 200' : undefined)}
+        onSave={(n) => void savePatch({ agents: { autopilot: { startsPerDay: n } } })}
+      />
+      <NumberSetting
+        title="Hold starts when agents wait for you"
+        desc="No Autopilot start while this many Autopilot agents wait for your review, an answer or a permission."
+        value={a.autopilot?.reviewWip ?? 5}
+        min={1}
+        max={50}
+        suffix="agents"
+        validate={(n) => (n < 1 || n > 50 ? 'Choose between 1 and 50' : undefined)}
+        onSave={(n) => void savePatch({ agents: { autopilot: { reviewWip: n } } })}
+      />
+
       <Sec>Context</Sec>
       <NumberSetting
         title="Context ring turns amber at"

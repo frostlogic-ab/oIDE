@@ -12,6 +12,7 @@ import { AccountChip, AccountsUsage } from './AccountsUsage';
 import { NotificationsMenu } from './NotificationsMenu';
 import { SpawnDockTab } from './SpawnDockTab';
 import { useAccounts } from '../../stores/accounts';
+import { enabledBoards, useAutopilot } from '../../stores/autopilot';
 import { useTerminals } from '../../stores/terminals';
 import { useAgy } from '../../stores/agy';
 import { useSettings } from '../../stores/settings';
@@ -83,6 +84,7 @@ export function StatusBar() {
         {plural(sessions, 'session')} · {plural(worktrees, 'worktree')} · {subagents} {subagents === 1 ? 'subagent' : 'subagents'} active
       </span>
       <div className="flex-1" />
+      <AutopilotStatus />
       <div role="group" aria-label="Usage" className="h-[22px] flex items-center gap-1 shrink-0">
         {/* Plan meter only from the CLI's own rate_limit_event utilization (never a guessed %). */}
         <span ref={meterRef} className="h-[22px] flex items-center gap-1 empty:hidden">
@@ -129,6 +131,35 @@ export function StatusBar() {
         oIDE notifies you when an agent needs you or finishes. Use the bell to pause desktop notifications for a while.
       </OnceTip>
     </footer>
+  );
+}
+
+/**
+ * "Autopilot · 2 running · 4 waiting" with Pause / Resume (ADR 0038), shown only while a board has
+ * Autopilot on. Pause stops every Autopilot start at once; agents already running keep running.
+ */
+export function AutopilotStatus() {
+  const boards = useAutopilot((s) => s.boards);
+  const paused = useAutopilot((s) => s.paused);
+  const on = enabledBoards(boards);
+  if (!on.length) return null;
+  const running = on.reduce((n, b) => n + b.running, 0);
+  const waiting = on.reduce((n, b) => n + b.eligible, 0);
+  const toggle = () => void useAutopilot.getState().setPaused(!paused).catch(() => undefined);
+  return (
+    <div role="group" aria-label="Autopilot" className="h-[22px] flex items-center gap-1 shrink-0">
+      <span className={paused ? 'text-warn' : 'text-ink-2'} title={`Autopilot is on for ${plural(on.length, 'board')}${paused ? ' and paused' : ''}`}>
+        Autopilot{paused ? ' paused' : ''} · {running} running · {waiting} waiting
+      </span>
+      <button
+        type="button"
+        onClick={toggle}
+        className="h-[22px] px-2 border-0 rounded-[5px] bg-transparent text-ink-3 text-[11.5px] hover:bg-selected hover:text-ink focus-visible:bg-selected"
+        aria-label={paused ? 'Resume Autopilot' : 'Pause Autopilot'}
+      >
+        {paused ? 'Resume' : 'Pause'}
+      </button>
+    </div>
   );
 }
 

@@ -1170,32 +1170,37 @@ export const CRITERIA_LINE = 'The acceptance criteria above are how this work wi
  * work will be judged (when the card has some) and how to keep the card up to date with the board
  * tools. Main and the renderer both build it here, so they produce the same text.
  *
- * `personCommentsOnly` (Autopilot, ADR 0038): only comments a person wrote. A person's approval covers
- * the title, body and blockers, not the comments, so an agent's comment never becomes part of a goal
- * that starts without a person.
+ * `approvedOnly` (Autopilot, ADR 0038): only what a person's approval covers (ADR 0037: the title and
+ * the body). No property values, no comments, and the board and its columns by id, not by name: an
+ * agent can change those without voiding the approval, and nothing it wrote may become part of a
+ * goal that starts without a person.
  */
-export function goalForCard(board: KanbanBoard, card: BoardCard, ids: { boardId: string; boardTitle: string }, opts: { personCommentsOnly?: boolean } = {}): string {
-  const props = board.properties
-    .map((p) => {
-      const v = displayValue(p, card.props[p.id]);
-      return v === undefined ? null : `${p.name}: ${Array.isArray(v) ? v.join(', ') : String(v)}`;
-    })
-    .filter((x): x is string => x !== null);
+export function goalForCard(board: KanbanBoard, card: BoardCard, ids: { boardId: string; boardTitle: string }, opts: { approvedOnly?: boolean } = {}): string {
+  const approvedOnly = opts.approvedOnly === true;
+  const props = approvedOnly
+    ? []
+    : board.properties
+        .map((p) => {
+          const v = displayValue(p, card.props[p.id]);
+          return v === undefined ? null : `${p.name}: ${Array.isArray(v) ? v.join(', ') : String(v)}`;
+        })
+        .filter((x): x is string => x !== null);
   // The board's roles first (Board settings > Columns), then a column named like one.
   const roles = resolveRoles(board);
   const doing = board.columns.find((c) => c.id === roles.inProgress);
   const review = board.columns.find((c) => c.id === roles.inReview);
-  const shown = opts.personCommentsOnly ? card.comments.filter((m) => m.author === 'user') : card.comments;
-  const comments = shown.slice(-5).map((m) => `- ${m.authorName ?? (m.author === 'user' ? 'User' : m.author)}: ${m.text}`);
+  const columnRef = (c: BoardColumn) => (approvedOnly ? `the column with id ${c.id}` : `"${c.name}"`);
+  const comments = approvedOnly ? [] : card.comments.slice(-5).map((m) => `- ${m.authorName ?? (m.author === 'user' ? 'User' : m.author)}: ${m.text}`);
   const ticket = [`# ${card.title}`, props.length ? props.join(' · ') : '', card.body.trim(), comments.length ? `Latest comments:\n${comments.join('\n')}` : '']
     .filter(Boolean)
     .join('\n\n');
   // oIDE's tools by their own names (board_read, board_update): the goal is written before the agent CLI is picked,
   // and each CLI prefixes them its own way (Claude Code `mcp__oide__board_read`, Antigravity `mcp_oide_board_read`).
+  const where = approvedOnly ? `an oIDE kanban board (board id ${ids.boardId}, card id ${card.id}); a person approved this card for work` : `the oIDE kanban board "${ids.boardTitle}" (board id ${ids.boardId}, card id ${card.id})`;
   const steps = [
-    `This task is a ticket on the oIDE kanban board "${ids.boardTitle}" (board id ${ids.boardId}, card id ${card.id}). Read the card in full with oIDE's board_read tool {"id":"${ids.boardId}","cardId":"${card.id}"}.`,
-    doing ? `When you start, move the card to "${doing.name}" with oIDE's board_update tool (op move_card).` : "When you start, move the card to the column that means work is in progress with oIDE's board_update tool (op move_card), if there is one.",
-    `When you finish, add a comment on the card (op add_comment) with what you did${review ? `, and move it to "${review.name}" when you submit for review` : ''}.`,
+    `This task is a ticket on ${where}. Read the card in full with oIDE's board_read tool {"id":"${ids.boardId}","cardId":"${card.id}"}.`,
+    doing ? `When you start, move the card to ${columnRef(doing)} with oIDE's board_update tool (op move_card).` : "When you start, move the card to the column that means work is in progress with oIDE's board_update tool (op move_card), if there is one.",
+    `When you finish, add a comment on the card (op add_comment) with what you did${review ? `, and move it to ${columnRef(review)} when you submit for review` : ''}.`,
   ];
   // The card's acceptance criteria (kanban-boards.md › Acceptance criteria) are what the reviewer will judge.
   const judged = acceptanceCriteria(card.body).length ? `\n\n${CRITERIA_LINE}` : '';
