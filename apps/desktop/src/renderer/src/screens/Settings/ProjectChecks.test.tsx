@@ -9,7 +9,7 @@ import { ProjectsSection } from './OtherSections';
 
 afterEach(cleanup);
 
-const projectsSection = () => render(<ProjectsSection projects={useProjects.getState().list} errors={[]} />);
+const projectsSection = () => render(<ProjectsSection projects={useProjects.getState().list} errors={[]} settings={useSettings.getState().settings} />);
 const checksOf = (name: string) => screen.findByRole('list', { name: `Checks for ${name}` });
 
 describe('Settings › Projects › Checks', () => {
@@ -81,7 +81,7 @@ describe('Settings › Projects › Checks', () => {
   it('says checks need a trusted project', async () => {
     await setupMockApp();
     const p = useProjects.getState().list[0]!;
-    render(<ProjectsSection projects={[{ ...p, trusted: false }]} errors={[]} />);
+    render(<ProjectsSection projects={[{ ...p, trusted: false }]} errors={[]} settings={useSettings.getState().settings} />);
     expect(screen.getByText(/Checks need a trusted project/)).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Save checks' })).toBeNull();
   });

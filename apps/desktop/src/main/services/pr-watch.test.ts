@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { GhCli, PrInfo, PrLookup } from '@oide/git';
 import type { AgentPrInfo, AgentSummary } from '@oide/protocol';
 import { GitService } from './git.js';
@@ -256,6 +256,53 @@ describe('PrWatcher', () => {
     expect(order).toEqual(['merged', 'pr:merged']);
   });
 
+  it('toAgentPr keeps GitHub auto-merge on open and draft PRs only (never "by oIDE": GitService says that)', () => {
+    const base = { number: 3, url: URL1, autoMerge: { on: true, method: 'squash' as const } };
+    expect(toAgentPr({ ...base, state: 'open' }, 5)).toMatchObject({ autoMerge: { on: true, method: 'squash' } });
+    expect(toAgentPr({ ...base, state: 'draft', autoMerge: { on: false } }, 5)!.autoMerge).toEqual({ on: false });
+    expect(toAgentPr({ ...base, state: 'merged' }, 5)).not.toHaveProperty('autoMerge');
+    expect(toAgentPr({ number: 3, url: URL1, state: 'open' }, 5)).not.toHaveProperty('autoMerge'); // a gh too old to say
+  });
+
+  it('the hook (GitService): every PR looked at goes to PR auto-fix, then to auto-merge, even when auto-fix throws', async () => {
+    const repo = mkdtempSync(join(tmpdir(), 'oide-pr-hook-'));
+    try {
+      execFileSync('git', ['init', '-q'], { cwd: repo, stdio: 'ignore' });
+      execFileSync('git', ['remote', 'add', 'origin', 'https://github.com/o/r.git'], { cwd: repo, stdio: 'ignore' });
+      const gh = new FakeGh();
+      gh.prs.set('oide/a', { state: 'open', number: 12, url: URL1, headSha: 'abc1234', baseBranch: 'main', autoMerge: { on: false } });
+      const a = agent('a');
+      const project = { id: 'p1', name: 'P', path: repo, trusted: true };
+      const svc = new GitService({
+        ctx: { log: { debug: () => {}, warn: () => {}, error: () => {} }, emit: () => true } as never,
+        store: {} as never,
+        settings: { get: () => ({ agents: { fetchIntervalMinutes: 10, cleanup: 'never' } }) } as never,
+        worktrees: {} as never,
+        projects: { get: () => project, require: () => project } as never,
+        agents: { list: () => [a], get: () => a, setDiff: () => {}, setPr: () => {} },
+        archiveMerged: async () => {},
+        removeWorktreeOf: async () => false,
+        gh: gh as unknown as GhCli,
+      });
+      const order: string[] = [];
+      const fix = vi.spyOn(svc, 'autoFixPr').mockImplementation(async () => {
+        order.push('fix');
+        throw new Error('boom');
+      });
+      const merge = vi.spyOn(svc, 'autoMergePr').mockImplementation(async (_a, pr) => {
+        order.push(`merge:${pr.number}:${pr.autoMerge?.on}`);
+        return 'skipped';
+      });
+      expect(await svc.prs.poll('timer')).toEqual({ checked: 1 });
+      expect(order).toEqual(['fix', 'merge:12:false']);
+      expect(fix).toHaveBeenCalledTimes(1);
+      expect(merge).toHaveBeenCalledWith(expect.objectContaining({ id: 'a' }), expect.objectContaining({ number: 12, headSha: 'abc1234', baseBranch: 'main' }));
+      await svc.dispose();
+    } finally {
+      rmSync(repo, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    }
+  });
+
   it('toAgentPr keeps only complete https PRs', () => {
     expect(toAgentPr({ state: 'open', number: 3, url: URL1 }, 5)).toEqual({ number: 3, url: URL1, state: 'open', checkedAt: 5 });
     expect(toAgentPr({ state: 'open', url: URL1 }, 5)).toBeUndefined();
@@ -289,9 +336,10 @@ describe('GitService.openPr is idempotent', () => {
 
   function service(a: AgentSummary, gh: FakeGh) {
     const setPr: Array<AgentPrInfo | undefined> = [];
+    const kv = new Map<string, unknown>();
     const svc = new GitService({
       ctx: { log: { debug: () => {}, warn: () => {}, error: () => {} }, emit: () => true } as never,
-      store: {} as never,
+      store: { ui: { kv: { get: (k: string) => kv.get(k), set: (k: string, v: unknown) => void kv.set(k, v), delete: (k: string) => void kv.delete(k) } } } as never,
       settings: { get: () => ({ agents: { fetchIntervalMinutes: 10, cleanup: 'never' } }) } as never,
       worktrees: {} as never,
       projects: { get: () => ({ trusted: true }), require: () => ({ id: 'p1', name: 'P', path: '/not-the-worktree', trusted: true }) } as never,

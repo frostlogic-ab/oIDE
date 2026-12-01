@@ -1093,3 +1093,258 @@ describe('GitService one-click git flows (real repositories)', { timeout: 60_000
     await t.svc.dispose();
   });
 });
+
+describe('GitService auto-merge through the forge (ADR 0038)', () => {
+  const PR_URL = 'https://github.com/o/r/pull/12';
+  const sha = (n: number) => 'b'.repeat(39) + n.toString(16);
+  const tree = (n: number) => 'c'.repeat(39) + n.toString(16);
+  const VERIFIED = (n = 1) => ({ state: 'verified' as const, round: 0, maxRounds: 3, checks: 'passed' as const, reviewer: 'off' as const, startedAt: 1, finishedAt: 2, fingerprint: tree(n) });
+  const prOf = (extra: Partial<AgentPrInfo> = {}): AgentPrInfo => ({ number: 12, url: PR_URL, state: 'open', headSha: sha(1), baseBranch: 'main', autoMerge: { on: false }, checkedAt: 1, ...extra });
+  type Rules = { state: 'protected' | 'unprotected' | 'unknown'; requiredChecks: number; requiredReviews: number; error?: string };
+  const PROTECTED: Rules = { state: 'protected', requiredChecks: 1, requiredReviews: 0 };
+
+  /**
+   * A GitService over fakes: a Verified agent in its own (existing) worktree whose PR #12 oIDE opened,
+   * the project's switch on (squash), a protected `main`, and commit trees from `trees` (sha → tree).
+   */
+  function merger(
+    opts: {
+      cfg?: { on?: boolean; method?: 'squash' | 'merge' | 'rebase'; withoutRequiredChecks?: boolean } | null;
+      trusted?: boolean;
+      agent?: Partial<AgentSummary>;
+      opened?: boolean;
+      needsPerson?: boolean;
+      rules?: Rules;
+      online?: boolean;
+    } = {},
+  ) {
+    const wt = mkdtempSync(join(tmpdir(), 'oide-automerge-'));
+    dirs.push(wt);
+    const agent = { id: 'a1', projectId: 'p1', title: 'Agent a1', status: 'ready-for-review', branch: 'oide/a1', baseRef: 'main', worktreePath: wt, verification: VERIFIED(), pr: prOf(), ...opts.agent } as AgentSummary;
+    const kv = new Map<string, unknown>();
+    if (opts.opened !== false) kv.set('pr-opened:a1', { number: 12 });
+    const notes: Array<{ level: string; message: string }> = [];
+    const tracked: Array<[string, unknown]> = [];
+    const trees = new Map<string, string>([[sha(1), tree(1)]]);
+    let clock = 1_000_000;
+    const rules = { current: opts.rules ?? PROTECTED };
+    const gh = {
+      available: async () => true,
+      prLookup: async () => ({}),
+      branchRules: vi.fn(async () => rules.current),
+      prMerge: vi.fn(async (_cwd: string, _n: number, _o: { method: string }) => true),
+      prAutoMergeOff: vi.fn(async (_cwd: string, _n: number) => true),
+    };
+    const autoMerge: Record<string, unknown> = opts.cfg === null ? {} : { p1: { on: true, method: 'squash', withoutRequiredChecks: false, ...opts.cfg } };
+    const project = { id: 'p1', name: 'P', path: join(tmpdir(), 'oide-not-the-worktree'), trusted: opts.trusted ?? true };
+    const svc = new GitService({
+      ctx: {
+        log: { debug: () => {}, warn: () => {}, error: () => {} },
+        emit: (e: string, p: { level: string; message: string }) => (e === 'notify' && notes.push(p), true),
+        telemetry: { service: { track: (n: string, p: unknown) => void tracked.push([n, p]) } },
+      } as never,
+      store: { ui: { kv: { get: (k: string) => kv.get(k), set: (k: string, v: unknown) => void kv.set(k, JSON.parse(JSON.stringify(v))), delete: (k: string) => void kv.delete(k) } } } as never,
+      settings: { get: () => ({ agents: { fetchIntervalMinutes: 10, cleanup: 'never', autoFixPrs: { conflicts: false, ci: false }, landing: { openPr: 'never', autoMerge } } }), onChange: () => () => {} } as never,
+      worktrees: {} as never,
+      projects: { get: () => project, require: () => project } as never,
+      agents: {
+        list: () => [agent],
+        get: () => agent,
+        setDiff: () => {},
+        setPr: (_id, pr) => {
+          if (pr) agent.pr = pr;
+          else delete agent.pr;
+        },
+      },
+      archiveMerged: async () => {},
+      removeWorktreeOf: async () => false,
+      gh: gh as never,
+      isOnline: () => opts.online ?? true,
+      treeOf: async (_cwd, s) => trees.get(s),
+      now: () => clock,
+    });
+    const needsPerson = vi.fn(async () => opts.needsPerson ?? false);
+    svc.landing = { verified: async () => undefined, needsPerson };
+    /** A new head on the PR (what the watcher stores, then hands to onPr). */
+    const look = (extra: Partial<AgentPrInfo> = {}) => {
+      const pr = prOf({ ...extra, autoMerge: extra.autoMerge ?? agent.pr?.autoMerge ?? { on: false } });
+      agent.pr = { ...pr, ...(agent.pr?.autoMerge?.byOide && pr.autoMerge?.on ? { autoMerge: { ...pr.autoMerge, byOide: true as const } } : {}) };
+      return svc.autoMergePr(agent, pr);
+    };
+    const advance = (ms: number) => void (clock += ms);
+    return { svc, agent, kv, gh, notes, tracked, trees, rules, look, advance, project, needsPerson, autoMerge, wt };
+  }
+
+  it('switch on, protected base, verified PR opened by oIDE: asks once with --auto and the method; the badge shows it', async () => {
+    const t = merger({ cfg: { method: 'rebase' } });
+    expect(await t.look()).toBe('requested');
+    expect(t.gh.prMerge).toHaveBeenCalledTimes(1);
+    expect(t.gh.prMerge).toHaveBeenCalledWith(t.wt, 12, { method: 'rebase' });
+    expect(t.agent.pr?.autoMerge).toEqual({ on: true, method: 'rebase', byOide: true });
+    expect(t.notes).toEqual([expect.objectContaining({ level: 'info', message: 'Asked GitHub to merge PR #12 (Agent a1) when its checks pass' })]);
+    expect(t.tracked).toEqual([['pr_auto_merge', { outcome: 'requested' }]]);
+    expect(t.kv.get('automerge:a1')).toEqual({ pr: 12, requestedHead: sha(1), failed: [] });
+    // The next lookups see it on: nothing more.
+    expect(await t.look({ autoMerge: { on: true, method: 'rebase' } })).toBe('skipped');
+    expect(t.agent.pr?.autoMerge?.byOide).toBe(true);
+    // Someone turned it off on GitHub for this same head: oIDE does not ask again for it.
+    expect(await t.look({ autoMerge: { on: false } })).toBe('skipped');
+    expect(t.gh.prMerge).toHaveBeenCalledTimes(1);
+    await t.svc.dispose();
+  });
+
+  it('never asks for a draft, a PR oIDE did not open, an unverified or different head, work that needs a person, or a busy agent', async () => {
+    const cases = [
+      merger({ agent: { pr: prOf({ state: 'draft' }) } }),
+      merger({ opened: false }),
+      merger({ agent: { verification: { ...VERIFIED(), state: 'failed' } } }),
+      merger({ agent: { verification: { ...VERIFIED(), state: 'needs-person' } } }),
+      merger({ agent: { verification: VERIFIED(9) } }), // the PR head is not the verified tree
+      merger({ needsPerson: true }),
+      merger({ agent: { status: 'running' } }),
+      merger({ agent: { prFix: { kind: 'ci', pr: 12, headSha: sha(1), sentAt: 1, attempt: 1, submitted: false } } }),
+    ];
+    for (const [i, t] of cases.entries()) {
+      const draft = i === 0;
+      expect(await (draft ? t.svc.autoMergePr(t.agent, prOf({ state: 'draft' })) : t.look())).toBe('skipped');
+      expect(t.gh.prMerge).not.toHaveBeenCalled();
+      expect(t.gh.prAutoMergeOff).not.toHaveBeenCalled();
+      expect(t.notes).toEqual([]);
+      await t.svc.dispose();
+    }
+  });
+
+  it('a head commit oIDE does not have locally cannot be checked: not asked', async () => {
+    const t = merger();
+    expect(await t.look({ headSha: sha(5) })).toBe('skipped');
+    expect(t.gh.prMerge).not.toHaveBeenCalled();
+    await t.svc.dispose();
+  });
+
+  it('off by default, and never in an untrusted project, offline, or with a gh too old to say whether auto-merge is on', async () => {
+    const cases = [merger({ cfg: null }), merger({ cfg: { on: false } }), merger({ trusted: false }), merger({ online: false })];
+    for (const t of cases) {
+      expect(await t.look()).toBe('skipped');
+      expect(t.gh.prMerge).not.toHaveBeenCalled();
+      expect(t.gh.branchRules).not.toHaveBeenCalled();
+      await t.svc.dispose();
+    }
+    const old = merger();
+    const pr = prOf();
+    delete pr.autoMerge;
+    expect(await old.svc.autoMergePr(old.agent, pr)).toBe('skipped');
+    expect(old.gh.prMerge).not.toHaveBeenCalled();
+    await old.svc.dispose();
+  });
+
+  it('the guard: an unprotected base branch or unreadable rules are refused (once counted, cached an hour) unless "Merge even without required checks" is on', async () => {
+    for (const state of ['unprotected', 'unknown'] as const) {
+      const t = merger({ rules: { state, requiredChecks: 0, requiredReviews: 0 } });
+      expect(await t.look()).toBe('refused_unprotected');
+      expect(await t.look()).toBe('refused_unprotected');
+      expect(t.gh.prMerge).not.toHaveBeenCalled();
+      expect(t.gh.branchRules).toHaveBeenCalledTimes(1);
+      expect(t.tracked).toEqual([['pr_auto_merge', { outcome: 'refused_unprotected' }]]);
+      // Settings shows what oIDE found.
+      expect((await t.svc.autoMergeGuard('p1')).bases).toEqual([]); // no remote in this fake: gh is idle
+      // An hour later the rules are read again; protection added meanwhile lets it ask.
+      t.rules.current = PROTECTED;
+      t.advance(60 * 60_000 + 1);
+      expect(await t.look()).toBe('requested');
+      expect(t.gh.branchRules).toHaveBeenCalledTimes(2);
+      await t.svc.dispose();
+    }
+    const solo = merger({ cfg: { withoutRequiredChecks: true }, rules: { state: 'unprotected', requiredChecks: 0, requiredReviews: 0 } });
+    expect(await solo.look()).toBe('requested');
+    await solo.svc.dispose();
+  });
+
+  it('a new unverified commit turns auto-merge off; it is asked again once the new head is verified', async () => {
+    const t = merger();
+    expect(await t.look()).toBe('requested');
+    // The user pushed sha(2): GitHub keeps auto-merge on, but that commit was never verified.
+    t.trees.set(sha(2), tree(2));
+    expect(await t.look({ headSha: sha(2), autoMerge: { on: true, method: 'squash' } })).toBe('turned_off');
+    expect(t.gh.prAutoMergeOff).toHaveBeenCalledWith(t.wt, 12);
+    expect(t.agent.pr?.autoMerge).toEqual({ on: false });
+    expect(t.tracked.at(-1)).toEqual(['pr_auto_merge', { outcome: 'turned_off_stale' }]);
+    expect(t.notes.at(-1)).toMatchObject({ level: 'info', message: expect.stringContaining('turned its auto-merge off') });
+    // Still unverified: nothing more.
+    expect(await t.look({ headSha: sha(2), autoMerge: { on: false } })).toBe('skipped');
+    expect(t.gh.prMerge).toHaveBeenCalledTimes(1);
+    // The gate passes on the new work: asked again for the new head.
+    t.agent.verification = VERIFIED(2);
+    expect(await t.look({ headSha: sha(2), autoMerge: { on: false } })).toBe('requested');
+    expect(t.gh.prMerge).toHaveBeenCalledTimes(2);
+    expect(t.kv.get('automerge:a1')).toMatchObject({ requestedHead: sha(2) });
+    await t.svc.dispose();
+  });
+
+  it('a CI fix on its way through the gate turns it off too, even with the switch since turned off', async () => {
+    const t = merger();
+    expect(await t.look()).toBe('requested');
+    t.autoMerge.p1 = { on: false, method: 'squash', withoutRequiredChecks: false };
+    t.agent.prFix = { kind: 'ci', pr: 12, headSha: sha(1), sentAt: 1, attempt: 1, submitted: false };
+    expect(await t.look({ autoMerge: { on: true } })).toBe('turned_off');
+    expect(t.gh.prAutoMergeOff).toHaveBeenCalledTimes(1);
+    await t.svc.dispose();
+  });
+
+  it('auto-merge a person turned on themselves is left alone', async () => {
+    const t = merger({ agent: { status: 'running' } });
+    expect(await t.look({ autoMerge: { on: true } })).toBe('skipped');
+    expect(t.gh.prAutoMergeOff).not.toHaveBeenCalled();
+    await t.svc.dispose();
+  });
+
+  it('gh refusing the request: one warning with its message, never asked again for that head, and the project backs off', async () => {
+    const t = merger();
+    t.gh.prMerge.mockRejectedValueOnce(new Error('gh pr merge failed: GraphQL: Auto merge is not allowed for this repository'));
+    expect(await t.look()).toBe('failed');
+    expect(t.notes).toEqual([expect.objectContaining({ level: 'warning', message: expect.stringContaining('Auto merge is not allowed for this repository') })]);
+    expect(t.tracked).toEqual([['pr_auto_merge', { outcome: 'error' }]]);
+    for (let i = 0; i < 5; i++) expect(await t.look()).toBe('skipped');
+    // A new verified head while backing off: still not asked.
+    t.trees.set(sha(2), tree(2));
+    t.agent.verification = VERIFIED(2);
+    expect(await t.look({ headSha: sha(2) })).toBe('skipped');
+    expect(t.gh.prMerge).toHaveBeenCalledTimes(1);
+    expect(t.notes).toHaveLength(1);
+    // After the backoff it is asked for the new head.
+    t.advance(10 * 60_000 + 1);
+    expect(await t.look({ headSha: sha(2) })).toBe('requested');
+    await t.svc.dispose();
+  });
+
+  it('after the merge: counted when oIDE had asked, and the record is dropped', async () => {
+    const t = merger();
+    expect(await t.look()).toBe('requested');
+    expect(await t.svc.autoMergePr(t.agent, prOf({ state: 'merged', mergeCommit: 'd'.repeat(40) }))).toBe('skipped');
+    expect(t.tracked.at(-1)).toEqual(['pr_auto_merge', { outcome: 'merged' }]);
+    expect(t.kv.has('automerge:a1')).toBe(false);
+    await t.svc.dispose();
+  });
+
+  it('Review › Turn off: turns it off on GitHub, and oIDE never asks again for this PR', async () => {
+    const t = merger();
+    expect(await t.look()).toBe('requested');
+    await t.svc.autoMergeOff('a1');
+    expect(t.gh.prAutoMergeOff).toHaveBeenCalledWith(t.wt, 12);
+    expect(t.agent.pr?.autoMerge).toEqual({ on: false });
+    t.trees.set(sha(2), tree(2));
+    t.agent.verification = VERIFIED(2);
+    expect(await t.look({ headSha: sha(2), autoMerge: { on: false } })).toBe('skipped');
+    expect(t.gh.prMerge).toHaveBeenCalledTimes(1);
+    await t.svc.dispose();
+  });
+
+  it('a PR opened through the Open pull request button counts as opened by oIDE; its record is per PR number', async () => {
+    const other = merger({ opened: false, agent: { pr: prOf({ openedBy: 'oide' }) } });
+    expect(await other.svc.autoMergePr(other.agent, prOf())).toBe('requested');
+    await other.svc.dispose();
+    const wrong = merger({ opened: false });
+    wrong.kv.set('pr-opened:a1', { number: 11 });
+    expect(await wrong.look()).toBe('skipped');
+    await wrong.svc.dispose();
+  });
+});

@@ -15,7 +15,8 @@ import type { AgentPrInfo, AgentSummary } from '@oide/protocol';
  * - A gh error stops the round and backs off exponentially (interval × 2^n, capped at MAX_BACKOFF_MS).
  *
  * A PR seen merged hands the agent to `onMerged` (archive with reason `merged`), once. Every PR
- * looked at goes to `onPr` (PR auto-fix: conflicts with the base, failing CI) after it was stored.
+ * looked at goes to `onPr` (PR auto-fix: conflicts with the base, failing CI; auto-merge through the
+ * forge) after it was stored.
  */
 export const FOCUS_MIN_MS = 2 * 60_000;
 export const MAX_BACKOFF_MS = 2 * 60 * 60_000;
@@ -66,6 +67,7 @@ export function toAgentPr(pr: PrInfo | undefined, now: number): AgentPrInfo | un
     ...(live && pr.mergeable ? { mergeable: pr.mergeable } : {}),
     ...(pr.headSha && /^[0-9a-f]{7,64}$/.test(pr.headSha) ? { headSha: pr.headSha } : {}),
     ...(pr.baseBranch ? { baseBranch: pr.baseBranch } : {}),
+    ...(live && pr.autoMerge ? { autoMerge: { on: pr.autoMerge.on, ...(pr.autoMerge.method ? { method: pr.autoMerge.method } : {}) } } : {}),
     checkedAt: now,
   };
 }

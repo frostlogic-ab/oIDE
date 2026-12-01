@@ -215,6 +215,7 @@ export function registerSettingsHandlers(router: IpcRouter, s: Services, ctx: Ma
  * (`safeDialogText`), so a crafted value cannot add lines or push the origin out of view.
  */
 export async function confirmExecSettings(s: Services, ctx: MainContext, patch: Record<string, unknown>): Promise<void> {
+  await confirmAutoMerge(s, ctx, patch.agents);
   await confirmCustomModels(s, ctx, patch.models);
   await confirmMarketplaceIndex(s, ctx, patch.marketplace);
   const all = s.store.settings.get();
@@ -246,6 +247,60 @@ export async function confirmExecSettings(s: Services, ctx: MainContext, patch: 
         danger: true,
       });
       if (!ok) throw new IpcError('The extra CLI flags were not changed.', 'forbidden');
+    }
+  }
+}
+
+/** Set once a person confirmed turning auto-merge on for a project (main writes it, never the renderer). */
+export const AUTOMERGE_CONFIRMED_KEY = (projectId: string) => `automerge-confirmed:${projectId}`;
+
+/**
+ * Settings › Projects › Ask the forge to merge verified pull requests (ADR 0038). Turning anything on
+ * needs a trusted project. The first time the switch goes on for a project, and every time "Merge even
+ * without required checks" goes on, a native confirmation in main says exactly what will happen.
+ * Turning things off needs nothing.
+ */
+async function confirmAutoMerge(s: Services, ctx: MainContext, agents: unknown): Promise<void> {
+  if (!isObj(agents) || !isObj(agents.landing) || agents.landing.autoMerge === undefined) return;
+  const patch = agents.landing.autoMerge;
+  if (!isObj(patch)) throw new IpcError('Invalid settings: agents.landing.autoMerge', 'invalid_input');
+  const current = s.store.settings.get().agents.landing.autoMerge;
+  for (const [projectId, v] of Object.entries(patch)) {
+    if (!isObj(v)) continue;
+    const cur = current[projectId];
+    const turnsOn = v.on === true && !cur?.on;
+    const unguarded = v.withoutRequiredChecks === true && !cur?.withoutRequiredChecks;
+    if (!turnsOn && !unguarded) continue;
+    const p = s.projects.get(projectId);
+    if (!p?.trusted) throw new IpcError('Auto-merge can only be turned on for a trusted project.', 'forbidden');
+    const name = safeDialogText(p.name);
+    if (turnsOn && !s.store.ui.kv.get(AUTOMERGE_CONFIRMED_KEY(projectId))) {
+      const ok = await confirmNative(ctx, {
+        title: `Ask GitHub to merge verified pull requests in ${name}?`,
+        message: 'oIDE will ask GitHub to merge a pull request once all of these are true, and GitHub does the merge when its own required checks and reviews pass.',
+        detail: [
+          '• oIDE opened the pull request for the agent, and it is not a draft.',
+          '• The agent’s work passed the verification gate, and the pull request’s latest commit is exactly that verified work.',
+          '• The work touches no path that always needs a person.',
+          '• The base branch requires checks or reviews (unless you turn on “Merge even without required checks”).',
+          '',
+          'oIDE never merges by itself. A new unverified commit turns auto-merge off again. You can turn it off for any pull request in Review.',
+        ].join('\n'),
+        confirmLabel: 'Turn on',
+        danger: true,
+      });
+      if (!ok) throw new IpcError('Auto-merge was not turned on.', 'forbidden');
+      s.store.ui.kv.set(AUTOMERGE_CONFIRMED_KEY(projectId), Date.now());
+    }
+    if (unguarded) {
+      const ok = await confirmNative(ctx, {
+        title: `Merge even without required checks in ${name}?`,
+        message: 'When the base branch requires no check and no review, GitHub merges a pull request the moment oIDE asks.',
+        detail: 'Verified work would then land on the base branch without CI or a person looking at it. Only for repositories where you are the only one working.',
+        confirmLabel: 'Merge without required checks',
+        danger: true,
+      });
+      if (!ok) throw new IpcError('“Merge even without required checks” was not turned on.', 'forbidden');
     }
   }
 }

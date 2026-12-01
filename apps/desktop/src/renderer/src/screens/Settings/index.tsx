@@ -159,7 +159,7 @@ export default function SettingsScreen() {
           ) : section === 'perms' ? (
             <PermissionsSection settings={settings} projects={projects} />
           ) : section === 'projects' ? (
-            <ProjectsSection projects={projects} errors={loadErrors} />
+            <ProjectsSection projects={projects} errors={loadErrors} settings={settings} />
           ) : section === 'artifacts' ? (
             <ArtifactsSection />
           ) : section === 'ext' ? (

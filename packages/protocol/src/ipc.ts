@@ -348,6 +348,30 @@ export const Commands = {
   /** Whether PRs can be opened for this project (gh installed and signed in). Source control hides PR state and Review disables Open pull request when false. */
   /** Without `projectId`: only whether `gh` is installed and signed in (Settings › Agents › landing). */
   'git.prAvailable': cmd(z.object({ projectId: Id.optional() }), z.object({ available: z.boolean(), reason: z.string().optional() })),
+  /**
+   * Settings › Projects › Ask the forge to merge verified pull requests (ADR 0038): what oIDE found about
+   * the rules of the project's base branches (cached an hour per project and base; `refresh` reads them
+   * again). Trusted projects only; `bases` is empty when gh or a remote is missing (`reason` says why).
+   */
+  'git.autoMergeGuard': cmd(
+    z.object({ projectId: Id, refresh: z.boolean().optional() }),
+    z.object({
+      bases: z.array(
+        z.object({
+          base: z.string().max(255),
+          state: z.enum(['protected', 'unprotected', 'unknown']),
+          requiredChecks: z.number().int().nonnegative(),
+          requiredReviews: z.number().int().nonnegative(),
+          /** Why the rules could not be read (gh's message). */
+          error: z.string().max(300).optional(),
+          checkedAt: z.number(),
+        }),
+      ),
+      reason: z.string().max(300).optional(),
+    }),
+  ),
+  /** Review › Turn off: turn GitHub's auto-merge off for the agent's PR (`gh pr merge --disable-auto`); oIDE does not ask again for that PR. */
+  'git.autoMergeOff': cmd(z.object({ agentId: Id }), Ok),
 
   // Review
   // Measured checks (ADR 0033, wiki verification.md): the project's `.oide/checks.json`, run by oIDE.

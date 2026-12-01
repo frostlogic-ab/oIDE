@@ -11,10 +11,11 @@ import { themeOptions } from '../../extensions/model';
 import { useExtensions } from '../../extensions/store';
 import { H1, Rd, Row, Sec, outlineBtn, savePatch } from './ui';
 import { ProjectChecksEditor } from './ProjectChecksEditor';
+import { ProjectAutoMerge } from './ProjectAutoMerge';
 
 /* ---------------------------------------------------------------- Projects */
 
-export function ProjectsSection({ projects, errors }: { projects: Project[]; errors: LoadError[] }) {
+export function ProjectsSection({ projects, errors, settings }: { projects: Project[]; errors: LoadError[]; settings: Settings | null }) {
   const setTrust = async (p: Project, trusted: boolean) => {
     try {
       const updated = await oide.invoke('projects.trust', { projectId: p.id, trusted });
@@ -57,6 +58,7 @@ export function ProjectsSection({ projects, errors }: { projects: Project[]; err
               )}
             </Row>
             <ProjectChecksEditor project={p} />
+            {settings && <ProjectAutoMerge project={p} settings={settings} />}
           </div>
         );
       })}

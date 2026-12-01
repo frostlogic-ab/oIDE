@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { AgentProvider, Effort, Id, ModelStrategy, PermissionMode } from './agent.js';
+import { AgentProvider, Effort, ForgeMergeMethod, Id, ModelStrategy, PermissionMode } from './agent.js';
 import { HUMAN_PATHS_LIMITS, HumanPathPattern } from './human-paths.js';
 import { UpdateChannel } from './updates.js';
 import { AccountsSettings } from './accounts.js';
@@ -158,6 +158,19 @@ export const TipsSeen = z.preprocess((v) => {
 }, z.array(TipSeenId).max(TIPS_SEEN_MAX));
 export type TipsSeen = z.infer<typeof TipsSeen>;
 
+/**
+ * One project's "Ask the forge to merge verified pull requests" (ADR 0038). `on`: oIDE asks GitHub to
+ * auto-merge the pull requests it opened, once their head is the verified commit. `method`: how GitHub
+ * merges. `withoutRequiredChecks`: ask even when the base branch requires no check or review (GitHub
+ * then merges at once; for solo repositories). All off by default.
+ */
+export const AutoMergeProject = z.object({
+  on: z.boolean().default(false),
+  method: ForgeMergeMethod.default('squash'),
+  withoutRequiredChecks: z.boolean().default(false),
+});
+export type AutoMergeProject = z.infer<typeof AutoMergeProject>;
+
 export const Settings = z.object({
   claude: z.object({
     cliPath: z.string().optional(),
@@ -256,8 +269,13 @@ export const Settings = z.object({
     landing: z
       .object({
         openPr: z.enum(['never', 'verified']).default('never'),
+        /**
+         * Settings › Projects › Ask the forge to merge verified pull requests, per project id (ADR 0038).
+         * Off for every project not listed. Local settings only: never read from `.oide/` or a board.
+         */
+        autoMerge: z.record(Id, AutoMergeProject).default({}),
       })
-      .default({ openPr: 'never' }),
+      .default({ openPr: 'never', autoMerge: {} }),
   }),
   techniques: z.array(Technique).default([]),
   /** Settings › Claude Code › Accounts: extra Claude Code sign-ins, each its own CLAUDE_CONFIG_DIR (ADR 0021). */

@@ -594,6 +594,10 @@ export const AgentPrChecks = z.object({
 });
 export type AgentPrChecks = z.infer<typeof AgentPrChecks>;
 
+/** How the forge merges a pull request it was asked to merge (`gh pr merge --auto --squash | --merge | --rebase`). */
+export const ForgeMergeMethod = z.enum(['squash', 'merge', 'rebase']);
+export type ForgeMergeMethod = z.infer<typeof ForgeMergeMethod>;
+
 export const AgentPrInfo = z.object({
   number: z.number().int().positive(),
   url: z.string().url(),
@@ -615,6 +619,11 @@ export const AgentPrInfo = z.object({
   checkedAt: z.number().optional(),
   /** `oide`: oIDE opened it on its own once the work was Verified (Settings › Agents › landing, ADR 0038). */
   openedBy: z.literal('oide').optional(),
+  /**
+   * GitHub's auto-merge on this PR (open and draft PRs; absent when gh cannot say). `byOide`: oIDE asked
+   * for it (Settings › Projects › Ask the forge to merge verified pull requests, ADR 0038).
+   */
+  autoMerge: z.object({ on: z.boolean(), method: ForgeMergeMethod.optional(), byOide: z.literal(true).optional() }).optional(),
 });
 export type AgentPrInfo = z.infer<typeof AgentPrInfo>;
 
