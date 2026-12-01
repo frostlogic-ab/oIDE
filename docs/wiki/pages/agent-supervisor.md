@@ -70,6 +70,7 @@ await sup.stop / pause / resume(agentId); sup.compact(agentId); await sup.remove
 sup.stopSubagent(agentId, subagentId)
 sup.setVerification(agentId, verification | undefined)  // the verification gate's state on AgentSummary (main only; publishes on a change)
 sup.restore([{ spec, summary, lastSeq }])    // after an app restart
+sup.limitsChanged()              // Max running changed in Settings: pump the queue now (main calls it on settings change)
 sup.list(), get(id), spec(id), subagentTranscript(id, subId), subagentTokenShare(id), runningCount()
 await sup.shutdown()
 ```
@@ -96,6 +97,10 @@ Injected interfaces (`ports.ts`):
   turns `queued` (detail `resume`) with its process still alive and its messages held, and `pump()`
   hands them over (no relaunch) when a slot frees. Replies to an agent that is already working
   (`running`, `needs-permission`) go straight in, since it already holds a slot.
+- Changing Settings › Agents › Max running takes effect at once (2026-12-02): `AgentsService` watches
+  settings and calls `limitsChanged()` when the value changes, which runs `pump()`. A raised limit starts
+  queued agents up to the new limit without waiting for a running one to finish; a lowered limit stops
+  nothing, it only holds back further starts until enough running agents go idle or end.
 - Launch: worktree (`WorktreeProvider.create`, then `runSetup` as a "Setup" step), register with the
   broker (writes `mcp.json`), `buildLaunch`, `driver.start` (sends the first message), status `running`.
   A launch the user stopped, archived or removed (or the app quit) during one of these steps is

@@ -218,7 +218,16 @@ export class AgentsService {
       this.updateAttention();
     });
     // Settings › Notifications › badge on or off: redraw (or clear) the app icon badge at once.
-    o.settings.onChange?.(() => this.updateAttention());
+    // Settings › Agents › Max running raised: queued agents start up to the new limit at once (not
+    // only when a running one finishes). A lower limit stops no running agent.
+    let maxRunning = o.settings.get().agents.maxRunning;
+    o.settings.onChange?.((s) => {
+      this.updateAttention();
+      if (s.agents.maxRunning !== maxRunning) {
+        maxRunning = s.agents.maxRunning;
+        this.supervisor.limitsChanged();
+      }
+    });
   }
 
   // ---------------------------------------------------------------- ports
