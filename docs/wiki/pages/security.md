@@ -269,6 +269,24 @@ in the app's document and never reach IPC directly.
 - On quit (`services.dispose` → `AgentsService.shutdown`) the MCP server is closed first, which denies
   every pending prompt, then agent processes are stopped; sessions stay resumable.
 
+## Paths that always need a person
+
+[ADR 0035](../../adr/0035-paths-that-always-need-a-person.md), [human-paths](human-paths.md). Work whose
+diff touches `.oide/**`, `.claude/**`, `.mcp.json`, `.agents/**`, `.github/workflows/**`, a global or
+project pattern, or the `scripts` of a `package.json` sets `AgentSummary.needsPerson`: never Verified,
+never opened or merged on its own.
+
+- Built-ins are constants, never stored; lists are add-only (`!` and `#` refused by Settings and IPC,
+  skipped in repo files). The project's list is read from the main checkout, so an agent that empties
+  it (or rewrites `.oide/checks.json`) in its worktree still needs a person: that file is a built-in match.
+- Every doubt fails towards a person: paths are folded the way Windows and macOS fold names (case,
+  `\`, `..`, trailing dots and spaces, `:stream`); a path outside the repo, absolute or with an 8.3
+  short name matches on its own; a diff or config that cannot be read sets the flag; a `package.json`
+  that is not JSON, a link or over 1 MB counts as changed scripts. Paths come from `git diff -z`, never
+  quoted diff headers.
+- The matcher uses no regex (O(n·m) wildcard walk), so a repo's pattern cannot make it slow.
+- Test: `test/security/human-paths-builtins.test.ts`.
+
 ## Workspace trust
 
 - First open of a repo shows a native dialog in main ("Trust project" / "Not now", default Not now).

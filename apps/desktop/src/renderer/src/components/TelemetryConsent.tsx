@@ -124,7 +124,11 @@ export function TelemetryConsent() {
           </ul>
           <p className="m-0 mt-2 text-[12px] text-ink-3">{NEVER_SENT}</p>
         </details>
-        <p className="m-0 text-[12px] text-ink-3">You can change this any time in Settings › Privacy.</p>
+        <p className="m-0 text-[12px] text-ink-3">
+          With No thanks, oIDE still sends which screen is open, with a random id that lasts until you quit
+          and nothing else, so we can count how many copies are running. You can change this any time in
+          Settings › Privacy.
+        </p>
       </div>
     </Dialog>
   );

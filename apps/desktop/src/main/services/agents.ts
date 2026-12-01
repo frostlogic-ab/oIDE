@@ -5,7 +5,7 @@ import { LaunchError, Supervisor, WORKTREE_GONE, type AgentDriver, type EventSin
 import { Git, isInside, pathKey, samePath, type WorktreeManager } from '@oide/git';
 import type { OideMcpServer } from '@oide/mcp-server';
 import { ENTRY_FILES, entryFileOf, readOideFile, type SecretStore, type SettingsService, type Store } from '@oide/store';
-import { askedQuestions, cleanAgentTitle, DEFAULT_ACCOUNT, isEmptyOideBoard, providerOf, isImportStubContent, modelFamilyOf, isSafeArtifactPath, LEGACY_IMPORT_STUB_MAX_BYTES, repairAgentSummary, type AgentEvent, type AgentSpecInput, type AgentStatus, type AgentSummary, type ArchiveReason, type ArtifactKind, type Effort, type PermissionAnswer, type PermissionMode, type UserMessage } from '@oide/protocol';
+import { askedQuestions, cleanAgentTitle, DEFAULT_ACCOUNT, isEmptyOideBoard, providerOf, isImportStubContent, modelFamilyOf, needsPerson, isSafeArtifactPath, LEGACY_IMPORT_STUB_MAX_BYTES, repairAgentSummary, type AgentEvent, type AgentSpecInput, type AgentStatus, type AgentSummary, type ArchiveReason, type ArtifactKind, type Effort, type PermissionAnswer, type PermissionMode, type UserMessage } from '@oide/protocol';
 import type { MainContext } from '../context.js';
 import { IpcError } from '../ipc/router.js';
 import { boundModelKey } from '../security/model-keys.js';
@@ -564,7 +564,11 @@ export class AgentsService {
     // Measured checks: cancel a run when the agent works again or is stopped; start a run on submit.
     this.checks?.noteSummary(s);
     const prev = this.lastStatus.get(s.id);
-    if (prev === s.status) return;
+    if (prev === s.status) {
+      // The paths check lands after the status change: a review that needs a person joins the badge then.
+      if (s.status === 'ready-for-review') this.updateAttention();
+      return;
+    }
     this.lastStatus.set(s.id, s.status);
     // Per-agent supervisor log: status changes, exit codes and errors (never prompts or output).
     const agentLog = o.ctx.reliability?.logs.agent(s.id);
@@ -584,8 +588,9 @@ export class AgentsService {
   }
 
   /**
-   * Statuses that wait on the user's answer: counted on the app icon badge. Narrower than the Wall's
-   * `NEEDS_YOU` chip (which adds error and rate-limited): the badge is for agents you can unblock now.
+   * Statuses that wait on the user's answer: counted on the app icon badge, with reviews that touch
+   * paths that always need a person (ADR 0035). Narrower than the Wall's `NEEDS_YOU` chip (which adds
+   * error and rate-limited): the badge is for agents you can unblock now.
    */
   private static readonly WAITS_ON_USER: ReadonlySet<AgentStatus> = new Set(['needs-permission', 'has-question']);
   private attentionCount = -1;
@@ -599,7 +604,7 @@ export class AgentsService {
     const { o } = this;
     if (!o.platform.setAttention) return;
     const n = o.settings.get().agents.notifications;
-    const count = n.badge ? this.supervisor.list().filter((a) => AgentsService.WAITS_ON_USER.has(a.status)).length : 0;
+    const count = n.badge ? this.supervisor.list().filter((a) => AgentsService.WAITS_ON_USER.has(a.status) || (a.status === 'ready-for-review' && needsPerson(a))).length : 0;
     const flash = changed !== undefined && AgentsService.WAITS_ON_USER.has(changed) && !notificationsSnoozed(n);
     if (count === this.attentionCount && !flash) return;
     this.attentionCount = count;

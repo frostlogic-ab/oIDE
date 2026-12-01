@@ -510,6 +510,18 @@ export const TELEMETRY_EVENTS = {
     question: 'How long does an agent take to resolve merge conflicts and submit for review again?',
     props: z.object({ duration: DurationBucket }),
   }),
+  needs_person_flagged: def({
+    from: 'main',
+    question: 'How often does submitted work touch paths that always need a person, and which kind of rule catches it (built-in, global, project, package.json scripts)? Never a path or a pattern.',
+    props: z.object({
+      files: CountBucket,
+      built_in: z.boolean(),
+      global: z.boolean(),
+      project: z.boolean(),
+      scripts: z.boolean(),
+      unreadable: z.boolean(),
+    }),
+  }),
   agent_discarded: def({
     from: 'main',
     question: 'How often is agent work thrown away rather than merged?',

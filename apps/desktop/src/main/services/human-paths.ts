@@ -1,0 +1,86 @@
+import { countBucket, humanPathRules, matchChangedPaths, needsPersonFrom, UNREADABLE_PATH, type AgentSummary, type HumanPathRule, type NeedsPerson, type Settings, type TelemetryEventName, type TelemetryEventProps } from '@oide/protocol';
+import { humanPathChanges, samePath } from '@oide/git';
+
+/**
+ * Paths that always need a person (ADR 0035). At each submit_for_review of an agent that works in a
+ * worktree, main checks its diff against the built-ins, the global list (Settings) and the project's
+ * list (`.oide/config.json` read from the project's MAIN checkout, never from the agent's worktree)
+ * and sets `AgentSummary.needsPerson`. Anything that goes wrong sets it too: a failure must end
+ * "needs a person", never let the work pass as if nothing matched.
+ */
+export interface HumanPathsDeps {
+  project(id: string): { path: string; trusted: boolean } | undefined;
+  globalPatterns(): Settings['permissions']['humanPaths'];
+  projectPatterns(projectPath: string, trusted: boolean): Promise<readonly string[] | undefined>;
+  /** Changed paths and the package.json files whose scripts changed (`humanPathChanges` by default). */
+  changes?: (worktree: string, baseRef: string) => Promise<Awaited<ReturnType<typeof humanPathChanges>>>;
+  set(agentId: string, info: NeedsPerson | undefined): void;
+  track?: <K extends TelemetryEventName>(name: K, props: TelemetryEventProps<K>) => void;
+  log?(message: string, detail?: unknown): void;
+}
+
+export class HumanPathsService {
+  /** `review.submittedAt` last checked (or being checked) per agent. */
+  private readonly checked = new Map<string, number>();
+  /** Checks still running (each runs git in the agent's worktree). */
+  private readonly running = new Set<Promise<unknown>>();
+
+  constructor(private readonly d: HumanPathsDeps) {}
+
+  /** Feed every published summary; checks once per new submission. */
+  observe(s: AgentSummary): void {
+    const at = s.review?.submittedAt;
+    // A reviewer agent (ADR 0034) reads the builder's branch; the builder carries the flag, not it.
+    if (at === undefined || !s.worktreePath || !s.baseRef || s.reviewOf) return;
+    if (this.checked.get(s.id) === at || s.needsPerson?.submittedAt === at) return;
+    const run = this.check(s, at).finally(() => this.running.delete(run));
+    this.running.add(run);
+  }
+
+  /** Resolves once no check is running: a folder git still has open cannot be deleted on Windows. */
+  async idle(): Promise<void> {
+    while (this.running.size) await Promise.allSettled([...this.running]);
+  }
+
+  forget(agentId: string): void {
+    this.checked.delete(agentId);
+  }
+
+  /** The effective rules for a project: built-ins, then global, then the project's own. */
+  async rules(projectId: string): Promise<HumanPathRule[]> {
+    const p = this.d.project(projectId);
+    const project = p ? await this.d.projectPatterns(p.path, p.trusted) : undefined;
+    return humanPathRules(this.d.globalPatterns(), project);
+  }
+
+  async check(s: AgentSummary, submittedAt: number): Promise<NeedsPerson | undefined> {
+    this.checked.set(s.id, submittedAt);
+    let result: NeedsPerson | undefined;
+    try {
+      const p = this.d.project(s.projectId);
+      // Working in the project folder itself: no branch of its own to land, nothing to gate.
+      if (!p || !s.worktreePath || !s.baseRef || samePath(p.path, s.worktreePath)) return undefined;
+      const rules = await this.rules(s.projectId);
+      const { files, scripts } = await (this.d.changes ?? humanPathChanges)(s.worktreePath, s.baseRef);
+      result = needsPersonFrom(matchChangedPaths(files, rules, scripts), submittedAt);
+    } catch (err) {
+      this.d.log?.('paths that need a person: check failed', err);
+      result = { count: 1, sample: [{ path: '', pattern: UNREADABLE_PATH, source: 'unreadable' }], submittedAt };
+    }
+    // A newer submission started its own check meanwhile: that one wins.
+    if (this.checked.get(s.id) !== submittedAt) return result;
+    this.d.set(s.id, result);
+    if (result) {
+      const has = (src: string) => result.sample.some((m) => m.source === src);
+      this.d.track?.('needs_person_flagged', {
+        files: countBucket(result.count),
+        built_in: has('built-in'),
+        global: has('global'),
+        project: has('project'),
+        scripts: has('scripts'),
+        unreadable: has('unreadable'),
+      });
+    }
+    return result;
+  }
+}

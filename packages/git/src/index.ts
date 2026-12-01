@@ -19,3 +19,4 @@ export * from './fingerprint.js';
 export * from './clone.js';
 export { findExecutable, resolveTool } from './bin.js';
 export * from './pr-draft.js';
+export * from './human-paths.js';

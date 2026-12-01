@@ -85,17 +85,80 @@ const sentNames = (bodies: Array<{ body: unknown }>) =>
     });
 
 describe('consent gating', () => {
-  it('sends nothing before opt-in: no queue, no request, no install id', async () => {
+  it('before opt-in sends only bare screen views: no events, errors or session data, no install id', async () => {
     const { s, bodies } = service();
     s.bindSettings(fakeSettings());
     expect(s.track('agent_merged', { result: 'merged' })).toBe(false);
+    expect(s.pageview('wall')).toBe(true);
     expect(s.pageview('wall')).toBe(false);
     expect(s.error(new Error('boom'), { source: 'uncaught', process: 'main' })).toBe(false);
     expect(s.identify()).toBe(false);
+    expect(s.vitals('wall', undefined, { fcp: 100 })).toBe(false);
+    expect(s.pageview('settings', 'privacy')).toBe(true);
+    await s.flush();
+    expect(sentNames(bodies)).toEqual(['pageview /wall', 'pageview /settings/privacy']);
+    const views = bodies.flatMap((b) => b.body as Array<{ payload: Record<string, unknown> }>);
+    // One random id for the run (never stored), the same anonymous fingerprint as usage payloads.
+    expect(views[0]!.payload.id).toMatch(/^[0-9a-f-]{36}$/);
+    expect(views[1]!.payload.id).toBe(views[0]!.payload.id);
+    expect(views[1]!.payload).toMatchObject({ url: '/settings/privacy', referrer: '/wall', ip: '127.0.0.1' });
+    expect(Object.keys(views[0]!.payload).sort()).toEqual(
+      ['hostname', 'id', 'ip', 'language', 'screen', 'title', 'url', 'userAgent', 'website'].sort(),
+    );
+    expect(s.installId).toBeUndefined();
+    expect(() => readFileSync(join(dir, 'telemetry.json'), 'utf8')).toThrow();
+  });
+
+  it('anonymous screen views never carry the install session cache token nor share its id', async () => {
+    const seen: Array<{
+      headers: Record<string, string>;
+      body: Array<{ type: string; payload: { id: string } }>;
+    }> = [];
+    const { s } = service();
+    s.setTransport(async (_url, init) => {
+      const body = JSON.parse(init.body) as (typeof seen)[number]['body'];
+      seen.push({ headers: init.headers, body: Array.isArray(body) ? body : [body as never] });
+      return { status: 200, headers: { get: () => null }, json: async () => ({ cache: 'install-session' }) };
+    });
+    s.bindSettings(fakeSettings({ errorReports: true, consentAnswered: true }));
+    s.error(new Error('boom'), { source: 'uncaught', process: 'main' });
+    await s.flush();
+    s.pageview('files');
+    await s.flush();
+    expect(seen).toHaveLength(2);
+    const errorId = seen[0]!.body[0]!.payload.id;
+    expect(errorId).toBe(s.installId);
+    expect(seen[1]!.body[0]!.payload.id).not.toBe(s.installId);
+    expect(seen[1]!.headers['x-umami-cache']).toBeUndefined();
+  });
+
+  it('turning usage analytics off switches screen views to the anonymous run id and drops queued usage', async () => {
+    const { s, bodies } = service();
+    const st = fakeSettings({ usageAnalytics: true, consentAnswered: true });
+    s.bindSettings(st);
+    const installId = s.installId;
+    s.pageview('wall');
+    s.track('agent_merged', { result: 'merged' });
+    st.update({ privacy: { usageAnalytics: false } });
+    expect(s.client!.queued().usage).toEqual([]);
+    s.pageview('files');
+    s.track('agent_merged', { result: 'merged' });
+    await s.flush();
+    expect(sentNames(bodies)).toEqual(['pageview /files']);
+    const id = (bodies[0]!.body as Array<{ payload: { id: string } }>)[0]!.payload.id;
+    expect(id).not.toBe(installId);
+    // Back on: screen views carry the (new) install id again, anonymous ones still queued are dropped.
+    s.pageview('settings', 'privacy');
+    st.update({ privacy: { usageAnalytics: true } });
+    expect(s.client!.queued().usage.every((b) => b.payload.id === s.installId)).toBe(true);
+  });
+
+  it('never sends screen views when telemetry is unavailable (DO_NOT_TRACK, OIDE_TELEMETRY=0, tests)', async () => {
+    const { s, bodies } = service('do-not-track');
+    s.bindSettings(fakeSettings());
+    expect(s.pageview('wall')).toBe(false);
     await s.flush();
     expect(bodies).toEqual([]);
-    expect(s.installId).toBeUndefined();
-    expect(s.client!.requests).toBe(0);
   });
 
   it('opt-in through the prompt creates an install id, sends telemetry_opt_in and then events', async () => {
@@ -124,7 +187,7 @@ describe('consent gating', () => {
     expect(s.status().showPrompt).toBe(false);
   });
 
-  it('"No thanks" sends nothing and is never asked again', async () => {
+  it('"No thanks" sends only bare screen views and is never asked again', async () => {
     const { s, bodies } = service();
     const st = fakeSettings();
     s.bindSettings(st);
@@ -132,8 +195,10 @@ describe('consent gating', () => {
     s.consent('decline');
     s.track('agent_merged', { result: 'merged' });
     s.error(new Error('x'), { source: 'uncaught', process: 'main' });
+    s.pageview('wall');
     await s.flush();
-    expect(bodies).toEqual([]);
+    expect(sentNames(bodies)).toEqual(['pageview /wall']);
+    expect(s.installId).toBeUndefined();
     expect(st.current.privacy).toMatchObject({
       usageAnalytics: false,
       errorReports: false,

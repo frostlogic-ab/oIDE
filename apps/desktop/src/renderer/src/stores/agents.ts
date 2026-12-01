@@ -1,6 +1,6 @@
 import { useEffect, useMemo } from 'react';
 import { create } from 'zustand';
-import { NEEDS_YOU, type AgentEvent, type AgentSummary, type Scope } from '@oide/protocol';
+import { NEEDS_YOU, needsPerson, type AgentEvent, type AgentSummary, type Scope } from '@oide/protocol';
 import { invokeOr, ipcErrorMessage, oide } from '../lib/bridge';
 
 /**
@@ -181,8 +181,12 @@ export function agentsInScope(byId: Record<string, AgentSummary>, order: string[
   return out;
 }
 
+/**
+ * Waits on the user: the statuses in `NEEDS_YOU`, and work ready for review that touches paths that
+ * always need a person (ADR 0035): it can never be merged without someone reading it.
+ */
 export function isNeedsYou(a: AgentSummary): boolean {
-  return NEEDS_YOU.has(a.status);
+  return NEEDS_YOU.has(a.status) || (a.status === 'ready-for-review' && needsPerson(a));
 }
 
 export function isRunning(a: AgentSummary): boolean {

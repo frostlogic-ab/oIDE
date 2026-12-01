@@ -257,6 +257,32 @@ describe('UmamiClient batching and resilience', () => {
       expect(umamiBody.safeParse(b).success).toBe(true);
   });
 
+  it('anonymous screen views have their own switch, their own batches and no cache token', async () => {
+    const { t, calls } = fakeTransport();
+    const c = make(t, { batchSize: 20 });
+    const anon = () => pageviewBody(ctx, '00000000-0000-4000-8000-0000000000aa', '/wall', 'Agents');
+    // Usage on, pageviews off: anonymous views are refused.
+    expect(c.enqueueUsage(anon(), true)).toBe(false);
+    c.setAllowed({ usage: true, errors: false, pageviews: true });
+    c.enqueueUsage(ev(1));
+    c.enqueueUsage(anon(), true);
+    c.enqueueUsage(anon(), true);
+    c.enqueueUsage(ev(2));
+    await c.flush();
+    expect(calls.map((x) => (x.body as unknown[]).length)).toEqual([1, 2, 1]);
+    expect(calls[1]!.headers['x-umami-cache']).toBeUndefined();
+    expect(calls[2]!.headers['x-umami-cache']).toBe('tok-1');
+    // Usage off, pageviews on: identified usage is dropped at once, anonymous views still go out.
+    c.enqueueUsage(ev(3));
+    c.enqueueUsage(anon(), true);
+    c.setAllowed({ usage: false, errors: false, pageviews: true });
+    expect(c.queued().usage).toEqual([anon()]);
+    expect(c.enqueueUsage(ev(4))).toBe(false);
+    await c.flush();
+    expect(calls).toHaveLength(4);
+    expect(calls[3]!.headers['x-umami-cache']).toBeUndefined();
+  });
+
   it('flushes on a timer, not per call', async () => {
     const { t, calls } = fakeTransport();
     const c = make(t, { batchSize: 20 });

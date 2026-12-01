@@ -30,6 +30,12 @@
     },
     "setup": {
       "type": "string"
+    },
+    "humanPaths": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
     }
   }
 }

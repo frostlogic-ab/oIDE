@@ -1,5 +1,5 @@
 import { memo, useId, useRef, type KeyboardEvent, type MouseEvent, type PointerEvent } from 'react';
-import type { AgentSummary } from '@oide/protocol';
+import { needsPerson, type AgentSummary } from '@oide/protocol';
 import { Badge, Card, ContextRingButton, Icon, ModelLetterChip, StatusLabel, agentStatusMeta, cn, contextFraction, contextTooltip } from '@oide/ui';
 import { useAgent, useAgents } from '../../../stores/agents';
 import { navigate } from '../../../stores/router';
@@ -46,6 +46,8 @@ function TileView({ agent, projectName, focused, highlighted }: TileViewProps) {
   const used = contextFraction(agent.contextUsed, agent.contextWindow);
   const badge = modeBadge(agent.mode, defaultMode);
   const statusLabel = tileStatusLabel(agent, meta.label);
+  // Work that touches paths that always need a person (ADR 0035): never Verified, never merged on its own.
+  const personFiles = agent.status === 'ready-for-review' && needsPerson(agent) ? agent.needsPerson!.count : 0;
   const ringRef = useRef<HTMLSpanElement>(null);
   // A reviewer names the builder it reviews; the builder's tile carries the verdict.
   const builderTitle = useAgents((s) => (agent.reviewOf ? (s.byId[agent.reviewOf]?.title ?? agent.reviewOf) : undefined));
@@ -132,7 +134,7 @@ function TileView({ agent, projectName, focused, highlighted }: TileViewProps) {
       <h2 id={titleId} className="m-0 mx-3 mt-1 mb-2 min-w-0 text-[14px] font-semibold leading-[1.35] break-words">
         {agent.title}
       </h2>
-      {(badge || agy || agent.mergeConflict || agent.prFix || agent.reviewOf || verdict) && (
+      {(badge || agy || agent.mergeConflict || agent.prFix || agent.reviewOf || verdict || personFiles > 0) && (
         <div className="flex flex-wrap items-center gap-1.5 mx-3 -mt-1 mb-2">
           {agent.reviewOf && (
             <Badge tone="review" icon="eye" title={`A read-only reviewer for ${builderTitle}`}>
@@ -153,6 +155,11 @@ function TileView({ agent, projectName, focused, highlighted }: TileViewProps) {
           {badge && (
             <Badge tone={badge.warn ? 'bad' : 'neutral'} icon={badge.warn ? 'warning' : undefined} title={badge.title}>
               {badge.label}
+            </Badge>
+          )}
+          {personFiles > 0 && (
+            <Badge tone="warn" icon="eye" title={`${personFiles} changed ${personFiles === 1 ? 'file' : 'files'} always ${personFiles === 1 ? 'needs' : 'need'} a person's review`}>
+              Needs a person
             </Badge>
           )}
           {agent.mergeConflict && (

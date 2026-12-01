@@ -7,15 +7,26 @@ opts in**. Decision and reasons: [ADR 0011](../../adr/0011-telemetry.md). Relate
 
 ## Rules (enforced in code)
 
-- **Nothing before consent.** `settings.privacy.usageAnalytics` and `settings.privacy.errorReports`
-  default to off. Main queues nothing, and creates no install id, until a switch is on. Errors raised
-  before settings load wait in memory (at most 20) and are dropped unless the stored settings say yes.
+- **Nothing before consent, except bare screen views.** `settings.privacy.usageAnalytics` and
+  `settings.privacy.errorReports` default to off. Main queues no event, session data, web vitals or
+  error, and creates no install id, until a switch is on. Errors raised before settings load wait in
+  memory (at most 20) and are dropped unless the stored settings say yes.
+- **Anonymous screen views** (ADR 0011, amended 2026-12-01, asked for by the product owner to count
+  open copies in Umami's realtime view): while usage analytics is off (not answered yet, "No thanks",
+  or switched off), every screen view is still sent as a bare pageview (`url`, `title`, `referrer`
+  of the synthetic screen paths below) with a **run id**: a random UUID made on the first view of the
+  run, kept in memory only, never the install id and never sent with an error report. No events,
+  `identify`, web vitals or `x-umami-cache` token go with it (`UmamiClient` keeps those batches apart:
+  `enqueueUsage(body, true)`, `setAllowed({ pageviews })`). Same fingerprint as usage (`ip:
+  127.0.0.1`, version-free UA), so each run is one Umami session with no location. Unavailable
+  telemetry (env, tests, compiled out) sends none.
 - **First-run question** (`components/TelemetryConsent.tsx`): shown 1.2 s after the window is ready,
   when main's `telemetry.status` says `showPrompt`. "Share usage and crash reports" turns both on,
   "No thanks" turns both off, and both answers are final (`consentAnswered`). Esc or the scrim means
   "not now": it is asked again on the next launch, **at most twice in all** (`MAX_CONSENT_PROMPTS`),
   then never. Changing a switch in Settings also counts as an answer.
-- **One switch stops everything of its kind at once.** Off drops that queue. When both are off, the
+- **One switch stops everything of its kind at once.** Off drops that queue (usage off: the
+  identified items; screen views then go on anonymously). When both are off, the
   request in flight is aborted, the install id is deleted from `<userData>/telemetry.json`, and the
   next opt-in makes a new one.
 - **Never on** with `DO_NOT_TRACK=1`, `OIDE_TELEMETRY=0`, under Vitest or `NODE_ENV=test`, in every
@@ -118,6 +129,7 @@ The source of truth is `TELEMETRY_EVENTS` in `packages/protocol/src/telemetry.ts
 | `review_agent_run` | main | `trigger` [manual (Review › Request a review), gate (reserved for the verification gate)], `outcome` [pass, fail, no_verdict (the reviewer ended its turn without a verdict, even after a nudge), cancelled (a message to the builder, Stop, or an agent removed), error (the review could not start, or the reviewer errored)], `findings` (count bucket of the findings in the verdict; 0 without one), `criteria` (count bucket of the acceptance criteria the review had; 0 without), `unmet` (count bucket of the criteria the reviewer found unmet; 0 without a verdict) | Do independent reviewer agents ([ADR 0034](../../adr/0034-reviewer-agents.md), [verification](verification.md)) end with a verdict: how often do reviews pass, fail, end without a verdict, get cancelled or fail to run, what starts them, how many findings do they report, and how many acceptance criteria ([kanban-boards](kanban-boards.md#acceptance-criteria)) do they judge and find unmet? From `ReviewerService` (`services/reviewer.ts`). Never the agent or reviewer title, goal, summary, finding text, criterion text or note, path or model. |
 | `agent_titled` | main | `after` (duration bucket since the run started), at a lead `title-changed` (the agent called `set_title`); never the title | Do agents asked to name their task do so, and how soon? |
 | `merge_conflict_resolved` | main | `duration` (bucket), at the agent's next lead `review-submitted` after the conflicts were sent | How long does an agent take to resolve merge conflicts? |
+| `needs_person_flagged` | main | `files` (count bucket), `built_in`, `global`, `project`, `scripts`, `unreadable` (booleans: which kinds of rule matched, from the sample), when a submit_for_review's diff touches [paths that always need a person](human-paths.md) (`HumanPathsService`) | How often does submitted work need a person whatever the checks say, and which kind of rule catches it? Never a path or a pattern. When the verification gate's `verification_gate` event lands it gains the outcome `needs_person`. |
 | `agent_discarded` | main | `worktree_deleted` | How often is agent work thrown away? |
 | `agent_archived` | main | `reason` [merged, discarded, completed, archived-by-user] | Why do agents leave the Wall? |
 | `agent_unarchived` | main | none | Do people bring archived agents back? |

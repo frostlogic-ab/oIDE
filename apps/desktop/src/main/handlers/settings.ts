@@ -1,7 +1,7 @@
 import { resolve } from 'node:path';
 import { isAllowedModelEnvKey, isAllowedModelEnvEntry, MODEL_ENV_ALLOW_LIST } from '@oide/agent-core';
 import { pathKey, samePath } from '@oide/git';
-import { CustomModel, marketplaceIndexUrlProblem, providerOf, type Settings, type Technique } from '@oide/protocol';
+import { BUILTIN_HUMAN_PATHS, CustomModel, humanPathPatternProblem, marketplaceIndexUrlProblem, providerOf, type Settings, type Technique } from '@oide/protocol';
 import { BUILTIN_PRESETS, BUILTIN_TECHNIQUES, readOideFile } from '@oide/store';
 import { ZodError } from 'zod';
 import type { MainContext } from '../context.js';
@@ -142,6 +142,29 @@ export function registerSettingsHandlers(router: IpcRouter, s: Services, ctx: Ma
   });
   router.register('settings.saveProjectPermissions', async ({ projectId, allow, ask, deny }) => {
     await svc.saveProjectPermissions(project(projectId).path, { allow, ask, deny });
+    return OK;
+  });
+  // Paths that always need a person (ADR 0035). Built-ins are constants: nothing here can remove them.
+  router.register('settings.humanPaths', async ({ projectId }) => {
+    const out: { builtIn: string[]; global: string[]; project?: string[]; projectTrusted?: boolean; projectError?: string } = { builtIn: [...BUILTIN_HUMAN_PATHS], global: svc.get().permissions.humanPaths };
+    if (projectId) {
+      const p = project(projectId);
+      const f = await readOideFile(p.path, 'config');
+      out.project = f.value.humanPaths ?? [];
+      out.projectTrusted = p.trusted;
+      if (f.errors.length) out.projectError = f.errors.join('; ');
+    }
+    return out;
+  });
+  // Writes the project's main checkout, so only for trusted projects (like its permissions).
+  router.register('settings.saveProjectConfig', async ({ projectId, humanPaths }) => {
+    const p = project(projectId);
+    if (!p.trusted) throw new IpcError('Trust this project before changing its .oide/config.json', 'forbidden');
+    const cur = await readOideFile(p.path, 'config');
+    if (cur.errors.length && cur.exists) throw new IpcError(`Fix .oide/config.json first: ${cur.errors.join('; ')}`, 'conflict');
+    const bad = humanPaths.map(humanPathPatternProblem).find(Boolean);
+    if (bad) throw new IpcError(bad, 'invalid_input');
+    await svc.saveProjectConfig(p.path, { humanPaths: [...new Set(humanPaths)] });
     return OK;
   });
   router.register('settings.builtIns', () => ({ presets: structuredClone(BUILTIN_PRESETS), techniques: structuredClone(BUILTIN_TECHNIQUES) }));
