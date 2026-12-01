@@ -4,10 +4,11 @@ The public site at `getoide.com` (GitHub Pages custom domain, `docs/site/public/
 extension author guide, the security model and the FAQ. VitePress 2 in `docs/site/`, built and
 deployed by `.github/workflows/docs.yml` ([packaging](packaging.md)). Commands: `pnpm docs:dev`,
 `pnpm docs:build`, `pnpm docs:preview`.
-Source design: the "oIDE Website" artifact (`.oide/artifacts/oide-website/`), copied to
-[raw/design/website-2026-11-27/](../raw/design/website-2026-11-27/) (Main, Direct, Features and More
-are the home page top to bottom; Phone is Main at 390 px). The first version of the design, before
-the "Developer Cowork" copy, is in [raw/design/website/](../raw/design/website/).
+Source design: the "oIDE Website" artifact (`.oide/artifacts/oide-website/`), since version 27 a
+single page, `Full.dc.html`, copied to [raw/design/website-2026-12-01/](../raw/design/website-2026-12-01/).
+The previous copy, split into parts (Main, Direct, Features and More top to bottom; Phone is Main at
+390 px), is in [raw/design/website-2026-11-27/](../raw/design/website-2026-11-27/). The first version
+of the design, before the "Developer Cowork" copy, is in [raw/design/website/](../raw/design/website/).
 
 The page is positioned as a **Developer Cowork**: one workspace for you and your coding agents,
 told as the loop Plan, Direct, Review. Keep new copy in that frame.
@@ -45,6 +46,15 @@ told as the loop Plan, Direct, Review. Keep new copy in that frame.
   [file-associations](file-associations.md)), drawn in CSS (`imageTools`). Source control has a tick
   for rebase or merge on a diverged main; the Spawn tick and the subscriptions FAQ say Max running
   counts per account (ADR 0024).
+- **Claude Code and Antigravity** (artifact version 19, after ADR 0030 and #128). The hero, the
+  fourth claim (`claude` or `agy`), Spawn, How it works ("Your agent CLI", "Anthropic or Google"),
+  the "You also need Claude Code or Antigravity" note, the compare row ("your own plan"), the FAQ
+  (a "Which coding agents does oIDE run?" entry; API key, credentials and "made by" answers) and the
+  legal line name both CLIs. Several-subscriptions copy stays Claude-only, since accounts are per
+  Claude Code sign-in. The Teams section, its FAQ and compare row keep the site's own wording (each
+  teammate's Claude Code account, never "pooled" plans), which differs from the design's.
+- **Spacing** (artifact version 28): `site.css` takes the design's larger section padding and gaps.
+  The site's own `.cmd-label` rule differs from the design's and was left as it is.
 - **Discord.** The community invite (`discord` in `Landing.vue`) is in the nav (icon only under
   1100px), a fourth Open source door (`.doors.four`) and the footer.
 - **Product Hunt badge is self-hosted** (`public/product-hunt-dark.svg`, `product-hunt-light.svg`).
