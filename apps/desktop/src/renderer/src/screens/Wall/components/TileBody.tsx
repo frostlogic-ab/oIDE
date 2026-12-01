@@ -371,8 +371,8 @@ function ResumeButton({ agent }: { agent: AgentSummary }) {
         Resume
       </Button>
       <OnceTip id="wall.resume" anchorRef={ref} placement="bottom" title="Pick up where it stopped">
-        Resume continues this agent's own Claude Code session in its worktree, with everything it did and knew so far.
-        It does not start over.
+        Resume continues this agent's own session in its worktree, with everything it did and knew so far. It does not
+        start over.
       </OnceTip>
     </>
   );
@@ -401,8 +401,8 @@ function PermissionActions({ agent, projectName, focused, open }: { agent: Agent
   return (
     <div ref={groupRef} className={FOOTER} role="group" aria-label={`Permission: ${req.summary}`}>
       <OnceTip id="wall.permission" anchorRef={groupRef} when={fromTile} placement="bottom" title="An agent is asking you">
-        Allow once lets it run this one request. Always in {projectName} also saves a rule so it never asks again in this
-        project. With the tile selected, {allowKey} allows and {denyKey} denies.
+        Allow once lets it run this one request. Always in {projectName} also saves a rule, so requests like it are allowed
+        in this project from now on. With the tile selected, {allowKey} allows and {denyKey} denies.
       </OnceTip>
       {fromTile && (
         <Button variant="warn" disabled={busy} kbd={focused ? allowKey : undefined} onClick={() => void answer('allow')}>

@@ -119,8 +119,8 @@ export function StatusBar() {
         them. Hover the meter for when each one resets.
       </OnceTip>
       <OnceTip id="status.rate-limited" anchorRef={limitRef} when={limited && !perAccount} placement="top" title="Agents are waiting">
-        Your plan's limit was reached. Agents pause until it resets and then carry on; oIDE never retries in a loop.
-        Nothing is lost.
+        Your plan's limit was reached, so these agents stopped where they were. oIDE never retries on its own: once
+        the limit resets, press Resume on each agent and it continues where it stopped.
       </OnceTip>
       <OnceTip id="status.usage" anchorRef={tokensRef} when={!!usage && sessions > 0} placement="top" title="See your usage">
         Click Tokens today for charts of tokens and sessions per day, by project and model. All measured on this computer.

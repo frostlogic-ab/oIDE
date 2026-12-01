@@ -73,8 +73,7 @@ function CommandTrigger({ label = 'Spawn an agent, jump to a session, or run a c
         <Kbd className="text-[11px]! px-1.5! py-0.5!">{shortcut}</Kbd>
       </button>
       <OnceTip id="commandbar.intro" anchorRef={ref} placement="bottom" delayMs={COMMAND_TIP_DELAY_MS} title="One box for everything">
-        Spawn an agent, jump to any session, open a file or run any oIDE command from here. Press {shortcut} from
-        anywhere.
+        Spawn an agent, jump to any session or run any oIDE command from here. Press {shortcut} from anywhere.
       </OnceTip>
     </>
   );

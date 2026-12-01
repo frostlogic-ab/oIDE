@@ -121,8 +121,8 @@ function TileView({ agent, projectName, focused, highlighted }: TileViewProps) {
         </span>
         {/* Only once it matters: the agent's context is filling up. */}
         <OnceTip id="wall.context" anchorRef={ringRef} when={used >= warnAt} placement="bottom" title="Its memory is filling up">
-          This ring shows how full the agent's context window is. When it gets full the agent forgets details and slows
-          down. Click it to /compact: the CLI summarizes the session so far and frees room.
+          This ring shows how full the agent's context window is. Near the top, earlier details start to get lost. Click
+          it to /compact now: the CLI summarizes the session so far and frees room.
         </OnceTip>
       </div>
       {/* The title owns its row; badges wrap on the row below so they never squeeze it. */}

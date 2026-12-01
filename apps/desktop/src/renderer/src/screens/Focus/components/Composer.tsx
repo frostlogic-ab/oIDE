@@ -162,8 +162,8 @@ export function Composer({ agentId, projectId, placeholder, commands, subagentNa
       <SlashMenu menu={menu} />
       {/* Focus only: the Artifacts agent panel's narrow composer has its own context. */}
       <OnceTip id="focus.composer" anchorRef={boxRef} when={!compact && !disabled} placement="top" closeOnAnchorClick={false} title="Talk to the agent">
-        Messages go to the agent, even while it works. Type / for the Claude Code CLI's commands, paste or drop files to
-        attach them, and Attach artifact to hand it a design or doc.
+        Write to the agent here. Type / for the CLI's commands, paste or drop files to attach them, and use Attach
+        artifact to hand it a design or doc.
       </OnceTip>
       {pickerOpen && (
         <ArtifactPicker
