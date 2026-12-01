@@ -30,7 +30,6 @@ export class HumanPathsService {
     const at = s.review?.submittedAt;
     if (at === undefined || !s.worktreePath || !s.baseRef) return;
     if (this.checked.get(s.id) === at || s.needsPerson?.submittedAt === at) return;
-    this.checked.set(s.id, at);
     void this.check(s, at);
   }
 
@@ -46,6 +45,7 @@ export class HumanPathsService {
   }
 
   async check(s: AgentSummary, submittedAt: number): Promise<NeedsPerson | undefined> {
+    this.checked.set(s.id, submittedAt);
     let result: NeedsPerson | undefined;
     try {
       const p = this.d.project(s.projectId);
