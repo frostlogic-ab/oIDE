@@ -1,10 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import type { AgentSummary, AgentVerification } from '@oide/protocol';
-import { Icon } from '@oide/ui';
+import { Button, EmptyState, Icon } from '@oide/ui';
 import { invokeOr } from '../../lib/bridge';
 import { OnceTip } from '../../components/OnceTip';
+import { useProjects } from '../../stores/projects';
+import { navigate } from '../../stores/router';
+import { useSettings } from '../../stores/settings';
 import { timeAgo } from '../SourceControl/model';
-import { roundText, verificationSteps, type StepTone } from './verification';
+import { gateNotApplying, roundText, verificationSteps, type GateNotApplying, type StepTone } from './verification';
 
 const SECTION_LABEL = 'text-[11px] font-semibold tracking-[0.08em] uppercase text-ink-3';
 
@@ -31,13 +34,20 @@ function headline(v: AgentVerification): { text: string; className: string } {
 /**
  * Review › Verification (ADR 0036): what the verification gate did with the agent's last submit. Each
  * step with its outcome, the round, "Verified · 5 min ago" or "Gate failed" with the reason, and
- * "Changed since verified" when the worktree moved on. Renders nothing without `agent.verification`.
+ * "Changed since verified" when the worktree moved on. Without `agent.verification` it says why the gate
+ * does not apply to this agent (untrusted project, project-folder agent, artifact agent, both steps
+ * off), with the action that fixes it; it renders nothing when the gate applies but has not run yet.
  */
 export function VerificationSection({ agent }: { agent: AgentSummary }) {
   const v = agent.verification;
   const changed = useChangedSinceVerified(agent);
   const changedRef = useRef<HTMLSpanElement>(null);
-  if (!v) return null;
+  const project = useProjects((s) => s.list.find((p) => p.id === agent.projectId));
+  const steps = useSettings((s) => s.settings?.agents.verification);
+  if (!v) {
+    const why = gateNotApplying(agent, project, steps);
+    return why ? <GateOff why={why} /> : null;
+  }
   const head = headline(v);
   const finished = v.state === 'verified' && v.finishedAt !== undefined ? v.finishedAt : undefined;
   return (
@@ -73,6 +83,31 @@ export function VerificationSection({ agent }: { agent: AgentSummary }) {
           The work changed after it was verified, so it counts as not verified until it is checked again.
         </OnceTip>
       </div>
+    </div>
+  );
+}
+
+/** Review › Verification when the gate does not check this agent: the reason, and its fix when there is one. */
+function GateOff({ why }: { why: GateNotApplying }) {
+  return (
+    <div className="flex flex-col gap-2" role="group" aria-label="Verification">
+      <h2 className={`m-0 ${SECTION_LABEL}`}>Verification</h2>
+      <EmptyState
+        size="compact"
+        title="Not verified by oIDE"
+        description={why.reason}
+        action={
+          why.fix === 'trust' ? (
+            <Button size={28} variant="secondary" onClick={() => navigate('settings', { section: 'projects' })}>
+              Trust this project…
+            </Button>
+          ) : why.fix === 'settings' ? (
+            <Button size={28} variant="secondary" onClick={() => navigate('settings', { section: 'agents' })}>
+              Open Verify work before review…
+            </Button>
+          ) : undefined
+        }
+      />
     </div>
   );
 }
