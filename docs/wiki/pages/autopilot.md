@@ -104,7 +104,7 @@ No MCP tool, extension API or file reaches these ([security](security.md#autopil
   works only in trusted projects." + **Trust this project…** (Settings › Projects; also shown while
   Autopilot is on but holds on `untrusted`), "Set a Queue column in Columns and properties." + **Set
   a Queue column…** (opens the board's Columns and properties), or "Open this board's project…" /
-  "Autopilot needs a board of a project…" (no action).
+  "Autopilot needs a board of a project…" / "This board can't be read…" (no action).
 - **Nothing eligible** (`nothingEligibleText`): the line names the reason with a count, from the
   status counts `unapproved`, `blocked` (approved, waiting for a blocker) and `busy` (approved,
   unblocked, a live agent already): "2 cards are not approved by a person", "1 card waits for its

@@ -68,7 +68,8 @@ export function autopilotBlocker(
   // `undefined`: the project list has not loaded yet (main checks again); `null`: the project is not open.
   if (project === null) return { reason: "Open this board's project to use Autopilot: agents work in that project." };
   if (project && !project.trusted) return { reason: 'Autopilot works only in trusted projects.', fix: 'trust' };
-  if (board && !resolveRoles(board).queue) return { reason: 'Set a Queue column in Columns and properties.', fix: 'queue' };
+  if (!board) return { reason: "This board can't be read, so Autopilot can't use it: restore an earlier version." };
+  if (!resolveRoles(board).queue) return { reason: 'Set a Queue column in Columns and properties.', fix: 'queue' };
   return undefined;
 }
 
@@ -93,22 +94,27 @@ export function AutopilotBar({ meta, board, onOpenSettings }: { meta: ArtifactMe
   const line = enabled && status && board ? autopilotLine(status, board, { paused, ...(ceiling !== undefined ? { usageCeiling: ceiling } : {}) }) : undefined;
   // The fix shows while the switch can't go on, and while Autopilot is on but holds on that same reason.
   const fix = off ? blocker?.fix : enabled && status?.holding === 'untrusted' ? 'trust' : undefined;
+  const tip = off
+    ? blocker!.reason
+    : enabled
+      ? 'Autopilot starts agents for cards you approve into the queue. Click to switch it off.'
+      : 'Start agents for cards you approve into the queue, on their own.';
   const label = <span className="text-[12.5px] text-ink-2">Autopilot</span>;
   return (
     <div className="flex items-center gap-2 min-w-0">
-      {off ? (
-        // aria-disabled (not disabled) keeps the switch focusable, so the reason is reachable by keyboard.
-        <Tooltip content={blocker!.reason} placement="bottom" portal>
-          <Toggle checked={false} aria-disabled="true" className="opacity-50 cursor-not-allowed" onChange={() => undefined} label={label} />
-        </Tooltip>
-      ) : (
+      {/* One switch in every state, so focus stays on it when the reason comes or goes. aria-disabled (not
+          disabled) keeps it focusable: the reason shows on hover and on keyboard focus. */}
+      <Tooltip content={tip} placement="bottom" portal className="whitespace-normal! w-max max-w-[300px]">
         <Toggle
           checked={enabled}
-          onChange={(on) => void toggle(on)}
+          {...(off ? { 'aria-disabled': true } : {})}
+          className={off ? 'opacity-50 cursor-not-allowed' : undefined}
+          onChange={(on) => {
+            if (!off) void toggle(on);
+          }}
           label={label}
-          title={enabled ? 'Autopilot starts agents for cards you approve into the queue. Click to switch it off.' : 'Start agents for cards you approve into the queue, on their own'}
         />
-      )}
+      </Tooltip>
       {fix === 'trust' && (
         <button type="button" className={LINK} onClick={() => navigate('settings', { section: 'projects' })}>
           Trust this project…

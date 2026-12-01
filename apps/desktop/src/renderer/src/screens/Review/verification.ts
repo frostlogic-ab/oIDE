@@ -92,7 +92,8 @@ export function gateNotApplying(
     return { reason: 'oIDE verifies the work of branch agents only; this agent works in the project folder, so nothing is checked before review.' };
   // No branch or worktree yet (still starting): nothing to say until it has one.
   if (!agent.branch || !agent.worktreePath) return undefined;
-  if (project && !project.trusted) return { reason: 'Verification runs only in trusted projects: trust this project and oIDE checks the work before review.', fix: 'trust' };
+  // Main's order: both steps off first (trusting the project would not be enough then).
   if (steps && !steps.checks && !steps.reviewer) return { reason: 'Verification is off: switch on the checks or the reviewer and oIDE checks the work before review.', fix: 'settings' };
+  if (project && !project.trusted) return { reason: 'Verification runs only in trusted projects: trust this project and oIDE checks the work before review.', fix: 'trust' };
   return undefined;
 }

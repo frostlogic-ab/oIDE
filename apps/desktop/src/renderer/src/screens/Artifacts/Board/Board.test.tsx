@@ -492,7 +492,12 @@ describe('BoardViewer (ADR 0022)', () => {
     render(<Harness />);
     const sw = await screen.findByRole('switch', { name: /Autopilot/ });
     expect(sw.getAttribute('aria-disabled')).toBe('true');
-    expect(document.getElementById(sw.getAttribute('aria-describedby')!)!.textContent).toBe('Autopilot works only in trusted projects.');
+    const bubble = document.getElementById(sw.getAttribute('aria-describedby')!)!;
+    expect(bubble.textContent).toBe('Autopilot works only in trusted projects.');
+    // Hidden until the switch has keyboard focus (or the pointer), then shown.
+    expect(bubble.classList.contains('hidden')).toBe(true);
+    act(() => sw.focus());
+    expect(bubble.classList.contains('hidden')).toBe(false);
     fireEvent.click(sw);
     await act(async () => undefined);
     expect(autopilotCalls).toEqual([]);
@@ -506,6 +511,8 @@ describe('BoardViewer (ADR 0022)', () => {
     const sw = await screen.findByRole('switch', { name: /Autopilot/ });
     expect(sw.hasAttribute('aria-disabled')).toBe(false);
     expect(screen.queryByRole('button', { name: 'Trust this project…' })).toBeNull();
+    fireEvent.click(sw);
+    await waitFor(() => expect(autopilotCalls).toEqual([{ boardId: 'art-b', enabled: true }]));
   });
 
   it('the Autopilot line with nothing eligible says which reason holds, with a count', () => {
@@ -517,6 +524,9 @@ describe('BoardViewer (ADR 0022)', () => {
     expect(line({ waiting: 1, unapproved: 0, blocked: 1, busy: 0 })).toBe('1 card waits for its blockers');
     expect(line({ waiting: 3, unapproved: 0, blocked: 0, busy: 3 })).toBe('3 cards have an agent already');
     expect(line({ waiting: 4, unapproved: 1, blocked: 2, busy: 1 })).toBe('Nothing to start: 1 not approved · 2 blocked · 1 has an agent');
+    const noQueue = { ...board, roles: { ...board.roles } } as KanbanBoard;
+    delete noQueue.roles!.queue;
+    expect(autopilotLine({ ...base, waiting: 0, unapproved: 0 }, noQueue)).toBe('Choose a queue column in Columns and properties');
     // An older main without the split counts.
     expect(line({ waiting: 2, unapproved: 0 })).toBe('2 cards in Approved wait for a blocker or an agent');
   });

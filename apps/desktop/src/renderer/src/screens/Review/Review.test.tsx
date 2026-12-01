@@ -599,6 +599,10 @@ describe('gateNotApplying (Review › Verification reasons)', () => {
     expect(gateNotApplying({ workIn: 'project-folder', worktreePath: '/p' }, { trusted: true }, on)?.reason).toMatch(/works in the project folder/);
     expect(gateNotApplying(branch, { trusted: false }, on)?.fix).toBe('trust');
     expect(gateNotApplying(branch, { trusted: true }, { checks: false, reviewer: false })?.fix).toBe('settings');
+    // Both off and untrusted: the steps first, as main checks them (trusting alone would not help).
+    expect(gateNotApplying(branch, { trusted: false }, { checks: false, reviewer: false })?.fix).toBe('settings');
+    // An agent from before `workIn`: no branch but a worktree path is the project folder.
+    expect(gateNotApplying({ worktreePath: '/p' }, { trusted: true }, on)?.reason).toMatch(/works in the project folder/);
   });
   it('says nothing when the gate applies, for a reviewer agent, or before the agent has a worktree', () => {
     expect(gateNotApplying(branch, { trusted: true }, on)).toBeUndefined();

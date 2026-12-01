@@ -250,8 +250,8 @@ function OutsideQueueRow({ queueName }: { queueName: string }) {
   return (
     <section aria-label="Approval" className="flex items-center gap-2 flex-wrap rounded-lg border border-line-2 px-3 py-2 text-[12.5px]">
       <span className="flex-1 min-w-0 text-ink-3">Not in {queueName}, so no agent picks it up.</span>
-      <Tooltip content={`Move this card to ${queueName} to approve it for an agent.`} placement="top-end" portal>
-        <Button size={28} variant="secondary" aria-disabled="true" className="opacity-50 cursor-not-allowed" onClick={(e) => e.preventDefault()}>
+      <Tooltip content={`Move this card to ${queueName} to approve it for an agent.`} placement="top-end" portal className="whitespace-normal! w-max max-w-[300px]">
+        <Button size={28} variant="secondary" aria-disabled="true" className="opacity-50 cursor-not-allowed hover:bg-transparent!" onClick={(e) => e.preventDefault()}>
           Approve
         </Button>
       </Tooltip>
