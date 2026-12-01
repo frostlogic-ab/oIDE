@@ -149,10 +149,14 @@ const RANK: Record<PermissionMode, number> = { plan: 0, default: 1, acceptEdits:
 const GATE_BUSY = new Set(['checking', 'reviewing', 'fixing']);
 const WORKING = new Set(['queued', 'starting', 'running']);
 
-/** An Autopilot agent that waits for the person: ready for review and not Verified, a failed gate, a question, a permission. */
+/**
+ * An Autopilot agent that waits for the person: ready for review and not Verified, a failed gate, a
+ * question, a permission, or an error (as the Wall's "Needs you" counts it). An error counts so that a
+ * broken setup (an expired sign-in) cannot use up the queue one start a minute.
+ */
 export function waitsForPerson(a: AgentSummary): boolean {
   const v = a.verification?.state;
-  if (a.status === 'needs-permission' || a.status === 'has-question') return true;
+  if (a.status === 'needs-permission' || a.status === 'has-question' || a.status === 'error') return true;
   if (v === 'failed' || v === 'needs-person') return true;
   return a.status === 'ready-for-review' && v !== 'verified' && !(v && GATE_BUSY.has(v));
 }
@@ -199,7 +203,7 @@ interface BoardEval {
 
 export class AutopilotService {
   private state: Persisted;
-  private evaluating = false;
+  private evaluating: Promise<void> | undefined;
   private again = false;
   private pokeTimer: unknown;
   private tick: unknown;
@@ -285,12 +289,18 @@ export class AutopilotService {
 
   /** The last evaluated state, plus `boardId` (evaluated now when it is not on). */
   async status(boardId?: string, fresh = false): Promise<AutopilotStatus> {
-    if (fresh || !this.evaluated) await this.evaluate();
-    if (!boardId || this.last.boards.some((b) => b.boardId === boardId)) return this.last;
+    // A plain read never starts anything: before the first evaluation it looks without dispatching.
+    if (fresh) await this.evaluate();
+    else if (!this.evaluated) await this.evaluateOnce(false).catch((err: unknown) => this.d.log?.('autopilot status failed', err));
+    // The switch and Pause as they are now (an evaluation still in flight may predate them).
+    const on = new Set(this.state.boards);
+    const boards = this.last.boards.filter((b) => on.has(b.boardId)).map((b) => ({ ...b, enabled: true }));
+    const out: AutopilotStatus = { paused: this.state.paused, boards };
+    if (!boardId || boards.some((b) => b.boardId === boardId)) return out;
     const meta = this.d.metaOf(boardId);
-    if (!meta || meta.kind !== 'board') return this.last;
-    const ev = await this.evalBoard(meta, false);
-    return { ...this.last, boards: [...this.last.boards, ev.status] };
+    if (!meta || meta.kind !== 'board') return out;
+    const ev = await this.evalBoard(meta, on.has(boardId));
+    return { ...out, boards: [...boards, ev.status] };
   }
 
   /**
@@ -393,6 +403,8 @@ export class AutopilotService {
     // Usage ceiling: Claude Code accounts report plan windows; Antigravity reports none.
     if (provider === 'claude') {
       const usage = this.d.accounts().find((u) => u.accountId === account);
+      // Signed out (an agent on it hit an auth error): every start would fail; the person signs in first.
+      if (usage?.signedIn === 'no') return 'signed_out';
       const w = usage ? tightestWindow(usage.windows, now) : undefined;
       if (w?.utilization !== undefined && w.utilization >= s.agents.autopilot.usageCeiling) return 'usage_ceiling';
     }
@@ -425,12 +437,18 @@ export class AutopilotService {
     const queue = resolveRoles(board).queue;
     const inQueue = queue ? board.cards.filter((c) => c.column === queue) : [];
     const liveIds = new Set(live.map((a) => a.id));
+    const autopilotCards = new Set(live.flatMap((a) => {
+      const m = this.d.spec(a.id)?.autopilot;
+      return m?.boardId === meta.id ? [m.cardId] : [];
+    }));
     const eligible: BoardCard[] = [];
     let unapproved = 0;
     for (const c of inQueue) {
       const approved = approvals[c.id]?.state === 'approved';
       if (!approved) unapproved++;
-      if (approved && !isBlocked(board, c) && !c.agents.some((id) => liveIds.has(id))) eligible.push(c);
+      // No live agent linked to it, nor a live Autopilot agent started for it (a link batch that failed).
+      const busy = c.agents.some((id) => liveIds.has(id)) || autopilotCards.has(c.id);
+      if (approved && !isBlocked(board, c) && !busy) eligible.push(c);
     }
     const ordered = orderQueue(board, eligible);
     const status: AutopilotBoardStatus = { ...base, eligible: ordered.length, waiting: inQueue.length - ordered.length, unapproved, ...(ordered[0] ? { next: ordered[0].id } : {}) };
@@ -443,26 +461,30 @@ export class AutopilotService {
    * Evaluate every board with Autopilot on and start at most one agent. Serial: a call while one runs
    * makes that one go round again once (never two starts racing for the same slot).
    */
-  async evaluate(): Promise<void> {
-    if (this.disposed) return;
+  evaluate(): Promise<void> {
+    if (this.disposed) return Promise.resolve();
     if (this.evaluating) {
+      // The running evaluation goes round once more; awaiting it covers that pass too.
       this.again = true;
-      return;
+      return this.evaluating;
     }
-    this.evaluating = true;
-    try {
-      do {
-        this.again = false;
-        await this.evaluateOnce();
-      } while (this.again && !this.disposed);
-    } catch (err) {
-      this.d.log?.('autopilot evaluation failed', err);
-    } finally {
-      this.evaluating = false;
-    }
+    const run = (async () => {
+      try {
+        do {
+          this.again = false;
+          await this.evaluateOnce(true);
+        } while (this.again && !this.disposed);
+      } catch (err) {
+        this.d.log?.('autopilot evaluation failed', err);
+      } finally {
+        this.evaluating = undefined;
+      }
+    })();
+    this.evaluating = run;
+    return run;
   }
 
-  private async evaluateOnce(): Promise<void> {
+  private async evaluateOnce(dispatch: boolean): Promise<void> {
     const s = this.d.settings();
     const metas = new Map((await this.d.boards()).filter((m) => m.kind === 'board').map((m) => [m.id, m]));
     // Boards that were deleted lose their switch.
@@ -493,8 +515,15 @@ export class AutopilotService {
     // One start per evaluation: the board with the fewest starts today goes first (then the switch order).
     const ready = evals.filter((ev) => !ev.status.holding && ev.eligible.length).sort((a, b) => a.status.startsToday - b.status.startsToday);
     let started = false;
-    const pick = ready[0];
-    if (pick) started = await this.startNext(pick);
+    const pick = dispatch ? ready[0] : undefined;
+    if (pick) {
+      try {
+        started = await this.startNext(pick);
+      } catch (err) {
+        // The status still goes out; the 60 s tick tries again.
+        this.d.log?.('autopilot: the start failed', err);
+      }
+    }
     this.publish(evals);
     // A start changes the slots and the pace: look again (the next start waits for the pace anyway).
     if (started) this.again = true;
@@ -532,6 +561,12 @@ export class AutopilotService {
     // One approval, one start: spend it first, under the board's lock, only if the card still reads
     // as the goal above was built from. A crash after this never starts the card again.
     if (!(await this.d.consumeApproval(meta.id, card.id, cardContentHash(card)))) return false;
+    // Paused, switched off or quitting while the approval was being spent: nothing starts. The approval
+    // is spent (one approval, one start, even an abandoned one), so the person is told.
+    if (this.disposed || this.state.paused || !this.state.boards.includes(meta.id)) {
+      this.d.notify?.('info', `Autopilot did not start "${titleOf(card.title)}": it was paused or switched off just then. Approve the card again to start it.`);
+      return false;
+    }
     const now = this.now;
     // Counted before the spawn, so a failing start still keeps the pace (no tight retry).
     this.state.lastStart[plan.account] = now;
@@ -549,7 +584,8 @@ export class AutopilotService {
         strategy: plan.strategy,
         ...(plan.provider === 'antigravity' ? { provider: 'antigravity' as const } : {}),
         ...(plan.accountId ? { accountId: plan.accountId } : {}),
-        context: [{ kind: 'artifact', id: meta.id, title: meta.title }],
+        // The board by id: its title is not part of what the person approved (ADR 0038).
+        context: [{ kind: 'artifact', id: meta.id, title: 'The kanban board of this card' }],
         techniques,
         extensions: [],
         autopilot: { boardId: meta.id, cardId: card.id, cardTitle: card.title.slice(0, 500) },
@@ -565,7 +601,10 @@ export class AutopilotService {
     const doing = resolveRoles(board).inProgress;
     const ops: BoardOp[] = [{ op: 'link_agent', cardId: card.id, agentId: agent.id }];
     if (doing && doing !== card.column) ops.push({ op: 'move_card', cardId: card.id, column: doing });
-    await this.d.applyBoard(meta.id, ops).catch((err: unknown) => this.d.log?.('autopilot: could not link the agent to its card', err));
+    await this.d.applyBoard(meta.id, ops).catch((err: unknown) => {
+      this.d.log?.('autopilot: could not link the agent to its card', err);
+      this.d.notify?.('warning', `Autopilot started an agent for "${titleOf(card.title)}" but could not link it to the card or move the card. Move the card yourself.`, agent.id);
+    });
     this.d.notify?.('info', `Autopilot started an agent for "${titleOf(card.title)}".`, agent.id);
     return true;
   }

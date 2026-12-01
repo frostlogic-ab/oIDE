@@ -212,7 +212,7 @@ describe('AutopilotService (ADR 0038)', () => {
       strategy: STRATEGY,
       techniques: ['review'],
       extensions: [],
-      context: [{ kind: 'artifact', id: 'board-1', title: 'Backlog' }],
+      context: [{ kind: 'artifact', id: 'board-1', title: 'The kanban board of this card' }],
       autopilot: { boardId: 'board-1', cardId: h.cardOf('First'), cardTitle: 'First' },
     });
     expect(spec.startedBy).toBeUndefined();
@@ -383,7 +383,7 @@ describe('AutopilotService (ADR 0038)', () => {
     await h.svc.evaluate();
     expect(h.spawned).toHaveLength(1);
     expect((await h.status()).holding).toBe('review_wip');
-    // Verified is no longer waiting for the gate: still counted until... no, verified does not count.
+    // A Verified agent no longer counts as waiting.
     h.live[0]!.verification = { state: 'verified', round: 0, maxRounds: 3, checks: 'passed', reviewer: 'off' } as never;
     await h.svc.evaluate();
     expect(h.spawned).toHaveLength(2);
@@ -494,6 +494,54 @@ describe('AutopilotService (ADR 0038)', () => {
     h.deps.consumeApproval = async () => false;
     await h.svc.setEnabled('board-1', true);
     expect(h.spawned).toHaveLength(0);
+  });
+
+  it('a signed-out account holds starts, and agents that errored count as waiting for the person', async () => {
+    const h = harness();
+    h.usage[0]!.signedIn = 'no';
+    await ready(h, 'First');
+    expect(h.spawned).toHaveLength(0);
+    expect((await h.status()).holding).toBe('signed_out');
+    expect(waitsForPerson(summary('a', { status: 'error' }))).toBe(true);
+  });
+
+  it('Pause while the approval is being spent: nothing starts, and the person is told', async () => {
+    const h = harness();
+    h.approve(h.cardOf('First'));
+    const consume = h.deps.consumeApproval;
+    h.deps.consumeApproval = async (b, c, seen) => {
+      const ok = await consume(b, c, seen);
+      void h.svc.setPaused(true); // as the IPC call does: the switch flips at once, the reply follows the evaluation
+      return ok;
+    };
+    await h.svc.setEnabled('board-1', true);
+    expect(h.spawned).toHaveLength(0);
+    expect(h.notices.some((n) => /paused or switched off/.test(n))).toBe(true);
+  });
+
+  it('a status read never starts an agent, and says the switch and Pause as they are now', async () => {
+    const h = harness();
+    h.approve(h.cardOf('First'));
+    h.kvStore.set(AUTOPILOT_KV_KEY, { boards: ['board-1'], confirmed: ['board-1'], paused: false, starts: {}, lastStart: {} });
+    const svc = new AutopilotService(h.deps);
+    const st = await svc.status('board-1');
+    expect(h.spawned).toHaveLength(0);
+    expect(st.boards.find((b) => b.boardId === 'board-1')).toMatchObject({ enabled: true, next: h.cardOf('First') });
+  });
+
+  it('a live Autopilot agent for a card keeps it from starting again even when the link was lost', async () => {
+    const h = harness();
+    h.approve(h.cardOf('First'));
+    h.deps.applyBoard = async () => {
+      throw new Error('disk full');
+    };
+    await h.svc.setEnabled('board-1', true);
+    expect(h.spawned).toHaveLength(1);
+    expect(h.notices.some((n) => /could not link/.test(n))).toBe(true);
+    h.approve(h.cardOf('First'));
+    h.clock.now += 61_000;
+    await h.svc.evaluate();
+    expect(h.spawned).toHaveLength(1);
   });
 
   it('a deleted board loses its switch', async () => {

@@ -8,6 +8,7 @@ import { z } from 'zod';
  * - `no_slot`: the account has no free running slot (Max running), an agent on it is still queued,
  *   or it started an agent less than a minute ago (pace);
  * - `rate_limited`: the account is rate-limited, or its reset was less than two minutes ago;
+ * - `signed_out`: the account's CLI reported that it is not signed in (every start would fail);
  * - `usage_ceiling`: the account's tightest plan window is at or above Settings › Agents › Autopilot's ceiling;
  * - `daily_cap`: the board used its starts per day already today (local day);
  * - `review_wip`: that many Autopilot agents are waiting for the person;
@@ -15,7 +16,7 @@ import { z } from 'zod';
  * - `nothing_eligible`: no card in the queue is approved, unchanged, unblocked and without a live agent;
  * - `untrusted`: the board's project is not trusted (or not open): nothing starts.
  */
-export const AUTOPILOT_HOLD_REASONS = ['no_slot', 'rate_limited', 'usage_ceiling', 'daily_cap', 'review_wip', 'paused', 'nothing_eligible', 'untrusted'] as const;
+export const AUTOPILOT_HOLD_REASONS = ['no_slot', 'rate_limited', 'usage_ceiling', 'daily_cap', 'review_wip', 'paused', 'nothing_eligible', 'untrusted', 'signed_out'] as const;
 export const AutopilotHoldReason = z.enum(AUTOPILOT_HOLD_REASONS);
 export type AutopilotHoldReason = z.infer<typeof AutopilotHoldReason>;
 
@@ -72,5 +73,7 @@ export function autopilotHoldText(reason: AutopilotHoldReason, opts: { usageCeil
       return 'no card is ready';
     case 'untrusted':
       return 'the project is not trusted';
+    case 'signed_out':
+      return 'the Claude Code CLI is not signed in';
   }
 }

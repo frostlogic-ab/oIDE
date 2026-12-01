@@ -55,7 +55,8 @@ At most one start per evaluation, only when every line holds; otherwise each boa
 | Line | Holds with | Rule |
 | --- | --- | --- |
 | Pause | `paused` | the status bar's Pause (global, local state) |
-| Back pressure | `review_wip` | fewer than `agents.autopilot.reviewWip` (5) Autopilot agents wait for the person: ready for review and not Verified (and not in the gate), gate failed or needs a person, has a question, needs permission (`waitsForPerson`) |
+| Back pressure | `review_wip` | fewer than `agents.autopilot.reviewWip` (5) Autopilot agents wait for the person: ready for review and not Verified (and not in the gate), gate failed or needs a person, has a question, needs permission, or an error (as "Needs you" counts it, so a broken setup cannot use up the queue) (`waitsForPerson`) |
+| Signed in | `signed_out` | the Claude Code account did not report that it is signed out (an agent on it hit an auth error) |
 | Trust | `untrusted` | the board's project is open and trusted |
 | Something to start | `nothing_eligible` | an eligible card |
 | Daily cap | `daily_cap` | fewer than `agents.autopilot.startsPerDay` (20) starts from this board today (local day) |

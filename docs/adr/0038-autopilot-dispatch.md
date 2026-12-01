@@ -59,7 +59,7 @@ no prompt.
 - not paused (the status bar's Pause).
 
 Each board records why it holds: `no_slot` (also the pace), `rate_limited`, `usage_ceiling`,
-`daily_cap`, `review_wip`, `paused`, `nothing_eligible`, `untrusted`.
+`daily_cap`, `review_wip`, `paused`, `nothing_eligible`, `untrusted`, `signed_out` (the account reported it is not signed in). Agents in `error` count toward the review limit, so a broken setup cannot use up the queue one start a minute.
 
 **Our reading of rule 6.** A new start after a rate limit's reset (plus the margin) is not a retry of a
 refused request: it is new work the person queued. oIDE still never resumes a rate-limited agent by
