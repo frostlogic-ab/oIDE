@@ -36,8 +36,8 @@ It then runs two commands:
 
 `AgyCliService` in main detects agy at start and when the path changes. It emits `providers.cliChanged` and
 learns the sign-in state from agents. Only the latest detection counts: an older one that answers later (`agy models`
-can take 30 s) is dropped. A detection that lists models counts as signed in, since `agy models` needs a working
-sign-in, so Check again after the sign-in dialog clears an agent's earlier "not signed in". `OIDE_AGY_PATH` overrides the path for tests and e2e.
+can take 30 s) is dropped. Check again and closing the sign-in dialog call `recheck()`: an agent's earlier "not
+signed in" reads "unknown" again (the user may just have signed in) until an agent reports again.
 
 ## Sign-in
 
@@ -59,7 +59,9 @@ Antigravity › Extra flags. `filterAgyFlags` drops oIDE's own flags in any spel
 **Env.** The shared allow-list, plus Google's sign-in variables, plus `OIDE_AGENT_ID`. `CLAUDE_*` and
 `ANTHROPIC_*` are never passed. Neither is the launch's `extraEnv` (the agent's MCP handshake secret, header values,
 extension secrets): the Claude Code CLI needs it to expand its `mcp.json`, but agy gets its MCP servers over stdin
-with every placeholder (command, args, env, url, headers) already filled in by `acpServers`.
+with the placeholders already filled in by `acpServers`. A stdio server whose secrets go through oIDE's launcher
+gets the handshake secret in its own env entry (agy already holds it as the `oide` server's header); the server's
+secrets reach only the server's own process.
 
 **Refused launches.** It refuses a custom model, a Claude Code account, a subagent-model or routed
 strategy, and the project folder. It refuses Bypass unless Settings › Antigravity › Allow Bypass is on.
@@ -86,7 +88,8 @@ In an untrusted project it also refuses a worktree with `.agents/hooks.json`, `.
 tools either way. Then it sends:
 - `session/new` with `{cwd, mcpServers, _meta.antigravity.systemPrompt.append}`.
 - `session/resume` instead after a restart. It resumes without replaying history. `session/load` replays and is the fallback;
-  what it replays (before the session is ready) is read but not emitted, since the transcript already holds it.
+  what it replays before its response line is read but not emitted, since the transcript already holds it. Updates
+  after that response (slash commands, context usage) are the session's own and are shown.
 - `session/set_model`, then `session/set_mode`, only when they differ from the session's own.
 
 It then emits `init`, with the session id, model, mode, `cliVersion`, agy's slash commands once listed (also a list
@@ -96,9 +99,10 @@ agy sent while the session started), and
 **Prompts.** One `session/prompt` runs at a time; later messages wait their turn. The turn ends as its response
 line is read (`JsonRpcPeer.request`'s `settled` callback), before the next line: agy may start a turn of its own
 right after it. Images go as
-`{type:'image', mimeType, data}`. `/compact` works as a prompt. oIDE's own messages (context chips, artifact
-messages, review feedback) name its tools as Claude Code does (`mcp__oide__artifacts_read`); `toAcpPrompt` rewrites
-them to agy's names (`mcp_oide_artifacts_read`), as `agyContract` does for the system prompt.
+`{type:'image', mimeType, data}`. `/compact` works as a prompt. oIDE's own text (context chips, artifact messages,
+review feedback, merge-conflict and CI-failure instructions) names its tools as agy does (`mcp_oide_artifacts_read`):
+`toStreamJson` and `describeContext` take an `OideToolName`, and the driver and launch pass `agyOideTool`, as
+`agyContract` does for the system prompt. The user's own words are sent as they are.
 
 **Stop.** `session/cancel` ends the turn with `stopReason: cancelled`. An open permission request is
 answered `{outcome:'cancelled'}`.
@@ -209,7 +213,7 @@ answers it in this order:
 That gives the same prompt as a Claude Code agent: on the tile, in Focus, as a notification. The
 supervisor then applies the project's rules (trusted only) and Settings' rules, using agy's
 `Tool(specifier)` names (`run_command(npm test)`, from `suggestRule`). "Always in <project>" saves such
-a rule. Deny rules also match `run_command(git push:*)` prefixes, in every part of a compound command (`cd app && git push`), and they beat oIDE's own auto-allowed tools. Deny rules written in Claude Code's syntax count as their agy equivalent (`claudeRuleForAgy`), so the Settings › Permissions and `.oide/permissions.json` rules written before agy existed keep protecting the project: `Bash(rm:*)` and `PowerShell(…)` → `run_command(rm:*)`, `mcp__github__create_issue` → `mcp_github_create_issue`, `mcp__github` / `mcp__github__*` → every `mcp_github_` tool, `Read` / `Write` / `Edit` / `MultiEdit` → `read_file` / `write_file` / `edit_file`. Allow rules are not translated: only agy's own (`run_command(npm test)`) allow.
+a rule. Deny rules also match `run_command(git push:*)` prefixes, in every part of a compound command (`cd app && git push`), and they beat oIDE's own auto-allowed tools. Deny and ask rules written in Claude Code's syntax count as their agy equivalent (`claudeRuleForAgy`, `acp/rules.ts`), so the Settings › Permissions and `.oide/permissions.json` rules written before agy existed keep protecting the project: `Bash(rm:*)` and `PowerShell(…)` → `run_command(rm:*)`, `mcp__github__create_issue` → `mcp_github_create_issue`, `mcp__github` / `mcp__github__*` → every `mcp_github_` tool, `Read` → `read_file`, `Write` → `write_file`, and `Edit` / `MultiEdit` → `edit_file` and `write_file` (as in Claude Code, an Edit rule covers every file-editing tool). Ask rules match broadly (`agyAskRuleCovers`, like Claude Code's `askRuleCovers`): they keep a tool out of the auto-allowed ones and "Always" is never offered for it. Rules with no agy equivalent (`WebFetch`, `Grep`) or with a file path (`Read(./.env)`: agy's file tools are matched by name only) do not apply, and the launch lists them in a warning. Allow rules are not translated: only agy's own (`run_command(npm test)`) allow.
 
 **Limit:** agy asks only for what its mode does not approve by itself. In Auto ("approve edits and safe commands")
 and Bypass it runs some calls without asking, and oIDE never sees them, so deny rules and extension tools that are

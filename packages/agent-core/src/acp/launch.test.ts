@@ -43,6 +43,25 @@ describe('buildAntigravityLaunch', () => {
     expect(withExtra.env.ANTHROPIC_BASE_URL).toBeUndefined();
   });
 
+  it('keeps a tool a Claude Code ask rule names out of the auto-allowed tools, and warns about rules agy cannot use', () => {
+    const plan = buildAntigravityLaunch(spec(), {
+      ...base(),
+      extensionTools: [{ server: 'db', tool: 'query', risk: 'read', enabled: true }],
+      projectRules: { allow: [], deny: ['Read(./.env)', 'Bash(rm:*)'], ask: ['mcp__db__query'] },
+    });
+    expect(plan.acp.autoAllow).not.toContain('mcp_db_query');
+    const warned = plan.warnings.join(' ');
+    expect(warned).toMatch(/do not apply to Antigravity agents.*Read\(\.\/\.env\)/);
+    expect(warned).not.toMatch(/Bash\(rm/);
+  });
+
+  it('names oIDE’s tools as agy does in the context of the first prompt', () => {
+    const plan = buildAntigravityLaunch(spec({ context: [{ kind: 'artifact', id: 'art-1', title: 'Spec' }] }), base());
+    const text = JSON.stringify(plan.firstMessage);
+    expect(text).toContain('mcp_oide_artifacts_read');
+    expect(text).not.toContain('mcp__oide__');
+  });
+
   it('resumes the session and sends no first prompt', () => {
     const plan = buildAntigravityLaunch(spec(), { ...base(), resume: true });
     expect(plan.acp.resumeSessionId).toBe('sid');

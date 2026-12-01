@@ -25,7 +25,8 @@ import {
 } from '@oide/protocol';
 import { askRuleCovers, buildLaunch, cliPermissionMode, editStaysInside, requestTargetsProtectedPath, subagentTiers, LaunchError } from './args.js';
 import { ClaudeCliDriver, rawJsonOf, type AgentDriver, type AgentHandle } from './driver.js';
-import { AcpDriver, agyRuleMatches } from './acp/driver.js';
+import { AcpDriver } from './acp/driver.js';
+import { agyAskRuleCovers, agyRuleMatches } from './acp/rules.js';
 import { buildAntigravityLaunch } from './acp/launch.js';
 import { ContextWindowBook } from './context-window.js';
 import { AgentReducer, createSummary } from './reducer.js';
@@ -793,7 +794,9 @@ export class Supervisor {
   /** A request "Always" may cover: not an always-ask tool or rule, not an edit of .oide/, .claude/ or .mcp.json. */
   private canAlwaysAllow(rec: AgentRecord, req: PermissionRequest): boolean {
     if (!req.suggestedRule || requestTargetsProtectedPath(req.toolName, req.input)) return false;
-    for (const r of rec.askRules) if (askRuleCovers(r, req.toolName, req.input)) return false;
+    // Antigravity agents: ask rules in agy's syntax or Claude Code's (`Bash(git push:*)` covers run_command's `git push`).
+    const covers = providerOf(rec.spec) === 'antigravity' ? agyAskRuleCovers : askRuleCovers;
+    for (const r of rec.askRules) if (covers(r, req.toolName, req.input)) return false;
     return true;
   }
 

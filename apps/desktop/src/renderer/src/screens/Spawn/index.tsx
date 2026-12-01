@@ -271,12 +271,16 @@ export default function SpawnScreen() {
     if (provider === form.provider) return;
     const pd = projectDefaults?.projectId === form.projectId ? projectDefaults : undefined;
     const nextModes = provider === 'antigravity' ? availableAgyModes(agyAllowBypass) : availableModes(cli, allowBypass);
+    // The mode set here is the CLI's own start mode, not the user's pick: switching back later restores that CLI's
+    // own default, and the project's defaults keep applying (update() below would count it as picked).
+    const picked = modeTouched.current;
     update({
       provider,
       // A mode the user picked carries over when the other CLI offers it; else that CLI's own start mode.
       mode: modeTouched.current && nextModes.includes(form.mode) ? form.mode : startModeFor(provider, settings, cli, pd),
       ...(provider === 'antigravity' && form.workIn === 'project-folder' ? { workIn: 'worktree-from-main' as const } : {}),
     });
+    modeTouched.current = picked;
   };
   const offeredExtensions = extensions.filter((e) => e.id in form.extensions);
 

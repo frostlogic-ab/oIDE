@@ -310,7 +310,8 @@ in the app's document and never reach IPC directly.
   `.agents/` and `.gemini/` count as protected paths for oIDE's own "Always" answers (`pathMayBeProtected`).
 - Their env is the shared allow-list plus Google's own sign-in variables (`GEMINI_API_KEY`, ADC: `AGY_ENV_ALLOW_LIST`)
   and `OIDE_AGENT_ID`; `CLAUDE_*` and `ANTHROPIC_*` never reach agy. Extension env and MCP secrets do not reach
-  its env either: they reach agy only filled into its MCP servers over stdin (`acpServers`).
+  its env either: they reach agy only filled into its MCP servers over stdin (`acpServers`), and the secrets of a
+  server started through the launcher never reach agy at all (only the handshake secret, which agy already has).
 - Settings › Antigravity › CLI path and Extra flags need the same native confirmation as Claude Code's (SEC-07,
   SEC-29); `filterAgyFlags` drops oIDE's own flags (`--dangerously-skip-permissions`, `--app-data-dir`,
   `--add-dir`, `--ide-mcp-port`, …) in any spelling, and bare words; a separate value only after agy's value flags.

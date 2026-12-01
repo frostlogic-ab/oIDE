@@ -8,7 +8,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { CallToolRequestSchema, ListResourcesRequestSchema, ListToolsRequestSchema, ReadResourceRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { AGENT_START_LIMITS, AgentArtifactFileInput, answeredQuestionInput, ASK_USER_QUESTION_TOOL, cleanAgentTitle, ARTIFACT_LIMITS, ArtifactKind, ArtifactPath, boardForAgent, BoardOps, PermissionAnswer, type ArtifactMeta, type ArtifactUse, type CheckResult, type PermissionRequest } from '@oide/protocol';
 import { z } from 'zod';
-import { AGENT_SECRET_ENV, LAUNCHER_FILE, LAUNCHER_SOURCE, expandPlaceholders, placeholders } from './launcher.js';
+import { AGENT_SECRET_ENV, LAUNCHER_FILE, LAUNCHER_SOURCE, expandKnownPlaceholders, expandPlaceholders, placeholders } from './launcher.js';
 import { suggestRule, summarizeTool } from './rules.js';
 import type { AcpMcpServer, AgentToolHandlers, McpServerEntry, OideMcpServerOptions, RegisteredAgent, RegisterOptions, StartAgentRequest } from './types.js';
 
@@ -504,6 +504,8 @@ export class OideMcpServer {
     const env: Record<string, string> = { [AGENT_SECRET_ENV]: secret };
     let header = 0;
     const servers: Record<string, McpServerEntry> = {};
+    /** Servers started through the launcher: it authenticates with this agent's handshake secret from its env. */
+    const launched = new Set<string>();
     for (const [name, entry] of Object.entries(extraServers)) {
       if (name === 'oide' || !/^[A-Za-z0-9_-]+$/.test(name)) {
         this.opts.log?.(`skipping MCP server entry with reserved or invalid name: ${name}`);
@@ -530,6 +532,7 @@ export class OideMcpServer {
         for (const [k, v] of Object.entries(entry.env ?? {})) realEnv[k] = expand(v);
         this.launches.set(nonce, { agentId, server: name, spec: { command: entry.command, args: (entry.args ?? []).map(expand), env: realEnv }, expiresAt: Date.now() + LAUNCH_TTL_MS });
         servers[name] = { type: 'stdio', command: this.opts.nodeBinary, args: [this.launcherPath, `${this.url}/launch/${agentId}`, nonce] };
+        launched.add(name);
         for (const v of used) consumed.add(v);
       } else servers[name] = entry;
     }
@@ -540,7 +543,14 @@ export class OideMcpServer {
     await writeFile(mcpConfigPath, `${JSON.stringify({ mcpServers: servers }, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
     const entry: AgentEntry = { agentId, url, secret, mcpConfigPath, env, handlers, ...(options.projectId ? { projectId: options.projectId } : {}) };
     this.agents.set(agentId, entry);
-    return { agentId, url, secret, mcpConfigPath, env, acpServers: acpServers(servers, env) };
+    // An ACP agent gets no oIDE env (its servers come filled in over stdin), so a launcher entry carries the handshake
+    // secret in its own env. agy already holds it as the `oide` server's header; the server's own secrets stay out of agy.
+    const forAcp: Record<string, McpServerEntry> = { ...servers };
+    for (const name of launched) {
+      const s = servers[name]!;
+      if ('command' in s) forAcp[name] = { ...s, env: { ...s.env, [AGENT_SECRET_ENV]: `\${${AGENT_SECRET_ENV}}` } };
+    }
+    return { agentId, url, secret, mcpConfigPath, env, acpServers: acpServers(forAcp, env) };
   }
 
   async unregisterAgent(agentId: string): Promise<void> {
@@ -1061,6 +1071,8 @@ export class OideMcpServer {
  */
 export function acpServers(servers: Record<string, McpServerEntry>, env: Record<string, string>): AcpMcpServer[] {
   const fill = (s: string) => expandPlaceholders(s, env);
+  // A command or url keeps a placeholder it has no value for (`${HOME}`) as written, rather than an empty value.
+  const fillKnown = (s: string) => expandKnownPlaceholders(s, env);
   const pairs = (r: Record<string, string> | undefined) => Object.entries(r ?? {}).map(([name, value]) => ({ name, value: fill(value) }));
   const order = Object.keys(servers).sort((a, b) => (a === 'oide' ? -1 : b === 'oide' ? 1 : 0));
   const out: AcpMcpServer[] = [];
@@ -1072,10 +1084,10 @@ export function acpServers(servers: Record<string, McpServerEntry>, env: Record<
     if (name !== 'oide' && /^oide[_-]/i.test(name)) continue;
     // Every field the Claude Code CLI expands in an --mcp-config file (command, args, env, url, headers) is filled
     // in: agy gets these values as they are, so a `${VAR}` left in a url or command would reach it literally.
-    if ('command' in s) out.push({ name, command: fill(s.command), args: (s.args ?? []).map(fill), env: pairs(s.env) });
+    if ('command' in s) out.push({ name, command: fillKnown(s.command), args: (s.args ?? []).map(fill), env: pairs(s.env) });
     // agy speaks Streamable HTTP only (its docs: the legacy HTTP+SSE transport is not supported).
     else if (s.type === 'sse') continue;
-    else out.push({ type: 'http', name, url: fill(s.url), headers: pairs(s.headers) });
+    else out.push({ type: 'http', name, url: fillKnown(s.url), headers: pairs(s.headers) });
   }
   return out;
 }

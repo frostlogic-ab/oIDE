@@ -13,6 +13,8 @@ export class CliService {
   private detected: Promise<CliInfo> | undefined;
   private signedIn: CliInfo['signedIn'] = 'unknown';
   private lastPath: string | undefined;
+  /** Numbers detections, so only the latest one's answer is kept. */
+  private runs = 0;
 
   constructor(
     private readonly o: { settings: SettingsService; emit: Emit; override?: string | undefined },
@@ -37,7 +39,10 @@ export class CliService {
 
   detect(): Promise<CliInfo> {
     const path = this.o.override ?? this.o.settings.get().claude.cliPath;
+    const run = ++this.runs;
     const p = detectCli(path || undefined).then((info) => {
+      // An earlier detection that answers after a newer one (the CLI path changed meanwhile) is dropped.
+      if (run !== this.runs) return this.detected ?? this.info;
       this.info = { ...info, signedIn: this.signedIn };
       this.o.emit('cli.changed', this.info);
       return this.info;
@@ -97,15 +102,25 @@ export class AgyCliService {
       // A detection that started earlier (`agy models` can take 30 s) never overwrites a newer one: the CLI path
       // may have changed meanwhile, and its answer is for the old one.
       if (run !== this.runs) return this.detected ?? this.info;
-      // `agy models` lists models only with a working sign-in (keyring, API key or ADC): an agent's earlier "not
-      // signed in" is over once the user signed in through the terminal and pressed Check again.
-      if (info.models?.length) this.signedIn = 'yes';
       this.info = { ...info, provider: 'antigravity', signedIn: this.signedIn, ...this.learned };
       this.o.emit('providers.cliChanged', this.info);
       return this.info;
     });
     this.detected = p;
     return p;
+  }
+
+  /**
+   * The user asked to check again (Settings › Check again, or closing the sign-in dialog): they may have just signed
+   * in through agy, so an agent's earlier "not signed in" is no longer known to hold. It reads "unknown" until an
+   * agent reports again (an auth error during this detection still wins: it is noted after the reset).
+   */
+  recheck(): Promise<CliInfo> {
+    if (this.signedIn === 'no') {
+      this.signedIn = 'unknown';
+      this.info = { ...this.info, signedIn: 'unknown' };
+    }
+    return this.detect();
   }
 
   noteSignedIn(state: 'yes' | 'no'): void {

@@ -67,17 +67,31 @@ describe('AgyCliService', () => {
     expect(emit).toHaveBeenLastCalledWith('providers.cliChanged', expect.objectContaining({ path: '/b/agy' }));
   });
 
-  it('counts a detection that lists agy’s models as signed in (after Sign in, Check again clears "not signed in")', async () => {
+  it('a re-check by the user clears an agent’s "not signed in" until an agent reports again', async () => {
     const st = settingsService();
-    let models: CliInfo['models'];
-    const svc = new AgyCliService({ settings: st.svc, emit: vi.fn(), detect: async () => ({ ...found(), ...(models ? { models } : {}) }) });
-    await svc.ensure();
+    let release: (() => void) | undefined;
+    const svc = new AgyCliService({
+      settings: st.svc,
+      emit: vi.fn(),
+      detect: () => new Promise<CliInfo>((r) => (release = () => r(found()))),
+    });
+    const first = svc.ensure();
+    release!();
+    await first;
     svc.noteSignedIn('no');
-    await svc.detect();
+    // A plain detection (the CLI path changed) keeps it.
+    const again = svc.detect();
+    release!();
+    await again;
     expect(svc.current().signedIn).toBe('no');
-    models = [{ id: 'gemini-3.8-flash-low', label: 'Gemini 3.8 Flash (Low)' }];
-    await svc.detect();
-    expect(svc.current().signedIn).toBe('yes');
+    // Check again after signing in: unknown, not "sign in" any more.
+    const recheck = svc.recheck();
+    expect(svc.current().signedIn).toBe('unknown');
+    // An agent's auth error while that detection runs still wins.
+    svc.noteSignedIn('no');
+    release!();
+    await recheck;
+    expect(svc.current().signedIn).toBe('no');
   });
 
   it('keeps the plan and a used-up quota learned from agents, across a re-detect, until a turn goes through', async () => {

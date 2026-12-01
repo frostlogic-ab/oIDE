@@ -40,6 +40,27 @@ describe('registerAgent for ACP agents', () => {
     expect(readFileSync(reg.mcpConfigPath, 'utf8')).not.toContain(reg.secret);
   });
 
+  it('gives a server started through the launcher the handshake secret in its own env, and never its secrets', async () => {
+    const appDataDir = mkdtempSync(join(tmpdir(), 'oide-mcp-acp-'));
+    const server = new OideMcpServer({ appDataDir, nodeBinary: process.execPath });
+    servers.push(server);
+    await server.start();
+    const reg = await server.registerAgent(
+      'agent-1',
+      { onPermissionRequest: () => undefined, onPermissionResolved: () => undefined, onReview: () => undefined },
+      { db: { command: 'db-server', args: ['--token', '${DB_TOKEN}'], env: { MODE: 'ro' } } },
+      { projectId: 'p1', secretEnv: { DB_TOKEN: 'tok-123' } },
+    );
+    const db = reg.acpServers.find((s) => s.name === 'db');
+    // agy gets no oIDE env, so the launcher could not authenticate without it (a 401 and no server).
+    expect(db).toMatchObject({ command: process.execPath, env: [{ name: 'OIDE_MCP_HANDSHAKE', value: reg.secret }] });
+    expect(JSON.stringify(reg.acpServers)).not.toContain('tok-123');
+    // The Claude Code CLI's file is unchanged: no env on the launcher entry, no secret.
+    const file = readFileSync(reg.mcpConfigPath, 'utf8');
+    expect(JSON.parse(file).mcpServers.db.env).toBeUndefined();
+    expect(file).not.toContain(reg.secret);
+  });
+
   it('leaves out servers whose tools would look like oIDE’s own (mcp_oide_…)', () => {
     const out = acpServers({ oide: { type: 'http', url: 'http://o' }, oide_board: { type: 'http', url: 'http://x' }, OIDE_x: { command: 'y' }, 'oide-z': { command: 'y' }, db: { command: 'z' } }, {});
     expect(out.map((s) => s.name)).toEqual(['oide', 'db']);
@@ -55,6 +76,8 @@ describe('registerAgent for ACP agents', () => {
       { type: 'http', name: 'h', url: 'https://api.example.invalid/mcp?k=k1', headers: [] },
       { name: 's', command: '/opt/x/server', args: [], env: [] },
     ]);
+    // No value and no default: kept as written, not emptied (`${HOME}/bin/srv` must not become `/bin/srv`).
+    expect(acpServers({ s: { command: '${HOME}/bin/srv' } }, {})[0]).toMatchObject({ command: '${HOME}/bin/srv' });
   });
 });
 
