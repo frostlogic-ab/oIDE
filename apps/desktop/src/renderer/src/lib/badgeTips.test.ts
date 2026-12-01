@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { AUTOPILOT_HOLD_REASONS, AgentVerification } from '@oide/protocol';
-import { APPROVAL_TIPS, AUTOPILOT_HOLD_TIPS, GATE_TIPS, approvalTip, blockedTip, gateTip, needsPersonTip, reviewerTip, startedByAutopilotTip, verdictTip, type ApprovalState } from './badgeTips';
+import { APPROVAL_TIPS, AUTOPILOT_HOLD_TIPS, GATE_TIPS, NEXT_CHIP_HELD_TIP, NEXT_CHIP_TIP, nextChipTip, approvalTip, blockedTip, gateTip, needsPersonTip, reviewerTip, startedByAutopilotTip, verdictTip, type ApprovalState } from './badgeTips';
 
 /** Every line is real text: no blanks, no "undefined" or "NaN" from a missing number. */
 function expectWords(lines: string[]) {
@@ -50,6 +50,11 @@ describe('badge tooltips: one source of wording', () => {
     expect(AUTOPILOT_HOLD_TIPS.daily_cap({ startsToday: 20, startsPerDay: 20 })[0]).toBe('20 of 20 starts used today.');
     expect(AUTOPILOT_HOLD_TIPS.review_wip({ reviewWip: 5 })[0]).toBe('5 or more Autopilot agents wait for you.');
     expect(AUTOPILOT_HOLD_TIPS.no_slot({ maxRunning: 3 })[0]).toContain('Max running 3');
+  });
+
+  it('the Next chip promises a start only while a slot or the plan holds it', () => {
+    for (const reason of [undefined, 'no_slot', 'rate_limited', 'usage_ceiling'] as const) expect(nextChipTip(reason)).toBe(NEXT_CHIP_TIP.body);
+    for (const reason of ['paused', 'untrusted', 'signed_out', 'daily_cap', 'review_wip', 'nothing_eligible'] as const) expect(nextChipTip(reason)).toBe(NEXT_CHIP_HELD_TIP);
   });
 
   it('keeps the specifics: file count, reviewer and builder, verdict summary, card title, blockers by title and column', () => {

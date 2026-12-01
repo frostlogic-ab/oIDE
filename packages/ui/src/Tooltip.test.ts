@@ -116,4 +116,18 @@ describe('Tooltip portal', () => {
     expect(tip.style.marginLeft).toBe('');
     spy.mockRestore();
   });
+
+  it('disabled: no bubble and no description, on the same trigger element', () => {
+    const view = (disabled: boolean) => createElement(Tooltip, { content: 'Hello', portal: true, disabled, children: createElement('button', null, 'x') });
+    const { getByRole, rerender } = render(view(false));
+    const button = getByRole('button');
+    expect(button.getAttribute('aria-describedby')).toBeTruthy();
+    fireEvent.focus(button);
+    rerender(view(true));
+    expect(getByRole('button')).toBe(button);
+    expect(button.hasAttribute('aria-describedby')).toBe(false);
+    expect(document.body.querySelector('[role="tooltip"]')).toBeNull();
+    fireEvent.pointerEnter(button);
+    expect(document.body.querySelector('[role="tooltip"]')).toBeNull();
+  });
 });

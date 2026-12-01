@@ -102,6 +102,14 @@ export const NEXT_CHIP_TIP: TipText = {
 /** The Next chip while Autopilot holds (paused, the plan, a slot, trust, sign-in, the day's starts). */
 export const NEXT_CHIP_HELD_TIP = 'Autopilot starts this card first once it can. The line beside the Autopilot switch says what it waits for.';
 
+/**
+ * The Next chip's tooltip. It promises a start only while what holds the card is a slot or the plan
+ * (or nothing); paused, untrusted, signed out, the day's starts or the review limit point at the line.
+ */
+export function nextChipTip(holding: AutopilotHoldReason | undefined): string {
+  return !holding || holding === 'no_slot' || holding === 'rate_limited' || holding === 'usage_ceiling' ? NEXT_CHIP_TIP.body : NEXT_CHIP_HELD_TIP;
+}
+
 /** The board header's state line while Autopilot holds (`board.autopilot-holding`). */
 export const AUTOPILOT_HOLDING_TIP: TipText = {
   title: 'Waiting, not stuck',

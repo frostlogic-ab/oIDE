@@ -26,6 +26,11 @@ export interface TooltipProps {
    * ancestor (`overflow: auto`) cannot cut it off. Off by default: the pure-CSS bubble is cheaper.
    */
   portal?: boolean;
+  /**
+   * Nothing to say right now: no bubble and no `aria-describedby`, but the same element tree, so the
+   * trigger stays mounted (keeps focus, a live region keeps announcing) when the tooltip comes and goes.
+   */
+  disabled?: boolean;
 }
 
 const PLACEMENT: Record<TooltipPlacement, string> = {
@@ -61,12 +66,12 @@ export function tooltipPosition(
  * keyboard focus of the trigger. Pure CSS, no portal, unless `portal` is set; either way the
  * trigger keeps its own semantics.
  */
-export function Tooltip({ content, children, placement = 'top', className, portal = false }: TooltipProps) {
+export function Tooltip({ content, children, placement = 'top', className, portal = false, disabled = false }: TooltipProps) {
   const id = useId();
-  const trigger = isValidElement(children) ? cloneElement(children, { 'aria-describedby': id }) : children;
+  const trigger = isValidElement(children) ? cloneElement(children, { 'aria-describedby': disabled ? undefined : id }) : children;
   if (portal) {
     return (
-      <PortalTooltip id={id} content={content} placement={placement} className={className}>
+      <PortalTooltip id={id} content={content} placement={placement} className={className} disabled={disabled}>
         {trigger}
       </PortalTooltip>
     );
@@ -78,7 +83,8 @@ export function Tooltip({ content, children, placement = 'top', className, porta
         id={id}
         role="tooltip"
         className={cn(
-          'absolute z-30 hidden group-hover/tip:block group-focus-within/tip:block',
+          'absolute z-30 hidden',
+          !disabled && 'group-hover/tip:block group-focus-within/tip:block',
           BUBBLE,
           PLACEMENT[placement],
           className,
@@ -95,10 +101,11 @@ interface PortalTooltipProps {
   content: ReactNode;
   placement: TooltipPlacement;
   className?: string;
+  disabled: boolean;
   children: ReactNode;
 }
 
-function PortalTooltip({ id, content, placement, className, children }: PortalTooltipProps) {
+function PortalTooltip({ id, content, placement, className, disabled, children }: PortalTooltipProps) {
   const anchor = useRef<HTMLSpanElement>(null);
   const bubble = useRef<HTMLSpanElement>(null);
   const [style, setStyle] = useState<CSSProperties | null>(null);
@@ -108,6 +115,7 @@ function PortalTooltip({ id, content, placement, className, children }: PortalTo
   // only keyboard focus does.
   const pressed = useRef(false);
   const show = (why: 'hover' | 'focus') => {
+    if (disabled) return;
     holds.current[why] = true;
     const rect = anchor.current?.getBoundingClientRect();
     if (rect) setStyle(tooltipPosition(rect, placement, window.innerWidth));
@@ -122,6 +130,11 @@ function PortalTooltip({ id, content, placement, className, children }: PortalTo
     holds.current = { hover: false, focus: false };
     hide();
   };
+
+  // Switched off while open: it closes, and does not come back stale when switched on again.
+  useEffect(() => {
+    if (disabled) setStyle(null);
+  }, [disabled]);
 
   // Kept inside the window: a wide bubble near the right (or left) edge slides back in. Measured after
   // every render while open, so content that changes while it shows is measured again. A bubble placed
@@ -183,6 +196,7 @@ function PortalTooltip({ id, content, placement, className, children }: PortalTo
       {children}
       {/* Always mounted so `aria-describedby` resolves; hidden until hover or focus. */}
       {typeof document !== 'undefined' &&
+        !disabled &&
         createPortal(
           <span ref={bubble} id={id} role="tooltip" style={style ?? undefined} className={cn('fixed z-50', BUBBLE, !style && 'hidden', className)}>
             {content}

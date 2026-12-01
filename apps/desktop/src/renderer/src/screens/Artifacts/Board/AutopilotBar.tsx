@@ -91,20 +91,23 @@ export function AutopilotBar({ meta, board }: { meta: ArtifactMeta; board: Kanba
         label={<span className="text-[12.5px] text-ink-2">Autopilot</span>}
         title={why ?? (enabled ? 'Autopilot starts agents for cards you approve into the queue. Click to switch it off.' : 'Start agents for cards you approve into the queue, on their own')}
       />
-      {line &&
-        (tip.length ? (
-          // While Autopilot holds: a tab stop whose tooltip (and accessible description) says why, with its number.
-          <Tooltip content={<TipLines lines={tip} />} placement="bottom-start" portal>
-            <span ref={lineRef} role="status" tabIndex={0} className={`${TIP_TRIGGER} text-[12px] text-ink-3 truncate max-w-[340px] rounded-sm`} data-testid="autopilot-line">
-              {line}
-            </span>
-          </Tooltip>
-        ) : (
-          // Nothing to explain: the title only shows a line cut short in full.
-          <span ref={lineRef} role="status" className="text-[12px] text-ink-3 truncate max-w-[340px]" title={line} data-testid="autopilot-line">
+      {line && (
+        // One element whether or not Autopilot holds, so focus and the live region survive a hold
+        // starting or ending. While it holds, the tooltip (and accessible description) says why, with
+        // its number; otherwise a plain title shows a line cut short in full.
+        <Tooltip content={<TipLines lines={tip} />} disabled={!tip.length} placement="bottom-start" portal>
+          <span
+            ref={lineRef}
+            role="status"
+            tabIndex={0}
+            title={tip.length ? undefined : line}
+            className={`${TIP_TRIGGER} text-[12px] text-ink-3 truncate max-w-[340px] rounded-sm`}
+            data-testid="autopilot-line"
+          >
             {line}
           </span>
-        ))}
+        </Tooltip>
+      )}
       <OnceTip id="board.autopilot-holding" anchorRef={lineRef} when={holding} placement="bottom" title={AUTOPILOT_HOLDING_TIP.title}>
         {AUTOPILOT_HOLDING_TIP.body}
       </OnceTip>

@@ -481,6 +481,13 @@ describe('BoardViewer (ADR 0022)', () => {
     // With the number main measured: "Plan usage 84%, ceiling 80%".
     act(() => useAutopilot.getState().apply({ paused: false, boards: [{ boardId: 'art-b', ...autopilot, holding: 'usage_ceiling', usage: 0.84 }] }));
     expect(tipOf(line())).toContain('Plan usage 84%, ceiling 80%.');
+    // A hold that clears keeps the same element (focus and the live region survive); it loses the tooltip.
+    const held = line();
+    act(() => useAutopilot.getState().apply({ paused: false, boards: [{ boardId: 'art-b', ...autopilot, holding: undefined }] }));
+    expect(line()).toBe(held);
+    expect(line().textContent).toBe('Next: Fix login · starting');
+    expect(line().hasAttribute('aria-describedby')).toBe(false);
+    expect(line().getAttribute('title')).toBe('Next: Fix login · starting');
     act(() => useAutopilot.getState().apply({ paused: false, boards: [{ boardId: 'art-b', enabled: true, holding: 'nothing_eligible', eligible: 0, waiting: 3, unapproved: 3, running: 0, startsToday: 0 }] }));
     expect(line().textContent).toBe('3 cards are not approved by a person');
     expect(within(column(/^Approved/)).queryByText('Next')).toBeNull();
