@@ -345,6 +345,8 @@ function CardTile({ board, card, column, selected, dragging, draggable, pending,
   const waitingFor = blocked ? blockersOf(board, card).map((c) => c.title) : [];
   const linked = card.agents.map((id) => agents[id]).filter((a): a is AgentSummary => !!a);
   const tileRef = useRef<HTMLDivElement>(null);
+  const blockedRef = useRef<HTMLLIElement>(null);
+  const notApprovedRef = useRef<HTMLLIElement>(null);
   return (
     <>
       {/* The first card on screen teaches the rest: open it to hand it to an agent. */}
@@ -410,6 +412,7 @@ function CardTile({ board, card, column, selected, dragging, draggable, pending,
             )}
             {blocked && (
               <li
+                ref={blockedRef}
                 title={`Waiting for ${waitingFor.join(', ')}`}
                 className="h-5 px-1.5 rounded-[4px] border border-bad-line bg-bad-bg text-bad text-[11px] leading-[18px] inline-flex items-center gap-1 max-w-full truncate"
               >
@@ -419,6 +422,7 @@ function CardTile({ board, card, column, selected, dragging, draggable, pending,
             )}
             {notApproved && (
               <li
+                ref={notApprovedRef}
                 title={notApproved === 'changed' ? 'Changed since you approved it: approve it again in the card' : 'Not approved by a person: open the card to approve it'}
                 className="h-5 px-1.5 rounded-[4px] border border-warn-line bg-warn-bg text-warn text-[11px] leading-[18px] max-w-full truncate"
               >
@@ -427,6 +431,13 @@ function CardTile({ board, card, column, selected, dragging, draggable, pending,
             )}
           </ul>
         )}
+        {/* One copy per card; the first card with the chip shows each tip, once. */}
+        <OnceTip id="board.blocked" anchorRef={blockedRef} when={blocked && !dragging} placement="bottom" title="Waiting on other cards">
+          This card waits until every card in Blocked by reaches a done column.
+        </OnceTip>
+        <OnceTip id="board.not-approved" anchorRef={notApprovedRef} when={notApproved === 'none' && !dragging} placement="bottom" title="Waiting for your approval">
+          Something other than you put this card here, an agent or a pull. Read it, then press Approve if it should run.
+        </OnceTip>
         {chips.length > 0 && (
           <ul aria-label="Properties" className="list-none m-0 p-0 flex flex-wrap gap-1">
             {chips.map((c) => (

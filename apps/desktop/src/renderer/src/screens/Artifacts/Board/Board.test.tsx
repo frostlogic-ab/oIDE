@@ -2,8 +2,11 @@
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { AgentSummary, applyBoardOps, ArtifactMeta, cardContentHash, defaultBoard, parseBoard, serializeBoard, type BoardOp, type CommandOutput, type KanbanBoard, type OideBridge } from '@oide/protocol';
+import { AgentSummary, applyBoardOps, ArtifactMeta, cardContentHash, defaultBoard, parseBoard, serializeBoard, Settings, TIP_IDS, type BoardOp, type CommandOutput, type KanbanBoard, type OideBridge, type TipId } from '@oide/protocol';
 import { installFallbackBridge } from '../../../lib/bridge';
+import { settings as fxSettings } from '../../../lib/mock/fixtures';
+import { useSettings } from '../../../stores/settings';
+import { resetTips } from '../../../stores/tips';
 import { useAgents } from '../../../stores/agents';
 import { useAutopilot } from '../../../stores/autopilot';
 import { useRouter } from '../../../stores/router';
@@ -54,6 +57,10 @@ const invoke = vi.fn(async (command: string, input: unknown): Promise<unknown> =
     const { cardId } = input as { cardId: string };
     approvals[cardId] = { at: now, state: 'approved' };
     return { at: now };
+  }
+  if (command === 'settings.update') {
+    const cur = useSettings.getState().settings!;
+    return { ...cur, ui: { ...cur.ui, ...(input as { patch: { ui: Partial<Settings['ui']> } }).patch.ui } };
   }
   throw new Error(`[not_implemented] ${command}`);
 });
@@ -163,6 +170,22 @@ describe('BoardViewer (ADR 0022)', () => {
     expect(params).toMatchObject({ projectId: 'oide', card: { boardId: 'art-b', cardId: board.cards[0]!.id }, context: [{ kind: 'artifact', id: 'art-b', title: 'Product Backlog' }] });
     expect(params.goal).toMatch(/^# Fix login/);
     expect(params.goal).toContain('Users are logged out.');
+  });
+
+  it('a comment oIDE wrote when the card followed its agent is labelled oIDE, shown as plain text, and the user can delete it', async () => {
+    const id = board.cards[0]!.id;
+    board = applyBoardOps(board, [{ op: 'move_card', cardId: id, column: 'In review' }, { op: 'add_comment', cardId: id, text: 'Added <b>login</b> fix' }], { author: 'oide', authorName: 'oIDE' }).board;
+    render(<Harness />);
+    fireEvent.click(screen.getByRole('button', { name: 'Fix login' }));
+    const panel = screen.getByRole('complementary', { name: 'Card' });
+    const comments = within(panel).getByRole('region', { name: 'Comments' });
+    expect(within(comments).getByText('oIDE')).toBeTruthy();
+    // Untrusted text (SEC-26): the markup shows as characters, never as HTML.
+    expect(within(comments).getByText('Added <b>login</b> fix')).toBeTruthy();
+    expect(comments.querySelector('b')).toBeNull();
+    fireEvent.click(within(comments).getByRole('button', { name: 'Delete comment by oIDE' }));
+    await waitFor(() => expect(calls.at(-1)).toEqual([{ op: 'delete_comment', cardId: id, commentId: expect.any(String) }]));
+    expect(board.cards.find((c) => c.id === id)!.comments).toEqual([]);
   });
 
   it('Add acceptance criteria inserts the heading and an empty item once, with the cursor on the item', async () => {
@@ -369,5 +392,96 @@ describe('BoardViewer (ADR 0022)', () => {
     render(<Harness />);
     const sw = await screen.findByRole('switch', { name: /Autopilot/ });
     expect((sw as HTMLButtonElement).disabled).toBe(true);
+  });
+});
+
+describe('Board teaching tips', () => {
+  /** Settings loaded with every tip seen but `id`, so only that one can show. */
+  const only = (id: TipId) => useSettings.setState({ settings: Settings.parse({ ...structuredClone(fxSettings), ui: { ...fxSettings.ui, tipsSeen: TIP_IDS.filter((t) => t !== id) } }) });
+  const tip = (title: string) => screen.findByRole('dialog', { name: title }, { timeout: 3000 });
+  /** No tip appears in a while (well past `TIP_DELAY_MS`). */
+  const noTip = async () => {
+    await act(() => new Promise((r) => setTimeout(r, 900)));
+    expect(screen.queryByRole('button', { name: 'Close tip' })).toBeNull();
+  };
+
+  beforeEach(() => resetTips());
+  afterEach(() => {
+    cleanup();
+    useSettings.setState({ settings: null });
+  });
+
+  it('board.not-approved points at the "Not approved" chip of a queue card an agent or a pull put there', async () => {
+    only('board.not-approved');
+    render(<Harness />);
+    const t = await tip('Waiting for your approval');
+    expect(t.textContent).toContain('press Approve if it should run');
+  });
+
+  it('board.not-approved stays away from a card that changed since approval (its chip reads differently)', async () => {
+    approvals = { [board.cards[0]!.id]: { at: now, state: 'changed' }, [board.cards[1]!.id]: { at: now, state: 'approved' } };
+    only('board.not-approved');
+    render(<Harness />);
+    await waitFor(() => expect(screen.getByText('Changed since approved')).toBeTruthy());
+    await noTip();
+  });
+
+  it('board.blocked points at the "Blocked" chip', async () => {
+    board = applyBoardOps(board, [{ op: 'add_card', title: 'Schema', column: 'Proposed' }], { author: 'user' }).board;
+    const schema = board.cards.find((c) => c.title === 'Schema')!;
+    board = applyBoardOps(board, [{ op: 'update_card', cardId: board.cards[1]!.id, blockedBy: [schema.id] }], { author: 'user' }).board;
+    only('board.blocked');
+    render(<Harness />);
+    const t = await tip('Waiting on other cards');
+    expect(t.textContent).toContain('reaches a done column');
+  });
+
+  it('board.queue-approves points at "Approved by you" in the card panel of a queue card', async () => {
+    approvals = { [board.cards[0]!.id]: { at: now, state: 'approved' } };
+    only('board.queue-approves');
+    render(<Harness />);
+    fireEvent.click(screen.getByRole('button', { name: 'Fix login' }));
+    const t = await tip('Approved by you');
+    expect(t.textContent).toContain('Only a move you make yourself counts');
+  });
+
+  it('board.changed-since-approved points at Approve when the card changed after approval', async () => {
+    approvals = { [board.cards[0]!.id]: { at: now, state: 'changed' } };
+    only('board.changed-since-approved');
+    render(<Harness />);
+    fireEvent.click(screen.getByRole('button', { name: 'Fix login' }));
+    const t = await tip('Changed after you approved it');
+    expect(t.textContent).toContain('approve it again');
+  });
+
+  it('a board without roles shows none of the queue tips', async () => {
+    board = { ...board, roles: undefined };
+    approvals = { [board.cards[0]!.id]: { at: now, state: 'approved' }, [board.cards[1]!.id]: { at: now, state: 'changed' } };
+    useSettings.setState({ settings: Settings.parse({ ...structuredClone(fxSettings), ui: { ...fxSettings.ui, tipsSeen: TIP_IDS.filter((t) => !['board.not-approved', 'board.queue-approves', 'board.changed-since-approved'].includes(t)) } }) });
+    render(<Harness />);
+    fireEvent.click(screen.getByRole('button', { name: 'Fix login' }));
+    await noTip();
+    fireEvent.click(screen.getByRole('button', { name: 'Dark mode' }));
+    await noTip();
+  });
+
+  it('board.roles points at the first role select when Columns opens on a board with roles', async () => {
+    only('board.roles');
+    render(<Harness />);
+    fireEvent.click(screen.getByRole('button', { name: 'Columns and properties' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Columns and properties' });
+    fireEvent.click(within(dialog).getByRole('tab', { name: 'Columns' }));
+    const t = await tip('Column roles');
+    expect(t.textContent).toContain('Approvals, Blocked by and Autopilot use them');
+  });
+
+  it('board.roles stays away from a board whose columns have no role', async () => {
+    board = { ...board, roles: { done: [] } };
+    only('board.roles');
+    render(<Harness />);
+    fireEvent.click(screen.getByRole('button', { name: 'Columns and properties' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Columns and properties' });
+    fireEvent.click(within(dialog).getByRole('tab', { name: 'Columns' }));
+    await noTip();
   });
 });
