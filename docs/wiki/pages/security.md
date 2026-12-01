@@ -287,6 +287,28 @@ never opened or merged on its own.
 - The matcher uses no regex (O(n·m) wildcard walk), so a repo's pattern cannot make it slow.
 - Test: `test/security/human-paths-builtins.test.ts`.
 
+## Board card approvals
+
+[ADR 0037](../../adr/0037-board-approvals-are-local-and-tied-to-the-card.md),
+[kanban-boards](kanban-boards.md#approval-by-a-person). Autopilot acts only on cards a person on this
+machine approved, so nothing an agent, a file or a pull can write may count as approval (SEC-26:
+everything in `board.json` is untrusted text).
+
+- Approvals are kept in oIDE's database (`ui_state`), never in `board.json`; an `approved`-like field
+  in a board file is stripped when parsed and approves nothing, whether it arrives by import, raw save,
+  restore, rescan or an agent-created board.
+- Only main writes one, in the user's path: `artifacts.boardApply` (cards the user moved or added into
+  the queue) and `artifacts.boardApprove` (under the board's lock, in the queue only, refused with
+  `conflict` when the card differs from what the user saw). `board_update` never approves.
+- An approval ends when the card leaves the queue column, whoever moved it, even within one batch;
+  it is tied to a sha256 of the card's title, body and blockers, so an agent's edit voids it
+  ("Changed since you approved it").
+- Only the user sets column roles (which column is the queue): `set_roles` is refused by
+  `applyBoardOps` for any author but `user`, by main's `mcpArtifacts.updateBoard` and by the MCP
+  server; a board an agent creates gets no roles.
+- Tests: `test/security/board-approval.test.ts` (every forgery path),
+  `packages/store/test/board-approvals.test.ts`.
+
 ## Workspace trust
 
 - First open of a repo shows a native dialog in main ("Trust project" / "Not now", default Not now).

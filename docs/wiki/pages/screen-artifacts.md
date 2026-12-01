@@ -235,7 +235,12 @@ Model, operations and agent tools: [kanban-boards.md](kanban-boards.md). Code: `
   reorder; an accent bar shows where the column lands. **Add column** at the end.
 - **Cards**: the column's tint over the card surface, the title as a `<button>` (opens the card), the
   chips of the properties shown on cards (option colours; text, numbers and dates plain), the
-  comment count and up to two linked agents with their status dot. A hover / focus menu: Open, Move
+  comment count and up to two linked agents with their status dot. Above the property chips, a
+  **Status** list: **Blocked** (red, "waiting for <titles>") while one of the card's blockers is
+  outside the done columns, and in the queue column **Not approved** or **Changed since approved**
+  (amber) on cards without a person's valid approval ([kanban-boards](kanban-boards.md#approval-by-a-person));
+  no approval chip shows until the approvals have loaded. Moving a card into the queue here shows it
+  approved at once. A hover / focus menu: Open, Move
   up / down, Move to <column>, Delete card. Cards drag within and between columns (an accent line
   shows the drop point; a drop where it was saves nothing). **Keyboard**: Alt+←/→ move the card to
   the previous / next column (bottom), Alt+↑/↓ within the column; focus follows the card.
@@ -246,7 +251,14 @@ Model, operations and agent tools: [kanban-boards.md](kanban-boards.md). Code: `
 - **Card panel**: the title (saved on blur or Enter; an agent's new title shows unless you are
   typing), **Column** select, one row per property (select: a select with Empty; multi-select:
   toggle chips with `aria-pressed` and "Add an option…"; checkbox; text, number, date and link
-  fields saved on blur / Enter, Esc puts the value back), **Edit properties**, **Agents** (each
+  fields saved on blur / Enter, Esc puts the value back), **Edit properties**, in the queue column an
+  **Approval** row ("Approved by you · <date>" in green, or "Not approved by a person" / "Changed since
+  you approved it" in amber with **Approve**; Approve sends what you see as `seen` and is refused when
+  the card changed meanwhile), **Blocked by** (one row per blocker: its title as a link that opens
+  it, its column chip and "Stop waiting for <title>"; a search box "Add a blocker: search cards by
+  title…" lists the cards it may wait for, never itself, one it waits for already or one that waits
+  for it; "Waits for no other card" when empty; hidden at 20) and a read-only **Blocks** list,
+  **Agents** (each
   linked agent with its status and a link to Focus; one no longer on the Wall can be removed),
   **Start an agent** (Spawn with the ticket, see [kanban-boards.md](kanban-boards.md)),
   **Description** (rendered Markdown with **Edit**: a textarea, Ctrl/Cmd+Enter saves, Esc cancels; a
@@ -260,12 +272,17 @@ Model, operations and agent tools: [kanban-boards.md](kanban-boards.md). Code: `
 - **Columns and properties** (`BoardSettings.tsx`): a dialog with Properties and Columns tabs.
   Properties: name (saved on blur / Enter), type (a select: changing it converts the values that
   fit; when some cards would lose a value it says how many first, with Change type / Cancel), "On cards", move up / down, delete (says how many
-  cards lose a value); select options with colour, name and delete, and "New option". Columns: colour,
-  name, card count, move, delete (with "Move its N cards to"). Add property (name + type) and Add
+  cards lose a value); select options with colour, name and delete, and "New option". Columns: a line
+  explaining the roles, then per column colour, name, **Role of <column>** (No role, Queue, In
+  progress, In review, Done; one column per role except Done, a role given to a column leaves the
+  one that had it; `set_roles`), card count, move, delete (with "Move its N cards to"). Add property (name + type) and Add
   column at the bottom.
 - **Saving**: every change is a board operation sent with `artifacts.boardApply`, applied locally at
   once and replaced by main's answer; calls go in order; a refusal puts the board back with an error
-  toast. An agent's change reloads the board through `artifacts.changed`. History and restore work
+  toast. An agent's change reloads the board through `artifacts.changed`. Approvals load with
+  `artifacts.boardApprovals` on open and on every new version, and again on `artifacts.changed` with
+  `change: 'approval'` (which does not reload the artifact itself); an answer older than a local
+  change is dropped. History and restore work
   as for every artifact.
 
 ## Data flow
