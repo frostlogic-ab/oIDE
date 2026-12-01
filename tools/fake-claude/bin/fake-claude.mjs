@@ -508,6 +508,23 @@ const SCENARIOS = {
     await result(text);
   },
 
+  /**
+   * A reviewer of work with acceptance criteria: counts the numbered criteria its first message lists,
+   * first answers all but the last (refused with the reason), then answers each, the last one unmet
+   * with a note (the verdict is stored as fail).
+   */
+  async 'reviewer-criteria'(userText) {
+    await useTool('mcp__oide__review_diff', {});
+    const block = /<data label="Acceptance criteria">\n([\s\S]*?)\n<\/data>/.exec(String(userText ?? ''))?.[1] ?? '';
+    const n = block.split('\n').filter((l) => /^\d+\. /.test(l)).length;
+    const answers = Array.from({ length: n }, (_, i) => ({ index: i + 1, met: i < n - 1, note: i < n - 1 ? 'Done in the change.' : 'No test covers it.' }));
+    const first = await useTool('mcp__oide__submit_verdict', { verdict: 'pass', summary: 'Meets most of what was asked.', findings: [], criteria: answers.slice(0, -1) });
+    const r = await useTool('mcp__oide__submit_verdict', { verdict: 'pass', summary: 'Meets most of what was asked.', findings: [], criteria: answers });
+    const text = `criteria: ${n} | first: ${first.ok ? 'ok' : 'refused'} (${first.text}) | verdict: ${r.ok ? 'ok' : 'refused'} (${r.text})`;
+    await assistant([{ type: 'text', text }]);
+    await result(text);
+  },
+
   /** A reviewer that never gives a verdict (it is nudged once, then the review ends without one). */
   async 'reviewer-silent'() {
     await useTool('mcp__oide__review_diff', {});

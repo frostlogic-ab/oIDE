@@ -136,6 +136,42 @@ describe('SummaryPanel independent review', () => {
     expect(screen.queryByText('Changed since this review')).toBeNull();
   });
 
+  it('shows "3 of 4 criteria met" with each note, that the card changed, and sends the unmet ones with no comment', async () => {
+    await setup({ canStart: true });
+    const criteria = [
+      { text: 'Reload keeps the session', met: true, note: 'Covered by login.test.ts.' },
+      { text: 'Sign out clears every tab', met: true },
+      { text: 'A test covers the refresh', met: false, note: 'No test for the refresh.' },
+      { text: 'No new dependency', met: true },
+    ];
+    const builder = { ...useAgents.getState().byId['a-webhook']!, reviewVerdict: verdict({ criteria, criteriaChanged: true }) };
+    const sent = vi.fn(async () => {});
+    render(<SummaryPanel agent={builder} comments={[]} onSendFeedback={sent} onJump={() => {}} />);
+    const list = await screen.findByRole('group', { name: '3 of 4 criteria met' });
+    expect(list.textContent).toContain('Met: Reload keeps the session');
+    expect(list.textContent).toContain('Covered by login.test.ts.');
+    expect(list.textContent).toContain('Not met: A test covers the refresh');
+    expect(list.textContent).toContain('No test for the refresh.');
+    expect(screen.getByText("The card's criteria changed since this agent started")).toBeTruthy();
+    const send = screen.getByRole('button', { name: 'Send 1 unmet criterion to agent' }) as HTMLButtonElement;
+    expect(send.disabled).toBe(false);
+    fireEvent.click(send);
+    await waitFor(() => expect(sent).toHaveBeenCalled());
+  });
+
+  it('a verdict without criteria shows as before (no checklist), and sent criteria are not offered again', async () => {
+    await setup({ canStart: true });
+    const builder = { ...useAgents.getState().byId['a-webhook']!, reviewVerdict: verdict() };
+    render(panel(builder));
+    expect(await screen.findByText('Fail')).toBeTruthy();
+    expect(screen.queryByText(/criteria met/)).toBeNull();
+    cleanup();
+    const sentAlready = { ...builder, reviewVerdict: verdict({ criteria: [{ text: 'x', met: false }], criteriaSent: true }) };
+    render(panel(sentAlready));
+    expect(await screen.findByRole('group', { name: '0 of 1 criterion met' })).toBeTruthy();
+    expect((screen.getByRole('button', { name: 'Send feedback to agent' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
   it('counts reviewer comments with the pending ones to send', async () => {
     await setup({ canStart: true });
     const agent = useAgents.getState().byId['a-webhook']!;

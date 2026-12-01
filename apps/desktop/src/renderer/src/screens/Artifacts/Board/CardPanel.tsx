@@ -12,6 +12,7 @@ import { isImeComposing } from '../../../lib/ime';
 import { useRouter } from '../../../stores/router';
 import { MarkdownView } from '../Preview';
 import { relativeTime } from '../model';
+import { CriteriaChecklist } from '../../Review/CriteriaChecklist';
 import { chipStyle, goalForCard, withAcceptanceCriteria } from './boardModel';
 
 export interface CardPanelProps {
@@ -95,7 +96,7 @@ export function CardPanel({ meta, board, card, agents, apply, announce, onClose,
             {[...card.agents].reverse().map((id) => {
               const a = agents[id];
               return (
-                <li key={id} className="flex items-center gap-2 min-w-0 text-[12.5px]">
+                <li key={id} className="flex flex-wrap items-center gap-2 min-w-0 text-[12.5px]">
                   {a ? (
                     <>
                       <StatusDot status={a.status} />
@@ -110,6 +111,12 @@ export function CardPanel({ meta, board, card, agents, apply, announce, onClose,
                         {a.title}
                       </a>
                       <span className="text-ink-3 shrink-0">{agentStatusMeta(a.status).label}</span>
+                      {a.reviewVerdict?.criteria?.length ? (
+                        // The reviewer's answer for each acceptance criterion of the card.
+                        <div className="basis-full pl-4 pt-1">
+                          <CriteriaChecklist criteria={a.reviewVerdict.criteria} changed={a.reviewVerdict.criteriaChanged} compact />
+                        </div>
+                      ) : null}
                     </>
                   ) : (
                     <>

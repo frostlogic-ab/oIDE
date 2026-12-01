@@ -476,7 +476,7 @@ export const ReviewCriterionAnswer = z.object({
   index: z.number().int().min(1).max(ACCEPTANCE_CRITERIA_LIMITS.items),
   met: z.boolean(),
   /** Longer notes are cut to REVIEW_LIMITS.criterionNote. */
-  note: z.string().trim().max(100_000).optional().transform((n) => (n ? (n.length > REVIEW_LIMITS.criterionNote ? `${n.slice(0, REVIEW_LIMITS.criterionNote - 1)}…` : n) : undefined)),
+  note: z.string().trim().max(100_000).transform((n) => (n.length > REVIEW_LIMITS.criterionNote ? `${n.slice(0, REVIEW_LIMITS.criterionNote - 1)}…` : n)).optional(),
 });
 export type ReviewCriterionAnswer = z.infer<typeof ReviewCriterionAnswer>;
 

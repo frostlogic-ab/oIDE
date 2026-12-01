@@ -927,7 +927,7 @@ export class Supervisor {
         : msg.kind === 'command'
           ? msg.command
           : msg.kind === 'review-feedback'
-            ? `Review feedback (${msg.comments.length} comments)`
+            ? `Review feedback (${msg.criteria?.length ? `${msg.criteria.length} unmet ${msg.criteria.length === 1 ? 'criterion' : 'criteria'}, ` : ''}${msg.comments.length} comments)`
             : msg.kind === 'plan-feedback'
               ? planFeedbackText(msg)
               : msg.kind === 'merge-conflicts'
