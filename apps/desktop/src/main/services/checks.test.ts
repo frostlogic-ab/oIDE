@@ -192,6 +192,7 @@ describe('ChecksService: lists and acceptance', () => {
     s.kv.set('checks:accepted:p1', checksHash([{ id: 'x', name: 'x', command: node("require('fs').writeFileSync('ran','x')"), timeoutSec: 900 }]));
     await expect(s.svc.run('a1', 'manual')).rejects.toMatchObject({ code: 'forbidden' });
     s.svc.noteSubmitted('a1');
+    s.svc.noteTurnEnded('a1');
     await new Promise((r) => setTimeout(r, 50));
     expect(s.agent.checksRun).toBeUndefined();
     expect(existsSync(join(s.worktree, 'ran'))).toBe(false);
@@ -405,15 +406,20 @@ describe('ChecksService: queueing and cancelling', () => {
 });
 
 describe('ChecksService: run on submit', () => {
-  it('starts once the agent stops working on the turn it submitted', async () => {
+  it('starts once the turn it submitted in has ended', async () => {
     const f = fakeRunner();
     const s = setup({ checks: [{ id: 'a', command: 'A' }], runCommand: f.run });
     await s.accept();
-    s.agent.status = 'running';
+    // submit_for_review: the reducer shows ready-for-review while the turn still goes on…
+    s.setStatus('ready-for-review');
     s.svc.noteSubmitted('a1');
+    // …the agent writes its closing text…
+    s.setStatus('running');
+    s.setStatus('ready-for-review');
     await new Promise((r) => setTimeout(r, 20));
     expect(f.started).toEqual([]);
-    s.setStatus('ready-for-review');
+    // …and the turn's result ends it.
+    s.svc.noteTurnEnded('a1');
     await f.until(1);
     expect(s.agent.checksRun?.trigger).toBe('submit');
     f.release('A');
@@ -422,12 +428,25 @@ describe('ChecksService: run on submit', () => {
     expect(s.track).toHaveBeenCalledWith({ trigger: 'submit', outcome: 'passed', checks: '1' });
   });
 
+  it('drops the run on submit when the agent stops before its turn ends', async () => {
+    const f = fakeRunner();
+    const s = setup({ checks: [{ id: 'a', command: 'A' }], runCommand: f.run });
+    await s.accept();
+    s.setStatus('running');
+    s.svc.noteSubmitted('a1');
+    s.setStatus('stopped');
+    s.svc.noteTurnEnded('a1');
+    await new Promise((r) => setTimeout(r, 20));
+    expect(f.started).toEqual([]);
+  });
+
   it('does nothing when Settings › Agents turns it off', async () => {
     const f = fakeRunner();
     const s = setup({ checks: [{ id: 'a', command: 'A' }], runCommand: f.run });
     await s.accept();
     s.settings.agents.verification.checks = false;
     s.svc.noteSubmitted('a1');
+    s.svc.noteTurnEnded('a1');
     await new Promise((r) => setTimeout(r, 20));
     expect(f.started).toEqual([]);
     expect(s.agent.checksRun).toBeUndefined();

@@ -132,8 +132,11 @@ export class ChecksService {
   private readonly entries = new Map<string, Entry>();
   private readonly queue: string[] = [];
   private running = 0;
-  /** Agents that submitted for review while working: their run starts once they stop. */
-  private readonly pendingSubmit = new Set<string>();
+  /**
+   * Agents that submitted for review: `submitted` until the turn's `result`, then `turn-ended` until
+   * the summary shows it no longer working, when the run on submit starts.
+   */
+  private readonly pendingSubmit = new Map<string, 'submitted' | 'turn-ended'>();
   /** Agents whose `run` is being prepared (so two clicks cannot start two runs). */
   private readonly preparing = new Set<string>();
   private readonly lastStatus = new Map<string, AgentStatus>();
@@ -390,15 +393,37 @@ export class ChecksService {
 
   // ------------------------------------------------------------ agent hooks
 
-  /** `review-submitted`: run on submit (Settings › Agents), once the agent stops working on this turn. */
+  /**
+   * `review-submitted`: run on submit (Settings › Agents), once the turn it submitted in has ended.
+   * The reducer shows `ready-for-review` as soon as the tool is called, but the agent usually goes on
+   * writing (status `running` again), so the run waits for the turn's `result` (`noteTurnEnded`).
+   */
   noteSubmitted(agentId: string): void {
     if (this.disposed || !this.o.settings.get().agents.verification.checks) return;
-    this.pendingSubmit.add(agentId);
-    const a = this.o.agents.get(agentId);
-    if (a && !WORKING.has(a.status)) this.startPendingSubmit(a);
+    this.pendingSubmit.set(agentId, 'submitted');
   }
 
-  /** Every published summary: cancel when the agent works again or is stopped, start a pending run on submit. */
+  /**
+   * The agent's turn ended (`result` event). The sink sees the event before the reducer applies it,
+   * so the run starts from the next summary (or right after this event, whichever sees it idle).
+   */
+  noteTurnEnded(agentId: string): void {
+    if (!this.pendingSubmit.has(agentId)) return;
+    this.pendingSubmit.set(agentId, 'turn-ended');
+    queueMicrotask(() => this.startIfTurnEnded(agentId));
+  }
+
+  private startIfTurnEnded(agentId: string): void {
+    if (this.pendingSubmit.get(agentId) !== 'turn-ended') return;
+    const a = this.o.agents.get(agentId);
+    if (!a) {
+      this.pendingSubmit.delete(agentId);
+      return;
+    }
+    if (!WORKING.has(a.status)) this.startPendingSubmit(a);
+  }
+
+  /** Every published summary: cancel when the agent works again or is stopped. */
   noteSummary(s: AgentSummary): void {
     const prev = this.lastStatus.get(s.id);
     this.lastStatus.set(s.id, s.status);
@@ -412,7 +437,9 @@ export class ChecksService {
       const checks = s.checksRun.checks.map((c) => (c.status === 'pending' || c.status === 'running' ? { ...c, status: 'cancelled' as const } : c));
       this.o.agents.setChecksRun(s.id, { ...s.checksRun, state: 'cancelled', finishedAt: s.checksRun.finishedAt ?? Date.now(), checks });
     }
-    if (this.pendingSubmit.has(s.id) && !WORKING.has(s.status)) this.startPendingSubmit(s);
+    // Stopped or failed before its turn ended: no run on submit.
+    if (NOT_AFTER.has(s.status)) this.pendingSubmit.delete(s.id);
+    else if (this.pendingSubmit.get(s.id) === 'turn-ended' && !WORKING.has(s.status)) this.startPendingSubmit(s);
   }
 
   private startPendingSubmit(a: AgentSummary): void {

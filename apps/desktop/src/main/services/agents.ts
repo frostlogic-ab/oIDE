@@ -427,7 +427,7 @@ export class AgentsService {
         // A PR fix oIDE sent (conflicts, failing CI) is pushed to the PR once the agent stops working.
         this.git?.notePrFixSubmitted(e.agentId);
         this.git?.scheduleDiff(e.agentId);
-        // Settings › Agents › Run the project's checks when an agent submits: once it stops working.
+        // Settings › Agents › Run the project's checks when an agent submits: once the turn ends.
         this.checks?.noteSubmitted(e.agentId);
         break;
       case 'tool-result':
@@ -437,6 +437,8 @@ export class AgentsService {
         // A turn that went through: the Antigravity quota is back.
         if (agy && !e.isError) o.agy?.noteRateLimit(undefined);
         this.git?.scheduleDiff(e.agentId);
+        // A submit during this turn: its checks run now that the turn has ended.
+        this.checks?.noteTurnEnded(e.agentId);
         break;
       case 'title-changed': {
         // The supervisor updated the spec (new title, no autoTitle) before emitting: store it so a
