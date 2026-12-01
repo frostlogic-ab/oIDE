@@ -613,7 +613,7 @@ export const AgentPrInfo = z.object({
   baseBranch: z.string().min(1).max(255).optional(),
   /** When oIDE last saw this state. */
   checkedAt: z.number().optional(),
-  /** `oide`: oIDE opened it on its own once the work was Verified (Settings › Agents › landing, ADR 0037). */
+  /** `oide`: oIDE opened it on its own once the work was Verified (Settings › Agents › landing, ADR 0038). */
   openedBy: z.literal('oide').optional(),
 });
 export type AgentPrInfo = z.infer<typeof AgentPrInfo>;

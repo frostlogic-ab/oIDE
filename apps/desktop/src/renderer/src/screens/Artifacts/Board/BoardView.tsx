@@ -5,11 +5,11 @@
  * (`apply`), the same ones agents send with board_update.
  */
 import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type KeyboardEvent } from 'react';
-import { BOARD_COLORS, type AgentSummary, type BoardCard, type BoardColumn, type BoardOp, type BoardOpResult, type KanbanBoard } from '@oide/protocol';
+import { BOARD_COLORS, blockersOf, isBlocked, resolveRoles, type AgentSummary, type BoardCard, type BoardColumn, type BoardOp, type BoardOpResult, type KanbanBoard } from '@oide/protocol';
 import { Button, Dialog, Icon, Menu, Select, StatusDot, cn, type MenuItem } from '@oide/ui';
 import { plural } from '../../../lib/format';
 import { isImeComposing } from '../../../lib/ime';
-import { cardChips, cardStyle, chipStyle, COLOR_LABEL, dropIndex, laneStyle } from './boardModel';
+import { cardChips, cardStyle, chipStyle, COLOR_LABEL, dropIndex, laneStyle, type CardApproval } from './boardModel';
 import { OnceTip } from '../../../components/OnceTip';
 
 const CARD_TYPE = 'application/x-oide-board-card';
@@ -24,6 +24,8 @@ export interface BoardViewProps {
   pendingIds: ReadonlySet<string>;
   selectedCardId: string | null;
   agents: Record<string, AgentSummary | undefined>;
+  /** A person's approvals of queue cards (ADR 0037); null while loading (no chips then). */
+  approvals?: Record<string, CardApproval> | null;
   onOpenCard: (id: string) => void;
   apply: (ops: BoardOp[]) => Promise<BoardOpResult[] | null>;
   /** Says something to screen readers (a card moved). */
@@ -32,7 +34,8 @@ export interface BoardViewProps {
 
 type Drag = { kind: 'card'; id: string } | { kind: 'column'; id: string } | null;
 
-export function BoardView({ board, cards, searching, pendingIds, selectedCardId, agents, onOpenCard, apply, announce }: BoardViewProps) {
+export function BoardView({ board, cards, searching, pendingIds, selectedCardId, agents, approvals = null, onOpenCard, apply, announce }: BoardViewProps) {
+  const queue = resolveRoles(board).queue;
   const [drag, setDrag] = useState<Drag>(null);
   /** Where a dragged card would land: column and index among the other cards. */
   const [target, setTarget] = useState<{ column: string; index: number } | null>(null);
@@ -181,6 +184,7 @@ export function BoardView({ board, cards, searching, pendingIds, selectedCardId,
                       draggable={!searching && !pendingIds.has(card.id)}
                       pending={pendingIds.has(card.id)}
                       agents={agents}
+                      notApproved={!!approvals && col.id === queue && approvals[card.id]?.state !== 'approved' ? (approvals[card.id]?.state === 'changed' ? 'changed' : 'none') : null}
                       onOpen={() => onOpenCard(card.id)}
                       onKeyDown={(e) => onCardKey(e, card)}
                       onDragStart={(e) => {
@@ -321,6 +325,8 @@ interface CardTileProps {
   /** Being saved: shown, but opened and moved only once main has answered. */
   pending: boolean;
   agents: Record<string, AgentSummary | undefined>;
+  /** In the queue without a person's valid approval: never approved (`none`) or changed since. */
+  notApproved: 'none' | 'changed' | null;
   menu: MenuItem[];
   onOpen: () => void;
   onKeyDown: (e: KeyboardEvent) => void;
@@ -328,8 +334,10 @@ interface CardTileProps {
   onDragEnd: () => void;
 }
 
-function CardTile({ board, card, column, selected, dragging, draggable, pending, agents, menu, onOpen, onKeyDown, onDragStart, onDragEnd }: CardTileProps) {
+function CardTile({ board, card, column, selected, dragging, draggable, pending, agents, notApproved, menu, onOpen, onKeyDown, onDragStart, onDragEnd }: CardTileProps) {
   const chips = cardChips(board, card);
+  const blocked = isBlocked(board, card);
+  const waitingFor = blocked ? blockersOf(board, card).map((c) => c.title) : [];
   const linked = card.agents.map((id) => agents[id]).filter((a): a is AgentSummary => !!a);
   const tileRef = useRef<HTMLDivElement>(null);
   return (
@@ -385,6 +393,27 @@ function CardTile({ board, card, column, selected, dragging, draggable, pending,
             />
           </span>}
         </div>
+        {(blocked || notApproved) && (
+          <ul aria-label="Status" className="list-none m-0 p-0 flex flex-wrap gap-1">
+            {blocked && (
+              <li
+                title={`Waiting for ${waitingFor.join(', ')}`}
+                className="h-5 px-1.5 rounded-[4px] border border-bad-line bg-bad-bg text-bad text-[11px] leading-[18px] inline-flex items-center gap-1 max-w-full truncate"
+              >
+                <Icon name="alert-circle" size={11} />
+                Blocked<span className="sr-only">: waiting for {waitingFor.join(', ')}</span>
+              </li>
+            )}
+            {notApproved && (
+              <li
+                title={notApproved === 'changed' ? 'Changed since you approved it: approve it again in the card' : 'Not approved by a person: open the card to approve it'}
+                className="h-5 px-1.5 rounded-[4px] border border-warn-line bg-warn-bg text-warn text-[11px] leading-[18px] max-w-full truncate"
+              >
+                {notApproved === 'changed' ? 'Changed since approved' : 'Not approved'}
+              </li>
+            )}
+          </ul>
+        )}
         {chips.length > 0 && (
           <ul aria-label="Properties" className="list-none m-0 p-0 flex flex-wrap gap-1">
             {chips.map((c) => (

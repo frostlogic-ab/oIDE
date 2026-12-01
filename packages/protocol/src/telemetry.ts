@@ -853,9 +853,15 @@ export const TELEMETRY_EVENTS = {
       'Do people and agents work kanban boards together: who changes a board (the user or an agent), what they change (cards, comments, columns, properties, agents started from a card) and how many changes go at once?',
     props: z.object({
       by: z.enum(['user', 'agent']),
-      area: z.enum(['cards', 'comments', 'columns', 'properties', 'agent_link', 'mixed']),
+      area: z.enum(['cards', 'comments', 'columns', 'properties', 'agent_link', 'roles', 'blockers', 'mixed']),
       ops: CountBucket,
     }),
+  }),
+  board_card_approved: def({
+    from: 'main',
+    question:
+      'Do people approve kanban cards for agents to pick up (ADR 0037), by moving them into the queue column or with the Approve button (after a change, or on a card already there), and how many at once?',
+    props: z.object({ via: z.enum(['move', 'button']), cards: CountBucket }),
   }),
   artifact_agent_started: def({
     from: 'main',

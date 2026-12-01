@@ -178,7 +178,7 @@ export function connectNotifications(onScreen: (agentId: string) => boolean = ()
       ...(agentId ? { agentId } : {}),
       ...(kind ? { kind } : {}),
       ...(requestId ? { requestId } : {}),
-      // A pull request page (landing, ADR 0037): View opens it in the system browser.
+      // A pull request page (landing, ADR 0038): View opens it in the system browser.
       ...(url ? { action: { label: 'View', run: () => void oide.invoke('shell.openExternal', { url }).catch(() => undefined) } } : {}),
       ...(kind && agentId ? { key: `${kind}:${agentId}` } : {}),
     });

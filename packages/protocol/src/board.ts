@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { sha256Hex } from './sha256.js';
 
 /**
  * Kanban boards (artifact kind `board`, ADR 0022). A board is one JSON file (`board.json`) in an
@@ -28,6 +29,8 @@ export const BOARD_LIMITS = {
   comments: 200,
   comment: 5000,
   agents: 20,
+  /** Cards one card waits for (`blockedBy`). */
+  blockedBy: 20,
   ops: 200,
 } as const;
 
@@ -96,8 +99,30 @@ export const BoardCard = z.object({
   updatedAt: z.number(),
   /** `user` or `agent:<agent id>`. */
   createdBy: z.string().max(200).optional(),
+  /**
+   * Cards this card waits for (ids on this board). The card is blocked while one of them is outside
+   * the done columns (`isBlocked`). Missing means none (boards from older builds have no field).
+   */
+  blockedBy: z.array(BoardId).max(BOARD_LIMITS.blockedBy).optional(),
 });
 export type BoardCard = z.infer<typeof BoardCard>;
+
+/**
+ * What some columns mean (column ids). `queue`: the cards a person approved for work (Autopilot takes
+ * them from there); `inProgress` and `inReview`: where cards go while an agent works and when it
+ * submits; `done`: the columns that close a card (a blocker in one no longer blocks). Only the user
+ * sets roles (`set_roles`). A board without `roles` has no queue.
+ */
+export const BoardRoles = z.object({
+  queue: BoardId.optional(),
+  inProgress: BoardId.optional(),
+  inReview: BoardId.optional(),
+  done: z.array(BoardId).max(BOARD_LIMITS.columns).optional(),
+});
+export type BoardRoles = z.infer<typeof BoardRoles>;
+export const BOARD_SINGLE_ROLES = ['queue', 'inProgress', 'inReview'] as const;
+export type BoardSingleRole = (typeof BOARD_SINGLE_ROLES)[number];
+export type BoardRole = BoardSingleRole | 'done';
 
 export const KanbanBoard = z.object({
   type: z.literal(BOARD_FORMAT),
@@ -106,6 +131,8 @@ export const KanbanBoard = z.object({
   properties: z.array(BoardProperty).max(BOARD_LIMITS.properties),
   /** Cards in display order: a column shows its cards in this order. */
   cards: z.array(BoardCard).max(BOARD_LIMITS.cards),
+  /** What some columns mean (missing on boards from older builds: no queue, see `resolveRoles`). */
+  roles: BoardRoles.optional(),
 });
 export type KanbanBoard = z.infer<typeof KanbanBoard>;
 
@@ -123,6 +150,8 @@ export const BoardValueInput = z.union([z.string().max(BOARD_LIMITS.text), z.num
 export type BoardValueInput = z.infer<typeof BoardValueInput>;
 const PropsInput = z.record(z.string().max(BOARD_LIMITS.name + 64), BoardValueInput);
 const OptionInput = z.object({ name: Name, color: BoardColor.optional() });
+/** A column for a role: its id or name; null clears the role. */
+const RoleRef = ColumnRef.nullable();
 const Index = z.number().int().nonnegative().max(100_000);
 
 export const BoardOp = z.discriminatedUnion('op', [
@@ -143,6 +172,8 @@ export const BoardOp = z.discriminatedUnion('op', [
     body: z.string().max(BOARD_LIMITS.body).optional(),
     /** Only the properties named change; null clears one. */
     props: PropsInput.optional(),
+    /** The whole list of cards this one waits for (card ids; [] clears it). */
+    blockedBy: z.array(BoardId).max(BOARD_LIMITS.blockedBy).optional(),
   }),
   z.object({ op: z.literal('move_card'), cardId: BoardId, column: ColumnRef, index: Index.optional() }),
   z.object({ op: z.literal('delete_card'), cardId: BoardId }),
@@ -172,6 +203,14 @@ export const BoardOp = z.discriminatedUnion('op', [
   z.object({ op: z.literal('update_option'), property: PropertyRef, option: z.string().min(1).max(BOARD_LIMITS.name + 64), name: Name.optional(), color: BoardColor.optional() }),
   /** Removes the option and clears it on every card. */
   z.object({ op: z.literal('delete_option'), property: PropertyRef, option: z.string().min(1).max(BOARD_LIMITS.name + 64) }),
+  /** Column roles (only the user: main refuses it from agents). Roles left out stay; null clears one. */
+  z.object({
+    op: z.literal('set_roles'),
+    queue: RoleRef.optional(),
+    inProgress: RoleRef.optional(),
+    inReview: RoleRef.optional(),
+    done: z.array(ColumnRef).max(BOARD_LIMITS.columns).nullable().optional(),
+  }),
 ]);
 export type BoardOp = z.infer<typeof BoardOp>;
 export const BoardOps = z.array(BoardOp).min(1).max(BOARD_LIMITS.ops);
@@ -192,6 +231,16 @@ export class BoardOpError extends Error {
     super(message);
     this.name = 'BoardOpError';
   }
+}
+
+/**
+ * A card that changed column during a batch, in order (`from` null when the batch added it). Main uses
+ * these to drop a person's approval when a card leaves the queue, even if it comes back in the same batch.
+ */
+export interface BoardCardMove {
+  cardId: string;
+  from: string | null;
+  to: string;
 }
 
 export interface BoardOpContext {
@@ -371,11 +420,12 @@ function convertProperty(b: KanbanBoard, p: BoardProperty, to: BoardPropertyType
  * apply throws `BoardOpError` (with a message the user or agent can act on) and nothing changes.
  * The result is checked with `checkBoard`.
  */
-export function applyBoardOps(board: KanbanBoard, ops: readonly BoardOp[], ctx: BoardOpContext): { board: KanbanBoard; results: BoardOpResult[] } {
+export function applyBoardOps(board: KanbanBoard, ops: readonly BoardOp[], ctx: BoardOpContext): { board: KanbanBoard; results: BoardOpResult[]; moves: BoardCardMove[] } {
   const b = structuredClone(board);
   const now = ctx.now ?? Date.now;
   const newId = ctx.newId ?? boardId;
   const results: BoardOpResult[] = [];
+  const moves: BoardCardMove[] = [];
   for (const op of ops) {
     const ts = now();
     switch (op.op) {
@@ -386,6 +436,7 @@ export function applyBoardOps(board: KanbanBoard, ops: readonly BoardOp[], ctx: 
         if (op.props) setProps(b, card, op.props, newId);
         b.cards.push(card);
         place(b, card, op.index);
+        moves.push({ cardId: card.id, from: null, to: column.id });
         results.push({ op: op.op, cardId: card.id, columnId: column.id });
         break;
       }
@@ -394,6 +445,7 @@ export function applyBoardOps(board: KanbanBoard, ops: readonly BoardOp[], ctx: 
         if (op.title !== undefined) card.title = op.title;
         if (op.body !== undefined) card.body = op.body;
         if (op.props) setProps(b, card, op.props, newId);
+        if (op.blockedBy !== undefined) setBlockedBy(b, card, op.blockedBy);
         card.updatedAt = ts;
         results.push({ op: op.op, cardId: card.id });
         break;
@@ -401,7 +453,10 @@ export function applyBoardOps(board: KanbanBoard, ops: readonly BoardOp[], ctx: 
       case 'move_card': {
         const card = findCard(b, op.cardId);
         const column = findColumn(b, op.column);
-        if (card.column !== column.id) card.updatedAt = ts;
+        if (card.column !== column.id) {
+          card.updatedAt = ts;
+          moves.push({ cardId: card.id, from: card.column, to: column.id });
+        }
         card.column = column.id;
         place(b, card, op.index);
         results.push({ op: op.op, cardId: card.id, columnId: column.id });
@@ -410,6 +465,14 @@ export function applyBoardOps(board: KanbanBoard, ops: readonly BoardOp[], ctx: 
       case 'delete_card': {
         const card = findCard(b, op.cardId);
         b.cards = b.cards.filter((c) => c !== card);
+        // Nothing waits for a card that is gone.
+        for (const c of b.cards) {
+          if (c.blockedBy?.includes(card.id)) {
+            const left = c.blockedBy.filter((x) => x !== card.id);
+            if (left.length) c.blockedBy = left;
+            else delete c.blockedBy;
+          }
+        }
         results.push({ op: op.op, cardId: card.id });
         break;
       }
@@ -476,11 +539,17 @@ export function applyBoardOps(board: KanbanBoard, ops: readonly BoardOp[], ctx: 
           const to = findColumn(b, op.moveCardsTo);
           if (to.id === column.id) throw new BoardOpError('Move the cards to another column.');
           for (const c of cards) {
+            moves.push({ cardId: c.id, from: c.column, to: to.id });
             c.column = to.id;
             place(b, c, undefined);
           }
         }
         b.columns = b.columns.filter((c) => c !== column);
+        // A column that is gone has no role.
+        if (b.roles) {
+          for (const r of BOARD_SINGLE_ROLES) if (b.roles[r] === column.id) delete b.roles[r];
+          if (b.roles.done?.includes(column.id)) b.roles.done = b.roles.done.filter((x) => x !== column.id);
+        }
         results.push({ op: op.op, columnId: column.id });
         break;
       }
@@ -559,10 +628,40 @@ export function applyBoardOps(board: KanbanBoard, ops: readonly BoardOp[], ctx: 
         results.push({ op: op.op, propertyId: p.id, optionId: o.id });
         break;
       }
+      case 'set_roles': {
+        // Roles say which column is the queue a person approves cards into: only the user sets them
+        // (main refuses the op from agents too; this covers every other caller).
+        if (ctx.author !== 'user') throw new BoardOpError('Only the user sets column roles (in Board settings > Columns).');
+        const roles: BoardRoles = { ...(b.roles ?? {}) };
+        for (const r of BOARD_SINGLE_ROLES) {
+          const ref = op[r];
+          if (ref === undefined) continue;
+          if (ref === null) delete roles[r];
+          else roles[r] = findColumn(b, ref).id;
+        }
+        if (op.done !== undefined) {
+          if (op.done === null) delete roles.done;
+          else roles.done = [...new Set(op.done.map((ref) => findColumn(b, ref).id))];
+        }
+        b.roles = roles;
+        results.push({ op: op.op });
+        break;
+      }
     }
   }
   checkBoard(b);
-  return { board: b, results };
+  return { board: b, results, moves };
+}
+
+/** Set a card's whole `blockedBy` list (ids checked here; loops are refused by `checkBoard`). */
+function setBlockedBy(b: KanbanBoard, card: BoardCard, ids: readonly string[]): void {
+  const list = [...new Set(ids)];
+  for (const id of list) {
+    if (id === card.id) throw new BoardOpError(`A card cannot be blocked by itself ("${card.title}", ${card.id}).`);
+    if (!b.cards.some((c) => c.id === id)) throw new BoardOpError(`No card with id ${id} to block "${card.title}". Read the board again for the card ids.`);
+  }
+  if (list.length) card.blockedBy = list;
+  else delete card.blockedBy;
 }
 
 /* ---------------------------------------------------------------- parse, check, serialise */
@@ -597,8 +696,30 @@ export function checkBoard(b: KanbanBoard): void {
     names(p.options ?? [], `options of ${p.name}`);
   }
   const columns = new Set(b.columns.map((c) => c.id));
+  if (b.roles) {
+    const label: Record<BoardRole, string> = { queue: 'queue', inProgress: 'in progress', inReview: 'in review', done: 'done' };
+    const owner = new Map<string, BoardRole>();
+    const claim = (id: string, role: BoardRole) => {
+      if (!columns.has(id)) throw new BoardOpError(`The ${label[role]} role names an unknown column ${id}.`);
+      const had = owner.get(id);
+      if (had && had !== role) throw new BoardOpError(`A column has one role: ${b.columns.find((c) => c.id === id)?.name ?? id} is already the ${label[had]} column.`);
+      owner.set(id, role);
+    };
+    for (const r of BOARD_SINGLE_ROLES) {
+      const id = b.roles[r];
+      if (id !== undefined) claim(id, r);
+    }
+    for (const id of b.roles.done ?? []) claim(id, 'done');
+  }
+  const cardIds = new Set(b.cards.map((c) => c.id));
   for (const card of b.cards) {
     unique(card.id, 'card');
+    const blockers = card.blockedBy ?? [];
+    for (const id of blockers) {
+      if (id === card.id) throw new BoardOpError(`Card ${card.id} cannot be blocked by itself.`);
+      if (!cardIds.has(id)) throw new BoardOpError(`Card ${card.id} is blocked by an unknown card ${id}.`);
+    }
+    if (new Set(blockers).size !== blockers.length) throw new BoardOpError(`Card ${card.id} names the same blocker twice.`);
     if (!columns.has(card.column)) throw new BoardOpError(`Card ${card.id} is in an unknown column ${card.column}.`);
     for (const m of card.comments) unique(m.id, 'comment');
     for (const [pid, v] of Object.entries(card.props)) {
@@ -620,6 +741,102 @@ export function checkBoard(b: KanbanBoard): void {
       if (!ok) throw new BoardOpError(`Card ${card.id} has a value for ${p.name} that is not a valid ${p.type.replace('_', '-')} value.`);
     }
   }
+  const cycle = blockerCycle(b);
+  if (cycle) {
+    const title = (id: string) => `"${b.cards.find((c) => c.id === id)?.title ?? id}" (${id})`;
+    throw new BoardOpError(`Blocked by would make a loop: ${cycle.map(title).join(' waits for ')}. Remove one of these blockers.`);
+  }
+}
+
+/** A loop in `blockedBy` (the card ids around it, the first one repeated at the end), or null. */
+function blockerCycle(b: KanbanBoard): string[] | null {
+  const edges = new Map(b.cards.map((c) => [c.id, c.blockedBy ?? []] as const));
+  const state = new Map<string, 1 | 2>(); // 1: on the current path, 2: finished
+  const path: string[] = [];
+  const visit = (id: string): string[] | null => {
+    state.set(id, 1);
+    path.push(id);
+    for (const next of edges.get(id) ?? []) {
+      const s = state.get(next);
+      if (s === 1) return [...path.slice(path.indexOf(next)), next];
+      if (s === undefined) {
+        const found = visit(next);
+        if (found) return found;
+      }
+    }
+    path.pop();
+    state.set(id, 2);
+    return null;
+  };
+  for (const id of edges.keys()) {
+    if (state.has(id)) continue;
+    const found = visit(id);
+    if (found) return found;
+  }
+  return null;
+}
+
+/* ---------------------------------------------------------------- roles and blockers */
+
+/** The column names `goalForCard` used before boards had roles (still the fallback). */
+export const IN_PROGRESS_NAME = /progress|doing|working|started/i;
+export const IN_REVIEW_NAME = /review|qa|testing/i;
+const DONE_NAME = /shipped|done|complete|closed|won.?t do|cancel/i;
+
+/** A board's roles as column ids, after the fallbacks. */
+export interface ResolvedBoardRoles {
+  /** Only from `roles`: a board without one has no queue. */
+  queue?: string;
+  inProgress?: string;
+  inReview?: string;
+  done: string[];
+}
+
+/**
+ * The roles in effect. The queue comes only from `roles`. In progress and in review fall back to the
+ * first column whose name looks like one (`IN_PROGRESS_NAME`, `IN_REVIEW_NAME`). Without `roles.done`
+ * (older boards, or roles set without Done), columns named like Shipped, Done or Won't do are done,
+ * so blockers still clear; `done: []` means no column is done.
+ */
+export function resolveRoles(b: KanbanBoard): ResolvedBoardRoles {
+  const r = b.roles;
+  const known = (id: string | undefined) => (id && b.columns.some((c) => c.id === id) ? id : undefined);
+  const byName = (re: RegExp) => b.columns.find((c) => re.test(c.name))?.id;
+  const queue = known(r?.queue);
+  const inProgress = known(r?.inProgress) ?? byName(IN_PROGRESS_NAME);
+  const inReview = known(r?.inReview) ?? byName(IN_REVIEW_NAME);
+  const done = r?.done !== undefined ? r.done.filter((id) => known(id)) : b.columns.filter((c) => DONE_NAME.test(c.name)).map((c) => c.id);
+  return { ...(queue ? { queue } : {}), ...(inProgress ? { inProgress } : {}), ...(inReview ? { inReview } : {}), done };
+}
+
+/** The cards `card` waits for that are on the board (in `blockedBy` order). */
+export function blockersOf(b: KanbanBoard, card: BoardCard): BoardCard[] {
+  return (card.blockedBy ?? []).map((id) => b.cards.find((c) => c.id === id)).filter((c): c is BoardCard => !!c);
+}
+
+/** The cards that wait for `card`. */
+export function cardsBlockedBy(b: KanbanBoard, card: BoardCard): BoardCard[] {
+  return b.cards.filter((c) => c.blockedBy?.includes(card.id));
+}
+
+/** True while one of the card's blockers is outside the done columns. */
+export function isBlocked(b: KanbanBoard, card: BoardCard): boolean {
+  const done = new Set(resolveRoles(b).done);
+  return blockersOf(b, card).some((c) => !done.has(c.column));
+}
+
+/**
+ * What a person's approval of a card covers (ADR 0037): its title, body and blockers. Main keeps a
+ * hash of this beside the approval; when an agent or a pull changes any of it, the approval no longer
+ * holds ("Changed since you approved it").
+ */
+export function cardApprovalContent(card: Pick<BoardCard, 'title' | 'body' | 'blockedBy'>): string {
+  return JSON.stringify([card.title, card.body ?? '', [...(card.blockedBy ?? [])]]);
+}
+
+/** sha256 (hex) of `cardApprovalContent`: what an approval stores, and what the screen sends as "seen". */
+export function cardContentHash(card: Pick<BoardCard, 'title' | 'body' | 'blockedBy'>): string {
+  return sha256Hex(cardApprovalContent(card));
 }
 
 /** Parse and check a board file. Throws `BoardOpError` with a readable reason. */
@@ -635,8 +852,53 @@ export function parseBoard(text: string): KanbanBoard {
     const first = r.error.issues[0];
     throw new BoardOpError(`Not an oIDE board (${first ? `${first.path.join('.') || 'file'}: ${first.message}` : 'invalid'}).`);
   }
+  repairBoard(r.data);
   checkBoard(r.data);
   return r.data;
+}
+
+/**
+ * A board file can arrive with blockers or roles that no operation would allow: a git merge of two
+ * branches (one deleted card B, the other made A wait for B; or A waits for B on one side and B for A
+ * on the other), or a hand edit. Rather than a board that no longer opens, a file is mended when it
+ * is read: blockers that are not cards on the board, the card itself or repeats are dropped, loops
+ * are broken (the edge that closes each one goes), roles that name unknown columns are dropped, and
+ * a column with two roles keeps the first (queue, in progress, in review, done). Operations stay strict.
+ */
+function repairBoard(b: KanbanBoard): void {
+  const columns = new Set(b.columns.map((c) => c.id));
+  if (b.roles) {
+    const taken = new Set<string>();
+    const keep = (id: string | undefined) => (id !== undefined && columns.has(id) && !taken.has(id) ? (taken.add(id), true) : false);
+    for (const r of BOARD_SINGLE_ROLES) if (b.roles[r] !== undefined && !keep(b.roles[r])) delete b.roles[r];
+    if (b.roles.done) b.roles.done = b.roles.done.filter((id) => keep(id));
+  }
+  const ids = new Set(b.cards.map((c) => c.id));
+  // Repeated card ids are refused by checkBoard; mending blockers then would edit the wrong card.
+  if (ids.size !== b.cards.length) return;
+  for (const c of b.cards) {
+    if (!c.blockedBy) continue;
+    const list = [...new Set(c.blockedBy)].filter((id) => id !== c.id && ids.has(id));
+    if (list.length) c.blockedBy = list;
+    else delete c.blockedBy;
+  }
+  // Loops: one depth-first pass that drops each edge closing a loop as it finds it (linear in cards
+  // and blockers, never a search per edge: a crafted file must not stall every read).
+  const byId = new Map(b.cards.map((c) => [c.id, c] as const));
+  const state = new Map<string, 1 | 2>(); // 1: on the current path, 2: finished
+  const visit = (card: BoardCard): void => {
+    state.set(card.id, 1);
+    for (const next of [...(card.blockedBy ?? [])]) {
+      const s = state.get(next);
+      if (s === 1) {
+        const list = (card.blockedBy ?? []).filter((id) => id !== next);
+        if (list.length) card.blockedBy = list;
+        else delete card.blockedBy;
+      } else if (s === undefined) visit(byId.get(next)!);
+    }
+    state.set(card.id, 2);
+  };
+  for (const c of b.cards) if (!state.has(c.id)) visit(c);
 }
 
 /** True when the text parses as an oIDE board. */
@@ -658,16 +920,19 @@ export function serializeBoard(b: KanbanBoard): string {
 export function defaultBoard(newId: (prefix: string) => string = boardId): KanbanBoard {
   const col = (name: string, color: BoardColor): BoardColumn => ({ id: newId('col'), name, color });
   const opt = (name: string, color: BoardColor): BoardOption => ({ id: newId('o'), name, color });
+  const columns = [col('Proposed', 'gray'), col('Approved', 'blue'), col('In progress', 'yellow'), col('In review', 'orange'), col('Shipped', 'green'), col("Won't do", 'red')];
+  const [, approved, inProgress, inReview, shipped, wontDo] = columns as [BoardColumn, BoardColumn, BoardColumn, BoardColumn, BoardColumn, BoardColumn];
   return {
     type: BOARD_FORMAT,
     version: 1,
-    columns: [col('Proposed', 'gray'), col('Approved', 'blue'), col('In progress', 'yellow'), col('In review', 'orange'), col('Shipped', 'green'), col("Won't do", 'red')],
+    columns,
     properties: [
       { id: newId('p'), name: 'Priority', type: 'select', showOnCard: true, options: [opt('P0', 'red'), opt('P1', 'orange'), opt('P2', 'yellow'), opt('P3', 'gray')] },
       { id: newId('p'), name: 'Effort', type: 'select', showOnCard: true, options: [opt('S', 'green'), opt('M', 'yellow'), opt('L', 'orange')] },
       { id: newId('p'), name: 'Type', type: 'select', showOnCard: true, options: [opt('Build', 'blue'), opt('Fix', 'red'), opt('Improve', 'green'), opt('Tech debt', 'orange')] },
     ],
     cards: [],
+    roles: { queue: approved.id, inProgress: inProgress.id, inReview: inReview.id, done: [shipped.id, wontDo.id] },
   };
 }
 
@@ -696,13 +961,22 @@ function namedProps(b: KanbanBoard, card: BoardCard): Record<string, unknown> {
  */
 export function boardForAgent(b: KanbanBoard, opts: { cardId?: string; column?: string } = {}): unknown {
   const columnName = (id: string) => b.columns.find((c) => c.id === id)?.name ?? id;
+  const done = new Set(resolveRoles(b).done);
+  // Blockers by id and title, and whether one is still open. Approvals are never shown to agents.
+  const blockers = (card: BoardCard) => {
+    const list = blockersOf(b, card);
+    return list.length ? { blockedBy: list.map((c) => ({ id: c.id, title: c.title })), blocked: list.some((c) => !done.has(c.column)) } : {};
+  };
   if (opts.cardId) {
     const card = findCard(b, opts.cardId);
+    const blocks = cardsBlockedBy(b, card);
     return {
       id: card.id,
       title: card.title,
       column: columnName(card.column),
       props: namedProps(b, card),
+      ...blockers(card),
+      ...(blocks.length ? { blocks: blocks.map((c) => ({ id: c.id, title: c.title })) } : {}),
       body: card.body,
       comments: card.comments.map((m) => ({ id: m.id, author: m.authorName ? `${m.authorName} (${m.author})` : m.author, ts: new Date(m.ts).toISOString(), text: m.text })),
       agents: card.agents,
@@ -711,8 +985,16 @@ export function boardForAgent(b: KanbanBoard, opts: { cardId?: string; column?: 
     };
   }
   const only = opts.column ? findColumn(b, opts.column).id : undefined;
+  const r = resolveRoles(b);
+  const roles = {
+    ...(r.queue ? { queue: columnName(r.queue) } : {}),
+    ...(r.inProgress ? { inProgress: columnName(r.inProgress) } : {}),
+    ...(r.inReview ? { inReview: columnName(r.inReview) } : {}),
+    done: r.done.map(columnName),
+  };
   return {
     columns: b.columns.map((c) => ({ id: c.id, name: c.name, color: c.color, cards: b.cards.filter((x) => x.column === c.id).length })),
+    roles,
     properties: b.properties.map((p) => ({ id: p.id, name: p.name, type: p.type, ...(p.options ? { options: p.options.map((o) => o.name) } : {}), showOnCard: p.showOnCard })),
     cards: b.cards
       .filter((c) => !only || c.column === only)
@@ -721,6 +1003,7 @@ export function boardForAgent(b: KanbanBoard, opts: { cardId?: string; column?: 
         title: c.title,
         column: columnName(c.column),
         props: namedProps(b, c),
+        ...blockers(c),
         ...(c.body ? { bodyChars: c.body.length } : {}),
         ...(c.comments.length ? { comments: c.comments.length } : {}),
         ...(c.agents.length ? { agents: c.agents } : {}),
@@ -729,18 +1012,19 @@ export function boardForAgent(b: KanbanBoard, opts: { cardId?: string; column?: 
 }
 
 /** What a batch of operations is about, for telemetry (`board_changed.area`): never names or text. */
-export function boardOpsArea(ops: readonly BoardOp[]): 'cards' | 'comments' | 'columns' | 'properties' | 'agent_link' | 'mixed' {
-  const areaOf = (op: BoardOp['op']) =>
-    op === 'add_comment' || op === 'delete_comment'
-      ? 'comments'
-      : op === 'link_agent' || op === 'unlink_agent'
-        ? 'agent_link'
-        : op.endsWith('_card')
-          ? 'cards'
-          : op.endsWith('_column')
-            ? 'columns'
-            : 'properties';
-  const areas = new Set(ops.map((o) => areaOf(o.op)));
+export function boardOpsArea(ops: readonly BoardOp[]): 'cards' | 'comments' | 'columns' | 'properties' | 'agent_link' | 'roles' | 'blockers' | 'mixed' {
+  const areaOf = (o: BoardOp) => {
+    const op = o.op;
+    if (op === 'add_comment' || op === 'delete_comment') return 'comments';
+    if (op === 'link_agent' || op === 'unlink_agent') return 'agent_link';
+    if (op === 'set_roles') return 'roles';
+    // An edit that sets only the blockers (the Blocked by field, or a planning agent laying out a chain).
+    if (op === 'update_card' && o.blockedBy !== undefined && o.title === undefined && o.body === undefined && !o.props) return 'blockers';
+    if (op.endsWith('_card')) return 'cards';
+    if (op.endsWith('_column')) return 'columns';
+    return 'properties';
+  };
+  const areas = new Set(ops.map(areaOf));
   return areas.size === 1 ? [...areas][0]! : 'mixed';
 }
 
@@ -758,7 +1042,7 @@ export function describeBoardOps(before: KanbanBoard, after: KanbanBoard, ops: r
       case 'add_card':
         return `Added ${title(r?.cardId)} to ${column(r?.columnId)}`;
       case 'update_card':
-        return `Edited ${title(op.cardId)}`;
+        return op.blockedBy !== undefined && op.title === undefined && op.body === undefined && !op.props ? `Changed what ${title(op.cardId)} waits for` : `Edited ${title(op.cardId)}`;
       case 'move_card':
         return `Moved ${title(op.cardId)} to ${column(r?.columnId)}`;
       case 'delete_card':
@@ -779,6 +1063,8 @@ export function describeBoardOps(before: KanbanBoard, after: KanbanBoard, ops: r
         return `Moved column ${column(r?.columnId)}`;
       case 'delete_column':
         return `Deleted column ${column(r?.columnId)}`;
+      case 'set_roles':
+        return 'Changed the column roles';
       default:
         return 'Edited the properties';
     }

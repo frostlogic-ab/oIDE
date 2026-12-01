@@ -67,7 +67,7 @@ function NumberSetting({
 }
 
 /**
- * Landing (ADR 0037): open the pull request on its own once the work is Verified. Off by default and
+ * Landing (ADR 0038): open the pull request on its own once the work is Verified. Off by default and
  * local. When it is on but cannot act (the gate is off, no `gh`), one line says why.
  */
 function LandingSetting({ settings }: { settings: Settings }) {

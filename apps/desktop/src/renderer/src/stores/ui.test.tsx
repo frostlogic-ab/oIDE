@@ -114,7 +114,7 @@ describe('ready-for-review toasts of artifact agents', () => {
   });
 });
 
-describe('notify with a pull request page (landing, ADR 0037)', () => {
+describe('notify with a pull request page (landing, ADR 0038)', () => {
   it('offers View, which opens the page in the system browser', async () => {
     const bridge = await import('../lib/bridge');
     let handler: ((p: { level: 'info'; message: string; agentId?: string; url?: string }) => void) | undefined;

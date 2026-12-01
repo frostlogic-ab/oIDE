@@ -109,7 +109,7 @@ export interface VerificationOptions {
   /** The gate ended (or did not apply): the "ready for review" notice the submit held back. */
   notifyReady(agentId: string, end: { outcome: 'verified' | 'failed' | 'skipped' | 'needs-person'; message?: string }): void;
   /**
-   * The agent reached `verified` (only then): landing (ADR 0037) may open its pull request
+   * The agent reached `verified` (only then): landing (ADR 0038) may open its pull request
    * (GitService.autoOpenPr), which checks the setting and everything else itself.
    */
   onVerified?(agentId: string): void;

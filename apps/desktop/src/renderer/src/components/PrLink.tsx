@@ -14,7 +14,7 @@ export function openPrPage(url: string): void {
   oide.invoke('shell.openExternal', { url }).catch((err: unknown) => toast(`Could not open the pull request page: ${ipcErrorMessage(err)}`, 'error'));
 }
 
-/** Landing (ADR 0037): the PR was opened by oIDE on its own once the work was Verified. */
+/** Landing (ADR 0038): the PR was opened by oIDE on its own once the work was Verified. */
 export const OPENED_BY_OIDE = 'Opened by oIDE after verification';
 
 export function PrStateBadge({ pr }: { pr: AgentPrInfo }) {

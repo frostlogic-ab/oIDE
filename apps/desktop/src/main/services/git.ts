@@ -145,7 +145,7 @@ const AUTOFIX_FROM: ReadonlySet<AgentStatus> = new Set(['ready-for-review', 'don
 const WORKING: ReadonlySet<AgentStatus> = new Set(['queued', 'starting', 'running', 'needs-permission']);
 /** The agent's turn ended: push a submitted fix, or drop one it did not submit. */
 const FIX_OVER: ReadonlySet<AgentStatus> = new Set(['ready-for-review', 'done', 'stopped', 'error', 'has-question']);
-/** Landing (ADR 0037): verified fingerprints already published (or tried) per agent, in `ui_state`. */
+/** Landing (ADR 0038): verified fingerprints already published (or tried) per agent, in `ui_state`. */
 const LANDING_KEY = (agentId: string) => `landing:${agentId}`;
 const LANDING_HANDLED_MAX = 20;
 export type AutoOpenOutcome = 'opened' | 'pushed' | 'failed' | 'skipped';
@@ -204,7 +204,7 @@ export class GitService {
    */
   prGate: ((agentId: string) => 'push' | 'wait' | 'hand-over') | undefined;
   /**
-   * Landing (set by core, ADR 0037): what `autoOpenPr` asks before it publishes anything. `verified`:
+   * Landing (set by core, ADR 0038): what `autoOpenPr` asks before it publishes anything. `verified`:
    * the fingerprint the gate reached Verified on, when the worktree still matches it (else undefined).
    * `needsPerson`: the work touches paths that always need a person (ADR 0035). `commentOnCard`: an oIDE
    * comment on the board card the agent is linked to, if any.
@@ -1104,7 +1104,7 @@ export class GitService {
     }
   }
 
-  // ---------------------------------------------------------------- landing (ADR 0037)
+  // ---------------------------------------------------------------- landing (ADR 0038)
 
   private landingHandled(agentId: string): string[] {
     const raw = this.o.store.ui.kv.get<{ handled?: unknown }>(LANDING_KEY(agentId));

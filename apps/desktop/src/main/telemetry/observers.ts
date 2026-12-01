@@ -366,6 +366,13 @@ export class TelemetryObservers {
         const ops = (input as { ops?: BoardOp[] }).ops ?? [];
         if (!ops.length) return;
         this.sink.track('board_changed', { by: 'user', area: boardOpsArea(ops), ops: countBucket(ops.length) });
+        // Cards the user put into the queue column (approved by that move, ADR 0037): a count only.
+        const approved = (output as { approved?: unknown[] } | undefined)?.approved?.length ?? 0;
+        if (approved > 0) this.sink.track('board_card_approved', { via: 'move', cards: countBucket(approved) });
+        return;
+      }
+      case 'artifacts.boardApprove': {
+        this.sink.track('board_card_approved', { via: 'button', cards: '1' });
         return;
       }
       case 'artifacts.importFiles': {

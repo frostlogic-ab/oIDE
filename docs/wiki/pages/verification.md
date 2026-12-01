@@ -380,7 +380,7 @@ With the gate on, "ready for review" fires when the gate ends, not on the first 
 - It is evidence, not proof. Checks measure only what the project's checks measure; a reviewer can be
   wrong or misled by the text it reads; the agent wrote the code that is checked.
 - **Nothing merges because of it.** Merge stays the user's decision. The PR auto-fix push waits for
-  Verified, and, only when the user switched it on, landing opens the PR (below, ADR 0037).
+  Verified, and, only when the user switched it on, landing opens the PR (below, ADR 0038).
 - It does not replace reading the diff, or CI.
 
 ### Telemetry
@@ -392,7 +392,7 @@ titles, check names, commands, output, findings or paths.
 
 ## Landing: open the pull request once Verified
 
-[ADR 0037](../../adr/0037-landing-policy.md) (landing policy: what oIDE may publish on its own). The
+[ADR 0038](../../adr/0038-landing-policy.md) (landing policy: what oIDE may publish on its own). The
 third Autopilot station ([software-factory-gap](software-factory-gap.md)): a card goes from approved
 to an open PR with CI running, with no click.
 

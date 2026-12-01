@@ -12,7 +12,7 @@ never retried for the same fingerprint. Never for failed, needs-person or change
 untrusted project, never a rebase or force-push. Without gh or a remote it is silently idle; Settings
 says why. `git.prAvailable` takes no project to ask only about gh.
 
-New ADR [0037](../../adr/0037-landing-policy.md) (landing policy; the auto-merge card extends it).
+New ADR [0038](../../adr/0038-landing-policy.md) (landing policy; the auto-merge card extends it).
 Telemetry `pr_auto_opened { outcome }` and setting key `agents.landing.openPr`. Pages:
 [verification](../pages/verification.md), [screen-wall](../pages/screen-wall.md),
 [screen-review](../pages/screen-review.md), [screen-settings](../pages/screen-settings.md),

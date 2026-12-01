@@ -140,7 +140,7 @@ describe('Supervisor with fake-claude and the oIDE MCP server', () => {
     expect(() => h.sup.setVerification('agt-nope', v)).not.toThrow();
   });
 
-  it('setPr keeps "opened by oIDE" on the same PR when later lookups do not know it (landing, ADR 0037)', async () => {
+  it('setPr keeps "opened by oIDE" on the same PR when later lookups do not know it (landing, ADR 0038)', async () => {
     const h = await harness({ extraFlags: '' });
     const [a] = await h.sup.spawn(spec());
     await status(h, a!.id, 'has-question');

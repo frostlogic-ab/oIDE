@@ -8,6 +8,7 @@ export * from './human-paths.js';
 export * from './extensions.js';
 export * from './artifacts.js';
 export * from './board.js';
+export * from './sha256.js';
 export * from './updates.js';
 export * from './distribution.js';
 export * from './search.js';

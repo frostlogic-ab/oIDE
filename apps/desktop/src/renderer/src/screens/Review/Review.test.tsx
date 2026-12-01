@@ -357,7 +357,7 @@ describe('Review screen', () => {
     expect(screen.queryByRole('button', { name: /Push to pull request/ })).toBeNull();
   });
 
-  it('a PR oIDE opened after verification says so under its link (landing, ADR 0037)', async () => {
+  it('a PR oIDE opened after verification says so under its link (landing, ADR 0038)', async () => {
     await withOpenPr({ unpushed: 0, uncommitted: 0 });
     expect(await screen.findByRole('button', { name: 'View pull request #21' })).toBeTruthy();
     expect(screen.queryByText('Opened by oIDE after verification')).toBeNull();

@@ -191,7 +191,7 @@ including the 7-day sweep) and toasts "PR #12 merged · <title> archived". A clo
 badge; Archive stays on the tile.
 
 **Opened on its own once Verified (landing, 2026-12-01).** Settings › Agents › "Open pull requests on
-their own" (`agents.landing.openPr`, `never` by default, local only; [ADR 0037](../../adr/0037-landing-policy.md),
+their own" (`agents.landing.openPr`, `never` by default, local only; [ADR 0038](../../adr/0038-landing-policy.md),
 [verification](verification.md#landing-open-the-pull-request-once-verified)): when an agent's work
 reaches Verified, main's `GitService.autoOpenPr` runs the Open PR path itself (or Push to PR when an
 open PR lacks the work), once per verified fingerprint. The tile then shows View PR and the CI state

@@ -1,4 +1,4 @@
-# ADR 0037: Landing policy: what oIDE may publish on its own
+# ADR 0038: Landing policy: what oIDE may publish on its own
 
 - Status: accepted
 - Date: 2026-12-01

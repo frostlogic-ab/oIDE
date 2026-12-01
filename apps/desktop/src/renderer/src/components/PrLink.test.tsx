@@ -44,7 +44,7 @@ describe('PrLink CI checks', () => {
   });
 });
 
-describe('PrLink: a PR oIDE opened on its own (landing, ADR 0037)', () => {
+describe('PrLink: a PR oIDE opened on its own (landing, ADR 0038)', () => {
   it('says "Opened by oIDE after verification" in the tooltips of View PR and the state badge', () => {
     render(<PrLink pr={{ ...pr(), openedBy: 'oide' }} />);
     expect(screen.getByRole('button', { name: 'View pull request #12 (open)' }).getAttribute('title')).toBe('Opened by oIDE after verification');

@@ -5,13 +5,14 @@
  * board operation saved at once; names save when the field loses focus or on Enter.
  */
 import { useEffect, useId, useState } from 'react';
-import { BOARD_COLORS, BOARD_PROPERTY_TYPES, type BoardColor, type BoardColumn, type BoardOp, type BoardOpResult, type BoardProperty, type BoardPropertyType, type KanbanBoard } from '@oide/protocol';
+import { BOARD_COLORS, BOARD_PROPERTY_TYPES, type BoardColor, type BoardColumn, type BoardOp, type BoardOpResult, type BoardProperty, type BoardPropertyType, type BoardRole, type KanbanBoard } from '@oide/protocol';
 import { Button, Checkbox, Dialog, IconButton, Select, Tabs, tabPanelProps } from '@oide/ui';
 import { plural } from '../../../lib/format';
-import { chipStyle, COLOR_LABEL, PROPERTY_TYPE_LABEL, typeChangeLoss } from './boardModel';
+import { chipStyle, COLOR_LABEL, PROPERTY_TYPE_LABEL, roleOfColumn, ROLE_LABEL, setRoleOp, typeChangeLoss } from './boardModel';
 
 type Apply = (ops: BoardOp[]) => Promise<BoardOpResult[] | null>;
 const COLOR_OPTIONS = BOARD_COLORS.map((c) => ({ value: c, label: COLOR_LABEL[c] }));
+const ROLE_OPTIONS = [{ value: '', label: 'No role' }, ...(['queue', 'inProgress', 'inReview', 'done'] as const).map((r) => ({ value: r, label: ROLE_LABEL[r] }))];
 
 export function BoardSettings({ board, apply, onClose, initialTab = 'properties' }: { board: KanbanBoard; apply: Apply; onClose: () => void; initialTab?: 'columns' | 'properties' }) {
   const [tab, setTab] = useState<'columns' | 'properties'>(initialTab);
@@ -99,6 +100,11 @@ function ColumnsTab({ board, apply }: { board: KanbanBoard; apply: Apply }) {
   const counts = new Map(board.columns.map((c) => [c.id, board.cards.filter((x) => x.column === c.id).length]));
   return (
     <>
+      <p className="m-0 text-[12px] text-ink-3 leading-[1.5]">
+        Roles: the <strong className="text-ink-2">Queue</strong> holds the cards a person approved for agents (moving a card there yourself approves it);{' '}
+        <strong className="text-ink-2">In progress</strong> and <strong className="text-ink-2">In review</strong> are where agents move their cards;{' '}
+        <strong className="text-ink-2">Done</strong> columns close a card, so the cards waiting for it are no longer blocked. One column per role, except Done.
+      </p>
       <ol className="list-none m-0 p-0 flex flex-col gap-2">
         {board.columns.map((c, i) => (
           <ColumnRow key={c.id} board={board} column={c} index={i} count={counts.get(c.id) ?? 0} apply={apply} />
@@ -137,6 +143,15 @@ function ColumnRow({ board, column: c, index: i, count, apply }: { board: Kanban
       <div className="flex items-center gap-2">
         <ColorPick label={`Colour of ${c.name}`} value={c.color} onChange={(color) => void apply([{ op: 'update_column', column: c.id, color }])} />
         <NameField label={`Name of column ${c.name}`} value={c.name} onSave={(n) => void apply([{ op: 'update_column', column: c.id, name: n }])} />
+        <Select
+          label={`Role of ${c.name}`}
+          hideLabel
+          size={28}
+          value={roleOfColumn(board, c.id) ?? ''}
+          onChange={(e) => void apply([setRoleOp(board, c.id, (e.target.value || null) as BoardRole | null)])}
+          options={ROLE_OPTIONS}
+          className="w-[112px]"
+        />
         <span className="text-[12px] text-ink-3 w-[64px] shrink-0">{plural(count, 'card')}</span>
         <IconButton icon="arrow-up" aria-label={`Move ${c.name} left`} title="Move left" disabled={i === 0} onClick={() => void apply([{ op: 'move_column', column: c.id, index: i - 1 }])} />
         <IconButton icon="arrow-down" aria-label={`Move ${c.name} right`} title="Move right" disabled={i === board.columns.length - 1} onClick={() => void apply([{ op: 'move_column', column: c.id, index: i + 1 }])} />

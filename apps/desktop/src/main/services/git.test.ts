@@ -631,7 +631,7 @@ describe('GitService PR auto-fix', () => {
   });
 });
 
-describe('GitService PR auto-open (landing, ADR 0037)', { timeout: 60_000 }, () => {
+describe('GitService PR auto-open (landing, ADR 0038)', { timeout: 60_000 }, () => {
   const PR = { number: 7, url: 'https://github.com/o/r/pull/7', state: 'open' as const, checkedAt: 1 };
   const FP = 'fp-verified-1';
   const run = (cwd: string, ...a: string[]) => execFileSync('git', ['-c', 'core.autocrlf=false', ...a], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });

@@ -235,7 +235,7 @@ describe('VerificationService: paths that always need a person (ADR 0035)', () =
   });
 });
 
-describe('VerificationService: landing (ADR 0037)', () => {
+describe('VerificationService: landing (ADR 0038)', () => {
   it('asks to open the pull request when the gate reaches Verified, after the ready notice', async () => {
     const h = harness();
     await h.submit();

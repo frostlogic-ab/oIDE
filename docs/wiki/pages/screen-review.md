@@ -268,7 +268,7 @@ project, project-folder agent, artifact agent, both switches off):
   user reads the diff and decides, or sends feedback.
 - Verified is evidence, not proof: it never enables or disables Merge or Open pull request. Only with
   Settings › Agents › "Open pull requests on their own" on does oIDE open the PR itself once Verified
-  ([ADR 0037](../../adr/0037-landing-policy.md)); the summary panel then says "Opened by oIDE after
+  ([ADR 0038](../../adr/0038-landing-policy.md)); the summary panel then says "Opened by oIDE after
   verification" under the pull request buttons (`summary.pr.openedBy === 'oide'`).
 
 ## Keys
