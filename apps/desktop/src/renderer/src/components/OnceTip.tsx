@@ -51,7 +51,8 @@ function onScreen(el: HTMLElement | null): boolean {
 /**
  * A teaching tip that appears once, ever: the first time `when` is true (after settings loaded and
  * no modal dialog is open), it points at `anchorRef`, and is remembered at once in settings
- * `ui.tipsSeen` so it never comes back, in any window or after a restart. It stays until closed
+ * `ui.tipsSeen` so it never comes back, in any window or after a restart (until Settings ›
+ * Appearance › Show tips again clears it: then it shows once more). It stays until closed
  * (×, Got it, Esc), the anchor is clicked, or `when` turns false. Only one tip shows at a time
  * (stores/tips.ts); later ones wait their turn. It waits while a modal dialog covers the page and
  * until its anchor is on screen. One tip may be mounted many times (one per Wall tile): the first
@@ -77,6 +78,16 @@ export function OnceTip({
   // Closed in this window: never asks again, even when saving `tipsSeen` failed.
   const [done, setDone] = useState(false);
   const doneRef = useRef(false);
+  // Settings › Show tips again cleared `tipsSeen` (seen → not seen): a tip closed in this window
+  // may show once more. A tip whose save failed never turned "seen", so it stays closed.
+  const prevSeen = useRef(seen);
+  useEffect(() => {
+    if (prevSeen.current === true && seen === false) {
+      doneRef.current = false;
+      setDone(false);
+    }
+    prevSeen.current = seen;
+  }, [seen]);
 
   const close = useCallback(
     (how: 'dismissed' | 'acted' | 'gone') => {

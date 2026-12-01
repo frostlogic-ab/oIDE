@@ -94,6 +94,43 @@ describe('OnceTip', () => {
     expect(invoke).not.toHaveBeenCalled();
   });
 
+  it('shows once more after Show tips again clears tipsSeen, even when closed in this window', async () => {
+    render(<Harness id="commandbar.intro" />);
+    await advance(TIP_DELAY_MS);
+    fireEvent.click(screen.getByRole('button', { name: 'Got it' }));
+    expect(useSettings.getState().settings?.ui.tipsSeen).toEqual(['commandbar.intro']);
+    await advance(TIP_GAP_MS + TIP_DELAY_MS * 5);
+    expect(screen.queryByRole('dialog')).toBeNull();
+
+    // Settings › Appearance › Show tips again.
+    act(() => withSeen([]));
+    await advance(TIP_GAP_MS + TIP_DELAY_MS);
+    expect(screen.getByRole('dialog', { name: 'Title commandbar.intro' })).toBeTruthy();
+    expect(useSettings.getState().settings?.ui.tipsSeen).toEqual(['commandbar.intro']);
+    fireEvent.click(screen.getByRole('button', { name: 'Got it' }));
+    // Once: it does not come back again.
+    await advance(TIP_GAP_MS + TIP_DELAY_MS * 5);
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('after Show tips again, cleared tips still show one at a time', async () => {
+    withSeen(['settings.intro', 'spawn.minimized']);
+    render(
+      <>
+        <Harness id="settings.intro" />
+        <Harness id="spawn.minimized" />
+      </>,
+    );
+    await advance(TIP_DELAY_MS * 5);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    act(() => withSeen([]));
+    await advance(TIP_DELAY_MS);
+    expect(screen.getAllByRole('dialog')).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Got it' }));
+    await advance(TIP_GAP_MS);
+    expect(screen.getAllByRole('dialog')).toHaveLength(1);
+  });
+
   it('waits for settings to load', async () => {
     useSettings.setState({ settings: null });
     render(<Harness />);

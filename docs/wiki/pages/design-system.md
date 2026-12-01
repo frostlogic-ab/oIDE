@@ -194,6 +194,8 @@ Teach a part of the UI once, the first time it matters, with the desktop rendere
 - Shown once, ever: when it appears its id is saved in settings `ui.tipsSeen`, so it never comes back
   (any window, any restart), even if the app quits while it is open. It waits for settings to load,
   for `when` (default true) plus `delayMs` (400 ms), and for no modal dialog to be open.
+- Settings › Appearance › Show tips again clears `ui.tipsSeen`: each tip then shows once more at
+  its moment, still one at a time (a tip already closed in this window is eligible again too).
 - It also waits until its anchor is in the page and displayed (not `display: none`); until then
   nothing is saved, so a tip whose anchor is not on screen yet is not used up.
 - One at a time (`stores/tips.ts`): a tip that becomes due while another shows waits its turn, and

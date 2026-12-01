@@ -5,7 +5,7 @@ import { ScriptRunner } from './scripts.js';
 import { UpdateChannel, UpdateInstallTrigger, WhatsNewClose } from './updates.js';
 import { WindowOpenTrigger } from './windows.js';
 import { AppMenuItem } from './menu.js';
-import { TipId } from './settings.js';
+import { TIP_IDS, TipId } from './settings.js';
 
 /**
  * Opt-in usage analytics and error reports (docs/wiki/pages/telemetry.md, ADR 0011).
@@ -988,6 +988,11 @@ export const TELEMETRY_EVENTS = {
     question:
       'Do the one-time teaching tips work: do people read and close them, act on what they point at, or does the thing go away first?',
     props: z.object({ tip: TipId, how: z.enum(['dismissed', 'acted', 'gone']) }),
+  }),
+  tips_reset: def({
+    from: 'renderer',
+    question: 'Do people ask to see the one-time teaching tips again (Settings › Appearance › Show tips again), and after seeing how many?',
+    props: z.object({ seen: z.number().int().min(0).max(TIP_IDS.length) }),
   }),
   command_palette_used: def({
     from: 'renderer',

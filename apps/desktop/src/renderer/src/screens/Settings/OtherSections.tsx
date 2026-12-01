@@ -1,11 +1,12 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { TELEMETRY_EVENT_NAMES, TELEMETRY_EVENTS, type Project, type Settings, type TelemetryStatus } from '@oide/protocol';
+import { TELEMETRY_EVENT_NAMES, TELEMETRY_EVENTS, TIP_IDS, type Project, type Settings, type TelemetryStatus } from '@oide/protocol';
 import { ACCENT_OPTIONS, Toggle, cn } from '@oide/ui';
 import { invokeOr, ipcErrorMessage, oide } from '../../lib/bridge';
 import { INCLUDED, NEVER_SENT } from '../../components/TelemetryConsent';
 import { useProjects } from '../../stores/projects';
 import { navigate } from '../../stores/router';
 import { toast } from '../../stores/ui';
+import { trackTipsReset } from '../../lib/telemetry';
 import type { LoadError } from './index';
 import { themeOptions } from '../../extensions/model';
 import { useExtensions } from '../../extensions/store';
@@ -157,6 +158,7 @@ export function AppearanceSection({ settings }: { settings: Settings }) {
         )}
       </Row>
       <SidebarWidthsRow settings={settings} />
+      <TeachingTipsRow settings={settings} />
     </>
   );
 }
@@ -172,6 +174,35 @@ function SidebarWidthsRow({ settings }: { settings: Settings }) {
       {({ descId }) => (
         <button type="button" className={outlineBtn} aria-describedby={descId} disabled={resized === 0} onClick={() => void savePatch({ ui: { panelWidths: null } })}>
           Reset sidebar widths
+        </button>
+      )}
+    </Row>
+  );
+}
+
+/**
+ * One-time teaching tips (components/OnceTip.tsx) show once, ever: this clears `ui.tipsSeen`, so each
+ * shows once more when its moment comes, still one at a time. No new mechanism.
+ */
+function TeachingTipsRow({ settings }: { settings: Settings }) {
+  const seen = TIP_IDS.filter((id) => settings.ui.tipsSeen.includes(id)).length;
+  const [busy, setBusy] = useState(false);
+  const reset = async () => {
+    setBusy(true);
+    const saved = await savePatch({ ui: { tipsSeen: [] } });
+    setBusy(false);
+    if (!saved) return;
+    trackTipsReset(seen);
+    toast('Tips will show again as you use oIDE', 'success');
+  };
+  return (
+    <Row
+      title="Teaching tips"
+      desc={`Short tips point out a feature the first time you meet it, once each. ${seen === 0 ? 'No tips seen yet.' : `${seen} of ${TIP_IDS.length} seen.`}`}
+    >
+      {({ descId }) => (
+        <button type="button" className={outlineBtn} aria-describedby={descId} disabled={busy || settings.ui.tipsSeen.length === 0} onClick={() => void reset()}>
+          Show tips again
         </button>
       )}
     </Row>

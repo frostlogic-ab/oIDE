@@ -9,6 +9,7 @@ import { useSettings } from '../../stores/settings';
 import { useProjects } from '../../stores/projects';
 import { useCli } from '../../stores/cli';
 import { useTerminals } from '../../stores/terminals';
+import { useUi } from '../../stores/ui';
 import SettingsScreen from './index';
 
 function deepMerge(base: unknown, patch: unknown): unknown {
@@ -190,6 +191,22 @@ describe('Settings screen', () => {
     expect(updates()).toContainEqual({ ui: { panelWidths: null } });
     expect(current.ui.panelWidths).toEqual({});
     await waitFor(() => expect((screen.getByRole('button', { name: 'Reset sidebar widths' }) as HTMLButtonElement).disabled).toBe(true));
+  });
+});
+
+describe('Settings / Appearance / Teaching tips', () => {
+  it('Show tips again clears tipsSeen and says so', async () => {
+    current = { ...current, ui: { ...current.ui, tipsSeen: ['commandbar.intro', 'settings.intro'] } };
+    useSettings.setState({ settings: current });
+    open('look');
+    expect(screen.getByText(/2 of \d+ seen/)).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Show tips again' }));
+    });
+    expect(updates()).toContainEqual({ ui: { tipsSeen: [] } });
+    expect(current.ui.tipsSeen).toEqual([]);
+    expect(useUi.getState().toasts.some((t) => t.message === 'Tips will show again as you use oIDE')).toBe(true);
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Show tips again' }) as HTMLButtonElement).disabled).toBe(true));
   });
 });
 
