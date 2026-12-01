@@ -21,10 +21,9 @@ the **Shell PATH** row. If your shell takes more than 5 seconds to start, oIDE k
 from an earlier start, or the one it was given. Make your startup files faster (they can check
 `OIDE_RESOLVING_ENVIRONMENT=1` to skip slow work), or set **CLI path** in Settings > Claude Code.
 
-## Anthropic's terms: is this allowed on my Pro or Max plan?
+## How does oIDE use my Pro or Max plan?
 
-What oIDE does, and does not do, so that it stays within the rules for using a subscription through
-another product:
+What oIDE does, and does not do, with your subscription:
 
 - It drives **your own, unmodified** `claude` CLI. It never bundles, patches or re-implements Claude
   Code; it talks to the CLI through its own streaming JSON mode.
@@ -34,12 +33,6 @@ another product:
 - It makes **no direct calls** to Anthropic's API on your plan. Every model call goes through the CLI.
 - It **respects plan limits**: at most 3 agents run at once by default, the rest queue, and rate-limit
   errors are shown with their reset time and never retried in a loop.
-
-Whether Anthropic is comfortable with an open-source app driving many subscription sessions at once
-is an **open question** that the maintainers are asking Anthropic before a public 1.0. Until there is
-an answer, oIDE is pre-1.0. Your account is your responsibility: read Anthropic's current terms and
-usage policies, and keep Max running at a level your plan supports. The planned fallback, if the
-answer requires one, is a mode that uses your own API key.
 
 ## Does oIDE send my code or prompts anywhere?
 

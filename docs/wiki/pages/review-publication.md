@@ -9,9 +9,8 @@ not fixed; doc and data findings were fixed in the same commit as this page. The
 ## Verdict
 
 No secret, key or token is in the tree or the history, so **no history rewrite is needed for
-secrets**. Publishing is blocked by owner decisions, not by code: Anthropic's answer to
-[open question 1](open-questions.md), claiming the `oide-dev` GitHub org before the name is public, and
-choosing an npm scope. See the [checklist](#pre-publish-checklist-owner-only).
+secrets**. Publishing is blocked by owner decisions, not by code: claiming the `oide-dev`
+GitHub org before the name is public, and choosing an npm scope. See the [checklist](#pre-publish-checklist-owner-only).
 
 ## 1. Secrets and personal data
 
@@ -171,9 +170,8 @@ main to Umami; see [telemetry](telemetry.md). `ui.telemetry` is still never read
 
 ## Pre-publish checklist (owner only)
 
-1. **Ask Anthropic** ([open question 1](open-questions.md), and Q17 for CI using a maintainer
-   sign-in) whether an open-source app that drives the user's own CLI in stream-json mode, many sessions
-   at once, fits the Pro/Max terms. The brief makes this a condition for any public release.
+1. **Decide on CI sign-in** ([open question 17](open-questions.md)): whether CI may use a maintainer's
+   own sign-in.
 2. **Claim the GitHub org `oide-dev`** now, before the name is public. Create `oide-dev/oide` (and
    later `oide-dev/oide-marketplace`). Enable private vulnerability reporting (SECURITY.md and the issue
    template rely on it), GitHub Pages (Actions source) for `docs.yml`, Dependabot and CodeQL, and branch
