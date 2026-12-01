@@ -189,7 +189,7 @@ const y = (t = 'Yes'): Cell => ({ v: 'yes', t });
 const n = (t = 'No'): Cell => ({ v: 'no', t });
 const s = (t: string): Cell => ({ v: 'some', t });
 const compare: { row: string; cells: [Cell, Cell, Cell, Cell] }[] = [
-  { row: 'Uses your Claude plan through the official CLI', cells: [y(), s('Often API pricing'), y(), y()] },
+  { row: 'Uses your own plan through the official CLI', cells: [y(), s('Often API pricing'), y(), y()] },
   { row: 'Agents from many projects in one window', cells: [y(), n('One project per window'), s('Some'), s('By hand')] },
   { row: 'A worktree per agent, with overlap warnings', cells: [y(), s('Some'), s('Worktrees, no warnings'), n('By hand')] },
   { row: 'A marketplace of tools made for agents', cells: [y(), s('Editor extensions'), n(), n()] },
@@ -205,6 +205,10 @@ const faq = [
     a: 'It is our name for a workspace that you share with coding agents. An AI code editor helps you write code. oIDE also holds the work around the code: the boards, designs and docs your agents work from, the sessions that do the work, and the review before anything merges.',
   },
   {
+    q: 'Which coding agents does oIDE run?',
+    a: 'Claude Code and Antigravity. oIDE starts the official CLI of each one, the copy you installed and signed in to yourself, and you choose which one does the work when you start an agent. Both show up on the same wall and go through the same review.',
+  },
+  {
     q: 'What is a board?',
     a: 'A board is the project backlog as an oIDE artifact. You and your agents add items, link the design or doc behind each one and keep them in order. When an item is ready, start an agent on it with the item and its spec as the goal.',
   },
@@ -217,16 +221,16 @@ const faq = [
     a: "Yes. Run oIDE with Docker Compose on a server and your team opens it in the browser, behind a password. Everyone works in the same IDE, with the same agent wall, boards and artifacts. Each teammate adds their own Claude Code account and signs in through Anthropic's own flow, and when you spawn an agent you choose which account it runs on.",
   },
   {
-    q: 'Do I need an Anthropic API key?',
-    a: 'No. oIDE runs the Claude Code CLI you already use, so it works with whatever that CLI is signed in to: a Claude Pro or Max plan, or an API key if you prefer one. Usage counts against that account the same way it does in your terminal.',
+    q: 'Do I need an API key?',
+    a: 'No. oIDE runs the Claude Code or Antigravity CLI you already use, so it works with whatever that CLI is signed in to: a Claude Pro or Max plan, a Google AI plan, or an API key if you prefer one. Usage counts against that account the same way it does in your terminal.',
   },
   {
     q: 'Can oIDE see my credentials?',
-    a: "No. You sign in through Anthropic's own flow in the CLI. oIDE starts the CLI and reads its event stream. It does not touch tokens and it does not modify the CLI.",
+    a: "No. You sign in through Anthropic's or Google's own flow in the CLI. oIDE starts the CLI and reads its event stream. It does not touch tokens and it does not modify the CLI.",
   },
   {
-    q: 'Is oIDE made by Anthropic?',
-    a: 'No. oIDE is an independent open-source project that works with Claude Code. It is not affiliated with or endorsed by Anthropic.',
+    q: 'Is oIDE made by Anthropic or Google?',
+    a: 'No. oIDE is an independent open-source project that works with Claude Code and Antigravity. It is not affiliated with or endorsed by Anthropic or Google.',
   },
   {
     q: 'Can I still edit files myself?',
@@ -322,8 +326,8 @@ const img = (name: string) => withBase(`/shots/${name}`);
           <div class="hero-row">
             <p class="lede">
               oIDE is a Developer Cowork: one workspace for you and a team of coding agents. Plan on shared boards,
-              designs and docs, run many Claude Code sessions side by side across all your repos, and review every change,
-              <b>on the Claude plan you already have</b>. Run it on your desktop, or in Docker on a server your whole team shares.
+              designs and docs, run many Claude Code and Antigravity sessions side by side across all your repos, and review
+              every change, <b>on the plans you already have</b>. Run it on your desktop, or in Docker on a server your team shares.
             </p>
             <div class="cta">
               <div class="cta-btns">
@@ -353,7 +357,7 @@ const img = (name: string) => withBase(`/shots/${name}`);
             <li><i class="pin" aria-hidden="true">1</i><b>Many sessions, one window</b><span>Agents from all your repos on one wall, each working in its own git worktree.</span></li>
             <li><i class="pin" aria-hidden="true">2</i><b>Artifacts you both work in</b><span>Boards, designs, docs and whiteboards that you and your agents read and write.</span></li>
             <li><i class="pin" aria-hidden="true">3</i><b>A marketplace of agent tools</b><span>Extensions give agents new abilities. Any MCP server works too, listed or not.</span></li>
-            <li><i class="pin" aria-hidden="true">4</i><b>Runs on your Claude plans</b><span>oIDE drives your own signed-in <span class="mono">claude</span> CLI and never sees your credentials. Pick a subscription per agent, on your desktop or on a server your team shares.</span></li>
+            <li><i class="pin" aria-hidden="true">4</i><b>Runs on your own plans</b><span>oIDE drives your own signed-in <span class="mono">claude</span> or <span class="mono">agy</span> CLI and never sees your credentials. Pick the CLI and the plan per agent, on your desktop or a shared server.</span></li>
           </ol>
         </div>
 
@@ -480,7 +484,7 @@ const img = (name: string) => withBase(`/shots/${name}`);
             <div class="feat-copy">
               <span class="label"><i></i>Spawn</span>
               <h3>Start an agent with a goal, a mode and a budget</h3>
-              <p>Describe the outcome and attach what the agent should read. Then choose how much freedom it gets and how much of your plan it may spend.</p>
+              <p>Describe the outcome and attach what the agent should read. Then choose Claude Code or Antigravity, how much freedom it gets and how much of your plan it may spend.</p>
               <ul class="ticks">
                 <li>Attach a design, a doc, a file or a URL as context.</li>
                 <li>Every Claude Code permission mode, from Manual to Bypass. Auto is the default.</li>
@@ -688,7 +692,7 @@ const img = (name: string) => withBase(`/shots/${name}`);
           <div class="sec-head">
             <span class="label"><i></i>How it works</span>
             <h2><span class="s">oIDE directs.</span> <span class="s">Your own CLI does the work.</span></h2>
-            <p>oIDE has no model of its own and no sign-in of its own. It starts the Claude Code CLI you already installed, one process per agent, and shows you what each one is doing.</p>
+            <p>oIDE has no model of its own and no sign-in of its own. It starts the Claude Code or Antigravity CLI you already installed, one process per agent, and shows you what each one is doing.</p>
           </div>
           <div class="flow">
             <div class="node"><span class="who">You</span><b>Set the goals</b><p>Spawn agents, answer them, review what they made.</p></div>
@@ -697,14 +701,14 @@ const img = (name: string) => withBase(`/shots/${name}`);
             <div class="link">starts it, reads its events</div>
             <div class="yours">
               <span class="yours-tag">Your side: sign-in and tokens stay here</span>
-              <div class="node"><span class="who">Your <code>claude</code> CLI</span><b>Does the work</b><p>The official CLI, unmodified, with its own permission modes, hooks and settings.</p></div>
+              <div class="node"><span class="who">Your agent CLI</span><b>Does the work</b><p>The official <code>claude</code> or <code>agy</code> CLI, unmodified, with its own permissions, hooks and settings.</p></div>
               <div class="link">your sign-in</div>
-              <div class="node"><span class="who">Anthropic</span><b>Your Claude plans</b><p>Usage counts against the subscription each agent runs on, the same way it does in a terminal.</p></div>
+              <div class="node"><span class="who">Anthropic or Google</span><b>Your own plans</b><p>Usage counts against the subscription each agent runs on, the same way it does in a terminal.</p></div>
             </div>
           </div>
           <ul class="facts">
-            <li><b>oIDE never holds your credentials</b><span>You sign in through Anthropic's own flow in the CLI. oIDE does not read, store or send tokens.</span></li>
-            <li><b>The same rules as your terminal</b><span>Permissions, hooks and project settings are Claude Code's own. oIDE only shows the prompts.</span></li>
+            <li><b>oIDE never holds your credentials</b><span>You sign in through Anthropic's or Google's own flow in the CLI. oIDE does not read, store or send tokens.</span></li>
+            <li><b>The same rules as your terminal</b><span>Permissions, hooks and project settings are the CLI's own. oIDE only shows the prompts.</span></li>
             <li><b>Local first, or self-hosted</b><span>Sessions, history and settings live on your machine, or on your own server when you run oIDE in Docker, and in each project's <span class="mono">.oide/</span> folder.</span></li>
           </ul>
         </div>
@@ -778,7 +782,7 @@ const img = (name: string) => withBase(`/shots/${name}`);
           </div>
           <p class="need">
             <i aria-hidden="true"></i>
-            <span><b>You also need Claude Code.</b> oIDE uses the Claude Code CLI that you install and sign in to yourself, with a Claude Pro or Max plan or your own API key. Have more than one subscription? oIDE can use them side by side. On first launch oIDE looks for it and points you to Anthropic's install guide if it is missing. <a :href="withBase('/guide/getting-started')" @click="docs('download', 'getting-started')">Getting started</a></span>
+            <span><b>You also need Claude Code or Antigravity.</b> oIDE uses the CLI that you install and sign in to yourself: Claude Code on a Claude Pro or Max plan or an API key, Antigravity on your Google account. Have more than one Claude subscription? oIDE can use them side by side. On first launch oIDE looks for both and points you to the install guide if neither is there. <a :href="withBase('/guide/getting-started')" @click="docs('download', 'getting-started')">Getting started</a></span>
           </p>
         </div>
       </section>
@@ -870,7 +874,7 @@ const img = (name: string) => withBase(`/shots/${name}`);
             </ul>
           </div>
         </div>
-        <p class="legal">oIDE is an independent open-source project released under the MIT License. It is not affiliated with, sponsored by or endorsed by Anthropic. Claude and Claude Code are trademarks of Anthropic, PBC, and are used here only to describe compatibility.</p>
+        <p class="legal">oIDE is an independent open-source project released under the MIT License. It is not affiliated with, sponsored by or endorsed by Anthropic or Google. Claude and Claude Code are trademarks of Anthropic, PBC, and Antigravity is a trademark of Google LLC. They are used here only to describe compatibility.</p>
       </div>
     </footer>
   </div>
