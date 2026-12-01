@@ -223,11 +223,13 @@ relying on the agent:
   code, so every project is followed.
 - **Once each**: what main did per agent (its project, `started`, the `submittedAt` of the last
   review it followed, `merged`, `discarded`) is decided in memory at once and written to `ui_state`
-  (`boardfollow:<agent id>`) once the step is applied, so a restart repeats nothing and a step lost to
-  a crash is done again. At quit, queued steps finish before the database closes (up to 5 s). After
-  agents are restored, the linked ones are followed from where they are; one from a build before this
-  (no record, created before oIDE started) is baselined, not replayed: the user may have placed its
-  card since. A record goes when its agent is removed, and at startup when the agent no longer exists.
+  (`boardfollow:<agent id>`) once the step is applied (only what that step did), so a restart repeats
+  nothing; a start or review lost to a crash is done again when the live agent is followed next (a
+  merge or discard lost to a crash is not: the agent is archived or gone). At quit, queued steps
+  finish before the database closes (up to 5 s). After agents are restored, the linked ones are
+  followed from where they are; one from a build before this (no record, created before oIDE
+  started) is baselined, not replayed: the user may have placed its card since. Without a record, a
+  review submitted before oIDE started is never replayed as new (an older agent unarchived later). A record goes when its agent is removed, and at startup when the agent no longer exists.
 - **Telemetry**: `board_card_followed { step, moved }` ([telemetry](telemetry.md)).
 
 ## Acceptance criteria

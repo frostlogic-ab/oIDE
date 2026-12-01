@@ -141,12 +141,15 @@ function setup(opts: { boardMeta?: Partial<ArtifactMeta>; trusted?: boolean; pro
   const writes: Array<{ ops: BoardOp[]; ctx: BoardOpContext }> = [];
   const tracked: unknown[] = [];
   const gone = new Set<string>();
+  /** The stored records when each board write starts. */
+  const kvAtWrite: Array<Record<string, unknown>> = [];
   const deps: BoardFollowDeps = {
     boards: async () => [meta],
     readBoard: async () => ({ meta, board: b }),
     metaOf: () => meta,
     // As ArtifactStore.updateBoardFrom: the batch is decided from the board as it is now.
     updateBoardFrom: async (_id, make, ctx) => {
+      kvAtWrite.push(structuredClone(Object.fromEntries(kv)));
       const ops = make(b);
       if (!ops.length) return null;
       writes.push({ ops, ctx });
@@ -174,7 +177,7 @@ function setup(opts: { boardMeta?: Partial<ArtifactMeta>; trusted?: boolean; pro
     await svc.idle();
   };
   const moveTo = (column: string) => (b = applyBoardOps(b, [{ op: 'move_card', cardId: b.cards[0]!.id, column }], { author: 'user' }).board);
-  return { svc, deps, kv, writes, tracked, live, gone, link, emit, moveTo, card: () => b.cards[0]!, column: () => b.columns.find((c) => c.id === b.cards[0]!.column)!.name };
+  return { svc, deps, kv, kvAtWrite, writes, tracked, live, gone, link, emit, moveTo, card: () => b.cards[0]!, column: () => b.columns.find((c) => c.id === b.cards[0]!.column)!.name };
 }
 
 describe('BoardFollowService', () => {
@@ -260,7 +263,7 @@ describe('BoardFollowService', () => {
   it('decides under the lock: a card the user dragged to Shipped meanwhile is not pulled back to In review', async () => {
     const t = setup({ link: ['a1'] });
     await t.svc.start();
-    t.live.set('a1', summary('a1', { status: 'ready-for-review', createdAt: 900, review: { agentId: 'a1', summary: 'Done.', checks: [], submittedAt: 1 } }));
+    t.live.set('a1', summary('a1', { status: 'ready-for-review', createdAt: 900, review: { agentId: 'a1', summary: 'Done.', checks: [], submittedAt: 600 } }));
     t.svc.observe(t.live.get('a1')!);
     t.moveTo('Shipped'); // before the queued step runs
     await t.svc.idle();
@@ -281,6 +284,28 @@ describe('BoardFollowService', () => {
     await new BoardFollowService(t.deps).start();
     expect(t.kv.has('boardfollow:gone')).toBe(false);
     expect(t.kv.has('boardfollow:a1')).toBe(true);
+  });
+
+  it('a step saves only what it did: a start applied before a quick review does not store the review as followed', async () => {
+    const t = setup({ link: ['a1'] });
+    await t.svc.start();
+    t.live.set('a1', summary('a1', { status: 'running', createdAt: 900 }));
+    t.svc.observe(t.live.get('a1')!);
+    t.live.set('a1', summary('a1', { status: 'ready-for-review', createdAt: 900, review: { agentId: 'a1', summary: 'Done.', checks: [], submittedAt: 7 } }));
+    t.svc.observe(t.live.get('a1')!);
+    await t.svc.idle();
+    // When the review's write starts, the start is stored, the review is not (a crash now redoes it).
+    expect(t.kvAtWrite[1]!['boardfollow:a1']).toEqual({ projectId: 'p1', started: true });
+    expect(t.kv.get('boardfollow:a1')).toEqual({ projectId: 'p1', started: true, reviewed: 7 });
+  });
+
+  it('an unarchived older agent with no record: its old review is not replayed', async () => {
+    const t = setup({ link: ['u1'] });
+    await t.svc.start();
+    t.svc.afterRestore();
+    await t.emit(summary('u1', { status: 'ready-for-review', createdAt: 100, review: { agentId: 'u1', summary: 'Old', checks: [], submittedAt: 400 } }));
+    expect(t.card().comments).toEqual([]);
+    expect(t.column()).toBe('In progress'); // started: moved forward, no review comment
   });
 
   it('an agent removed after a restart (no summary since) still gets its comment: the project is in its record', async () => {

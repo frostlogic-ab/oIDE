@@ -165,8 +165,9 @@ type BoardEntry = { meta: ArtifactMeta; links: Array<{ agentId: string; cardId: 
  * The service: an index agent id → cards (built from the project's boards, refreshed on
  * `artifacts.changed` for a board), and the steps of the table above applied one batch at a time.
  * All board work runs on one queue, so a step and the re-index its own write causes never overlap.
- * What was done is decided at once in memory (no step twice) and written to `ui_state` once applied,
- * so a step lost to a crash is done again at the next start.
+ * What was done is decided at once in memory (no step twice) and written to `ui_state` once applied:
+ * a start or review lost to a crash is done again when the agent is followed next (it is live); a
+ * merge or discard lost to a crash is not (the agent is archived or gone). A clean quit waits for them.
  */
 export class BoardFollowService {
   /** Boards by id: their meta (for visibility) and the agent → cards links on them. */
@@ -242,6 +243,8 @@ export class BoardFollowService {
       return;
     }
     if (info?.change === 'approval' || info?.change === 'used') return;
+    // Only boards (and boards that stop being one): other artifacts' saves never touch the index.
+    if (info?.change !== 'deleted' && !this.boards.has(id) && this.safeMeta(id)?.kind !== 'board') return;
     this.enqueue('index board', async () => {
       const before = new Set((this.boards.get(id)?.links ?? []).map((l) => l.agentId));
       const entry = info?.change === 'deleted' ? undefined : await this.readEntry(id);
@@ -308,9 +311,13 @@ export class BoardFollowService {
     this.records.set(id, rec);
   }
 
-  private persist(id: string): void {
-    const rec = this.records.get(id);
-    if (rec) this.deps.kv.set(KEY_PREFIX + id, rec);
+  /**
+   * Write what a step did (`rec`: the record as that step left it), over what is stored: never the
+   * in-memory record, which may already hold a later step that is not applied yet.
+   */
+  private persist(id: string, rec: FollowRecord | undefined = this.records.get(id)): void {
+    if (!rec || !this.records.has(id)) return; // removed meanwhile: its record is gone
+    this.deps.kv.set(KEY_PREFIX + id, { ...(this.deps.kv.get(KEY_PREFIX + id, FollowRecord) ?? {}), ...rec });
   }
 
   /** Mark, then apply and persist on the queue. */
@@ -318,7 +325,7 @@ export class BoardFollowService {
     this.mark(id, rec);
     this.enqueue(step, async () => {
       await this.apply(id, step, info, rec.projectId);
-      this.persist(id);
+      this.persist(id, rec);
     });
   }
 
@@ -336,12 +343,14 @@ export class BoardFollowService {
         this.persist(s.id);
         return;
       }
-      rec = {};
+      // No record otherwise (an older agent linked later, or unarchived): a review submitted before
+      // oIDE started is not replayed as new.
+      rec = s.review && s.review.submittedAt < this.startedAt ? { reviewed: s.review.submittedAt } : {};
     }
     if (rec.projectId !== s.projectId) {
       rec = { ...rec, projectId: s.projectId };
       this.mark(s.id, rec);
-      this.persist(s.id);
+      this.persist(s.id, { projectId: s.projectId });
     }
     if (rec.merged) return;
     if (s.status === 'ready-for-review' && s.review && s.review.submittedAt > (rec.reviewed ?? -Infinity)) {
