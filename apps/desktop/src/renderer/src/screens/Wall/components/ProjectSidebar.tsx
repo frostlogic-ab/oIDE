@@ -1,4 +1,4 @@
-import { memo, useState } from 'react';
+import { memo, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import type { Project } from '@oide/protocol';
 import { ContextMenu, Icon, IconButton, SectionLabel, Spinner, StatusDot, cn } from '@oide/ui';
@@ -9,6 +9,7 @@ import { useScope } from '../../../stores/scope';
 import { useWall } from '../wallState';
 import { tileDomId } from './AgentTile';
 import { ResizableAside } from '../../../components/ResizableAside';
+import { OnceTip } from '../../../components/OnceTip';
 import { PANELS } from '../../../lib/panels';
 import { useGit, useSyncStates } from '../../SourceControl/gitStore';
 import { runSync } from '../../SourceControl/actions';
@@ -95,10 +96,12 @@ function LegendRow({ color, children }: { color: string; children: string }) {
 function ProjectGroup({ project, selected, first, onDialog }: { project: Project; selected: boolean; first: boolean; onDialog: (d: ProjectDialog) => void }) {
   const ids = useAgents(useShallow((s) => s.order.filter((id) => s.byId[id]?.projectId === project.id)));
   const [menuAt, setMenuAt] = useState<{ x: number; y: number }>();
+  const rowRef = useRef<HTMLButtonElement>(null);
   return (
     <div className={cn('flex flex-col gap-0.5', !first && 'mt-1.5')} role="group" aria-label={project.name}>
       <div className="flex items-center gap-1">
         <button
+          ref={rowRef}
           type="button"
           aria-pressed={selected}
           title={`Show only ${project.name}`}
@@ -138,6 +141,13 @@ function ProjectGroup({ project, selected, first, onDialog }: { project: Project
       {ids.map((id) => (
         <SidebarAgent key={id} agentId={id} />
       ))}
+      {/* Once there is an agent to scope: only the first project row offers it (the first copy to ask wins). */}
+      {first && (
+        <OnceTip id="wall.project-scope" anchorRef={rowRef} when={ids.length > 0} placement="right" title="Focus on one project">
+          Click a project to show only its agents. It also scopes Files and Source control. Right-click it to start an agent
+          there, pull, commit or push.
+        </OnceTip>
+      )}
     </div>
   );
 }

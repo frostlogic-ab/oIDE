@@ -190,10 +190,59 @@ Teach a part of the UI once, the first time it matters, with the desktop rendere
 - Shown once, ever: when it appears its id is saved in settings `ui.tipsSeen`, so it never comes back
   (any window, any restart), even if the app quits while it is open. It waits for settings to load,
   for `when` (default true) plus `delayMs` (400 ms), and for no modal dialog to be open.
-- One at a time (`stores/tips.ts`): a tip that becomes due while another shows waits its turn.
+- It also waits until its anchor is in the page and displayed (not `display: none`); until then
+  nothing is saved, so a tip whose anchor is not on screen yet is not used up.
+- One at a time (`stores/tips.ts`): a tip that becomes due while another shows waits its turn, and
+  shows `TIP_GAP_MS` (2.5 s) after the one before closed, so a few tips due at once never feel like a
+  guided tour. Order them with `delayMs` when several become due together (first launch: Settings at
+  1.5 s, then the command bar at 3 s; the Spawn dialog: Add context, Work in, Minimize).
+- One tip may be mounted many times (one per Wall tile, per board card, per worktree row): each copy
+  is an owner (`useId`) that asks for a turn; the first copy to get it shows the tip, the others
+  leave the queue. Put the `OnceTip` in the component for one item; do not pick "the first" yourself.
+- `inDialog`: the anchor sits inside a modal dialog (the Spawn dialog). The tip then shows over that
+  dialog (`TeachingTip` `layer="dialog"`, z-60) and waits only for another modal on top of it.
 - It closes on ×, Got it or Esc (`dismissed`), a click on the anchor (`acted`, opt out with
-  `closeOnAnchorClick={false}`), or when `when` turns false or it unmounts (`gone`).
+  `closeOnAnchorClick={false}` when the anchor is a large area such as a panel), or when `when`
+  turns false or it unmounts (`gone`).
+- The bubble keeps its pointer and key events to itself (it is portalled, but React bubbles events
+  up the component tree): a tip inside a clickable Wall tile or board card never opens it.
+- Write the body as one or two plain sentences: what the thing is and what to do with it. Use the
+  user's shortcut labels (`useShortcutLabel`), never hard-coded keys.
 - E2E launches start with every tip seen (`OIDE_E2E_TIPS=off`, see [testing](testing.md)); add the new
-  tip's case to `apps/desktop/e2e/tips.spec.ts`.
-- Current tips: `spawn.minimized` (the status bar dock tab, [screen-spawn](screen-spawn.md)) and
-  `settings.intro` (the rail's Settings button on first launch, [desktop-shell](desktop-shell.md)).
+  tip's case to `apps/desktop/e2e/tips.spec.ts` when it needs the real app to show.
+
+### Current tips
+
+Each points at a spot that is easy to miss or to misread, the first time it matters (`when`).
+
+| Id | Anchor | Shows when | Teaches |
+| --- | --- | --- | --- |
+| `settings.intro` | rail › Settings | first launch, not on Settings | configure your coding CLI, customize oIDE ([desktop-shell](desktop-shell.md)) |
+| `commandbar.intro` | header command bar trigger | Wall, Focus, Files (3 s) | spawn, jump to a session, run a command; its shortcut |
+| `status.plan-meter` | status bar plan meter | a meter is shown | the CLI's own session and week limits; hover for resets |
+| `status.rate-limited` | status bar "Rate limited" | a limit was hit | oIDE never retries on its own; Resume each agent after the reset |
+| `status.usage` | status bar › Tokens today | an agent exists | the Usage screen (its only way in) |
+| `status.notifications` | status bar bell | an agent exists | pause desktop notifications |
+| `wall.keyboard` | Wall filter chips | 2+ agents | J / K, N, Y / D, Enter, ? (the user's labels) |
+| `wall.project-scope` | first project row in the sidebar | it has an agent | click scopes Wall, Files, Source control; right-click for actions |
+| `wall.archived` | Active / Archived switch | something is archived | where merged, discarded and archived agents went; Unarchive |
+| `wall.permission` | a tile's permission buttons | an agent asks | Allow once vs Always in the project (a saved rule); Y / D |
+| `wall.review` | a tile's Review diff | an agent is ready for review | comment and send back, open a PR, or merge |
+| `wall.context` | a tile's context ring | context past the warn level | what the ring means; click to /compact |
+| `wall.subagents` | a tile's subagent chips | it has subagents | one chip per subagent, letter = model, click to open |
+| `wall.resume` | a tile's Resume | paused, stopped or interrupted | continues the same session, does not start over |
+| `focus.inspector` | Focus inspector tabs | Focus | what Plan, Subagents, Changes, Artifacts and Terminal hold |
+| `focus.composer` | Focus composer | it can send | / commands, paste or drop files, Attach artifact |
+| `focus.plan-comments` | the plan in Plan | a plan exists | select text to comment; send before it starts |
+| `spawn.context` | Spawn › + Artifact, file or URL | Spawn (0.8 s, `inDialog`) | context the agent reads first; paste or drop files |
+| `spawn.work-in` | Spawn › Work in | Claude Code agents (1.2 s, `inDialog`) | own worktree vs the project folder |
+| `spawn.minimize` | Spawn › Minimize | Spawn (1.6 s, `inDialog`) | park the draft in the status bar |
+| `spawn.minimized` | status bar dock tab | a draft is docked | click restores, × discards ([screen-spawn](screen-spawn.md)) |
+| `source-control.worktrees` | a worktree row's Review and ··· | an agent worktree | one worktree per agent; the ··· menu opens or removes it |
+| `review.feedback` | Review › Send feedback | Review | click a line to comment; send them all; the agent revises |
+| `review.merge-locally` | Review › Merge worktree locally | worktree agents | merge without a PR; conflicts are checked first |
+| `files.checkout` | a project's branch picker in Files | an agent has a worktree | browse and edit an agent's worktree |
+| `artifacts.give-to-agent` | Artifacts › Give to an agent | an artifact with files | Spawn with the artifact as context |
+| `artifacts.history` | Artifacts › History | 2+ versions | every save is a version; view, compare, restore |
+| `board.start-agent` | first card on a board | a card, its panel closed | open a card, Start an agent; drag between columns |
+| `marketplace.add-custom` | Marketplace › + Add custom | Marketplace | any MCP server by URL, command or JSON, or a local extension |

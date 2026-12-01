@@ -62,3 +62,7 @@ closes once it resolves; a failed commit keeps it open with the error; the messa
 - Worktree rows are a fixed grid so they never wrap: below 1280px the status / diff / PR columns
   narrow (100 / 118 / 84px) and the name and branch meta truncate (full text in `title`).
 - "Open pull request" is hidden or disabled with a reason when the project has no git remote (`git.prAvailable`).
+
+## One-time teaching tips
+
+The first time they matter, one-time teaching tips ([design-system › Teaching tips](design-system.md#teaching-tips)) point at: `source-control.worktrees` on the first agent worktree row (Review, and the ··· menu that opens or removes the worktree).

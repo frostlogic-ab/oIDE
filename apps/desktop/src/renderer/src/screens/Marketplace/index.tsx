@@ -4,7 +4,7 @@
  * with the tools each gives agents and their risk, install with consent, enable per project,
  * updates (re-consent when tools or capabilities grow), and Add custom. See screen-marketplace.md.
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { MARKETPLACE_CATEGORIES, type CustomServer, type ExtensionUpdate, type InstalledExtension, type MarketplaceEntry } from '@oide/protocol';
 import { Badge, Button, Dialog, EmptyState, Icon, Spinner, cn } from '@oide/ui';
 import { invokeOr, ipcErrorMessage, oide } from '../../lib/bridge';
@@ -16,6 +16,7 @@ import { CheckButton, Monogram, RiskPill } from './parts';
 import { RISK_COLOR, RISK_LABEL, YOURS, buildItems, categoryLabel, customSource, enabledIn, filterItems, inCategory, matchesElsewhere, isCustomLike, type CategoryId, type ListItem, type SortId } from './model';
 import { ResizableAside } from '../../components/ResizableAside';
 import { PANELS } from '../../lib/panels';
+import { OnceTip } from '../../components/OnceTip';
 
 interface Data {
   index: MarketplaceEntry[];
@@ -73,6 +74,7 @@ export default function MarketplaceScreen() {
   const [query, setQuery] = useState('');
   const [sort, setSort] = useState<SortId>('installs');
   const [dialog, setDialog] = useState<{ tab?: AddCustomTab; editing?: CustomServer } | null>(null);
+  const addCustomRef = useRef<HTMLButtonElement>(null);
   const [consent, setConsent] = useState<Consent | null>(null);
   const [confirmRemove, setConfirmRemove] = useState<ListItem | null>(null);
   const [busy, setBusy] = useState(false);
@@ -171,12 +173,17 @@ export default function MarketplaceScreen() {
           ))}
         </nav>
         <button
+          ref={addCustomRef}
           type="button"
           onClick={() => setDialog({})}
           className="mt-2 h-8 rounded-md border border-dashed border-line-hover bg-transparent text-ink text-[12.5px] hover:bg-raised"
         >
           + Add custom
         </button>
+        <OnceTip id="marketplace.add-custom" anchorRef={addCustomRef} placement="right" title="Not in the list?">
+          Add custom adds any MCP server by its URL, command or JSON config, or an extension from a folder or git, and
+          offers its tools to your agents.
+        </OnceTip>
         <div className="flex-1" />
         <p className="m-0 mt-4 p-2.5 rounded-lg border border-line-2 text-[12px] text-ink-3 leading-[1.5]">
           Extensions are open source and declare exactly which tools they hand to agents.

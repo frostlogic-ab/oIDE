@@ -437,3 +437,7 @@ arrow key pressed before file results arrive cannot leave the selection at -1 an
   tile and on to ready for review. It writes `test-results/wall-frame.png` for comparison with the canvas.
 - On Windows, run Vitest from a shell whose cwd uses an upper-case drive letter (`C:\…`); a
   lower-case `c:` cwd loads vitest twice and every suite fails with "reading 'config'".
+
+## One-time teaching tips
+
+The first time they matter, one-time teaching tips ([design-system › Teaching tips](design-system.md#teaching-tips)) point at: `commandbar.intro` (the header's command bar trigger, 3 s after launch so the Settings tip comes first) and, in the status bar, `status.plan-meter`, `status.rate-limited`, `status.usage` (Tokens today, the only way into Usage) and `status.notifications` (the bell).

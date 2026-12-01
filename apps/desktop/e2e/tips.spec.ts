@@ -31,11 +31,20 @@ test('first launch points at Settings once; it is remembered and does not come b
   await tip.getByRole('button', { name: 'Got it' }).click();
   await expect(tip).toBeHidden();
 
+  // The next first-launch tip waits its turn, after a short pause: the command bar.
+  const command = page.getByRole('dialog', { name: 'One box for everything' });
+  await expect(command).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByRole('dialog')).toHaveCount(1);
+  await command.getByRole('button', { name: 'Got it' }).click();
+  await expect(command).toBeHidden();
+  expect(await tipsSeen()).toContain('commandbar.intro');
+
   await page.reload();
   await page.waitForLoadState('domcontentloaded');
   await expect(page.getByRole('navigation', { name: 'Primary' })).toBeVisible();
   await page.waitForTimeout(2500);
   await expect(page.getByRole('dialog', { name: 'Make oIDE yours' })).toHaveCount(0);
+  await expect(page.getByRole('dialog', { name: 'One box for everything' })).toHaveCount(0);
 });
 
 test('the first minimized Spawn points at its dock tab; clicking the tab restores the draft and closes the tip', async () => {
@@ -45,8 +54,9 @@ test('the first minimized Spawn points at its dock tab; clicking the tab restore
   await page.keyboard.press('Enter');
   await page.getByRole('button', { name: 'Minimize', exact: true }).click();
 
+  // The Spawn dialog's own tips may hold the turn for a moment; this one follows after the pause.
   const tip = page.getByRole('dialog', { name: 'Your draft is parked here' });
-  await expect(tip).toBeVisible();
+  await expect(tip).toBeVisible({ timeout: 10_000 });
   await expect(tip).toContainText('× discards the draft');
   expect(await tipsSeen()).toContain('spawn.minimized');
 

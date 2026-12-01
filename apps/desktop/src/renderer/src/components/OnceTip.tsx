@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode, type RefObject } from 'react';
 import type { TipId } from '@oide/protocol';
 import { TeachingTip, type TeachingTipPlacement } from '@oide/ui';
 import { useSettings } from '../stores/settings';
@@ -7,7 +7,7 @@ import { trackTipClosed } from '../lib/telemetry';
 
 /** Wait this long after a tip becomes due, so it never races the paint of what it points at. */
 export const TIP_DELAY_MS = 400;
-/** While a modal dialog is open, look again this often. */
+/** While a modal dialog is open (or the anchor is not on screen yet), look again this often. */
 export const TIP_MODAL_RETRY_MS = 1000;
 
 export interface OnceTipProps {
@@ -25,16 +25,37 @@ export interface OnceTipProps {
   /** Clicking the anchor (doing what the tip teaches) closes the tip. On by default. */
   closeOnAnchorClick?: boolean;
   width?: number;
+  /**
+   * The anchor sits inside a modal dialog (the Spawn dialog): the tip shows over that dialog, and
+   * only another modal on top of it makes it wait.
+   */
+  inDialog?: boolean;
 }
 
-const modalOpen = () => typeof document !== 'undefined' && !!document.querySelector('[aria-modal="true"]');
+/** A modal dialog covers the page, other than one that holds the anchor (for `inDialog` tips). */
+function modalOpen(anchor: HTMLElement | null, inDialog: boolean): boolean {
+  if (typeof document === 'undefined') return false;
+  const modals = [...document.querySelectorAll('[aria-modal="true"]')];
+  return modals.some((m) => !(inDialog && anchor && m.contains(anchor)));
+}
+
+/** The anchor is in the document and displayed (neither it nor a parent is `display: none`). */
+function onScreen(el: HTMLElement | null): boolean {
+  if (!el?.isConnected) return false;
+  for (let n: Element | null = el; n; n = n.parentElement) {
+    if (getComputedStyle(n).display === 'none') return false;
+  }
+  return true;
+}
 
 /**
  * A teaching tip that appears once, ever: the first time `when` is true (after settings loaded and
  * no modal dialog is open), it points at `anchorRef`, and is remembered at once in settings
  * `ui.tipsSeen` so it never comes back, in any window or after a restart. It stays until closed
  * (×, Got it, Esc), the anchor is clicked, or `when` turns false. Only one tip shows at a time
- * (stores/tips.ts); later ones wait their turn.
+ * (stores/tips.ts); later ones wait their turn. It waits while a modal dialog covers the page and
+ * until its anchor is on screen. One tip may be mounted many times (one per Wall tile): the first
+ * copy to get a turn shows it, the others never do.
  *
  * Usage: `<OnceTip id="…" anchorRef={ref} when={…} placement="top" title="…">Body</OnceTip>`.
  */
@@ -48,9 +69,11 @@ export function OnceTip({
   delayMs = TIP_DELAY_MS,
   closeOnAnchorClick = true,
   width,
+  inDialog = false,
 }: OnceTipProps) {
+  const owner = useId();
   const seen = useSettings((s) => (s.settings ? s.settings.ui.tipsSeen.includes(id) : undefined));
-  const active = useTips((s) => s.active === id);
+  const active = useTips((s) => s.active?.id === id && s.active.owner === owner);
   // Closed in this window: never asks again, even when saving `tipsSeen` failed.
   const [done, setDone] = useState(false);
   const doneRef = useRef(false);
@@ -60,28 +83,30 @@ export function OnceTip({
       if (doneRef.current) return;
       doneRef.current = true;
       setDone(true);
-      releaseTip(id);
+      releaseTip(id, owner);
       trackTipClosed(id, how);
     },
-    [id],
+    [id, owner],
   );
 
-  // Due: ask for a turn after the delay, once no modal dialog covers the window.
+  // Due: ask for a turn after the delay, once no modal dialog covers the window and the anchor shows.
   const eligible = seen === false && when && !done;
   useEffect(() => {
     if (!eligible) return;
     let timer: ReturnType<typeof setTimeout>;
     const attempt = () => {
-      if (modalOpen()) timer = setTimeout(attempt, TIP_MODAL_RETRY_MS);
-      else requestTip(id);
+      const anchor = anchorRef.current;
+      if (modalOpen(anchor, inDialog) || !onScreen(anchor)) timer = setTimeout(attempt, TIP_MODAL_RETRY_MS);
+      else requestTip(id, owner);
     };
     timer = setTimeout(attempt, delayMs);
     return () => {
       clearTimeout(timer);
       // Once on screen it keeps its turn (saving `tipsSeen` makes it ineligible); before that, step aside.
-      if (useTips.getState().active !== id) releaseTip(id);
+      const turn = useTips.getState().active;
+      if (turn?.id !== id || turn.owner !== owner) releaseTip(id, owner);
     };
-  }, [eligible, id, delayMs]);
+  }, [eligible, id, owner, delayMs, anchorRef, inDialog]);
 
   // On screen: remember it at once, so it is shown once even if the app quits with it open.
   useEffect(() => {
@@ -106,13 +131,14 @@ export function OnceTip({
   // Unmounted while showing or waiting: free the slot for the next tip.
   useEffect(
     () => () => {
-      if (useTips.getState().active === id && !doneRef.current) {
+      const turn = useTips.getState().active;
+      if (turn?.id === id && turn.owner === owner && !doneRef.current) {
         doneRef.current = true;
         trackTipClosed(id, 'gone');
       }
-      releaseTip(id);
+      releaseTip(id, owner);
     },
-    [id],
+    [id, owner],
   );
 
   if (!visible) return null;
@@ -123,6 +149,7 @@ export function OnceTip({
       title={title}
       onClose={() => close('dismissed')}
       width={width}
+      layer={inDialog ? 'dialog' : 'page'}
     >
       {children}
     </TeachingTip>

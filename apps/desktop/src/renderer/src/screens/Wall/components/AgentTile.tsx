@@ -8,6 +8,7 @@ import { useNow } from '../actions';
 import { branchLabel, modeBadge, statusAnnouncement, statusDetail, subagentDetail, subagentSummary, tileStatusLabel } from '../logic';
 import { useWall } from '../wallState';
 import { TileBody, TileFooter } from './TileBody';
+import { OnceTip } from '../../../components/OnceTip';
 
 export const tileDomId = (agentId: string) => `wall-tile-${agentId}`;
 
@@ -45,6 +46,7 @@ function TileView({ agent, projectName, focused, highlighted }: TileViewProps) {
   const used = contextFraction(agent.contextUsed, agent.contextWindow);
   const badge = modeBadge(agent.mode, defaultMode);
   const statusLabel = tileStatusLabel(agent, meta.label);
+  const ringRef = useRef<HTMLSpanElement>(null);
 
   const open = () => navigate('focus', { agentId: agent.id });
   // A press on a button can end elsewhere: focusing the tile adds the Y / D key hints to its prompt buttons,
@@ -102,20 +104,26 @@ function TileView({ agent, projectName, focused, highlighted }: TileViewProps) {
         </span>
         <div className="flex-1" />
         <StatusLabel status={agent.status} label={statusLabel} detail={statusDetail(agent, now)} />
-        <ContextRingButton
-          used={used}
-          subject={agent.title}
-          warnAt={warnAt}
-          dangerAt={suggestAt}
-          tooltip={contextTooltip({
-            used: agent.contextUsed,
-            window: agent.contextWindow,
-            baseline: agent.contextBaseline,
-            suffix: used >= suggestAt ? '/compact suggested' : 'click to /compact',
-          })}
-          className="ml-1"
-          onClick={() => useWall.getState().openCompact(agent.id)}
-        />
+        <span ref={ringRef} className="inline-flex ml-1">
+          <ContextRingButton
+            used={used}
+            subject={agent.title}
+            warnAt={warnAt}
+            dangerAt={suggestAt}
+            tooltip={contextTooltip({
+              used: agent.contextUsed,
+              window: agent.contextWindow,
+              baseline: agent.contextBaseline,
+              suffix: used >= suggestAt ? '/compact suggested' : 'click to /compact',
+            })}
+            onClick={() => useWall.getState().openCompact(agent.id)}
+          />
+        </span>
+        {/* Only once it matters: the agent's context is filling up. */}
+        <OnceTip id="wall.context" anchorRef={ringRef} when={used >= warnAt} placement="bottom" title="Its memory is filling up">
+          This ring shows how full the agent's context window is. Near the top, earlier details start to get lost. Click
+          it to /compact now: the CLI summarizes the session so far and frees room.
+        </OnceTip>
       </div>
       {/* The title owns its row; badges wrap on the row below so they never squeeze it. */}
       <h2 id={titleId} className="m-0 mx-3 mt-1 mb-2 min-w-0 text-[14px] font-semibold leading-[1.35] break-words">
@@ -161,27 +169,34 @@ function TileView({ agent, projectName, focused, highlighted }: TileViewProps) {
 }
 
 function SubagentChips({ agent, now }: { agent: AgentSummary; now: number }) {
+  const chipsRef = useRef<HTMLDivElement>(null);
   if (!agent.subagents.length) return <div className="px-3 pt-2 text-[11px] text-ink-3">No subagents</div>;
   const summary = subagentSummary(agent.subagents);
   return (
-    // Capped at about three and a half rows of chips, then it scrolls: an agent that ran dozens of
-    // subagents must not stretch its tile (and, through the grid row, every tile beside it).
-    <div className="mx-[9px] mt-[5px] max-h-[95px] overflow-y-auto" onClick={swallowScrollbarClick}>
-      <div role="group" aria-label={`Subagents: ${summary}`} className="flex items-center gap-[5px] flex-wrap p-[3px]">
-        <Icon name="subagents" size={13} className="text-ink-3" />
-        <span className="text-[11px] text-ink-3 mr-0.5">{summary}</span>
-        {agent.subagents.map((s) => (
-          <ModelLetterChip
-            key={s.id}
-            name={s.name}
-            model={s.model}
-            status={s.status}
-            detailText={subagentDetail(s, agent.pendingPermission, now)}
-            onClick={() => navigate('focus', { agentId: agent.id, subagentId: s.id })}
-          />
-        ))}
+    <>
+      {/* Capped at about three and a half rows of chips, then it scrolls: an agent that ran dozens of
+          subagents must not stretch its tile (and, through the grid row, every tile beside it). */}
+      <div className="mx-[9px] mt-[5px] max-h-[95px] overflow-y-auto" onClick={swallowScrollbarClick}>
+        <div ref={chipsRef} role="group" aria-label={`Subagents: ${summary}`} className="flex items-center gap-[5px] flex-wrap p-[3px]">
+          <Icon name="subagents" size={13} className="text-ink-3" />
+          <span className="text-[11px] text-ink-3 mr-0.5">{summary}</span>
+          {agent.subagents.map((s) => (
+            <ModelLetterChip
+              key={s.id}
+              name={s.name}
+              model={s.model}
+              status={s.status}
+              detailText={subagentDetail(s, agent.pendingPermission, now)}
+              onClick={() => navigate('focus', { agentId: agent.id, subagentId: s.id })}
+            />
+          ))}
+        </div>
       </div>
-    </div>
+      <OnceTip id="wall.subagents" anchorRef={chipsRef} placement="bottom" title="Its helpers">
+        The agent handed parts of its work to subagents. Each chip is one; its letter is the model it runs (O Opus, S
+        Sonnet, H Haiku) and its dot shows how it is doing. Click one to follow it in its own view.
+      </OnceTip>
+    </>
   );
 }
 

@@ -1,4 +1,4 @@
-import { useId, useState, type FormEvent, type MouseEvent, type ReactNode } from 'react';
+import { useId, useRef, useState, type FormEvent, type MouseEvent, type ReactNode } from 'react';
 import { ASK_USER_QUESTION_TOOL, type AgentSummary } from '@oide/protocol';
 import { Button, DiffStat, IconButton, LinkButton, Tooltip } from '@oide/ui';
 import { formatResetTime } from '../../../lib/format';
@@ -14,6 +14,7 @@ import { PrLink, PrStatus } from '../../../components/PrLink';
 import { answerPermission, resumeAgent, sendReply, type PermissionChoice } from '../actions';
 import { CommitArtifactAction, OpenArtifactLink, PrActions, ReviewDiffLink } from './ReviewActions';
 import { isPlanApproval } from '../../Focus/model/focus';
+import { OnceTip } from '../../../components/OnceTip';
 import { allowedFromTile, canArchive, interruptionText, parseActivity, permissionView, tileBodyKind } from '../logic';
 
 /**
@@ -224,6 +225,7 @@ const TRAILING = 'ml-auto flex items-center justify-end gap-1.5 flex-wrap';
 
 export function TileFooter({ agent, projectName, focused }: { agent: AgentSummary; projectName: string; focused: boolean }) {
   const kind = tileBodyKind(agent);
+  const reviewRef = useRef<HTMLAnchorElement>(null);
   const openFocus = (e: MouseEvent) => {
     e.preventDefault();
     navigate('focus', { agentId: agent.id });
@@ -248,8 +250,12 @@ export function TileFooter({ agent, projectName, focused }: { agent: AgentSummar
     case 'review':
       return (
         <div className={FOOTER}>
-          <ReviewDiffLink agent={agent} />
+          <ReviewDiffLink agent={agent} ref={reviewRef} />
           <PrActions agent={agent} />
+          <OnceTip id="wall.review" anchorRef={reviewRef} placement="bottom" title="Ready for your review">
+            The agent finished. Review diff shows its changes: comment on any line and send the comments back, or open a
+            pull request, or merge it into your branch.
+          </OnceTip>
           {/* PR state and CI on the left, Archive on the right: beside the buttons when they fit, else its own row. */}
           <div className="flex-1 min-w-fit flex items-center gap-1.5">
             {agent.pr && <PrStatus pr={agent.pr} />}
@@ -342,6 +348,7 @@ function ArchiveButton({ agent }: { agent: AgentSummary }) {
 
 function ResumeButton({ agent }: { agent: AgentSummary }) {
   const [busy, setBusy] = useState(false);
+  const ref = useRef<HTMLButtonElement>(null);
   // Its worktree is gone (or it never had a session): Resume cannot work, so say why instead.
   if (agent.resumeBlocked)
     return (
@@ -350,17 +357,24 @@ function ResumeButton({ agent }: { agent: AgentSummary }) {
       </span>
     );
   return (
-    <Button
-      disabled={busy}
-      icon="play"
-      onClick={async () => {
-        setBusy(true);
-        await resumeAgent(agent.id);
-        setBusy(false);
-      }}
-    >
-      Resume
-    </Button>
+    <>
+      <Button
+        ref={ref}
+        disabled={busy}
+        icon="play"
+        onClick={async () => {
+          setBusy(true);
+          await resumeAgent(agent.id);
+          setBusy(false);
+        }}
+      >
+        Resume
+      </Button>
+      <OnceTip id="wall.resume" anchorRef={ref} placement="bottom" title="Pick up where it stopped">
+        Resume continues this agent's own session in its worktree, with everything it did and knew so far. It does not
+        start over.
+      </OnceTip>
+    </>
   );
 }
 
@@ -383,8 +397,13 @@ function PermissionActions({ agent, projectName, focused, open }: { agent: Agent
   );
   // An agent start is allowed only where its whole goal is shown (ADR 0027): Deny here, Allow in the agent.
   const fromTile = allowedFromTile(req);
+  const groupRef = useRef<HTMLDivElement>(null);
   return (
-    <div className={FOOTER} role="group" aria-label={`Permission: ${req.summary}`}>
+    <div ref={groupRef} className={FOOTER} role="group" aria-label={`Permission: ${req.summary}`}>
+      <OnceTip id="wall.permission" anchorRef={groupRef} when={fromTile} placement="bottom" title="An agent is asking you">
+        Allow once lets it run this one request. Always in {projectName} also saves a rule, so requests like it are allowed
+        in this project from now on. With the tile selected, {allowKey} allows and {denyKey} denies.
+      </OnceTip>
       {fromTile && (
         <Button variant="warn" disabled={busy} kbd={focused ? allowKey : undefined} onClick={() => void answer('allow')}>
           Allow once

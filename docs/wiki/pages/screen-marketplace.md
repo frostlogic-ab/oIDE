@@ -107,3 +107,7 @@ project is ticked; "Project .mcp.json (shared through git)" saves `projects` = t
 - `custom.save` from the detail and Edit sends `secrets: {}`; main keeps the stored values (only passed keys are overwritten).
 - No "Check for updates" refresh button (the index refreshes daily in main; `extensions.index({ refresh })` exists).
 - Mock data for this screen lives in `lib/mock/library.ts` (invented sample entries from the canvas).
+
+## One-time teaching tips
+
+The first time they matter, one-time teaching tips ([design-system › Teaching tips](design-system.md#teaching-tips)) point at: `marketplace.add-custom` (any MCP server by URL, command or JSON, or a local extension).

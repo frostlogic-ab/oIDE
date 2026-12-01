@@ -30,6 +30,7 @@ import { highlightTiles } from '../Wall/wallState';
 import { CardRadioGroup } from './components/CardRadioGroup';
 import { useAttachments } from '../../components/Attachments';
 import { ContextChips } from './components/ContextChips';
+import { OnceTip } from '../../components/OnceTip';
 import {
   CUSTOM_PREFIX,
   EFFORTS,
@@ -66,6 +67,9 @@ import {
   type SpawnForm,
   type StrategyKind,
 } from './spawnModel';
+
+/** The Spawn dialog's tips come one at a time: Add context first (800 ms, ContextChips.tsx), then these. */
+const SPAWN_TIP_DELAY_MS = { workIn: 1200, minimize: 1600 } as const;
 
 const LBL = 'text-[12px] font-semibold text-ink-2';
 
@@ -333,6 +337,8 @@ export default function SpawnScreen() {
 
   useKeymapScope('spawn', { 'composer.send': () => void submit() }, { modal: true, enabled: visible || pendingLeave !== null });
 
+  const minimizeRef = useRef<HTMLButtonElement>(null);
+  const workInRef = useRef<HTMLDivElement>(null);
   /** Minimize: dock the draft as a status bar tab and go back to the screen the user came from. */
   const minimize = () => {
     if (busy || pendingLeave) return;
@@ -381,6 +387,7 @@ export default function SpawnScreen() {
         initialFocus={goalRef}
         headerActions={
           <IconButton
+            ref={minimizeRef}
             icon="minimize"
             aria-label="Minimize"
             title={busy ? 'The agent is being spawned' : 'Minimize to the status bar and keep the draft'}
@@ -487,23 +494,32 @@ export default function SpawnScreen() {
               options={noProjects ? [{ value: '', label: 'No projects open' }] : projects.map((p) => ({ value: p.id, label: p.name }))}
               error={errors.projectId}
             />
-            <Select
-              label="Work in"
-              size={36}
-              surface="chrome"
-              value={form.workIn}
-              onChange={(e) => update({ workIn: e.target.value as SpawnForm['workIn'] })}
-              options={WORK_IN_OPTIONS.map((o) =>
-                o.value === 'project-folder' && antigravity
-                  ? { ...o, label: `${o.label} (not with Antigravity)`, disabled: true }
-                  : o.value === 'project-folder' && form.mode === 'bypassPermissions'
-                    ? { ...o, label: `${o.label} (not with Bypass)`, disabled: true }
-                    : o,
-              )}
-              error={errors.workIn}
-              hint={projectFolder ? 'Only one agent at a time can work in the project folder.' : undefined}
-            />
+            <div ref={workInRef} className="min-w-0">
+              <Select
+                label="Work in"
+                size={36}
+                surface="chrome"
+                value={form.workIn}
+                onChange={(e) => update({ workIn: e.target.value as SpawnForm['workIn'] })}
+                options={WORK_IN_OPTIONS.map((o) =>
+                  o.value === 'project-folder' && antigravity
+                    ? { ...o, label: `${o.label} (not with Antigravity)`, disabled: true }
+                    : o.value === 'project-folder' && form.mode === 'bypassPermissions'
+                      ? { ...o, label: `${o.label} (not with Bypass)`, disabled: true }
+                      : o,
+                )}
+                error={errors.workIn}
+                hint={projectFolder ? 'Only one agent at a time can work in the project folder.' : undefined}
+              />
+            </div>
           </div>
+          <OnceTip id="spawn.work-in" anchorRef={workInRef} when={!noProjects && !antigravity} inDialog placement="bottom" delayMs={SPAWN_TIP_DELAY_MS.workIn} title="Where the agent works">
+            A new worktree gives the agent its own branch and copy of the files, so agents never edit the same files and
+            your checkout stays as it is until you merge. Project folder directly edits your checkout: one agent at a time.
+          </OnceTip>
+          <OnceTip id="spawn.minimize" anchorRef={minimizeRef} inDialog placement="bottom" delayMs={SPAWN_TIP_DELAY_MS.minimize} title="Need to look something up?">
+            Minimize parks this draft in the status bar, so you can check the code or another agent and come back to it.
+          </OnceTip>
 
           {/* Account: only with two or more Claude Code accounts, and not for a custom model (no Claude plan). */}
           {showAccount && settings && (

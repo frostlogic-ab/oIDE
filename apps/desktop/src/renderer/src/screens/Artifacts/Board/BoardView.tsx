@@ -10,6 +10,7 @@ import { Button, Dialog, Icon, Menu, Select, StatusDot, cn, type MenuItem } from
 import { plural } from '../../../lib/format';
 import { isImeComposing } from '../../../lib/ime';
 import { cardChips, cardStyle, chipStyle, COLOR_LABEL, dropIndex, laneStyle } from './boardModel';
+import { OnceTip } from '../../../components/OnceTip';
 
 const CARD_TYPE = 'application/x-oide-board-card';
 const COLUMN_TYPE = 'application/x-oide-board-column';
@@ -330,80 +331,89 @@ interface CardTileProps {
 function CardTile({ board, card, column, selected, dragging, draggable, pending, agents, menu, onOpen, onKeyDown, onDragStart, onDragEnd }: CardTileProps) {
   const chips = cardChips(board, card);
   const linked = card.agents.map((id) => agents[id]).filter((a): a is AgentSummary => !!a);
+  const tileRef = useRef<HTMLDivElement>(null);
   return (
-    <div
-      draggable={draggable}
-      onDragStart={onDragStart}
-      onDragEnd={onDragEnd}
-      className={cn(
-        'group relative rounded-lg border px-3 py-2.5 flex flex-col gap-2 cursor-pointer',
-        selected ? 'border-accent' : 'border-line-2 hover:border-line-hover',
-        dragging && 'opacity-40',
-        pending && 'opacity-70 cursor-progress',
-      )}
-      style={cardStyle(column.color)}
-      onClick={(e) => {
-        // The menu and its items handle their own clicks.
-        if (pending || (e.target as HTMLElement).closest('[data-card-menu]')) return;
-        onOpen();
-      }}
-    >
-      <div className="flex items-start gap-2">
-        <Icon name="file" size={14} className="mt-[3px] text-ink-3 shrink-0" />
-        <button
-          type="button"
-          data-card-open={card.id}
-          onClick={(e) => {
-            e.stopPropagation();
-            if (!pending) onOpen();
-          }}
-          aria-disabled={pending || undefined}
-          onKeyDown={onKeyDown}
-          aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight Alt+ArrowUp Alt+ArrowDown"
-          aria-current={selected ? 'true' : undefined}
-          className="flex-1 min-w-0 text-left text-[13px] font-semibold text-ink leading-[1.4] break-words outline-none focus-visible:underline"
-        >
-          {card.title}
-        </button>
-        {!pending && <span data-card-menu className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 -mr-1 -mt-0.5">
-          <Menu
-            label={`Actions for ${card.title}`}
-            align="end"
-            portal
-            trigger={<Icon name="more" size={14} />}
-            triggerClassName="h-6 w-6 rounded-md text-ink-3 hover:bg-raised hover:text-ink"
-            items={menu}
-          />
-        </span>}
-      </div>
-      {chips.length > 0 && (
-        <ul aria-label="Properties" className="list-none m-0 p-0 flex flex-wrap gap-1">
-          {chips.map((c) => (
-            <li
-              key={c.key}
-              title={c.title}
-              className={cn('h-5 px-1.5 rounded-[4px] border text-[11px] leading-[18px] max-w-full truncate', !c.color && 'border-line-3 text-ink-2 bg-raised')}
-              style={c.color ? chipStyle(c.color) : undefined}
-            >
-              <span className="sr-only">{c.title.slice(0, c.title.length - c.label.length)}</span>
-              {c.label}
-            </li>
-          ))}
-        </ul>
-      )}
-      {(card.comments.length > 0 || card.agents.length > 0) && (
-        <div className="flex items-center gap-2.5 text-[11.5px] text-ink-3 min-w-0">
-          {card.comments.length > 0 && <span>{plural(card.comments.length, 'comment')}</span>}
-          {linked.slice(-2).map((a) => (
-            <span key={a.id} className="inline-flex items-center gap-1 min-w-0" title={`${a.title}: ${a.status}`}>
-              <StatusDot status={a.status} size={6} />
-              <span className="truncate max-w-[120px]">{a.title}</span>
-            </span>
-          ))}
-          {card.agents.length > linked.length && linked.length === 0 && <span>{plural(card.agents.length, 'agent')} (archived)</span>}
+    <>
+      {/* The first card on screen teaches the rest: open it to hand it to an agent. */}
+      <OnceTip id="board.start-agent" anchorRef={tileRef} when={!selected && !dragging} placement="right" title="Hand a card to an agent">
+        Open a card and click Start an agent: the agent gets the card as its task and keeps it up to date on the board.
+        Drag cards between columns yourself any time.
+      </OnceTip>
+      <div
+        ref={tileRef}
+        draggable={draggable}
+        onDragStart={onDragStart}
+        onDragEnd={onDragEnd}
+        className={cn(
+          'group relative rounded-lg border px-3 py-2.5 flex flex-col gap-2 cursor-pointer',
+          selected ? 'border-accent' : 'border-line-2 hover:border-line-hover',
+          dragging && 'opacity-40',
+          pending && 'opacity-70 cursor-progress',
+        )}
+        style={cardStyle(column.color)}
+        onClick={(e) => {
+          // The menu and its items handle their own clicks.
+          if (pending || (e.target as HTMLElement).closest('[data-card-menu]')) return;
+          onOpen();
+        }}
+      >
+        <div className="flex items-start gap-2">
+          <Icon name="file" size={14} className="mt-[3px] text-ink-3 shrink-0" />
+          <button
+            type="button"
+            data-card-open={card.id}
+            onClick={(e) => {
+              e.stopPropagation();
+              if (!pending) onOpen();
+            }}
+            aria-disabled={pending || undefined}
+            onKeyDown={onKeyDown}
+            aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight Alt+ArrowUp Alt+ArrowDown"
+            aria-current={selected ? 'true' : undefined}
+            className="flex-1 min-w-0 text-left text-[13px] font-semibold text-ink leading-[1.4] break-words outline-none focus-visible:underline"
+          >
+            {card.title}
+          </button>
+          {!pending && <span data-card-menu className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 -mr-1 -mt-0.5">
+            <Menu
+              label={`Actions for ${card.title}`}
+              align="end"
+              portal
+              trigger={<Icon name="more" size={14} />}
+              triggerClassName="h-6 w-6 rounded-md text-ink-3 hover:bg-raised hover:text-ink"
+              items={menu}
+            />
+          </span>}
         </div>
-      )}
-    </div>
+        {chips.length > 0 && (
+          <ul aria-label="Properties" className="list-none m-0 p-0 flex flex-wrap gap-1">
+            {chips.map((c) => (
+              <li
+                key={c.key}
+                title={c.title}
+                className={cn('h-5 px-1.5 rounded-[4px] border text-[11px] leading-[18px] max-w-full truncate', !c.color && 'border-line-3 text-ink-2 bg-raised')}
+                style={c.color ? chipStyle(c.color) : undefined}
+              >
+                <span className="sr-only">{c.title.slice(0, c.title.length - c.label.length)}</span>
+                {c.label}
+              </li>
+            ))}
+          </ul>
+        )}
+        {(card.comments.length > 0 || card.agents.length > 0) && (
+          <div className="flex items-center gap-2.5 text-[11.5px] text-ink-3 min-w-0">
+            {card.comments.length > 0 && <span>{plural(card.comments.length, 'comment')}</span>}
+            {linked.slice(-2).map((a) => (
+              <span key={a.id} className="inline-flex items-center gap-1 min-w-0" title={`${a.title}: ${a.status}`}>
+                <StatusDot status={a.status} size={6} />
+                <span className="truncate max-w-[120px]">{a.title}</span>
+              </span>
+            ))}
+            {card.agents.length > linked.length && linked.length === 0 && <span>{plural(card.agents.length, 'agent')} (archived)</span>}
+          </div>
+        )}
+      </div>
+    </>
   );
 }
 

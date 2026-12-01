@@ -81,4 +81,53 @@ describe('TeachingTip', () => {
     expect(onClose).toHaveBeenCalledTimes(3);
     anchor.remove();
   });
+
+  it('keeps its clicks to itself: a tip inside a clickable card does not open the card', () => {
+    const anchor = document.createElement('button');
+    document.body.appendChild(anchor);
+    const ref = createRef<HTMLElement>();
+    (ref as { current: HTMLElement | null }).current = anchor;
+    const onCard = vi.fn();
+    const { getByRole } = render(
+      createElement(
+        'div',
+        { onClick: onCard, onMouseDown: onCard, onKeyDown: onCard },
+        createElement(TeachingTip, {
+          anchorRef: ref,
+          title: 'In a tile',
+          onClose: () => {},
+          children: 'Body',
+        }),
+      ),
+    );
+    const tip = getByRole('dialog', { name: 'In a tile' });
+    fireEvent.mouseDown(tip);
+    fireEvent.click(tip);
+    fireEvent.click(getByRole('button', { name: 'Got it' }));
+    fireEvent.keyDown(tip, { key: 'Enter' });
+    expect(onCard).not.toHaveBeenCalled();
+    anchor.remove();
+  });
+
+  it('sits under modal dialogs by default and over them for a tip that points into one', () => {
+    const anchor = document.createElement('button');
+    document.body.appendChild(anchor);
+    const ref = createRef<HTMLElement>();
+    (ref as { current: HTMLElement | null }).current = anchor;
+    const { getByRole, rerender } = render(
+      createElement(TeachingTip, { anchorRef: ref, title: 'Layer', onClose: () => {}, children: 'Body' }),
+    );
+    expect(getByRole('dialog', { name: 'Layer' }).className).toContain('z-40');
+    rerender(
+      createElement(TeachingTip, {
+        anchorRef: ref,
+        title: 'Layer',
+        onClose: () => {},
+        layer: 'dialog',
+        children: 'Body',
+      }),
+    );
+    expect(getByRole('dialog', { name: 'Layer' }).className).toContain('z-[60]');
+    anchor.remove();
+  });
 });
