@@ -724,7 +724,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     notify: (level, message, agentId) => void ctx.emit('notify', { level, message, ...(agentId ? { agentId } : {}) }),
     track: (name, props) => void ctx.telemetry?.service.track(name, props),
     log: (m, d) => ctx.log.warn(m, d ?? ''),
-    ...(opts.schedulesNow ? { now: opts.schedulesNow } : {}),
+    // A test clock stands in for both clocks (a test moves time as if awake, not a jump).
+    ...(opts.schedulesNow ? { now: opts.schedulesNow, mono: opts.schedulesNow } : {}),
   });
   late.schedules = schedules;
   const scheduleSeen = new Map<string, string>();

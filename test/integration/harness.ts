@@ -84,6 +84,8 @@ export interface HarnessOptions {
   agy?: boolean;
   /** Autopilot's clock (ADR 0039), so a test need not wait out its one-minute pace. */
   autopilotNow?: () => number;
+  /** The Schedules clock (ADR 0039, Schedules), so a test can move a schedule's time. */
+  schedulesNow?: () => number;
   /** The folder-holder scan (off by default in plain Node). */
   findHolders?: import('../../apps/desktop/src/main/services/core.js').CoreOptions['findHolders'];
 }
@@ -138,7 +140,7 @@ export async function startHarness(opts: HarnessOptions = {}): Promise<Harness> 
     background: false,
     ...opts.platform,
   };
-  const services = await createCoreServices({ ctx, platform, terminals, ...(opts.gh ? { gh: opts.gh } : {}), ...(opts.findHolders ? { findHolders: opts.findHolders } : {}), ...(opts.autopilotNow ? { autopilotNow: opts.autopilotNow } : {}), ...(opts.mcpFails ? { startMcp: () => Promise.reject(new Error('listen EACCES 127.0.0.1')) } : {}) });
+  const services = await createCoreServices({ ctx, platform, terminals, ...(opts.gh ? { gh: opts.gh } : {}), ...(opts.findHolders ? { findHolders: opts.findHolders } : {}), ...(opts.autopilotNow ? { autopilotNow: opts.autopilotNow } : {}), ...(opts.schedulesNow ? { schedulesNow: opts.schedulesNow } : {}), ...(opts.mcpFails ? { startMcp: () => Promise.reject(new Error('listen EACCES 127.0.0.1')) } : {}) });
   const router = new IpcRouter({ validateOutput: true, log: quiet });
   registerDomainHandlers(router, services, ctx);
   const dispatch = (command: string, input: unknown) => router.dispatch({ command, input }, { senderId: 1, frameUrl: 'file:///app/index.html' });

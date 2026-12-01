@@ -223,7 +223,13 @@ export class ScheduleService {
 
   /** Create or update (the user's path only: IPC `schedules.save`). */
   save(raw: z.input<typeof ScheduleSaveInput>): Promise<ScheduleView> {
-    const input = ScheduleSaveInput.parse(raw);
+    const parsed = ScheduleSaveInput.safeParse(raw);
+    if (!parsed.success) {
+      const issue = parsed.error.issues[0];
+      const bypass = parsed.error.issues.some((i) => i.path.join('.') === 'spec.mode');
+      return Promise.reject(new ScheduleError(issue?.message ?? 'Not a valid schedule.', bypass ? 'forbidden' : 'invalid_input'));
+    }
+    const input = parsed.data;
     return this.serial(async () => {
       if (input.spec.mode === 'bypassPermissions') throw new ScheduleError('A schedule never runs in Bypass. Pick another mode.', 'forbidden');
       this.requireTrusted(input.spec.projectId);
