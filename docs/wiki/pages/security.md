@@ -409,7 +409,7 @@ Autopilot: a merge is not reversible in practice. What keeps it safe:
   (`--match-head-commit`). A new unverified head, or one that can no longer be checked, turns an
   auto-merge oIDE asked for off again (fail closed; the project backoff never holds a turn-off back).
   gh errors are toasted once per head; new requests back off per project. The agent working again turns
-  it off at once, and removing a project's trust turns off every request oIDE made there, by PR URL from
+  it off at once, and removing a project's trust (or the project) turns off every request oIDE made there, by PR URL from
   a neutral folder (never inside the untrusted checkout).
 - The first-time confirmation is recorded only after the settings patch was saved.
 

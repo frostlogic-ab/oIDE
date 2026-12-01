@@ -1444,7 +1444,7 @@ export class GitService {
       const backoff = this.autoMergeBackoff.get(a.projectId);
       const backingOff = !!backoff && this.nowMs() < backoff.until;
       const ready = await this.mergeReady(a, pr);
-      if ((ready === 'stale' || ready === 'no') && ours) {
+      if ((ready === 'stale' || ready === 'no' || st.personOff) && ours) {
         // oIDE's request no longer holds (the head is not the verified work, or there is nothing left to
         // check it against): turned off, fail closed. The project's backoff never holds this back; a failed
         // turn-off is tried again on a later lookup, at most every AUTOMERGE_OFF_RETRY_MS.
@@ -1467,6 +1467,8 @@ export class GitService {
         delete st.requestedHead;
         this.saveAutoMerge(a.id, st);
         this.noteAutoMerge(a.id, pr.number, { on: false });
+        // A person's Turn off that failed before, done now: said already, nothing to count.
+        if (st.personOff) return 'turned_off';
         this.o.ctx.emit('notify', { level: 'info', message: `PR #${pr.number} is no longer exactly the verified work, so oIDE turned its auto-merge off. It asks again once the work is verified.`, agentId: a.id });
         this.o.ctx.telemetry?.service.track('pr_auto_merge', { outcome: 'turned_off_stale' });
         this.o.ctx.log.debug('auto-merge: turned off for unverified work', { agent: a.id });
@@ -1529,7 +1531,16 @@ export class GitService {
       // their choice wins. By URL from a neutral folder (the checkout may be untrusted now).
       const after = this.autoMergeState(a.id, pr.number);
       if (after.personOff || !this.o.projects.get(a.projectId)?.trusted) {
-        await this.gh.prAutoMergeOff(tmpdir(), pr.url).catch((err: unknown) => this.o.ctx.log.warn('auto-merge: could not turn off after Turn off', (err as Error).message));
+        try {
+          if (!(await this.gh.prAutoMergeOff(tmpdir(), pr.url))) throw new Error('gh is not available');
+        } catch (err) {
+          // Still on at GitHub: kept as oIDE's request, so the next lookup turns it off (and a stale head too).
+          after.requestedHead = pr.headSha;
+          this.saveAutoMerge(a.id, after);
+          this.noteAutoMerge(a.id, pr.number, { on: true, method, byOide: true });
+          this.o.ctx.emit('notify', { level: 'warning', message: `Auto-merge for PR #${pr.number} could not be turned off: ${(err as Error).message}`, agentId: a.id, ...this.viewUrl(pr.url) });
+          return 'failed';
+        }
         delete after.requestedHead;
         this.saveAutoMerge(a.id, after);
         this.noteAutoMerge(a.id, pr.number, { on: false });
@@ -1552,9 +1563,10 @@ export class GitService {
     if (!p.trusted) throw new IpcError('oIDE does not run gh for untrusted projects.', 'forbidden');
     const pr = a.pr;
     if (!pr || (pr.state !== 'open' && pr.state !== 'draft')) throw new IpcError('This agent has no open pull request.', 'conflict');
-    // Recorded first: a request in flight sees it and turns auto-merge off again itself.
+    // `personOff` first: a request in flight sees it and turns auto-merge off again itself. oIDE's request
+    // (`requestedHead`) is kept until gh confirms, so a failed Turn off is retried on the next lookup and
+    // a stale head is still turned off.
     const st = this.autoMergeState(agentId, pr.number);
-    delete st.requestedHead;
     st.personOff = true;
     this.saveAutoMerge(agentId, st);
     const cwd = a.worktreePath && existsSync(a.worktreePath) ? a.worktreePath : p.path;
@@ -1565,6 +1577,9 @@ export class GitService {
       throw new IpcError((err as Error).message, 'git_failed');
     }
     if (!ok) throw new IpcError('The GitHub CLI (gh) is not installed or not signed in.', 'unavailable');
+    const done = this.autoMergeState(agentId, pr.number);
+    delete done.requestedHead;
+    this.saveAutoMerge(agentId, done);
     this.noteAutoMerge(agentId, pr.number, { on: false });
   }
 
@@ -1579,7 +1594,7 @@ export class GitService {
       const pr = a.pr;
       if (a.projectId !== projectId || !pr || (pr.state !== 'open' && pr.state !== 'draft')) continue;
       const st = this.autoMergeState(a.id, pr.number);
-      if (!st.requestedHead && !pr.autoMerge?.byOide) continue;
+      if ((!st.requestedHead && !pr.autoMerge?.byOide) || !pr.autoMerge?.on) continue;
       try {
         if (!(await this.gh.prAutoMergeOff(tmpdir(), pr.url))) continue;
       } catch (err) {

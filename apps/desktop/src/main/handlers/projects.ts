@@ -10,15 +10,21 @@ export function registerProjectHandlers(router: IpcRouter, s: Services, ctx: Mai
   router.register('projects.list', () => s.projects.list());
   // No path: native folder picker. First open asks for trust with a native dialog (see security.md).
   router.register('projects.open', ({ path }) => s.projects.open(path));
+  // A project oIDE stops watching (removed, deleted, untrusted): auto-merge it asked for there is turned off (ADR 0038).
+  const autoMergeOff = (projectId: string) => s.git.autoMergeOffForProject(projectId).catch((err: unknown) => ctx.log.warn('auto-merge: turning off for a project no longer watched failed', (err as Error).message));
   router.register('projects.remove', async ({ projectId }) => {
+    s.projects.require(projectId);
+    await autoMergeOff(projectId);
     await s.projects.remove(projectId);
     return OK;
   });
-  router.register('projects.delete', ({ projectId, confirmName }) => s.projects.delete(projectId, confirmName));
+  router.register('projects.delete', async ({ projectId, confirmName }) => {
+    if (s.projects.require(projectId).name === confirmName) await autoMergeOff(projectId);
+    return s.projects.delete(projectId, confirmName);
+  });
   router.register('projects.trust', async ({ projectId, trusted }) => {
     const p = await s.projects.trust(projectId, trusted);
-    // Untrusted projects are not watched any more: auto-merge oIDE asked for there is turned off now (ADR 0038).
-    if (!trusted) await s.git.autoMergeOffForProject(projectId).catch((err: unknown) => ctx.log.warn('auto-merge: turning off for an untrusted project failed', (err as Error).message));
+    if (!trusted) await autoMergeOff(projectId);
     return p;
   });
   // New project: picked folders only (SEC-08); clones ask for trust, new repositories are trusted.

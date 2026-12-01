@@ -124,7 +124,8 @@ again once the new head is verified. It does not wait for the next lookup when i
 agent working again or leaving Verified turns it off at once (`GitService.noteSummary`), and a PR oIDE
 asked to auto-merge is looked at every minute (like running CI) so a push oIDE did not make is seen
 quickly. A check that merely failed this time (git busy, the paths check throwing) changes nothing that
-round. When a project loses its trust, every auto-merge oIDE asked for there is turned off at once, by
+round. When a project loses its trust, or is removed or deleted, every auto-merge oIDE asked for there that
+is still on is turned off at once, by
 the PR's URL from a neutral folder (nothing in the now untrusted checkout is read or run). Auto-merge a person
 turned on themselves is left alone.
 

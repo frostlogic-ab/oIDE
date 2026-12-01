@@ -1390,6 +1390,32 @@ describe('GitService auto-merge through the forge (ADR 0038)', () => {
     await t.svc.dispose();
   });
 
+  it('a Turn off gh refused keeps auto-merge watched: the next lookup turns it off, and a stale head still would', async () => {
+    const t = merger();
+    expect(await t.look()).toBe('requested');
+    t.gh.prAutoMergeOff.mockRejectedValueOnce(new Error('HTTP 502'));
+    await expect(t.svc.autoMergeOff('a1')).rejects.toThrow(/HTTP 502/);
+    expect(t.kv.get('automerge:a1')).toMatchObject({ personOff: true, requestedHead: sha(1) });
+    expect(await t.look({ autoMerge: { on: true } })).toBe('turned_off');
+    expect(t.gh.prAutoMergeOff).toHaveBeenCalledTimes(2);
+    expect(t.agent.pr?.autoMerge).toEqual({ on: false });
+    // Never asked again for this PR.
+    t.trees.set(sha(2), tree(2));
+    t.agent.verification = VERIFIED(2);
+    expect(await t.look({ headSha: sha(2), autoMerge: { on: false } })).toBe('skipped');
+    expect(t.gh.prMerge).toHaveBeenCalledTimes(1);
+    await t.svc.dispose();
+  });
+
+  it('a project no longer watched only turns off auto-merge that is still on', async () => {
+    const t = merger();
+    expect(await t.look()).toBe('requested');
+    t.agent.pr = { ...t.agent.pr!, autoMerge: { on: false } }; // GitHub turned it off itself
+    expect(await t.svc.autoMergeOffForProject('p1')).toBe(0);
+    expect(t.gh.prAutoMergeOff).not.toHaveBeenCalled();
+    await t.svc.dispose();
+  });
+
   it('a project that loses its trust: auto-merge oIDE asked for is turned off by URL, from outside the checkout', async () => {
     const t = merger();
     expect(await t.look()).toBe('requested');
