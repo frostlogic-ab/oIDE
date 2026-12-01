@@ -227,6 +227,7 @@ Each points at a spot that is easy to miss or to misread, the first time it matt
 | `status.rate-limited` | status bar "Rate limited" | a limit was hit | oIDE never retries on its own; Resume each agent after the reset |
 | `status.usage` | status bar › Tokens today | an agent exists | the Usage screen (its only way in) |
 | `status.notifications` | status bar bell | an agent exists | pause desktop notifications |
+| `status.autopilot` | status bar › Autopilot › Pause | Autopilot is on for a board, not paused | Pause stops every Autopilot start at once; running agents keep going; pressing Pause closes it (`acted`) ([autopilot](autopilot.md#ui)) |
 | `wall.keyboard` | Wall filter chips | 2+ agents | J / K, N, Y / D, Enter, ? (the user's labels) |
 | `wall.project-scope` | first project row in the sidebar | it has an agent | click scopes Wall, Files, Source control; right-click for actions |
 | `wall.archived` | Active / Archived switch | something is archived | where merged, discarded and archived agents went; Unarchive |
@@ -241,6 +242,7 @@ Each points at a spot that is easy to miss or to misread, the first time it matt
 | `wall.gate-failed` | a tile's gate badge | the gate failed (settled) | over to you, under Needs you; the user's Needs you key |
 | `wall.needs-person` | a tile's gate badge | the gate state is needs-person | paths that always need a person are never Verified on their own |
 | `wall.gate-cancelled` | Focus composer | a message stopped a running gate | the checks stopped; they run again when the agent submits |
+| `wall.started-by-autopilot` | a tile's "Started by Autopilot" badge | an Autopilot agent is on the Wall | started for a card you approved; never in Bypass, can't start other agents |
 | `focus.inspector` | Focus inspector tabs | Focus | what Plan, Subagents, Changes, Artifacts and Terminal hold |
 | `focus.composer` | Focus composer | it can send | / commands, paste or drop files, Attach artifact |
 | `focus.plan-comments` | the plan in Plan | a plan exists | select text to comment; send before it starts |
@@ -265,4 +267,6 @@ Each points at a spot that is easy to miss or to misread, the first time it matt
 | `board.blocked` | a card's "Blocked" chip | a card waits on others | it waits until every Blocked by card reaches a done column |
 | `board.roles` | board settings › Columns › first role select | a column has a role (`inDialog`) | roles mark the queue and done columns; approvals, Blocked by and Autopilot use them |
 | `board.add-criteria` | card panel › Add acceptance criteria | a queued card with no criteria, reviewer on | write acceptance criteria as a checklist: the reviewer checks each one |
+| `board.autopilot-next` | a queue card's "Next" chip | Autopilot is on and names the next card | Autopilot starts it as soon as a slot is free and the plan allows it |
+| `board.autopilot-holding` | board header › Autopilot's state line | the line gives a holding reason (`autopilotHolding`: a slot, the plan, the day's starts, the review limit, trust, sign-in; not Paused or nothing to start) | waiting, not stuck: it starts again on its own when the reason changes |
 | `marketplace.add-custom` | Marketplace › + Add custom | Marketplace | any MCP server by URL, command or JSON, or a local extension |
