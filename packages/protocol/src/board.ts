@@ -830,9 +830,9 @@ export function hasAcceptanceCriteriaHeading(markdown: string): boolean {
 }
 
 /**
- * The items of the list under the first `Acceptance criteria` heading, up to the next heading: the
- * checkbox (`[ ]`, `[x]`) stripped, indented continuation lines joined, empty items skipped. At most
- * 30 items of at most 500 characters each.
+ * The items of the list under the first `Acceptance criteria` heading: the checkbox (`[ ]`, `[x]`)
+ * stripped, indented continuation lines joined, empty items skipped. The list ends at the next
+ * heading, a thematic break or a paragraph after it. At most 30 items of at most 500 characters each.
  */
 export function acceptanceCriteria(markdown: string): string[] {
   const lines = unfencedLines(markdown);
@@ -858,8 +858,12 @@ export function acceptanceCriteria(markdown: string): string[] {
     } else if (current !== null && /^\s{2,}\S/.test(line)) {
       // A continuation line or a nested list item: part of the criterion above.
       current += ` ${line.trim().replace(/^(?:[-*+]|\d{1,9}[.)])[ \t]+/, '').replace(CHECKBOX, '')}`;
+    } else if (/^ {0,3}([-*_])(?:[ 	]*){2,}[ 	]*$/.test(line)) {
+      break; // a thematic break (`---`) ends the section
     } else if (line.trim()) {
-      flush(); // a paragraph between items is not a criterion
+      // A paragraph before the list is an introduction; one after it ends the list (in a goal, the
+      // card's "Latest comments" come next and are not criteria).
+      if (current !== null || items.length) break;
     }
   }
   flush();

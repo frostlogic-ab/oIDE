@@ -338,7 +338,12 @@ describe('acceptanceCriteria', () => {
     expect(acceptanceCriteria(inside)).toEqual(['real', 'also real']);
   });
 
-  it('joins continuation lines, skips empty items and paragraphs', () => {
+  it('ends the list at a paragraph or a thematic break after it (a goal\'s latest comments are not criteria)', () => {
+    expect(acceptanceCriteria('## Acceptance criteria\n- [ ] One\n\nLatest comments:\n- User: please hurry')).toEqual(['One']);
+    expect(acceptanceCriteria('## Acceptance criteria\n- [ ] One\n\n---\n- When you start, move the card')).toEqual(['One']);
+  });
+
+  it('joins continuation lines, skips empty items and an introduction', () => {
     const md = '## Acceptance criteria\n\nSome words first.\n- [ ] Long criterion\n  that wraps\n  - with a detail\n- [ ]\n-\n- Last';
     expect(acceptanceCriteria(md)).toEqual(['Long criterion that wraps with a detail', 'Last']);
   });
