@@ -379,8 +379,8 @@ With the gate on, "ready for review" fires when the gate ends, not on the first 
 - Every step that ran passed, on this worktree as it was when the gate finished.
 - It is evidence, not proof. Checks measure only what the project's checks measure; a reviewer can be
   wrong or misled by the text it reads; the agent wrote the code that is checked.
-- **Nothing merges, pushes or opens a PR because of it.** Merge and Open PR stay the user's decision.
-  The existing PR auto-fix push now waits for Verified; that is the only push.
+- **Nothing merges because of it.** Merge stays the user's decision. The PR auto-fix push waits for
+  Verified, and, only when the user switched it on, landing opens the PR (below, ADR 0037).
 - It does not replace reading the diff, or CI.
 
 ### Telemetry
@@ -389,3 +389,34 @@ With the gate on, "ready for review" fires when the gate ends, not on the first 
 reviewer: off | pass | fail | no_verdict }` once per gate that ends, and the setting keys
 `agents.verification.reviewer` and `agents.verification.maxRounds` ([telemetry](telemetry.md)). Never
 titles, check names, commands, output, findings or paths.
+
+## Landing: open the pull request once Verified
+
+[ADR 0037](../../adr/0037-landing-policy.md) (landing policy: what oIDE may publish on its own). The
+third Autopilot station ([software-factory-gap](software-factory-gap.md)): a card goes from approved
+to an open PR with CI running, with no click.
+
+- **Setting.** Settings › Agents › "Open pull requests on their own": `agents.landing.openPr =
+  'never' | 'verified'`, default `never`. Local only; no repository file can switch it on. When it is
+  on but idle (both gate steps off, or no `gh`), Settings says why in one line.
+- **When.** `VerificationService.finishPass` calls `onVerified(agentId)` right after it publishes
+  `verified` (never on `failed`, `needs-person`, a send-back or a gate that stepped aside). Core wires it
+  to `GitService.autoOpenPr(agent)`, which checks in order: the setting; a trusted project; a branch
+  agent with its own existing worktree, not working, paused or resolving conflicts, verification
+  `verified`; no path that always needs a person (`HumanPathsService.verdictFor`); the worktree still
+  matches the verified fingerprint (`VerificationService.isVerified`); `gh` and a remote
+  (`prAvailable`, silently idle otherwise); the fingerprint not handled before (`landing:<agentId>` in
+  `ui_state`, the last 20). It also skips an agent with a PR fix in flight (PR auto-fix pushes that,
+  above) and a PR a person closed or that merged.
+- **What.** No PR: `openPr` (the button's path: commit leftovers, push without rebase or force-push,
+  create with the agent's draft or the template, under `serialPush`); the PR gets `openedBy: 'oide'`,
+  an info toast "Opened PR #12 for <title> (verified)" with View, and an oIDE comment (author `oide`)
+  on the board card the agent is linked to. An open PR that lacks work: `pushToPr` ("Pushed <title>'s
+  verified work to PR #12"). An open PR that has it all: nothing.
+- **Failure.** One warning toast with gh's reason; the fingerprint was recorded before acting, so it is
+  not tried again. Open PR stays.
+- **Telemetry.** `pr_auto_opened { outcome: opened | pushed | failed }`, setting key
+  `agents.landing.openPr` ([telemetry](telemetry.md)).
+- **Tests.** `services/git.test.ts` (describe "GitService PR auto-open", real repositories and the gh
+  fakes), `services/verification.test.ts` (landing), `settings.test.ts`, `Settings.test.tsx`,
+  `Review.test.tsx`, `PrLink.test.tsx`, `stores/ui.test.tsx`, `supervisor.test.ts` (`openedBy` kept).
