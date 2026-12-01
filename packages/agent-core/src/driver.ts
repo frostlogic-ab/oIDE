@@ -6,6 +6,7 @@ import type { LaunchPlan } from './args.js';
 import { resolveSpawn } from './cli.js';
 import { toStreamJson, type ArtifactResolver, type StreamJsonUserMessage } from './messages.js';
 import { parseLine, type RawControlRequest, type RawControlResponse } from './parser.js';
+import { UsageLedger } from './usage-ledger.js';
 
 /** The driver interface from the build brief. All CLI knowledge lives behind it. */
 export interface AgentDriver {
@@ -192,6 +193,7 @@ class CliAgentHandle implements AgentHandle {
   private readonly stderrLines: string[] = [];
   private isAlive = true;
   private ownSeq = 0;
+  private readonly usage = new UsageLedger();
 
   constructor(
     private readonly opts: DriverStartOptions,
@@ -276,7 +278,8 @@ class CliAgentHandle implements AgentHandle {
     const parsed = parseLine(trimmed, this.opts.log);
     if (parsed.control) this.onControlResponse(parsed.control);
     if (parsed.controlRequest) this.onControlRequest(parsed.controlRequest);
-    parsed.events.forEach((d, idx) => this.emit(d, idx === 0 ? trimmed : undefined));
+    const events = parsed.events.flatMap((d) => this.usage.filter(d));
+    events.forEach((d, idx) => this.emit(d, idx === 0 ? trimmed : undefined));
   }
 
   private onStderr(chunk: string): void {

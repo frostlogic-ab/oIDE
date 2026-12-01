@@ -32,7 +32,20 @@ Everything is local, from oIDE's own [storage](storage.md); nothing is asked of 
 is sent anywhere (only the `/usage` pageview, if telemetry is on; see [telemetry](telemetry.md)).
 
 - **Tokens** are the `usage_samples` the CLI's usage events produce (input + output + cache read +
-  cache creation, the same sum as *Tokens today*). Samples are kept 90 days; at startup older ones
+  cache creation, the same sum as *Tokens today*). Each API request counts once: the CLI repeats a
+  message's usage on every content block (thinking, text, each tool call), and the driver's
+  `UsageLedger` (`packages/agent-core/src/usage-ledger.ts`) passes only the first per message id. The
+  per-message output is the count from the start of the message, so after each turn's `result` the
+  ledger adds what the lead's messages left out (a `totalsOnly` usage event); subagent output stays
+  undercounted, as the CLI reports no per-subagent totals.
+- **Cache read is most of it, and that is real.** Every API request re-sends the whole conversation
+  (system prompt, tools, CLAUDE.md, every message and tool result so far), and Claude Code serves
+  nearly all of it from the prompt cache. A session of 200 requests at 100k context reads ~20M cached
+  tokens while writing maybe 100k output, so 95%+ cache read is normal. Cache reads are also far
+  cheaper than fresh input.
+- Bug fixed 2026-12-01 ("98% cache read with 150 sessions"): the store, the account meter and telemetry
+  added every repeated usage line, so each request counted two to four times (the agent tile's meter
+  already deduplicated). Samples recorded before the fix stay inflated. Samples are kept 90 days; at startup older ones
   are summed into `usage_daily` (one row per local day, project and model) before they are deleted,
   so the year view stays complete. Data from before this rollup existed (older than 90 days at the
   time) is already gone.
