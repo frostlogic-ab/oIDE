@@ -28,7 +28,7 @@ import { OpenFiles } from './open-files.js';
 import type { Platform } from './platform.js';
 import { HumanPathsService } from './human-paths.js';
 import { ProjectsService } from './projects.js';
-import { ReviewerService } from './reviewer.js';
+import { ReviewerService, reviewerCliProblem } from './reviewer.js';
 import { sendReviewFeedback } from './review-feedback.js';
 import { VerificationService } from './verification.js';
 import type { TerminalService } from './terminals.js';
@@ -643,6 +643,11 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       return undefined;
     },
     reviewerModel: () => settings.get().agents.verification.reviewerModel,
+    reviewerAgyModel: () => settings.get().agents.verification.reviewerAgyModel,
+    reviewerCli: () => settings.get().agents.verification.reviewerCli,
+    // Cross-vendor review: the CLI must be found, not known to be signed out, and not out of quota (its default
+    // account for Claude Code, where a Claude Code reviewer of an Antigravity builder runs).
+    cliProblem: async (provider) => reviewerCliProblem(provider, provider === 'antigravity' ? await agy.ensure() : await cli.ensure(), accounts.snapshot().find((a) => a.accountId === DEFAULT_ACCOUNT)),
     notify: (level, message, agentId) => ctx.emit('notify', { level, message, ...(agentId ? { agentId } : {}) }),
     track: (name, props) => void ctx.telemetry?.service.track(name, props),
     log: ctx.log,

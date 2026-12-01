@@ -225,13 +225,15 @@ The summary panel block under "Checks the agent ran" (the agent's claim) shows w
 verdict. The renderer asks `review.reviewerState { agentId }` and shows:
 
 - The button, disabled with the reason as its tooltip and a line under it when the review cannot start
-  (the agent is still working, runs in the project folder, is on Antigravity, its project is untrusted,
+  (the agent is still working, runs in the project folder, its project is untrusted,
   it has no changes, or a review already runs). `review.requestReview { agentId }` commits the agent's
   pending files first, then starts the reviewer.
 - While it runs, "Reviewing…" with a link to the reviewer in [Focus](screen-focus.md); the reviewer also
   has a tile on the Wall ([screen-wall](screen-wall.md#reviewer-agents)).
-- The verdict (`AgentSummary.reviewVerdict`): Pass or Fail, the findings by severity (blocker, major,
-  minor), the summary, and "Changed since this review" when `changedSinceReview` is true (the branch or
+- The verdict (`AgentSummary.reviewVerdict`): Pass or Fail, the CLI that reviewed ("Reviewed by Antigravity";
+  "Reviewed by the same CLI (Claude Code): Antigravity is not signed in" when the CLI Settings › Agents › Reviewer
+  asked for could not run, `reviewedByLine`; [cross-vendor review](verification.md#cross-vendor-review)), the
+  findings by severity (blocker, major, minor), the summary, and "Changed since this review" when `changedSinceReview` is true (the branch or
   its uncommitted files moved since the reviewer read them).
 - When the work had acceptance criteria ([kanban-boards](kanban-boards.md#acceptance-criteria)), the
   verdict has a checklist "3 of 4 criteria met" (`CriteriaChecklist.tsx`, a group named by that line):
