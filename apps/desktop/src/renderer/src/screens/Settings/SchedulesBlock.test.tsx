@@ -15,7 +15,7 @@ const strategy = { kind: 'single' as const, lead: { model: 'sonnet' } };
 const sched = (over: Partial<ScheduleView> = {}): ScheduleView =>
   ScheduleView.parse({
     id: 'sch-1',
-    spec: { projectId: 'p1', title: 'Bump deps', goal: 'Bump the dependencies\nThen open a PR', mode: 'auto', strategy },
+    spec: { projectId: 'p1', title: 'Bump deps', autoTitle: true, goal: 'Bump the dependencies\nThen open a PR', mode: 'auto', strategy },
     rule: { kind: 'weekdays', days: [1, 2, 3, 4, 5], time: '02:00' },
     enabled: true,
     anchorAt: 1,

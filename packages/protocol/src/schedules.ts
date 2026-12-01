@@ -142,8 +142,9 @@ function hm(time: string): [number, number] {
 
 /**
  * The first time the rule is due strictly after `after` (local time). `anchorAt` anchors every-N-hours
- * rules. A local time that does not exist on a day (the spring daylight-saving jump) runs at the time
- * the clock jumps to; one that exists twice (the autumn change) runs once, at its first occurrence.
+ * rules. A local time that does not exist on a day (the spring daylight-saving jump) runs as far past
+ * the jump as it was past the skipped hour (02:30 runs at 03:30); one that exists twice (the autumn
+ * change) runs once, at its first occurrence.
  */
 export function nextRunAfter(rule: ScheduleRule, after: number, anchorAt: number): number {
   if (rule.kind === 'hours') {
@@ -189,7 +190,7 @@ export function scheduleOutcomeText(run: Pick<ScheduleRun, 'outcome' | 'hold' | 
     case 'missed':
       return 'Missed: oIDE was closed or the computer asleep';
     case 'live':
-      return 'Skipped: the previous run is still on the Wall';
+      return 'Skipped: the previous run is still on the Wall (working, or waiting for you)';
     case 'limits':
       return `Skipped: ${governorHoldText(run.hold ?? 'no_slot')}`;
     case 'failed':

@@ -184,6 +184,28 @@ describe('Spawn', () => {
     expect(spawnCall()).toBeUndefined();
   });
 
+  it('Ctrl+Enter in the schedule dialog does not start an agent now', async () => {
+    render(<SpawnScreen />);
+    fireEvent.change(screen.getByLabelText('Goal'), { target: { value: 'Bump the dependencies.' } });
+    fireEvent.click(screen.getByRole('radio', { name: /^Auto/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save as schedule…' }));
+    const dialog = screen.getByRole('dialog', { name: 'Save as schedule' });
+    await act(async () => {
+      fireEvent.keyDown(within(dialog).getByLabelText('At'), { key: 'Enter', ctrlKey: true });
+    });
+    expect(spawnCall()).toBeUndefined();
+  });
+
+  it('Save as schedule… refuses parallel attempts (each run is one agent in a new worktree)', () => {
+    render(<SpawnScreen />);
+    fireEvent.change(screen.getByLabelText('Goal'), { target: { value: 'Bump the dependencies.' } });
+    fireEvent.click(screen.getByRole('radio', { name: /^Auto/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'More attempts' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save as schedule…' }));
+    expect(screen.getByText(/one agent in a new worktree from main/)).toBeTruthy();
+    expect(screen.queryByRole('dialog', { name: 'Save as schedule' })).toBeNull();
+  });
+
   it('hides Bypass when Settings › Allow Bypass is off', () => {
     useSettings.setState({ settings: { ...settings, claude: { ...settings.claude, allowBypass: false } } });
     render(<SpawnScreen />);

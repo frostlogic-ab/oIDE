@@ -28,8 +28,9 @@ export class SchedulesRepo {
     );
   }
 
+  /** Schedules that parse (what the person sees and can delete). */
   count(): number {
-    return Number((this.d.db.prepare('SELECT COUNT(*) AS n FROM schedules').get() as Row).n);
+    return this.list().length;
   }
 
   /** Insert or replace a whole schedule (validated). A new one gets an id. */

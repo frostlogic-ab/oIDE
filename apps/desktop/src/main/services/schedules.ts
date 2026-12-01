@@ -371,8 +371,13 @@ export class ScheduleService {
   }
 
   private async pass(): Promise<void> {
-    if (this.disposed || !this.started || this.asleep) return;
+    if (this.disposed || !this.started) return;
     const now = this.now;
+    // A timer fired after a suspend whose resume never came: the computer is awake. What fell due before now was not seen.
+    if (this.asleep) {
+      this.asleep = false;
+      this.awakeSince = now;
+    }
     const jump = this.noticeJump(now);
     // Anything that fell due across a jump was not seen at its time: missed, not caught up.
     if (jump) this.awakeSince = now;
@@ -387,22 +392,23 @@ export class ScheduleService {
         continue;
       }
       if (now < next) continue;
-      const pending = this.pending.get(s.id);
-      if (!pending || pending.due !== next) {
+      const p = this.pending.get(s.id);
+      const pending = p?.due === next ? p : undefined;
+      if (!pending) this.pending.delete(s.id);
+      // Not seen at its time (oIDE closed, asleep, the clock jumped, also while held): missed. The latest time passed is reported.
+      if (next < this.awakeSince || (!pending && now - next > SCHEDULE_LATE_MS)) {
         this.pending.delete(s.id);
-        // Not seen at its time (oIDE closed, asleep, the clock jumped): missed. The latest time passed is reported.
-        if (next < this.awakeSince || now - next > SCHEDULE_LATE_MS) {
-          let last = next;
-          for (
-            let i = 0, n = nextRunAfter(s.rule, last, s.anchorAt);
-            n <= now && i < 10_000;
-            i++, n = nextRunAfter(s.rule, last, s.anchorAt)
-          )
-            last = n;
-          this.advance(s, now, { at: last, outcome: 'missed' });
-          continue;
-        }
-      } else if (now - next > SCHEDULE_GRACE_MS) {
+        let last = next;
+        for (
+          let i = 0, n = nextRunAfter(s.rule, last, s.anchorAt);
+          n <= now && i < 10_000;
+          i++, n = nextRunAfter(s.rule, last, s.anchorAt)
+        )
+          last = n;
+        this.advance(s, now, { at: last, outcome: 'missed' });
+        continue;
+      }
+      if (pending && now - next > SCHEDULE_GRACE_MS) {
         // Held by the governor for 30 minutes: skipped, never retried.
         this.pending.delete(s.id);
         this.advance(s, now, { at: next, outcome: 'limits', hold: pending.hold });
@@ -472,7 +478,9 @@ export class ScheduleService {
       return { kind: 'run', run: { ...base, outcome: 'failed', detail: 'the project is not trusted' } };
     if (s.spec.mode === 'bypassPermissions')
       return { kind: 'run', run: { ...base, outcome: 'failed', detail: 'a schedule never runs in Bypass' } };
-    if (this.liveRun(s.id)) return { kind: 'run', run: { ...base, outcome: 'live' } };
+    const live = this.liveRun(s.id);
+    // The live agent's id, so the list links to what holds the schedule back.
+    if (live) return { kind: 'run', run: { ...base, outcome: 'live', agentId: live.id } };
     const provider = providerOf(s.spec);
     const verdict = this.d.governor.check(accountKeyOf(s.spec), provider, this.now);
     if (verdict.hold) return { kind: 'held', hold: verdict.hold };

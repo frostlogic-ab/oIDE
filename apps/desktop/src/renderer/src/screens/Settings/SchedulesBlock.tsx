@@ -56,7 +56,8 @@ export function SchedulesBlock() {
         onSave={async (rule, edit) => {
           if (!editing) return;
           const goal = edit?.goal ?? editing.spec.goal;
-          const title = goal === editing.spec.goal ? editing.spec.title : scheduleLabel(goal, 80);
+          // A stand-in title (from the goal) follows the goal; a title of its own stays.
+          const title = goal !== editing.spec.goal && editing.spec.autoTitle ? scheduleLabel(goal, 80) : editing.spec.title;
           await useSchedules
             .getState()
             .save({
@@ -122,9 +123,14 @@ function ScheduleRow({ s, onEdit, onDelete }: { s: ScheduleView; onEdit: () => v
         </span>
         {last && (
           <span>
-            Last: {formatWhen(last.at)}
-            {last.manual ? ' (Run now)' : ''} ·{' '}
-            <span className={last.outcome === 'started' ? '' : 'text-warn'}>
+            Last:{' '}
+            {last.outcome === 'missed' ? null : (
+              <>
+                {formatWhen(last.at)}
+                {last.manual ? ' (Run now)' : ''} ·{' '}
+              </>
+            )}
+            <span className={last.outcome === 'started' ? '' : 'text-warn'} title={last.outcome === 'missed' ? scheduleOutcomeText(last) : undefined}>
               {last.outcome === 'missed' ? `Missed ${formatWhen(last.at)}` : scheduleOutcomeText(last)}
             </span>
             {last.agentId &&

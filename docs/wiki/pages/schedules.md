@@ -42,9 +42,9 @@ OS event. At a due time, in order:
 
 | Outcome | When |
 | --- | --- |
-| `missed` | the time was not seen when it came: oIDE was closed (anything before the launch), the computer asleep (`powerMonitor` suspend / resume), the wall clock jumped (it moved more than a minute unlike the monotonic clock), or the time is more than 2 minutes past (`SCHEDULE_LATE_MS`). The latest time passed is recorded; the schedule waits for its next time. **Never caught up.** |
+| `missed` | the time was not seen when it came: oIDE was closed (anything before the launch), the computer asleep (`powerMonitor` suspend / resume), the wall clock jumped (it moved more than a minute unlike the monotonic clock), or the time is more than 2 minutes past (`SCHEDULE_LATE_MS`). A held run that sleeps or jumps past is missed too. The latest time passed is recorded; the schedule waits for its next time. **Never caught up.** A timer that fires after a suspend with no resume counts as awake. |
 | `failed` | the project is not open or not trusted, the mode is Bypass, or the spawn threw (`detail`). Not retried. |
-| `live` | the previous run's agent is still on the Wall and not done or stopped (working, or waiting for the person, Ready for review included). |
+| `live` | the previous run's agent is still on the Wall and not done or stopped (working, or waiting for the person: Ready for review, a question, an error); the run records that agent's id, so the list links to it. |
 | held (`holding`) | the governor holds it ([below](#the-governor)); looked at again on agent and plan-usage events and at most once a minute. |
 | `limits` | still held 30 minutes after its time (`SCHEDULE_GRACE_MS`): skipped with the reason (`hold`). A skipped run stays skipped. |
 | `started` | the agent started (`agentId`). |
@@ -94,7 +94,7 @@ event `schedules.changed` (the whole list). Errors: `forbidden` (untrusted, Bypa
 ## UI
 
 - **Spawn** ([screen-spawn](screen-spawn.md)): **Save as schedule…** next to Spawn checks the form as
-  Spawn would (and refuses Bypass and attachments), then opens the rule dialog.
+  Spawn would (and refuses Bypass, attachments, parallel attempts and any Work in but a new worktree from main; Ctrl+Enter in the dialog never spawns), then opens the rule dialog.
 - **Rule dialog** (`ScheduleDialog`): Daily / On chosen days / Every N hours, the time (local) or N, the
   rule in words with the next time ("Weekdays at 02:00 · next Tomorrow, 02:00"), and that it runs only
   while oIDE is open (web mode on a server for always-on, [web-mode](web-mode.md)). From Settings it

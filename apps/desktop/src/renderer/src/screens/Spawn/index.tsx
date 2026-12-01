@@ -305,8 +305,12 @@ export default function SpawnScreen() {
     else action();
   };
 
+  /** Save as schedule…: the spec Spawn would start, checked first; the rule comes from the dialog. */
+  const [scheduleSpec, setScheduleSpec] = useState<ScheduleSpecInput | null>(null);
+
   const submit = async () => {
-    if (busy || atts.busy || pendingLeave) return;
+    // Ctrl+Enter while the schedule dialog is open must not start an agent now.
+    if (busy || atts.busy || pendingLeave || scheduleSpec) return;
     const res = buildSpec(form, { allowBypass, agyAllowBypass, customModels, ...(settings ? { accounts: settings.accounts } : {}), techniqueOrder: techniques.map((t) => t.id) });
     if (!res.ok) {
       setErrors(res.errors);
@@ -342,8 +346,7 @@ export default function SpawnScreen() {
     }
   };
 
-  /** Save as schedule…: the spec Spawn would start, checked first; the rule comes from the dialog. */
-  const [scheduleSpec, setScheduleSpec] = useState<ScheduleSpecInput | null>(null);
+  /** Save as schedule…: checks the form as Spawn would, then opens the rule dialog. */
   const saveAsSchedule = () => {
     if (busy || atts.busy || pendingLeave) return;
     const res = buildSpec(form, { allowBypass, agyAllowBypass, customModels, ...(settings ? { accounts: settings.accounts } : {}), techniqueOrder: techniques.map((t) => t.id) });
@@ -358,6 +361,10 @@ export default function SpawnScreen() {
     }
     if (atts.attachments.length) {
       setErrors({ form: 'Attachments are not saved with a schedule. Remove them, or put what the agent needs in the goal.' });
+      return;
+    }
+    if (res.spec.workIn !== 'worktree-from-main' || (res.spec.attempts ?? 1) > 1 || res.spec.baseRef) {
+      setErrors({ form: 'Each scheduled run is one agent in a new worktree from main. Set Work in to a new worktree from main and Parallel attempts to 1.' });
       return;
     }
     const { provider, projectId, title, autoTitle, goal, context, mode, strategy, customModel, accountId, techniques: tech, extensions: ext } = res.spec;

@@ -384,6 +384,39 @@ describe('ScheduleService', () => {
     expect(o.spawned).toHaveLength(0);
   });
 
+  it('a run held by the governor across a sleep is missed, not started late nor counted as limits', async () => {
+    let hold: GovernorHold | undefined = 'no_slot';
+    const o = await started(setup({ hold: () => hold }));
+    const s = await o.svc.save({ spec: specOf(), rule: { kind: 'daily', time: '02:00' } });
+    await o.clock.advance(61 * MIN);
+    expect(o.svc.list()[0]!.holding).toBe('no_slot');
+    o.svc.suspend();
+    o.clock.jump(15 * MIN);
+    hold = undefined;
+    o.svc.resume();
+    await o.clock.advance(MIN);
+    expect(o.spawned).toHaveLength(0);
+    expect(o.repo.get(s.id)!.lastRun).toMatchObject({ outcome: 'missed', at: at(2026, 3, 2, 2, 0) });
+  });
+
+  it('a suspend whose resume never comes does not stop the schedules', async () => {
+    const o = await started(setup());
+    const s = await o.svc.save({ spec: specOf(), rule: { kind: 'hours', every: 1 } });
+    o.svc.suspend();
+    // Awake after all (no resume event): the timer still fires within a minute, and the next run starts on time.
+    await o.clock.advance(HOUR + MIN);
+    expect(o.spawned).toHaveLength(1);
+    expect(o.repo.get(s.id)!.lastRun?.outcome).toBe('started');
+  });
+
+  it('a skip because the previous run is live links that agent', async () => {
+    const o = await started(setup());
+    const s = await o.svc.save({ spec: specOf(), rule: { kind: 'hours', every: 1 } });
+    await o.clock.advance(HOUR + MIN);
+    await o.clock.advance(HOUR);
+    expect(o.repo.get(s.id)!.lastRun).toMatchObject({ outcome: 'live', agentId: 'agt-1' });
+  });
+
   it('a sleep the OS did not report (the wall clock jumps past the time) is missed too', async () => {
     const o = await started(setup());
     const s = await o.svc.save({ spec: specOf(), rule: { kind: 'daily', time: '02:00' } });

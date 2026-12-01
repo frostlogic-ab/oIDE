@@ -756,8 +756,8 @@ export const Commands = {
    */
   'schedules.list': cmd(Void, z.array(ScheduleView)),
   /**
-   * Create (no id) or update a schedule. Refused (`forbidden`) for an untrusted or closed project and
-   * for Bypass. Saving it on asks the person in a native dialog the first time any schedule is on.
+   * Create (no id) or update a schedule. Refused for an untrusted project (`forbidden`) or a closed one,
+   * and for Bypass (the input schema refuses it: `invalid_input`). Saving it on asks the person in a native dialog the first time any schedule is on.
    */
   'schedules.save': cmd(ScheduleSaveInput, ScheduleView),
   'schedules.delete': cmd(z.object({ id: Id }), z.object({ ok: z.literal(true) })),
