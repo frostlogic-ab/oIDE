@@ -1,4 +1,5 @@
 ## [2026-12-01] build | GitHub issues as a source of board cards
+
 Boards get sources: GitHub issues with a label become cards, read through the user's own `gh` (no token,
 no GitHub API call from oIDE). `set_sources` is the user's alone (refused from agents, dropped from boards
 agents create). `IssueSyncService` (`services/issue-sync.ts`) runs after each background fetch and on Sync
