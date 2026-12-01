@@ -538,6 +538,66 @@ describe('Board teaching tips', () => {
     await noTip();
   });
 
+  it('board.autopilot-next points at the "Next" chip of the queue card Autopilot starts first', async () => {
+    autopilot = { ...autopilot, enabled: true, next: board.cards[0]!.id, eligible: 1 };
+    only('board.autopilot-next');
+    render(<Harness />);
+    const t = await tip('Starts next');
+    expect(t.textContent).toContain('as soon as a slot is free and your plan allows it');
+  });
+
+  it('board.autopilot-next stays away while paused or when the project is not trusted (the chip shows, nothing starts)', async () => {
+    autopilot = { ...autopilot, enabled: true, next: board.cards[0]!.id, holding: 'untrusted', eligible: 1 };
+    only('board.autopilot-next');
+    render(<Harness />);
+    await waitFor(() => expect(within(column(/^Approved/)).getByText('Next')).toBeTruthy());
+    await noTip();
+    act(() => useAutopilot.getState().apply({ paused: true, boards: [{ boardId: 'art-b', ...autopilot, holding: 'paused' }] }));
+    await noTip();
+    act(() => useAutopilot.getState().apply({ paused: false, boards: [{ boardId: 'art-b', ...autopilot, holding: 'no_slot' }] }));
+    expect(await tip('Starts next')).toBeTruthy();
+  });
+
+  for (const [holding, line] of [
+    ['usage_ceiling', 'Holding: plan usage above 80%'],
+    ['no_slot', 'Next: Fix login · waiting for a free slot'],
+    ['untrusted', 'Holding: the project is not trusted'],
+  ] as const) {
+    it(`board.autopilot-holding points at the state line when it reads "${line}"`, async () => {
+      autopilot = { ...autopilot, enabled: true, holding, eligible: 1, ...(holding === 'untrusted' ? {} : { next: board.cards[0]!.id }) };
+      only('board.autopilot-holding');
+      render(<Harness />);
+      const t = await tip('Waiting, not stuck');
+      expect(screen.getByText(line).getAttribute('role')).toBe('status');
+      expect(t.textContent).toContain('It starts again on its own when that changes');
+    });
+  }
+
+  it('board.autopilot-holding stays away while the line reads "starting", "Paused" or "nothing to start"', async () => {
+    autopilot = { ...autopilot, enabled: true, next: board.cards[0]!.id, eligible: 1 };
+    only('board.autopilot-holding');
+    render(<Harness />);
+    await waitFor(() => expect(screen.getByText('Next: Fix login · starting')).toBeTruthy());
+    await noTip();
+    // Paused everywhere, while main's last status for this board still names a governor reason.
+    act(() => useAutopilot.getState().apply({ paused: true, boards: [{ boardId: 'art-b', ...autopilot, holding: 'usage_ceiling' }] }));
+    expect(screen.getByText('Paused · next: Fix login')).toBeTruthy();
+    await noTip();
+    act(() => useAutopilot.getState().apply({ paused: false, boards: [{ boardId: 'art-b', enabled: true, holding: 'nothing_eligible', eligible: 0, waiting: 0, unapproved: 2, running: 0, startsToday: 0 }] }));
+    expect(screen.getByText('2 cards are not approved by a person')).toBeTruthy();
+    await noTip();
+  });
+
+  it('a board with Autopilot off shows neither Autopilot tip', async () => {
+    autopilot = { ...autopilot, enabled: false, next: board.cards[0]!.id, holding: 'usage_ceiling', eligible: 1 };
+    useSettings.setState({ settings: Settings.parse({ ...structuredClone(fxSettings), ui: { ...fxSettings.ui, tipsSeen: TIP_IDS.filter((t) => t !== 'board.autopilot-next' && t !== 'board.autopilot-holding') } }) });
+    render(<Harness />);
+    const sw = await screen.findByRole('switch', { name: /Autopilot/ });
+    expect(sw.getAttribute('aria-checked')).toBe('false');
+    expect(screen.queryByText('Next')).toBeNull();
+    await noTip();
+  });
+
   it('board.roles points at the first role select when Columns opens on a board with roles', async () => {
     only('board.roles');
     render(<Harness />);

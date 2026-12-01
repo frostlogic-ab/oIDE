@@ -44,6 +44,10 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
   const panelOpen = useArtifactFeedback((s) => s.panelOpen);
   /** With Autopilot on: the queue card that starts first (ADR 0039). */
   const nextCardId = useAutopilot((s) => (s.boards[meta.id]?.enabled ? s.boards[meta.id]?.next : undefined));
+  const nextStarts = useAutopilot((s) => {
+    const holding = s.boards[meta.id]?.holding;
+    return !s.paused && holding !== 'paused' && holding !== 'untrusted' && holding !== 'signed_out';
+  });
 
   const saved = useMemo((): { board: KanbanBoard } | { error: string } => {
     try {
@@ -293,6 +297,7 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
               agents={agents}
               approvals={approvals}
               nextCardId={nextCardId}
+              nextStarts={nextStarts}
               onOpenCard={goTo}
               apply={apply}
               announce={announce}

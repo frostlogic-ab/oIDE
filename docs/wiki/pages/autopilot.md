@@ -107,6 +107,11 @@ No MCP tool, extension API or file reaches these ([security](security.md#autopil
 - **Wall tile**: a "Started by Autopilot" badge; **Focus header**: "Started by Autopilot · <card title>".
 - **Settings › Agents › Autopilot**: the usage ceiling (%), starts per board per day, the review limit
   ([screen-settings](screen-settings.md)).
+- **Teaching tips** (`OnceTip`, once each; the board and status-bar ones only with Autopilot on;
+  [design-system](design-system.md#current-tips)): `board.autopilot-next` on the "Next" chip (not while
+  paused, untrusted or signed out), `board.autopilot-holding` on the state line when it gives a
+  holding reason (`autopilotHolding`), `status.autopilot` on the status bar's Pause (pressing it closes
+  the tip, `acted`, and pauses), `wall.started-by-autopilot` on a tile's badge.
 
 ## Telemetry
 
@@ -127,4 +132,4 @@ accounts and store: eligibility, order, every governor line, reasons, the switch
 `test/integration/autopilot.test.ts` (fake-claude `review` scenario: two cards with Max running 1, a
 card an agent moved or edited, a blocked card, restart), `test/security/autopilot.test.ts` (no agent,
 extension or file reaches the switch; untrusted projects; Spawn cannot forge the mark),
-`Board.test.tsx`, `StatusBar.test.tsx`, `Settings.test.tsx`.
+`Board.test.tsx`, `StatusBar.test.tsx`, `Wall.test.tsx` (each tip's moment, none with Autopilot off), `Settings.test.tsx`.
