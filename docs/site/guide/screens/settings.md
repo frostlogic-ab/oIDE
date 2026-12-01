@@ -31,6 +31,10 @@ data folder or next to the repo), **clean up worktrees** (after 7 days, right aw
 **context warning** and **/compact suggestion** levels, **notifications** (needs permission, ready
 for review, error) and how often to **fetch remotes** (0 turns it off).
 
+**Verify work before review** runs your project's checks, and optionally an independent reviewer, when an
+agent submits, and sends failures back to the agent, up to a number of rounds you choose (default 3).
+See [Worktrees and review](/guide/worktrees-and-review#the-verification-gate).
+
 ## Techniques
 
 Reusable instructions added to new agents, for all projects or for one project (saved in its

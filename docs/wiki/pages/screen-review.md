@@ -147,8 +147,8 @@ The summary panel block under "Checks the agent ran" (the agent's claim) shows w
   Checks.
 - The Wall tile's review line reads "oIDE checks: 3 of 3 passed", "1 of 3 failed" or "running…"
   ([screen-wall](screen-wall.md)).
-- A run starts on its own when the agent submits (Settings › Agents switch, on by default). No fix
-  loop yet: nothing is sent back to the agent.
+- A run starts on its own when the agent submits (Settings › Agents switch, on by default). It is the
+  first step of the [verification gate](#verification-gate): failures are sent back to the agent.
 
 ## Merge conflicts
 
@@ -235,6 +235,27 @@ verdict. The renderer asks `review.reviewerState { agentId }` and shows:
   on a file outside the diff is in the verdict summary instead.
 
 A verdict never merges, pushes or blocks anything: Merge locally and Open pull request work as before.
+When the gate asks for the review itself (Settings › Agents › "Verify work before review", reviewer on),
+the same verdict block shows it, with the trigger `gate`.
+
+## Verification
+
+[ADR 0035](../../adr/0035-verification-gate.md), [verification](verification.md#the-verification-gate). The
+summary panel has a "Verification" block above the checks, read from `AgentSummary.verification`. It
+appears once the gate has run for this agent and is absent when the gate does not apply (untrusted
+project, project-folder agent, artifact agent, both switches off):
+
+- The steps and their outcomes: Checks (running, passed, failed, skipped with the reason) and Review
+  (off, running, pass, fail, no verdict, skipped), with the round ("Round 2 of 3").
+- While `fixing`: "oIDE sent the failed checks (or the review findings) back to the agent." The agent
+  is working on it; nothing to do.
+- `verified`: "Verified · <time>", then "Changed since verified" when `verification.changed { agentId }`
+  says the worktree differs from the one recorded (the files moved after the gate finished; it needs a
+  new submit to be verified again).
+- `failed`: the reason (the bound reached, the reviewer ended without a verdict, the account was
+  rate-limited, the fix turn ended without a submit, oIDE quit mid-step). Nothing more is sent; the
+  user reads the diff and decides, or sends feedback.
+- Verified is evidence, not proof: it never enables, disables or triggers Merge or Open pull request.
 
 ## Keys
 

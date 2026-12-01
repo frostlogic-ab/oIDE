@@ -221,7 +221,8 @@ tests, change nothing for a flaky or unrelated failure, never push or force-push
 resumed with `--resume` under Max running. `summary.prFix = { kind, pr, headSha, attempt, submitted }`
 shows "Fixing CI" / "Fixing PR conflicts" on the tile. When the agent calls submit_for_review the fix
 is marked submitted, and once it stops working oIDE runs Push to PR (commits leftovers, plain push)
-and toasts "Pushed <title>'s CI fix to PR #12"; the new head's checks are watched as after any push.
+and toasts "Pushed <title>'s CI fix to PR #12"; the new head's checks are watched as after any push. With the
+verification gate on, that push waits for the gate to reach Verified (see [Verification gate](#verification-gate)).
 A fix the agent ended without submitting is dropped (the user takes over). Each problem is sent once
 per PR head commit (`ui_state` key `prfix:<agentId>`, survives restarts), and at most 3 of a kind in
 a row per PR (reset when the PR is mergeable again or CI passes): the 4th toasts "… after 3 fixes by
@@ -242,6 +243,33 @@ once, so one bad agent never empties `agents.list`; unreadable rows are skipped 
 `stores/rehydrate.test.ts`, `screens/Wall/Archive.test.tsx`, `screens/Focus/Archived.test.tsx`,
 `test/integration/archive.test.ts`, `services/pr-watch.test.ts`, `e2e/archive.spec.ts` (reload with a
 live agent, archive → Archived → unarchive).
+
+## Verification gate
+
+[ADR 0035](../../adr/0035-verification-gate.md), [verification](verification.md#the-verification-gate).
+When a branch agent submits for review, oIDE checks the work and sends failures back before calling it
+ready. The tile reads `AgentSummary.verification`:
+
+- Badges: "Checking" (the project's checks run), "In review" (an independent reviewer reads it),
+  "Fixing checks" or "Fixing review findings" (oIDE sent the failures back and the agent works on
+  them), "Verified" (green), "Gate failed" (amber). The tooltip gives the round ("Round 2 of 3").
+- While checking or reviewing, the tile says "Verifying" and lists the steps (checks, review) with
+  their state. It counts under Running, not Review, and the filter chips follow. A `failed` gate counts
+  under Needs you (the `N` key goes to it). A `verified` agent counts under Review as before.
+- While `fixing`, the agent is working on the fix turn like any agent; the badge tells why.
+- The gate waits while the agent is working, paused, rate-limited or resolving merge conflicts. A user
+  message, Stop, Pause, Send feedback or Ask to resolve conflicts takes over: the badge goes away and
+  the next submit starts again.
+- Notifications: with the gate on, "ready for review" fires when it ends ("<title> is ready for review ·
+  Verified", or a warning with the reason for a failed gate), not on the first submit. At the bound a
+  warning toast says "<title> still fails its checks after 3 rounds. Over to you." (or "still has
+  review findings after 3 rounds").
+- PR auto-fix (above): a builder with an open PR that submits a CI or conflict fix is pushed only once
+  the gate is `verified` or when the gate does not apply. A `failed` gate leaves the push to the user
+  (warning toast), and auto-fix sends no new PR problem while the gate works.
+
+The gate does not apply to agents in the project folder, artifact agents, reviewers or untrusted
+projects; their tiles are unchanged.
 
 ## Reviewer agents
 

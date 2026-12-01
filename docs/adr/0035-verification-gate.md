@@ -1,0 +1,132 @@
+# ADR 0035: The verification gate: check, review, send back, until Verified
+
+- Status: accepted
+- Date: 2026-12-01
+- Departs from: the build brief, where an agent's `submit_for_review` is the end of its work and the
+  user is the only one who judges it; builds on ADR 0033 (measured checks), ADR 0034 (reviewer agents)
+  and ADR 0024 (Max running per account)
+
+## Context
+Two pieces already existed, both started by a click or by the submit: oIDE can run a project's own
+checks on an agent's work (ADR 0033), and it can ask an independent reviewer agent for a verdict
+(ADR 0034). Neither did anything with the result. A person still had to read a red check, write it
+back to the agent, wait, and look again. Most of that loop is mechanical: a failing test goes back to
+the agent that broke it, with the output, and the agent fixes it. The person should meet the work
+after that loop, not inside it.
+
+The loop also has risks. An agent told "make the checks pass" can make them pass by weakening them.
+A loop with no end burns the user's plan. A loop that re-asks a rate-limited agent breaks hard rule 6.
+And a green result can be read as "correct", which it is not.
+
+## Decision
+When a branch agent in its own worktree of a trusted project submits for review, main's
+`VerificationService` (`apps/desktop/src/main/services/verification.ts`) checks the work before the
+person is told it is ready.
+
+### The flow
+1. **Checks.** Run the project's accepted `.oide/checks.json` (ADR 0033) through `ChecksService`.
+   Skipped when the project declares none, the list is not accepted, or Settings turns checks off.
+2. **Checks failed:** send the agent a new oIDE-only message, `check-failure` ("[Sent by oIDE] Checks
+   failed on your work..."). It lists each failed check with its name, its exit code or "timed out",
+   and the end of its output quoted as data in a fenced block (at most 8000 characters per check, at
+   most 20 checks). It tells the agent to fix the cause, never to skip, disable or delete a test or
+   check or loosen a lint or type rule, to change nothing and say so if the failure is not caused by
+   this branch, to commit, and to call `submit_for_review` again. State `fixing`, round + 1.
+3. **Checks passed or skipped:** when Settings turns the reviewer on, start an independent reviewer
+   (`ReviewerService.start(id, 'gate')`, the `gate` trigger ADR 0034 reserved).
+4. **Verdict fail:** send the reviewer's findings to the agent as review feedback, by the same code as
+   Review › Send feedback (the comments are marked sent), plus a note that quotes the reviewer's
+   summary as data. State `fixing`, round + 1.
+5. **Verdict pass, or reviewer off:** the agent is `verified`, with the fingerprint of the worktree it
+   was reached on.
+6. Every new submit starts again at step 1. A submit that follows a send-back carries on the round
+   count; a submit after Verified, a failed gate or a message from the user starts it at 0.
+
+### State
+`AgentSummary.verification = { state: checking | reviewing | fixing | verified | failed, round,
+maxRounds, checks: pending | running | passed | failed | skipped, reviewer: off | pending | running |
+pass | fail | no_verdict | skipped, fixing?: checks | review, reason?, fingerprint?, startedAt,
+finishedAt? }`, set only by main (`Supervisor.setVerification`). Nothing in a repository can set it.
+
+### The bound
+At most `maxRounds` send-backs in a row (Settings › Agents › Verify work before review, 1 to 5,
+default 3). The next failure after that ends the gate as `failed` with a warning toast ("<title> still
+fails its checks after 3 rounds. Over to you.", or for the reviewer "still has review findings after
+3 rounds"). Nothing more is sent. The count resets when the user sends the agent a message.
+
+### The user is always first
+A message from the user, Stop, Pause, Send feedback, or Ask to resolve conflicts cancels the step that
+runs (checks and reviewer) and clears the gate state. The next submit starts at round 0. The gate
+waits while the agent is working, paused, rate-limited or resolving merge conflicts.
+
+### Hard rule 6: plan limits
+A round is a new turn that oIDE asks for with a message, queued under Max running like any message. It
+is never a retry of a failed request and never a loop on a rate-limit error. If the agent, or the
+account it runs on, is rate-limited when a send-back is due, the gate ends as `failed` with that
+reason and sends nothing. The gate never resumes a rate-limited agent. Reviewers also go through the
+Max running queue. A fix turn that ends without a new submit ends the gate as `failed` ("ended its
+turn without submitting again"); a question from the agent clears the gate. If oIDE quits while a step
+runs, the state becomes `failed` with a reason on the next start.
+
+### Where it applies
+Only a branch agent in its own worktree, in a trusted project, with at least one of checks or reviewer
+on in Settings. It does not apply to an untrusted project, an agent in the project folder, an artifact
+agent (retrieval agents included) or a reviewer agent. There it behaves exactly as before.
+
+### Settings
+`agents.verification = { checks (default true), reviewer (default false), maxRounds (1 to 5, default
+3), reviewerModel? }`. Local settings only: a repository cannot switch the gate off, tighten it or
+loosen it. The reviewer is off by default because it runs a full agent on the user's plan. The
+"Adversarial review" technique does a similar job inside the builder's own session; the settings
+screen says so beside the reviewer switch.
+
+### No evidence, no Verified
+If nothing produced evidence (checks skipped, and the reviewer off or unable to start), the gate has
+nothing to report. It clears, and the ordinary "ready for review" notice fires. "Verified" is only
+shown when at least one step ran and passed.
+
+### Pushing a PR fix
+PR auto-fix (`GitService.autoFixPr`) pushes a builder's CI or conflict fix when it submits. With the
+gate on, it pushes only once the gate is `verified`, or when the gate does not apply to the agent. A
+`failed` gate leaves the push to the user (warning toast). While the gate works, auto-fix does not
+send a new PR problem to the agent.
+
+### Notifications
+With the gate on, "ready for review" fires when the gate ends, not on the first submit: "<title> is
+ready for review · Verified", or for a failed gate a warning with the reason. When the gate does not
+apply or has no evidence, it fires on the submit as before.
+
+### What Verified means, and what it does not
+- It means: every step that ran passed on this worktree, as it was when the gate finished. Review
+  shows "Changed since verified" when the fingerprint no longer matches
+  (`verification.changed`); `VerificationService.isVerified()` (Verified and unchanged) is what other
+  features must ask.
+- It is evidence, not proof. Checks only measure what the project's checks measure. A reviewer can be
+  wrong or misled by the text it reads (ADR 0034). The agent wrote the code the checks run.
+- **Nothing merges, pushes or opens a PR because of Verified.** Merge and Open PR stay the user's
+  decision. The one existing push, PR auto-fix of a CI or conflict fix (above), now waits for Verified; it
+  is not new.
+- It does not replace reading the diff or CI.
+
+## Alternatives considered
+- **Run checks only, no loop.** Simple, but the person still carries every failure back by hand.
+- **An unbounded loop.** Burns the plan and can chase a flaky test forever. A small bound with a
+  hand-over is cheaper and honest.
+- **Retry on rate-limit errors, or resume a limited agent.** Breaks hard rule 6.
+- **Let a repository configure the gate (`.oide/config.json`).** A cloned repo could switch it off or
+  raise the rounds. Local settings only.
+- **Keep the agent's own "checks I ran" as the evidence.** It is the agent grading itself, which
+  ADR 0033 and 0034 exist to avoid.
+- **Verified auto-merges.** Rejected: evidence is not proof, and the build brief keeps merging with the
+  person.
+
+## Consequences
+- A submit can cost several turns on the user's plan before the person sees it, bounded by
+  `maxRounds`, and a reviewer run per round when it is on.
+- The Wall, Review and notifications read `AgentSummary.verification`; see
+  [verification](../wiki/pages/verification.md#the-verification-gate), [screen-wall](../wiki/pages/screen-wall.md#verification-gate)
+  and [screen-review](../wiki/pages/screen-review.md#verification).
+- Telemetry `verification_gate` (outcome verified / failed / cancelled, rounds bucket, checks none /
+  passed / failed, reviewer off / pass / fail / no_verdict), and the setting keys
+  `agents.verification.reviewer` and `agents.verification.maxRounds`. Never titles, check names,
+  commands, output, findings or paths.

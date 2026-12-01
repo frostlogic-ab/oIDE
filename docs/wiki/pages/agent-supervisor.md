@@ -68,6 +68,7 @@ await sup.setMode(agentId, mode) // control request, fallback interrupt + --resu
 await sup.setModel(agentId, model, effort?) // spec + `model-changed` event at once; an idle process ends now, a working one after its turn (`relaunch`), and the next message resumes with the new --model / --effort; refused for a custom model
 await sup.stop / pause / resume(agentId); sup.compact(agentId); await sup.remove(agentId, { deleteWorktree })
 sup.stopSubagent(agentId, subagentId)
+sup.setVerification(agentId, verification | undefined)  // the verification gate's state on AgentSummary (main only; publishes on a change)
 sup.restore([{ spec, summary, lastSeq }])    // after an app restart
 sup.list(), get(id), spec(id), subagentTranscript(id, subId), subagentTokenShare(id), runningCount()
 await sup.shutdown()
@@ -278,3 +279,21 @@ worktree from the builder's branch, a mode other than `default`, several attempt
   (`ReviewerService.recover` archives them); a reviewer's turn ending raises no notification (only its
   errors do).
 - Tests: `packages/agent-core/src/args.test.ts`, `supervisor.test.ts`, `apps/desktop/src/main/services/reviewer.test.ts`.
+
+## Verification gate
+
+[ADR 0035](../../adr/0035-verification-gate.md), [verification](verification.md#the-verification-gate). The
+supervisor does not run the gate; main's `VerificationService` does, and writes its state through
+`setVerification(agentId, v)` (the same pattern as `setPrFix` and `setReviewVerdict`): it sets or clears
+`AgentSummary.verification` and publishes only when the value changed.
+
+- A new oIDE-only message kind, `check-failure` (`CheckFailureMessage` in `@oide/protocol`,
+  `checkFailureText` in `packages/agent-core/src/messages.ts`): the failed checks with name, exit code or
+  "timed out" and the end of their output as data in a fenced block, the steps to take and the rules
+  (never skip or loosen a test, check or lint rule; change nothing if the failure is not this branch's).
+  `isOideMessage` includes it, so the transcript shows the whole message marked "Sent by oIDE";
+  `agents.send` refuses it from the renderer (like `merge-conflicts` and `ci-failure`). It is delivered
+  like any message: queued under Max running, `--resume` for a stopped process.
+- The supervisor never retries or resumes on behalf of the gate: a round is an ordinary `send` that main
+  asks for, and main sends nothing while the agent or its account is rate-limited (hard rule 6).
+- Tests: `packages/agent-core/src/messages.test.ts`, `apps/desktop/src/main/services/verification.test.ts`.
