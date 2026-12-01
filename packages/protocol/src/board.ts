@@ -75,7 +75,7 @@ export type BoardValue = z.infer<typeof BoardValue>;
 
 export const BoardComment = z.object({
   id: BoardId,
-  /** `user`, or `agent:<agent id>`. */
+  /** `user`, `agent:<agent id>`, or `oide` (main, when a card follows its agent: `BOARD_OIDE_AUTHOR`). */
   author: z.string().max(200),
   /** The agent's title when it wrote the comment (agents come and go; the comment stays readable). */
   authorName: z.string().max(200).optional(),
@@ -243,8 +243,19 @@ export interface BoardCardMove {
   to: string;
 }
 
+/**
+ * The author of the changes main makes itself (kanban-boards.md › Cards follow their agents): a card
+ * moved to in progress, in review or done as its agent works, and the comment that goes with it.
+ */
+export const BOARD_OIDE_AUTHOR = 'oide';
+/** How a comment by `BOARD_OIDE_AUTHOR` is labelled (the board UI and `board_read`). */
+export const BOARD_OIDE_AUTHOR_NAME = 'oIDE';
+
 export interface BoardOpContext {
-  /** `user` or `agent:<agent id>`. */
+  /**
+   * `user`, `agent:<agent id>`, or `oide` (`BOARD_OIDE_AUTHOR`: main moving a card after its agent;
+   * only main's own code uses it, never an IPC or MCP caller).
+   */
   author: string;
   /** The agent's title, kept on its comments. */
   authorName?: string;
@@ -978,7 +989,7 @@ export function boardForAgent(b: KanbanBoard, opts: { cardId?: string; column?: 
       ...blockers(card),
       ...(blocks.length ? { blocks: blocks.map((c) => ({ id: c.id, title: c.title })) } : {}),
       body: card.body,
-      comments: card.comments.map((m) => ({ id: m.id, author: m.authorName ? `${m.authorName} (${m.author})` : m.author, ts: new Date(m.ts).toISOString(), text: m.text })),
+      comments: card.comments.map((m) => ({ id: m.id, author: commentAuthor(m), ts: new Date(m.ts).toISOString(), text: m.text })),
       agents: card.agents,
       createdAt: new Date(card.createdAt).toISOString(),
       updatedAt: new Date(card.updatedAt).toISOString(),
@@ -1009,6 +1020,12 @@ export function boardForAgent(b: KanbanBoard, opts: { cardId?: string; column?: 
         ...(c.agents.length ? { agents: c.agents } : {}),
       })),
   };
+}
+
+/** A comment's author as `board_read` shows it: `oIDE` for main's own comments, else the name and the author id. */
+function commentAuthor(m: BoardComment): string {
+  if (m.author === BOARD_OIDE_AUTHOR) return BOARD_OIDE_AUTHOR_NAME;
+  return m.authorName ? `${m.authorName} (${m.author})` : m.author;
 }
 
 /** What a batch of operations is about, for telemetry (`board_changed.area`): never names or text. */

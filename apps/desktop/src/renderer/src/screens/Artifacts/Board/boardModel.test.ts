@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { applyBoardOps, defaultBoard } from '@oide/protocol';
-import { approvalsAfterUserMove, approvalText, blockerCandidates, CRITERIA_LINE, cardChips, cardsByColumn, dropIndex, filterCards, goalForCard, roleOfColumn, setRoleOp, typeChangeLoss, withAcceptanceCriteria } from './boardModel';
+import { approvalsAfterUserMove, approvalText, blockerCandidates, boardHasWorkRoles, commentAuthorLabel, CRITERIA_LINE, cardChips, cardsByColumn, dropIndex, filterCards, goalForCard, roleOfColumn, setRoleOp, typeChangeLoss, withAcceptanceCriteria } from './boardModel';
 
 function sample() {
   let n = 0;
@@ -36,39 +36,54 @@ describe('board helpers', () => {
     expect(filterCards(b, '  ')).toHaveLength(2);
   });
 
-  it('goalForCard: the ticket, then how to keep the card up to date on the board', () => {
+  it('goalForCard: the ticket, then how to read the card; on a board with roles nothing about moving it', () => {
     const b = sample();
     const goal = goalForCard(b, b.cards[0]!, { boardId: 'art-b', boardTitle: 'Backlog' });
     expect(goal).toMatch(/^# Fix login/);
     expect(goal).toContain('Priority: P1 · Type: Fix · Due: 2026-12-01 · Notes: secret');
     expect(goal).toContain('Users are logged out on reload.');
     expect(goal).toContain('board id art-b, card id');
-    expect(goal).toContain('move the card to "In progress"');
-    expect(goal).toContain('move it to "In review"');
     // Neither CLI's prefix: the goal is written before Claude Code or Antigravity is picked.
     expect(goal).toContain("oIDE's board_read tool");
     expect(goal).not.toMatch(/mcp__oide__|mcp_oide_/);
+    // The default board has roles: main moves the card and comments (Cards follow their agents).
+    expect(boardHasWorkRoles(b)).toBe(true);
+    expect(goal).not.toContain('board_update');
+    expect(goal).not.toContain('move the card');
+    expect(goal).not.toContain('add_comment');
+    expect(goal.split('\n---\n')[1]).toBe(`This task is a ticket on the oIDE kanban board "Backlog" (board id art-b, card id ${b.cards[0]!.id}). Read the card in full with oIDE's board_read tool {"id":"art-b","cardId":"${b.cards[0]!.id}"}.`);
   });
 
-  it('goalForCard: the roles name the columns first, then names like In progress and In review', () => {
-    const b = applyBoardOps(
-      sample(),
-      [
-        { op: 'add_column', name: 'Building' },
-        { op: 'add_column', name: 'Checking' },
-      ],
-      { author: 'user' },
-    ).board;
-    const withRoles = applyBoardOps(b, [{ op: 'set_roles', inProgress: 'Building', inReview: 'Checking' }], { author: 'user' }).board;
-    const goal = goalForCard(withRoles, withRoles.cards[0]!, { boardId: 'art-b', boardTitle: 'Backlog' });
-    expect(goal).toContain('move the card to "Building"');
-    expect(goal).toContain('move it to "Checking"');
-    // Without roles, the name patterns.
+  it('goalForCard: a board without roles keeps asking the agent to move the card (columns named like In progress and In review)', () => {
+    const b = sample();
     const { roles: _r, ...old } = b;
     void _r;
-    const fallback = goalForCard(old as typeof b, b.cards[0]!, { boardId: 'art-b', boardTitle: 'Backlog' });
+    const legacy = old as typeof b;
+    expect(boardHasWorkRoles(legacy)).toBe(false);
+    const fallback = goalForCard(legacy, b.cards[0]!, { boardId: 'art-b', boardTitle: 'Backlog' });
     expect(fallback).toContain('move the card to "In progress"');
     expect(fallback).toContain('move it to "In review"');
+    expect(fallback).toContain('add a comment on the card (op add_comment)');
+    // Only a queue role: no work roles, so still the old text.
+    const queueOnly = { ...legacy, roles: { queue: b.columns[1]!.id } };
+    expect(boardHasWorkRoles(queueOnly)).toBe(false);
+    expect(goalForCard(queueOnly, b.cards[0]!, { boardId: 'art-b', boardTitle: 'Backlog' })).toContain('move the card to "In progress"');
+    // No column looks like one: the generic line.
+    const plain = applyBoardOps(legacy, [{ op: 'update_column', column: 'In progress', name: 'Building' }, { op: 'update_column', column: 'In review', name: 'Checking' }], { author: 'user' }).board;
+    const generic = goalForCard(plain, plain.cards[0]!, { boardId: 'art-b', boardTitle: 'Backlog' });
+    expect(generic).toContain('the column that means work is in progress');
+    expect(generic).not.toContain('when you submit for review');
+  });
+
+  it('commentAuthorLabel: You, oIDE, the agent by its live title or the name it had', () => {
+    const titles: Record<string, string> = { a1: 'Fix login (live)' };
+    const t = (id: string) => titles[id];
+    expect(commentAuthorLabel('user', undefined, t)).toBe('You');
+    expect(commentAuthorLabel('oide', 'oIDE', t)).toBe('oIDE');
+    expect(commentAuthorLabel('oide', undefined, t)).toBe('oIDE');
+    expect(commentAuthorLabel('agent:a1', 'Fix login', t)).toBe('Fix login (live)');
+    expect(commentAuthorLabel('agent:gone', 'Old title', t)).toBe('Old title');
+    expect(commentAuthorLabel('agent:gone', undefined, t)).toBe('An agent');
   });
 
   it('roles in Board settings: the role of a column and the set_roles op that changes it', () => {

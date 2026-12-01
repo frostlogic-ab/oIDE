@@ -1,0 +1,267 @@
+import { describe, expect, it } from 'vitest';
+import { applyBoardOps, BOARD_LIMITS, defaultBoard, type AgentSummary, type ArtifactMeta, type BoardOp, type BoardOpContext, type KanbanBoard } from '@oide/protocol';
+import { BoardFollowService, DISCARDED_TEXT, FOLLOW_SUMMARY_MAX, followOps, followTargets, mergedComment, reviewComment, type BoardFollowDeps } from './board-follow.js';
+
+function idGen() {
+  let n = 0;
+  return (p: string) => `${p}_${++n}`;
+}
+
+/** The default board (roles set) with one card in Approved. */
+function board(): KanbanBoard {
+  const newId = idGen();
+  return applyBoardOps(defaultBoard(newId), [{ op: 'add_card', title: 'Fix login', column: 'Approved' }], { author: 'user', newId }).board;
+}
+const col = (b: KanbanBoard, name: string) => b.columns.find((c) => c.name === name)!.id;
+const noRoles = (b: KanbanBoard): KanbanBoard => {
+  const { roles: _r, ...rest } = b;
+  void _r;
+  return rest as KanbanBoard;
+};
+const at = (b: KanbanBoard, column: string): KanbanBoard => applyBoardOps(b, [{ op: 'move_card', cardId: b.cards[0]!.id, column }], { author: 'user' }).board;
+
+describe('the transition table (followOps)', () => {
+  it('start → in progress; review → in review with the start of the summary; merged → the first done column; discarded → a comment only', () => {
+    const b = board();
+    const card = b.cards[0]!;
+    expect(followOps(b, card, 'start')).toEqual([{ op: 'move_card', cardId: card.id, column: col(b, 'In progress') }]);
+    expect(followOps(b, card, 'review', { summary: 'Added the fix.' })).toEqual([
+      { op: 'move_card', cardId: card.id, column: col(b, 'In review') },
+      { op: 'add_comment', cardId: card.id, text: 'Added the fix.' },
+    ]);
+    // Shipped, not Won't do: the first done column named like Shipped.
+    expect(followOps(b, card, 'merged', { pr: 12 })).toEqual([
+      { op: 'move_card', cardId: card.id, column: col(b, 'Shipped') },
+      { op: 'add_comment', cardId: card.id, text: 'Merged (pull request #12)' },
+    ]);
+    expect(followOps(b, card, 'discarded')).toEqual([{ op: 'add_comment', cardId: card.id, text: DISCARDED_TEXT }]);
+  });
+
+  it('never moves a card backwards: a second agent starting on a card in review or done leaves it there', () => {
+    const inReview = at(board(), 'In review');
+    expect(followOps(inReview, inReview.cards[0]!, 'start')).toEqual([]);
+    const shipped = at(board(), 'Shipped');
+    expect(followOps(shipped, shipped.cards[0]!, 'start')).toEqual([]);
+    // Review on a done card: the comment, no move.
+    expect(followOps(shipped, shipped.cards[0]!, 'review', { summary: 'Again' })).toEqual([{ op: 'add_comment', cardId: shipped.cards[0]!.id, text: 'Again' }]);
+    // Won't do is a done column too: a merge doesn't pull the card out of it either.
+    const wontDo = at(board(), "Won't do");
+    expect(followOps(wontDo, wontDo.cards[0]!, 'merged', { mergeCommit: 'abcdef1234567' })).toEqual([{ op: 'add_comment', cardId: wontDo.cards[0]!.id, text: 'Merged (abcdef1)' }]);
+    // A card the user moved back by hand goes forward again at the next transition.
+    const back = at(board(), 'Proposed');
+    expect(followOps(back, back.cards[0]!, 'review', { summary: 's' })[0]).toEqual({ op: 'move_card', cardId: back.cards[0]!.id, column: col(back, 'In review') });
+  });
+
+  it('several agents on one card: in review when the first is ready, done when one merges', () => {
+    let b = board();
+    const card = () => b.cards[0]!;
+    const run = (ops: BoardOp[]) => (b = applyBoardOps(b, ops, { author: 'oide', authorName: 'oIDE' }).board);
+    run(followOps(b, card(), 'start')); // agent 1 starts
+    run(followOps(b, card(), 'start')); // agent 2 starts: nothing to do
+    expect(card().column).toBe(col(b, 'In progress'));
+    run(followOps(b, card(), 'review', { summary: 'Attempt 1' }));
+    expect(card().column).toBe(col(b, 'In review'));
+    expect(followOps(b, card(), 'start')).toEqual([]); // a third attempt starting later
+    run(followOps(b, card(), 'merged', { pr: 3 }));
+    expect(card().column).toBe(col(b, 'Shipped'));
+    run(followOps(b, card(), 'discarded')); // the other attempt is discarded
+    expect(card().column).toBe(col(b, 'Shipped'));
+    expect(card().comments.map((m) => [m.author, m.authorName, m.text])).toEqual([
+      ['oide', 'oIDE', 'Attempt 1'],
+      ['oide', 'oIDE', 'Merged (pull request #3)'],
+      ['oide', 'oIDE', DISCARDED_TEXT],
+    ]);
+  });
+
+  it('a board without roles uses the column names; without matching names it is left alone', () => {
+    const legacy = noRoles(board());
+    const t = followTargets(legacy);
+    expect([t.inProgress, t.inReview, t.done]).toEqual([col(legacy, 'In progress'), col(legacy, 'In review'), col(legacy, 'Shipped')]);
+    const renamed = applyBoardOps(
+      noRoles(board()),
+      [
+        { op: 'update_column', column: 'In progress', name: 'Building' },
+        { op: 'update_column', column: 'In review', name: 'Checking' },
+        { op: 'update_column', column: 'Shipped', name: 'Live' },
+        { op: 'update_column', column: "Won't do", name: 'Dropped' },
+      ],
+      { author: 'user' },
+    ).board;
+    for (const step of ['start', 'review', 'merged', 'discarded'] as const) expect(followOps(renamed, renamed.cards[0]!, step, { summary: 's', pr: 1 })).toEqual([]);
+    // Names like Doing, QA and Released match too.
+    const other = applyBoardOps(renamed, [{ op: 'update_column', column: 'Building', name: 'Doing' }, { op: 'update_column', column: 'Checking', name: 'QA' }, { op: 'update_column', column: 'Live', name: 'Released' }], { author: 'user' }).board;
+    expect(followOps(other, other.cards[0]!, 'merged')[0]).toEqual({ op: 'move_card', cardId: other.cards[0]!.id, column: col(other, 'Released') });
+  });
+
+  it('roles win over names; a missing column skips only its step; roles.done [] means a merge moves nothing', () => {
+    let b = applyBoardOps(board(), [{ op: 'add_column', name: 'Building' }, { op: 'set_roles', inProgress: 'Building', inReview: null }], { author: 'user' }).board;
+    b = applyBoardOps(b, [{ op: 'update_column', column: 'In review', name: 'Waiting' }], { author: 'user' }).board;
+    expect(followOps(b, b.cards[0]!, 'start')).toEqual([{ op: 'move_card', cardId: b.cards[0]!.id, column: col(b, 'Building') }]);
+    // No in-review role and no column named like one: the review step does nothing (no comment either).
+    expect(followOps(b, b.cards[0]!, 'review', { summary: 's' })).toEqual([]);
+    const noDone = applyBoardOps(board(), [{ op: 'set_roles', done: [] }], { author: 'user' }).board;
+    expect(followOps(noDone, noDone.cards[0]!, 'merged', { pr: 1 })).toEqual([]);
+    // Done roles in another order: still Shipped first.
+    const order = applyBoardOps(board(), [{ op: 'set_roles', done: ["Won't do", 'Shipped'] }], { author: 'user' }).board;
+    expect(followTargets(order).done).toBe(col(order, 'Shipped'));
+  });
+
+  it('comments: plain text cut to 500 characters; a full card still moves', () => {
+    expect(reviewComment('x'.repeat(2000))).toHaveLength(FOLLOW_SUMMARY_MAX);
+    expect(reviewComment('x'.repeat(2000)).endsWith('…')).toBe(true);
+    expect(reviewComment('  ')).toBe('Submitted for review');
+    expect(reviewComment('<img src=x onerror=alert(1)>')).toBe('<img src=x onerror=alert(1)>');
+    expect(mergedComment({})).toBe('Merged');
+    expect(mergedComment({ mergeCommit: 'not a sha' })).toBe('Merged');
+    let b = board();
+    const id = b.cards[0]!.id;
+    b = applyBoardOps(b, Array.from({ length: BOARD_LIMITS.comments }, () => ({ op: 'add_comment' as const, cardId: id, text: 'hi' })), { author: 'user' }).board;
+    expect(followOps(b, b.cards[0]!, 'review', { summary: 's' })).toEqual([{ op: 'move_card', cardId: id, column: col(b, 'In review') }]);
+  });
+});
+
+/* ---------------------------------------------------------------- the service */
+
+function summary(id: string, extra: Partial<AgentSummary> = {}): AgentSummary {
+  return { id, projectId: 'p1', title: id, status: 'queued', mode: 'default', model: 'opus', activity: [], contextUsed: 0, contextWindow: 200_000, usage: { input: 0, output: 0, cacheRead: 0, cacheCreation: 0 }, subagents: [], todos: [], backgroundTasks: 0, createdAt: 1000, updatedAt: 1000, ...extra } as AgentSummary;
+}
+
+function setup(opts: { boardMeta?: Partial<ArtifactMeta>; trusted?: boolean; projects?: string[]; link?: string[] } = {}) {
+  let b = board();
+  if (opts.link?.length) b = applyBoardOps(b, opts.link.map((agentId) => ({ op: 'link_agent' as const, cardId: b.cards[0]!.id, agentId })), { author: 'user' }).board;
+  const meta: ArtifactMeta = { id: 'art-b', slug: 'b', title: 'Backlog', kind: 'board', projectId: 'p1', location: 'app-data', version: 1, entry: 'board.json', createdAt: 1, updatedAt: 1, ...opts.boardMeta } as ArtifactMeta;
+  const live = new Map<string, AgentSummary>();
+  const kv = new Map<string, unknown>();
+  const writes: Array<{ ops: BoardOp[]; ctx: BoardOpContext }> = [];
+  const tracked: unknown[] = [];
+  let svc!: BoardFollowService;
+  const deps: BoardFollowDeps = {
+    boards: async () => [meta],
+    readBoard: async () => ({ meta, board: b }),
+    metaOf: () => meta,
+    updateBoard: async (_id, ops, ctx) => {
+      writes.push({ ops, ctx });
+      b = applyBoardOps(b, ops, ctx).board;
+      svc.artifactChanged('art-b', { change: 'saved' });
+    },
+    agent: (id) => live.get(id),
+    hasProject: (id) => (opts.projects ?? ['p1']).includes(id),
+    trusted: () => opts.trusted ?? true,
+    kv: { get: (k, schema) => (kv.has(k) ? schema.parse(kv.get(k)) : undefined), set: (k, v) => void kv.set(k, structuredClone(v)), delete: (k) => kv.delete(k) },
+    track: (p) => void tracked.push(p),
+    now: () => 500,
+  };
+  svc = new BoardFollowService(deps);
+  const link = async (agentId: string) => {
+    b = applyBoardOps(b, [{ op: 'link_agent', cardId: b.cards[0]!.id, agentId }], { author: 'user' }).board;
+    svc.artifactChanged('art-b', { change: 'saved' });
+    await svc.idle();
+  };
+  const emit = async (s: AgentSummary) => {
+    live.set(s.id, s);
+    svc.observe(s);
+    await svc.idle();
+  };
+  return { svc, deps, kv, writes, tracked, live, link, emit, card: () => b.cards[0]!, column: () => b.columns.find((c) => c.id === b.cards[0]!.column)!.name };
+}
+
+describe('BoardFollowService', () => {
+  it('follows an agent from start to review to merge, one batch per step, as oIDE, and never twice', async () => {
+    const t = setup();
+    await t.svc.start();
+    await t.emit(summary('a1', { status: 'running', createdAt: 900 })); // not linked yet: nothing
+    expect(t.writes).toEqual([]);
+    // Spawn links the card after the agent started: the service catches up.
+    await t.link('a1');
+    expect(t.column()).toBe('In progress');
+    await t.emit(summary('a1', { status: 'running', createdAt: 900 }));
+    expect(t.writes).toHaveLength(1);
+    const review = { agentId: 'a1', summary: 'Fixed the login loop.', checks: [], submittedAt: 1234 };
+    await t.emit(summary('a1', { status: 'ready-for-review', createdAt: 900, review }));
+    await t.emit(summary('a1', { status: 'ready-for-review', createdAt: 900, review }));
+    expect(t.column()).toBe('In review');
+    expect(t.card().comments.map((m) => m.text)).toEqual(['Fixed the login loop.']);
+    expect(t.writes.every((w) => w.ctx.author === 'oide' && w.ctx.authorName === 'oIDE')).toBe(true);
+    // Sent back, submitted again: a new comment.
+    await t.emit(summary('a1', { status: 'running', createdAt: 900, review }));
+    await t.emit(summary('a1', { status: 'ready-for-review', createdAt: 900, review: { ...review, summary: 'Added a test.', submittedAt: 2000 } }));
+    expect(t.card().comments.map((m) => m.text)).toEqual(['Fixed the login loop.', 'Added a test.']);
+    t.live.delete('a1');
+    t.svc.archived(summary('a1', { status: 'stopped', createdAt: 900, archived: { at: 3000, reason: 'merged', mergeCommit: '0123456789abcdef', worktreeRemoved: true } }));
+    await t.svc.idle();
+    expect(t.column()).toBe('Shipped');
+    expect(t.card().comments.at(-1)!.text).toBe('Merged (0123456)');
+    expect(t.tracked).toEqual([
+      { step: 'in_progress', moved: true },
+      { step: 'in_review', moved: true },
+      { step: 'in_review', moved: false },
+      { step: 'done', moved: true },
+    ]);
+    // Removed later: nothing more on a merged card.
+    t.svc.removed('a1');
+    await t.svc.idle();
+    expect(t.card().comments).toHaveLength(3);
+  });
+
+  it('a restart repeats nothing (records in ui_state); an agent from before this build is not replayed', async () => {
+    const t = setup({ link: ['a1', 'old'] });
+    await t.svc.start();
+    await t.emit(summary('a1', { status: 'running', createdAt: 900 }));
+    expect(t.writes).toHaveLength(1);
+    // A new service on the same kv (oIDE restarted), the agent restored as running.
+    const again = new BoardFollowService(t.deps);
+    await again.start();
+    again.observe(summary('a1', { status: 'running', createdAt: 900 }));
+    await again.idle();
+    expect(t.writes).toHaveLength(1);
+    // An agent created before this service started, with no record: baselined, not replayed.
+    t.live.set('old', summary('old', { status: 'ready-for-review', createdAt: 100, review: { agentId: 'old', summary: 'Old', checks: [], submittedAt: 50 } }));
+    again.observe(t.live.get('old')!);
+    await again.idle();
+    expect(t.writes).toHaveLength(1);
+    // Its next submit is followed.
+    again.observe(summary('old', { status: 'ready-for-review', createdAt: 100, review: { agentId: 'old', summary: 'New', checks: [], submittedAt: 60 } }));
+    await again.idle();
+    expect(t.card().comments.map((m) => m.text)).toEqual(['New']);
+  });
+
+  it('discarded or removed: a comment, no move; error: nothing', async () => {
+    const t = setup({ link: ['a1', 'a2', 'a3'] });
+    await t.svc.start();
+    await t.emit(summary('a3', { status: 'error', createdAt: 900 }));
+    await t.emit(summary('a2', { status: 'queued', createdAt: 900 }));
+    expect(t.writes).toEqual([]);
+    t.svc.archived(summary('a1', { archived: { at: 1, reason: 'discarded', worktreeRemoved: true } }));
+    t.svc.archived(summary('a1', { archived: { at: 1, reason: 'discarded', worktreeRemoved: true } }));
+    t.svc.archived(summary('a1', { archived: { at: 1, reason: 'completed', worktreeRemoved: false } }));
+    t.svc.removed('a2');
+    await t.svc.idle();
+    expect(t.column()).toBe('Approved');
+    expect(t.card().comments.map((m) => m.text)).toEqual([DISCARDED_TEXT, DISCARDED_TEXT]);
+  });
+
+  it('skips boards the agent could not see: another project, a repo board of an untrusted project, a project that is gone', async () => {
+    for (const o of [{ boardMeta: { projectId: 'p2' }, projects: ['p1', 'p2'] }, { boardMeta: { location: 'repo' as const }, trusted: false }, { projects: [] as string[] }]) {
+      const t = setup({ ...o, link: ['a1'] });
+      await t.svc.start();
+      await t.emit(summary('a1', { status: 'running', createdAt: 900 }));
+      expect(t.writes).toEqual([]);
+    }
+    // A project-less board is visible to every agent.
+    const t = setup({ boardMeta: { projectId: undefined }, link: ['a1'] });
+    await t.svc.start();
+    await t.emit(summary('a1', { status: 'running', createdAt: 900 }));
+    expect(t.column()).toBe('In progress');
+  });
+
+  it('a deleted board leaves the index; an unlinked agent is no longer followed', async () => {
+    const t = setup({ link: ['a1'] });
+    await t.svc.start();
+    expect(t.svc.cardsOf('a1')).toHaveLength(1);
+    t.svc.artifactChanged('art-b', { change: 'deleted' });
+    await t.svc.idle();
+    expect(t.svc.cardsOf('a1')).toHaveLength(0);
+    await t.emit(summary('a1', { status: 'running', createdAt: 900 }));
+    expect(t.writes).toEqual([]);
+  });
+});

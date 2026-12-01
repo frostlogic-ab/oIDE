@@ -12,6 +12,7 @@ import { findFolderHolders, type FindHoldersOptions, type HolderResult } from '.
 import { redactSecretReads } from '../reliability/redact.js';
 import { AgentsService } from './agents.js';
 import { AgentStarterService } from './agent-starter.js';
+import { BoardFollowService } from './board-follow.js';
 import { ArtifactAgentService } from './artifact-agent.js';
 import { agentFileBytes, ArtifactRetrievalService } from './artifact-retrieval.js';
 import { AgyCliService, CliService } from './cli.js';
@@ -64,6 +65,8 @@ export interface Services {
   artifactAgents: ArtifactAgentService;
   /** Agents starting agents through `mcp__oide__agents_start` (ADR 0027). */
   agentStarter: AgentStarterService;
+  /** Cards follow their agents: main moves a linked card to in progress, in review and done (kanban-boards.md). */
+  boardFollow: BoardFollowService;
   /** Independent read-only reviewer agents (Review › Request a review, ADR 0034). */
   reviewer: ReviewerService;
   /** The verification gate: checks, review, send back, until Verified (ADR 0036). */
@@ -290,19 +293,23 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   }
   settings.onChange((s) => ctx.emit('settings.changed', s));
 
+  // Set below: the artifact store and the MCP server are created before the services they call into.
+  const late: { agents?: AgentsService; retrieval?: ArtifactRetrievalService; starter?: AgentStarterService; reviewer?: ReviewerService; boardFollow?: BoardFollowService } = {};
   const worktrees = new WorktreeManager({ appDataDir: ctx.userDataDir, location: settings.get().agents.worktreeLocation });
   const artifacts = new ArtifactStore({
     db: store.database,
     appDataDir: ctx.userDataDir,
     projectPath: (id) => store.projects.pathOf(id),
-    onChange: (id, info) => ctx.emit('artifacts.changed', id ? { id, ...info } : {}),
+    onChange: (id, info) => {
+      ctx.emit('artifacts.changed', id ? { id, ...info } : {});
+      // Cards follow their agents: the agent → card index follows the boards.
+      late.boardFollow?.artifactChanged(id, info);
+    },
     // A person's card approvals (ADR 0037): pruned on every board change, added only by the user's path.
     approvals: store.boardApprovals,
   });
   ctx.roots.add(artifacts.root('app-data'), 'artifact');
 
-  // Set below: the MCP server is created before the agents and the retrieval service it calls into.
-  const late: { agents?: AgentsService; retrieval?: ArtifactRetrievalService; starter?: AgentStarterService; reviewer?: ReviewerService } = {};
   const agentArtifacts = mcpArtifacts(artifacts, (id) => store.projects.get(id)?.trusted === true, {
     worktreeOf: (agentId) => late.agents?.supervisor.get(agentId)?.worktreePath,
     retrieval: () => late.retrieval,
@@ -576,6 +583,22 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   });
   late.starter = agentStarter;
   agents.canStartAgents = (id) => agentStarter.canStart(id);
+  // Cards follow their agents (kanban-boards.md): oIDE moves the card and comments as author `oide`.
+  const boardFollow = new BoardFollowService({
+    boards: () => artifacts.list({ kind: 'board' }),
+    readBoard: (id) => artifacts.readBoard(id),
+    metaOf: (id) => artifacts.metaOf(id),
+    updateBoard: (id, ops, c) => artifacts.updateBoard(id, ops, c),
+    agent: (id) => agents.supervisor.get(id),
+    hasProject: (id) => !!projects.get(id),
+    trusted: (id) => projects.get(id)?.trusted === true,
+    kv: { get: (key, schema) => store.ui.kv.get(key, schema), set: (key, value) => store.ui.kv.set(key, value), delete: (key) => store.ui.kv.delete(key) },
+    track: (props) => void ctx.telemetry?.service.track('board_card_followed', props),
+    log: (m, d) => ctx.log.warn(m, d ?? ''),
+  });
+  agents.supervisor.on('summary', (s) => boardFollow.observe(s));
+  agents.supervisor.on('archived', (s) => boardFollow.archived(s));
+  agents.supervisor.on('removed', (id) => boardFollow.removed(id));
   const retrieval = new ArtifactRetrievalService({
     artifacts,
     stagingRoot: join(ctx.userDataDir, 'artifact-staging'),
@@ -813,6 +836,9 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     ctx.log.warn('event compaction failed', err);
   }
   await artifacts.rescan(list.map((p) => ({ id: p.id, path: p.path }))).catch((err) => ctx.log.warn('artifact rescan failed', err));
+  // The agent → card index, before agents are restored (their summaries are followed from here on).
+  await boardFollow.start().catch((err) => ctx.log.warn('board follow index failed', err));
+  late.boardFollow = boardFollow;
   await extensions.start().catch((err) => ctx.log.error('extensions failed to start', err));
   await agents.restore();
   // agy's used-up quota outlives a restart on the agents that wait for it (ADR 0030); the next turn that goes through clears it.
@@ -850,6 +876,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     retrieval,
     artifactAgents,
     agentStarter,
+    boardFollow,
     reviewer,
     verification,
     thumbnails,
@@ -897,6 +924,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       // Before agents stop: a running retrieval must not fail on the stop at quit (it resumes next start).
       retrieval.dispose();
       reviewer.dispose();
+      boardFollow.dispose();
       verification.dispose();
       artifactNetwork.dispose();
       // Check commands run in worktrees: end them before agents and watchers let go of the folders.
