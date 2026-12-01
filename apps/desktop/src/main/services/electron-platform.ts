@@ -7,7 +7,7 @@ import type { ArtifactStore } from '@oide/store';
 import type { MainContext } from '../context.js';
 import { TRUST_DETAIL, trustPromptText } from '../security/confirm.js';
 import { blockExternalOpen } from '../security/hardening.js';
-import { resolveArtifactRequest } from './artifact-preview.js';
+import { artifactIdOfUrl, resolveArtifactRequest } from './artifact-preview.js';
 import type { SnapshotOutcome } from './artifact-thumbnails.js';
 import { ARTIFACT_CSP, ARTIFACT_SCHEME } from './core.js';
 import { EXTENSION_SCHEME, resolveExtensionUrl, type ExtensionUiLookup } from './extension-ui.js';
@@ -60,9 +60,14 @@ export function artifactRuntimeFile(): string {
 /**
  * Serve `oide-artifact://<id>/<file>`: only files inside that artifact's folder, the generated page of a
  * React design and the bundled runtime (artifact-preview.ts), with a CSP that blocks all network
- * access. The renderer shows it in `<iframe sandbox="allow-scripts">`.
+ * access except the web hosts the user allowed for that artifact (`cspFor`, ADR 0032). The renderer
+ * shows it in `<iframe sandbox="allow-scripts">`.
  */
-export function handleArtifactScheme(artifacts: ArtifactStore, runtimeFile: string = artifactRuntimeFile()): void {
+export function handleArtifactScheme(artifacts: ArtifactStore, cspFor: (id: string) => string, runtimeFile: string = artifactRuntimeFile()): void {
+  const cspOf = (url: string) => {
+    const id = artifactIdOfUrl(url);
+    return id ? cspFor(id) : ARTIFACT_CSP;
+  };
   protocol.handle(ARTIFACT_SCHEME, async (req) => {
     if (req.method !== 'GET') return new Response('Method not allowed', { status: 405 });
     const hit = await resolveArtifactRequest(artifacts, req.url, existsSync(runtimeFile) ? runtimeFile : undefined);
@@ -72,7 +77,7 @@ export function handleArtifactScheme(artifacts: ArtifactStore, runtimeFile: stri
       status: 200,
       headers: {
         'content-type': hit.mime,
-        'content-security-policy': ARTIFACT_CSP,
+        'content-security-policy': cspOf(req.url),
         'x-content-type-options': 'nosniff',
         'cache-control': 'no-store',
         'cross-origin-resource-policy': 'same-site',
@@ -94,7 +99,7 @@ const snapshotWindows = new Set<BrowserWindow>();
  * Grid thumbnails (artifact-thumbnails.ts): render one artifact page in a hidden, offscreen window
  * and return a JPEG of its first screen. The window has the app window's web preferences (sandboxed,
  * no Node, no preload) and the default session, so the page is served by the same oide-artifact://
- * handler with the same no-network CSP (and `sandbox allow-scripts`, so it is an opaque origin with no
+ * handler with the same CSP (no network but the hosts the user allowed; and `sandbox allow-scripts`, so it is an opaque origin with no
  * dialogs, as in the iframe); hardening.ts blocks its navigation and window.open. It is destroyed
  * right after the capture, on a load failure, on a crash, or after SNAPSHOT_TIMEOUT_MS.
  */

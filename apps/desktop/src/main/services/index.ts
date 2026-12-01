@@ -3,6 +3,7 @@ import type { Store } from '@oide/store';
 import type { MainContext } from '../context.js';
 import { createCoreServices, type Services } from './core.js';
 import { electronPlatform, handleArtifactScheme, handleExtensionScheme } from './electron-platform.js';
+import { setPreviewHosts } from '../security/hardening.js';
 import { TerminalService } from './terminals.js';
 import { UpdaterService } from './updater.js';
 
@@ -19,7 +20,11 @@ export async function createServices(ctx: MainContext, opts: { store?: Store } =
   const terminals = new TerminalService({ emit: ctx.emit });
   ctx.onQuit(() => terminals.disposeAll(), 'terminals');
   const services = await createCoreServices({ ctx, platform: electronPlatform(ctx, terminals), terminals, ...(opts.store ? { store: opts.store } : {}) });
-  handleArtifactScheme(services.artifacts);
+  handleArtifactScheme(services.artifacts, (id) => services.artifactNetwork.cspFor(id));
+  // ADR 0032: the session's no-network proxy lets exactly the allowed preview hosts through.
+  const applyHosts = (hosts: string[]) => void setPreviewHosts(hosts).catch((err: unknown) => ctx.log.warn('preview hosts: proxy update failed', { error: (err as Error).message }));
+  applyHosts(services.artifactNetwork.allHosts());
+  services.artifactNetwork.onChange(applyHosts);
   handleExtensionScheme((origin) => services.extensions.uiSite(origin));
   services.updates = new UpdaterService({
     currentVersion: ctx.appVersion,

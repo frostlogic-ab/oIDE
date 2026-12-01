@@ -244,8 +244,8 @@ Tailwind's browser build and resolves imports only from those.
 404; `.versions` (any segment), `artifact.json`, `.staging`, `__oide` and `~<digit>` segments are refused
 case-insensitively, before and after resolving; backslashes and NUL are refused before the file system is
 touched (SEC-32); real paths come from `realpathSync.native` (the OS expands 8.3 short names, the JS
-implementation keeps them) and must stay inside the real folder. The artifact CSP allows no network at
-all (`ARTIFACT_CSP`); it allows `'unsafe-inline'` and `'unsafe-eval'` scripts so claude.ai design exports
+implementation keeps them) and must stay inside the real folder. The artifact CSP allows no network
+(`ARTIFACT_CSP`) except the sites the user allowed for that artifact (`cspFor(id)`, below); it allows `'unsafe-inline'` and `'unsafe-eval'` scripts so claude.ai design exports
 (`*.dc.html` pages whose `_runtime/support.js` compiles the component with `new Function`) render
 ([ADR 0015](../../adr/0015-artifact-previews-allow-eval.md)).
 
@@ -257,6 +257,20 @@ on }`; then it outlines the hovered element, swallows pointer and click events, 
 (selector, tag, text, page, rect, viewport), `oide-pick-cancel` (Esc) and, on each load,
 `oide-picker-ready`. `{ type: 'oide-pins', pins: [{ n, selector }] }` draws numbered markers. It listens
 only to `window.parent` and posts only to it; the renderer parses everything with `PreviewPickerMessage`.
+
+**Sites a preview may load from** ([ADR 0032](../../adr/0032-artifact-previews-ask-before-loading-from-a-site.md),
+`services/artifact-network.ts`): every HTML page served also gets `<script src="/__oide/net.js"></script>`
+as its first script (`withNetReporter`: after `<head>`, else after the doctype, else at the start; the
+React page has it in its head). `NET_SOURCE` listens for `securitypolicyviolation` on the script, style,
+image, font, media and connect directives and posts `{ type: 'oide-blocked-host', host }` to the parent,
+once per https host on the default port (at most 50). The full-size `DesignFrame` (`HostPrompt.tsx`)
+parses it with `PreviewNetMessage` and asks *This preview wants to load content from `<host>`*: **Deny**
+(this view stops asking), **Allow once** (`artifacts.allowHost { scope: 'once' }`: in memory for that
+artifact until the view closes, `artifacts.forgetOnceHosts`) or **Always allow** (`scope: 'always'`:
+`settings.artifacts.allowedHosts`, every artifact, removed in Settings › Privacy). After an allow the
+frame reloads. `ArtifactNetwork` serves `cspFor(id)` = `artifactCsp(always ∪ once(id))` to the
+`oide-artifact:` handler and the web server's frame pages, and on desktop sends the union of hosts to
+`setPreviewHosts`, which lists them in the default session proxy's bypass rules.
 
 ## Grid thumbnails (`services/artifact-thumbnails.ts`)
 
