@@ -140,34 +140,41 @@ function setup(opts: { boardMeta?: Partial<ArtifactMeta>; trusted?: boolean; pro
   const kv = new Map<string, unknown>();
   const writes: Array<{ ops: BoardOp[]; ctx: BoardOpContext }> = [];
   const tracked: unknown[] = [];
+  const gone = new Set<string>();
   const deps: BoardFollowDeps = {
     boards: async () => [meta],
     readBoard: async () => ({ meta, board: b }),
     metaOf: () => meta,
-    updateBoard: async (_id, ops, ctx) => {
+    // As ArtifactStore.updateBoardFrom: the batch is decided from the board as it is now.
+    updateBoardFrom: async (_id, make, ctx) => {
+      const ops = make(b);
+      if (!ops.length) return null;
       writes.push({ ops, ctx });
       b = applyBoardOps(b, ops, ctx).board;
       svc.artifactChanged('art-b', { change: 'saved' });
+      return { board: b };
     },
     agent: (id) => live.get(id),
+    agentExists: (id) => !gone.has(id),
     hasProject: (id) => (opts.projects ?? ['p1']).includes(id),
     trusted: () => opts.trusted ?? true,
-    kv: { get: (k, schema) => (kv.has(k) ? schema.parse(kv.get(k)) : undefined), set: (k, v) => void kv.set(k, structuredClone(v)), delete: (k) => kv.delete(k) },
+    kv: { get: (k, schema) => (kv.has(k) ? schema.parse(kv.get(k)) : undefined), set: (k, v) => void kv.set(k, structuredClone(v)), delete: (k) => kv.delete(k), keys: () => [...kv.keys()] },
     track: (p) => void tracked.push(p),
     now: () => 500,
   };
   const svc = new BoardFollowService(deps);
-  const link = async (agentId: string) => {
+  const link = async (agentId: string, to: BoardFollowService = svc) => {
     b = applyBoardOps(b, [{ op: 'link_agent', cardId: b.cards[0]!.id, agentId }], { author: 'user' }).board;
-    svc.artifactChanged('art-b', { change: 'saved' });
-    await svc.idle();
+    to.artifactChanged('art-b', { change: 'saved' });
+    await to.idle();
   };
   const emit = async (s: AgentSummary) => {
     live.set(s.id, s);
     svc.observe(s);
     await svc.idle();
   };
-  return { svc, deps, kv, writes, tracked, live, link, emit, card: () => b.cards[0]!, column: () => b.columns.find((c) => c.id === b.cards[0]!.column)!.name };
+  const moveTo = (column: string) => (b = applyBoardOps(b, [{ op: 'move_card', cardId: b.cards[0]!.id, column }], { author: 'user' }).board);
+  return { svc, deps, kv, writes, tracked, live, gone, link, emit, moveTo, card: () => b.cards[0]!, column: () => b.columns.find((c) => c.id === b.cards[0]!.column)!.name };
 }
 
 describe('BoardFollowService', () => {
@@ -228,6 +235,15 @@ describe('BoardFollowService', () => {
     again.observe(summary('old', { status: 'ready-for-review', createdAt: 100, review: { agentId: 'old', summary: 'New', checks: [], submittedAt: 60 } }));
     await again.idle();
     expect(t.card().comments.map((m) => m.text)).toEqual([q('New')]);
+    // Once restored, an older agent first linked later has no record and is followed from where it is.
+    again.afterRestore();
+    t.live.set('late', summary('late', { status: 'running', createdAt: 100 }));
+    t.moveTo('Proposed'); // the user put the card back
+    const before = t.writes.length;
+    await t.link('late', again);
+    expect(t.writes).toHaveLength(before + 1);
+    expect(t.column()).toBe('In progress');
+    expect(t.kv.get('boardfollow:late')).toMatchObject({ started: true });
   });
 
   it('a pull request merged on the forge: Shipped, with its number', async () => {
@@ -239,6 +255,57 @@ describe('BoardFollowService', () => {
     await t.svc.idle();
     expect(t.column()).toBe('Shipped');
     expect(t.card().comments.at(-1)!.text).toBe('Merged (pull request #42)');
+  });
+
+  it('decides under the lock: a card the user dragged to Shipped meanwhile is not pulled back to In review', async () => {
+    const t = setup({ link: ['a1'] });
+    await t.svc.start();
+    t.live.set('a1', summary('a1', { status: 'ready-for-review', createdAt: 900, review: { agentId: 'a1', summary: 'Done.', checks: [], submittedAt: 1 } }));
+    t.svc.observe(t.live.get('a1')!);
+    t.moveTo('Shipped'); // before the queued step runs
+    await t.svc.idle();
+    expect(t.column()).toBe('Shipped');
+    expect(t.writes.map((w) => w.ops.map((o) => o.op))).toEqual([['add_comment']]);
+  });
+
+  it('writes a record only once the step is applied; a record of an agent that is gone is pruned at start', async () => {
+    const t = setup({ link: ['a1'] });
+    await t.svc.start();
+    t.live.set('a1', summary('a1', { status: 'running', createdAt: 900 }));
+    t.svc.observe(t.live.get('a1')!);
+    expect(t.kv.get('boardfollow:a1')).toEqual({ projectId: 'p1' });
+    await t.svc.idle();
+    expect(t.kv.get('boardfollow:a1')).toEqual({ projectId: 'p1', started: true });
+    t.kv.set('boardfollow:gone', { started: true });
+    t.gone.add('gone');
+    await new BoardFollowService(t.deps).start();
+    expect(t.kv.has('boardfollow:gone')).toBe(false);
+    expect(t.kv.has('boardfollow:a1')).toBe(true);
+  });
+
+  it('an agent removed after a restart (no summary since) still gets its comment: the project is in its record', async () => {
+    const t = setup({ link: ['a1'] });
+    await t.svc.start();
+    await t.emit(summary('a1', { status: 'running', createdAt: 900 }));
+    const again = new BoardFollowService(t.deps);
+    await again.start();
+    again.afterRestore();
+    t.live.delete('a1');
+    again.removed('a1');
+    await again.idle();
+    expect(t.card().comments.map((m) => m.text)).toEqual([DISCARDED_TEXT]);
+    expect(t.kv.has('boardfollow:a1')).toBe(false);
+  });
+
+  it('a rebuild swaps the index in at the end: an archive in between is still followed', async () => {
+    const t = setup({ link: ['a1'] });
+    await t.svc.start();
+    await t.emit(summary('a1', { status: 'running', createdAt: 900 }));
+    t.svc.artifactChanged(undefined); // a rescan: queued rebuild
+    t.live.delete('a1');
+    t.svc.archived(summary('a1', { createdAt: 900, archived: { at: 2, reason: 'merged', worktreeRemoved: false } }));
+    await t.svc.idle();
+    expect(t.column()).toBe('Shipped');
   });
 
   it('discarded or removed: a comment, no move; error: nothing', async () => {

@@ -588,11 +588,12 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     boards: () => artifacts.list({ kind: 'board' }),
     readBoard: (id) => artifacts.readBoard(id),
     metaOf: (id) => artifacts.metaOf(id),
-    updateBoard: (id, ops, c) => artifacts.updateBoard(id, ops, c),
+    updateBoardFrom: (id, make, c) => artifacts.updateBoardFrom(id, make, c),
     agent: (id) => agents.supervisor.get(id),
+    agentExists: (id) => !!agents.supervisor.get(id) || !!store.agents.get(id),
     hasProject: (id) => !!projects.get(id),
     trusted: (id) => projects.get(id)?.trusted === true,
-    kv: { get: (key, schema) => store.ui.kv.get(key, schema), set: (key, value) => store.ui.kv.set(key, value), delete: (key) => store.ui.kv.delete(key) },
+    kv: { get: (key, schema) => store.ui.kv.get(key, schema), set: (key, value) => store.ui.kv.set(key, value), delete: (key) => store.ui.kv.delete(key), keys: () => store.ui.kv.keys() },
     track: (props) => void ctx.telemetry?.service.track('board_card_followed', props),
     log: (m, d) => ctx.log.warn(m, d ?? ''),
   });
@@ -841,6 +842,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   late.boardFollow = boardFollow;
   await extensions.start().catch((err) => ctx.log.error('extensions failed to start', err));
   await agents.restore();
+  // Restored agents on a card: followed from where they are (agents from an older build are baselined).
+  boardFollow.afterRestore();
   // agy's used-up quota outlives a restart on the agents that wait for it (ADR 0030); the next turn that goes through clears it.
   const agyResets = agents.list().flatMap((a) => (providerOf(a) === 'antigravity' && a.status === 'rate-limited' && a.rateLimitResetAt && a.rateLimitResetAt > Date.now() ? [a.rateLimitResetAt] : []));
   if (agyResets.length) agy.noteRateLimit(Math.max(...agyResets));
@@ -924,7 +927,9 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       // Before agents stop: a running retrieval must not fail on the stop at quit (it resumes next start).
       retrieval.dispose();
       reviewer.dispose();
+      // No new board moves; the ones queued (a merge just before quit) are written before the store closes.
       boardFollow.dispose();
+      await Promise.race([boardFollow.idle(), new Promise((r) => setTimeout(r, 5_000).unref?.())]);
       verification.dispose();
       artifactNetwork.dispose();
       // Check commands run in worktrees: end them before agents and watchers let go of the folders.

@@ -205,25 +205,29 @@ relying on the agent:
   agent starting on a card in review leaves it there; with parallel attempts the card is in review
   when the first is ready and done when one merges. A card the user moved by hand stays until the
   next transition. The comment still goes when the move does not; a card with 200 comments still moves.
-- **Author `oide`** (`BOARD_OIDE_AUTHOR`, name `oIDE`): one `ArtifactStore.updateBoard` batch per
-  step, so each is one version with a readable note under the artifact's lock. The card panel and
-  `board_read` show such comments as **oIDE**; the user can delete them; agents cannot (not theirs).
+- **Author `oide`** (`BOARD_OIDE_AUTHOR`, name `oIDE`): one batch per step through
+  `ArtifactStore.updateBoardFrom`, which decides the batch from the board as it is under the
+  artifact's lock (a card the user dragged a moment before is never pulled back), so each step is one
+  version with a readable note. The card panel, the version history and `board_read` show the author
+  as **oIDE**; the user can delete such comments; agents cannot (not theirs).
   The review comment is plain text cut from the agent's own summary, shown as text, never HTML
   (SEC-26), and framed as a quote after a fixed oIDE line: the comment is signed oIDE, so an agent
   reading the card later (`board_read`, the goal's latest comments) must not take the agent's words
   for oIDE's.
 - **Finding the card**: an in-memory index agent id → `{ boardId, cardId }` built from every board
   at startup (before agents are restored) and refreshed on `artifacts.changed` for a board (a rescan
-  rebuilds it all). Boards of projects no longer in oIDE are skipped. Spawn links the card after the
+  rebuilds it all, built aside and swapped in at the end so no event meets a half-built index). Boards of projects no longer in oIDE are skipped. Spawn links the card after the
   agent started, so an agent newly found on a card is caught up on where it is.
 - **Visibility**: the rules of `mcpArtifacts` (`requireVisible`): only boards of the agent's own
   project (or project-less ones), never a repo board of an untrusted project. Moving a card runs no
   code, so every project is followed.
-- **Once each**: what main did per agent (`started`, the `submittedAt` of the review it followed,
-  `merged`, `discarded`) is kept in `ui_state` (`boardfollow:<agent id>`), so a restart repeats
-  nothing. An agent from a build before this one (no record, created before the service started) is
-  baselined, not replayed: the user may have placed its card since. The record goes when the agent is
-  removed.
+- **Once each**: what main did per agent (its project, `started`, the `submittedAt` of the last
+  review it followed, `merged`, `discarded`) is decided in memory at once and written to `ui_state`
+  (`boardfollow:<agent id>`) once the step is applied, so a restart repeats nothing and a step lost to
+  a crash is done again. At quit, queued steps finish before the database closes (up to 5 s). After
+  agents are restored, the linked ones are followed from where they are; one from a build before this
+  (no record, created before oIDE started) is baselined, not replayed: the user may have placed its
+  card since. A record goes when its agent is removed, and at startup when the agent no longer exists.
 - **Telemetry**: `board_card_followed { step, moved }` ([telemetry](telemetry.md)).
 
 ## Acceptance criteria

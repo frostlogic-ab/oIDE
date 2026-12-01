@@ -70,6 +70,8 @@ describe('artifacts model', () => {
     const t = (id: string) => (id === 'a1' ? 'Window shell layout' : undefined);
     expect(versionLabel({ version: 4, ts: now, author: 'user', note: 'Edited by you' }, t, now)).toMatch(/^v4 · edited by you · \d\d:\d\d$/);
     expect(versionLabel({ version: 3, ts: now, author: 'agent:a1', note: 'Added a focus view' }, t, now)).toMatch(/^v3 · Window shell layout agent · added a focus view · /);
+    // A card that followed its agent: oIDE moved it.
+    expect(versionLabel({ version: 5, ts: now, author: 'oide', note: 'Moved "Fix login" to In review' }, t, now)).toMatch(/^v5 · oIDE · moved "Fix login" to In review · /);
   });
 
   it('only treats https claude.ai links as claude.ai', () => {
@@ -145,6 +147,7 @@ describe('artifact editors model', () => {
     expect(authorLabel('user', title)).toBe('you');
     expect(authorLabel(undefined, title)).toBe('you');
     expect(authorLabel('agent:a1', title)).toBe('Retry policy agent');
+    expect(authorLabel('oide', title)).toBe('oIDE');
     expect(authorLabel('agent:zz', title)).toBe('zz agent');
     expect(sourceLanguage('doc')).toBe('markdown');
     expect(sourceLanguage('design')).toBe('html');

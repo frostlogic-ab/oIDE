@@ -4,6 +4,8 @@
  * tree and front-matter handling. No React, no bridge (unit-testable).
  */
 import {
+  BOARD_OIDE_AUTHOR,
+  BOARD_OIDE_AUTHOR_NAME,
   REACT_DESIGN_ENTRY,
   parseBoard,
   classifyClaudeLink,
@@ -102,7 +104,7 @@ export function clockTime(ts: number, now = Date.now()): string {
 /** "v4 · edited by you · 11:20", "v3 · Window shell layout agent · added a focus view · 10:52". */
 export function versionLabel(v: ArtifactVersion, agentTitle: (id: string) => string | undefined, now = Date.now()): string {
   const agentId = v.author.startsWith('agent:') ? v.author.slice(6) : undefined;
-  const who = agentId ? `${agentTitle(agentId) ?? agentId} agent` : v.author === 'user' ? 'edited by you' : v.author;
+  const who = agentId ? `${agentTitle(agentId) ?? agentId} agent` : v.author === 'user' ? 'edited by you' : v.author === BOARD_OIDE_AUTHOR ? BOARD_OIDE_AUTHOR_NAME : v.author;
   const note = v.note && !/^edited by you$/i.test(v.note) ? ` · ${v.note.charAt(0).toLowerCase()}${v.note.slice(1)}` : '';
   return `v${v.version} · ${who}${note} · ${clockTime(v.ts, now)}`;
 }
@@ -164,6 +166,8 @@ export function validateContent(kind: ArtifactKind, content: string): string | n
 /** "you", "Window shell layout agent", or the raw author string. */
 export function authorLabel(author: string | undefined, agentTitle: (id: string) => string | undefined): string {
   if (!author || author === 'user') return 'you';
+  // A card that followed its agent (kanban-boards.md › Cards follow their agents).
+  if (author === BOARD_OIDE_AUTHOR) return BOARD_OIDE_AUTHOR_NAME;
   if (author.startsWith('agent:')) {
     const id = author.slice(6);
     return `${agentTitle(id) ?? id} agent`;
