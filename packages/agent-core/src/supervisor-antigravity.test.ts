@@ -2,7 +2,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { OideMcpServer } from '@oide/mcp-server';
-import { CliInfo, type AgentEvent, type AgentSpecInput, type AgentSummary } from '@oide/protocol';
+import { CliInfo, type AgentEvent, type AgentSpecInput, type AgentSummary, type ReviewVerdictInput } from '@oide/protocol';
 import { REPO, fakeCli, tempDir, testSettings, waitFor } from '../test/helpers.js';
 import type { EventSink, SettingsProvider, WorktreeProvider } from './ports.js';
 import { Supervisor } from './supervisor.js';
@@ -21,11 +21,23 @@ afterEach(async () => {
   while (cleanups.length) await cleanups.pop()!();
 });
 
-async function harness(opts: { fixture: string; rules?: { allow: string[]; deny: string[] }; trusted?: boolean; agy?: CliInfo }) {
+async function harness(opts: { fixture: string; rules?: { allow: string[]; deny: string[] }; trusted?: boolean; agy?: CliInfo; reviewer?: boolean }) {
   const log = join(tempDir('agy-sup-log-'), 'replay.log');
   const settings = testSettings();
   settings.antigravity.extraFlags = `--replay-fixture=${opts.fixture} --replay-log=${JSON.stringify(log)}`;
-  const mcp = new OideMcpServer({ appDataDir: tempDir('oide-app-') });
+  // A reviewer's two oIDE tools answer from a fake review (main's ReviewerService in the app).
+  const verdicts: ReviewVerdictInput[] = [];
+  const diffs: string[] = [];
+  // The review backend asks the supervisor, which is made after the MCP server.
+  const ref: { sup?: Supervisor } = {};
+  const reviews = opts.reviewer
+    ? {
+        isReviewer: (id: string) => ref.sup?.spec(id)?.reviewOf !== undefined,
+        diff: async (ctx: { agentId: string }) => (diffs.push(ctx.agentId), [{ path: 'src/sum.js', status: 'added' as const, binary: false, patch: '@@ -0,0 +1,3 @@\n+export function sum(numbers) {\n+  return numbers.reduce((a, b) => a + b);\n+}\n' }]),
+        submitVerdict: async (_ctx: unknown, input: ReviewVerdictInput) => (verdicts.push(input), { result: input.verdict, findings: input.findings.length, comments: 0, inSummary: 0 }),
+      }
+    : undefined;
+  const mcp = new OideMcpServer({ appDataDir: tempDir('oide-app-'), ...(reviews ? { reviews } : {}) });
   await mcp.start();
   const events: AgentEvent[] = [];
   const worktrees: WorktreeProvider = {
@@ -43,6 +55,7 @@ async function harness(opts: { fixture: string; rules?: { allow: string[]; deny:
     project: () => ({ path: '/repo', trusted: opts.trusted ?? true, rules: opts.rules ?? { allow: [], deny: [] } }),
   };
   const sup = new Supervisor({ worktrees, sink, settings: provider, broker: mcp });
+  ref.sup = sup;
   cleanups.push(async () => {
     await sup.shutdown();
     await mcp.close();
@@ -54,7 +67,7 @@ async function harness(opts: { fixture: string; rules?: { allow: string[]; deny:
       .map((l) => JSON.parse(l) as { in?: string })
       .filter((x) => x.in)
       .map((x) => JSON.parse(x.in!) as { method?: string; params?: Record<string, unknown>; result?: unknown });
-  return { sup, mcp, events, settings, sent, get: (id: string) => sup.get(id)! as AgentSummary };
+  return { sup, mcp, events, settings, sent, verdicts, diffs, get: (id: string) => sup.get(id)! as AgentSummary };
 }
 
 const spec = (patch: Partial<AgentSpecInput> = {}): AgentSpecInput => ({
@@ -69,6 +82,50 @@ const spec = (patch: Partial<AgentSpecInput> = {}): AgentSpecInput => ({
 
 const settled = (h: { get: (id: string) => AgentSummary }, id: string) =>
   waitFor(() => ['has-question', 'ready-for-review', 'error'].includes(h.get(id).status) && h.get(id), 15_000, `${id} settled (now ${h.get(id).status})`);
+
+describe('Supervisor with an Antigravity reviewer (replayed real agy 1.5.21 reviewer session)', () => {
+  it('runs it in Plan, allows its reviewer tools, denies agy shell without a prompt, and the verdict reaches oIDE', async () => {
+    const h = await harness({ fixture: 'review', reviewer: true, rules: { allow: ['run_command(node --test)'], deny: [] } });
+    const [r] = await h.sup.spawn(spec({ title: 'Review: Add a sum helper', reviewOf: 'agt-builder', goal: 'Review the change.' }));
+    const asked: unknown[] = [];
+    h.sup.on('event', (e) => void (e.type === 'permission-request' && asked.push(e)));
+    // agy wrote no verdict in its first turn (Plan refused write_file and ended it): oIDE's one nudge, as ReviewerService sends it.
+    await waitFor(() => h.get(r!.id).status === 'has-question' && h.get(r!.id), 15_000, 'the first turn');
+    expect(h.verdicts).toEqual([]);
+    await h.sup.send(r!.id, { kind: 'text', text: 'You ended your turn without a verdict. Call mcp_oide_submit_verdict exactly once now.' });
+    await waitFor(() => h.verdicts.length === 1 && ['has-question', 'ready-for-review'].includes(h.get(r!.id).status), 15_000, 'the verdict');
+    // The verdict agy gave, as oIDE's MCP server received it.
+    expect(h.verdicts[0]).toMatchObject({ verdict: 'fail', criteria: [{ index: 1, met: false }, { index: 2, met: true }] });
+    expect(h.verdicts[0]!.findings).toEqual(expect.arrayContaining([expect.objectContaining({ path: 'src/sum.js', line: 2, severity: 'blocker' })]));
+    expect(h.diffs).toEqual([r!.id]);
+    // Never a prompt to a person, whatever the project allows: its shell command was denied by the launch.
+    expect(asked).toEqual([]);
+    expect(h.sup.pendingPermissions(r!.id)).toEqual([]);
+    const sent = h.sent();
+    expect(sent.find((m) => m.method === 'session/set_mode')?.params).toMatchObject({ modeId: 'plan' });
+    const answers = sent.filter((m) => !m.method && m.result).map((m) => (m.result as { outcome: { optionId?: string } }).outcome.optionId);
+    // review_diff (allowed), run_command `node --test` (denied, despite the project rule), submit_verdict (allowed).
+    expect(answers).toEqual(['allow', 'deny', 'allow']);
+    // agy's own write_file never asked: Plan refused it (status failed), which the transcript shows.
+    const tools = h.events.filter((e) => e.type === 'tool-use').map((e) => (e as { name: string }).name);
+    expect(tools).toEqual(expect.arrayContaining(['mcp_oide_review_diff', 'run_command', 'write_file', 'mcp_oide_submit_verdict']));
+    expect(h.get(r!.id).mode).toBe('plan');
+    expect(h.sup.spec(r!.id)?.mode).toBe('plan');
+    // A reviewer stays in its mode: the user cannot switch it, not even to Manual (agy's Default would let it write).
+    await expect(h.sup.setMode(r!.id, 'auto')).rejects.toThrow(/manual permission mode only/);
+    await expect(h.sup.setMode(r!.id, 'default')).rejects.toThrow(/stays in Plan/);
+  }, 30_000);
+
+  it('an Antigravity reviewer takes a slot on Antigravity, not on Claude Code', async () => {
+    const h = await harness({ fixture: 'review', reviewer: true });
+    h.settings.agents.maxRunning = 1;
+    const [r] = await h.sup.spawn(spec({ title: 'Review: Add a sum helper', reviewOf: 'agt-builder', goal: 'Review the change.' }));
+    await waitFor(() => h.get(r!.id).status === 'running' || h.get(r!.id).status === 'has-question', 15_000, 'the reviewer started');
+    // A Claude Code agent is not queued behind it: Max running is per CLI sign-in (ADR 0024).
+    const [c] = await h.sup.spawn({ ...spec({ title: 'Claude builder' }), provider: 'claude', goal: 'Hello [fake-scenario:basic]', strategy: { kind: 'single', lead: { model: 'sonnet' } } });
+    await waitFor(() => h.get(c!.id).status !== 'queued' && h.get(c!.id), 15_000, 'the Claude Code agent left the queue');
+  }, 30_000);
+});
 
 describe('Supervisor with Antigravity agents (replayed real agy)', () => {
   it('prompts through oIDE, and a trusted project’s allow rule answers the matching request', async () => {

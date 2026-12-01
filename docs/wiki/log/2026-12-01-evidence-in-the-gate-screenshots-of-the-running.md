@@ -15,7 +15,7 @@ rubric line "Do the screenshots show what the goal asks for?". The oIDE contract
 when the task changes what a user sees and a local dev server can run.
 
 Telemetry: `page_captured { outcome }`, `review_agent_run.evidence`. New ADR
-[0037](../../adr/0037-evidence-screenshots-of-the-running-app.md). Pages:
+[0039](../../adr/0039-evidence-screenshots-of-the-running-app.md). Pages:
 [verification](../pages/verification.md), [mcp-server](../pages/mcp-server.md),
 [security](../pages/security.md), [screen-review](../pages/screen-review.md),
 [telemetry](../pages/telemetry.md), [testing](../pages/testing.md) (fake-claude `capture-evidence`);

@@ -114,7 +114,7 @@ describe('Wall tiles', () => {
     expect(within(t).queryByText('Open PR')).toBeNull();
   });
 
-  it('a review tile says how many screenshots the agent handed over (ADR 0037)', () => {
+  it('a review tile says how many screenshots the agent handed over (ADR 0039)', () => {
     const a = useAgents.getState().byId['a-webhook']!;
     const evidence = [1, 2, 3].map((n) => ({ id: `ev-00000000000000000000000${n}`, caption: `Screen ${n}` }));
     useAgents.setState((s) => ({ byId: { ...s.byId, [a.id]: { ...a, review: { ...a.review!, evidence } } } }));
@@ -382,7 +382,7 @@ describe('Reviewer agents on the Wall', () => {
     addReviewer('ready-for-review');
     render(<WallScreen />);
     const t = tile('a-rev');
-    expect(within(t).getByTitle('A read-only reviewer for Retry failed Stripe webhooks').textContent).toBe('Reviewer');
+    expect(within(t).getByTitle('A read-only Claude Code reviewer for Retry failed Stripe webhooks').textContent).toBe('Reviewer · Claude Code');
     expect(within(t).getByText('Reviewing Retry failed Stripe webhooks')).toBeTruthy();
     expect(within(t).queryByRole('link', { name: 'Review diff' })).toBeNull();
     expect(within(t).queryByRole('button', { name: /pull request/i })).toBeNull();

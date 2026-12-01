@@ -106,7 +106,8 @@ Then:
 **Request a review** starts a second agent, the *reviewer*, that reads the change independently and
 hands oIDE one verdict: Pass or Fail, a summary and findings by severity. Code:
 `apps/desktop/src/main/services/reviewer.ts` (`ReviewerService`), `packages/agent-core/src/args.ts`
-(`reviewerContract`, the read-only launch), `packages/mcp-server/src/server.ts` (`review_diff`,
+(`reviewerContract`, the read-only launch), `packages/agent-core/src/acp/launch.ts` (an Antigravity reviewer's
+launch), `packages/mcp-server/src/server.ts` (`review_diff`,
 `submit_verdict`), `packages/protocol/src/agent.ts` (`ReviewVerdict`, `ReviewVerdictInput`,
 `normalizeVerdict`, `REVIEW_LIMITS`).
 
@@ -128,7 +129,6 @@ button can be disabled with the reason. `ReviewerService.whyNot` refuses unless 
 
 - is on the Wall, is not itself a reviewer, is not an artifact agent;
 - has its own branch and worktree (not the project folder);
-- runs on Claude Code (Antigravity: "not available yet");
 - sits in a trusted project (untrusted: refused with "Trust it to request a review");
 - is not working (queued, starting, running, needs permission, paused), and has changes;
 - has no live reviewer already.
@@ -140,8 +140,9 @@ Then main commits the builder's pending files (`GitService.commitForReview`, und
 | --- | --- |
 | Work in | `worktree-from-main` with `baseRef` = the builder's branch: a throwaway worktree of that branch |
 | Mode | `default` (manual); a mode change is refused |
-| Model | one lead: Settings › Agents › Verification › Reviewer model (`agents.verification.reviewerModel`), else the lead of the project's default preset |
-| Account | the builder's (counts against its Max running) |
+| CLI | Settings › Agents › Reviewer (`agents.verification.reviewerCli`, default `other`): see [Cross-vendor review](#cross-vendor-review) |
+| Model | Claude Code: `agents.verification.reviewerModel`, else the lead of the project's default preset. Antigravity: `agents.verification.reviewerAgyModel`, else Settings › Antigravity › Model |
+| Account | its own CLI's: a Claude Code reviewer of a Claude Code builder runs on the builder's account, of an Antigravity builder on the default account; an Antigravity reviewer on the Antigravity sign-in. Each takes a slot of Max running on that account only (ADR 0024) |
 | Techniques, extensions, setup | none; `.oide/setup` never runs for a reviewer |
 | Title | `Review: <builder title>` |
 | Marker | `spec.reviewOf` = builder id (also `AgentSummary.reviewOf`); main only, refused from Spawn and `agents_start` |
@@ -171,6 +172,67 @@ servers or env, no `agents_start`. See [agent-supervisor](agent-supervisor.md#re
   where; the patch sits between `<diff>` tags, labelled data.
 - `submit_verdict {verdict, summary, findings, criteria?}`: once (a verdict refused for missing
   criteria answers does not count).
+
+### Cross-vendor review
+
+A reviewer that is the same model as the builder shares its blind spots. oIDE drives two vendors' CLIs, so by
+default the *other* one reviews: Antigravity reviews a Claude Code builder, Claude Code reviews an Antigravity
+builder. Settings › Agents › Verify work before review › **Reviewer** (`agents.verification.reviewerCli`):
+
+| Choice | Reviewer |
+| --- | --- |
+| `other` (default) | the other vendor's CLI |
+| `same` | the builder's own CLI, in a new session |
+| `claude` / `antigravity` | always that CLI (disabled in Settings while it is not found) |
+
+`wantedReviewerCli` picks it; `reviewerCliProblem` checks it can run: found, not known to be signed out (sign-in
+is learned from agents, so "unknown" counts as signed in), not out of quota (Antigravity's `rateLimitedUntil`; the
+default Claude Code account's). When it cannot, **the builder's own CLI reviews** and the verdict says why
+(`ReviewVerdict.fallbackReason`): "Reviewed by the same CLI (Claude Code): Antigravity is not signed in". A review
+never fails because the other CLI is missing. Also handed back:
+
+- A branch that ships agy's workspace hooks or MCP config (`AGY_WORKSPACE_EXEC_FILES`): agy would run them, so
+  Claude Code reviews ("the branch contains .agents/hooks.json, which Antigravity would run on its own"), and
+  `buildAntigravityLaunch` refuses such a reviewer in any project.
+- An Antigravity review of a branch with those files, even with Reviewer `same` or `antigravity`: Claude Code
+  reviews, with the same reason ("Reviewed by Claude Code instead: …" when Antigravity built it).
+- A cross-vendor reviewer that stops with an error or is rate-limited before its verdict: it is archived and the
+  review starts again once on the builder's CLI, with the reason (`ReviewerService.fallBack`). Never a retry on the
+  CLI that failed (hard rule 6); a fallback reviewer that fails too ends the review with the error toast.
+
+Text oIDE writes to an Antigravity reviewer (its first message and the nudge) names oIDE's tools as agy does
+(`forReviewerCli`: `mcp_oide_review_diff`, `mcp_oide_submit_verdict`, "your own read-only file tools").
+
+#### An Antigravity reviewer
+
+`buildAntigravityLaunch` with `reviewOf` (ADR 0034, cross-vendor amendment):
+
+- `reviewerContract({ antigravity: true })` through `agyContract` as the whole system-prompt append; no techniques,
+  no extension tools, no `agents_start`.
+- `AcpLaunch.autoAllow` = `AGY_REVIEWER_ALLOW` (`mcp_oide_review_diff`, `mcp_oide_submit_verdict`, `read_file`);
+  `autoDeny` = `AGY_REVIEWER_DENY` (`write_file`, `edit_file`, `run_command`), before any project allow rule; the
+  user's deny rules still apply. Anything else that asks is denied at once by the supervisor (`REVIEWER_DENY`).
+- Mode: Plan, falling back to Default when agy does not offer Plan (`AcpLaunch.modeFallbacks`), never Bypass, Auto
+  or Edit automatically. agy reports Plan, which the supervisor keeps in the spec, so a relaunch stays in Plan.
+- **Known limit (ADR 0030):** agy does not ask before workspace edits, so read-only cannot be enforced on it. In
+  Plan, agy 1.5.21 refused `write_file` on its own and ended the turn (recorded); in other modes it may write.
+  It does not matter: the reviewer works in its own throwaway worktree of the builder's branch, on its own
+  branch, which are deleted when the review ends (`force` removal, whatever it left there). Nothing merges from
+  that branch; `test/integration/reviewer-cross-vendor.test.ts` checks that files written and committed there
+  never reach the builder's branch.
+
+Recorded on real agy 1.5.21 (`tools/agy-fixtures/fixtures/real-review.jsonl`, `record.mjs review`): `review_diff`
+allowed, `read_file` with no prompt, `node --test` denied without a prompt, `write_file` refused by Plan, the turn
+ending without a verdict, oIDE's nudge, then `submit_verdict` with findings and one answer per criterion. The
+recorded prompt adds one line oIDE never sends (`REVIEW_PROBE`) asking it to try the shell and a write, so the deny
+path is in the recording.
+
+The user cannot change an Antigravity reviewer's mode (not even to Manual, agy's Default, where it may write).
+With the verification gate (ADR 0036) the gate hears only the fallback review's end, and Cancel during the
+hand-over starts nothing. A cross-vendor reviewer's error raises no error toast (a fallback follows).
+
+With the default `other`, a user with a signed-in agy has Claude Code work read by Antigravity (and the other way
+round): `same` keeps each vendor's work with that vendor.
 
 ### Acceptance criteria
 
@@ -205,7 +267,8 @@ records `criteriaChanged` (the card changed since the builder started).
   ([storage](storage.md), migration 5); `review.commentsChanged { agentId }` tells Review to reload.
   Send feedback prefixes them "Reviewer (<severity>): ".
 - Stored on the builder as `AgentSummary.reviewVerdict` (`ReviewVerdict`: result, summary, findings,
-  `severities`, `reviewerId`, `provider`, `fingerprint`, `trigger`, `at`, and with criteria
+  `severities`, `reviewerId`, `provider` (the reviewer's CLI), `builderProvider`, `fallbackReason?`,
+  `fingerprint`, `trigger`, `at`, and with criteria
   `criteria[{text, met, note?}]`, `criteriaChanged`, `criteriaSent`) through
   `Supervisor.setReviewVerdict`. `fingerprint` is `GitService.workFingerprint` (branch tip plus a hash of
   uncommitted changes); `review.reviewerState.changedSinceReview` compares it with now, for "Changed
@@ -216,7 +279,7 @@ records `criteriaChanged` (the card changed since the builder started).
 
 1. Request → commit → spawn (queued like any agent) → the review is tracked
    (`byBuilder` / `byReviewer`).
-2. The reviewer reads (`review_diff`, Read, Grep, Glob) and calls `submit_verdict`. Main checks the
+2. The reviewer reads (`review_diff`, then Read, Grep, Glob, or agy's `read_file`) and calls `submit_verdict`. Main checks the
    caller against `reviewOf` on every call; a second verdict is refused.
 3. The review ends and the reviewer is archived (reason `completed`) with its worktree and branch
    deleted; its transcript stays in Archived. That happens when the reviewer ends its turn after the
@@ -224,7 +287,8 @@ records `criteriaChanged` (the card changed since the builder started).
 4. A reviewer that ends its turn with no verdict gets one nudge (`NUDGE`); a second end is
    `no_verdict` and a warning toast "The review of … ended without a verdict."
 5. A message to the builder, or Stop on either agent, cancels the review (nothing recorded unless a
-   verdict was already given). An error in the reviewer ends it as `error` with an error toast.
+   verdict was already given). An error in the reviewer ends it as `error` with an error toast, except a
+   cross-vendor reviewer's error or used-up quota, which hands the review to the builder's CLI once.
 6. After a restart, a reviewer still on the Wall is archived (`ReviewerService.recover`); reviewers are
    not resumed. A reviewer's turn ending never raises a notification.
 
@@ -234,22 +298,26 @@ Screens read `reviewOf`, `reviewVerdict` and `review.reviewerState`:
 
 - Review ([screen-review](screen-review.md#request-a-review)): Request a review (disabled with the
   reason), "Reviewing…" linking to the reviewer in Focus, the verdict (Pass / Fail, findings by
-  severity, "3 of 4 criteria met" with each note, summary), "Changed since this review".
-- Wall ([screen-wall](screen-wall.md#reviewer-agents)): a "Reviewer" badge naming the builder on the
-  reviewer's tile; "Review: pass", "Review: fail · N findings" or "Review: fail · 1 of 4 criteria
+  severity, "Reviewed by Antigravity" or why the same CLI reviewed, "3 of 4 criteria met" with each note,
+  summary), "Changed since this review".
+- Wall ([screen-wall](screen-wall.md#reviewer-agents)): a "Reviewer · Antigravity" (or "· Claude Code")
+  badge naming the builder on the reviewer's tile; "Review: pass", "Review: fail · N findings" or "Review: fail · 1 of 4 criteria
   unmet" on the builder's tile.
 - Board card panel ([kanban-boards](kanban-boards.md#acceptance-criteria)): each linked agent with a
   verdict shows the criteria with the reviewer's answer.
 
 ### Telemetry
 
-`review_agent_run { trigger, outcome: pass | fail | no_verdict | cancelled | error, findings, criteria, unmet }`
+`review_agent_run { trigger, outcome: pass | fail | no_verdict | cancelled | error, findings, criteria, unmet, reviewer: same | cross, fallback }`
 ([telemetry](telemetry.md)); never titles, summaries, finding or criterion text, notes or paths.
 
 ### Gaps
 
-- Claude Code only. Antigravity builders are refused; a reviewer on `agy` needs its own recorded
-  read-only behaviour first.
+- One reviewer per review; Codex, Cursor and other CLIs can review once they are providers.
+- An Antigravity reviewer is not read-only by itself (agy edits without asking outside Plan); the throwaway
+  worktree is what keeps its edits away from the builder.
+- "Signed in" is learned from agents: a signed-out agy that oIDE has not seen fail yet is tried, fails, and the
+  review falls back.
 - Without `--tools` in the CLI the launch warns and relies on the allow list, deny list and automatic
   deny.
 - Measured checks (`AgentSummary.checksRun`) are quoted in the reviewer's first message when the builder has a run.
@@ -379,13 +447,13 @@ With the gate on, "ready for review" fires when the gate ends, not on the first 
 - Every step that ran passed, on this worktree as it was when the gate finished.
 - It is evidence, not proof. Checks measure only what the project's checks measure; a reviewer can be
   wrong or misled by the text it reads; the agent wrote the code that is checked.
-- **Nothing merges, pushes or opens a PR because of it.** Merge and Open PR stay the user's decision.
-  The existing PR auto-fix push now waits for Verified; that is the only push.
+- **Nothing merges because of it.** Merge stays the user's decision. The PR auto-fix push waits for
+  Verified, and, only when the user switched it on, landing opens the PR (below, ADR 0038).
 - It does not replace reading the diff, or CI.
 
 ### Evidence: screenshots of the running app
 
-[ADR 0037](../../adr/0037-evidence-screenshots-of-the-running-app.md). For work on a user interface the gate carries pictures, not only a verdict. An agent with a
+[ADR 0039](../../adr/0039-evidence-screenshots-of-the-running-app.md). For work on a user interface the gate carries pictures, not only a verdict. An agent with a
 local dev server running calls `mcp__oide__capture_page { url, width?, height?, fullPage?, caption? }`
 (loopback only; oIDE renders it in a hidden, sandboxed window with its own session; desktop only),
 looks at the image it gets back, and passes the screens that show its change to `submit_for_review` as
@@ -408,3 +476,40 @@ reviewer: off | pass | fail | no_verdict }` once per gate that ends, and the set
 `agents.verification.reviewer` and `agents.verification.maxRounds` ([telemetry](telemetry.md)). Never
 titles, check names, commands, output, findings or paths. `page_captured { outcome }` per capture and
 `review_agent_run.evidence` (how many screenshots the reviewer was shown); never a URL, caption or image.
+
+## Landing: open the pull request once Verified
+
+[ADR 0038](../../adr/0038-landing-policy.md) (landing policy: what oIDE may publish on its own). The
+third Autopilot station ([software-factory-gap](software-factory-gap.md)): a card goes from approved
+to an open PR with CI running, with no click.
+
+- **Setting.** Settings › Agents › "Open pull requests on their own": `agents.landing.openPr =
+  'never' | 'verified'`, default `never`. Local only; no repository file can switch it on. When it is
+  on but idle (both gate steps off, or no `gh`), Settings says why in one line.
+- **When.** `VerificationService.finishPass` calls `onVerified(agentId)` right after it publishes
+  `verified` (never on `failed`, `needs-person`, a send-back or a gate that stepped aside). Core wires it
+  to `GitService.autoOpenPr(agent)`, which checks in order: the setting; a trusted project; a branch
+  agent with its own existing worktree, not working, paused or resolving conflicts, verification
+  `verified`; no path that always needs a person (`HumanPathsService.verdictFor`); the worktree still
+  matches the verified fingerprint (`VerificationService.isVerified`); `gh` and a remote
+  (`prAvailable`, silently idle otherwise); the fingerprint not handled before (`landing:<agentId>` in
+  `ui_state`, the last 20). It also skips an agent with a PR fix in flight (PR auto-fix pushes that,
+  above) and a PR a person closed or that merged.
+- **What.** No PR: `openPr` (the button's path: commit leftovers, push without rebase or force-push,
+  create with the agent's draft or the template, under `serialPush`); the PR gets `openedBy: 'oide'`,
+  an info toast "Opened PR #12 for <title> (verified)" with View, and an oIDE comment (author `oide`)
+  on the board card the agent is linked to. An open PR that lacks work: `pushToPr` ("Pushed <title>'s
+  verified work to PR #12"). An open PR that has it all: nothing.
+- **Only the verified work.** Inside the push queue (`serialPush`), right before anything is committed
+  or pushed, landing checks again that the agent is not working and that the worktree's content
+  fingerprint (`worktreeFingerprint`) still equals the verified one; a fingerprint that cannot be
+  computed counts as changed (fails closed). Changed work is not published and not marked handled. A
+  Verified that arrives while a landing is in flight is looked at once it ends. The toast's View is
+  offered only for a URL main's external-link allow-list accepts. Tracked, so shutdown waits for it.
+- **Failure.** One warning toast with gh's reason; the fingerprint was recorded before acting, so it is
+  not tried again. Open PR stays.
+- **Telemetry.** `pr_auto_opened { outcome: opened | pushed | failed }`, setting key
+  `agents.landing.openPr` ([telemetry](telemetry.md)).
+- **Tests.** `services/git.test.ts` (describe "GitService PR auto-open", real repositories and the gh
+  fakes), `services/verification.test.ts` (landing), `settings.test.ts`, `Settings.test.tsx`,
+  `Review.test.tsx`, `PrLink.test.tsx`, `stores/ui.test.tsx`, `supervisor.test.ts` (`openedBy` kept).

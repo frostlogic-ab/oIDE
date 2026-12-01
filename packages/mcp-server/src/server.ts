@@ -65,13 +65,13 @@ const SubmitInput = z.object({
     .object({ title: z.string().trim().min(1).max(300), body: z.string().max(60_000).default('') })
     .optional()
     .catch(undefined),
-  /** Screenshots made with capture_page (ADR 0037): main refuses an id this agent did not capture. */
+  /** Screenshots made with capture_page (ADR 0039): main refuses an id this agent did not capture. */
   evidence: z
     .array(z.object({ id: z.string().min(1).max(100), caption: z.string().max(EVIDENCE_LIMITS.caption).optional() }))
     .max(EVIDENCE_LIMITS.perReview, `At most ${EVIDENCE_LIMITS.perReview} screenshots per review`)
     .optional(),
 });
-/** `capture_page` (ADR 0037). The URL rule (loopback only) is checked after parsing, with a reason the agent can act on. */
+/** `capture_page` (ADR 0039). The URL rule (loopback only) is checked after parsing, with a reason the agent can act on. */
 const CaptureToolInput = z.object({
   url: z.string().min(1).max(EVIDENCE_LIMITS.url),
   width: z.number().int().min(EVIDENCE_LIMITS.minWidth).max(EVIDENCE_LIMITS.maxWidth).optional(),
@@ -308,7 +308,7 @@ const TOOLS = {
   board_read: {
     name: 'board_read',
     description:
-      "Read an oIDE kanban board (an artifact of kind board): its columns, properties (with their options) and cards (id, title, column, property values by name). Give cardId to read one card in full (its Markdown body, comments and linked agents), or column to list only that column's cards.",
+      "Read an oIDE kanban board (an artifact of kind board): its columns, column roles (queue, inProgress, inReview, done: by column name), properties (with their options) and cards (id, title, column, property values by name; blockedBy as {id, title} and blocked: true while one of them is outside the done columns). Give cardId to read one card in full (its Markdown body, comments, linked agents and the cards it blocks), or column to list only that column's cards.",
     inputSchema: {
       type: 'object',
       properties: {
@@ -324,7 +324,9 @@ const TOOLS = {
     name: 'board_update',
     description: [
       'Change an oIDE kanban board with a list of operations, applied in order as one new version (all or nothing; the user sees it at once and can restore older versions). Columns and properties are named by name or id, cards by id (from board_read or add_card).',
-      'Cards: {op:"add_card", title, column?, index?, props?, body?} (returns its cardId); {op:"update_card", cardId, title?, body?, props?}; {op:"move_card", cardId, column, index?} (index 0 = top); {op:"delete_card", cardId}; {op:"add_comment", cardId, text}; {op:"delete_comment", cardId, commentId} (your own).',
+      'Cards: {op:"add_card", title, column?, index?, props?, body?} (returns its cardId); {op:"update_card", cardId, title?, body?, props?, blockedBy?}; {op:"move_card", cardId, column, index?} (index 0 = top); {op:"delete_card", cardId}; {op:"add_comment", cardId, text}; {op:"delete_comment", cardId, commentId} (your own).',
+      'blockedBy is the whole list of card ids this card waits for (at most 20; [] clears it): a card is blocked while one of them is outside the done columns. A card cannot wait for itself, ids must be cards on this board, and loops (A waits for B, B waits for A) are refused. To lay out a chain, add the cards first, then set blockedBy with the ids add_card returned.',
+      "Column roles are set only by the user. A card in the queue column is not approved by you moving it there: only the user approves cards, and a card you move out of the queue, or whose title, body or blockedBy you change, needs the user's approval again.",
       'props is an object of property name to value: select = an option name (a new name adds the option), multi_select = a list of option names, text/url = a string, number, date = "YYYY-MM-DD", checkbox = true/false, null clears it. body is Markdown.',
       'Columns: {op:"add_column", name, color?, index?}; {op:"update_column", column, name?, color?}; {op:"move_column", column, index}; {op:"delete_column", column, moveCardsTo?}.',
       'Properties: {op:"add_property", name, type: select|multi_select|text|number|date|checkbox|url, options?: [{name, color?}], showOnCard?}; {op:"update_property", property, name?, type?, showOnCard?} (a new type converts the values that fit); {op:"move_property", property, index}; {op:"delete_property", property}; {op:"add_option", property, name, color?}; {op:"update_option", property, option, name?, color?}; {op:"delete_option", property, option}.',
@@ -408,7 +410,7 @@ const TOOLS = {
   review_diff: {
     name: 'review_diff',
     description:
-      'Only for a reviewer agent oIDE started: the change you review, as the user sees it in Review: every changed file with its status and unified diff patch, against the branch the work started from. Long patches are cut, and the answer says so. Read other files with Read, Grep and Glob.',
+      'Only for a reviewer agent oIDE started: the change you review, as the user sees it in Review: every changed file with its status and unified diff patch, against the branch the work started from. Long patches are cut, and the answer says so. Read other files with your own read-only tools (Read, Grep and Glob in Claude Code; read_file in Antigravity).',
     inputSchema: { type: 'object', properties: {} },
     annotations: { readOnlyHint: true },
   },
@@ -452,7 +454,7 @@ const TOOLS = {
   },
 } as const;
 
-/** `submit_for_review` where oIDE cannot capture pages (web mode, ADR 0037): no `evidence` property. */
+/** `submit_for_review` where oIDE cannot capture pages (web mode, ADR 0039): no `evidence` property. */
 const SUBMIT_WITHOUT_EVIDENCE = (() => {
   const { evidence: _evidence, ...properties } = TOOLS.submit_for_review.inputSchema.properties;
   return { ...TOOLS.submit_for_review, inputSchema: { ...TOOLS.submit_for_review.inputSchema, properties } };
@@ -863,7 +865,7 @@ export class OideMcpServer {
             ...(backend?.readBoard && backend.updateBoard ? [TOOLS.board_read, TOOLS.board_update] : []),
             ...(backend?.retrievalAddFiles && backend.isRetrievalAgent?.(agent.agentId) ? [TOOLS.artifact_retrieval_add_files, TOOLS.artifact_retrieval_finish] : []),
             ...(this.agentToolsFor(agent) ? [TOOLS.agents_start, TOOLS.agents_list] : []),
-            // Desktop only (ADR 0037): web mode has no capture backend, so the tool is not offered.
+            // Desktop only (ADR 0039): web mode has no capture backend, so the tool is not offered.
             ...(this.opts.capture ? [TOOLS.capture_page] : []),
           ],
     }));
@@ -1066,6 +1068,8 @@ export class OideMcpServer {
     }
     const r = BoardUpdateInput.safeParse(args);
     if (!r.success) return text(`Invalid input: ${r.error.message}`, true);
+    // Only the user sets column roles (ADR 0037); main refuses it too.
+    if (r.data.ops.some((o) => o.op === 'set_roles')) return text('Only the user sets column roles (Board settings > Columns). Leave set_roles out and send the other operations again.', true);
     const out = await backend.updateBoard!(ctx, r.data.id, r.data.ops);
     this.logUse(agent, r.data.id, 'write');
     return text(JSON.stringify({ ok: true, id: out.meta.id, version: out.meta.version, results: out.results }));
@@ -1106,7 +1110,7 @@ export class OideMcpServer {
   }
 
   /**
-   * `capture_page` (ADR 0037): the URL must be a loopback page (checked here and again in main),
+   * `capture_page` (ADR 0039): the URL must be a loopback page (checked here and again in main),
    * then main renders and stores it. The agent gets the evidence id and the image itself.
    */
   private async capturePage(agent: AgentEntry, args: unknown, signal?: AbortSignal): Promise<ToolResult> {

@@ -140,6 +140,20 @@ describe('Supervisor with fake-claude and the oIDE MCP server', () => {
     expect(() => h.sup.setVerification('agt-nope', v)).not.toThrow();
   });
 
+  it('setPr keeps "opened by oIDE" on the same PR when later lookups do not know it (landing, ADR 0038)', async () => {
+    const h = await harness({ extraFlags: '' });
+    const [a] = await h.sup.spawn(spec());
+    await status(h, a!.id, 'has-question');
+    const pr = { number: 7, url: 'https://github.com/o/r/pull/7', state: 'open' as const };
+    h.sup.setPr(a!.id, { ...pr, openedBy: 'oide' });
+    // The PR watcher's next lookup: the same PR, now with CI checks.
+    h.sup.setPr(a!.id, { ...pr, checks: { state: 'pending', total: 2, completed: 0, failed: 0 } });
+    expect(h.get(a!.id).pr).toMatchObject({ number: 7, openedBy: 'oide', checks: { state: 'pending' } });
+    // Another PR on the branch (the first one closed, a new one opened by hand) does not inherit it.
+    h.sup.setPr(a!.id, { ...pr, number: 8, url: 'https://github.com/o/r/pull/8' });
+    expect(h.get(a!.id).pr?.openedBy).toBeUndefined();
+  });
+
   it('a check-failure message is delivered as oIDE’s own message: the whole text, origin oide', async () => {
     const h = await harness({ extraFlags: '' });
     const [a] = await h.sup.spawn(spec());

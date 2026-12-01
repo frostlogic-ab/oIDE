@@ -30,6 +30,7 @@ export function registerGitHandlers(router: IpcRouter, s: Services, _ctx: MainCo
   router.register('git.openPr', ({ agentId, title, body }) => g.openPr(agentId, title, body));
   router.register('git.pushToPr', ({ agentId }) => g.pushToPr(agentId));
   router.register('git.prAvailable', ({ projectId }) => {
+    if (projectId === undefined) return g.prAvailable();
     s.projects.require(projectId);
     return g.prAvailable(projectId);
   });
@@ -124,7 +125,7 @@ export function registerReviewHandlers(router: IpcRouter, s: Services, _ctx: Mai
     return OK;
   });
   router.register('review.viewed', ({ agentId }) => r.viewed(agentId));
-  // A screenshot of the agent's review (ADR 0037): only an id on that agent's own review, read from
+  // A screenshot of the agent's review (ADR 0039): only an id on that agent's own review, read from
   // its own evidence folder and checked as a PNG.
   router.register('review.evidence', async ({ agentId, id }) => {
     const agent = s.agents.require(agentId);

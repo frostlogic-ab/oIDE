@@ -14,16 +14,31 @@ board diffs well:
 - `properties`: `{ id, name, type, options?, showOnCard }`. Types: `select`, `multi_select`, `text`,
   `number`, `date` (`YYYY-MM-DD`), `checkbox`, `url`. Options `{ id, name, color }` (up to 100).
 - `cards` (up to 2000), in display order: `{ id, title, column, props, body, comments, agents,
-  createdAt, updatedAt, createdBy }`. `props` maps property id → value (an option id, option ids, text,
+  createdAt, updatedAt, createdBy, blockedBy? }`. `props` maps property id → value (an option id, option ids, text,
   number, `true`); no value is no key. `body` is Markdown (50 000 characters). `comments`:
   `{ id, author ('user' | 'agent:<id>'), authorName?, ts, text }`. `agents`: agent ids started from
-  the card (newest last).
+  the card (newest last). `blockedBy`: the ids of the cards this one waits for (at most 20; see
+  [Blocked by](#blocked-by)).
+- `roles?`: what some columns mean, as column ids: `{ queue?, inProgress?, inReview?, done?: [] }`
+  (see [Column roles](#column-roles)).
 - Colours: gray, brown, orange, yellow, green, blue, purple, pink, red (`BOARD_COLORS`); the renderer
   maps them to hues on the dark UI (`Board/boardModel.ts`).
 - `checkBoard` / `parseBoard` check everything the schema can't: unique ids, cards in known columns,
-  values that fit their property (select values are that property's option ids).
+  values that fit their property (select values are that property's option ids), roles that name
+  known columns (one role per column, except Done), blockers that are cards on the board, not the
+  card itself, not named twice, and no loop. A **file** is mended first (`parseBoard`): blockers that
+  are not cards, the card itself or repeats are dropped, loops are broken at the edge that closes
+  them, roles on unknown columns are dropped and a column with two roles keeps the first. A git merge
+  of two branches can produce those; the board still opens. Operations stay strict.
 - A new board (`defaultBoard`) is a product backlog: Proposed, Approved, In progress, In review,
-  Shipped, Won't do; Priority (P0–P3), Effort (S/M/L), Type (Build, Fix, Improve, Tech debt).
+  Shipped, Won't do; Priority (P0–P3), Effort (S/M/L), Type (Build, Fix, Improve, Tech debt); roles
+  queue = Approved, in progress = In progress, in review = In review, done = Shipped and Won't do.
+- **Older files and older builds.** The model stays `version: 1`; `roles` and `blockedBy` are optional,
+  so a board without them opens and saves, and a missing field means empty everywhere (no roles: no
+  queue; no `blockedBy`: waits for nothing). The schemas are plain `z.object`s, so an older oIDE build
+  reading a newer board drops the fields it does not know **on its next write** (a teammate on an old
+  build who moves a card removes the board's roles and every card's blockers). Approvals are never in
+  the file, so they are not lost that way.
 
 ## Operations
 
@@ -32,10 +47,11 @@ nothing (`BoardOpError` with a reason a person or agent can act on).
 
 | Area | Operations |
 | --- | --- |
-| Cards | `add_card { title, column?, index?, props?, body? }`, `update_card { cardId, title?, body?, props? }`, `move_card { cardId, column, index? }`, `delete_card` |
+| Cards | `add_card { title, column?, index?, props?, body? }`, `update_card { cardId, title?, body?, props?, blockedBy? }` (`blockedBy` replaces the whole list; `[]` clears it), `move_card { cardId, column, index? }`, `delete_card` (also removes the card from every other card's `blockedBy`) |
 | Comments | `add_comment { cardId, text }`, `delete_comment { cardId, commentId }` (agents: only their own) |
 | Agents | `link_agent` / `unlink_agent { cardId, agentId }` (the user only; refused in `board_update`; main links an agent an agent started with `agents_start { card }`, ADR 0027) |
-| Columns | `add_column { name, color?, index? }`, `update_column`, `move_column { column, index }`, `delete_column { column, moveCardsTo? }` (refused with cards and no target, or for the last column) |
+| Columns | `add_column { name, color?, index? }`, `update_column`, `move_column { column, index }`, `delete_column { column, moveCardsTo? }` (refused with cards and no target, or for the last column; the column leaves the roles) |
+| Roles | `set_roles { queue?, inProgress?, inReview?, done? }` (a column by name or id, `null` clears a role, roles left out stay; the user only: `applyBoardOps` refuses it unless the author is `user`, and main and the MCP server refuse it from agents) |
 | Properties | `add_property { name, type, options?, showOnCard?, index? }`, `update_property { property, name?, type?, showOnCard? }` (a new type converts values, below), `move_property`, `delete_property` (clears its values), `add_option`, `update_option`, `delete_option` (clears it on cards) |
 
 Changing a property's type (`convertProperty`): select ↔ multi-select keep their options (multi →
@@ -49,7 +65,71 @@ makes (`o_` + 10 characters) that is not on the property is refused, never added
 or stand-in id from the screen's preview). `props` values: a select option name or
 id (a new name adds the option), a list for multi-select, `null` clears. `index` counts the other cards
 of the column (0 = top; past the end = bottom). `describeBoardOps` writes the version note,
-`boardForAgent` the agent's view (names, not ids), `boardOpsArea` the telemetry area.
+`boardForAgent` the agent's view (names, not ids), `boardOpsArea` the telemetry area (`roles` for
+`set_roles`, `blockers` for an `update_card` that only sets `blockedBy`). `applyBoardOps` also returns
+`moves`: every column change of a card in the batch, in order (`{ cardId, from, to }`, `from` null
+for an added card), which main uses for approvals.
+
+## Column roles
+
+`resolveRoles(board)` gives the roles in effect. The **queue** comes only from `roles`: a board
+without one has no queue, so nothing on it can be approved. **In progress** and **in review** fall
+back to the first column whose name matches `/progress|doing|working|started/i` and
+`/review|qa|testing/i`. **Done**: `roles.done`; a board with no `roles` at all treats columns named
+like Shipped, Done, Complete, Closed, Won't do or Cancelled as done (also when roles are set but
+`done` is not, so setting only a queue blocks nothing; `done: []` means no column is done), so
+blockers on older boards still clear; Board settings shows those columns as Done. Set in **Columns and properties › Columns** (a role select per column: No role, Queue, In
+progress, In review, Done; giving a role to a column takes it from the column that had it).
+`goalForCard` uses the roles for its "move the card to …" lines.
+
+## Blocked by
+
+A card waits for other cards of the same board (`blockedBy`, at most 20). `isBlocked(board, card)`
+is true while one of them is outside the done columns; `blockersOf(board, card)` lists them and
+`cardsBlockedBy(board, card)` the cards waiting for it. Agents may set `blockedBy` with `board_update`
+(a planning agent adds the cards, then sets each chain with the ids `add_card` returned); unknown ids,
+a card that blocks itself and loops are refused with the cards named ("Blocked by would make a loop:
+"A" waits for "B" waits for "A""). The card panel's **Blocked by** field searches the board's cards
+by title (never the card itself, one it already waits for, or one that already waits for it), shows
+each blocker with its column and a remove button, and lists what the card **Blocks** (read-only). The
+board shows a **Blocked** chip on blocked cards.
+
+## Approval by a person
+
+[ADR 0037](../../adr/0037-board-approvals-are-local-and-tied-to-the-card.md). A card in the queue
+column is **approved** when a person on this machine put it there (or pressed Approve) and nothing
+the approval covers has changed since. Approvals are oIDE's own data, never in `board.json`: a repo
+board is a file an agent can edit in its branch and a teammate's copy arrives by `git pull`, so
+nothing in the file counts (SEC-26).
+
+- **Record** (`BoardApprovals` in `packages/store/src/board-approvals.ts`, `ui_state` key
+  `boardapproval:<boardId>`): per card `{ columnId, contentHash, approvedAt }`. `contentHash` is the
+  sha256 of `cardApprovalContent(card)` (title, body, blockers; not properties or comments).
+- **Written** by main only, in the user's path, for what the user saw: `artifacts.boardApply { id,
+  ops, seen? }` (author `user`) approves a card the batch added into the queue column, or an existing
+  card it moved there whose `cardContentHash` before the batch equals `seen[cardId]` (the screen sends
+  it for each card it moves into the queue); a card changed after the screen last showed it is moved
+  but not approved, and a reorder inside the queue approves nothing new. `artifacts.boardApprove { id,
+  cardId, seen }` (the Approve button; `seen` required) under the board's lock, refused unless the
+  card is in the queue, and refused with `conflict` when the card no longer hashes to `seen`.
+  `cardContentHash` is a dependency-free SHA-256 (`packages/protocol/src/sha256.ts`) shared by main
+  and the renderer. No MCP tool, extension API, import, raw save, restore or rescan writes one.
+- **The user's own edit** of an approved card that stays in the queue keeps the approval (the record
+  takes the new hash); an agent's or a pull's edit voids it.
+- **Dropped** whenever the card leaves the queue column, whoever moved it (the user, an agent through
+  `board_update`, oIDE), even when it comes back in the same batch (`moves`); when the card is
+  deleted; when the queue role moves to another column; when the board is deleted or gone after a
+  rescan. Every commit of a board (any path) and every rescan prunes. One approval is good for one
+  stay in the queue.
+- **States** (`stateOf`): `approved` (in the queue, a record for that column, same hash), `changed`
+  (the title, body or blockers changed since: "Changed since you approved it"), `none`.
+  `ArtifactStore.boardApprovalOf(id, cardId)` and `consumeBoardApproval(id, cardId)` (under the
+  board's lock, only an `approved` one, never a `changed` one) are what Autopilot dispatch uses. `artifacts.boardApprovals { id } → { cards: { [cardId]: { at, state } } }`
+  lists the queue's cards that have one. Approvals are never shown to agents.
+- **UI**: in the queue column, a **Not approved** (or **Changed since approved**) chip on cards
+  without a valid approval; the card panel says "Approved by you · <date>", "Not approved by a
+  person" or "Changed since you approved it" with **Approve**. `artifacts.changed` with
+  `change: 'approval'` refreshes open boards.
 
 ## Store and main
 
@@ -64,18 +144,25 @@ of the column (0 = top; past the end = bottom). `describeBoardOps` writes the ve
 - Importing files: a `board.json` makes a board only when its content is an oIDE board
   (`isBoardContent`); an Excalidraw scene under that name stays a whiteboard. The New artifact
   dialog leaves the kind of a `board.json` to main ("Detect").
-- IPC `artifacts.boardApply { id, ops } → { meta, board, results }` (the user's changes, author `user`).
+- IPC `artifacts.boardApply { id, ops } → { meta, board, results, approved? }` (the user's changes,
+  author `user`; `approved`: the cards this batch put into the queue). `artifacts.boardApprovals` and
+  `artifacts.boardApprove`: [Approval by a person](#approval-by-a-person).
 - MCP (`mcpArtifacts` in `services/core.ts`): `readBoard` / `updateBoard` keep SEC-26 visibility and the
   artifact agent's own-artifact rule; author `agent:<id>` with the agent's title on comments.
-  `write` / `writeFiles` on a board are refused (use `board_update`), `link_agent` / `unlink_agent` are
-  refused, a board an agent creates is re-attributed to it (cards and comments its own, no agent
-  links, one file), and a claude.ai retrieval never commits a board (`commitFolder`).
+  `write` / `writeFiles` on a board are refused (use `board_update`), `link_agent` / `unlink_agent` and
+  `set_roles` are refused, a board an agent creates is re-attributed to it (cards and comments its
+  own, no agent links, no roles, one file), and a claude.ai retrieval never commits a board
+  (`commitFolder`). An agent's `updateBoard` never approves; a card it moves out of the queue loses
+  its approval.
 
 ## Agents
 
 - Tools ([mcp-server.md](mcp-server.md)): `board_read { id, cardId?, column? }` (read-only, allowed
   without a prompt) and `board_update { id, ops }` (asks like `artifacts_write`; a board's own artifact
-  agent writes it without a prompt in Edit automatically, Auto and Bypass).
+  agent writes it without a prompt in Edit automatically, Auto and Bypass). `board_read` shows the
+  roles by column name, each card's `blockedBy` as `{ id, title }` with `blocked: true` while one is
+  open, and (for one card) the cards it `blocks`; never approvals. The `board_update` description
+  explains `blockedBy` and that only the user sets roles and approves cards.
 - Every agent's contract mentions boards and the two tools; a board context chip is described with
   them (`describeArtifact`, kind from `resolveArtifact`). A board's artifact agent (Agent panel) gets
   `boardArtifactContract`: change it only with `board_update`, close a ticket by moving it to the done
@@ -83,7 +170,8 @@ of the column (0 = top; past the end = bottom). `describeBoardOps` writes the ve
 - **Start an agent** (card panel) opens Spawn with the board's project, the board as a context chip
   and the goal `goalForCard`: the ticket (title, properties, description, the last five comments),
   then "read the card with board_read; move it to In progress when you start; comment and move it to
-  In review when you submit" (the columns found by name, else generic wording). After the spawn, the
+  In review when you submit" (the in progress and in review roles, else columns found by name, else
+  generic wording). After the spawn, the
   new agents are linked to the card (`link_agent`; a failure is a warning toast).
 - **Agents start agents for tickets** ([ADR 0027](../../adr/0027-agents-start-agents.md)): when the user
   asks, a board's artifact agent calls `agents_start { goal, card: { boardId, cardId } }`; main checks
@@ -123,6 +211,7 @@ code fences (``` or ~~~) is never read, so a heading inside an example is not th
 [screen-artifacts.md](screen-artifacts.md) › Boards. Code: `apps/desktop/src/renderer/src/screens/Artifacts/Board/`.
 
 Tests: `packages/protocol/src/board.test.ts`, `packages/store/test/artifacts-board.test.ts`,
-`packages/mcp-server/src/server.test.ts` (board tools), `test/security/board-access.test.ts`,
+`packages/store/test/board-approvals.test.ts`, `packages/mcp-server/src/server.test.ts` (board tools),
+`test/security/board-access.test.ts`, `test/security/board-approval.test.ts` (every forgery path),
 `packages/agent-core/src/args.test.ts` and `supervisor.test.ts` (contracts, auto-allow),
 `apps/desktop/src/renderer/src/screens/Artifacts/Board/*.test.ts(x)`.

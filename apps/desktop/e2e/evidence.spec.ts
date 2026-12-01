@@ -8,7 +8,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { FAKE_CLAUDE, launchApp, type LaunchedApp } from './app';
 
 /**
- * Evidence in the gate (ADR 0037), as the user sees it: real Electron main + renderer with
+ * Evidence in the gate (ADR 0039), as the user sees it: real Electron main + renderer with
  * tools/fake-claude (its capture-evidence scenario). The "dev server" is a tiny HTTP server on
  * 127.0.0.1 started by the test: the agent captures its home page (oIDE renders it in a hidden,
  * sandboxed window), and a page that redirects off loopback, which is cut off. The agent submits

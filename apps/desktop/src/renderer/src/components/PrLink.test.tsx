@@ -43,3 +43,17 @@ describe('PrLink CI checks', () => {
     expect(screen.queryByRole('button', { name: /^CI / })).toBeNull();
   });
 });
+
+describe('PrLink: a PR oIDE opened on its own (landing, ADR 0038)', () => {
+  it('says "Opened by oIDE after verification" in the tooltips of View PR and the state badge', () => {
+    render(<PrLink pr={{ ...pr(), openedBy: 'oide' }} />);
+    expect(screen.getByRole('button', { name: 'View pull request #12 (open)' }).getAttribute('title')).toBe('Opened by oIDE after verification');
+    expect(screen.getByTitle('Pull request #12 is open. Opened by oIDE after verification')).toBeTruthy();
+  });
+
+  it('says nothing of the kind for a PR the user opened', () => {
+    render(<PrLink pr={pr()} />);
+    expect(screen.getByRole('button', { name: 'View pull request #12 (open)' }).getAttribute('title')).toBeNull();
+    expect(screen.queryByTitle(/Opened by oIDE/)).toBeNull();
+  });
+});

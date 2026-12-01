@@ -96,7 +96,7 @@ export interface SettingsProvider {
   resolveArtifact?: ArtifactResolver;
   /** Main's check that this agent may start agents (ADR 0027); tells buildLaunch whether to describe the tools. */
   startAgents?(spec: AgentSpec, agentId: string): boolean;
-  /** `mcp__oide__capture_page` is offered (desktop only, ADR 0037): the contract then asks for screenshots as evidence. */
+  /** `mcp__oide__capture_page` is offered (desktop only, ADR 0039): the contract then asks for screenshots as evidence. */
   capturePages?(): boolean;
 }
 

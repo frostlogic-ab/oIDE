@@ -2,7 +2,7 @@
  * Pure helpers for kanban boards (artifact kind `board`, ADR 0022): colours on the dark UI, the chips a
  * card shows, search, and the goal an agent started from a card gets. No React, no bridge.
  */
-import { acceptanceCriteria, applyBoardOps, displayValue, hasAcceptanceCriteriaHeading, type BoardCard, type BoardPropertyType, type BoardColor, type BoardColumn, type BoardProperty, type KanbanBoard } from '@oide/protocol';
+import { acceptanceCriteria, applyBoardOps, displayValue, hasAcceptanceCriteriaHeading, resolveRoles, type BoardCard, type BoardCardMove, type BoardOp, type BoardPropertyType, type BoardColor, type BoardColumn, type BoardProperty, type BoardRole, type KanbanBoard } from '@oide/protocol';
 
 /**
  * Base hues on the oIDE palette: gray, yellow, green, blue, purple and red are design tokens (ink-3,
@@ -111,9 +111,91 @@ export function filterCards(board: KanbanBoard, query: string): BoardCard[] {
   });
 }
 
-/** A column whose name says work is going on, under review, or done (for an agent's instructions). */
-function columnLike(columns: readonly BoardColumn[], re: RegExp): BoardColumn | undefined {
-  return columns.find((c) => re.test(c.name));
+/** The column a role points at (`resolveRoles`: the board's roles, then the name patterns for in progress and in review). */
+function roleColumn(board: KanbanBoard, role: 'inProgress' | 'inReview'): BoardColumn | undefined {
+  const id = resolveRoles(board)[role];
+  return id ? board.columns.find((c) => c.id === id) : undefined;
+}
+
+export const ROLE_LABEL: Record<BoardRole, string> = { queue: 'Queue', inProgress: 'In progress', inReview: 'In review', done: 'Done' };
+
+/**
+ * The role a column has, as Board settings shows and sets it: the queue, in progress and in review
+ * from `board.roles` only; Done as in effect (`resolveRoles`: without `roles.done`, columns named
+ * like Shipped or Won't do), so a column that already closes cards says so.
+ */
+export function roleOfColumn(board: KanbanBoard, columnId: string): BoardRole | null {
+  const r = board.roles;
+  if (r?.queue === columnId) return 'queue';
+  if (r?.inProgress === columnId) return 'inProgress';
+  if (r?.inReview === columnId) return 'inReview';
+  if (resolveRoles(board).done.includes(columnId)) return 'done';
+  return null;
+}
+
+/**
+ * The `set_roles` operation that gives `columnId` the role `role` (null: none). A single role moves
+ * here from the column that had it; the column's old role is cleared.
+ */
+export function setRoleOp(board: KanbanBoard, columnId: string, role: BoardRole | null): Extract<BoardOp, { op: 'set_roles' }> {
+  const had = roleOfColumn(board, columnId);
+  // The Done columns in effect (the name fallback included), so changing one keeps the others.
+  const done = resolveRoles(board).done;
+  const op: Extract<BoardOp, { op: 'set_roles' }> = { op: 'set_roles' };
+  if (had === 'done' && role !== 'done') op.done = done.filter((x) => x !== columnId);
+  else if (had && had !== 'done' && had !== role) op[had] = null;
+  if (role === 'done') {
+    if (had !== 'done') op.done = [...done, columnId];
+  } else if (role) op[role] = columnId;
+  return op;
+}
+
+/** When a person approved a card (from `artifacts.boardApprovals`). */
+export type CardApproval = { at: number; state: 'approved' | 'changed' };
+
+/**
+ * The approvals as main will have them after the user's own batch (shown at once, replaced by main's
+ * answer): cards that left the queue lose theirs, cards this batch put into the queue are approved.
+ */
+export function approvalsAfterUserMove(prev: Record<string, CardApproval>, board: KanbanBoard, moves: readonly BoardCardMove[], now = Date.now()): Record<string, CardApproval> {
+  const queue = resolveRoles(board).queue;
+  const next: Record<string, CardApproval> = {};
+  for (const [id, a] of Object.entries(prev)) {
+    const card = board.cards.find((c) => c.id === id);
+    if (card && queue && card.column === queue && !moves.some((m) => m.cardId === id && m.from === queue)) next[id] = a;
+  }
+  for (const m of moves) {
+    if (queue && m.to === queue && board.cards.find((c) => c.id === m.cardId)?.column === queue) next[m.cardId] = { at: now, state: 'approved' };
+  }
+  return next;
+}
+
+/**
+ * Cards `card` may wait for (the Blocked by search): on the board, not itself, not already a blocker,
+ * and not one that already waits for it, directly or through others (that would make a loop). Matched
+ * on the title (case-insensitive), at most `limit`.
+ */
+export function blockerCandidates(board: KanbanBoard, card: BoardCard, query: string, limit = 8): BoardCard[] {
+  const waiting = new Set<string>([card.id]);
+  // Everything that waits for `card`, through any chain.
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const c of board.cards) {
+      if (!waiting.has(c.id) && c.blockedBy?.some((id) => waiting.has(id))) {
+        waiting.add(c.id);
+        grew = true;
+      }
+    }
+  }
+  const have = new Set(card.blockedBy ?? []);
+  const q = query.trim().toLowerCase();
+  return board.cards.filter((c) => !waiting.has(c.id) && !have.has(c.id) && (!q || c.title.toLowerCase().includes(q))).slice(0, limit);
+}
+
+/** What a card's approval reads like, for a card in the queue column. */
+export function approvalText(a: CardApproval | undefined, date: (ts: number) => string): string {
+  if (!a) return 'Not approved by a person';
+  return a.state === 'approved' ? `Approved by you · ${date(a.at)}` : 'Changed since you approved it';
 }
 
 /** Biggest goal a card hands to Spawn (the protocol allows 100 000 characters). */
@@ -146,8 +228,9 @@ export function goalForCard(board: KanbanBoard, card: BoardCard, ids: { boardId:
       return v === undefined ? null : `${p.name}: ${Array.isArray(v) ? v.join(', ') : String(v)}`;
     })
     .filter((x): x is string => x !== null);
-  const doing = columnLike(board.columns, /progress|doing|working|started/i);
-  const review = columnLike(board.columns, /review|qa|testing/i);
+  // The board's roles first (Board settings > Columns), then a column named like one.
+  const doing = roleColumn(board, 'inProgress');
+  const review = roleColumn(board, 'inReview');
   const comments = card.comments.slice(-5).map((m) => `- ${m.authorName ?? (m.author === 'user' ? 'User' : m.author)}: ${m.text}`);
   const ticket = [`# ${card.title}`, props.length ? props.join(' · ') : '', card.body.trim(), comments.length ? `Latest comments:\n${comments.join('\n')}` : '']
     .filter(Boolean)

@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 /**
- * Evidence in the gate (ADR 0037): screenshots of the running app. An agent captures a page of its
+ * Evidence in the gate (ADR 0039): screenshots of the running app. An agent captures a page of its
  * local dev server with `mcp__oide__capture_page` (desktop only), and hands the captures it wants the
  * user and the reviewer to see to `submit_for_review` as `evidence`. Images stay on disk in the
  * agent's folder (`<app-data>/agents/<id>/evidence/`); a review carries ids and captions only.

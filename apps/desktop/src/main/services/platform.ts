@@ -63,7 +63,7 @@ export interface Platform {
   snapshotPage?: SnapshotPage;
   /**
    * Renders a loopback page of the agent's dev server in a hidden, sandboxed window with its own
-   * session, for `capture_page` (ADR 0037). None in web mode and plain Node: the tool is not offered.
+   * session, for `capture_page` (ADR 0039). None in web mode and plain Node: the tool is not offered.
    */
   capturePage?: CapturePageFn;
   /** Start background work (watchers, periodic fetch). Off in most unit tests. */

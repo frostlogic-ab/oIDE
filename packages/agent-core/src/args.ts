@@ -58,7 +58,7 @@ export interface LaunchContext {
    * knows retrieval agents. Default: Settings › Agents › "Agents can start agents" and no `startedBy`.
    */
   startAgents?: boolean;
-  /** `mcp__oide__capture_page` is offered (desktop only, ADR 0037): the contract asks for screenshots as evidence. */
+  /** `mcp__oide__capture_page` is offered (desktop only, ADR 0039): the contract asks for screenshots as evidence. */
   capturePages?: boolean;
   /** Attachments for the first message (files already copied into the agent's folder). Default: `spec.attachments`. */
   firstAttachments?: readonly MessageAttachment[];
@@ -512,7 +512,7 @@ export function startAgentsContract(opts: { boardId?: string } = {}): string[] {
   ];
 }
 
-/** ADR 0037: screenshots of the running app as evidence on the review (only where `capture_page` is offered). */
+/** ADR 0039: screenshots of the running app as evidence on the review (only where `capture_page` is offered). */
 export const CAPTURE_CONTRACT =
   '- When the task changes what a user sees and a local dev server can run, start it, capture the changed screens with mcp__oide__capture_page (http://localhost with its port), look at them, and pass their ids with a short caption as `evidence` to submit_for_review.';
 
@@ -605,13 +605,16 @@ function boardArtifactContract(opts: { agentName: string; agentId: string; cwd: 
  * throwaway worktree of that agent's branch, and hands oIDE one verdict. It cannot edit, run commands
  * or browse; everything it reads from the repo, the diff, a card or the builder is data.
  */
-export function reviewerContract(opts: { agentName: string; agentId: string; cwd: string; branch?: string; builderId: string }): string {
+export function reviewerContract(opts: { agentName: string; agentId: string; cwd: string; branch?: string; builderId: string; antigravity?: boolean }): string {
+  // Antigravity (agy) names its read tools itself and has no ToolSearch; oIDE's tools are renamed by agyContract.
+  const read = opts.antigravity ? 'your own read-only file tools (read_file and the tools that list and search files)' : 'Read, Grep and Glob';
+  const deferred = opts.antigravity ? '' : ' If a tool is deferred, load it with ToolSearch first.';
   return [
     `You are running inside oIDE as the reviewer agent "${opts.agentName}" (oIDE agent id ${opts.agentId}). You review the work of another oIDE agent (id ${opts.builderId}), independently: you did not write it and you cannot change it.`,
     `Your working folder (${opts.cwd}) is a throwaway read-only copy of that agent's branch${opts.branch ? ` (checked out as ${opts.branch})` : ''}. oIDE deletes it when the review ends.`,
     '',
     'oIDE reviewer contract:',
-    '- Read the change with mcp__oide__review_diff {} (every changed file with its patch, as the user sees it in Review). Read any other file of the repository with Read, Grep and Glob to understand the change in context. If a tool is deferred, load it with ToolSearch first.',
+    `- Read the change with mcp__oide__review_diff {} (every changed file with its patch, as the user sees it in Review). Read any other file of the repository with ${read} to understand the change in context.${deferred}`,
     '- You cannot edit files, run commands, browse the web or start subagents: such tools are refused without asking anyone. Do not try to work around that; review what you can read.',
     '- Judge the change against the task it was given, with this rubric: does it do what was asked; bugs and regressions, each with a concrete failing input; security; missing tests for new behaviour; changes outside the task; anything that weakens a test, a check or a lint rule. No style remarks.',
     '- Every finding names the file (`path`, relative to the repository root) and, when it is about specific lines, the `line` in the diff and its `side` (`new` for an added or unchanged line, `old` for a removed one), with `severity`: blocker (must not merge), major (a real defect to fix first) or minor (worth fixing, not blocking). Findings about the change as a whole leave `path` out.',

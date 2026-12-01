@@ -151,7 +151,7 @@ export interface ReviewsBackend {
   submitVerdict(ctx: ArtifactContext, input: ReviewVerdictInput): Promise<{ result: 'pass' | 'fail'; findings: number; comments: number; inSummary: number }>;
 }
 
-/** What an agent gives `capture_page` (ADR 0037), after the server checked the URL is a loopback page. */
+/** What an agent gives `capture_page` (ADR 0039), after the server checked the URL is a loopback page. */
 export interface CaptureInput {
   url: string;
   width?: number;
@@ -171,7 +171,7 @@ export interface CaptureResult {
 
 /**
  * Implemented in main (`services/page-capture.ts`): screenshots of the agent's local dev server
- * (ADR 0037). Desktop only: in web mode there is no backend and `capture_page` is not listed.
+ * (ADR 0039). Desktop only: in web mode there is no backend and `capture_page` is not listed.
  */
 export interface CaptureBackend {
   /**
@@ -195,7 +195,7 @@ export interface OideMcpServerOptions {
   agents?: AgentsBackend;
   /** Reviewer agents (ADR 0034): `review_diff` and `submit_verdict`, listed only for them. */
   reviews?: ReviewsBackend;
-  /** Screenshots of the agent's dev server (ADR 0037): `capture_page`, and `evidence` on submit_for_review. Desktop only. */
+  /** Screenshots of the agent's dev server (ADR 0039): `capture_page`, and `evidence` on submit_for_review. Desktop only. */
   capture?: CaptureBackend;
   onArtifactUse?: (use: ArtifactUse) => void;
   /** Optional: deny a prompt nobody answered after this long. Default: wait for the user. */

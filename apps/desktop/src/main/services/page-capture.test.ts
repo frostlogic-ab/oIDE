@@ -101,7 +101,7 @@ function setup(timeoutMs = 2000) {
   return { appDataDir, tracked, capture, seen: r.seen };
 }
 
-describe('PageCaptureService (ADR 0037)', () => {
+describe('PageCaptureService (ADR 0039)', () => {
   it('captures a page of a local dev server, stores the PNG under the agent folder (never the worktree) and knows its id', async () => {
     const base = await devServer();
     const { capture, appDataDir, tracked, seen } = setup();

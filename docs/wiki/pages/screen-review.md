@@ -156,7 +156,7 @@ The summary panel block under "Checks the agent ran" (the agent's claim) shows w
 
 ## Evidence
 
-[ADR 0037](../../adr/0037-evidence-screenshots-of-the-running-app.md). Under the checks, when the agent passed screenshots of its running app as `evidence` to
+[ADR 0039](../../adr/0039-evidence-screenshots-of-the-running-app.md). Under the checks, when the agent passed screenshots of its running app as `evidence` to
 `submit_for_review` (`EvidenceBlock.tsx`): "Evidence · 3 screenshots", a grid of thumbnails with
 their captions (the agent's words, shown as text), each a button that opens the image large in the same
 preview as message attachments (`ImagePreviewDialog`). Images come from main on demand
@@ -235,13 +235,15 @@ diff stat. Tests: `Review.test.tsx`, `Wall.test.tsx`, `e2e/evidence.spec.ts`.
 verdict. The renderer asks `review.reviewerState { agentId }` and shows:
 
 - The button, disabled with the reason as its tooltip and a line under it when the review cannot start
-  (the agent is still working, runs in the project folder, is on Antigravity, its project is untrusted,
+  (the agent is still working, runs in the project folder, its project is untrusted,
   it has no changes, or a review already runs). `review.requestReview { agentId }` commits the agent's
   pending files first, then starts the reviewer.
 - While it runs, "Reviewing…" with a link to the reviewer in [Focus](screen-focus.md); the reviewer also
   has a tile on the Wall ([screen-wall](screen-wall.md#reviewer-agents)).
-- The verdict (`AgentSummary.reviewVerdict`): Pass or Fail, the findings by severity (blocker, major,
-  minor), the summary, and "Changed since this review" when `changedSinceReview` is true (the branch or
+- The verdict (`AgentSummary.reviewVerdict`): Pass or Fail, the CLI that reviewed ("Reviewed by Antigravity";
+  "Reviewed by the same CLI (Claude Code): Antigravity is not signed in" when the CLI Settings › Agents › Reviewer
+  asked for could not run, `reviewedByLine`; [cross-vendor review](verification.md#cross-vendor-review)), the
+  findings by severity (blocker, major, minor), the summary, and "Changed since this review" when `changedSinceReview` is true (the branch or
   its uncommitted files moved since the reviewer read them).
 - When the work had acceptance criteria ([kanban-boards](kanban-boards.md#acceptance-criteria)), the
   verdict has a checklist "3 of 4 criteria met" (`CriteriaChecklist.tsx`, a group named by that line):
@@ -276,7 +278,10 @@ project, project-folder agent, artifact agent, both switches off):
 - `failed`: the reason (the bound reached, the reviewer ended without a verdict, the account was
   rate-limited, the fix turn ended without a submit, oIDE quit mid-step). Nothing more is sent; the
   user reads the diff and decides, or sends feedback.
-- Verified is evidence, not proof: it never enables, disables or triggers Merge or Open pull request.
+- Verified is evidence, not proof: it never enables or disables Merge or Open pull request. Only with
+  Settings › Agents › "Open pull requests on their own" on does oIDE open the PR itself once Verified
+  ([ADR 0038](../../adr/0038-landing-policy.md)); the summary panel then says "Opened by oIDE after
+  verification" under the pull request buttons (`summary.pr.openedBy === 'oide'`).
 
 ## Keys
 

@@ -27,7 +27,7 @@ export function blockExternalOpen(contents: WebContents): void {
 }
 
 /**
- * The hidden windows that capture a project's dev-server page (ADR 0037): the page may navigate and
+ * The hidden windows that capture a project's dev-server page (ADR 0039): the page may navigate and
  * redirect within the origin it was opened on (a SPA's own /login), never anywhere else, and never
  * opens the system browser. The capture window cuts the capture off when it tries (page-capture-window.ts).
  */

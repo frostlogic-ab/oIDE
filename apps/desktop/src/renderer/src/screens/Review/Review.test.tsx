@@ -135,7 +135,7 @@ describe('Review screen for an agent that is not on the Wall', () => {
   });
 });
 
-describe('Review screen evidence (ADR 0037)', () => {
+describe('Review screen evidence (ADR 0039)', () => {
   const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
 
   it('shows the screenshots under the checks with their captions, fetched from main, and opens one large', async () => {
@@ -399,6 +399,15 @@ describe('Review screen', () => {
     expect(await screen.findByText('Pull request #21 has everything in this worktree.')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'View pull request #21' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: /Push to pull request/ })).toBeNull();
+  });
+
+  it('a PR oIDE opened after verification says so under its link (landing, ADR 0038)', async () => {
+    await withOpenPr({ unpushed: 0, uncommitted: 0 });
+    expect(await screen.findByRole('button', { name: 'View pull request #21' })).toBeTruthy();
+    expect(screen.queryByText('Opened by oIDE after verification')).toBeNull();
+    const a = useAgents.getState().byId['a-webhook']!;
+    act(() => useAgents.getState().applySummary({ ...a, pr: { state: 'open', number: 21, url: 'https://github.com/you/billing-api/pull/21', openedBy: 'oide' }, updatedAt: a.updatedAt + 1 }));
+    expect(await screen.findByText('Opened by oIDE after verification')).toBeTruthy();
   });
 
   it('does not offer Push when the push state is unknown and nothing is uncommitted', async () => {

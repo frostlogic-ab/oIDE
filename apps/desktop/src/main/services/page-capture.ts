@@ -5,7 +5,7 @@ import { EVIDENCE_LIMITS, EvidenceId, loopbackPageUrl, type ImageAttachment, typ
 import { matchesImageExt } from './image-files.js';
 
 /**
- * Evidence in the gate (ADR 0037): screenshots of the agent's running app. `capture_page` on oIDE's
+ * Evidence in the gate (ADR 0039): screenshots of the agent's running app. `capture_page` on oIDE's
  * MCP server lands here. Main checks the URL again (loopback only), counts captures per agent turn,
  * renders the page in a hidden, sandboxed window with its own in-memory session (`Platform.capturePage`,
  * electron-platform.ts), checks the bytes are a PNG and stores it under the agent's own folder,

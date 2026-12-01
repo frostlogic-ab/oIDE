@@ -4,7 +4,7 @@
  * is a board operation, saved at once (text fields when they lose focus or on Enter).
  */
 import { useEffect, useId, useRef, useState } from 'react';
-import { hasAcceptanceCriteriaHeading, type AgentSummary, type ArtifactMeta, type BoardCard, type BoardOp, type BoardOpResult, type BoardProperty, type BoardValueInput, type KanbanBoard } from '@oide/protocol';
+import { BOARD_LIMITS, blockersOf, cardsBlockedBy, hasAcceptanceCriteriaHeading, resolveRoles, type AgentSummary, type ArtifactMeta, type BoardCard, type BoardOp, type BoardOpResult, type BoardProperty, type BoardValueInput, type KanbanBoard } from '@oide/protocol';
 import { agentStatusMeta, Button, Checkbox, Dialog, Icon, IconButton, Select, StatusDot, cn } from '@oide/ui';
 import { ResizableAside } from '../../../components/ResizableAside';
 import { PANELS } from '../../../lib/panels';
@@ -13,13 +13,19 @@ import { useRouter } from '../../../stores/router';
 import { MarkdownView } from '../Preview';
 import { relativeTime } from '../model';
 import { CriteriaChecklist } from '../../Review/CriteriaChecklist';
-import { chipStyle, goalForCard, withAcceptanceCriteria } from './boardModel';
+import { approvalText, blockerCandidates, chipStyle, goalForCard, withAcceptanceCriteria, type CardApproval } from './boardModel';
 
 export interface CardPanelProps {
   meta: ArtifactMeta;
   board: KanbanBoard;
   card: BoardCard;
   agents: Record<string, AgentSummary | undefined>;
+  /** The person's approval of this card (ADR 0037): null when none, undefined while loading. */
+  approval?: CardApproval | null;
+  /** The Approve button (main records it; refused unless the card is in the queue). */
+  onApprove?: (cardId: string) => Promise<boolean>;
+  /** Open another card (a blocker, or a card this one blocks). */
+  onOpenCard?: (id: string) => void;
   apply: (ops: BoardOp[]) => Promise<BoardOpResult[] | null>;
   announce: (message: string) => void;
   onClose: () => void;
@@ -30,7 +36,8 @@ export interface CardPanelProps {
   onEditProperties: () => void;
 }
 
-export function CardPanel({ meta, board, card, agents, apply, announce, onClose, guard, onDirtyChange, onEditProperties }: CardPanelProps) {
+export function CardPanel({ meta, board, card, agents, approval, onApprove, onOpenCard, apply, announce, onClose, guard, onDirtyChange, onEditProperties }: CardPanelProps) {
+  const inQueue = resolveRoles(board).queue === card.column;
   const headingId = useId();
   const [descDirty, setDescDirty] = useState(false);
   const [commentDirty, setCommentDirty] = useState(false);
@@ -88,6 +95,10 @@ export function CardPanel({ meta, board, card, agents, apply, announce, onClose,
             Edit properties
           </Button>
         </div>
+
+        {inQueue && approval !== undefined && <ApprovalRow card={card} approval={approval} onApprove={onApprove} announce={announce} />}
+
+        <BlockersField board={board} card={card} apply={apply} announce={announce} onOpenCard={onOpenCard} />
 
         <section aria-label="Agents" className="flex flex-col gap-2">
           <h4 className="m-0 text-[11px] font-semibold text-ink-3 uppercase tracking-[0.04em]">Agents</h4>
@@ -176,6 +187,166 @@ export function CardPanel({ meta, board, card, agents, apply, announce, onClose,
         />
       )}
     </ResizableAside>
+  );
+}
+
+const approvedDate = (ts: number) => new Date(ts).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+
+/**
+ * A card in the queue column: whether a person approved it (ADR 0037). Approvals live in oIDE's
+ * database, never in the board file; an edit of the title, body or blockers after it needs a new one.
+ */
+function ApprovalRow({ card, approval, onApprove, announce }: { card: BoardCard; approval: CardApproval | null; onApprove?: (cardId: string) => Promise<boolean>; announce: (m: string) => void }) {
+  const [busy, setBusy] = useState(false);
+  const ok = approval?.state === 'approved';
+  return (
+    <section aria-label="Approval" className={cn('flex items-center gap-2 flex-wrap rounded-lg border px-3 py-2 text-[12.5px]', ok ? 'border-ok-line bg-ok-bg' : 'border-warn-line bg-warn-bg')}>
+      <Icon name={ok ? 'check' : 'warning'} size={14} className={ok ? 'text-ok' : 'text-warn'} />
+      <span className={cn('flex-1 min-w-0', ok ? 'text-ink-2' : 'text-warn')}>{approvalText(approval ?? undefined, approvedDate)}</span>
+      {!ok && onApprove && (
+        <Button
+          size={28}
+          variant="primary"
+          disabled={busy}
+          title="Approve this card as it is now, so agents may pick it up"
+          onClick={async () => {
+            setBusy(true);
+            const done = await onApprove(card.id);
+            setBusy(false);
+            if (done) announce(`Approved ${card.title}.`);
+          }}
+        >
+          Approve
+        </Button>
+      )}
+    </section>
+  );
+}
+
+/** "Blocked by": the cards this one waits for (search by title, remove), and the read-only "Blocks". */
+function BlockersField({
+  board,
+  card,
+  apply,
+  announce,
+  onOpenCard,
+}: {
+  board: KanbanBoard;
+  card: BoardCard;
+  apply: (ops: BoardOp[]) => Promise<BoardOpResult[] | null>;
+  announce: (m: string) => void;
+  onOpenCard?: (id: string) => void;
+}) {
+  const [query, setQuery] = useState('');
+  const [searching, setSearching] = useState(false);
+  const listId = useId();
+  const blockers = blockersOf(board, card);
+  const blocks = cardsBlockedBy(board, card);
+  const done = new Set(resolveRoles(board).done);
+  const columnOf = (c: BoardCard) => board.columns.find((x) => x.id === c.column);
+  const set = (ids: string[], said: string) => void apply([{ op: 'update_card', cardId: card.id, blockedBy: ids }]).then((r) => r && announce(said));
+  const full = blockers.length >= BOARD_LIMITS.blockedBy;
+  const matches = searching && !full ? blockerCandidates(board, card, query) : [];
+  const chip = (c: BoardCard, remove?: () => void) => {
+    const col = columnOf(c);
+    return (
+      <li key={c.id} className="flex items-center gap-2 min-w-0 rounded-md border border-line-2 bg-card px-2 py-1">
+        {onOpenCard ? (
+          <a
+            href="#card"
+            className="flex-1 min-w-0 truncate text-link hover:text-link-hover"
+            onClick={(e) => {
+              e.preventDefault();
+              onOpenCard(c.id);
+            }}
+          >
+            {c.title}
+          </a>
+        ) : (
+          <span className="flex-1 min-w-0 truncate">{c.title}</span>
+        )}
+        {col && (
+          <span className="shrink-0 rounded-[4px] border px-1.5 text-[11px] leading-[18px]" style={chipStyle(col.color)} title={done.has(col.id) ? `${col.name} (done)` : col.name}>
+            {col.name}
+          </span>
+        )}
+        {remove && <IconButton icon="close" size={28} iconSize={12} aria-label={`Stop waiting for ${c.title}`} title="Remove" onClick={remove} />}
+      </li>
+    );
+  };
+  return (
+    <section aria-label="Blocked by" className="flex flex-col gap-2">
+      <h4 className="m-0 text-[11px] font-semibold text-ink-3 uppercase tracking-[0.04em]">Blocked by</h4>
+      {blockers.length > 0 ? (
+        <ul className="list-none m-0 p-0 flex flex-col gap-1.5 text-[12.5px]">
+          {blockers.map((b) =>
+            chip(b, () =>
+              set(
+                (card.blockedBy ?? []).filter((x) => x !== b.id),
+                `${card.title} no longer waits for ${b.title}.`,
+              ),
+            ),
+          )}
+        </ul>
+      ) : (
+        <p className="m-0 text-[12.5px] text-ink-3">Waits for no other card.</p>
+      )}
+      {!full && (
+        <div className="flex flex-col gap-1">
+          <input
+            type="search"
+            aria-label="Add a card this one waits for"
+            aria-controls={listId}
+            placeholder="Add a blocker: search cards by title…"
+            value={query}
+            maxLength={200}
+            onFocus={() => setSearching(true)}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setSearching(true);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                e.stopPropagation();
+                setQuery('');
+                setSearching(false);
+              }
+            }}
+            className="w-full h-7 px-2 rounded-md border border-line-3 bg-card text-[12.5px] text-ink outline-none focus:border-accent placeholder:text-ink-4"
+          />
+          {searching && (
+            <ul id={listId} aria-label="Cards to wait for" className="list-none m-0 p-0 flex flex-col gap-0.5 text-[12.5px]">
+              {matches.map((c) => (
+                <li key={c.id}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      set([...(card.blockedBy ?? []), c.id], `${card.title} now waits for ${c.title}.`);
+                      setQuery('');
+                      setSearching(false);
+                    }}
+                    className="w-full flex items-center gap-2 text-left rounded-md px-2 py-1 hover:bg-raised focus-visible:bg-raised outline-none"
+                  >
+                    <Icon name="plus" size={12} className="text-ink-3 shrink-0" />
+                    <span className="flex-1 min-w-0 truncate text-ink">{c.title}</span>
+                    <span className="shrink-0 text-[11px] text-ink-3">{columnOf(c)?.name}</span>
+                  </button>
+                </li>
+              ))}
+              {matches.length === 0 && <li className="px-2 py-1 text-ink-3">{query.trim() ? 'No card matches.' : 'No other card to wait for.'}</li>}
+            </ul>
+          )}
+        </div>
+      )}
+      {blocks.length > 0 && (
+        <>
+          <h4 className="m-0 mt-1 text-[11px] font-semibold text-ink-3 uppercase tracking-[0.04em]">Blocks</h4>
+          <ul aria-label="Blocks" className="list-none m-0 p-0 flex flex-col gap-1.5 text-[12.5px]">
+            {blocks.map((b) => chip(b))}
+          </ul>
+        </>
+      )}
+    </section>
   );
 }
 
@@ -474,6 +645,7 @@ function Comments({
   };
   const who = (author: string, name: string | undefined) => {
     if (author === 'user') return 'You';
+    if (author === 'oide') return 'oIDE';
     const id = author.startsWith('agent:') ? author.slice(6) : author;
     return agents[id]?.title ?? name ?? 'An agent';
   };

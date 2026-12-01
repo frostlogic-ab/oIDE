@@ -156,7 +156,7 @@ export class AgentsService {
   verification: VerificationService | undefined;
   /** Set by core once AgentStarterService exists: may this agent start agents (ADR 0027)? */
   canStartAgents: ((agentId: string) => boolean) | undefined;
-  /** `capture_page` is offered (desktop, ADR 0037): set by core.ts. */
+  /** `capture_page` is offered (desktop, ADR 0039): set by core.ts. */
   capturePages: (() => boolean) | undefined;
   /** Let go of a worktree folder before it is deleted (language servers running in it). */
   releaseFolder: ((path: string) => Promise<void>) | undefined;
@@ -601,7 +601,10 @@ export class AgentsService {
     this.updateAttention(prev === undefined ? undefined : s.status);
     if (prev === undefined && s.status !== 'needs-permission' && s.status !== 'error') return;
     // A reviewer's turn ending is the review's business (ADR 0034): only its errors notify.
-    if (this.supervisor.spec(s.id)?.reviewOf !== undefined && s.status !== 'error') return;
+    const reviewerSpec = this.supervisor.spec(s.id);
+    if (reviewerSpec?.reviewOf !== undefined && s.status !== 'error') return;
+    // A cross-vendor reviewer's error hands the review to the builder's own CLI (ReviewerService.fallBack): no toast.
+    if (reviewerSpec?.reviewOf !== undefined && providerOf(reviewerSpec) !== providerOf(this.supervisor.spec(reviewerSpec.reviewOf))) return;
     // With the gate on, "ready for review" fires when the gate ends (notifyGateEnded), not on the submit.
     if (s.status === 'ready-for-review' && gateHolds) return;
     this.notifyFor(s);
@@ -741,11 +744,10 @@ export class AgentsService {
         (input.attempts ?? 1) > 1 ||
         input.artifactId !== undefined ||
         input.startedBy !== undefined ||
-        (input.provider ?? 'claude') !== 'claude' ||
         input.techniques?.length ||
         input.extensions?.length)
     ) {
-      throw new IpcError("A reviewer works read-only in its own worktree of the builder's branch, in a trusted project, on Claude Code.", 'invalid_input');
+      throw new IpcError("A reviewer works read-only in its own worktree of the builder's branch, in a trusted project.", 'invalid_input');
     }
     // `startedBy` is set only by main for `mcp__oide__agents_start` (ADR 0027), never from Spawn.
     if (input.startedBy !== undefined && !opts.byAgent) throw new IpcError('Only oIDE marks an agent as started by another agent.', 'forbidden');

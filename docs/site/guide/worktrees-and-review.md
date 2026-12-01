@@ -126,10 +126,17 @@ How far it goes, and who stays in charge:
   after the gate finished.
 
 **Verified is evidence, not proof.** Checks only measure what your checks measure, and a reviewer can
-be wrong. oIDE never merges, pushes or opens a pull request because of it; you still read the diff and
-decide. The one exception to "oIDE never pushes" already existed: with **Fix pull requests on their
-own** on, an agent's CI or conflict fix for an open PR is pushed, and with the gate on that push waits
-until the work is Verified (or the gate does not apply). A failed gate leaves the push to you.
+be wrong. oIDE never merges because of it; you still read the diff and decide. Two switches let it
+push on its own, both in **Settings > Agents**:
+
+- **Fix pull requests on their own** (on by default): an agent's CI or conflict fix for an open PR is
+  pushed, and with the gate on that push waits until the work is Verified (or the gate does not
+  apply). A failed gate leaves the push to you.
+- **Open pull requests on their own** (off by default): once the work is Verified, and the files have
+  not changed since, oIDE opens the pull request itself (the same as clicking Open PR), or pushes to
+  the one already open. Never for work that failed, needs a person or changed, never in an untrusted
+  project. The toast offers View, Review says "Opened by oIDE after verification", and if `gh` refuses
+  you get one warning and the Open PR button stays.
 
 ## Screenshots as evidence
 

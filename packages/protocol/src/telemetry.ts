@@ -251,6 +251,8 @@ export const TELEMETRY_SETTING_KEYS = [
   'agents.verification.checks',
   'agents.verification.reviewer',
   'agents.verification.maxRounds',
+  'agents.verification.reviewerCli',
+  'agents.landing.openPr',
   'permissions.defaults',
   'ui.accent',
   'ui.crashReports',
@@ -606,6 +608,14 @@ export const TELEMETRY_EVENTS = {
       attempt: CountBucket,
     }),
   }),
+  pr_auto_opened: def({
+    from: 'main',
+    question:
+      'With Settings › Agents › Open pull requests on their own on, how often does oIDE open a pull request (or push to the open one) for work that reached Verified, and how often does gh refuse?',
+    props: z.object({
+      outcome: z.enum(['opened', 'pushed', 'failed']),
+    }),
+  }),
   checks_run: def({
     from: 'main',
     question:
@@ -816,7 +826,7 @@ export const TELEMETRY_EVENTS = {
   review_agent_run: def({
     from: 'main',
     question:
-      'Do independent reviewer agents (ADR 0034) end with a verdict: how often do reviews pass, fail, end without a verdict, get cancelled or fail to run, what starts them, how many findings do they report, and how many acceptance criteria do they judge and find unmet?',
+      'Do independent reviewer agents (ADR 0034) end with a verdict: how often do reviews pass, fail, end without a verdict, get cancelled or fail to run, what starts them, how many findings do they report, how many acceptance criteria do they judge and find unmet, how often does the other vendor’s CLI review (cross-vendor review), and how often does it fall back to the builder’s own CLI?',
     props: z.object({
       trigger: z.enum(['manual', 'gate']),
       outcome: z.enum(['pass', 'fail', 'no_verdict', 'cancelled', 'error']),
@@ -825,14 +835,18 @@ export const TELEMETRY_EVENTS = {
       criteria: CountBucket,
       /** Criteria the reviewer found unmet (0 without a verdict). */
       unmet: CountBucket,
-      /** Screenshots of the running app the reviewer was shown (ADR 0037; never an image, caption or URL). */
+      /** The reviewer ran on the builder's own CLI (`same`) or on the other vendor's (`cross`). */
+      reviewer: z.enum(['same', 'cross']),
+      /** Settings asked for another CLI than the one that reviewed (it was not found, signed out or out of quota). */
+      fallback: z.boolean(),
+      /** Screenshots of the running app the reviewer was shown (ADR 0039; never an image, caption or URL). */
       evidence: CountBucket.optional(),
     }),
   }),
   page_captured: def({
     from: 'main',
     question:
-      'Do agents capture screenshots of the pages they build (capture_page, ADR 0037), and how often is a capture refused (not loopback, a redirect to another site, the per-turn limit), timed out or failed?',
+      'Do agents capture screenshots of the pages they build (capture_page, ADR 0039), and how often is a capture refused (not loopback, a redirect to another site, the per-turn limit), timed out or failed?',
     props: z.object({ outcome: z.enum(['ok', 'refused', 'timeout', 'error']) }),
   }),
   artifact_thumbnail_rendered: def({
@@ -852,9 +866,15 @@ export const TELEMETRY_EVENTS = {
       'Do people and agents work kanban boards together: who changes a board (the user or an agent), what they change (cards, comments, columns, properties, agents started from a card) and how many changes go at once?',
     props: z.object({
       by: z.enum(['user', 'agent']),
-      area: z.enum(['cards', 'comments', 'columns', 'properties', 'agent_link', 'mixed']),
+      area: z.enum(['cards', 'comments', 'columns', 'properties', 'agent_link', 'roles', 'blockers', 'mixed']),
       ops: CountBucket,
     }),
+  }),
+  board_card_approved: def({
+    from: 'main',
+    question:
+      'Do people approve kanban cards for agents to pick up (ADR 0037), by moving them into the queue column or with the Approve button (after a change, or on a card already there), and how many at once?',
+    props: z.object({ via: z.enum(['move', 'button']), cards: CountBucket }),
   }),
   artifact_agent_started: def({
     from: 'main',
