@@ -57,7 +57,7 @@ export function StatusBar() {
       worktrees: list.filter((a) => a.worktreePath || a.branch).length,
       subagentsActive: countAgents(list).subagentsActive,
       // Claude Code's plan limit; an Antigravity quota shows on the Antigravity chip (AgyStatus).
-      rateLimitResetAt: list.map((a) => (providerOf(a) === 'antigravity' ? 0 : (a.rateLimitResetAt ?? 0))).reduce((m, x) => Math.max(m, x), 0) || undefined,
+      rateLimitResetAt: list.map((a) => (providerOf(a) !== 'claude' ? 0 : (a.rateLimitResetAt ?? 0))).reduce((m, x) => Math.max(m, x), 0) || undefined,
       planUsage: latestPlanUsage(list),
     };
   }, [byId]);
