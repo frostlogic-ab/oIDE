@@ -62,6 +62,38 @@ export const PanelWidths = z.preprocess((v) => {
 }, z.record(PanelWidthId, PanelWidthPx));
 export type PanelWidths = z.infer<typeof PanelWidths>;
 
+/**
+ * One-time teaching tips (renderer `OnceTip`, `@oide/ui` `TeachingTip`): each id names a spot in the
+ * UI that explains itself the first time it matters. Add the id here when you add a tip.
+ */
+export const TIP_IDS = [
+  /** The Spawn dialog was minimized to the status bar: click the tab to restore, × discards. */
+  'spawn.minimized',
+  /** First launch: the rail's Settings button (coding CLI, customizing oIDE). */
+  'settings.intro',
+] as const;
+export const TipId = z.enum(TIP_IDS);
+export type TipId = z.infer<typeof TipId>;
+
+const TIPS_SEEN_MAX = 200;
+const TipSeenId = z.string().regex(/^[a-z][a-z0-9.-]{0,63}$/);
+
+/**
+ * `settings.ui.tipsSeen`: the teaching tips already shown, never to show again. Plain ids rather
+ * than `TipId` so a tip added by a newer build survives a downgrade; bad entries are dropped
+ * rather than failing the whole `ui` object on load.
+ */
+export const TipsSeen = z.preprocess((v) => {
+  if (!Array.isArray(v)) return [];
+  const out: string[] = [];
+  for (const id of v) {
+    if (out.length >= TIPS_SEEN_MAX) break;
+    if (TipSeenId.safeParse(id).success && !out.includes(id as string)) out.push(id as string);
+  }
+  return out;
+}, z.array(TipSeenId).max(TIPS_SEEN_MAX));
+export type TipsSeen = z.infer<typeof TipsSeen>;
+
 export const Settings = z.object({
   claude: z.object({
     cliPath: z.string().optional(),
@@ -181,6 +213,8 @@ export const Settings = z.object({
     panelWidths: PanelWidths.default({}),
     /** The legend under the Files tree was closed (its ×): it stays hidden and the tree takes the room. */
     filesLegendHidden: z.boolean().default(false),
+    /** Teaching tips already shown once (`TIP_IDS`); each tip appears at most once, ever. */
+    tipsSeen: TipsSeen.default([]),
   }),
   /**
    * Settings › Privacy: opt-in usage analytics and error reports (ADR 0011, wiki telemetry.md). Both
