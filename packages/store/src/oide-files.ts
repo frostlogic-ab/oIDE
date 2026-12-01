@@ -2,10 +2,10 @@ import { constants as fsConstants, existsSync } from 'node:fs';
 import { lstat, mkdir, open, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { z } from 'zod';
-import { ProjectConfig, ProjectExtensions, ProjectPermissions, ProjectTechniques } from '@oide/protocol';
+import { ProjectChecks, ProjectConfig, ProjectExtensions, ProjectPermissions, ProjectTechniques } from '@oide/protocol';
 
 /**
- * `<repo>/.oide/{config,permissions,techniques,extensions}.json`: project settings a team shares
+ * `<repo>/.oide/{config,permissions,techniques,extensions,checks}.json`: project settings a team shares
  * through git. Each file carries `version` and has a JSON Schema in `packages/protocol/schemas/`.
  * Reads never throw: a missing file gives defaults, an invalid one gives defaults plus errors.
  */
@@ -20,6 +20,8 @@ export const OIDE_FILES = {
   permissions: { file: 'permissions.json', schema: ProjectPermissions, title: 'oIDE project permissions' },
   techniques: { file: 'techniques.json', schema: ProjectTechniques, title: 'oIDE project techniques' },
   extensions: { file: 'extensions.json', schema: ProjectExtensions, title: 'oIDE project extensions' },
+  /** Measured checks (ADR 0033): read from the main checkout only, run only once a person accepted them. */
+  checks: { file: 'checks.json', schema: ProjectChecks, title: 'oIDE project checks' },
 } as const;
 
 export type OideFileKind = keyof typeof OIDE_FILES;
@@ -140,21 +142,24 @@ export interface OideFiles {
   permissions: ProjectPermissions;
   techniques: ProjectTechniques;
   extensions: ProjectExtensions;
+  checks: ProjectChecks;
   errors: string[];
 }
 
 export async function readAllOideFiles(repo: string): Promise<OideFiles> {
-  const [config, permissions, techniques, extensions] = await Promise.all([
+  const [config, permissions, techniques, extensions, checks] = await Promise.all([
     readOideFile(repo, 'config'),
     readOideFile(repo, 'permissions'),
     readOideFile(repo, 'techniques'),
     readOideFile(repo, 'extensions'),
+    readOideFile(repo, 'checks'),
   ]);
   return {
     config: config.value,
     permissions: permissions.value,
     techniques: techniques.value,
     extensions: extensions.value,
-    errors: [...config.errors, ...permissions.errors, ...techniques.errors, ...extensions.errors],
+    checks: checks.value,
+    errors: [...config.errors, ...permissions.errors, ...techniques.errors, ...extensions.errors, ...checks.errors],
   };
 }

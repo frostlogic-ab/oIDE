@@ -1,0 +1,142 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, describe, expect, it } from 'vitest';
+import type { AgentSummary } from '@oide/protocol';
+import { setupMockApp } from '../SourceControl/testing';
+import { useAgents } from '../../stores/agents';
+import { useRouter } from '../../stores/router';
+import { SummaryPanel } from './SummaryPanel';
+
+afterEach(cleanup);
+
+const agentWith = (patch: Partial<AgentSummary> = {}): AgentSummary => ({ ...useAgents.getState().byId['a-webhook']!, ...patch });
+const panel = (agent: AgentSummary) => render(<SummaryPanel agent={agent} comments={[]} onSendFeedback={async () => {}} onJump={() => {}} />);
+
+describe('Review › Checks oIDE ran', () => {
+  it('lists each check with its result and duration, and Run again runs them', async () => {
+    const { invoke } = await setupMockApp();
+    panel(agentWith());
+    const list = await screen.findByRole('list', { name: 'Checks oIDE ran' });
+    const rows = within(list).getAllByRole('listitem');
+    expect(rows.map((r) => r.textContent)).toEqual(['Typecheck· 8.4 sView output', 'Tests· 23.4 sView output']);
+    expect(within(rows[0]!).getByRole('img', { name: 'Passed' })).toBeTruthy();
+    fireEvent.click(await screen.findByRole('button', { name: 'Run again' }));
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('checks.run', { agentId: 'a-webhook' }));
+  });
+
+  it('shows failures with their exit code, Cancel while running, and no Run while the agent works', async () => {
+    const { invoke } = await setupMockApp();
+    const failed = agentWith({
+      checksRun: {
+        state: 'done',
+        trigger: 'manual',
+        startedAt: 1,
+        finishedAt: 2,
+        checks: [
+          { id: 'tests', name: 'Tests', status: 'failed', exitCode: 2, durationMs: 1_250 },
+          { id: 'lint', name: 'Lint', status: 'timed-out', durationMs: 900_000 },
+        ],
+      },
+    });
+    const first = panel(failed);
+    const rows = within(await screen.findByRole('list', { name: 'Checks oIDE ran' })).getAllByRole('listitem');
+    expect(rows[0]!.textContent).toContain('exit code 2 · 1.3 s');
+    expect(within(rows[0]!).getByRole('img', { name: 'Failed' })).toBeTruthy();
+    expect(rows[1]!.textContent).toContain('timed out · 15 min 00 s');
+    first.unmount();
+
+    const second = panel(agentWith({ checksRun: { state: 'running', trigger: 'submit', startedAt: 1, checks: [{ id: 'tests', name: 'Tests', status: 'running' }] } }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('checks.cancel', { agentId: 'a-webhook' }));
+    expect(screen.queryByRole('button', { name: /View output/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Run again' })).toBeNull();
+    second.unmount();
+
+    panel(agentWith({ status: 'running', checksRun: undefined }));
+    const run = (await screen.findByRole('button', { name: 'Run checks' })) as HTMLButtonElement;
+    expect(run.disabled).toBe(true);
+    expect(screen.getByText(/is still working\. Run the checks once it stops/)).toBeTruthy();
+  });
+
+  it('shows the output as plain text, never as HTML', async () => {
+    const { invoke, real } = await setupMockApp();
+    invoke.mockImplementation(
+      async (command, input) => (command === 'checks.output' ? { text: '<b>x</b>\n<img src=x onerror=alert(1)>', truncated: true } : real(command, input)) as never,
+    );
+    const { container } = panel(agentWith());
+    fireEvent.click(await screen.findByRole('button', { name: 'View output of Tests' }));
+    const pre = await screen.findByLabelText('Output of Tests');
+    expect(pre.tagName).toBe('PRE');
+    expect(pre.textContent).toBe('<b>x</b>\n<img src=x onerror=alert(1)>');
+    expect(pre.querySelector('b, img')).toBeNull();
+    expect(container.querySelector('img[src="x"]')).toBeNull();
+    expect(screen.getByText('Showing the last 64 KB')).toBeTruthy();
+    expect(invoke).toHaveBeenCalledWith('checks.output', { agentId: 'a-webhook', checkId: 'tests' });
+  });
+
+  it('notes when the worktree changed since the checks ran', async () => {
+    const { invoke, real } = await setupMockApp();
+    invoke.mockImplementation(async (command, input) => (command === 'checks.changed' ? { changed: true } : real(command, input)) as never);
+    panel(agentWith());
+    expect(await screen.findByText(/Changed since these checks ran/)).toBeTruthy();
+    expect(invoke).toHaveBeenCalledWith('checks.changed', { agentId: 'a-webhook' });
+  });
+
+  it('asks to accept a changed list, then accepts it with its hash', async () => {
+    const { invoke, real } = await setupMockApp();
+    let accepted = false;
+    let hash = '';
+    invoke.mockImplementation(async (command, input) => {
+      const out = await real(command, input);
+      if (command === 'checks.forProject') {
+        hash = (out as { hash: string }).hash;
+        return { ...(out as object), accepted } as never;
+      }
+      if (command === 'checks.accept') accepted = true;
+      return out as never;
+    });
+    panel(agentWith({ checksRun: undefined }));
+    const banner = await screen.findByRole('region', { name: 'Checks to accept' });
+    expect(within(banner).getByText("This project's checks changed")).toBeTruthy();
+    expect(within(banner).getByText('pnpm run typecheck')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Run checks' })).toBeNull();
+    fireEvent.click(within(banner).getByRole('button', { name: 'Accept' }));
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('checks.accept', { projectId: 'billing-api', hash }));
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Checks to accept' })).toBeNull());
+    expect(await screen.findByRole('button', { name: 'Run checks' })).toBeTruthy();
+  });
+
+  it('keeps the banner when the person declines in main', async () => {
+    const { invoke, real } = await setupMockApp();
+    invoke.mockImplementation(async (command, input) => {
+      if (command === 'checks.accept') throw new Error('[forbidden] The checks were not accepted.');
+      const out = await real(command, input);
+      return (command === 'checks.forProject' ? { ...(out as object), accepted: false } : out) as never;
+    });
+    panel(agentWith({ checksRun: undefined }));
+    fireEvent.click(within(await screen.findByRole('region', { name: 'Checks to accept' })).getByRole('button', { name: 'Accept' }));
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('checks.accept', expect.anything()));
+    await waitFor(() => expect((within(screen.getByRole('region', { name: 'Checks to accept' })).getByRole('button', { name: 'Accept' }) as HTMLButtonElement).disabled).toBe(false));
+  });
+
+  it('says so for an untrusted project and for a project without checks', async () => {
+    const { invoke, real } = await setupMockApp();
+    let reply: object = { checks: [], trusted: false, accepted: false, hash: '', exists: false, errors: [] };
+    invoke.mockImplementation(async (command, input) => (command === 'checks.forProject' ? reply : real(command, input)) as never);
+    const first = panel(agentWith({ checksRun: undefined }));
+    expect(await screen.findByText(/Checks never run in untrusted projects/)).toBeTruthy();
+    first.unmount();
+    reply = { checks: [], trusted: true, accepted: true, hash: '', exists: false, errors: [] };
+    panel(agentWith({ checksRun: undefined }));
+    expect(await screen.findByText(/No checks declared for this project/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Add checks in Settings › Projects' }));
+    expect(useRouter.getState().route).toMatchObject({ screen: 'settings', params: { section: 'projects' } });
+  });
+
+  it('offers no Run for an agent in the project folder', async () => {
+    await setupMockApp();
+    panel(agentWith({ workIn: 'project-folder', branch: undefined, checksRun: undefined }));
+    expect(await screen.findByText(/in agent worktrees only/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Run checks' })).toBeNull();
+  });
+});

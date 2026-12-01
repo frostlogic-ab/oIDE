@@ -4,6 +4,7 @@ import type { Services } from '../services/index.js';
 import { registerAgentHandlers } from './agents.js';
 import { registerAppHandlers } from './app.js';
 import { registerArtifactHandlers } from './artifacts.js';
+import { registerChecksHandlers } from './checks.js';
 import { registerDialogHandlers } from './dialog.js';
 import { registerExtensionHandlers } from './extensions.js';
 import { registerFileHandlers } from './files.js';
@@ -27,6 +28,7 @@ export function registerDomainHandlers(router: IpcRouter, services: Services, ct
   registerAgentHandlers(router, services, ctx);
   registerGitHandlers(router, services, ctx);
   registerReviewHandlers(router, services, ctx);
+  registerChecksHandlers(router, services, ctx);
   registerFileHandlers(router, services, ctx);
   registerLspHandlers(router, services, ctx);
   registerDepsHandlers(router, services, ctx);

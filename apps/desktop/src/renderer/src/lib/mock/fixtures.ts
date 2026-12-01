@@ -17,6 +17,7 @@ import {
   type AgentEventDraft,
   type SubagentInfo,
 } from '@oide/protocol';
+import { sampleChecksRun } from './checks';
 
 const MIN = 60_000;
 export const NOW = Date.now();
@@ -134,6 +135,7 @@ const rawAgents = [
       ],
       submittedAt: ago(3),
     },
+    checksRun: sampleChecksRun(NOW),
     subagents: [
       sub({ id: 'sa-backoff', name: 'Backoff', task: 'Implement exponential backoff.', tier: 'standard', model: 'sonnet', effort: 'medium', status: 'done', startedAt: ago(30), endedAt: ago(21), usage: tokens(52_000) }),
       sub({ id: 'sa-reviewer', name: 'Reviewer', task: 'Review the change.', tier: 'complex', model: 'opus', effort: 'high', status: 'done', startedAt: ago(15), endedAt: ago(5), usage: tokens(40_000), report: '2 rounds, nothing left' }),

@@ -1,4 +1,4 @@
-import { FocusPreset, Settings, Technique, type ModelStrategy, type ProjectConfig, type ProjectExtensions, type ProjectPermissions } from '@oide/protocol';
+import { FocusPreset, Settings, Technique, type ModelStrategy, type ProjectCheck, type ProjectConfig, type ProjectExtensions, type ProjectPermissions } from '@oide/protocol';
 import type { Database } from './db.js';
 import { readAllOideFiles, readOideFile, writeOideFile } from './oide-files.js';
 import { KvRepo } from './repos/misc.js';
@@ -126,6 +126,11 @@ export interface EffectiveProjectSettings {
   extensions: ProjectExtensions;
   /** `.oide/setup` command; undefined for untrusted projects. */
   setup?: string;
+  /**
+   * `.oide/checks.json` from this checkout; empty for untrusted projects. Still runs only while its
+   * hash is the one a person accepted (ChecksService, ADR 0033).
+   */
+  checks: ProjectCheck[];
   trusted: boolean;
   /** Problems reading `.oide/*.json` (shown in Settings, never fatal). */
   errors: string[];
@@ -319,6 +324,7 @@ export class SettingsService {
       // Untrusted projects can't pre-enable extension tools (they are MCP servers).
       extensions: opts.trusted ? files.extensions : { ...files.extensions, enabled: {} },
       setup: opts.trusted ? config.setup : undefined,
+      checks: opts.trusted ? files.checks.checks : [],
       trusted: opts.trusted,
       errors: files.errors,
     };

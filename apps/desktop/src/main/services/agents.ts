@@ -15,6 +15,7 @@ import type { Redactor } from '../reliability/redact.js';
 import { BufferedWriter, StorageErrorReporter } from '../reliability/storage-errors.js';
 import { copyAttachments, validateAttachments } from './attachments.js';
 import type { AccountsService } from './accounts.js';
+import type { ChecksService } from './checks.js';
 import type { AgyCliService, CliService } from './cli.js';
 import type { ExtensionsService } from './extensions.js';
 import type { GitService } from './git.js';
@@ -148,6 +149,8 @@ export class AgentsService {
   private readonly leftoverChecks = new Set<string>();
   extensions: ExtensionsService | undefined;
   git: GitService | undefined;
+  /** Measured checks (set by core after construction): runs on submit, cancels when the agent works. */
+  checks: ChecksService | undefined;
   /** Set by core once AgentStarterService exists: may this agent start agents (ADR 0027)? */
   canStartAgents: ((agentId: string) => boolean) | undefined;
   /** Let go of a worktree folder before it is deleted (language servers running in it). */
@@ -180,6 +183,7 @@ export class AgentsService {
     });
     this.supervisor.on('summary', (s) => this.onSummary(s));
     this.supervisor.on('removed', (id) => {
+      void this.checks?.forget(id);
       this.lastStatus.delete(id);
       this.editing.clear(id);
       this.extensions?.revokeAgent(id);
@@ -187,6 +191,7 @@ export class AgentsService {
       this.updateAttention();
     });
     this.supervisor.on('archived', (s) => {
+      this.checks?.noteArchived(s.id);
       this.lastStatus.delete(s.id);
       this.editing.clear(s.id);
       this.extensions?.revokeAgent(s.id);
@@ -422,6 +427,8 @@ export class AgentsService {
         // A PR fix oIDE sent (conflicts, failing CI) is pushed to the PR once the agent stops working.
         this.git?.notePrFixSubmitted(e.agentId);
         this.git?.scheduleDiff(e.agentId);
+        // Settings › Agents › Run the project's checks when an agent submits: once the turn ends.
+        this.checks?.noteSubmitted(e.agentId);
         break;
       case 'tool-result':
         this.git?.scheduleDiff(e.agentId);
@@ -430,6 +437,8 @@ export class AgentsService {
         // A turn that went through: the Antigravity quota is back.
         if (agy && !e.isError) o.agy?.noteRateLimit(undefined);
         this.git?.scheduleDiff(e.agentId);
+        // A submit during this turn: its checks run now that the turn has ended.
+        this.checks?.noteTurnEnded(e.agentId);
         break;
       case 'title-changed': {
         // The supervisor updated the spec (new title, no autoTitle) before emitting: store it so a
@@ -551,6 +560,8 @@ export class AgentsService {
     }
     // PR auto-fix: push a submitted fix once the agent stops, or drop one it ended without submitting.
     if (s.prFix) this.git?.noteSummary(s);
+    // Measured checks: cancel a run when the agent works again or is stopped; start a run on submit.
+    this.checks?.noteSummary(s);
     const prev = this.lastStatus.get(s.id);
     if (prev === s.status) return;
     this.lastStatus.set(s.id, s.status);
@@ -766,6 +777,7 @@ export class AgentsService {
   /** Hard delete, no archive: the agent's project is being removed (its rows go with it). */
   async purge(agentId: string, deleteWorktree: boolean): Promise<void> {
     const a = this.require(agentId);
+    await this.checks?.cancelAndWait(agentId);
     await this.supervisor.remove(agentId, { deleteWorktree });
     if (a.worktreePath && deleteWorktree) this.o.ctx.roots.remove(a.worktreePath);
   }
@@ -782,6 +794,8 @@ export class AgentsService {
   /** Archive for any reason (merge, discard, done, by hand). Worktree removal follows `deleteWorktree`. */
   async archiveAgent(agentId: string, opts: { reason: ArchiveReason; mergeCommit?: string; deleteWorktree?: boolean }): Promise<AgentSummary> {
     const a = this.require(agentId);
+    // End its check commands first: the result is kept with the archive, and the worktree may go.
+    await this.checks?.cancelAndWait(agentId);
     const out = await this.supervisor.archive(agentId, opts);
     if (a.worktreePath && out.archived?.worktreeRemoved) this.o.ctx.roots.remove(a.worktreePath);
     this.o.ctx.reliability?.logs.agent(agentId).info(`archived (${opts.reason})`, { worktreeRemoved: out.archived?.worktreeRemoved ?? false });
@@ -910,6 +924,7 @@ export class AgentsService {
     const live = this.supervisor.get(agentId);
     if (live) {
       if (!live.worktreePath) return false;
+      await this.checks?.cancelAndWait(agentId);
       await this.supervisor.remove(agentId, { deleteWorktree: true });
       this.o.ctx.roots.remove(live.worktreePath);
       return true;
@@ -947,6 +962,7 @@ export class AgentsService {
     this.rows.delete(agentId);
     this.o.store.agents.remove(agentId);
     this.lastStatus.delete(agentId);
+    await this.checks?.forget(agentId);
     this.o.ctx.emit('agents.removed', { agentId });
   }
 

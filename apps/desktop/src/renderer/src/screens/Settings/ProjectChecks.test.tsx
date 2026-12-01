@@ -1,0 +1,102 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, describe, expect, it } from 'vitest';
+import { setupMockApp } from '../SourceControl/testing';
+import { useProjects } from '../../stores/projects';
+import { useSettings } from '../../stores/settings';
+import { AgentsSection } from './AgentsSection';
+import { ProjectsSection } from './OtherSections';
+
+afterEach(cleanup);
+
+const projectsSection = () => render(<ProjectsSection projects={useProjects.getState().list} errors={[]} />);
+const checksOf = (name: string) => screen.findByRole('list', { name: `Checks for ${name}` });
+
+describe('Settings › Projects › Checks', () => {
+  it('edits, reorders and saves a project’s checks with ids made from their names', async () => {
+    const { invoke } = await setupMockApp();
+    projectsSection();
+    const list = await checksOf('billing-api');
+    expect(within(list).getAllByRole('listitem')).toHaveLength(2);
+    const section = list.closest('section')!;
+    const save = within(section).getByRole('button', { name: 'Save checks' }) as HTMLButtonElement;
+    expect(save.disabled).toBe(true);
+
+    fireEvent.click(within(section).getByRole('button', { name: 'Add check' }));
+    // An empty row cannot be saved.
+    expect(save.disabled).toBe(true);
+    fireEvent.change(within(section).getByRole('textbox', { name: 'Name of check 3' }), { target: { value: 'Unit tests (fast)' } });
+    fireEvent.change(within(section).getByRole('textbox', { name: 'Command of Unit tests (fast)' }), { target: { value: 'pnpm vitest run' } });
+    fireEvent.change(within(section).getByRole('spinbutton', { name: 'Timeout of Unit tests (fast) in seconds' }), { target: { value: '120' } });
+    fireEvent.click(within(section).getByRole('button', { name: 'Move Unit tests (fast) up' }));
+    fireEvent.click(within(section).getByRole('button', { name: 'Remove Typecheck' }));
+    expect(save.disabled).toBe(false);
+    fireEvent.click(save);
+
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith('checks.save', {
+        projectId: 'billing-api',
+        checks: [
+          { id: 'unit-tests-fast', name: 'Unit tests (fast)', command: 'pnpm vitest run', timeoutSec: 120 },
+          { id: 'tests', name: 'Tests', command: 'pnpm run test', timeoutSec: 900 },
+        ],
+      }),
+    );
+    await waitFor(() => expect(save.disabled).toBe(true));
+  });
+
+  it('refuses a timeout out of range', async () => {
+    await setupMockApp();
+    projectsSection();
+    const section = (await checksOf('oide')).closest('section')!;
+    fireEvent.change(within(section).getByRole('spinbutton', { name: 'Timeout of Tests in seconds' }), { target: { value: '5000' } });
+    expect((within(section).getByRole('button', { name: 'Save checks' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(within(section).getByText('Timeout: 1 to 3600 seconds')).toBeTruthy();
+  });
+
+  it('suggests the project’s own scripts that are not in the list yet', async () => {
+    const { invoke } = await setupMockApp();
+    projectsSection();
+    const section = (await checksOf('billing-api')).closest('section')!;
+    fireEvent.click(within(section).getByRole('button', { name: 'Suggest from scripts' }));
+    const suggested = await within(section).findByRole('list', { name: 'Suggested checks' });
+    expect(invoke).toHaveBeenCalledWith('scripts.list', { root: '/Users/you/code/billing-api' });
+    // typecheck and test are already there (same command).
+    expect(within(suggested).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual(['Add Lint: pnpm run lint', 'Add Build: pnpm run build']);
+    fireEvent.click(within(suggested).getByRole('button', { name: 'Add Lint: pnpm run lint' }));
+    expect((within(section).getByRole('textbox', { name: 'Command of Lint' }) as HTMLInputElement).value).toBe('pnpm run lint');
+    expect(within(suggested).queryByRole('button', { name: /Add Lint/ })).toBeNull();
+  });
+
+  it('shows the accept banner for a list not accepted on this computer', async () => {
+    const { invoke } = await setupMockApp();
+    projectsSection();
+    const section = (await checksOf('docs-site')).closest('section')!;
+    const banner = within(section).getByRole('region', { name: 'Checks to accept' });
+    fireEvent.click(within(banner).getByRole('button', { name: 'Accept' }));
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('checks.accept', expect.objectContaining({ projectId: 'docs-site' })));
+    await waitFor(() => expect(within(section).queryByRole('region', { name: 'Checks to accept' })).toBeNull());
+  });
+
+  it('says checks need a trusted project', async () => {
+    await setupMockApp();
+    const p = useProjects.getState().list[0]!;
+    render(<ProjectsSection projects={[{ ...p, trusted: false }]} errors={[]} />);
+    expect(screen.getByText(/Checks need a trusted project/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Save checks' })).toBeNull();
+  });
+});
+
+describe('Settings › Agents › checks on submit', () => {
+  it('saves { agents: { verification: { checks } } }', async () => {
+    const { invoke } = await setupMockApp();
+    await useSettings.getState().load();
+    const settings = useSettings.getState().settings!;
+    render(<AgentsSection settings={settings} />);
+    const toggle = screen.getByRole('switch', { name: "Run the project's checks when an agent submits" });
+    expect(toggle.getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(toggle);
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('settings.update', { patch: { agents: { verification: { checks: false } } } }));
+    expect(useSettings.getState().settings!.agents.verification.checks).toBe(false);
+  });
+});

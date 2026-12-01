@@ -98,15 +98,29 @@ one by one: an unreadable row is skipped (`skipped`) and a stale summary repaire
 ## `.oide/` files (`oide-files.ts`)
 
 `readOideFile(repo, kind)` → `{ value, exists, errors }` for `config`, `permissions`, `techniques`,
-`extensions`; never throws (missing → defaults; bad JSON, unsupported `version` or schema errors →
+`extensions`, `checks`; never throws (missing → defaults; bad JSON, unsupported `version` or schema errors →
 defaults + messages). `readAllOideFiles(repo)`, `writeOideFile(repo, kind, value)` (validated,
 pretty, atomic, keeps an existing `$schema` key), `parseOideFile`. Project techniques are forced to
 `scope: 'project'`, `builtIn: false`.
 
-JSON Schemas for editors: `packages/protocol/schemas/oide-{config,permissions,techniques,extensions}.schema.json`,
+JSON Schemas for editors: `packages/protocol/schemas/oide-{config,permissions,techniques,extensions,checks}.schema.json`,
 generated with zod v4 `z.toJSONSchema` (input side) by `pnpm --filter @oide/store gen:schemas`. A
 test fails when they are stale. The script runs the TS sources with Node's type stripping and a
 small `.js`→`.ts` resolve hook (`scripts/register-ts.mjs`).
+
+### `.oide/checks.json` and what is kept next to it
+
+`checks.json` (`ProjectChecks`: version 1, at most 20 `{ id, name, command, timeoutSec }`) is its own
+file because an older build strips unknown fields when it rewrites `config.json`. See
+[verification](verification.md), [ADR 0033](../../adr/0033-measured-checks-from-the-projects-checkout-accepted-by-a-person.md).
+
+- Accepted list: the sha256 of the accepted checks (canonical JSON of `id`, `name`, `command`,
+  `timeoutSec`, in order) is kept per project in `ui_state` under the key `checks:accepted:<projectId>`.
+  It lives in the local database only, never in the repo, so a pull never accepts a list for you.
+- Check output: `<userData>/check-output/<agentId>/<checkId>.log` (last 64 KB, ANSI stripped), read by
+  `checks.output`, deleted when the agent is removed. Not in the database, logs or telemetry.
+- The last run's result (statuses, exit codes, durations, fingerprint) is `AgentSummary.checksRun`
+  in the agent's summary JSON.
 
 ## Secrets (`secrets.ts`)
 

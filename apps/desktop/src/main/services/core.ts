@@ -18,6 +18,7 @@ import { AgyCliService, CliService } from './cli.js';
 import { AccountsService } from './accounts.js';
 import { ExtensionsService } from './extensions.js';
 import { LanguageServerService, lspLanguageBucket, type LanguageServerDef } from './lsp/language-servers.js';
+import { ChecksService } from './checks.js';
 import { GitService, parcelWatch, type WatchFn } from './git.js';
 import { bundledInitializationOptions, bundledServerScript } from '@oide/language-servers';
 import { ArtifactNetwork } from './artifact-network.js';
@@ -46,6 +47,8 @@ export interface Services {
   projects: ProjectsService;
   agents: AgentsService;
   git: GitService;
+  /** Measured checks: the project's `.oide/checks.json` run in agent worktrees (ADR 0033). */
+  checks: ChecksService;
   extensions: ExtensionsService;
   /** Language servers for the Files editor (ADR 0019). */
   lsp: LanguageServerService;
@@ -382,6 +385,19 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     background: platform.background,
     ...(opts.gh ? { gh: opts.gh } : {}),
   });
+  const checks = new ChecksService({
+    userDataDir: ctx.userDataDir,
+    kv: store.ui.kv,
+    settings,
+    projects,
+    agents: {
+      get: (id) => agents.supervisor.get(id),
+      setChecksRun: (id, run) => agents.supervisor.setChecksRun(id, run),
+    },
+    track: (props) => ctx.telemetry?.service.track('checks_run', props),
+    log: ctx.log,
+  });
+  agents.checks = checks;
   const extensions = new ExtensionsService({
     ctx,
     store,
@@ -670,6 +686,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     projects,
     agents,
     git,
+    checks,
     extensions,
     lsp,
     npm: new NpmRegistryService({ ...(platform.fetch ? { fetch: platform.fetch } : {}), enabled: () => store.settings.get().editor.npmVersions, log: ctx.log }),
@@ -720,6 +737,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       // Before agents stop: a running retrieval must not fail on the stop at quit (it resumes next start).
       retrieval.dispose();
       artifactNetwork.dispose();
+      // Check commands run in worktrees: end them before agents and watchers let go of the folders.
+      await checks.dispose().catch(() => undefined);
       await agents.shutdown().catch((err) => ctx.log.warn('agent shutdown failed', err));
       // After agents: closes watchers and waits for in-flight git work, so nothing holds files
       // in a worktree when the process exits or the caller deletes it.

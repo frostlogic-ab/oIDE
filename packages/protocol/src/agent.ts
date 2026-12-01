@@ -525,6 +525,35 @@ export const AgentMergeConflict = z.object({
 });
 export type AgentMergeConflict = z.infer<typeof AgentMergeConflict>;
 
+/** One measured check: `pending` (waiting its turn in the run), `running`, then a result. */
+export const ChecksRunCheckStatus = z.enum(['pending', 'running', 'passed', 'failed', 'timed-out', 'cancelled']);
+export type ChecksRunCheckStatus = z.infer<typeof ChecksRunCheckStatus>;
+
+export const ChecksRunCheck = z.object({
+  id: z.string().min(1).max(40),
+  name: z.string().max(100),
+  status: ChecksRunCheckStatus,
+  exitCode: z.number().int().optional(),
+  durationMs: z.number().int().nonnegative().optional(),
+});
+export type ChecksRunCheck = z.infer<typeof ChecksRunCheck>;
+
+/**
+ * The checks oIDE ran itself on the agent's worktree ("Checks oIDE ran" in Review; ADR 0033), set by
+ * main's ChecksService. `queued` waits for a free slot (at most 2 runs at once). Output is not here
+ * (it travels on every update): `checks.output` reads it from a file on demand.
+ */
+export const ChecksRun = z.object({
+  state: z.enum(['queued', 'running', 'done', 'cancelled']),
+  trigger: z.enum(['submit', 'manual']),
+  /** Hash of the worktree as it was (tracked edits and untracked files included); unset until computed. */
+  fingerprint: z.string().max(100).optional(),
+  startedAt: z.number(),
+  finishedAt: z.number().optional(),
+  checks: z.array(ChecksRunCheck).max(20),
+});
+export type ChecksRun = z.infer<typeof ChecksRun>;
+
 /** Compact per-agent state the Wall renders. Reduced from the event stream in main. */
 export const AgentSummary = z.object({
   id: Id,
@@ -588,6 +617,8 @@ export const AgentSummary = z.object({
   mergeConflict: AgentMergeConflict.optional(),
   /** Fixing its PR's conflicts or failing CI on its own (tile badge "Fixing CI" / "Fixing PR conflicts"). */
   prFix: AgentPrFix.optional(),
+  /** The project's checks oIDE last ran on this agent's worktree (Review › Checks oIDE ran). */
+  checksRun: ChecksRun.optional(),
   /** Cost the CLI reported (`total_cost_usd`), summed over the agent's processes. */
   costUsd: z.number().nonnegative().optional(),
   /** Latest plan usage window from the CLI's `rate_limit_event` (utilization is 0..1 when reported). */

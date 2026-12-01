@@ -133,6 +133,20 @@ describe('Wall tiles', () => {
     expect(tile('a-bridge').querySelector('[aria-live="polite"]')?.textContent).toBe('Wire the Claude Code CLI bridge: Needs permission');
   });
 
+  it("a review tile says how the project's checks oIDE ran went", () => {
+    const a = useAgents.getState().byId['a-webhook']!;
+    const run = a.checksRun!;
+    render(<WallScreen />);
+    expect(within(tile('a-webhook')).getByText('oIDE checks: 2 of 2 passed')).toBeTruthy();
+    const failed = { ...run, checks: [run.checks[0]!, { ...run.checks[1]!, status: 'failed' as const, exitCode: 1 }] };
+    act(() => useAgents.getState().applySummary({ ...a, checksRun: failed }));
+    expect(within(tile('a-webhook')).getByText('oIDE checks: 1 of 2 failed')).toBeTruthy();
+    act(() => useAgents.getState().applySummary({ ...a, checksRun: { ...run, state: 'running' } }));
+    expect(within(tile('a-webhook')).getByText('oIDE checks: running…')).toBeTruthy();
+    act(() => useAgents.getState().applySummary({ ...a, checksRun: undefined }));
+    expect(within(tile('a-webhook')).queryByText(/oIDE checks/)).toBeNull();
+  });
+
   it('shows rate-limited and error states', () => {
     const a = structuredClone(agents[0]!);
     useAgents.getState().applySummary({ ...a, id: 'a-rl', status: 'rate-limited', rateLimitResetAt: Date.now() + 3_600_000, createdAt: a.createdAt + 1 });
