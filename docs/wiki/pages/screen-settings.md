@@ -7,12 +7,17 @@ the frame on [desktop-shell.md](desktop-shell.md).
 ## Layout
 
 A 230px section list (`aside`, "Search settings" input, section buttons with `aria-current="page"`,
-the `.oide/` footer note) and a scrolling main column (padding 22px 32px, content max 760px) built from
+the `.oide/` footer note), grouped under three headings ([ADR 0030](../../adr/0030-agent-cli-providers-and-antigravity-over-acp.md)):
+**Agent CLIs** (Claude Code, Antigravity; later Codex, Cursor), **Work** (Agents, Techniques, Permissions,
+Projects, Artifacts) and **App** (Extensions, Keyboard shortcuts, Appearance, Privacy, Updates,
+Diagnostics). Each group is a `role="group"` named by its heading, and a scrolling main column (padding 22px 32px, content max 760px) built from
 the design's `.row` / `.rl` / `.rt` / `.rd` / `.sec` / `.inp` styles (`ui.tsx`: `Row`, `Rd`, `Sec`,
 `inp`). The section is the route param: `navigate('settings', { section: 'models' })`; clicking a
-section calls `replace('settings', { section })`. Ids: `cli`, `models`, `agents`, `tech`, `perms`,
-`projects`, `artifacts`, `ext`, `keys`, `look`, `privacy`, `updates`, `diag`. Search filters the list by section label plus
-the words of its rows (`SECTIONS[].keywords`); Enter opens the first match.
+section calls `replace('settings', { section })`. Ids: `cli`, `models`, `antigravity`, `agents`, `tech`, `perms`,
+`projects`, `artifacts`, `ext`, `keys`, `look`, `privacy`, `updates`, `diag`. `models` is a tab of Claude Code
+(`parent: 'cli'`): the nav marks Claude Code current for it, and only a search lists it (as "Claude Code ›
+Models"). Search filters the list by section label plus the words of its rows (`SECTIONS[].keywords`);
+Enter opens the first match.
 
 `settings.loadErrors` (bad JSON or schema errors in the settings document or a project's `.oide/*.json`)
 shows as an amber banner at the top of every section, and per project under Projects.
@@ -21,9 +26,10 @@ shows as an amber banner at the top of every section, and per project under Proj
 
 | Section | Controls | IPC |
 | --- | --- | --- |
-| Claude Code | status card (found and signed in / not signed in / not found / untested version), `path · version`, tested range from `TESTED_CLI_RANGE`, Check again; Accounts list ([claude-accounts](claude-accounts.md): default first, rename, sign-in state, Default for new agents, Sign in, Remove, + Add account); CLI path; Open Models settings; Default mode (Bypass only listed when allowed); Allow Bypass (on by default, [ADR 0030](../../adr/0030-allow-bypass-on-by-default.md); warning when on; turning it off moves a Bypass default back to Auto); Extra CLI flags | `cli.detect` (store), `cli.openSignIn`, `accounts.*`, `settings.update` |
-| Models | Default focus (presets + "Custom (last used)" = `custom`), preset pill tabs with "edited", strategy cards (One model / Separate subagent model / Routed by orchestrator), model pills + effort per slot, summary, Reset to default; Model versions per family ("uses …" via `resolveModel`); Your models cards (provider, status, "Key stored", env preview), Test connection, Edit, Remove, Add model form | `settings.update` (`models.presets` sent whole, arrays replace; `models.versions.<family>`; `models.defaultPresetId`), `settings.builtIns`, `settings.saveCustomModel`, `settings.testCustomModel`, `settings.deleteCustomModel` |
-| Agents | Max running (1–32, per Claude Code account), worktree location, cleanup, fetch interval (0–1440 min, 0 = off), Fix pull requests on their own (resolve merge conflicts, fix failing CI; both on, see [screen-wall](screen-wall.md)), "Agents can start agents" (`agentsCanStartAgents`, on; [ADR 0027](../../adr/0027-agents-start-agents.md)), amber and /compact thresholds in %, notifications (needs permission, has a question, ready for review, error) and the App icon badge (settings saved when one switch covered permission and questions keep questions off when it was off) | `settings.update` |
+| Claude Code (tabs "CLI & accounts" = `cli`, "Models" = `models`) | status card (found and signed in / not signed in / not found / untested version), `path · version`, tested range from `TESTED_CLI_RANGE`, Check again; Accounts list ([claude-accounts](claude-accounts.md): default first, rename, sign-in state, Default for new agents, Sign in, Remove, + Add account); CLI path; Open Models (the tab); Default mode (Bypass only listed when allowed); Allow Bypass (on by default, [ADR 0031](../../adr/0031-allow-bypass-on-by-default.md); warning when on; turning it off moves a Bypass default back to Auto); Extra CLI flags | `cli.detect` (store), `cli.openSignIn`, `accounts.*`, `settings.update` |
+| Claude Code › Models | Default focus (presets + "Custom (last used)" = `custom`), preset pill tabs with "edited", strategy cards (One model / Separate subagent model / Routed by orchestrator), model pills + effort per slot, summary, Reset to default; Model versions per family ("uses …" via `resolveModel`); Your models cards (provider, status, "Key stored", env preview), Test connection, Edit, Remove, Add model form | `settings.update` (`models.presets` sent whole, arrays replace; `models.versions.<family>`; `models.defaultPresetId`), `settings.builtIns`, `settings.saveCustomModel`, `settings.testCustomModel`, `settings.deleteCustomModel` |
+| Antigravity ([antigravity](antigravity.md)) | status card for `agy` (found and signed in / found / not signed in / not found / untested version, `path · version`, `TESTED_AGY_RANGE`), Sign in (a terminal running the user's own `agy`), Check again; CLI path with Browse; Extra CLI flags (oIDE's own flags dropped); Defaults for new Antigravity agents: Model (`agy models`, grouped by family; "Antigravity's default" clears it; a saved model agy no longer lists stays selectable), Default mode, Allow Bypass (turning it off moves a Bypass default back to Auto); How Antigravity agents differ | `providers.detect` (`useAgy` store, `providers.cliChanged`), `providers.openSignIn`, `dialog.pickCli { provider }`, `settings.update({ antigravity })` |
+| Agents | Agent CLI for new agents (`spawn.defaultProvider`; Claude Code is used when the chosen CLI is not found), Max running (1–32, per CLI account: each Claude Code account and the Antigravity sign-in), worktree location, cleanup, fetch interval (0–1440 min, 0 = off), Fix pull requests on their own (resolve merge conflicts, fix failing CI; both on, see [screen-wall](screen-wall.md)), "Agents can start agents" (`agentsCanStartAgents`, on; [ADR 0027](../../adr/0027-agents-start-agents.md)), amber and /compact thresholds in %, notifications (needs permission, has a question, ready for review, error) and the App icon badge (settings saved when one switch covered permission and questions keep questions off when it was off) | `settings.update` |
 | Techniques | Save techniques for (All projects = global list; a project = its `.oide/techniques.json`), expandable cards (Built in / Yours, edited, on/off), name, description, text, placement, On by default switch, Reset to default (built-ins), Delete (own), Add technique, "What a new agent receives" preview | `settings.techniques`, `settings.saveTechnique` (debounced 400 ms, flushed on blur and unmount), `settings.deleteTechnique`, `settings.builtIns` |
 | Permissions | Defaults (edit files, shell, network); Rules for (project), Always allowed / Always denied lists with Remove and Add rule | `settings.update` (`permissions.defaults`), `settings.projectPermissions`, `settings.saveProjectPermissions` |
 | Projects | open projects with path, Trusted checkbox, their `.oide/` errors | `projects.trust`, `settings.loadErrors` |
@@ -99,3 +105,11 @@ does not save.
 progress → Restart to update only calls `updates.install({ consent: true, from: 'settings' })` after the inline confirm;
 Download automatically and Install when oIDE closes start checked and save `downloadAutomatically` / `installOnQuit`;
 unsigned builds show Open release page instead of Download; disabled builds explain why; errors use `role=alert`.
+
+`AntigravitySection.test.tsx` (jsdom): the nav groups (Agent CLIs lists Claude Code and Antigravity; Models is
+no nav entry), the `models` route opens Claude Code › Models with Claude Code current, the tabs switch the
+route, search finds Antigravity and "Claude Code › Models"; Settings › Antigravity shows `path · version`,
+Sign in opens a sign-in terminal for agy (no account), says when agy is missing, saves model / mode / Bypass /
+flags under `antigravity` (agy's default clears the model), keeps an unlisted saved model selectable, and
+turning Bypass off moves a Bypass default to Auto; Agents saves `spawn.defaultProvider`. The e2e spec
+`apps/desktop/e2e/antigravity.spec.ts` checks the groups and Settings › Antigravity in the real app.

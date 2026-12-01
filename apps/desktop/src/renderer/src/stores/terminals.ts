@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { AccountKey, ProjectScript } from '@oide/protocol';
+import type { AccountKey, AgentProvider, ProjectScript } from '@oide/protocol';
 import { oide } from '../lib/bridge';
 import { useAgents } from './agents';
 
@@ -36,6 +36,8 @@ export interface TermSession {
    * own sign-in (`cli.openSignIn`). Main starts the user's `claude`; oIDE keeps nothing it shows.
    */
   account?: AccountKey;
+  /** For `kind: 'signin'`: another agent CLI's own sign-in (`providers.openSignIn`: the user's `agy`). */
+  provider?: Exclude<AgentProvider, 'claude'>;
   terminalId?: string;
   status: TermStatus;
   exitCode?: number | null;
@@ -70,7 +72,7 @@ interface TerminalsState {
    * The sign-in dialog's terminal, running the user's `claude` (for `account`, or the CLI's own
    * sign-in). Only one at a time: an earlier sign-in terminal is closed first.
    */
-  openSignIn(account?: AccountKey, title?: string): string;
+  openSignIn(account?: AccountKey, title?: string, provider?: Exclude<AgentProvider, 'claude'>): string;
   /** Kills the session's process and drops its tab; the neighbour tab becomes active. */
   close(key: string): void;
   closeWhere(pred: (s: TermSession) => boolean): void;
@@ -125,9 +127,9 @@ export const useTerminals = create<TerminalsState>((set, get) => {
       })),
     installServer: (group, doc, title, opts) =>
       add(group, () => ({ cwd: doc.root, kind: 'install', title, install: { root: doc.root, path: doc.path }, ...(opts?.context ? { context: opts.context } : {}) })),
-    openSignIn: (account, title) => {
+    openSignIn: (account, title, provider) => {
       get().closeWhere((s) => s.group === SIGN_IN_GROUP);
-      return add(SIGN_IN_GROUP, () => ({ cwd: '', kind: 'signin', title: title ?? 'Claude Code', ...(account ? { account } : {}) }));
+      return add(SIGN_IN_GROUP, () => ({ cwd: '', kind: 'signin', title: title ?? (provider === 'antigravity' ? 'Antigravity' : 'Claude Code'), ...(account && !provider ? { account } : {}), ...(provider ? { provider } : {}) }));
     },
     close: (key) => {
       const s = get().sessions[key];

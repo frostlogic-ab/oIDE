@@ -1,7 +1,7 @@
 import { resolve } from 'node:path';
 import { isAllowedModelEnvKey, isAllowedModelEnvEntry, MODEL_ENV_ALLOW_LIST } from '@oide/agent-core';
 import { pathKey, samePath } from '@oide/git';
-import { CustomModel, marketplaceIndexUrlProblem, type Settings, type Technique } from '@oide/protocol';
+import { CustomModel, marketplaceIndexUrlProblem, providerOf, type Settings, type Technique } from '@oide/protocol';
 import { BUILTIN_PRESETS, BUILTIN_TECHNIQUES, readOideFile } from '@oide/store';
 import { ZodError } from 'zod';
 import type { MainContext } from '../context.js';
@@ -88,7 +88,8 @@ export function registerSettingsHandlers(router: IpcRouter, s: Services, ctx: Ma
     const p = project(projectId);
     const eff = await svc.forProject(p.path, { trusted: p.trusted });
     const ext = await s.extensions.techniques(projectId);
-    return { defaultMode: eff.settings.claude.defaultMode, presetId: eff.settings.models.defaultPresetId, techniques: [...own(eff.techniques), ...ext] };
+    const projectMode = p.trusted ? eff.config.defaultMode : undefined;
+    return { defaultMode: eff.settings.claude.defaultMode, ...(projectMode ? { projectMode } : {}), presetId: eff.settings.models.defaultPresetId, techniques: [...own(eff.techniques), ...ext] };
   });
   router.register('settings.saveTechnique', ({ technique, projectId }) => {
     if (technique.extension || technique.id.startsWith('ext:')) throw new IpcError('Techniques from extensions cannot be edited', 'forbidden');
@@ -158,7 +159,8 @@ export function registerSettingsHandlers(router: IpcRouter, s: Services, ctx: Ma
     const agents = s.agents.list();
     const start = new Date();
     start.setHours(0, 0, 0, 0);
-    const resets = agents.flatMap((a) => (a.status === 'rate-limited' && a.rateLimitResetAt ? [a.rateLimitResetAt] : []));
+    // Claude Code's plan limit only: an Antigravity agent's quota shows on its own status-bar chip (ADR 0030).
+    const resets = agents.flatMap((a) => (a.status === 'rate-limited' && a.rateLimitResetAt && providerOf(a) !== 'antigravity' ? [a.rateLimitResetAt] : []));
     return {
       sessions: agents.filter((a) => !['stopped', 'error', 'done'].includes(a.status)).length,
       worktrees: agents.filter((a) => {
@@ -192,32 +194,36 @@ export function registerSettingsHandlers(router: IpcRouter, s: Services, ctx: Ma
 export async function confirmExecSettings(s: Services, ctx: MainContext, patch: Record<string, unknown>): Promise<void> {
   await confirmCustomModels(s, ctx, patch.models);
   await confirmMarketplaceIndex(s, ctx, patch.marketplace);
-  const claude = patch.claude;
-  if (!claude || typeof claude !== 'object') return;
-  const cur = s.store.settings.get().claude;
-  const c = claude as { cliPath?: unknown; extraFlags?: unknown };
-  if (typeof c.cliPath === 'string' && c.cliPath.trim() && c.cliPath !== cur.cliPath) {
-    const picked = s.pickedCli.delete(pathKey(resolve(c.cliPath)));
-    const ok =
-      picked ||
-      (await confirmNative(ctx, {
-        title: 'Use this Claude Code CLI?',
-        message: 'oIDE will run this program as the Claude Code CLI for every agent.',
-        detail: `${safeDialogText(c.cliPath)}\n\nOnly continue if you typed or chose this path yourself.`,
-        confirmLabel: 'Use this CLI',
+  const all = s.store.settings.get();
+  // The same two settings exist for each agent CLI (ADR 0030): Claude Code, then Antigravity.
+  for (const [key, label] of [['claude', 'Claude Code'], ['antigravity', 'Antigravity']] as const) {
+    const section = patch[key];
+    if (!section || typeof section !== 'object') continue;
+    const cur = all[key];
+    const c = section as { cliPath?: unknown; extraFlags?: unknown };
+    if (typeof c.cliPath === 'string' && c.cliPath.trim() && c.cliPath !== cur.cliPath) {
+      const picked = s.pickedCli.delete(pathKey(resolve(c.cliPath)));
+      const ok =
+        picked ||
+        (await confirmNative(ctx, {
+          title: `Use this ${label} CLI?`,
+          message: `oIDE will run this program as the ${label} CLI for every ${label} agent.`,
+          detail: `${safeDialogText(c.cliPath)}\n\nOnly continue if you typed or chose this path yourself.`,
+          confirmLabel: 'Use this CLI',
+          danger: true,
+        }));
+      if (!ok) throw new IpcError('The CLI path was not changed.', 'forbidden');
+    }
+    if (typeof c.extraFlags === 'string' && c.extraFlags.trim() && c.extraFlags.trim() !== cur.extraFlags.trim()) {
+      const ok = await confirmNative(ctx, {
+        title: 'Pass these flags to every agent?',
+        message: `oIDE will add these extra flags to every ${label} agent it starts.`,
+        detail: `${safeDialogText(c.extraFlags)}\n\nFlags that would change oIDE's own settings, MCP servers, permissions or directories are ignored.`,
+        confirmLabel: 'Use these flags',
         danger: true,
-      }));
-    if (!ok) throw new IpcError('The CLI path was not changed.', 'forbidden');
-  }
-  if (typeof c.extraFlags === 'string' && c.extraFlags.trim() && c.extraFlags.trim() !== cur.extraFlags.trim()) {
-    const ok = await confirmNative(ctx, {
-      title: 'Pass these flags to every agent?',
-      message: 'oIDE will add these extra flags to every Claude Code agent it starts.',
-      detail: `${safeDialogText(c.extraFlags)}\n\nFlags that would change oIDE's own settings, MCP servers, permissions or directories are ignored.`,
-      confirmLabel: 'Use these flags',
-      danger: true,
-    });
-    if (!ok) throw new IpcError('The extra CLI flags were not changed.', 'forbidden');
+      });
+      if (!ok) throw new IpcError('The extra CLI flags were not changed.', 'forbidden');
+    }
   }
 }
 

@@ -19,6 +19,12 @@ export interface AgentHandle {
   send(msg: UserMessage): void;
   interrupt(): Promise<void>;
   setMode(mode: PermissionMode): Promise<void>;
+  /** Switch the model of the running session, when the CLI can (ACP `session/set_model`). Without it the supervisor relaunches. */
+  setModel?(model: string): Promise<void>;
+  /** ACP: a queued prompt was held by an interrupt before it went out (Pause while starting). */
+  hasHeld?(): boolean;
+  /** ACP: send the held prompt now (Resume). */
+  releaseHeld?(): void;
   dispose(): Promise<void>;
   /** Extras beyond the brief's interface. */
   readonly pid: number | undefined;
@@ -44,10 +50,18 @@ export interface DriverStartOptions {
   /** Every stdout line as received, for raw storage (including lines that yield no events). */
   onRawLine?: (line: string) => void;
   log?: (message: string, detail?: unknown) => void;
+  /**
+   * ACP agents (Antigravity): show a permission request to the user and wait for the answer (the
+   * supervisor wires it to the broker, so it is the same prompt as a Claude Code agent's). Aborted when
+   * the turn is cancelled. Unused by the Claude Code driver, whose prompts arrive over MCP.
+   */
+  requestPermission?: (toolName: string, input: unknown, toolUseId: string | undefined, signal: AbortSignal) => Promise<{ behavior: 'allow' } | { behavior: 'deny'; message?: string }>;
   /** How long to wait for a control_response before falling back. */
   controlTimeoutMs?: number;
   /** Grace period after closing stdin before killing the process tree. */
   disposeGraceMs?: number;
+  /** ACP: how long agy must be quiet before a turn it started itself counts as over (tests shorten it). */
+  backgroundSettleMs?: number;
   platform?: NodeJS.Platform;
 }
 

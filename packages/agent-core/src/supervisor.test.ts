@@ -525,6 +525,18 @@ describe('Supervisor with fake-claude and the oIDE MCP server', () => {
     expect(h2.events.every((e) => e.seq >= 501)).toBe(true);
   });
 
+  it('a queued agent restored after a restart shows its goal when it launches', async () => {
+    const h = await harness({ extraFlags: '--fake-scenario basic' });
+    const [a] = await h.sup.spawn(spec({ goal: 'Queued goal.' }));
+    await status(h, a!.id, 'has-question');
+    // As persisted while it still waited in the queue (its "queued" event already stored).
+    const queued = { ...h.get(a!.id), status: 'queued' as const };
+    const h2 = await harness({ extraFlags: '--fake-scenario basic' });
+    h2.sup.restore([{ spec: h.sup.spec(a!.id)!, summary: queued, lastSeq: 3 }]);
+    await status(h2, a!.id, 'has-question');
+    expect(h2.events.some((e) => e.type === 'user-text' && e.text === 'Queued goal.')).toBe(true);
+  });
+
   it('crash → error with exit code; rate limit → rate-limited with reset time and no retry', async () => {
     const h = await harness({ extraFlags: '--fake-scenario crash --fake-exit-code 3' });
     const [a] = await h.sup.spawn(spec());

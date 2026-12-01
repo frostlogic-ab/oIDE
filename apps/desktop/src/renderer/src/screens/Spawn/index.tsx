@@ -10,12 +10,13 @@
  * survives until the tab restores it (or opening Spawn again does).
  */
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import { MODEL_FAMILIES, KNOWN_MODEL_VERSIONS, type InstalledExtension, type ModelFamily, type PermissionMode, type Technique } from '@oide/protocol';
+import { AGENT_PROVIDER_LABELS, AGY_DEFAULT_MODEL as AGY_DEFAULT, MODEL_FAMILIES, KNOWN_MODEL_VERSIONS, type AgentProvider, type InstalledExtension, type ModelFamily, type PermissionMode, type Technique } from '@oide/protocol';
 import { Badge, Button, Checkbox, Dialog, Icon, IconButton, Kbd, SegmentedControl, Select, TextArea, cn } from '@oide/ui';
 import { invokeOr, ipcErrorMessage, isMac, oide } from '../../lib/bridge';
 import { useKeymapScope } from '../../lib/useKeymap';
 import { useAccounts } from '../../stores/accounts';
 import { useAgents } from '../../stores/agents';
+import { useAgy } from '../../stores/agy';
 import { useCli } from '../../stores/cli';
 import { useProjects } from '../../stores/projects';
 import { openNewProject } from '../../stores/newProject';
@@ -40,6 +41,8 @@ import {
   STRATEGY_OPTIONS,
   WORK_IN_OPTIONS,
   applyVersions,
+  availableAgyModes,
+  defaultModeFor,
   availableEfforts,
   availableModes,
   availableStrategies,
@@ -89,20 +92,22 @@ export default function SpawnScreen() {
   const projects = useProjects((s) => s.list);
   const scope = useScope((s) => s.scope);
   const cli = useCli((s) => s.info);
+  const agy = useAgy((s) => s.info);
   const accountUsage = useAccounts((s) => s.usage);
 
   const allowBypass = settings?.claude.allowBypass ?? false;
+  const agyAllowBypass = settings?.antigravity.allowBypass ?? false;
   const versions = settings?.models.versions ?? {};
   const customModels = settings?.models.custom ?? [];
   const presets = presetsOf(settings);
 
-  const [form, setForm] = useState<SpawnForm>(() => initialForm({ settings, projects, scope, params, cli }));
+  const [form, setForm] = useState<SpawnForm>(() => initialForm({ settings, projects, scope, params, cli, agy }));
   const touched = useRef(false);
   /** The user picked a mode / a model setup themselves: a project's defaults no longer replace it. */
   const modeTouched = useRef(false);
   const strategyTouched = useRef(false);
   /** The chosen project's effective defaults (`settings.forProject`: its `.oide/config.json` under trust). */
-  const [projectDefaults, setProjectDefaults] = useState<{ projectId: string; defaultMode: PermissionMode; presetId: string } | null>(null);
+  const [projectDefaults, setProjectDefaults] = useState<{ projectId: string; defaultMode: PermissionMode; presetId: string; projectMode?: PermissionMode } | null>(null);
   const [errors, setErrors] = useState<Partial<Record<SpawnField, string>>>({});
   const [busy, setBusy] = useState(false);
   const [advOpen, setAdvOpen] = useState(false);
@@ -165,11 +170,12 @@ export default function SpawnScreen() {
   // edits. The project's own defaults (mode, preset) apply too, unless the user already chose them.
   useEffect(() => {
     setForm((f) => {
-      const forProject = (id: string) => (projectDefaults?.projectId === id ? { defaultMode: projectDefaults.defaultMode, presetId: projectDefaults.presetId } : undefined);
+      const forProject = (id: string) =>
+        projectDefaults?.projectId === id ? { defaultMode: projectDefaults.defaultMode, presetId: projectDefaults.presetId, ...(projectDefaults.projectMode ? { projectMode: projectDefaults.projectMode } : {}) } : undefined;
       if (!touched.current) {
-        const base = initialForm({ settings, projects, scope, params, cli });
+        const base = initialForm({ settings, projects, scope, params, cli, agy });
         const pd = forProject(base.projectId);
-        const next = pd ? initialForm({ settings, projects, scope, params, cli, projectDefaults: pd }) : base;
+        const next = pd ? initialForm({ settings, projects, scope, params, cli, agy, projectDefaults: pd }) : base;
         // Keep what the async loaders below already filled in.
         return {
           ...next,
@@ -179,14 +185,14 @@ export default function SpawnScreen() {
       }
       const pd = forProject(f.projectId);
       if (!pd || (modeTouched.current && strategyTouched.current)) return f;
-      const next = initialForm({ settings, projects, scope, params, cli, projectDefaults: pd });
+      const next = initialForm({ settings, projects, scope, params, cli, agy, projectDefaults: pd });
       return {
         ...f,
-        ...(modeTouched.current ? {} : { mode: next.mode }),
+        ...(modeTouched.current ? {} : { mode: defaultModeFor(f.provider, settings, pd) }),
         ...(strategyTouched.current ? {} : { kind: next.kind, slots: next.slots, customPicked: false }),
       };
     });
-  }, [settings, projects, scope, params, cli, projectDefaults]);
+  }, [settings, projects, scope, params, cli, agy, projectDefaults]);
 
   // Techniques and defaults: global + the project's .oide/ (config.json, techniques.json).
   useEffect(() => {
@@ -195,7 +201,7 @@ export default function SpawnScreen() {
     const load = projectId
       ? invokeOr('settings.forProject', { projectId }, null).then((d) => {
           if (!d) return invokeOr('settings.techniques', { projectId }, settings?.techniques ?? []);
-          if (!cancelled) setProjectDefaults({ projectId, defaultMode: d.defaultMode, presetId: d.presetId });
+          if (!cancelled) setProjectDefaults({ projectId, defaultMode: d.defaultMode, presetId: d.presetId, ...(d.projectMode ? { projectMode: d.projectMode } : {}) });
           return d.techniques;
         })
       : invokeOr('settings.techniques', {}, settings?.techniques ?? []);
@@ -250,11 +256,27 @@ export default function SpawnScreen() {
   };
   const setSlot = (key: SlotKey, patch: Partial<SpawnForm['slots'][SlotKey]>) => update({ slots: { ...form.slots, [key]: { ...form.slots[key], ...patch } }, customPicked: false });
 
-  const modes = availableModes(cli, allowBypass);
+  const antigravity = form.provider === 'antigravity';
+  // Antigravity is offered once its CLI was found (or the form already picked it, e.g. from Settings).
+  const showProvider = Boolean(agy?.found) || antigravity;
+  const modes = antigravity ? availableAgyModes(agyAllowBypass) : availableModes(cli, allowBypass);
   const strategies = availableStrategies(cli);
   const efforts = availableEfforts(cli);
   const focus = form.customPicked ? 'custom' : matchPreset(form.kind, form.slots, presets);
-  const toolsSupported = hasFeature(cli, 'mcp-config');
+  // Antigravity gets oIDE's MCP servers (and extension tools) through ACP session/new.
+  const toolsSupported = antigravity || hasFeature(cli, 'mcp-config');
+  const agyModels = agy?.models ?? [];
+  /** Switch the agent CLI: its own default mode (unless picked), never the project folder for Antigravity. */
+  const setProvider = (provider: AgentProvider) => {
+    if (provider === form.provider) return;
+    const mode = modeTouched.current ? form.mode : defaultModeFor(provider, settings, projectDefaults?.projectId === form.projectId ? projectDefaults : undefined);
+    const nextModes = provider === 'antigravity' ? availableAgyModes(agyAllowBypass) : availableModes(cli, allowBypass);
+    update({
+      provider,
+      mode: nextModes.includes(mode) ? mode : 'auto',
+      ...(provider === 'antigravity' && form.workIn === 'project-folder' ? { workIn: 'worktree-from-main' as const } : {}),
+    });
+  };
   const offeredExtensions = extensions.filter((e) => e.id in form.extensions);
 
   // Work the user put in: a goal they typed, context they added, attachments. A goal or context the
@@ -274,7 +296,7 @@ export default function SpawnScreen() {
 
   const submit = async () => {
     if (busy || atts.busy || pendingLeave) return;
-    const res = buildSpec(form, { allowBypass, customModels, ...(settings ? { accounts: settings.accounts } : {}), techniqueOrder: techniques.map((t) => t.id) });
+    const res = buildSpec(form, { allowBypass, agyAllowBypass, customModels, ...(settings ? { accounts: settings.accounts } : {}), techniqueOrder: techniques.map((t) => t.id) });
     if (!res.ok) {
       setErrors(res.errors);
       if (res.errors.goal) goalRef.current?.focus();
@@ -295,7 +317,7 @@ export default function SpawnScreen() {
       void useSettings
         .getState()
         .update({
-          models: { lastUsedStrategy: res.spec.strategy },
+          ...(antigravity ? {} : { models: { lastUsedStrategy: res.spec.strategy } }),
           ...(toolsSupported && Object.keys(form.extensions).length ? { spawn: { lastExtensions: form.extensions } } : {}),
         })
         .catch(() => {});
@@ -344,7 +366,7 @@ export default function SpawnScreen() {
 
   const spawnLabel = form.attempts === 1 ? 'Spawn agent' : `Spawn ${form.attempts} agents`;
   const projectFolder = form.workIn === 'project-folder';
-  const showAccount = (settings?.accounts.list.length ?? 0) > 0 && !form.slots.lead.model.startsWith(CUSTOM_PREFIX);
+  const showAccount = !antigravity && (settings?.accounts.list.length ?? 0) > 0 && !form.slots.lead.model.startsWith(CUSTOM_PREFIX);
   const noProjects = projects.length === 0;
 
   return (
@@ -371,7 +393,15 @@ export default function SpawnScreen() {
         footer={
           <div className="-mx-5 -my-4 px-5 py-3.5 flex-1 flex items-center gap-2.5 flex-wrap bg-panel">
             <span className="text-[12px] text-ink-3 flex items-center gap-1.5">
-              Runs <span className="font-mono text-ink-2">claude</span> CLI in its own terminal
+              {antigravity ? (
+                <>
+                  Runs <span className="font-mono text-ink-2">agy acp</span> in its own worktree
+                </>
+              ) : (
+                <>
+                  Runs <span className="font-mono text-ink-2">claude</span> CLI in its own terminal
+                </>
+              )}
             </span>
             <div className="flex-1" />
             <Button size={36} className="h-[34px]!" onClick={() => leave(cancel)} disabled={busy} title={busy ? 'The agent is being spawned' : undefined}>
@@ -425,6 +455,27 @@ export default function SpawnScreen() {
             <ContextChips value={form.context} onChange={(context) => update({ context })} projectId={form.projectId} attachments={atts} />
           </div>
 
+          {/* Agent CLI (ADR 0030): shown once a second CLI (Antigravity's agy) was found. */}
+          {showProvider && (
+            <div className="flex flex-col gap-2">
+              <span className={LBL} aria-hidden="true">
+                Agent CLI
+              </span>
+              <SegmentedControl<AgentProvider>
+                label="Agent CLI"
+                variant="inset"
+                size={28}
+                className="self-start"
+                value={form.provider}
+                onChange={setProvider}
+                options={[
+                  { value: 'claude', label: AGENT_PROVIDER_LABELS.claude },
+                  { value: 'antigravity', label: AGENT_PROVIDER_LABELS.antigravity, disabled: !agy?.found },
+                ]}
+              />
+            </div>
+          )}
+
           {/* Project + Work in */}
           <div className="grid grid-cols-2 gap-3.5">
             <Select
@@ -443,7 +494,11 @@ export default function SpawnScreen() {
               value={form.workIn}
               onChange={(e) => update({ workIn: e.target.value as SpawnForm['workIn'] })}
               options={WORK_IN_OPTIONS.map((o) =>
-                o.value === 'project-folder' && form.mode === 'bypassPermissions' ? { ...o, label: `${o.label} (not with Bypass)`, disabled: true } : o,
+                o.value === 'project-folder' && antigravity
+                  ? { ...o, label: `${o.label} (not with Antigravity)`, disabled: true }
+                  : o.value === 'project-folder' && form.mode === 'bypassPermissions'
+                    ? { ...o, label: `${o.label} (not with Bypass)`, disabled: true }
+                    : o,
               )}
               error={errors.workIn}
               hint={projectFolder ? 'Only one agent at a time can work in the project folder.' : undefined}
@@ -492,13 +547,36 @@ export default function SpawnScreen() {
             {form.mode === 'bypassPermissions' && (
               <div role="alert" className="flex gap-2.5 items-start px-3 py-2.5 rounded-lg border border-[#6B3434] bg-[#241517] text-bad-bright text-[12.5px] leading-[1.45]">
                 <Icon name="warning" size={16} className="mt-px" />
-                <span>Claude will not ask before running potentially dangerous commands. Keep this agent in its own worktree and avoid it on projects with production credentials.</span>
+                <span>{antigravity ? 'Antigravity' : 'Claude'} will not ask before running potentially dangerous commands. Keep this agent in its own worktree and avoid it on projects with production credentials.</span>
               </div>
             )}
             {errors.mode && <FieldError>{errors.mode}</FieldError>}
           </div>
 
-          {/* Models */}
+          {/* Models: Antigravity agents pick one agy model (its slug carries the thinking level). */}
+          {antigravity ? (
+            <div className="flex flex-col gap-2">
+              <div className="flex items-baseline gap-2.5 flex-wrap">
+                <span className={cn(LBL, 'flex-1')}>Model</span>
+                <NavLink onClick={() => leave(() => navigate('settings', { section: 'antigravity' }))}>Antigravity settings</NavLink>
+              </div>
+              <Select
+                label="Antigravity model"
+                hideLabel
+                size={36}
+                surface="chrome"
+                value={form.agyModel}
+                onChange={(e) => update({ agyModel: e.target.value })}
+                options={[
+                  { value: AGY_DEFAULT, label: 'Antigravity’s default' },
+                  ...(form.agyModel !== AGY_DEFAULT && !agyModels.some((m) => m.id === form.agyModel) ? [{ value: form.agyModel, label: `${form.agyModel} (not listed by agy)` }] : []),
+                  ...agyModels.map((m) => ({ value: m.id, label: m.label })),
+                ]}
+                error={errors.strategy}
+                hint={agyModels.length ? 'The model and its thinking level. Change it later from the agent’s model menu.' : 'agy lists its models once it is signed in.'}
+              />
+            </div>
+          ) : (
           <div className="flex flex-col gap-2">
             <div className="flex items-baseline gap-2.5 flex-wrap">
               <span id={focusLbl} className={LBL}>
@@ -585,6 +663,7 @@ export default function SpawnScreen() {
               </div>
             )}
           </div>
+          )}
 
           {/* Advanced techniques */}
           {techniques.length > 0 && (
@@ -595,7 +674,7 @@ export default function SpawnScreen() {
               onToggleOpen={() => setTechOpen((o) => !o)}
               onToggle={(id) => update({ techniques: { ...form.techniques, [id]: !form.techniques[id] } })}
               onEdit={() => leave(() => navigate('settings', { section: 'tech' }))}
-              systemPromptSupported={hasFeature(cli, 'append-system-prompt')}
+              systemPromptSupported={antigravity || hasFeature(cli, 'append-system-prompt')}
             />
           )}
 

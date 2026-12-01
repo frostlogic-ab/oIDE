@@ -79,7 +79,8 @@ function strategyEqual(a: ModelStrategy, b: ModelStrategy): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
-export function ModelsSection({ settings, builtIns }: { settings: Settings; builtIns: FocusPreset[] | null }) {
+/** Claude Code's models: focus presets, versions and your models. `embedded`: shown as a tab of Settings › Claude Code. */
+export function ModelsSection({ settings, builtIns, embedded = false }: { settings: Settings; builtIns: FocusPreset[] | null; embedded?: boolean }) {
   const presets = settings.models.presets;
   const [editId, setEditId] = useState(settings.models.defaultPresetId !== 'custom' && presets.some((p) => p.id === settings.models.defaultPresetId) ? settings.models.defaultPresetId : (presets[0]?.id ?? 'balanced'));
   const preset = presets.find((p) => p.id === editId) ?? presets[0];
@@ -127,8 +128,8 @@ export function ModelsSection({ settings, builtIns }: { settings: Settings; buil
 
   return (
     <>
-      <H1>Models</H1>
-      <Rd>Edit what each focus preset does. Spawn agent uses these, and you can still override them per agent under Advanced.</Rd>
+      {embedded ? <Sec>Focus presets</Sec> : <H1>Models</H1>}
+      <Rd>Edit what each focus preset does. Spawn agent uses these for Claude Code agents, and you can still override them per agent under Advanced.</Rd>
 
       <Row title="Default focus" desc="Preselected when you spawn an agent.">
         {() => (

@@ -12,11 +12,13 @@ A 720px dialog over the Wall (`overlay: true` in `screens/registry.tsx`). Design
 | --- | --- | --- |
 | Goal (textarea, 3 rows; drag the bottom edge to make it taller, up to 60% of the window, for long prompts) | `goal`, `title`, `autoTitle` | title = first sentence of the goal, max 80 chars (`titleFromGoal`), a stand-in: `autoTitle: true` asks the agent to name the task with `set_title` once it starts ([agent-supervisor](agent-supervisor.md#agent-named-titles)) |
 | Attachments (paste into the goal, drop on it, or the "Attach file" pill) | `attachments[]` | images and files as chips in the Context row (thumbnail, name, size; click an image to preview it); sent with the first message (see [screen-focus](screen-focus.md#attachments)); kept in memory by the supervisor, not in the stored spec |
+| Agent CLI (Claude Code / Antigravity; only once `agy` was found, [antigravity](antigravity.md)) | `provider` | default: Settings › Agents › Agent CLI for new agents (`spawn.defaultProvider`) when that CLI was found, else Claude Code. Switching sets the new CLI's default mode (unless you picked one) and moves an Antigravity agent off the project folder |
 | Context chips + "Artifact, file or URL" | `context[]` | artifact (from `artifacts.list` for the project), file (relative path, no `..`), http(s) URL. Pre-filled from route `params.context` (Artifacts › Give to an agent, Files › Ask an agent) |
 | Project | `projectId` | default: route `params.projectId`, else the scoped project, else the first |
 | Work in | `workIn` | new worktree from main / from current branch / project folder |
 | Account (only with 2+ Claude Code accounts, not for a custom lead model) | `accountId` | default: `settings.accounts.spawnDefault` while it exists, else the CLI's own account (unset). Options show sign-in state and the CLI's last plan usage (`accountOptions`); a not-signed-in account is disabled; a removed one is an error, never a silent fallback ([claude-accounts](claude-accounts.md)) |
 | Mode cards | `mode` | default: the project's `.oide/config.json` `defaultMode` when trusted (`settings.forProject`), else Settings › Claude Code › default mode (Auto). A mode you picked is kept when you switch project. Bypass card only when Allow Bypass is on |
+| Antigravity: Model (a select of `agy models` plus "Antigravity's default") | `strategy: { kind: 'single', lead: { model: <slug> \| 'default' } }` | replaces the presets and Advanced model settings for Antigravity agents; the slug carries the thinking level; default: Settings › Antigravity › Model |
 | Models: Cheap / Balanced / Quality / Custom | `strategy` | presets from `settings.models.presets` (built-in fallback); default: the project's `presetId` (`settings.forProject`), else Settings' default preset; hints from the canvas for built-ins |
 | Advanced model settings | `strategy` | How agents pick models (one / separate subagent model / routed), a row per slot (model pills, effort), Model versions (Latest alias or a pinned version per family) |
 | Advanced techniques | `techniques[]` (Settings order) | `settings.forProject({projectId})` (global + `.oide/techniques.json` + extensions; `settings.techniques` without a project); default on = `enabledByDefault`; placement badge (First message / System prompt) and the text when on |
@@ -30,7 +32,13 @@ router returns to the Wall (back if it came from there, else replace) with `high
 
 ## Rules
 
-- **Bypass**: offered only when Settings › Allow Bypass is on (the default); never with the project folder. When
+- **Antigravity** ([ADR 0030](../../adr/0030-agent-cli-providers-and-antigravity-over-acp.md)): never the project
+  folder (disabled in Work in, refused by `buildSpec`); no account picker, presets, custom models or
+  `models.lastUsedStrategy`; modes from `availableAgyModes` (Auto, Manual, Edit automatically, Plan, and
+  Bypass when Settings › Antigravity › Allow Bypass is on); system-prompt techniques and extension tools are
+  offered (they reach agy through ACP). The footer says "Runs agy acp in its own worktree".
+- **Bypass**: offered only when that CLI's Settings › Allow Bypass is on (on by default for Claude Code,
+  off for Antigravity); never with the project folder. When
   Bypass is picked, "Project folder directly" is disabled in Work in; when the project folder is
   picked, the Bypass card is disabled. `buildSpec` refuses both cases anyway. The red warning shows
   while Bypass is selected.
@@ -91,3 +99,9 @@ Bypass refusals, required fields, custom model, preset matching, versions, summa
 `screens/Spawn/Spawn.test.tsx` (jsdom: context chips from params, 3 routed attempts → `agents.spawn` →
 Wall with highlighted tiles, Ctrl+Enter, empty goal, Bypass vs project folder, Allow Bypass off,
 Custom focus on slot change).
+
+`SpawnAntigravity.test.tsx` (jsdom): no Agent CLI picker while only Claude Code is found; an Antigravity spawn
+sends `provider`, the picked agy slug as a single strategy, no account or custom model; the project folder is
+disabled and left when switching; Settings › Agents › Agent CLI for new agents preselects Antigravity with its
+default model; `buildSpec` checks Bypass against Settings › Antigravity, refuses the project folder, sends
+`default` for agy's own model, and ignores a removed Claude Code account.

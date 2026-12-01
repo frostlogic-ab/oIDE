@@ -2,6 +2,7 @@ import { connectAccounts, useAccounts } from '../stores/accounts';
 import { connectAgents, useAgents } from '../stores/agents';
 import { connectArchive } from '../stores/archive';
 import { connectCli, useCli } from '../stores/cli';
+import { connectAgy } from '../stores/agy';
 import { connectExtensionHosts } from '../stores/extensionHosts';
 import { connectProjects, useProjects } from '../stores/projects';
 import { connectScope, useScope } from '../stores/scope';
@@ -83,6 +84,7 @@ export function startStores(): () => void {
     connectScope(),
     connectSettings(),
     connectCli(),
+    connectAgy(),
     connectAccounts(),
     connectExtensionHosts(),
     connectNotifications((agentId) =>

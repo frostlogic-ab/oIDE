@@ -2,6 +2,9 @@ import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import type { AgentSummary, PermissionMode, SubagentInfo } from '@oide/protocol';
 import { Badge, Button, ContextRing, ContextRingButton, Icon, IconButton, Menu, type MenuItem, Tooltip, contextFraction, contextPercent, contextTooltip, modelFamily, subagentStatusMeta } from '@oide/ui';
 import { useAgents } from '../../../stores/agents';
+import { useAgy } from '../../../stores/agy';
+import { toast } from '../../../stores/ui';
+import { ipcErrorMessage, oide } from '../../../lib/bridge';
 import { ARCHIVE_REASON_LABEL, formatEnded } from '../../../stores/archive';
 import { canArchive } from '../../Wall/logic';
 import { PrLink } from '../../../components/PrLink';
@@ -242,10 +245,18 @@ export function LeadHeader({ agent, project, now, warnAt, dangerAt, modeShortcut
           )}
           {SEP}
           <ModeMenu current={agent.mode} modes={modes} shortcut={modeShortcut} onSetMode={onSetMode} />
-          <span className="contents @max-[700px]:hidden">
-            {SEP}
-            <span className="shrink-0">{modelFamily(agent.model)}</span>
-          </span>
+          {/* Antigravity agents (ADR 0030): the CLI and a menu of agy's models (applies from the next turn), at every width. */}
+          {agent.provider === 'antigravity' ? (
+            <>
+              {SEP}
+              <AgyModelMenu agent={agent} />
+            </>
+          ) : (
+            <span className="contents @max-[700px]:hidden">
+              {SEP}
+              <span className="shrink-0">{modelFamily(agent.model)}</span>
+            </span>
+          )}
           {SEP}
           <span className="shrink-0">{runningText(agent, now)}</span>
         </span>
@@ -429,5 +440,39 @@ export function SubagentHeader({ agent, sub, now, onLead, onStop, stopRequested 
       )}
       {sub.status === 'done' && <Icon name="check" size={16} className="text-ok" title="Done" />}
     </div>
+  );
+}
+
+/**
+ * The model of an Antigravity agent: agy's models (`agy models`), switched on the live session with
+ * `session/set_model` through `agents.setModel`. The slug carries the thinking level.
+ */
+function AgyModelMenu({ agent }: { agent: AgentSummary }) {
+  const models = useAgy((s) => s.info?.models ?? []);
+  const label = agent.model === 'default' ? 'default model' : (models.find((m) => m.id === agent.model)?.label ?? agent.model);
+  return (
+    <label className="shrink-0 inline-flex items-center gap-1">
+      <span>Antigravity ·</span>
+      <select
+        aria-label="Antigravity model"
+        title="Model and thinking level, from the next turn"
+        className="bg-transparent border-0 text-ink-3 text-[12px] p-0 outline-none hover:text-ink focus-visible:text-ink cursor-pointer max-w-[220px]"
+        value={agent.model}
+        onChange={(e) => {
+          const model = e.target.value;
+          oide
+            .invoke('agents.setModel', { agentId: agent.id, model })
+            .then(() => toast(`${models.find((m) => m.id === model)?.label ?? model} from the next turn.`, 'info'))
+            .catch((err: unknown) => toast(ipcErrorMessage(err), 'error'));
+        }}
+      >
+        {!models.some((m) => m.id === agent.model) && <option value={agent.model}>{label}</option>}
+        {models.map((m) => (
+          <option key={m.id} value={m.id}>
+            {m.label}
+          </option>
+        ))}
+      </select>
+    </label>
   );
 }

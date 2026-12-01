@@ -29,6 +29,8 @@ export const AgentEvent = z.discriminatedUnion('type', [
     cliVersion: z.string().optional(),
     /** The CLI's `slash_commands` (without the leading "/"), e.g. ["compact","context","init"]. Focus's `/` menu. */
     slashCommands: z.array(z.string()).optional(),
+    /** The plan the CLI says the user is on (Antigravity: `_meta.antigravity.tier.name`, e.g. "Antigravity Starter Quota"). */
+    planName: z.string().max(200).optional(),
   }),
   /** `attachments`: what oIDE sent with the message (images inline, files as their copies' relative paths). */
   /** `origin: 'oide'`: oIDE wrote this message (merge conflicts sent back to the agent), not the user. */
@@ -63,6 +65,11 @@ export const AgentEvent = z.discriminatedUnion('type', [
     messageId: z.string().optional(),
     model: z.string().optional(),
     usage: TokenUsage,
+    /**
+     * Token totals only: do not read the context size from it. Set for ACP agents, whose per-turn usage
+     * sums every request of the turn; their context comes from `context-usage` (ACP `usage_update`).
+     */
+    totalsOnly: z.boolean().optional(),
   }),
   z.object({
     ...base,

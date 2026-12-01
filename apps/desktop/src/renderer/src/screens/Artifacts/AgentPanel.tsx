@@ -13,7 +13,7 @@
  * - Feedback: the preview comments (point and comment), sent together with "Send N to agent".
  */
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
-import { MODEL_FAMILIES, type AgentSummary, type ArtifactMeta, type Effort, type ModelSlot, type PermissionMode, type Settings, type SubagentInfo, type UserMessage } from '@oide/protocol';
+import { AGENT_PROVIDER_LABELS, AGY_DEFAULT_MODEL as AGY_DEFAULT, MODEL_FAMILIES, type AgentProvider, type AgentSummary, type ArtifactMeta, type Effort, type ModelSlot, type PermissionMode, type Settings, type SubagentInfo, type UserMessage } from '@oide/protocol';
 import { Button, Checkbox, ContextRingButton, IconButton, Menu, Icon, Select, StatusDot, StatusLabel, agentStatusMeta, contextFraction, contextTooltip, modelFamily, cn } from '@oide/ui';
 import { CommitArtifactButton, repoStateText, useArtifactRepoState } from '../../components/ArtifactCommit';
 import { AttachFileButton, AttachmentTray, useAttachments } from '../../components/Attachments';
@@ -24,6 +24,7 @@ import { PANELS } from '../../lib/panels';
 import { trackArtifactAgentMessage } from '../../lib/telemetry';
 import { useAgents } from '../../stores/agents';
 import { archiveAgent } from '../../stores/archive';
+import { useAgy } from '../../stores/agy';
 import { useCli } from '../../stores/cli';
 import { useProjects } from '../../stores/projects';
 import { navigate } from '../../stores/router';
@@ -71,15 +72,17 @@ function inWorktreeOf(agent: AgentSummary | undefined): boolean {
   return agent.workIn ? agent.workIn !== 'project-folder' : !!agent.worktreePath;
 }
 
-/** The modes the agent can use (Focus's `modeChoices`) and the options Shift+Tab cycles with. */
-function useModeChoices(agent: AgentSummary | undefined): { modes: readonly ModeChoice[]; opts: ModeOptions } {
-  const allowBypass = useSettings((s) => s.settings?.claude.allowBypass ?? false);
-  const hasAuto = useCli((s) => s.info?.features['mode:auto']);
+/** The modes the agent can use (Focus's `modeChoices`) and the options Shift+Tab cycles with, for its CLI (ADR 0030). */
+function useModeChoices(agent: AgentSummary | undefined, provider: AgentProvider = agent?.provider ?? 'claude'): { modes: readonly ModeChoice[]; opts: ModeOptions } {
+  const agy = provider === 'antigravity';
+  const allowBypass = useSettings((s) => (agy ? s.settings?.antigravity.allowBypass : s.settings?.claude.allowBypass) ?? false);
+  const claudeAuto = useCli((s) => s.info?.features['mode:auto']);
+  const hasAuto = agy ? true : claudeAuto !== false;
   const inWorktree = inWorktreeOf(agent);
   return useMemo(() => {
-    const opts = { allowBypass, inWorktree, hasAuto: hasAuto !== false };
+    const opts = { allowBypass, inWorktree, hasAuto, cliLabel: AGENT_PROVIDER_LABELS[provider] };
     return { modes: modeChoices(opts), opts };
-  }, [allowBypass, inWorktree, hasAuto]);
+  }, [allowBypass, inWorktree, hasAuto, provider]);
 }
 
 const fail = (err: unknown) => toast(ipcErrorMessage(err), 'error');
@@ -97,11 +100,27 @@ export function defaultLeadSlot(settings: Settings | null, presetId?: string): M
 
 /* ------------------------------------------------------------------ pickers */
 
-function ModelPickers({ slot, onChange, disabled, hintId }: { slot: ModelSlot; onChange: (slot: ModelSlot) => void; disabled?: boolean; hintId: string }) {
+function ModelPickers({ slot, onChange, disabled, hintId, provider = 'claude' }: { slot: ModelSlot; onChange: (slot: ModelSlot) => void; disabled?: boolean; hintId: string; provider?: AgentProvider }) {
   const versions = useSettings((s) => s.settings?.models.versions);
   const cli = useCli((s) => s.info);
+  const agyModels = useAgy((s) => s.info?.models);
   const efforts = availableEfforts(cli);
   const fam = familyOf(slot.model);
+  // Antigravity (ADR 0030): one agy model slug, which carries the thinking level.
+  if (provider === 'antigravity') {
+    const models = agyModels ?? [];
+    return (
+      <select aria-label="Model" aria-describedby={hintId} title={MODEL_HINT} value={slot.model} disabled={disabled} onChange={(e) => onChange({ model: e.target.value })} className={SELECT}>
+        <option value={AGY_DEFAULT}>Antigravity’s default</option>
+        {slot.model !== AGY_DEFAULT && !models.some((m) => m.id === slot.model) && <option value={slot.model}>{slot.model}</option>}
+        {models.map((m) => (
+          <option key={m.id} value={m.id}>
+            {m.label}
+          </option>
+        ))}
+      </select>
+    );
+  }
   if (!fam)
     return (
       <span className="text-[12px] text-ink-3 truncate" title={`Model: ${slot.model}`}>
@@ -388,7 +407,7 @@ function AgentSession({ agent, meta, version, onCollapse }: { agent: AgentSummar
   const setMode = useCallback((mode: PermissionMode) => void oide.invoke('agents.setMode', { agentId: agent.id, mode }).catch(fail), [agent.id]);
   const setModel = (slot: ModelSlot) =>
     void oide.invoke('agents.setModel', { agentId: agent.id, model: slot.model, ...(slot.effort ? { effort: slot.effort } : {}) }).then(
-      () => toast(`${modelFamily(slot.model)}${slot.effort ? ` (${slot.effort})` : ''} from the next message.`, 'info'),
+      () => toast(`${agent.provider === 'antigravity' ? slot.model : modelFamily(slot.model)}${slot.effort ? ` (${slot.effort})` : ''} from the next message.`, 'info'),
       fail,
     );
   const doCompact = () => {
@@ -453,7 +472,7 @@ function AgentSession({ agent, meta, version, onCollapse }: { agent: AgentSummar
           onClick={() => setCompactOpen(true)}
           className="!h-7 shrink-0"
         />
-        <ModelPickers slot={{ model: agent.model, ...(agent.effort ? { effort: agent.effort } : {}) }} onChange={setModel} hintId={hintId} />
+        <ModelPickers provider={agent.provider ?? 'claude'} slot={{ model: agent.model, ...(agent.effort ? { effort: agent.effort } : {}) }} onChange={setModel} hintId={hintId} />
         <ModePicker mode={agent.mode} modes={modes} onChange={(m) => m !== agent.mode && setMode(m)} />
         {working && (
           <Button size={28} variant="danger" className="!h-7" onClick={() => void oide.invoke('agents.stop', { agentId: agent.id }).catch(fail)}>
@@ -499,8 +518,13 @@ function AgentSession({ agent, meta, version, onCollapse }: { agent: AgentSummar
 function StartAgent({ meta, version, onCollapse }: { meta: ArtifactMeta; version: number; onCollapse: () => void }) {
   const settings = useSettings((s) => s.settings);
   const projects = useProjects((s) => s.list);
-  const { modes } = useModeChoices(undefined);
-  const [projectDefaults, setProjectDefaults] = useState<{ defaultMode: PermissionMode; presetId: string } | null>(null);
+  const agyFound = useAgy((s) => Boolean(s.info?.found));
+  const [providerPick, setProviderPick] = useState<AgentProvider | null>(null);
+  // Settings › Agents › Agent CLI for new agents, when that CLI was found (ADR 0030).
+  const provider: AgentProvider = providerPick ?? (settings?.spawn.defaultProvider === 'antigravity' && agyFound ? 'antigravity' : 'claude');
+  const agyStart = provider === 'antigravity';
+  const { modes } = useModeChoices(undefined, provider);
+  const [projectDefaults, setProjectDefaults] = useState<{ defaultMode: PermissionMode; presetId: string; projectMode?: PermissionMode } | null>(null);
   const [mode, setModeState] = useState<PermissionMode | null>(null);
   const [slot, setSlot] = useState<ModelSlot | null>(null);
   const [text, setText] = useState('');
@@ -518,7 +542,7 @@ function StartAgent({ meta, version, onCollapse }: { meta: ArtifactMeta; version
     if (!meta.projectId) return;
     let on = true;
     void invokeOr('settings.forProject', { projectId: meta.projectId }, null).then(
-      (d) => on && d && setProjectDefaults({ defaultMode: d.defaultMode, presetId: d.presetId }),
+      (d) => on && d && setProjectDefaults({ defaultMode: d.defaultMode, presetId: d.presetId, ...(d.projectMode ? { projectMode: d.projectMode } : {}) }),
       () => undefined,
     );
     return () => {
@@ -527,9 +551,10 @@ function StartAgent({ meta, version, onCollapse }: { meta: ArtifactMeta; version
   }, [meta.projectId]);
 
   const allowed = (m: PermissionMode) => modes.some((c) => c.mode === m && !c.disabled);
-  const wantedMode = projectDefaults?.defaultMode ?? settings?.claude.defaultMode ?? 'auto';
+  // Claude Code: the project's effective default; Antigravity: the project's own mode, else Settings › Antigravity's.
+  const wantedMode = (agyStart ? (projectDefaults?.projectMode ?? settings?.antigravity.defaultMode) : (projectDefaults?.defaultMode ?? settings?.claude.defaultMode)) ?? 'auto';
   const effectiveMode: PermissionMode = mode ?? (allowed(wantedMode) ? wantedMode : allowed('auto') ? 'auto' : 'default');
-  const effectiveSlot = slot ?? defaultLeadSlot(settings, projectDefaults?.presetId);
+  const effectiveSlot = slot ?? (agyStart ? { model: settings?.antigravity.defaultModel ?? AGY_DEFAULT } : defaultLeadSlot(settings, projectDefaults?.presetId));
 
   // Preselect the first project, never over a pick: this effect can run after the user's change
   // event (it reads `projectId` from the render that showed the picker), so it updates from the
@@ -549,6 +574,7 @@ function StartAgent({ meta, version, onCollapse }: { meta: ArtifactMeta; version
         text: body,
         mode: effectiveMode,
         model: effectiveSlot,
+        ...(agyStart ? { provider: 'antigravity' as const } : {}),
         ...(runUnder ? { projectId: runUnder } : {}),
         ...attachments,
       });
@@ -598,8 +624,27 @@ function StartAgent({ meta, version, onCollapse }: { meta: ArtifactMeta; version
       </div>
       <div className="flex flex-col gap-2 px-3 pb-3 pt-1 shrink-0">
         <div role="group" aria-label="New agent settings" className="flex flex-wrap items-center gap-1.5">
+          {(agyFound || agyStart) && (
+            <select
+              aria-label="Agent CLI"
+              value={provider}
+              disabled={busy !== null}
+              onChange={(e) => {
+                // Model and mode are per CLI: start again from the new CLI's defaults.
+                setProviderPick(e.target.value as AgentProvider);
+                setSlot(null);
+                setModeState(null);
+              }}
+              className={SELECT}
+            >
+              <option value="claude">{AGENT_PROVIDER_LABELS.claude}</option>
+              <option value="antigravity" disabled={!agyFound}>
+                {AGENT_PROVIDER_LABELS.antigravity}
+              </option>
+            </select>
+          )}
           <ModePicker mode={effectiveMode} modes={modes} onChange={setModeState} disabled={busy !== null} />
-          <ModelPickers slot={effectiveSlot} onChange={setSlot} disabled={busy !== null} hintId={hintId} />
+          <ModelPickers provider={provider} slot={effectiveSlot} onChange={setSlot} disabled={busy !== null} hintId={hintId} />
           <span id={hintId} className="sr-only">
             {MODEL_HINT}
           </span>

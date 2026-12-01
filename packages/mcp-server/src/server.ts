@@ -10,7 +10,7 @@ import { AGENT_START_LIMITS, AgentArtifactFileInput, answeredQuestionInput, ASK_
 import { z } from 'zod';
 import { AGENT_SECRET_ENV, LAUNCHER_FILE, LAUNCHER_SOURCE, expandPlaceholders, placeholders } from './launcher.js';
 import { suggestRule, summarizeTool } from './rules.js';
-import type { AgentToolHandlers, McpServerEntry, OideMcpServerOptions, RegisteredAgent, RegisterOptions, StartAgentRequest } from './types.js';
+import type { AcpMcpServer, AgentToolHandlers, McpServerEntry, OideMcpServerOptions, RegisteredAgent, RegisterOptions, StartAgentRequest } from './types.js';
 
 /**
  * oIDE's own MCP server (Streamable HTTP on 127.0.0.1, random port). Each agent gets its own endpoint
@@ -123,7 +123,7 @@ const StartAgentInput = z.object({
   mode: z.enum(['default', 'acceptEdits', 'plan', 'auto']).optional(),
   model: z
     .string()
-    .regex(/^[A-Za-z0-9][A-Za-z0-9._[\]-]{0,99}$/, 'Give a Claude model alias (opus, sonnet, haiku) or a model id')
+    .regex(/^[A-Za-z0-9][A-Za-z0-9._[\]-]{0,99}$/, 'Give a model alias (opus, sonnet, haiku), a model id, or for an Antigravity agent an agy model slug')
     .optional(),
   base: z.enum(['main', 'mine']).optional(),
   card: z.object({ boardId: z.string().min(1).max(128), cardId: z.string().min(1).max(64) }).optional(),
@@ -318,14 +318,14 @@ const TOOLS = {
   agents_start: {
     name: 'agents_start',
     description:
-      "Start a new oIDE agent in this project, when the user asks you to hand work to other agents. oIDE asks the user to allow each start; the call waits for that answer. It is an ordinary oIDE agent (the user's own Claude Code CLI) in its own new git worktree: it waits behind the user's Max running limit, asks the user for permissions, and submits its work for review on the Wall. `goal` is its first message: the whole task, self-contained (it sees nothing of your conversation). Optional: `title`; `mode` (default, acceptEdits, plan or auto; never more permissive than yours; else the project's default); `model` (a Claude model alias or id; else the project's default); `base` (main: from the project's default branch, the default; mine: from your own branch); `card` { boardId, cardId } links it to a kanban card. Agents you started cannot start agents themselves.",
+      "Start a new oIDE agent in this project, when the user asks you to hand work to other agents. oIDE asks the user to allow each start; the call waits for that answer. It is an ordinary oIDE agent (on the same agent CLI as you: the user's own Claude Code CLI or Antigravity CLI) in its own new git worktree: it waits behind the user's Max running limit, asks the user for permissions, and submits its work for review on the Wall. `goal` is its first message: the whole task, self-contained (it sees nothing of your conversation). Optional: `title`; `mode` (default, acceptEdits, plan or auto; never more permissive than yours; else the project's default); `model` (a Claude model alias or id, or for an Antigravity agent an agy model slug such as gemini-3.8-flash-medium; else the project's default, or your own model on Antigravity); `base` (main: from the project's default branch, the default; mine: from your own branch); `card` { boardId, cardId } links it to a kanban card. Agents you started cannot start agents themselves.",
     inputSchema: {
       type: 'object',
       properties: {
         goal: { type: 'string', description: "The new agent's task, self-contained." },
         title: { type: 'string', description: 'A short title for its tile (3 to 8 words). Left out: the agent names the task itself.' },
         mode: { type: 'string', enum: ['default', 'acceptEdits', 'plan', 'auto'] },
-        model: { type: 'string', description: 'A Claude model alias (opus, sonnet, haiku) or model id.' },
+        model: { type: 'string', description: 'A Claude model alias (opus, sonnet, haiku) or model id; Antigravity agents: an agy model slug.' },
         base: { type: 'string', enum: ['main', 'mine'] },
         card: {
           type: 'object',
@@ -390,7 +390,7 @@ export function noFilesYetMessage(meta: ArtifactMeta): string {
   return `An oIDE agent is still retrieving this artifact from ${link}; it has no files yet. Do not build from it: wait, or tell the user it is still being retrieved.`;
 }
 
-interface AgentEntry extends RegisteredAgent {
+interface AgentEntry extends Omit<RegisteredAgent, 'acpServers'> {
   handlers: AgentToolHandlers;
   projectId?: string;
 }
@@ -540,7 +540,7 @@ export class OideMcpServer {
     await writeFile(mcpConfigPath, `${JSON.stringify({ mcpServers: servers }, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
     const entry: AgentEntry = { agentId, url, secret, mcpConfigPath, env, handlers, ...(options.projectId ? { projectId: options.projectId } : {}) };
     this.agents.set(agentId, entry);
-    return { agentId, url, secret, mcpConfigPath, env };
+    return { agentId, url, secret, mcpConfigPath, env, acpServers: acpServers(servers, env) };
   }
 
   async unregisterAgent(agentId: string): Promise<void> {
@@ -1001,6 +1001,19 @@ export class OideMcpServer {
   }
 
   /**
+   * A permission request of an ACP agent (Antigravity's `session/request_permission`, ADR 0030): the
+   * same prompt, pending list, exact-id `answer`, per-agent cap and deny-on-quit as the Claude Code
+   * CLI's `permission_prompt`. `signal` aborts it (the turn was cancelled). An edited input from the UI
+   * cannot be passed back over ACP, so only allow or deny is returned.
+   */
+  async requestPermission(agentId: string, toolName: string, input: unknown, toolUseId?: string, signal?: AbortSignal): Promise<{ behavior: 'allow' } | { behavior: 'deny'; message: string }> {
+    const agent = this.agents.get(agentId);
+    if (!agent) return { behavior: 'deny', message: 'This agent is not registered with oIDE' };
+    const r = await this.ask(agent, toolName, input, toolUseId, signal);
+    return r.behavior === 'allow' ? { behavior: 'allow' } : { behavior: 'deny', message: r.message };
+  }
+
+  /**
    * Show the user a permission prompt for this agent and wait for the answer (the CLI's prompts
    * through permission_prompt, and oIDE's own for `agents_start`). Settled by `answer`, the timeout,
    * `unregisterAgent` or `close`.
@@ -1039,6 +1052,30 @@ export class OideMcpServer {
       }
     });
   }
+}
+
+/**
+ * The agent's servers in ACP `session/new` form (ADR 0030). The ACP agent receives them over stdin,
+ * so the `` placeholders (its own secret, header values, custom server secrets) are filled in
+ * here from the env the Claude Code CLI would have expanded them from. `oide` comes first.
+ */
+export function acpServers(servers: Record<string, McpServerEntry>, env: Record<string, string>): AcpMcpServer[] {
+  const fill = (s: string) => expandPlaceholders(s, env);
+  const pairs = (r: Record<string, string> | undefined) => Object.entries(r ?? {}).map(([name, value]) => ({ name, value: fill(value) }));
+  const order = Object.keys(servers).sort((a, b) => (a === 'oide' ? -1 : b === 'oide' ? 1 : 0));
+  const out: AcpMcpServer[] = [];
+  for (const name of order) {
+    const s = servers[name]!;
+    // agy names tools `mcp_<server>_<tool>`: a server called `oide_x` would give tools that look like oIDE's own
+    // (`mcp_oide_x_read` = oIDE's `x_read`), which oIDE answers without a prompt. Such names are left out.
+    // `-` too, in case agy maps it to `_` in tool names (not recorded).
+    if (name !== 'oide' && /^oide[_-]/i.test(name)) continue;
+    if ('command' in s) out.push({ name, command: s.command, args: (s.args ?? []).map(fill), env: pairs(s.env) });
+    // agy speaks Streamable HTTP only (its docs: the legacy HTTP+SSE transport is not supported).
+    else if (s.type === 'sse') continue;
+    else out.push({ type: 'http', name, url: s.url, headers: pairs(s.headers) });
+  }
+  return out;
 }
 
 const callKey = (agentId: string, id: string | number) => `${agentId}\u0000${typeof id}:${id}`;

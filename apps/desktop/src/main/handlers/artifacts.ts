@@ -132,8 +132,8 @@ export function registerArtifactHandlers(router: IpcRouter, s: Services, ctx: Ma
   });
   router.register('artifacts.cancelRetrieval', ({ id }) => wrap(s.retrieval.cancel(id)));
   // The artifact agent: edits this artifact only, in an empty folder of its own (services/artifact-agent.ts).
-  router.register('artifacts.startAgent', ({ id, projectId, text, attachments, mode, model }) =>
-    s.artifactAgents.start({ id, text, ...(projectId ? { projectId } : {}), ...(attachments?.length ? { attachments } : {}), ...(mode ? { mode } : {}), ...(model ? { model } : {}) }),
+  router.register('artifacts.startAgent', ({ id, projectId, text, attachments, mode, model, provider }) =>
+    s.artifactAgents.start({ id, text, ...(projectId ? { projectId } : {}), ...(attachments?.length ? { attachments } : {}), ...(mode ? { mode } : {}), ...(model ? { model } : {}), ...(provider ? { provider } : {}) }),
   );
   router.register('artifacts.repoState', ({ id }) => s.artifactAgents.repoState(id));
   router.register('artifacts.commit', ({ id, agentId, message }) => s.artifactAgents.commit({ id, ...(agentId ? { agentId } : {}), ...(message ? { message } : {}) }));

@@ -2,8 +2,9 @@ import { execFile } from 'node:child_process';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, extname, isAbsolute, posix, resolve, win32 } from 'node:path';
-import { TESTED_CLI_RANGE, type CliInfo } from '@oide/protocol';
+import { TESTED_AGY_RANGE, TESTED_CLI_RANGE, type CliInfo, type CliModel } from '@oide/protocol';
 import { allowListEnv, cliCommand, findOnPath, nodeBinary } from './args.js';
+import { AGY_ENV_ALLOW_LIST } from './acp/launch.js';
 
 export { findOnPath } from './args.js';
 
@@ -122,7 +123,9 @@ export function parseHelpFeatures(help: string): Record<string, boolean> {
   return features;
 }
 
-function run(file: string, args: string[], timeoutMs: number): Promise<{ stdout: string; stderr: string; code: number | null }> {
+function run(file: string, args: string[], timeoutMs: number, extraEnvKeys: readonly string[] = []): Promise<{ stdout: string; stderr: string; code: number | null }> {
+  const env = allowListEnv(process.env);
+  for (const k of extraEnvKeys) if (process.env[k] !== undefined) env[k] = process.env[k]!;
   const target = resolveSpawn(file, args);
   return new Promise((resolve) => {
     execFile(
@@ -131,7 +134,7 @@ function run(file: string, args: string[], timeoutMs: number): Promise<{ stdout:
       {
         timeout: timeoutMs,
         windowsHide: true,
-        env: allowListEnv(process.env),
+        env,
         maxBuffer: 4 * 1024 * 1024,
         ...(target.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
       },
@@ -202,4 +205,67 @@ export async function detectCli(pathOverride?: string, opts: DetectOptions = {})
     signedIn: 'unknown',
     features: help.code === 0 ? parseHelpFeatures(help.stdout) : {},
   };
+}
+
+// ---------------------------------------------------------------- Antigravity (ADR 0030)
+
+/**
+ * Where Google's installers put `agy`, tried after PATH (the Windows installer does not add its
+ * folder to PATH: verified with agy 1.5.20 at `%LOCALAPPDATA%\agy\bin\agy.exe`). macOS and Linux:
+ * `~/.local/bin/agy` (agy docs: install), then Homebrew and `/usr/local/bin`.
+ */
+export function knownAgyPaths(env: Record<string, string | undefined> = process.env, platform: NodeJS.Platform = process.platform): string[] {
+  if (platform === 'win32') {
+    const local = env.LOCALAPPDATA || win32.join(env.USERPROFILE || homedir(), 'AppData', 'Local');
+    return win32.isAbsolute(local) ? [win32.join(local, 'agy', 'bin', 'agy.exe')] : [];
+  }
+  const home = env.HOME || homedir();
+  return [...(posix.isAbsolute(home) ? [posix.join(home, '.local', 'bin', 'agy')] : []), '/opt/homebrew/bin/agy', '/usr/local/bin/agy'];
+}
+
+export function inTestedAgyRange(version: string): boolean {
+  return compareVersions(version, TESTED_AGY_RANGE.min) >= 0 && compareVersions(version, TESTED_AGY_RANGE.max) <= 0;
+}
+
+/**
+ * `agy models` output: a "Fetching available models..." line, then one `slug<TAB>label` line per
+ * model (recorded on agy 1.5.20). Lines of any other shape are skipped.
+ */
+export function parseAgyModels(stdout: string): CliModel[] {
+  const out: CliModel[] = [];
+  for (const line of stdout.split(/\r?\n/)) {
+    const m = /^([A-Za-z0-9][A-Za-z0-9._:-]{0,199})\t(.{1,200})$/.exec(line.trimEnd());
+    if (m && !out.some((x) => x.id === m[1])) out.push({ id: m[1]!, label: m[2]!.trim() });
+  }
+  return out;
+}
+
+export interface DetectAgyOptions extends DetectOptions {
+  /** Also run `agy models` (it asks Google for the account's models; skipped in tests that only need the binary). Default true. */
+  models?: boolean;
+}
+
+/**
+ * Find the user's `agy` (Settings path, else PATH, else the installer's folder) and read its version
+ * and models. No model call and no credentials touched: `agy models` uses agy's own sign-in.
+ */
+export async function detectAntigravity(pathOverride?: string, opts: DetectAgyOptions = {}): Promise<CliInfo> {
+  const timeoutMs = opts.timeoutMs ?? 15_000;
+  const none: CliInfo = { provider: 'antigravity', found: false, inTestedRange: false, signedIn: 'unknown', features: {} };
+  let path = pathOverride;
+  if (path && !isAbsolute(path) && !extname(path)) path = findOnPath(path, opts.env) ?? path;
+  if (!path) path = findOnPath('agy', opts.env) ?? firstExecutable(opts.knownPaths ?? knownAgyPaths(opts.env));
+  if (!path || (isAbsolute(path) && !existsSync(path))) return none;
+  const cmd = cliCommand(path);
+  const ver = await run(cmd.command, [...cmd.args, '--version'], timeoutMs);
+  const version = /(\d+\.\d+\.\d+)/.exec(ver.stdout)?.[1];
+  if (ver.code !== 0 || !version) return { ...none, path };
+  let models: CliModel[] | undefined;
+  if (opts.models !== false) {
+    // With the same sign-in variables agents get (an API key or ADC user has no keyring sign-in).
+    const list = await run(cmd.command, [...cmd.args, 'models'], Math.max(timeoutMs, 30_000), AGY_ENV_ALLOW_LIST);
+    const parsed = list.code === 0 ? parseAgyModels(list.stdout) : [];
+    if (parsed.length) models = parsed;
+  }
+  return { ...none, found: true, path, version, inTestedRange: inTestedAgyRange(version), ...(models ? { models } : {}) };
 }

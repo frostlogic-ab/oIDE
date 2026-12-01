@@ -56,7 +56,8 @@ export type TranscriptRow =
 
 export type TranscriptRowKind = TranscriptRow['kind'];
 
-export const SUBAGENT_TOOLS: ReadonlySet<string> = new Set(['Task', 'Agent']);
+/** Claude Code's Agent/Task and Antigravity's invoke_subagent {Prompt, Role, TypeName} (ADR 0030). */
+export const SUBAGENT_TOOLS: ReadonlySet<string> = new Set(['Task', 'Agent', 'invoke_subagent']);
 
 /** Events of the lead (no parent) or of one subagent (tagged with its tool_use id). */
 export function eventsFor(events: readonly AgentEvent[], parentToolUseId?: string): AgentEvent[] {
@@ -86,7 +87,7 @@ const str = (input: unknown, ...keys: string[]): string | undefined => {
   return undefined;
 };
 
-export const toolPath = (input: unknown): string | undefined => str(input, 'file_path', 'notebook_path', 'path');
+export const toolPath = (input: unknown): string | undefined => str(input, 'file_path', 'notebook_path', 'path', 'Path');
 
 export function clip(s: string, n = 120): string {
   const one = s.replace(/\s+/g, ' ').trim();
@@ -126,12 +127,30 @@ export function toolLabel(name: string, input: unknown): string {
     case 'Agent':
       return clip(`Delegate ${str(input, 'description', 'subagent_type') ?? 'a task'}`);
     case 'mcp__oide__submit_for_review':
+    case 'mcp_oide_submit_for_review':
       return 'Submit for review';
     case 'mcp__oide__set_title':
+    case 'mcp_oide_set_title':
       return clip(`Set title: ${str(input, 'title') ?? ''}`);
+    // Antigravity's own tools (agy 1.5.20, ADR 0030).
+    case 'run_command':
+      return clip(`Run ${str(input, 'CommandLine', 'toolSummary') ?? ''}`);
+    case 'read_file':
+      return `Read ${path ?? 'file'}`;
+    case 'edit_file':
+      return `Edit ${path ?? 'file'}`;
+    case 'write_file':
+      return `Write ${path ?? 'file'}`;
+    case 'update_steps':
+      return 'Update plan';
+    case 'invoke_subagent':
+      return clip(`Delegate ${str(input, 'Role', 'TypeName') ?? 'a task'}`);
     default: {
       const m = /^mcp__(.+?)__(.+)$/.exec(name);
-      return m ? clip(`${m[1]}: ${m[2]!.replace(/_/g, ' ')}`) : clip(name);
+      if (m) return clip(`${m[1]}: ${m[2]!.replace(/_/g, ' ')}`);
+      // agy names MCP tools mcp_<server>_<tool>; its own tools carry a short `toolSummary`.
+      if (name.startsWith('mcp_')) return clip(`MCP: ${name.slice(4).replace(/_/g, ' ')}`);
+      return clip(str(input, 'toolSummary') ?? name);
     }
   }
 }
@@ -186,6 +205,9 @@ export function toolDiff(name: string, input: unknown): DiffLine[] | null {
 
 function computeToolDiff(name: string, i: Record<string, unknown>): DiffLine[] | null {
   if (name === 'Write' && typeof i.content === 'string') return splitLines(i.content).map((s) => ({ t: '+', s }));
+  // Antigravity: write_file {Path, Content}, edit_file {Path, Target, Replacement} (agy 1.5.20).
+  if (name === 'write_file' && typeof i.Content === 'string') return splitLines(i.Content).map((s) => ({ t: '+', s }));
+  if (name === 'edit_file' && typeof i.Replacement === 'string') return lineDiff(typeof i.Target === 'string' ? i.Target : '', i.Replacement);
   if (name === 'Edit' && typeof i.new_string === 'string') return lineDiff(typeof i.old_string === 'string' ? i.old_string : '', i.new_string);
   if (name === 'MultiEdit' && Array.isArray(i.edits)) {
     return i.edits.flatMap((e: unknown) => {
@@ -220,11 +242,16 @@ export function toolMeta(line: ToolLine): { text: string; tone: 'dim' | 'ok' | '
   const diff = toolDiff(first.name, first.input);
   if (diff) return { text: '', tone: 'diff', ...diffCounts(diff) };
   if (!first.result) return { text: 'running…', tone: 'running' };
-  if (first.name === 'Read' || first.name === 'TodoWrite') return { text: '', tone: 'dim' };
+  if (first.name === 'Read' || first.name === 'TodoWrite' || first.name === 'read_file' || first.name === 'update_steps') return { text: '', tone: 'dim' };
+  if (first.name === 'run_command') {
+    // agy's output starts "Created At: …", "Completed At: …", "Command exited with code N." (agy 1.5.20).
+    const code = /^Command exited with code (-?\d+)\./m.exec(first.result.content)?.[1];
+    if (code !== undefined) return { text: `exit ${code}`, tone: code === '0' ? 'dim' : 'bad' };
+  }
   return { text: firstLine(first.result.content), tone: 'dim' };
 }
 
-/** Title of a tool line; merged Reads read "Read 4 files". */
+/** Title of a tool line; merged Reads (Claude Code's Read, agy's read_file) read "Read 4 files". */
 export function toolLineLabel(line: ToolLine): string {
   if (line.calls.length > 1) return `Read ${line.calls.length} files`;
   const c = line.calls[0]!;
@@ -295,9 +322,9 @@ export function buildRows(events: readonly AgentEvent[]): TranscriptRow[] {
           seq: e.seq,
           v: e.seq,
           toolUseId: e.toolUseId,
-          description: str(e.input, 'description') ?? 'Subagent',
-          prompt: str(e.input, 'prompt') ?? '',
-          subagentType: str(e.input, 'subagent_type'),
+          description: str(e.input, 'description', 'Role') ?? 'Subagent',
+          prompt: str(e.input, 'prompt', 'Prompt') ?? '',
+          subagentType: str(e.input, 'subagent_type', 'TypeName'),
         };
         subRows.set(e.toolUseId, row);
         push(row);
@@ -310,7 +337,7 @@ export function buildRows(events: readonly AgentEvent[]): TranscriptRow[] {
       }
       const current: Extract<TranscriptRow, { kind: 'tools' }> = open;
       const last = current.lines[current.lines.length - 1];
-      if (e.name === 'Read' && last && last.calls[0]!.name === 'Read') last.calls.push(call);
+      if ((e.name === 'Read' || e.name === 'read_file') && last && last.calls[0]!.name === e.name) last.calls.push(call);
       else current.lines.push({ key: `t:${e.toolUseId}`, calls: [call] });
       current.v = e.seq;
       calls.set(e.toolUseId, { call, row: current });

@@ -68,11 +68,20 @@ describe('commands', () => {
           extensions: 0,
           auto_title: false,
           other_account: false,
+          provider: 'claude',
         },
       },
       { name: 'attachments_sent', props: { where: 'spawn', images: 1, files: 0 } },
     ]);
     expect(JSON.stringify(events)).not.toMatch(/ACME|acme|secret|shot/);
+  });
+
+  it('agent_spawned reports an Antigravity agent as the gemini family and provider, never the agy slug', () => {
+    const { o, events } = make();
+    const spec = AgentSpec.parse({ provider: 'antigravity', projectId: 'p1', title: 't', goal: 'g', strategy: { kind: 'single', lead: { model: 'gemini-3.8-flash-low' } } });
+    o.command('agents.spawn', spec, []);
+    expect(events[0]).toMatchObject({ name: 'agent_spawned', props: { model: 'gemini', provider: 'antigravity', effort: 'default' } });
+    expect(JSON.stringify(events)).not.toMatch(/flash-low/);
   });
 
   it('agent_titled: how long after the start the agent named its task, never the title', () => {

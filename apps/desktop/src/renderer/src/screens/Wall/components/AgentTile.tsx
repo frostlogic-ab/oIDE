@@ -1,4 +1,4 @@
-import { memo, useId, type KeyboardEvent, type MouseEvent } from 'react';
+import { memo, useId, useRef, type KeyboardEvent, type MouseEvent, type PointerEvent } from 'react';
 import type { AgentSummary } from '@oide/protocol';
 import { Badge, Card, ContextRingButton, Icon, ModelLetterChip, StatusLabel, agentStatusMeta, cn, contextFraction, contextTooltip } from '@oide/ui';
 import { useAgent } from '../../../stores/agents';
@@ -37,7 +37,9 @@ function TileView({ agent, projectName, focused, highlighted }: TileViewProps) {
   const now = useNow();
   const warnAt = useSetting((s) => s.agents.contextWarnAt, 0.65);
   const suggestAt = useSetting((s) => s.agents.contextSuggestCompactAt, 0.85);
-  const defaultMode = useSetting((s) => s.claude.defaultMode, 'auto');
+  // The mode badge hides the CLI's own default mode; an Antigravity agent compares with Antigravity's (ADR 0030).
+  const agy = agent.provider === 'antigravity';
+  const defaultMode = useSetting((s) => (agy ? s.antigravity.defaultMode : s.claude.defaultMode), 'auto');
   const meta = agentStatusMeta(agent.status);
   const needsTone = meta.tone === 'needs';
   const used = contextFraction(agent.contextUsed, agent.contextWindow);
@@ -45,8 +47,22 @@ function TileView({ agent, projectName, focused, highlighted }: TileViewProps) {
   const statusLabel = tileStatusLabel(agent, meta.label);
 
   const open = () => navigate('focus', { agentId: agent.id });
+  // A press on a button can end elsewhere: focusing the tile adds the Y / D key hints to its prompt buttons,
+  // which moves Deny under the pointer, and the click then lands on the tile. A click that began on a control
+  // is never an "open" click.
+  const pressedControl = useRef(false);
+  const onPointerDown = (e: PointerEvent<HTMLElement>) => {
+    pressedControl.current = Boolean((e.target as HTMLElement).closest(INTERACTIVE));
+  };
+  // Pressing a button of an unfocused tile does not focus the tile first, so the buttons keep their place
+  // until the click lands (the key hints appear once the tile is focused some other way).
+  const onMouseDown = (e: MouseEvent<HTMLElement>) => {
+    if (!focused && (e.target as HTMLElement).closest('button')) e.preventDefault();
+  };
   const onClick = (e: MouseEvent<HTMLElement>) => {
-    if ((e.target as HTMLElement).closest(INTERACTIVE)) return;
+    const fromControl = pressedControl.current;
+    pressedControl.current = false;
+    if (fromControl || (e.target as HTMLElement).closest(INTERACTIVE)) return;
     open();
   };
   const onKeyDown = (e: KeyboardEvent<HTMLElement>) => {
@@ -66,6 +82,8 @@ function TileView({ agent, projectName, focused, highlighted }: TileViewProps) {
       data-agent-id={agent.id}
       data-status={agent.status}
       data-focused={focused || undefined}
+      onPointerDown={onPointerDown}
+      onMouseDown={onMouseDown}
       onClick={onClick}
       onKeyDown={onKeyDown}
       onFocus={() => useWall.getState().setFocused(agent.id)}
@@ -103,8 +121,13 @@ function TileView({ agent, projectName, focused, highlighted }: TileViewProps) {
       <h2 id={titleId} className="m-0 mx-3 mt-1 mb-2 min-w-0 text-[14px] font-semibold leading-[1.35] break-words">
         {agent.title}
       </h2>
-      {(badge || agent.mergeConflict || agent.prFix) && (
+      {(badge || agy || agent.mergeConflict || agent.prFix) && (
         <div className="flex flex-wrap items-center gap-1.5 mx-3 -mt-1 mb-2">
+          {agy && (
+            <Badge tone="neutral" title="Runs on your Antigravity CLI (agy)">
+              Antigravity
+            </Badge>
+          )}
           {badge && (
             <Badge tone={badge.warn ? 'bad' : 'neutral'} icon={badge.warn ? 'warning' : undefined} title={badge.title}>
               {badge.label}

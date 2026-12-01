@@ -8,3 +8,8 @@ export * from './reducer.js';
 export * from './context-window.js';
 export * from './ports.js';
 export * from './supervisor.js';
+export * from './acp/jsonrpc.js';
+export * from './acp/schemas.js';
+export * from './acp/translate.js';
+export * from './acp/launch.js';
+export * from './acp/driver.js';

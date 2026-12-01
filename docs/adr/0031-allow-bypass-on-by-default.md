@@ -1,4 +1,4 @@
-# ADR 0030: Allow Bypass is on by default
+# ADR 0031: Allow Bypass is on by default
 
 - Status: accepted
 - Date: 2026-12-01
@@ -14,6 +14,8 @@ Bypass card showed up in Spawn or in the Focus mode menu, and agents were launch
 
 ## Decision
 - `claude.allowBypass` defaults to `true` in the settings schema (`packages/protocol/src/settings.ts`).
+- Antigravity's own Allow Bypass (`antigravity.allowBypass`, [ADR 0030](0030-agent-cli-providers-and-antigravity-over-acp.md))
+  stays off by default; this decision covers Claude Code agents only.
 - Nothing else changes: the default permission mode stays Auto, Bypass is still only picked on
   purpose, still refused in the project folder (Spawn, supervisor, `buildLaunch`, WorktreeProvider),
   and turning the setting off still refuses Bypass everywhere and moves a Bypass default back to Auto.

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { Settings, type AccountUsage, type OideBridge } from '@oide/protocol';
+import { Settings, type AccountUsage, type CliInfo, type OideBridge } from '@oide/protocol';
 import { installFallbackBridge } from '../../lib/bridge';
 import { agents, projects, settings as fxSettings } from '../../lib/mock/fixtures';
 import { useAccounts } from '../../stores/accounts';
@@ -10,6 +10,7 @@ import { countAgents, useAgents } from '../../stores/agents';
 import { useCli } from '../../stores/cli';
 import { useProjects } from '../../stores/projects';
 import { useRouter } from '../../stores/router';
+import { useAgy } from '../../stores/agy';
 import { StatusBar } from './StatusBar';
 
 const invoke = vi.fn(async (command: string, input: unknown): Promise<unknown> => {
@@ -225,5 +226,44 @@ describe('StatusBar notifications (Do not disturb)', () => {
       vi.advanceTimersByTime(61_000);
     });
     expect(screen.getByRole('button', { name: 'Notifications' }).getAttribute('title')).toBe('Notifications');
+  });
+});
+
+describe('StatusBar: Antigravity (ADR 0030)', () => {
+  const agyInfo = (over: Partial<CliInfo> = {}): CliInfo => ({ provider: 'antigravity', found: true, version: '1.5.20', inTestedRange: true, signedIn: 'yes', features: {}, ...over });
+  afterEach(() => useAgy.setState({ info: null, detected: false }));
+
+  it('shows agy connected, with its plan in the tooltip', () => {
+    useAgy.setState({ info: agyInfo({ planName: 'Antigravity Starter Quota' }), detected: true });
+    render(<StatusBar />);
+    const chip = screen.getByRole('button', { name: 'Antigravity CLI connected' });
+    expect(chip.getAttribute('title')).toBe('agy 1.5.20 · Antigravity Starter Quota');
+  });
+
+  it('shows a used-up quota and when it resets, from main or from a rate-limited Antigravity agent', () => {
+    const until = Date.now() + 165 * 3_600_000;
+    useAgy.setState({ info: agyInfo({ rateLimitedUntil: until }), detected: true });
+    const { unmount } = render(<StatusBar />);
+    expect(screen.getByRole('button', { name: /^Antigravity quota used up · resets in 6 d/ })).toBeTruthy();
+    unmount();
+    // An Antigravity agent waiting on the quota is not Claude Code's plan limit: the generic notice stays off.
+    useCli.setState({ usage: { sessions: 1, worktrees: 1, subagentsActive: 0, projectsOpen: 1, tokensToday: 0 } });
+    const a = Object.values(useAgents.getState().byId)[0]!;
+    useAgents.setState({ byId: { ...useAgents.getState().byId, [a.id]: { ...a, provider: 'antigravity', status: 'rate-limited', rateLimitResetAt: Date.now() + 2 * 3_600_000 } } });
+    render(<StatusBar />);
+    expect(screen.queryByRole('button', { name: /^Rate limited/ })).toBeNull();
+  });
+
+  it('follows main only: a quota that reset, or that a turn cleared, shows connected again', () => {
+    useAgy.setState({ info: agyInfo({ rateLimitedUntil: Date.now() - 1000 }), detected: true });
+    const { unmount } = render(<StatusBar />);
+    expect(screen.getByRole('button', { name: 'Antigravity CLI connected' })).toBeTruthy();
+    unmount();
+    // An agent still marked rate-limited does not keep the chip amber once main cleared the quota.
+    const a = Object.values(useAgents.getState().byId)[0]!;
+    useAgents.setState({ byId: { ...useAgents.getState().byId, [a.id]: { ...a, provider: 'antigravity', status: 'rate-limited', rateLimitResetAt: Date.now() + 3_600_000 } } });
+    useAgy.setState({ info: agyInfo(), detected: true });
+    render(<StatusBar />);
+    expect(screen.getByRole('button', { name: 'Antigravity CLI connected' })).toBeTruthy();
   });
 });
