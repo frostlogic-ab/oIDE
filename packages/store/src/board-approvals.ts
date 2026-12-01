@@ -4,7 +4,7 @@ import { cardApprovalContent, resolveRoles, type BoardCard, type BoardCardMove, 
 import type { KvRepo } from './repos/misc.js';
 
 /**
- * A person's approval of a kanban card (ADR 0036). Kept in oIDE's own database (`ui_state`), never in
+ * A person's approval of a kanban card (ADR 0037). Kept in oIDE's own database (`ui_state`), never in
  * `board.json`: a board is a file an agent can edit in its branch and a teammate's copy arrives by
  * `git pull`, so nothing in the file may count as approval (SEC-26).
  *

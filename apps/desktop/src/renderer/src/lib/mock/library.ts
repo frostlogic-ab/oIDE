@@ -643,7 +643,7 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
   const authorized = new Set<string>(['custom-team-wiki']);
 
   const changedExt = () => ctx.emit('extensions.changed', installed);
-  /** Card approvals by board id (main keeps them in its database, ADR 0036). */
+  /** Card approvals by board id (main keeps them in its database, ADR 0037). */
   const boardApprovals = new Map<string, Record<string, { columnId: string; content: string; at: number }>>();
   const getArt = (id: string) => artifacts.get(id) ?? fail('not_found', `No artifact ${id}`);
 
@@ -862,7 +862,7 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
       a.snapshots[next] = a.content;
       a.versions = [ArtifactVersion.parse({ version: next, ts: Date.now(), author: 'user', note: 'Edited the board' }), ...a.versions];
       a.meta = { ...a.meta, version: next, updatedAt: Date.now() };
-      // Like main (ADR 0036): approvals of cards that left the queue go; cards the user put there are approved.
+      // Like main (ADR 0037): approvals of cards that left the queue go; cards the user put there are approved.
       const queue = resolveRoles(out!.board).queue;
       const recs = boardApprovals.get(id) ?? {};
       for (const [cardId, r] of Object.entries(recs)) {

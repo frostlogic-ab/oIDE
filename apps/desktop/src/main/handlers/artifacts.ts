@@ -59,7 +59,7 @@ export function registerArtifactHandlers(router: IpcRouter, s: Services, ctx: Ma
   });
   // Boards (ADR 0022): the user's changes are the same operations agents send through board_update,
   // applied by the store under the artifact's lock (all or nothing, one version per call).
-  // A card the user moves or adds into the queue column here is approved by the user (ADR 0036): the
+  // A card the user moves or adds into the queue column here is approved by the user (ADR 0037): the
   // approval is kept in oIDE's database, never in board.json, and only this path (and boardApprove)
   // writes one. The same move from an agent (board_update) approves nothing.
   router.register('artifacts.boardApply', async ({ id, ops }) => {

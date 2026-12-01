@@ -6,7 +6,7 @@ import { mcpArtifacts } from '../../apps/desktop/src/main/services/core.js';
 import { cleanup, makeRepo, startHarness, type Harness } from '../integration/harness.js';
 
 /**
- * A person's approval of a kanban card (ADR 0036, SEC-26): only the user's own path in main writes
+ * A person's approval of a kanban card (ADR 0037, SEC-26): only the user's own path in main writes
  * one, it lives in oIDE's database (never board.json), it ends when the card leaves the queue, and it
  * no longer holds once the card's title, body or blockers change. Every forgery path an agent, a
  * file or a pull has is tried here through the real IPC router and the agents' MCP backend.
@@ -39,7 +39,7 @@ async function setup(location: 'app-data' | 'repo' = 'app-data') {
 
 const toQueue = (cardId: string) => [{ op: 'move_card' as const, cardId, column: 'Approved' }];
 
-describe('board approvals cannot be forged (ADR 0036)', () => {
+describe('board approvals cannot be forged (ADR 0037)', () => {
   it("moving a card into the queue in the UI records an approval; the same move through board_update does not", async () => {
     const t = await setup();
     await t.agent.updateBoard!(t.ctx, t.board.id, toQueue(t.cardId));

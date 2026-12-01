@@ -1016,7 +1016,7 @@ export class OideMcpServer {
     }
     const r = BoardUpdateInput.safeParse(args);
     if (!r.success) return text(`Invalid input: ${r.error.message}`, true);
-    // Only the user sets column roles (ADR 0036); main refuses it too.
+    // Only the user sets column roles (ADR 0037); main refuses it too.
     if (r.data.ops.some((o) => o.op === 'set_roles')) return text('Only the user sets column roles (Board settings > Columns). Leave set_roles out and send the other operations again.', true);
     const out = await backend.updateBoard!(ctx, r.data.id, r.data.ops);
     this.logUse(agent, r.data.id, 'write');

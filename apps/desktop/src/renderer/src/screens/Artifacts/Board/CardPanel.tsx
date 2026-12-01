@@ -20,7 +20,7 @@ export interface CardPanelProps {
   board: KanbanBoard;
   card: BoardCard;
   agents: Record<string, AgentSummary | undefined>;
-  /** The person's approval of this card (ADR 0036): null when none, undefined while loading. */
+  /** The person's approval of this card (ADR 0037): null when none, undefined while loading. */
   approval?: CardApproval | null;
   /** The Approve button (main records it; refused unless the card is in the queue). */
   onApprove?: (cardId: string) => Promise<boolean>;
@@ -193,7 +193,7 @@ export function CardPanel({ meta, board, card, agents, approval, onApprove, onOp
 const approvedDate = (ts: number) => new Date(ts).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
 /**
- * A card in the queue column: whether a person approved it (ADR 0036). Approvals live in oIDE's
+ * A card in the queue column: whether a person approved it (ADR 0037). Approvals live in oIDE's
  * database, never in the board file; an edit of the title, body or blockers after it needs a new one.
  */
 function ApprovalRow({ card, approval, onApprove, announce }: { card: BoardCard; approval: CardApproval | null; onApprove?: (cardId: string) => Promise<boolean>; announce: (m: string) => void }) {

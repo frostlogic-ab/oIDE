@@ -97,7 +97,7 @@ export interface ArtifactStoreOptions {
   /** Called after any change (main forwards it as the `artifacts.changed` event). */
   onChange?: (id?: string, info?: ArtifactChange) => void;
   /**
-   * A person's approvals of board cards (ADR 0036). Every board commit, whatever its path, drops the
+   * A person's approvals of board cards (ADR 0037). Every board commit, whatever its path, drops the
    * approvals that no longer hold; only `updateBoard` with `approveEntered` (the user's own batch) adds any.
    */
   approvals?: BoardApprovals;
@@ -1335,7 +1335,7 @@ export class ArtifactStore {
       const note = describeBoardOps(before, after.board, ops, after.results);
       const meta = await this.commit(cur, plan, { entry, author: ctx.author, ...(note ? { note } : {}) });
       if (ctx.author.startsWith('agent:')) this.recordUse(id, ctx.author.slice('agent:'.length), 'write');
-      // ADR 0036: a card that left the queue during this batch loses its approval even if it came back;
+      // ADR 0037: a card that left the queue during this batch loses its approval even if it came back;
       // only the user's own batch (main's artifacts.boardApply) approves the cards it put into the queue.
       let approved: string[] = [];
       if (this.approvals) {
@@ -1372,7 +1372,7 @@ export class ArtifactStore {
     return record;
   }
 
-  /** Whether a card holds a person's approval (ADR 0036): `approved`, `changed` since, or `none`. */
+  /** Whether a card holds a person's approval (ADR 0037): `approved`, `changed` since, or `none`. */
   async boardApprovalOf(id: string, cardId: string): Promise<BoardApprovalState> {
     if (!this.approvals) return 'none';
     const { board } = await this.readBoard(id);

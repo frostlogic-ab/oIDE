@@ -483,7 +483,7 @@ describe('board tools (ADR 0022)', () => {
     expect(uses.map((u) => u.op)).toEqual(['write', 'read', 'read']);
   });
 
-  it('board_update sets blockers, board_read shows them with the roles, and set_roles is refused (ADR 0036)', async () => {
+  it('board_update sets blockers, board_read shows them with the roles, and set_roles is refused (ADR 0037)', async () => {
     const { applyBoardOps, defaultBoard } = await import('@oide/protocol');
     let board = defaultBoard();
     const meta: ArtifactMeta = { id: 'art-b', slug: 'backlog', title: 'Backlog', kind: 'board', location: 'app-data', version: 1, entry: 'board.json', createdAt: 1, updatedAt: 1 };

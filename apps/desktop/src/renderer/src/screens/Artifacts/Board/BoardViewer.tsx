@@ -75,7 +75,7 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
   const announce = useCallback((m: string) => setMessage(m), []);
 
   /**
-   * A person's approvals of the cards in the queue column (ADR 0036): kept by main in its database,
+   * A person's approvals of the cards in the queue column (ADR 0037): kept by main in its database,
    * never in board.json. Null until loaded (no "Not approved" chips flash meanwhile).
    */
   const [approvals, setApprovals] = useState<Record<string, CardApproval> | null>(null);

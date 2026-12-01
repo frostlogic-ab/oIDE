@@ -825,7 +825,7 @@ export function isBlocked(b: KanbanBoard, card: BoardCard): boolean {
 }
 
 /**
- * What a person's approval of a card covers (ADR 0036): its title, body and blockers. Main keeps a
+ * What a person's approval of a card covers (ADR 0037): its title, body and blockers. Main keeps a
  * hash of this beside the approval; when an agent or a pull changes any of it, the approval no longer
  * holds ("Changed since you approved it").
  */

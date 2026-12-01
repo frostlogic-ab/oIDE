@@ -31,7 +31,7 @@ async function withCard(t: ReturnType<typeof setup>, location: 'app-data' | 'rep
 
 const toQueue = (cardId: string) => [{ op: 'move_card' as const, cardId, column: 'Approved' }];
 
-describe('board approvals (ADR 0036)', () => {
+describe('board approvals (ADR 0037)', () => {
   it("the user's move into the queue records an approval; the same move by an agent does not", async () => {
     const t = setup();
     const { id, cardId } = await withCard(t);

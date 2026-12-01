@@ -15,7 +15,7 @@ let board: KanbanBoard;
 let version: number;
 const calls: BoardOp[][] = [];
 let refuse: string | null = null;
-/** Main's approvals (ADR 0036), as `artifacts.boardApprovals` returns them. */
+/** Main's approvals (ADR 0037), as `artifacts.boardApprovals` returns them. */
 let approvals: Record<string, { at: number; state: 'approved' | 'changed' }>;
 const approveCalls: unknown[] = [];
 

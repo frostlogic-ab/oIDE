@@ -16,7 +16,7 @@ export interface Store {
   usage: UsageRepo;
   review: ReviewRepo;
   ui: UiStateRepo;
-  /** A person's approvals of kanban cards (ADR 0036), in `ui_state`, never in board.json. */
+  /** A person's approvals of kanban cards (ADR 0037), in `ui_state`, never in board.json. */
   boardApprovals: BoardApprovals;
   extensions: ExtensionsRepo;
   customServers: CustomServersRepo;

@@ -24,7 +24,7 @@ export interface BoardViewProps {
   pendingIds: ReadonlySet<string>;
   selectedCardId: string | null;
   agents: Record<string, AgentSummary | undefined>;
-  /** A person's approvals of queue cards (ADR 0036); null while loading (no chips then). */
+  /** A person's approvals of queue cards (ADR 0037); null while loading (no chips then). */
   approvals?: Record<string, CardApproval> | null;
   onOpenCard: (id: string) => void;
   apply: (ops: BoardOp[]) => Promise<BoardOpResult[] | null>;

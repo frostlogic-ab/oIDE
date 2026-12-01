@@ -660,7 +660,7 @@ export const Commands = {
    * Kanban boards (ADR 0022): apply operations (the ones agents send with `board_update`) as one new
    * version, under the artifact's lock. All or nothing: `invalid_input` with the reason when one can't
    * apply. Returns the new board and what each operation made (new card ids). This is the user's path:
-   * a card it moves or adds into the queue column is approved by the user (ADR 0036); the same move
+   * a card it moves or adds into the queue column is approved by the user (ADR 0037); the same move
    * through `board_update` approves nothing.
    */
   'artifacts.boardApply': cmd(
@@ -669,12 +669,12 @@ export const Commands = {
       meta: ArtifactMeta,
       board: KanbanBoard,
       results: z.array(z.object({ op: z.string(), cardId: z.string().optional(), columnId: z.string().optional(), propertyId: z.string().optional(), optionId: z.string().optional(), commentId: z.string().optional() })),
-      /** Cards this batch put into the queue column: the user approved them (ADR 0036). */
+      /** Cards this batch put into the queue column: the user approved them (ADR 0037). */
       approved: z.array(z.string()).optional(),
     }),
   ),
   /**
-   * A person's approvals of the cards in the board's queue column (ADR 0036). Kept in oIDE's database,
+   * A person's approvals of the cards in the board's queue column (ADR 0037). Kept in oIDE's database,
    * never in board.json. Cards without an approval are left out; `changed` means the title, body or
    * blockers changed after the approval (it no longer holds until the person approves again).
    */

@@ -176,7 +176,7 @@ export function mcpArtifacts(store: ArtifactStore, trusted: (projectId: string) 
   /**
    * A board an agent creates is attributed to that agent, whatever its JSON says: every card and
    * comment is the agent's (author, name), no card links an agent, and it has no column roles (only
-   * the user sets them, ADR 0036: the queue is where a person's approval counts). Approvals are never
+   * the user sets them, ADR 0037: the queue is where a person's approval counts). Approvals are never
    * in the file, so nothing here can approve a card. Returns the content to store.
    */
   const ownNewBoard = (agentId: string, input: { kind: string; content?: string; files?: unknown[] }): string | undefined => {
@@ -244,7 +244,7 @@ export function mcpArtifacts(store: ArtifactStore, trusted: (projectId: string) 
       const name = extras.agentTitle?.(ctx.agentId);
       // An agent can't pin itself (or another agent) to a card: the user starts agents from a card.
       if (ops.some((o) => o.op === 'link_agent' || o.op === 'unlink_agent')) throw new Error('Agents are linked to cards when the user starts them from a card.');
-      // Roles say which column is the queue a person approves cards into (ADR 0036): only the user sets them.
+      // Roles say which column is the queue a person approves cards into (ADR 0037): only the user sets them.
       if (ops.some((o) => o.op === 'set_roles')) throw new Error('Only the user sets column roles (Board settings > Columns). Leave set_roles out.');
       // Never approves anything (no approveEntered): a card the agent moves into the queue is not
       // approved, and a card it moves out of the queue loses its approval (the store drops it).
@@ -296,7 +296,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     appDataDir: ctx.userDataDir,
     projectPath: (id) => store.projects.pathOf(id),
     onChange: (id, info) => ctx.emit('artifacts.changed', id ? { id, ...info } : {}),
-    // A person's card approvals (ADR 0036): pruned on every board change, added only by the user's path.
+    // A person's card approvals (ADR 0037): pruned on every board change, added only by the user's path.
     approvals: store.boardApprovals,
   });
   ctx.roots.add(artifacts.root('app-data'), 'artifact');
