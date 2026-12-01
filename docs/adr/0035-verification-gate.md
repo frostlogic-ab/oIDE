@@ -35,7 +35,8 @@ person is told it is ready.
 3. **Checks passed or skipped:** when Settings turns the reviewer on, start an independent reviewer
    (`ReviewerService.start(id, 'gate')`, the `gate` trigger ADR 0034 reserved).
 4. **Verdict fail:** send the reviewer's findings to the agent as review feedback, by the same code as
-   Review › Send feedback (the comments are marked sent), plus a note that quotes the reviewer's
+   Review › Send feedback (the comments are marked sent; only the reviewer's, never a person's draft
+   comments), plus a note that quotes the reviewer's
    summary as data. State `fixing`, round + 1.
 5. **Verdict pass, or reviewer off:** the agent is `verified`, with the fingerprint of the worktree it
    was reached on.

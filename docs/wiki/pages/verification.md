@@ -246,7 +246,8 @@ failures back to the agent. Code: `apps/desktop/src/main/services/verification.t
    (`ReviewerService.start(id, 'gate')`, [above](#reviewer-agents)); it goes through the Max running
    queue like any agent. A reviewer that cannot start (`whyNot`) is `skipped`, with the reason.
 4. **Verdict fail** → the findings go to the agent as review feedback by the same code as Review ›
-   Send feedback (`sendReviewFeedback`; the comments are marked sent), with a note that quotes the
+   Send feedback (`sendReviewFeedback`; the comments are marked sent). Only the reviewer's comments
+   go: comments a person is still drafting in Review stay unsent and theirs. A note quotes the
    reviewer's summary as data. State `fixing` (`fixing: review`), round + 1. A reviewer that ends
    with no verdict, or errors, fails the gate with that reason.
 5. **Verdict pass, or reviewer off** → `verified`, with the worktree fingerprint

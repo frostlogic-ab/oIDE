@@ -181,6 +181,15 @@ export class ReviewRepo {
     });
   }
 
+  /** Mark these comments of the agent sent (the verification gate sends only the reviewer's, ADR 0035). */
+  markSent(agentId: string, ids: readonly string[]): void {
+    if (!ids.length) return;
+    this.d.transaction(() => {
+      const stmt = this.d.db.prepare('UPDATE review_comments SET sent = 1 WHERE agent_id = ? AND id = ?');
+      for (const id of ids) stmt.run(agentId, id);
+    });
+  }
+
   viewed(agentId: string): string[] {
     return (this.d.db.prepare('SELECT path FROM review_viewed WHERE agent_id = ? ORDER BY path').all(agentId) as Row[]).map((r) => String(r.path));
   }

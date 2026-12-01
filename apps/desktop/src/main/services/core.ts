@@ -666,7 +666,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       cancel: (id) => reviewer.cancel(id),
       onEnded: (fn) => reviewer.onEnded(fn),
     },
-    sendFeedback: (id, note) => sendReviewFeedback({ send: (agentId, m) => agents.send(agentId, m), review: store.review }, id, note),
+    sendFeedback: (id, note) => sendReviewFeedback({ send: (agentId, m) => agents.send(agentId, m), review: store.review }, id, note, { onlyReviewer: true }),
     // The worktree's content (tracked edits and untracked files; a commit of the same content keeps it).
     fingerprint: async (id) => {
       const wt = agents.supervisor.get(id)?.worktreePath;
