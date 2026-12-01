@@ -10,7 +10,10 @@ usage analytics** and **crash and error reports**, and only if you agree.
 - **Settings › Privacy**: "Share anonymous usage analytics" and "Send crash and error reports". Off
   stops sending at once; both off also deletes the random install id. "See what's sent" lists every
   event oIDE can send.
-- **Environment**: `DO_NOT_TRACK=1` or `OIDE_TELEMETRY=0` turns everything off.
+- **Counting open copies**: with usage analytics off, oIDE still sends the name of the screen you
+  open (such as `/wall`) with a random id that lasts until you quit, and nothing else, so we can see
+  how many copies of oIDE are running.
+- **Environment**: `DO_NOT_TRACK=1` or `OIDE_TELEMETRY=0` turns everything off, screen names too.
 
 ## What is sent
 

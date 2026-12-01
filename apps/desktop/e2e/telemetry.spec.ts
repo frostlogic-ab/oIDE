@@ -40,7 +40,20 @@ test.afterEach(async () => {
 });
 test.afterAll(() => rmSync(sinkDir, { recursive: true, force: true }));
 
-test('the first-run question appears on a fresh profile, and "No thanks" sends nothing', async () => {
+/** Bare screen views (sent even without consent): no name, no data, a run id, never the install id. */
+const expectOnlyScreenViews = (sent: ReturnType<typeof payloads>, notId?: unknown) => {
+  for (const p of sent) {
+    expect(p.type).toBe('event');
+    expect(p.payload.name).toBeUndefined();
+    expect(p.payload.data).toBeUndefined();
+    expect(p.payload.url).toMatch(/^\/[a-z-]+(\/[a-z-]+)?$/);
+    expect(p.payload.id).toMatch(/^[0-9a-f-]{36}$/);
+    if (notId) expect(p.payload.id).not.toBe(notId);
+  }
+  expect(new Set(sent.map((p) => p.payload.id)).size).toBeLessThanOrEqual(1);
+};
+
+test('the first-run question appears on a fresh profile, and "No thanks" sends only bare screen views', async () => {
   const sink = join(sinkDir, 'declined.jsonl');
   ctx = await launchApp(env(sink));
   const { page } = ctx;
@@ -64,8 +77,11 @@ test('the first-run question appears on a fresh profile, and "No thanks" sends n
     'aria-checked',
     'false',
   );
-  await page.waitForTimeout(1500);
-  expect(read(sink)).toEqual([]);
+  // Screen views still go out (to count open copies), with a run id; nothing else does.
+  await expect
+    .poll(() => payloads(read(sink)).some((p) => p.payload.url === '/settings/privacy'), { timeout: 10_000 })
+    .toBe(true);
+  expectOnlyScreenViews(payloads(read(sink)));
   expect(
     existsSync(join(ctx.userData, 'telemetry.json'))
       ? JSON.parse(readFileSync(join(ctx.userData, 'telemetry.json'), 'utf8')).installId
@@ -102,12 +118,15 @@ test('opt in, then switching both off in Settings › Privacy stops sending', as
   // Synthetic screen paths only; nothing that looks like a file path or user data.
   const text = JSON.stringify(sent);
   expect(text).not.toMatch(/[A-Za-z]:\\\\|\/Users\/|\/home\/|oide-e2e-/);
-  const installId = sent[0]!.payload.id;
+  const installId = optIn!.payload.id;
   expect(installId).toMatch(/^[0-9a-f-]{36}$/);
+  // Screen views from before the answer are anonymous: bare, with a run id, never the install id.
+  const beforeOptIn = sent.slice(0, sent.indexOf(optIn!));
+  expectOnlyScreenViews(beforeOptIn, installId);
   // One Umami session per install: usage payloads pin the fingerprint (umami.ts, SESSION_IP).
   for (const p of sent.filter((x) => x.type !== 'error'))
     expect(p.payload).toMatchObject({
-      id: installId,
+      id: beforeOptIn.includes(p) ? expect.any(String) : installId,
       ip: '127.0.0.1',
       userAgent: expect.stringMatching(/^Mozilla\/5\.0 /),
     });
@@ -125,15 +144,20 @@ test('opt in, then switching both off in Settings › Privacy stops sending', as
   await page.waitForTimeout(800);
   const before = read(sink).length;
 
-  // Keep using the app: nothing more may be sent.
+  // Keep using the app: only bare screen views with a run id, never the install id, are sent.
   await page
     .getByRole('navigation', { name: 'Settings' })
     .getByRole('button', { name: 'Appearance' })
     .click();
   await rail(page).getByRole('button', { name: 'Files' }).click();
   await rail(page).getByRole('button', { name: 'Settings' }).click();
-  await page.waitForTimeout(1500);
-  expect(read(sink).length).toBe(before);
+  await expect
+    .poll(() => payloads(read(sink).slice(before)).some((p) => p.payload.url === '/files'), {
+      timeout: 10_000,
+    })
+    .toBe(true);
+  await page.waitForTimeout(1000);
+  expectOnlyScreenViews(payloads(read(sink).slice(before)), installId);
   // Off deletes the install id.
   expect(JSON.parse(readFileSync(join(ctx.userData, 'telemetry.json'), 'utf8')).installId).toBeUndefined();
 });

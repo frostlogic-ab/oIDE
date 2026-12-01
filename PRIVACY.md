@@ -13,8 +13,12 @@ Both are **off until you agree**:
   never again.
 - Settings › Privacy has a switch for each. Turning one off stops sending at once; turning both off
   also deletes the random install id, so turning them on later starts a new one.
-- `DO_NOT_TRACK=1` or `OIDE_TELEMETRY=0` in your environment turns everything off: no question, no
-  network.
+- With usage analytics off (including before you answer, and after "No thanks"), oIDE still sends
+  which screen is open, as a name such as `/wall`, so the maintainers can count how many copies of
+  oIDE are running. Nothing else goes with it: no events, no versions or session details, no install
+  id, only a random id made when oIDE starts and forgotten when it quits.
+- `DO_NOT_TRACK=1` or `OIDE_TELEMETRY=0` in your environment turns everything off, screen names too:
+  no question, no network.
 
 ### What is sent
 

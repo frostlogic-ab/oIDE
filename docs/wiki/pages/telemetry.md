@@ -7,15 +7,26 @@ opts in**. Decision and reasons: [ADR 0011](../../adr/0011-telemetry.md). Relate
 
 ## Rules (enforced in code)
 
-- **Nothing before consent.** `settings.privacy.usageAnalytics` and `settings.privacy.errorReports`
-  default to off. Main queues nothing, and creates no install id, until a switch is on. Errors raised
-  before settings load wait in memory (at most 20) and are dropped unless the stored settings say yes.
+- **Nothing before consent, except bare screen views.** `settings.privacy.usageAnalytics` and
+  `settings.privacy.errorReports` default to off. Main queues no event, session data, web vitals or
+  error, and creates no install id, until a switch is on. Errors raised before settings load wait in
+  memory (at most 20) and are dropped unless the stored settings say yes.
+- **Anonymous screen views** (ADR 0011, amended 2026-12-01, asked for by the product owner to count
+  open copies in Umami's realtime view): while usage analytics is off (not answered yet, "No thanks",
+  or switched off), every screen view is still sent as a bare pageview (`url`, `title`, `referrer`
+  of the synthetic screen paths below) with a **run id**: a random UUID made on the first view of the
+  run, kept in memory only, never the install id and never sent with an error report. No events,
+  `identify`, web vitals or `x-umami-cache` token go with it (`UmamiClient` keeps those batches apart:
+  `enqueueUsage(body, true)`, `setAllowed({ pageviews })`). Same fingerprint as usage (`ip:
+  127.0.0.1`, version-free UA), so each run is one Umami session with no location. Unavailable
+  telemetry (env, tests, compiled out) sends none.
 - **First-run question** (`components/TelemetryConsent.tsx`): shown 1.2 s after the window is ready,
   when main's `telemetry.status` says `showPrompt`. "Share usage and crash reports" turns both on,
   "No thanks" turns both off, and both answers are final (`consentAnswered`). Esc or the scrim means
   "not now": it is asked again on the next launch, **at most twice in all** (`MAX_CONSENT_PROMPTS`),
   then never. Changing a switch in Settings also counts as an answer.
-- **One switch stops everything of its kind at once.** Off drops that queue. When both are off, the
+- **One switch stops everything of its kind at once.** Off drops that queue (usage off: the
+  identified items; screen views then go on anonymously). When both are off, the
   request in flight is aborted, the install id is deleted from `<userData>/telemetry.json`, and the
   next opt-in makes a new one.
 - **Never on** with `DO_NOT_TRACK=1`, `OIDE_TELEMETRY=0`, under Vitest or `NODE_ENV=test`, in every

@@ -66,3 +66,10 @@ about that code.
   before this one user counted as several). Umami then stores no location for usage; the OS region
   setting is sent as session data `country`. The real IP is still seen by the server (as with any
   HTTP request); for error reports Umami stores only the derived country, region and city.
+- Amended 2026-12-01: the product owner wants Umami's count of users online to include people who
+  have not agreed. While usage analytics is off (not answered yet, declined, or switched off), screen
+  views are still sent as bare pageviews: synthetic screen path and title only, with a random run id
+  kept in memory (never the install id, a new one every launch, never sent with error reports), the
+  same loopback IP and version-free User-Agent, and no events, session data, web vitals or cache
+  token. The first-run question and Settings › Privacy say so. `DO_NOT_TRACK=1`, `OIDE_TELEMETRY=0`,
+  tests and compiled-out builds still send nothing at all.
