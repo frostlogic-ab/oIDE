@@ -76,7 +76,10 @@ becomes `thread/compact/start`, which Codex runs as a turn with a `contextCompac
 `interrupted` (a result like an interrupted Claude Code turn). A Stop before the turn's id is known is sent as soon as
 it is.
 
-**Modes** apply from the next turn (`turn/start` `approvalPolicy` and `sandboxPolicy`), with no restart, Bypass too:
+**Modes** apply from the next turn (`turn/start` `approvalPolicy` and `sandboxPolicy`), with no restart, Bypass too
+(a turn already running keeps the policy it started with). New Codex agents start in **Edit automatically**
+(Settings › Codex › Default mode): in Auto, Codex writes and runs inside its sandbox without asking oIDE, so
+protected paths (`.oide/`, `.claude/`, `.mcp.json`, `.codex/`) and deny rules would not be checked.
 
 | oIDE mode | Approval policy | Sandbox | oIDE answers itself |
 | --- | --- | --- | --- |
@@ -127,8 +130,14 @@ Claude Code's names, so "Always" saves `Bash(git log --oneline -1)`. The shown c
 its shell wrapper only for a known shell with its own command flag (`pwsh -Command '…'`, `bash -lc '…'`); anything
 else is shown and matched whole. Rules with a path (`Edit(src/**)`) or a tool Codex has no counterpart for
 (`Grep`, `WebFetch`) do not apply and are listed in a launch warning; so is the fact that Auto and Bypass let Codex
-run some calls without asking. MCP form elicitations from a server itself are declined (oIDE shows no MCP forms);
-extra-permission requests, user-input questions, sign-in token refreshes and dynamic tools are refused.
+run some calls without asking. In **every** mode Codex runs commands it knows to be safe (reading a file, listing a
+folder: `Get-Content README.md` ran without a request in real-tools.jsonl), so a command deny rule never sees them;
+the launch warns when command deny rules exist. MCP form elicitations from a server itself are declined (oIDE shows no MCP forms);
+extra-permission requests, user-input questions, sign-in token refreshes and dynamic tools are refused. A file change
+of another Codex thread (a subagent) is named by its own `item/started`, so its prompt shows its files.
+
+An agent started by a Codex agent (`agents_start`) is a Codex agent; a model Codex does not list is refused.
+Autopilot starts Codex agents only while Codex is found and not signed out.
 
 ## Feature parity
 

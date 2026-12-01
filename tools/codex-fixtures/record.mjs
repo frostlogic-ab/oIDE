@@ -50,9 +50,20 @@ export function scrub(entries, { cwd, mcpUrl, home = homedir(), host = hostname(
   const esc = (p) => p.replace(/\\/g, '\\\\');
   // Codex's installation id (remoteControl/status/changed) identifies the machine: never keep it.
   const ids = new Set();
+  // Account ids anywhere (`account/rateLimits/read` answers with `accountId`): never kept either.
+  const accounts = new Set();
+  const walk = (v) => {
+    if (Array.isArray(v)) return v.forEach(walk);
+    if (!v || typeof v !== 'object') return;
+    for (const [k, x] of Object.entries(v)) {
+      if (typeof x === 'string' && /^(?:account|user|chatgptAccount|workspace|org(?:anization)?)Id$/i.test(k)) accounts.add(x);
+      else walk(x);
+    }
+  };
   for (const e of entries) {
     const id = e.msg?.params?.installationId;
     if (typeof id === 'string') ids.add(id);
+    walk(e.msg);
   }
   const pairs = [
     [esc(cwd), '<CWD_ESC>'],
@@ -67,6 +78,7 @@ export function scrub(entries, { cwd, mcpUrl, home = homedir(), host = hostname(
     // The home folder with mixed separators (git's own warnings: `C:\Users\me/.config/git/ignore`).
     [new RegExp(home.split(/[\\/]+/).map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('[\\\\/]+'), 'gi'), '<HOME>'],
     ...[...ids].map((id) => [id, '<INSTALLATION_ID>']),
+    ...[...accounts].map((id) => [id, '<ACCOUNT_ID>']),
     [host, '<HOST>'],
   ];
   const out = [];
@@ -83,7 +95,7 @@ export function scrub(entries, { cwd, mcpUrl, home = homedir(), host = hostname(
   }
   if (host && text.includes(host)) throw new Error('The scrubbed recording still contains the machine name');
   // Account data (an email, a user or account id) must never reach a fixture.
-  if (/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[a-z]{2,}/.test(text) || /"(?:userId|chatgptAccountId|email)"\s*:/.test(text)) {
+  if (/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[a-z]{2,}/.test(text) || /"email"\s*:/.test(text) || /"(?:userId|accountId|chatgptAccountId|workspaceId|orgId|organizationId)"\s*:\s*"(?!<ACCOUNT_ID>)/i.test(text)) {
     throw new Error('The scrubbed recording contains account data (an email or an account id)');
   }
   return text;

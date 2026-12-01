@@ -70,6 +70,12 @@ describe('buildCodexLaunch', () => {
     expect(plan.warnings.join('\n')).toMatch(/Read\(\.\/\.env\) \| WebFetch/);
   });
 
+  it('warns in every mode that Codex runs safe commands without asking, when command deny rules exist', () => {
+    const plan = buildCodexLaunch(spec({ mode: 'default' }), ctx({ settings: settings({}, { alwaysDenied: ['Bash(cat:*)'] }) }));
+    expect(plan.warnings.join(' ')).toMatch(/commands it considers safe/);
+    expect(buildCodexLaunch(spec({ mode: 'default' }), ctx()).warnings).toEqual([]);
+  });
+
   it('leaves out MCP servers whose name Codex cannot take or that could pass for oIDE’s own', () => {
     expect(['oide', 'github', 'my-server'].every(codexServerNameOk)).toBe(true);
     expect(['oide_x', 'oide-x', 'a__b', 'a.b', ''].some(codexServerNameOk)).toBe(false);

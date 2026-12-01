@@ -571,6 +571,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     hasProject: (id) => !!projects.get(id),
     defaults: agentDefaults,
     agyModels: () => agy.current().models?.map((m) => m.id),
+    codexModels: () => codex.current().models?.map((m) => m.id),
     pinModel: async (projectId, model) => {
       const p = projects.require(projectId);
       return resolveModel(model, (await settings.forProject(p.path, { trusted: p.trusted })).settings.models.versions);
@@ -654,7 +655,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     accounts: () => accounts.snapshot(),
     rateLimitedUntil: (account) => (account === 'antigravity' ? agy.current().rateLimitedUntil : account === 'codex' ? codex.current().rateLimitedUntil : accounts.rateLimitedUntil(account)),
     agyFound: () => agy.current().found,
-    codexFound: () => codex.current().found,
+    codexFound: () => codex.current().found && codex.current().signedIn !== 'no',
     defaults: agentDefaults,
     defaultTechniques: async (projectId) => {
       const p = projects.require(projectId);

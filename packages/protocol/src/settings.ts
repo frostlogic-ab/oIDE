@@ -247,14 +247,19 @@ export const Settings = z.object({
   codex: z
     .object({
       cliPath: z.string().optional(),
-      defaultMode: PermissionMode.default('auto'),
+      /**
+       * Edit automatically by default: oIDE accepts Codex's file changes inside the worktree (never a protected path
+       * such as `.oide/` or `.claude/`) and asks before commands. In Auto, Codex writes and runs inside its sandbox
+       * without asking oIDE, so protected paths and deny rules would not be checked (ADR 0040).
+       */
+      defaultMode: PermissionMode.default('acceptEdits'),
       allowBypass: z.boolean().default(false),
       /** Extra `codex app-server` flags (filtered: oIDE's own flags cannot be overridden). */
       extraFlags: z.string().default(''),
       /** Codex model slug for new agents (`model/list`); unset = the CLI's own default. */
       defaultModel: z.string().min(1).max(200).optional(),
     })
-    .default({ defaultMode: 'auto', allowBypass: false, extraFlags: '' }),
+    .default({ defaultMode: 'acceptEdits', allowBypass: false, extraFlags: '' }),
   models: z.object({
     defaultPresetId: Id.default('balanced'),
     presets: z.array(FocusPreset).default([]),

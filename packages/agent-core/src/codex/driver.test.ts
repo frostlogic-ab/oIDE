@@ -197,7 +197,7 @@ describe('CodexDriver (replayed real Codex sessions)', () => {
     r.handle.send({ kind: 'text', text: '/compact' });
     const result = await r.turn();
     expect(result.isError).toBe(false);
-    expect(r.events.filter((e) => e.type === 'compact').map((e) => (e as { phase: string }).phase)).toEqual(['started', 'started', 'done']);
+    expect(r.events.filter((e) => e.type === 'compact').map((e) => (e as { phase: string }).phase)).toEqual(['started', 'done']);
     expect(sent(r.log).some((m) => m.method === 'thread/compact/start')).toBe(true);
   });
 

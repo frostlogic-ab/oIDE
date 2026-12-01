@@ -1,4 +1,4 @@
-import { AGENT_START_LIMITS, AGY_DEFAULT_MODEL, cleanAgentTitle, type AgentProvider, type AgentSpec, type AgentSpecInput, type AgentSummary, type ArtifactKind, type ModelStrategy, type PermissionMode, type Settings, type TelemetryEventName, type TelemetryEventProps } from '@oide/protocol';
+import { AGENT_START_LIMITS, AGY_DEFAULT_MODEL, CODEX_DEFAULT_MODEL, cleanAgentTitle, type AgentProvider, type AgentSpec, type AgentSpecInput, type AgentSummary, type ArtifactKind, type ModelStrategy, type PermissionMode, type Settings, type TelemetryEventName, type TelemetryEventProps } from '@oide/protocol';
 import type { AgentsBackend, ArtifactContext, StartAgentRequest, StartApproval, StartedAgentInfo } from '@oide/mcp-server';
 
 /**
@@ -54,6 +54,8 @@ export interface AgentStarterDeps {
   defaults(projectId: string, provider?: AgentProvider): Promise<{ mode: PermissionMode; strategy: ModelStrategy }>;
   /** The models agy lists (`agy models`), to refuse a model an Antigravity agent names that agy does not offer. */
   agyModels?(): readonly string[] | undefined;
+  /** The models Codex lists (`codex debug models`), to refuse a model a Codex agent names that Codex does not offer. */
+  codexModels?(): readonly string[] | undefined;
   /** A bare model alias the agent named, pinned like Spawn does (Settings › Models › Model versions). */
   pinModel?(projectId: string, model: string): Promise<string>;
   /** The technique ids Spawn preselects for this project (`enabledByDefault`), in Settings order. */
@@ -247,6 +249,10 @@ export class AgentStarterService implements AgentsBackend {
     if (provider === 'antigravity' && req.model && req.model !== AGY_DEFAULT_MODEL) {
       const known = this.d.agyModels?.();
       if (known?.length && !known.includes(req.model)) throw new AgentStartError(`Antigravity has no model ${req.model}. Leave model out to use yours, or name one of: ${known.join(', ')}.`, 'refused');
+    }
+    if (provider === 'codex' && req.model && req.model !== CODEX_DEFAULT_MODEL) {
+      const known = this.d.codexModels?.();
+      if (known?.length && !known.includes(req.model)) throw new AgentStartError(`Codex has no model ${req.model}. Leave model out to use yours, or name one of: ${known.join(', ')}.`, 'refused');
     }
     const defaults = await this.d.defaults(caller.projectId, provider);
     const fallback = defaults.mode === 'bypassPermissions' ? 'auto' : defaults.mode;

@@ -8,7 +8,7 @@ import { JsonRpcClosedError, JsonRpcPeer, JsonRpcRequestError, type IncomingRequ
 import { codexMcpConfig, codexOideTool, type CodexLaunch } from './launch.js';
 import { codexRuleMatches } from './rules.js';
 import { CodexCommandApproval, CodexElicitation, CodexErrorNotification, CodexFileChangeApproval, CodexThreadResult, CodexTurnStartResult } from './schemas.js';
-import { codexCommandForms, codexCommandText, codexMcpToolName, codexModeSettings, codexPlanType, codexSandboxPolicy, CodexTranslator, turnFailure, type CodexModeSettings } from './translate.js';
+import { codexCommandForms, codexCommandText, codexFileChangeTool, codexMcpToolName, codexModeSettings, codexPlanType, codexSandboxPolicy, CodexTranslator, turnFailure, type CodexModeSettings } from './translate.js';
 
 /**
  * The Codex driver (ADR 0040): the user's own `codex app-server` process, one thread per agent, JSON-RPC over stdio
@@ -70,6 +70,8 @@ class CodexAgentHandle implements AgentHandle {
   /** Mode and model to send with the next turn (a change since the thread started). */
   private overrides: { mode?: CodexModeSettings; model?: string } = {};
   private oideMode: PermissionMode;
+  /** File changes of Codex's other threads (subagents), by item id, for their approval requests. */
+  private readonly otherFileChanges = new Map<string, { name: string; input: unknown }>();
   private readonly booted: Promise<void>;
   private bootSettled!: () => void;
 
@@ -195,9 +197,17 @@ class CodexAgentHandle implements AgentHandle {
   // ------------------------------------------------------------ notifications
 
   private onNotification(method: string, params: unknown): void {
-    const p = params as { threadId?: unknown; turn?: { id?: unknown } } | undefined;
-    // Codex may host other threads (subagents); only this agent's thread is shown.
-    if (this.thread && typeof p?.threadId === 'string' && p.threadId !== this.thread) return;
+    const p = params as { threadId?: unknown; turn?: { id?: unknown }; item?: { type?: unknown; id?: unknown; changes?: unknown } } | undefined;
+    // Codex may host other threads (subagents); only this agent's thread is shown. Their file changes are kept, so an
+    // approval request for one names its files rather than an empty path.
+    if (this.thread && typeof p?.threadId === 'string' && p.threadId !== this.thread) {
+      if (method === 'item/started' && p.item?.type === 'fileChange' && typeof p.item.id === 'string' && Array.isArray(p.item.changes)) {
+        const changes = p.item.changes.filter((c): c is { path: string; kind: { type: string } } => !!c && typeof (c as { path?: unknown }).path === 'string' && typeof (c as { kind?: { type?: unknown } }).kind?.type === 'string');
+        this.otherFileChanges.set(p.item.id, codexFileChangeTool(changes));
+        if (this.otherFileChanges.size > 200) this.otherFileChanges.delete(this.otherFileChanges.keys().next().value!);
+      }
+      return;
+    }
     switch (method) {
       case 'turn/started': {
         const id = typeof p?.turn?.id === 'string' ? p.turn.id : undefined;
@@ -390,13 +400,14 @@ class CodexAgentHandle implements AgentHandle {
     this.cancelled = false;
     this.translator.beginTurn();
     if (next.kind === 'compact') {
-      this.emit({ type: 'compact', phase: 'started' });
       try {
-        // Codex runs the compaction as a turn of its own (turn/started … turn/completed).
+        // Codex runs the compaction as a turn of its own (turn/started … a contextCompaction item, which shows the
+        // compact row … turn/completed; recorded: real-compact.jsonl).
         await this.peer.request('thread/compact/start', { threadId: this.thread }, CONTROL_TIMEOUT_MS);
       } catch (err) {
         if (err instanceof JsonRpcClosedError) return;
         this.turnRunning = false;
+        this.interruptPending = false;
         this.emit({ type: 'compact', phase: 'failed' });
         this.failRequest(err, 'Codex could not compact the conversation');
         this.emit({ type: 'result', subtype: 'error', isError: true, text: (err as Error).message, apiErrorStatus: 500 });
@@ -419,6 +430,8 @@ class CodexAgentHandle implements AgentHandle {
       if (err instanceof JsonRpcClosedError) return;
       if (!this.turnRunning) return;
       this.turnRunning = false;
+      // A Stop asked while this turn was starting belongs to it, never to the next one.
+      this.interruptPending = false;
       // The mode and model were not applied: kept for the next turn.
       this.overrides = { ...o, ...this.overrides };
       this.emitAll(this.translator.flush());
@@ -446,7 +459,7 @@ class CodexAgentHandle implements AgentHandle {
       case 'item/fileChange/requestApproval': {
         const p = CodexFileChangeApproval.safeParse(req.params);
         if (!p.success) throw new JsonRpcRequestError(req.method, { code: -32602, message: 'Malformed approval request' });
-        const shown = this.translator.tool(p.data.itemId);
+        const shown = this.translator.tool(p.data.itemId) ?? this.otherFileChanges.get(p.data.itemId);
         const name = shown?.name ?? 'Edit';
         const input = shown?.input ?? { file_path: '' };
         // Plan: no file changes. Codex's read-only sandbox would still apply one the client accepts (real-plan.jsonl).

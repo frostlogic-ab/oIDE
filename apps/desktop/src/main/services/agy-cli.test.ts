@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { Settings, type CliInfo } from '@oide/protocol';
 import type { SettingsService } from '@oide/store';
 import { signInCommand } from '../handlers/projects.js';
-import { AgyCliService } from './cli.js';
+import { AgyCliService, CodexCliService } from './cli.js';
 
 /** The Antigravity CLI service and its sign-in command (ADR 0030). */
 
@@ -125,5 +125,28 @@ describe('signInCommand', () => {
     expect(signInCommand({ ...found(), found: false, path: undefined }, 'linux', 'agy')).toBe('agy');
     // A script (the test replayer) is never run as the sign-in command.
     expect(signInCommand(found('/x/agy-replay.mjs'), 'linux', 'agy')).toBe('agy');
+  });
+});
+describe('CodexCliService (ADR 0040)', () => {
+  const codexFound = (): CliInfo => ({ provider: 'codex', found: true, path: '/codex', version: '0.172.0', inTestedRange: true, signedIn: 'yes', features: {} });
+
+  it('takes the sign-in from codex login status, and keeps each usage window apart', async () => {
+    const st = settingsService();
+    const emit = vi.fn();
+    const svc = new CodexCliService({ settings: st.svc, emit, detect: async () => codexFound() });
+    expect((await svc.ensure()).signedIn).toBe('yes');
+    svc.noteUsage('300m', 0.95, 1);
+    svc.noteUsage('10080m', 0.1, 2);
+    svc.noteUsage('300m', 0.96, 3);
+    expect(svc.current().usage).toEqual([
+      { usedPercent: 96, windowMinutes: 300, resetsAt: 3 },
+      { usedPercent: 10, windowMinutes: 10080, resetsAt: 2 },
+    ]);
+    expect(emit).toHaveBeenLastCalledWith('providers.cliChanged', expect.objectContaining({ provider: 'codex' }));
+    // An agent's auth error says signed out; Check again asks codex again.
+    svc.noteSignedIn('no');
+    expect(svc.current().signedIn).toBe('no');
+    expect((await svc.recheck()).signedIn).toBe('yes');
+    expect(svc.current().usage).toHaveLength(2);
   });
 });

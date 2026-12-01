@@ -448,10 +448,12 @@ export class AgentsService {
         break;
       case 'tool-use': {
         if (!EDIT_TOOLS.has(e.name)) break;
-        const input = e.input as { file_path?: unknown; notebook_path?: unknown; Path?: unknown } | null;
+        const input = e.input as { file_path?: unknown; notebook_path?: unknown; Path?: unknown; files?: unknown } | null;
         const fp = typeof input?.file_path === 'string' ? input.file_path : typeof input?.notebook_path === 'string' ? input.notebook_path : typeof input?.Path === 'string' ? input.Path : undefined;
+        // A Codex file change may touch several files (`files: [{path}]`, ADR 0040): each one is noted.
+        const more = Array.isArray(input?.files) ? input.files.map((f) => (f as { path?: unknown } | null)?.path).filter((p): p is string => typeof p === 'string' && p !== '' && p !== fp) : [];
         const a = this.supervisor.get(e.agentId);
-        if (fp && a) this.editing.note(a, fp);
+        if (a) for (const p of fp ? [fp, ...more] : more) this.editing.note(a, p);
         break;
       }
       case 'review-submitted': {

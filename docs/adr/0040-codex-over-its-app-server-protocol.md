@@ -39,6 +39,10 @@ Checked on this machine with the user's own, signed-in `codex-cli 0.172.0` (2026
   | Plan | `untrusted` | `read-only` | declines file changes itself |
   | Bypass | `never` | `danger-full-access` | none (Settings › Codex › Allow Bypass, off by default) |
 
+  New Codex agents start in Edit automatically (Settings › Codex › Default mode): Auto would let Codex change
+  protected paths and run commands without oIDE checking them. In every mode Codex runs commands it considers safe
+  (reads) without asking, so command deny rules cover only the commands it asks about; the launch says so.
+
   Plan declines file changes in oIDE because Codex's read-only sandbox does not stop a change the client accepts
   (recorded: real-plan.jsonl wrote the file).
 - Codex's requests go through the same broker as every agent's prompts (`OideMcpServer.requestPermission`). oIDE

@@ -158,7 +158,7 @@ export class ProviderCliService {
 
   /** Codex: one usage window (`plan-usage`, window `<minutes>m`), kept per window length. */
   noteUsage(window: string | undefined, utilization: number | undefined, resetsAt: number | undefined): void {
-    const minutes = window ? /^(d{1,7})m$/.exec(window)?.[1] : undefined;
+    const minutes = window ? /^(\d{1,7})m$/.exec(window)?.[1] : undefined;
     if (utilization === undefined || !Number.isFinite(utilization)) return;
     const entry = { usedPercent: Math.max(0, Math.min(1000, Math.round(utilization * 1000) / 10)), ...(minutes ? { windowMinutes: Number(minutes) } : {}), ...(resetsAt !== undefined ? { resetsAt } : {}) };
     const others = (this.learned.usage ?? []).filter((u) => u.windowMinutes !== entry.windowMinutes);

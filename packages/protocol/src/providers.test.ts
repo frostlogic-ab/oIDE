@@ -28,9 +28,9 @@ describe('agent providers in the protocol', () => {
     expect(Settings.safeParse({ ...s, antigravity: { ...s.antigravity, defaultModel: '' } }).success).toBe(false);
   });
 
-  it('defaults the Codex settings for settings saved before them (Allow Bypass off)', () => {
+  it('defaults the Codex settings for settings saved before them (Edit automatically, Allow Bypass off)', () => {
     const s = Settings.parse({ claude: {}, models: {}, agents: { notifications: {} }, permissions: {}, ui: {} });
-    expect(s.codex).toEqual({ defaultMode: 'auto', allowBypass: false, extraFlags: '' });
+    expect(s.codex).toEqual({ defaultMode: 'acceptEdits', allowBypass: false, extraFlags: '' });
     expect(Settings.parse({ ...s, spawn: { defaultProvider: 'codex' } }).spawn.defaultProvider).toBe('codex');
   });
 
