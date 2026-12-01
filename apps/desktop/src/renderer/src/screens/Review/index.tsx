@@ -236,7 +236,7 @@ export default function ReviewScreen() {
             description="Its changes are versions of the artifact: compare or restore them in the artifact's History, and commit an artifact stored in the repository from its Agent panel or Wall tile."
             className="flex-1"
             action={
-              <Button icon="artifacts" onClick={() => navigate('artifacts', { artifactId })}>
+              <Button icon="artifacts" onClick={() => navigate('artifacts', { artifactId, open: true })}>
                 Open artifact
               </Button>
             }
