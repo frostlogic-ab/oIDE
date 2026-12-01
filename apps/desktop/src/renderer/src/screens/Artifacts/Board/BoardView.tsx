@@ -213,7 +213,9 @@ export function BoardView({ board, cards, searching, pendingIds, selectedCardId,
                   </li>
                 )}
                 {list.length === 0 && !dropHere && (
-                  <li className="text-[12px] text-ink-4 px-1 py-2">{searching && total ? 'No matching cards' : 'No cards'}</li>
+                  <li className="text-[12px] text-ink-4 px-1 py-2">
+                    {searching && total ? 'No matching cards' : col.id === queue ? <span className="text-ink-3">Move a card here to approve it for an agent.</span> : 'No cards'}
+                  </li>
                 )}
               </ol>
               <div className="px-2 pb-2 shrink-0">

@@ -3,16 +3,49 @@
  * machine only; the first switch-on asks in a native dialog (main's), so a click here can be declined
  * there. The line says what Autopilot does next: "Next: <card> · waiting for a free slot",
  * "Holding: plan usage above 80%", "3 cards are not approved by a person".
+ *
+ * When the switch can't go on, it stays focusable (aria-disabled) and says why on hover and focus,
+ * and the one action that fixes it sits next to it: Trust this project…, or Columns and properties….
  */
 import { useEffect, useRef } from 'react';
 import { autopilotHoldText, resolveRoles, type AutopilotBoardStatus, type ArtifactMeta, type KanbanBoard } from '@oide/protocol';
-import { Toggle } from '@oide/ui';
+import { Toggle, Tooltip } from '@oide/ui';
 import { ipcErrorMessage } from '../../../lib/bridge';
 import { plural } from '../../../lib/format';
 import { useAutopilot } from '../../../stores/autopilot';
+import { useProjects } from '../../../stores/projects';
+import { navigate } from '../../../stores/router';
 import { useSettings } from '../../../stores/settings';
 import { toast } from '../../../stores/ui';
 import { OnceTip } from '../../../components/OnceTip';
+
+const LINK = 'shrink-0 bg-transparent border-0 p-0 text-link hover:text-link-hover hover:underline cursor-pointer text-[12px] whitespace-nowrap';
+
+/** Why nothing in the queue can start, with counts: "2 cards are not approved by a person", "1 card waits for its blockers". */
+export function nothingEligibleText(status: AutopilotBoardStatus, board: KanbanBoard): string {
+  const queue = board.columns.find((c) => c.id === resolveRoles(board).queue);
+  if (!queue) return 'Choose a queue column in Columns and properties';
+  const blocked = status.blocked ?? 0;
+  const busy = status.busy ?? 0;
+  const unapproved = status.unapproved;
+  const reasons = [unapproved, blocked, busy].filter((n) => n > 0).length;
+  if (reasons === 0) {
+    // An older main without the split counts: the cards wait for something.
+    if (status.waiting > 0) return `${plural(status.waiting, 'card')} in ${queue.name} ${status.waiting === 1 ? 'waits' : 'wait'} for a blocker or an agent`;
+    return `Nothing to start: approve cards into ${queue.name}`;
+  }
+  if (reasons > 1) {
+    const parts = [
+      unapproved > 0 ? `${unapproved} not approved` : '',
+      blocked > 0 ? `${blocked} blocked` : '',
+      busy > 0 ? `${busy} ${busy === 1 ? 'has' : 'have'} an agent` : '',
+    ].filter(Boolean);
+    return `Nothing to start: ${parts.join(' · ')}`;
+  }
+  if (unapproved > 0) return `${plural(unapproved, 'card')} ${unapproved === 1 ? 'is' : 'are'} not approved by a person`;
+  if (blocked > 0) return `${plural(blocked, 'card')} ${blocked === 1 ? 'waits for its blockers' : 'wait for their blockers'}`;
+  return `${plural(busy, 'card')} ${busy === 1 ? 'has an agent' : 'have an agent'} already`;
+}
 
 /** The state line for a board with Autopilot on. */
 export function autopilotLine(status: AutopilotBoardStatus, board: KanbanBoard, opts: { paused?: boolean; usageCeiling?: number } = {}): string {
@@ -20,15 +53,25 @@ export function autopilotLine(status: AutopilotBoardStatus, board: KanbanBoard, 
   const reason = opts.paused ? 'paused' : status.holding;
   if (reason === 'paused') return next ? `Paused · next: ${next.title}` : 'Paused';
   if (reason === 'untrusted') return 'Holding: the project is not trusted';
-  if (!next || reason === 'nothing_eligible') {
-    if (status.unapproved > 0) return `${plural(status.unapproved, 'card')} ${status.unapproved === 1 ? 'is' : 'are'} not approved by a person`;
-    const queue = board.columns.find((c) => c.id === resolveRoles(board).queue);
-    if (status.waiting > 0) return `${plural(status.waiting, 'card')} in ${queue?.name ?? 'the queue'} ${status.waiting === 1 ? 'waits' : 'wait'} for a blocker or an agent`;
-    return queue ? `Nothing to start: approve cards into ${queue.name}` : 'Choose a queue column in Columns and properties';
-  }
+  if (!next || reason === 'nothing_eligible') return nothingEligibleText(status, board);
   if (!reason) return `Next: ${next.title} · starting`;
   if (reason === 'no_slot') return `Next: ${next.title} · ${autopilotHoldText('no_slot')}`;
   return `Holding: ${autopilotHoldText(reason, opts)}`;
+}
+
+/** What keeps the switch from going on, and the action that fixes it. Undefined when it can go on. */
+export function autopilotBlocker(
+  meta: Pick<ArtifactMeta, 'projectId'>,
+  board: KanbanBoard | null,
+  project: { trusted: boolean } | null | undefined,
+): { reason: string; fix?: 'trust' | 'queue' } | undefined {
+  if (!meta.projectId) return { reason: 'Autopilot needs a board of a project: agents work in that project.' };
+  // `undefined`: the project list has not loaded yet (main checks again); `null`: the project is not open.
+  if (project === null) return { reason: "Open this board's project to use Autopilot: agents work in that project." };
+  if (project && !project.trusted) return { reason: 'Autopilot works only in trusted projects.', fix: 'trust' };
+  if (!board) return { reason: "This board can't be read, so Autopilot can't use it: restore an earlier version." };
+  if (!resolveRoles(board).queue) return { reason: 'Set a Queue column in Columns and properties.', fix: 'queue' };
+  return undefined;
 }
 
 /**
@@ -42,16 +85,17 @@ export function autopilotHolding(status: AutopilotBoardStatus, board: KanbanBoar
   return !!status.next && board.cards.some((c) => c.id === status.next);
 }
 
-export function AutopilotBar({ meta, board }: { meta: ArtifactMeta; board: KanbanBoard | null }) {
+export function AutopilotBar({ meta, board, onOpenSettings }: { meta: ArtifactMeta; board: KanbanBoard | null; onOpenSettings?: () => void }) {
   const status = useAutopilot((s) => s.boards[meta.id]);
   const paused = useAutopilot((s) => s.paused);
   const ceiling = useSettings((s) => s.settings?.agents.autopilot?.usageCeiling);
+  const project = useProjects((s) => (s.loaded && meta.projectId ? (s.list.find((p) => p.id === meta.projectId) ?? null) : undefined));
   useEffect(() => {
     void useAutopilot.getState().refresh(meta.id);
   }, [meta.id]);
   const enabled = status?.enabled ?? false;
-  const hasQueue = !!board && !!resolveRoles(board).queue;
-  const why = !meta.projectId ? 'Autopilot needs a board of a project' : !hasQueue ? 'Choose a queue column in Columns and properties first' : undefined;
+  const blocker = autopilotBlocker(meta, board, project);
+  const off = !enabled && !!blocker;
   const toggle = async (on: boolean) => {
     try {
       await useAutopilot.getState().setEnabled(meta.id, on);
@@ -62,15 +106,39 @@ export function AutopilotBar({ meta, board }: { meta: ArtifactMeta; board: Kanba
   const lineRef = useRef<HTMLSpanElement>(null);
   const holding = enabled && !!status && !!board && autopilotHolding(status, board, paused);
   const line = enabled && status && board ? autopilotLine(status, board, { paused, ...(ceiling !== undefined ? { usageCeiling: ceiling } : {}) }) : undefined;
+  // The fix shows while the switch can't go on, and while Autopilot is on but holds on that same reason.
+  const fix = off ? blocker?.fix : enabled && status?.holding === 'untrusted' ? 'trust' : undefined;
+  const tip = off
+    ? blocker!.reason
+    : enabled
+      ? 'Autopilot starts agents for cards you approve into the queue. Click to switch it off.'
+      : 'Start agents for cards you approve into the queue, on their own.';
+  const label = <span className="text-[12.5px] text-ink-2">Autopilot</span>;
   return (
     <div className="flex items-center gap-2 min-w-0">
-      <Toggle
-        checked={enabled}
-        disabled={!enabled && !!why}
-        onChange={(on) => void toggle(on)}
-        label={<span className="text-[12.5px] text-ink-2">Autopilot</span>}
-        title={why ?? (enabled ? 'Autopilot starts agents for cards you approve into the queue. Click to switch it off.' : 'Start agents for cards you approve into the queue, on their own')}
-      />
+      {/* One switch in every state, so focus stays on it when the reason comes or goes. aria-disabled (not
+          disabled) keeps it focusable: the reason shows on hover and on keyboard focus. */}
+      <Tooltip content={tip} placement="bottom" portal className="whitespace-normal! w-max max-w-[300px]">
+        <Toggle
+          checked={enabled}
+          {...(off ? { 'aria-disabled': true } : {})}
+          className={off ? 'opacity-50 cursor-not-allowed' : undefined}
+          onChange={(on) => {
+            if (!off) void toggle(on);
+          }}
+          label={label}
+        />
+      </Tooltip>
+      {fix === 'trust' && (
+        <button type="button" className={LINK} onClick={() => navigate('settings', { section: 'projects' })}>
+          Trust this project…
+        </button>
+      )}
+      {fix === 'queue' && onOpenSettings && (
+        <button type="button" className={LINK} onClick={onOpenSettings}>
+          Set a Queue column…
+        </button>
+      )}
       {line && (
         <span ref={lineRef} role="status" className="text-[12px] text-ink-3 truncate max-w-[340px]" title={line}>
           {line}
