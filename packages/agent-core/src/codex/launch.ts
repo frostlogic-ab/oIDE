@@ -110,6 +110,8 @@ export function filterCodexFlags(raw: string, warnings: string[]): string[] {
     if (takesValue) i++;
     if (CODEX_RESERVED_FLAGS.has(flag) || [...CODEX_RESERVED_FLAGS].some((r) => flag.startsWith(`${r}=`))) {
       warnings.push(`Ignored extra Codex flag ${flag}: oIDE sets it itself`);
+      // A reserved flag drops its value too (`--listen ws://…`).
+      if (!takesValue && eq < 0 && words[i + 1] !== undefined && !words[i + 1]!.startsWith('-')) i++;
       continue;
     }
     if (flag === '-c' || flag === '--config') {
@@ -130,7 +132,8 @@ export function filterCodexFlags(raw: string, warnings: string[]): string[] {
       out.push(w, value);
       continue;
     }
-    if (flag !== '--strict-config' && !(flag.startsWith('--enable=') || flag.startsWith('--disable='))) {
+    // `--enable=<feature>` / `--disable=<feature>` (the value in the same word), or `--strict-config`.
+    if (flag !== '--strict-config' && !((flag === '--enable' || flag === '--disable') && value)) {
       warnings.push(`Ignored extra Codex flag ${flag}: oIDE passes only --enable, --disable, --strict-config and -c`);
       continue;
     }

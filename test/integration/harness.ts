@@ -18,6 +18,8 @@ export const REPO = fileURLToPath(new URL('../../', import.meta.url));
 export const FAKE_CLAUDE = join(REPO, 'tools', 'fake-claude', 'bin', 'fake-claude.mjs');
 /** Replays real Antigravity `agy acp` recordings (tools/agy-fixtures; pick one with `--replay-fixture`). */
 export const AGY_REPLAY = join(REPO, 'tools', 'agy-fixtures', 'bin', 'agy-replay.mjs');
+/** Replays real Codex `codex app-server` recordings (tools/codex-fixtures; pick one with `--enable=replay-fixture:<name>`). */
+export const CODEX_REPLAY = join(REPO, 'tools', 'codex-fixtures', 'bin', 'codex-replay.mjs');
 
 export function tempDir(prefix: string): string {
   return mkdtempSync(join(tmpdir(), prefix));
@@ -82,6 +84,8 @@ export interface HarnessOptions {
   gh?: import('../../packages/git/src/index.js').GhCli;
   /** Antigravity's `agy` is the replayer of real recordings (default: no agy, never the machine's own). */
   agy?: boolean;
+  /** Codex's `codex` is the replayer of real recordings (default: no codex, never the machine's own). */
+  codex?: boolean;
   /** Autopilot's clock (ADR 0039), so a test need not wait out its one-minute pace. */
   autopilotNow?: () => number;
   /** The folder-holder scan (off by default in plain Node). */
@@ -133,6 +137,7 @@ export async function startHarness(opts: HarnessOptions = {}): Promise<Harness> 
     cliPathOverride: FAKE_CLAUDE,
     // Never the agy installed on this machine: the replayer, or a path that does not exist.
     agyPathOverride: opts.agy ? AGY_REPLAY : join(REPO, 'tools', 'agy-fixtures', 'no-agy'),
+    codexPathOverride: opts.codex ? CODEX_REPLAY : join(REPO, 'tools', 'codex-fixtures', 'no-codex'),
     openablePaths: [],
     terminals,
     background: false,

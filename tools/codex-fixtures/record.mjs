@@ -14,7 +14,7 @@
 // sign-in: the app-server uses the sign-in the user made in their own `codex`.
 import { execFileSync, spawn } from 'node:child_process';
 import { createServer } from 'node:http';
-import { existsSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { homedir, hostname, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -323,12 +323,28 @@ async function record(scenario) {
 
 const SCENARIOS = ['basic', 'models', 'tools', 'deny', 'bypass', 'auto', 'plan', 'modes', 'mcp', 'cancel', 'badmodel', 'image', 'compact', 'resume'];
 
+/**
+ * real-resume.jsonl holds two app-server processes (a thread started, then resumed in a second process, as after an
+ * oIDE restart). The replayer replays one process, so it is split at the second `initialize`: the first process goes
+ * to real-resume-first.jsonl, the second stays in real-resume.jsonl. Both halves are the recording as it was made.
+ */
+function splitResume() {
+  const file = join(FIXTURES, 'real-resume.jsonl');
+  const lines = readFileSync(file, 'utf8').split('\n').filter(Boolean);
+  const inits = lines.map((l, i) => [JSON.parse(l), i]).filter(([e]) => e.dir === 'out' && e.msg.method === 'initialize').map(([, i]) => i);
+  if (inits.length < 2) return;
+  writeFileSync(join(FIXTURES, 'real-resume-first.jsonl'), lines.slice(0, inits[1]).join('\n') + '\n');
+  writeFileSync(file, lines.slice(inits[1]).join('\n') + '\n');
+}
+
 async function main() {
   const argv = process.argv.slice(2);
+  if (argv[0] === '--split-resume') return splitResume();
   writeFileSync(join(FIXTURES, 'version.txt'), execFileSync(CODEX, ['--version'], { encoding: 'utf8' }));
   for (const scenario of argv.length ? argv : SCENARIOS) {
     const r = await record(scenario);
     writeFileSync(join(FIXTURES, `real-${scenario}.jsonl`), scrub(r.log, { cwd: r.cwd, mcpUrl: r.mcpUrl }));
+    if (scenario === 'resume') splitResume();
     console.log(`recorded real-${scenario}.jsonl`);
   }
 }

@@ -76,18 +76,47 @@ function codexActionCommands(c: { commandActions?: Array<{ command?: string | un
   return (c.commandActions ?? []).map((a) => a.command?.trim()).filter((x): x is string => !!x);
 }
 
-/** `"C:\…\pwsh.exe" -Command 'git status'` / `bash -lc 'git status'` → `git status` (best effort). */
+/** Shells Codex wraps commands in, and the flag each takes for a command string. */
+const SHELL_FLAGS: Readonly<Record<string, readonly string[]>> = {
+  pwsh: ['-command', '-c'],
+  powershell: ['-command', '-c'],
+  bash: ['-c', '-lc'],
+  sh: ['-c', '-lc'],
+  zsh: ['-c', '-lc'],
+  dash: ['-c'],
+};
+
+/**
+ * `"C:\…\pwsh.exe" -Command 'git status'` / `bash -lc 'git status'` → `git status`: only for a known shell with its own
+ * command flag and one quoted argument with no quote of that kind inside. Anything else is shown and matched as the
+ * whole line, so what a rule matches is never narrower than what runs.
+ */
 export function unwrapShell(cmd: string): string {
-  const m = /^(?:"[^"]*"|\S+)\s+(?:-Command|-c|-lc)\s+(['"])([\s\S]*)\1\s*$/i.exec(cmd.trim());
-  return (m ? m[2]! : cmd).trim();
+  const line = cmd.trim();
+  const m = /^("([^"]*)"|(\S+))\s+(-\w+)\s+(['"])([\s\S]*)\5$/.exec(line);
+  if (!m) return line;
+  const program = (m[2] ?? m[3] ?? '').split(/[\\/]/).pop()!.toLowerCase().replace(/\.exe$/, '');
+  const flags = SHELL_FLAGS[program];
+  const quote = m[5]!;
+  const inner = m[6]!;
+  if (!flags?.includes(m[4]!.toLowerCase()) || inner.includes(quote)) return line;
+  return inner.trim();
 }
 
-/** The tool name and input oIDE shows and matches rules on, for a file change of these paths. */
-export function codexFileChangeTool(changes: ReadonlyArray<{ path: string; kind: { type: string }; diff?: string | undefined }>): { name: 'Edit' | 'Write'; input: Record<string, unknown> } {
+/**
+ * The tool name and input oIDE shows and matches rules on, for a file change of these paths. Every path the change
+ * writes is in it: each file, and the destination of a move (`kind.move_path`, `codex app-server generate-ts`), so
+ * the checks on edits (inside the worktree, protected paths, deny rules) see all of them.
+ */
+export function codexFileChangeTool(changes: ReadonlyArray<{ path: string; kind: { type: string; move_path?: unknown }; diff?: string | undefined }>): { name: 'Edit' | 'Write'; input: Record<string, unknown> } {
   const first = changes[0];
-  const files = changes.map((c) => ({ path: c.path, kind: c.kind.type, ...(c.diff !== undefined ? { diff: c.diff } : {}) }));
+  const files = changes.flatMap((c) => [
+    { path: c.path, kind: c.kind.type, ...(c.diff !== undefined ? { diff: c.diff } : {}) },
+    // A kind oIDE does not know the fields of could name another path: it fails every check ('' is never inside).
+    ...(typeof c.kind.move_path === 'string' ? [{ path: c.kind.move_path, kind: 'move' }] : c.kind.move_path !== undefined && c.kind.move_path !== null ? [{ path: '', kind: 'move' }] : []),
+  ]);
   // One new file: Write with its content (Codex's diff of an added file is its content, recorded on 0.172.0).
-  if (changes.length === 1 && first && first.kind.type === 'add') return { name: 'Write', input: { file_path: first.path, content: first.diff ?? '' } };
+  if (files.length === 1 && first && first.kind.type === 'add') return { name: 'Write', input: { file_path: first.path, content: first.diff ?? '' } };
   return { name: 'Edit', input: { file_path: first?.path ?? '', ...(files.length > 1 ? { files } : {}), ...(first?.diff !== undefined ? { diff: first.diff } : {}) } };
 }
 
