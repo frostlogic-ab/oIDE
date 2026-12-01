@@ -1,0 +1,435 @@
+import { z } from 'zod';
+import { BOARD_LIMITS, BOARD_OIDE_AUTHOR, BOARD_OIDE_AUTHOR_NAME, resolveRoles, type AgentSummary, type ArtifactMeta, type BoardCard, type BoardOp, type BoardOpContext, type KanbanBoard } from '@oide/protocol';
+
+/**
+ * Cards follow their agents (kanban-boards.md › Cards follow their agents). When an agent linked to a
+ * card (`card.agents`) changes state, main moves the card and comments on it, as author `oide`:
+ *
+ * | Agent                                   | Card                                                          |
+ * | --------------------------------------- | ------------------------------------------------------------- |
+ * | starts working for the first time        | to the in-progress column                                     |
+ * | reaches `ready-for-review` (each submit) | to the in-review column, comment quoting the start of its summary |
+ * | archived with reason `merged`            | to the first done column, comment "Merged" (PR # or commit)    |
+ * | archived as `discarded`, or removed      | no move, comment "The agent was discarded"                    |
+ * | ends in `error`                          | nothing (the Wall already calls the user)                     |
+ *
+ * A card never moves backwards (in progress < in review < done), so a second agent starting on a card
+ * in review leaves it there, and a card the user moved stays until the next transition. The agent no
+ * longer has to call `board_update` (no permission prompt in the manual modes).
+ */
+
+/** What happened to the agent. */
+export type FollowStep = 'start' | 'review' | 'merged' | 'discarded';
+
+/** A done column for a merge on a board without `roles.done` (and the preferred one among several). */
+export const SHIPPED_NAME = /shipped|done|merged|released/i;
+/** The start of the agent's review summary a comment holds. */
+export const FOLLOW_SUMMARY_MAX = 500;
+export const DISCARDED_TEXT = 'The agent was discarded';
+
+/** The columns a board's cards follow their agents to (column ids), and every column that counts as done. */
+export interface FollowTargets {
+  inProgress?: string;
+  inReview?: string;
+  /** Where a merge moves the card. */
+  done?: string;
+  /** Every column that counts as done (a card there is never moved back). */
+  doneSet: ReadonlySet<string>;
+}
+
+/**
+ * The columns from the board's roles, then the names: in progress and in review as `resolveRoles`
+ * has them (the role, else a column named like one). Done for a merge: among `roles.done` (board
+ * order) the first named like Shipped, else the first; without `roles.done`, the first column named
+ * like Shipped, Done, Merged or Released. `roles.done: []` means no done column: a merge moves nothing.
+ */
+export function followTargets(b: KanbanBoard): FollowTargets {
+  const r = resolveRoles(b);
+  let done: string | undefined;
+  if (b.roles?.done !== undefined) {
+    const cols = b.columns.filter((c) => r.done.includes(c.id));
+    done = (cols.find((c) => SHIPPED_NAME.test(c.name)) ?? cols[0])?.id;
+  } else done = b.columns.find((c) => SHIPPED_NAME.test(c.name))?.id;
+  return { ...(r.inProgress ? { inProgress: r.inProgress } : {}), ...(r.inReview ? { inReview: r.inReview } : {}), ...(done ? { done } : {}), doneSet: new Set([...r.done, ...(done ? [done] : [])]) };
+}
+
+/** How far along a column is: 3 done, 2 in review, 1 in progress, 0 anything else. */
+function rank(t: FollowTargets, columnId: string): number {
+  if (t.doneSet.has(columnId)) return 3;
+  if (columnId === t.inReview) return 2;
+  if (columnId === t.inProgress) return 1;
+  return 0;
+}
+
+/** Plain text, at most `max` characters (cut with an ellipsis). */
+function cut(text: string, max: number): string {
+  const t = text.trim();
+  return t.length > max ? `${t.slice(0, max - 1).trimEnd()}…` : t;
+}
+
+/** How a review comment starts: the summary after it is the agent's words, quoted, not oIDE's. */
+export const REVIEW_PREFIX = "Ready for review. The agent's summary:";
+
+/**
+ * The comment for a review: a fixed oIDE line, then the start of the agent's own summary (plain text,
+ * never rendered as HTML). The comment is signed oIDE, so the agent's words are framed as a quote: an
+ * agent reading the card later (board_read, the goal's latest comments) must not take them for oIDE's.
+ */
+export function reviewComment(summary: string | undefined): string {
+  const quoted = cut(summary ?? '', FOLLOW_SUMMARY_MAX);
+  return quoted ? `${REVIEW_PREFIX}\n\n${quoted}` : 'Ready for review.';
+}
+
+/** "Merged", with the pull request number or the short merge commit when there is one. */
+export function mergedComment(info: { pr?: number; mergeCommit?: string }): string {
+  if (info.pr) return `Merged (pull request #${info.pr})`;
+  if (info.mergeCommit && /^[0-9a-f]{7,64}$/i.test(info.mergeCommit)) return `Merged (${info.mergeCommit.slice(0, 7)})`;
+  return 'Merged';
+}
+
+/**
+ * The operations for one step on one card, as one batch (empty: nothing to do). A board where no column
+ * is in progress, in review or done is left alone; a step whose column is missing does nothing; a move
+ * that would go backwards is left out (the comment still goes).
+ */
+export function followOps(b: KanbanBoard, card: BoardCard, step: FollowStep, info: { summary?: string; pr?: number; mergeCommit?: string } = {}): BoardOp[] {
+  const t = followTargets(b);
+  if (!t.inProgress && !t.inReview && !t.done) return [];
+  const target = step === 'start' ? t.inProgress : step === 'review' ? t.inReview : step === 'merged' ? t.done : undefined;
+  if (step !== 'discarded' && !target) return [];
+  const ops: BoardOp[] = [];
+  if (target && rank(t, target) > rank(t, card.column)) ops.push({ op: 'move_card', cardId: card.id, column: target });
+  const text = step === 'review' ? reviewComment(info.summary) : step === 'merged' ? mergedComment(info) : step === 'discarded' ? DISCARDED_TEXT : undefined;
+  // A card full of comments still moves.
+  if (text && card.comments.length < BOARD_LIMITS.comments) ops.push({ op: 'add_comment', cardId: card.id, text });
+  return ops;
+}
+
+/** Statuses that mean the agent has started working. */
+const STARTED: ReadonlySet<AgentSummary['status']> = new Set(['running', 'needs-permission', 'has-question', 'ready-for-review', 'done']);
+
+
+/** What main already did for an agent (kept in `ui_state`, so a restart repeats nothing). */
+const FollowRecord = z.object({
+  /** The agent's project: a removed agent has no summary any more, and visibility needs it. */
+  projectId: z.string().max(128).optional(),
+  started: z.boolean().optional(),
+  /** `review.submittedAt` of the last submit main followed. */
+  reviewed: z.number().optional(),
+  merged: z.boolean().optional(),
+  discarded: z.boolean().optional(),
+});
+type FollowRecord = z.infer<typeof FollowRecord>;
+
+const KEY_PREFIX = 'boardfollow:';
+
+export interface FollowKv {
+  get<T>(key: string, schema: z.ZodType<T>): T | undefined;
+  set(key: string, value: unknown): void;
+  delete(key: string): boolean;
+  keys(): string[];
+}
+
+export interface BoardFollowDeps {
+  /** Every board artifact (`ArtifactStore.list({ kind: 'board' })`). */
+  boards: () => Promise<ArtifactMeta[]>;
+  readBoard: (id: string) => Promise<{ meta: ArtifactMeta; board: KanbanBoard }>;
+  metaOf: (id: string) => ArtifactMeta | undefined;
+  /**
+   * `ArtifactStore.updateBoardFrom`: the batch is decided from the board as it is under the artifact's
+   * lock (a move the user made a moment before is seen), one version; null when `make` returns none.
+   */
+  updateBoardFrom: (id: string, make: (board: KanbanBoard) => BoardOp[], ctx: BoardOpContext) => Promise<unknown>;
+  /** A live agent (on the Wall). */
+  agent: (id: string) => AgentSummary | undefined;
+  /** The agent still exists, on the Wall or archived (records of agents that are gone are pruned). */
+  agentExists: (id: string) => boolean;
+  /** The project is open in oIDE (boards of projects that are gone are skipped). */
+  hasProject: (id: string) => boolean;
+  trusted: (projectId: string) => boolean;
+  kv: FollowKv;
+  /** Telemetry: which step, and whether the card moved. */
+  track?: (props: { step: 'in_progress' | 'in_review' | 'done' | 'discarded'; moved: boolean }) => void;
+  log?: (message: string, detail?: unknown) => void;
+  now?: () => number;
+}
+
+interface CardRef {
+  boardId: string;
+  cardId: string;
+}
+
+type BoardEntry = { meta: ArtifactMeta; links: Array<{ agentId: string; cardId: string }> };
+
+/**
+ * The service: an index agent id → cards (built from the project's boards, refreshed on
+ * `artifacts.changed` for a board), and the steps of the table above applied one batch at a time.
+ * All board work runs on one queue, so a step and the re-index its own write causes never overlap.
+ * What was done is decided at once in memory (no step twice) and written to `ui_state` once applied:
+ * a start or review lost to a crash is done again when the agent is followed next (it is live); a
+ * merge or discard lost to a crash is not (the agent is archived or gone). A clean quit waits for them.
+ */
+export class BoardFollowService {
+  /** Boards by id: their meta (for visibility) and the agent → cards links on them. */
+  private boards = new Map<string, BoardEntry>();
+  private byAgent = new Map<string, CardRef[]>();
+  private readonly records = new Map<string, FollowRecord>();
+  private chain: Promise<void> = Promise.resolve();
+  private rebuildQueued = false;
+  private readonly startedAt: number;
+  /** Until the agents of the last run are restored, an agent without a record is from an older build. */
+  private restoring = true;
+  private disposed = false;
+
+  constructor(private readonly deps: BoardFollowDeps) {
+    this.startedAt = (deps.now ?? Date.now)();
+  }
+
+  /** Build the index (before agents are restored) and drop the records of agents that are gone. */
+  async start(): Promise<void> {
+    for (const key of this.deps.kv.keys()) {
+      if (key.startsWith(KEY_PREFIX) && !this.deps.agentExists(key.slice(KEY_PREFIX.length))) this.deps.kv.delete(key);
+    }
+    await this.rebuild();
+  }
+
+  /** After agents are restored: follow the linked ones from where they are (older ones are baselined). */
+  afterRestore(): void {
+    this.catchUp(this.byAgent.keys());
+    this.restoring = false;
+  }
+
+  /** Waits until the queued board work is done, including the work it queued. */
+  async idle(): Promise<void> {
+    for (let c = this.chain; ; c = this.chain) {
+      await c;
+      if (c === this.chain) return;
+    }
+  }
+
+  /** No new events from now on; queued work still finishes (await `idle()` before the store closes). */
+  dispose(): void {
+    this.disposed = true;
+  }
+
+  /** An agent's cards, from the index. */
+  cardsOf(agentId: string): readonly CardRef[] {
+    return this.byAgent.get(agentId) ?? [];
+  }
+
+  private enqueue(what: string, fn: () => Promise<void>): void {
+    this.chain = this.chain.then(async () => {
+      try {
+        await fn();
+      } catch (err) {
+        this.deps.log?.(`board follow: ${what} failed`, err);
+      }
+    });
+  }
+
+  /* ---------------------------------------------------------------- index */
+
+  /** `artifacts.changed`: re-index that board (or every board when no id is given, after a rescan). */
+  artifactChanged(id: string | undefined, info?: { change?: string }): void {
+    if (this.disposed) return;
+    if (!id) {
+      if (this.rebuildQueued) return;
+      this.rebuildQueued = true;
+      this.enqueue('rebuild', async () => {
+        this.rebuildQueued = false;
+        await this.rebuild();
+        this.catchUp(this.byAgent.keys());
+      });
+      return;
+    }
+    if (info?.change === 'approval' || info?.change === 'used') return;
+    // Only boards (and boards that stop being one): other artifacts' saves never touch the index.
+    if (info?.change !== 'deleted' && !this.boards.has(id) && this.safeMeta(id)?.kind !== 'board') return;
+    this.enqueue('index board', async () => {
+      const before = new Set((this.boards.get(id)?.links ?? []).map((l) => l.agentId));
+      const entry = info?.change === 'deleted' ? undefined : await this.readEntry(id);
+      if (entry) this.boards.set(id, entry);
+      else this.boards.delete(id);
+      this.byAgent = agentIndex(this.boards);
+      // Newly linked agents (Spawn links the card after the agent started): catch up on where they are.
+      this.catchUp((entry?.links ?? []).map((l) => l.agentId).filter((a) => !before.has(a)));
+    });
+  }
+
+  private safeMeta(id: string): ArtifactMeta | undefined {
+    try {
+      return this.deps.metaOf(id);
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** Every board, built aside and swapped in at the end: events in between see the old index, never half of one. */
+  private async rebuild(): Promise<void> {
+    const boards = new Map<string, BoardEntry>();
+    for (const m of await this.deps.boards()) {
+      const entry = await this.readEntry(m.id, m);
+      if (entry) boards.set(m.id, entry);
+    }
+    this.boards = boards;
+    this.byAgent = agentIndex(boards);
+  }
+
+  /** A board's links, or undefined: not a board, nothing linked, unreadable, or its project is gone. */
+  private async readEntry(id: string, known?: ArtifactMeta): Promise<BoardEntry | undefined> {
+    const meta = known ?? this.safeMeta(id);
+    if (!meta || meta.kind !== 'board' || meta.version === 0 || (meta.projectId && !this.deps.hasProject(meta.projectId))) return undefined;
+    try {
+      const { board } = await this.deps.readBoard(id);
+      const links = board.cards.flatMap((c) => c.agents.map((agentId) => ({ agentId, cardId: c.id })));
+      return links.length ? { meta, links } : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** Live agents just found on a card: follow their current state. */
+  private catchUp(ids: Iterable<string>): void {
+    for (const id of [...ids]) {
+      const s = this.deps.agent(id);
+      if (s) this.observe(s);
+    }
+  }
+
+  /* ---------------------------------------------------------------- records */
+
+  private record(id: string): FollowRecord | undefined {
+    const hit = this.records.get(id);
+    if (hit) return hit;
+    const stored = this.deps.kv.get(KEY_PREFIX + id, FollowRecord);
+    if (stored) this.records.set(id, stored);
+    return stored;
+  }
+
+  /** Decide now (in memory: the next event sees it); `persist` writes it once the step is applied. */
+  private mark(id: string, rec: FollowRecord): void {
+    this.records.set(id, rec);
+  }
+
+  /**
+   * Write what a step did (`rec`: the record as that step left it), over what is stored: never the
+   * in-memory record, which may already hold a later step that is not applied yet.
+   */
+  private persist(id: string, rec: FollowRecord | undefined = this.records.get(id)): void {
+    if (!rec || !this.records.has(id)) return; // removed meanwhile: its record is gone
+    this.deps.kv.set(KEY_PREFIX + id, { ...(this.deps.kv.get(KEY_PREFIX + id, FollowRecord) ?? {}), ...rec });
+  }
+
+  /** Mark, then apply and persist on the queue. */
+  private step(id: string, rec: FollowRecord, step: FollowStep, info: FollowInfo = {}): void {
+    this.mark(id, rec);
+    this.enqueue(step, async () => {
+      await this.apply(id, step, info, rec.projectId);
+      this.persist(id, rec);
+    });
+  }
+
+  /* ---------------------------------------------------------------- agent events */
+
+  /** The supervisor's `summary` event: start and review. */
+  observe(s: AgentSummary): void {
+    if (this.disposed || !this.byAgent.has(s.id)) return;
+    let rec = this.record(s.id);
+    if (!rec) {
+      // An agent from a build before this one (no record, restored from the last run): what already
+      // happened is not replayed; the user may have placed its card since. From now on it is followed.
+      if (this.restoring && s.createdAt < this.startedAt) {
+        this.mark(s.id, { projectId: s.projectId, started: s.status !== 'queued', ...(s.review ? { reviewed: s.review.submittedAt } : {}) });
+        this.persist(s.id);
+        return;
+      }
+      // No record otherwise (an older agent linked later, or unarchived): a review submitted before
+      // oIDE started is not replayed as new.
+      rec = s.review && s.review.submittedAt < this.startedAt ? { reviewed: s.review.submittedAt } : {};
+    }
+    if (rec.projectId !== s.projectId) {
+      rec = { ...rec, projectId: s.projectId };
+      this.mark(s.id, rec);
+      this.persist(s.id, { projectId: s.projectId });
+    }
+    if (rec.merged) return;
+    if (s.status === 'ready-for-review' && s.review && s.review.submittedAt > (rec.reviewed ?? -Infinity)) {
+      this.step(s.id, { ...rec, started: true, reviewed: s.review.submittedAt }, 'review', { summary: s.review.summary });
+    } else if (!rec.started && STARTED.has(s.status)) {
+      this.step(s.id, { ...rec, started: true }, 'start');
+    }
+  }
+
+  /** The supervisor's `archived` event: merged or discarded. */
+  archived(s: AgentSummary): void {
+    if (this.disposed || !this.byAgent.has(s.id)) return;
+    const reason = s.archived?.reason;
+    if (reason !== 'merged' && reason !== 'discarded') return;
+    const rec = this.record(s.id) ?? {};
+    if (rec.merged || (reason === 'discarded' && rec.discarded)) return;
+    const info: FollowInfo = reason === 'merged' ? { ...(s.pr?.state === 'merged' ? { pr: s.pr.number } : {}), ...(s.archived?.mergeCommit ? { mergeCommit: s.archived.mergeCommit } : s.pr?.mergeCommit ? { mergeCommit: s.pr.mergeCommit } : {}) } : {};
+    this.step(s.id, { ...rec, projectId: s.projectId, [reason]: true }, reason, info);
+  }
+
+  /** The supervisor's `removed` event (deleted from the Wall): like discarded; its record goes. */
+  removed(id: string): void {
+    if (this.disposed) return;
+    const rec = this.record(id);
+    this.records.delete(id);
+    this.deps.kv.delete(KEY_PREFIX + id);
+    if (!this.byAgent.has(id) || rec?.merged || rec?.discarded) return;
+    this.enqueue('removed', () => this.apply(id, 'discarded', {}, rec?.projectId));
+  }
+
+  /** One batch per card the agent is on, on boards the agent could see (`mcpArtifacts`' rules). */
+  private async apply(agentId: string, step: FollowStep, info: FollowInfo, knownProject: string | undefined): Promise<void> {
+    const projectId = this.deps.agent(agentId)?.projectId ?? knownProject;
+    for (const ref of [...this.cardsOf(agentId)]) {
+      const entry = this.boards.get(ref.boardId);
+      if (!entry || !this.visible(projectId, entry.meta)) continue;
+      let moved = false;
+      try {
+        // Decided under the board's lock, from the board as it is then (never backwards, even after a drag).
+        const out = await this.deps.updateBoardFrom(
+          ref.boardId,
+          (board) => {
+            const card = board.cards.find((c) => c.id === ref.cardId && c.agents.includes(agentId));
+            const ops = card ? followOps(board, card, step, info) : [];
+            moved = ops.some((o) => o.op === 'move_card');
+            return ops;
+          },
+          { author: BOARD_OIDE_AUTHOR, authorName: BOARD_OIDE_AUTHOR_NAME },
+        );
+        if (out) this.deps.track?.({ step: step === 'start' ? 'in_progress' : step === 'review' ? 'in_review' : step === 'merged' ? 'done' : 'discarded', moved });
+      } catch (err) {
+        // A board that cannot be read or changed: never retried (no loop), the next step tries again.
+        this.deps.log?.(`board follow: ${step} on a card failed`, err);
+      }
+    }
+  }
+
+  /**
+   * The rules of `mcpArtifacts` (SEC-26): a board of another project is not the agent's, and a repo
+   * board of an untrusted project is never touched. An agent whose project is unknown reaches only
+   * project-less boards.
+   */
+  private visible(projectId: string | undefined, m: ArtifactMeta): boolean {
+    if (m.projectId && m.projectId !== projectId) return false;
+    return !(m.location === 'repo' && m.projectId && !this.deps.trusted(m.projectId));
+  }
+}
+
+type FollowInfo = { summary?: string; pr?: number; mergeCommit?: string };
+
+/** agent id → its cards, from the boards' links. */
+function agentIndex(boards: ReadonlyMap<string, BoardEntry>): Map<string, CardRef[]> {
+  const out = new Map<string, CardRef[]>();
+  for (const [boardId, b] of boards) {
+    for (const l of b.links) {
+      const list = out.get(l.agentId) ?? [];
+      list.push({ boardId, cardId: l.cardId });
+      out.set(l.agentId, list);
+    }
+  }
+  return out;
+}

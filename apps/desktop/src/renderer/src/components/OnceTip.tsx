@@ -51,10 +51,11 @@ function onScreen(el: HTMLElement | null): boolean {
 /**
  * A teaching tip that appears once, ever: the first time `when` is true (after settings loaded and
  * no modal dialog is open), it points at `anchorRef`, and is remembered at once in settings
- * `ui.tipsSeen` so it never comes back, in any window or after a restart. It stays until closed
+ * `ui.tipsSeen` so it never comes back, in any window or after a restart (until Settings ›
+ * Appearance › Show tips again clears it: then it shows once more). It stays until closed
  * (×, Got it, Esc), the anchor is clicked, or `when` turns false. Only one tip shows at a time
  * (stores/tips.ts); later ones wait their turn. It waits while a modal dialog covers the page and
- * until its anchor is on screen. One tip may be mounted many times (one per Wall tile): the first
+ * until its anchor is on screen and its window has focus (with several windows open, one shows it). One tip may be mounted many times (one per Wall tile): the first
  * copy to get a turn shows it, the others never do.
  *
  * Usage: `<OnceTip id="…" anchorRef={ref} when={…} placement="top" title="…">Body</OnceTip>`.
@@ -77,6 +78,16 @@ export function OnceTip({
   // Closed in this window: never asks again, even when saving `tipsSeen` failed.
   const [done, setDone] = useState(false);
   const doneRef = useRef(false);
+  // Settings › Show tips again cleared `tipsSeen` (seen → not seen): a tip closed in this window
+  // may show once more. A tip whose save failed never turned "seen", so it stays closed.
+  const prevSeen = useRef(seen);
+  useEffect(() => {
+    if (prevSeen.current === true && seen === false) {
+      doneRef.current = false;
+      setDone(false);
+    }
+    prevSeen.current = seen;
+  }, [seen]);
 
   const close = useCallback(
     (how: 'dismissed' | 'acted' | 'gone') => {
@@ -96,7 +107,9 @@ export function OnceTip({
     let timer: ReturnType<typeof setTimeout>;
     const attempt = () => {
       const anchor = anchorRef.current;
-      if (modalOpen(anchor, inDialog) || !onScreen(anchor)) timer = setTimeout(attempt, TIP_MODAL_RETRY_MS);
+      // Another window's turn: with several windows open, the focused one shows the tip and saves it.
+      const unfocused = typeof document !== 'undefined' && !document.hasFocus();
+      if (unfocused || modalOpen(anchor, inDialog) || !onScreen(anchor)) timer = setTimeout(attempt, TIP_MODAL_RETRY_MS);
       else requestTip(id, owner);
     };
     timer = setTimeout(attempt, delayMs);
@@ -108,10 +121,11 @@ export function OnceTip({
     };
   }, [eligible, id, owner, delayMs, anchorRef, inDialog]);
 
-  // On screen: remember it at once, so it is shown once even if the app quits with it open.
+  // On screen: remember it at once, so it is shown once even if the app quits with it open (and
+  // again when Show tips again clears `tipsSeen` while it is on screen: this showing counts).
   useEffect(() => {
-    if (active && !done) void markTipSeen(id).catch(() => undefined);
-  }, [active, done, id]);
+    if (active && !done && seen === false) void markTipSeen(id).catch(() => undefined);
+  }, [active, done, id, seen]);
 
   // The moment passed (the dock tab went away, the screen changed): close it.
   useEffect(() => {

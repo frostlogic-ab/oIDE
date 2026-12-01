@@ -1,0 +1,109 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import type { AgentSummary, KanbanBoard } from '../../packages/protocol/src/index.js';
+import { cleanup, git, makeRepo, startHarness, waitFor, type Harness } from './harness.js';
+
+/**
+ * Cards follow their agents (kanban-boards.md), through the real IPC router against tools/fake-claude
+ * (scenario `review`): an agent started from a card moves it to In progress when it starts, to In
+ * review with an oIDE comment when it submits, and to Shipped when its branch merges, without a single
+ * board_update call by the agent. A second agent never pulls the card back; a board without roles and
+ * without matching column names is left alone.
+ */
+
+const open: Harness[] = [];
+const dirs: string[] = [];
+afterEach(async () => {
+  while (open.length) await open.pop()!.close().catch(() => undefined);
+  cleanup(...dirs.splice(0));
+});
+
+const strategy = { kind: 'single' as const, lead: { model: 'sonnet' } };
+
+async function agent(h: Harness, id: string): Promise<AgentSummary | undefined> {
+  return (await h.call('agents.list', undefined)).find((a) => a.id === id);
+}
+const status = (h: Harness, id: string, s: AgentSummary['status']) =>
+  waitFor(async () => {
+    const a = await agent(h, id);
+    return a?.status === s && a;
+  }, `${id} → ${s}`, 30_000);
+
+async function boardOf(h: Harness, id: string): Promise<KanbanBoard> {
+  return (await h.services.artifacts.readBoard(id)).board;
+}
+const columnOf = (b: KanbanBoard, cardId: string) => b.columns.find((c) => c.id === b.cards.find((x) => x.id === cardId)?.column)?.name;
+
+describe('cards follow their agents (main services, fake-claude)', () => {
+  it('start → In progress, submit → In review with the summary, merge → Shipped; a second agent never pulls it back', async () => {
+    const repo = makeRepo();
+    dirs.push(repo);
+    const h = await startHarness({ confirm: 'accept' });
+    open.push(h);
+    dirs.push(h.userData);
+    await h.call('settings.update', { patch: { claude: { extraFlags: '--fake-scenario review' }, agents: { cleanup: 'right-away' } } });
+    h.allowOpen(repo);
+    const p = (await h.call('projects.open', { path: repo }))!;
+
+    // The default board has column roles (Approved is the queue; In progress, In review, Shipped).
+    const board = await h.call('artifacts.create', { title: 'Backlog', kind: 'board', projectId: p.id, location: 'app-data' });
+    const added = await h.call('artifacts.boardApply', { id: board.id, ops: [{ op: 'add_card', title: 'Add feature', column: 'Approved' }] });
+    const cardId = added.results[0]!.cardId!;
+    // A board without roles and without columns named like the roles: never touched.
+    const plain = await h.call('artifacts.create', { title: 'Plain', kind: 'board', projectId: p.id, location: 'app-data' });
+    const plainAdded = await h.call('artifacts.boardApply', {
+      id: plain.id,
+      ops: [
+        { op: 'set_roles', queue: null, inProgress: null, inReview: null, done: null },
+        { op: 'update_column', column: 'In progress', name: 'Building' },
+        { op: 'update_column', column: 'In review', name: 'Checking' },
+        { op: 'update_column', column: 'Shipped', name: 'Live' },
+        { op: 'update_column', column: "Won't do", name: 'Dropped' },
+        { op: 'add_card', title: 'Elsewhere', column: 'Approved' },
+      ],
+    });
+    const plainCard = plainAdded.results.at(-1)!.cardId!;
+    const plainBefore = await boardOf(h, plain.id);
+    expect(plainBefore.roles).toEqual({});
+
+    // Spawn starts the agent, then links it to the card (as the Spawn screen does).
+    const [a] = await h.call('agents.spawn', { projectId: p.id, title: 'Add feature', goal: 'Add feature.txt', mode: 'acceptEdits', strategy });
+    await h.call('artifacts.boardApply', { id: board.id, ops: [{ op: 'link_agent', cardId, agentId: a!.id }] });
+    const asking = await status(h, a!.id, 'needs-permission');
+    await waitFor(async () => columnOf(await boardOf(h, board.id), cardId) === 'In progress', 'card in In progress');
+    // oIDE moved it: the version is oIDE's, and the agent never wrote to the board (no board_update).
+    const detail = await h.call('artifacts.get', { id: board.id });
+    expect(detail.versions[0]!.author).toBe('oide');
+    expect(detail.uses.filter((u) => u.op === 'write')).toEqual([]);
+
+    await h.call('agents.answerPermission', { agentId: a!.id, answer: { requestId: asking.pendingPermission!.requestId, behavior: 'allow' } });
+    await status(h, a!.id, 'ready-for-review');
+    const reviewed = await waitFor(async () => {
+      const b = await boardOf(h, board.id);
+      return columnOf(b, cardId) === 'In review' && b.cards.find((c) => c.id === cardId)!.comments.length > 0 && b;
+    }, 'card in In review with a comment');
+    expect(reviewed.cards.find((c) => c.id === cardId)!.comments).toEqual([expect.objectContaining({ author: 'oide', authorName: 'oIDE', text: "Ready for review. The agent's summary:\n\nAdded feature.txt." })]);
+
+    // A second attempt on the same card (and on the plain board's card): the card stays In review.
+    const [b2] = await h.call('agents.spawn', { projectId: p.id, title: 'Add feature (2)', goal: 'Add feature.txt', mode: 'acceptEdits', strategy });
+    await h.call('artifacts.boardApply', { id: board.id, ops: [{ op: 'link_agent', cardId, agentId: b2!.id }] });
+    await h.call('artifacts.boardApply', { id: plain.id, ops: [{ op: 'link_agent', cardId: plainCard, agentId: b2!.id }] });
+    await status(h, b2!.id, 'needs-permission');
+    await h.services.boardFollow.idle();
+    expect(columnOf(await boardOf(h, board.id), cardId)).toBe('In review');
+
+    // Merge locally: Shipped, with a "Merged" comment naming the short merge commit.
+    expect(await h.call('git.mergeLocal', { agentId: a!.id })).toMatchObject({ ok: true });
+    const head = git(repo, 'rev-parse', 'HEAD');
+    const shipped = await waitFor(async () => {
+      const b = await boardOf(h, board.id);
+      return columnOf(b, cardId) === 'Shipped' && b;
+    }, 'card in Shipped');
+    expect(shipped.cards.find((c) => c.id === cardId)!.comments.at(-1)).toMatchObject({ author: 'oide', text: `Merged (${head.slice(0, 7)})` });
+
+    // The plain board: still as the user left it (the second agent started on it, nothing moved, no comment).
+    await h.services.boardFollow.idle();
+    const plainAfter = await boardOf(h, plain.id);
+    expect(columnOf(plainAfter, plainCard)).toBe('Approved');
+    expect(plainAfter.cards.find((c) => c.id === plainCard)!.comments).toEqual([]);
+  }, 120_000);
+});

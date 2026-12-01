@@ -37,6 +37,8 @@ export type RetrievalOutcome = 'ready' | 'failed' | 'cancelled' | 'agent_stopped
 /** The parts of the agent service a retrieval needs (a fake in tests). */
 export interface RetrievalAgents {
   spawn(spec: AgentSpecInput): Promise<AgentSummary[]>;
+  /** Leave the agent out of the Usage screen's flow numbers (it is not branch work). */
+  excludeFromFlow?(agentId: string): void;
   /** A live agent (on the Wall), or undefined once archived or removed. */
   get(agentId: string): AgentSummary | undefined;
   stop(agentId: string): Promise<void>;
@@ -223,6 +225,7 @@ export class ArtifactRetrievalService {
       });
       if (!agent) throw new IpcError('The retrieval agent could not be started.', 'internal');
       this.byAgent.set(agent.id, artifactId);
+      this.o.agents.excludeFromFlow?.(agent.id);
       await rm(this.stagingOf(artifactId), RM_OPTS).catch(() => undefined);
       const retrieval: ArtifactRetrieval = {
         status: 'retrieving',

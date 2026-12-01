@@ -22,6 +22,8 @@ let refuse: string | null = null;
 /** Main's approvals (ADR 0037), as `artifacts.boardApprovals` returns them. */
 let approvals: Record<string, { at: number; state: 'approved' | 'changed' }>;
 const approveCalls: unknown[] = [];
+/** Main's flow line for the board (`usage.boardFlow`). */
+let boardFlow: { shipped: number; medianLeadMs?: number; leadFrom?: 'approval' | 'start' | 'mixed' };
 /** Main's Autopilot state for this board (ADR 0039), as `autopilot.status` returns it. */
 let autopilot: { enabled: boolean; next?: string; holding?: string; eligible: number; waiting: number; unapproved: number; running: number; startsToday: number };
 const autopilotCalls: unknown[] = [];
@@ -46,6 +48,7 @@ const invoke = vi.fn(async (command: string, input: unknown): Promise<unknown> =
     return { meta: meta(), board, results: out.results, ...(approved.length ? { approved } : {}) };
   }
   if (command === 'artifacts.boardApprovals') return { cards: { ...approvals } };
+  if (command === 'usage.boardFlow') return boardFlow;
   if (command === 'autopilot.status') return { paused: false, boards: [{ boardId: 'art-b', ...autopilot }] };
   if (command === 'autopilot.setEnabled') {
     autopilotCalls.push(input);
@@ -88,12 +91,15 @@ beforeEach(() => {
   approveCalls.length = 0;
   seenCalls.length = 0;
   approvals = {};
+  boardFlow = { shipped: 0 };
   autopilot = { enabled: false, eligible: 0, waiting: 0, unapproved: 0, running: 0, startsToday: 0 };
   autopilotCalls.length = 0;
   useAutopilot.setState({ paused: false, boards: {} });
   refuse = null;
   invoke.mockClear();
   useAgents.setState({ byId: {} });
+  useSettings.setState({ settings: null });
+  resetTips();
   useRouter.setState({ route: { screen: 'artifacts', params: { artifactId: 'art-b' } }, back: [], forward: [] });
 });
 afterEach(cleanup);
@@ -108,6 +114,18 @@ describe('BoardViewer (ADR 0022)', () => {
     expect(within(approved).getByRole('button', { name: 'Fix login' })).toBeTruthy();
     expect(within(approved).getByText('P1')).toBeTruthy();
     expect(column(/^Proposed, 0 cards/)).toBeTruthy();
+  });
+
+  it('shows one quiet flow line in the header when cards shipped in the last 30 days, and none otherwise', async () => {
+    boardFlow = { shipped: 14, medianLeadMs: 5 * 3_600_000, leadFrom: 'approval' };
+    const { unmount } = render(<Harness />);
+    expect((await screen.findByTestId('board-flow')).textContent).toBe('Last 30 days: 14 shipped · median 5 h from approval to merge');
+    expect(invoke).toHaveBeenCalledWith('usage.boardFlow', { id: 'art-b' });
+    unmount();
+    boardFlow = { shipped: 0 };
+    render(<Harness />);
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('usage.boardFlow', { id: 'art-b' }));
+    expect(screen.queryByTestId('board-flow')).toBeNull();
   });
 
   it('moves a card to the next column with Alt+ArrowRight, saved as one operation, and keeps focus on it', async () => {
@@ -172,6 +190,22 @@ describe('BoardViewer (ADR 0022)', () => {
     expect(params.goal).toContain('Users are logged out.');
   });
 
+  it('a comment oIDE wrote when the card followed its agent is labelled oIDE, shown as plain text, and the user can delete it', async () => {
+    const id = board.cards[0]!.id;
+    board = applyBoardOps(board, [{ op: 'move_card', cardId: id, column: 'In review' }, { op: 'add_comment', cardId: id, text: 'Added <b>login</b> fix' }], { author: 'oide', authorName: 'oIDE' }).board;
+    render(<Harness />);
+    fireEvent.click(screen.getByRole('button', { name: 'Fix login' }));
+    const panel = screen.getByRole('complementary', { name: 'Card' });
+    const comments = within(panel).getByRole('region', { name: 'Comments' });
+    expect(within(comments).getByText('oIDE')).toBeTruthy();
+    // Untrusted text (SEC-26): the markup shows as characters, never as HTML.
+    expect(within(comments).getByText('Added <b>login</b> fix')).toBeTruthy();
+    expect(comments.querySelector('b')).toBeNull();
+    fireEvent.click(within(comments).getByRole('button', { name: 'Delete comment by oIDE' }));
+    await waitFor(() => expect(calls.at(-1)).toEqual([{ op: 'delete_comment', cardId: id, commentId: expect.any(String) }]));
+    expect(board.cards.find((c) => c.id === id)!.comments).toEqual([]);
+  });
+
   it('Add acceptance criteria inserts the heading and an empty item once, with the cursor on the item', async () => {
     render(<Harness />);
     fireEvent.click(screen.getByRole('button', { name: 'Fix login' }));
@@ -190,6 +224,61 @@ describe('BoardViewer (ADR 0022)', () => {
     expect(within(panel).queryByRole('button', { name: 'Add acceptance criteria' })).toBeNull();
     // A new card's description stays empty: no template is forced.
     expect(board.cards[1]!.body).toBe('');
+  });
+
+  it('teaches Add acceptance criteria once, on a queued card without criteria, when the reviewer is on', async () => {
+    const tipsFor = (reviewer: boolean) =>
+      useSettings.setState({
+        settings: Settings.parse({
+          ...structuredClone(fxSettings),
+          agents: { ...fxSettings.agents, verification: { ...fxSettings.agents.verification, reviewer } },
+          ui: { ...fxSettings.ui, tipsSeen: TIP_IDS.filter((t) => t !== 'board.add-criteria') },
+        }),
+      });
+    const tip = () => screen.queryByRole('dialog', { name: 'Tell the reviewer what done means' });
+    const wait = () => act(() => new Promise((r) => setTimeout(r, 700)));
+    const open = (title: string) => {
+      fireEvent.click(screen.getByRole('button', { name: title }));
+      return screen.getByRole('complementary', { name: 'Card' });
+    };
+    board = applyBoardOps(
+      board,
+      [
+        { op: 'move_card', cardId: board.cards[1]!.id, column: 'Proposed' },
+        { op: 'update_card', cardId: board.cards[0]!.id, body: 'Users are logged out.\n\n## Acceptance criteria\n\n- [ ] Reload keeps the session' },
+      ],
+      { author: 'user' },
+    ).board;
+
+    // Reviewer off: no tip.
+    tipsFor(false);
+    render(<Harness />);
+    open('Dark mode');
+    await wait();
+    expect(tip()).toBeNull();
+    cleanup();
+
+    // Reviewer on: not on a card outside the queue, nor on a queued card that already has criteria.
+    tipsFor(true);
+    render(<Harness />);
+    open('Dark mode');
+    await wait();
+    expect(tip()).toBeNull();
+    const withCriteria = open('Fix login');
+    await wait();
+    expect(tip()).toBeNull();
+    expect(within(withCriteria).queryByRole('button', { name: 'Add acceptance criteria' })).toBeNull();
+    cleanup();
+
+    // A queued card without criteria: the tip points at the button, once; using the button closes it.
+    board = applyBoardOps(board, [{ op: 'move_card', cardId: board.cards[1]!.id, column: 'Approved' }], { author: 'user' }).board;
+    render(<Harness />);
+    const panel = open('Dark mode');
+    const shown = await screen.findByRole('dialog', { name: 'Tell the reviewer what done means' }, { timeout: 3000 });
+    expect(shown.textContent).toContain('Add acceptance criteria as a checklist: the reviewer checks each one.');
+    expect(useSettings.getState().settings!.ui.tipsSeen).toContain('board.add-criteria');
+    fireEvent.click(within(panel).getByRole('button', { name: 'Add acceptance criteria' }));
+    await waitFor(() => expect(tip()).toBeNull());
   });
 
   it('the card panel shows the reviewer\'s answer for each criterion when a linked agent has a verdict', () => {
@@ -446,6 +535,66 @@ describe('Board teaching tips', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Fix login' }));
     await noTip();
     fireEvent.click(screen.getByRole('button', { name: 'Dark mode' }));
+    await noTip();
+  });
+
+  it('board.autopilot-next points at the "Next" chip of the queue card Autopilot starts first', async () => {
+    autopilot = { ...autopilot, enabled: true, next: board.cards[0]!.id, eligible: 1 };
+    only('board.autopilot-next');
+    render(<Harness />);
+    const t = await tip('Starts next');
+    expect(t.textContent).toContain('as soon as a slot is free and your plan allows it');
+  });
+
+  it('board.autopilot-next stays away while paused or when the project is not trusted (the chip shows, nothing starts)', async () => {
+    autopilot = { ...autopilot, enabled: true, next: board.cards[0]!.id, holding: 'untrusted', eligible: 1 };
+    only('board.autopilot-next');
+    render(<Harness />);
+    await waitFor(() => expect(within(column(/^Approved/)).getByText('Next')).toBeTruthy());
+    await noTip();
+    act(() => useAutopilot.getState().apply({ paused: true, boards: [{ boardId: 'art-b', ...autopilot, holding: 'paused' }] }));
+    await noTip();
+    act(() => useAutopilot.getState().apply({ paused: false, boards: [{ boardId: 'art-b', ...autopilot, holding: 'no_slot' }] }));
+    expect(await tip('Starts next')).toBeTruthy();
+  });
+
+  for (const [holding, line] of [
+    ['usage_ceiling', 'Holding: plan usage above 80%'],
+    ['no_slot', 'Next: Fix login · waiting for a free slot'],
+    ['untrusted', 'Holding: the project is not trusted'],
+  ] as const) {
+    it(`board.autopilot-holding points at the state line when it reads "${line}"`, async () => {
+      autopilot = { ...autopilot, enabled: true, holding, eligible: 1, ...(holding === 'untrusted' ? {} : { next: board.cards[0]!.id }) };
+      only('board.autopilot-holding');
+      render(<Harness />);
+      const t = await tip('Waiting, not stuck');
+      expect(screen.getByText(line).getAttribute('role')).toBe('status');
+      expect(t.textContent).toContain('It starts again on its own when that changes');
+    });
+  }
+
+  it('board.autopilot-holding stays away while the line reads "starting", "Paused" or "nothing to start"', async () => {
+    autopilot = { ...autopilot, enabled: true, next: board.cards[0]!.id, eligible: 1 };
+    only('board.autopilot-holding');
+    render(<Harness />);
+    await waitFor(() => expect(screen.getByText('Next: Fix login · starting')).toBeTruthy());
+    await noTip();
+    // Paused everywhere, while main's last status for this board still names a governor reason.
+    act(() => useAutopilot.getState().apply({ paused: true, boards: [{ boardId: 'art-b', ...autopilot, holding: 'usage_ceiling' }] }));
+    expect(screen.getByText('Paused · next: Fix login')).toBeTruthy();
+    await noTip();
+    act(() => useAutopilot.getState().apply({ paused: false, boards: [{ boardId: 'art-b', enabled: true, holding: 'nothing_eligible', eligible: 0, waiting: 0, unapproved: 2, running: 0, startsToday: 0 }] }));
+    expect(screen.getByText('2 cards are not approved by a person')).toBeTruthy();
+    await noTip();
+  });
+
+  it('a board with Autopilot off shows neither Autopilot tip', async () => {
+    autopilot = { ...autopilot, enabled: false, next: board.cards[0]!.id, holding: 'usage_ceiling', eligible: 1 };
+    useSettings.setState({ settings: Settings.parse({ ...structuredClone(fxSettings), ui: { ...fxSettings.ui, tipsSeen: TIP_IDS.filter((t) => t !== 'board.autopilot-next' && t !== 'board.autopilot-holding') } }) });
+    render(<Harness />);
+    const sw = await screen.findByRole('switch', { name: /Autopilot/ });
+    expect(sw.getAttribute('aria-checked')).toBe('false');
+    expect(screen.queryByText('Next')).toBeNull();
     await noTip();
   });
 

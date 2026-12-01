@@ -94,6 +94,67 @@ describe('OnceTip', () => {
     expect(invoke).not.toHaveBeenCalled();
   });
 
+  it('shows once more after Show tips again clears tipsSeen, even when closed in this window', async () => {
+    render(<Harness id="commandbar.intro" />);
+    await advance(TIP_DELAY_MS);
+    fireEvent.click(screen.getByRole('button', { name: 'Got it' }));
+    expect(useSettings.getState().settings?.ui.tipsSeen).toEqual(['commandbar.intro']);
+    await advance(TIP_GAP_MS + TIP_DELAY_MS * 5);
+    expect(screen.queryByRole('dialog')).toBeNull();
+
+    // Settings › Appearance › Show tips again.
+    act(() => withSeen([]));
+    await advance(TIP_GAP_MS + TIP_DELAY_MS);
+    expect(screen.getByRole('dialog', { name: 'Title commandbar.intro' })).toBeTruthy();
+    expect(useSettings.getState().settings?.ui.tipsSeen).toEqual(['commandbar.intro']);
+    fireEvent.click(screen.getByRole('button', { name: 'Got it' }));
+    // Once: it does not come back again.
+    await advance(TIP_GAP_MS + TIP_DELAY_MS * 5);
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('after Show tips again, cleared tips still show one at a time', async () => {
+    withSeen(['settings.intro', 'spawn.minimized']);
+    render(
+      <>
+        <Harness id="settings.intro" />
+        <Harness id="spawn.minimized" />
+      </>,
+    );
+    await advance(TIP_DELAY_MS * 5);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    act(() => withSeen([]));
+    await advance(TIP_DELAY_MS);
+    expect(screen.getAllByRole('dialog')).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Got it' }));
+    await advance(TIP_GAP_MS);
+    expect(screen.getAllByRole('dialog')).toHaveLength(1);
+  });
+
+  it('a tip on screen when Show tips again clears tipsSeen is saved again (this showing counts)', async () => {
+    render(<Harness id="status.usage" />);
+    await advance(TIP_DELAY_MS);
+    expect(screen.getByRole('dialog')).toBeTruthy();
+    expect(useSettings.getState().settings?.ui.tipsSeen).toEqual(['status.usage']);
+    await act(async () => {
+      withSeen([]);
+    });
+    expect(useSettings.getState().settings?.ui.tipsSeen).toEqual(['status.usage']);
+    expect(screen.getAllByRole('dialog')).toHaveLength(1);
+  });
+
+  it('waits until its window has focus (several windows: the focused one shows it)', async () => {
+    const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(false);
+    render(<Harness />);
+    await advance(TIP_DELAY_MS + TIP_MODAL_RETRY_MS * 3);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(tipSaved('spawn.minimized')).toBe(false);
+    focus.mockReturnValue(true);
+    await advance(TIP_MODAL_RETRY_MS);
+    expect(screen.getByRole('dialog')).toBeTruthy();
+    focus.mockRestore();
+  });
+
   it('waits for settings to load', async () => {
     useSettings.setState({ settings: null });
     render(<Harness />);

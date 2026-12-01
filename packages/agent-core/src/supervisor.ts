@@ -1138,6 +1138,8 @@ export class Supervisor {
     const cur = rec.reducer.summary.pr;
     // "Opened by oIDE after verification" stays with the PR: later lookups (the watcher, gh) do not know it.
     if (pr && !pr.openedBy && cur?.openedBy && cur.number === pr.number && cur.url === pr.url) pr = { ...pr, openedBy: cur.openedBy };
+    // So does "oIDE asked GitHub to merge this", while auto-merge stays on for the same PR.
+    if (pr?.autoMerge?.on && !pr.autoMerge.byOide && cur?.autoMerge?.byOide && cur.autoMerge.on && cur.number === pr.number && cur.url === pr.url) pr = { ...pr, autoMerge: { ...pr.autoMerge, byOide: true } };
     const sameChecks =
       cur?.checks?.state === pr?.checks?.state &&
       cur?.checks?.total === pr?.checks?.total &&
@@ -1145,7 +1147,13 @@ export class Supervisor {
       cur?.checks?.failed === pr?.checks?.failed &&
       JSON.stringify(cur?.checks?.failing ?? []) === JSON.stringify(pr?.checks?.failing ?? []);
     const same = cur?.number === pr?.number && cur?.state === pr?.state && cur?.url === pr?.url && cur?.mergeCommit === pr?.mergeCommit && cur?.openedBy === pr?.openedBy;
-    const sameMerge = cur?.mergeable === pr?.mergeable && cur?.headSha === pr?.headSha && cur?.baseBranch === pr?.baseBranch;
+    const sameMerge =
+      cur?.mergeable === pr?.mergeable &&
+      cur?.headSha === pr?.headSha &&
+      cur?.baseBranch === pr?.baseBranch &&
+      cur?.autoMerge?.on === pr?.autoMerge?.on &&
+      cur?.autoMerge?.method === pr?.autoMerge?.method &&
+      cur?.autoMerge?.byOide === pr?.autoMerge?.byOide;
     if (same && sameChecks && sameMerge) return;
     if (pr) rec.reducer.summary.pr = pr;
     else delete rec.reducer.summary.pr;

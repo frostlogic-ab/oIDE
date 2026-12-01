@@ -1318,35 +1318,55 @@ export class ArtifactStore {
      */
     opts: { approve?: { seen: Readonly<Record<string, string>> } } = {},
   ): Promise<{ meta: ArtifactMeta; board: KanbanBoard; results: BoardOpResult[]; approved: string[] }> {
-    return this.withLock(id, async () => {
-      const cur = this.metaFromIndex(id);
-      if (cur.kind !== 'board') throw new ArtifactError(`${cur.title} is a ${cur.kind}, not a board.`, 'invalid_input', 'wrong_kind');
-      if (cur.version === 0) throw new ArtifactError(`${cur.title} has no files yet.`, 'invalid_input', 'no_content');
-      const entry = safeEntry(cur);
-      let before: KanbanBoard;
-      let after: { board: KanbanBoard; results: BoardOpResult[]; moves: BoardCardMove[] };
-      try {
-        before = parseBoard(await readFile(await this.filePath(id, entry), 'utf8'));
-        after = applyBoardOps(before, ops, { ...ctx, now: ctx.now ?? this.now });
-      } catch (e) {
-        if (e instanceof ArtifactError || (e as NodeJS.ErrnoException).code) throw e;
-        throw new ArtifactError((e as Error).message, 'invalid_input', 'wrong_kind');
-      }
-      const plan = await this.currentPlan(cur);
-      const bytes = Buffer.from(serializeBoard(after.board), 'utf8');
-      plan.set(foldPath(entry), { path: entry, size: bytes.length, bytes });
-      const note = describeBoardOps(before, after.board, ops, after.results);
-      const meta = await this.commit(cur, plan, { entry, author: ctx.author, ...(note ? { note } : {}) });
-      if (ctx.author.startsWith('agent:')) this.recordUse(id, ctx.author.slice('agent:'.length), 'write');
-      // ADR 0037: a card that left the queue during this batch loses its approval even if it came back;
-      // only the user's own batch (main's artifacts.boardApply) approves the cards it put into the queue.
-      let approved: string[] = [];
-      if (this.approvals) {
-        if (opts.approve && ctx.author === 'user') approved = this.approvals.afterUserApply(id, before, after.board, after.moves, opts.approve.seen);
-        else this.approvals.prune(id, after.board, after.moves);
-      }
-      return { meta, board: after.board, results: after.results, approved };
-    });
+    return this.withLock(id, async () => (await this.applyBoardLocked(id, () => ops, ctx, opts))!);
+  }
+
+  /**
+   * `updateBoard` with the operations decided from the board as it is under the lock: `make` sees the
+   * current board and returns the batch (empty: nothing is written, null is returned). Main's own
+   * moves use it (a card following its agent), so a change the user made a moment before is seen.
+   */
+  async updateBoardFrom(id: string, make: (board: KanbanBoard) => BoardOp[], ctx: BoardOpContext): Promise<{ meta: ArtifactMeta; board: KanbanBoard; results: BoardOpResult[] } | null> {
+    return this.withLock(id, () => this.applyBoardLocked(id, make, ctx, { skipEmpty: true }));
+  }
+
+  /** The body of `updateBoard` (the caller holds the lock). */
+  private async applyBoardLocked(
+    id: string,
+    make: (board: KanbanBoard) => readonly BoardOp[],
+    ctx: BoardOpContext,
+    opts: { approve?: { seen: Readonly<Record<string, string>> }; skipEmpty?: boolean },
+  ): Promise<{ meta: ArtifactMeta; board: KanbanBoard; results: BoardOpResult[]; approved: string[] } | null> {
+    const cur = this.metaFromIndex(id);
+    if (cur.kind !== 'board') throw new ArtifactError(`${cur.title} is a ${cur.kind}, not a board.`, 'invalid_input', 'wrong_kind');
+    if (cur.version === 0) throw new ArtifactError(`${cur.title} has no files yet.`, 'invalid_input', 'no_content');
+    const entry = safeEntry(cur);
+    let before: KanbanBoard;
+    let ops: readonly BoardOp[];
+    let after: { board: KanbanBoard; results: BoardOpResult[]; moves: BoardCardMove[] };
+    try {
+      before = parseBoard(await readFile(await this.filePath(id, entry), 'utf8'));
+      ops = make(before);
+      if (!ops.length && opts.skipEmpty) return null;
+      after = applyBoardOps(before, ops, { ...ctx, now: ctx.now ?? this.now });
+    } catch (e) {
+      if (e instanceof ArtifactError || (e as NodeJS.ErrnoException).code) throw e;
+      throw new ArtifactError((e as Error).message, 'invalid_input', 'wrong_kind');
+    }
+    const plan = await this.currentPlan(cur);
+    const bytes = Buffer.from(serializeBoard(after.board), 'utf8');
+    plan.set(foldPath(entry), { path: entry, size: bytes.length, bytes });
+    const note = describeBoardOps(before, after.board, ops, after.results);
+    const meta = await this.commit(cur, plan, { entry, author: ctx.author, ...(note ? { note } : {}) });
+    if (ctx.author.startsWith('agent:')) this.recordUse(id, ctx.author.slice('agent:'.length), 'write');
+    // ADR 0037: a card that left the queue during this batch loses its approval even if it came back;
+    // only the user's own batch (main's artifacts.boardApply) approves the cards it put into the queue.
+    let approved: string[] = [];
+    if (this.approvals) {
+      if (opts.approve && ctx.author === 'user') approved = this.approvals.afterUserApply(id, before, after.board, after.moves, opts.approve.seen);
+      else this.approvals.prune(id, after.board, after.moves);
+    }
+    return { meta, board: after.board, results: after.results, approved };
   }
 
   /**

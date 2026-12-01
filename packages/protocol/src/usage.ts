@@ -23,6 +23,79 @@ export const UsageStatsDay = z.object({
 });
 export type UsageStatsDay = z.infer<typeof UsageStatsDay>;
 
+/* ------------------------------------------------------------------ flow */
+
+/**
+ * Moments in an agent's flow from start (or a person's card approval) to merge, recorded by main in
+ * the local `flow_events` table: ids, kinds, times and small numbers only (never titles, goals or
+ * paths). Shown on the Usage screen's Flow section and the board header; never sent anywhere.
+ *
+ * - `started`: the agent first ran. `submitted`: each `review-submitted`.
+ * - `gate_verified` / `gate_needs_person` / `gate_failed`: the verification gate (ADR 0036) ended Verified,
+ *   passed but touching paths that always need a person (ADR 0035, never Verified), or handed over;
+ *   `value` is its send-back rounds (0 = no send-back).
+ * - `feedback_sent`: the user sent review feedback. `pr_opened`: oIDE created its pull request.
+ * - `merged` (`value`: the agent's tokens then) / `discarded` / `archived` (done, or archived by hand):
+ *   it left the Wall that way.
+ * - `card_started`: it was linked to a board card; `card_approved`: when a person approved that card
+ *   (ADR 0037), recorded at link time with the approval's own time. Both carry the board and card ids.
+ */
+export const FLOW_EVENT_KINDS = ['started', 'submitted', 'gate_verified', 'gate_needs_person', 'gate_failed', 'feedback_sent', 'pr_opened', 'merged', 'discarded', 'archived', 'card_approved', 'card_started'] as const;
+export const FlowEventKind = z.enum(FLOW_EVENT_KINDS);
+export type FlowEventKind = z.infer<typeof FlowEventKind>;
+
+const Ms = z.number().nonnegative();
+const Spread = z.object({ median: Ms, p90: Ms, n: Count });
+
+/** The flow numbers of one scope (overall, or one project). A spread is absent when the range has no data for it. */
+export const FlowNumbers = z.object({
+  /** Agents (on branch work) started in the range, by where they are now: merged, discarded, archived without a merge (done or by hand), still open. */
+  outcome: z.object({ merged: Count, discarded: Count, closed: Count, open: Count }),
+  /** Merges in the range. */
+  shipped: Count,
+  /** Card approved (or, without a card, agent started) → merged, of the merges in the range. */
+  leadMs: Spread.extend({ fromApproval: Count }).optional(),
+  /** Started → last submit before the merge, of the merges in the range. */
+  workingMs: Spread.optional(),
+  /** Ready for a person (last submit, or the gate's end) → the person's feedback or merge, of the waits that ended in the range. */
+  waitingMs: Spread.optional(),
+  /** Verification gate ends (Verified, needs a person, or handed over) in the range, and those Verified with no send-back. */
+  gated: Count,
+  firstPass: Count,
+  /** Gate ends by send-back rounds: 0, 1, 2, 3 or more. */
+  rounds: z.array(Count).length(4),
+  /** Tokens of each merged agent (subagents included), of the merges in the range. */
+  tokensPerMerge: z.object({ median: Count, n: Count }).optional(),
+});
+export type FlowNumbers = z.infer<typeof FlowNumbers>;
+
+export const UsageFlowWeek = z.object({
+  /** Local calendar day the week starts on (Monday, or the range's first day), `YYYY-MM-DD`. */
+  start: z.string(),
+  merged: Count,
+  /** Median lead time of that week's merges. */
+  leadMs: Ms.optional(),
+  gated: Count,
+  firstPass: Count,
+});
+export type UsageFlowWeek = z.infer<typeof UsageFlowWeek>;
+
+export const UsageFlow = FlowNumbers.extend({
+  weeks: z.array(UsageFlowWeek),
+  /** Per project with any flow in the range, most merges first. No `projectId`: removed or unknown. */
+  projects: z.array(FlowNumbers.extend({ projectId: Id.optional(), name: z.string() })),
+});
+export type UsageFlow = z.infer<typeof UsageFlow>;
+
+/** The board header's quiet line: the board's cards merged in the last 30 days. */
+export const BoardFlow = z.object({
+  shipped: Count,
+  /** Median lead time of those merges, and where it runs from: a person's approval for every one, the agent's start for every one, or some of each. */
+  medianLeadMs: Ms.optional(),
+  leadFrom: z.enum(['approval', 'start', 'mixed']).optional(),
+});
+export type BoardFlow = z.infer<typeof BoardFlow>;
+
 export const UsageStats = z.object({
   range: UsageRange,
   /** One entry per day of the range, oldest first, today last. */
@@ -58,6 +131,8 @@ export const UsageStats = z.object({
   /** Consecutive active days ending today (or yesterday, if today has nothing yet). */
   currentStreak: Count,
   busiestDay: z.object({ date: z.string(), tokens: Count }).optional(),
+  /** Flow numbers (lead time, first-pass yield, fix rounds, …): see `UsageFlow`. */
+  flow: UsageFlow.optional(),
 });
 export type UsageStats = z.infer<typeof UsageStats>;
 

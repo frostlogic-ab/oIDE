@@ -6,7 +6,7 @@ import { ScriptRunner } from './scripts.js';
 import { UpdateChannel, UpdateInstallTrigger, WhatsNewClose } from './updates.js';
 import { WindowOpenTrigger } from './windows.js';
 import { AppMenuItem } from './menu.js';
-import { TipId } from './settings.js';
+import { TIP_IDS, TipId } from './settings.js';
 
 /**
  * Opt-in usage analytics and error reports (docs/wiki/pages/telemetry.md, ADR 0011).
@@ -257,6 +257,7 @@ export const TELEMETRY_SETTING_KEYS = [
   'agents.autopilot.reviewWip',
   'agents.verification.reviewerCli',
   'agents.landing.openPr',
+  'agents.landing.autoMerge',
   'permissions.defaults',
   'ui.accent',
   'ui.crashReports',
@@ -620,6 +621,14 @@ export const TELEMETRY_EVENTS = {
       outcome: z.enum(['opened', 'pushed', 'failed']),
     }),
   }),
+  pr_auto_merge: def({
+    from: 'main',
+    question:
+      'With Settings › Projects › Ask the forge to merge verified pull requests on, how often does oIDE ask GitHub to auto-merge, refuse because the base branch requires nothing, turn auto-merge off for unverified work, hit a gh error, and see the PR merged?',
+    props: z.object({
+      outcome: z.enum(['requested', 'refused_unprotected', 'turned_off_stale', 'error', 'merged']),
+    }),
+  }),
   checks_run: def({
     from: 'main',
     question:
@@ -894,6 +903,12 @@ export const TELEMETRY_EVENTS = {
       'Do people approve kanban cards for agents to pick up (ADR 0037), by moving them into the queue column or with the Approve button (after a change, or on a card already there), and how many at once?',
     props: z.object({ via: z.enum(['move', 'button']), cards: CountBucket }),
   }),
+  board_card_followed: def({
+    from: 'main',
+    question:
+      'Do kanban cards follow their agents without anyone moving them: how often does oIDE move a linked card to in progress, in review or done (or note that its agent was discarded), and how often was the card already there or further along?',
+    props: z.object({ step: z.enum(['in_progress', 'in_review', 'done', 'discarded']), moved: z.boolean() }),
+  }),
   artifact_agent_started: def({
     from: 'main',
     question: 'Do people work on artifacts with an agent in the open view, on which kinds, and in which permission mode?',
@@ -1014,6 +1029,11 @@ export const TELEMETRY_EVENTS = {
     question:
       'Do the one-time teaching tips work: do people read and close them, act on what they point at, or does the thing go away first?',
     props: z.object({ tip: TipId, how: z.enum(['dismissed', 'acted', 'gone']) }),
+  }),
+  tips_reset: def({
+    from: 'renderer',
+    question: 'Do people ask to see the one-time teaching tips again (Settings › Appearance › Show tips again), and after seeing how many?',
+    props: z.object({ seen: z.number().int().min(0).max(TIP_IDS.length) }),
   }),
   command_palette_used: def({
     from: 'renderer',

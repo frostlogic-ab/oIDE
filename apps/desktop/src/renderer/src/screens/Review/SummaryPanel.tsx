@@ -21,8 +21,37 @@ import { pushToPullRequest } from '../Wall/actions';
 import { MeasuredChecks } from './MeasuredChecks';
 import { CriteriaChecklist } from './CriteriaChecklist';
 import { VerificationSection } from './VerificationSection';
-import { OPENED_BY_OIDE } from '../../components/PrLink';
 import { EvidenceBlock } from './EvidenceBlock';
+import { AUTO_MERGE_BY_OIDE, OPENED_BY_OIDE } from '../../components/PrLink';
+
+/**
+ * Auto-merge through the forge (ADR 0038): oIDE asked GitHub to merge this open PR once its checks
+ * pass. Turn off = `gh pr merge --disable-auto`; oIDE then does not ask again for this pull request.
+ */
+function AutoMergeNote({ agent }: { agent: AgentSummary }) {
+  const [busy, setBusy] = useState(false);
+  const pr = agent.pr;
+  if (!pr?.autoMerge?.on || !pr.autoMerge.byOide || (pr.state !== 'open' && pr.state !== 'draft')) return null;
+  const turnOff = async () => {
+    setBusy(true);
+    try {
+      await oide.invoke('git.autoMergeOff', { agentId: agent.id });
+      toast(`Auto-merge turned off for PR #${pr.number}. oIDE will not ask again for this pull request.`, 'info');
+    } catch (err) {
+      toast(`Could not turn auto-merge off: ${ipcErrorMessage(err)}`, 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <span className="flex items-center gap-2 text-[11.5px] text-ink-3 leading-[1.45]">
+      <span className="flex-1 min-w-0">{AUTO_MERGE_BY_OIDE}.</span>
+      <Button variant="ghost" size={28} className="rounded-md text-[12px]! shrink-0" loading={busy} onClick={() => void turnOff()} aria-label={`Turn off auto-merge for pull request #${pr.number}`}>
+        Turn off
+      </Button>
+    </span>
+  );
+}
 
 const SECTION_LABEL = 'text-[11px] font-semibold tracking-[0.08em] uppercase text-ink-3';
 
@@ -295,6 +324,7 @@ export function SummaryPanel({ agent, worktree, comments, prAvailable, prReason,
               </Button>
             )}
             {agent.pr?.openedBy === 'oide' && <span className="text-[11.5px] text-ink-3 leading-[1.45]">{OPENED_BY_OIDE}</span>}
+            <AutoMergeNote agent={agent} />
             <MergeStatus agent={agent} prediction={prediction} />
             <Button ref={mergeRef} variant="ghost" size={32} className="rounded-md text-[12.5px]!" onClick={openMerge}>
               Merge worktree into {target} locally
@@ -399,6 +429,8 @@ function ReviewerSection({ agent }: { agent: AgentSummary }) {
   const liveId = useAgents((s) => Object.values(s.byId).find((a) => a.reviewOf === agent.id && !REVIEWER_DONE.has(a.status))?.id);
   const verdict = agent.reviewVerdict;
   const diff = agent.diff;
+  const verdictRef = useRef<HTMLSpanElement>(null);
+  const criteriaRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     let cancelled = false;
     oide.invoke('review.reviewerState', { agentId: agent.id }).then(
@@ -434,18 +466,29 @@ function ReviewerSection({ agent }: { agent: AgentSummary }) {
       <h2 className={`m-0 ${SECTION_LABEL}`}>Independent review</h2>
       {verdict && (
         <div className="flex flex-col gap-1.5 p-3 rounded-lg bg-card border border-line-2 leading-normal" data-testid="review-verdict">
-          <span className="text-[12.5px] font-semibold" style={{ color: verdict.result === 'pass' ? '#7FC8A9' : '#F08A8A' }}>
+          <span ref={verdictRef} className="self-start text-[12.5px] font-semibold" style={{ color: verdict.result === 'pass' ? '#7FC8A9' : '#F08A8A' }}>
             {verdict.result === 'pass' ? 'Pass' : 'Fail'}
           </span>
           <span className="text-[12px] text-ink-3" data-testid="review-verdict-cli">
             {reviewedByLine(verdict)}
           </span>
           <span className="text-[12px] text-ink-3">{severityLine(verdict.severities)}</span>
-          {verdict.criteria?.length ? <CriteriaChecklist criteria={verdict.criteria} changed={verdict.criteriaChanged} /> : null}
+          {verdict.criteria?.length ? (
+            <div ref={criteriaRef}>
+              <CriteriaChecklist criteria={verdict.criteria} changed={verdict.criteriaChanged} />
+            </div>
+          ) : null}
           {verdict.summary && <span className="text-ink-2 whitespace-pre-wrap break-words">{verdict.summary}</span>}
           {state?.changedSinceReview && <span className="text-[12px] text-warn">Changed since this review</span>}
         </div>
       )}
+      {/* Due together with the checks tip: the verdict, then its criteria, each after the one before. */}
+      <OnceTip id="review.verdict" anchorRef={verdictRef} when={Boolean(verdict)} delayMs={700} placement="left" title="A second opinion">
+        A separate agent reviewed this work read-only. Send its findings back to the builder, or dismiss them.
+      </OnceTip>
+      <OnceTip id="review.criteria" anchorRef={criteriaRef} when={Boolean(verdict?.criteria?.length)} delayMs={1000} placement="left" closeOnAnchorClick={false} title="From the card">
+        Each line comes from the card's acceptance criteria. Not met means the reviewer found no evidence for it.
+      </OnceTip>
       {reviewing ? (
         <div className="flex items-center gap-2 text-[12.5px] text-ink-2">
           <span>Reviewing…</span>

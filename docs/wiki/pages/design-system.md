@@ -194,8 +194,12 @@ Teach a part of the UI once, the first time it matters, with the desktop rendere
 - Shown once, ever: when it appears its id is saved in settings `ui.tipsSeen`, so it never comes back
   (any window, any restart), even if the app quits while it is open. It waits for settings to load,
   for `when` (default true) plus `delayMs` (400 ms), and for no modal dialog to be open.
-- It also waits until its anchor is in the page and displayed (not `display: none`); until then
-  nothing is saved, so a tip whose anchor is not on screen yet is not used up.
+- Settings › Appearance › Show tips again clears `ui.tipsSeen` (ids from a newer oIDE stay): each
+  tip then shows once more at its moment, still one at a time. A tip already closed in this window is
+  eligible again; one on screen at that moment is saved again, so this showing counts.
+- It also waits until its anchor is in the page and displayed (not `display: none`), and until its
+  window has focus (with several windows open, the focused one shows it and saves it, so the others
+  never do); until then nothing is saved, so a tip whose anchor is not on screen yet is not used up.
 - One at a time (`stores/tips.ts`): a tip that becomes due while another shows waits its turn, and
   shows `TIP_GAP_MS` (2.5 s) after the one before closed, so a few tips due at once never feel like a
   guided tour. Order them with `delayMs` when several become due together (first launch: Settings at
@@ -227,6 +231,7 @@ Each points at a spot that is easy to miss or to misread, the first time it matt
 | `status.rate-limited` | status bar "Rate limited" | a limit was hit | oIDE never retries on its own; Resume each agent after the reset |
 | `status.usage` | status bar › Tokens today | an agent exists | the Usage screen (its only way in) |
 | `status.notifications` | status bar bell | an agent exists | pause desktop notifications |
+| `status.autopilot` | status bar › Autopilot › Pause | Autopilot is on for a board, not paused | Pause stops every Autopilot start at once; running agents keep going; pressing Pause closes it (`acted`) ([autopilot](autopilot.md#ui)) |
 | `wall.keyboard` | Wall filter chips | 2+ agents | J / K, N, Y / D, Enter, ? (the user's labels) |
 | `wall.project-scope` | first project row in the sidebar | it has an agent | click scopes Wall, Files, Source control; right-click for actions |
 | `wall.archived` | Active / Archived switch | something is archived | where merged, discarded and archived agents went; Unarchive |
@@ -241,6 +246,7 @@ Each points at a spot that is easy to miss or to misread, the first time it matt
 | `wall.gate-failed` | a tile's gate badge | the gate failed (settled) | over to you, under Needs you; the user's Needs you key |
 | `wall.needs-person` | a tile's gate badge | the gate state is needs-person | paths that always need a person are never Verified on their own |
 | `wall.gate-cancelled` | Focus composer | a message stopped a running gate | the checks stopped; they run again when the agent submits |
+| `wall.started-by-autopilot` | a tile's "Started by Autopilot" badge | an Autopilot agent is on the Wall | started for a card you approved; never in Bypass, can't start other agents |
 | `focus.inspector` | Focus inspector tabs | Focus | what Plan, Subagents, Changes, Artifacts and Terminal hold |
 | `focus.composer` | Focus composer | it can send | / commands, paste or drop files, Attach artifact |
 | `focus.plan-comments` | the plan in Plan | a plan exists | select text to comment; send before it starts |
@@ -252,6 +258,9 @@ Each points at a spot that is easy to miss or to misread, the first time it matt
 | `review.feedback` | Review › Send feedback | Review | click a line to comment; send them all; the agent revises |
 | `review.changed-since-verified` | Review › "Changed since verified" | the worktree moved on after Verified | it counts as not verified until checked again |
 | `review.merge-locally` | Review › Merge worktree locally | worktree agents | merge without a PR; conflicts are checked first |
+| `review.checks` | Review › Checks oIDE ran (heading) | a check oIDE ran has a result | oIDE ran the project's checks itself: real exit codes, not the agent's report |
+| `review.verdict` | Review › Independent review › Pass / Fail | a reviewer verdict (0.7 s) | a separate read-only agent reviewed it; send its findings back or dismiss them |
+| `review.criteria` | Review › the verdict's criteria checklist | the verdict has criteria (1 s) | each line is from the card; not met = the reviewer found no evidence |
 | `files.checkout` | a project's branch picker in Files | an agent has a worktree | browse and edit an agent's worktree |
 | `artifacts.give-to-agent` | Artifacts › Give to an agent | an artifact with files | Spawn with the artifact as context |
 | `artifacts.history` | Artifacts › History | 2+ versions | every save is a version; view, compare, restore |
@@ -261,4 +270,7 @@ Each points at a spot that is easy to miss or to misread, the first time it matt
 | `board.changed-since-approved` | card panel › Approve | the card changed since its approval | read what changed, approve it again |
 | `board.blocked` | a card's "Blocked" chip | a card waits on others | it waits until every Blocked by card reaches a done column |
 | `board.roles` | board settings › Columns › first role select | a column has a role (`inDialog`) | roles mark the queue and done columns; approvals, Blocked by and Autopilot use them |
+| `board.add-criteria` | card panel › Add acceptance criteria | a queued card with no criteria, reviewer on | write acceptance criteria as a checklist: the reviewer checks each one |
+| `board.autopilot-next` | a queue card's "Next" chip | Autopilot is on and names the next card; not paused, untrusted or signed out | Autopilot starts it as soon as a slot is free and the plan allows it |
+| `board.autopilot-holding` | board header › Autopilot's state line | the line gives a holding reason (`autopilotHolding`: a slot, the plan, the day's starts, the review limit, trust, sign-in; not Paused or nothing to start) | waiting, not stuck: it starts again when the reason changes |
 | `marketplace.add-custom` | Marketplace › + Add custom | Marketplace | any MCP server by URL, command or JSON, or a local extension |

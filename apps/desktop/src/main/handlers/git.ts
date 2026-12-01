@@ -35,6 +35,13 @@ export function registerGitHandlers(router: IpcRouter, s: Services, _ctx: MainCo
     return g.prAvailable(projectId);
   });
   router.register('git.pruneOrphans', ({ projectId }) => g.pruneOrphans(projectId));
+  // Auto-merge through the forge (ADR 0038): what oIDE found about the base branch rules, and Review's Turn off.
+  router.register('git.autoMergeGuard', ({ projectId, refresh }) => g.autoMergeGuard(projectId, refresh === true));
+  router.register('git.autoMergeOff', async ({ agentId }) => {
+    s.agents.require(agentId);
+    await g.autoMergeOff(agentId);
+    return OK;
+  });
 
   // Diverged main checkout whose rebase/merge conflicted: an agent combines the two sides on a worktree.
   router.register('git.resolveDiverged', async ({ projectId, conflicts }) => {
@@ -118,6 +125,8 @@ export function registerReviewHandlers(router: IpcRouter, s: Services, _ctx: Mai
       agentId,
       note,
     );
+    // Flow (Usage › Flow): the person answered the work; the time it waited ends here.
+    s.agents.noteFlow(agentId, 'feedback_sent');
     return OK;
   });
   router.register('review.setViewed', ({ agentId, path, viewed }) => {

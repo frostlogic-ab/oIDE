@@ -267,7 +267,8 @@ Model, operations and agent tools: [kanban-boards.md](kanban-boards.md). Code: `
   no such heading: appends `## Acceptance criteria` and one empty `- [ ] ` item, opens the editor with
   the cursor on the item, and goes away once the heading is there, see
   [kanban-boards.md](kanban-boards.md#acceptance-criteria)), **Comments** (author, time, text; delete on hover;
-  Ctrl/Cmd+Enter posts) and Delete card (asks first). Opening another card, closing the card,
+  Ctrl/Cmd+Enter posts; comments main wrote when the card followed its agent read **oIDE**, see
+  [kanban-boards.md](kanban-boards.md#cards-follow-their-agents); the text is always plain text) and Delete card (asks first). Opening another card, closing the card,
   Start an agent or leaving the board with a description being edited or a comment typed asks **Discard what you
   typed?** (Keep editing / Discard).
 - **Columns and properties** (`BoardSettings.tsx`): a dialog with Properties and Columns tabs.

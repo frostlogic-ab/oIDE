@@ -4,7 +4,7 @@ import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { AGY_DEFAULT_MODEL, type AgentDriver, type detectAntigravity } from '@oide/agent-core';
 import { Git, WorktreeManager, commit as gitCommit, isInside, resolveTool, samePath, setRepoTrustResolver, status as gitStatus, worktreeFingerprint, type GhCli } from '@oide/git';
 import { OideMcpServer, type ArtifactsBackend as McpArtifactsBackend } from '@oide/mcp-server';
-import { boardOpsArea, countBucket, DEFAULT_ACCOUNT, parseBoard, PERMISSION_MODE_LABELS, providerOf, resolveModel, serializeBoard, type AgentArtifactFileInput, type ArtifactMeta, type BoardOp, type AgentProvider, type ModelStrategy, type PermissionMode } from '@oide/protocol';
+import { BOARD_OIDE_AUTHOR, BOARD_OIDE_AUTHOR_NAME, boardOpsArea, countBucket, DEFAULT_ACCOUNT, parseBoard, PERMISSION_MODE_LABELS, providerOf, resolveModel, serializeBoard, type AgentArtifactFileInput, type ArtifactMeta, type BoardOp, type AgentProvider, type ModelStrategy, type PermissionMode } from '@oide/protocol';
 import { ArtifactStore, SqliteSecretStore, openStore, readOideFile, type Store } from '@oide/store';
 import type { MainContext } from '../context.js';
 import { CleanupQueue, CleanupScheduler, folderName } from '../reliability/cleanup-queue.js';
@@ -14,6 +14,7 @@ import { confirmNative, safeDialogText } from '../security/confirm.js';
 import { AgentsService } from './agents.js';
 import { AgentStarterService } from './agent-starter.js';
 import { AutopilotService } from './autopilot.js';
+import { BoardFollowService } from './board-follow.js';
 import { ArtifactAgentService } from './artifact-agent.js';
 import { agentFileBytes, ArtifactRetrievalService } from './artifact-retrieval.js';
 import { AgyCliService, CliService } from './cli.js';
@@ -67,6 +68,8 @@ export interface Services {
   artifactAgents: ArtifactAgentService;
   /** Agents starting agents through `mcp__oide__agents_start` (ADR 0027). */
   agentStarter: AgentStarterService;
+  /** Cards follow their agents: main moves a linked card to in progress, in review and done (kanban-boards.md). */
+  boardFollow: BoardFollowService;
   /** Autopilot: the board starts agents for cards a person approved (ADR 0039). */
   autopilot: AutopilotService;
   /** Independent read-only reviewer agents (Review › Request a review, ADR 0034). */
@@ -299,6 +302,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   }
   settings.onChange((s) => ctx.emit('settings.changed', s));
 
+  // Set below: the artifact store and the MCP server are created before the services they call into.
+  const late: { agents?: AgentsService; retrieval?: ArtifactRetrievalService; starter?: AgentStarterService; reviewer?: ReviewerService; boardFollow?: BoardFollowService; autopilot?: AutopilotService } = {};
   const worktrees = new WorktreeManager({ appDataDir: ctx.userDataDir, location: settings.get().agents.worktreeLocation });
   const artifacts = new ArtifactStore({
     db: store.database,
@@ -306,6 +311,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     projectPath: (id) => store.projects.pathOf(id),
     onChange: (id, info) => {
       ctx.emit('artifacts.changed', id ? { id, ...info } : {});
+      // Cards follow their agents: the agent → card index follows the boards.
+      late.boardFollow?.artifactChanged(id, info);
       // A board with Autopilot on changed (a card moved, approved, edited), or the list did.
       if (!id || late.autopilot?.watches(id)) late.autopilot?.poke();
       if (id && info?.change === 'deleted') late.autopilot?.forget(id);
@@ -315,8 +322,6 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   });
   ctx.roots.add(artifacts.root('app-data'), 'artifact');
 
-  // Set below: the MCP server is created before the agents and the retrieval service it calls into.
-  const late: { agents?: AgentsService; retrieval?: ArtifactRetrievalService; starter?: AgentStarterService; reviewer?: ReviewerService; autopilot?: AutopilotService } = {};
   const agentArtifacts = mcpArtifacts(artifacts, (id) => store.projects.get(id)?.trusted === true, {
     worktreeOf: (agentId) => late.agents?.supervisor.get(agentId)?.worktreePath,
     retrieval: () => late.retrieval,
@@ -602,7 +607,11 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       },
       link: async (c, boardId, cardId, agentId) => {
         const name = agents.supervisor.get(c.agentId)?.title;
+        // Flow: read the card's approval before the board changes (a change can drop it, ADR 0037); only one that still holds counts.
+        const ap = (await artifacts.boardApprovals(boardId).catch(() => ({}) as Awaited<ReturnType<typeof artifacts.boardApprovals>>))[cardId];
+        const approvedAt = ap?.state === 'approved' ? ap.at : undefined;
         await artifacts.updateBoard(boardId, [{ op: 'link_agent', cardId, agentId }], { author: `agent:${c.agentId}`, ...(name ? { authorName: name } : {}) });
+        agents.noteCardStarted(agentId, boardId, cardId, approvedAt);
       },
     },
     track: (name, props) => void ctx.telemetry?.service.track(name, props),
@@ -619,6 +628,23 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   });
   agents.supervisor.on('removed', (id) => capture.forget(id));
   agents.supervisor.on('archived', (s) => capture.forget(s.id));
+  // Cards follow their agents (kanban-boards.md): oIDE moves the card and comments as author `oide`.
+  const boardFollow = new BoardFollowService({
+    boards: () => artifacts.list({ kind: 'board' }),
+    readBoard: (id) => artifacts.readBoard(id),
+    metaOf: (id) => artifacts.metaOf(id),
+    updateBoardFrom: (id, make, c) => artifacts.updateBoardFrom(id, make, c),
+    agent: (id) => agents.supervisor.get(id),
+    agentExists: (id) => !!agents.supervisor.get(id) || !!store.agents.get(id),
+    hasProject: (id) => !!projects.get(id),
+    trusted: (id) => projects.get(id)?.trusted === true,
+    kv: { get: (key, schema) => store.ui.kv.get(key, schema), set: (key, value) => store.ui.kv.set(key, value), delete: (key) => store.ui.kv.delete(key), keys: () => store.ui.kv.keys() },
+    track: (props) => void ctx.telemetry?.service.track('board_card_followed', props),
+    log: (m, d) => ctx.log.warn(m, d ?? ''),
+  });
+  agents.supervisor.on('summary', (s) => boardFollow.observe(s));
+  agents.supervisor.on('archived', (s) => boardFollow.archived(s));
+  agents.supervisor.on('removed', (id) => boardFollow.removed(id));
   // Autopilot (ADR 0039): started agents are built like a started agent above (Spawn's defaults).
   const autopilot = new AutopilotService({
     settings: () => settings.get(),
@@ -651,6 +677,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       return (await settings.forProject(p.path, { trusted: p.trusted })).techniques.filter((t) => t.enabledByDefault).map((t) => t.id);
     },
     spawn: (spec) => agents.spawn(spec, { autopilot: true }),
+    onStarted: (id, boardId, cardId, approvedAt) => agents.noteCardStarted(id, boardId, cardId, approvedAt),
     confirmEnable: (info) =>
       confirmNative(ctx, {
         title: 'Switch Autopilot on for this board?',
@@ -693,6 +720,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     stagingRoot: join(ctx.userDataDir, 'artifact-staging'),
     agents: {
       spawn: (spec) => agents.spawn(spec),
+      excludeFromFlow: (id) => agents.excludeFromFlow(id),
       get: (id) => agents.supervisor.get(id),
       stop: (id) => agents.supervisor.stop(id),
       cleanup: async (id) => {
@@ -825,10 +853,14 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       if (s) void git.autoOpenPr(s).catch((err: unknown) => ctx.log.warn('landing failed', (err as Error).message));
     },
     track: (props) => ctx.telemetry?.service.track('verification_gate', props),
+    // Flow (Usage › Flow): local only, never in the telemetry event above.
+    onEnded: (id, end) => agents.noteFlow(id, end.outcome === 'failed' ? 'gate_failed' : end.outcome === 'needs_person' ? 'gate_needs_person' : 'gate_verified', { value: end.rounds }),
     log: ctx.log,
   });
   agents.verification = verification;
   git.prGate = (id) => verification.prPush(id);
+  // Flow (Usage › Flow): every pull request oIDE creates, by the button or by landing (ADR 0038).
+  git.onPrOpened = (id) => agents.noteFlow(id, 'pr_opened');
   git.landing = {
     // The fingerprint it was Verified on, while the worktree still matches it exactly. A fingerprint that
     // cannot be computed (git failed, timed out) counts as changed: landing fails closed.
@@ -850,7 +882,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
         if (m.projectId && m.projectId !== a.projectId) continue;
         const card = (await artifacts.readBoard(m.id).catch(() => undefined))?.board.cards.find((c) => c.agents.includes(a.id));
         if (!card) continue;
-        await artifacts.updateBoard(m.id, [{ op: 'add_comment', cardId: card.id, text }], { author: 'oide', authorName: 'oIDE' });
+        await artifacts.updateBoard(m.id, [{ op: 'add_comment', cardId: card.id, text }], { author: BOARD_OIDE_AUTHOR, authorName: BOARD_OIDE_AUTHOR_NAME });
         return;
       }
     },
@@ -963,8 +995,13 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     ctx.log.warn('event compaction failed', err);
   }
   await artifacts.rescan(list.map((p) => ({ id: p.id, path: p.path }))).catch((err) => ctx.log.warn('artifact rescan failed', err));
+  // The agent → card index, before agents are restored (their summaries are followed from here on).
+  await boardFollow.start().catch((err) => ctx.log.warn('board follow index failed', err));
+  late.boardFollow = boardFollow;
   await extensions.start().catch((err) => ctx.log.error('extensions failed to start', err));
   await agents.restore();
+  // Restored agents on a card: followed from where they are (agents from an older build are baselined).
+  boardFollow.afterRestore();
   // agy's used-up quota outlives a restart on the agents that wait for it (ADR 0030); the next turn that goes through clears it.
   const agyResets = agents.list().flatMap((a) => (providerOf(a) === 'antigravity' && a.status === 'rate-limited' && a.rateLimitResetAt && a.rateLimitResetAt > Date.now() ? [a.rateLimitResetAt] : []));
   if (agyResets.length) agy.noteRateLimit(Math.max(...agyResets));
@@ -1002,6 +1039,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     retrieval,
     artifactAgents,
     agentStarter,
+    boardFollow,
     autopilot,
     reviewer,
     verification,
@@ -1053,6 +1091,9 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       // Before agents stop: a running retrieval must not fail on the stop at quit (it resumes next start).
       retrieval.dispose();
       reviewer.dispose();
+      // No new board moves; the ones queued (a merge just before quit) are written before the store closes.
+      boardFollow.dispose();
+      await Promise.race([boardFollow.idle(), new Promise((r) => setTimeout(r, 5_000).unref?.())]);
       verification.dispose();
       artifactNetwork.dispose();
       // Check commands run in worktrees: end them before agents and watchers let go of the folders.

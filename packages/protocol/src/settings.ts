@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { AgentProvider, Effort, Id, ModelStrategy, PermissionMode } from './agent.js';
+import { AgentProvider, Effort, ForgeMergeMethod, Id, ModelStrategy, PermissionMode } from './agent.js';
 import { HUMAN_PATHS_LIMITS, HumanPathPattern } from './human-paths.js';
 import { UpdateChannel } from './updates.js';
 import { AccountsSettings } from './accounts.js';
@@ -84,6 +84,8 @@ export const TIP_IDS = [
   'status.plan-meter',
   /** Status bar "Rate limited": agents wait for the reset, they do not retry. */
   'status.rate-limited',
+  /** Status bar › Autopilot › Pause (ADR 0039): stops every Autopilot start at once; running agents keep going. */
+  'status.autopilot',
   // Wall
   /** Wall filter chips: J / K / N / Y / D and ? from the keyboard. */
   'wall.keyboard',
@@ -113,6 +115,8 @@ export const TIP_IDS = [
   'wall.needs-person',
   /** Focus composer: the user's message stopped a running verification gate. */
   'wall.gate-cancelled',
+  /** A tile's "Started by Autopilot" badge (ADR 0039): started for a card you approved; never Bypass, can't start agents. */
+  'wall.started-by-autopilot',
   // Focus
   /** Focus inspector tabs: Plan, Subagents, Changes, Artifacts, Terminal. */
   'focus.inspector',
@@ -132,6 +136,12 @@ export const TIP_IDS = [
   'source-control.worktrees',
   /** Review: comment on lines, then send the comments to the agent. */
   'review.feedback',
+  /** Review › Checks oIDE ran: real exit codes from oIDE's own run, not the agent's report. */
+  'review.checks',
+  /** Review › Independent review: a separate read-only agent's verdict; send its findings back or dismiss. */
+  'review.verdict',
+  /** Review › the verdict's acceptance criteria: each line is from the card; not met = no evidence found. */
+  'review.criteria',
   /** Review: merge the worktree locally without a pull request. */
   'review.merge-locally',
   /** Review › Verification: the work changed after it was Verified, so it counts as not verified. */
@@ -156,6 +166,12 @@ export const TIP_IDS = [
   'board.blocked',
   /** Board settings › Columns: roles mark the queue and the done columns. */
   'board.roles',
+  /** Card panel of a queued card with no acceptance criteria (reviewer on): Add acceptance criteria. */
+  'board.add-criteria',
+  /** Kanban "Next" chip (ADR 0039): Autopilot starts this queue card as soon as a slot is free. */
+  'board.autopilot-next',
+  /** Board header › Autopilot's state line holding back: it starts again on its own when the reason changes. */
+  'board.autopilot-holding',
   // Marketplace
   /** Marketplace › Add custom: any MCP server by URL, command or JSON, or a local extension. */
   'marketplace.add-custom',
@@ -181,6 +197,19 @@ export const TipsSeen = z.preprocess((v) => {
   return out;
 }, z.array(TipSeenId).max(TIPS_SEEN_MAX));
 export type TipsSeen = z.infer<typeof TipsSeen>;
+
+/**
+ * One project's "Ask the forge to merge verified pull requests" (ADR 0038). `on`: oIDE asks GitHub to
+ * auto-merge the pull requests it opened, once their head is the verified commit. `method`: how GitHub
+ * merges. `withoutRequiredChecks`: ask even when the base branch requires no check or review (GitHub
+ * then merges at once; for solo repositories). All off by default.
+ */
+export const AutoMergeProject = z.object({
+  on: z.boolean().default(false),
+  method: ForgeMergeMethod.default('squash'),
+  withoutRequiredChecks: z.boolean().default(false),
+});
+export type AutoMergeProject = z.infer<typeof AutoMergeProject>;
 
 /**
  * Which agent CLI reviews a builder's work (Settings › Agents › Verify work before review › Reviewer).
@@ -294,8 +323,13 @@ export const Settings = z.object({
     landing: z
       .object({
         openPr: z.enum(['never', 'verified']).default('never'),
+        /**
+         * Settings › Projects › Ask the forge to merge verified pull requests, per project id (ADR 0038).
+         * Off for every project not listed. Local settings only: never read from `.oide/` or a board.
+         */
+        autoMerge: z.record(Id, AutoMergeProject).default({}),
       })
-      .default({ openPr: 'never' }),
+      .default({ openPr: 'never', autoMerge: {} }),
     /**
      * Autopilot's limits (ADR 0039): no start while the account's tightest plan window is at or above
      * `usageCeiling` (0..1), at most `startsPerDay` starts per board per local day, and none while
