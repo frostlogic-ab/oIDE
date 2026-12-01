@@ -31,7 +31,10 @@ export const ScheduleRule = z.discriminatedUnion('kind', [
     time: ScheduleTime,
   }),
   /** Every `every` hours, counted from when the schedule was saved or switched on. */
-  z.object({ kind: z.literal('hours'), every: z.number().int().min(1, 'At least every hour').max(SCHEDULE_HOURS_MAX) }),
+  z.object({
+    kind: z.literal('hours'),
+    every: z.number().int().min(1, 'At least every hour').max(SCHEDULE_HOURS_MAX),
+  }),
 ]);
 export type ScheduleRule = z.infer<typeof ScheduleRule>;
 export type ScheduleRuleInput = z.input<typeof ScheduleRule>;
@@ -55,7 +58,10 @@ export const ScheduleSpec = AgentSpec.pick({
   accountId: true,
   techniques: true,
   extensions: true,
-}).refine((s) => s.mode !== 'bypassPermissions', { message: 'A schedule never runs in Bypass. Pick another mode.', path: ['mode'] });
+}).refine((s) => s.mode !== 'bypassPermissions', {
+  message: 'A schedule never runs in Bypass. Pick another mode.',
+  path: ['mode'],
+});
 export type ScheduleSpec = z.infer<typeof ScheduleSpec>;
 export type ScheduleSpecInput = z.input<typeof ScheduleSpec>;
 

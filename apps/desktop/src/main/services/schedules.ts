@@ -210,13 +210,21 @@ export class ScheduleService {
   private requireTrusted(projectId: string): void {
     const p = this.d.project(projectId);
     if (!p) throw new ScheduleError('A schedule needs a project that is open in oIDE.', 'invalid_input');
-    if (!p.trusted) throw new ScheduleError('Schedules run only in trusted projects. Trust the project first.', 'forbidden');
+    if (!p.trusted)
+      throw new ScheduleError(
+        'Schedules run only in trusted projects. Trust the project first.',
+        'forbidden',
+      );
   }
 
   /** The first schedule switched on, on this machine: the person says yes once. */
   private async confirmOnce(s: Pick<Schedule, 'spec' | 'rule'> & Partial<Schedule>): Promise<void> {
     if (this.d.kv.get(SCHEDULES_CONFIRMED_KEY, z.boolean()) === true) return;
-    const ok = await this.d.confirmFirst({ mode: s.spec.mode, label: scheduleLabel(s.spec.goal), rule: describeRule(s.rule) });
+    const ok = await this.d.confirmFirst({
+      mode: s.spec.mode,
+      label: scheduleLabel(s.spec.goal),
+      rule: describeRule(s.rule),
+    });
     if (!ok) throw new ScheduleError('The schedule was not switched on.', 'forbidden');
     this.d.kv.set(SCHEDULES_CONFIRMED_KEY, true, this.now);
   }
@@ -227,22 +235,30 @@ export class ScheduleService {
     if (!parsed.success) {
       const issue = parsed.error.issues[0];
       const bypass = parsed.error.issues.some((i) => i.path.join('.') === 'spec.mode');
-      return Promise.reject(new ScheduleError(issue?.message ?? 'Not a valid schedule.', bypass ? 'forbidden' : 'invalid_input'));
+      return Promise.reject(
+        new ScheduleError(issue?.message ?? 'Not a valid schedule.', bypass ? 'forbidden' : 'invalid_input'),
+      );
     }
     const input = parsed.data;
     return this.serial(async () => {
-      if (input.spec.mode === 'bypassPermissions') throw new ScheduleError('A schedule never runs in Bypass. Pick another mode.', 'forbidden');
+      if (input.spec.mode === 'bypassPermissions')
+        throw new ScheduleError('A schedule never runs in Bypass. Pick another mode.', 'forbidden');
       this.requireTrusted(input.spec.projectId);
       const old = input.id ? this.d.repo.get(input.id) : undefined;
       if (input.id && !old) throw new ScheduleError('That schedule no longer exists.', 'not_found');
-      if (!old && this.d.repo.count() >= SCHEDULES_MAX) throw new ScheduleError(`At most ${SCHEDULES_MAX} schedules. Delete one first.`, 'conflict');
+      if (!old && this.d.repo.count() >= SCHEDULES_MAX)
+        throw new ScheduleError(`At most ${SCHEDULES_MAX} schedules. Delete one first.`, 'conflict');
       if (input.enabled && !old?.enabled) await this.confirmOnce(input);
       if (this.disposed) throw new ScheduleError('oIDE is closing.', 'conflict');
       const now = this.now;
       // A new rule, or switched on: its times count from now.
       const restart = !old || !old.enabled || JSON.stringify(old.rule) !== JSON.stringify(input.rule);
       const anchorAt = restart ? now : old.anchorAt;
-      const nextRunAt = input.enabled ? (restart || old.nextRunAt === undefined ? nextRunAfter(input.rule, now, anchorAt) : old.nextRunAt) : undefined;
+      const nextRunAt = input.enabled
+        ? restart || old.nextRunAt === undefined
+          ? nextRunAfter(input.rule, now, anchorAt)
+          : old.nextRunAt
+        : undefined;
       const saved = this.d.repo.put({
         ...(old ? { id: old.id } : {}),
         spec: input.spec,
@@ -273,11 +289,21 @@ export class ScheduleService {
         saved = this.d.repo.put({ ...rest, enabled: false, updatedAt: this.now });
         this.pending.delete(id);
       } else {
-        if (s.spec.mode === 'bypassPermissions') throw new ScheduleError('A schedule never runs in Bypass. Edit it and pick another mode.', 'forbidden');
+        if (s.spec.mode === 'bypassPermissions')
+          throw new ScheduleError(
+            'A schedule never runs in Bypass. Edit it and pick another mode.',
+            'forbidden',
+          );
         this.requireTrusted(s.spec.projectId);
         await this.confirmOnce(s);
         const now = this.now;
-        saved = this.d.repo.put({ ...s, enabled: true, anchorAt: now, nextRunAt: nextRunAfter(s.rule, now, now), updatedAt: now });
+        saved = this.d.repo.put({
+          ...s,
+          enabled: true,
+          anchorAt: now,
+          nextRunAt: nextRunAfter(s.rule, now, now),
+          updatedAt: now,
+        });
       }
       this.arm();
       this.publish();
@@ -308,11 +334,17 @@ export class ScheduleService {
       if (!s) throw new ScheduleError('That schedule no longer exists.', 'not_found');
       const now = this.now;
       const r = await this.attempt(s, now, true);
-      if (r.kind === 'held') throw new ScheduleError(`Not started: ${heldText(r.hold)}. Try again later.`, 'conflict');
+      if (r.kind === 'held')
+        throw new ScheduleError(`Not started: ${heldText(r.hold)}. Try again later.`, 'conflict');
       this.record(s.id, r.run);
       this.publish();
-      if (r.run.outcome === 'live') throw new ScheduleError('Not started: the previous run of this schedule is still on the Wall. Finish or archive it first.', 'conflict');
-      if (r.run.outcome !== 'started' || !r.run.agentId) throw new ScheduleError(`Not started${r.run.detail ? `: ${r.run.detail}` : ''}.`, 'invalid_input');
+      if (r.run.outcome === 'live')
+        throw new ScheduleError(
+          'Not started: the previous run of this schedule is still on the Wall. Finish or archive it first.',
+          'conflict',
+        );
+      if (r.run.outcome !== 'started' || !r.run.agentId)
+        throw new ScheduleError(`Not started${r.run.detail ? `: ${r.run.detail}` : ''}.`, 'invalid_input');
       return { agentId: r.run.agentId };
     });
   }
@@ -320,7 +352,9 @@ export class ScheduleService {
   /** Look at every schedule that is on (serial; a call while one runs queues one more pass). */
   evaluate(): Promise<void> {
     if (this.disposed) return Promise.resolve();
-    return this.serial(() => this.pass()).catch((err: unknown) => this.d.log?.('schedules: evaluation failed', err));
+    return this.serial(() => this.pass()).catch((err: unknown) =>
+      this.d.log?.('schedules: evaluation failed', err),
+    );
   }
 
   /** The wall clock moved unlike the monotonic one: a clock change or a sleep. */
@@ -345,7 +379,7 @@ export class ScheduleService {
     for (const s of this.d.repo.list()) {
       if (this.disposed) return;
       if (!s.enabled) continue;
-      let next = s.nextRunAt;
+      const next = s.nextRunAt;
       // The clock went back: the next time counts from now, never before the last run (no double run).
       if (next === undefined || (jump === 'back' && !this.pending.has(s.id))) {
         const recomputed = nextRunAfter(s.rule, Math.max(now, s.lastRun?.at ?? -Infinity), s.anchorAt);
@@ -359,7 +393,12 @@ export class ScheduleService {
         // Not seen at its time (oIDE closed, asleep, the clock jumped): missed. The latest time passed is reported.
         if (next < this.awakeSince || now - next > SCHEDULE_LATE_MS) {
           let last = next;
-          for (let i = 0, n = nextRunAfter(s.rule, last, s.anchorAt); n <= now && i < 10_000; i++, n = nextRunAfter(s.rule, last, s.anchorAt)) last = n;
+          for (
+            let i = 0, n = nextRunAfter(s.rule, last, s.anchorAt);
+            n <= now && i < 10_000;
+            i++, n = nextRunAfter(s.rule, last, s.anchorAt)
+          )
+            last = n;
           this.advance(s, now, { at: last, outcome: 'missed' });
           continue;
         }
@@ -367,7 +406,10 @@ export class ScheduleService {
         // Held by the governor for 30 minutes: skipped, never retried.
         this.pending.delete(s.id);
         this.advance(s, now, { at: next, outcome: 'limits', hold: pending.hold });
-        this.d.notify?.('info', `The schedule "${scheduleLabel(s.spec.goal, 60)}" was skipped: ${heldText(pending.hold)} for 30 minutes after its time.`);
+        this.d.notify?.(
+          'info',
+          `The schedule "${scheduleLabel(s.spec.goal, 60)}" was skipped: ${heldText(pending.hold)} for 30 minutes after its time.`,
+        );
         continue;
       }
       const r = await this.attempt(s, next, false);
@@ -399,7 +441,16 @@ export class ScheduleService {
   }
 
   private trackRun(run: ScheduleRun): void {
-    const outcome = run.outcome === 'started' ? 'started' : run.outcome === 'missed' ? 'skipped_missed' : run.outcome === 'live' ? 'skipped_live' : run.outcome === 'limits' ? 'skipped_limits' : 'failed';
+    const outcome =
+      run.outcome === 'started'
+        ? 'started'
+        : run.outcome === 'missed'
+          ? 'skipped_missed'
+          : run.outcome === 'live'
+            ? 'skipped_live'
+            : run.outcome === 'limits'
+              ? 'skipped_limits'
+              : 'failed';
     this.d.track?.('schedule_run', { outcome, manual: run.manual === true });
   }
 
@@ -415,9 +466,12 @@ export class ScheduleService {
   private async attempt(s: Schedule, due: number, manual: boolean): Promise<Attempt> {
     const base = { at: due, ...(manual ? { manual: true } : {}) };
     const project = this.d.project(s.spec.projectId);
-    if (!project) return { kind: 'run', run: { ...base, outcome: 'failed', detail: 'the project is not open in oIDE' } };
-    if (!project.trusted) return { kind: 'run', run: { ...base, outcome: 'failed', detail: 'the project is not trusted' } };
-    if (s.spec.mode === 'bypassPermissions') return { kind: 'run', run: { ...base, outcome: 'failed', detail: 'a schedule never runs in Bypass' } };
+    if (!project)
+      return { kind: 'run', run: { ...base, outcome: 'failed', detail: 'the project is not open in oIDE' } };
+    if (!project.trusted)
+      return { kind: 'run', run: { ...base, outcome: 'failed', detail: 'the project is not trusted' } };
+    if (s.spec.mode === 'bypassPermissions')
+      return { kind: 'run', run: { ...base, outcome: 'failed', detail: 'a schedule never runs in Bypass' } };
     if (this.liveRun(s.id)) return { kind: 'run', run: { ...base, outcome: 'live' } };
     const provider = providerOf(s.spec);
     const verdict = this.d.governor.check(accountKeyOf(s.spec), provider, this.now);
@@ -428,13 +482,19 @@ export class ScheduleService {
       // Spend the time first: a crash or a quit from here on never starts this time again.
       const cur = this.d.repo.get(s.id);
       if (!cur?.enabled || cur.nextRunAt !== due) return { kind: 'held', hold: 'no_slot' };
-      this.d.repo.put({ ...cur, nextRunAt: nextRunAfter(cur.rule, Math.max(now, due), cur.anchorAt), lastRun: { ...base, outcome: 'started' } });
+      this.d.repo.put({
+        ...cur,
+        nextRunAt: nextRunAfter(cur.rule, Math.max(now, due), cur.anchorAt),
+        lastRun: { ...base, outcome: 'started' },
+      });
     }
     let agent: AgentSummary | undefined;
     let run: ScheduleRun;
     try {
       [agent] = await this.d.spawn({ ...s.spec, workIn: 'worktree-from-main', attempts: 1, schedule: s.id });
-      run = agent ? { ...base, outcome: 'started', agentId: agent.id } : { ...base, outcome: 'failed', detail: 'no agent was started' };
+      run = agent
+        ? { ...base, outcome: 'started', agentId: agent.id }
+        : { ...base, outcome: 'failed', detail: 'no agent was started' };
     } catch (err) {
       this.d.log?.('schedules: the agent could not be started', err);
       run = { ...base, outcome: 'failed', detail: String((err as Error)?.message ?? err).slice(0, 400) };
@@ -442,8 +502,13 @@ export class ScheduleService {
     // Run now: recorded (and counted) by `runNow`.
     if (!manual) this.record(s.id, run);
     const label = scheduleLabel(s.spec.goal, 60);
-    if (run.outcome === 'started') this.d.notify?.('info', `The schedule "${label}" started an agent.`, run.agentId);
-    else this.d.notify?.('warning', `The schedule "${label}" could not start its agent: ${run.detail ?? 'unknown error'}`);
+    if (run.outcome === 'started')
+      this.d.notify?.('info', `The schedule "${label}" started an agent.`, run.agentId);
+    else
+      this.d.notify?.(
+        'warning',
+        `The schedule "${label}" could not start its agent: ${run.detail ?? 'unknown error'}`,
+      );
     return { kind: 'run', run, spent: !manual };
   }
 
@@ -454,7 +519,9 @@ export class ScheduleService {
     this.timer = undefined;
     const now = this.now;
     let soonest = Infinity;
-    for (const s of this.d.repo.list()) if (s.enabled && s.nextRunAt !== undefined) soonest = Math.min(soonest, this.pending.has(s.id) ? now + SCHEDULE_TICK_MS : s.nextRunAt);
+    for (const s of this.d.repo.list())
+      if (s.enabled && s.nextRunAt !== undefined)
+        soonest = Math.min(soonest, this.pending.has(s.id) ? now + SCHEDULE_TICK_MS : s.nextRunAt);
     if (soonest === Infinity) return;
     const ms = Math.min(Math.max(soonest - now, 0), SCHEDULE_TICK_MS);
     this.timer = this.timers.setTimeout(() => {

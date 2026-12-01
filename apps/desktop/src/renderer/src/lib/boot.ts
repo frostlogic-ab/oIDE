@@ -1,5 +1,6 @@
 import { connectAccounts, useAccounts } from '../stores/accounts';
 import { connectAutopilot, useAutopilot } from '../stores/autopilot';
+import { connectSchedules, useSchedules } from '../stores/schedules';
 import { connectAgents, useAgents } from '../stores/agents';
 import { connectArchive } from '../stores/archive';
 import { connectCli, useCli } from '../stores/cli';
@@ -88,6 +89,7 @@ export function startStores(): () => void {
     connectAgy(),
     connectAccounts(),
     connectAutopilot(),
+    connectSchedules(),
     connectExtensionHosts(),
     connectNotifications((agentId) =>
       promptOnScreen(agentId, {
@@ -121,6 +123,7 @@ export function startStores(): () => void {
   void quiet(useCli.getState().refreshUsage());
   void quiet(useAccounts.getState().refresh());
   void quiet(useAutopilot.getState().refresh());
+  void quiet(useSchedules.getState().refresh());
 
   return () => offs.forEach((off) => off());
 }

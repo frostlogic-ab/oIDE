@@ -1,6 +1,21 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import type { AgentSummary, PermissionMode, SubagentInfo } from '@oide/protocol';
-import { Badge, Button, ContextRing, ContextRingButton, Icon, IconButton, Menu, type MenuItem, Tooltip, contextFraction, contextPercent, contextTooltip, modelFamily, subagentStatusMeta } from '@oide/ui';
+import {
+  Badge,
+  Button,
+  ContextRing,
+  ContextRingButton,
+  Icon,
+  IconButton,
+  Menu,
+  type MenuItem,
+  Tooltip,
+  contextFraction,
+  contextPercent,
+  contextTooltip,
+  modelFamily,
+  subagentStatusMeta,
+} from '@oide/ui';
 import { useAgents } from '../../../stores/agents';
 import { useAgy } from '../../../stores/agy';
 import { toast } from '../../../stores/ui';
@@ -11,7 +26,16 @@ import { PrLink } from '../../../components/PrLink';
 import { formatTokens } from '../../../lib/format';
 import type { WorktreeAction } from '../../../lib/telemetry';
 import { useRenameRequest } from '../actions';
-import { MODE_LABEL, type ModeChoice, isSubagentActive, modelEffort, routeLabel, runningText, subagentStatusText, tokenCount } from '../model/focus';
+import {
+  MODE_LABEL,
+  type ModeChoice,
+  isSubagentActive,
+  modelEffort,
+  routeLabel,
+  runningText,
+  subagentStatusText,
+  tokenCount,
+} from '../model/focus';
 
 const SEP = (
   <span aria-hidden="true" className="text-ink-3 shrink-0">
@@ -28,7 +52,8 @@ const SEP = (
 const ROW = 'flex items-center gap-3 @max-[700px]:gap-2 px-5 py-3 border-b border-line min-w-0';
 const NARROW_LABEL = '@max-[700px]:sr-only';
 /** Meta line: one line; items keep their size except the one marked to shrink. */
-const META = 'flex items-center gap-2 text-[12px] text-ink-3 whitespace-nowrap overflow-hidden min-w-0 py-0.5 -my-0.5 px-0.5 -mx-0.5';
+const META =
+  'flex items-center gap-2 text-[12px] text-ink-3 whitespace-nowrap overflow-hidden min-w-0 py-0.5 -my-0.5 px-0.5 -mx-0.5';
 const ACTION = '!h-[30px] !rounded-[7px] shrink-0';
 
 export interface LeadHeaderProps {
@@ -72,7 +97,17 @@ const STOPPABLE = new Set(['running', 'starting', 'needs-permission', 'queued'])
  * The permission mode in the meta line: a menu of every mode, so any mode can be picked at any
  * time (Plan, then Manual after the plan is approved, then Auto or Bypass). Shift+Tab still cycles.
  */
-function ModeMenu({ current, modes, shortcut, onSetMode }: { current: PermissionMode; modes: readonly ModeChoice[]; shortcut: string; onSetMode(mode: PermissionMode): void }) {
+function ModeMenu({
+  current,
+  modes,
+  shortcut,
+  onSetMode,
+}: {
+  current: PermissionMode;
+  modes: readonly ModeChoice[];
+  shortcut: string;
+  onSetMode(mode: PermissionMode): void;
+}) {
   return (
     <Menu
       portal
@@ -165,26 +200,76 @@ function AgentTitle({ agent, onRename }: { agent: AgentSummary; onRename?(title:
   }
   return (
     <>
-      <h1 className="m-0 min-w-0 text-[17px] font-semibold tracking-[-0.01em] truncate" title={agent.title} onDoubleClick={start}>
+      <h1
+        className="m-0 min-w-0 text-[17px] font-semibold tracking-[-0.01em] truncate"
+        title={agent.title}
+        onDoubleClick={start}
+      >
         {agent.title}
       </h1>
-      {onRename && <IconButton ref={pencil} icon="pencil" iconSize={14} size={28} aria-label="Rename agent" title="Rename agent" onClick={start} className="shrink-0 !w-6 !h-6" />}
+      {onRename && (
+        <IconButton
+          ref={pencil}
+          icon="pencil"
+          iconSize={14}
+          size={28}
+          aria-label="Rename agent"
+          title="Rename agent"
+          onClick={start}
+          className="shrink-0 !w-6 !h-6"
+        />
+      )}
     </>
   );
 }
 
 /** "···": copy the transcript, the branch and the worktree path, reveal or open the worktree. */
-function MoreMenu({ agent, onCopyTranscript, onWorktreeAction }: { agent: AgentSummary; onCopyTranscript?(): void; onWorktreeAction?(action: WorktreeAction): void }) {
+function MoreMenu({
+  agent,
+  onCopyTranscript,
+  onWorktreeAction,
+}: {
+  agent: AgentSummary;
+  onCopyTranscript?(): void;
+  onWorktreeAction?(action: WorktreeAction): void;
+}) {
   const items: MenuItem[] = [];
-  if (onCopyTranscript) items.push({ id: 'transcript', label: 'Copy transcript as Markdown', icon: 'copy', onSelect: onCopyTranscript });
+  if (onCopyTranscript)
+    items.push({
+      id: 'transcript',
+      label: 'Copy transcript as Markdown',
+      icon: 'copy',
+      onSelect: onCopyTranscript,
+    });
   if (onWorktreeAction) {
     const folderGone = Boolean(agent.archived?.worktreeRemoved);
-    if (agent.branch) items.push({ id: 'branch', label: 'Copy branch name', icon: 'branch', onSelect: () => onWorktreeAction('copy-branch') });
+    if (agent.branch)
+      items.push({
+        id: 'branch',
+        label: 'Copy branch name',
+        icon: 'branch',
+        onSelect: () => onWorktreeAction('copy-branch'),
+      });
     if (agent.worktreePath) {
-      items.push({ id: 'path', label: 'Copy worktree path', icon: 'copy', onSelect: () => onWorktreeAction('copy-path') });
+      items.push({
+        id: 'path',
+        label: 'Copy worktree path',
+        icon: 'copy',
+        onSelect: () => onWorktreeAction('copy-path'),
+      });
       if (!folderGone) {
-        items.push({ id: 'reveal', label: 'Reveal worktree folder', icon: 'folder', onSelect: () => onWorktreeAction('reveal') });
-        items.push({ id: 'files', label: 'Open worktree in Files', icon: 'file', onSelect: () => onWorktreeAction('open-files') });
+        items.push({
+          id: 'reveal',
+          label: 'Reveal worktree folder',
+          icon: 'folder',
+          onSelect: () => onWorktreeAction('reveal'),
+        });
+        items.push({
+          id: 'files',
+          label: 'Open worktree in Files',
+          icon: 'file',
+          onSelect: () => onWorktreeAction('open-files'),
+        });
       }
     }
   }
@@ -213,12 +298,45 @@ function StartedBy({ id }: { id: string }) {
   );
 }
 
-export function LeadHeader({ agent, project, now, warnAt, dangerAt, modeShortcut, modes, onSetMode, onCompact, onRawTerminal, onPause, onResume, onStop, onArchive, onUnarchive, onDelete, onRename, onRunAgain, onCopyTranscript, onWorktreeAction }: LeadHeaderProps) {
+export function LeadHeader({
+  agent,
+  project,
+  now,
+  warnAt,
+  dangerAt,
+  modeShortcut,
+  modes,
+  onSetMode,
+  onCompact,
+  onRawTerminal,
+  onPause,
+  onResume,
+  onStop,
+  onArchive,
+  onUnarchive,
+  onDelete,
+  onRename,
+  onRunAgain,
+  onCopyTranscript,
+  onWorktreeAction,
+}: LeadHeaderProps) {
   const worktree = agent.branch ? agent.branch.split('/').pop() : undefined;
   const resumeBlocked = RESUMABLE.has(agent.status) ? agent.resumeBlocked : undefined;
   const resumable = RESUMABLE.has(agent.status) && !resumeBlocked;
   if (agent.archived) {
-    return <ArchivedHeader agent={agent} project={project} worktree={worktree} onUnarchive={onUnarchive} onDelete={onDelete} onRename={onRename} onRunAgain={onRunAgain} onCopyTranscript={onCopyTranscript} onWorktreeAction={onWorktreeAction} />;
+    return (
+      <ArchivedHeader
+        agent={agent}
+        project={project}
+        worktree={worktree}
+        onUnarchive={onUnarchive}
+        onDelete={onDelete}
+        onRename={onRename}
+        onRunAgain={onRunAgain}
+        onCopyTranscript={onCopyTranscript}
+        onWorktreeAction={onWorktreeAction}
+      />
+    );
   }
   return (
     <div className={ROW}>
@@ -246,8 +364,22 @@ export function LeadHeader({ agent, project, now, warnAt, dangerAt, modeShortcut
           {agent.autopilot && (
             <span className="contents @max-[700px]:hidden">
               {SEP}
-              <span className="truncate min-w-[3ch]" title={`Started by Autopilot for the card ${agent.autopilot.cardTitle ?? agent.autopilot.cardId}, which you approved`}>
+              <span
+                className="truncate min-w-[3ch]"
+                title={`Started by Autopilot for the card ${agent.autopilot.cardTitle ?? agent.autopilot.cardId}, which you approved`}
+              >
                 Started by Autopilot{agent.autopilot.cardTitle ? ` · ${agent.autopilot.cardTitle}` : ''}
+              </span>
+            </span>
+          )}
+          {agent.schedule && (
+            <span className="contents @max-[700px]:hidden">
+              {SEP}
+              <span
+                className="truncate min-w-[3ch]"
+                title="Started by one of your schedules (Settings › Agents › Schedules), with nobody watching"
+              >
+                Started by schedule
               </span>
             </span>
           )}
@@ -274,7 +406,12 @@ export function LeadHeader({ agent, project, now, warnAt, dangerAt, modeShortcut
         used={contextFraction(agent.contextUsed, agent.contextWindow)}
         warnAt={warnAt}
         dangerAt={dangerAt}
-        tooltip={contextTooltip({ used: agent.contextUsed, window: agent.contextWindow, baseline: agent.contextBaseline, suffix: 'click to /compact this session' })}
+        tooltip={contextTooltip({
+          used: agent.contextUsed,
+          window: agent.contextWindow,
+          baseline: agent.contextBaseline,
+          suffix: 'click to /compact this session',
+        })}
         onClick={onCompact}
         className="shrink-0"
         labelClassName={NARROW_LABEL}
@@ -290,18 +427,37 @@ export function LeadHeader({ agent, project, now, warnAt, dangerAt, modeShortcut
         // aria-disabled (not disabled) keeps the button focusable, so the reason is reachable by keyboard
         // and read out by screen readers through the tooltip's aria-describedby.
         <Tooltip content={resumeBlocked} placement="bottom-end">
-          <Button size={28} className={`${ACTION} opacity-50 cursor-not-allowed`} icon="play" aria-disabled="true" onClick={(e) => e.preventDefault()}>
+          <Button
+            size={28}
+            className={`${ACTION} opacity-50 cursor-not-allowed`}
+            icon="play"
+            aria-disabled="true"
+            onClick={(e) => e.preventDefault()}
+          >
             <span className={NARROW_LABEL}>Resume</span>
           </Button>
         </Tooltip>
       ) : PAUSABLE.has(agent.status) ? (
-        <Button size={28} className={ACTION} icon="pause" onClick={onPause} disabled={agent.status === 'queued'} title={agent.status === 'queued' ? 'Queued: nothing to pause until it starts' : 'Pause'}>
+        <Button
+          size={28}
+          className={ACTION}
+          icon="pause"
+          onClick={onPause}
+          disabled={agent.status === 'queued'}
+          title={agent.status === 'queued' ? 'Queued: nothing to pause until it starts' : 'Pause'}
+        >
           <span className={NARROW_LABEL}>Pause</span>
         </Button>
       ) : null}
       {agent.pr && <PrLink pr={agent.pr} className="shrink-0 @max-[700px]:hidden" />}
       {onRunAgain && RERUNNABLE.has(agent.status) && (
-        <Button size={28} className={ACTION} icon="refresh" onClick={onRunAgain} title="Run again: start a new agent with this goal">
+        <Button
+          size={28}
+          className={ACTION}
+          icon="refresh"
+          onClick={onRunAgain}
+          title="Run again: start a new agent with this goal"
+        >
           <span className={NARROW_LABEL}>Run again</span>
         </Button>
       )}
@@ -310,7 +466,14 @@ export function LeadHeader({ agent, project, now, warnAt, dangerAt, modeShortcut
           <span className={NARROW_LABEL}>Archive</span>
         </Button>
       )}
-      <Button size={28} variant="danger" className={ACTION} onClick={onStop} disabled={!STOPPABLE.has(agent.status)} title={STOPPABLE.has(agent.status) ? 'Stop this agent' : 'Nothing to stop: the agent is not running'}>
+      <Button
+        size={28}
+        variant="danger"
+        className={ACTION}
+        onClick={onStop}
+        disabled={!STOPPABLE.has(agent.status)}
+        title={STOPPABLE.has(agent.status) ? 'Stop this agent' : 'Nothing to stop: the agent is not running'}
+      >
         Stop
       </Button>
       <MoreMenu agent={agent} onCopyTranscript={onCopyTranscript} onWorktreeAction={onWorktreeAction} />
@@ -329,14 +492,21 @@ function ArchivedHeader({
   onRunAgain,
   onCopyTranscript,
   onWorktreeAction,
-}: { agent: AgentSummary; project: string; worktree?: string } & Pick<LeadHeaderProps, 'onUnarchive' | 'onDelete' | 'onRename' | 'onRunAgain' | 'onCopyTranscript' | 'onWorktreeAction'>) {
+}: { agent: AgentSummary; project: string; worktree?: string } & Pick<
+  LeadHeaderProps,
+  'onUnarchive' | 'onDelete' | 'onRename' | 'onRunAgain' | 'onCopyTranscript' | 'onWorktreeAction'
+>) {
   const info = agent.archived!;
   return (
     <div className={ROW}>
       <div className="flex flex-col gap-[3px] flex-1 min-w-0">
         <div className="flex items-center gap-2 min-w-0">
           <AgentTitle agent={agent} onRename={onRename} />
-          <Badge tone={info.reason === 'merged' ? 'ok' : info.reason === 'completed' ? 'review' : 'neutral'} icon="archive" className="shrink-0">
+          <Badge
+            tone={info.reason === 'merged' ? 'ok' : info.reason === 'completed' ? 'review' : 'neutral'}
+            icon="archive"
+            className="shrink-0"
+          >
             {ARCHIVE_REASON_LABEL[info.reason]}
           </Badge>
         </div>
@@ -345,7 +515,9 @@ function ArchivedHeader({
           {worktree && (
             <>
               {SEP}
-              <span className="font-mono truncate min-w-[3ch]" title={`worktree ${worktree}`}>{worktree}</span>
+              <span className="font-mono truncate min-w-[3ch]" title={`worktree ${worktree}`}>
+                {worktree}
+              </span>
             </>
           )}
           {SEP}
@@ -366,14 +538,27 @@ function ArchivedHeader({
       </div>
       {agent.pr && <PrLink pr={agent.pr} className="shrink-0" />}
       {onRunAgain && (
-        <Button size={28} className={ACTION} icon="refresh" onClick={onRunAgain} title="Run again: start a new agent with this goal">
+        <Button
+          size={28}
+          className={ACTION}
+          icon="refresh"
+          onClick={onRunAgain}
+          title="Run again: start a new agent with this goal"
+        >
           <span className={NARROW_LABEL}>Run again</span>
         </Button>
       )}
       <Button size={28} className={ACTION} icon="archive" onClick={onUnarchive}>
         Unarchive
       </Button>
-      <Button size={28} variant="danger" className={ACTION} icon="trash" onClick={onDelete} title="Delete permanently">
+      <Button
+        size={28}
+        variant="danger"
+        className={ACTION}
+        icon="trash"
+        onClick={onDelete}
+        title="Delete permanently"
+      >
         <span className={NARROW_LABEL}>Delete permanently</span>
       </Button>
       <MoreMenu agent={agent} onCopyTranscript={onCopyTranscript} onWorktreeAction={onWorktreeAction} />
@@ -398,15 +583,27 @@ export function SubagentHeader({ agent, sub, now, onLead, onStop, stopRequested 
   return (
     <div className={ROW}>
       <div className="flex flex-col gap-[3px] flex-1 min-w-0">
-        <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 text-[12px] text-ink-3 min-w-0 whitespace-nowrap">
-          <button type="button" onClick={onLead} className="min-w-0 truncate border-0 bg-transparent p-0 text-link text-[12px] text-left hover:text-link-hover" title={agent.title}>
+        <nav
+          aria-label="Breadcrumb"
+          className="flex items-center gap-1.5 text-[12px] text-ink-3 min-w-0 whitespace-nowrap"
+        >
+          <button
+            type="button"
+            onClick={onLead}
+            className="min-w-0 truncate border-0 bg-transparent p-0 text-link text-[12px] text-left hover:text-link-hover"
+            title={agent.title}
+          >
             {agent.title}
           </button>
           <span aria-hidden="true">›</span>
           <span>Subagent</span>
         </nav>
         <h1 className="m-0 text-[17px] font-semibold tracking-[-0.01em] flex items-center gap-2 min-w-0">
-          <span aria-hidden="true" className="w-2 h-2 rounded-full shrink-0" style={{ background: meta.color }} />
+          <span
+            aria-hidden="true"
+            className="w-2 h-2 rounded-full shrink-0"
+            style={{ background: meta.color }}
+          />
           <span className="truncate">{sub.name}</span>
         </h1>
         <span className={META}>
@@ -424,7 +621,11 @@ export function SubagentHeader({ agent, sub, now, onLead, onStop, stopRequested 
         </span>
       </div>
       <Tooltip
-        content={contextTooltip({ used: sub.contextUsed ?? 0, window: subWindow, suffix: 'a subagent has its own context, discarded when it reports back' })}
+        content={contextTooltip({
+          used: sub.contextUsed ?? 0,
+          window: subWindow,
+          suffix: 'a subagent has its own context, discarded when it reports back',
+        })}
         placement="bottom-end"
       >
         <span
@@ -440,7 +641,10 @@ export function SubagentHeader({ agent, sub, now, onLead, onStop, stopRequested 
         </span>
       </Tooltip>
       {active && (
-        <Tooltip content="Takes effect at its next tool call: oIDE denies that call with a stop message, so it reports back early." placement="bottom-end">
+        <Tooltip
+          content="Takes effect at its next tool call: oIDE denies that call with a stop message, so it reports back early."
+          placement="bottom-end"
+        >
           <Button size={28} variant="danger" className={ACTION} onClick={onStop} disabled={stopRequested}>
             {stopRequested ? 'Stopping at next tool call…' : 'Stop subagent'}
           </Button>
@@ -457,7 +661,10 @@ export function SubagentHeader({ agent, sub, now, onLead, onStop, stopRequested 
  */
 function AgyModelMenu({ agent }: { agent: AgentSummary }) {
   const models = useAgy((s) => s.info?.models ?? []);
-  const label = agent.model === 'default' ? 'default model' : (models.find((m) => m.id === agent.model)?.label ?? agent.model);
+  const label =
+    agent.model === 'default'
+      ? 'default model'
+      : (models.find((m) => m.id === agent.model)?.label ?? agent.model);
   return (
     <label className="shrink-0 inline-flex items-center gap-1">
       <span>Antigravity ·</span>
@@ -470,7 +677,9 @@ function AgyModelMenu({ agent }: { agent: AgentSummary }) {
           const model = e.target.value;
           oide
             .invoke('agents.setModel', { agentId: agent.id, model })
-            .then(() => toast(`${models.find((m) => m.id === model)?.label ?? model} from the next turn.`, 'info'))
+            .then(() =>
+              toast(`${models.find((m) => m.id === model)?.label ?? model} from the next turn.`, 'info'),
+            )
             .catch((err: unknown) => toast(ipcErrorMessage(err), 'error'));
         }}
       >

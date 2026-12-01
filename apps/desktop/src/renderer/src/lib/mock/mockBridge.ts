@@ -18,7 +18,10 @@ import {
   type CommandOutput,
   type EventName,
   type EventPayload,
+  nextRunAfter,
   type OideBridge,
+  ScheduleRule,
+  ScheduleView,
   type Scope,
 } from '@oide/protocol';
 import { checksHandlers } from './checks';
@@ -38,17 +41,26 @@ export interface MockBridgeOptions {
   latency?: number;
 }
 
-export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { emit: <K extends EventName>(e: K, p: EventPayload<K>) => void } {
+export function createMockBridge(
+  opts: MockBridgeOptions = {},
+): OideBridge & { emit: <K extends EventName>(e: K, p: EventPayload<K>) => void } {
   const listeners = new Map<string, Set<Listener>>();
   // `?wall=states|empty|no-projects` in the dev URL switches the Wall fixtures (see ./wall.ts).
   const wallMode = wallMockMode();
-  const agents = new Map<string, AgentSummary>(seedAgents(fx.agents, wallMode).map((a) => [a.id, structuredClone(patchFocusAgent(a))]));
-  const events = new Map<string, AgentEvent[]>(Object.entries({ ...fx.events, ...focusEvents }).map(([k, v]) => [k, [...v]]));
+  const agents = new Map<string, AgentSummary>(
+    seedAgents(fx.agents, wallMode).map((a) => [a.id, structuredClone(patchFocusAgent(a))]),
+  );
+  const events = new Map<string, AgentEvent[]>(
+    Object.entries({ ...fx.events, ...focusEvents }).map(([k, v]) => [k, [...v]]),
+  );
   // Wall › Archived: a few finished agents (dev:web), newest first.
   const archived = new Map<string, AgentSummary>(seedArchived(fx.agents).map((a) => [a.id, a]));
   let scope: Scope = 'all';
   // A browser preview shows the teaching tips (the shared fixture marks them seen for unit tests).
-  let settings = seedLibrarySettings({ ...structuredClone(fx.settings), ui: { ...fx.settings.ui, tipsSeen: [] } });
+  let settings = seedLibrarySettings({
+    ...structuredClone(fx.settings),
+    ui: { ...fx.settings.ui, tipsSeen: [] },
+  });
   const latency = opts.latency ?? 40;
 
   const emit = <K extends EventName>(event: K, payload: EventPayload<K>) => {
@@ -62,7 +74,18 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
       accountId: key,
       label: accountLabel(settings.accounts, key) ?? key,
       signedIn: i === 2 ? ('no' as const) : ('yes' as const),
-      windows: i === 2 ? [] : [{ window: 'five_hour', status: 'allowed', utilization: [0.42, 0.78, 0.1][i % 3]!, resetsAt: Date.now() + (i + 1) * 3_600_000, seenAt: Date.now() - i * 600_000 }],
+      windows:
+        i === 2
+          ? []
+          : [
+              {
+                window: 'five_hour',
+                status: 'allowed',
+                utilization: [0.42, 0.78, 0.1][i % 3]!,
+                resetsAt: Date.now() + (i + 1) * 3_600_000,
+                seenAt: Date.now() - i * 600_000,
+              },
+            ],
       tokensToday: [182_000, 64_500, 0][i % 3]!,
     }));
   const autopilot = { paused: false, boards: new Set<string>() };
@@ -74,7 +97,9 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
       boards: [...ids].map((id) => ({
         boardId: id,
         enabled: autopilot.boards.has(id),
-        ...(autopilot.boards.has(id) ? { holding: autopilot.paused ? ('paused' as const) : ('nothing_eligible' as const) } : {}),
+        ...(autopilot.boards.has(id)
+          ? { holding: autopilot.paused ? ('paused' as const) : ('nothing_eligible' as const) }
+          : {}),
         eligible: 0,
         waiting: 0,
         unapproved: 0,
@@ -83,6 +108,9 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
       })),
     };
   };
+  // Schedules (ADR 0039, Schedules): saved and listed only; the mock never starts agents on its own.
+  let schedules: ScheduleView[] = [];
+  const emitSchedules = () => emit('schedules.changed', schedules);
   const saveAccounts = (accounts: typeof settings.accounts) => {
     settings = { ...settings, accounts };
     emit('settings.changed', settings);
@@ -108,18 +136,41 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
     }
     emit('projects.changed', projectList);
   };
-  const handlers: { [K in CommandName]?: (input: CommandInput<K>) => CommandOutput<K> | Promise<CommandOutput<K>> } = {
+  const handlers: {
+    [K in CommandName]?: (input: CommandInput<K>) => CommandOutput<K> | Promise<CommandOutput<K>>;
+  } = {
     // Source control, Review, Files (git.*, review.*, files.*): see ./scm.ts. Later keys override.
-    ...createScmHandlers({ agents, emit, fallbackDiffs: { ...fx.diffs, ...focusDiffs }, artifacts: fx.artifacts }),
+    ...createScmHandlers({
+      agents,
+      emit,
+      fallbackDiffs: { ...fx.diffs, ...focusDiffs },
+      artifacts: fx.artifacts,
+    }),
     'app.info': () => ({ version: '0.1.0-mock', platform: 'browser', userData: '/mock/userData' }),
     'app.diagnostics': () => {
       const checks = [
-        { id: 'cli', label: 'Claude Code CLI', status: 'ok' as const, value: '2.1.325 · ~/.local/bin/claude', detail: 'In the tested range.' },
+        {
+          id: 'cli',
+          label: 'Claude Code CLI',
+          status: 'ok' as const,
+          value: '2.1.325 · ~/.local/bin/claude',
+          detail: 'In the tested range.',
+        },
         { id: 'git', label: 'git', status: 'ok' as const, value: '2.45.1 · /usr/bin/git' },
-        { id: 'gh', label: 'GitHub CLI (gh)', status: 'warn' as const, value: 'Not found', detail: 'Optional. Opening pull requests from Review needs gh.' },
+        {
+          id: 'gh',
+          label: 'GitHub CLI (gh)',
+          status: 'warn' as const,
+          value: 'Not found',
+          detail: 'Optional. Opening pull requests from Review needs gh.',
+        },
         { id: 'mcp', label: 'oIDE MCP server', status: 'ok' as const, value: '127.0.0.1:51234' },
       ];
-      return { generatedAt: new Date().toISOString(), checks, report: checks.map((c) => `${c.label}: ${c.value}`).join('\n') };
+      return {
+        generatedAt: new Date().toISOString(),
+        checks,
+        report: checks.map((c) => `${c.label}: ${c.value}`).join('\n'),
+      };
     },
     'app.openLogsFolder': () => ({ ok: true as const }),
     'app.pendingCleanups': () => [],
@@ -136,7 +187,8 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
     'projects.delete': ({ projectId, confirmName }) => {
       const p = projectList.find((x) => x.id === projectId);
       if (!p) throw new Error(`[not_found] Unknown project ${projectId}`);
-      if (confirmName !== p.name) throw new Error(`[invalid_input] Type ${p.name} to confirm deleting its folder`);
+      if (confirmName !== p.name)
+        throw new Error(`[invalid_input] Type ${p.name} to confirm deleting its folder`);
       dropProject(projectId);
       return { deleted: true };
     },
@@ -156,9 +208,17 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
       if (!a?.pendingPermission || a.pendingPermission.requestId !== answer.requestId) {
         throw new Error('[conflict] No pending permission request with that id');
       }
-      const subagents = a.subagents.map((s) => (s.id === a.pendingPermission?.subagentId ? { ...s, status: answer.behavior === 'allow' ? ('running' as const) : ('error' as const) } : s));
+      const subagents = a.subagents.map((s) =>
+        s.id === a.pendingPermission?.subagentId
+          ? { ...s, status: answer.behavior === 'allow' ? ('running' as const) : ('error' as const) }
+          : s,
+      );
       updateAgent(agentId, { pendingPermission: undefined, status: 'running', subagents });
-      emit('notify', { level: 'info', message: answer.behavior === 'allow' ? 'Allowed. The agent continues.' : 'Denied.', agentId });
+      emit('notify', {
+        level: 'info',
+        message: answer.behavior === 'allow' ? 'Allowed. The agent continues.' : 'Denied.',
+        agentId,
+      });
       return { ok: true as const };
     },
     'agents.send': ({ agentId, message }) => {
@@ -171,7 +231,14 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
       // Echo text messages into the transcript (with pasted images and files) so dev:web shows them.
       if (message.kind === 'text') {
         const list = events.get(agentId) ?? [];
-        const ev = AgentEvent.parse({ type: 'user-text', agentId, seq: (list[list.length - 1]?.seq ?? -1) + 1, ts: Date.now(), text: message.text, ...(message.attachments?.length ? { attachments: message.attachments } : {}) });
+        const ev = AgentEvent.parse({
+          type: 'user-text',
+          agentId,
+          seq: (list[list.length - 1]?.seq ?? -1) + 1,
+          ts: Date.now(),
+          text: message.text,
+          ...(message.attachments?.length ? { attachments: message.attachments } : {}),
+        });
         list.push(ev);
         events.set(agentId, list);
         emit('agents.batch', { events: [ev] });
@@ -188,15 +255,25 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
     'agents.setModel': ({ agentId, model, effort }) => {
       const a = agents.get(agentId);
       if (!a) throw new Error(`[not_found] No agent ${agentId}`);
-      if (!/haiku|sonnet|opus|fable/i.test(a.model)) throw new Error('[conflict] This agent runs on a custom model; start a new agent to change it.');
+      if (!/haiku|sonnet|opus|fable/i.test(a.model))
+        throw new Error('[conflict] This agent runs on a custom model; start a new agent to change it.');
       updateAgent(agentId, { model, effort });
       return { ok: true as const };
     },
     'agents.archive': ({ agentId }) => {
       const a = agents.get(agentId);
       if (!a) throw new Error(`[not_found] No agent ${agentId}`);
-      if (['running', 'starting', 'needs-permission', 'queued'].includes(a.status)) throw new Error(`[conflict] "${a.title}" is still working. Stop it first, then archive it.`);
-      const s: AgentSummary = { ...a, archived: { at: Date.now(), reason: a.status === 'done' ? 'completed' : 'archived-by-user', worktreeRemoved: false }, updatedAt: Date.now() };
+      if (['running', 'starting', 'needs-permission', 'queued'].includes(a.status))
+        throw new Error(`[conflict] "${a.title}" is still working. Stop it first, then archive it.`);
+      const s: AgentSummary = {
+        ...a,
+        archived: {
+          at: Date.now(),
+          reason: a.status === 'done' ? 'completed' : 'archived-by-user',
+          worktreeRemoved: false,
+        },
+        updatedAt: Date.now(),
+      };
       agents.delete(agentId);
       archived.set(agentId, s);
       emit('agents.archived', s);
@@ -206,7 +283,17 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
       const a = archived.get(agentId);
       if (!a) throw new Error(`[not_found] No archived agent ${agentId}`);
       const { archived: info, ...rest } = a;
-      const s: AgentSummary = { ...rest, status: 'stopped', ...(info?.worktreeRemoved ? { resumeBlocked: 'Its worktree was deleted, so this session cannot be resumed. Open it to read the transcript.' } : {}), updatedAt: Date.now() };
+      const s: AgentSummary = {
+        ...rest,
+        status: 'stopped',
+        ...(info?.worktreeRemoved
+          ? {
+              resumeBlocked:
+                'Its worktree was deleted, so this session cannot be resumed. Open it to read the transcript.',
+            }
+          : {}),
+        updatedAt: Date.now(),
+      };
       archived.delete(agentId);
       agents.set(agentId, s);
       emit('agents.summary', s);
@@ -220,7 +307,11 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
       const start = cursor ? all.findIndex((a) => a.id === cursor.id) + 1 : 0;
       const items = all.slice(start, start + limit);
       const last = items[items.length - 1];
-      return { items, total: all.length, ...(start + limit < all.length && last ? { nextCursor: { at: last.archived!.at, id: last.id } } : {}) };
+      return {
+        items,
+        total: all.length,
+        ...(start + limit < all.length && last ? { nextCursor: { at: last.archived!.at, id: last.id } } : {}),
+      };
     },
     'agents.getArchived': ({ agentId }) => {
       const a = archived.get(agentId);
@@ -228,13 +319,15 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
       return a;
     },
     'agents.deletePermanently': ({ agentId }) => {
-      if (!window.confirm('Delete this agent permanently? Its transcript is deleted from oIDE.')) return { deleted: false };
+      if (!window.confirm('Delete this agent permanently? Its transcript is deleted from oIDE.'))
+        return { deleted: false };
       archived.delete(agentId);
       agents.delete(agentId);
       emit('agents.removed', { agentId });
       return { deleted: true };
     },
-    'artifacts.list': ({ projectId, kind }) => fx.artifacts.filter((a) => (!projectId || a.projectId === projectId) && (!kind || a.kind === kind)),
+    'artifacts.list': ({ projectId, kind }) =>
+      fx.artifacts.filter((a) => (!projectId || a.projectId === projectId) && (!kind || a.kind === kind)),
     'settings.get': () => settings,
     'settings.update': ({ patch }) => {
       settings = deepMerge(settings, patch) as typeof settings;
@@ -258,25 +351,84 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
       emit('autopilot.changed', st);
       return st;
     },
+    'schedules.list': () => schedules,
+    'schedules.save': (input) => {
+      const now = Date.now();
+      const old = schedules.find((x) => x.id === input.id);
+      const rule = ScheduleRule.parse(input.rule);
+      const enabled = input.enabled ?? true;
+      const anchorAt = old?.anchorAt ?? now;
+      const saved: ScheduleView = ScheduleView.parse({
+        id: old?.id ?? `sch-${Math.random().toString(36).slice(2, 10)}`,
+        spec: input.spec,
+        rule,
+        enabled,
+        anchorAt,
+        ...(enabled ? { nextRunAt: nextRunAfter(rule, now, anchorAt) } : {}),
+        ...(old?.lastRun ? { lastRun: old.lastRun } : {}),
+        createdAt: old?.createdAt ?? now,
+        updatedAt: now,
+      });
+      schedules = old ? schedules.map((x) => (x.id === saved.id ? saved : x)) : [...schedules, saved];
+      emitSchedules();
+      return saved;
+    },
+    'schedules.delete': ({ id }) => {
+      schedules = schedules.filter((x) => x.id !== id);
+      emitSchedules();
+      return { ok: true as const };
+    },
+    'schedules.setEnabled': ({ id, enabled }) => {
+      const cur = schedules.find((x) => x.id === id);
+      if (!cur) throw new Error('[not_found] That schedule no longer exists.');
+      const now = Date.now();
+      const { nextRunAt: _drop, ...rest } = cur;
+      const next: ScheduleView = enabled
+        ? { ...rest, enabled, anchorAt: now, nextRunAt: nextRunAfter(cur.rule, now, now) }
+        : { ...rest, enabled };
+      schedules = schedules.map((x) => (x.id === id ? next : x));
+      emitSchedules();
+      return next;
+    },
+    'schedules.runNow': () => {
+      throw new Error('[conflict] Not started: the demo does not start agents from schedules.');
+    },
     'accounts.add': ({ label }) => {
-      const account = { id: `acc-${Math.random().toString(36).slice(2, 10).padEnd(6, '0')}`, label: label.trim() };
+      const account = {
+        id: `acc-${Math.random().toString(36).slice(2, 10).padEnd(6, '0')}`,
+        label: label.trim(),
+      };
       saveAccounts({ ...settings.accounts, list: [...settings.accounts.list, account] });
       return account;
     },
     'accounts.rename': ({ id, label }) => {
       const a = settings.accounts;
-      saveAccounts(id === 'default' ? { ...a, defaultLabel: label.trim() } : { ...a, list: a.list.map((x) => (x.id === id ? { ...x, label: label.trim() } : x)) });
+      saveAccounts(
+        id === 'default'
+          ? { ...a, defaultLabel: label.trim() }
+          : { ...a, list: a.list.map((x) => (x.id === id ? { ...x, label: label.trim() } : x)) },
+      );
       return { ok: true as const };
     },
     'accounts.remove': ({ id }) => {
       const a = settings.accounts;
       const { spawnDefault, ...rest } = a;
-      saveAccounts({ ...rest, ...(spawnDefault && spawnDefault !== id ? { spawnDefault } : {}), list: a.list.filter((x) => x.id !== id) });
+      saveAccounts({
+        ...rest,
+        ...(spawnDefault && spawnDefault !== id ? { spawnDefault } : {}),
+        list: a.list.filter((x) => x.id !== id),
+      });
       return { ok: true as const };
     },
     'accounts.openSignIn': () => ({ terminalId: 'term-signin' }),
     'usage.stats': ({ range }) => mockUsageStats(range),
-    'updates.status': () => ({ state: 'disabled', currentVersion: '0.1.0-mock', channel: settings.updates.channel, disabledReason: 'Updates are off in development builds.', canInstall: false }),
+    'updates.status': () => ({
+      state: 'disabled',
+      currentVersion: '0.1.0-mock',
+      channel: settings.updates.channel,
+      disabledReason: 'Updates are off in development builds.',
+      canInstall: false,
+    }),
     'extensions.installed': () => [],
     'shell.openExternal': ({ url }) => {
       window.open(url, '_blank', 'noopener');
@@ -287,7 +439,17 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
     'files.takeOpenRequests': () => [],
     'files.openDialog': () => [],
     // Attach file: the mock has no files on disk; it returns one pretend file.
-    'dialog.pickFiles': () => ({ attachments: [{ kind: 'file' as const, path: '/Users/you/Downloads/requirements.pdf', name: 'requirements.pdf', size: 248_000 }], rejected: [] }),
+    'dialog.pickFiles': () => ({
+      attachments: [
+        {
+          kind: 'file' as const,
+          path: '/Users/you/Downloads/requirements.pdf',
+          name: 'requirements.pdf',
+          size: 248_000,
+        },
+      ],
+      rejected: [],
+    }),
     // Review › Checks oIDE ran and Settings › Projects › Checks (lib/mock/checks.ts).
     ...checksHandlers({ agents, updateAgent, getProjects: () => projectList }),
     // Focus: Terminal tab shell, Stop subagent (lib/mock/focus.ts).
@@ -310,7 +472,14 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
       getAgent: (id) => agents.get(id),
       addEvents: (agentId, raw) => {
         const list = events.get(agentId) ?? [];
-        const parsed = raw.map((e, i) => AgentEvent.parse({ ...e, agentId, seq: (list[list.length - 1]?.seq ?? -1) + 1 + i, ts: Date.now() }));
+        const parsed = raw.map((e, i) =>
+          AgentEvent.parse({
+            ...e,
+            agentId,
+            seq: (list[list.length - 1]?.seq ?? -1) + 1 + i,
+            ts: Date.now(),
+          }),
+        );
         list.push(...parsed);
         events.set(agentId, list);
         emit('agents.batch', { events: parsed });
@@ -326,7 +495,13 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
       const a = running[n++ % Math.max(1, running.length)];
       if (!a) return;
       const list = events.get(a.id) ?? [];
-      const ev = AgentEvent.parse({ type: 'thinking', agentId: a.id, seq: list.length, ts: Date.now(), text: 'Thinking…' });
+      const ev = AgentEvent.parse({
+        type: 'thinking',
+        agentId: a.id,
+        seq: list.length,
+        ts: Date.now(),
+        text: 'Thinking…',
+      });
       list.push(ev);
       events.set(a.id, list);
       emit('agents.batch', { events: [ev] });
@@ -334,11 +509,16 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
   }
 
   return {
-    platform: /Mac/i.test(navigator.platform) ? 'darwin' : /Win/i.test(navigator.platform) ? 'win32' : 'linux',
+    platform: /Mac/i.test(navigator.platform)
+      ? 'darwin'
+      : /Win/i.test(navigator.platform)
+        ? 'win32'
+        : 'linux',
     emit,
     async invoke(command, input) {
       await new Promise((r) => setTimeout(r, latency));
-      if (!Object.prototype.hasOwnProperty.call(Commands, command)) throw new Error(`[not_implemented] Unknown command: ${command}`);
+      if (!Object.prototype.hasOwnProperty.call(Commands, command))
+        throw new Error(`[not_implemented] Unknown command: ${command}`);
       const handler = handlers[command] as ((i: unknown) => unknown) | undefined;
       if (!handler) throw new Error(`[not_implemented] Mock bridge has no handler for ${command}`);
       const parsedInput = Commands[command].input.parse(input);
@@ -355,7 +535,8 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
 }
 
 function deepMerge(base: unknown, patch: unknown): unknown {
-  if (!patch || typeof patch !== 'object' || Array.isArray(patch) || !base || typeof base !== 'object') return patch;
+  if (!patch || typeof patch !== 'object' || Array.isArray(patch) || !base || typeof base !== 'object')
+    return patch;
   const out: Record<string, unknown> = { ...(base as Record<string, unknown>) };
   for (const [k, v] of Object.entries(patch as Record<string, unknown>)) {
     // Like main's store: `null` removes the key so the default comes back.

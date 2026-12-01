@@ -1,5 +1,15 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { describeRule, nextRunAfter, type AgentSpecInput, type AgentSummary, type GovernorHold, type Schedule, type ScheduleRuleInput, type ScheduleSaveInput, ScheduleRule } from '@oide/protocol';
+import {
+  describeRule,
+  nextRunAfter,
+  type AgentSpecInput,
+  type AgentSummary,
+  type GovernorHold,
+  type Schedule,
+  type ScheduleRuleInput,
+  type ScheduleSaveInput,
+  ScheduleRule,
+} from '@oide/protocol';
 import { ScheduleService, SCHEDULES_CONFIRMED_KEY, type SchedulesRepoLike } from './schedules.js';
 
 const MIN = 60_000;
@@ -78,9 +88,24 @@ class MemRepo implements SchedulesRepoLike {
 }
 
 const strategy = { kind: 'single' as const, lead: { model: 'sonnet' } };
-const specOf = (over: Partial<ScheduleSaveInput['spec']> = {}) => ({ projectId: 'p1', title: 'Bump deps', goal: 'Bump the dependencies\nand open a PR', mode: 'auto' as const, strategy, ...over });
+const specOf = (over: Partial<ScheduleSaveInput['spec']> = {}) => ({
+  projectId: 'p1',
+  title: 'Bump deps',
+  goal: 'Bump the dependencies\nand open a PR',
+  mode: 'auto' as const,
+  strategy,
+  ...over,
+});
 
-function setup(opts: { start?: number; trusted?: boolean; confirm?: boolean; hold?: () => GovernorHold | undefined; confirmed?: boolean } = {}) {
+function setup(
+  opts: {
+    start?: number;
+    trusted?: boolean;
+    confirm?: boolean;
+    hold?: () => GovernorHold | undefined;
+    confirmed?: boolean;
+  } = {},
+) {
   const clock = new Clock(opts.start ?? at(2026, 3, 2, 1, 0));
   const repo = new MemRepo();
   const kv = new Map<string, unknown>(opts.confirmed === false ? [] : [[SCHEDULES_CONFIRMED_KEY, true]]);
@@ -103,7 +128,15 @@ function setup(opts: { start?: number; trusted?: boolean; confirm?: boolean; hol
     },
     spawn: async (spec) => {
       spawned.push(spec);
-      const a = { id: `agt-${++n}`, projectId: spec.projectId, title: spec.title, status: 'running', mode: spec.mode ?? 'auto', model: 'sonnet', schedule: spec.schedule } as AgentSummary;
+      const a = {
+        id: `agt-${++n}`,
+        projectId: spec.projectId,
+        title: spec.title,
+        status: 'running',
+        mode: spec.mode ?? 'auto',
+        model: 'sonnet',
+        schedule: spec.schedule,
+      } as AgentSummary;
       live.push(a);
       return [a];
     },
@@ -150,7 +183,9 @@ describe('next-run maths', () => {
     expect(nextRunAfter(sundays, at(2026, 3, 9, 0, 0), 0)).toBe(at(2026, 3, 15, 23, 30));
     expect(describeRule(r)).toBe('Weekdays at 02:00');
     expect(describeRule(sundays)).toBe('Sun at 23:30');
-    expect(describeRule(rule({ kind: 'weekdays', days: [0, 1, 4], time: '09:30' }))).toBe('Mon, Thu, Sun at 09:30');
+    expect(describeRule(rule({ kind: 'weekdays', days: [0, 1, 4], time: '09:30' }))).toBe(
+      'Mon, Thu, Sun at 09:30',
+    );
   });
 
   it('every N hours counts from the anchor, whatever the date', () => {
@@ -166,7 +201,8 @@ describe('next-run maths', () => {
   it('a daylight-saving change runs once on that day (a time that does not exist runs when the clock jumps)', () => {
     // Find the next spring-forward and autumn change in this machine's zone, if it has any.
     const changes: number[] = [];
-    for (let t = at(2026, 1, 1); t < at(2027, 1, 1); t += HOUR) if (new Date(t).getTimezoneOffset() !== new Date(t + HOUR).getTimezoneOffset()) changes.push(t + HOUR);
+    for (let t = at(2026, 1, 1); t < at(2027, 1, 1); t += HOUR)
+      if (new Date(t).getTimezoneOffset() !== new Date(t + HOUR).getTimezoneOffset()) changes.push(t + HOUR);
     if (!changes.length) return; // A zone without daylight saving: nothing to test.
     for (const change of changes) {
       const d = new Date(change);
@@ -187,13 +223,25 @@ describe('next-run maths', () => {
 describe('ScheduleService', () => {
   it('daily at 02:00 starts one agent at 02:00 with the saved spec and the schedule mark', async () => {
     const o = await started(setup());
-    const s = await o.svc.save({ spec: specOf({ techniques: ['t1'], extensions: ['e1'] }), rule: { kind: 'daily', time: '02:00' } });
+    const s = await o.svc.save({
+      spec: specOf({ techniques: ['t1'], extensions: ['e1'] }),
+      rule: { kind: 'daily', time: '02:00' },
+    });
     expect(s.nextRunAt).toBe(at(2026, 3, 2, 2, 0));
     await o.clock.advance(59 * MIN);
     expect(o.spawned).toHaveLength(0);
     await o.clock.advance(2 * MIN);
     expect(o.spawned).toHaveLength(1);
-    expect(o.spawned[0]).toMatchObject({ projectId: 'p1', goal: 'Bump the dependencies\nand open a PR', mode: 'auto', techniques: ['t1'], extensions: ['e1'], workIn: 'worktree-from-main', attempts: 1, schedule: s.id });
+    expect(o.spawned[0]).toMatchObject({
+      projectId: 'p1',
+      goal: 'Bump the dependencies\nand open a PR',
+      mode: 'auto',
+      techniques: ['t1'],
+      extensions: ['e1'],
+      workIn: 'worktree-from-main',
+      attempts: 1,
+      schedule: s.id,
+    });
     const after = o.repo.get(s.id)!;
     expect(after.lastRun).toMatchObject({ at: at(2026, 3, 2, 2, 0), outcome: 'started', agentId: 'agt-1' });
     expect(after.nextRunAt).toBe(at(2026, 3, 3, 2, 0));
@@ -216,7 +264,10 @@ describe('ScheduleService', () => {
     expect(o.spawned).toHaveLength(0);
     expect(o.repo.get(s.id)!.lastRun).toMatchObject({ at: at(2026, 3, 2, 2, 0), outcome: 'missed' });
     expect(o.repo.get(s.id)!.nextRunAt).toBe(at(2026, 3, 3, 2, 0));
-    expect(o.events).toContainEqual({ name: 'schedule_run', props: { outcome: 'skipped_missed', manual: false } });
+    expect(o.events).toContainEqual({
+      name: 'schedule_run',
+      props: { outcome: 'skipped_missed', manual: false },
+    });
   });
 
   it('a launch one minute after the time is still missed (never several runs at launch)', async () => {
@@ -240,7 +291,10 @@ describe('ScheduleService', () => {
     expect(o.spawned).toHaveLength(1);
     expect(o.repo.get(s.id)!.lastRun).toMatchObject({ outcome: 'live', at: at(2026, 3, 3, 2, 0) });
     expect(o.repo.get(s.id)!.nextRunAt).toBe(at(2026, 3, 4, 2, 0));
-    expect(o.events).toContainEqual({ name: 'schedule_run', props: { outcome: 'skipped_live', manual: false } });
+    expect(o.events).toContainEqual({
+      name: 'schedule_run',
+      props: { outcome: 'skipped_live', manual: false },
+    });
     // Archived: the next one starts.
     o.live[0]!.archived = { at: 1, reason: 'archived-by-user' } as never;
     await o.clock.advance(24 * HOUR);
@@ -270,7 +324,10 @@ describe('ScheduleService', () => {
     hold = undefined;
     await o.clock.advance(HOUR);
     expect(o.spawned).toHaveLength(0);
-    expect(o.events).toContainEqual({ name: 'schedule_run', props: { outcome: 'skipped_limits', manual: false } });
+    expect(o.events).toContainEqual({
+      name: 'schedule_run',
+      props: { outcome: 'skipped_limits', manual: false },
+    });
   });
 
   it('a slot frees within 30 minutes: the held run starts then', async () => {
@@ -288,16 +345,28 @@ describe('ScheduleService', () => {
 
   it('cannot be saved with Bypass, nor for an untrusted project; the run checks trust again', async () => {
     const o = await started(setup());
-    await expect(o.svc.save({ spec: { ...specOf(), mode: 'bypassPermissions' }, rule: { kind: 'daily', time: '02:00' } })).rejects.toThrow(/Bypass/);
+    await expect(
+      o.svc.save({
+        spec: { ...specOf(), mode: 'bypassPermissions' },
+        rule: { kind: 'daily', time: '02:00' },
+      }),
+    ).rejects.toThrow(/Bypass/);
     o.setTrusted(false);
-    await expect(o.svc.save({ spec: specOf(), rule: { kind: 'daily', time: '02:00' } })).rejects.toThrow(/trusted/);
-    await expect(o.svc.save({ spec: specOf({ projectId: 'nope' }), rule: { kind: 'daily', time: '02:00' } })).rejects.toThrow(/open/);
+    await expect(o.svc.save({ spec: specOf(), rule: { kind: 'daily', time: '02:00' } })).rejects.toThrow(
+      /trusted/,
+    );
+    await expect(
+      o.svc.save({ spec: specOf({ projectId: 'nope' }), rule: { kind: 'daily', time: '02:00' } }),
+    ).rejects.toThrow(/open/);
     o.setTrusted(true);
     const s = await o.svc.save({ spec: specOf(), rule: { kind: 'daily', time: '02:00' } });
     o.setTrusted(false);
     await o.clock.advance(61 * MIN);
     expect(o.spawned).toHaveLength(0);
-    expect(o.repo.get(s.id)!.lastRun).toMatchObject({ outcome: 'failed', detail: 'the project is not trusted' });
+    expect(o.repo.get(s.id)!.lastRun).toMatchObject({
+      outcome: 'failed',
+      detail: 'the project is not trusted',
+    });
   });
 
   it('sleep across the time: missed on wake, not run; one run per time', async () => {
@@ -340,13 +409,19 @@ describe('ScheduleService', () => {
 
   it('the first switch-on asks once; a no saves nothing', async () => {
     const no = await started(setup({ confirmed: false, confirm: false }));
-    await expect(no.svc.save({ spec: specOf(), rule: { kind: 'daily', time: '02:00' } })).rejects.toThrow(/not switched on/);
+    await expect(no.svc.save({ spec: specOf(), rule: { kind: 'daily', time: '02:00' } })).rejects.toThrow(
+      /not switched on/,
+    );
     expect(no.repo.count()).toBe(0);
     const o = await started(setup({ confirmed: false }));
     await o.svc.save({ spec: specOf(), rule: { kind: 'daily', time: '02:00' } });
     await o.svc.save({ spec: specOf(), rule: { kind: 'weekdays', days: [1], time: '02:00' } });
     expect(o.confirms).toHaveLength(1);
-    expect(o.confirms[0]).toMatchObject({ mode: 'auto', label: 'Bump the dependencies', rule: 'Daily at 02:00' });
+    expect(o.confirms[0]).toMatchObject({
+      mode: 'auto',
+      label: 'Bump the dependencies',
+      rule: 'Daily at 02:00',
+    });
   });
 
   it('switching off clears the next time; on counts from now; delete removes it', async () => {
@@ -368,7 +443,10 @@ describe('ScheduleService', () => {
     const s = await o.svc.save({ spec: specOf(), rule: { kind: 'daily', time: '02:00' } });
     const { agentId } = await o.svc.runNow(s.id);
     expect(agentId).toBe('agt-1');
-    expect(o.repo.get(s.id)!).toMatchObject({ nextRunAt: at(2026, 3, 2, 2, 0), lastRun: { outcome: 'started', manual: true, agentId: 'agt-1' } });
+    expect(o.repo.get(s.id)!).toMatchObject({
+      nextRunAt: at(2026, 3, 2, 2, 0),
+      lastRun: { outcome: 'started', manual: true, agentId: 'agt-1' },
+    });
     await expect(o.svc.runNow(s.id)).rejects.toThrow(/still on the Wall/);
     expect(o.events).toContainEqual({ name: 'schedule_run', props: { outcome: 'started', manual: true } });
     // And the timed run at 02:00 is skipped for the same reason.
@@ -395,7 +473,10 @@ describe('ScheduleService', () => {
     const s = await o.svc.save({ spec: specOf(), rule: { kind: 'daily', time: '02:00' } });
     await o.clock.advance(2 * HOUR);
     expect(calls).toBe(1);
-    expect(o.repo.get(s.id)!.lastRun).toMatchObject({ outcome: 'failed', detail: 'the CLI is not installed' });
+    expect(o.repo.get(s.id)!.lastRun).toMatchObject({
+      outcome: 'failed',
+      detail: 'the CLI is not installed',
+    });
     expect(o.repo.get(s.id)!.nextRunAt).toBe(at(2026, 3, 3, 2, 0));
   });
 });

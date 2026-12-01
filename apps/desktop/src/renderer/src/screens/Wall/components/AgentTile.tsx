@@ -1,11 +1,44 @@
-import { memo, useId, useRef, type KeyboardEvent, type MouseEvent, type PointerEvent, type RefObject } from 'react';
-import { AGENT_PROVIDER_LABELS, needsPerson, providerOf, reviewedByLine, type AgentSummary } from '@oide/protocol';
-import { Badge, Card, ContextRingButton, Icon, ModelLetterChip, StatusLabel, agentStatusMeta, cn, contextFraction, contextTooltip } from '@oide/ui';
+import {
+  memo,
+  useId,
+  useRef,
+  type KeyboardEvent,
+  type MouseEvent,
+  type PointerEvent,
+  type RefObject,
+} from 'react';
+import {
+  AGENT_PROVIDER_LABELS,
+  needsPerson,
+  providerOf,
+  reviewedByLine,
+  type AgentSummary,
+} from '@oide/protocol';
+import {
+  Badge,
+  Card,
+  ContextRingButton,
+  Icon,
+  ModelLetterChip,
+  StatusLabel,
+  agentStatusMeta,
+  cn,
+  contextFraction,
+  contextTooltip,
+} from '@oide/ui';
 import { isGateFailed, useAgent, useAgents } from '../../../stores/agents';
 import { navigate } from '../../../stores/router';
 import { useSetting } from '../../../stores/settings';
 import { useNow } from '../actions';
-import { branchLabel, modeBadge, statusAnnouncement, statusDetail, subagentDetail, subagentSummary, tileStatusLabel } from '../logic';
+import {
+  branchLabel,
+  modeBadge,
+  statusAnnouncement,
+  statusDetail,
+  subagentDetail,
+  subagentSummary,
+  tileStatusLabel,
+} from '../logic';
 import { useWall } from '../wallState';
 import { TileBody, TileFooter } from './TileBody';
 import { OnceTip } from '../../../components/OnceTip';
@@ -20,7 +53,13 @@ const INTERACTIVE = 'button, a, input, textarea, select, label, [role="button"]'
  * One agent on the Wall (Main.dc.html "Tile 1…6"). Subscribes to its own agent only, so an event
  * on one agent re-renders one tile. Click (outside its controls) or Enter opens Focus.
  */
-export const AgentTile = memo(function AgentTile({ agentId, projectName }: { agentId: string; projectName: string }) {
+export const AgentTile = memo(function AgentTile({
+  agentId,
+  projectName,
+}: {
+  agentId: string;
+  projectName: string;
+}) {
   const agent = useAgent(agentId);
   const focused = useWall((s) => s.focusedId === agentId);
   const highlighted = useWall((s) => s.highlighted[agentId] === true);
@@ -51,10 +90,13 @@ function TileView({ agent, projectName, focused, highlighted }: TileViewProps) {
   const badge = modeBadge(agent.mode, defaultMode);
   const statusLabel = tileStatusLabel(agent, meta.label);
   // Work that touches paths that always need a person (ADR 0035): never Verified, never merged on its own.
-  const personFiles = agent.status === 'ready-for-review' && needsPerson(agent) ? agent.needsPerson!.count : 0;
+  const personFiles =
+    agent.status === 'ready-for-review' && needsPerson(agent) ? agent.needsPerson!.count : 0;
   const ringRef = useRef<HTMLSpanElement>(null);
   // A reviewer names the builder it reviews; the builder's tile carries the verdict.
-  const builderTitle = useAgents((s) => (agent.reviewOf ? (s.byId[agent.reviewOf]?.title ?? agent.reviewOf) : undefined));
+  const builderTitle = useAgents((s) =>
+    agent.reviewOf ? (s.byId[agent.reviewOf]?.title ?? agent.reviewOf) : undefined,
+  );
   const verdict = agent.reviewVerdict;
   const gate = agent.verification ? verificationBadge(agent.verification) : undefined;
   const gateRef = useRef<HTMLSpanElement>(null);
@@ -110,7 +152,10 @@ function TileView({ agent, projectName, focused, highlighted }: TileViewProps) {
         {statusAnnouncement(agent, statusLabel)}
       </span>
       <div className="flex items-center gap-2 px-3 pt-2.5 min-w-0">
-        <span className={cn('font-mono text-[11px] truncate min-w-0', needsTone ? 'text-warn-ink' : 'text-ink-3')} title={`${projectName} · ${agent.branch ?? branchLabel(agent)}`}>
+        <span
+          className={cn('font-mono text-[11px] truncate min-w-0', needsTone ? 'text-warn-ink' : 'text-ink-3')}
+          title={`${projectName} · ${agent.branch ?? branchLabel(agent)}`}
+        >
           {projectName} · {branchLabel(agent)}
         </span>
         <div className="flex-1" />
@@ -131,30 +176,68 @@ function TileView({ agent, projectName, focused, highlighted }: TileViewProps) {
           />
         </span>
         {/* Only once it matters: the agent's context is filling up. */}
-        <OnceTip id="wall.context" anchorRef={ringRef} when={used >= warnAt} placement="bottom" title="Its memory is filling up">
-          This ring shows how full the agent's context window is. Near the top, earlier details start to get lost. Click
-          it to /compact now: the CLI summarizes the session so far and frees room.
+        <OnceTip
+          id="wall.context"
+          anchorRef={ringRef}
+          when={used >= warnAt}
+          placement="bottom"
+          title="Its memory is filling up"
+        >
+          This ring shows how full the agent's context window is. Near the top, earlier details start to get
+          lost. Click it to /compact now: the CLI summarizes the session so far and frees room.
         </OnceTip>
       </div>
       {/* The title owns its row; badges wrap on the row below so they never squeeze it. */}
-      <h2 id={titleId} className="m-0 mx-3 mt-1 mb-2 min-w-0 text-[14px] font-semibold leading-[1.35] break-words">
+      <h2
+        id={titleId}
+        className="m-0 mx-3 mt-1 mb-2 min-w-0 text-[14px] font-semibold leading-[1.35] break-words"
+      >
         {agent.title}
       </h2>
-      {(badge || agy || agent.mergeConflict || agent.prFix || agent.reviewOf || agent.autopilot || verdict || gate || personFiles > 0) && (
+      {(badge ||
+        agy ||
+        agent.mergeConflict ||
+        agent.prFix ||
+        agent.reviewOf ||
+        agent.autopilot ||
+        agent.schedule ||
+        verdict ||
+        gate ||
+        personFiles > 0) && (
         <div className="flex flex-wrap items-center gap-1.5 mx-3 -mt-1 mb-2">
           {agent.reviewOf && (
-            <Badge tone="review" icon="eye" title={`A read-only ${AGENT_PROVIDER_LABELS[providerOf(agent)]} reviewer for ${builderTitle}`}>
+            <Badge
+              tone="review"
+              icon="eye"
+              title={`A read-only ${AGENT_PROVIDER_LABELS[providerOf(agent)]} reviewer for ${builderTitle}`}
+            >
               {`Reviewer · ${AGENT_PROVIDER_LABELS[providerOf(agent)]}`}
             </Badge>
           )}
-          {agent.reviewOf && <span className="text-[11.5px] text-ink-3 min-w-0 truncate">Reviewing {builderTitle}</span>}
+          {agent.reviewOf && (
+            <span className="text-[11.5px] text-ink-3 min-w-0 truncate">Reviewing {builderTitle}</span>
+          )}
           {agent.autopilot && (
-            <Badge tone="neutral" title={`Started by Autopilot for the card ${agent.autopilot.cardTitle ?? agent.autopilot.cardId}, which you approved`}>
+            <Badge
+              tone="neutral"
+              title={`Started by Autopilot for the card ${agent.autopilot.cardTitle ?? agent.autopilot.cardId}, which you approved`}
+            >
               Started by Autopilot
             </Badge>
           )}
+          {agent.schedule && (
+            <Badge
+              tone="neutral"
+              title="Started by one of your schedules (Settings › Agents › Schedules), with nobody watching"
+            >
+              Started by schedule
+            </Badge>
+          )}
           {verdict && (
-            <Badge tone={verdict.result === 'pass' ? 'ok' : 'bad'} title={`${reviewedByLine(verdict)}. ${verdict.summary.slice(0, 200)}`}>
+            <Badge
+              tone={verdict.result === 'pass' ? 'ok' : 'bad'}
+              title={`${reviewedByLine(verdict)}. ${verdict.summary.slice(0, 200)}`}
+            >
               {verdictLabel(verdict)}
             </Badge>
           )}
@@ -164,17 +247,29 @@ function TileView({ agent, projectName, focused, highlighted }: TileViewProps) {
             </Badge>
           )}
           {badge && (
-            <Badge tone={badge.warn ? 'bad' : 'neutral'} icon={badge.warn ? 'warning' : undefined} title={badge.title}>
+            <Badge
+              tone={badge.warn ? 'bad' : 'neutral'}
+              icon={badge.warn ? 'warning' : undefined}
+              title={badge.title}
+            >
               {badge.label}
             </Badge>
           )}
           {personFiles > 0 && (
-            <Badge tone="warn" icon="eye" title={`${personFiles} changed ${personFiles === 1 ? 'file' : 'files'} always ${personFiles === 1 ? 'needs' : 'need'} a person's review`}>
+            <Badge
+              tone="warn"
+              icon="eye"
+              title={`${personFiles} changed ${personFiles === 1 ? 'file' : 'files'} always ${personFiles === 1 ? 'needs' : 'need'} a person's review`}
+            >
               Needs a person
             </Badge>
           )}
           {agent.mergeConflict && (
-            <Badge tone="warn" icon="branch" title={`Resolving the merge conflicts with ${agent.mergeConflict.target} that oIDE sent it`}>
+            <Badge
+              tone="warn"
+              icon="branch"
+              title={`Resolving the merge conflicts with ${agent.mergeConflict.target} that oIDE sent it`}
+            >
               Resolving merge conflicts
             </Badge>
           )}
@@ -193,7 +288,12 @@ function TileView({ agent, projectName, focused, highlighted }: TileViewProps) {
           )}
           {gate && (
             <span ref={gateRef} className="inline-flex">
-              <Badge tone={gate.tone} icon={gate.tone === 'ok' ? 'check' : gate.tone === 'warn' ? 'warning' : 'eye'} title={gate.title} data-testid="verification-badge">
+              <Badge
+                tone={gate.tone}
+                icon={gate.tone === 'ok' ? 'check' : gate.tone === 'warn' ? 'warning' : 'eye'}
+                title={gate.title}
+                data-testid="verification-badge"
+              >
                 {gate.label}
               </Badge>
             </span>
@@ -212,25 +312,64 @@ function TileView({ agent, projectName, focused, highlighted }: TileViewProps) {
  * The verification gate's states, taught once each where they first appear (ADR 0036): on the tile's
  * gate badge. Only mounted while the tile has a gate state, so with the gate off none of them shows.
  */
-function GateTips({ agent, anchorRef }: { agent: AgentSummary; anchorRef: RefObject<HTMLSpanElement | null> }) {
+function GateTips({
+  agent,
+  anchorRef,
+}: {
+  agent: AgentSummary;
+  anchorRef: RefObject<HTMLSpanElement | null>;
+}) {
   const needsKey = useShortcutLabel('agent.nextNeedsYou');
   const state = agent.verification?.state;
   return (
     <>
-      <OnceTip id="wall.verifying" anchorRef={anchorRef} when={state === 'checking' || state === 'reviewing'} placement="bottom" title="oIDE is checking this work">
-        It runs the project's checks, then the reviewer if it's on, and sends failures back to the agent before you see it.
+      <OnceTip
+        id="wall.verifying"
+        anchorRef={anchorRef}
+        when={state === 'checking' || state === 'reviewing'}
+        placement="bottom"
+        title="oIDE is checking this work"
+      >
+        It runs the project's checks, then the reviewer if it's on, and sends failures back to the agent
+        before you see it.
       </OnceTip>
-      <OnceTip id="wall.gate-fixing" anchorRef={anchorRef} when={state === 'fixing'} placement="bottom" title="Fixing what failed">
+      <OnceTip
+        id="wall.gate-fixing"
+        anchorRef={anchorRef}
+        when={state === 'fixing'}
+        placement="bottom"
+        title="Fixing what failed"
+      >
         The agent got the failures from oIDE and is fixing them. After a few rounds it hands over to you.
       </OnceTip>
-      <OnceTip id="wall.verified" anchorRef={anchorRef} when={state === 'verified'} placement="bottom" title="Verified">
+      <OnceTip
+        id="wall.verified"
+        anchorRef={anchorRef}
+        when={state === 'verified'}
+        placement="bottom"
+        title="Verified"
+      >
         Checks passed and the reviewer agreed. It's evidence, not proof: still read the change.
       </OnceTip>
-      <OnceTip id="wall.gate-failed" anchorRef={anchorRef} when={isGateFailed(agent)} placement="bottom" title="Over to you">
-        The agent couldn't fix this on its own. It waits under Needs you: press {needsKey} to jump to the next one.
+      <OnceTip
+        id="wall.gate-failed"
+        anchorRef={anchorRef}
+        when={isGateFailed(agent)}
+        placement="bottom"
+        title="Over to you"
+      >
+        The agent couldn't fix this on its own. It waits under Needs you: press {needsKey} to jump to the next
+        one.
       </OnceTip>
-      <OnceTip id="wall.needs-person" anchorRef={anchorRef} when={state === 'needs-person'} placement="bottom" title="Needs your review">
-        This change touches paths your project marks as always needing a person, so it can't be Verified on its own.
+      <OnceTip
+        id="wall.needs-person"
+        anchorRef={anchorRef}
+        when={state === 'needs-person'}
+        placement="bottom"
+        title="Needs your review"
+      >
+        This change touches paths your project marks as always needing a person, so it can't be Verified on
+        its own.
       </OnceTip>
     </>
   );
@@ -239,9 +378,12 @@ function GateTips({ agent, anchorRef }: { agent: AgentSummary; anchorRef: RefObj
 /** "Review: pass", "Review: fail · 3 findings", or with acceptance criteria unmet "Review: fail · 1 of 4 criteria unmet". */
 export function verdictLabel(v: NonNullable<AgentSummary['reviewVerdict']>): string {
   const unmet = (v.criteria ?? []).filter((c) => !c.met).length;
-  if (v.result === 'fail' && unmet > 0) return `Review: fail · ${unmet} of ${v.criteria!.length} ${v.criteria!.length === 1 ? 'criterion' : 'criteria'} unmet`;
+  if (v.result === 'fail' && unmet > 0)
+    return `Review: fail · ${unmet} of ${v.criteria!.length} ${v.criteria!.length === 1 ? 'criterion' : 'criteria'} unmet`;
   const n = v.findings;
-  return v.result === 'pass' ? 'Review: pass' : `Review: fail${n > 0 ? ` · ${n} ${n === 1 ? 'finding' : 'findings'}` : ''}`;
+  return v.result === 'pass'
+    ? 'Review: pass'
+    : `Review: fail${n > 0 ? ` · ${n} ${n === 1 ? 'finding' : 'findings'}` : ''}`;
 }
 
 function SubagentChips({ agent, now }: { agent: AgentSummary; now: number }) {
@@ -253,7 +395,12 @@ function SubagentChips({ agent, now }: { agent: AgentSummary; now: number }) {
       {/* Capped at about three and a half rows of chips, then it scrolls: an agent that ran dozens of
           subagents must not stretch its tile (and, through the grid row, every tile beside it). */}
       <div className="mx-[9px] mt-[5px] max-h-[95px] overflow-y-auto" onClick={swallowScrollbarClick}>
-        <div ref={chipsRef} role="group" aria-label={`Subagents: ${summary}`} className="flex items-center gap-[5px] flex-wrap p-[3px]">
+        <div
+          ref={chipsRef}
+          role="group"
+          aria-label={`Subagents: ${summary}`}
+          className="flex items-center gap-[5px] flex-wrap p-[3px]"
+        >
           <Icon name="subagents" size={13} className="text-ink-3" />
           <span className="text-[11px] text-ink-3 mr-0.5">{summary}</span>
           {agent.subagents.map((s) => (
@@ -269,8 +416,8 @@ function SubagentChips({ agent, now }: { agent: AgentSummary; now: number }) {
         </div>
       </div>
       <OnceTip id="wall.subagents" anchorRef={chipsRef} placement="bottom" title="Its helpers">
-        The agent handed parts of its work to subagents. Each chip is one; its letter is the model it runs (O Opus, S
-        Sonnet, H Haiku) and its dot shows how it is doing. Click one to follow it in its own view.
+        The agent handed parts of its work to subagents. Each chip is one; its letter is the model it runs (O
+        Opus, S Sonnet, H Haiku) and its dot shows how it is doing. Click one to follow it in its own view.
       </OnceTip>
     </>
   );
