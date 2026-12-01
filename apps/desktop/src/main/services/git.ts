@@ -149,6 +149,13 @@ const FIX_OVER: ReadonlySet<AgentStatus> = new Set(['ready-for-review', 'done', 
 const LANDING_KEY = (agentId: string) => `landing:${agentId}`;
 const LANDING_HANDLED_MAX = 20;
 export type AutoOpenOutcome = 'opened' | 'pushed' | 'failed' | 'skipped';
+/** Landing: the worktree is no longer the verified one (or the agent went back to work) right before the commit. */
+class LandingChanged extends Error {
+  constructor() {
+    super('The work changed since it was verified.');
+    this.name = 'LandingChanged';
+  }
+}
 const REMOTE_TTL_MS = 10 * 60_000;
 /** A project fetched this recently has a fresh `origin/<base>`: the PR-conflict fix does not fetch it again. */
 const BASE_FRESH_MS = 2 * 60_000;
@@ -708,7 +715,11 @@ export class GitService {
     return this.serialPush(agentId, () => this.openPrNow(agentId, title, body));
   }
 
-  private async openPrNow(agentId: string, title?: string, body?: string): Promise<Awaited<ReturnType<GitService['openPr']>>> {
+  /**
+   * `beforeCommit` (landing): asked right before anything is committed or pushed; false throws
+   * `LandingChanged` and nothing is published.
+   */
+  private async openPrNow(agentId: string, title?: string, body?: string, beforeCommit?: () => Promise<boolean>): Promise<Awaited<ReturnType<GitService['openPr']>>> {
     const a = this.agent(agentId);
     if (!a.branch || !a.worktreePath) throw new IpcError('This agent has no branch to open a pull request for.', 'conflict');
     if (!(await this.gh.available())) throw new IpcError('The GitHub CLI (gh) is not installed or not signed in.', 'unavailable');
@@ -726,6 +737,7 @@ export class GitService {
     const ownWorktree = existsSync(cwd) && !samePath(cwd, this.project(a.projectId).path);
     const working = ownWorktree && (await this.workingWithChanges(a, cwd));
     if (working && !known) this.refuseWorking(a, 'Open the pull request');
+    if (beforeCommit && !(await beforeCommit())) throw new LandingChanged();
     if (ownWorktree && !working) await this.commitPending(a, cwd, 'uncommitted work', 'opening the pull request');
     // New commits still go up, so the existing PR shows them.
     await this.pushBranch(a, cwd, branch, ownWorktree);
@@ -761,7 +773,7 @@ export class GitService {
     return this.serialPush(agentId, () => this.pushToPrNow(agentId));
   }
 
-  private async pushToPrNow(agentId: string): Promise<Awaited<ReturnType<GitService['pushToPr']>>> {
+  private async pushToPrNow(agentId: string, beforeCommit?: () => Promise<boolean>): Promise<Awaited<ReturnType<GitService['pushToPr']>>> {
     const a = this.agent(agentId);
     const p = this.project(a.projectId);
     if (!a.branch || !a.worktreePath || samePath(a.worktreePath, p.path)) throw new IpcError('This agent has no branch of its own to push to a pull request.', 'conflict');
@@ -776,6 +788,7 @@ export class GitService {
     }
     if (!pr) throw new IpcError('This branch has no open pull request to push to. Open a pull request first.', 'conflict');
     await this.refuseWhileWorking(a, cwd, 'Push to the pull request');
+    if (beforeCommit && !(await beforeCommit())) throw new LandingChanged();
     const committed = await this.commitPending(a, cwd, 'follow-up changes', 'pushing');
     const before: { unpushed?: number } = await pushState(cwd, branch).catch(() => ({}));
     await this.pushBranch(a, cwd, branch, true);
@@ -1197,16 +1210,15 @@ export class GitService {
         // The PR already holds all of it: nothing to publish.
         const st: { unpushed?: number; uncommitted?: number } = await pushState(cwd, branch).catch(() => ({}));
         if (st.unpushed === 0 && st.uncommitted === 0) return 'skipped';
-        const r = await this.serialPush(a.id, async () => ((await this.stillVerified(a.id, fp)) ? this.pushToPrNow(a.id) : undefined));
-        if (!r) return 'changed';
+        // Checked again right before the commit (after pushToPrNow's own gh lookup).
+        const r = await this.serialPush(a.id, () => this.pushToPrNow(a.id, () => this.stillVerified(a.id, fp)));
         if (!r.pushed && !r.committed) return 'skipped';
         this.o.ctx.emit('notify', { level: 'info', message: `Pushed ${a.title}'s verified work to PR #${r.number}`, agentId: a.id, ...this.viewUrl(r.url) });
         this.o.ctx.telemetry?.service.track('pr_auto_opened', { outcome: 'pushed' });
         this.o.ctx.log.debug('landing: pushed verified work to the open PR', { agent: a.id });
         return 'pushed';
       }
-      const r = await this.serialPush(a.id, async () => ((await this.stillVerified(a.id, fp)) ? this.openPrNow(a.id) : undefined));
-      if (!r) return 'changed';
+      const r = await this.serialPush(a.id, () => this.openPrNow(a.id, undefined, undefined, () => this.stillVerified(a.id, fp)));
       const label = r.number !== undefined ? `PR #${r.number}` : 'a pull request';
       if (r.existing) {
         // A PR appeared in between (opened outside oIDE): the branch went up to it.
@@ -1224,6 +1236,7 @@ export class GitService {
       }
       return 'opened';
     } catch (err) {
+      if (err instanceof LandingChanged) return 'changed';
       const reason = ((err as Error).message || 'gh gave no reason.').slice(0, 500);
       const what = open ? `push ${a.title}'s verified work to PR #${open.number}` : `open a pull request for ${a.title}`;
       this.o.ctx.emit('notify', { level: 'warning', message: `Could not ${what}: ${reason}`, agentId: a.id });

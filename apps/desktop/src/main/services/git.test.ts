@@ -856,6 +856,26 @@ describe('GitService PR auto-open (landing, ADR 0037)', { timeout: 60_000 }, () 
     await t.svc.dispose();
   });
 
+  it('an edit saved during the gh lookup inside Open PR is not committed or pushed', async () => {
+    const t = lander();
+    let calls = 0;
+    t.gh.prLookup.mockImplementation(async () => {
+      // The second lookup is openPrNow's own, after the push queue's turn came.
+      if (++calls === 2) {
+        writeFileSync(join(t.wt, 'late.txt'), 'saved during the lookup\n');
+        t.verified.mockResolvedValue(undefined);
+      }
+      return {};
+    });
+    expect(await t.svc.autoOpenPr(t.agent)).toBe('skipped');
+    expect(calls).toBe(2);
+    expect(t.created).toEqual([]);
+    expect(t.onRemote('work.txt')).toBeUndefined();
+    expect(t.onRemote('late.txt')).toBeUndefined();
+    expect(t.notes).toEqual([]);
+    await t.svc.dispose();
+  });
+
   it('a Verified that arrives while a landing is in flight is looked at once it is over', async () => {
     const t = lander();
     const gates = [0, 1].map(() => {
