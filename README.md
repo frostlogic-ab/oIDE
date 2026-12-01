@@ -8,14 +8,20 @@
 # oIDE
 
 **Mission Control for coding agents.** oIDE is an open-source desktop app (Electron + TypeScript +
-React) that runs many Claude Code agents in parallel, across many projects, in one window.
+React) that runs many coding agents in parallel, across many projects, in one window: Claude Code
+agents and, since 0.12, Google Antigravity agents.
 
-Each agent is *your own, unmodified* `claude` CLI, launched as a child process in its own git worktree
-and driven through its streaming JSON mode. oIDE never sees your Claude credentials and never calls
-Anthropic's API itself: every model call goes through the CLI you installed and signed in to.
+Each agent is *your own, unmodified* CLI, launched as a child process in its own git worktree:
+- **Claude Code**: the `claude` CLI, driven through its streaming JSON mode.
+- **Antigravity**: Google's `agy` CLI, driven over the [Agent Client Protocol](https://agentclientprotocol.com/)
+  (`agy acp`). Details and what differs from Claude Code agents: [docs/wiki/pages/antigravity.md](docs/wiki/pages/antigravity.md).
 
-> oIDE is an independent project. It is not made, endorsed or supported by Anthropic.
-> "Claude" and "Claude Code" are trademarks of Anthropic.
+oIDE never sees your Claude or Google credentials and never calls Anthropic's or Google's model APIs itself:
+every model call goes through the CLI you installed and signed in to.
+
+> oIDE is an independent project. It is not made, endorsed or supported by Anthropic or Google.
+> "Claude" and "Claude Code" are trademarks of Anthropic. "Antigravity", "Gemini" and "Google" are
+> trademarks of Google LLC.
 
 ## What it does
 
@@ -23,26 +29,32 @@ Anthropic's API itself: every model call goes through the CLI you installed and 
   permission prompts (Y / Always / D) and replies. Press **N** to jump to the next agent that needs you.
 - **Focus**: one agent's full transcript, its subagent tree with per-subagent transcripts, a pinned
   permission prompt, a composer with `/` commands, and an inspector (Plan, Changes, Subagents, Artifacts, Terminal).
-- **Spawn**: goal + context chips, project, worktree, permission mode, focus presets (e.g. Balanced:
-  Opus leads and routes subagents by task size), techniques, extension tools, up to six parallel attempts.
+- **Spawn**: goal + context chips, project, agent CLI (Claude Code or Antigravity), worktree, permission
+  mode, model, focus presets for Claude Code (e.g. Balanced: Opus leads and routes subagents by task size),
+  techniques, extension tools, up to six parallel attempts.
 - **Source control and Review**: every agent works on its own `oide/<slug>` branch in a worktree.
   Review its diff, leave inline comments that go back to the agent, then open a PR or merge locally.
   oIDE warns when two worktrees touch the same file.
 - **Files, Artifacts, Marketplace, Settings**: a Monaco file view with agent attribution, local
   design / doc / whiteboard artifacts agents can read and write, MCP-tool extensions with risk labels,
-  and settings stored per install or shared per project in `.oide/`.
+  and settings stored per install or shared per project in `.oide/`, grouped per agent CLI.
+- **Plan limits**: Max running queues agents per CLI account (each Claude Code account and the
+  Antigravity sign-in have their own slots); a used-up Antigravity quota shows its reset time.
 
 ## Privacy
 
 Your code, prompts and paths stay on your computer. oIDE can send **anonymous usage analytics and
 crash reports, opt-in only**: the first launch asks, both switches are off until you agree, and
-Settings â€º Privacy turns them off at any time. Nothing sent contains code, prompts, file names or
-paths, project or branch names, or Claude account information. `DO_NOT_TRACK=1` or `OIDE_TELEMETRY=0`
+Settings › Privacy turns them off at any time. Nothing sent contains code, prompts, file names or
+paths, project or branch names, or Claude or Antigravity account information. `DO_NOT_TRACK=1` or `OIDE_TELEMETRY=0`
 disables it; forks can point it at their own Umami or build without it. Details: [PRIVACY.md](PRIVACY.md).
 
 ## Requirements
 
 - The [Claude Code CLI](https://docs.claude.com/en/docs/claude-code) installed and signed in (`claude`).
+- Optional, for Antigravity agents: Google's Antigravity CLI `agy` 1.5 or later installed and signed in.
+  oIDE finds it on PATH or in the installer's folder, or set its path in Settings › Antigravity. To sign in,
+  use Settings › Antigravity › Sign in: it opens a terminal running your own `agy`, which signs in with Google.
 - git 2.38+ (for `git merge-tree --write-tree`). Optional: GitHub CLI `gh` for pull requests.
 - Windows 10/11, macOS 12+, or Linux (x64/arm64).
 
@@ -56,7 +68,7 @@ docker compose up -d --build
 ```
 
 Needs Docker Compose 2.17+. Open http://localhost:8080, sign in, then run `claude` once in an oIDE terminal to sign in to Claude
-Code. Settings, volumes and what web mode leaves out: [docs/wiki/pages/web-mode.md](docs/wiki/pages/web-mode.md).
+Code. The image ships the Claude Code CLI only, not `agy`. Settings, volumes and what web mode leaves out: [docs/wiki/pages/web-mode.md](docs/wiki/pages/web-mode.md).
 Without Docker: `pnpm --filter @oide/desktop web` (loopback only, no login of its own).
 
 ## Develop
@@ -64,7 +76,7 @@ Without Docker: `pnpm --filter @oide/desktop web` (loopback only, no login of it
 ```sh
 pnpm install
 pnpm dev          # run the app with hot reload (own profile, "oIDE Dev", beside an installed oIDE)
-pnpm test         # unit tests (agents run against tools/fake-claude, no login needed)
+pnpm test         # unit tests (tools/fake-claude and recorded agy sessions in tools/agy-fixtures, no login needed)
 pnpm typecheck
 pnpm lint
 pnpm e2e          # Playwright end-to-end against the built app (hidden windows; OIDE_E2E_HEADED=1 shows them)
@@ -79,7 +91,8 @@ wiki at [docs/wiki/index.md](docs/wiki/index.md); decisions in [docs/adr/](docs/
 
 Pre-1.0. See [docs/wiki/pages/milestones.md](docs/wiki/pages/milestones.md). Before a public 1.0 the
 project needs Anthropic's confirmation that driving the user's own CLI this way fits the subscription
-terms (see [open questions](docs/wiki/pages/open-questions.md)).
+terms, and Google's confirmation of the same for `agy` on a Google AI plan (see
+[open questions](docs/wiki/pages/open-questions.md) and [ADR 0030](docs/adr/0030-agent-cli-providers-and-antigravity-over-acp.md)).
 
 ## License
 
