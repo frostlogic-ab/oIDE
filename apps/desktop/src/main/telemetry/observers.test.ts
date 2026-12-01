@@ -468,6 +468,22 @@ describe('archived agents and the PR lifecycle', () => {
     expect(JSON.stringify(events)).not.toMatch(/Secret|acme/);
   });
 
+  it('board_changed and board_card_approved count what changed and how cards were approved, never titles or ids', () => {
+    const { o, events } = make();
+    o.command('artifacts.boardApply', { id: 'b1', ops: [{ op: 'move_card', cardId: 'c_secret', column: 'Approved' }] }, { approved: ['c_secret'] });
+    o.command('artifacts.boardApply', { id: 'b1', ops: [{ op: 'set_roles', queue: 'Secret column' }] }, {});
+    o.command('artifacts.boardApply', { id: 'b1', ops: [{ op: 'update_card', cardId: 'c_secret', blockedBy: ['c_other'] }] }, {});
+    o.command('artifacts.boardApprove', { id: 'b1', cardId: 'c_secret', seen: { title: 'Secret', body: 'Secret' } }, { at: 1 });
+    expect(events).toEqual([
+      { name: 'board_changed', props: { by: 'user', area: 'cards', ops: '1' } },
+      { name: 'board_card_approved', props: { via: 'move', cards: '1' } },
+      { name: 'board_changed', props: { by: 'user', area: 'roles', ops: '1' } },
+      { name: 'board_changed', props: { by: 'user', area: 'blockers', ops: '1' } },
+      { name: 'board_card_approved', props: { via: 'button', cards: '1' } },
+    ]);
+    expect(JSON.stringify(events)).not.toMatch(/Secret|c_secret|c_other|b1/);
+  });
+
   it('artifact_imported says how it came in, the kind and the format, never the link, title or content', () => {
     const { o, events } = make();
     const url = 'https://claude.ai/artifact/SecretId';
