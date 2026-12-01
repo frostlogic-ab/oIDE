@@ -302,6 +302,8 @@ export class ReviewerService {
   private readonly byReviewer = new Map<string, Review>();
   /** Builders whose review is being started (commit, spawn): a second click waits for nothing. */
   private readonly starting = new Set<string>();
+  /** Builders whose cross-vendor reviewer could not run and whose fallback review is being started: Cancel stops it. */
+  private readonly fallingBack = new Map<string, { cancelled: boolean }>();
   private readonly unsubscribe: Array<() => void> = [];
   private readonly endedListeners = new Set<(e: { builderId: string; trigger: ReviewTrigger; outcome: ReviewOutcome; verdict?: ReviewVerdict }) => void>();
   private closed = false;
@@ -358,7 +360,7 @@ export class ReviewerService {
     const trusted = this.o.trusted(b.projectId);
     if (trusted === undefined) return 'Its project is not open in oIDE.';
     if (!trusted) return 'This project is not trusted. Trust it to request a review.';
-    if (this.byBuilder.has(builderId) || this.starting.has(builderId)) return 'A review of this agent is already running.';
+    if (this.byBuilder.has(builderId) || this.starting.has(builderId) || this.fallingBack.has(builderId)) return 'A review of this agent is already running.';
     if (BUILDER_BUSY.has(b.status)) return `${b.title} is still working. Request a review once it stops or submits for review.`;
     if (b.diff && b.diff.files === 0) return 'There is nothing to review: this agent has no changes yet.';
     return undefined;
@@ -458,11 +460,12 @@ export class ReviewerService {
     const builderProvider = providerOf(spec ?? builder);
     if (forced) return { provider: forced.provider, builderProvider, fallbackReason: forced.fallbackReason };
     const wanted = wantedReviewerCli(this.o.reviewerCli?.(), builderProvider);
-    if (wanted === builderProvider) return { provider: wanted, builderProvider };
     // agy runs a workspace's hooks and MCP config on its own: a branch that ships them is reviewed by Claude Code,
-    // which never loads the repo's configuration for a reviewer (the launch refuses it too).
-    const shipped = wanted === 'antigravity' && builder.worktreePath ? (this.o.agyWorkspaceFiles ?? agyWorkspaceExecFiles)(builder.worktreePath) : [];
-    if (shipped.length) return { provider: builderProvider, builderProvider, fallbackReason: `the branch contains ${shipped.join(' and ')}, which Antigravity would run on its own` };
+    // which never loads the repo's configuration for a reviewer (the launch refuses an Antigravity reviewer there too).
+    // Also when Antigravity built it: Settings asked for Antigravity, so the verdict says why it did not review.
+    const shipped = wanted === 'antigravity' && builder.worktreePath ? (this.o.agyWorkspaceFiles ?? agyWorkspaceExecFiles)(builder.worktreePath).map((f) => f.replace(/\\/g, '/')) : [];
+    if (shipped.length) return { provider: 'claude', builderProvider, fallbackReason: `the branch contains ${shipped.join(' and ')}, which Antigravity would run on its own` };
+    if (wanted === builderProvider) return { provider: wanted, builderProvider };
     const problem = this.o.cliProblem
       ? await this.o.cliProblem(wanted).catch((err) => {
           this.o.log?.warn('could not check the reviewer CLI', err);
@@ -531,6 +534,8 @@ export class ReviewerService {
 
   /** Cancel the running review of a builder (its reviewer is archived, nothing is recorded). */
   async cancel(builderId: string): Promise<void> {
+    const pending = this.fallingBack.get(builderId);
+    if (pending) pending.cancelled = true;
     const review = this.byBuilder.get(builderId);
     if (review) await this.end(review, review.verdict?.result ?? 'cancelled');
   }
@@ -574,7 +579,7 @@ export class ReviewerService {
     else if (s.status === 'error' || s.status === 'rate-limited') {
       // A cross-vendor reviewer that could not run (signed out, quota used up, an error) hands the review to the
       // builder's own CLI once; never a retry on the CLI that failed (hard rule 6). A same-CLI reviewer that is
-      // rate-limited waits like any agent (the supervisor resumes it after the reset).
+      // rate-limited stays on the Wall, as before, until the user resumes or cancels it.
       if (review.provider !== review.builderProvider) void this.fallBack(review, s.status);
       else if (s.status === 'error') void this.end(review, 'error');
     }
@@ -593,22 +598,47 @@ export class ReviewerService {
   private async fallBack(review: Review, status: 'error' | 'rate-limited'): Promise<void> {
     if (review.ending) return;
     const name = CLI_NAME[review.provider];
-    const end = this.end(review, 'error', { quiet: true });
-    const problem = await this.o.cliProblem?.(review.provider).catch(() => undefined);
-    const reason = problem ?? (status === 'rate-limited' ? `${name} is out of quota` : `the ${name} reviewer stopped with an error`);
-    await end;
-    if (this.closed) return;
+    const pending = { cancelled: false };
+    this.fallingBack.set(review.builderId, pending);
     try {
-      await this.start(review.builderId, review.trigger, { provider: review.builderProvider, fallbackReason: reason });
-    } catch (err) {
-      this.o.log?.warn('could not start the fallback review', err);
-      const title = this.o.agents.get(review.builderId)?.title ?? 'the agent';
-      this.o.notify?.('error', `The review of ${title} could not run: ${reason}, and ${CLI_NAME[review.builderProvider]} could not start it either.`, review.builderId);
+      // `fallback`: no toast and no `onEnded` (the verification gate waits for the fallback review's end).
+      const end = this.end(review, 'error', { fallback: true });
+      const problem = await this.o.cliProblem?.(review.provider).catch(() => undefined);
+      const reason = problem ?? (status === 'rate-limited' ? `${name} is out of quota` : `the ${name} reviewer stopped with an error`);
+      await end;
+      if (this.closed) return;
+      // Cancelled meanwhile (Cancel, a message to the builder, Stop, or the builder left the Wall): nothing more starts.
+      const builder = this.o.agents.get(review.builderId);
+      if (pending.cancelled || !builder || BUILDER_CANCELS.has(builder.status)) {
+        this.emitEnded(review, 'cancelled');
+        return;
+      }
+      this.fallingBack.delete(review.builderId);
+      try {
+        await this.start(review.builderId, review.trigger, { provider: review.builderProvider, fallbackReason: reason });
+      } catch (err) {
+        this.o.log?.warn('could not start the fallback review', err);
+        const title = this.o.agents.get(review.builderId)?.title ?? 'the agent';
+        this.o.notify?.('error', `The review of ${title} could not run: ${reason}. ${CLI_NAME[review.builderProvider]} could not start it either: ${(err as Error).message}`, review.builderId);
+        this.emitEnded(review, 'error');
+      }
+    } finally {
+      if (this.fallingBack.get(review.builderId) === pending) this.fallingBack.delete(review.builderId);
+    }
+  }
+
+  private emitEnded(review: Review, outcome: ReviewOutcome): void {
+    for (const fn of [...this.endedListeners]) {
+      try {
+        fn({ builderId: review.builderId, trigger: review.trigger, outcome, ...(review.verdict ? { verdict: review.verdict } : {}) });
+      } catch (err) {
+        this.o.log?.warn('a review listener failed', err);
+      }
     }
   }
 
   /** The review is over: count it, tell the user when there is no verdict, archive the reviewer and delete its worktree. */
-  private async end(review: Review, outcome: ReviewOutcome, opts: { quiet?: boolean } = {}): Promise<void> {
+  private async end(review: Review, outcome: ReviewOutcome, opts: { fallback?: boolean } = {}): Promise<void> {
     if (review.ending) return;
     review.ending = true;
     if (review.timer) clearTimeout(review.timer);
@@ -623,9 +653,9 @@ export class ReviewerService {
     });
     const builder = this.o.agents.get(review.builderId);
     const name = builder?.title ?? 'the agent';
-    // `quiet`: a fallback review follows, so the one that could not run makes no toast.
-    if (!opts.quiet && outcome === 'no_verdict') this.o.notify?.('warning', `The review of ${name} ended without a verdict.`, review.builderId);
-    else if (!opts.quiet && outcome === 'error') this.o.notify?.('error', `The review of ${name} stopped with an error.`, review.builderId);
+    // `fallback`: a fallback review follows, so the one that could not run makes no toast.
+    if (!opts.fallback && outcome === 'no_verdict') this.o.notify?.('warning', `The review of ${name} ended without a verdict.`, review.builderId);
+    else if (!opts.fallback && outcome === 'error') this.o.notify?.('error', `The review of ${name} stopped with an error.`, review.builderId);
     try {
       await this.o.agents.cleanup(review.reviewerId);
     } catch (err) {
@@ -635,12 +665,6 @@ export class ReviewerService {
       this.byReviewer.delete(review.reviewerId);
     }
     // After the reviewer is gone, so a gate that starts the next round finds no live review.
-    for (const fn of [...this.endedListeners]) {
-      try {
-        fn({ builderId: review.builderId, trigger: review.trigger, outcome, ...(review.verdict ? { verdict: review.verdict } : {}) });
-      } catch (err) {
-        this.o.log?.warn('a review listener failed', err);
-      }
-    }
+    if (!opts.fallback) this.emitEnded(review, outcome);
   }
 }

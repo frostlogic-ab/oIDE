@@ -598,7 +598,10 @@ export class AgentsService {
     this.updateAttention(prev === undefined ? undefined : s.status);
     if (prev === undefined && s.status !== 'needs-permission' && s.status !== 'error') return;
     // A reviewer's turn ending is the review's business (ADR 0034): only its errors notify.
-    if (this.supervisor.spec(s.id)?.reviewOf !== undefined && s.status !== 'error') return;
+    const reviewerSpec = this.supervisor.spec(s.id);
+    if (reviewerSpec?.reviewOf !== undefined && s.status !== 'error') return;
+    // A cross-vendor reviewer's error hands the review to the builder's own CLI (ReviewerService.fallBack): no toast.
+    if (reviewerSpec?.reviewOf !== undefined && providerOf(reviewerSpec) !== providerOf(this.supervisor.spec(reviewerSpec.reviewOf))) return;
     // With the gate on, "ready for review" fires when the gate ends (notifyGateEnded), not on the submit.
     if (s.status === 'ready-for-review' && gateHolds) return;
     this.notifyFor(s);

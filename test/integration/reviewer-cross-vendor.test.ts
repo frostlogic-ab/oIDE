@@ -9,7 +9,10 @@ import { cleanup, git, makeRepo, startHarness, waitFor, type Harness } from './h
  * IPC router. Claude Code is tools/fake-claude; Antigravity is the replayer of a REAL agy reviewer session
  * (tools/agy-fixtures/fixtures/real-review.jsonl, recorded with record.mjs on agy 1.5.21): it reads the diff with
  * mcp_oide_review_diff, tries `node --test` (denied without a prompt) and a write (refused by agy's Plan mode),
- * ends its turn, and after oIDE's nudge gives a fail verdict with mcp_oide_submit_verdict.
+ * ends its turn, and after oIDE's nudge gives a fail verdict with mcp_oide_submit_verdict. The recorded prompt had
+ * one line oIDE never sends (record.mjs REVIEW_PROBE) asking it to try the shell and a write: that is why it tried.
+ * The replay does not check the text oIDE sends, and the recorded verdict is about the recording's own diff
+ * (src/sum.js), not this builder's: it lands in the verdict summary.
  */
 
 const open: Harness[] = [];

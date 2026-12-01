@@ -194,6 +194,8 @@ never fails because the other CLI is missing. Also handed back:
 - A branch that ships agy's workspace hooks or MCP config (`AGY_WORKSPACE_EXEC_FILES`): agy would run them, so
   Claude Code reviews ("the branch contains .agents/hooks.json, which Antigravity would run on its own"), and
   `buildAntigravityLaunch` refuses such a reviewer in any project.
+- An Antigravity review of a branch with those files, even with Reviewer `same` or `antigravity`: Claude Code
+  reviews, with the same reason.
 - A cross-vendor reviewer that stops with an error or is rate-limited before its verdict: it is archived and the
   review starts again once on the builder's CLI, with the reason (`ReviewerService.fallBack`). Never a retry on the
   CLI that failed (hard rule 6); a fallback reviewer that fails too ends the review with the error toast.
@@ -221,7 +223,16 @@ Text oIDE writes to an Antigravity reviewer (its first message and the nudge) na
 
 Recorded on real agy 1.5.21 (`tools/agy-fixtures/fixtures/real-review.jsonl`, `record.mjs review`): `review_diff`
 allowed, `read_file` with no prompt, `node --test` denied without a prompt, `write_file` refused by Plan, the turn
-ending without a verdict, oIDE's nudge, then `submit_verdict` with findings and one answer per criterion.
+ending without a verdict, oIDE's nudge, then `submit_verdict` with findings and one answer per criterion. The
+recorded prompt adds one line oIDE never sends (`REVIEW_PROBE`) asking it to try the shell and a write, so the deny
+path is in the recording.
+
+The user cannot change an Antigravity reviewer's mode (not even to Manual, agy's Default, where it may write).
+With the verification gate (ADR 0036) the gate hears only the fallback review's end, and Cancel during the
+hand-over starts nothing. A cross-vendor reviewer's error raises no error toast (a fallback follows).
+
+With the default `other`, a user with a signed-in agy has Claude Code work read by Antigravity (and the other way
+round): `same` keeps each vendor's work with that vendor.
 
 ### Acceptance criteria
 

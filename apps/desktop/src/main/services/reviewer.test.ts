@@ -530,6 +530,57 @@ describe('Cross-vendor review: which CLI reviews', () => {
     expect(h.verdicts.get('agt-b')?.fallbackReason).toBe('the branch contains .agents/hooks.json, which Antigravity would run on its own');
   });
 
+  it('an Antigravity builder whose branch ships agy config is reviewed by Claude Code, even with Reviewer set to same', async () => {
+    const h = await started({ reviewerCli: 'same', builder: { provider: 'antigravity' }, spec: { provider: 'antigravity', accountId: undefined }, agyFiles: ['.agents\\mcp_config.json'] });
+    const r = await h.svc.start('agt-b', 'manual');
+    expect(h.spawned[0]!.provider).toBeUndefined();
+    await h.svc.submitVerdict(r.id, { verdict: 'pass', summary: 'Good.', findings: [] });
+    // Forward slashes whatever the platform.
+    expect(h.verdicts.get('agt-b')).toMatchObject({ provider: 'claude', builderProvider: 'antigravity', fallbackReason: 'the branch contains .agents/mcp_config.json, which Antigravity would run on its own' });
+  });
+
+  it('the verification gate hears of a fallback review only once it ends: never of the reviewer that could not run', async () => {
+    const h = await started({ reviewerCli: 'other' });
+    const ended: string[] = [];
+    h.svc.onEnded((e) => void ended.push(`${e.trigger}:${e.outcome}`));
+    const first = await h.svc.start('agt-b', 'gate');
+    h.setStatus(first.id, 'error');
+    await waitUntil(() => h.spawned.length === 2);
+    expect(ended).toEqual([]);
+    const second = h.svc.reviewerOf('agt-b')!;
+    await h.svc.submitVerdict(second, { verdict: 'pass', summary: 'Good.', findings: [] });
+    h.setStatus(second, 'ready-for-review');
+    await waitUntil(() => ended.length === 1);
+    expect(ended).toEqual(['gate:pass']);
+    expect(h.verdicts.get('agt-b')).toMatchObject({ trigger: 'gate', fallbackReason: 'the Antigravity reviewer stopped with an error' });
+  });
+
+  it('Cancel while the failed reviewer is being archived: no fallback review starts, and the gate hears cancelled', async () => {
+    const h = await started({ reviewerCli: 'other' });
+    const ended: string[] = [];
+    h.svc.onEnded((e) => void ended.push(e.outcome));
+    const first = await h.svc.start('agt-b', 'gate');
+    h.setStatus(first.id, 'error');
+    // The fallback is under way (the failed reviewer is being archived): Cancel now.
+    await h.svc.cancel('agt-b');
+    await waitUntil(() => ended.length === 1);
+    expect(ended).toEqual(['cancelled']);
+    expect(h.spawned).toHaveLength(1);
+    expect(h.notes).toEqual([]);
+    expect(h.svc.whyNot('agt-b')).toBeUndefined();
+  });
+
+  it('a builder that starts working again during the fallback gets no fallback review', async () => {
+    const h = await started({ reviewerCli: 'other' });
+    const first = await h.svc.start('agt-b', 'manual');
+    h.setStatus(first.id, 'error');
+    h.setStatus('agt-b', 'running');
+    await tick();
+    await tick();
+    expect(h.spawned).toHaveLength(1);
+    expect(h.notes).toEqual([]);
+  });
+
   it('Settings › Reviewer: same keeps the builder CLI; claude and antigravity pin one', async () => {
     const same = await started({ reviewerCli: 'same', builder: { provider: 'antigravity' }, spec: { provider: 'antigravity', accountId: undefined } });
     await same.svc.start('agt-b', 'manual');

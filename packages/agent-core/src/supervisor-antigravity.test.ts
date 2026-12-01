@@ -111,8 +111,9 @@ describe('Supervisor with an Antigravity reviewer (replayed real agy 1.5.21 revi
     expect(tools).toEqual(expect.arrayContaining(['mcp_oide_review_diff', 'run_command', 'write_file', 'mcp_oide_submit_verdict']));
     expect(h.get(r!.id).mode).toBe('plan');
     expect(h.sup.spec(r!.id)?.mode).toBe('plan');
-    // A reviewer stays in its mode: the user cannot switch it.
+    // A reviewer stays in its mode: the user cannot switch it, not even to Manual (agy's Default would let it write).
     await expect(h.sup.setMode(r!.id, 'auto')).rejects.toThrow(/manual permission mode only/);
+    await expect(h.sup.setMode(r!.id, 'default')).rejects.toThrow(/stays in Plan/);
   }, 30_000);
 
   it('an Antigravity reviewer takes a slot on Antigravity, not on Claude Code', async () => {

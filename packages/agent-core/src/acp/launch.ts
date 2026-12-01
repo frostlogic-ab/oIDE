@@ -156,6 +156,9 @@ export function agyWorkspaceExecFiles(cwd: string): string[] {
   return AGY_WORKSPACE_EXEC_FILES.filter((f) => existsSync(join(cwd, f)));
 }
 
+/** The same files as a person reads them: relative paths with forward slashes on every platform. */
+const shown = (files: string[]) => files.map((f) => f.replace(/\\/g, '/')).join(' and ');
+
 export function buildAntigravityLaunch(spec: AgentSpec, ctx: LaunchContext & { acpServers?: AcpMcpServer[] }): LaunchPlan & { acp: AcpLaunch } {
   const warnings: string[] = [];
   const { cli, settings } = ctx;
@@ -179,7 +182,7 @@ export function buildAntigravityLaunch(spec: AgentSpec, ctx: LaunchContext & { a
   // may ship these files, and agy would run them in the reviewer's session.
   if (reviewer) {
     const found = agyWorkspaceExecFiles(ctx.cwd);
-    if (found.length) throw new LaunchError(`The branch under review contains ${found.join(' and ')}, which Antigravity would run on its own. An Antigravity agent cannot review it.`);
+    if (found.length) throw new LaunchError(`The branch under review contains ${shown(found)}, which Antigravity would run on its own. An Antigravity agent cannot review it.`);
   }
   if (ctx.trusted === false) {
     const found = agyWorkspaceExecFiles(ctx.cwd);
