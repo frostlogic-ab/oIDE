@@ -3,7 +3,9 @@
   "allow": [
     "ExitPlanMode",
     "Edit",
-    "Write"
+    "Write",
+    "mcp__oide__set_title",
+    "AskUserQuestion"
   ],
   "ask": [],
   "deny": []

@@ -1,50 +1,12 @@
 {
   "artboards": [
     {
-      "file": "Main.dc.html",
+      "file": "Full.dc.html",
       "x": 0,
       "y": 0,
       "w": 1440,
-      "h": 4081,
-      "title": "Home, top: hero, the loop and Plan",
-      "expand": "fill",
-      "is_interactive": true
-    },
-    {
-      "file": "Direct.dc.html",
-      "x": 0,
-      "y": 4201,
-      "w": 1440,
-      "h": 3226,
-      "title": "Home, upper middle: Direct and Files",
-      "expand": "fill"
-    },
-    {
-      "file": "Features.dc.html",
-      "x": 0,
-      "y": 7547,
-      "w": 1440,
-      "h": 4179,
-      "title": "Home, lower middle: Review and Extend",
-      "expand": "fill"
-    },
-    {
-      "file": "More.dc.html",
-      "x": 0,
-      "y": 11846,
-      "w": 1440,
-      "h": 6600,
-      "title": "Home, bottom: teams, how it works to footer",
-      "expand": "fill",
-      "is_interactive": true
-    },
-    {
-      "file": "Phone.dc.html",
-      "x": 1520,
-      "y": 0,
-      "w": 390,
-      "h": 4590,
-      "title": "Home on a phone, top",
+      "h": 20297,
+      "title": "Home: the whole page",
       "expand": "fill",
       "is_interactive": true
     }
@@ -61,10 +23,10 @@
     },
     {
       "id": "split",
-      "x": 1990,
+      "x": 1520,
       "y": 0,
       "w": 340,
-      "text": "One page, four artboards. An artboard can be 8000 px tall at most, so the home page is cut into four parts. Read them downwards.\n\nThe page follows the Developer Cowork loop: Plan, Direct, Review. The backlog in Plan is marked \"coming next\" and its picture is a drawing, not a screenshot.\n\nThe phone artboard is the top part at 390 px wide. It mirrors the desktop artboard, so edit the desktop one.\n\nTweaks on each artboard: Theme (Dark or Light) and which system the Download button names."
+      "text": "One page, one artboard: Full.dc.html holds the whole home page. It is about 20,000 px tall. The page used to be cut into four parts because an artboard could be 8000 px tall at most, so a canvas with that limit may clip it. Opening the file itself shows all of it.\n\nThe page follows the Developer Cowork loop: Plan, Direct, Review. The board in Plan is a drawing, not a screenshot.\n\nThere is no separate phone artboard. Narrow the window to see the page on a phone.\n\nTweaks: Theme (Dark or Light) and which system the Download button names."
     }
   ],
   "launch": {

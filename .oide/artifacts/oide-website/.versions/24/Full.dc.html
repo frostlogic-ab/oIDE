@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>oIDE website · Home, full page</title>
+<script src="./_runtime/react.js"></script>
+<script src="./_runtime/react-dom.js"></script>
+<script src="./_runtime/support.js"></script>
+<link rel="stylesheet" href="site.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,500..900&amp;family=Inter:wght@400;500;600&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+/* The nav lives in the top part. Dropping that part's own boxes lets it stick for the whole page. */
+.full .sc-host[data-sc-name="Main"],.full .sc-host[data-sc-name="Main"]>.site{display:contents}
+</style>
+</helmet>
+<!-- The whole home page: the four parts, imported in reading order. Edit the parts, not this file. -->
+<div class="site full {{themeClass}}">
+  <dc-import name="Main" theme="{{ theme }}" visitor="{{ visitor }}" hint-size="100%,4081px"></dc-import>
+  <dc-import name="Direct" theme="{{ theme }}" hint-size="100%,3226px"></dc-import>
+  <dc-import name="Features" theme="{{ theme }}" hint-size="100%,4179px"></dc-import>
+  <dc-import name="More" theme="{{ theme }}" visitor="{{ visitor }}" hint-size="100%,6670px"></dc-import>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["Dark","Light"],"default":"Dark"},"visitor":{"editor":"enum","options":["Detect","macOS","Windows","Linux"],"default":"Detect","section":"Download button"},"$preview":{"width":1440,"height":18156}}'>
+class Component extends DCLogic {
+  componentDidMount() {
+    // The parts link to each other as files (More.dc.html#team). On this page every part is present,
+    // so those links scroll to the section instead of leaving the page.
+    var TOP = { Main: 'top', Direct: 'direct', Features: 'review', More: 'team' };
+    this.onClick = function (e) {
+      if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      var a = e.target && e.target.closest ? e.target.closest('a') : null;
+      if (!a) return;
+      var m = /(?:^|\/)(Main|Direct|Features|More)\.dc\.html(?:#([\w-]*))?$/.exec(a.getAttribute('href') || '');
+      if (!m) return;
+      var el = document.getElementById(m[2] || TOP[m[1]]);
+      if (!el) return;
+      e.preventDefault();
+      el.scrollIntoView({ block: 'start' });
+    };
+    document.addEventListener('click', this.onClick);
+  }
+  componentWillUnmount() {
+    document.removeEventListener('click', this.onClick);
+  }
+  renderVals() {
+    var theme = this.props.theme ?? 'Dark';
+    return { theme: theme, visitor: this.props.visitor ?? 'Detect', themeClass: theme === 'Light' ? 'light' : '' };
+  }
+}
+</script>
+</body>
+</html>

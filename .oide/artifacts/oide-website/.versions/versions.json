@@ -124,5 +124,75 @@
     "author": "user",
     "note": "Opens on Main.dc.html",
     "entry": "Main.dc.html"
+  },
+  {
+    "version": 19,
+    "ts": 1796111098875,
+    "author": "agent:agt-5a7beba4-9c91-494f-a3c0-b7e2f2650464",
+    "note": "Add Antigravity next to Claude Code across the site",
+    "entry": "Main.dc.html"
+  },
+  {
+    "version": 20,
+    "ts": 1796111137795,
+    "author": "user",
+    "note": "Opens on Direct.dc.html",
+    "entry": "Direct.dc.html"
+  },
+  {
+    "version": 21,
+    "ts": 1796111359011,
+    "author": "agent:agt-5a7beba4-9c91-494f-a3c0-b7e2f2650464",
+    "note": "Add Full.dc.html: the four parts as one page, with working in-page links",
+    "entry": "Full.dc.html"
+  },
+  {
+    "version": 22,
+    "ts": 1796111697620,
+    "author": "user",
+    "note": "Opens on Main.dc.html",
+    "entry": "Main.dc.html"
+  },
+  {
+    "version": 23,
+    "ts": 1796111701800,
+    "author": "user",
+    "note": "Opens on Full.dc.html",
+    "entry": "Full.dc.html"
+  },
+  {
+    "version": 24,
+    "ts": 1796111749302,
+    "author": "user",
+    "note": "Opens on Main.dc.html",
+    "entry": "Main.dc.html"
+  },
+  {
+    "version": 25,
+    "ts": 1796111756160,
+    "author": "user",
+    "note": "Opens on Full.dc.html",
+    "entry": "Full.dc.html"
+  },
+  {
+    "version": 26,
+    "ts": 1796111964981,
+    "author": "agent:agt-5a7beba4-9c91-494f-a3c0-b7e2f2650464",
+    "note": "Full.dc.html is now self-contained, so it renders in the sandboxed preview",
+    "entry": "Full.dc.html"
+  },
+  {
+    "version": 27,
+    "ts": 1796112748007,
+    "author": "agent:agt-5a7beba4-9c91-494f-a3c0-b7e2f2650464",
+    "note": "Remove the four parts and the phone artboard; Full.dc.html is the only page",
+    "entry": "Full.dc.html"
+  },
+  {
+    "version": 28,
+    "ts": 1796115304355,
+    "author": "agent:agt-5a7beba4-9c91-494f-a3c0-b7e2f2650464",
+    "note": "More space between sections and between the elements inside them",
+    "entry": "Full.dc.html"
   }
 ]
