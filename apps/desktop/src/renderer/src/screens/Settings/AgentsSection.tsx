@@ -152,19 +152,6 @@ export function AgentsSection({ settings }: { settings: Settings }) {
         )}
       </Row>
       <Row
-        title="Run the project's checks when an agent submits"
-        desc="oIDE runs the commands in the project's .oide/checks.json in the agent's worktree and shows the results in Review. Trusted projects only, once you accept the list. You can always run them from Review."
-      >
-        {({ titleId, descId }) => (
-          <Toggle
-            aria-labelledby={titleId}
-            aria-describedby={descId}
-            checked={a.verification.checks}
-            onChange={(on) => void savePatch({ agents: { verification: { checks: on } } })}
-          />
-        )}
-      </Row>
-      <Row
         title="Agents can start agents"
         desc={`When you ask, an agent (an artifact or board agent too) can start new agents in its own project: each in its own worktree, queued behind Max running, never in Bypass or a mode looser than its own, at most ${AGENT_START_LIMITS.live} at a time. Agents it starts cannot start more.`}
       >
@@ -180,6 +167,58 @@ export function AgentsSection({ settings }: { settings: Settings }) {
             />
             Allow
           </label>
+        )}
+      </Row>
+
+      <Sec>Verify work before review</Sec>
+      <Rd className="block mt-1.5">
+        When a branch agent submits for review, oIDE checks the work first and sends failures back to the agent, before it tells you the work
+        is ready. Trusted projects only.
+      </Rd>
+      <Row
+        title="Run the project's checks when an agent submits"
+        desc="oIDE runs the commands in the project's .oide/checks.json in the agent's worktree and shows the results in Review. Trusted projects only, once you accept the list. You can always run them from Review."
+      >
+        {({ titleId, descId }) => (
+          <Toggle
+            aria-labelledby={titleId}
+            aria-describedby={descId}
+            checked={a.verification.checks}
+            onChange={(on) => void savePatch({ agents: { verification: { checks: on } } })}
+          />
+        )}
+      </Row>
+      <Row
+        title="Ask an independent reviewer"
+        desc="After the checks, a read-only reviewer agent reads the work and gives a verdict. It uses your plan. The Adversarial review technique does a similar job inside the builder's own session."
+      >
+        {({ titleId, descId }) => (
+          <Toggle
+            aria-labelledby={titleId}
+            aria-describedby={descId}
+            checked={a.verification.reviewer}
+            onChange={(on) => void savePatch({ agents: { verification: { reviewer: on } } })}
+          />
+        )}
+      </Row>
+      <Row title="Send back at most" desc="How many times in a row oIDE sends failures back to the agent. Then the work is handed to you.">
+        {({ titleId, descId }) => (
+          <span className="flex items-center gap-2">
+            <select
+              aria-labelledby={titleId}
+              aria-describedby={descId}
+              className={cn(inp, 'w-20')}
+              value={a.verification.maxRounds}
+              onChange={(e) => void savePatch({ agents: { verification: { maxRounds: Number(e.target.value) } } })}
+            >
+              {[1, 2, 3, 4, 5].map((n) => (
+                <option key={n} value={n}>
+                  {n}
+                </option>
+              ))}
+            </select>
+            <span className="text-[12.5px] text-ink-3">{a.verification.maxRounds === 1 ? 'round' : 'rounds'}</span>
+          </span>
         )}
       </Row>
 

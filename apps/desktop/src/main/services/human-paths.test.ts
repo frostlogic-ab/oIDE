@@ -38,6 +38,20 @@ function setup(files: ChangedPath[], over: Partial<HumanPathsDeps> = {}) {
 }
 
 describe('HumanPathsService', () => {
+  it('verdictFor waits for the check of this submission (the verification gate asks before Verified, ADR 0036)', async () => {
+    const { svc, changes } = setup([{ path: '.oide/checks.json' }]);
+    expect(await svc.verdictFor(summary())).toBe(true);
+    expect(changes).toHaveBeenCalledTimes(1);
+    // The same submission again: answered from the running or finished check, not a new one.
+    svc.observe(summary());
+    expect(await svc.verdictFor(summary())).toBe(true);
+    expect(changes).toHaveBeenCalledTimes(1);
+    const clean = setup([{ path: 'src/a.ts' }]);
+    expect(await clean.svc.verdictFor(summary())).toBe(false);
+    // Nothing submitted: nothing to say.
+    expect(await clean.svc.verdictFor(summary({ review: undefined }))).toBe(false);
+  });
+
   it('a diff touching .oide/checks.json needs a person even when the checks passed', async () => {
     const { svc, set } = setup([{ path: '.oide/checks.json' }, { path: 'src/a.ts' }]);
     const np = await svc.check(summary(), 100);

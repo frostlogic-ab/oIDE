@@ -1,7 +1,7 @@
 import { memo, useId, useRef, type KeyboardEvent, type MouseEvent, type PointerEvent } from 'react';
 import { needsPerson, type AgentSummary } from '@oide/protocol';
 import { Badge, Card, ContextRingButton, Icon, ModelLetterChip, StatusLabel, agentStatusMeta, cn, contextFraction, contextTooltip } from '@oide/ui';
-import { useAgent, useAgents } from '../../../stores/agents';
+import { isGateFailed, useAgent, useAgents } from '../../../stores/agents';
 import { navigate } from '../../../stores/router';
 import { useSetting } from '../../../stores/settings';
 import { useNow } from '../actions';
@@ -9,6 +9,7 @@ import { branchLabel, modeBadge, statusAnnouncement, statusDetail, subagentDetai
 import { useWall } from '../wallState';
 import { TileBody, TileFooter } from './TileBody';
 import { OnceTip } from '../../../components/OnceTip';
+import { verificationBadge } from '../../Review/verification';
 
 export const tileDomId = (agentId: string) => `wall-tile-${agentId}`;
 
@@ -42,7 +43,9 @@ function TileView({ agent, projectName, focused, highlighted }: TileViewProps) {
   const agy = agent.provider === 'antigravity';
   const defaultMode = useSetting((s) => (agy ? s.antigravity.defaultMode : s.claude.defaultMode), 'auto');
   const meta = agentStatusMeta(agent.status);
-  const needsTone = meta.tone === 'needs';
+  // A failed verification gate is over to you (ADR 0036): the tile reads as Needs you, like the N key.
+  const tone = isGateFailed(agent) ? 'needs' : meta.tone;
+  const needsTone = tone === 'needs';
   const used = contextFraction(agent.contextUsed, agent.contextWindow);
   const badge = modeBadge(agent.mode, defaultMode);
   const statusLabel = tileStatusLabel(agent, meta.label);
@@ -52,6 +55,7 @@ function TileView({ agent, projectName, focused, highlighted }: TileViewProps) {
   // A reviewer names the builder it reviews; the builder's tile carries the verdict.
   const builderTitle = useAgents((s) => (agent.reviewOf ? (s.byId[agent.reviewOf]?.title ?? agent.reviewOf) : undefined));
   const verdict = agent.reviewVerdict;
+  const gate = agent.verification ? verificationBadge(agent.verification) : undefined;
 
   const open = () => navigate('focus', { agentId: agent.id });
   // A press on a button can end elsewhere: focusing the tile adds the Y / D key hints to its prompt buttons,
@@ -83,7 +87,7 @@ function TileView({ agent, projectName, focused, highlighted }: TileViewProps) {
     <Card
       as="article"
       id={tileDomId(agent.id)}
-      tone={meta.tone === 'muted' ? 'default' : meta.tone}
+      tone={tone === 'muted' ? 'default' : tone}
       tabIndex={0}
       aria-labelledby={titleId}
       data-agent-id={agent.id}
@@ -134,7 +138,7 @@ function TileView({ agent, projectName, focused, highlighted }: TileViewProps) {
       <h2 id={titleId} className="m-0 mx-3 mt-1 mb-2 min-w-0 text-[14px] font-semibold leading-[1.35] break-words">
         {agent.title}
       </h2>
-      {(badge || agy || agent.mergeConflict || agent.prFix || agent.reviewOf || verdict || personFiles > 0) && (
+      {(badge || agy || agent.mergeConflict || agent.prFix || agent.reviewOf || verdict || gate || personFiles > 0) && (
         <div className="flex flex-wrap items-center gap-1.5 mx-3 -mt-1 mb-2">
           {agent.reviewOf && (
             <Badge tone="review" icon="eye" title={`A read-only reviewer for ${builderTitle}`}>
@@ -178,6 +182,11 @@ function TileView({ agent, projectName, focused, highlighted }: TileViewProps) {
               }
             >
               {agent.prFix.kind === 'ci' ? 'Fixing CI' : 'Fixing PR conflicts'}
+            </Badge>
+          )}
+          {gate && (
+            <Badge tone={gate.tone} icon={gate.tone === 'ok' ? 'check' : gate.tone === 'warn' ? 'warning' : 'eye'} title={gate.title} data-testid="verification-badge">
+              {gate.label}
             </Badge>
           )}
         </div>

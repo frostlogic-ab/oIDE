@@ -99,4 +99,27 @@ describe('Settings › Agents › checks on submit', () => {
     await waitFor(() => expect(invoke).toHaveBeenCalledWith('settings.update', { patch: { agents: { verification: { checks: false } } } }));
     expect(useSettings.getState().settings!.agents.verification.checks).toBe(false);
   });
+
+  it('"Verify work before review": the reviewer switch (off by default) and the bound save as patches that keep the rest', async () => {
+    const { invoke } = await setupMockApp();
+    await useSettings.getState().load();
+    await useSettings.getState().update({ agents: { verification: { reviewerModel: 'claude-sonnet-5-5' } } });
+    const { rerender } = render(<AgentsSection settings={useSettings.getState().settings!} />);
+    expect(screen.getByRole('heading', { name: 'Verify work before review' })).toBeTruthy();
+    const reviewer = screen.getByRole('switch', { name: 'Ask an independent reviewer' });
+    expect(reviewer.getAttribute('aria-checked')).toBe('false');
+    expect(screen.getByText(/It uses your plan\. The Adversarial review technique does a similar job/)).toBeTruthy();
+    fireEvent.click(reviewer);
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('settings.update', { patch: { agents: { verification: { reviewer: true } } } }));
+
+    const rounds = screen.getByRole('combobox', { name: 'Send back at most' }) as HTMLSelectElement;
+    expect(rounds.value).toBe('3');
+    expect([...rounds.options].map((o) => o.value)).toEqual(['1', '2', '3', '4', '5']);
+    expect(screen.getByText(/Then the work is handed to you/)).toBeTruthy();
+    fireEvent.change(rounds, { target: { value: '1' } });
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('settings.update', { patch: { agents: { verification: { maxRounds: 1 } } } }));
+    expect(useSettings.getState().settings!.agents.verification).toEqual({ checks: true, reviewer: true, maxRounds: 1, reviewerModel: 'claude-sonnet-5-5' });
+    rerender(<AgentsSection settings={useSettings.getState().settings!} />);
+    expect(screen.getByText('round')).toBeTruthy();
+  });
 });

@@ -235,9 +235,18 @@ export const Settings = z.object({
      * The verification gate. `checks`: run the project's `.oide/checks.json` in the agent's worktree
      * when it submits for review (trusted projects, accepted list only; ADR 0033). `reviewerModel`:
      * the model a Claude Code reviewer agent uses (ADR 0034); unset or empty = the lead model of the
-     * project's default preset.
+     * project's default preset. `reviewer`: the gate also asks an independent reviewer agent (it uses
+     * the plan; off by default). `maxRounds`: send-backs in a row before the gate hands the work over
+     * (ADR 0036). Local settings only: nothing in a repository can switch the gate off.
      */
-    verification: z.object({ checks: z.boolean().default(true), reviewerModel: z.string().max(200).optional() }).default({ checks: true }),
+    verification: z
+      .object({
+        checks: z.boolean().default(true),
+        reviewer: z.boolean().default(false),
+        maxRounds: z.number().int().min(1).max(5).default(3),
+        reviewerModel: z.string().max(200).optional(),
+      })
+      .default({ checks: true, reviewer: false, maxRounds: 3 }),
   }),
   techniques: z.array(Technique).default([]),
   /** Settings › Claude Code › Accounts: extra Claude Code sign-ins, each its own CLAUDE_CONFIG_DIR (ADR 0021). */

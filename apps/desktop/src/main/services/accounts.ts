@@ -179,6 +179,12 @@ export class AccountsService {
     this.publish();
   }
 
+  /** The account is rate-limited now (its last `rate_limit_event` said so and the reset is ahead). */
+  limited(key: AccountKey): boolean {
+    const until = this.state[key]?.rateLimitedUntil;
+    return until !== undefined && until > this.now;
+  }
+
   /** One entry per configured account, default first. */
   snapshot(): AccountUsage[] {
     const s = this.accounts;

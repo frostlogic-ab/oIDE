@@ -2,6 +2,7 @@ import { unmetCriteria } from '@oide/protocol';
 import type { MainContext } from '../context.js';
 import { IpcError, type IpcRouter } from '../ipc/router.js';
 import type { Services } from '../services/index.js';
+import { sendReviewFeedback } from '../services/review-feedback.js';
 
 const OK = { ok: true as const };
 
@@ -21,7 +22,11 @@ export function registerGitHandlers(router: IpcRouter, s: Services, _ctx: MainCo
   router.register('git.diff', ({ agentId }) => g.diff(agentId));
   router.register('git.mergeLocal', ({ agentId }) => g.mergeLocal(agentId));
   router.register('git.predictMerge', ({ agentId, refresh, withMainStatus }) => g.predictMerge(agentId, { refresh, withMainStatus }));
-  router.register('git.askToResolve', ({ agentId, source }) => g.askToResolve(agentId, source));
+  router.register('git.askToResolve', ({ agentId, source }) => {
+    // The user hands the agent its merge conflicts: the verification gate steps aside (ADR 0036).
+    s.verification.noteUserAction(agentId);
+    return g.askToResolve(agentId, source);
+  });
   router.register('git.openPr', ({ agentId, title, body }) => g.openPr(agentId, title, body));
   router.register('git.pushToPr', ({ agentId }) => g.pushToPr(agentId));
   router.register('git.prAvailable', ({ projectId }) => {
@@ -102,21 +107,16 @@ export function registerReviewHandlers(router: IpcRouter, s: Services, _ctx: Mai
   });
   router.register('review.sendFeedback', ({ agentId, note }) => {
     const agent = s.agents.require(agentId);
-    const pending = r.comments(agentId).filter((c) => !c.sent);
-    // A reviewer's unmet acceptance criteria go once, as the first lines of the feedback.
-    const verdict = agent.reviewVerdict;
-    const unmet = verdict && !verdict.criteriaSent ? unmetCriteria(verdict) : [];
-    if (!pending.length && !note?.trim() && !unmet.length) throw new IpcError('No unsent comments and no note to send.', 'invalid_input');
-    // Deliver first, then mark sent, so a failed delivery leaves the comments unsent.
-    s.agents.send(agentId, {
-      kind: 'review-feedback',
-      ...(unmet.length ? { criteria: unmet } : {}),
-      // A reviewer agent's finding says so, with its severity (ADR 0034); the user kept it by sending it.
-      comments: pending.map((c) => ({ path: c.path, ...(c.line !== undefined ? { line: c.line, side: c.side } : {}), body: c.author === 'reviewer' ? `Reviewer (${c.severity ?? 'finding'}): ${c.body}` : c.body })),
-      ...(note?.trim() ? { note: note.trim() } : {}),
-    });
-    r.takeUnsent(agentId);
-    if (verdict && unmet.length) s.agents.supervisor.setReviewVerdict(agentId, { ...verdict, criteriaSent: true });
+    const unmet = agent.reviewVerdict && !agent.reviewVerdict.criteriaSent ? unmetCriteria(agent.reviewVerdict) : [];
+    if (!r.comments(agentId).some((c) => !c.sent) && !note?.trim() && !unmet.length) throw new IpcError('No unsent comments and no note to send.', 'invalid_input');
+    // The user takes over from the verification gate (ADR 0036): its running step stops, its state clears.
+    s.verification.noteUserAction(agentId);
+    // The same code as the gate's send-back: deliver first, then mark sent (unmet criteria go once, first).
+    sendReviewFeedback(
+      { send: (id, m) => s.agents.send(id, m), review: r, verdict: (id) => s.agents.supervisor.get(id)?.reviewVerdict, setVerdict: (id, v) => s.agents.supervisor.setReviewVerdict(id, v) },
+      agentId,
+      note,
+    );
     return OK;
   });
   router.register('review.setViewed', ({ agentId, path, viewed }) => {
@@ -130,4 +130,9 @@ export function registerReviewHandlers(router: IpcRouter, s: Services, _ctx: Mai
     return s.reviewer.start(agentId, 'manual');
   });
   router.register('review.reviewerState', ({ agentId }) => s.reviewer.state(agentId));
+  // The verification gate (ADR 0036): "Changed since verified".
+  router.register('verification.changed', async ({ agentId }) => {
+    s.agents.require(agentId);
+    return { changed: await s.verification.changed(agentId) };
+  });
 }

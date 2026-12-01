@@ -255,6 +255,18 @@ describe('usage, review, ui state', () => {
     expect(s.review.takeUnsent('a1')).toHaveLength(2);
   });
 
+  it('marks only the given comments sent (the verification gate sends the reviewer findings, ADR 0036)', () => {
+    const { s, p } = setup();
+    s.agents.insert({ id: 'a1', projectId: p.id, spec: spec(p.id), status: 'ready-for-review' });
+    s.review.addComment({ agentId: 'a1', path: 'src/a.ts', line: 3, body: 'Mine' }, 1);
+    const [r] = s.review.addReviewerComments('a1', [{ path: 'src/a.ts', line: 4, body: 'Bug', severity: 'major' }], 2);
+    s.review.markSent('a1', [r!.id]);
+    expect(s.review.comments('a1').map((c) => [c.author, c.sent])).toEqual([
+      ['user', false],
+      ['reviewer', true],
+    ]);
+  });
+
   it('persists the project scope per window', () => {
     const { s, p } = setup();
     expect(s.ui.scope()).toBe('all');
