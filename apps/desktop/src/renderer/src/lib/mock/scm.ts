@@ -842,6 +842,49 @@ export function createScmHandlers({ agents, emit, fallbackDiffs = {}, artifacts 
       return { ok: true as const };
     },
     'review.viewed': ({ agentId }) => state.viewed[agentId] ?? [],
+    // Reviewer agents (ADR 0034): a reviewer starts, then records a verdict a moment later.
+    'review.reviewerState': ({ agentId }) => {
+      const a = agents.get(agentId);
+      const live = [...agents.values()].find((r) => r.reviewOf === agentId && r.status !== 'done');
+      if (!a) return { canStart: false, reason: 'This agent is gone.' };
+      if (a.reviewOf) return { canStart: false, reason: 'A reviewer cannot be reviewed.' };
+      if (live) return { canStart: false, reason: 'A review is already running.', reviewerId: live.id };
+      if (!a.diff || a.diff.files === 0) return { canStart: false, reason: 'There are no changes to review yet.' };
+      return { canStart: true, ...(a.reviewVerdict ? { changedSinceReview: a.reviewVerdict.fingerprint !== `${a.diff.files}:${a.diff.additions}:${a.diff.deletions}` } : {}) };
+    },
+    'review.requestReview': ({ agentId }) => {
+      const a = agents.get(agentId);
+      if (!a) throw new Error('[not_found] No such agent');
+      const now = Date.now();
+      const id = `a-review-${nextId++}`;
+      const reviewer = AgentSummary.parse({
+        id, projectId: a.projectId, title: `Review: ${a.title}`, status: 'running', mode: 'plan', model: 'opus',
+        branch: a.branch, baseRef: a.baseRef, reviewOf: agentId, createdAt: now, updatedAt: now,
+      });
+      agents.set(id, reviewer);
+      emit('agents.summary', reviewer);
+      setTimeout(() => {
+        const builder = agents.get(agentId);
+        if (!builder || !agents.has(id)) return;
+        const c = ReviewComment.parse({ id: `rc-${nextId++}`, agentId, path: 'src/webhooks/retry.ts', line: 12, body: 'The retry delay has no upper bound.', author: 'reviewer', severity: 'major', createdAt: Date.now() });
+        state.comments.push(c);
+        const d = builder.diff;
+        const next = AgentSummary.parse({
+          ...builder,
+          reviewVerdict: {
+            result: 'fail', summary: 'One major issue: retries can wait forever. The rest looks right.', findings: 1, severities: { blocker: 0, major: 1, minor: 0 },
+            reviewerId: id, provider: 'claude', fingerprint: d ? `${d.files}:${d.additions}:${d.deletions}` : 'none', trigger: 'manual', at: Date.now(),
+          },
+        });
+        agents.set(agentId, next);
+        emit('agents.summary', next);
+        const done = { ...reviewer, status: 'done' as const, updatedAt: Date.now() };
+        agents.set(id, done);
+        emit('agents.summary', done);
+        emit('review.commentsChanged', { agentId });
+      }, 3000);
+      return reviewer;
+    },
 
     // No language servers in the browser mock: every document reports `none`.
     'lsp.open': () => ({ state: 'none' as const }),

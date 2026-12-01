@@ -6,9 +6,9 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import type { ArtifactMeta, ArtifactUse, CheckResult, PermissionRequest } from '@oide/protocol';
-import { applyTextEdits, OideMcpServer } from './server.js';
-import type { AgentsBackend, AgentToolHandlers, ArtifactsBackend, StartAgentRequest } from './types.js';
+import { normalizeVerdict, REVIEW_LIMITS, type ArtifactMeta, type ArtifactUse, type CheckResult, type PermissionRequest, type ReviewVerdictInput } from '@oide/protocol';
+import { applyTextEdits, formatReviewDiff, OideMcpServer } from './server.js';
+import type { AgentsBackend, AgentToolHandlers, ArtifactsBackend, ReviewsBackend, StartAgentRequest } from './types.js';
 import { suggestRule, summarizeTool } from './rules.js';
 
 const servers: OideMcpServer[] = [];
@@ -687,5 +687,101 @@ describe('agent tools (ADR 0027)', () => {
     // Each plan is approved on its own: never an "Always" for ExitPlanMode.
     expect(suggestRule('ExitPlanMode', { plan: 'x' })).toBeUndefined();
     expect(summarizeTool('ExitPlanMode', { plan: 'x' })).toBe('Approve its plan and start implementing');
+  });
+});
+
+describe('reviewer tools (ADR 0034)', () => {
+  async function withReviews() {
+    const verdicts: Array<{ agentId: string; input: ReviewVerdictInput }> = [];
+    const reviews: ReviewsBackend = {
+      isReviewer: (id) => id === 'agent-rev',
+      diff: async (ctx) => {
+        if (ctx.agentId !== 'agent-rev') throw new Error('not a reviewer');
+        return [
+          { path: 'src/a.ts', status: 'modified', binary: false, patch: '@@ -1,2 +1,3 @@\n a\n-b\n+c\n+d\n' },
+          { path: 'logo.png', status: 'added', binary: true, patch: '' },
+        ];
+      },
+      submitVerdict: async (ctx, input) => {
+        verdicts.push({ agentId: ctx.agentId, input });
+        return { result: normalizeVerdict(input), findings: input.findings.length, comments: input.findings.length, inSummary: 0 };
+      },
+    };
+    const appDataDir = mkdtempSync(join(tmpdir(), 'oide-mcp-'));
+    const agents: AgentsBackend = { canStart: () => true, check: async () => ({ title: 't', mode: 'default' }), release: () => undefined, start: async () => ({ id: 'x', title: 'x', status: 'queued', mode: 'default' }), list: () => [] };
+    const server = new OideMcpServer({ appDataDir, reviews, agents, artifacts: { ...memoryArtifacts(), readBoard: async () => { throw new Error('no'); }, updateBoard: async () => { throw new Error('no'); } } });
+    servers.push(server);
+    await server.start();
+    const rev = await server.registerAgent('agent-rev', recorder().handlers, {}, { projectId: 'p1' });
+    const other = await server.registerAgent('agent-o', recorder().handlers, {}, { projectId: 'p1' });
+    return { server, verdicts, reviewer: await connect(rev.url, rev.secret), other: await connect(other.url, other.secret) };
+  }
+
+  it('lists only the reviewer tools for a reviewer, and none of them for an ordinary agent', async () => {
+    const { reviewer, other } = await withReviews();
+    expect((await reviewer.listTools()).tools.map((t) => t.name).sort()).toEqual(['permission_prompt', 'review_diff', 'submit_verdict']);
+    const names = (await other.listTools()).tools.map((t) => t.name);
+    expect(names).toEqual(expect.arrayContaining(['submit_for_review', 'artifacts_write', 'board_update', 'agents_start']));
+    expect(names).not.toContain('review_diff');
+    expect(names).not.toContain('submit_verdict');
+  });
+
+  it('a reviewer cannot submit for review, write artifacts or boards, or start agents; an ordinary agent cannot review', async () => {
+    const { reviewer, other, verdicts } = await withReviews();
+    for (const [name, args] of [
+      ['submit_for_review', { summary: 'done' }],
+      ['artifacts_write', { id: 'art-1', content: 'x' }],
+      ['artifacts_create', { title: 'x', kind: 'doc', content: 'x' }],
+      ['board_update', { id: 'b', ops: [] }],
+      ['agents_start', { goal: 'x' }],
+      ['set_title', { title: 'x' }],
+    ] as const) {
+      const r = await reviewer.callTool({ name, arguments: args });
+      expect(r.isError, name).toBe(true);
+      expect(textOf(r)).toMatch(/not available to a reviewer/);
+    }
+    for (const name of ['review_diff', 'submit_verdict']) {
+      const r = await other.callTool({ name, arguments: { verdict: 'pass', summary: 'ok', findings: [] } });
+      expect(r.isError, name).toBe(true);
+      expect(textOf(r)).toMatch(/Only a reviewer agent/);
+    }
+    expect(verdicts).toEqual([]);
+  });
+
+  it('review_diff gives the diff as data; submit_verdict normalizes a pass with a blocker to fail and is accepted once', async () => {
+    const { reviewer, verdicts } = await withReviews();
+    const diff = textOf(await reviewer.callTool({ name: 'review_diff', arguments: {} }));
+    expect(diff).toContain('2 changed files');
+    expect(diff).toContain('<diff>');
+    expect(diff).toContain('=== src/a.ts: modified');
+    expect(diff).toContain('+c');
+    expect(diff).toContain('(binary file: no text diff)');
+    const bad = await reviewer.callTool({ name: 'submit_verdict', arguments: { verdict: 'maybe', summary: 'x', findings: [] } });
+    expect(bad.isError).toBe(true);
+    const tooMany = await reviewer.callTool({ name: 'submit_verdict', arguments: { verdict: 'pass', summary: 'x', findings: Array.from({ length: 51 }, () => ({ severity: 'minor', body: 'x' })) } });
+    expect(tooMany.isError).toBe(true);
+    const ok = JSON.parse(textOf(await reviewer.callTool({ name: 'submit_verdict', arguments: { verdict: 'pass', summary: 'Fine.', findings: [{ path: 'src/a.ts', line: 2, severity: 'blocker', body: 'x'.repeat(10_000) }] } })));
+    expect(ok).toMatchObject({ ok: true, verdict: 'fail', findings: 1 });
+    expect(ok.next).toMatch(/recorded as fail/);
+    expect(verdicts).toHaveLength(1);
+    expect(verdicts[0]!.input.verdict).toBe('fail');
+    expect(verdicts[0]!.input.findings[0]!.body.length).toBeLessThanOrEqual(REVIEW_LIMITS.findingBody);
+    const again = await reviewer.callTool({ name: 'submit_verdict', arguments: { verdict: 'pass', summary: 'Again.', findings: [] } });
+    expect(again.isError).toBe(true);
+    expect(textOf(again)).toMatch(/already recorded/);
+    expect(verdicts).toHaveLength(1);
+  });
+
+  it('formatReviewDiff cuts long patches and long diffs and says so', () => {
+    const files = [
+      { path: 'a.ts', status: 'modified' as const, binary: false, patch: 'a'.repeat(50) },
+      { path: 'b.ts', status: 'added' as const, binary: false, patch: 'b'.repeat(50) },
+      { path: 'c.ts', status: 'deleted' as const, binary: false, patch: 'c'.repeat(50) },
+    ];
+    const out = formatReviewDiff(files, { file: 30, total: 50 });
+    expect(out).toContain(`[truncated: this file's patch is 50 characters; only the first 30 are shown`);
+    expect(out).toContain('[truncated: the diff is too long to show whole');
+    expect(out).toContain('[truncated: 1 more changed file not shown: c.ts');
+    expect(formatReviewDiff([])).toMatch(/The change is empty/);
   });
 });

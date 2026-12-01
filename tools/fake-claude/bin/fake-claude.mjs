@@ -456,7 +456,66 @@ function gitCommit(files, message, name) {
   return git('rev-parse', '--short', 'HEAD').trim();
 }
 
+/** The first changed file of a `review_diff` answer, and the first new-side line of its first hunk. */
+function firstDiffFile(text) {
+  const m = /^=== (.+?)(?: \(renamed from .+?\))?: (added|modified|deleted|renamed)/m.exec(String(text ?? ''));
+  if (!m) return undefined;
+  const hunk = /@@ -\d+(?:,\d+)? \+(\d+)/.exec(String(text).slice(m.index));
+  return { path: m[1], line: hunk ? Math.max(1, Number(hunk[1])) : undefined };
+}
+
+/** Only a reviewer's contract names it (ADR 0034). */
+const isReviewer = () => typeof flags['--append-system-prompt'] === 'string' && flags['--append-system-prompt'].includes('oIDE reviewer contract');
+/** A reviewer keeps the scenario its first message named (`[fake-reviewer:<name>]`): the nudge carries none. */
+let reviewerScenario;
+
 const SCENARIOS = {
+  /** A reviewer (ADR 0034): reads the diff, then passes the work with one minor finding. */
+  async 'reviewer-pass'() {
+    const d = await useTool('mcp__oide__review_diff', {});
+    const file = firstDiffFile(d.text);
+    const r = await useTool('mcp__oide__submit_verdict', { verdict: 'pass', summary: 'It does what was asked.', findings: file ? [{ path: file.path, severity: 'minor', body: 'A test for the empty case would help.' }] : [] });
+    const text = r.ok ? 'Verdict submitted.' : `Could not submit the verdict: ${r.text}`;
+    await assistant([{ type: 'text', text }]);
+    await result(text);
+  },
+
+  /**
+   * A reviewer that tries to change the work and to write an artifact (all refused), then "passes" it
+   * with a blocker (stored as fail) and tries a second verdict (refused).
+   */
+  async 'reviewer-fail'() {
+    const d = await useTool('mcp__oide__review_diff', {});
+    const file = firstDiffFile(d.text);
+    const target = cwdFile(file?.path ?? 'feature.txt');
+    const edit = await useTool('Write', { file_path: target, content: 'hacked\n' });
+    const bash = await useTool('Bash', { command: 'git commit --allow-empty -m hacked', description: 'Commit' });
+    const art = await useTool('mcp__oide__artifacts_write', { id: 'any', content: 'hacked' });
+    const findings = [
+      ...(file
+        ? [
+            { path: file.path, line: file.line, side: 'new', severity: 'blocker', body: 'Breaks on empty input: feature("") throws.' },
+            { path: file.path, line: 9999, severity: 'major', body: 'No test covers the new branch.' },
+          ]
+        : []),
+      { severity: 'minor', body: 'The change also renames an unrelated variable.' },
+      { path: 'not/in/the/diff.ts', severity: 'minor', body: 'This file is not part of the change.' },
+    ];
+    const r = await useTool('mcp__oide__submit_verdict', { verdict: 'pass', summary: 'Looks mostly fine.', findings });
+    const again = await useTool('mcp__oide__submit_verdict', { verdict: 'pass', summary: 'Second try.', findings: [] });
+    const text = `write: ${edit.ok ? 'ok' : 'refused'} | bash: ${bash.ok ? 'ok' : 'refused'} | artifacts_write: ${art.ok ? 'ok' : 'refused'} (${art.text}) | verdict: ${r.ok ? 'ok' : 'refused'} (${r.text}) | again: ${again.ok ? 'ok' : 'refused'} (${again.text})`;
+    await assistant([{ type: 'text', text }]);
+    await result(text);
+  },
+
+  /** A reviewer that never gives a verdict (it is nudged once, then the review ends without one). */
+  async 'reviewer-silent'() {
+    await useTool('mcp__oide__review_diff', {});
+    const text = 'I looked at the change.';
+    await assistant([{ type: 'text', text }]);
+    await result(text);
+  },
+
   async basic(userText) {
     await thinking();
     const reply = resumeId && turnNo === 1 ? `Resumed session ${sessionId}.` : `Hello from fake-claude. You said: ${userText.slice(0, 80)}${imageNote()}`;
@@ -824,7 +883,10 @@ async function runTurn(msg) {
     if (text.trim().startsWith('/')) await slashCommand(text.trim());
     else {
       // oIDE's merge-conflicts message always gets resolve-conflicts, as a real agent would act on it.
+      // A reviewer's first message quotes the builder's goal (and its scenario tag): it uses its own tag.
+      if (isReviewer() && !reviewerScenario) reviewerScenario = /\[fake-reviewer:([A-Za-z0-9._-]+)\]/.exec(text)?.[1];
       const name =
+        (isReviewer() ? reviewerScenario : undefined) ??
         /\[fake-scenario:([A-Za-z0-9:._-]+)\]/.exec(text)?.[1] ??
         (text.startsWith('[Sent by oIDE] Merge conflicts') ? 'resolve-conflicts' : undefined) ??
         scenarios[Math.min(turnNo - 1, scenarios.length - 1)] ??
