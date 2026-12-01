@@ -167,6 +167,64 @@ describe('UsageScreen', () => {
   });
 });
 
+describe('Flow section', () => {
+  const H = 3_600_000;
+  const noFlow = { outcome: { merged: 0, discarded: 0, open: 0 }, shipped: 0, gated: 0, firstPass: 0, rounds: [0, 0, 0, 0], weeks: [], projects: [] };
+
+  it('shows the flow numbers as tiles, the fix rounds, and both weekly charts with their tables', async () => {
+    install(async (_c, { range }) => stats(range));
+    render(<UsageScreen />);
+    await screen.findByRole('heading', { level: 1 });
+    fireEvent.click(within(group()).getByRole('radio', { name: '30 days' }));
+    await screen.findByRole('heading', { level: 1, name: /last 30 days/ });
+    const flow = screen.getByRole('region', { name: 'Flow' });
+    for (const id of ['lead', 'working', 'waiting', 'yield', 'tokens', 'outcome']) expect(within(flow).getByTestId(`flow-${id}`)).toBeTruthy();
+    expect(within(within(flow).getByTestId('flow-lead')).getByText('5 h')).toBeTruthy();
+    expect(within(flow).getByRole('table', { name: 'Gated submissions by send-back rounds' })).toBeTruthy();
+    expect(within(flow).getByRole('table', { name: 'Median lead time' })).toBeTruthy();
+    expect(within(flow).getByRole('table', { name: 'First-pass yield' })).toBeTruthy();
+    expect(within(flow).getByText('Lead time per week')).toBeTruthy();
+    expect(within(flow).getByText('First-pass yield per week')).toBeTruthy();
+    expect(within(flow).getByRole('table', { name: 'Flow per project' })).toBeTruthy();
+  });
+
+  it('leaves out numbers without data: no empty tiles, no charts, no rounds', async () => {
+    install(async (_c, { range }) => ({ ...stats(range), flow: { ...noFlow, outcome: { merged: 0, discarded: 0, open: 2 } } }));
+    render(<UsageScreen />);
+    const flow = await screen.findByRole('region', { name: 'Flow' });
+    expect(within(flow).getAllByRole('term').map((t) => t.textContent)).toEqual(['Outcome']);
+    expect(within(flow).getByText('0 merged')).toBeTruthy();
+    expect(within(flow).queryByText('Lead time per week')).toBeNull();
+    expect(within(flow).queryByText('Fix rounds')).toBeNull();
+    expect(within(flow).queryAllByTestId('bar')).toHaveLength(0);
+  });
+
+  it('has no Flow section when the range has no flow', async () => {
+    install(async (_c, { range }) => ({ ...stats(range), flow: undefined }));
+    render(<UsageScreen />);
+    await screen.findByRole('heading', { level: 1 });
+    expect(screen.queryByRole('region', { name: 'Flow' })).toBeNull();
+  });
+
+  it('a week without merges reads "No data" in its chart, never a zero', async () => {
+    const weeks = [
+      { start: '2026-11-02', merged: 2, leadMs: 4 * H, gated: 0, firstPass: 0 },
+      { start: '2026-11-09', merged: 0, gated: 2, firstPass: 1 },
+    ];
+    install(async (_c, { range }) => ({
+      ...stats(range),
+      flow: { ...noFlow, shipped: 2, leadMs: { median: 4 * H, p90: 4 * H, n: 2, fromApproval: 2 }, gated: 2, firstPass: 1, rounds: [1, 1, 0, 0], weeks },
+    }));
+    render(<UsageScreen />);
+    const flow = await screen.findByRole('region', { name: 'Flow' });
+    const lead = within(flow).getByRole('table', { name: 'Median lead time' });
+    expect(within(lead).getAllByRole('cell').map((c) => c.textContent)).toEqual(['4 h', 'No data']);
+    const passed = within(flow).getByRole('table', { name: 'First-pass yield' });
+    expect(within(passed).getAllByRole('cell').map((c) => c.textContent)).toEqual(['No data', '50%']);
+    expect(within(flow).getAllByRole('img', { name: /: no data$/ })).toHaveLength(2);
+  });
+});
+
 describe('BarChart', () => {
   const bars = [
     { key: 'a', label: 'Mon 1 Jan', value: 0 },

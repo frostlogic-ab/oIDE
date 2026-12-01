@@ -115,6 +115,7 @@ function harness(opts: Opts = {}) {
   const sendFeedback = vi.fn((_id: string, _note: string | undefined) => true);
   const notifyReady = vi.fn();
   const track = vi.fn();
+  const onEnded = vi.fn();
   const svc: VerificationService = new VerificationService({
     settings: { get: () => settings },
     agents: {
@@ -143,6 +144,7 @@ function harness(opts: Opts = {}) {
       : {}),
     notifyReady,
     track,
+    onEnded,
     now: () => 1000,
   });
 
@@ -172,6 +174,7 @@ function harness(opts: Opts = {}) {
     sendFeedback,
     notifyReady,
     track,
+    onEnded,
     setVerification,
     outputs,
     submit,
@@ -274,6 +277,9 @@ describe('VerificationService: checks (ADR 0036)', () => {
     expect(h.notifyReady).toHaveBeenCalledWith('a1', { outcome: 'verified' });
     expect(h.track).toHaveBeenCalledTimes(1);
     expect(h.track).toHaveBeenCalledWith({ outcome: 'verified', rounds: '1', checks: 'passed', reviewer: 'off' });
+    // Flow (Usage › Flow): the exact round count, once, at the end.
+    expect(h.onEnded).toHaveBeenCalledTimes(1);
+    expect(h.onEnded).toHaveBeenCalledWith('a1', { outcome: 'verified', rounds: 1 });
     expect(h.svc.active('a1')).toBe(false);
     expect(h.svc.holdsReadyNotice('a1')).toBe(false);
     expect(h.svc.prPush('a1')).toBe('push');
@@ -292,6 +298,7 @@ describe('VerificationService: checks (ADR 0036)', () => {
     expect(h.history).toEqual(['checking', 'verified']);
     expect(h.ver()).toMatchObject({ state: 'verified', round: 0, fingerprint: 'fp-1' });
     expect(h.track).toHaveBeenCalledWith({ outcome: 'verified', rounds: '0', checks: 'passed', reviewer: 'off' });
+    expect(h.onEnded).toHaveBeenCalledWith('a1', { outcome: 'verified', rounds: 0 });
   });
 
   it('a new submit clears the Verified of the work before', async () => {
@@ -333,6 +340,7 @@ describe('VerificationService: checks (ADR 0036)', () => {
     expect(h.ver()).toMatchObject({ state: 'failed', reason: 'The checks were cancelled before they finished.' });
     expect(h.notifyReady).toHaveBeenCalledWith('a1', { outcome: 'failed', message: 'The checks were cancelled before they finished.' });
     expect(h.track).toHaveBeenCalledWith({ outcome: 'failed', rounds: '0', checks: 'none', reviewer: 'off' });
+    expect(h.onEnded).toHaveBeenCalledWith('a1', { outcome: 'failed', rounds: 0 });
   });
 
   it('checks that could not run count as skipped (with the reason) and the reviewer still runs', async () => {
@@ -497,6 +505,8 @@ describe('VerificationService: the user takes over', () => {
     expect(h.ver()).toBeUndefined();
     expect(h.svc.active('a1')).toBe(false);
     expect(h.track).toHaveBeenCalledWith({ outcome: 'cancelled', rounds: '1', checks: 'failed', reviewer: 'off' });
+    // A cancelled gate is no flow moment.
+    expect(h.onEnded).not.toHaveBeenCalled();
     expect(h.notifyReady).not.toHaveBeenCalled();
     // The user's message makes it work; it submits again.
     h.work();

@@ -389,3 +389,10 @@ With the gate on, "ready for review" fires when the gate ends, not on the first 
 reviewer: off | pass | fail | no_verdict }` once per gate that ends, and the setting keys
 `agents.verification.reviewer` and `agents.verification.maxRounds` ([telemetry](telemetry.md)). Never
 titles, check names, commands, output, findings or paths.
+
+### Flow numbers
+
+Every gate that ends Verified, needs-person or handed over also writes a local `gate_verified` /
+`gate_failed` flow event with its exact round count (`VerificationOptions.onEnded`); a cancelled gate
+writes none. The Usage screen's Flow section turns them into first-pass yield and fix rounds
+([screen-usage](screen-usage.md#flow)). Never sent.

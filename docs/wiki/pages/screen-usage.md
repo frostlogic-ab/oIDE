@@ -6,8 +6,9 @@ the range is a route param, `usage { range? }`, so Back returns to it; 7 days by
 [raw/design](../raw/design/); it follows the [design system](design-system.md).
 
 Code: `apps/desktop/src/renderer/src/screens/Usage/` (`index.tsx`, pure helpers in `model.ts`),
-`apps/desktop/src/main/services/usage-stats.ts`, IPC `usage.stats { range }` → `UsageStats`
-(`packages/protocol/src/usage.ts`).
+`apps/desktop/src/main/services/usage-stats.ts` (and `usage-flow.ts` for Flow), IPC `usage.stats { range }` → `UsageStats`
+(`packages/protocol/src/usage.ts`; its optional `flow` part is `UsageFlow`) and `usage.boardFlow { id }` → `BoardFlow`
+(the board header line).
 
 ## What it shows
 
@@ -25,6 +26,53 @@ Code: `apps/desktop/src/renderer/src/screens/Usage/` (`index.tsx`, pure helpers 
   typical (median) session length start to end, share served from cache, share in worktrees, merged
   and discarded, parallel attempts, subagents per session. A fact is left out when the range has no
   data for it.
+- **Flow**: what came out of the agents' work, not what they consumed (below). Shown whenever the range
+  has any flow, even with no sessions started in it (a merge can land after its agent started).
+
+## Flow
+
+Numbers about the line from a person's approval (or an agent's start) to a merge, as tiles, two weekly
+charts, the fix rounds and a per-project table. Each is left out when the range has no data for it (no
+empty tiles); a week without data reads "No data" in its chart and its table, never 0.
+
+| Number | Meaning | From |
+| --- | --- | --- |
+| **Lead time** | Median and 90th percentile of card approved → merged, of the merges in the range. Without a card approval: agent started → merged. The tile says which (`approval`, `start`, or `approval or start`). | `card_approved` / `started` → `merged` |
+| **Working time** | Median of started → the last submit before the merge. | `started` → last `submitted` |
+| **Waiting for you** | Median of the waits that ended in the range: ready for a person (a submit, or the gate's end after it) → the person's feedback or the merge. This is the number that says whether the person is the bottleneck. | `submitted` / `gate_*` → `feedback_sent` / `merged` |
+| **First-pass yield** | Share of gate ends in the range that were Verified with no send-back ("Verified in round 1"). Work that passed but needs a person (ADR 0035) counts as passed. | `gate_verified` with value 0 / every `gate_verified` and `gate_failed` |
+| **Fix rounds** | Gate ends by send-backs: Verified first time, 1, 2, 3 or more (a hand-over after the bound counts its rounds). | `gate_*` value |
+| **Outcome** | Of the agents started in the range: merged, discarded, still open. (The "How you work" Merged fact counts agent rows; this counts agents with a flow trail.) | `started`, `merged`, `discarded` |
+| **Tokens per merged change** | Median tokens of each merged agent, subagents included, as `usage_samples` had them at the merge (stored on the `merged` event, so the 90-day sample retention does not lose it). | `merged` value |
+
+Charts: **Lead time per week** (median of that week's merges) and **First-pass yield per week**, weeks
+starting Monday (the first one on the range's first day), drawn when the range has two or more weeks and
+one has data. **By project** lists merges, median lead time and yield per project when more than one
+project has flow; a removed project folds into one row.
+
+The **board header** (`BoardViewer`) shows one quiet line for the board's cards, "Last 30 days: 14
+shipped · median 5 h from approval to merge" (`from start` when not every merge had an approval), and
+nothing when none shipped.
+
+### Where the flow comes from
+
+Main writes `flow_events` ([storage](storage.md)) where it already reacts; only branch work counts
+(reviewer and artifact agents are left out):
+
+- `started`: the first summary that shows the agent starting or running (`AgentsService.onSummary`), once.
+- `submitted`: each `review-submitted` event (`AgentsService.onEvent`).
+- `gate_verified` / `gate_failed` with the rounds: when the [verification gate](verification.md) ends
+  (`VerificationOptions.onEnded`; a cancelled gate records nothing).
+- `feedback_sent`: the `review.sendFeedback` handler (the user's feedback; the gate's own send-back is not one).
+- `pr_opened`: `git.openPr` when it opened a new pull request.
+- `merged` (with the agent's tokens) / `discarded`: the supervisor's `archived` event with that reason.
+- `card_started` and `card_approved` (the time a person approved the card, [ADR 0037](../../adr/0037-board-approvals-are-local-and-tied-to-the-card.md)):
+  when an agent is linked to a card (Spawn from a card through `artifacts.boardApply`, or an agent's
+  `start_agent` with a card), read before the board changes. Autopilot, which spends the approval
+  before starting the agent, passes the approval time to `AgentsService.noteCardStarted` itself.
+
+Agents from before migration 6 have no trail; a merge without a `started` has no lead or working time.
+**Local only**: no telemetry event carries any of these numbers; the `/usage` page view is all that is sent.
 
 ## Where the numbers come from
 

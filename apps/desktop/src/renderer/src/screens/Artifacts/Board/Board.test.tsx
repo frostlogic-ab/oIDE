@@ -18,6 +18,8 @@ let refuse: string | null = null;
 /** Main's approvals (ADR 0037), as `artifacts.boardApprovals` returns them. */
 let approvals: Record<string, { at: number; state: 'approved' | 'changed' }>;
 const approveCalls: unknown[] = [];
+/** Main's flow line for the board (`usage.boardFlow`). */
+let boardFlow: { shipped: number; medianLeadMs?: number; fromApproval: boolean };
 const seenCalls: Array<Record<string, string>> = [];
 
 const meta = () => ArtifactMeta.parse({ id: 'art-b', slug: 'backlog', title: 'Product Backlog', kind: 'board', projectId: 'oide', location: 'repo', version, entry: 'board.json', createdAt: now, updatedAt: now });
@@ -39,6 +41,7 @@ const invoke = vi.fn(async (command: string, input: unknown): Promise<unknown> =
     return { meta: meta(), board, results: out.results, ...(approved.length ? { approved } : {}) };
   }
   if (command === 'artifacts.boardApprovals') return { cards: { ...approvals } };
+  if (command === 'usage.boardFlow') return boardFlow;
   if (command === 'artifacts.boardApprove') {
     approveCalls.push(input);
     const { cardId } = input as { cardId: string };
@@ -71,6 +74,7 @@ beforeEach(() => {
   approveCalls.length = 0;
   seenCalls.length = 0;
   approvals = {};
+  boardFlow = { shipped: 0, fromApproval: false };
   refuse = null;
   invoke.mockClear();
   useAgents.setState({ byId: {} });
@@ -88,6 +92,18 @@ describe('BoardViewer (ADR 0022)', () => {
     expect(within(approved).getByRole('button', { name: 'Fix login' })).toBeTruthy();
     expect(within(approved).getByText('P1')).toBeTruthy();
     expect(column(/^Proposed, 0 cards/)).toBeTruthy();
+  });
+
+  it('shows one quiet flow line in the header when cards shipped in the last 30 days, and none otherwise', async () => {
+    boardFlow = { shipped: 14, medianLeadMs: 5 * 3_600_000, fromApproval: true };
+    const { unmount } = render(<Harness />);
+    expect((await screen.findByTestId('board-flow')).textContent).toBe('Last 30 days: 14 shipped · median 5 h from approval to merge');
+    expect(invoke).toHaveBeenCalledWith('usage.boardFlow', { id: 'art-b' });
+    unmount();
+    boardFlow = { shipped: 0, fromApproval: false };
+    render(<Harness />);
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('usage.boardFlow', { id: 'art-b' }));
+    expect(screen.queryByTestId('board-flow')).toBeNull();
   });
 
   it('moves a card to the next column with Alt+ArrowRight, saved as one operation, and keeps focus on it', async () => {

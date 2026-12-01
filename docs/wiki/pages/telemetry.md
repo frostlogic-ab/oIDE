@@ -44,6 +44,9 @@ File paths, project, repository or branch names, agent titles or goals, prompts,
 inputs, commit messages, artifact contents, extension settings, env values, URLs the user visits,
 Claude account information, ids of custom or local extensions, setting values. Session recording
 (`recorder.js`) is not used.
+The Usage screen's flow numbers (`flow_events`: lead time, waiting time, first-pass yield, fix rounds,
+tokens per merged change, the board header line) stay on this computer: no event carries them, and
+the `/usage` page view is the only thing sent about that screen ([screen-usage](screen-usage.md#flow)).
 
 ### Allowed
 

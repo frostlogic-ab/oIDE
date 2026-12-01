@@ -1,0 +1,69 @@
+import { describe, expect, it } from 'vitest';
+import { boardFlowLine } from '../../lib/format';
+import { chartable, flowDuration, flowTiles, leadBars, yieldBars } from './model';
+
+const H = 3_600_000;
+const none = { outcome: { merged: 0, discarded: 0, open: 0 }, shipped: 0, gated: 0, firstPass: 0, rounds: [0, 0, 0, 0] };
+
+describe('flow', () => {
+  it('formats lead and waiting times at a glance', () => {
+    expect(flowDuration(45 * 60_000)).toBe('45m');
+    expect(flowDuration(5 * H)).toBe('5 h');
+    expect(flowDuration(2.25 * H)).toBe('2.3 h');
+    expect(flowDuration(30 * H)).toBe('30 h');
+    expect(flowDuration(60 * H)).toBe('2.5 d');
+    expect(flowDuration(15 * 24 * H)).toBe('15 d');
+  });
+
+  it('makes a tile only for numbers with data', () => {
+    expect(flowTiles(none)).toEqual([]);
+    expect(flowTiles({ ...none, gated: 4, firstPass: 3 }).map((t) => [t.id, t.value])).toEqual([['yield', '75%']]);
+    const all = flowTiles({
+      ...none,
+      outcome: { merged: 3, discarded: 1, open: 2 },
+      shipped: 3,
+      leadMs: { median: 5 * H, p90: 20 * H, n: 3, fromApproval: 3 },
+      workingMs: { median: H, p90: 2 * H, n: 3 },
+      waitingMs: { median: 3 * H, p90: 9 * H, n: 4 },
+      gated: 2,
+      firstPass: 1,
+      tokensPerMerge: { median: 1_500_000, n: 3 },
+    });
+    expect(all.map((t) => t.id)).toEqual(['lead', 'working', 'waiting', 'yield', 'tokens', 'outcome']);
+    expect(all[0]).toMatchObject({ value: '5 h', detail: 'median, approval to merge · 90th percentile 20 h' });
+    expect(all.find((t) => t.id === 'tokens')!.value).toBe('1.5M');
+    expect(all.find((t) => t.id === 'outcome')).toMatchObject({ value: '3 merged', detail: '1 discarded · 2 still open, of agents started in this range' });
+  });
+
+  it('says where lead time starts: approval, start, or both', () => {
+    const lead = (fromApproval: number) => flowTiles({ ...none, shipped: 2, leadMs: { median: H, p90: H, n: 2, fromApproval } })[0]!.detail;
+    expect(lead(0)).toMatch(/^median, start to merge/);
+    expect(lead(1)).toMatch(/^median, approval or start to merge/);
+    expect(lead(2)).toMatch(/^median, approval to merge/);
+  });
+
+  it('weekly bars mark weeks without data as missing', () => {
+    const weeks = [
+      { start: '2026-11-02', merged: 1, leadMs: 2 * H, gated: 4, firstPass: 3 },
+      { start: '2026-11-09', merged: 0, gated: 0, firstPass: 0 },
+    ];
+    expect(leadBars(weeks).map((b) => [b.value, !!b.missing])).toEqual([
+      [2 * H, false],
+      [0, true],
+    ]);
+    expect(yieldBars(weeks).map((b) => [b.value, !!b.missing])).toEqual([
+      [75, false],
+      [0, true],
+    ]);
+    expect(chartable(leadBars(weeks))).toBe(true);
+    expect(chartable(leadBars(weeks.slice(1)))).toBe(false);
+    expect(chartable(leadBars([weeks[1]!, weeks[1]!]))).toBe(false);
+  });
+
+  it('the board line says what shipped and how long it took, or nothing', () => {
+    expect(boardFlowLine({ shipped: 0, fromApproval: false })).toBeUndefined();
+    expect(boardFlowLine({ shipped: 14, medianLeadMs: 5 * H, fromApproval: true })).toBe('Last 30 days: 14 shipped · median 5 h from approval to merge');
+    expect(boardFlowLine({ shipped: 2, medianLeadMs: 90 * 60_000, fromApproval: false })).toBe('Last 30 days: 2 shipped · median 1.5 h from start to merge');
+    expect(boardFlowLine({ shipped: 1, fromApproval: false })).toBe('Last 30 days: 1 shipped');
+  });
+});

@@ -1,0 +1,196 @@
+import { describe, expect, it } from 'vitest';
+import { openStore, type FlowEvent } from '@oide/store';
+import { buildBoardFlow, buildUsageFlow, flowNumbers, trails } from './usage-flow';
+import { boardFlow, rangeStart, usageStats } from './usage-stats';
+
+const H = 3_600_000;
+const DAY = 24 * H;
+
+/** Events of one agent: `[kind, hoursAfter base, value?]`. */
+function trail(agentId: string, projectId: string, base: number, steps: Array<[FlowEvent['kind'], number, number?]>, card?: { boardId: string; cardId: string }): FlowEvent[] {
+  return steps.map(([kind, h, value]) => ({
+    agentId,
+    projectId,
+    kind,
+    at: base + h * H,
+    ...(value !== undefined ? { value } : {}),
+    ...(card && (kind === 'card_started' || kind === 'card_approved') ? card : {}),
+  }));
+}
+
+/** UTC as local time (offset 0), "now" at noon of day 100. */
+const offsetMs = 0;
+const now = 100 * DAY + 12 * H;
+const projects = [
+  { id: 'p1', name: 'alpha' },
+  { id: 'p2', name: 'beta' },
+];
+function flow(events: FlowEvent[], range: '7d' | '30d' | '1y' = '7d') {
+  const { sinceDay, today } = rangeStart(range, now, offsetMs);
+  return buildUsageFlow({ events, sinceDay, today, offsetMs, now, projects });
+}
+
+describe('flow numbers', () => {
+  it('one agent: spawned, submits, gets feedback, submits again, merged', () => {
+    const base = now - 2 * DAY;
+    const events = trail('a1', 'p1', base, [
+      ['started', 0],
+      ['submitted', 1],
+      ['feedback_sent', 3], // waited 2 h
+      ['submitted', 4],
+      ['pr_opened', 4.5],
+      ['merged', 6, 50_000], // waited 2 h
+    ]);
+    const f = flow(events)!;
+    expect(f.shipped).toBe(1);
+    expect(f.outcome).toEqual({ merged: 1, discarded: 0, open: 0 });
+    expect(f.leadMs).toEqual({ median: 6 * H, p90: 6 * H, n: 1, fromApproval: 0 });
+    expect(f.workingMs).toEqual({ median: 4 * H, p90: 4 * H, n: 1 });
+    expect(f.waitingMs).toEqual({ median: 2 * H, p90: 2 * H, n: 2 });
+    expect(f.tokensPerMerge).toEqual({ median: 50_000, n: 1 });
+    // No gate ran: no yield, no rounds.
+    expect(f.gated).toBe(0);
+    expect(f.rounds).toEqual([0, 0, 0, 0]);
+    expect(f.projects).toEqual([expect.objectContaining({ projectId: 'p1', name: 'alpha', shipped: 1 })]);
+  });
+
+  it('lead time runs from a person approving the card when there is one', () => {
+    const base = now - 3 * DAY;
+    const events = trail('a1', 'p1', base, [
+      ['card_approved', 0],
+      ['started', 10],
+      ['card_started', 10],
+      ['submitted', 12],
+      ['merged', 15],
+    ], { boardId: 'b1', cardId: 'c1' });
+    const f = flow(events)!;
+    expect(f.leadMs).toMatchObject({ median: 15 * H, fromApproval: 1 });
+    expect(f.workingMs).toMatchObject({ median: 2 * H });
+    expect(buildBoardFlow(events, 'b1', now - 30 * DAY, now)).toEqual({ shipped: 1, medianLeadMs: 15 * H, fromApproval: true });
+    expect(buildBoardFlow(events, 'b2', now - 30 * DAY, now)).toEqual({ shipped: 0, fromApproval: false });
+  });
+
+  it('first-pass yield and fix rounds follow the gate ends', () => {
+    const base = now - DAY;
+    const events = [
+      // Verified with no send-back.
+      ...trail('a1', 'p1', base, [['started', 0], ['submitted', 1], ['gate_verified', 1.2, 0]]),
+      // Two send-backs, then Verified.
+      ...trail('a2', 'p1', base, [['started', 0], ['submitted', 1], ['submitted', 2], ['submitted', 3], ['gate_verified', 3.1, 2]]),
+      // Handed over after 3 send-backs.
+      ...trail('a3', 'p2', base, [['started', 0], ['submitted', 1], ['gate_failed', 5, 3]]),
+      // One send-back, then Verified; then the user sends feedback and it is Verified first time again.
+      ...trail('a4', 'p2', base, [['started', 0], ['submitted', 1], ['gate_verified', 2, 1], ['feedback_sent', 4], ['submitted', 5], ['gate_verified', 5.5, 0]]),
+    ];
+    const f = flow(events)!;
+    expect(f.gated).toBe(5);
+    expect(f.firstPass).toBe(2);
+    expect(f.rounds).toEqual([2, 1, 1, 1]);
+    // Waiting starts at the gate's end, not at the submit before it.
+    expect(f.waitingMs).toEqual({ median: 2 * H, p90: 2 * H, n: 1 });
+    expect(f.outcome).toEqual({ merged: 0, discarded: 0, open: 4 });
+    expect(f.leadMs).toBeUndefined();
+    expect(f.shipped).toBe(0);
+    expect(f.projects.map((p) => [p.name, p.gated, p.firstPass])).toEqual([
+      ['beta', 3, 1],
+      ['alpha', 2, 1],
+    ]);
+  });
+
+  it('median and 90th percentile over several merges; discarded and open agents count in the outcome', () => {
+    const base = now - 5 * DAY;
+    const events = [
+      ...[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].flatMap((h, i) => trail(`m${i}`, 'p1', base, [['started', 0], ['submitted', h / 2], ['merged', h, h * 1000]])),
+      ...trail('d1', 'p1', base, [['started', 0], ['discarded', 2]]),
+      ...trail('o1', 'p2', base, [['started', 0], ['submitted', 2]]),
+    ];
+    const f = flow(events)!;
+    expect(f.shipped).toBe(10);
+    expect(f.leadMs).toMatchObject({ median: 5 * H, p90: 9 * H, n: 10 });
+    expect(f.tokensPerMerge).toEqual({ median: 5000, n: 10 });
+    expect(f.outcome).toEqual({ merged: 10, discarded: 1, open: 1 });
+  });
+
+  it('a merge in the range counts its start from before the range; an agent started before it is not in the outcome', () => {
+    const events = trail('a1', 'p1', now - 20 * DAY, [['started', 0], ['submitted', 24], ['merged', 19 * 24]]);
+    const f = flow(events)!;
+    expect(f.shipped).toBe(1);
+    expect(f.leadMs?.median).toBe(19 * DAY);
+    expect(f.outcome).toEqual({ merged: 0, discarded: 0, open: 0 });
+  });
+
+  it('an empty range has no flow at all, and a merge without a start has no lead time', () => {
+    expect(flow([])).toBeUndefined();
+    expect(flow(trail('a1', 'p1', now - 40 * DAY, [['started', 0], ['merged', 2]]))).toBeUndefined();
+    // Recorded before flow events existed: only the merge.
+    const f = flow(trail('a1', 'p1', now - DAY, [['merged', 0, 900]]))!;
+    expect(f.shipped).toBe(1);
+    expect(f.leadMs).toBeUndefined();
+    expect(f.workingMs).toBeUndefined();
+    expect(f.waitingMs).toBeUndefined();
+    expect(f.tokensPerMerge).toEqual({ median: 900, n: 1 });
+  });
+
+  it('a removed project folds into one row', () => {
+    const f = flow(trail('a1', 'gone', now - DAY, [['started', 0], ['merged', 2]]))!;
+    expect(f.projects).toEqual([expect.objectContaining({ name: 'Removed or unknown project', shipped: 1 })]);
+    expect(f.projects[0]!.projectId).toBeUndefined();
+  });
+
+  it('weeks start on Monday (the first one on the range’s first day) and carry each week’s merges and yield', () => {
+    // Day 100 (1970-04-11) is a Saturday; 30 days back starts on day 71 (a Friday).
+    const f = flow(
+      [
+        ...trail('a1', 'p1', 95 * DAY, [['started', 0], ['submitted', 1], ['gate_verified', 1, 0], ['merged', 4]]), // Mon 6 Apr
+        ...trail('a2', 'p1', 96 * DAY, [['started', 0], ['submitted', 1], ['gate_failed', 2, 3]]),
+        ...trail('a3', 'p1', 80 * DAY, [['started', 0], ['merged', 10]]),
+      ],
+      '30d',
+    )!;
+    expect(f.weeks[0]!.start).toBe('1970-03-13');
+    expect(f.weeks.slice(1).every((w) => new Date(`${w.start}T00:00:00Z`).getUTCDay() === 1)).toBe(true);
+    expect(f.weeks.at(-1)).toMatchObject({ start: '1970-04-06', merged: 1, leadMs: 4 * H, gated: 2, firstPass: 1 });
+    const mid = f.weeks.find((w) => w.start === '1970-03-16')!;
+    expect(mid).toMatchObject({ merged: 1, leadMs: 10 * H, gated: 0 });
+    expect(f.weeks.filter((w) => w.leadMs === undefined).every((w) => w.merged === 0)).toBe(true);
+    expect(f.weeks.reduce((n, w) => n + w.merged, 0)).toBe(f.shipped);
+  });
+
+  it('trails group per agent, whatever the input order', () => {
+    const t = trails([
+      { agentId: 'a', projectId: 'p1', kind: 'merged', at: 5 },
+      { agentId: 'b', projectId: 'p1', kind: 'started', at: 1 },
+      { agentId: 'a', projectId: 'p1', kind: 'started', at: 1 },
+    ]);
+    expect(t.map((x) => [x.agentId, x.startedAt, x.mergedAt])).toEqual([
+      ['a', 1, 5],
+      ['b', 1, undefined],
+    ]);
+    expect(flowNumbers(t, 0, 10).leadMs?.median).toBe(4);
+  });
+});
+
+describe('usage.stats and usage.boardFlow read flow_events', () => {
+  const spec = (projectId: string) => ({ projectId, title: 'Fix it', goal: 'Make it green', strategy: { kind: 'single' as const, lead: { model: 'opus' } } });
+
+  it('adds a flow part only when the range has flow, and the board line counts the board’s merges', () => {
+    const at = new Date(2026, 10, 27, 15).getTime();
+    const s = openStore(':memory:');
+    const p = s.projects.open('/code/a', { name: 'alpha' });
+    expect(usageStats(s, '7d', at).flow).toBeUndefined();
+    s.agents.insert({ id: 'a1', projectId: p.id, spec: spec(p.id), status: 'ready-for-review' });
+    const add = (kind: FlowEvent['kind'], hAgo: number, extra: Partial<FlowEvent> = {}) => s.flow.add({ agentId: 'a1', projectId: p.id, kind, at: at - hAgo * H, ...extra });
+    add('card_approved', 30, { boardId: 'b1', cardId: 'c1' });
+    add('started', 26);
+    add('card_started', 26, { boardId: 'b1', cardId: 'c1' });
+    add('submitted', 25);
+    add('merged', 20, { value: 1234 });
+    const st = usageStats(s, '7d', at);
+    expect(st.flow).toMatchObject({ shipped: 1, leadMs: { median: 10 * H, fromApproval: 1 }, tokensPerMerge: { median: 1234, n: 1 } });
+    expect(st.flow!.projects).toEqual([expect.objectContaining({ projectId: p.id, name: 'alpha' })]);
+    expect(boardFlow(s, 'b1', at)).toEqual({ shipped: 1, medianLeadMs: 10 * H, fromApproval: true });
+    expect(boardFlow(s, 'other', at)).toEqual({ shipped: 0, fromApproval: false });
+    // A merge 40 days ago is outside the board's 30 days.
+    expect(boardFlow(s, 'b1', at + 40 * DAY)).toEqual({ shipped: 0, fromApproval: false });
+  });
+});
