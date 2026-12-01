@@ -182,7 +182,7 @@ describe('merge conflicts go back to the agent (main services, fake-claude)', ()
     // Worktree folder deleted behind oIDE's back: the prediction still runs, the action is blocked.
     await h.call('agents.stop', { agentId: a.id });
     await until(h, a.id, 'stopped');
-    // The paths-that-need-a-person check runs git in the worktree after submit_for_review (ADR 0033).
+    // The paths-that-need-a-person check runs git in the worktree after submit_for_review (ADR 0035).
     await h.services.humanPaths.idle();
     // Windows: a process that just exited in the folder (the agent, a git status) may hold it for a moment.
     await waitFor(

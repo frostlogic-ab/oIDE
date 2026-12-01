@@ -2,7 +2,7 @@ import { countBucket, humanPathRules, matchChangedPaths, needsPersonFrom, UNREAD
 import { humanPathChanges, samePath } from '@oide/git';
 
 /**
- * Paths that always need a person (ADR 0033). At each submit_for_review of an agent that works in a
+ * Paths that always need a person (ADR 0035). At each submit_for_review of an agent that works in a
  * worktree, main checks its diff against the built-ins, the global list (Settings) and the project's
  * list (`.oide/config.json` read from the project's MAIN checkout, never from the agent's worktree)
  * and sets `AgentSummary.needsPerson`. Anything that goes wrong sets it too: a failure must end
@@ -30,7 +30,8 @@ export class HumanPathsService {
   /** Feed every published summary; checks once per new submission. */
   observe(s: AgentSummary): void {
     const at = s.review?.submittedAt;
-    if (at === undefined || !s.worktreePath || !s.baseRef) return;
+    // A reviewer agent (ADR 0034) reads the builder's branch; the builder carries the flag, not it.
+    if (at === undefined || !s.worktreePath || !s.baseRef || s.reviewOf) return;
     if (this.checked.get(s.id) === at || s.needsPerson?.submittedAt === at) return;
     const run = this.check(s, at).finally(() => this.running.delete(run));
     this.running.add(run);

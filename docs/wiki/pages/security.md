@@ -271,7 +271,7 @@ in the app's document and never reach IPC directly.
 
 ## Paths that always need a person
 
-[ADR 0033](../../adr/0033-paths-that-always-need-a-person.md), [human-paths](human-paths.md). Work whose
+[ADR 0035](../../adr/0035-paths-that-always-need-a-person.md), [human-paths](human-paths.md). Work whose
 diff touches `.oide/**`, `.claude/**`, `.mcp.json`, `.agents/**`, `.github/workflows/**`, a global or
 project pattern, or the `scripts` of a `package.json` sets `AgentSummary.needsPerson`: never Verified,
 never opened or merged on its own.
@@ -321,12 +321,44 @@ never opened or merged on its own.
   through `artifacts_list`/`artifacts_read` until the project is trusted. An agent reaches only its
   own project's artifacts and project-less ones.
 - Setup never runs in the user's own checkout (project-folder agents).
+- Untrusted projects have no measured checks (see [Measured checks](#measured-checks)).
 
 - Untrusted projects, Antigravity ([ADR 0030](../../adr/0030-agent-cli-providers-and-antigravity-over-acp.md)): `agy acp`
   loads a workspace's `.agents/hooks.json` and `.agents/mcp_config.json` by itself and has no flag to skip them,
   so an Antigravity agent does not start in an untrusted project whose worktree has either file, or (to be safe,
   not seen being read) `.agents/settings.json`, `.gemini/settings.json` or `.gemini/antigravity-cli/settings.json`; the
   error says to trust the project or remove the file. The project's allow rules are not applied to it either.
+
+## Measured checks
+
+oIDE runs the commands in a project's `.oide/checks.json` in an agent's worktree ([verification](verification.md),
+[ADR 0033](../../adr/0033-measured-checks-from-the-projects-checkout-accepted-by-a-person.md)). They run with the user's full rights, like a terminal, so:
+
+- Trusted projects only. An untrusted project has no checks and `checks.run` refuses.
+- The commands are read from the project's **main checkout** (`SettingsService.forProject`), never
+  from the copy in the agent's worktree, which the agent can edit. A project-folder agent or an
+  artifact agent never runs checks.
+- A person accepts the list on this machine. The sha256 of the accepted list (canonical JSON of `id`,
+  `name`, `command`, `timeoutSec`, in order) is stored per project in the local database
+  (`ui_state` key `checks:accepted:<projectId>`). Checks run only while the current hash equals it; a
+  new or changed file (a pull, a merged PR) shows the commands and waits for Accept. Saving from
+  Settings writes the file and accepts it (trusted projects only). Accepting, and saving a list
+  that differs from the accepted one, ends in a native confirmation in main that lists the
+  commands (`handlers/checks.ts`, `safeDialogText`), so a compromised renderer cannot accept
+  commands on its own.
+- All `checks.*` IPC is Zod-validated; agent and project ids resolve through the store, and no path
+  comes from the renderer. Commands are one line, at most 2000 characters, at most 20 checks, a
+  timeout of at most 3600 s; a timed-out or cancelled check has its whole process tree killed
+  (`taskkill /T /F` on Windows). A run is cancelled when the agent works again, is stopped, archived or
+  removed, and on quit.
+- Check output is untrusted text: stored as a file under `<userData>/check-output/<agentId>/`, rendered
+  as plain text only, deleted with the agent, never logged or sent in telemetry.
+- Same exposure as `.oide/setup`: setup runs from the main checkout of a trusted project with no
+  per-machine acceptance. Measured checks do not change that; they add the acceptance for themselves
+  only.
+- What a check command calls (a `package.json` script, a `Makefile`) comes from the worktree, so an
+  agent's own changes can run when the checks do. That is what a check measures, and the diff is what
+  the person reviews; the command line itself cannot be changed by the agent.
 
 ## Antigravity agents
 
@@ -347,6 +379,32 @@ never opened or merged on its own.
   servers named `oide_*` are not passed to agy (their tools would look like oIDE's own, which are auto-allowed).
 - Sign-in is a terminal running the user's `agy`; oIDE never calls ACP `authenticate`, never reads the keyring
   or `~/.gemini`; `test/no-credentials.test.ts` also fails on Gemini/Antigravity credential paths.
+
+## Reviewer agents
+
+[ADR 0034](../../adr/0034-reviewer-agents.md), [verification](verification.md). A reviewer reads
+untrusted text (the diff, the card, the builder's summary, repo files) with the user's own CLI, so it is
+read-only in layers, each assuming the one before failed:
+
+- `--tools Read,Grep,Glob,ToolSearch`; the allow list is those and `mcp__oide__review_diff` /
+  `mcp__oide__submit_verdict` only (no project `.oide/permissions.json` rule, no Settings "always
+  allowed" rule, no extension tool); `Edit`, `Write`, `MultiEdit`, `NotebookEdit`, `Bash`, `PowerShell`,
+  `WebFetch`, `WebSearch`, `Agent` and `Task` are disallowed.
+- Manual mode only (a mode change is refused, Bypass never): whatever still asks is denied by the
+  supervisor at once (`REVIEWER_DENY`), with no prompt to a person.
+- A throwaway worktree of the builder's branch, deleted when the review ends; never the project folder.
+  No setup script runs.
+- `--setting-sources user --strict-mcp-config` always: the repo's `.claude` settings (hooks, allow rules)
+  and `.mcp.json` are not loaded; the only MCP server is oIDE's, with no extension or custom server and no
+  `agents_start`.
+- Only main can make one: `agents.spawn` and `agents_start` refuse `reviewOf`; untrusted projects never get
+  a reviewer. oIDE's MCP server lists a reviewer only its three tools, refuses the rest on the call, and
+  refuses `review_diff` / `submit_verdict` to ordinary agents; main checks every reviewer tool call against
+  `reviewOf` (only the reviewer started for that builder, while its review runs). One verdict is accepted.
+- Text from the diff, card and builder is wrapped in labelled `<data>` blocks and the contract says to
+  ignore instructions in it. This lowers, but does not remove, the chance that a prompt injection makes a
+  review dishonest; a verdict is an opinion, never an approval: it merges, pushes and answers nothing
+  by itself.
 
 ## Bypass mode
 

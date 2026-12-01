@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { DiffStat, Id } from './agent.js';
+import { DiffStat, FindingSeverity, Id } from './agent.js';
 
 export const Project = z.object({
   id: Id,
@@ -158,6 +158,10 @@ export const ReviewComment = z.object({
   body: z.string().min(1),
   sent: z.boolean().default(false),
   createdAt: z.number(),
+  /** Who wrote it: the user in Review, or a reviewer agent's finding (ADR 0034). */
+  author: z.enum(['user', 'reviewer']).default('user'),
+  /** A reviewer finding's severity. */
+  severity: FindingSeverity.optional(),
 });
 export type ReviewComment = z.infer<typeof ReviewComment>;
 

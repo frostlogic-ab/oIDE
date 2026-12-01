@@ -231,6 +231,13 @@ export const Settings = z.object({
         ci: z.boolean().default(true),
       })
       .default({ conflicts: true, ci: true }),
+    /**
+     * The verification gate. `checks`: run the project's `.oide/checks.json` in the agent's worktree
+     * when it submits for review (trusted projects, accepted list only; ADR 0033). `reviewerModel`:
+     * the model a Claude Code reviewer agent uses (ADR 0034); unset or empty = the lead model of the
+     * project's default preset.
+     */
+    verification: z.object({ checks: z.boolean().default(true), reviewerModel: z.string().max(200).optional() }).default({ checks: true }),
   }),
   techniques: z.array(Technique).default([]),
   /** Settings › Claude Code › Accounts: extra Claude Code sign-ins, each its own CLAUDE_CONFIG_DIR (ADR 0021). */
@@ -257,7 +264,7 @@ export const Settings = z.object({
       .default({ editFiles: 'allow', shell: 'ask', network: 'ask' }),
     /**
      * Settings › Permissions › Paths that always need a person: gitignore-style patterns for every
-     * project, on top of the built-ins (`BUILTIN_HUMAN_PATHS`, never stored) (ADR 0033).
+     * project, on top of the built-ins (`BUILTIN_HUMAN_PATHS`, never stored) (ADR 0035).
      */
     humanPaths: z.array(HumanPathPattern).max(HUMAN_PATHS_LIMITS.patterns).default([]),
   }),
@@ -354,7 +361,7 @@ export const ProjectConfig = z.object({
   presetId: Id.optional(),
   setup: z.string().optional(),
   /**
-   * Paths that always need a person in this project (gitignore-style, ADR 0033). Read from the main
+   * Paths that always need a person in this project (gitignore-style, ADR 0035). Read from the main
    * checkout only; it can only add to the built-ins and the global list. Lenient: entries that are not
    * strings are dropped rather than failing the whole file (that would drop the other entries too).
    */
@@ -387,6 +394,35 @@ export const ProjectExtensions = z.object({
   enabled: z.record(z.string(), z.string()).default({}),
 });
 export type ProjectExtensions = z.infer<typeof ProjectExtensions>;
+
+/** Limits of `.oide/checks.json` (measured checks, ADR 0033). */
+export const PROJECT_CHECK_LIMITS = { maxChecks: 20, maxCommand: 2000, maxName: 100, defaultTimeoutSec: 900, maxTimeoutSec: 3600 } as const;
+
+/** One check command a project declares: run by oIDE in an agent's worktree (wiki verification.md). */
+export const ProjectCheck = z.object({
+  /** A plain word: letters, digits, `-` and `_` (also the output file name). */
+  id: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$/, 'a plain word: letters, digits, - and _'),
+  name: z.string().trim().min(1).max(PROJECT_CHECK_LIMITS.maxName),
+  /** A shell line, run like `.oide/setup` (`cmd.exe /d /s /c` on Windows, `/bin/sh -c` elsewhere). */
+  command: z.string().min(1).max(PROJECT_CHECK_LIMITS.maxCommand).refine((c) => c.trim().length > 0 && !/[\r\n\0]/.test(c), 'one line, not empty'),
+  timeoutSec: z.number().int().min(1).max(PROJECT_CHECK_LIMITS.maxTimeoutSec).default(PROJECT_CHECK_LIMITS.defaultTimeoutSec),
+});
+export type ProjectCheck = z.infer<typeof ProjectCheck>;
+
+/**
+ * `<repo>/.oide/checks.json`. Its own file, not a field of `config.json`: an older build strips
+ * fields it does not know when it rewrites a file. Read only from the project's main checkout, and
+ * run only while a person accepted this exact list on this machine.
+ */
+export const ProjectChecks = z.object({
+  version: z.literal(1).default(1),
+  checks: z
+    .array(ProjectCheck)
+    .max(PROJECT_CHECK_LIMITS.maxChecks)
+    .default([])
+    .refine((list) => new Set(list.map((c) => c.id)).size === list.length, 'check ids must be unique'),
+});
+export type ProjectChecks = z.infer<typeof ProjectChecks>;
 
 /** A model an agent CLI offers (Antigravity: one line of `agy models`, slug and label). */
 export const CliModel = z.object({ id: z.string().min(1).max(200), label: z.string().max(200) });

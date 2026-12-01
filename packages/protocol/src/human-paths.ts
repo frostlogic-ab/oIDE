@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 /**
- * Paths that always need a person (ADR 0033).
+ * Paths that always need a person (ADR 0035).
  *
  * Some changes must never land without a person reading them, whatever the measured checks and a
  * reviewer agent say: the files that define the checks and the agents' own rules, and whatever the

@@ -87,6 +87,36 @@ describe('Supervisor with fake-claude and the oIDE MCP server', () => {
     expect(await h.sup.answerPermission(a!.id, { requestId, behavior: 'allow', always: false })).toBe(false);
   });
 
+  it('a reviewer never waits for a person: its permission requests are denied at once (ADR 0034)', async () => {
+    const h = await harness({ extraFlags: '--fake-scenario reviewer-fail' });
+    const [r] = await h.sup.spawn(spec({ reviewOf: 'agt-builder', title: 'Review: Fix tests' }));
+    expect(r!.reviewOf).toBe('agt-builder');
+    const done = await status(h, r!.id, 'has-question');
+    // Write and Bash are refused by the CLI's deny rules; an oIDE tool it may not use reaches the prompt and is denied at once.
+    expect(done.lastMessage).toMatch(/write: refused \| bash: refused \| artifacts_write: refused \(You are a read-only reviewer/);
+    expect(h.events.some((e) => e.agentId === r!.id && e.type === 'permission-request')).toBe(false);
+    expect(h.events.some((e) => e.agentId === r!.id && e.type === 'stderr' && e.text.includes('Refused mcp__oide__artifacts_write: a reviewer is read-only'))).toBe(true);
+    expect(h.mcp.pendingRequests(r!.id)).toEqual([]);
+    // Its mode stays manual.
+    await expect(h.sup.setMode(r!.id, 'auto')).rejects.toThrow(/manual permission mode only/);
+  });
+
+  it('records a review verdict on the builder and publishes only on a change', async () => {
+    const h = await harness({ extraFlags: '' });
+    const [a] = await h.sup.spawn(spec());
+    await status(h, a!.id, 'has-question');
+    const verdict = { result: 'fail' as const, summary: 'Breaks login.', findings: 1, severities: { blocker: 1, major: 0, minor: 0 }, reviewerId: 'agt-r', provider: 'claude' as const, fingerprint: 'abc', trigger: 'manual' as const, at: 1 };
+    let published = 0;
+    h.sup.on('summary', (s) => void (s.id === a!.id && published++));
+    h.sup.setReviewVerdict(a!.id, verdict);
+    h.sup.setReviewVerdict(a!.id, { ...verdict });
+    expect(published).toBe(1);
+    expect(h.get(a!.id).reviewVerdict).toEqual(verdict);
+    expect(h.saved.get(a!.id)?.reviewVerdict?.result).toBe('fail');
+    h.sup.setReviewVerdict(a!.id, undefined);
+    expect(h.get(a!.id).reviewVerdict).toBeUndefined();
+  });
+
   it('queues beyond Max running and does the full permission round trip (allow + Always, deny)', async () => {
     const h = await harness({ extraFlags: '--fake-scenario permission', maxRunning: 1 });
     const [a, b] = await h.sup.spawn(spec({ attempts: 2 }));

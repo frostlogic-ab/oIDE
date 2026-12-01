@@ -8,7 +8,7 @@ import { Rd, Sec, inpInvalid, inpSm, savePatch } from './ui';
 type ProjectLists = { project: string[]; trusted: boolean; error?: string };
 
 /**
- * Settings › Permissions › Paths that always need a person (ADR 0033): the built-ins (read-only), the
+ * Settings › Permissions › Paths that always need a person (ADR 0035): the built-ins (read-only), the
  * global list (Settings), and the selected project's list (its `.oide/config.json`, trusted projects only).
  */
 export function HumanPathsBlock({ settings, project }: { settings: Settings; project: Project | undefined }) {

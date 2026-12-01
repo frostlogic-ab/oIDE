@@ -176,6 +176,9 @@ function specFromSaved(spec: AgentSpec, s: AgentSummary): AgentSpec {
   return parsed;
 }
 
+/** Why a reviewer's tool call was refused (it never reaches a person). */
+export const REVIEWER_DENY = 'You are a read-only reviewer: oIDE refuses this tool without asking anyone. Review with Read, Grep, Glob and mcp__oide__review_diff, then call mcp__oide__submit_verdict.';
+
 /** Writes that only touch an artifact agent's own artifact, from the artifact tools (and the board tool, ADR 0022). */
 const ARTIFACT_WRITE_TOOLS: ReadonlySet<string> = new Set(['mcp__oide__artifacts_write', 'mcp__oide__board_update', 'mcp_oide_artifacts_write', 'mcp_oide_board_update']);
 /** Modes in which an artifact agent's writes to its own artifact go without a prompt (they are its edits). */
@@ -324,6 +327,7 @@ export class Supervisor {
         ...(attemptGroup ? { attemptGroup } : {}),
         ...(s.artifactId ? { artifactId: s.artifactId } : {}),
         ...(s.startedBy ? { startedBy: s.startedBy } : {}),
+        ...(s.reviewOf ? { reviewOf: s.reviewOf } : {}),
         ...(s.strategy.lead.effort ? { effort: s.strategy.lead.effort } : {}),
       });
       const rec = this.newRecord(s, summary, 0, false);
@@ -499,8 +503,10 @@ export class Supervisor {
       if (this.launchAbandoned(rec, token)) return;
       // Every launch: the broker writes fresh one-time launch nonces and returns the env the
       // agent needs for its mcp.json placeholders (no secret is written to the file).
-      const extra = (await this.deps.settings.extraMcpServers?.(rec.spec, rec.id)) ?? {};
-      const secretEnv = (await this.deps.settings.extraEnv?.(rec.spec, rec.id)) ?? {};
+      // A reviewer (ADR 0034) gets oIDE's MCP server only: no extension or custom server, no extension tools.
+      const reviewer = rec.spec.reviewOf !== undefined;
+      const extra = reviewer ? {} : ((await this.deps.settings.extraMcpServers?.(rec.spec, rec.id)) ?? {});
+      const secretEnv = reviewer ? {} : ((await this.deps.settings.extraEnv?.(rec.spec, rec.id)) ?? {});
       const reg = await this.deps.broker.registerAgent(
         rec.id,
         {
@@ -550,7 +556,7 @@ export class Supervisor {
         techniques: (await this.deps.settings.techniques?.(rec.spec.projectId)) ?? settings.techniques,
         ...(project?.rules ? { projectRules: project.rules } : {}),
         trusted: project?.trusted ?? false,
-        extensionTools: (await this.deps.settings.extensionTools?.(rec.spec, rec.id)) ?? [],
+        extensionTools: reviewer ? [] : ((await this.deps.settings.extensionTools?.(rec.spec, rec.id)) ?? []),
         extraEnv: agentEnv,
         mcpConfigPath: rec.mcpConfigPath,
         ...(customModel ? { customModel } : {}),
@@ -558,7 +564,7 @@ export class Supervisor {
         ...(claudeConfigDir ? { claudeConfigDir } : {}),
         ...(this.deps.baseEnv ? { baseEnv: this.deps.baseEnv } : {}),
         ...(this.deps.settings.resolveArtifact ? { resolveArtifact: this.deps.settings.resolveArtifact } : {}),
-        ...(this.deps.settings.startAgents ? { startAgents: this.deps.settings.startAgents(rec.spec, rec.id) } : {}),
+        ...(reviewer ? { startAgents: false } : this.deps.settings.startAgents ? { startAgents: this.deps.settings.startAgents(rec.spec, rec.id) } : {}),
         ...(firstAttachments ? { firstAttachments } : {}),
       };
       const plan = antigravity ? buildAntigravityLaunch(rec.spec, { ...launchCtx, acpServers: reg.acpServers ?? [] }) : buildLaunch(rec.spec, launchCtx);
@@ -741,6 +747,13 @@ export class Supervisor {
     const request: PermissionRequest = { ...req, agentId: rec.id, ...(subagentId ? { subagentId } : {}) };
     // No rule to offer when "Always" could not cover this request: the tile then offers no "Always".
     if (request.suggestedRule && !this.canAlwaysAllow(rec, request)) delete request.suggestedRule;
+    // A reviewer (ADR 0034) is read-only and never waits for a person: whatever reaches a prompt is
+    // refused at once (its launch pre-allows only the read tools and its two oIDE tools).
+    if (rec.spec.reviewOf !== undefined) {
+      this.deps.broker.answer(req.requestId, { requestId: req.requestId, behavior: 'deny', message: REVIEWER_DENY });
+      this.emitDraft(rec, { type: 'stderr', text: `[oide] Refused ${request.toolName}: a reviewer is read-only.` });
+      return;
+    }
     if (subagentId && rec.reducer.tracker.isStopRequested(subagentId)) {
       this.deps.broker.answer(req.requestId, { requestId: req.requestId, behavior: 'deny', message: 'Stopped by the user. Do not continue; report back to the lead agent now.' });
       return;
@@ -974,6 +987,7 @@ export class Supervisor {
 
   private async applyMode(rec: AgentRecord, mode: PermissionMode): Promise<void> {
     const settings = await this.deps.settings.get();
+    if (rec.spec.reviewOf !== undefined && mode !== 'default') throw new LaunchError('A reviewer agent runs in the manual permission mode only.');
     if (mode === 'bypassPermissions' && (!bypassSetting(settings, rec.spec) || rec.spec.workIn === 'project-folder')) {
       throw new LaunchError('Bypass mode is not allowed for this agent');
     }
@@ -1140,7 +1154,7 @@ export class Supervisor {
     this.publishSummary(rec);
   }
 
-  /** Paths that always need a person (ADR 0033): main sets it for each submit_for_review. */
+  /** Paths that always need a person (ADR 0035): main sets it for each submit_for_review. */
   setNeedsPerson(agentId: string, info: AgentSummary['needsPerson']): void {
     const rec = this.agents.get(agentId);
     if (!rec) return;
@@ -1158,6 +1172,31 @@ export class Supervisor {
     if (!fix && !rec.reducer.summary.prFix) return;
     if (fix) rec.reducer.summary.prFix = fix;
     else delete rec.reducer.summary.prFix;
+    this.publishSummary(rec);
+  }
+
+  /** "Checks oIDE ran" (main's ChecksService sets it while it runs the project's checks, ADR 0033). */
+  setChecksRun(agentId: string, run: AgentSummary['checksRun']): void {
+    const rec = this.agents.get(agentId);
+    if (!rec) return;
+    if (!run && !rec.reducer.summary.checksRun) return;
+    if (run) rec.reducer.summary.checksRun = run;
+    else delete rec.reducer.summary.checksRun;
+    this.publishSummary(rec);
+  }
+
+  /**
+   * The latest independent review of this agent's work (ADR 0034): set by main's reviewer service,
+   * like setPrFix. Publishes only on a change.
+   */
+  setReviewVerdict(agentId: string, verdict: AgentSummary['reviewVerdict']): void {
+    const rec = this.agents.get(agentId);
+    if (!rec) return;
+    const cur = rec.reducer.summary.reviewVerdict;
+    if (!verdict && !cur) return;
+    if (verdict && cur && JSON.stringify(verdict) === JSON.stringify(cur)) return;
+    if (verdict) rec.reducer.summary.reviewVerdict = verdict;
+    else delete rec.reducer.summary.reviewVerdict;
     this.publishSummary(rec);
   }
 

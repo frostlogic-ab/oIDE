@@ -1,0 +1,62 @@
+import type { ProjectCheck } from '@oide/protocol';
+import type { MainContext } from '../context.js';
+import { IpcError, type IpcRouter } from '../ipc/router.js';
+import { confirmNative, safeDialogText } from '../security/confirm.js';
+import { checksHash } from '../services/checks.js';
+import type { Services } from '../services/index.js';
+
+const OK = { ok: true as const };
+
+/** The commands as a confirmation shows them: one per line, escaped, long ones shortened. */
+function commandList(checks: readonly ProjectCheck[]): string {
+  return checks.map((c) => `• ${safeDialogText(c.name, { max: 60 })}: ${safeDialogText(c.command, { max: 300 })} (${c.timeoutSec} s)`).join('\n');
+}
+
+/**
+ * A person accepts check commands in a native dialog in main, never only through the renderer:
+ * they run unattended, with the user's rights, whenever an agent submits (ADR 0033).
+ */
+async function confirmChecks(ctx: MainContext, projectName: string, checks: readonly ProjectCheck[]): Promise<void> {
+  const ok = await confirmNative(ctx, {
+    title: 'Run these checks on agents’ work?',
+    message: `oIDE will run these commands in the worktrees of ${safeDialogText(projectName, { max: 80 })}'s agents, on its own, with your rights.`,
+    detail: `${commandList(checks)}\n\nOnly accept commands you would run yourself.`,
+    confirmLabel: 'Accept checks',
+    danger: true,
+  });
+  if (!ok) throw new IpcError('The checks were not accepted.', 'forbidden');
+}
+
+/** checks.* (measured checks, wiki verification.md). */
+export function registerChecksHandlers(router: IpcRouter, s: Services, ctx: MainContext): void {
+  const c = s.checks;
+  router.register('checks.forProject', ({ projectId }) => c.forProject(projectId));
+  router.register('checks.accept', async ({ projectId, hash }) => {
+    const p = s.projects.require(projectId);
+    const cur = await c.forProject(projectId);
+    if (!cur.trusted) throw new IpcError('Checks run only in trusted projects. Trust the project first.', 'forbidden');
+    if (cur.hash !== hash) throw new IpcError("The project's checks changed again. Look at them once more before you accept.", 'conflict');
+    if (!cur.checks.length) return OK;
+    await confirmChecks(ctx, p.name, cur.checks);
+    await c.accept(projectId, hash);
+    return OK;
+  });
+  router.register('checks.save', async ({ projectId, checks }) => {
+    const p = s.projects.require(projectId);
+    if (!p.trusted) throw new IpcError('Checks run only in trusted projects. Trust the project first.', 'forbidden');
+    // Unchanged from what is accepted (or emptied): nothing new will run, so no question.
+    if (checks.length && checksHash(checks) !== c.acceptedHash(projectId)) await confirmChecks(ctx, p.name, checks);
+    return c.save(projectId, checks);
+  });
+  router.register('checks.run', async ({ agentId }) => {
+    await c.run(agentId, 'manual');
+    return OK;
+  });
+  router.register('checks.cancel', ({ agentId }) => {
+    s.agents.require(agentId);
+    c.cancel(agentId);
+    return OK;
+  });
+  router.register('checks.output', ({ agentId, checkId }) => c.output(agentId, checkId));
+  router.register('checks.changed', async ({ agentId }) => ({ changed: await c.changed(agentId) }));
+}

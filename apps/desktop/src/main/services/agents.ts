@@ -15,6 +15,7 @@ import type { Redactor } from '../reliability/redact.js';
 import { BufferedWriter, StorageErrorReporter } from '../reliability/storage-errors.js';
 import { copyAttachments, validateAttachments } from './attachments.js';
 import type { AccountsService } from './accounts.js';
+import type { ChecksService } from './checks.js';
 import type { AgyCliService, CliService } from './cli.js';
 import type { ExtensionsService } from './extensions.js';
 import type { GitService } from './git.js';
@@ -148,6 +149,8 @@ export class AgentsService {
   private readonly leftoverChecks = new Set<string>();
   extensions: ExtensionsService | undefined;
   git: GitService | undefined;
+  /** Measured checks (set by core after construction): runs on submit, cancels when the agent works. */
+  checks: ChecksService | undefined;
   /** Set by core once AgentStarterService exists: may this agent start agents (ADR 0027)? */
   canStartAgents: ((agentId: string) => boolean) | undefined;
   /** Let go of a worktree folder before it is deleted (language servers running in it). */
@@ -180,6 +183,7 @@ export class AgentsService {
     });
     this.supervisor.on('summary', (s) => this.onSummary(s));
     this.supervisor.on('removed', (id) => {
+      void this.checks?.forget(id);
       this.lastStatus.delete(id);
       this.editing.clear(id);
       this.extensions?.revokeAgent(id);
@@ -187,6 +191,7 @@ export class AgentsService {
       this.updateAttention();
     });
     this.supervisor.on('archived', (s) => {
+      this.checks?.noteArchived(s.id);
       this.lastStatus.delete(s.id);
       this.editing.clear(s.id);
       this.extensions?.revokeAgent(s.id);
@@ -240,7 +245,8 @@ export class AgentsService {
       runSetup: async ({ path, spec, onStart, onOutput }) => {
         const p = o.projects.get(spec.projectId);
         // Workspace trust: an untrusted repo's .oide/setup never runs. Nor in the user's own checkout.
-        if (!p?.trusted || spec.workIn === 'project-folder' || spec.workIn === 'artifact-folder' || samePath(path, p.path)) return { ok: true };
+        // Nor for a reviewer (ADR 0034): it only reads its throwaway copy of the builder's branch.
+        if (!p?.trusted || spec.workIn === 'project-folder' || spec.workIn === 'artifact-folder' || spec.reviewOf !== undefined || samePath(path, p.path)) return { ok: true };
         const eff = await o.settings.forProject(p.path, { trusted: true });
         if (!eff.setup) return { ok: true };
         onStart?.();
@@ -422,6 +428,8 @@ export class AgentsService {
         // A PR fix oIDE sent (conflicts, failing CI) is pushed to the PR once the agent stops working.
         this.git?.notePrFixSubmitted(e.agentId);
         this.git?.scheduleDiff(e.agentId);
+        // Settings › Agents › Run the project's checks when an agent submits: once the turn ends.
+        this.checks?.noteSubmitted(e.agentId);
         break;
       case 'tool-result':
         this.git?.scheduleDiff(e.agentId);
@@ -430,6 +438,8 @@ export class AgentsService {
         // A turn that went through: the Antigravity quota is back.
         if (agy && !e.isError) o.agy?.noteRateLimit(undefined);
         this.git?.scheduleDiff(e.agentId);
+        // A submit during this turn: its checks run now that the turn has ended.
+        this.checks?.noteTurnEnded(e.agentId);
         break;
       case 'title-changed': {
         // The supervisor updated the spec (new title, no autoTitle) before emitting: store it so a
@@ -551,6 +561,8 @@ export class AgentsService {
     }
     // PR auto-fix: push a submitted fix once the agent stops, or drop one it ended without submitting.
     if (s.prFix) this.git?.noteSummary(s);
+    // Measured checks: cancel a run when the agent works again or is stopped; start a run on submit.
+    this.checks?.noteSummary(s);
     const prev = this.lastStatus.get(s.id);
     if (prev === s.status) {
       // The paths check lands after the status change: a review that needs a person joins the badge then.
@@ -570,12 +582,14 @@ export class AgentsService {
     if (s.status === 'done' && prev !== undefined) setTimeout(() => void this.archiveAgent(s.id, { reason: 'completed' }).catch((err) => o.ctx.log.warn('auto-archive failed', s.id, err)), 0);
     this.updateAttention(prev === undefined ? undefined : s.status);
     if (prev === undefined && s.status !== 'needs-permission' && s.status !== 'error') return;
+    // A reviewer's turn ending is the review's business (ADR 0034): only its errors notify.
+    if (this.supervisor.spec(s.id)?.reviewOf !== undefined && s.status !== 'error') return;
     this.notifyFor(s);
   }
 
   /**
    * Statuses that wait on the user's answer: counted on the app icon badge, with reviews that touch
-   * paths that always need a person (ADR 0033). Narrower than the Wall's `NEEDS_YOU` chip (which adds
+   * paths that always need a person (ADR 0035). Narrower than the Wall's `NEEDS_YOU` chip (which adds
    * error and rate-limited): the badge is for agents you can unblock now.
    */
   private static readonly WAITS_ON_USER: ReadonlySet<AgentStatus> = new Set(['needs-permission', 'has-question']);
@@ -655,10 +669,29 @@ export class AgentsService {
   /**
    * Spawn. `artifactAgent` is set only by `artifacts.startAgent` (main): an artifact agent cannot be
    * spawned from the renderer's Spawn, so its narrower contract and folder are always main's choice.
-   * `byAgent` only by AgentStarterService (`mcp__oide__agents_start`).
+   * `byAgent` only by AgentStarterService (`mcp__oide__agents_start`). `reviewer` only by
+   * ReviewerService (ADR 0034): a reviewer is never spawned from the renderer.
    */
-  async spawn(input: AgentSpecInput, opts: { artifactAgent?: boolean; byAgent?: boolean } = {}): Promise<AgentSummary[]> {
+  async spawn(input: AgentSpecInput, opts: { artifactAgent?: boolean; byAgent?: boolean; reviewer?: boolean } = {}): Promise<AgentSummary[]> {
     const p = this.o.projects.require(input.projectId);
+    // `reviewOf` is set only by main's reviewer service, never from Spawn or by an agent.
+    if (input.reviewOf !== undefined && !opts.reviewer) throw new IpcError('Only oIDE starts reviewer agents (Review › Request a review).', 'forbidden');
+    if (
+      opts.reviewer &&
+      (input.reviewOf === undefined ||
+        !p.trusted ||
+        input.workIn !== 'worktree-from-main' ||
+        !input.baseRef ||
+        input.mode !== 'default' ||
+        (input.attempts ?? 1) > 1 ||
+        input.artifactId !== undefined ||
+        input.startedBy !== undefined ||
+        (input.provider ?? 'claude') !== 'claude' ||
+        input.techniques?.length ||
+        input.extensions?.length)
+    ) {
+      throw new IpcError("A reviewer works read-only in its own worktree of the builder's branch, in a trusted project, on Claude Code.", 'invalid_input');
+    }
     // `startedBy` is set only by main for `mcp__oide__agents_start` (ADR 0027), never from Spawn.
     if (input.startedBy !== undefined && !opts.byAgent) throw new IpcError('Only oIDE marks an agent as started by another agent.', 'forbidden');
     if (opts.byAgent && (input.startedBy === undefined || input.workIn === 'artifact-folder' || input.workIn === 'project-folder' || input.artifactId !== undefined || input.mode === 'bypassPermissions')) {
@@ -771,6 +804,7 @@ export class AgentsService {
   /** Hard delete, no archive: the agent's project is being removed (its rows go with it). */
   async purge(agentId: string, deleteWorktree: boolean): Promise<void> {
     const a = this.require(agentId);
+    await this.checks?.cancelAndWait(agentId);
     await this.supervisor.remove(agentId, { deleteWorktree });
     if (a.worktreePath && deleteWorktree) this.o.ctx.roots.remove(a.worktreePath);
   }
@@ -787,6 +821,8 @@ export class AgentsService {
   /** Archive for any reason (merge, discard, done, by hand). Worktree removal follows `deleteWorktree`. */
   async archiveAgent(agentId: string, opts: { reason: ArchiveReason; mergeCommit?: string; deleteWorktree?: boolean }): Promise<AgentSummary> {
     const a = this.require(agentId);
+    // End its check commands first: the result is kept with the archive, and the worktree may go.
+    await this.checks?.cancelAndWait(agentId);
     const out = await this.supervisor.archive(agentId, opts);
     if (a.worktreePath && out.archived?.worktreeRemoved) this.o.ctx.roots.remove(a.worktreePath);
     this.o.ctx.reliability?.logs.agent(agentId).info(`archived (${opts.reason})`, { worktreeRemoved: out.archived?.worktreeRemoved ?? false });
@@ -915,6 +951,7 @@ export class AgentsService {
     const live = this.supervisor.get(agentId);
     if (live) {
       if (!live.worktreePath) return false;
+      await this.checks?.cancelAndWait(agentId);
       await this.supervisor.remove(agentId, { deleteWorktree: true });
       this.o.ctx.roots.remove(live.worktreePath);
       return true;
@@ -952,6 +989,7 @@ export class AgentsService {
     this.rows.delete(agentId);
     this.o.store.agents.remove(agentId);
     this.lastStatus.delete(agentId);
+    await this.checks?.forget(agentId);
     this.o.ctx.emit('agents.removed', { agentId });
   }
 
@@ -979,7 +1017,8 @@ export class AgentsService {
         const interruption = !working ? undefined : mcpDown ? ('mcp-down' as const) : marked.has(s.id) ? ('restart' as const) : ('crash' as const);
         return { spec: r.spec, summary: s, lastSeq: this.o.store.events.lastSeq(r.id), ...(interruption ? { interruption } : {}) };
       });
-    const wasActive = entries.filter((e) => e.interruption).map((e) => e.summary.id);
+    // A reviewer is not resumed: its review ended with the last run (ReviewerService.recover archives it).
+    const wasActive = entries.filter((e) => e.interruption && e.spec.reviewOf === undefined).map((e) => e.summary.id);
     for (const e of entries) {
       this.rows.add(e.summary.id);
       // An artifact agent's folder is app data, never a worktree root (as in onSummary).

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import {
   GhCli,
@@ -434,6 +435,37 @@ export class GitService {
       const why = sensitivePathReason(d.path) ?? (d.oldPath ? sensitivePathReason(d.oldPath) : undefined);
       return why ? { ...d, sensitive: why } : d;
     });
+  }
+
+  /**
+   * Request a review (ADR 0034): commit the agent's pending files on its behalf, as Merge and Open PR
+   * do, so its branch holds everything Review shows. Never under a working agent, never in the project folder.
+   */
+  async commitForReview(agentId: string): Promise<boolean> {
+    const a = this.agent(agentId);
+    const p = this.project(a.projectId);
+    if (!a.branch || !a.worktreePath || samePath(a.worktreePath, p.path) || !existsSync(a.worktreePath)) throw new IpcError('This agent has no worktree of its own to review.', 'conflict');
+    const worktree = a.worktreePath;
+    return this.serialPush(a.id, async () => {
+      await this.refuseWhileWorking(a, worktree, 'Request a review');
+      return this.commitPending(a, worktree, 'uncommitted work', 'the review');
+    });
+  }
+
+  /**
+   * The agent's work as it is now (ADR 0034, "Changed since this review"): its branch tip, plus a hash
+   * of any uncommitted change. Undefined without a worktree.
+   */
+  async workFingerprint(agentId: string): Promise<string | undefined> {
+    const a = this.o.agents.get(agentId);
+    if (!a?.worktreePath || !existsSync(a.worktreePath)) return undefined;
+    const git = new Git({ cwd: a.worktreePath });
+    const env = { GIT_OPTIONAL_LOCKS: '0' };
+    const head = (await git.run(['rev-parse', 'HEAD'], { okExitCodes: [0, 128], env })).stdout.trim();
+    const status = await git.out(['status', '--porcelain', '-z', '--untracked-files=all'], { env });
+    if (!status) return head || undefined;
+    const diff = await git.out(['diff', '--no-ext-diff', '--binary', 'HEAD'], { env });
+    return `${head || 'none'}+${createHash('sha256').update(status).update('\0').update(diff).digest('hex').slice(0, 16)}`;
   }
 
   /** Merge the agent's branch into the main checkout (`--no-ff`); cleanup follows Settings. */

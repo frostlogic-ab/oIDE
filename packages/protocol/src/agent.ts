@@ -186,6 +186,12 @@ export const AgentSpec = z.object({
    * main only (refused from Spawn). An agent started by an agent cannot start agents itself.
    */
   startedBy: Id.optional(),
+  /**
+   * A reviewer (ADR 0034): it reviews this builder agent's work, read-only, in a throwaway worktree
+   * from the builder's branch, and ends with `mcp__oide__submit_verdict`. Set by main only
+   * (`ReviewerService`); refused from Spawn.
+   */
+  reviewOf: Id.optional(),
 });
 export type AgentSpec = z.infer<typeof AgentSpec>;
 export type AgentSpecInput = z.input<typeof AgentSpec>;
@@ -384,6 +390,67 @@ export const CheckResult = z.object({
 });
 export type CheckResult = z.infer<typeof CheckResult>;
 
+/** How much a reviewer's finding matters. Any blocker or major finding makes the verdict `fail`. */
+export const FindingSeverity = z.enum(['blocker', 'major', 'minor']);
+export type FindingSeverity = z.infer<typeof FindingSeverity>;
+export const FINDING_SEVERITIES: readonly FindingSeverity[] = FindingSeverity.options;
+
+/** Limits on what a reviewer hands over (`mcp__oide__submit_verdict`) and on the diff it reads. */
+export const REVIEW_LIMITS = {
+  findings: 50,
+  findingBody: 4000,
+  summary: 8000,
+  /** `review_diff`: characters of one file's patch, and of the whole answer. */
+  diffFile: 40_000,
+  diffTotal: 200_000,
+} as const;
+
+/**
+ * The verdict of an independent reviewer agent on a builder's work (ADR 0034). Recorded by main;
+ * a pass with any blocker or major finding is stored as `fail`. A verdict alone never merges anything.
+ */
+export const ReviewVerdict = z.object({
+  result: z.enum(['pass', 'fail']),
+  summary: z.string().max(20_000),
+  /** Findings the reviewer reported (after the cap). */
+  findings: z.number().int().nonnegative().max(1000),
+  /** The same findings by severity. */
+  severities: z.object({ blocker: z.number().int().nonnegative(), major: z.number().int().nonnegative(), minor: z.number().int().nonnegative() }).default({ blocker: 0, major: 0, minor: 0 }),
+  reviewerId: Id,
+  /** The CLI the reviewer ran on. */
+  provider: AgentProvider,
+  /** The builder's work the review saw (its branch tip and pending changes): "Changed since this review". */
+  fingerprint: z.string().min(1).max(200),
+  /** What started the review: Request a review (`manual`) or the verification gate (`gate`). */
+  trigger: z.enum(['manual', 'gate']).default('manual'),
+  at: z.number(),
+});
+export type ReviewVerdict = z.infer<typeof ReviewVerdict>;
+
+/** One finding as a reviewer hands it over (`mcp__oide__submit_verdict`). */
+export const ReviewFindingInput = z.object({
+  path: z.string().trim().min(1).max(1000).optional(),
+  line: z.number().int().positive().max(10_000_000).optional(),
+  side: z.enum(['old', 'new']).optional(),
+  severity: FindingSeverity,
+  /** Longer bodies are cut to REVIEW_LIMITS.findingBody. */
+  body: z.string().trim().min(1).max(100_000).transform((b) => (b.length > REVIEW_LIMITS.findingBody ? `${b.slice(0, REVIEW_LIMITS.findingBody - 1)}…` : b)),
+});
+export type ReviewFindingInput = z.infer<typeof ReviewFindingInput>;
+
+/** What a reviewer submits once (`mcp__oide__submit_verdict`, ADR 0034). */
+export const ReviewVerdictInput = z.object({
+  verdict: z.enum(['pass', 'fail']),
+  summary: z.string().trim().min(1).max(100_000).transform((t) => (t.length > REVIEW_LIMITS.summary ? `${t.slice(0, REVIEW_LIMITS.summary - 1)}…` : t)),
+  findings: z.array(ReviewFindingInput).max(REVIEW_LIMITS.findings, `At most ${REVIEW_LIMITS.findings} findings`).default([]),
+});
+export type ReviewVerdictInput = z.infer<typeof ReviewVerdictInput>;
+
+/** The verdict main records: any blocker or major finding makes it `fail`, whatever the reviewer said. */
+export function normalizeVerdict(input: Pick<ReviewVerdictInput, 'verdict' | 'findings'>): 'pass' | 'fail' {
+  return input.verdict === 'fail' || input.findings.some((f) => f.severity === 'blocker' || f.severity === 'major') ? 'fail' : 'pass';
+}
+
 /**
  * The pull request an agent drafted for its branch, written to the project's own conventions (PR
  * template, title rules). oIDE opens the PR with it when the user clicks Open pull request.
@@ -526,6 +593,35 @@ export const AgentMergeConflict = z.object({
 });
 export type AgentMergeConflict = z.infer<typeof AgentMergeConflict>;
 
+/** One measured check: `pending` (waiting its turn in the run), `running`, then a result. */
+export const ChecksRunCheckStatus = z.enum(['pending', 'running', 'passed', 'failed', 'timed-out', 'cancelled']);
+export type ChecksRunCheckStatus = z.infer<typeof ChecksRunCheckStatus>;
+
+export const ChecksRunCheck = z.object({
+  id: z.string().min(1).max(40),
+  name: z.string().max(100),
+  status: ChecksRunCheckStatus,
+  exitCode: z.number().int().optional(),
+  durationMs: z.number().int().nonnegative().optional(),
+});
+export type ChecksRunCheck = z.infer<typeof ChecksRunCheck>;
+
+/**
+ * The checks oIDE ran itself on the agent's worktree ("Checks oIDE ran" in Review; ADR 0033), set by
+ * main's ChecksService. `queued` waits for a free slot (at most 2 runs at once). Output is not here
+ * (it travels on every update): `checks.output` reads it from a file on demand.
+ */
+export const ChecksRun = z.object({
+  state: z.enum(['queued', 'running', 'done', 'cancelled']),
+  trigger: z.enum(['submit', 'manual']),
+  /** Hash of the worktree as it was (tracked edits and untracked files included); unset until computed. */
+  fingerprint: z.string().max(100).optional(),
+  startedAt: z.number(),
+  finishedAt: z.number().optional(),
+  checks: z.array(ChecksRunCheck).max(20),
+});
+export type ChecksRun = z.infer<typeof ChecksRun>;
+
 /** Compact per-agent state the Wall renders. Reduced from the event stream in main. */
 export const AgentSummary = z.object({
   id: Id,
@@ -546,6 +642,8 @@ export const AgentSummary = z.object({
   artifactId: Id.optional(),
   /** The agent that started this one through `mcp__oide__agents_start` (from its spec, ADR 0027). */
   startedBy: Id.optional(),
+  /** A reviewer: the builder agent whose work it reviews (from its spec, ADR 0034). */
+  reviewOf: Id.optional(),
   /** The lead's effort (from its spec), when one was picked; else the CLI's default applies. */
   effort: Effort.optional(),
   attemptGroup: Id.optional(),
@@ -588,12 +686,16 @@ export const AgentSummary = z.object({
   /** Resolving merge conflicts oIDE sent it (tile badge "Resolving merge conflicts"). */
   mergeConflict: AgentMergeConflict.optional(),
   /**
-   * Its submitted diff touches paths that always need a person (ADR 0033): never Verified, never opened
+   * Its submitted diff touches paths that always need a person (ADR 0035): never Verified, never opened
    * or merged on its own. Main sets it at each submit_for_review; read it through `needsPerson(summary)`.
    */
   needsPerson: NeedsPerson.optional(),
   /** Fixing its PR's conflicts or failing CI on its own (tile badge "Fixing CI" / "Fixing PR conflicts"). */
   prFix: AgentPrFix.optional(),
+  /** The project's checks oIDE last ran on this agent's worktree (Review › Checks oIDE ran). */
+  checksRun: ChecksRun.optional(),
+  /** The latest independent review of this agent's work (Review › Request a review, ADR 0034). */
+  reviewVerdict: ReviewVerdict.optional(),
   /** Cost the CLI reported (`total_cost_usd`), summed over the agent's processes. */
   costUsd: z.number().nonnegative().optional(),
   /** Latest plan usage window from the CLI's `rate_limit_event` (utilization is 0..1 when reported). */

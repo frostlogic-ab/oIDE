@@ -1,6 +1,6 @@
 ## [2026-12-01] decision | Paths that always need a person
 
-ADR 0033. Some changes never land without a person, whatever the measured checks and the reviewer
+ADR 0035. Some changes never land without a person, whatever the measured checks and the reviewer
 agent say: built-in `.oide/**`, `.claude/**`, `.mcp.json`, `.agents/**`, `.github/workflows/**`, a global
 list in Settings and a project list in `.oide/config.json` (read from the main checkout; all lists
 add-only), plus any change to the `scripts` of a `package.json`. Main checks each submit_for_review and

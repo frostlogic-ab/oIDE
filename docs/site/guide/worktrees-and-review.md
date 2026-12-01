@@ -56,6 +56,39 @@ commit, skip this.
    diff includes uncommitted work, oIDE first commits any uncommitted changes in the worktree on
    the agent's behalf (with the `Oide-Agent:` trailer), so what you reviewed is what gets merged.
 
+## Checks oIDE runs
+
+"Checks the agent ran" is what the agent says it did. oIDE can also run your project's own checks
+(typecheck, lint, tests, build) in the agent's worktree and show what really happened, under **Checks
+oIDE ran** in Review.
+
+Declare them in `.oide/checks.json` in your project, or build the list in **Settings > Projects >
+Checks** (**Suggest from scripts** offers typecheck, lint, test and build from your `package.json`):
+
+```json
+{
+  "version": 1,
+  "checks": [
+    { "id": "typecheck", "name": "Typecheck", "command": "pnpm typecheck", "timeoutSec": 900 }
+  ]
+}
+```
+
+- **You accept the list first.** The commands run on your computer, so oIDE shows them ("This
+  project's checks changed") and waits for **Accept** whenever the file is new or has changed, for
+  example after a pull. Saving the list in Settings accepts it. Untrusted projects have no checks.
+- **They run on submit.** When an agent submits for review and stops working, oIDE runs the checks one
+  after another in its worktree; every check runs even if an earlier one failed. Turn this off in
+  **Settings > Agents** ("Run the project's checks when an agent submits"). You can also press **Run
+  checks** or **Run again** in Review, and **Cancel** a run. At most two runs go at once; others wait
+  in line. A run stops if the agent starts working again, is stopped, archived or removed.
+- **Each check ends passed, failed (with its exit code), timed out or cancelled**, with its duration.
+  **View output** shows the last 64 KB as plain text. The Wall tile says "oIDE checks: 3 of 3 passed".
+- **Changed since these checks ran** appears when the worktree's files changed after the run, so you
+  know the result may be out of date.
+
+oIDE only reports the result for now: it does not send failures back to the agent on its own.
+
 ## Cleanup
 
 After a merge, the worktree is removed according to **Settings > Agents > Clean up** (after 7 days,

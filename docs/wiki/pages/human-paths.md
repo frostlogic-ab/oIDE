@@ -1,7 +1,7 @@
 # Paths that always need a person
 
 Some changes never land without a person reading them, whatever the measured checks and a reviewer
-agent say ([ADR 0033](../../adr/0033-paths-that-always-need-a-person.md)). Part of the Autopilot gate.
+agent say ([ADR 0035](../../adr/0035-paths-that-always-need-a-person.md)). Part of the Autopilot gate.
 
 ## The lists (add-only)
 

@@ -8,7 +8,7 @@ import { cleanup, commitAll, makeRepo, sh, tempDir, write } from '../../packages
 afterAll(cleanup);
 
 /**
- * Paths that always need a person (ADR 0033): the built-ins hold whatever a repo's config says. A
+ * Paths that always need a person (ADR 0035): the built-ins hold whatever a repo's config says. A
  * repo file can only add patterns; it cannot remove a built-in or a global one, and an agent cannot
  * weaken the list from its own worktree (the project's list is read from the main checkout).
  */

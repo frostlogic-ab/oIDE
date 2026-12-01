@@ -165,6 +165,19 @@ holders ([reliability](reliability.md#windows)).
   `commit --only` for exactly those paths (deletions included, literal pathspecs). `agent` adds the
   `Oide-Agent:` trailer. Hooks and signing follow the user's config.
 
+## Worktree fingerprint
+
+`worktreeFingerprint(worktree)` (`packages/git/src/fingerprint.ts`) answers "is this the same work as
+before?" with a git tree hash. It copies the real index to a temporary file, runs `git add -A` with
+`GIT_INDEX_FILE` pointing at the copy, then `git write-tree`, and deletes the copy. The real index and
+the files are never touched. The hash changes on uncommitted edits and on new untracked files that are
+not ignored, and stays the same after committing identical content (a commit does not change the
+tree). Ignored build output never counts.
+
+Measured checks ([verification](verification.md)) record it after a run and Review compares it again (`checks.changed`) to
+show "Changed since these checks ran". It is taken after the run so files the checks write do not
+count as a change. Later gate cards reuse the helper.
+
 ## Testing
 
 `packages/git/test/*.test.ts` build real temp repos (`git init`, commits, clones, a bare origin,

@@ -236,6 +236,25 @@ describe('usage, review, ui state', () => {
     expect(s.review.viewed('a1')).toEqual(['src/a.ts']);
   });
 
+  it("keeps a reviewer agent's findings as comments with their author and severity (ADR 0034)", () => {
+    const { s, p } = setup();
+    s.agents.insert({ id: 'a1', projectId: p.id, spec: spec(p.id), status: 'ready-for-review' });
+    s.review.addComment({ agentId: 'a1', path: 'src/a.ts', line: 3, body: 'Mine' }, 1);
+    const added = s.review.addReviewerComments('a1', [
+      { path: 'src/a.ts', line: 4, side: 'new', body: 'Throws on empty input', severity: 'blocker' },
+      { path: 'src/b.ts', body: 'No test', severity: 'minor' },
+    ], 2);
+    expect(added.map((c) => c.author)).toEqual(['reviewer', 'reviewer']);
+    expect(s.review.comments('a1').map((c) => [c.author, c.severity ?? null, c.path, c.line ?? null])).toEqual([
+      ['user', null, 'src/a.ts', 3],
+      ['reviewer', 'blocker', 'src/a.ts', 4],
+      ['reviewer', 'minor', 'src/b.ts', null],
+    ]);
+    // Reviewer comments go out with the user's on Send feedback, and can be deleted before.
+    expect(s.review.deleteComment(added[1]!.id)).toBe(true);
+    expect(s.review.takeUnsent('a1')).toHaveLength(2);
+  });
+
   it('persists the project scope per window', () => {
     const { s, p } = setup();
     expect(s.ui.scope()).toBe('all');

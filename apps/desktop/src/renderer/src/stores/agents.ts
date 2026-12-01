@@ -183,7 +183,7 @@ export function agentsInScope(byId: Record<string, AgentSummary>, order: string[
 
 /**
  * Waits on the user: the statuses in `NEEDS_YOU`, and work ready for review that touches paths that
- * always need a person (ADR 0033): it can never be merged without someone reading it.
+ * always need a person (ADR 0035): it can never be merged without someone reading it.
  */
 export function isNeedsYou(a: AgentSummary): boolean {
   return NEEDS_YOU.has(a.status) || (a.status === 'ready-for-review' && needsPerson(a));

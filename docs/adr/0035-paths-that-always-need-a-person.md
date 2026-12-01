@@ -1,4 +1,4 @@
-# ADR 0033: Paths that always need a person
+# ADR 0035: Paths that always need a person
 
 - Status: accepted
 - Date: 2026-12-01
@@ -48,6 +48,12 @@ check), and whatever the project names (auth, billing, migrations, a public API)
 ## Consequences
 - A field on `AgentSummary` (not yet inside `verification`, which the gate adds) so the flag works and
   shows before the gate exists; the gate reads it through `needsPerson()`.
+- `humanPaths` is a field of `config.json`, as the card asked. Unlike `.oide/checks.json` (ADR 0033),
+  an oIDE build older than this one rewrites `config.json` without fields it does not know, so saving
+  that file's other settings in an old build would drop the project's list. The built-ins and the
+  global list do not have that problem.
+- Reviewer agents (ADR 0034) are not checked: they read the builder's branch, and the builder carries
+  the flag.
 - `sample` items are objects (`path`, `pattern`, `source`) rather than strings, so Review can say why
   each file matched without parsing text.
 - Blocking agents from editing these paths stays the permission system's job (SEC-12); this only

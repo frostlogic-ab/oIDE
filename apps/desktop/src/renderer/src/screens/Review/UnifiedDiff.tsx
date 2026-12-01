@@ -307,12 +307,25 @@ function CommentComposer({
   );
 }
 
+const SEVERITY_COLOR: Record<NonNullable<ReviewComment['severity']>, string> = { blocker: '#F08A8A', major: '#F2C078', minor: '#9AA3AE' };
+
 function CommentCard({ c, onDelete }: { c: ReviewComment; onDelete?: (id: string) => void }) {
+  const reviewer = c.author === 'reviewer';
+  const where = c.line !== undefined ? `${c.side === 'old' ? 'removed line' : 'line'} ${c.line}` : 'this file';
+  const who = reviewer ? 'Reviewer comment' : 'Your comment';
   return (
-    <div className={BOX} role="note" aria-label={c.line === undefined ? 'Your comment on this file' : `Your comment on ${c.side === 'old' ? 'removed line' : 'line'} ${c.line}`}>
+    <div className={BOX} role="note" aria-label={`${who} on ${where}`}>
       <div className="flex items-center gap-2">
-        <span className="text-[12px] text-ink-3 flex-1">
-          {c.line !== undefined ? `Your comment on ${c.side === 'old' ? 'removed line' : 'line'} ${c.line}` : 'Your comment on this file'} · {c.sent ? 'sent to the agent' : 'not sent yet'}
+        <span className="text-[12px] text-ink-3 flex-1 flex items-center gap-1.5 flex-wrap">
+          {reviewer && <span className="font-semibold text-accent">Reviewer</span>}
+          {reviewer && c.severity && (
+            <span className="font-semibold" style={{ color: SEVERITY_COLOR[c.severity] }}>
+              {c.severity}
+            </span>
+          )}
+          <span>
+            {reviewer ? `On ${where}` : `Your comment on ${where}`} · {c.sent ? 'sent to the agent' : 'not sent yet'}
+          </span>
         </span>
         {!c.sent && onDelete && <IconButton icon="trash" aria-label="Delete comment" size={28} onClick={() => onDelete(c.id)} />}
       </div>

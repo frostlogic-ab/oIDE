@@ -95,9 +95,10 @@ describe('HumanPathsService', () => {
     expect(changes).toHaveBeenCalledTimes(2);
   });
 
-  it('skips agents with no worktree of their own', async () => {
+  it('skips agents with no worktree of their own, and reviewer agents', async () => {
     const { svc, changes, set } = setup([{ path: '.oide/x' }]);
     svc.observe(summary({ worktreePath: undefined }));
+    svc.observe(summary({ id: 'rev', reviewOf: 'a1' }));
     expect(await svc.check(summary({ worktreePath: '/repo' }), 100)).toBeUndefined();
     expect(changes).not.toHaveBeenCalled();
     expect(set).not.toHaveBeenCalled();

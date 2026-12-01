@@ -144,7 +144,7 @@ export function registerSettingsHandlers(router: IpcRouter, s: Services, ctx: Ma
     await svc.saveProjectPermissions(project(projectId).path, { allow, ask, deny });
     return OK;
   });
-  // Paths that always need a person (ADR 0033). Built-ins are constants: nothing here can remove them.
+  // Paths that always need a person (ADR 0035). Built-ins are constants: nothing here can remove them.
   router.register('settings.humanPaths', async ({ projectId }) => {
     const out: { builtIn: string[]; global: string[]; project?: string[]; projectTrusted?: boolean; projectError?: string } = { builtIn: [...BUILTIN_HUMAN_PATHS], global: svc.get().permissions.humanPaths };
     if (projectId) {

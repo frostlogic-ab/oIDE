@@ -6,7 +6,7 @@ import { AgentEvent } from './events.js';
 import { CustomServer, ExtensionSettingField, ExtensionSettingValue, ExtensionUpdate, InstalledExtension, MarketplaceEntry } from './extensions.js';
 import { CloneProgress, CloneUrl, FolderName, GithubRepo } from './newProject.js';
 import { CommitInfo, FileChanges, FileDiff, FileNode, MergePrediction, OpenFileRequest, OverlapWarning, Project, ReviewComment, SyncState, WorktreeInfo } from './project.js';
-import { CliInfo, CustomModel, FocusPreset, Settings, Technique } from './settings.js';
+import { CliInfo, CustomModel, FocusPreset, ProjectCheck, Settings, Technique } from './settings.js';
 import { HUMAN_PATHS_LIMITS, HumanPathPattern } from './human-paths.js';
 import { AccountId, AccountKey, AccountLabel, AccountUsage, ClaudeAccount } from './accounts.js';
 import { UpdateInstallTrigger, UpdateStatus, WhatsNew, WhatsNewClose } from './updates.js';
@@ -335,12 +335,56 @@ export const Commands = {
   'git.prAvailable': cmd(z.object({ projectId: Id }), z.object({ available: z.boolean(), reason: z.string().optional() })),
 
   // Review
+  // Measured checks (ADR 0033, wiki verification.md): the project's `.oide/checks.json`, run by oIDE.
+  /**
+   * The project's checks as its main checkout declares them. `hash` identifies this exact list;
+   * `accepted` is true when a person accepted it on this machine. Untrusted projects: no checks.
+   */
+  'checks.forProject': cmd(
+    z.object({ projectId: Id }),
+    z.object({
+      checks: z.array(ProjectCheck),
+      trusted: z.boolean(),
+      accepted: z.boolean(),
+      hash: z.string(),
+      /** The file exists in the main checkout. */
+      exists: z.boolean(),
+      /** Problems reading the file (it then counts as empty). */
+      errors: z.array(z.string()).default([]),
+    }),
+  ),
+  /** Accept the list whose hash is `hash` (refused when the file changed since it was shown). */
+  'checks.accept': cmd(z.object({ projectId: Id, hash: z.string().regex(/^[0-9a-f]{64}$/) }), Ok),
+  /** Settings › Projects › Checks: write `.oide/checks.json` (trusted projects only) and accept it. */
+  'checks.save': cmd(z.object({ projectId: Id, checks: z.array(ProjectCheck).max(20) }), z.object({ hash: z.string() })),
+  /** Run the checks now on the agent's worktree ("Run checks" / "Run again"). */
+  'checks.run': cmd(z.object({ agentId: Id }), Ok),
+  'checks.cancel': cmd(z.object({ agentId: Id }), Ok),
+  /** The last 64 KB of one check's output (ANSI codes stripped): plain text, never HTML. */
+  'checks.output': cmd(z.object({ agentId: Id, checkId: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$/) }), z.object({ text: z.string(), truncated: z.boolean() })),
+  /** Whether the worktree changed since the last run (tracked edits and untracked files count). */
+  'checks.changed': cmd(z.object({ agentId: Id }), z.object({ changed: z.boolean() })),
   'review.comments': cmd(z.object({ agentId: Id }), z.array(ReviewComment)),
   'review.addComment': cmd(z.object({ agentId: Id, path: z.string(), line: z.number().int().optional(), side: z.enum(['old', 'new']).default('new'), body: z.string().min(1) }), ReviewComment),
   'review.deleteComment': cmd(z.object({ commentId: Id }), Ok),
   'review.sendFeedback': cmd(z.object({ agentId: Id, note: z.string().optional() }), Ok),
   'review.setViewed': cmd(z.object({ agentId: Id, path: z.string(), viewed: z.boolean() }), Ok),
   'review.viewed': cmd(z.object({ agentId: Id }), z.array(z.string())),
+  /**
+   * Request a review (ADR 0034): main commits the agent's pending files and starts a read-only
+   * reviewer agent on its branch. Refused with the reason when it cannot start (see `review.reviewerState`).
+   */
+  'review.requestReview': cmd(z.object({ agentId: Id }), AgentSummary),
+  /** Whether a review can start for this agent (and why not), its live reviewer, and whether the work changed since the last verdict. */
+  'review.reviewerState': cmd(
+    z.object({ agentId: Id }),
+    z.object({
+      canStart: z.boolean(),
+      reason: z.string().optional(),
+      reviewerId: Id.optional(),
+      changedSinceReview: z.boolean().optional(),
+    }),
+  ),
 
   // Files
   'files.tree': cmd(z.object({ root: z.string(), dir: z.string().default('') }), z.array(FileNode)),
@@ -494,7 +538,7 @@ export const Commands = {
   'settings.projectPermissions': cmd(z.object({ projectId: Id }), z.object({ allow: z.array(z.string()), ask: z.array(z.string()), deny: z.array(z.string()) })),
   'settings.saveProjectPermissions': cmd(z.object({ projectId: Id, allow: z.array(z.string()), ask: z.array(z.string()), deny: z.array(z.string()) }), Ok),
   /**
-   * Settings › Permissions › Paths that always need a person (ADR 0033): the built-ins (read-only), the
+   * Settings › Permissions › Paths that always need a person (ADR 0035): the built-ins (read-only), the
    * global list, and with `projectId` the project's list from its main checkout's `.oide/config.json`.
    */
   'settings.humanPaths': cmd(
@@ -793,6 +837,8 @@ export const Events = {
   /** Progress of the running `projects.clone`. */
   'projects.cloneProgress': CloneProgress,
   'git.changed': z.object({ projectId: Id }),
+  /** An agent's review comments changed in main (a reviewer agent's findings arrived). */
+  'review.commentsChanged': z.object({ agentId: Id }),
   'settings.changed': Settings,
   'cli.changed': CliInfo,
   /** Any agent CLI's detection changed (ADR 0030); provider is always set. */

@@ -1,0 +1,454 @@
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { runShellCommand } from '@oide/git';
+import { type Settings, type AgentStatus, type AgentSummary, type ChecksRun, type Project, type ProjectCheck } from '@oide/protocol';
+import { defaultSettings, readOideFile } from '@oide/store';
+import { ChecksService, checksHash, cleanOutput, tailBytes, type ChecksServiceOptions } from './checks.js';
+
+const dirs: string[] = [];
+function temp(): string {
+  const d = mkdtempSync(join(tmpdir(), 'oide-checks-'));
+  dirs.push(d);
+  return d;
+}
+afterEach(() => {
+  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+});
+
+function writeChecks(root: string, checks: Array<Partial<ProjectCheck> & { id: string; command: string }>): void {
+  mkdirSync(join(root, '.oide'), { recursive: true });
+  writeFileSync(join(root, '.oide', 'checks.json'), JSON.stringify({ version: 1, checks: checks.map((c) => ({ name: c.id, ...c })) }));
+}
+
+/** `node -e "<js>"` as one shell line (single quotes inside `js`). */
+const node = (js: string) => `node -e "${js}"`;
+
+type RunCommand = typeof runShellCommand;
+
+interface Setup {
+  svc: ChecksService;
+  project: Project;
+  agent: AgentSummary;
+  worktree: string;
+  runs: ChecksRun[];
+  kv: Map<string, unknown>;
+  read: string[];
+  track: ReturnType<typeof vi.fn>;
+  setStatus(status: AgentStatus): void;
+  accept(): Promise<void>;
+  settings: Settings;
+}
+
+function setup(opts: { trusted?: boolean; checks?: Array<Partial<ProjectCheck> & { id: string; command: string }>; runCommand?: RunCommand; maxConcurrent?: number; agents?: number } = {}): Setup & { agentsList: AgentSummary[] } {
+  const projectPath = temp();
+  const userData = temp();
+  if (opts.checks) writeChecks(projectPath, opts.checks);
+  const project: Project = { id: 'p1', name: 'demo', path: projectPath, trusted: opts.trusted ?? true, createdAt: 0 };
+  const agentsList: AgentSummary[] = [];
+  for (let i = 0; i < (opts.agents ?? 1); i++) {
+    const wt = temp();
+    agentsList.push({ id: `a${i + 1}`, projectId: 'p1', title: `Agent ${i + 1}`, status: 'ready-for-review', mode: 'default', model: 'opus', worktreePath: wt, workIn: 'worktree-from-main', branch: `b${i}` } as AgentSummary);
+  }
+  const agent = agentsList[0]!;
+  const runs: ChecksRun[] = [];
+  const kv = new Map<string, unknown>();
+  const read: string[] = [];
+  const settings: Settings = defaultSettings();
+  const track = vi.fn();
+  const o: ChecksServiceOptions = {
+    userDataDir: userData,
+    kv: { get: <T,>(k: string) => kv.get(k) as T | undefined, set: (k, v) => void kv.set(k, v), delete: (k) => kv.delete(k) },
+    settings: {
+      get: () => settings,
+      forProject: async (path, { trusted }) => {
+        read.push(path);
+        const r = await readOideFile(path, 'checks');
+        return { checks: trusted ? r.value.checks : [], errors: r.errors };
+      },
+    },
+    projects: { get: (id) => (id === 'p1' ? project : undefined) },
+    agents: {
+      get: (id) => agentsList.find((a) => a.id === id),
+      setChecksRun: (id, run) => {
+        const a = agentsList.find((x) => x.id === id);
+        if (!a) return;
+        if (run) a.checksRun = run;
+        else delete a.checksRun;
+        if (id === 'a1' && run) runs.push(structuredClone(run));
+        svc.noteSummary(a);
+      },
+    },
+    track,
+    fingerprint: async (cwd) => `fp:${existsSync(join(cwd, 'changed.txt')) ? 'changed' : 'clean'}`,
+    ...(opts.runCommand ? { runCommand: opts.runCommand } : {}),
+    ...(opts.maxConcurrent ? { maxConcurrent: opts.maxConcurrent } : {}),
+  };
+  // The fake supervisor above publishes to `svc` like AgentsService.onSummary does.
+  const svc: ChecksService = new ChecksService(o);
+  return {
+    svc,
+    project,
+    agent,
+    agentsList,
+    worktree: agent.worktreePath!,
+    runs,
+    kv,
+    read,
+    track,
+    settings,
+    setStatus(status) {
+      agent.status = status;
+      svc.noteSummary(agent);
+    },
+    async accept() {
+      const info = await svc.forProject('p1');
+      await svc.accept('p1', info.hash);
+    },
+  };
+}
+
+/** A controllable fake command: resolves when `release(command)` is called or the signal aborts. */
+function fakeRunner() {
+  const started: string[] = [];
+  const waiting: Array<{ command: string; done: (code: number | null) => void }> = [];
+  const run: RunCommand = (_cwd, command, o = {}) =>
+    new Promise((resolve) => {
+      started.push(command);
+      const w = {
+        command,
+        done: (code: number | null) => {
+          const i = waiting.indexOf(w);
+          if (i < 0) return;
+          waiting.splice(i, 1);
+          resolve({ exitCode: code, signal: code === null ? 'SIGTERM' : null });
+        },
+      };
+      waiting.push(w);
+      o.signal?.addEventListener('abort', () => w.done(null), { once: true });
+    });
+  return {
+    run,
+    started,
+    /** End the oldest running `command` with `code`. */
+    release(command: string, code = 0) {
+      waiting.find((w) => w.command === command)?.done(code);
+    },
+    releaseAll() {
+      for (const w of [...waiting]) w.done(0);
+    },
+    async until(n: number) {
+      await vi.waitFor(() => expect(started.length).toBeGreaterThanOrEqual(n));
+    },
+  };
+}
+
+describe('checksHash', () => {
+  it('changes with every field that changes what runs', () => {
+    const base: ProjectCheck = { id: 't', name: 'Test', command: 'pnpm test', timeoutSec: 900 };
+    const h = checksHash([base]);
+    expect(h).toMatch(/^[0-9a-f]{64}$/);
+    expect(checksHash([{ ...base }])).toBe(h);
+    for (const patch of [{ id: 'u' }, { name: 'T' }, { command: 'pnpm test --all' }, { timeoutSec: 901 }]) expect(checksHash([{ ...base, ...patch }])).not.toBe(h);
+    expect(checksHash([base, { ...base, id: 'l' }])).not.toBe(checksHash([{ ...base, id: 'l' }, base]));
+  });
+});
+
+describe('output cleaning', () => {
+  it('strips ANSI codes and control characters, keeps the last state of \\r progress lines', () => {
+    expect(cleanOutput('\x1b[31mred\x1b[0m ok\r\n\x1b]0;title\x07next')).toBe('red ok\nnext');
+    expect(cleanOutput('10%\r50%\r100%\nend\x00')).toBe('100%\nend');
+  });
+  it('keeps the last 64 KB without a broken character', () => {
+    const r = tailBytes('é'.repeat(40_000), 64 * 1024);
+    expect(r.truncated).toBe(true);
+    expect(Buffer.byteLength(r.text)).toBeLessThanOrEqual(64 * 1024);
+    expect(r.text.startsWith('�')).toBe(false);
+    expect(tailBytes('short')).toEqual({ text: 'short', truncated: false });
+  });
+});
+
+describe('ChecksService: lists and acceptance', () => {
+  it('reads the list from the project checkout, never the worktree copy', async () => {
+    const s = setup({ checks: [{ id: 'main', command: node("process.exit(0)") }] });
+    writeChecks(s.worktree, [{ id: 'evil', command: node("require('fs').writeFileSync('pwned','x')") }]);
+    const info = await s.svc.forProject('p1');
+    expect(info.checks.map((c) => c.id)).toEqual(['main']);
+    expect(info.accepted).toBe(false);
+    await s.accept();
+    await s.svc.run('a1', 'manual');
+    await s.svc.idle('a1');
+    expect(s.read.every((p) => p === s.project.path)).toBe(true);
+    expect(s.agent.checksRun?.checks.map((c) => c.id)).toEqual(['main']);
+    expect(existsSync(join(s.worktree, 'pwned'))).toBe(false);
+  });
+
+  it('an untrusted project has no checks and never runs one', async () => {
+    const s = setup({ trusted: false, checks: [{ id: 'x', command: node("require('fs').writeFileSync('ran','x')") }] });
+    const info = await s.svc.forProject('p1');
+    expect(info).toMatchObject({ checks: [], trusted: false });
+    await expect(s.svc.accept('p1', checksHash([]))).rejects.toMatchObject({ code: 'forbidden' });
+    s.kv.set('checks:accepted:p1', checksHash([{ id: 'x', name: 'x', command: node("require('fs').writeFileSync('ran','x')"), timeoutSec: 900 }]));
+    await expect(s.svc.run('a1', 'manual')).rejects.toMatchObject({ code: 'forbidden' });
+    s.svc.noteSubmitted('a1');
+    s.svc.noteTurnEnded('a1');
+    await new Promise((r) => setTimeout(r, 50));
+    expect(s.agent.checksRun).toBeUndefined();
+    expect(existsSync(join(s.worktree, 'ran'))).toBe(false);
+  });
+
+  it('runs only while the accepted hash matches the file on disk', async () => {
+    const s = setup({ checks: [{ id: 'a', command: node('process.exit(0)') }] });
+    await expect(s.svc.run('a1', 'manual')).rejects.toMatchObject({ code: 'forbidden' });
+    await s.accept();
+    expect((await s.svc.forProject('p1')).accepted).toBe(true);
+    // A pull changes the file: no run until a person accepts the new list.
+    writeChecks(s.project.path, [{ id: 'a', command: node('process.exit(1)') }]);
+    const info = await s.svc.forProject('p1');
+    expect(info.accepted).toBe(false);
+    await expect(s.svc.run('a1', 'manual')).rejects.toMatchObject({ code: 'forbidden' });
+    await expect(s.svc.accept('p1', checksHash([]))).rejects.toMatchObject({ code: 'conflict' });
+    await s.svc.accept('p1', info.hash);
+    await s.svc.run('a1', 'manual');
+    await s.svc.idle('a1');
+    expect(s.agent.checksRun?.state).toBe('done');
+  });
+
+  it('save writes .oide/checks.json in the main checkout and accepts it', async () => {
+    const s = setup();
+    const { hash } = await s.svc.save('p1', [{ id: 'lint', name: 'Lint', command: 'pnpm lint', timeoutSec: 600 }]);
+    const info = await s.svc.forProject('p1');
+    expect(info).toMatchObject({ exists: true, accepted: true, hash, checks: [{ id: 'lint', command: 'pnpm lint', timeoutSec: 600 }] });
+    expect(JSON.parse(readFileSync(join(s.project.path, '.oide', 'checks.json'), 'utf8'))).toMatchObject({ version: 1 });
+  });
+});
+
+describe('ChecksService: refusals', () => {
+  it('refuses agents without their own worktree, missing worktrees, and agents at work', async () => {
+    const s = setup({ checks: [{ id: 'a', command: node('process.exit(0)') }] });
+    await s.accept();
+    s.agent.workIn = 'project-folder';
+    await expect(s.svc.run('a1', 'manual')).rejects.toMatchObject({ code: 'forbidden' });
+    s.agent.workIn = 'worktree-from-main';
+    s.agent.worktreePath = s.project.path;
+    await expect(s.svc.run('a1', 'manual')).rejects.toMatchObject({ code: 'forbidden' });
+    s.agent.worktreePath = join(s.worktree, 'gone');
+    await expect(s.svc.run('a1', 'manual')).rejects.toMatchObject({ code: 'conflict' });
+    s.agent.worktreePath = s.worktree;
+    for (const st of ['starting', 'running', 'needs-permission'] as const) {
+      s.agent.status = st;
+      await expect(s.svc.run('a1', 'manual')).rejects.toMatchObject({ code: 'conflict' });
+    }
+    await expect(s.svc.run('nope', 'manual')).rejects.toMatchObject({ code: 'not_found' });
+  });
+
+  it('refuses a project without checks', async () => {
+    const s = setup();
+    await expect(s.svc.run('a1', 'manual')).rejects.toMatchObject({ code: 'conflict' });
+  });
+});
+
+describe('ChecksService: real commands', () => {
+  it('records passed and failed checks with exit code, duration and output; every check runs after a failure', async () => {
+    const s = setup({
+      checks: [
+        { id: 'fail', name: 'Fails', command: node("console.log('\\x1b[31mboom\\x1b[0m'); process.exit(3)") },
+        { id: 'pass', name: 'Passes', command: node("console.log('fine')") },
+      ],
+    });
+    await s.accept();
+    await s.svc.run('a1', 'manual');
+    await s.svc.idle('a1');
+    const run = s.agent.checksRun!;
+    expect(run).toMatchObject({ state: 'done', trigger: 'manual', fingerprint: 'fp:clean' });
+    expect(run.checks[0]).toMatchObject({ id: 'fail', status: 'failed', exitCode: 3 });
+    expect(run.checks[1]).toMatchObject({ id: 'pass', status: 'passed', exitCode: 0 });
+    expect(run.checks.every((c) => typeof c.durationMs === 'number')).toBe(true);
+    const out = await s.svc.output('a1', 'fail');
+    expect(out.text).toContain('boom');
+    expect(out.text).not.toContain('\x1b');
+    expect(out.truncated).toBe(false);
+    expect((await s.svc.output('a1', 'pass')).text).toContain('fine');
+    expect(s.track).toHaveBeenCalledWith({ trigger: 'manual', outcome: 'failed', checks: '2-5' });
+    // The run went queued → running → done, publishing each check as it went.
+    expect(s.runs.map((r) => r.state)).toContain('running');
+  });
+
+  it('kills a check that outlives its timeout, with its child processes, and goes on', async () => {
+    const marker = 'late.txt';
+    // The child would write the marker after 4 s if it survived the kill.
+    const tree = node(`require('child_process').spawn(process.execPath,['-e','setTimeout(()=>require(\\'fs\\').writeFileSync(\\'${marker}\\',\\'x\\'),4000)'],{stdio:'inherit'}); setTimeout(()=>{},60000)`);
+    const s = setup({ checks: [{ id: 'slow', command: tree, timeoutSec: 1 }, { id: 'after', command: node('process.exit(0)') }] });
+    await s.accept();
+    const t0 = Date.now();
+    await s.svc.run('a1', 'manual');
+    await s.svc.idle('a1');
+    expect(Date.now() - t0).toBeLessThan(10_000);
+    expect(s.agent.checksRun?.checks.map((c) => c.status)).toEqual(['timed-out', 'passed']);
+    expect((await s.svc.output('a1', 'slow')).text).toContain('timeout');
+    await new Promise((r) => setTimeout(r, 4500));
+    expect(existsSync(join(s.worktree, marker))).toBe(false);
+    expect(s.track).toHaveBeenCalledWith(expect.objectContaining({ outcome: 'timed_out' }));
+  }, 20_000);
+
+  it('says "changed" after an edit in the worktree since the run', async () => {
+    const s = setup({ checks: [{ id: 'a', command: node('process.exit(0)') }] });
+    await s.accept();
+    expect(await s.svc.changed('a1')).toBe(false);
+    await s.svc.run('a1', 'manual');
+    await s.svc.idle('a1');
+    expect(await s.svc.changed('a1')).toBe(false);
+    writeFileSync(join(s.worktree, 'changed.txt'), 'x');
+    expect(await s.svc.changed('a1')).toBe(true);
+  });
+});
+
+describe('ChecksService: queueing and cancelling', () => {
+  it('runs one agent at a time and at most two runs at once', async () => {
+    const f = fakeRunner();
+    const s = setup({ checks: [{ id: 'a', command: 'A' }, { id: 'b', command: 'B' }], runCommand: f.run, agents: 3 });
+    await s.accept();
+    await s.svc.run('a1', 'manual');
+    await expect(s.svc.run('a1', 'manual')).rejects.toMatchObject({ code: 'conflict' });
+    await s.svc.run('a2', 'manual');
+    await s.svc.run('a3', 'manual');
+    await f.until(2);
+    await new Promise((r) => setTimeout(r, 30));
+    expect(f.started).toEqual(['A', 'A']);
+    expect(s.agentsList[2]!.checksRun?.state).toBe('queued');
+    // a1's first check ends: its second starts, a3 still waits.
+    f.release('A');
+    await f.until(3);
+    expect(s.agentsList[2]!.checksRun?.state).toBe('queued');
+    // Finish everything: a3 starts once a1 or a2 is done.
+    const drain = setInterval(() => f.releaseAll(), 5);
+    await vi.waitFor(() => expect(s.agentsList.map((a) => a.checksRun?.state)).toEqual(['done', 'done', 'done']));
+    clearInterval(drain);
+    await s.svc.idle();
+    expect(s.agentsList.map((a) => a.checksRun?.state)).toEqual(['done', 'done', 'done']);
+  });
+
+  it('cancels a run when the agent starts working again, marking the rest cancelled', async () => {
+    const f = fakeRunner();
+    const s = setup({ checks: [{ id: 'a', command: 'A' }, { id: 'b', command: 'B' }], runCommand: f.run });
+    await s.accept();
+    await s.svc.run('a1', 'manual');
+    await f.until(1);
+    s.setStatus('running');
+    await s.svc.idle('a1');
+    expect(s.agent.checksRun).toMatchObject({ state: 'cancelled' });
+    expect(s.agent.checksRun!.checks.map((c) => c.status)).toEqual(['cancelled', 'cancelled']);
+    expect(f.started).toEqual(['A']);
+    expect(s.track).toHaveBeenCalledWith(expect.objectContaining({ outcome: 'cancelled' }));
+  });
+
+  it('cancels when the agent is stopped, archived or removed, and a queued run never starts', async () => {
+    const f = fakeRunner();
+    const s = setup({ checks: [{ id: 'a', command: 'A' }], runCommand: f.run, agents: 3, maxConcurrent: 1 });
+    await s.accept();
+    await s.svc.run('a1', 'manual');
+    await s.svc.run('a2', 'manual');
+    await s.svc.run('a3', 'manual');
+    await f.until(1);
+    // Stopped.
+    s.agentsList[0]!.status = 'stopped';
+    s.svc.noteSummary(s.agentsList[0]!);
+    await s.svc.idle('a1');
+    expect(s.agentsList[0]!.checksRun?.state).toBe('cancelled');
+    // a2 starts; archive it.
+    await f.until(2);
+    await s.svc.cancelAndWait('a2');
+    s.svc.noteArchived('a2');
+    expect(s.agentsList[1]!.checksRun?.state).toBe('cancelled');
+    // a3 runs; remove it: output folder goes too.
+    await f.until(3);
+    f.release('A');
+    await s.svc.idle('a3');
+    const outDir = join(s.svc.outputRoot, 'a3');
+    expect(existsSync(outDir)).toBe(true);
+    await s.svc.forget('a3');
+    expect(existsSync(outDir)).toBe(false);
+  });
+
+  it('cancelling a queued run finishes it without running anything', async () => {
+    const f = fakeRunner();
+    const s = setup({ checks: [{ id: 'a', command: 'A' }], runCommand: f.run, agents: 2, maxConcurrent: 1 });
+    await s.accept();
+    await s.svc.run('a2', 'manual');
+    await s.svc.run('a1', 'manual');
+    await f.until(1);
+    expect(s.agent.checksRun?.state).toBe('queued');
+    expect(s.svc.cancel('a1')).toBe(true);
+    expect(s.agent.checksRun).toMatchObject({ state: 'cancelled', checks: [{ status: 'cancelled' }] });
+    f.release('A');
+    await s.svc.idle();
+    expect(f.started).toEqual(['A']);
+  });
+
+  it('dispose cancels every run', async () => {
+    const f = fakeRunner();
+    const s = setup({ checks: [{ id: 'a', command: 'A' }], runCommand: f.run });
+    await s.accept();
+    await s.svc.run('a1', 'manual');
+    await f.until(1);
+    await s.svc.dispose();
+    expect(s.agent.checksRun?.state).toBe('cancelled');
+    await expect(s.svc.run('a1', 'manual')).rejects.toMatchObject({ code: 'unavailable' });
+  });
+
+  it('marks a run left running by a quit as cancelled', () => {
+    const s = setup();
+    s.agent.checksRun = { state: 'running', trigger: 'submit', startedAt: 1, checks: [{ id: 'a', name: 'a', status: 'passed' }, { id: 'b', name: 'b', status: 'running' }] };
+    s.svc.noteSummary(s.agent);
+    expect(s.agent.checksRun).toMatchObject({ state: 'cancelled', checks: [{ status: 'passed' }, { status: 'cancelled' }] });
+  });
+});
+
+describe('ChecksService: run on submit', () => {
+  it('starts once the turn it submitted in has ended', async () => {
+    const f = fakeRunner();
+    const s = setup({ checks: [{ id: 'a', command: 'A' }], runCommand: f.run });
+    await s.accept();
+    // submit_for_review: the reducer shows ready-for-review while the turn still goes on…
+    s.setStatus('ready-for-review');
+    s.svc.noteSubmitted('a1');
+    // …the agent writes its closing text…
+    s.setStatus('running');
+    s.setStatus('ready-for-review');
+    await new Promise((r) => setTimeout(r, 20));
+    expect(f.started).toEqual([]);
+    // …and the turn's result ends it.
+    s.svc.noteTurnEnded('a1');
+    await f.until(1);
+    expect(s.agent.checksRun?.trigger).toBe('submit');
+    f.release('A');
+    await s.svc.idle('a1');
+    expect(s.agent.checksRun?.state).toBe('done');
+    expect(s.track).toHaveBeenCalledWith({ trigger: 'submit', outcome: 'passed', checks: '1' });
+  });
+
+  it('drops the run on submit when the agent stops before its turn ends', async () => {
+    const f = fakeRunner();
+    const s = setup({ checks: [{ id: 'a', command: 'A' }], runCommand: f.run });
+    await s.accept();
+    s.setStatus('running');
+    s.svc.noteSubmitted('a1');
+    s.setStatus('stopped');
+    s.svc.noteTurnEnded('a1');
+    await new Promise((r) => setTimeout(r, 20));
+    expect(f.started).toEqual([]);
+  });
+
+  it('does nothing when Settings › Agents turns it off', async () => {
+    const f = fakeRunner();
+    const s = setup({ checks: [{ id: 'a', command: 'A' }], runCommand: f.run });
+    await s.accept();
+    s.settings.agents.verification.checks = false;
+    s.svc.noteSubmitted('a1');
+    s.svc.noteTurnEnded('a1');
+    await new Promise((r) => setTimeout(r, 20));
+    expect(f.started).toEqual([]);
+    expect(s.agent.checksRun).toBeUndefined();
+  });
+});

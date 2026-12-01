@@ -1,4 +1,4 @@
-import type { AgentArtifactFileInput, ArtifactFile, ArtifactFileContent, ArtifactKind, ArtifactMeta, ArtifactUse, BoardOp, BoardOpResult, CheckResult, KanbanBoard, PermissionRequest } from '@oide/protocol';
+import type { AgentArtifactFileInput, ArtifactFile, ArtifactFileContent, ArtifactKind, ArtifactMeta, ArtifactUse, BoardOp, BoardOpResult, CheckResult, FileDiff, KanbanBoard, PermissionRequest, ReviewVerdictInput } from '@oide/protocol';
 
 /**
  * Types shared with @oide/agent-core. They are declared here structurally (no dependency on
@@ -138,11 +138,26 @@ export interface AgentsBackend {
   list(ctx: ArtifactContext): StartedAgentInfo[];
 }
 
+/**
+ * Implemented in main (`services/reviewer.ts`): reviewer agents (ADR 0034). Main checks every call
+ * against the reviewer's `reviewOf`: only a live reviewer oIDE started gets the diff or gives a verdict.
+ */
+export interface ReviewsBackend {
+  /** True for a reviewer agent while its review runs: it then sees only the reviewer tools. */
+  isReviewer(agentId: string): boolean;
+  /** The builder's diff as Review shows it (path, status and patch per file). */
+  diff(ctx: ArtifactContext): Promise<Array<Pick<FileDiff, 'path' | 'status' | 'patch' | 'binary'> & { oldPath?: string; sensitive?: string }>>;
+  /** Record the verdict (once). Main normalizes it again and turns findings into review comments. */
+  submitVerdict(ctx: ArtifactContext, input: ReviewVerdictInput): Promise<{ result: 'pass' | 'fail'; findings: number; comments: number; inSummary: number }>;
+}
+
 export interface OideMcpServerOptions {
   /** `<app-data>`; mcp.json files go to `<app-data>/agents/<id>/mcp.json`. */
   appDataDir: string;
   artifacts?: ArtifactsBackend;
   agents?: AgentsBackend;
+  /** Reviewer agents (ADR 0034): `review_diff` and `submit_verdict`, listed only for them. */
+  reviews?: ReviewsBackend;
   onArtifactUse?: (use: ArtifactUse) => void;
   /** Optional: deny a prompt nobody answered after this long. Default: wait for the user. */
   permissionTimeoutMs?: number;

@@ -13,7 +13,7 @@ const MAX_PACKAGE_JSON_BYTES = 1024 * 1024;
 const FLAGS = ['--no-color', '--no-ext-diff', '--no-textconv', '-M'];
 
 /**
- * What "Paths that always need a person" looks at in an agent worktree (ADR 0033): every changed
+ * What "Paths that always need a person" looks at in an agent worktree (ADR 0035): every changed
  * path between the merge-base with `base` and the working tree (committed, uncommitted and untracked,
  * with no cap), renames with their old path, and the `package.json` files whose `scripts` changed.
  *

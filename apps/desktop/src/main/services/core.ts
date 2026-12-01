@@ -18,6 +18,7 @@ import { AgyCliService, CliService } from './cli.js';
 import { AccountsService } from './accounts.js';
 import { ExtensionsService } from './extensions.js';
 import { LanguageServerService, lspLanguageBucket, type LanguageServerDef } from './lsp/language-servers.js';
+import { ChecksService } from './checks.js';
 import { GitService, parcelWatch, type WatchFn } from './git.js';
 import { bundledInitializationOptions, bundledServerScript } from '@oide/language-servers';
 import { ArtifactNetwork } from './artifact-network.js';
@@ -27,6 +28,7 @@ import { OpenFiles } from './open-files.js';
 import type { Platform } from './platform.js';
 import { HumanPathsService } from './human-paths.js';
 import { ProjectsService } from './projects.js';
+import { ReviewerService } from './reviewer.js';
 import type { TerminalService } from './terminals.js';
 import type { UpdaterService } from './updater.js';
 import { bundledChangelog, WhatsNewService } from './whats-new.js';
@@ -47,6 +49,8 @@ export interface Services {
   projects: ProjectsService;
   agents: AgentsService;
   git: GitService;
+  /** Measured checks: the project's `.oide/checks.json` run in agent worktrees (ADR 0033). */
+  checks: ChecksService;
   extensions: ExtensionsService;
   /** Language servers for the Files editor (ADR 0019). */
   lsp: LanguageServerService;
@@ -58,6 +62,8 @@ export interface Services {
   artifactAgents: ArtifactAgentService;
   /** Agents starting agents through `mcp__oide__agents_start` (ADR 0027). */
   agentStarter: AgentStarterService;
+  /** Independent read-only reviewer agents (Review › Request a review, ADR 0034). */
+  reviewer: ReviewerService;
   /** Artifacts grid thumbnails: cached design snapshots, doc excerpts (artifact-thumbnails.ts). */
   thumbnails: ArtifactThumbnails;
   /** Web hosts artifact previews may load assets from: CSP per artifact, proxy bypass (ADR 0032). */
@@ -70,7 +76,7 @@ export interface Services {
   updates?: UpdaterService;
   /** What's new after an update: the bundled changelog since the last version that ran. */
   whatsNew: WhatsNewService;
-  /** Paths that always need a person: checked at each submit_for_review (ADR 0033). */
+  /** Paths that always need a person: checked at each submit_for_review (ADR 0035). */
   humanPaths: HumanPathsService;
   /** The oIDE MCP server's loopback port, or undefined when it could not start. */
   mcpPort(): number | undefined;
@@ -283,7 +289,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   ctx.roots.add(artifacts.root('app-data'), 'artifact');
 
   // Set below: the MCP server is created before the agents and the retrieval service it calls into.
-  const late: { agents?: AgentsService; retrieval?: ArtifactRetrievalService; starter?: AgentStarterService } = {};
+  const late: { agents?: AgentsService; retrieval?: ArtifactRetrievalService; starter?: AgentStarterService; reviewer?: ReviewerService } = {};
   const agentArtifacts = mcpArtifacts(artifacts, (id) => store.projects.get(id)?.trusted === true, {
     worktreeOf: (agentId) => late.agents?.supervisor.get(agentId)?.worktreePath,
     retrieval: () => late.retrieval,
@@ -301,6 +307,12 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       release: (c, request, outcome) => late.starter?.release(c, request, outcome),
       start: (c, request, approved) => (late.starter ? late.starter.start(c, request, approved) : Promise.reject(new Error('oIDE is still starting. Try again in a moment.'))),
       list: (c) => late.starter?.list(c) ?? [],
+    },
+    // Reviewer agents (ADR 0034): main checks every call against the reviewer's `reviewOf`.
+    reviews: {
+      isReviewer: (agentId) => late.reviewer?.isReviewer(agentId) ?? false,
+      diff: (c) => (late.reviewer ? late.reviewer.diff(c.agentId) : Promise.reject(new Error('oIDE is still starting. Try again in a moment.'))),
+      submitVerdict: (c, input) => (late.reviewer ? late.reviewer.submitVerdict(c.agentId, input) : Promise.reject(new Error('oIDE is still starting. Try again in a moment.'))),
     },
     onArtifactUse: (u) => ctx.emit('artifacts.changed', u.artifactId && u.artifactId !== '*' ? { id: u.artifactId, change: 'used' } : {}),
     log: (m, d) => ctx.log.debug('[mcp]', m, d ?? ''),
@@ -385,6 +397,19 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     background: platform.background,
     ...(opts.gh ? { gh: opts.gh } : {}),
   });
+  const checks = new ChecksService({
+    userDataDir: ctx.userDataDir,
+    kv: store.ui.kv,
+    settings,
+    projects,
+    agents: {
+      get: (id) => agents.supervisor.get(id),
+      setChecksRun: (id, run) => agents.supervisor.setChecksRun(id, run),
+    },
+    track: (props) => ctx.telemetry?.service.track('checks_run', props),
+    log: ctx.log,
+  });
+  agents.checks = checks;
   const extensions = new ExtensionsService({
     ctx,
     store,
@@ -564,6 +589,52 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     log: ctx.log,
   });
   late.retrieval = retrieval;
+  const reviewer = new ReviewerService({
+    agents: {
+      spawn: (spec) => agents.spawn(spec, { reviewer: true }),
+      get: (id) => agents.supervisor.get(id),
+      spec: (id) => agents.supervisor.spec(id),
+      list: () => agents.supervisor.list(),
+      send: (id, text) => void agents.send(id, { kind: 'text', text }),
+      cleanup: async (id) => {
+        if (agents.supervisor.get(id)) await agents.archiveAgent(id, { reason: 'completed', deleteWorktree: true });
+        else await agents.removeWorktreeOf(id);
+      },
+      setVerdict: (id, v) => agents.supervisor.setReviewVerdict(id, v),
+      onSummary: (fn) => agents.supervisor.on('summary', fn),
+      onGone: (fn) => {
+        const offArchived = agents.supervisor.on('archived', (s) => fn(s.id));
+        const offRemoved = agents.supervisor.on('removed', fn);
+        return () => {
+          offArchived();
+          offRemoved();
+        };
+      },
+      defaults: agentDefaults,
+    },
+    trusted: (projectId) => projects.get(projectId)?.trusted,
+    git: {
+      commitForReview: (id) => git.commitForReview(id),
+      diff: (id) => git.diff(id),
+      fingerprint: (id) => git.workFingerprint(id),
+    },
+    addComments: (builderId, findings) => store.review.addReviewerComments(builderId, findings),
+    onCommentsChanged: (agentId) => ctx.emit('review.commentsChanged', { agentId }),
+    // The board card that links the builder (the user started it from that card), in its own project.
+    card: async (builder) => {
+      for (const m of await artifacts.list({ kind: 'board' })) {
+        if (m.projectId && m.projectId !== builder.projectId) continue;
+        const card = (await artifacts.readBoard(m.id).catch(() => undefined))?.board.cards.find((c) => c.agents.includes(builder.id));
+        if (card) return { title: card.title, body: card.body };
+      }
+      return undefined;
+    },
+    reviewerModel: () => settings.get().agents.verification.reviewerModel,
+    notify: (level, message, agentId) => ctx.emit('notify', { level, message, ...(agentId ? { agentId } : {}) }),
+    track: (name, props) => void ctx.telemetry?.service.track(name, props),
+    log: ctx.log,
+  });
+  late.reviewer = reviewer;
   const thumbnails = new ArtifactThumbnails({
     artifacts,
     dir: join(ctx.userDataDir, 'artifact-thumbnails'),
@@ -582,7 +653,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   });
   agents.git = git;
 
-  // Paths that always need a person (ADR 0033): the project's list comes from the MAIN checkout's
+  // Paths that always need a person (ADR 0035): the project's list comes from the MAIN checkout's
   // `.oide/config.json`, never the agent's worktree. A config that cannot be read fails the check, so the
   // work ends "needs a person" rather than passing without the project's patterns.
   const humanPaths = new HumanPathsService({
@@ -679,6 +750,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   if (agyResets.length) agy.noteRateLimit(Math.max(...agyResets));
   // After restore: retrievals whose agent is gone or ended fail; the rest keep going.
   await retrieval.recover().catch((err) => ctx.log.warn('artifact retrieval recovery failed', err));
+  // Reviewers left from the last run have no review any more: archived, worktrees deleted.
+  await reviewer.recover().catch((err) => ctx.log.warn('reviewer recovery failed', err));
   await git.sweepMerged().catch(() => undefined);
   void cli.ensure().catch((err) => ctx.log.warn('CLI detection failed', err));
   void agy.ensure().catch((err) => ctx.log.warn('Antigravity CLI detection failed', err));
@@ -698,12 +771,14 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     projects,
     agents,
     git,
+    checks,
     extensions,
     lsp,
     npm: new NpmRegistryService({ ...(platform.fetch ? { fetch: platform.fetch } : {}), enabled: () => store.settings.get().editor.npmVersions, log: ctx.log }),
     retrieval,
     artifactAgents,
     agentStarter,
+    reviewer,
     thumbnails,
     artifactNetwork,
     humanPaths,
@@ -748,7 +823,10 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       cleanupScheduler.stop();
       // Before agents stop: a running retrieval must not fail on the stop at quit (it resumes next start).
       retrieval.dispose();
+      reviewer.dispose();
       artifactNetwork.dispose();
+      // Check commands run in worktrees: end them before agents and watchers let go of the folders.
+      await checks.dispose().catch(() => undefined);
       await agents.shutdown().catch((err) => ctx.log.warn('agent shutdown failed', err));
       // After agents: closes watchers and waits for in-flight git work, so nothing holds files
       // in a worktree when the process exits or the caller deletes it.

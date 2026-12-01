@@ -172,6 +172,26 @@ describe('telemetry helpers', () => {
     expect(settingKeysOf({ keybindings: { 'nav.back': ['Alt+Left'] } })).toEqual(['keybindings']);
   });
 
+  it('walks three levels deep to find agents.verification.checks', () => {
+    expect(settingKeysOf({ agents: { verification: { checks: false } } })).toEqual(['agents.verification.checks']);
+    expect(settingKeysOf({ agents: { verification: { checks: true }, maxRunning: 2 } }).sort()).toEqual(['agents.maxRunning', 'agents.verification.checks']);
+    expect(settingKeysOf({ agents: { verification: {} } })).toEqual([]);
+    expect(settingKeysOf({ agents: { verification: { other: 1 } } })).toEqual([]);
+    expect(settingKeysOf({ agents: { verification: { checks: { x: 1 } } } })).toEqual(['agents.verification.checks']);
+    // Nothing deeper than the allow-list ever leaks a key.
+    expect(settingKeysOf({ a: { b: { c: { d: 1 } } } })).toEqual([]);
+    expect(settingKeysOf({ agents: { verification: [{ checks: false }] } })).toEqual([]);
+  });
+
+  it('accepts checks_run with enum and bucket props only, from main', () => {
+    const ok = { trigger: 'submit', outcome: 'timed_out', checks: '2-5' };
+    expect(validateTelemetryEvent('checks_run', ok)).toEqual({ name: 'checks_run', props: ok });
+    expect(validateTelemetryEvent('checks_run', { ...ok, outcome: 'timed-out' })).toBeNull();
+    expect(validateTelemetryEvent('checks_run', { ...ok, trigger: 'pnpm test' })).toBeNull();
+    expect(validateTelemetryEvent('checks_run', { ...ok, checks: 3 })).toBeNull();
+    expect(validateTelemetryEvent('checks_run', ok, 'renderer')).toBeNull();
+  });
+
   it('builds synthetic screen paths only', () => {
     expect(screenPath('settings', 'privacy')).toBe('/settings/privacy');
     expect(screenPath('settings', '../../etc')).toBe('/settings/cli');

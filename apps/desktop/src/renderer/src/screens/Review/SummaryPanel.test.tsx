@@ -2,14 +2,16 @@
 import { useState } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { NeedsPerson, ReviewComment } from '@oide/protocol';
+import type { AgentSummary, NeedsPerson, ReviewComment } from '@oide/protocol';
 import { setupMockApp } from '../SourceControl/testing';
 import { useAgents } from '../../stores/agents';
+import { useRouter } from '../../stores/router';
+import { useUi } from '../../stores/ui';
 import { SummaryPanel } from './SummaryPanel';
 
 afterEach(cleanup);
 
-const comment = (id: string, sent = false): ReviewComment => ({ id, agentId: 'a-webhook', path: 'src/x.ts', line: 1, side: 'new', body: `Note ${id}`, sent, createdAt: 1 });
+const comment = (id: string, sent = false): ReviewComment => ({ id, agentId: 'a-webhook', path: 'src/x.ts', line: 1, side: 'new', body: `Note ${id}`, sent, createdAt: 1, author: 'user' });
 
 describe('SummaryPanel send feedback', () => {
   it('goes back to "Send N comments" when comments are added after a send, and cannot resend nothing', async () => {
@@ -89,5 +91,101 @@ describe('SummaryPanel: Needs a person', () => {
     const block = screen.getByRole('region', { name: 'Needs a person' });
     expect(within(block).getByText('the changes could not be checked')).toBeTruthy();
     expect(within(block).queryByText(/and \d+ more/)).toBeNull();
+  });
+});
+
+describe('SummaryPanel independent review', () => {
+  const verdict = (over: Record<string, unknown> = {}) => ({
+    result: 'fail' as const,
+    summary: 'Retries never stop.\n<img src=x onerror=alert(1)>',
+    findings: 3,
+    severities: { blocker: 1, major: 2, minor: 0 },
+    reviewerId: 'a-rev',
+    provider: 'claude' as const,
+    fingerprint: 'fp',
+    trigger: 'manual' as const,
+    at: 1,
+    ...over,
+  });
+
+  /** Answers review.reviewerState (and requestReview) and passes everything else through to the mock. */
+  async function setup(state: { canStart: boolean; reason?: string; reviewerId?: string; changedSinceReview?: boolean }) {
+    const mock = await setupMockApp();
+    mock.invoke.mockImplementation(async (command, input) => {
+      if (command === 'review.reviewerState') return state;
+      if (command === 'review.requestReview') return useAgents.getState().byId['a-webhook']!;
+      return mock.real(command, input as never);
+    });
+    return mock;
+  }
+
+  const panel = (agent: AgentSummary) => <SummaryPanel agent={agent} comments={[]} onSendFeedback={async () => {}} onJump={() => {}} />;
+
+  it('disables Request a review and says why', async () => {
+    await setup({ canStart: false, reason: 'No changes to review yet.' });
+    render(panel(useAgents.getState().byId['a-webhook']!));
+    const button = (await screen.findByRole('button', { name: 'Request a review' })) as HTMLButtonElement;
+    await waitFor(() => expect(screen.getByText('No changes to review yet.')).toBeTruthy());
+    expect(button.disabled).toBe(true);
+    expect(button.getAttribute('aria-describedby')).toBe(screen.getByText('No changes to review yet.').id);
+  });
+
+  it('starts a review and shows an error when it cannot start', async () => {
+    const mock = await setup({ canStart: true });
+    render(panel(useAgents.getState().byId['a-webhook']!));
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Request a review' }) as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(screen.getByRole('button', { name: 'Request a review' }));
+    await waitFor(() => expect(mock.invoke).toHaveBeenCalledWith('review.requestReview', { agentId: 'a-webhook' }));
+
+    mock.invoke.mockImplementation(async (command, input) => {
+      if (command === 'review.reviewerState') return { canStart: true };
+      if (command === 'review.requestReview') throw new Error('[invalid_input] No second CLI is signed in');
+      return mock.real(command, input as never);
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Request a review' }));
+    await waitFor(() => expect(useUi.getState().toasts.some((t) => t.message.includes("Couldn't start a review"))).toBe(true));
+  });
+
+  it('shows Reviewing… with a link to the reviewer while one runs', async () => {
+    await setup({ canStart: false, reason: 'A review is already running.' });
+    const builder = useAgents.getState().byId['a-webhook']!;
+    const reviewer = { ...builder, id: 'a-rev', title: 'Review: webhooks', status: 'running' as const, reviewOf: builder.id, reviewVerdict: undefined };
+    useAgents.setState((s) => ({ byId: { ...s.byId, 'a-rev': reviewer } }));
+    render(panel(builder));
+    expect(await screen.findByText('Reviewing…')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Request a review' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Open the reviewer' }));
+    expect(useRouter.getState().route).toEqual({ screen: 'focus', params: { agentId: 'a-rev' } });
+  });
+
+  it('shows the verdict as plain text with its findings by severity, and that the work changed since', async () => {
+    await setup({ canStart: true, changedSinceReview: true });
+    const builder = { ...useAgents.getState().byId['a-webhook']!, reviewVerdict: verdict() };
+    const { container } = render(panel(builder));
+    expect(await screen.findByText('Fail')).toBeTruthy();
+    expect(screen.getByText('1 blocker · 2 major · 0 minor')).toBeTruthy();
+    expect(screen.getByText(/Retries never stop\./).textContent).toContain('<img src=x onerror=alert(1)>');
+    expect(container.querySelector('img')).toBeNull();
+    expect(await screen.findByText('Changed since this review')).toBeTruthy();
+  });
+
+  it('shows Pass in green and no "changed" note for an up-to-date review', async () => {
+    await setup({ canStart: true, changedSinceReview: false });
+    const builder = { ...useAgents.getState().byId['a-webhook']!, reviewVerdict: verdict({ result: 'pass', findings: 0, severities: { blocker: 0, major: 0, minor: 0 }, summary: 'Looks right.' }) };
+    render(panel(builder));
+    const pass = await screen.findByText('Pass');
+    expect(pass.style.color).toBe('rgb(127, 200, 169)');
+    expect(screen.getByText('0 blocker · 0 major · 0 minor')).toBeTruthy();
+    await act(async () => {});
+    expect(screen.queryByText('Changed since this review')).toBeNull();
+  });
+
+  it('counts reviewer comments with the pending ones to send', async () => {
+    await setup({ canStart: true });
+    const agent = useAgents.getState().byId['a-webhook']!;
+    const reviewerComment: ReviewComment = { ...comment('r1'), author: 'reviewer', severity: 'major' };
+    render(<SummaryPanel agent={agent} comments={[comment('c1'), reviewerComment]} onSendFeedback={async () => {}} onJump={() => {}} />);
+    expect(screen.getByRole('button', { name: 'Send 2 comments to agent' })).toBeTruthy();
+    expect(screen.getByText(/Reviewer \(major\) · /)).toBeTruthy();
   });
 });

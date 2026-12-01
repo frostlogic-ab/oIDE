@@ -22,7 +22,7 @@ and the Security and Settings screen pages once written.
   store-only shapes). Events that no longer validate read back as `{ type: 'unknown', rawType }`
   so a timeline never breaks.
 
-## Tables (migration 1, plus 2: `review_comments.side`, 3: archived agents, 4: daily usage rollup)
+## Tables (migration 1, plus 2: `review_comments.side`, 3: archived agents, 4: daily usage rollup, 5: reviewer comments)
 
 | Table | Contents | Repository |
 | --- | --- | --- |
@@ -33,7 +33,8 @@ and the Security and Settings screen pages once written.
 | `event_summaries` | compacted ranges: seq/ts range, counts by type, tools used, tokens, last text/result | `EventsRepo.summaries` |
 | `usage_samples` | agent, subagent, ts, model, input/output/cache tokens (kept 90 days) | `UsageRepo`: `add`, `totals({ since, agentId })`, `bySubagent`, `deleteOlderThan`, `compactOlderThan(ts)` (rolls up into `usage_daily`, then deletes), `daily({ sinceDay })` (samples + rollup per local day, project, model) |
 | `usage_daily` | per local day number, project id and model (`''` = unknown): summed tokens of samples past retention (migration 4) | `UsageRepo.compactOlderThan`, `UsageRepo.daily`; feeds [screen-usage](screen-usage.md) |
-| `review_comments`, `review_viewed` | Review threads and Viewed checkboxes; `side` (`old` for a removed line, `new` default; migration 2) | `ReviewRepo`: `comments`, `addComment({ …, side? })`, `deleteComment`, `takeUnsent` (marks sent atomically), `viewed`, `setViewed` |
+| `review_comments`, `review_viewed` | Review threads and Viewed checkboxes; `side` (`old` for a removed line, `new` default; migration 2); `author` (`user` default, or `reviewer`) and `severity` (`blocker` / `major` / `minor`, null for a user's comment; migration 5, [ADR 0034](../../adr/0034-reviewer-agents.md)) | `ReviewRepo`: `comments`, `addComment({ …, side?, author?, severity? })`, `addReviewerComments(agentId, findings)` (a reviewer's findings in one transaction, [verification](verification.md)), `deleteComment`, `takeUnsent` (marks sent atomically), `viewed`, `setViewed` |
+| (in `agents.summary`) | `AgentSummary.reviewVerdict` (the builder's latest independent review) lives in the summary JSON, no column of its own | `AgentsRepo.saveSummary` |
 | `settings` | the global `Settings` document (key `global`), including `keybindings` (action → combos; only changed actions) | `SettingsService` |
 | `ui_state` | small JSON docs; `scope:<window>` holds the project scope | `UiStateRepo`: `scope(window='main')`, `setScope` |
 | `artifacts`, `artifact_uses` | artifacts index (meta JSON, folder) and the per-agent uses log | `ArtifactStore` ([artifacts.md](artifacts.md)) |
@@ -102,15 +103,29 @@ person, add-only, read leniently: entries that are not strings are dropped, not 
 [human-paths](human-paths.md)). Settings holds the global list in `permissions.humanPaths`.
 
 `readOideFile(repo, kind)` → `{ value, exists, errors }` for `config`, `permissions`, `techniques`,
-`extensions`; never throws (missing → defaults; bad JSON, unsupported `version` or schema errors →
+`extensions`, `checks`; never throws (missing → defaults; bad JSON, unsupported `version` or schema errors →
 defaults + messages). `readAllOideFiles(repo)`, `writeOideFile(repo, kind, value)` (validated,
 pretty, atomic, keeps an existing `$schema` key), `parseOideFile`. Project techniques are forced to
 `scope: 'project'`, `builtIn: false`.
 
-JSON Schemas for editors: `packages/protocol/schemas/oide-{config,permissions,techniques,extensions}.schema.json`,
+JSON Schemas for editors: `packages/protocol/schemas/oide-{config,permissions,techniques,extensions,checks}.schema.json`,
 generated with zod v4 `z.toJSONSchema` (input side) by `pnpm --filter @oide/store gen:schemas`. A
 test fails when they are stale. The script runs the TS sources with Node's type stripping and a
 small `.js`→`.ts` resolve hook (`scripts/register-ts.mjs`).
+
+### `.oide/checks.json` and what is kept next to it
+
+`checks.json` (`ProjectChecks`: version 1, at most 20 `{ id, name, command, timeoutSec }`) is its own
+file because an older build strips unknown fields when it rewrites `config.json`. See
+[verification](verification.md), [ADR 0033](../../adr/0033-measured-checks-from-the-projects-checkout-accepted-by-a-person.md).
+
+- Accepted list: the sha256 of the accepted checks (canonical JSON of `id`, `name`, `command`,
+  `timeoutSec`, in order) is kept per project in `ui_state` under the key `checks:accepted:<projectId>`.
+  It lives in the local database only, never in the repo, so a pull never accepts a list for you.
+- Check output: `<userData>/check-output/<agentId>/<checkId>.log` (last 64 KB, ANSI stripped), read by
+  `checks.output`, deleted when the agent is removed. Not in the database, logs or telemetry.
+- The last run's result (statuses, exit codes, durations, fingerprint) is `AgentSummary.checksRun`
+  in the agent's summary JSON.
 
 ## Secrets (`secrets.ts`)
 

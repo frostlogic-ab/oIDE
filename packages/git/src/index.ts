@@ -15,6 +15,7 @@ export * as remote from './remote.js';
 export { fetch as gitFetch, pull as gitPull, pullDiverged as gitPullDiverged, push as gitPush, pushRemote, isPushRejected, mergeRemoteBranch, PUSH_REJECTED, type DivergedPullResult, type DivergedStrategy, type RemoteResult } from './remote.js';
 export * from './gh.js';
 export * from './commit.js';
+export * from './fingerprint.js';
 export * from './clone.js';
 export { findExecutable, resolveTool } from './bin.js';
 export * from './pr-draft.js';

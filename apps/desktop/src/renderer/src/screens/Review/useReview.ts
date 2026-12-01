@@ -37,6 +37,17 @@ export function useReview(agentId: string | undefined) {
     void reload();
   }, [reload]);
 
+  // A reviewer agent's findings landed (or were removed): refetch this agent's comments only.
+  useEffect(() => {
+    if (!agentId) return;
+    return oide.on('review.commentsChanged', (e) => {
+      if (e.agentId !== agentId) return;
+      void invokeOr('review.comments', { agentId }, null as ReviewComment[] | null).then((c) => {
+        if (c) setComments(c);
+      });
+    });
+  }, [agentId]);
+
   const addComment = useCallback(
     async (path: string, line: number | undefined, body: string, side: 'old' | 'new' = 'new') => {
       if (!agentId) return;
