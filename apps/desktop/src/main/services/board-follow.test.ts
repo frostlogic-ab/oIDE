@@ -140,7 +140,6 @@ function setup(opts: { boardMeta?: Partial<ArtifactMeta>; trusted?: boolean; pro
   const kv = new Map<string, unknown>();
   const writes: Array<{ ops: BoardOp[]; ctx: BoardOpContext }> = [];
   const tracked: unknown[] = [];
-  let svc!: BoardFollowService;
   const deps: BoardFollowDeps = {
     boards: async () => [meta],
     readBoard: async () => ({ meta, board: b }),
@@ -157,7 +156,7 @@ function setup(opts: { boardMeta?: Partial<ArtifactMeta>; trusted?: boolean; pro
     track: (p) => void tracked.push(p),
     now: () => 500,
   };
-  svc = new BoardFollowService(deps);
+  const svc = new BoardFollowService(deps);
   const link = async (agentId: string) => {
     b = applyBoardOps(b, [{ op: 'link_agent', cardId: b.cards[0]!.id, agentId }], { author: 'user' }).board;
     svc.artifactChanged('art-b', { change: 'saved' });
