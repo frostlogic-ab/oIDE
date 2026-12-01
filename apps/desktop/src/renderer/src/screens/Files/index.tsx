@@ -10,7 +10,7 @@ import { NEEDS_YOU, type AgentSummary, type ArtifactMeta, type CommitInfo, type 
 import { HeaderSlot } from '../../components/frame/HeaderSlot';
 import { invokeOr, ipcErrorMessage, oide } from '../../lib/bridge';
 import { keymap } from '../../lib/keymap';
-import { trackDependencyUpgrade, trackDiffView, trackMarkdownView } from '../../lib/telemetry';
+import { trackDependencyUpgrade, trackDiffView, trackMarkdownView, trackProblemFix } from '../../lib/telemetry';
 import { useKeymapScope } from '../../lib/useKeymap';
 import { useAgents } from '../../stores/agents';
 import { useProjects } from '../../stores/projects';
@@ -28,6 +28,7 @@ import { ensureInstallPrompts, installLanguageServer } from './lspInstall';
 import { LspStatusControl } from './LspStatus';
 import { docKey, ensureLspEvents, useLsp } from './lspStore';
 import { isRasterImagePath } from './imageFiles';
+import { problemsGoal, sortProblems, worstSeverity } from './problems';
 import { previewKindOf, type MarkdownView } from './markdownLinks';
 import { SearchPanel, type SearchCheckout } from './SearchPanel';
 import { useSearch } from './searchStore';
@@ -303,6 +304,21 @@ export default function FilesScreen() {
     });
   };
 
+  // A language-server problem (or all of the file's): Spawn opens with a goal to fix it, to start or edit first.
+  const fixProblems = (root: string, path: string, list: LspDiagnostic[], via: 'row' | 'all' | 'editor' | 'editor_all') => {
+    const projectId = projectForRoot(root, allProjects, agents, git);
+    if (!list.length) return;
+    if (!projectId) return toast('Fixing with an agent works inside a project. Open this folder as a project first.');
+    trackProblemFix(via, worstSeverity(list), list.length);
+    const base = path.split('/').pop() ?? path;
+    const first = sortProblems(list)[0]!;
+    navigate('spawn', {
+      projectId,
+      goal: problemsGoal(path, list),
+      context: [{ kind: 'file', path, title: list.length === 1 ? `${base}:${first.range.start.line + 1}` : base }],
+    });
+  };
+
   const sendTo = editor
     ? {
         label: `Send to ${editor.title}`,
@@ -479,6 +495,7 @@ export default function FilesScreen() {
                 onOpenLocation={openLocation}
                 actionsRef={actionsRef}
                 onUpgradeDependency={upgradeDependency}
+                onFixProblems={(root, path, list, all) => fixProblems(root, path, list, all ? 'editor_all' : 'editor')}
               />
             </Suspense>
           ) : (
@@ -579,6 +596,7 @@ export default function FilesScreen() {
           <ProblemsList
             list={problems.list}
             onOpen={(d) => setReveal({ tabId: active.id, line: d.range.start.line + 1, column: d.range.start.character, nonce: Date.now() + Math.random(), focus: true })}
+            onFix={active.external ? undefined : (list, all) => fixProblems(active.root, active.path, list, all ? 'all' : 'row')}
           />
         )}
         <h2 className={`m-0 ${SECTION_LABEL}`}>This file's history</h2>
@@ -708,10 +726,13 @@ function Banner({
   );
 }
 
-/** The open file's diagnostics, errors first; a click puts the cursor on the problem. */
-function ProblemsList({ list, onOpen }: { list: LspDiagnostic[]; onOpen(d: LspDiagnostic): void }) {
+/**
+ * The open file's diagnostics, errors first; a click puts the cursor on the problem. "Fix with an
+ * agent" (a row's agents icon, or the header's button for all of them) opens Spawn with a goal to fix it.
+ */
+function ProblemsList({ list, onOpen, onFix }: { list: LspDiagnostic[]; onOpen(d: LspDiagnostic): void; onFix?: ((list: LspDiagnostic[], all: boolean) => void) | undefined }) {
   const MAX = 100;
-  const sorted = [...list].sort((a, b) => a.severity - b.severity || a.range.start.line - b.range.start.line || a.range.start.character - b.range.start.character);
+  const sorted = sortProblems(list);
   const SEV: Record<number, { icon: 'alert-circle' | 'warning' | 'info'; color: string; label: string }> = {
     1: { icon: 'alert-circle', color: C.bad, label: 'Error' },
     2: { icon: 'warning', color: C.warn, label: 'Warning' },
@@ -720,19 +741,32 @@ function ProblemsList({ list, onOpen }: { list: LspDiagnostic[]; onOpen(d: LspDi
   };
   return (
     <section aria-label="Problems" className="flex flex-col gap-1.5">
-      <h2 className={`m-0 ${SECTION_LABEL}`}>
-        Problems <span className="font-normal normal-case tracking-normal">({list.length})</span>
-      </h2>
+      <div className="flex items-center gap-2">
+        <h2 className={`m-0 flex-1 ${SECTION_LABEL}`}>
+          Problems <span className="font-normal normal-case tracking-normal">({list.length})</span>
+        </h2>
+        {onFix && (
+          <button
+            type="button"
+            onClick={() => onFix(list, true)}
+            title={list.length > 1 ? `Start an agent to fix all ${list.length} problems of this file. You can edit its goal first.` : 'Start an agent to fix this problem. You can edit its goal first.'}
+            className="inline-flex items-center gap-1 h-6 px-1.5 -mr-1.5 rounded-sm border-0 bg-transparent text-[11.5px] text-link cursor-pointer hover:bg-raised hover:text-ink"
+          >
+            <Icon name="agents" size={13} />
+            {list.length > 1 ? 'Fix all with an agent' : 'Fix with an agent'}
+          </button>
+        )}
+      </div>
       <ul className="list-none m-0 p-0 flex flex-col">
         {sorted.slice(0, MAX).map((d, i) => {
           const sev = SEV[d.severity] ?? SEV[1]!;
           return (
-            <li key={i}>
+            <li key={i} className="group relative flex items-start -mx-1.5">
               <button
                 type="button"
                 onClick={() => onOpen(d)}
                 title={`${sev.label}: ${d.message}${d.source ? ` (${d.source}${d.code ? ` ${d.code}` : ''})` : ''}`}
-                className="w-full flex items-start gap-1.5 px-1.5 py-1 -mx-1.5 rounded-sm border-0 bg-transparent text-left text-[12px] text-ink-2 cursor-pointer hover:bg-raised hover:text-ink"
+                className={`w-full flex items-start gap-1.5 px-1.5 py-1 rounded-sm border-0 bg-transparent text-left text-[12px] text-ink-2 cursor-pointer hover:bg-raised hover:text-ink ${onFix ? 'pr-8' : ''}`}
               >
                 <span aria-hidden="true" className="mt-[2px] shrink-0" style={{ color: sev.color }}>
                   <Icon name={sev.icon} size={12} />
@@ -741,6 +775,17 @@ function ProblemsList({ list, onOpen }: { list: LspDiagnostic[]; onOpen(d: LspDi
                 <span className="flex-1 min-w-0 line-clamp-2 break-words">{d.message}</span>
                 <span className="shrink-0 font-mono text-[11px] text-ink-3">Ln {d.range.start.line + 1}</span>
               </button>
+              {onFix && list.length > 1 && (
+                <button
+                  type="button"
+                  onClick={() => onFix([d], false)}
+                  aria-label={`Fix with an agent: ${sev.label.toLowerCase()} on line ${d.range.start.line + 1}`}
+                  title="Fix this problem with an agent"
+                  className="absolute right-0.5 top-0.5 w-6 h-6 inline-flex items-center justify-center rounded-sm border-0 bg-raised text-ink-3 cursor-pointer opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:text-ink"
+                >
+                  <Icon name="agents" size={13} />
+                </button>
+              )}
             </li>
           );
         })}

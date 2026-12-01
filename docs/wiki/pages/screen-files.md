@@ -347,6 +347,18 @@ ADR [0019](../../adr/0019-language-servers-in-main-with-a-monaco-bridge.md). Mai
   Monaco markers (squiggles, the overview ruler, F8 / Shift+F8), the tree colours above and the
   Problems list in File activity (errors first, then warnings, infos, hints; at most 100 shown; a
   click puts the cursor on it). A stopped server clears what it published.
+- Fix with an agent (`problems.ts` builds the goal): the Problems header's "Fix with an agent" (one
+  problem) or "Fix all with an agent" (several), a row's agents icon (shown on hover or focus, when
+  there are several), and the editor's quick fix on a problem (its hover's Quick Fix, the light bulb,
+  Ctrl/Cmd+.: "Fix with an agent" for the problems under the cursor and "Fix all N problems in this
+  file with an agent") open Spawn in the file's project with the file as a context chip and a goal
+  quoting each problem (severity, line and column, source and code, message; errors first; at most
+  50, the rest counted). The goal asks the agent to fix the cause rather than silence the check,
+  update callers, run typecheck / tests / lint and explain each fix. The user reviews or edits it and
+  starts the agent from Spawn. Not offered for a file outside every project. The quick fix is a
+  Monaco code action (`registerCodeActionProvider` + the `oide.fixProblemsWithAgent` command in
+  `monaco/lsp.ts`, handed to the screen through `setLspFixHandler`); `monaco.css` gives the quick
+  fix menu a 200px minimum width, since Monaco measures it short in the UI font.
 - File status bar (`LspStatus.tsx`): problem counts (error and warning icons; click = next problem, F8) and
   the server: a dot (green running, grey starting, amber not installed, red failed, dim when off)
   and its name; the tooltip explains the state. Its menu has Restart language server (or Try again)
@@ -354,6 +366,7 @@ ADR [0019](../../adr/0019-language-servers-in-main-with-a-monaco-bridge.md). Mai
   even after No).
 - Telemetry: `language_server_started { language, outcome }` per start attempt;
   `language_server_install { choice, via }` for Install / No (toast) and Install (menu).
+  `files_problem_fix { via, severity, problems }` when Fix with an agent opens Spawn.
 
 ## Dependency versions
 
@@ -505,11 +518,12 @@ safety, regex vs text, untracked / ignored / binary, cap, cancel, non-git scan, 
 `test/integration/files-search.test.ts` (IPC validation and path guard),
 `lib/quickOpen.test.ts` and `components/frame/CommandBar.test.tsx` (sections, `>`, `:line`),
 `Lsp.test.tsx` (problem counts per file and folder, server state fan-out, tree colours and counts, the
-Problems list, the status control's states and menu), the main-side LSP tests in
+Problems list and its Fix with an agent buttons, the status control's states and menu),
+`problems.test.ts` (the fix goal: one or several problems, order, quoting, caps), the main-side LSP tests in
 `apps/desktop/src/main/services/lsp/*.test.ts` (framing, conversion and path mapping, the service
 against the fixture server `fixtures/fake-lsp.mjs`), `test/integration/lsp.test.ts` (IPC validation
 and path guard), `e2e/files-lsp.spec.ts` (the built app starts a `typescript-language-server` shim
-that runs the fixture: running status, problem counts, red tree row, Problems list, hover), and
+that runs the fixture: running status, problem counts, red tree row, Problems list, hover, the Fix with an agent quick fix opening Spawn), and
 `e2e/files-search.spec.ts` (Ctrl+K opens a file; Ctrl+Shift+F finds and replaces one match),
 `e2e/files-diff.spec.ts` (a changed file opens on its unified diff, Split shows both sides, the
 right side saves, File shows the plain editor; an unchanged file has no Changes view).

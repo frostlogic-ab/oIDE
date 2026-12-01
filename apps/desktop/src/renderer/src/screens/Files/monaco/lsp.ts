@@ -259,6 +259,22 @@ export function setLspOpenHandler(fn: typeof openFile): void {
   openFile = fn;
 }
 
+let fixProblems: ((root: string, path: string, list: LspDiagnostic[], all: boolean) => void) | undefined;
+
+/** The Files screen hands problems to an agent (the editor's "Fix with an agent" quick fix). */
+export function setLspFixHandler(fn: typeof fixProblems): void {
+  fixProblems = fn;
+}
+
+const FIX_COMMAND = 'oide.fixProblemsWithAgent';
+
+const isMarkerOf = (m: monaco.editor.IMarkerData, d: LspDiagnostic) => m.startLineNumber === d.range.start.line + 1 && m.startColumn === d.range.start.character + 1 && m.message === d.message;
+
+/** The file's diagnostics that the quick fix context's markers stand for (same place and message). */
+export function diagnosticsOfMarkers(list: readonly LspDiagnostic[], markers: readonly monaco.editor.IMarkerData[]): LspDiagnostic[] {
+  return list.filter((d) => markers.some((m) => isMarkerOf(m, d)));
+}
+
 let setUp = false;
 
 function ensureSetup(): void {
@@ -284,6 +300,39 @@ function ensureSetup(): void {
   });
 
   const all = '*';
+
+  // "Fix with an agent": a quick fix (the problem hover's Quick Fix, the light bulb, Ctrl/Cmd+.) on
+  // the language server's problems under the cursor, and on every problem of the file.
+  monaco.editor.registerCommand(FIX_COMMAND, (_accessor, root: string, path: string, list: LspDiagnostic[], everything: boolean) => fixProblems?.(root, path, list, everything));
+  monaco.languages.registerCodeActionProvider(
+    all,
+    {
+      provideCodeActions(model, _range, context) {
+        const b = bound.get(model.uri.toString());
+        if (!b || !fixProblems) return null;
+        const fileList = useLsp.getState().problems[docKey(b.root, b.path)]?.list ?? [];
+        const here = diagnosticsOfMarkers(fileList, context.markers);
+        if (!here.length) return null;
+        const actions: monaco.languages.CodeAction[] = [
+          {
+            title: here.length === 1 ? 'Fix with an agent' : `Fix these ${here.length} problems with an agent`,
+            kind: 'quickfix',
+            diagnostics: context.markers.filter((m) => here.some((d) => isMarkerOf(m, d))),
+            command: { id: FIX_COMMAND, title: 'Fix with an agent', arguments: [b.root, b.path, here, false] },
+          },
+        ];
+        if (fileList.length > here.length)
+          actions.push({
+            title: `Fix all ${fileList.length} problems in this file with an agent`,
+            kind: 'quickfix',
+            command: { id: FIX_COMMAND, title: 'Fix all with an agent', arguments: [b.root, b.path, fileList, true] },
+          });
+        return { actions, dispose() {} };
+      },
+    },
+    { providedCodeActionKinds: ['quickfix'] },
+  );
+
   monaco.languages.registerHoverProvider(all, {
     async provideHover(model, position) {
       const b = await ready(model);

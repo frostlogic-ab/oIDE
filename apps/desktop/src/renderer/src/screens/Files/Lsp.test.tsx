@@ -2,6 +2,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LspDiagnostic } from '@oide/protocol';
+import { useRouter } from '../../stores/router';
 import { useScope } from '../../stores/scope';
 import { setupMockApp } from '../SourceControl/testing';
 import { useChanges } from './changesStore';
@@ -100,10 +101,48 @@ describe('Files tree problem decorations', () => {
     await screen.findByTestId('editor');
     useLsp.getState().setProblems(ROOT, 'README.md', [diag(7, 2, 'Long line'), diag(3, 1, 'Broken link')]);
     const list = await screen.findByRole('region', { name: 'Problems' });
-    const items = within(list).getAllByRole('button');
+    const items = within(list).getAllByRole('button', { name: /Ln \d+$/ });
     expect(items.map((b) => b.textContent)).toEqual(['Error: Broken linkLn 4', 'Warning: Long lineLn 8']);
     fireEvent.click(items[1]!);
     await waitFor(() => expect(screen.getByTestId('editor').textContent).toBe('README.md at 8:2'));
+  });
+
+  it('Fix with an agent: a row, or the header for all, opens Spawn with a goal to fix them', async () => {
+    const tree = await setup();
+    fireEvent.click(await within(tree).findByRole('treeitem', { name: /^README\.md/ }));
+    await screen.findByTestId('editor');
+    useLsp.getState().setProblems(ROOT, 'README.md', [diag(7, 2, 'Long line'), { ...diag(3, 1, 'Broken link'), source: 'markdownlint', code: 'MD042' }]);
+    const list = await screen.findByRole('region', { name: 'Problems' });
+
+    fireEvent.click(within(list).getByRole('button', { name: 'Fix with an agent: warning on line 8' }));
+    let route = useRouter.getState().route;
+    expect(route.screen).toBe('spawn');
+    let params = route.params as { projectId?: string; goal?: string; context?: { kind: string; path: string; title?: string }[] };
+    expect(params.projectId).toBeTruthy();
+    expect(params.goal).toMatch(/^Fix this warning in README\.md at line 8, column 3/);
+    expect(params.goal).toContain('> Long line');
+    expect(params.goal).not.toContain('Broken link');
+    expect(params.context).toEqual([{ kind: 'file', path: 'README.md', title: 'README.md:8' }]);
+
+    useRouter.getState().navigate('files', {});
+    fireEvent.click(await screen.findByRole('button', { name: 'Fix all with an agent' }));
+    route = useRouter.getState().route;
+    params = route.params as typeof params;
+    expect(params.goal).toMatch(/^Fix these 2 problems the language server reports in README\.md:/);
+    // Errors first, with their source and code.
+    expect(params.goal!.indexOf('Broken link')).toBeLessThan(params.goal!.indexOf('Long line'));
+    expect(params.goal).toContain('- Error at line 4, column 3 (markdownlint MD042):');
+    expect(params.context).toEqual([{ kind: 'file', path: 'README.md', title: 'README.md' }]);
+  });
+
+  it('one problem: only the header button, no per-row one', async () => {
+    const tree = await setup();
+    fireEvent.click(await within(tree).findByRole('treeitem', { name: /^README\.md/ }));
+    await screen.findByTestId('editor');
+    useLsp.getState().setProblems(ROOT, 'README.md', [diag(3, 1, 'Broken link')]);
+    const list = await screen.findByRole('region', { name: 'Problems' });
+    expect(within(list).getByRole('button', { name: 'Fix with an agent' })).toBeTruthy();
+    expect(within(list).queryByRole('button', { name: /^Fix with an agent:/ })).toBeNull();
   });
 });
 
