@@ -84,7 +84,7 @@ export function buttonClass(
 /** A spinner in the button's own text colour, so it reads on filled and outline variants alike. */
 function ButtonSpinner({ size }: { size: number }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true" className="animate-spin shrink-0" data-testid="button-spinner">
+    <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true" className="animate-spin shrink-0">
       <circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" strokeOpacity="0.3" strokeWidth="2.5" />
       <path d="M21 12a9 9 0 0 0-9-9" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" />
     </svg>
