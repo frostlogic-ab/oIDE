@@ -1366,6 +1366,30 @@ describe('GitService auto-merge through the forge (ADR 0038)', () => {
     await t.svc.dispose();
   });
 
+  it('a paused agent whose PR head is not the verified work still has its auto-merge turned off', async () => {
+    const t = merger();
+    expect(await t.look()).toBe('requested');
+    t.agent.status = 'paused';
+    expect(await t.look({ autoMerge: { on: true } })).toBe('skipped'); // same verified head: left as it is
+    t.trees.set(sha(2), tree(2));
+    expect(await t.look({ headSha: sha(2), autoMerge: { on: true } })).toBe('turned_off');
+    await t.svc.dispose();
+  });
+
+  it('trust taken away while a request is in flight: turned off again, by URL', async () => {
+    const t = merger();
+    let release!: () => void;
+    t.gh.prMerge.mockImplementationOnce(() => new Promise<boolean>((r) => (release = () => r(true))));
+    const pending = t.look();
+    await vi.waitFor(() => expect(t.gh.prMerge).toHaveBeenCalledTimes(1));
+    t.project.trusted = false;
+    release();
+    expect(await pending).toBe('skipped');
+    expect(t.gh.prAutoMergeOff).toHaveBeenCalledWith(tmpdir(), PR_URL);
+    expect(t.agent.pr?.autoMerge).toEqual({ on: false });
+    await t.svc.dispose();
+  });
+
   it('a project that loses its trust: auto-merge oIDE asked for is turned off by URL, from outside the checkout', async () => {
     const t = merger();
     expect(await t.look()).toBe('requested');

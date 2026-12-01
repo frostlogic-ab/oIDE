@@ -1350,7 +1350,6 @@ export class GitService {
     if (WORKING.has(cur.status) || cur.prFix || cur.mergeConflict || this.autoFixBusy.has(a.id)) return 'stale';
     const v = cur.verification;
     if (v?.state !== 'verified' || !v.fingerprint) return 'stale';
-    if (cur.status === 'paused') return 'unknown';
     let tree: string | undefined;
     try {
       tree = await this.treeOf(cur.worktreePath, pr.headSha);
@@ -1358,6 +1357,8 @@ export class GitService {
       return 'unknown';
     }
     if (!tree || tree !== v.fingerprint) return 'stale';
+    // Paused on the verified head: nothing is asked while paused, but nothing changed either.
+    if (cur.status === 'paused') return 'unknown';
     if (!this.landing) return 'unknown';
     let person: boolean;
     try {
@@ -1524,9 +1525,13 @@ export class GitService {
         return 'failed';
       }
       this.autoMergeBackoff.delete(a.projectId);
-      // A person pressed Turn off while the request was in flight: their choice wins.
-      if (this.autoMergeState(a.id, pr.number).personOff) {
-        await this.gh.prAutoMergeOff(cur.worktreePath, pr.number).catch((err: unknown) => this.o.ctx.log.warn('auto-merge: could not turn off after Turn off', (err as Error).message));
+      // A person pressed Turn off, or took the project's trust away, while the request was in flight:
+      // their choice wins. By URL from a neutral folder (the checkout may be untrusted now).
+      const after = this.autoMergeState(a.id, pr.number);
+      if (after.personOff || !this.o.projects.get(a.projectId)?.trusted) {
+        await this.gh.prAutoMergeOff(tmpdir(), pr.url).catch((err: unknown) => this.o.ctx.log.warn('auto-merge: could not turn off after Turn off', (err as Error).message));
+        delete after.requestedHead;
+        this.saveAutoMerge(a.id, after);
         this.noteAutoMerge(a.id, pr.number, { on: false });
         return 'skipped';
       }
