@@ -260,6 +260,21 @@ describe('ACP driver helpers', () => {
   it('lists the rules that cannot apply to agy', () => {
     expect(agyIgnoredRules(['Bash(rm:*)', 'run_command(git push:*)', 'mcp__github', 'mcp_db_query', 'Edit', 'edit_file', 'run_command(*)'])).toEqual([]);
     expect(agyIgnoredRules(['WebFetch', 'Read(./.env)', 'Edit(src/**)', 'edit_file(src/x.ts)', 'Grep'])).toEqual(['WebFetch', 'Read(./.env)', 'Edit(src/**)', 'edit_file(src/x.ts)', 'Grep']);
+    // An empty or `*` specifier names the whole tool (the last parenthesis counts), whitespace around it too.
+    expect(agyIgnoredRules(['edit_file()', 'edit_file( * )', 'edit_file(\t)', 'mcp_db_query(x)(*)'])).toEqual([]);
+    expect(agyIgnoredRules(['edit_file(a(b)', 'mcp_db_query(*)(x)'])).toEqual(['edit_file(a(b)', 'mcp_db_query(*)(x)']);
+  });
+
+  it('stays fast on rules built to make a regex backtrack (CodeQL js/polynomial-redos)', () => {
+    const evil = ['(' + '\t'.repeat(50_000), '(' + '('.repeat(50_000), `edit_file${'('.repeat(50_000)}`, `edit_file(${'\t'.repeat(50_000)}x)`, `run_command(${'('.repeat(50_000)}`, `mcp__${'_'.repeat(50_000)}`];
+    const t = Date.now();
+    agyIgnoredRules(evil);
+    for (const r of evil) {
+      agyRuleMatches([r], 'edit_file', {});
+      agyRuleMatches([r], 'run_command', { CommandLine: `${'( '.repeat(5_000)}x` });
+      agyAskRuleCovers(r, 'run_command', { CommandLine: 'git push' });
+    }
+    expect(Date.now() - t).toBeLessThan(2000);
   });
 
   it('matches ask rules broadly, in agy’s syntax or Claude Code’s', () => {

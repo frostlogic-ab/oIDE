@@ -47,8 +47,21 @@ export function agyIgnoredRules(rules: readonly string[]): string[] {
     const rule = raw.trim();
     if (claudeRuleForAgy(rule)) return false;
     const tool = /^([^()]+)/.exec(rule)?.[1] ?? rule;
-    return !(AGY_TOOLS.has(tool) || tool.startsWith('mcp_')) || (/\(.+\)$/s.test(rule) && tool !== 'run_command' && !/\(\s*\*?\s*\)$/.test(rule));
+    return !(AGY_TOOLS.has(tool) || tool.startsWith('mcp_')) || (tool !== 'run_command' && hasPathSpec(rule));
   });
+}
+
+/**
+ * True when a rule ends in a specifier other than nothing or `*` (`edit_file(src/x.ts)`, not `edit_file(*)`). String
+ * scans, not regexes: rules come from project files, and the unanchored regexes they replace backtracked
+ * polynomially on long runs of `(` or whitespace (CodeQL js/polynomial-redos).
+ */
+function hasPathSpec(rule: string): boolean {
+  if (!rule.endsWith(')')) return false;
+  const open = rule.lastIndexOf('(', rule.length - 2);
+  if (open === -1) return false;
+  const spec = rule.slice(open + 1, -1).trim();
+  return spec !== '' && spec !== '*';
 }
 
 /** One rule, as agy names it: the rules it stands for, or a tool name prefix. */
