@@ -89,10 +89,7 @@ wiki at [docs/wiki/index.md](docs/wiki/index.md); decisions in [docs/adr/](docs/
 
 ## Status
 
-Pre-1.0. See [docs/wiki/pages/milestones.md](docs/wiki/pages/milestones.md). Before a public 1.0 the
-project needs Anthropic's confirmation that driving the user's own CLI this way fits the subscription
-terms, and Google's confirmation of the same for `agy` on a Google AI plan (see
-[open questions](docs/wiki/pages/open-questions.md) and [ADR 0030](docs/adr/0030-agent-cli-providers-and-antigravity-over-acp.md)).
+Pre-1.0. See [docs/wiki/pages/milestones.md](docs/wiki/pages/milestones.md).
 
 ## License
 

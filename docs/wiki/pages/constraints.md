@@ -20,4 +20,4 @@ no HTTP calls to Google's model APIs; Max running applies to the Antigravity sig
 
 Non-goals for v1: a full manual-editing IDE, cloud or multi-user features, a hosted
 marketplace backend. Other agent CLIs were a non-goal until ADR 0030 (Antigravity first; Codex and Cursor
-later, over the same ACP driver). See [open-questions.md](open-questions.md) #1 (Anthropic's confirmation).
+later, over the same ACP driver).
