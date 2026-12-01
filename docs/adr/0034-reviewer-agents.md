@@ -86,7 +86,7 @@ No single layer is trusted; each assumes the one before it failed.
 - It is one more independent opinion, next to the builder's own summary and the measured checks. It
   does not replace reading the diff, the user's judgement, or CI.
 - **A verdict alone never merges, pushes or approves anything.** Merge and Open PR work exactly as
-  before. A later verification gate may weigh the verdict (the protocol already has the `gate` trigger); the user still decides.
+  before. The verification gate ([ADR 0036](0036-verification-gate.md)) weighs the verdict (trigger `gate`); the user still decides.
 - A reviewer can be wrong, and it can be misled. The diff, the card, the builder's summary and every
   file it reads are untrusted input; a prompt injection in them may make a review dishonest (a "pass"
   for a harmful change, or a "fail" with invented findings). The contract and the `<data>` blocks

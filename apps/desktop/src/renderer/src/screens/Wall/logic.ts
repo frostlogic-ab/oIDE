@@ -4,7 +4,7 @@
 import { ASK_USER_QUESTION_TOOL, askedQuestions, EXIT_PLAN_TOOL, type AgentSummary, type PermissionMode, type PermissionRequest, type SubagentInfo } from '@oide/protocol';
 import { modelFamily } from '@oide/ui';
 import { formatDuration } from '../../lib/format';
-import { isNeedsYou, isRunning } from '../../stores/agents';
+import { isNeedsYou, isReview, isRunning, isVerifying } from '../../stores/agents';
 import type { WallFilter } from './wallState';
 
 export function matchesFilter(a: AgentSummary, filter: WallFilter): boolean {
@@ -16,7 +16,7 @@ export function matchesFilter(a: AgentSummary, filter: WallFilter): boolean {
     case 'running':
       return isRunning(a);
     case 'review':
-      return a.status === 'ready-for-review';
+      return isReview(a);
   }
 }
 
@@ -54,7 +54,7 @@ export function filterCounts(agents: AgentSummary[]): FilterCounts {
   for (const a of agents) {
     if (isNeedsYou(a)) c.needs++;
     if (isRunning(a)) c.running++;
-    if (a.status === 'ready-for-review') c.review++;
+    if (isReview(a)) c.review++;
   }
   return c;
 }
@@ -315,9 +315,13 @@ export function worksInProjectFolder(a: Pick<AgentSummary, 'workIn' | 'branch' |
   return !a.branch && !a.artifactId && Boolean(a.worktreePath);
 }
 
-/** Tile status label: "Interrupted" for an agent oIDE's restart or crash stopped mid-work. */
+/**
+ * Tile status label: "Interrupted" for an agent oIDE's restart or crash stopped mid-work, "Verifying"
+ * while the verification gate checks or reviews submitted work (ADR 0036).
+ */
 export function tileStatusLabel(a: AgentSummary, metaLabel: string): string {
   if (a.status === 'rate-limited') return 'Paused by plan limit';
+  if (isVerifying(a)) return 'Verifying';
   if (a.status === 'stopped' && a.interrupted) return 'Interrupted';
   return metaLabel;
 }

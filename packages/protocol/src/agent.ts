@@ -694,6 +694,45 @@ export const ChecksRun = z.object({
 });
 export type ChecksRun = z.infer<typeof ChecksRun>;
 
+/** The checks step of a verification round: not yet, running, its result, or skipped (none declared, not accepted, setting off). */
+export const VerificationChecksStep = z.enum(['pending', 'running', 'passed', 'failed', 'skipped']);
+export type VerificationChecksStep = z.infer<typeof VerificationChecksStep>;
+/** The reviewer step: `off` in Settings, not yet, running, the verdict, no verdict, or skipped (it could not start). */
+export const VerificationReviewerStep = z.enum(['off', 'pending', 'running', 'pass', 'fail', 'no_verdict', 'skipped']);
+export type VerificationReviewerStep = z.infer<typeof VerificationReviewerStep>;
+
+/**
+ * The verification gate (ADR 0036, wiki verification.md): when an agent submits for review, oIDE runs
+ * the project's checks, then (when on) an independent reviewer, sends failures back to the agent and
+ * repeats, at most `maxRounds` send-backs in a row. Set by main's VerificationService only.
+ *
+ * - `checking`, `reviewing`: a step runs (the tile says Verifying; the agent counts under Running).
+ * - `fixing`: oIDE sent the failures back (`fixing` says which); the next submit starts a new round.
+ * - `verified`: every step that ran passed, on the worktree whose `fingerprint` this is. A change to the
+ *   worktree after that ("Changed since verified") means the work is no longer verified.
+ * - `failed`: the bound was reached, or a step could not give an answer (`reason`); over to the user.
+ * - `needs-person`: every step that ran passed, but the work touches paths that always need a person
+ *   (`needsPerson`, ADR 0035): it is never Verified; a person reads it.
+ */
+export const AgentVerification = z.object({
+  state: z.enum(['checking', 'reviewing', 'fixing', 'verified', 'failed', 'needs-person']),
+  /** Send-backs in a row so far (0 on the first pass). */
+  round: z.number().int().nonnegative().max(100),
+  /** The bound in force when the gate started (Settings › Agents › Verify work before review). */
+  maxRounds: z.number().int().min(1).max(5),
+  checks: VerificationChecksStep.default('pending'),
+  reviewer: VerificationReviewerStep.default('off'),
+  /** While `fixing`: what was sent back. */
+  fixing: z.enum(['checks', 'review']).optional(),
+  /** Why a step was skipped, or why the gate failed (written by oIDE, no repository text). */
+  reason: z.string().max(500).optional(),
+  /** `verified` only: the worktree fingerprint it was reached on (`worktreeFingerprint`). */
+  fingerprint: z.string().max(100).optional(),
+  startedAt: z.number(),
+  finishedAt: z.number().optional(),
+});
+export type AgentVerification = z.infer<typeof AgentVerification>;
+
 /** Compact per-agent state the Wall renders. Reduced from the event stream in main. */
 export const AgentSummary = z.object({
   id: Id,
@@ -768,6 +807,8 @@ export const AgentSummary = z.object({
   checksRun: ChecksRun.optional(),
   /** The latest independent review of this agent's work (Review › Request a review, ADR 0034). */
   reviewVerdict: ReviewVerdict.optional(),
+  /** The verification gate on this agent's last submit (ADR 0036): checking, reviewing, fixing, verified or failed. */
+  verification: AgentVerification.optional(),
   /** Cost the CLI reported (`total_cost_usd`), summed over the agent's processes. */
   costUsd: z.number().nonnegative().optional(),
   /** Latest plan usage window from the CLI's `rate_limit_event` (utilization is 0..1 when reported). */
@@ -885,6 +926,32 @@ export const CiFailureMessage = z.object({
 export type CiFailureMessage = z.infer<typeof CiFailureMessage>;
 
 /**
+ * The project's checks failed on the agent's work (the verification gate, ADR 0036). Built in main only,
+ * like CiFailureMessage: `agents.send` refuses it. Names and output come from the repository: data only.
+ */
+export const CheckFailureMessage = z.object({
+  kind: z.literal('check-failure'),
+  /** 1-based: which send-back of the gate this is, and the bound. */
+  round: z.number().int().positive().max(100),
+  maxRounds: z.number().int().positive().max(100),
+  failed: z
+    .array(
+      z.object({
+        name: z.string().min(1).max(100),
+        status: z.enum(['failed', 'timed-out']),
+        exitCode: z.number().int().optional(),
+        /** The end of the check's output (ANSI codes stripped), at most CHECK_FAILURE_OUTPUT_MAX characters. */
+        output: z.string().max(8000).default(''),
+      }),
+    )
+    .min(1)
+    .max(20),
+});
+export type CheckFailureMessage = z.infer<typeof CheckFailureMessage>;
+/** Characters of one check's output a check-failure message carries (its end). */
+export const CHECK_FAILURE_OUTPUT_MAX = 8000;
+
+/**
  * Comments the user left on the plan in the Plan tab (select text, Comment), sent together. Each
  * quotes the passage it is about. While the agent waits for plan approval (ExitPlanMode), the
  * comments deny it and become the reason, so the agent keeps planning; otherwise they go as a message.
@@ -914,5 +981,6 @@ export const UserMessage = z.discriminatedUnion('kind', [
   PlanFeedbackMessage,
   MergeConflictsMessage,
   CiFailureMessage,
+  CheckFailureMessage,
 ]);
 export type UserMessage = z.infer<typeof UserMessage>;

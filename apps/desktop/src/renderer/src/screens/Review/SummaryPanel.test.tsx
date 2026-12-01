@@ -2,7 +2,7 @@
 import { useState } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { AgentSummary, NeedsPerson, ReviewComment } from '@oide/protocol';
+import type { AgentSummary, AgentVerification, NeedsPerson, ReviewComment } from '@oide/protocol';
 import { setupMockApp } from '../SourceControl/testing';
 import { useAgents } from '../../stores/agents';
 import { useRouter } from '../../stores/router';
@@ -235,5 +235,72 @@ describe('SummaryPanel independent review', () => {
     render(<SummaryPanel agent={agent} comments={[comment('c1'), reviewerComment]} onSendFeedback={async () => {}} onJump={() => {}} />);
     expect(screen.getByRole('button', { name: 'Send 2 comments to agent' })).toBeTruthy();
     expect(screen.getByText(/Reviewer \(major\) · /)).toBeTruthy();
+  });
+});
+
+describe('SummaryPanel verification (ADR 0036)', () => {
+  const gate = (state: AgentVerification['state'], extra: Partial<AgentVerification> = {}): AgentVerification => ({
+    state,
+    round: 1,
+    maxRounds: 3,
+    checks: 'passed',
+    reviewer: 'pass',
+    startedAt: Date.now() - 10 * 60_000,
+    ...extra,
+  });
+  const panel = (agent: AgentSummary) => <SummaryPanel agent={agent} comments={[]} onSendFeedback={async () => {}} onJump={() => {}} />;
+  const block = () => screen.getByRole('group', { name: 'Verification' });
+
+  it('renders nothing without a verification state', async () => {
+    await setupMockApp();
+    render(panel({ ...useAgents.getState().byId['a-webhook']!, verification: undefined }));
+    expect(screen.queryByRole('group', { name: 'Verification' })).toBeNull();
+  });
+
+  it('shows Verified with its time, each step and the round; no "changed" note while unchanged', async () => {
+    const { invoke } = await setupMockApp();
+    const finishedAt = Date.now() - 5 * 60_000;
+    render(panel({ ...useAgents.getState().byId['a-webhook']!, verification: gate('verified', { fingerprint: 'fp', finishedAt }) }));
+    const b = within(block());
+    expect(b.getByText('Verified')).toBeTruthy();
+    expect(b.getByText('· 5 min ago').getAttribute('title')).toBe(new Date(finishedAt).toLocaleString());
+    expect(b.getByText('Round 1 of 3')).toBeTruthy();
+    const steps = within(b.getByRole('list', { name: 'Verification steps' })).getAllByRole('listitem').map((li) => li.textContent);
+    expect(steps).toEqual(['ChecksPassed', 'ReviewPass']);
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('verification.changed', { agentId: 'a-webhook' }));
+    await act(async () => {});
+    expect(b.queryByText('Changed since verified')).toBeNull();
+  });
+
+  it('says "Changed since verified" when the worktree moved on', async () => {
+    const { invoke, real } = await setupMockApp();
+    invoke.mockImplementation(async (command, input) => (command === 'verification.changed' ? { changed: true } : real(command, input)) as never);
+    render(panel({ ...useAgents.getState().byId['a-webhook']!, verification: gate('verified', { fingerprint: 'fp', finishedAt: Date.now() }) }));
+    expect(await within(block()).findByText('Changed since verified')).toBeTruthy();
+  });
+
+  it('shows Gate failed with the reason, and never asks whether it changed', async () => {
+    const { invoke } = await setupMockApp();
+    const reason = 'The checks still fail after 3 rounds of fixes.';
+    render(panel({ ...useAgents.getState().byId['a-webhook']!, verification: gate('failed', { round: 3, checks: 'failed', reviewer: 'off', reason, finishedAt: Date.now() }) }));
+    const b = within(block());
+    expect(b.getByText('Gate failed')).toBeTruthy();
+    expect(b.getByText('Round 3 of 3')).toBeTruthy();
+    expect(b.getByText(reason)).toBeTruthy();
+    const steps = within(b.getByRole('list', { name: 'Verification steps' })).getAllByRole('listitem').map((li) => li.textContent);
+    expect(steps).toEqual(['ChecksFailed', 'ReviewOff']);
+    await act(async () => {});
+    expect(invoke).not.toHaveBeenCalledWith('verification.changed', expect.anything());
+  });
+
+  it('says Verifying at the top while the gate checks', async () => {
+    await setupMockApp();
+    render(panel({ ...useAgents.getState().byId['a-webhook']!, verification: gate('checking', { round: 0, checks: 'running', reviewer: 'pending' }) }));
+    expect(screen.getByText('Verifying')).toBeTruthy();
+    const b = within(block());
+    expect(b.getByText('Checking')).toBeTruthy();
+    expect(b.getByText('First pass')).toBeTruthy();
+    const steps = within(b.getByRole('list', { name: 'Verification steps' })).getAllByRole('listitem').map((li) => li.textContent);
+    expect(steps).toEqual(['ChecksRunning', 'ReviewWaiting']);
   });
 });

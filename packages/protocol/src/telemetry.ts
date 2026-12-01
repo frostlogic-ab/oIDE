@@ -249,6 +249,8 @@ export const TELEMETRY_SETTING_KEYS = [
   'agents.autoFixPrs',
   'agents.agentsCanStartAgents',
   'agents.verification.checks',
+  'agents.verification.reviewer',
+  'agents.verification.maxRounds',
   'agents.verification.reviewerCli',
   'permissions.defaults',
   'ui.accent',
@@ -799,6 +801,17 @@ export const TELEMETRY_EVENTS = {
       outcome: z.enum(['ready', 'failed', 'cancelled', 'agent_stopped']),
       kind: ArtifactKind,
       files: CountBucket,
+    }),
+  }),
+  verification_gate: def({
+    from: 'main',
+    question:
+      'Does the verification gate (ADR 0036) get agents to Verified on their own: how often does it end verified, failed or cancelled, after how many send-backs, and what did the checks and the reviewer say?',
+    props: z.object({
+      outcome: z.enum(['verified', 'failed', 'cancelled', 'needs_person']),
+      rounds: CountBucket,
+      checks: z.enum(['none', 'passed', 'failed']),
+      reviewer: z.enum(['off', 'pass', 'fail', 'no_verdict']),
     }),
   }),
   review_agent_run: def({

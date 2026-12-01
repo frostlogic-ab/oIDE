@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { mkdtempSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -8,9 +8,9 @@ import { describe, expect, it } from 'vitest';
 const BIN = fileURLToPath(new URL('../bin/fake-claude.mjs', import.meta.url));
 const BASE = ['-p', '--verbose', '--input-format', 'stream-json', '--output-format', 'stream-json'];
 
-function run(args: string[], stdin: string[], env: Record<string, string> = {}): Promise<{ lines: Array<Record<string, unknown>>; code: number | null; stdout: string }> {
+function run(args: string[], stdin: string[], env: Record<string, string> = {}, cwd = mkdtempSync(join(tmpdir(), 'fake-'))): Promise<{ lines: Array<Record<string, unknown>>; code: number | null; stdout: string }> {
   return new Promise((resolve) => {
-    const child = spawn(process.execPath, [BIN, ...args], { cwd: mkdtempSync(join(tmpdir(), 'fake-')), env: { ...process.env, ...env }, stdio: ['pipe', 'pipe', 'pipe'] });
+    const child = spawn(process.execPath, [BIN, ...args], { cwd, env: { ...process.env, ...env }, stdio: ['pipe', 'pipe', 'pipe'] });
     let out = '';
     child.stdout.on('data', (d) => (out += d));
     for (const l of stdin) child.stdin.write(`${l}\n`);
@@ -69,6 +69,20 @@ describe('fake-claude', () => {
     const results = lines.filter((l) => l.type === 'result');
     expect(results[0]).toMatchObject({ is_error: true, api_error_status: 429 });
     expect(results[1]).toMatchObject({ is_error: false });
+  });
+
+  it('the verification gate’s send-backs pick fix-checks and fix-review, which write their fix in cwd', async () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'fake-'));
+    const checks = '[Sent by oIDE] Checks failed on your work: please fix them in your worktree.\n\n… did not pass (round 2 of 3). …';
+    const review = 'Review feedback on your changes. Address each comment below.\n\nOverall note: [Sent by oIDE] An independent reviewer found problems in your work (round 1 of 3). …';
+    const { lines, code } = await run([...BASE, '--fake-scenario', 'basic', '--permission-mode', 'bypassPermissions'], [user(checks), user(review), user('Review feedback on your changes. Address each comment below.')], {}, cwd);
+    expect(code).toBe(0);
+    expect(readFileSync(join(cwd, 'fixed.txt'), 'utf8')).toBe('fixed in round 2\n');
+    expect(existsSync(join(cwd, 'review-fixed.txt'))).toBe(true);
+    const tools = lines.filter((l) => l.type === 'assistant').flatMap((l) => (l.message as { content: Array<{ type: string; name?: string }> }).content).filter((b) => b.type === 'tool_use').map((b) => b.name);
+    expect(tools.filter((n) => n === 'mcp__oide__submit_for_review')).toHaveLength(2);
+    // Review feedback a person sent (no oIDE note) keeps the scenario list.
+    expect(lines.filter((l) => l.type === 'result').at(-1)).toMatchObject({ result: expect.stringMatching(/^Hello from fake-claude/) });
   });
 
   it('starts a stdio MCP server from --mcp-config and calls its tool by the CLI name (mcp-tool)', async () => {

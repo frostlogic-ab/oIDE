@@ -304,6 +304,42 @@ describe('ReviewerService (ADR 0034)', () => {
     expect(h2.svc.reviewerOf('agt-b')).toBeUndefined();
   });
 
+  it('onEnded tells listeners the outcome and verdict once the reviewer is gone (the verification gate, ADR 0036)', async () => {
+    const h = harness();
+    await h.svc.recover();
+    const ended: Array<{ builderId: string; trigger: string; outcome: string; verdict?: ReviewVerdict; reviewerLeft: string[]; live: string | undefined }> = [];
+    const off = h.svc.onEnded((e) => ended.push({ ...e, reviewerLeft: [...h.cleaned], live: h.svc.reviewerOf(e.builderId) }));
+    // A listener that throws does not stop the others.
+    h.svc.onEnded(() => {
+      throw new Error('listener bug');
+    });
+    const r = await h.svc.start('agt-b', 'gate');
+    h.setStatus(r.id, 'running');
+    await h.svc.submitVerdict(r.id, { verdict: 'fail', summary: 'Broken.', findings: [{ path: 'src/login.ts', line: 11, severity: 'blocker', body: 'Throws.' }] });
+    expect(ended).toEqual([]);
+    h.setStatus(r.id, 'has-question');
+    await tick();
+    expect(ended).toHaveLength(1);
+    expect(ended[0]).toMatchObject({ builderId: 'agt-b', trigger: 'gate', outcome: 'fail', verdict: { result: 'fail', trigger: 'gate', reviewerId: r.id } });
+    // After cleanup: the reviewer was archived and the builder has no live review, so a gate may start the next one.
+    expect(ended[0]!.reviewerLeft).toEqual([r.id]);
+    expect(ended[0]!.live).toBeUndefined();
+
+    // No verdict: the outcome without one. Cancel: 'cancelled'.
+    const r2 = await h.svc.start('agt-b', 'manual');
+    h.setStatus(r2.id, 'running');
+    await h.svc.cancel('agt-b');
+    expect(ended[1]).toMatchObject({ builderId: 'agt-b', trigger: 'manual', outcome: 'cancelled' });
+    expect(ended[1]!.verdict).toBeUndefined();
+
+    // Unsubscribed: nothing more.
+    off();
+    const r3 = await h.svc.start('agt-b', 'gate');
+    h.setStatus(r3.id, 'stopped');
+    await tick();
+    expect(ended).toHaveLength(2);
+  });
+
   it('after a restart, a reviewer left on the Wall is archived', async () => {
     const h = harness();
     h.agents.set('agt-old', summary({ id: 'agt-old', status: 'stopped', reviewOf: 'agt-b' }));

@@ -24,6 +24,8 @@ export class HumanPathsService {
   private readonly checked = new Map<string, number>();
   /** Checks still running (each runs git in the agent's worktree). */
   private readonly running = new Set<Promise<unknown>>();
+  /** The latest check per agent, for `verdictFor`. */
+  private readonly latest = new Map<string, { at: number; result: Promise<NeedsPerson | undefined> }>();
 
   constructor(private readonly d: HumanPathsDeps) {}
 
@@ -33,8 +35,29 @@ export class HumanPathsService {
     // A reviewer agent (ADR 0034) reads the builder's branch; the builder carries the flag, not it.
     if (at === undefined || !s.worktreePath || !s.baseRef || s.reviewOf) return;
     if (this.checked.get(s.id) === at || s.needsPerson?.submittedAt === at) return;
-    const run = this.check(s, at).finally(() => this.running.delete(run));
+    const result = this.check(s, at);
+    this.latest.set(s.id, { at, result });
+    const run = result.finally(() => this.running.delete(run));
     this.running.add(run);
+  }
+
+  /**
+   * Whether this submission of the agent touches paths that always need a person, once its check
+   * finished (the verification gate asks before it calls work Verified, ADR 0036). Starts the check
+   * when the summary has not reached `observe` yet.
+   */
+  async verdictFor(s: AgentSummary): Promise<boolean> {
+    const at = s.review?.submittedAt;
+    if (at === undefined) return false;
+    if (s.needsPerson?.submittedAt === at) return s.needsPerson.count > 0;
+    let cur = this.latest.get(s.id);
+    if (!cur || cur.at !== at) {
+      this.observe(s);
+      cur = this.latest.get(s.id);
+    }
+    if (!cur || cur.at !== at) return false;
+    const r = await cur.result;
+    return Boolean(r && r.count > 0);
   }
 
   /** Resolves once no check is running: a folder git still has open cannot be deleted on Windows. */
@@ -44,6 +67,7 @@ export class HumanPathsService {
 
   forget(agentId: string): void {
     this.checked.delete(agentId);
+    this.latest.delete(agentId);
   }
 
   /** The effective rules for a project: built-ins, then global, then the project's own. */
