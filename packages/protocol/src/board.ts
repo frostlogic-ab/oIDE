@@ -858,7 +858,7 @@ export function acceptanceCriteria(markdown: string): string[] {
     } else if (current !== null && /^\s{2,}\S/.test(line)) {
       // A continuation line or a nested list item: part of the criterion above.
       current += ` ${line.trim().replace(/^(?:[-*+]|\d{1,9}[.)])[ \t]+/, '').replace(CHECKBOX, '')}`;
-    } else if (/^ {0,3}([-*_])(?:[ 	]*){2,}[ 	]*$/.test(line)) {
+    } else if (/^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/.test(line)) {
       break; // a thematic break (`---`) ends the section
     } else if (line.trim()) {
       // A paragraph before the list is an introduction; one after it ends the list (in a goal, the

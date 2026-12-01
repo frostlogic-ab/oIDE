@@ -128,8 +128,15 @@ A board card's description is free Markdown. To say how the work will be judged,
 
 **Add acceptance criteria**, under the description in the card panel, appends that heading and an
 empty item for you. An agent started from the card is told the criteria are how its work will be
-judged. Only the list directly under the heading counts, up to the next heading; examples inside
-code blocks are ignored. Nothing is required: a card without criteria works as before.
+judged. Only the list directly under the heading counts; examples inside code blocks are ignored.
+Nothing is required: a card without criteria works as before.
+
+When you request an independent review of that agent's work, the reviewer must answer each criterion
+(met or not, with a note); any unmet criterion makes the review fail. Review shows "3 of 4 criteria
+met" with each note, the agent's tile on the Wall says "Review: fail · 1 of 4 criteria unmet", the
+card shows the answers next to the agent, and **Send feedback** gives the unmet criteria to the
+agent first. If you change the card's criteria after the agent started, Review says so: the reviewer
+judged the criteria the agent was given.
 
 ## How agents use them
 
