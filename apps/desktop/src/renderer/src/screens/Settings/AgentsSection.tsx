@@ -3,6 +3,7 @@ import { AGENT_PROVIDER_LABELS, AGENT_START_LIMITS, type AgentProvider, type Rev
 import { Toggle, cn } from '@oide/ui';
 import { useAgy } from '../../stores/agy';
 import { useCli } from '../../stores/cli';
+import { invokeOr } from '../../lib/bridge';
 import { H1, Pills, Rd, Row, Sec, describedBy, inp, inpInvalid, savePatch } from './ui';
 
 /**
@@ -84,6 +85,49 @@ export function reviewerCliOptions(found: { claudeFound: boolean; agyFound: bool
       ...(found.agyFound ? {} : { why: missing(AGENT_PROVIDER_LABELS.antigravity) }),
     },
   ];
+}
+
+/**
+ * Landing (ADR 0038): open the pull request on its own once the work is Verified. Off by default and
+ * local. When it is on but cannot act (the gate is off, no `gh`), one line says why.
+ */
+function LandingSetting({ settings }: { settings: Settings }) {
+  const on = settings.agents.landing.openPr === 'verified';
+  const gateOff = !settings.agents.verification.checks && !settings.agents.verification.reviewer;
+  const [gh, setGh] = useState<{ available: boolean; reason?: string }>();
+  useEffect(() => {
+    if (!on) return;
+    let live = true;
+    invokeOr('git.prAvailable', {}, { available: true })
+      .then((r) => live && setGh(r))
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [on]);
+  const idle = !on ? undefined : gateOff ? 'Idle: the verification gate is off (below), so no work reaches Verified.' : gh && !gh.available ? `Idle: ${gh.reason ?? 'the GitHub CLI (gh) is not available.'}` : undefined;
+  return (
+    <Row
+      title="Open pull requests on their own"
+      desc="When an agent's work reaches Verified (its checks and reviewer passed, and nothing changed since), oIDE pushes its branch and opens the pull request, or pushes to the one already open. Trusted projects with a remote and the GitHub CLI only. Never for work that needs a person."
+    >
+      {({ titleId, descId }) => (
+        <span className="flex flex-col gap-1.5 items-end">
+          <Toggle
+            aria-labelledby={titleId}
+            aria-describedby={describedBy(descId, idle ? 'landing-idle' : undefined)}
+            checked={on}
+            onChange={(v) => void savePatch({ agents: { landing: { openPr: v ? 'verified' : 'never' } } })}
+          />
+          {idle && (
+            <span id="landing-idle" role="status" className="text-[11.5px] text-warn leading-[1.45] max-w-[260px] text-right">
+              {idle}
+            </span>
+          )}
+        </span>
+      )}
+    </Row>
+  );
 }
 
 export function AgentsSection({ settings }: { settings: Settings }) {
@@ -176,6 +220,7 @@ export function AgentsSection({ settings }: { settings: Settings }) {
           </fieldset>
         )}
       </Row>
+      <LandingSetting settings={settings} />
       <Row
         title="Agents can start agents"
         desc={`When you ask, an agent (an artifact or board agent too) can start new agents in its own project: each in its own worktree, queued behind Max running, never in Bypass or a mode looser than its own, at most ${AGENT_START_LIMITS.live} at a time. Agents it starts cannot start more.`}

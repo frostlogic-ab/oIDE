@@ -30,6 +30,7 @@ export function registerGitHandlers(router: IpcRouter, s: Services, _ctx: MainCo
   router.register('git.openPr', ({ agentId, title, body }) => g.openPr(agentId, title, body));
   router.register('git.pushToPr', ({ agentId }) => g.pushToPr(agentId));
   router.register('git.prAvailable', ({ projectId }) => {
+    if (projectId === undefined) return g.prAvailable();
     s.projects.require(projectId);
     return g.prAvailable(projectId);
   });

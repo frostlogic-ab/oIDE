@@ -252,6 +252,7 @@ export const TELEMETRY_SETTING_KEYS = [
   'agents.verification.reviewer',
   'agents.verification.maxRounds',
   'agents.verification.reviewerCli',
+  'agents.landing.openPr',
   'permissions.defaults',
   'ui.accent',
   'ui.crashReports',
@@ -605,6 +606,14 @@ export const TELEMETRY_EVENTS = {
       kind: z.enum(['conflicts', 'ci']),
       outcome: z.enum(['sent', 'pushed', 'push_failed', 'gave_up']),
       attempt: CountBucket,
+    }),
+  }),
+  pr_auto_opened: def({
+    from: 'main',
+    question:
+      'With Settings › Agents › Open pull requests on their own on, how often does oIDE open a pull request (or push to the open one) for work that reached Verified, and how often does gh refuse?',
+    props: z.object({
+      outcome: z.enum(['opened', 'pushed', 'failed']),
     }),
   }),
   checks_run: def({

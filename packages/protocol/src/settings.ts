@@ -261,6 +261,17 @@ export const Settings = z.object({
         reviewerAgyModel: z.string().max(200).optional(),
       })
       .default({ checks: true, reviewer: false, maxRounds: 3, reviewerCli: 'other' }),
+    /**
+     * Landing (ADR 0038, wiki verification.md): what oIDE publishes on its own. `openPr`: `verified` opens
+     * (or pushes to) the agent's pull request once the verification gate reaches Verified, on the
+     * worktree it verified; `never` leaves it to the Open PR button. Local settings only: nothing in a
+     * repository can switch it on.
+     */
+    landing: z
+      .object({
+        openPr: z.enum(['never', 'verified']).default('never'),
+      })
+      .default({ openPr: 'never' }),
   }),
   techniques: z.array(Technique).default([]),
   /** Settings › Claude Code › Accounts: extra Claude Code sign-ins, each its own CLAUDE_CONFIG_DIR (ADR 0021). */
