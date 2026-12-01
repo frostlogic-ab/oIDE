@@ -8,7 +8,7 @@ import { BOARD_LIMITS, BOARD_OIDE_AUTHOR, BOARD_OIDE_AUTHOR_NAME, resolveRoles, 
  * | Agent                                   | Card                                                          |
  * | --------------------------------------- | ------------------------------------------------------------- |
  * | starts working for the first time        | to the in-progress column                                     |
- * | reaches `ready-for-review` (each submit) | to the in-review column, comment: the start of its summary    |
+ * | reaches `ready-for-review` (each submit) | to the in-review column, comment quoting the start of its summary |
  * | archived with reason `merged`            | to the first done column, comment "Merged" (PR # or commit)    |
  * | archived as `discarded`, or removed      | no move, comment "The agent was discarded"                    |
  * | ends in `error`                          | nothing (the Wall already calls the user)                     |
@@ -67,9 +67,17 @@ function cut(text: string, max: number): string {
   return t.length > max ? `${t.slice(0, max - 1).trimEnd()}…` : t;
 }
 
-/** The comment for a review: the start of the agent's own summary (plain text, never rendered as HTML). */
+/** How a review comment starts: the summary after it is the agent's words, quoted, not oIDE's. */
+export const REVIEW_PREFIX = "Ready for review. The agent's summary:";
+
+/**
+ * The comment for a review: a fixed oIDE line, then the start of the agent's own summary (plain text,
+ * never rendered as HTML). The comment is signed oIDE, so the agent's words are framed as a quote: an
+ * agent reading the card later (board_read, the goal's latest comments) must not take them for oIDE's.
+ */
 export function reviewComment(summary: string | undefined): string {
-  return cut(summary ?? '', FOLLOW_SUMMARY_MAX) || 'Submitted for review';
+  const quoted = cut(summary ?? '', FOLLOW_SUMMARY_MAX);
+  return quoted ? `${REVIEW_PREFIX}\n\n${quoted}` : 'Ready for review.';
 }
 
 /** "Merged", with the pull request number or the short merge commit when there is one. */

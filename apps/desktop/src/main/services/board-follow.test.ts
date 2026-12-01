@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { applyBoardOps, BOARD_LIMITS, defaultBoard, type AgentSummary, type ArtifactMeta, type BoardOp, type BoardOpContext, type KanbanBoard } from '@oide/protocol';
-import { BoardFollowService, DISCARDED_TEXT, FOLLOW_SUMMARY_MAX, followOps, followTargets, mergedComment, reviewComment, type BoardFollowDeps } from './board-follow.js';
+import { BoardFollowService, DISCARDED_TEXT, FOLLOW_SUMMARY_MAX, followOps, followTargets, mergedComment, REVIEW_PREFIX, reviewComment, type BoardFollowDeps } from './board-follow.js';
+
+/** A review comment as oIDE writes it: the fixed line, then the agent's summary. */
+const q = (summary: string) => `${REVIEW_PREFIX}\n\n${summary}`;
 
 function idGen() {
   let n = 0;
@@ -27,7 +30,7 @@ describe('the transition table (followOps)', () => {
     expect(followOps(b, card, 'start')).toEqual([{ op: 'move_card', cardId: card.id, column: col(b, 'In progress') }]);
     expect(followOps(b, card, 'review', { summary: 'Added the fix.' })).toEqual([
       { op: 'move_card', cardId: card.id, column: col(b, 'In review') },
-      { op: 'add_comment', cardId: card.id, text: 'Added the fix.' },
+      { op: 'add_comment', cardId: card.id, text: q('Added the fix.') },
     ]);
     // Shipped, not Won't do: the first done column named like Shipped.
     expect(followOps(b, card, 'merged', { pr: 12 })).toEqual([
@@ -43,7 +46,7 @@ describe('the transition table (followOps)', () => {
     const shipped = at(board(), 'Shipped');
     expect(followOps(shipped, shipped.cards[0]!, 'start')).toEqual([]);
     // Review on a done card: the comment, no move.
-    expect(followOps(shipped, shipped.cards[0]!, 'review', { summary: 'Again' })).toEqual([{ op: 'add_comment', cardId: shipped.cards[0]!.id, text: 'Again' }]);
+    expect(followOps(shipped, shipped.cards[0]!, 'review', { summary: 'Again' })).toEqual([{ op: 'add_comment', cardId: shipped.cards[0]!.id, text: q('Again') }]);
     // Won't do is a done column too: a merge doesn't pull the card out of it either.
     const wontDo = at(board(), "Won't do");
     expect(followOps(wontDo, wontDo.cards[0]!, 'merged', { mergeCommit: 'abcdef1234567' })).toEqual([{ op: 'add_comment', cardId: wontDo.cards[0]!.id, text: 'Merged (abcdef1)' }]);
@@ -67,7 +70,7 @@ describe('the transition table (followOps)', () => {
     run(followOps(b, card(), 'discarded')); // the other attempt is discarded
     expect(card().column).toBe(col(b, 'Shipped'));
     expect(card().comments.map((m) => [m.author, m.authorName, m.text])).toEqual([
-      ['oide', 'oIDE', 'Attempt 1'],
+      ['oide', 'oIDE', q('Attempt 1')],
       ['oide', 'oIDE', 'Merged (pull request #3)'],
       ['oide', 'oIDE', DISCARDED_TEXT],
     ]);
@@ -107,10 +110,13 @@ describe('the transition table (followOps)', () => {
   });
 
   it('comments: plain text cut to 500 characters; a full card still moves', () => {
-    expect(reviewComment('x'.repeat(2000))).toHaveLength(FOLLOW_SUMMARY_MAX);
-    expect(reviewComment('x'.repeat(2000)).endsWith('…')).toBe(true);
-    expect(reviewComment('  ')).toBe('Submitted for review');
-    expect(reviewComment('<img src=x onerror=alert(1)>')).toBe('<img src=x onerror=alert(1)>');
+    // The agent's words are quoted after a fixed oIDE line: signed oIDE, never passed off as oIDE's own.
+    const long = reviewComment('x'.repeat(2000));
+    expect(long.startsWith(`${REVIEW_PREFIX}\n\n`)).toBe(true);
+    expect(long.slice(REVIEW_PREFIX.length + 2)).toHaveLength(FOLLOW_SUMMARY_MAX);
+    expect(long.endsWith('…')).toBe(true);
+    expect(reviewComment('  ')).toBe('Ready for review.');
+    expect(reviewComment('<img src=x onerror=alert(1)>')).toBe(q('<img src=x onerror=alert(1)>'));
     expect(mergedComment({})).toBe('Merged');
     expect(mergedComment({ mergeCommit: 'not a sha' })).toBe('Merged');
     let b = board();
@@ -180,12 +186,12 @@ describe('BoardFollowService', () => {
     await t.emit(summary('a1', { status: 'ready-for-review', createdAt: 900, review }));
     await t.emit(summary('a1', { status: 'ready-for-review', createdAt: 900, review }));
     expect(t.column()).toBe('In review');
-    expect(t.card().comments.map((m) => m.text)).toEqual(['Fixed the login loop.']);
+    expect(t.card().comments.map((m) => m.text)).toEqual([q('Fixed the login loop.')]);
     expect(t.writes.every((w) => w.ctx.author === 'oide' && w.ctx.authorName === 'oIDE')).toBe(true);
     // Sent back, submitted again: a new comment.
     await t.emit(summary('a1', { status: 'running', createdAt: 900, review }));
     await t.emit(summary('a1', { status: 'ready-for-review', createdAt: 900, review: { ...review, summary: 'Added a test.', submittedAt: 2000 } }));
-    expect(t.card().comments.map((m) => m.text)).toEqual(['Fixed the login loop.', 'Added a test.']);
+    expect(t.card().comments.map((m) => m.text)).toEqual([q('Fixed the login loop.'), q('Added a test.')]);
     t.live.delete('a1');
     t.svc.archived(summary('a1', { status: 'stopped', createdAt: 900, archived: { at: 3000, reason: 'merged', mergeCommit: '0123456789abcdef', worktreeRemoved: true } }));
     await t.svc.idle();
@@ -222,7 +228,18 @@ describe('BoardFollowService', () => {
     // Its next submit is followed.
     again.observe(summary('old', { status: 'ready-for-review', createdAt: 100, review: { agentId: 'old', summary: 'New', checks: [], submittedAt: 60 } }));
     await again.idle();
-    expect(t.card().comments.map((m) => m.text)).toEqual(['New']);
+    expect(t.card().comments.map((m) => m.text)).toEqual([q('New')]);
+  });
+
+  it('a pull request merged on the forge: Shipped, with its number', async () => {
+    const t = setup({ link: ['a1'] });
+    await t.svc.start();
+    await t.emit(summary('a1', { status: 'ready-for-review', createdAt: 900, review: { agentId: 'a1', summary: 'Done.', checks: [], submittedAt: 1 } }));
+    t.live.delete('a1');
+    t.svc.archived(summary('a1', { createdAt: 900, pr: { number: 42, url: 'https://github.com/o/r/pull/42', state: 'merged', mergeCommit: 'abcdef0123' }, archived: { at: 2, reason: 'merged', mergeCommit: 'abcdef0123', worktreeRemoved: false } }));
+    await t.svc.idle();
+    expect(t.column()).toBe('Shipped');
+    expect(t.card().comments.at(-1)!.text).toBe('Merged (pull request #42)');
   });
 
   it('discarded or removed: a comment, no move; error: nothing', async () => {
