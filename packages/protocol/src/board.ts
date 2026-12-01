@@ -127,15 +127,15 @@ export type BoardRole = BoardSingleRole | 'done';
 /** At most this many sources on one board. */
 export const BOARD_SOURCES_MAX = 5;
 /**
- * A GitHub label as `gh issue list --label` takes it: GitHub allows 50 characters; no commas (gh splits
- * the flag on them) and no control characters.
+ * A GitHub label as `gh issue list --label` takes it: GitHub allows 50 characters; no commas or double
+ * quotes (gh reads the flag as CSV) and no control characters.
  */
 export const IssueLabel = z
   .string()
   .trim()
   .min(1, 'Give the label the issues carry (for example oide).')
   .max(50, 'GitHub labels are at most 50 characters.')
-  .refine((s) => ![...s].some((ch) => ch === ',' || ch.charCodeAt(0) < 32 || ch.charCodeAt(0) === 127), 'A label has no commas or control characters.');
+  .refine((s) => ![...s].some((ch) => ch === ',' || ch === '"' || ch.charCodeAt(0) < 32 || ch.charCodeAt(0) === 127), 'A label has no commas, double quotes or control characters.');
 
 /**
  * Where a board's cards come from besides people and agents (kanban-boards.md › Sources). Only the user
@@ -692,6 +692,8 @@ export function applyBoardOps(board: KanbanBoard, ops: readonly BoardOp[], ctx: 
           else roles.done = [...new Set(op.done.map((ref) => findColumn(b, ref).id))];
         }
         b.roles = roles;
+        // Issues never land in the queue: a source whose column just became the queue uses the default again.
+        for (const src of b.sources ?? []) if (src.column !== undefined && src.column === roles.queue) delete src.column;
         results.push({ op: op.op });
         break;
       }

@@ -13,6 +13,8 @@ export const ISSUE_PROPERTY = 'Issue';
 export const ISSUE_IMPORTED_PREFIX = 'Imported from ';
 /** The oIDE comment when an imported issue changed on GitHub (once per change). */
 export const ISSUE_CHANGED_COMMENT = 'The issue changed on GitHub. Its new text is not on this card: use Refresh from issue in the card to take it.';
+/** The oIDE comment when the issue of a card oIDE did not make (linked by hand, or imported on another computer) changed. */
+export const ISSUE_CHANGED_PLAIN_COMMENT = 'The issue changed on GitHub.';
 /** The oIDE comment when an imported issue was closed on GitHub (once). The card does not move. */
 export const ISSUE_CLOSED_COMMENT = 'Closed on GitHub.';
 /** At most one sync of a board every this many ms (the timer and Sync now alike). */

@@ -600,6 +600,7 @@ describe('kanban boards: sources (GitHub issues)', () => {
     expect(parse('')).toBe(false);
     expect(parse('  ')).toBe(false);
     expect(parse('a,b')).toBe(false);
+    expect(parse('needs"triage')).toBe(false);
     expect(parse('bad\nlabel')).toBe(false);
     expect(parse('x'.repeat(51))).toBe(false);
     expect(parse('good first issue')).toBe(true);
@@ -615,6 +616,15 @@ describe('kanban boards: sources (GitHub issues)', () => {
     const raw = { ...defaultBoard(ids()), sources: [{ kind: 'github-issues', label: 'oide', column: 'col_gone' }] };
     expect(parseBoard(JSON.stringify(raw)).sources).toEqual([{ kind: 'github-issues', label: 'oide' }]);
     expect(() => checkBoard(raw as KanbanBoard)).toThrow(/unknown column col_gone/);
+  });
+
+  it('a column that becomes the queue is no longer a source column', () => {
+    const { board, run } = setup();
+    let b = run(board, [{ op: 'set_sources', sources: [{ kind: 'github-issues', label: 'oide', column: 'Proposed' }, { kind: 'github-issues', label: 'bug', column: 'In review' }] }]).board;
+    b = run(b, [{ op: 'set_roles', queue: 'Proposed' }]).board;
+    expect(b.sources).toEqual([{ kind: 'github-issues', label: 'oide' }, { kind: 'github-issues', label: 'bug', column: col(b, 'In review').id }]);
+    // The list can still be edited as a whole.
+    expect(run(b, [{ op: 'set_sources', sources: b.sources!.slice(1) }]).board.sources).toHaveLength(1);
   });
 
   it('set_sources is its own telemetry area and says so in the history', () => {

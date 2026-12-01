@@ -6,6 +6,7 @@ import {
   BOARD_OIDE_AUTHOR,
   defaultBoard,
   ISSUE_CHANGED_COMMENT,
+  ISSUE_CHANGED_PLAIN_COMMENT,
   ISSUE_CLOSED_COMMENT,
   ISSUE_SYNC_MIN_MS,
   issueProperty,
@@ -237,6 +238,12 @@ describe('IssueSyncService: GitHub issues as cards (kanban-boards.md › Sources
     expect(t.svc.backoffMs(1)).toBe(5 * 60_000);
     expect(t.svc.backoffMs(2)).toBe(10 * 60_000);
     expect(t.svc.backoffMs(50)).toBe(2 * 60 * 60_000);
+    // The board's next allowed sync is only the 2-minute limit, never the back-off (Sync now stays usable).
+    t.gh.fail = 'HTTP 502';
+    t.advance();
+    st = await t.svc.sync(BOARD, 'manual');
+    expect(st.last?.outcome).toBe('error');
+    expect((st.nextAt ?? 0) - (st.last?.at ?? 0)).toBeLessThanOrEqual(ISSUE_SYNC_MIN_MS);
   });
 
   it('a project without a git remote is not an error and does not back off', async () => {
@@ -338,5 +345,49 @@ describe('IssueSyncService: GitHub issues as cards (kanban-boards.md › Sources
     expect(t.kv.size).toBe(1);
     t.svc.forget(BOARD);
     expect(t.kv.size).toBe(0);
+  });
+
+  it('Sources can say why a board would not sync before its first source is added', async () => {
+    const t = setup({ sources: [], trusted: false });
+    expect((await t.svc.status(BOARD)).reason).toBe('untrusted');
+    const noGh = setup({ sources: [] });
+    noGh.gh.available = false;
+    expect((await noGh.svc.status(BOARD)).reason).toBe('gh-missing');
+    expect((await setup({ sources: [] }).svc.status(BOARD)).reason).toBe('no-source');
+  });
+
+  it('a card linked another way hears of a change without being pointed at a Refresh it does not have', async () => {
+    const t = setup();
+    t.gh.open = [issue(1)];
+    await t.svc.sync(BOARD, 'manual');
+    // Another computer: oIDE did not make the card here, so it has no binding.
+    const url = 'https://github.com/o/r/issues/1';
+    const key = [...t.kv.keys()][0]!;
+    const st = t.kv.get(key) as { issues: Record<string, { hash: string; cardId?: string }> };
+    delete st.issues[url]!.cardId;
+    t.kv.set(key, st);
+    t.gh.open = [issue(1, { body: 'Changed' })];
+    t.advance();
+    const out = await t.svc.sync(BOARD, 'timer');
+    expect(t.board().cards[0]!.comments.map((m) => m.text)).toEqual([ISSUE_CHANGED_PLAIN_COMMENT]);
+    expect(out.changedCards).toEqual([]);
+  });
+
+  it('writes nothing for a board deleted while it synced', async () => {
+    const t = setup();
+    t.gh.open = [issue(1)];
+    const deps = (t.svc as unknown as { d: IssueSyncDeps }).d;
+    const metaOf = deps.metaOf;
+    const list = deps.gh.issueList;
+    deps.gh.issueList = async (cwd, o) => {
+      const r = await list(cwd, o);
+      // The board is deleted between the read and the write.
+      t.svc.forget(BOARD);
+      deps.metaOf = () => undefined;
+      return r;
+    };
+    await t.svc.sync(BOARD, 'manual');
+    expect(t.kv.size).toBe(0);
+    deps.metaOf = metaOf;
   });
 });

@@ -102,7 +102,7 @@ describe('issues through the user gh (kanban-boards.md › Sources)', () => {
     const r = await cli.issueList(dir, { label: 'oide', state: 'closed', limit: 10 });
     expect(r.issues?.map((i) => i.number)).toEqual([3, 6]);
     expect(r.issues?.[1]?.author).toBeUndefined();
-    expect(calls().find((a) => a[0] === 'issue')).toContain('closed');
+    expect(calls().find((a) => a[0] === 'issue')).toEqual(['issue', 'list', '--state', 'closed', '--label=oide', '--json', 'number,title,url,updatedAt', '--limit', '10', '--search', 'sort:updated-desc']);
   });
 
   it('reports gh errors and a signed-out gh', async () => {

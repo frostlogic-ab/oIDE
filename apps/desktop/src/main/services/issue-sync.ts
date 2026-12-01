@@ -5,6 +5,7 @@ import {
   BOARD_OIDE_AUTHOR,
   BOARD_OIDE_AUTHOR_NAME,
   ISSUE_CHANGED_COMMENT,
+  ISSUE_CHANGED_PLAIN_COMMENT,
   ISSUE_CLOSED_COMMENT,
   ISSUE_IMPORTED_PREFIX,
   ISSUE_PROPERTY,
@@ -235,7 +236,8 @@ export function planSync(board: KanbanBoard, fetched: readonly Fetched[], memory
         // Reopened: a later close is noted again.
         delete mem.closed;
         if (had.hash !== hash) {
-          if (!comment(card, ISSUE_CHANGED_COMMENT)) continue; // no room: noted on the next sync
+          // Only the card oIDE made for the issue offers Refresh from issue; a card linked another way just hears of it.
+          if (!comment(card, had.cardId === card.id ? ISSUE_CHANGED_COMMENT : ISSUE_CHANGED_PLAIN_COMMENT)) continue; // no room: noted on the next sync
           mem.hash = hash;
           mem.changed = true;
           changed++;
@@ -277,11 +279,15 @@ export function planSync(board: KanbanBoard, fetched: readonly Fetched[], memory
   return { ops, issues: pruneMemory(issues, byUrl), added, changed, closed, imported };
 }
 
-/** At most ISSUE_MEMORY_MAX issues: those without a card on the board go first. */
+/**
+ * At most ISSUE_MEMORY_MAX issues. Closed issues without a card go first (they cannot come back as cards),
+ * then other issues without a card (a card the user deleted could then come back, if still open and labelled).
+ */
 function pruneMemory(issues: Record<string, IssueMemory>, linked: ReadonlyMap<string, BoardCard>): Record<string, IssueMemory> {
   const keys = Object.keys(issues);
   if (keys.length <= ISSUE_MEMORY_MAX) return issues;
-  const drop = keys.filter((k) => !linked.has(k)).slice(0, keys.length - ISSUE_MEMORY_MAX);
+  const loose = keys.filter((k) => !linked.has(k));
+  const drop = [...loose.filter((k) => issues[k]!.closed), ...loose.filter((k) => !issues[k]!.closed)].slice(0, keys.length - ISSUE_MEMORY_MAX);
   for (const k of drop) delete issues[k];
   return issues;
 }
@@ -306,6 +312,11 @@ export class IssueSyncService {
 
   private state(boardId: string): BoardSyncState {
     return this.d.kv.get(this.key(boardId), BoardSyncState) ?? { issues: {} };
+  }
+
+  /** Keep a board's memory, unless the board was deleted meanwhile (`forget` already ran). */
+  private save(boardId: string, state: BoardSyncState): void {
+    if (this.d.metaOf(boardId)?.kind === 'board') this.d.kv.set(this.key(boardId), state);
   }
 
   /** `interval × 2^(n-1)`, at least ISSUE_SYNC_MIN_MS, at most ISSUE_SYNC_MAX_BACKOFF_MS. */
@@ -333,15 +344,19 @@ export class IssueSyncService {
     return mem && Object.prototype.hasOwnProperty.call(this.state(boardId).issues, url) && mem.cardId === card.id ? url : undefined;
   }
 
-  /** Why the board cannot sync now (none: it can). */
-  private async reason(meta: ArtifactMeta, board: KanbanBoard): Promise<{ reason?: IssueSyncReason; cwd?: string }> {
-    if (!board.sources?.length) return { reason: 'no-source' };
+  /**
+   * Why the board cannot sync now (none: it can). What would keep any source from syncing (no project, not
+   * trusted, offline, no remote, no gh) comes before "no source", so Board settings › Sources says it before
+   * the first source is added. `needSource: false` (Refresh from issue) skips the source check.
+   */
+  private async reason(meta: ArtifactMeta, board: KanbanBoard, needSource = true): Promise<{ reason?: IssueSyncReason; cwd?: string }> {
     const project = meta.projectId ? this.d.project(meta.projectId) : undefined;
     if (!project || !meta.projectId) return { reason: 'no-project' };
     if (!project.trusted) return { reason: 'untrusted' };
     if (this.d.isOnline && !this.d.isOnline()) return { reason: 'offline' };
     if (this.d.hasRemote && !(await this.d.hasRemote(meta.projectId).catch(() => true))) return { reason: 'no-remote' };
     if (!(await this.d.gh.available().catch(() => false))) return { reason: 'gh-missing' };
+    if (needSource && !board.sources?.length) return { reason: 'no-source' };
     return { cwd: project.path };
   }
 
@@ -377,7 +392,8 @@ export class IssueSyncService {
       }
     }
     const started = this.lastStart.get(boardId);
-    const nextAt = Math.max(started !== undefined ? started + ISSUE_SYNC_MIN_MS : 0, this.backoffUntil.get(boardId) ?? 0);
+    // Only the 2-minute limit: Sync now is not held by the back-off after gh errors.
+    const nextAt = started !== undefined ? started + ISSUE_SYNC_MIN_MS : 0;
     return {
       boardId,
       sources: board.sources?.length ?? 0,
@@ -417,6 +433,7 @@ export class IssueSyncService {
   async sync(boardId: string, reason: 'timer' | 'manual'): Promise<IssueSyncStatus> {
     const meta = this.meta(boardId);
     let { board } = await this.d.readBoard(boardId);
+    if (!board.sources?.length) return this.statusOf(boardId, board, 'no-source');
     const why = await this.reason(meta, board);
     if (why.reason || !why.cwd) {
       // Nothing to do, or it cannot run here: the board says why. Telemetry only for a click.
@@ -461,7 +478,7 @@ export class IssueSyncService {
       }
       const open = new Set(fetched.flatMap((f) => f.open.map((i) => i.url))).size;
       const last: IssueSyncResult = { at: this.now(), outcome: 'ok', added: p.added, changed: p.changed, closed: p.closed, open };
-      this.d.kv.set(this.key(boardId), { ...this.state(boardId), issues: p.issues, last });
+      this.save(boardId, { ...this.state(boardId), issues: p.issues, last });
       this.failures.delete(boardId);
       this.backoffUntil.delete(boardId);
       this.d.track?.({ outcome: 'ok', added: countBucket(p.added) });
@@ -489,7 +506,7 @@ export class IssueSyncService {
     }
     const prev = this.state(boardId);
     const last: IssueSyncResult = { at: this.now(), outcome: noRemote ? 'unavailable' : 'error', added: 0, changed: 0, closed: 0, open: prev.last?.open ?? 0, ...(noRemote ? { reason: 'no-remote' as const } : { error: (r.error ?? 'gh failed').slice(0, 400) }) };
-    this.d.kv.set(this.key(boardId), { ...prev, last });
+    this.save(boardId, { ...prev, last });
     this.d.log?.('issue sync: gh failed; backing off', { failures: n, retryInMs: this.backoffMs(n), error: r.error });
     this.d.track?.({ outcome: noRemote ? 'unavailable' : 'error', added: countBucket(0) });
     return this.statusOf(boardId, board, noRemote ? 'no-remote' : undefined);
@@ -505,7 +522,7 @@ export class IssueSyncService {
 
   /**
    * Refresh from issue (the user's click): the card's body becomes the issue's text as it is on GitHub
-   * now. Only a card whose issue oIDE imported or found linked on this board. The card's approval, if
+   * now. Only the card oIDE made for the issue on this board (on this computer). The card's approval, if
    * it had one, no longer holds (its body changed).
    */
   async refreshCard(boardId: string, cardId: string): Promise<IssueSyncStatus> {
@@ -515,14 +532,8 @@ export class IssueSyncService {
     if (!card) throw new IssueSyncError('That card is no longer on the board.', 'not_found');
     const url = this.importedIssue(boardId, board, card);
     if (!url) throw new IssueSyncError('oIDE did not import this card from a GitHub issue on this board (on this computer), so it cannot refresh it.');
-    const why = await this.reason(meta, board);
-    if (why.reason === 'no-source' && meta.projectId) {
-      // A board whose sources were removed can still refresh the cards it imported.
-      const project = this.d.project(meta.projectId);
-      if (!project?.trusted) throw new IssueSyncError('The project is not trusted, so oIDE does not run gh in it.', 'unavailable');
-      why.cwd = project.path;
-      delete why.reason;
-    }
+    // A board whose sources were removed can still refresh the cards it imported.
+    const why = await this.reason(meta, board, false);
     if (why.reason || !why.cwd) throw new IssueSyncError(reasonText(why.reason), 'unavailable');
     const r = await this.d.gh.issueView(why.cwd, url);
     if (r.unavailable) throw new IssueSyncError(reasonText('gh-missing'), 'unavailable');
@@ -541,7 +552,7 @@ export class IssueSyncService {
     );
     const st = this.state(boardId);
     st.issues[url] = { hash: issueHash(issue), cardId, ...(issue.state === 'closed' || st.issues[url]?.closed ? { closed: true } : {}) };
-    this.d.kv.set(this.key(boardId), st);
+    this.save(boardId, st);
     const after = out?.board ?? board;
     this.emit(boardId, after, undefined);
     return this.statusOf(boardId, after, undefined);

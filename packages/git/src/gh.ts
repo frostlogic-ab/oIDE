@@ -159,8 +159,12 @@ export class GhCli {
   async issueList(cwd: string, opts: { label: string; limit?: number; state?: 'open' | 'closed' }): Promise<IssueListResult> {
     if (!(await this.available())) return { unavailable: true };
     const limit = Math.max(1, Math.min(ISSUE_LIST_MAX, Math.floor(opts.limit ?? ISSUE_LIST_MAX)));
-    // `--label=<label>`: a label that starts with "-" is never read as a flag.
-    const r = await this.run(['issue', 'list', '--state', opts.state ?? 'open', `--label=${opts.label}`, '--json', ISSUE_FIELDS, '--limit', String(limit)], cwd);
+    const closed = opts.state === 'closed';
+    // `--label=<label>`: a label that starts with "-" is never read as a flag. Closed issues: the most recently
+    // updated first (closing one updates it, so an old issue closed today is in the list), and no bodies.
+    const args = ['issue', 'list', '--state', closed ? 'closed' : 'open', `--label=${opts.label}`, '--json', closed ? CLOSED_FIELDS : ISSUE_FIELDS, '--limit', String(limit)];
+    if (closed) args.push('--search', 'sort:updated-desc');
+    const r = await this.run(args, cwd);
     if (r.code !== 0) return { error: (r.stderr || r.stdout).trim().slice(0, 300) || `gh exited with ${r.code}` };
     const issues = parseIssueList(r.stdout);
     return issues ? { issues } : { error: 'gh issue list returned something oIDE could not read' };
@@ -209,6 +213,8 @@ export class GhCli {
 /** At most this many issues per `gh issue list`. */
 export const ISSUE_LIST_MAX = 100;
 const ISSUE_FIELDS = 'number,title,body,url,author,updatedAt';
+/** A closed issue only needs to be recognised (its comment says it was closed). */
+const CLOSED_FIELDS = 'number,title,url,updatedAt';
 
 /** An issue as `gh issue list --json number,title,body,url,author,updatedAt` gives it. */
 export interface GhIssue {

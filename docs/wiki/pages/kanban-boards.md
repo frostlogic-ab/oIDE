@@ -156,7 +156,8 @@ token, no direct call to GitHub's API from oIDE ([ADR 0006](../../adr/0006-pull-
   with triage rights can label one. The op `set_sources` replaces the whole list. Only the user sets it:
   `applyBoardOps` refuses it from any author but `user`, `mcpArtifacts.updateBoard` refuses it from
   agents before that, and `ownNewBoard` drops `sources` from a board an agent creates. A source's column
-  can never be the queue. Deleting that column makes the source use the default column again.
+  can never be the queue. Deleting that column, or making it the queue (`set_roles`), makes the source use
+  the default column again. Labels have no commas or double quotes (gh reads `--label` as CSV).
 - **Reading.** `GhCli.issueList(cwd, { label, limit, state })` runs `gh issue list --state open|closed
   --label=<label> --json number,title,body,url,author,updatedAt --limit 100` in the project folder.
   Rows that do not parse are skipped (`parseIssueList`). The URL must be a GitHub issue URL
@@ -166,20 +167,25 @@ token, no direct call to GitHub's API from oIDE ([ADR 0006](../../adr/0006-pull-
   every 2 minutes per board (`ISSUE_SYNC_MIN_MS`). It follows the PR watcher's rules: trusted projects
   only, only when `gh.available()`, never offline, a project without a git remote is skipped quietly,
   and gh errors back off (fetch interval × 2^(n-1), capped at 2 h; Sync now is not held by the
-  back-off). Each sync reads the open and the closed issues per source, then writes one batch through
+  back-off). Without a source a board costs nothing; with one, what keeps it from syncing (no project,
+  untrusted, offline, no remote, no gh) is reported first, so Sources says it before the first source is
+  added. Each sync reads the open issues and the most recently updated closed ones per source
+  (`--search sort:updated-desc`, no bodies), then writes one batch through
   `ArtifactStore.updateBoardFrom` with author `oide`:
   - **New issue**: one card in the source's column (default: Proposed, else the first column that is not
     the queue; **never the queue**). Title = the issue title. Body = `Imported from <url> · opened by
     @login`, a blank line, then the issue body, cut to the body limit (`issueCardBody`). The url property
     **Issue** links it (created when missing, shown on the card).
   - **Changed issue** (its title or body hash changed; `updatedAt` alone is not a change): one oIDE
-    comment per change ("The issue changed on GitHub…"). The body is not overwritten.
+    comment per change ("The issue changed on GitHub…"; on a card oIDE did not make, without the hint
+    about Refresh from issue, which only such cards offer). The body is not overwritten.
   - **Closed issue**: one oIDE comment, "Closed on GitHub." The card does not move.
   - A card the user deleted does not come back. The same issue under two labels is one card. A batch
     stays within `BOARD_LIMITS.ops` and the card and comment limits; the rest arrives on the next sync.
 - **What main remembers**, per board, in `ui_state` (`issue-sync:<boardId>`, this machine only, never in
   board.json): per issue URL a hash of its title and body, whether it was seen closed, whether it changed
-  since the body was taken, and the card oIDE made for it (`cardId`), plus the last sync's result.
+  since the body was taken, and the card oIDE made for it (`cardId`), plus the last sync's result. At most
+  2000 issues; closed ones without a card are forgotten first. Nothing is written for a board deleted mid-sync.
 - **Refresh from issue** (`issues.refreshCard`, the user's click only): `gh issue view <url>` and the card's
   body becomes the issue's text now. On an approved card in the queue this voids the approval
   ("Changed since you approved it"), as any body change does.
@@ -188,7 +194,9 @@ token, no direct call to GitHub's API from oIDE ([ADR 0006](../../adr/0006-pull-
   `Closes #<n>` (`withClosesLine`; also on a title and body the user gave). This happens only when
   `gh repo view` in the worktree names the same host, owner and repository as the issue URL. Only the card
   oIDE made for the issue counts (`IssueSyncService.importedIssue`, bound by card id): an agent that points
-  an Issue link somewhere else does not choose what a pull request closes. A card linked by hand, or
+  an Issue link somewhere else does not choose which issue oIDE's `Closes` line names. (A closing keyword
+  an agent writes into its own PR draft, `submit_for_review` `pr`, stays as written, like the rest of that
+  draft, for the person to see before merging.) A card linked by hand, or
   imported on another machine, is matched (nothing is added twice) but never closes or refreshes.
 - **Untrusted text.** Issue text is written by strangers and reaches agents through the card. That is
   why imported cards never land in the queue. An agent starts on one only after a person acts: Start an

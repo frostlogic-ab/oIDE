@@ -53,7 +53,8 @@ Issues reach cards through the user's own `gh` (no token, no call to GitHub's AP
   issue URL checked before `gh issue view`. Bodies render as Markdown with no HTML trusted.
 - `Closes #<n>` goes into a pull request only for the card oIDE made for the issue (bound by card id on this
   machine) and only when `gh repo view` names the same repository as the issue: an agent editing an Issue link
-  cannot choose what a pull request closes.
+  cannot choose which issue that line names. A closing keyword an agent writes into its own PR draft stays as
+  written (the person reviews the PR before merging it).
 
 ## Web mode
 

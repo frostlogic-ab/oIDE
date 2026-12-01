@@ -353,7 +353,13 @@ function IssueSyncBar({ issues }: { issues: IssueSync }) {
     if (!s?.sources) return;
     setNow(Date.now());
     const t = setInterval(() => setNow(Date.now()), 30_000);
-    return () => clearInterval(t);
+    // Sync now comes back the moment the 2-minute limit ends, not on the next tick.
+    const wait = s.nextAt ? s.nextAt - Date.now() : 0;
+    const once = wait > 0 ? setTimeout(() => setNow(Date.now()), wait + 50) : undefined;
+    return () => {
+      clearInterval(t);
+      if (once) clearTimeout(once);
+    };
   }, [s]);
   if (!s?.sources) return null;
   const line = issueSyncLine(s, now);
