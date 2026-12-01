@@ -146,6 +146,16 @@ export const TIP_IDS = [
   'artifacts.history',
   /** Kanban card: Start an agent on it; the card follows the agent. */
   'board.start-agent',
+  /** Kanban card panel: moving a card into the queue column yourself approves it for an agent. */
+  'board.queue-approves',
+  /** Kanban "Not approved" chip: an agent or a pull put the card in the queue; press Approve. */
+  'board.not-approved',
+  /** Kanban card panel › Approve: the card changed after you approved it; read it, approve again. */
+  'board.changed-since-approved',
+  /** Kanban "Blocked" chip: the card waits until every Blocked by card reaches a done column. */
+  'board.blocked',
+  /** Board settings › Columns: roles mark the queue and the done columns. */
+  'board.roles',
   // Marketplace
   /** Marketplace › Add custom: any MCP server by URL, command or JSON, or a local extension. */
   'marketplace.add-custom',
