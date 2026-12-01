@@ -22,7 +22,7 @@ and the Security and Settings screen pages once written.
   store-only shapes). Events that no longer validate read back as `{ type: 'unknown', rawType }`
   so a timeline never breaks.
 
-## Tables (migration 1, plus 2: `review_comments.side`, 3: archived agents, 4: daily usage rollup, 5: reviewer comments)
+## Tables (migration 1, plus 2: `review_comments.side`, 3: archived agents, 4: daily usage rollup, 5: reviewer comments, 6: schedules)
 
 | Table | Contents | Repository |
 | --- | --- | --- |
@@ -35,8 +35,9 @@ and the Security and Settings screen pages once written.
 | `usage_daily` | per local day number, project id and model (`''` = unknown): summed tokens of samples past retention (migration 4) | `UsageRepo.compactOlderThan`, `UsageRepo.daily`; feeds [screen-usage](screen-usage.md) |
 | `review_comments`, `review_viewed` | Review threads and Viewed checkboxes; `side` (`old` for a removed line, `new` default; migration 2); `author` (`user` default, or `reviewer`) and `severity` (`blocker` / `major` / `minor`, null for a user's comment; migration 5, [ADR 0034](../../adr/0034-reviewer-agents.md)) | `ReviewRepo`: `comments`, `addComment({ …, side?, author?, severity? })`, `addReviewerComments(agentId, findings)` (a reviewer's findings in one transaction, [verification](verification.md)), `deleteComment`, `takeUnsent` (marks sent atomically), `viewed`, `setViewed` |
 | (in `agents.summary`) | `AgentSummary.reviewVerdict` (the builder's latest independent review) lives in the summary JSON, no column of its own | `AgentsRepo.saveSummary` |
+| `schedules` | saved Spawns with a time rule (migration 6, [schedules](schedules.md)): `project_id` (cascade on project delete), `enabled`, `next_run_at` (index `schedules_next` where enabled), `data` = the whole `Schedule` JSON (spec, rule, anchor, last run); local only, never read from a repository; a row that no longer parses (Bypass, a bad rule) is skipped | `SchedulesRepo` (`store.schedules`): `list`, `get`, `count`, `put` (validated; new ids `sch-<uuid>`), `remove` |
 | `settings` | the global `Settings` document (key `global`), including `keybindings` (action → combos; only changed actions) | `SettingsService` |
-| `ui_state` | small JSON docs; `scope:<window>` holds the project scope; `boardapproval:<boardId>` a person's approvals of kanban cards (`{ [cardId]: { columnId, contentHash, approvedAt } }`, [ADR 0037](../../adr/0037-board-approvals-are-local-and-tied-to-the-card.md), never in `board.json`) | `UiStateRepo`: `scope(window='main')`, `setScope`; `BoardApprovals` (`store.boardApprovals`: `records`, `stateOf`, `states`, `approve`, `consume`, `prune`, `afterUserApply`, `forget`; see [kanban-boards](kanban-boards.md#approval-by-a-person)) |
+| `ui_state` | small JSON docs; `scope:<window>` holds the project scope; `schedules:confirmed` the person's yes to the first schedule switched on ([schedules](schedules.md#switching-on)); `boardapproval:<boardId>` a person's approvals of kanban cards (`{ [cardId]: { columnId, contentHash, approvedAt } }`, [ADR 0037](../../adr/0037-board-approvals-are-local-and-tied-to-the-card.md), never in `board.json`) | `UiStateRepo`: `scope(window='main')`, `setScope`; `BoardApprovals` (`store.boardApprovals`: `records`, `stateOf`, `states`, `approve`, `consume`, `prune`, `afterUserApply`, `forget`; see [kanban-boards](kanban-boards.md#approval-by-a-person)) |
 | `artifacts`, `artifact_uses` | artifacts index (meta JSON, folder) and the per-agent uses log | `ArtifactStore` ([artifacts.md](artifacts.md)) |
 | `extensions` | `InstalledExtension` JSON | `ExtensionsRepo`: `list`, `get`, `byName`, `upsert`, `remove` |
 | `custom_servers` | `CustomServer` JSON saved to "My settings" | `CustomServersRepo` (same API) |

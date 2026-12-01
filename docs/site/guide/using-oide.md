@@ -50,6 +50,19 @@ The full list is in **Settings > Keyboard shortcuts**.
 oIDE shows a desktop notification when an agent needs permission, is ready for review, or hits an
 error (each can be turned off in **Settings > Agents**). Clicking it brings the window forward.
 
+## Schedules
+
+Some work comes back on its own: bump the dependencies every Monday, run a lint every night. In
+**Spawn**, describe it as usual and choose **Save as schedule…**, then pick when it runs: daily at a
+time, on chosen days at a time, or every few hours. Each run starts a new agent in its own worktree, on
+your plan, in the mode you chose (never Bypass), with the same limits as Autopilot; it still asks you for
+permissions in a mode that asks. Manage schedules in **Settings > Agents > Schedules**: switch them on or
+off, Run now, Edit or Delete.
+
+Schedules run only while oIDE is open. A time that passes while oIDE is closed or the computer is asleep
+is skipped, not caught up, and a run is skipped while the previous one is still on the Wall. For
+always-on, run oIDE in web mode on a server.
+
 ## Plan limits
 
 Agents beyond **Settings > Agents > Max running** (default 3, counted per Claude Code account) wait in a queue. When the CLI reports
