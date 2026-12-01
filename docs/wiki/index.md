@@ -45,6 +45,7 @@ one file per entry (entries up to 2026-11-27 are in the frozen [log.md](log.md))
 - [pages/telemetry.md](pages/telemetry.md): opt-in Umami usage analytics and error reports from main: consent, event catalogue, never-sent list, scrubbing, adding an event, forks.
 - [pages/testing.md](pages/testing.md): Vitest, fake-claude fixtures, Playwright e2e.
 - [pages/packaging.md](pages/packaging.md): electron-builder, CI matrix, updates, signing.
+- [pages/whats-new.md](pages/whats-new.md): the dismissable What's new dialog after an update: the bundled CHANGELOG.md, which versions it shows, when it is recorded as seen.
 - [pages/file-associations.md](pages/file-associations.md): oIDE as the editor for .js/.ts/.html/.css/.md: the optional Windows installer default, macOS/Linux registration, how files reach the window, loose files outside projects as single-file roots.
 - [pages/release-pipeline.md](pages/release-pipeline.md): release-please release PRs, Conventional Commit PR titles, draft release, per-OS installer builds and automatic publishing to GitHub Releases; one-time repo setup.
 - [pages/docs-site.md](pages/docs-site.md): the VitePress docs site and its home page from the oIDE Website design: layout switch, scoped design CSS, light/dark without hydration mismatch, self-hosted fonts, download cards.

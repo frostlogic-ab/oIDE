@@ -20,6 +20,8 @@ const isExternal = (id: string) =>
 export default defineConfig({
   root,
   publicDir: false,
+  // What's new after an update (src/main/services/whats-new.ts), as in the Electron main build.
+  define: { __OIDE_CHANGELOG__: JSON.stringify(readFileSync(resolve(root, '../../CHANGELOG.md'), 'utf8')) },
   ssr: { noExternal: true, target: 'node' },
   build: {
     ssr: true,

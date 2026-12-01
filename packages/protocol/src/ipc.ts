@@ -8,7 +8,7 @@ import { CloneProgress, CloneUrl, FolderName, GithubRepo } from './newProject.js
 import { CommitInfo, FileChanges, FileDiff, FileNode, MergePrediction, OpenFileRequest, OverlapWarning, Project, ReviewComment, SyncState, WorktreeInfo } from './project.js';
 import { CliInfo, CustomModel, FocusPreset, Settings, Technique } from './settings.js';
 import { AccountId, AccountKey, AccountLabel, AccountUsage, ClaudeAccount } from './accounts.js';
-import { UpdateInstallTrigger, UpdateStatus } from './updates.js';
+import { UpdateInstallTrigger, UpdateStatus, WhatsNew, WhatsNewClose } from './updates.js';
 import { FindByNameInput, FindByNameOutput, ReplaceInput, ReplaceOutput, SearchContentInput, SearchResultsEvent } from './search.js';
 import { ProjectScript } from './scripts.js';
 import {
@@ -116,6 +116,13 @@ export const Commands = {
   'app.retryCleanup': cmd(z.object({ path: z.string().max(4096).optional() }), z.object({ removed: z.array(z.string()), stillPending: z.array(z.string()), gaveUp: z.array(z.string()) })),
   /** "Show holders": which programs hold a queued folder open (`path` must be in the queue). */
   'app.cleanupHolders': cmd(z.object({ path: z.string().max(4096) }), z.object({ supported: z.boolean(), holders: z.array(FolderHolderInfo), error: z.string().optional() })),
+  /**
+   * What's new after an update (docs/wiki/pages/whats-new.md): the changelog since the version the
+   * user last ran, or null (fresh install, same version, nothing in the changelog). `whatsNewSeen`
+   * records the running version so the dialog does not come back; `via` is for telemetry only.
+   */
+  'app.whatsNew': cmd(Void, WhatsNew.nullable()),
+  'app.whatsNewSeen': cmd(z.object({ via: WhatsNewClose }), Ok),
   /** A screen's error boundary caught an error; main writes it (redacted) to the main log. No props, state, prompts or code. */
   'app.reportError': cmd(z.object({ screen: z.string().max(60), name: z.string().max(120), message: z.string().max(2000), stack: z.string().max(8000).optional(), componentStack: z.string().max(8000).optional() }), Ok),
   /**

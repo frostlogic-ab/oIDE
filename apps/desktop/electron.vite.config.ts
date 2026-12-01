@@ -53,9 +53,17 @@ const telemetryDefines = {
   __OIDE_UMAMI_WEBSITE_ID__: JSON.stringify(process.env.OIDE_UMAMI_WEBSITE_ID ?? OFFICIAL_UMAMI_WEBSITE_ID),
 };
 
+/**
+ * The changelog shown in What's new after an update (src/main/services/whats-new.ts). release-please
+ * writes the version's section in the release commit, so a release build always has its own notes.
+ */
+const changelogDefines = {
+  __OIDE_CHANGELOG__: JSON.stringify(readFileSync(resolve(root, '../../CHANGELOG.md'), 'utf8')),
+};
+
 export default defineConfig({
   main: {
-    define: { ...publishDefines, ...telemetryDefines },
+    define: { ...publishDefines, ...telemetryDefines, ...changelogDefines },
     build: {
       outDir: 'out/main',
       externalizeDeps: { include: runtimeDeps, exclude: [] },

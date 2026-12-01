@@ -59,3 +59,35 @@ export const UpdateStatus = z.object({
   releaseUrl: z.string().optional(),
 });
 export type UpdateStatus = z.infer<typeof UpdateStatus>;
+
+/**
+ * "What's new" (docs/wiki/pages/whats-new.md): after an update, the first window shows the
+ * changelog of every version since the one the user last ran, read from the CHANGELOG.md that was
+ * bundled into this build. `markdown` is release-please's section body (### Added, ### Fixed …) with
+ * the commit-hash links removed; the renderer sanitises it like any other Markdown.
+ */
+export const ReleaseNotes = z.object({
+  version: z.string().max(64),
+  /** `YYYY-MM-DD` from the changelog heading. */
+  date: z.string().max(32).optional(),
+  markdown: z.string().max(100_000),
+});
+export type ReleaseNotes = z.infer<typeof ReleaseNotes>;
+
+export const WhatsNew = z.object({
+  /** The version now running. */
+  version: z.string().max(64),
+  /** The version the user ran before, when oIDE knows it. */
+  previousVersion: z.string().max(64).optional(),
+  /** Newest first: every version after `previousVersion` up to `version` (at most 20). */
+  releases: z.array(ReleaseNotes).max(20),
+  /** True when older versions were left out to keep the list short. */
+  truncated: z.boolean(),
+  /** The full changelog on GitHub, when the changelog names the repository. */
+  changelogUrl: z.string().url().optional(),
+});
+export type WhatsNew = z.infer<typeof WhatsNew>;
+
+/** How the What's new dialog was closed: Got it, Esc / the scrim, or the full-changelog link. */
+export const WhatsNewClose = z.enum(['button', 'dismissed', 'changelog']);
+export type WhatsNewClose = z.infer<typeof WhatsNewClose>;
