@@ -50,8 +50,9 @@ wrote, in a hidden window (`services/page-capture-window.ts`), treated as hostil
   and the session's proxy is the dead SEC-33 proxy, so nothing leaves the machine.
 - Offscreen, never shown; `contextIsolation`, `sandbox`, no Node (workers and subframes too),
   `webSecurity`, no preload, no devtools, no `<webview>`.
-- A new in-memory session per capture (no `persist:`, cache off): no cookies, storage or permissions
-  shared with the app or another capture; cleared afterwards. Every permission request and check is
+- Its own in-memory session (`oide-capture`, no `persist:`, cache off), used by nothing else and wiped
+  before and after every capture (storage, cache, auth, host cache, open connections); captures run one
+  at a time, so no cookies, storage or permissions are shared with the app or another capture. Every permission request and check is
   denied; downloads are cancelled.
 - Every response gets a second CSP, `sandbox allow-scripts allow-same-origin`: no dialogs, popups,
   downloads or forms. `window.open` is refused, and hardening.ts lets the window navigate only within

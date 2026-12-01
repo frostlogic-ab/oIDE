@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto';
 import { BrowserWindow, session, type Session, type WebContents } from 'electron';
 import { ATTACHMENT_LIMITS, EVIDENCE_LIMITS, sameCaptureOrigin } from '@oide/protocol';
 import { allowCaptureOrigin } from '../security/hardening.js';
@@ -11,8 +10,10 @@ import type { CaptureOutcome, CaptureRequest } from './page-capture.js';
  *
  * - The window: offscreen, never shown; `contextIsolation`, `sandbox`, no Node, `webSecurity` on,
  *   no preload, no devtools, no `<webview>`.
- * - Its own in-memory session per capture (`session.fromPartition` without `persist:`): no cookies,
- *   storage, cache or permissions shared with the app or another capture; cleared and dropped after.
+ * - Its own in-memory session (`session.fromPartition('oide-capture')`, no `persist:`), used by nothing
+ *   else and wiped (storage, cache, auth, host cache, open connections) before and after every capture,
+ *   so no cookies, storage or permissions are shared with the app or with another capture. One session
+ *   is reused because Electron never frees a partition; captures run one at a time.
  *   Every permission is denied, every download cancelled, and the session's network ends at loopback
  *   (the same dead proxy as the app's session, SEC-33): the page cannot load or send anything off
  *   this computer.
@@ -72,9 +73,15 @@ export function captureRequestAllowed(first: URL, url: string, resourceType: str
   return ['http:', 'ws:'].includes(u.protocol) && LOOPBACK_HOSTS.has(u.hostname.toLowerCase()) && !u.username && !u.password;
 }
 
-/** A fresh in-memory session for one capture of `first`, with nothing allowed. */
-export async function captureSession(first: URL): Promise<Session> {
-  const ses = session.fromPartition(`oide-capture-${randomUUID()}`, { cache: false });
+/** The capture session, made once; `capturing` is the first URL of the capture running now (none: every request is cancelled). */
+let captureSes: Session | undefined;
+let capturing: URL | undefined;
+let captureChain: Promise<unknown> = Promise.resolve();
+
+/** The in-memory capture session, with nothing allowed. Created on first use. */
+export async function captureSession(): Promise<Session> {
+  if (captureSes) return captureSes;
+  const ses = session.fromPartition('oide-capture', { cache: false });
   ses.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
   ses.setPermissionCheckHandler(() => false);
   ses.setDevicePermissionHandler(() => false);
@@ -82,7 +89,7 @@ export async function captureSession(first: URL): Promise<Session> {
     event.preventDefault();
     item.cancel();
   });
-  ses.webRequest.onBeforeRequest((details, callback) => callback({ cancel: !captureRequestAllowed(first, details.url, details.resourceType) }));
+  ses.webRequest.onBeforeRequest((details, callback) => callback({ cancel: !capturing || !captureRequestAllowed(capturing, details.url, details.resourceType) }));
   ses.webRequest.onHeadersReceived((details, callback) => {
     const headers = { ...details.responseHeaders };
     if (details.resourceType === 'mainFrame' || details.resourceType === 'subFrame') {
@@ -93,13 +100,37 @@ export async function captureSession(first: URL): Promise<Session> {
   });
   // Loopback is bypassed implicitly by Chromium; every other host goes to a proxy that does not exist.
   await ses.setProxy({ ...NO_NETWORK_PROXY });
+  captureSes = ses;
   return ses;
 }
 
-/** Render `req.url` in a hidden window and return a PNG of it (`Platform.capturePage`). */
-export async function captureLoopbackPage(req: CaptureRequest, signal?: AbortSignal): Promise<CaptureOutcome> {
+/** Everything a page left in the capture session: storage (cookies, local storage, IndexedDB, service workers), cache, auth, open sockets. */
+async function wipe(ses: Session): Promise<void> {
+  await Promise.allSettled([ses.clearStorageData(), ses.clearCache(), ses.clearAuthCache(), ses.clearHostResolverCache(), ses.closeAllConnections()]);
+}
+
+/** Render `req.url` in a hidden window and return a PNG of it (`Platform.capturePage`). One capture at a time. */
+export function captureLoopbackPage(req: CaptureRequest, signal?: AbortSignal): Promise<CaptureOutcome> {
+  const run = () => captureOnce(req, signal);
+  const next = captureChain.then(run, run);
+  captureChain = next.catch(() => undefined);
+  return next;
+}
+
+async function captureOnce(req: CaptureRequest, signal?: AbortSignal): Promise<CaptureOutcome> {
   const first = new URL(req.url);
-  const ses = await captureSession(first);
+  const ses = await captureSession();
+  await wipe(ses);
+  capturing = first;
+  try {
+    return await renderOnce(ses, first, req, signal);
+  } finally {
+    capturing = undefined;
+    await wipe(ses);
+  }
+}
+
+function renderOnce(ses: Session, first: URL, req: CaptureRequest, signal?: AbortSignal): Promise<CaptureOutcome> {
   return new Promise<CaptureOutcome>((resolve) => {
     const win = new BrowserWindow({
       width: req.width,
@@ -122,8 +153,6 @@ export async function captureLoopbackPage(req: CaptureRequest, signal?: AbortSig
       signal?.removeEventListener('abort', onAbort);
       captureWindows.delete(win);
       if (!win.isDestroyed()) win.destroy();
-      void ses.clearStorageData().catch(() => undefined);
-      void ses.clearCache().catch(() => undefined);
       resolve(r);
     };
     const offOrigin = () =>

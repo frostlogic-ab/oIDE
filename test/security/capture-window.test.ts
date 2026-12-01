@@ -30,6 +30,9 @@ vi.mock('electron', () => {
     s.setProxy = async (cfg: unknown) => void (s.proxy = cfg);
     s.clearStorageData = async () => void (s.cleared = (s.cleared as number) + 1);
     s.clearCache = async () => undefined;
+    s.clearAuthCache = async () => undefined;
+    s.clearHostResolverCache = async () => undefined;
+    s.closeAllConnections = async () => void (s.closed = ((s.closed as number | undefined) ?? 0) + 1);
     return s;
   };
   class BrowserWindow {
@@ -109,21 +112,35 @@ describe('capture window hardening (ADR 0037)', () => {
     expect(w.destroyed).toBe(true);
   });
 
-  it('uses its own in-memory session per capture, shared with nothing, cleared afterwards', async () => {
+  it('uses its own in-memory session (never the app session), wiped before and after every capture, one capture at a time', async () => {
     const one = await start();
-    const two = await start();
-    const [a, b] = state.partitions.slice(-2);
-    expect(a!.name).not.toMatch(/^persist:/);
-    expect(a!.name).not.toBe(b!.name);
-    expect(a!.opts).toMatchObject({ cache: false });
+    // One partition for every capture (Electron never frees one), in memory, not the default session.
+    expect(state.partitions).toHaveLength(1);
+    expect(state.partitions[0]!.name).not.toMatch(/^persist:/);
+    expect(state.partitions[0]!.opts).toMatchObject({ cache: false });
     expect(one.w.opts.webPreferences.session).toBe(one.ses);
-    expect(two.w.opts.webPreferences.session).toBe(two.ses);
-    expect(one.ses).not.toBe(two.ses);
+    const wipedBefore = one.ses.cleared as number;
+    expect(wipedBefore).toBeGreaterThanOrEqual(1);
+    // A second capture waits for the first; no request of anyone goes out in between.
+    const second = captureLoopbackPage({ url: 'http://127.0.0.1:4000/', width: 800, height: 600, fullPage: false });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(state.windows.at(-1)).toBe(one.w);
     fire(one.w, 'did-fail-load', {}, -2, 'x', '', true);
     await one.p;
-    expect(one.ses.cleared).toBe(1);
-    fire(two.w, 'did-fail-load', {}, -2, 'x', '', true);
-    await two.p;
+    await vi.waitFor(() => expect(state.windows.at(-1)).not.toBe(one.w));
+    const two = state.windows.at(-1)!;
+    expect(two.opts.webPreferences.session).toBe(one.ses);
+    // Wiped after the first and before the second: storage, and the open connections.
+    expect(one.ses.cleared as number).toBeGreaterThanOrEqual(wipedBefore + 2);
+    expect(one.ses.closed as number).toBeGreaterThanOrEqual(3);
+    let between: { cancel: boolean } | undefined;
+    // The request filter follows the capture now running.
+    (one.ses.handlers as Record<string, Handler>).beforeRequest!({ url: 'http://localhost:3000/', resourceType: 'mainFrame' }, (r: typeof between) => void (between = r));
+    expect(between).toEqual({ cancel: true });
+    fire(two, 'did-fail-load', {}, -2, 'x', '', true);
+    await second;
+    (one.ses.handlers as Record<string, Handler>).beforeRequest!({ url: 'http://127.0.0.1:4000/', resourceType: 'mainFrame' }, (r: typeof between) => void (between = r));
+    expect(between).toEqual({ cancel: true });
   });
 
   it('denies every permission and cancels every download', async () => {
@@ -171,7 +188,7 @@ describe('capture window hardening (ADR 0037)', () => {
     expect(w.destroyed).toBe(true);
   });
 
-  it('even oIDE’s own dev-server URL counts as another origin for a capture', async () => {
+  it('even the oIDE dev-server URL counts as another origin for a capture', async () => {
     const { w, p } = await start();
     const e = evt();
     fire(w, 'will-navigate', e, 'http://localhost:5173/');

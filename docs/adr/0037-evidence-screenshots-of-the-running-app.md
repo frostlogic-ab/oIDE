@@ -42,9 +42,11 @@ them as images on its first message.
   `contextIsolation`, `sandbox`, no Node (also not in workers or subframes), `webSecurity` on, no
   preload, no devtools, no `<webview>`. It is destroyed after the capture, on a crash, on a hang, on
   a cancelled tool call and at quit.
-- **Its session:** a new in-memory partition per capture (`session.fromPartition` without
-  `persist:`, cache off): no cookies, storage or cache shared with the app, an extension, an artifact
-  preview or another capture. It is cleared and dropped afterwards. Every permission request and
+- **Its session:** an in-memory partition of its own (`session.fromPartition('oide-capture')`, no
+  `persist:`, cache off), used by nothing else, and wiped before and after every capture (storage,
+  including cookies and service workers; cache; auth; host cache; open connections). Captures run one at
+  a time, so nothing is shared with the app, an extension, an artifact preview or another capture. One
+  partition is reused because Electron never frees one; a new partition per capture would leak. Every permission request and
   check is denied (camera, microphone, notifications, clipboard, devices); every download is
   cancelled.
 - **Dialogs and popups:** every response of the page gets a second CSP, `sandbox allow-scripts
