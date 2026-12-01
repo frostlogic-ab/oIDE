@@ -195,7 +195,7 @@ never fails because the other CLI is missing. Also handed back:
   Claude Code reviews ("the branch contains .agents/hooks.json, which Antigravity would run on its own"), and
   `buildAntigravityLaunch` refuses such a reviewer in any project.
 - An Antigravity review of a branch with those files, even with Reviewer `same` or `antigravity`: Claude Code
-  reviews, with the same reason.
+  reviews, with the same reason ("Reviewed by Claude Code instead: …" when Antigravity built it).
 - A cross-vendor reviewer that stops with an error or is rate-limited before its verdict: it is archived and the
   review starts again once on the builder's CLI, with the reason (`ReviewerService.fallBack`). Never a retry on the
   CLI that failed (hard rule 6); a fallback reviewer that fails too ends the review with the error toast.

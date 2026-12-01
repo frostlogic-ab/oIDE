@@ -457,11 +457,14 @@ export type ReviewVerdict = z.infer<typeof ReviewVerdict>;
 
 /**
  * Which CLI gave a verdict, as Review and the tiles say it: "Reviewed by Antigravity", or when Settings › Reviewer
- * asked for a CLI that could not run, "Reviewed by the same CLI (Claude Code): Antigravity is not signed in".
+ * asked for a CLI that could not run, "Reviewed by the same CLI (Claude Code): Antigravity is not signed in" (the
+ * builder's own CLI reviewed), or "Reviewed by Claude Code instead: the branch contains …" (another CLI did).
  */
-export function reviewedByLine(v: Pick<ReviewVerdict, 'provider' | 'fallbackReason'>): string {
+export function reviewedByLine(v: Pick<ReviewVerdict, 'provider' | 'builderProvider' | 'fallbackReason'>): string {
   const name = AGENT_PROVIDER_LABELS[v.provider];
-  return v.fallbackReason ? `Reviewed by the same CLI (${name}): ${v.fallbackReason}` : `Reviewed by ${name}`;
+  if (!v.fallbackReason) return `Reviewed by ${name}`;
+  const same = (v.builderProvider ?? v.provider) === v.provider;
+  return same ? `Reviewed by the same CLI (${name}): ${v.fallbackReason}` : `Reviewed by ${name} instead: ${v.fallbackReason}`;
 }
 
 /** The unmet criteria of a verdict, numbered as the reviewer saw them (1-based). */

@@ -570,6 +570,14 @@ describe('Cross-vendor review: which CLI reviews', () => {
     expect(h.svc.whyNot('agt-b')).toBeUndefined();
   });
 
+  it('a stopped builder (which can be reviewed) still gets its fallback review', async () => {
+    const h = await started({ reviewerCli: 'other', builder: { status: 'stopped' } });
+    const first = await h.svc.start('agt-b', 'manual');
+    h.setStatus(first.id, 'error');
+    await waitUntil(() => h.spawned.length === 2);
+    expect(h.spawned[1]!.provider).toBeUndefined();
+  });
+
   it('a builder that starts working again during the fallback gets no fallback review', async () => {
     const h = await started({ reviewerCli: 'other' });
     const first = await h.svc.start('agt-b', 'manual');

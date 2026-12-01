@@ -74,5 +74,8 @@ describe('reviewedByLine', () => {
   it('names the CLI, and the reason when the builder’s own CLI reviewed instead', () => {
     expect(reviewedByLine({ provider: 'antigravity' })).toBe('Reviewed by Antigravity');
     expect(reviewedByLine({ provider: 'claude', fallbackReason: 'Antigravity is not signed in' })).toBe('Reviewed by the same CLI (Claude Code): Antigravity is not signed in');
+    expect(reviewedByLine({ provider: 'claude', builderProvider: 'antigravity', fallbackReason: 'the branch contains .agents/hooks.json, which Antigravity would run on its own' })).toBe(
+      'Reviewed by Claude Code instead: the branch contains .agents/hooks.json, which Antigravity would run on its own',
+    );
   });
 });

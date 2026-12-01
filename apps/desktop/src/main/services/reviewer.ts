@@ -609,7 +609,8 @@ export class ReviewerService {
       if (this.closed) return;
       // Cancelled meanwhile (Cancel, a message to the builder, Stop, or the builder left the Wall): nothing more starts.
       const builder = this.o.agents.get(review.builderId);
-      if (pending.cancelled || !builder || BUILDER_CANCELS.has(builder.status)) {
+      // As in onSummary: only a status the builder moved to since the review started cancels (a stopped builder can be reviewed).
+      if (pending.cancelled || !builder || (builder.status !== review.builderStatus && BUILDER_CANCELS.has(builder.status))) {
         this.emitEnded(review, 'cancelled');
         return;
       }
