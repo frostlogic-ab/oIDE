@@ -1155,3 +1155,55 @@ export function acceptanceCriteria(markdown: string): string[] {
   flush();
   return items.slice(0, ACCEPTANCE_CRITERIA_LIMITS.items);
 }
+
+/* ---------------------------------------------------------------- the goal of a card's agent */
+
+/** Biggest goal a card hands to an agent (the protocol allows 100 000 characters). */
+const MAX_CARD_GOAL = 60_000;
+
+/** The line a goal gets after the ticket when the card has acceptance criteria. */
+export const CRITERIA_LINE = 'The acceptance criteria above are how this work will be judged.';
+
+/**
+ * The goal of an agent started from a card (the card's Start an agent, and Autopilot): the ticket
+ * (title, properties, body, the latest comments), a line saying the acceptance criteria are how the
+ * work will be judged (when the card has some) and how to keep the card up to date with the board
+ * tools. Main and the renderer both build it here, so they produce the same text.
+ *
+ * `approvedOnly` (Autopilot, ADR 0039): only what a person's approval covers (ADR 0037: the title and
+ * the body). No property values, no comments, and the board and its columns by id, not by name: an
+ * agent can change those without voiding the approval, and nothing it wrote may become part of a
+ * goal that starts without a person.
+ */
+export function goalForCard(board: KanbanBoard, card: BoardCard, ids: { boardId: string; boardTitle: string }, opts: { approvedOnly?: boolean } = {}): string {
+  const approvedOnly = opts.approvedOnly === true;
+  const props = approvedOnly
+    ? []
+    : board.properties
+        .map((p) => {
+          const v = displayValue(p, card.props[p.id]);
+          return v === undefined ? null : `${p.name}: ${Array.isArray(v) ? v.join(', ') : String(v)}`;
+        })
+        .filter((x): x is string => x !== null);
+  // The board's roles first (Board settings > Columns), then a column named like one.
+  const roles = resolveRoles(board);
+  const doing = board.columns.find((c) => c.id === roles.inProgress);
+  const review = board.columns.find((c) => c.id === roles.inReview);
+  const columnRef = (c: BoardColumn) => (approvedOnly ? `the column with id ${c.id}` : `"${c.name}"`);
+  const comments = approvedOnly ? [] : card.comments.slice(-5).map((m) => `- ${m.authorName ?? (m.author === 'user' ? 'User' : m.author)}: ${m.text}`);
+  const ticket = [`# ${card.title}`, props.length ? props.join(' · ') : '', card.body.trim(), comments.length ? `Latest comments:\n${comments.join('\n')}` : '']
+    .filter(Boolean)
+    .join('\n\n');
+  // oIDE's tools by their own names (board_read, board_update): the goal is written before the agent CLI is picked,
+  // and each CLI prefixes them its own way (Claude Code `mcp__oide__board_read`, Antigravity `mcp_oide_board_read`).
+  const where = approvedOnly ? `an oIDE kanban board (board id ${ids.boardId}, card id ${card.id}); a person approved this card for work` : `the oIDE kanban board "${ids.boardTitle}" (board id ${ids.boardId}, card id ${card.id})`;
+  const steps = [
+    `This task is a ticket on ${where}. Read the card in full with oIDE's board_read tool {"id":"${ids.boardId}","cardId":"${card.id}"}.`,
+    doing ? `When you start, move the card to ${columnRef(doing)} with oIDE's board_update tool (op move_card).` : "When you start, move the card to the column that means work is in progress with oIDE's board_update tool (op move_card), if there is one.",
+    `When you finish, add a comment on the card (op add_comment) with what you did${review ? `, and move it to ${columnRef(review)} when you submit for review` : ''}.`,
+  ];
+  // The card's acceptance criteria (kanban-boards.md › Acceptance criteria) are what the reviewer will judge.
+  const judged = acceptanceCriteria(card.body).length ? `\n\n${CRITERIA_LINE}` : '';
+  const text = `${ticket}${judged}\n\n---\n${steps.join('\n')}`;
+  return text.length > MAX_CARD_GOAL ? `${ticket.slice(0, MAX_CARD_GOAL - 2000)}\n\n[…the card is longer: read it with board_read]${judged}\n\n---\n${steps.join('\n')}` : text;
+}

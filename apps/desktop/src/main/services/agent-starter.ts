@@ -106,7 +106,8 @@ export class AgentStarterService implements AgentsBackend {
   constructor(private readonly d: AgentStarterDeps) {}
 
   canStart(agentId: string): boolean {
-    return this.d.settings().agents.agentsCanStartAgents !== false && !this.d.spec(agentId)?.startedBy && !this.d.isRetrievalAgent?.(agentId);
+    const spec = this.d.spec(agentId);
+    return this.d.settings().agents.agentsCanStartAgents !== false && !spec?.startedBy && !spec?.autopilot && !this.d.isRetrievalAgent?.(agentId);
   }
 
   list(ctx: ArtifactContext): StartedAgentInfo[] {
@@ -202,6 +203,8 @@ export class AgentStarterService implements AgentsBackend {
       throw new AgentStartError('Starting agents from an agent is off in Settings › Agents. Tell the user; they can turn it on, or start the agents themselves.', 'off');
     }
     if (spec.startedBy) throw new AgentStartError('You were started by another agent, so you cannot start agents yourself. Do the task, or tell the user what else should be started.', 'nested');
+    // ADR 0039: an Autopilot agent is one level too (a person approved its card, not the agents it would start).
+    if (spec.autopilot) throw new AgentStartError('You were started by Autopilot for a board card, so you cannot start agents yourself. Do the task, or tell the user what else should be started.', 'nested');
     if (this.d.isRetrievalAgent?.(caller.id)) throw new AgentStartError('A retrieval agent does not start agents.', 'refused');
     // The caller's own project, never one named by the agent (its settings and trust rules apply).
     if ((ctx.projectId && ctx.projectId !== caller.projectId) || !this.d.hasProject(caller.projectId)) throw new AgentStartError('Your project is not available any more.', 'refused');

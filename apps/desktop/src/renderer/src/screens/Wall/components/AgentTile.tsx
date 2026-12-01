@@ -138,7 +138,7 @@ function TileView({ agent, projectName, focused, highlighted }: TileViewProps) {
       <h2 id={titleId} className="m-0 mx-3 mt-1 mb-2 min-w-0 text-[14px] font-semibold leading-[1.35] break-words">
         {agent.title}
       </h2>
-      {(badge || agy || agent.mergeConflict || agent.prFix || agent.reviewOf || verdict || gate || personFiles > 0) && (
+      {(badge || agy || agent.mergeConflict || agent.prFix || agent.reviewOf || agent.autopilot || verdict || gate || personFiles > 0) && (
         <div className="flex flex-wrap items-center gap-1.5 mx-3 -mt-1 mb-2">
           {agent.reviewOf && (
             <Badge tone="review" icon="eye" title={`A read-only ${AGENT_PROVIDER_LABELS[providerOf(agent)]} reviewer for ${builderTitle}`}>
@@ -146,6 +146,11 @@ function TileView({ agent, projectName, focused, highlighted }: TileViewProps) {
             </Badge>
           )}
           {agent.reviewOf && <span className="text-[11.5px] text-ink-3 min-w-0 truncate">Reviewing {builderTitle}</span>}
+          {agent.autopilot && (
+            <Badge tone="neutral" title={`Started by Autopilot for the card ${agent.autopilot.cardTitle ?? agent.autopilot.cardId}, which you approved`}>
+              Started by Autopilot
+            </Badge>
+          )}
           {verdict && (
             <Badge tone={verdict.result === 'pass' ? 'ok' : 'bad'} title={`${reviewedByLine(verdict)}. ${verdict.summary.slice(0, 200)}`}>
               {verdictLabel(verdict)}

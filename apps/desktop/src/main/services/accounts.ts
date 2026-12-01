@@ -41,6 +41,8 @@ export interface AccountsServiceOptions {
   userDataDir: string;
   /** Agents still on the Wall (not archived) per account, so a used account cannot be removed. */
   agentsOn?: (id: AccountId) => number;
+  /** Plan usage or a rate limit changed (Autopilot re-evaluates, ADR 0039). */
+  onChange?: () => void;
   now?: () => number;
 }
 
@@ -177,12 +179,36 @@ export class AccountsService {
     if (!changed) return;
     this.save();
     this.publish();
+    // Not on token counts (every few seconds): only plan windows, rate limits and sign-in.
+    this.o.onChange?.();
+  }
+
+  /**
+   * The person opened the sign-in terminal for this account: a "not signed in" learned from an earlier
+   * auth error is no longer known to hold (back to `unknown` until an agent reports again). Autopilot
+   * holds starts only while it is `no` (ADR 0039), so signing in again lets it go on.
+   */
+  signInStarted(key: AccountKey): void {
+    const st = this.state[key];
+    if (this.disposed || st?.signedIn !== 'no') return;
+    st.signedIn = 'unknown';
+    this.save();
+    this.publish();
+    this.o.onChange?.();
   }
 
   /** The account is rate-limited now (its last `rate_limit_event` said so and the reset is ahead). */
   limited(key: AccountKey): boolean {
     const until = this.state[key]?.rateLimitedUntil;
     return until !== undefined && until > this.now;
+  }
+
+  /**
+   * The last rate-limit reset the CLI gave for this account, even once it has passed (Autopilot keeps
+   * a margin after it, ADR 0039). Cleared when a later event says requests go through again.
+   */
+  rateLimitedUntil(key: AccountKey): number | undefined {
+    return this.state[key]?.rateLimitedUntil;
   }
 
   /** One entry per configured account, default first. */

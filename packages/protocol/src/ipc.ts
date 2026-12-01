@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { AgentProvider, AgentSpec, AgentStatus, AgentSummary, Effort, GitRef, Id, MessageAttachments, ModelSlot, PermissionAnswer, PermissionMode, UserMessage } from './agent.js';
 import { ArtifactFile, ArtifactFileContent, ArtifactHost, ArtifactHostScope, ArtifactKind, ArtifactMeta, ArtifactPath, ArtifactRepoState, ArtifactUse, ArtifactVersion, ARTIFACT_LIMITS, IMPORT_NEEDS_CONTENT } from './artifacts.js';
 import { BOARD_LIMITS, BoardOps, KanbanBoard } from './board.js';
+import { AutopilotStatus } from './autopilot.js';
 import { AgentEvent } from './events.js';
 import { CustomServer, ExtensionSettingField, ExtensionSettingValue, ExtensionUpdate, InstalledExtension, MarketplaceEntry } from './extensions.js';
 import { CloneProgress, CloneUrl, FolderName, GithubRepo } from './newProject.js';
@@ -706,6 +707,19 @@ export const Commands = {
     z.object({ id: Id, cardId: z.string().min(1).max(64), seen: ContentHash }),
     z.object({ at: z.number() }),
   ),
+  /**
+   * Autopilot (ADR 0039): per board (all boards with it on, plus `boardId` when given) whether it is on,
+   * the card that starts next, why it holds back, and the counts; and the global Pause.
+   */
+  'autopilot.status': cmd(z.object({ boardId: Id.optional() }).optional(), AutopilotStatus),
+  /**
+   * Switch Autopilot on or off for a board, on this machine only (never in board.json or .oide/). On:
+   * trusted projects only, and the first time for a board main asks the person in a native dialog
+   * (`forbidden` when declined). Agents and extensions have no path to this.
+   */
+  'autopilot.setEnabled': cmd(z.object({ boardId: Id, enabled: z.boolean() }), AutopilotStatus),
+  /** Pause (or resume) every Autopilot start, at once. */
+  'autopilot.pause': cmd(z.object({ paused: z.boolean() }), AutopilotStatus),
   'artifacts.previewUrl': cmd(z.object({ id: Id }), z.object({ url: z.string() })),
   /**
    * The user answered a preview's "Allow this site?" bar (ADR 0032): let the artifact load assets
@@ -894,6 +908,8 @@ export const Events = {
   /** Any agent CLI's detection changed (ADR 0030); provider is always set. */
   'providers.cliChanged': CliInfo,
   'accounts.usage': z.array(AccountUsage),
+  /** Autopilot's state changed (a board switched, a start, a new hold reason, Pause). */
+  'autopilot.changed': AutopilotStatus,
   'terminal.data': z.object({ terminalId: Id, data: z.string() }),
   'terminal.exit': z.object({ terminalId: Id, code: z.number().nullable() }),
   'extensions.changed': z.array(InstalledExtension),
