@@ -5,6 +5,8 @@ import {
   hasAcceptanceCriteriaHeading,
   applyBoardOps,
   boardForAgent,
+  BOARD_OIDE_AUTHOR,
+  BOARD_OIDE_AUTHOR_NAME,
   boardOpsArea,
   blockersOf,
   BoardOpError,
@@ -291,6 +293,9 @@ describe('kanban boards: for agents, history and telemetry', () => {
     const one = boardForAgent(withComment, { cardId: id }) as Record<string, unknown>;
     expect(one).toMatchObject({ title: 'A', body: 'spec', comments: [expect.objectContaining({ text: 'hi', author: 'user' })] });
     expect((boardForAgent(withComment, { column: 'Proposed' }) as { cards: unknown[] }).cards).toHaveLength(1);
+    // A comment oIDE wrote when the card followed its agent reads as oIDE.
+    const byOide = applyBoardOps(withComment, [{ op: 'add_comment', cardId: id, text: 'Merged' }], { author: BOARD_OIDE_AUTHOR, authorName: BOARD_OIDE_AUTHOR_NAME }).board;
+    expect((boardForAgent(byOide, { cardId: id }) as { comments: Array<{ author: string }> }).comments.map((m) => m.author)).toEqual(['user', 'oIDE']);
   });
 
   it('describes a batch for the version history', () => {

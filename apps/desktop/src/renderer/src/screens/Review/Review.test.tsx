@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { TIP_IDS, type AgentVerification, type FileDiff } from '@oide/protocol';
+import { Settings, TIP_IDS, type AgentSummary, type AgentVerification, type FileDiff, type TipId } from '@oide/protocol';
 import { setupMockApp } from '../SourceControl/testing';
 import { useAgents } from '../../stores/agents';
 import { useArchive } from '../../stores/archive';
@@ -9,6 +9,7 @@ import { useRouter } from '../../stores/router';
 import { useSettings } from '../../stores/settings';
 import { resetTips } from '../../stores/tips';
 import { settings } from '../../lib/mock/fixtures';
+import { SummaryPanel } from './SummaryPanel';
 import { parseHunks, reverseApply, sidesFromHunks } from './diff';
 import ReviewScreen from './index';
 import { UnifiedDiff } from './UnifiedDiff';
@@ -424,6 +425,87 @@ describe('Review of an agent that worked in the project folder', () => {
     expect(await screen.findByText(/Nothing uncommitted · Up to date/)).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Archive session' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: /^Push|^Pull/ })).toBeNull();
+  });
+});
+
+describe('Review tips: checks, verdict and acceptance criteria', () => {
+  /** Every tip seen but `id`, so only that one can show. */
+  async function only(id: TipId) {
+    const mock = await setupMockApp();
+    mock.invoke.mockImplementation(async (command, input) => {
+      if (command === 'review.reviewerState') return { canStart: true };
+      return mock.real(command, input as never);
+    });
+    resetTips();
+    useSettings.setState({ settings: Settings.parse({ ...structuredClone(settings), ui: { ...settings.ui, tipsSeen: TIP_IDS.filter((t) => t !== id) } }) });
+  }
+  /** The sample agent in a worktree of its own (earlier tests in this file move it to the project folder). */
+  const panel = (patch: Partial<AgentSummary>) =>
+    render(
+      <SummaryPanel
+        agent={{ ...useAgents.getState().byId['a-webhook']!, workIn: 'worktree-from-main', branch: 'billing-api/webhook-retry', worktreePath: '/Users/you/.oide/worktrees/billing-api/webhook-retry', ...patch }}
+        comments={[]}
+        onSendFeedback={async () => {}}
+        onJump={() => {}}
+      />,
+    );
+  /** Longer than any of these tips' delays: a tip that is due has shown by then. */
+  const settle = () => act(() => new Promise((r) => setTimeout(r, 1300)));
+  const shows = (name: string) => screen.findByRole('dialog', { name }, { timeout: 3000 });
+  const seen = (id: TipId) => useSettings.getState().settings!.ui.tipsSeen.includes(id);
+  const verdict = (over: Record<string, unknown> = {}) => ({
+    result: 'fail' as const,
+    summary: 'Retries never stop.',
+    findings: 1,
+    severities: { blocker: 0, major: 1, minor: 0 },
+    reviewerId: 'a-rev',
+    provider: 'claude' as const,
+    fingerprint: 'fp',
+    trigger: 'manual' as const,
+    at: 1,
+    ...over,
+  });
+
+  afterEach(() => useSettings.setState({ settings: null }));
+
+  it('review.checks: shows once a check oIDE ran has a result, not while the run is only queued or running', async () => {
+    await only('review.checks');
+    const running = panel({ checksRun: { state: 'running', trigger: 'submit', startedAt: 1, checks: [{ id: 'tests', name: 'Tests', status: 'running' }] } });
+    await settle();
+    expect(screen.queryByRole('dialog', { name: 'Checked by oIDE' })).toBeNull();
+    expect(seen('review.checks')).toBe(false);
+    running.unmount();
+
+    panel({ checksRun: { state: 'done', trigger: 'submit', startedAt: 1, finishedAt: 2, checks: [{ id: 'tests', name: 'Tests', status: 'failed', exitCode: 1, durationMs: 1_000 }] } });
+    const tip = await shows('Checked by oIDE');
+    expect(tip.textContent).toContain("oIDE ran your project's check commands on this worktree itself. These are real exit codes, not the agent's report.");
+    expect(seen('review.checks')).toBe(true);
+  });
+
+  it('review.verdict: shows when Review has a reviewer verdict, not before', async () => {
+    await only('review.verdict');
+    const none = panel({ reviewVerdict: undefined });
+    await settle();
+    expect(screen.queryByRole('dialog', { name: 'A second opinion' })).toBeNull();
+    none.unmount();
+
+    panel({ reviewVerdict: verdict() });
+    const tip = await shows('A second opinion');
+    expect(tip.textContent).toContain('A separate agent reviewed this work read-only. Send its findings back to the builder, or dismiss them.');
+    expect(seen('review.verdict')).toBe(true);
+  });
+
+  it('review.criteria: shows when the verdict has acceptance criteria marked met or not, not for a verdict without them', async () => {
+    await only('review.criteria');
+    const plain = panel({ reviewVerdict: verdict() });
+    await settle();
+    expect(screen.queryByRole('dialog', { name: 'From the card' })).toBeNull();
+    plain.unmount();
+
+    panel({ reviewVerdict: verdict({ criteria: [{ text: 'Reload keeps the session', met: true }, { text: 'A test covers it', met: false }] }) });
+    const tip = await shows('From the card');
+    expect(tip.textContent).toContain("Each line comes from the card's acceptance criteria. Not met means the reviewer found no evidence for it.");
+    expect(seen('review.criteria')).toBe(true);
   });
 });
 

@@ -98,6 +98,8 @@ beforeEach(() => {
   refuse = null;
   invoke.mockClear();
   useAgents.setState({ byId: {} });
+  useSettings.setState({ settings: null });
+  resetTips();
   useRouter.setState({ route: { screen: 'artifacts', params: { artifactId: 'art-b' } }, back: [], forward: [] });
 });
 afterEach(cleanup);
@@ -188,6 +190,22 @@ describe('BoardViewer (ADR 0022)', () => {
     expect(params.goal).toContain('Users are logged out.');
   });
 
+  it('a comment oIDE wrote when the card followed its agent is labelled oIDE, shown as plain text, and the user can delete it', async () => {
+    const id = board.cards[0]!.id;
+    board = applyBoardOps(board, [{ op: 'move_card', cardId: id, column: 'In review' }, { op: 'add_comment', cardId: id, text: 'Added <b>login</b> fix' }], { author: 'oide', authorName: 'oIDE' }).board;
+    render(<Harness />);
+    fireEvent.click(screen.getByRole('button', { name: 'Fix login' }));
+    const panel = screen.getByRole('complementary', { name: 'Card' });
+    const comments = within(panel).getByRole('region', { name: 'Comments' });
+    expect(within(comments).getByText('oIDE')).toBeTruthy();
+    // Untrusted text (SEC-26): the markup shows as characters, never as HTML.
+    expect(within(comments).getByText('Added <b>login</b> fix')).toBeTruthy();
+    expect(comments.querySelector('b')).toBeNull();
+    fireEvent.click(within(comments).getByRole('button', { name: 'Delete comment by oIDE' }));
+    await waitFor(() => expect(calls.at(-1)).toEqual([{ op: 'delete_comment', cardId: id, commentId: expect.any(String) }]));
+    expect(board.cards.find((c) => c.id === id)!.comments).toEqual([]);
+  });
+
   it('Add acceptance criteria inserts the heading and an empty item once, with the cursor on the item', async () => {
     render(<Harness />);
     fireEvent.click(screen.getByRole('button', { name: 'Fix login' }));
@@ -206,6 +224,61 @@ describe('BoardViewer (ADR 0022)', () => {
     expect(within(panel).queryByRole('button', { name: 'Add acceptance criteria' })).toBeNull();
     // A new card's description stays empty: no template is forced.
     expect(board.cards[1]!.body).toBe('');
+  });
+
+  it('teaches Add acceptance criteria once, on a queued card without criteria, when the reviewer is on', async () => {
+    const tipsFor = (reviewer: boolean) =>
+      useSettings.setState({
+        settings: Settings.parse({
+          ...structuredClone(fxSettings),
+          agents: { ...fxSettings.agents, verification: { ...fxSettings.agents.verification, reviewer } },
+          ui: { ...fxSettings.ui, tipsSeen: TIP_IDS.filter((t) => t !== 'board.add-criteria') },
+        }),
+      });
+    const tip = () => screen.queryByRole('dialog', { name: 'Tell the reviewer what done means' });
+    const wait = () => act(() => new Promise((r) => setTimeout(r, 700)));
+    const open = (title: string) => {
+      fireEvent.click(screen.getByRole('button', { name: title }));
+      return screen.getByRole('complementary', { name: 'Card' });
+    };
+    board = applyBoardOps(
+      board,
+      [
+        { op: 'move_card', cardId: board.cards[1]!.id, column: 'Proposed' },
+        { op: 'update_card', cardId: board.cards[0]!.id, body: 'Users are logged out.\n\n## Acceptance criteria\n\n- [ ] Reload keeps the session' },
+      ],
+      { author: 'user' },
+    ).board;
+
+    // Reviewer off: no tip.
+    tipsFor(false);
+    render(<Harness />);
+    open('Dark mode');
+    await wait();
+    expect(tip()).toBeNull();
+    cleanup();
+
+    // Reviewer on: not on a card outside the queue, nor on a queued card that already has criteria.
+    tipsFor(true);
+    render(<Harness />);
+    open('Dark mode');
+    await wait();
+    expect(tip()).toBeNull();
+    const withCriteria = open('Fix login');
+    await wait();
+    expect(tip()).toBeNull();
+    expect(within(withCriteria).queryByRole('button', { name: 'Add acceptance criteria' })).toBeNull();
+    cleanup();
+
+    // A queued card without criteria: the tip points at the button, once; using the button closes it.
+    board = applyBoardOps(board, [{ op: 'move_card', cardId: board.cards[1]!.id, column: 'Approved' }], { author: 'user' }).board;
+    render(<Harness />);
+    const panel = open('Dark mode');
+    const shown = await screen.findByRole('dialog', { name: 'Tell the reviewer what done means' }, { timeout: 3000 });
+    expect(shown.textContent).toContain('Add acceptance criteria as a checklist: the reviewer checks each one.');
+    expect(useSettings.getState().settings!.ui.tipsSeen).toContain('board.add-criteria');
+    fireEvent.click(within(panel).getByRole('button', { name: 'Add acceptance criteria' }));
+    await waitFor(() => expect(tip()).toBeNull());
   });
 
   it('the card panel shows the reviewer\'s answer for each criterion when a linked agent has a verdict', () => {

@@ -252,6 +252,9 @@ Each points at a spot that is easy to miss or to misread, the first time it matt
 | `review.feedback` | Review › Send feedback | Review | click a line to comment; send them all; the agent revises |
 | `review.changed-since-verified` | Review › "Changed since verified" | the worktree moved on after Verified | it counts as not verified until checked again |
 | `review.merge-locally` | Review › Merge worktree locally | worktree agents | merge without a PR; conflicts are checked first |
+| `review.checks` | Review › Checks oIDE ran (heading) | a check oIDE ran has a result | oIDE ran the project's checks itself: real exit codes, not the agent's report |
+| `review.verdict` | Review › Independent review › Pass / Fail | a reviewer verdict (0.7 s) | a separate read-only agent reviewed it; send its findings back or dismiss them |
+| `review.criteria` | Review › the verdict's criteria checklist | the verdict has criteria (1 s) | each line is from the card; not met = the reviewer found no evidence |
 | `files.checkout` | a project's branch picker in Files | an agent has a worktree | browse and edit an agent's worktree |
 | `artifacts.give-to-agent` | Artifacts › Give to an agent | an artifact with files | Spawn with the artifact as context |
 | `artifacts.history` | Artifacts › History | 2+ versions | every save is a version; view, compare, restore |
@@ -261,4 +264,5 @@ Each points at a spot that is easy to miss or to misread, the first time it matt
 | `board.changed-since-approved` | card panel › Approve | the card changed since its approval | read what changed, approve it again |
 | `board.blocked` | a card's "Blocked" chip | a card waits on others | it waits until every Blocked by card reaches a done column |
 | `board.roles` | board settings › Columns › first role select | a column has a role (`inDialog`) | roles mark the queue and done columns; approvals, Blocked by and Autopilot use them |
+| `board.add-criteria` | card panel › Add acceptance criteria | a queued card with no criteria, reviewer on | write acceptance criteria as a checklist: the reviewer checks each one |
 | `marketplace.add-custom` | Marketplace › + Add custom | Marketplace | any MCP server by URL, command or JSON, or a local extension |
