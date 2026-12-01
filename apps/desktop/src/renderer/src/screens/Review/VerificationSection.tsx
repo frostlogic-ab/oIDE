@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { AgentSummary, AgentVerification } from '@oide/protocol';
 import { Icon } from '@oide/ui';
 import { invokeOr } from '../../lib/bridge';
+import { OnceTip } from '../../components/OnceTip';
 import { timeAgo } from '../SourceControl/model';
 import { roundText, verificationSteps, type StepTone } from './verification';
 
@@ -35,6 +36,7 @@ function headline(v: AgentVerification): { text: string; className: string } {
 export function VerificationSection({ agent }: { agent: AgentSummary }) {
   const v = agent.verification;
   const changed = useChangedSinceVerified(agent);
+  const changedRef = useRef<HTMLSpanElement>(null);
   if (!v) return null;
   const head = headline(v);
   const finished = v.state === 'verified' && v.finishedAt !== undefined ? v.finishedAt : undefined;
@@ -62,11 +64,14 @@ export function VerificationSection({ agent }: { agent: AgentSummary }) {
         </ul>
         {v.reason && <span className={`text-[12px] leading-[1.45] ${v.state === 'failed' || v.state === 'needs-person' ? 'text-warn' : 'text-ink-3'}`}>{v.reason}</span>}
         {changed && (
-          <span className="flex items-start gap-1.5 text-[12px] text-warn leading-[1.45]">
+          <span ref={changedRef} className="flex items-start gap-1.5 text-[12px] text-warn leading-[1.45]">
             <Icon name="info" size={14} className="mt-px shrink-0" />
             Changed since verified
           </span>
         )}
+        <OnceTip id="review.changed-since-verified" anchorRef={changedRef} when={changed} placement="bottom" title="Changed since verified">
+          The work changed after it was verified, so it counts as not verified until it is checked again.
+        </OnceTip>
       </div>
     </div>
   );

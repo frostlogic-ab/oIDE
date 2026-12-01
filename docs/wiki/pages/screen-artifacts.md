@@ -490,4 +490,4 @@ packaged-CSP build and save v2 with bundled fonts and no CSP violations.
 
 ## One-time teaching tips
 
-The first time they matter, one-time teaching tips ([design-system › Teaching tips](design-system.md#teaching-tips)) point at: `artifacts.give-to-agent`, `artifacts.history` (2+ versions: view, compare, restore) and, on boards, `board.start-agent` (open a card, Start an agent).
+The first time they matter, one-time teaching tips ([design-system › Teaching tips](design-system.md#teaching-tips)) point at: `artifacts.give-to-agent`, `artifacts.history` (2+ versions: view, compare, restore) and, on boards, `board.start-agent` (open a card, Start an agent), `board.queue-approves`, `board.not-approved`, `board.changed-since-approved`, `board.blocked` and `board.roles` (approvals, Blocked by and column roles, [kanban-boards](kanban-boards.md#approval-by-a-person)).

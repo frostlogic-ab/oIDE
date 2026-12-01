@@ -8,6 +8,8 @@ import { invokeOr, ipcErrorMessage, oide } from '../../../lib/bridge';
 import { insertText } from '../../../lib/slash';
 import { isImeComposing } from '../../../lib/ime';
 import { toast } from '../../../stores/ui';
+import { useAgent, useAgents } from '../../../stores/agents';
+import { isGateRunning } from '../../Review/verification';
 import { composeMessage } from '../model/focus';
 import { getDraft, onDraftChange, setDraft } from '../composerDrafts';
 
@@ -67,6 +69,10 @@ export function Composer({ agentId, projectId, placeholder, commands, subagentNa
   const disabled = !!disabledReason;
   const atts = useAttachments({ disabled });
   const { clear: clearAttachments } = atts;
+  // A message to an agent whose verification gate is running stops the gate (ADR 0036): taught once.
+  const [gateStoppedFor, setGateStoppedFor] = useState<string | null>(null);
+  const verification = useAgent(agentId)?.verification;
+  const gateStopped = gateStoppedFor === agentId && !isGateRunning(verification);
 
   const menu = useSlashMenu({
     text,
@@ -120,9 +126,11 @@ export function Composer({ agentId, projectId, placeholder, commands, subagentNa
       return;
     }
     setSending(true);
+    const stopsGate = isGateRunning(useAgents.getState().byId[agentId]?.verification);
     try {
       await oide.invoke('agents.send', { agentId, message: intent.message });
       onSent?.(intent.message);
+      if (stopsGate) setGateStoppedFor(agentId);
       // The sent text goes; anything typed after it while the send was in flight stays (without the
       // sent part, so Enter does not send it again). If the user has switched agents meanwhile, the
       // visible composer belongs to someone else: only that agent's stored draft changes.
@@ -164,6 +172,9 @@ export function Composer({ agentId, projectId, placeholder, commands, subagentNa
       <OnceTip id="focus.composer" anchorRef={boxRef} when={!compact && !disabled} placement="top" closeOnAnchorClick={false} title="Talk to the agent">
         Write to the agent here. Type / for the CLI's commands, paste or drop files to attach them, and use Attach
         artifact to hand it a design or doc.
+      </OnceTip>
+      <OnceTip id="wall.gate-cancelled" anchorRef={boxRef} when={!compact && gateStopped} placement="top" closeOnAnchorClick={false} title="Checks stopped">
+        Your message stopped the checks. They run again when the agent submits.
       </OnceTip>
       {pickerOpen && (
         <ArtifactPicker

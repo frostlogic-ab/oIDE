@@ -131,7 +131,11 @@ nothing in the file counts (SEC-26).
 - **UI**: in the queue column, a **Not approved** (or **Changed since approved**) chip on cards
   without a valid approval; the card panel says "Approved by you · <date>", "Not approved by a
   person" or "Changed since you approved it" with **Approve**. `artifacts.changed` with
-  `change: 'approval'` refreshes open boards.
+  `change: 'approval'` refreshes open boards. One-time teaching tips explain each rule the first
+  time it shows ([design-system › Current tips](design-system.md#current-tips)): `board.queue-approves`
+  on "Approved by you", `board.not-approved` on the chip, `board.changed-since-approved` on Approve,
+  `board.blocked` on the Blocked chip and `board.roles` on the first role select in Columns. A board
+  without a queue role shows none of the approval tips.
 
 ## Autopilot
 

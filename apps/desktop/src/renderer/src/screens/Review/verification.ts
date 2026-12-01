@@ -36,6 +36,11 @@ export function verificationBadge(v: AgentVerification): VerificationBadge {
   }
 }
 
+/** The gate is still at work (checking, reviewing, or waiting on the agent's fix): a user message stops it. */
+export function isGateRunning(v: Pick<AgentVerification, 'state'> | undefined): boolean {
+  return v?.state === 'checking' || v?.state === 'reviewing' || v?.state === 'fixing';
+}
+
 export type StepTone = 'ok' | 'bad' | 'running' | 'muted';
 
 const CHECKS_STEP: Record<AgentVerification['checks'], { text: string; tone: StepTone }> = {
