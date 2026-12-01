@@ -30,6 +30,17 @@ describe('Settings › agents.autoFixPrs (Fix pull requests on their own)', () =
   });
 });
 
+describe('Settings › agents.landing (Open pull requests on their own, ADR 0037)', () => {
+  it('is off by default, also for settings saved before it existed', () => {
+    expect(Settings.parse(base).agents.landing).toEqual({ openPr: 'never' });
+  });
+
+  it('keeps "verified" and refuses anything else', () => {
+    expect(Settings.parse({ ...base, agents: { notifications: {}, landing: { openPr: 'verified' } } }).agents.landing.openPr).toBe('verified');
+    expect(Settings.safeParse({ ...base, agents: { notifications: {}, landing: { openPr: 'always' } } }).success).toBe(false);
+  });
+});
+
 describe('Settings › ui.tipsSeen (one-time teaching tips)', () => {
   it('is empty by default, also for settings saved before it existed', () => {
     expect(Settings.parse(base).ui.tipsSeen).toEqual([]);

@@ -113,3 +113,25 @@ describe('ready-for-review toasts of artifact agents', () => {
     expect(artifactReportOnScreen(undefined, { route: { screen: 'artifacts', params: {} } })).toBe(false);
   });
 });
+
+describe('notify with a pull request page (landing, ADR 0037)', () => {
+  it('offers View, which opens the page in the system browser', async () => {
+    const bridge = await import('../lib/bridge');
+    let handler: ((p: { level: 'info'; message: string; agentId?: string; url?: string }) => void) | undefined;
+    const on = vi.spyOn(bridge.oide, 'on').mockImplementation(((_e: string, fn: typeof handler) => {
+      handler = fn;
+      return () => {};
+    }) as never);
+    const invoke = vi.spyOn(bridge.oide, 'invoke').mockResolvedValue({ ok: true } as never);
+    const { connectNotifications } = await import('./ui');
+    const off = connectNotifications();
+    handler!({ level: 'info', message: 'Opened PR #7 for Agent a1 (verified)', agentId: 'a1', url: 'https://github.com/o/r/pull/7' });
+    const t = useUi.getState().toasts.find((x) => x.message === 'Opened PR #7 for Agent a1 (verified)');
+    expect(t?.action?.label).toBe('View');
+    t!.action!.run();
+    expect(invoke).toHaveBeenCalledWith('shell.openExternal', { url: 'https://github.com/o/r/pull/7' });
+    off();
+    on.mockRestore();
+    invoke.mockRestore();
+  });
+});

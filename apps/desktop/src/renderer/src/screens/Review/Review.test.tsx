@@ -357,6 +357,15 @@ describe('Review screen', () => {
     expect(screen.queryByRole('button', { name: /Push to pull request/ })).toBeNull();
   });
 
+  it('a PR oIDE opened after verification says so under its link (landing, ADR 0037)', async () => {
+    await withOpenPr({ unpushed: 0, uncommitted: 0 });
+    expect(await screen.findByRole('button', { name: 'View pull request #21' })).toBeTruthy();
+    expect(screen.queryByText('Opened by oIDE after verification')).toBeNull();
+    const a = useAgents.getState().byId['a-webhook']!;
+    act(() => useAgents.getState().applySummary({ ...a, pr: { state: 'open', number: 21, url: 'https://github.com/you/billing-api/pull/21', openedBy: 'oide' }, updatedAt: a.updatedAt + 1 }));
+    expect(await screen.findByText('Opened by oIDE after verification')).toBeTruthy();
+  });
+
   it('does not offer Push when the push state is unknown and nothing is uncommitted', async () => {
     await withOpenPr({ unpushed: undefined, uncommitted: 0 });
     expect(await screen.findByRole('button', { name: 'View pull request #21' })).toBeTruthy();

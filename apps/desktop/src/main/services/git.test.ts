@@ -631,6 +631,228 @@ describe('GitService PR auto-fix', () => {
   });
 });
 
+describe('GitService PR auto-open (landing, ADR 0037)', { timeout: 60_000 }, () => {
+  const PR = { number: 7, url: 'https://github.com/o/r/pull/7', state: 'open' as const, checkedAt: 1 };
+  const FP = 'fp-verified-1';
+  const run = (cwd: string, ...a: string[]) => execFileSync('git', ['-c', 'core.autocrlf=false', ...a], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+
+  /**
+   * origin (bare), the project's main checkout and a Verified agent worktree on `oide/a1` with one
+   * commit not yet pushed, over the same `gh` fakes as the one-click flows.
+   */
+  function lander(
+    opts: {
+      openPr?: 'never' | 'verified';
+      trusted?: boolean;
+      status?: AgentSummary['status'];
+      agent?: Partial<AgentSummary>;
+      remote?: boolean;
+      gh?: boolean;
+      verified?: string | undefined;
+      needsPerson?: boolean;
+      pushed?: boolean;
+    } = {},
+  ) {
+    const root = mkdtempSync(join(tmpdir(), 'oide-landing-'));
+    dirs.push(root);
+    const bare = join(root, 'origin.git');
+    const main = join(root, 'main');
+    const wt = join(root, 'wt');
+    run(root, 'init', '-q', '--bare', '-b', 'main', bare);
+    run(root, 'init', '-q', '-b', 'main', main);
+    for (const [k, v] of [['user.name', 't'], ['user.email', 't@t.invalid'], ['commit.gpgsign', 'false']]) run(main, 'config', k!, v!);
+    writeFileSync(join(main, 'f.txt'), 'base\n');
+    run(main, 'add', '-A');
+    run(main, 'commit', '-q', '-m', 'base');
+    if (opts.remote !== false) {
+      run(main, 'remote', 'add', 'origin', bare);
+      run(main, 'push', '-q', '-u', 'origin', 'main');
+    }
+    run(main, 'worktree', 'add', '-q', '-b', 'oide/a1', wt, 'main');
+    if (opts.pushed) run(wt, 'push', '-q', '-u', 'origin', 'oide/a1');
+    else {
+      writeFileSync(join(wt, 'work.txt'), 'verified work\n');
+      run(wt, 'add', '-A');
+      run(wt, 'commit', '-q', '-m', 'agent work');
+    }
+    const agent = {
+      id: 'a1',
+      projectId: 'p1',
+      title: 'Agent a1',
+      status: opts.status ?? 'ready-for-review',
+      branch: 'oide/a1',
+      baseRef: 'main',
+      worktreePath: wt,
+      verification: { state: 'verified', round: 0, maxRounds: 3, checks: 'passed', reviewer: 'off', startedAt: 1, finishedAt: 2, fingerprint: FP },
+      ...opts.agent,
+    } as AgentSummary;
+    const created: Array<{ title: string; head?: string; base?: string }> = [];
+    const gh = {
+      available: async () => opts.gh !== false,
+      prLookup: vi.fn(async (): Promise<{ pr?: unknown }> => ({})),
+      prView: async () => undefined,
+      prCreate: vi.fn(async (_cwd: string, o: { title: string; head?: string; base?: string }) => {
+        created.push(o);
+        return { url: PR.url };
+      }),
+    };
+    const kv = new Map<string, unknown>();
+    const notes: Array<{ level: string; message: string; url?: string }> = [];
+    const tracked: Array<[string, unknown]> = [];
+    const comments: string[] = [];
+    const project = { id: 'p1', name: 'P', path: main, trusted: opts.trusted ?? true };
+    const landing = { openPr: opts.openPr ?? 'verified' };
+    const svc = new GitService({
+      ctx: {
+        log: { debug: () => {}, warn: () => {}, error: () => {} },
+        emit: (e: string, p: { level: string; message: string; url?: string }) => (e === 'notify' && notes.push(p), true),
+        telemetry: { service: { track: (n: string, p: unknown) => void tracked.push([n, p]) } },
+      } as never,
+      store: {
+        ui: { kv: { get: (k: string) => kv.get(k), set: (k: string, v: unknown) => void kv.set(k, JSON.parse(JSON.stringify(v))), delete: (k: string) => void kv.delete(k), keys: () => [...kv.keys()] } },
+        agents: { archivedWorktrees: () => [] },
+      } as never,
+      settings: { get: () => ({ agents: { fetchIntervalMinutes: 10, cleanup: 'never', autoFixPrs: { conflicts: true, ci: true }, landing } }), onChange: () => () => {} } as never,
+      worktrees: {} as never,
+      projects: { get: () => project, require: () => project } as never,
+      agents: {
+        list: () => [agent],
+        get: () => agent,
+        setDiff: () => {},
+        setPr: (_id, pr) => {
+          if (pr) agent.pr = pr;
+          else delete agent.pr;
+        },
+      },
+      archiveMerged: async () => {},
+      removeWorktreeOf: async () => false,
+      gh: gh as never,
+    });
+    const verified = vi.fn(async () => ('verified' in opts ? opts.verified : FP));
+    const needsPerson = vi.fn(async () => opts.needsPerson ?? false);
+    svc.landing = { verified, needsPerson, commentOnCard: async (_a, text) => void comments.push(text) };
+    const onRemote = (path: string): string | undefined => {
+      try {
+        return run(bare, 'show', `oide/a1:${path}`);
+      } catch {
+        return undefined;
+      }
+    };
+    return { svc, agent, gh, created, kv, notes, tracked, comments, landing, verified, needsPerson, onRemote, wt };
+  }
+
+  it('Verified, setting on: pushes the branch, opens the PR, says so with View, comments on the card, once per fingerprint', async () => {
+    const t = lander();
+    expect(await t.svc.autoOpenPr(t.agent)).toBe('opened');
+    expect(t.created).toEqual([expect.objectContaining({ head: 'oide/a1', base: 'main' })]);
+    expect(t.onRemote('work.txt')).toBe('verified work\n');
+    expect(t.agent.pr).toMatchObject({ number: 7, url: PR.url, openedBy: 'oide' });
+    expect(t.notes).toEqual([{ level: 'info', message: 'Opened PR #7 for Agent a1 (verified)', agentId: 'a1', url: PR.url }]);
+    expect(t.comments).toEqual([`oIDE opened PR #7 after verification: ${PR.url}`]);
+    expect(t.tracked).toEqual([['pr_auto_opened', { outcome: 'opened' }]]);
+    expect(t.kv.get('landing:a1')).toEqual({ handled: [FP] });
+    // The same verified fingerprint again: nothing more.
+    expect(await t.svc.autoOpenPr(t.agent)).toBe('skipped');
+    expect(t.created).toHaveLength(1);
+    expect(t.notes).toHaveLength(1);
+    await t.svc.dispose();
+  });
+
+  it('off by default: nothing happens unless the setting is "verified"', async () => {
+    const t = lander({ openPr: 'never' });
+    expect(await t.svc.autoOpenPr(t.agent)).toBe('skipped');
+    expect(t.created).toEqual([]);
+    expect(t.onRemote('work.txt')).toBeUndefined();
+    expect(t.verified).not.toHaveBeenCalled();
+    await t.svc.dispose();
+  });
+
+  it('an untrusted project is never touched', async () => {
+    const t = lander({ trusted: false });
+    expect(await t.svc.autoOpenPr(t.agent)).toBe('skipped');
+    expect(t.created).toEqual([]);
+    expect(t.verified).not.toHaveBeenCalled();
+    expect(t.onRemote('work.txt')).toBeUndefined();
+    await t.svc.dispose();
+  });
+
+  it('no PR for work that failed the gate, needs a person, changed since Verified, or is still being worked on', async () => {
+    const cases = [
+      lander({ agent: { verification: { state: 'failed', round: 3, maxRounds: 3, checks: 'failed', reviewer: 'off', startedAt: 1 } } }),
+      lander({ agent: { verification: { state: 'needs-person', round: 0, maxRounds: 3, checks: 'passed', reviewer: 'off', startedAt: 1 } } }),
+      lander({ needsPerson: true }),
+      lander({ verified: undefined }), // "Changed since verified"
+      lander({ status: 'running' }),
+      lander({ agent: { prFix: { kind: 'ci', pr: 7, headSha: 'a'.repeat(40), sentAt: 1, attempt: 1, submitted: true } } }),
+    ];
+    for (const t of cases) {
+      expect(await t.svc.autoOpenPr(t.agent)).toBe('skipped');
+      expect(t.created).toEqual([]);
+      expect(t.notes).toEqual([]);
+      expect(t.onRemote('work.txt')).toBeUndefined();
+      expect(t.kv.has('landing:a1')).toBe(false);
+      await t.svc.dispose();
+    }
+  });
+
+  it('without gh, or without a remote, nothing happens and nothing is toasted', async () => {
+    for (const t of [lander({ gh: false }), lander({ remote: false })]) {
+      expect(await t.svc.autoOpenPr(t.agent)).toBe('skipped');
+      expect(t.created).toEqual([]);
+      expect(t.notes).toEqual([]);
+      expect(t.tracked).toEqual([]);
+      // Not recorded: once gh is signed in, the next Verified opens it.
+      expect(t.kv.has('landing:a1')).toBe(false);
+      await t.svc.dispose();
+    }
+  });
+
+  it('a failing gh pr create is toasted once with its reason, not on every evaluation; the button stays', async () => {
+    const t = lander();
+    t.gh.prCreate.mockRejectedValue(new Error('GraphQL: Resource not accessible by integration (createPullRequest)'));
+    expect(await t.svc.autoOpenPr(t.agent)).toBe('failed');
+    expect(await t.svc.autoOpenPr(t.agent)).toBe('skipped');
+    expect(t.gh.prCreate).toHaveBeenCalledTimes(1);
+    expect(t.notes).toEqual([expect.objectContaining({ level: 'warning', message: expect.stringContaining('Resource not accessible by integration') })]);
+    expect(t.tracked).toEqual([['pr_auto_opened', { outcome: 'failed' }]]);
+    expect(t.agent.pr).toBeUndefined();
+    // The Open PR button still works.
+    t.gh.prCreate.mockResolvedValue({ url: PR.url });
+    expect(await t.svc.openPr('a1')).toMatchObject({ number: 7 });
+    await t.svc.dispose();
+  });
+
+  it('an open PR that lacks the verified work gets it pushed (Push to PR), never a second PR', async () => {
+    const t = lander({ agent: { pr: PR } });
+    expect(await t.svc.autoOpenPr(t.agent)).toBe('pushed');
+    expect(t.created).toEqual([]);
+    expect(t.onRemote('work.txt')).toBe('verified work\n');
+    expect(t.notes).toEqual([{ level: 'info', message: "Pushed Agent a1's verified work to PR #7", agentId: 'a1', url: PR.url }]);
+    expect(t.tracked).toEqual([['pr_auto_opened', { outcome: 'pushed' }]]);
+    await t.svc.dispose();
+  });
+
+  it('an open PR that already has everything: nothing is pushed or said', async () => {
+    const t = lander({ pushed: true });
+    t.gh.prLookup.mockResolvedValue({ pr: { state: 'open', number: 7, url: PR.url } });
+    expect(await t.svc.autoOpenPr(t.agent)).toBe('skipped');
+    expect(t.created).toEqual([]);
+    expect(t.notes).toEqual([]);
+    await t.svc.dispose();
+  });
+
+  it('a PR a person closed is not reopened', async () => {
+    const t = lander({ agent: { pr: { ...PR, state: 'closed' } } });
+    expect(await t.svc.autoOpenPr(t.agent)).toBe('skipped');
+    const u = lander();
+    u.gh.prLookup.mockResolvedValue({ pr: { state: 'closed', number: 7, url: PR.url } });
+    expect(await u.svc.autoOpenPr(u.agent)).toBe('skipped');
+    expect([...t.created, ...u.created]).toEqual([]);
+    await t.svc.dispose();
+    await u.svc.dispose();
+  });
+});
+
 // Each test spawns a few dozen git processes (slow on Windows under a full parallel run).
 describe('GitService one-click git flows (real repositories)', { timeout: 60_000 }, () => {
   const PR = { number: 7, url: 'https://github.com/o/r/pull/7', state: 'open' as const, checkedAt: 1 };
