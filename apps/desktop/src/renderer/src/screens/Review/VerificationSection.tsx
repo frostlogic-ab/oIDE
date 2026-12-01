@@ -1,0 +1,95 @@
+import { useEffect, useState } from 'react';
+import type { AgentSummary, AgentVerification } from '@oide/protocol';
+import { Icon } from '@oide/ui';
+import { invokeOr } from '../../lib/bridge';
+import { timeAgo } from '../SourceControl/model';
+import { roundText, verificationSteps, type StepTone } from './verification';
+
+const SECTION_LABEL = 'text-[11px] font-semibold tracking-[0.08em] uppercase text-ink-3';
+
+const STEP_TONE: Record<StepTone, string> = { ok: 'text-ok', bad: 'text-bad', running: 'text-ink-2', muted: 'text-ink-3' };
+
+/** The headline of the block and its colour. */
+function headline(v: AgentVerification): { text: string; className: string } {
+  switch (v.state) {
+    case 'checking':
+      return { text: 'Checking', className: 'text-review' };
+    case 'reviewing':
+      return { text: 'In review', className: 'text-review' };
+    case 'fixing':
+      return { text: v.fixing === 'review' ? 'Fixing review findings' : 'Fixing checks', className: 'text-warn' };
+    case 'verified':
+      return { text: 'Verified', className: 'text-ok' };
+    case 'failed':
+      return { text: 'Gate failed', className: 'text-warn' };
+  }
+}
+
+/**
+ * Review › Verification (ADR 0035): what the verification gate did with the agent's last submit. Each
+ * step with its outcome, the round, "Verified · 5 min ago" or "Gate failed" with the reason, and
+ * "Changed since verified" when the worktree moved on. Renders nothing without `agent.verification`.
+ */
+export function VerificationSection({ agent }: { agent: AgentSummary }) {
+  const v = agent.verification;
+  const changed = useChangedSinceVerified(agent);
+  if (!v) return null;
+  const head = headline(v);
+  const finished = v.state === 'verified' && v.finishedAt !== undefined ? v.finishedAt : undefined;
+  return (
+    <div className="flex flex-col gap-2" role="group" aria-label="Verification">
+      <h2 className={`m-0 ${SECTION_LABEL}`}>Verification</h2>
+      <div className="flex flex-col gap-1.5 p-3 rounded-lg bg-card border border-line-2 leading-normal" data-testid="verification">
+        <span className={`text-[12.5px] font-semibold ${head.className}`}>
+          {head.text}
+          {finished !== undefined && (
+            <span className="font-normal text-ink-3" title={new Date(finished).toLocaleString()}>
+              {' '}
+              · {timeAgo(finished)}
+            </span>
+          )}
+        </span>
+        <span className="text-[12px] text-ink-3">{roundText(v)}</span>
+        <ul className="list-none m-0 p-0 flex flex-col gap-1 text-[12.5px]" aria-label="Verification steps">
+          {verificationSteps(v).map((s) => (
+            <li key={s.name} className="flex gap-2 items-baseline">
+              <span className="text-ink-2 w-[56px] shrink-0">{s.name}</span>
+              <span className={STEP_TONE[s.tone]}>{s.text[0]!.toUpperCase() + s.text.slice(1)}</span>
+            </li>
+          ))}
+        </ul>
+        {v.reason && <span className={`text-[12px] leading-[1.45] ${v.state === 'failed' ? 'text-warn' : 'text-ink-3'}`}>{v.reason}</span>}
+        {changed && (
+          <span className="flex items-start gap-1.5 text-[12px] text-warn leading-[1.45]">
+            <Icon name="info" size={14} className="mt-px shrink-0" />
+            Changed since verified
+          </span>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Whether the worktree changed since the agent was Verified (`verification.changed`): asked when a
+ * Verified state shows, and again when the diff or the Verified state changes.
+ */
+function useChangedSinceVerified(agent: AgentSummary): boolean {
+  // Keyed by the Verified state it answers for: a newer one never shows the previous answer.
+  const [changed, setChanged] = useState<{ key: string; changed: boolean } | null>(null);
+  const v = agent.verification;
+  const key = v?.state === 'verified' ? `${agent.id}:${v.finishedAt ?? ''}:${v.fingerprint ?? ''}` : '';
+  const diffKey = agent.diff ? `${agent.diff.files}:${agent.diff.additions}:${agent.diff.deletions}` : '';
+  useEffect(() => {
+    if (!key) return;
+    let live = true;
+    invokeOr('verification.changed', { agentId: agent.id }, { changed: false }).then(
+      (r) => live && setChanged({ key, changed: r.changed }),
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+  }, [agent.id, key, diffKey]);
+  return Boolean(key) && changed?.key === key && changed.changed;
+}

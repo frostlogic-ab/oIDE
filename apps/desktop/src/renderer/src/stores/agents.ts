@@ -181,12 +181,38 @@ export function agentsInScope(byId: Record<string, AgentSummary>, order: string[
   return out;
 }
 
+/** The agent's turn ended and nothing waits on the user: where the verification gate (ADR 0035) works. */
+const settled = (a: Pick<AgentSummary, 'status'>): boolean => a.status === 'ready-for-review' || a.status === 'done';
+
+/**
+ * The verification gate runs a step on the submitted work (checks or the reviewer): the tile says
+ * Verifying and the agent counts under Running, not under Review.
+ */
+export function isVerifying(a: Pick<AgentSummary, 'status' | 'verification'>): boolean {
+  const s = a.verification?.state;
+  return (s === 'checking' || s === 'reviewing') && settled(a);
+}
+
+/** The verification gate handed the work over (bound reached, or a step gave no answer): it needs you. */
+export function isGateFailed(a: Pick<AgentSummary, 'status' | 'verification'>): boolean {
+  return a.verification?.state === 'failed' && settled(a);
+}
+
+/**
+ * Needs you, Running and Review never overlap: an agent counts under one of them at most (or none,
+ * e.g. paused or stopped).
+ */
 export function isNeedsYou(a: AgentSummary): boolean {
-  return NEEDS_YOU.has(a.status);
+  return NEEDS_YOU.has(a.status) || isGateFailed(a);
 }
 
 export function isRunning(a: AgentSummary): boolean {
-  return a.status === 'running' || a.status === 'starting';
+  return a.status === 'running' || a.status === 'starting' || isVerifying(a);
+}
+
+/** Ready for the user's review: submitted, and the verification gate (if any) is not verifying or failed. */
+export function isReview(a: AgentSummary): boolean {
+  return a.status === 'ready-for-review' && !isVerifying(a) && !isGateFailed(a);
 }
 
 export function countAgents(agents: AgentSummary[]): AgentCounts {
@@ -194,7 +220,7 @@ export function countAgents(agents: AgentSummary[]): AgentCounts {
   for (const a of agents) {
     if (isRunning(a)) c.running++;
     if (isNeedsYou(a)) c.needsYou++;
-    if (a.status === 'ready-for-review') c.review++;
+    if (isReview(a)) c.review++;
     c.subagentsActive += a.subagents.filter((s) => s.status === 'running' || s.status === 'needs-permission').length;
   }
   return c;

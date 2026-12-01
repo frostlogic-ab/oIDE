@@ -4,7 +4,7 @@ import type { AgentSummary, CheckResult, CommandOutput, ReviewComment, WorktreeI
 import { ipcErrorMessage, oide } from '../../lib/bridge';
 import { targetName, useMergePrediction, useMergePredictions } from '../../stores/mergePrediction';
 import { navigate, useRouter } from '../../stores/router';
-import { useAgents } from '../../stores/agents';
+import { isVerifying, useAgents } from '../../stores/agents';
 import { toast } from '../../stores/ui';
 import { hasPendingForPr, useGit, useProjectGit } from '../SourceControl/gitStore';
 import { localChangesLabel, shortBranch, syncView } from '../SourceControl/model';
@@ -19,6 +19,7 @@ import { archiveAgent } from '../../stores/archive';
 import { canArchive, worksInProjectFolder } from '../Wall/logic';
 import { pushToPullRequest } from '../Wall/actions';
 import { MeasuredChecks } from './MeasuredChecks';
+import { VerificationSection } from './VerificationSection';
 
 const SECTION_LABEL = 'text-[11px] font-semibold tracking-[0.08em] uppercase text-ink-3';
 
@@ -184,7 +185,7 @@ export function SummaryPanel({ agent, worktree, comments, prAvailable, prReason,
       <div className="flex flex-col gap-1.5">
         <span className="text-[11px] font-semibold flex items-center gap-1.5" style={{ color: meta.color }}>
           <span aria-hidden="true" className="w-[7px] h-[7px] rounded-full" style={{ background: meta.color }} />
-          {meta.label}
+          {isVerifying(agent) ? 'Verifying' : meta.label}
         </span>
         <h1 className="m-0 text-[16px] font-semibold">{agent.title}</h1>
         {branch && !inProjectFolder && (
@@ -211,6 +212,8 @@ export function SummaryPanel({ agent, worktree, comments, prAvailable, prReason,
           </ul>
         </div>
       )}
+
+      <VerificationSection agent={agent} />
 
       <MeasuredChecks agent={agent} />
 

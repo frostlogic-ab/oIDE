@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { AgentSummary, type SubagentInfo } from '@oide/protocol';
+import { AgentSummary, type AgentVerification, type SubagentInfo } from '@oide/protocol';
 import { agents } from '../../lib/mock/fixtures';
-import { allowedFromTile, branchLabel, filterCounts, matchesFilter, matchesQuery, modeBadge, parseActivity, permissionView, subagentDetail, subagentSummary, tileBodyKind, worksInProjectFolder } from './logic';
+import { allowedFromTile, branchLabel, filterCounts, matchesFilter, matchesQuery, modeBadge, parseActivity, permissionView, subagentDetail, subagentSummary, tileBodyKind, tileStatusLabel, worksInProjectFolder } from './logic';
 
 const byId = Object.fromEntries(agents.map((a) => [a.id, a]));
 const sub = (status: SubagentInfo['status'], extra: Partial<SubagentInfo> = {}): SubagentInfo => ({ id: `s-${Math.random()}`, agentId: 'a', name: 'S', task: '', status, ...extra });
@@ -31,6 +31,62 @@ describe('filters', () => {
   it('counts All / Needs you / Running / Review', () => {
     expect(filterCounts(agents)).toEqual({ all: 6, needs: 2, running: 3, review: 1 });
     expect(agents.filter((a) => matchesFilter(a, 'needs')).map((a) => a.id).sort()).toEqual(['a-bridge', 'a-invoice']);
+  });
+
+  describe('the verification gate (ADR 0035)', () => {
+    const gate = (state: AgentVerification['state'], extra: Partial<AgentVerification> = {}): AgentVerification => ({
+      state,
+      round: 0,
+      maxRounds: 3,
+      checks: 'running',
+      reviewer: 'off',
+      startedAt: 1,
+      ...extra,
+    });
+    /** The fixtures with the ready-for-review webhook agent in this gate state. */
+    const withGate = (v: AgentVerification | undefined) => agents.map((a) => (a.id === 'a-webhook' ? { ...a, verification: v } : a));
+    const filtersOf = (list: AgentSummary[], id: string) => (['needs', 'running', 'review'] as const).filter((f) => matchesFilter(list.find((a) => a.id === id)!, f));
+
+    it('checking and reviewing count under Running, not Review', () => {
+      for (const v of [gate('checking'), gate('reviewing', { checks: 'passed', reviewer: 'running' })]) {
+        const list = withGate(v);
+        expect(filterCounts(list)).toEqual({ all: 6, needs: 2, running: 4, review: 0 });
+        expect(filtersOf(list, 'a-webhook')).toEqual(['running']);
+      }
+    });
+
+    it('verified counts under Review as before; fixing follows the agent status', () => {
+      const verified = withGate(gate('verified', { checks: 'passed', fingerprint: 'fp', finishedAt: 2 }));
+      expect(filterCounts(verified)).toEqual({ all: 6, needs: 2, running: 3, review: 1 });
+      expect(filtersOf(verified, 'a-webhook')).toEqual(['review']);
+      // The agent works on the fix turn: Running because its status is running, once.
+      const fixing = agents.map((a) => (a.id === 'a-webhook' ? { ...a, status: 'running' as const, verification: gate('fixing', { round: 1, checks: 'failed', fixing: 'checks' }) } : a));
+      expect(filterCounts(fixing)).toEqual({ all: 6, needs: 2, running: 4, review: 0 });
+    });
+
+    it('a failed gate counts under Needs you only', () => {
+      const list = withGate(gate('failed', { round: 3, checks: 'failed', reason: 'The checks still fail after 3 rounds of fixes.', finishedAt: 2 }));
+      expect(filterCounts(list)).toEqual({ all: 6, needs: 3, running: 3, review: 0 });
+      expect(filtersOf(list, 'a-webhook')).toEqual(['needs']);
+    });
+
+    it('no counting twice: each agent sits under at most one of Needs you, Running and Review', () => {
+      for (const state of ['checking', 'reviewing', 'fixing', 'verified', 'failed'] as const) {
+        for (const status of ['running', 'ready-for-review', 'done', 'needs-permission', 'error', 'paused'] as const) {
+          const a = { ...byId['a-webhook']!, status, verification: gate(state) };
+          expect(filtersOf([a], a.id).length, `${state} / ${status}`).toBeLessThanOrEqual(1);
+        }
+      }
+    });
+
+    it('the tile says Verifying while the gate checks or reviews', () => {
+      const a = byId['a-webhook']!;
+      expect(tileStatusLabel({ ...a, verification: gate('checking') }, 'Ready for review')).toBe('Verifying');
+      expect(tileStatusLabel({ ...a, verification: gate('reviewing') }, 'Ready for review')).toBe('Verifying');
+      expect(tileStatusLabel({ ...a, verification: gate('verified') }, 'Ready for review')).toBe('Ready for review');
+      expect(tileStatusLabel({ ...a, verification: gate('failed') }, 'Ready for review')).toBe('Ready for review');
+      expect(tileStatusLabel(a, 'Ready for review')).toBe('Ready for review');
+    });
   });
 });
 

@@ -1,9 +1,9 @@
 import { useId, useRef, useState, type FormEvent, type MouseEvent, type ReactNode } from 'react';
-import { ASK_USER_QUESTION_TOOL, type AgentSummary, type ChecksRun } from '@oide/protocol';
+import { ASK_USER_QUESTION_TOOL, type AgentSummary, type AgentVerification, type ChecksRun } from '@oide/protocol';
 import { Button, DiffStat, IconButton, LinkButton, Tooltip } from '@oide/ui';
 import { formatResetTime } from '../../../lib/format';
 import { useShortcutLabel } from '../../../lib/useKeymap';
-import { INTERRUPTED_PERMISSION_NOTE, isRunning } from '../../../stores/agents';
+import { INTERRUPTED_PERMISSION_NOTE, isVerifying } from '../../../stores/agents';
 import { archiveAgent } from '../../../stores/archive';
 import { navigate } from '../../../stores/router';
 import { freshnessText, useMergePrediction } from '../../../stores/mergePrediction';
@@ -15,6 +15,7 @@ import { answerPermission, resumeAgent, sendReply, type PermissionChoice } from 
 import { CommitArtifactAction, OpenArtifactLink, PrActions, ReviewDiffLink } from './ReviewActions';
 import { isPlanApproval } from '../../Focus/model/focus';
 import { checksRunLine, type ChecksTone } from '../../Review/checks';
+import { verificationSteps, type StepTone } from '../../Review/verification';
 import { OnceTip } from '../../../components/OnceTip';
 import { allowedFromTile, canArchive, interruptionText, parseActivity, permissionView, tileBodyKind } from '../logic';
 
@@ -79,17 +80,20 @@ export function TileBody({ agent }: { agent: AgentSummary }) {
           <p className="m-0 line-clamp-4">{agent.lastMessage ?? 'The agent finished its turn and is waiting for you.'}</p>
         </div>
       );
-    case 'review':
+    case 'review': {
+      // While the verification gate checks or reviews the work, its steps replace the checks line.
+      const verifying = isVerifying(agent) && agent.verification;
       return (
         <div className={`${BOX} p-2.5 flex flex-col gap-1.5 text-[12px] text-ink-2`}>
-          <span className={agent.checksRun ? 'line-clamp-2' : 'line-clamp-3'}>{agent.review?.summary ?? agent.lastMessage ?? 'Submitted for review.'}</span>
-          {agent.checksRun && <ChecksLine run={agent.checksRun} />}
+          <span className={verifying || agent.checksRun ? 'line-clamp-2' : 'line-clamp-3'}>{agent.review?.summary ?? agent.lastMessage ?? 'Submitted for review.'}</span>
+          {verifying ? <VerificationLine v={verifying} /> : agent.checksRun && <ChecksLine run={agent.checksRun} />}
           <span className="flex items-center gap-2 min-w-0 text-[11.5px]">
             {agent.diff && <DiffStat mono files={agent.diff.files} additions={agent.diff.additions} deletions={agent.diff.deletions} className="text-ink-3 shrink-0" />}
             <MergeFreshness agent={agent} />
           </span>
         </div>
       );
+    }
     case 'artifact-review':
       return <ArtifactReviewBody agent={agent} />;
     case 'queued':
@@ -130,6 +134,23 @@ const CHECKS_TONE: Record<ChecksTone, string> = { ok: 'text-ok', bad: 'text-bad'
 function ChecksLine({ run }: { run: ChecksRun }) {
   const { text, tone } = checksRunLine(run);
   return <span className={`truncate text-[11.5px] ${CHECKS_TONE[tone]}`}>{text}</span>;
+}
+
+const STEP_TONE: Record<StepTone, string> = { ok: 'text-ok', bad: 'text-bad', running: 'text-ink-2', muted: 'text-ink-3' };
+
+/** "Checks: running · Review: waiting": the verification gate's steps while it verifies (ADR 0035). */
+function VerificationLine({ v }: { v: AgentVerification }) {
+  const steps = verificationSteps(v);
+  return (
+    <span className="truncate text-[11.5px] text-ink-3" data-testid="verification-steps">
+      {steps.map((s, i) => (
+        <span key={s.name}>
+          {i > 0 && ' · '}
+          {s.name}: <span className={STEP_TONE[s.tone]}>{s.text}</span>
+        </span>
+      ))}
+    </span>
+  );
 }
 
 /** "Up to date with main" / "Behind main by 2 · would conflict": main's cached prediction, refreshed on git.changed. */
@@ -175,7 +196,8 @@ function QueuedBody() {
 }
 
 function ActivityBody({ agent }: { agent: AgentSummary }) {
-  const live = isRunning(agent);
+  // The turn itself (not the verification gate, which counts under Running too) marks lines as live.
+  const live = agent.status === 'running' || agent.status === 'starting';
   const lines = parseActivity(agent.activity.slice(-5), agent.subagents, live);
   return (
     <div className={`${ACTIVITY_BOX} px-2.5 py-2 font-mono text-[11.5px] leading-[1.6] text-ink-code`} aria-label="Latest activity">

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { OideBridge } from '@oide/protocol';
+import type { AgentVerification, OideBridge } from '@oide/protocol';
 import { installFallbackBridge } from '../../lib/bridge';
 import { keymap } from '../../lib/keymap';
 import { agents, projects, settings } from '../../lib/mock/fixtures';
@@ -358,6 +358,79 @@ describe('Reviewer agents on the Wall', () => {
     act(() => set(verdict({ result: 'pass', findings: 0, severities: { blocker: 0, major: 0, minor: 0 } })));
     expect(within(tile('a-webhook')).getByText('Review: pass')).toBeTruthy();
     unmount();
+  });
+});
+
+describe('Verification gate on the Wall (ADR 0035)', () => {
+  const gate = (state: AgentVerification['state'], extra: Partial<AgentVerification> = {}): AgentVerification => ({
+    state,
+    round: 0,
+    maxRounds: 3,
+    checks: 'pending',
+    reviewer: 'off',
+    startedAt: 1,
+    ...extra,
+  });
+  function setGate(v: AgentVerification | undefined, status?: 'running' | 'ready-for-review') {
+    const a = useAgents.getState().byId['a-webhook']!;
+    useAgents.setState({ byId: { ...useAgents.getState().byId, 'a-webhook': { ...a, verification: v, ...(status ? { status } : {}) } } });
+  }
+  const badge = () => within(tile('a-webhook')).queryByTestId('verification-badge');
+
+  it('badges each state with its round (and reason) in the tooltip', () => {
+    render(<WallScreen />);
+    expect(badge()).toBeNull();
+    const cases: Array<[AgentVerification, string, string, ('running' | 'ready-for-review')?]> = [
+      [gate('checking', { checks: 'running' }), 'Checking', 'First pass'],
+      [gate('reviewing', { round: 1, checks: 'passed', reviewer: 'running' }), 'In review', 'Round 1 of 3'],
+      [gate('fixing', { round: 2, checks: 'failed', fixing: 'checks' }), 'Fixing checks', 'Round 2 of 3', 'running'],
+      [gate('fixing', { round: 1, checks: 'passed', reviewer: 'fail', fixing: 'review' }), 'Fixing review findings', 'Round 1 of 3', 'running'],
+      [gate('verified', { checks: 'passed', fingerprint: 'fp', finishedAt: 2 }), 'Verified', 'First pass', 'ready-for-review'],
+      [
+        gate('failed', { round: 3, checks: 'failed', reason: 'The checks still fail after 3 rounds of fixes.', finishedAt: 2 }),
+        'Gate failed',
+        'Round 3 of 3. The checks still fail after 3 rounds of fixes.',
+        'ready-for-review',
+      ],
+    ];
+    for (const [v, label, title, status] of cases) {
+      act(() => setGate(v, status));
+      expect(badge()?.textContent).toBe(label);
+      expect(badge()?.getAttribute('title')).toBe(title);
+    }
+    // Verified is green, a failed gate amber (Badge tones).
+    act(() => setGate(gate('verified', { checks: 'passed' })));
+    expect(badge()!.className).toContain('text-ok');
+    act(() => setGate(gate('failed', { checks: 'failed' })));
+    expect(badge()!.className).toContain('text-warn');
+  });
+
+  it('says Verifying and lists the steps while the gate checks or reviews; counts it under Running', () => {
+    setGate(gate('reviewing', { checks: 'passed', reviewer: 'running' }));
+    render(<WallScreen />);
+    const t = tile('a-webhook');
+    expect(within(t).getByText('Verifying')).toBeTruthy();
+    expect(within(t).queryByText('Ready for review')).toBeNull();
+    expect(within(t).getByTestId('verification-steps').textContent).toBe('Checks: passed · Review: running');
+    expect(screen.getByRole('button', { name: 'Running · 4' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Review · 0' })).toBeTruthy();
+
+    act(() => setGate(gate('verified', { checks: 'passed', fingerprint: 'fp', finishedAt: 2 })));
+    expect(within(t).getByText('Ready for review')).toBeTruthy();
+    expect(within(t).queryByTestId('verification-steps')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Review · 1' })).toBeTruthy();
+  });
+
+  it('a failed gate counts under Needs you, and N goes to it', () => {
+    setGate(gate('failed', { round: 3, checks: 'failed', reason: 'The checks still fail after 3 rounds of fixes.' }));
+    render(<WallScreen />);
+    expect(screen.getByRole('button', { name: 'Needs you · 3' })).toBeTruthy();
+    const seen = new Set<string | null>();
+    for (let i = 0; i < 3; i++) {
+      press('n');
+      seen.add(useWall.getState().focusedId);
+    }
+    expect([...seen].sort()).toEqual(['a-bridge', 'a-invoice', 'a-webhook']);
   });
 });
 

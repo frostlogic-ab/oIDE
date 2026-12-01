@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { agents as fixtureAgents } from '../lib/mock/fixtures';
-import { agentsInScope, countAgents, MAX_EVENTS_PER_AGENT, nextNeedsYou, stepAgent, useAgents } from './agents';
+import type { AgentVerification } from '@oide/protocol';
+import { agentsInScope, countAgents, isGateFailed, isNeedsYou, isReview, isRunning, isVerifying, MAX_EVENTS_PER_AGENT, nextNeedsYou, stepAgent, useAgents } from './agents';
 
 describe('agent selectors (design fixtures)', () => {
   const byId = Object.fromEntries(fixtureAgents.map((a) => [a.id, a]));
@@ -21,6 +22,33 @@ describe('agent selectors (design fixtures)', () => {
     expect(nextNeedsYou(fixtureAgents)?.id).toBe('a-bridge');
     expect(nextNeedsYou(fixtureAgents, 'a-bridge')?.id).toBe('a-invoice');
     expect(nextNeedsYou(fixtureAgents, 'a-invoice')?.id).toBe('a-bridge');
+  });
+
+  describe('the verification gate (ADR 0035)', () => {
+    const gate = (state: AgentVerification['state']): AgentVerification => ({ state, round: 1, maxRounds: 3, checks: 'passed', reviewer: 'off', startedAt: 1 });
+    const webhook = byId['a-webhook']!;
+
+    it('checking or reviewing: Running, not Review; a failed gate: Needs you, not Review', () => {
+      for (const state of ['checking', 'reviewing'] as const) {
+        const a = { ...webhook, verification: gate(state) };
+        expect([isVerifying(a), isRunning(a), isReview(a), isNeedsYou(a)]).toEqual([true, true, false, false]);
+      }
+      const failed = { ...webhook, verification: gate('failed') };
+      expect([isGateFailed(failed), isRunning(failed), isReview(failed), isNeedsYou(failed)]).toEqual([true, false, false, true]);
+      const verified = { ...webhook, verification: gate('verified') };
+      expect([isRunning(verified), isReview(verified), isNeedsYou(verified)]).toEqual([false, true, false]);
+      // A stale gate state never makes a working agent "need you" or count twice.
+      const working = { ...webhook, status: 'running' as const, verification: gate('failed') };
+      expect([isRunning(working), isNeedsYou(working), isReview(working)]).toEqual([true, false, false]);
+    });
+
+    it('counts and N follow the gate', () => {
+      const list = fixtureAgents.map((a) => (a.id === 'a-webhook' ? { ...a, verification: gate('failed') } : a));
+      expect(countAgents(list)).toMatchObject({ running: 3, needsYou: 3, review: 0 });
+      expect(nextNeedsYou(list, 'a-bridge')?.id).toBe('a-webhook');
+      const checking = fixtureAgents.map((a) => (a.id === 'a-webhook' ? { ...a, verification: gate('checking') } : a));
+      expect(countAgents(checking)).toMatchObject({ running: 4, needsYou: 2, review: 0 });
+    });
   });
 
   it('J/K step with wrap-around', () => {
