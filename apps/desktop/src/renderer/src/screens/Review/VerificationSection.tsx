@@ -17,7 +17,7 @@ const STEP_TONE: Record<StepTone, string> = { ok: 'text-ok', bad: 'text-bad', ru
 function headline(v: AgentVerification): { text: string; className: string } {
   switch (v.state) {
     case 'checking':
-      return { text: 'Checking', className: 'text-review' };
+      return { text: v.retry ? 'Checks retry later' : 'Checking', className: 'text-review' };
     case 'reviewing':
       return { text: 'In review', className: 'text-review' };
     case 'fixing':
@@ -25,7 +25,7 @@ function headline(v: AgentVerification): { text: string; className: string } {
     case 'verified':
       return { text: 'Verified', className: 'text-ok' };
     case 'failed':
-      return { text: 'Gate failed', className: 'text-warn' };
+      return { text: v.line ? 'The line has a problem' : 'Gate failed', className: 'text-warn' };
     case 'needs-person':
       return { text: 'Passed, needs a person', className: 'text-warn' };
     case 'checks-missing':

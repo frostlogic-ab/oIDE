@@ -109,7 +109,7 @@ export function TileBody({ agent }: { agent: AgentSummary }) {
       return (
         <div className={`${BOX} p-2.5 flex flex-col gap-1.5 text-[12px] text-ink-2`}>
           <span className={verifying || agent.checksRun ? 'line-clamp-2' : 'line-clamp-3'}>{agent.review?.summary ?? agent.lastMessage ?? 'Submitted for review.'}</span>
-          {verifying ? <VerificationLine v={verifying} /> : agent.checksRun && <ChecksLine run={agent.checksRun} />}
+          {verifying ? <VerificationLine v={verifying} run={agent.checksRun} /> : agent.checksRun && <ChecksLine run={agent.checksRun} />}
           <span className="flex items-center gap-2 min-w-0 text-[11.5px]">
             {agent.diff && <DiffStat mono files={agent.diff.files} additions={agent.diff.additions} deletions={agent.diff.deletions} className="text-ink-3 shrink-0" />}
             {!!agent.review?.evidence?.length && <span className="text-ink-3 shrink-0">{screenshotsLabel(agent.review.evidence.length)}</span>}
@@ -162,9 +162,9 @@ function ChecksLine({ run }: { run: ChecksRun }) {
 
 const STEP_TONE: Record<StepTone, string> = { ok: 'text-ok', bad: 'text-bad', running: 'text-ink-2', muted: 'text-ink-3' };
 
-/** "Checks: running · Review: waiting": the verification gate's steps while it verifies (ADR 0036). */
-function VerificationLine({ v }: { v: AgentVerification }) {
-  const steps = verificationSteps(v);
+/** "Checks: running · Review: waiting" ("waiting for the machine", "retry in 2 min"): the gate's steps while it verifies (ADR 0036). */
+function VerificationLine({ v, run }: { v: AgentVerification; run: ChecksRun | undefined }) {
+  const steps = verificationSteps(v, run);
   return (
     <span className="truncate text-[11.5px] text-ink-3" data-testid="verification-steps">
       {steps.map((s, i) => (

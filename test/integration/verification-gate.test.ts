@@ -230,6 +230,20 @@ describe('the verification gate (main services, fake-claude)', () => {
     expect(h.services.verification.active(id)).toBe(false);
   }, 120_000);
 
+  it("Cancel in Review while the gate's checks run hands the work over: no retry as if the machine cancelled them", async () => {
+    const { h, project } = await setup({ checks: [SLOW_CHECK] });
+    const id = await spawn(h, project.id, 'Add feature.txt [fake-scenario:review]');
+    await until(h, id, (s) => s.verification?.state === 'checking' && s.checksRun?.state === 'running', 'checks running');
+
+    await h.call('checks.cancel', { agentId: id });
+    const s = await until(h, id, (a) => a.verification?.state === 'failed', 'handed over');
+    expect(s.verification).toMatchObject({ round: 0, reason: 'The checks were cancelled in Review before they finished.' });
+    expect(s.verification?.retry).toBeUndefined();
+    expect(s.checksRun?.state).toBe('cancelled');
+    expect(h.services.verification.active(id)).toBe(false);
+    expect(await checkFailures(h, id)).toHaveLength(0);
+  }, 120_000);
+
   it('does not apply to an untrusted project or a project-folder agent: they behave as before', async () => {
     // Untrusted: no checks run, no gate state, the usual "ready for review".
     const u = await setup({ checks: [FIXED_CHECK], trust: false, accept: false });

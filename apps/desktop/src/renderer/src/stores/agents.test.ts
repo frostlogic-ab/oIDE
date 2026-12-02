@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { agents as fixtureAgents } from '../lib/mock/fixtures';
 import type { AgentVerification } from '@oide/protocol';
-import { agentsInScope, countAgents, isGateFailed, isNeedsYou, isReview, isRunning, isVerifying, MAX_EVENTS_PER_AGENT, nextNeedsYou, stepAgent, useAgents } from './agents';
+import { agentsInScope, countAgents, isGateFailed, lineAlarms, isNeedsYou, isReview, isRunning, isVerifying, MAX_EVENTS_PER_AGENT, nextNeedsYou, stepAgent, useAgents } from './agents';
 
 describe('agent selectors (design fixtures)', () => {
   const byId = Object.fromEntries(fixtureAgents.map((a) => [a.id, a]));
@@ -63,6 +63,21 @@ describe('agent selectors (design fixtures)', () => {
       expect(nextNeedsYou(list, 'a-bridge')?.id).toBe('a-webhook');
       const checking = fixtureAgents.map((a) => (a.id === 'a-webhook' ? { ...a, verification: gate('checking') } : a));
       expect(countAgents(checking)).toMatchObject({ running: 4, needsYou: 2, review: 0 });
+    });
+  });
+
+  describe('one alarm for the line (verification.md › Overloaded machine)', () => {
+    const held = (id: string, agents: number): AgentVerification => ({ state: 'failed', round: 0, maxRounds: 3, checks: 'failed', reviewer: 'off', startedAt: 1, line: { id, agents, files: ['src/a.test.ts'] } });
+
+    it('agents held for one alarm count once under Needs you; lineAlarms groups them', () => {
+      const ids = ['a-webhook', 'a-docs'];
+      const list = fixtureAgents.map((a) => (ids.includes(a.id) ? { ...a, status: 'ready-for-review' as const, verification: held('L1', ids.indexOf(a.id) === 0 ? 2 : 3) } : a));
+      const plain = fixtureAgents.map((a) => (ids.includes(a.id) ? { ...a, status: 'ready-for-review' as const, verification: { ...held('L1', 2), line: undefined } } : a));
+      expect(countAgents(list).needsYou).toBe(countAgents(plain).needsYou - 1);
+      const alarms = lineAlarms(list);
+      expect(alarms).toHaveLength(1);
+      expect(alarms[0]).toMatchObject({ id: 'L1', count: 3, files: ['src/a.test.ts'] });
+      expect(alarms[0]!.agents.map((a) => a.id).sort()).toEqual([...ids].sort());
     });
   });
 

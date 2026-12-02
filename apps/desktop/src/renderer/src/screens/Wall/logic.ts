@@ -4,7 +4,7 @@
 import { ASK_USER_QUESTION_TOOL, askedQuestions, EXIT_PLAN_TOOL, isOverBudget, type AgentSummary, type PermissionMode, type PermissionRequest, type SubagentInfo } from '@oide/protocol';
 import { modelFamily } from '@oide/ui';
 import { formatDuration } from '../../lib/format';
-import { isNeedsYou, isReview, isRunning, isVerifying } from '../../stores/agents';
+import { firstOfLine, isNeedsYou, isReview, isRunning, isVerifying } from '../../stores/agents';
 import type { WallFilter } from './wallState';
 
 export function matchesFilter(a: AgentSummary, filter: WallFilter): boolean {
@@ -51,8 +51,10 @@ export interface FilterCounts {
 
 export function filterCounts(agents: AgentSummary[]): FilterCounts {
   const c: FilterCounts = { all: agents.length, needs: 0, running: 0, review: 0 };
+  // Agents held for one line alarm count once ("same failures in N agents" is one thing to look at).
+  const lines = new Set<string>();
   for (const a of agents) {
-    if (isNeedsYou(a)) c.needs++;
+    if (isNeedsYou(a) && firstOfLine(a, lines)) c.needs++;
     if (isRunning(a)) c.running++;
     if (isReview(a)) c.review++;
   }

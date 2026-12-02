@@ -2,7 +2,7 @@
  * The verification gate (ADR 0036, wiki verification.md): words for `AgentSummary.verification`,
  * shared by the Wall tile (badge, steps line) and Review › Verification. Pure: no React, no stores.
  */
-import type { AgentSummary, AgentVerification } from '@oide/protocol';
+import type { AgentSummary, AgentVerification, ChecksRun } from '@oide/protocol';
 import type { BadgeTone } from '@oide/ui';
 
 /** "Round 2 of 3" (send-backs so far, of the bound); "First pass" before anything was sent back. */
@@ -23,7 +23,7 @@ export interface VerificationBadge {
 export function verificationBadge(v: AgentVerification): VerificationBadge {
   switch (v.state) {
     case 'checking':
-      return { label: 'Checking', tone: 'review' };
+      return { label: v.retry ? 'Checks retry later' : 'Checking', tone: 'review' };
     case 'reviewing':
       return { label: 'In review', tone: 'review' };
     case 'fixing':
@@ -31,7 +31,7 @@ export function verificationBadge(v: AgentVerification): VerificationBadge {
     case 'verified':
       return { label: 'Verified', tone: 'ok' };
     case 'failed':
-      return { label: 'Gate failed', tone: 'warn' };
+      return { label: v.line ? 'Line problem' : 'Gate failed', tone: 'warn' };
     case 'needs-person':
       return { label: 'Checked, needs a person', tone: 'warn' };
     case 'checks-missing':
@@ -69,13 +69,36 @@ const REVIEWER_STEP: Record<AgentVerification['reviewer'], { text: string; tone:
   skipped: { text: 'skipped', tone: 'muted' },
 };
 
-/** The two steps of a pass with their outcome: Checks (passed…) and Review (pass, off…). */
-export function verificationSteps(v: Pick<AgentVerification, 'checks' | 'reviewer'>): Array<{ name: 'Checks' | 'Review'; text: string; tone: StepTone }> {
+/** "in 2 min", "in 30 s", "soon": when a retry of the checks is due. */
+export function retryIn(at: number, now: number): string {
+  const ms = at - now;
+  if (ms <= 0) return 'soon';
+  if (ms < 60_000) return `in ${Math.max(1, Math.round(ms / 1000))} s`;
+  return `in ${Math.round(ms / 60_000)} min`;
+}
+
+/**
+ * The two steps of a pass with their outcome: Checks (passed…) and Review (pass, off…). With the agent's
+ * check run: "waiting for the machine" while the run waits for room, "retry in 2 min" after a failure
+ * that looked like the machine (wiki verification.md › Overloaded machine).
+ */
+export function verificationSteps(
+  v: Pick<AgentVerification, 'checks' | 'reviewer' | 'retry'>,
+  run?: Pick<ChecksRun, 'state' | 'waiting'>,
+  now = Date.now(),
+): Array<{ name: 'Checks' | 'Review'; text: string; tone: StepTone }> {
+  const checks =
+    v.checks === 'running' && run?.state === 'queued' && run.waiting === 'machine'
+      ? { text: 'waiting for the machine', tone: 'muted' as const }
+      : v.checks === 'pending' && v.retry
+        ? { text: `retry ${retryIn(v.retry.at, now)}`, tone: 'muted' as const }
+        : CHECKS_STEP[v.checks];
   return [
-    { name: 'Checks', ...CHECKS_STEP[v.checks] },
+    { name: 'Checks', ...checks },
     { name: 'Review', ...REVIEWER_STEP[v.reviewer] },
   ];
 }
+
 
 /** Why the verification gate does not check this agent's work, and what fixes it (none for the kind of agent). */
 export interface GateNotApplying {
