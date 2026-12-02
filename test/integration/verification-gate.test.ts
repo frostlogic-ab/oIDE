@@ -37,7 +37,18 @@ const PASSING_CHECK = { id: 'ok', name: 'Passes', command: 'node -e "process.exi
 /** Fails on the branch whatever the agent does (feature.txt is there), passes on main. */
 const BROKEN_CHECK = { id: 'broken', name: 'Always fails', command: `node -e "const bad = require('fs').existsSync('feature.txt'); if (bad) console.log('still broken'); process.exit(bad ? 1 : 0)"`, timeoutSec: 60 };
 /** Fails everywhere, on main too: not the branch's failure. */
-const MAIN_BROKEN_CHECK = { id: 'main-broken', name: 'Broken on main', command: `node -e "console.log('broken on main'); process.exit(1)"`, timeoutSec: 60 };
+/**
+ * Fails everywhere, on main too, with a real assertion: not the branch's failure. (This repo has no .oide/setup, so a
+ * base failure counts as main's only when the output shows the code failing.)
+ */
+const MAIN_BROKEN_CHECK = { id: 'main-broken', name: 'Broken on main', command: `node -e "console.log('AssertionError: expected main to pass'); process.exit(1)"`, timeoutSec: 60 };
+/** Fails on the branch, and on main only because a tool is missing there: the branch's failure, sent back. */
+const TOOL_MISSING_ON_MAIN_CHECK = {
+  id: 'tool',
+  name: 'Needs a tool',
+  command: `node -e "const fs = require('fs'); if (fs.existsSync('feature.txt')) { console.log('AssertionError: feature broke it'); process.exit(1) } console.log('sh: 1: vitest: not found'); process.exit(127)"`,
+  timeoutSec: 60,
+};
 /** Fails, after long enough for a message to arrive while it runs. */
 const SLOW_CHECK = { id: 'slow', name: 'Slow and failing', command: 'node -e "setTimeout(function () { process.exit(1) }, 4000)"', timeoutSec: 60 };
 
@@ -273,6 +284,14 @@ describe('the verification gate (main services, fake-claude)', () => {
     expect(await checkFailures(t.h, pid)).toHaveLength(0);
     expect(existsSync(join(t.repo, 'fixed.txt'))).toBe(false);
   }, 120_000);
+
+  it('a project without .oide/setup: a base that cannot run the tool says nothing, and the branch’s failure goes back', async () => {
+    const { h, project } = await setup({ checks: [TOOL_MISSING_ON_MAIN_CHECK], verification: { maxRounds: 1 } });
+    const id = await spawn(h, project.id, 'Add feature.txt [fake-scenario:review]');
+    await until(h, id, (s) => s.verification?.state === 'fixing' || s.verification?.state === 'failed', 'sent back', 120_000);
+    expect((await live(h, id))?.verification?.state).not.toBe('base-failing');
+    expect(await checkFailures(h, id)).toHaveLength(1);
+  }, 180_000);
 
   it('not caused by this branch: a check that fails on main too ends base-failing; nothing is sent and no round is used', async () => {
     const { h, project, repo } = await setup({ checks: [PASSING_CHECK, MAIN_BROKEN_CHECK] });

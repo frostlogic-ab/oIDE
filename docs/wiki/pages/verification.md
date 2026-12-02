@@ -711,8 +711,18 @@ Telling the branch's failures from the base's is the gate's job, not the builder
   check passes on the base when it exits 0 and fails there when it exits otherwise with no sign of load.
   A timeout, output with only load symptoms (EPERM, a test timeout, a worker that could not start: the
   same rules as [Overloaded machine](#overloaded-machine-capacity-before-a-run-retries-and-the-line-alarm)), or a base run that could not run at all (the
-  worktree, the setup) is "unknown": the failure counts as the branch's, as before. "unknown" is never
-  kept (the next request tries again), and "failing" only for 30 minutes (`FAILING_TTL_MS`).
+  worktree, the setup) is "unknown": the failure counts as the branch's, as before. A tool or module that
+  is not installed in the base worktree (exit 127, "command not found", "Cannot find module", pnpm's
+  "node_modules missing") is "unknown" too. The base worktree gets dependencies only from the project's
+  `.oide/setup`; without one, only a recognisable code failure (an assertion, a type error, lint errors)
+  counts as main failing, so a project that installs nothing there never parks the branch's own failures.
+  "unknown" is never kept (the next request tries again), and "failing" only for 30 minutes
+  (`FAILING_TTL_MS`). Base worktrees a quit or a crash left behind are removed at startup
+  (`BaseChecksService.sweep`, then `git worktree prune`).
+- **Per check, not per test.** The comparison is per declared check. When main fails one test of `Test` and
+  the branch breaks another test of the same suite, the whole check fails on main, the work ends
+  `base-failing`, and the builder hears about its own regression only when main is fixed and the gate runs
+  again. Splitting a project's checks finer narrows this.
 - **Every failed check fails on the base too** → the gate ends `base-failing` (`checks: base-failing`,
   `base: { sha, failing }` with the check names). Nothing goes to the builder, no round is used
   (`maxRounds` is untouched), and the agent waits as "Main fails this check too" with an in-app note (no
@@ -736,7 +746,10 @@ Telling the branch's failures from the base's is the gate's job, not the builder
   `mainRetry` (cause `base-failing`), so when main moves it is merged in and checked again like other
   [Gate failed work that was not the branch's](#gate-failed-work-comes-back-when-main-moves), even with
   Keep branches current off; that retry asks the new base again rather than taking "the same checks fail" as
-  an answer. A no-change answer that hands over comes back the same way (cause `no-change`).
+  an answer. When an agent's base is an older commit and main's tip already passes what failed there
+  (`onTipPasses`), that retry starts at once. A no-change answer that hands over comes back the same way
+  (cause `no-change`). A look at work already `base-failing` writes no new `not_branch` flow event: the
+  builder was not involved.
 - **What main fails.** `BaseChecksService` keeps, per project, the declared checks that fail on the tip of
   the project's default branch. A failure on an agent's base is first run on that tip (the base may be an
   old commit main has fixed since), and only the tip's answer is recorded; a base on another branch (a

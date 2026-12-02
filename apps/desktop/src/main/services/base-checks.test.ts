@@ -1,9 +1,9 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ProjectCheck } from '@oide/protocol';
-import { BaseChecksService, FAILING_TTL_MS, baseResult, type BaseChecksGit } from './base-checks.js';
+import { BaseChecksService, FAILING_TTL_MS, baseResult, hasMissingDependency, type BaseChecksGit } from './base-checks.js';
 
 const SHA_A = 'a'.repeat(40);
 const SHA_B = 'b'.repeat(40);
@@ -59,11 +59,13 @@ function harness(opts: { trusted?: boolean; accepted?: boolean; setup?: string; 
   // The output a command prints: through onOutput, like runShellCommand.
   const runWithOutput = (async (cwd: string, command: string, o: { onOutput?: (c: string, s: 'stdout' | 'stderr') => void }) => {
     const id = CHECKS.find((c) => c.command === command)?.id ?? '';
-    const out = on.get(shaOf.get(cwd) ?? '')?.[id]?.output;
+    const oc = on.get(shaOf.get(cwd) ?? '')?.[id];
+    const out = oc?.output ?? (oc && oc.exit !== 0 ? 'AssertionError: expected 1 to be 2' : undefined);
     if (out) o.onOutput?.(out, 'stdout');
     return run(cwd, command);
   }) as never;
   const onMainChanged = vi.fn();
+  const onTipPasses = vi.fn();
   const clock = { now: 1_000_000 };
   const cpu = [...(opts.cpu ?? [])];
   const sleep = vi.fn(async (_ms: number) => void (clock.now += 5_000));
@@ -75,6 +77,7 @@ function harness(opts: { trusted?: boolean; accepted?: boolean; setup?: string; 
     git,
     run: runWithOutput,
     onMainChanged,
+    onTipPasses,
     now: () => clock.now,
     sleep,
     pokeDelayMs: 1,
@@ -85,7 +88,7 @@ function harness(opts: { trusted?: boolean; accepted?: boolean; setup?: string; 
     (git.mergeBase as ReturnType<typeof vi.fn>).mockImplementationOnce(async () => bases.get(agentWt));
     return svc.compare({ projectId: 'p1', worktree: dir, baseRef, checkIds });
   };
-  return { svc, git, run, commands, added, onMainChanged, tips, on, clock, sleep, compareAs, most: () => most };
+  return { svc, dir, git, run, commands, added, onMainChanged, onTipPasses, tips, on, clock, sleep, compareAs, most: () => most };
 }
 
 describe('baseResult: what a base command says about main', () => {
@@ -96,6 +99,22 @@ describe('baseResult: what a base command says about main', () => {
     expect(baseResult({ exitCode: 1, timedOut: false, output: 'Test timed out in 5000ms.' })).toBe('unknown');
     expect(baseResult({ exitCode: 1, timedOut: false, output: 'Test timed out in 5000ms.\nAssertionError: expected 1 to be 2' })).toBe('failing');
     expect(baseResult({ exitCode: 1, timedOut: false, output: 'something broke' })).toBe('failing');
+  });
+
+  it('missing dependencies in the base worktree say nothing about main', () => {
+    expect(baseResult({ exitCode: 127, timedOut: false, output: '' })).toBe('unknown');
+    expect(baseResult({ exitCode: 1, timedOut: false, output: 'sh: 1: vitest: not found' })).toBe('unknown');
+    expect(baseResult({ exitCode: 1, timedOut: false, output: "Error: Cannot find module 'vitest'" })).toBe('unknown');
+    expect(baseResult({ exitCode: 1, timedOut: false, output: "'vitest' is not recognized as an internal or external command," })).toBe('unknown');
+    expect(baseResult({ exitCode: 1, timedOut: false, output: ' WARN  Local package.json exists, but node_modules missing, did you mean to install?' })).toBe('unknown');
+    expect(hasMissingDependency('src/a.test.ts > adds\nAssertionError: expected 1 to be 2')).toBe(false);
+  });
+
+  it('without a setup, only a recognisable code failure counts as main failing', () => {
+    expect(baseResult({ exitCode: 1, timedOut: false, output: 'something broke' }, { setup: false })).toBe('unknown');
+    expect(baseResult({ exitCode: 1, timedOut: false, output: 'AssertionError: expected 1 to be 2' }, { setup: false })).toBe('failing');
+    expect(baseResult({ exitCode: 2, timedOut: false, output: "src/a.ts(3,1): error TS2304: Cannot find name 'x'." }, { setup: false })).toBe('failing');
+    expect(baseResult({ exitCode: 1, timedOut: false, output: 'something broke' }, { setup: true })).toBe('failing');
   });
 });
 
@@ -163,6 +182,48 @@ describe('BaseChecksService', () => {
     expect(await harness({ trusted: false }).compareAs('/wt/a1')).toBeUndefined();
     expect(await harness({ accepted: false }).compareAs('/wt/a1')).toBeUndefined();
     expect(await harness().compareAs('/wt/none')).toBeUndefined();
+  });
+});
+
+describe('BaseChecksService: a project without .oide/setup', () => {
+  it('a branch-only failure whose base cannot run the tool (no dependencies) is unknown: it goes back to the builder', async () => {
+    const h = harness({ on: { [SHA_A]: { test: { exit: 1, output: 'sh: 1: vitest: not found' } } } });
+    expect((await h.compareAs('/wt/a1', ['test']))?.results).toEqual({ test: 'unknown' });
+    await h.svc.settled();
+    expect(h.svc.mainFailing('p1')).toBeUndefined();
+  });
+
+  it('a failure on the base with no sign of the code is unknown too; an assertion fails', async () => {
+    const plain = harness({ on: { [SHA_A]: { test: { exit: 1, output: 'exit status 1' } } } });
+    expect((await plain.compareAs('/wt/a1', ['test']))?.results).toEqual({ test: 'unknown' });
+    const real = harness({ on: { [SHA_A]: { test: { exit: 1, output: 'FAIL src/a.test.ts\nAssertionError: expected 1 to be 2' } } } });
+    expect((await real.compareAs('/wt/a1', ['test']))?.results).toEqual({ test: 'failing' });
+  });
+});
+
+describe('BaseChecksService: leftovers and an older base', () => {
+  it('sweep removes base worktrees a quit or a crash left behind, and prunes the project', async () => {
+    const h = harness();
+    const left = join(h.svc.root, 'p1', 'aaaaaaaaaaaa');
+    mkdirSync(join(left, 'node_modules'), { recursive: true });
+    writeFileSync(join(left, 'package.json'), '{}');
+    expect(await h.svc.sweep([{ id: 'p1', path: '/repo' }])).toBe(1);
+    expect(existsSync(left)).toBe(false);
+    expect(h.git.remove).toHaveBeenCalledWith('/repo', join(h.svc.root, 'p1'));
+    expect(await h.svc.sweep([{ id: 'p1', path: '/repo' }])).toBe(0);
+  });
+
+  it('a check that failed on an older base but passes on main’s tip is reported, so that work can come back', async () => {
+    const h = harness({ on: { [SHA_A]: { test: { exit: 1 } }, [SHA_C]: {} } });
+    h.tips.set('main', SHA_C);
+    await h.compareAs('/wt/a1');
+    await h.svc.settled();
+    expect(h.onTipPasses).toHaveBeenCalledWith('p1', SHA_A, ['test']);
+    // On the tip itself: nothing to report.
+    const t = harness();
+    await t.compareAs('/wt/a1');
+    await t.svc.settled();
+    expect(t.onTipPasses).not.toHaveBeenCalled();
   });
 });
 

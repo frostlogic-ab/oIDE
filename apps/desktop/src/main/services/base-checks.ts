@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { mkdir } from 'node:fs/promises';
+import { mkdir, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Git, defaultBranch as gitDefaultBranch, isSafeRef, removeTree, runShellCommand } from '@oide/git';
 import type { ProjectCheck } from '@oide/protocol';
@@ -17,9 +17,13 @@ import { CHECK_RUN_ENV, CPU_THRESHOLD, MACHINE_POLL_MS, MAX_MACHINE_WAIT_MS } fr
  * - At most one base run at a time in the app; every other request waits its turn. Like a gate check run,
  *   each command waits while the CPU is busy (`machine`, at most `MAX_MACHINE_WAIT_MS`).
  * - A check passes on the base when it exits 0, and fails there when it exits otherwise with no sign of an
- *   overloaded machine. A timeout, or output with only load symptoms (EPERM, a test timeout, a worker that
- *   could not start), is `unknown`, as is a base run that could not run at all (the worktree, the setup,
- *   oIDE quitting): the gate then treats the failure as the branch's, as before.
+ *   overloaded machine or of missing dependencies. `unknown` instead: a timeout; output with only load
+ *   symptoms (EPERM, a test timeout, a worker that could not start); a tool or module that is not installed
+ *   (exit 127, "command not found", "Cannot find module"); a base run that could not run at all (the
+ *   worktree, the setup, oIDE quitting). Without a `.oide/setup` the base worktree has no dependencies of
+ *   its own, so only a recognisable code failure (an assertion, a type error, lint errors) counts as
+ *   failing there. The gate treats `unknown` as the branch's failure, as before.
+ * - Throwaway worktrees left by a quit or a crash are swept at startup (`sweep`).
  * - Answers are kept per base commit, check list and check, so eight agents on the same main cost one base
  *   run, and a request for a check another request is already running waits for that run. `unknown` is
  *   never kept (the next request tries again), and `failing` only for `FAILING_TTL_MS`.
@@ -78,6 +82,11 @@ export interface BaseChecksOptions {
   run?: typeof runShellCommand;
   /** Main's state for a project changed (it fails a check now, or no longer). */
   onMainChanged?(projectId: string): void;
+  /**
+   * Checks that failed on an agent's older base pass on the default branch's tip: work left `base-failing`
+   * on `baseSha` can come back now (main merged in), not only once main moves again.
+   */
+  onTipPasses?(projectId: string, baseSha: string, checkIds: string[]): void;
   log?: { debug(...a: unknown[]): void; warn(...a: unknown[]): void };
   /** Results kept at most (oldest go first). */
   maxEntries?: number;
@@ -101,11 +110,35 @@ function safeSegment(id: string): string {
   return id.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 60) || 'x';
 }
 
-/** How a base command ended: passing, a real failure, or something that says nothing about main. */
-export function baseResult(r: { exitCode: number | null; timedOut: boolean; output: string }): BaseCheckResult {
+/** A tool or module the command needs is not installed (the base worktree's dependencies, not the code). */
+const MISSING_DEPENDENCY: readonly RegExp[] = [
+  /\bcommand not found\b/i,
+  /^(?:sh|bash|\/bin\/sh|zsh)(?::\s*\d+)?:\s*[^\n:]+:\s*not found\b/im,
+  /\bis not recognized as an internal or external command\b/i,
+  /\bCannot find module\b/,
+  /\bCannot find package\b/,
+  /\bERR_MODULE_NOT_FOUND\b/,
+  /\bMODULE_NOT_FOUND\b/,
+  /\bnode_modules (?:missing|not found)\b/i,
+  /\bLocal package\.json exists, but node_modules missing\b/i,
+];
+
+export function hasMissingDependency(output: string): boolean {
+  return MISSING_DEPENDENCY.some((r) => r.test(output));
+}
+
+/**
+ * How a base command ended: passing, a real failure, or something that says nothing about main.
+ * `setup`: the project's `.oide/setup` ran in the base worktree first (else it has no dependencies).
+ */
+export function baseResult(r: { exitCode: number | null; timedOut: boolean; output: string }, opts: { setup: boolean } = { setup: true }): BaseCheckResult {
   if (r.timedOut) return 'unknown';
   if (r.exitCode === 0) return 'passing';
-  if (hasLoadSymptom(r.output) && !hasCodeFailure(r.output)) return 'unknown';
+  const code = hasCodeFailure(r.output);
+  if (r.exitCode === 127 || (hasMissingDependency(r.output) && !code)) return 'unknown';
+  if (hasLoadSymptom(r.output) && !code) return 'unknown';
+  // No setup: a failure that is not recognisably the code's may be the missing dependencies.
+  if (!opts.setup && !code) return 'unknown';
   return 'failing';
 }
 
@@ -188,7 +221,7 @@ export class BaseChecksService {
     const results = await this.resultsAt(req.projectId, p.path, sha, list.hash, wanted);
     // Main's state: only for the default branch, and only from its tip (not awaited by the gate).
     const failing = wanted.filter((c) => results[c.id] === 'failing');
-    if (failing.length) this.mainWork = this.mainWork.then(() => this.checkMainTip(req.projectId, req.baseRef, failing)).catch(() => undefined);
+    if (failing.length) this.mainWork = this.mainWork.then(() => this.checkMainTip(req.projectId, req.baseRef, sha, failing)).catch(() => undefined);
     return { sha, results };
   }
 
@@ -239,6 +272,29 @@ export class BaseChecksService {
     }
   }
 
+  /**
+   * Startup: remove throwaway base worktrees a quit or a crash left behind (`<root>/<project>/<sha>`), then
+   * `git worktree prune` in each known project so git forgets them. Nothing else lives under `root`.
+   */
+  async sweep(projects: ReadonlyArray<{ id: string; path: string }>): Promise<number> {
+    let removed = 0;
+    const byFolder = new Map(projects.map((p) => [safeSegment(p.id), p.path]));
+    const folders = await readdir(this.root).catch(() => [] as string[]);
+    for (const folder of folders) {
+      const dir = join(this.root, folder);
+      for (const sha of await readdir(dir).catch(() => [] as string[])) {
+        await removeTree(join(dir, sha), { retries: 5, delayMs: 300 }).catch(() => undefined);
+        removed++;
+      }
+      await removeTree(dir, { retries: 2, delayMs: 100 }).catch(() => undefined);
+      const projectPath = byFolder.get(folder);
+      // `remove` deletes the (now absent) folder and runs `git worktree prune`.
+      if (projectPath) await this.git.remove(projectPath, dir).catch(() => undefined);
+    }
+    if (removed) this.o.log?.debug('base checks: removed leftover base worktrees', { removed });
+    return removed;
+  }
+
   /** Quit: stop the running base run (its results are not kept). */
   async dispose(): Promise<void> {
     this.ctrl.abort();
@@ -253,7 +309,7 @@ export class BaseChecksService {
    * Checks failed on an agent's base: when that base is the default branch, ask its tip (the base may be an
    * old commit main has fixed since) and record what the tip says.
    */
-  private async checkMainTip(projectId: string, baseRef: string, failing: ProjectCheck[]): Promise<void> {
+  private async checkMainTip(projectId: string, baseRef: string, baseSha: string, failing: ProjectCheck[]): Promise<void> {
     const p = this.o.project(projectId);
     if (!p?.trusted || this.ctrl.signal.aborted) return;
     const label = baseRef.replace(/^origin\//, '');
@@ -262,29 +318,39 @@ export class BaseChecksService {
     if (!def || def !== label) return;
     const tip = await this.git.resolve(p.path, baseRef).catch(() => undefined);
     if (!tip) return;
-    await this.recordTip(projectId, p.path, baseRef, tip, failing.map((c) => c.id));
+    const passing = await this.recordTip(projectId, p.path, baseRef, tip, failing.map((c) => c.id));
+    // The base was an older commit, and main has fixed what failed there: its `base-failing` work can come back.
+    if (tip !== baseSha && passing.length) {
+      try {
+        this.o.onTipPasses?.(projectId, baseSha, passing);
+      } catch {}
+    }
   }
 
-  /** Run `checkIds` on `tip` of `ref` and keep the answer as main's state (unknown answers change nothing). */
-  private async recordTip(projectId: string, projectPath: string, ref: string, tip: string, checkIds: string[]): Promise<void> {
+  /**
+   * Run `checkIds` on `tip` of `ref` and keep the answer as main's state (unknown answers change nothing).
+   * Returns the ids that passed there.
+   */
+  private async recordTip(projectId: string, projectPath: string, ref: string, tip: string, checkIds: string[]): Promise<string[]> {
     const list = await this.o.checks(projectId).catch(() => undefined);
-    if (!list?.accepted) return;
+    if (!list?.accepted) return [];
     const wanted = list.checks.filter((c) => checkIds.includes(c.id));
     const cur = this.main.get(projectId);
     if (!wanted.length) {
       // The list no longer declares those checks.
       if (cur) this.setMain(projectId, undefined);
-      return;
+      return [];
     }
     const results = await this.resultsAt(projectId, projectPath, tip, list.hash, wanted);
-    if (this.ctrl.signal.aborted) return;
+    if (this.ctrl.signal.aborted) return [];
     const failing = wanted.filter((c) => results[c.id] === 'failing').map((c) => ({ id: c.id, name: c.name }));
     const passing = new Set(wanted.filter((c) => results[c.id] === 'passing').map((c) => c.id));
     // Checks of the record this look did not answer stay as they were.
     const kept = (cur?.checks ?? []).filter((c) => !passing.has(c.id) && !failing.some((f) => f.id === c.id));
     const all = [...failing, ...kept].slice(0, 20);
-    if (!all.length) return this.setMain(projectId, undefined);
-    this.setMain(projectId, { ref, sha: tip, checks: all, at: failing.length ? this.now : (cur?.at ?? this.now) });
+    if (!all.length) this.setMain(projectId, undefined);
+    else this.setMain(projectId, { ref, sha: tip, checks: all, at: failing.length ? this.now : (cur?.at ?? this.now) });
+    return [...passing];
   }
 
   private setMain(projectId: string, rec: MainFailing | undefined): void {
@@ -423,6 +489,7 @@ export class BaseChecksService {
       await mkdir(join(this.root, safeSegment(projectId)), { recursive: true });
       await this.git.add(projectPath, dir, sha);
       const setup = await this.o.setup(projectPath).catch(() => undefined);
+      const hadSetup = !!setup;
       if (setup) {
         await this.waitForMachine(signal);
         const r = await this.runCommand(dir, setup, SETUP_TIMEOUT_MS, signal);
@@ -436,7 +503,7 @@ export class BaseChecksService {
         if (signal.aborted) break;
         const r = await this.runCommand(dir, c.command, c.timeoutSec * 1000, signal);
         if (signal.aborted) break;
-        out.set(c.id, baseResult(r));
+        out.set(c.id, baseResult(r, { setup: hadSetup }));
       }
       this.o.log?.debug('base checks ran', { project: projectId, checks: checks.length, failing: [...out.values()].filter((r) => r === 'failing').length, unknown: [...out.values()].filter((r) => r === 'unknown').length, ms: this.now - started });
     } catch (err) {

@@ -356,9 +356,13 @@ failures from the base's is the gate's job.
   state, so across a restart too) is not counted
   and its checks do not run again; the base decides (`base-failing`, or over to the person: never an
   identical round).
-- **Unknown is not main failing.** Base commands wait for the machine like gate check runs; a timeout or
-  load-only output (EPERM, a test timeout) is "unknown", never "main fails it", and is never cached, so the
-  next request tries again. A failing answer is believed for 30 minutes.
+- **Unknown is not main failing.** Base commands wait for the machine like gate check runs; a timeout,
+  load-only output (EPERM, a test timeout) or a missing tool or module (the base worktree has dependencies
+  only through `.oide/setup`) is "unknown", never "main fails it", and is never cached, so the next request
+  tries again. Without a setup only a recognisable code failure counts. A failing answer is believed for 30
+  minutes. Leftover base worktrees are swept at startup.
+- **Per check.** The comparison is per declared check, as the card asks: a branch that breaks another test
+  inside a check main already fails ends `base-failing` too, and hears about it when main is fixed.
 - **Main's state and Autopilot.** Only the tip of the project's default branch is recorded: a failure on an
   agent's older base is first run on the tip. It is looked at again after each fetch round, and when the
   project folder changes or Autopilot evaluates (debounced); a record older than 30 minutes runs again. While it is set, Autopilot holds new starts (`main_failing`, setting on by

@@ -66,6 +66,8 @@ function harness(opts: Opts = {}) {
   const sent: UserMessage[] = [];
   let sendFails = false;
   let fp = 'fp-1';
+  /** The next fingerprint reads that fail (git timing out on a busy worktree). */
+  let fpFails = 0;
   let checkResults = opts.checks ?? PASSED;
   let runState: ChecksRun['state'] = 'done';
   let idle: Promise<void> | undefined;
@@ -147,7 +149,13 @@ function harness(opts: Opts = {}) {
     checks,
     reviewer,
     sendFeedback,
-    fingerprint: async () => fp,
+    fingerprint: async () => {
+      if (fpFails > 0) {
+        fpFails--;
+        throw new Error('git timed out');
+      }
+      return fp;
+    },
     accountLimited: () => limited,
     mergedMainOnly: vi.fn(async (_id: string, _from: string, _now: string) => mainOnly),
     ...(opts.needsPerson !== undefined
@@ -222,6 +230,7 @@ function harness(opts: Opts = {}) {
     setWhyNot: (w: string | undefined) => void (whyNot = w),
     setLimited: (l: boolean) => void (limited = l),
     setFingerprint: (f: string) => void (fp = f),
+    failFingerprint: (n: number) => void (fpFails = n),
     setMainOnly: (m: boolean) => void (mainOnly = m),
     setBase: (b: string[] | 'unknown' | 'nothing-ran') => void (baseFailing = b),
     failSends: () => void (sendFails = true),
@@ -408,6 +417,17 @@ describe('VerificationService: not caused by this branch (base comparison)', () 
     expect(h.ver()).toMatchObject({ state: 'failed', round: 0 });
   });
 
+  it('a fingerprint git could not read at send-back time is read again, so a no-change answer is still known', async () => {
+    const h = harness({ checks: FAILED, base: [] });
+    h.failFingerprint(1);
+    await h.submit();
+    expect(h.ver()).toMatchObject({ state: 'fixing', sent: { fingerprint: 'fp-1' } });
+    h.work();
+    await h.submit();
+    expect(h.checks.run).toHaveBeenCalledTimes(1);
+    expect(h.ver()).toMatchObject({ state: 'failed', round: 0 });
+  });
+
   it('a changed answer runs the checks again as before', async () => {
     const h = harness({ checks: FAILED, base: [] });
     await h.submit();
@@ -440,12 +460,15 @@ describe('VerificationService: not caused by this branch (base comparison)', () 
   it('base-failing again after main moved: quiet, and the same worktree is never looked at twice', async () => {
     const h = harness({ checks: FAILED, base: ['lint', 'test'] });
     await h.submit();
+    expect(h.onNotBranch).toHaveBeenCalledTimes(1);
     h.notifyReady.mockClear();
     h.setFingerprint('fp-2');
     await h.svc.recheck('a1');
     await flush();
     expect(h.ver()).toMatchObject({ state: 'base-failing', fingerprint: 'fp-2' });
     expect(h.notifyReady).toHaveBeenCalledWith('a1', expect.objectContaining({ outcome: 'base-failing', again: true }));
+    // A look at work already base-failing is not a round: the builder was never involved.
+    expect(h.onNotBranch).toHaveBeenCalledTimes(1);
     await h.svc.recheck('a1');
     await flush();
     expect(h.checks.run).toHaveBeenCalledTimes(2);

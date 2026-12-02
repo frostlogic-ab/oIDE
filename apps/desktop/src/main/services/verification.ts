@@ -1409,8 +1409,9 @@ export class VerificationService {
     const mainRetry: GateMainRetry = { cause: 'base-failing', checks: (g.failedChecks ?? []).slice(0, 20), ...(g.mainSha ? { mainSha: g.mainSha } : {}) };
     this.publish(g, 'base-failing', { ...(fp ? { fingerprint: fp.slice(0, 100) } : {}), finishedAt: this.now, mainRetry });
     this.trackEnd(g, 'base_failing');
-    // A round the old gate would have spent on main's failure (a no-change answer already counted its own).
-    if (countRound) this.notBranch(g.agentId);
+    // A round the old gate would have spent on main's failure (a no-change answer already counted its own). A
+    // look at work already `base-failing` (main merged in, or main moved) is not a round: the builder was not involved.
+    if (countRound && !g.afterBase) this.notBranch(g.agentId);
     this.o.log?.debug('verification gate: main fails the same checks', { agent: g.agentId, checks: list.length });
     const a = this.o.agents.get(g.agentId);
     // Said once: a gate oIDE started itself that finds main still failing stays quiet.
@@ -1433,8 +1434,10 @@ export class VerificationService {
     }
     if (token !== g.token) return;
     const round = g.round + 1;
-    // Remembered for the answer: the same worktree back means the agent changed nothing.
-    const fp = (fingerprint ?? (await this.o.fingerprint(g.agentId).catch(() => undefined)))?.slice(0, 100);
+    // Remembered for the answer: the same worktree back means the agent changed nothing. A second try when git
+    // could not answer (a busy worktree), so a no-change answer is still known as one.
+    const fpNow = () => this.o.fingerprint(g.agentId).catch(() => undefined);
+    const fp = (fingerprint ?? (await fpNow()) ?? (await fpNow()))?.slice(0, 100);
     if (token !== g.token) return;
     const mainFails = onMain.slice(0, 20).map((c) => c.name.slice(0, 100) || c.id);
     // Set before the send publishes `fixing`, so the state carries it across a restart (`sent`).

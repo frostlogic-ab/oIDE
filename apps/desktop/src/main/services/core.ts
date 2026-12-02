@@ -563,8 +563,19 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     // Base commands wait for the CPU like gate check runs (a run cut short by load says nothing about main).
     machine: { cpuLoad },
     onMainChanged: () => late.autopilot?.poke(),
+    // Main's tip already passes what failed on an agent's older base: bring its `base-failing` work back now
+    // (merge main in and gate again, as when main moves), not only once main moves again.
+    onTipPasses: (projectId, baseSha) => {
+      for (const a of agents.supervisor.list()) {
+        const v = a.verification;
+        if (a.projectId !== projectId || v?.state !== 'base-failing' || v.base?.sha !== baseSha) continue;
+        void git.retryGateFailed(a.id).catch((err: unknown) => ctx.log.debug('could not bring base-failing work back', { agent: a.id, error: (err as Error).message }));
+      }
+    },
     log: ctx.log,
   });
+  // Throwaway base worktrees a quit or a crash left behind.
+  void baseChecks.sweep(projects.list().map((p) => ({ id: p.id, path: p.path }))).catch((err: unknown) => ctx.log.warn('sweeping base worktrees failed', (err as Error).message));
   const extensions = new ExtensionsService({
     ctx,
     store,
