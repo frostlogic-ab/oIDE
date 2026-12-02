@@ -58,6 +58,16 @@ describe('Review › Checks oIDE ran', () => {
     expect(screen.getByText(/is still working\. Run the checks once it stops/)).toBeTruthy();
   });
 
+  it('says when a run waits for the machine, and when its failures look like the machine', async () => {
+    await setupMockApp();
+    const waiting = panel(agentWith({ checksRun: { state: 'queued', trigger: 'submit', startedAt: 1, waiting: 'machine', checks: [{ id: 'tests', name: 'Tests', status: 'pending' }] } }));
+    expect(await screen.findByText(/^Checks waiting for the machine/)).toBeTruthy();
+    expect(screen.queryByText(/Waiting for a free slot/)).toBeNull();
+    waiting.unmount();
+    panel(agentWith({ checksRun: { state: 'done', trigger: 'submit', startedAt: 1, finishedAt: 2, environment: 'slow', checks: [{ id: 'tests', name: 'Tests', status: 'failed', exitCode: 1 }] } }));
+    expect(await screen.findByText(/look like an overloaded machine, not the code \(it took more than twice its usual time\)/)).toBeTruthy();
+  });
+
   it('shows the output as plain text, never as HTML', async () => {
     const { invoke, real } = await setupMockApp();
     invoke.mockImplementation(

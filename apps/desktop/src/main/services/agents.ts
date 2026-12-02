@@ -671,12 +671,28 @@ export class AgentsService {
    * (`checks-missing`) warn like a failure: the work is not Verified and waits for a person. `quiet`:
    * nothing new to tell (gate failed work that came back when main moved and still fails the same checks).
    */
-  notifyGateEnded(agentId: string, end: { outcome: 'verified' | 'failed' | 'skipped' | 'needs-person' | 'checks-missing'; message?: string; again?: boolean; quiet?: boolean }): void {
+  notifyGateEnded(agentId: string, end: { outcome: 'verified' | 'failed' | 'skipped' | 'needs-person' | 'checks-missing'; message?: string; again?: boolean; quiet?: boolean; line?: { agents: number; raised: boolean } }): void {
     const s = this.supervisor.get(agentId);
     if (!s) return;
     // A failed gate counts on the app icon badge (its status did not change).
     this.updateAttention();
     if (end.quiet) return;
+    // Held for the line alarm: one notice for the line when it is raised, none for each agent after that.
+    if (end.line) {
+      if (!end.line.raised) return;
+      const message = end.message ?? `The line has a problem: same failures in ${end.line.agents} agents.`;
+      this.o.ctx.emit('notify', { level: 'warning', message, agentId, kind: 'ready-for-review' });
+      const n = this.o.settings.get().agents.notifications;
+      if (!n.readyForReview || notificationsSnoozed(n)) return;
+      this.o.platform.notify('The line has a problem', `Same failures in ${end.line.agents} agents. oIDE held their work instead of sending it back.`, () => {
+        const w = this.o.ctx.getWindow();
+        if (w && !w.isDestroyed()) {
+          if (w.isMinimized()) w.restore();
+          w.focus();
+        }
+      });
+      return;
+    }
     if (end.again && (end.outcome === 'verified' || end.outcome === 'skipped')) return;
     if (end.outcome === 'skipped') {
       if (s.status === 'ready-for-review') this.notifyFor(s);
@@ -747,7 +763,16 @@ export class AgentsService {
       isOverBudget(a) ||
       (a.status === 'ready-for-review' && needsPerson(a) && !verifying(a)) ||
       ((a.verification?.state === 'failed' || a.verification?.state === 'checks-missing') && (a.status === 'ready-for-review' || a.status === 'done'));
-    const count = n.badge ? this.supervisor.list().filter(waits).length : 0;
+    // Agents held for one line alarm count once.
+    const lines = new Set<string>();
+    const once = (a: AgentSummary) => {
+      const id = a.verification?.state === 'failed' ? a.verification.line?.id : undefined;
+      if (!id) return true;
+      if (lines.has(id)) return false;
+      lines.add(id);
+      return true;
+    };
+    const count = n.badge ? this.supervisor.list().filter((a) => waits(a) && once(a)).length : 0;
     const flash = changed !== undefined && AgentsService.WAITS_ON_USER.has(changed) && !notificationsSnoozed(n);
     if (count === this.attentionCount && !flash) return;
     this.attentionCount = count;

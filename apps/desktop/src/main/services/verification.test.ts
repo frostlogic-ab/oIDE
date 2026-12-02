@@ -373,15 +373,16 @@ describe('VerificationService: checks (ADR 0036)', () => {
     expect(h.notifyReady).toHaveBeenCalledWith('a1', { outcome: 'skipped' });
   });
 
-  it('checks cancelled before they finished: failed with the reason', async () => {
+  it('checks cancelled before they finished run again later: not a failure, not a round, nothing sent', async () => {
     const h = harness();
     h.setRunState('cancelled');
     await h.submit();
     expect(h.sent).toEqual([]);
-    expect(h.ver()).toMatchObject({ state: 'failed', reason: 'The checks were cancelled before they finished.' });
-    expect(h.notifyReady).toHaveBeenCalledWith('a1', { outcome: 'failed', message: 'The checks were cancelled before they finished.' });
-    expect(h.track).toHaveBeenCalledWith({ outcome: 'failed', rounds: '0', checks: 'none', reviewer: 'off', trigger: 'submit', review_kept: false });
-    expect(h.onEnded).toHaveBeenCalledWith('a1', { outcome: 'failed', rounds: 0, trigger: 'submit' });
+    expect(h.ver()).toMatchObject({ state: 'checking', round: 0, checks: 'pending', retry: { attempt: 1, at: 1000 + 2 * 60_000 } });
+    expect(h.ver()?.reason).toContain('were cancelled before they finished');
+    expect(h.notifyReady).not.toHaveBeenCalled();
+    expect(h.onEnded).not.toHaveBeenCalled();
+    h.svc.dispose();
   });
 
   it('declared checks that could not run: checks-missing, never Verified, and no reviewer turn is spent', async () => {

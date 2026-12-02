@@ -8,11 +8,13 @@ import {
   type AgentSummary,
   type AgentVerification,
   type CheckFailureMessage,
+  type ChecksRun,
   type GateMainRetry,
   type ReviewVerdict,
   type Settings,
   type UserMessage,
 } from '@oide/protocol';
+import { LineAlarms, type LineAlarm } from './line-alarm.js';
 import type { ReviewOutcome, ReviewTrigger } from './reviewer.js';
 
 /**
@@ -50,6 +52,14 @@ import type { ReviewOutcome, ReviewTrigger } from './reviewer.js';
  *
  * Work left in `checks-missing` is looked at again the same way: once main is merged in (by a person, or
  * by Keep waiting branches current) the checks run on the new worktree.
+ *
+ * Overloaded machine: a check run that was cancelled under the gate, or that ChecksService marked
+ * `environment` (timeouts, far slower than usual, load errors only, never an assertion failure), is not
+ * the builder's fault. It is run again later (`ENV_RETRY_DELAYS_MS`: 2, 5, then 15 min), never sent to
+ * the builder and never a round; after the last retry the work is handed over. When two or more agents'
+ * gate runs fail in the same test files within an hour (`LineAlarms`), the work is held for one "The line
+ * has a problem" under Needs you instead of a send-back to each builder. A person's Cancel in Review, or
+ * a run refused at start, is not the machine: handed over as before.
  */
 
 /** The agent works on a turn (or waits for a slot to): no step starts. */
@@ -59,7 +69,19 @@ const SETTLED: ReadonlySet<AgentStatus> = new Set(['ready-for-review', 'done']);
 /** The gate waits while the agent is in one of these (never resumes it). */
 const HOLD: ReadonlySet<AgentStatus> = new Set(['paused', 'rate-limited']);
 
-type Phase = 'submitted' | 'turn-ended' | 'checking' | 'reviewing' | 'fixing';
+/** `retrying`: the checks failed because of the machine; they run again when the retry timer fires. */
+type Phase = 'submitted' | 'turn-ended' | 'checking' | 'retrying' | 'reviewing' | 'fixing';
+
+/** Waits before the checks run again after a failure that looks like the machine; their count is the most retries. */
+export const ENV_RETRY_DELAYS_MS: readonly number[] = [2 * 60_000, 5 * 60_000, 15 * 60_000];
+
+/** Why a run looked like the machine, as the gate says it. */
+const ENV_WHY: Record<'cancelled' | NonNullable<ChecksRun['environment']>, string> = {
+  cancelled: 'were cancelled before they finished',
+  timeout: 'hit their timeout',
+  slow: 'took more than twice their usual time',
+  'load-errors': 'failed only with timeouts, locked files or test workers that could not start',
+};
 
 /** What started a gate: a submit, a change to Verified work, or a restart in the middle of checks. */
 export type GateTrigger = 'submit' | 'changed' | 'restart' | 'main_moved';
@@ -74,6 +96,8 @@ const REVERIFIED_MAX = 50;
 const MAIN_TRIED_MAX = 50;
 /** Added to the reason of a failed gate that comes back on its own when main moves. */
 export const MAIN_RETRY_NOTE = 'The agent changed nothing, so oIDE checks it again when main moves.';
+/** Added to the reason of a failure the machine or the line caused: it comes back when main moves too. */
+export const MAIN_MOVES_NOTE = 'oIDE checks it again on its own when main moves.';
 /** Added to the reason of a retry after main moved that a plan limit or a restart stopped. */
 export const LIMIT_RETRY_NOTE = 'oIDE checks it again on its own once the limit has reset.';
 const RESTART_RETRY_NOTE = 'oIDE quit while it checked this work again after main moved; it checks it again on its own.';
@@ -120,6 +144,9 @@ interface Gate {
   failedChecks?: string[];
   /** Set when the gate decides itself that the failure comes back when main moves. */
   retryAs?: GateMainRetry;
+  /** Check runs in a row that failed because of the machine (retried, not a round). */
+  envRetries?: number;
+  retryTimer?: ReturnType<typeof setTimeout>;
   /** Started on changed work whose declared checks had not run (`checks-missing`). */
   afterMissing?: boolean;
 }
@@ -155,6 +182,13 @@ export interface VerificationOptions {
     idle(agentId: string): Promise<void>;
     cancel(agentId: string): boolean;
     output(agentId: string, checkId: string): Promise<{ text: string }>;
+    /** The failing test files of the agent's last run (the line alarm); empty when none were named. */
+    failingFiles?(agentId: string): string[];
+    /**
+     * Why the agent's last run was cancelled, when it was not the machine: a person cancelled it (Review ›
+     * Cancel) or it was refused at start (with oIDE's message). Undefined: retry it later.
+     */
+    endReason?(agentId: string): { why: 'person' } | { why: 'refused'; message: string } | undefined;
   };
   reviewer: {
     whyNot(builderId: string): string | undefined;
@@ -188,7 +222,7 @@ export interface VerificationOptions {
    * gate oIDE started itself on changed Verified work (no new submit, so no new "ready" notice). `quiet`:
    * nothing new to tell (a retry after main moved found the same checks failing as before).
    */
-  notifyReady(agentId: string, end: { outcome: 'verified' | 'failed' | 'skipped' | 'needs-person' | 'checks-missing'; message?: string; again?: boolean; quiet?: boolean }): void;
+  notifyReady(agentId: string, end: GateEnd): void;
   /**
    * Gate failed work comes back when main moves: the gate starts again on its own after main moved to
    * `sha` (the card gets one oIDE comment).
@@ -215,6 +249,21 @@ export interface VerificationOptions {
   }): void;
   log?: { debug(...a: unknown[]): void; warn(...a: unknown[]): void };
   now?: () => number;
+  /** Tests: the waits before a retry after a failure that looks like the machine (default ENV_RETRY_DELAYS_MS). */
+  envRetryDelaysMs?: readonly number[];
+}
+
+/**
+ * How the gate ended, for the "ready for review" notice. `line`: held for the line alarm; `raised` is
+ * true for the failure that raised it (one notice for the line, none for each agent).
+ */
+export interface GateEnd {
+  outcome: 'verified' | 'failed' | 'skipped' | 'needs-person' | 'checks-missing';
+  message?: string;
+  again?: boolean;
+  /** Nothing new to tell: a retry after main moved found the same checks failing as before. */
+  quiet?: boolean;
+  line?: { agents: number; raised: boolean };
 }
 
 /** The reason a gate oIDE started itself shows while its step runs. */
@@ -239,6 +288,12 @@ export function checksMissingReason(missing: ChecksMissing, why: string): string
   return `${lead}${detail ? ` (${detail})` : ''}. ${fix}`.slice(0, 500);
 }
 
+/** "2 min", "1 min", "30 s". */
+function minutes(ms: number): string {
+  if (ms < 60_000) return `${Math.max(1, Math.round(ms / 1000))} s`;
+  return `${Math.round(ms / 60_000)} min`;
+}
+
 /** Characters of the reviewer's summary that go to the builder as the note of its feedback. */
 const NOTE_MAX = 6000;
 
@@ -253,6 +308,8 @@ export class VerificationService {
   private readonly lastSeen = new Map<string, string>();
   /** Per agent: the main heads a failed gate already came back on (never twice for one head). */
   private readonly mainTried = new Map<string, string[]>();
+  /** Gate runs that failed in the same test files across agents (one alarm for the line). */
+  private readonly line = new LineAlarms();
   private closed = false;
 
   constructor(private readonly o: VerificationOptions) {
@@ -344,6 +401,9 @@ export class VerificationService {
     g.phase = 'submitted';
     delete g.auto;
     delete g.keepReview;
+    this.clearRetry(g);
+    // New work: its earlier failure no longer counts towards a line alarm (its next run says again).
+    this.line.forget(agentId);
     delete g.afterMissing;
     this.unschedule(agentId);
     // A Verified or failed state from an earlier submit no longer describes this work.
@@ -370,6 +430,8 @@ export class VerificationService {
     if (!g) return this.watchVerified(s);
     if (g.phase === 'turn-ended') return this.maybeStart(s);
     if (g.phase === 'submitted' && (s.status === 'stopped' || s.status === 'error')) return this.drop(g, 'cancelled');
+    // Waiting to run the checks again: an agent that stopped or asked something no longer waits for them.
+    if (g.phase === 'retrying' && (s.status === 'stopped' || s.status === 'error' || s.status === 'has-question')) return this.drop(g, 'cancelled');
     if (g.phase !== 'fixing') return;
     if (WORKING.has(s.status)) {
       g.sawWorking = true;
@@ -399,12 +461,16 @@ export class VerificationService {
   /** Archived or removed: forget it (checks and reviewer stop on their own). */
   forget(agentId: string): void {
     const g = this.gates.get(agentId);
-    if (g) g.token++;
+    if (g) {
+      g.token++;
+      this.clearRetry(g);
+    }
     this.gates.delete(agentId);
     this.unschedule(agentId);
     this.reverified.delete(agentId);
     this.lastSeen.delete(agentId);
     this.mainTried.delete(agentId);
+    this.line.forget(agentId);
   }
 
   /**
@@ -447,7 +513,10 @@ export class VerificationService {
   dispose(): void {
     this.closed = true;
     for (const u of this.unsubscribe.splice(0)) u();
-    for (const g of this.gates.values()) g.token++;
+    for (const g of this.gates.values()) {
+      g.token++;
+      this.clearRetry(g);
+    }
     this.gates.clear();
     for (const t of this.reverifyTimers.values()) clearTimeout(t);
     this.reverifyTimers.clear();
@@ -735,22 +804,39 @@ export class VerificationService {
       }
       if (token !== g.token) return;
       const run = this.o.agents.get(id)?.checksRun;
-      if (!run || run.state !== 'done') return this.fail(g, 'The checks were cancelled before they finished.', 'checks cancelled');
+      if (!run || run.state !== 'done') {
+        // A person's cancel: over to the person, as before. A run refused at start (checks not accepted,
+        // worktree gone): its checks did not run, like a run that could not start. Any other cancel while
+        // the gate still holds it (the agent worked again, a quit) is the machine: retry later.
+        let end: ReturnType<NonNullable<VerificationOptions['checks']['endReason']>>;
+        try {
+          end = this.o.checks.endReason?.(id);
+        } catch {}
+        if (end?.why === 'person') return this.fail(g, 'The checks were cancelled in Review before they finished.', 'checks cancelled by a person');
+        if (end?.why === 'refused') return this.finishMissing(g, token, 'not-run', end.message);
+        return this.retryLater(g, 'cancelled');
+      }
       const failed = run.checks.filter((c) => c.status === 'failed' || c.status === 'timed-out');
+      if (failed.length) g.failedChecks = failed.map((c) => c.id.slice(0, 100)).slice(0, 20);
+      if (failed.length && run.environment) return this.retryLater(g, run.environment);
+      g.envRetries = 0;
       if (failed.length) {
         g.checks = 'failed';
-        g.failedChecks = failed.map((c) => c.id.slice(0, 100)).slice(0, 20);
         // Main moved, but only checks that failed before fail again: still not the branch's doing, so
         // nothing goes back to the builder; it waits for main to move again.
         const e = g.auto === 'main_moved' ? g.earlier : undefined;
         if (e && e.checks.length && failed.every((c) => e.checks.includes(c.id.slice(0, 100)))) {
           g.retryAs = { cause: e.cause, checks: e.checks, ...(g.mainSha ? { mainSha: g.mainSha } : {}) };
           const short = g.mainSha ? ` (${g.mainSha.slice(0, 7)})` : '';
-          return this.fail(g, `Main moved${short}, but the same checks still fail. oIDE checks it again when main moves.`, 'same checks fail after main moved', undefined, true);
+          return this.fail(g, `Main moved${short}, but the same checks still fail. oIDE checks it again when main moves.`, 'same checks fail after main moved', undefined, { quiet: true });
         }
+        const alarm = this.noteLineFailure(g);
+        if (alarm) return this.holdForLine(g, alarm);
         return this.sendBackChecks(g, token, failed);
       }
       g.checks = 'passed';
+      // Passing now: an earlier failure of this agent no longer counts towards a line alarm.
+      this.line.forget(id);
     }
     if (skippedWhy) g.reason = `Checks skipped: ${skippedWhy}`;
     if (!v.reviewer) return this.finishPass(g, token);
@@ -821,6 +907,7 @@ export class VerificationService {
     if (token !== g.token || this.gates.get(g.agentId) !== g) return;
     this.gates.delete(g.agentId);
     g.token++;
+    this.clearRetry(g);
     if (person) {
       g.reason = 'Its checks and review passed, but it changes paths that always need a person.';
       this.publish(g, 'needs-person', { finishedAt: this.now });
@@ -848,6 +935,7 @@ export class VerificationService {
     if (token !== g.token || this.gates.get(g.agentId) !== g) return;
     this.gates.delete(g.agentId);
     g.token++;
+    this.clearRetry(g);
     g.checks = 'skipped';
     g.reviewer = this.settings.reviewer ? 'skipped' : 'off';
     g.reason = checksMissingReason(missing, why);
@@ -860,9 +948,11 @@ export class VerificationService {
 
   /**
    * Over to the user, with the reason. Nothing more is sent. A failure that was not the branch's doing
-   * keeps `mainRetry`: it comes back on its own when main moves. `quiet`: no notice (nothing new to say).
+   * keeps `mainRetry`: it comes back on its own when main moves. `quiet`: no notice (nothing new to say);
+   * `line`: held for the line alarm (one notice for the line).
    */
-  private async fail(g: Gate, reason: string, logReason: string, toast?: string, quiet?: boolean): Promise<void> {
+  private async fail(g: Gate, reason: string, logReason: string, toast?: string, opts: { quiet?: boolean; line?: { v: NonNullable<AgentVerification['line']>; raised: boolean } } = {}): Promise<void> {
+    const { quiet, line } = opts;
     if (this.gates.get(g.agentId) !== g) return;
     // A retry after main moved that a plan limit stopped (no reviewer turn, no send-back) has not answered:
     // it keeps its failure and tries the same head again once the limit has reset.
@@ -875,11 +965,13 @@ export class VerificationService {
     if (this.gates.get(g.agentId) !== g) return;
     this.gates.delete(g.agentId);
     g.token++;
-    g.reason = (retry && !g.retryAs ? `${reason} ${MAIN_RETRY_NOTE}` : reason).slice(0, 500);
-    this.publish(g, 'failed', { finishedAt: this.now, ...(retry ? { mainRetry: retry } : {}) });
+    this.clearRetry(g);
+    const note = retry && !g.retryAs ? MAIN_RETRY_NOTE : g.retryAs && (g.retryAs.cause === 'environment' || g.retryAs.cause === 'line') ? MAIN_MOVES_NOTE : '';
+    g.reason = (note ? `${reason} ${note}` : reason).slice(0, 500);
+    this.publish(g, 'failed', { finishedAt: this.now, ...(retry ? { mainRetry: retry } : {}), ...(line ? { line: line.v } : {}) });
     this.trackEnd(g, 'failed');
     this.o.log?.debug('verification gate handed over', { agent: g.agentId, why: logReason, round: g.round, mainRetry: retry?.cause });
-    this.o.notifyReady(g.agentId, { outcome: 'failed', message: toast ?? reason, ...this.again(g), ...(quiet ? { quiet } : {}) });
+    this.o.notifyReady(g.agentId, { outcome: 'failed', message: toast ?? reason, ...this.again(g), ...(quiet ? { quiet } : {}), ...(line ? { line: { agents: line.v.agents, raised: line.raised } } : {}) });
   }
 
   /**
@@ -905,6 +997,80 @@ export class VerificationService {
     return this.o.mergedMainOnly ? await this.o.mergedMainOnly(agentId, then, now).catch(() => false) : false;
   }
 
+  // ------------------------------------------------------------ overloaded machine
+
+  /**
+   * The checks failed because of the machine, not the code (`why`): run them again later, without a
+   * round and without a word to the builder. After the last retry, over to the user.
+   */
+  private retryLater(g: Gate, why: keyof typeof ENV_WHY): Promise<void> {
+    const delays = this.o.envRetryDelaysMs ?? ENV_RETRY_DELAYS_MS;
+    const tries = g.envRetries ?? 0;
+    if (tries >= delays.length) {
+      g.checks = 'failed';
+      g.retryAs = { cause: 'environment', checks: g.failedChecks ?? [], ...(g.mainSha ? { mainSha: g.mainSha } : {}) };
+      return this.fail(
+        g,
+        `The checks ${ENV_WHY[why]} ${tries + 1} times in a row, which looks like the machine, not the code. Nothing was sent to the agent: run the checks again when the machine is quieter, or review the work yourself.`,
+        'environment retries used up',
+      );
+    }
+    const delay = delays[tries]!;
+    g.envRetries = tries + 1;
+    g.phase = 'retrying';
+    g.checks = 'pending';
+    g.reason = `The checks ${ENV_WHY[why]}, which looks like the machine, not the code. oIDE runs them again in ${minutes(delay)}; nothing was sent to the agent.`;
+    this.publish(g, 'checking', { retry: { attempt: g.envRetries, at: this.now + delay } });
+    this.o.log?.debug('verification gate: checks failed because of the machine, retrying later', { agent: g.agentId, why, attempt: g.envRetries });
+    const token = g.token;
+    this.clearRetry(g);
+    g.retryTimer = setTimeout(() => {
+      g.retryTimer = undefined;
+      if (this.closed || this.gates.get(g.agentId) !== g || g.token !== token || g.phase !== 'retrying') return;
+      g.phase = 'turn-ended';
+      const a = this.o.agents.get(g.agentId);
+      if (a) this.maybeStart(a);
+    }, delay);
+    (g.retryTimer as { unref?: () => void }).unref?.();
+    return Promise.resolve();
+  }
+
+  private clearRetry(g: Gate): void {
+    if (g.retryTimer) clearTimeout(g.retryTimer);
+    delete g.retryTimer;
+  }
+
+  /** Record this gate's failing test files; the line alarm it joins, if another agent failed in them too. */
+  private noteLineFailure(g: Gate): LineAlarm | undefined {
+    const a = this.o.agents.get(g.agentId);
+    if (!a) return undefined;
+    let files: string[] = [];
+    try {
+      files = this.o.checks.failingFiles?.(g.agentId) ?? [];
+    } catch {}
+    return this.line.note(g.agentId, a.projectId, files, this.now);
+  }
+
+  /**
+   * Two or more agents failed in the same test files within the hour: hold this work for the one line
+   * alarm (no send-back, no round), and bring the count up to date on the others already held for it.
+   */
+  private holdForLine(g: Gate, alarm: LineAlarm): Promise<void> {
+    const n = alarm.agents.length;
+    const v = { id: alarm.id, agents: Math.min(1000, n), files: alarm.files.slice(0, 20).map((f) => f.slice(0, 300)) };
+    for (const other of alarm.agents) {
+      if (other === g.agentId) continue;
+      const ov = this.o.agents.get(other)?.verification;
+      if (ov?.state === 'failed' && ov.line?.id === alarm.id && ov.line.agents !== v.agents) this.o.agents.setVerification(other, { ...ov, line: { ...ov.line, agents: v.agents } });
+    }
+    const shown = alarm.files.slice(0, 3).join(', ');
+    const more = alarm.files.length > 3 ? ` and ${alarm.files.length - 3} more` : '';
+    const reason = `The line has a problem: same failures in ${n} agents (${shown}${more}). oIDE did not send them back to the agent; look at main or the machine first.`;
+    // The same failures in several agents point at main or the machine: it comes back when main moves.
+    g.retryAs = { cause: 'line', checks: g.failedChecks ?? [], ...(g.mainSha ? { mainSha: g.mainSha } : {}) };
+    return this.fail(g, reason.slice(0, 500), 'line alarm', `The line has a problem: same failures in ${n} agents.`, { line: { v, raised: alarm.raised } });
+  }
+
   /** A gate oIDE started on changed Verified work: no new submit, so no new "ready for review". */
   private again(g: Gate): { again?: true } {
     return g.auto === 'changed' ? { again: true } : {};
@@ -915,6 +1081,7 @@ export class VerificationService {
     if (this.gates.get(g.agentId) !== g) return;
     this.gates.delete(g.agentId);
     g.token++;
+    this.clearRetry(g);
     if (outcome) this.trackEnd(g, outcome);
     if (this.o.agents.get(g.agentId)?.verification && outcome) this.o.agents.setVerification(g.agentId, undefined);
   }

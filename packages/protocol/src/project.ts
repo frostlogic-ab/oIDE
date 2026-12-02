@@ -187,3 +187,56 @@ export const OpenFileRequest = z.object({
   external: z.boolean().default(false),
 });
 export type OpenFileRequest = z.infer<typeof OpenFileRequest>;
+
+/**
+ * Settings › Projects › Agent branches and worktrees: why a row cannot be deleted from there.
+ * `live-agent`: an agent on the Wall owns it. `open-pr`: the branch has an open or draft pull request.
+ * `pr-unknown`: the branch is pushed and oIDE could not ask GitHub whether it has a pull request.
+ * `checked-out`: the main checkout, or a worktree outside oIDE's folders, has the branch checked out.
+ * `locked`: `git worktree lock` was used on the folder.
+ */
+export const LeftoverBlock = z.enum(['live-agent', 'open-pr', 'pr-unknown', 'checked-out', 'locked']);
+export type LeftoverBlock = z.infer<typeof LeftoverBlock>;
+
+/** One `oide/*` branch and/or one worktree folder of a project (they are paired when a worktree has the branch checked out). */
+export const AgentLeftover = z.object({
+  /** Stable row id: `branch:<name>` or `path:<folder>`. */
+  key: z.string(),
+  /** `oide/<slug>`; absent for a folder with no branch (detached, or a stray folder git no longer knows). */
+  branch: z.string().optional(),
+  /** Branch tip; an unmerged delete must name it (`confirmSha`). */
+  sha: z.string().optional(),
+  /** Committer date of the branch tip (ms). */
+  lastCommitAt: z.number().optional(),
+  /** Worktree folder; absent for a branch with no worktree. */
+  path: z.string().optional(),
+  /** The folder is on disk (a registered worktree whose folder was deleted is not). */
+  folderExists: z.boolean().default(false),
+  /** `git worktree list` knows the folder. */
+  registered: z.boolean().default(false),
+  /** The agent that owns the branch or folder: on the Wall (`live`) or archived. */
+  agent: z.object({ id: Id, title: z.string(), state: z.enum(['live', 'archived']) }).optional(),
+  /** Reachable from the default branch (or its `origin/` copy), or its merged PR's head is the branch tip. Absent without a branch. */
+  merged: z.boolean().optional(),
+  mergedBy: z.enum(['git', 'pr']).optional(),
+  /** Commits a delete would lose (none of the bases has them). */
+  unmergedCount: z.number().int().nonnegative().default(0),
+  /** The newest of them (at most 10), for the confirmation. */
+  unmergedCommits: z.array(z.object({ sha: z.string(), subject: z.string() })).default([]),
+  /** Files with uncommitted changes in the folder; absent when it could not be read. */
+  uncommitted: z.number().int().nonnegative().optional(),
+  pr: z.object({ number: z.number().int(), state: z.string(), url: z.string().optional() }).optional(),
+  blocked: LeftoverBlock.optional(),
+});
+export type AgentLeftover = z.infer<typeof AgentLeftover>;
+
+export const AgentLeftovers = z.object({
+  /** The default branch "merged" is measured against. */
+  base: z.string(),
+  /** Whether pull requests could be checked: `checked`, no remote (`no-remote`), gh missing or signed out (`unavailable`), or gh failed (`failed`). */
+  prs: z.enum(['checked', 'no-remote', 'unavailable', 'failed']),
+  /** The folders oIDE keeps this project's worktrees in. */
+  roots: z.array(z.string()),
+  rows: z.array(AgentLeftover),
+});
+export type AgentLeftovers = z.infer<typeof AgentLeftovers>;

@@ -679,10 +679,13 @@ export const TELEMETRY_EVENTS = {
   checks_run: def({
     from: 'main',
     question:
-      "How often does oIDE run a project's own checks on an agent's work (on submit or by hand), how many checks do projects declare, how often do they pass, fail, time out or get cancelled, how many only passed on a rerun (flaky), and how many reruns ran only the failing test files instead of the whole check?",
+      "How often does oIDE run a project's own checks on an agent's work (on submit or by hand), how many checks do projects declare, how often do they pass, fail, time out or get cancelled, how often a failure looks like an overloaded machine rather than the code, how long runs wait for the machine, how many only passed on a rerun (flaky), and how many reruns ran only the failing test files instead of the whole check?",
     props: z.object({
       trigger: z.enum(['submit', 'manual']),
-      outcome: z.enum(['passed', 'failed', 'timed_out', 'cancelled']),
+      /** `environment`: it failed, but like the machine, not the code (timeouts, far slower than usual, load errors only). */
+      outcome: z.enum(['passed', 'failed', 'timed_out', 'cancelled', 'environment']),
+      /** How long it waited in the queue for a slot and for the machine to have room. */
+      waited_ms: Ms.optional(),
       checks: CountBucket,
       /** Checks that failed, then passed when the gate ran them once more (0 for manual runs). */
       flaky: CountBucket,
@@ -694,6 +697,18 @@ export const TELEMETRY_EVENTS = {
     from: 'main',
     question: "Do people open a pull request's CI checks from the tile's CI indicator?",
     props: z.object({}),
+  }),
+  leftovers_cleaned: def({
+    from: 'main',
+    question:
+      'Do people clean up leftover agent branches and worktree folders (Settings › Projects), with which action (one row, Delete merged branches, Remove orphan folders), how many at once, and do they confirm deleting unmerged commits?',
+    props: z.object({
+      action: z.enum(['row', 'merged', 'orphan-folders']),
+      branches: CountBucket,
+      folders: CountBucket,
+      failed: CountBucket,
+      unmerged: z.boolean(),
+    }),
   }),
   worktree_delete_failed: def({
     from: 'main',

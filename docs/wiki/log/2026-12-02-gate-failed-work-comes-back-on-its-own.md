@@ -28,3 +28,7 @@ Second review round: with Keep branches current on, the keep-current merge could
 failed branch while its retry waited on a plan limit, and the retry then never ran for that head. Keep
 branches current now leaves an agent whose failed state carries `mainRetry` to its retry, which merges and
 checks together (real-repo test with the setting on and a limited account).
+
+Merged with "Overloaded machine" (#166): work whose machine retries are used up (`environment`) or that is
+held for the line alarm (`line`, a new cause) now keeps `mainRetry` too, and comes back on its own when
+main moves.

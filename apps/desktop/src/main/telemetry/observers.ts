@@ -231,6 +231,18 @@ export class TelemetryObservers {
         this.sink.track('pr_opened', { existing: !!o.existing, ...(o.draft ? { draft: o.draft } : {}) });
         return;
       }
+      case 'git.leftoverRemove': {
+        const i = input as { items: Array<{ confirmSha?: string }>; action?: 'row' | 'merged' | 'orphan-folders' };
+        const o = output as { results: Array<{ ok: boolean; removedFolder: boolean; deletedBranch: boolean }> };
+        this.sink.track('leftovers_cleaned', {
+          action: i.action ?? 'row',
+          branches: countBucket(o.results.filter((r) => r.deletedBranch).length),
+          folders: countBucket(o.results.filter((r) => r.removedFolder).length),
+          failed: countBucket(o.results.filter((r) => !r.ok).length),
+          unmerged: i.items.some((x) => !!x.confirmSha),
+        });
+        return;
+      }
       case 'git.discard': {
         const i = input as { files?: string[] };
         const o = output as { reverted: number };

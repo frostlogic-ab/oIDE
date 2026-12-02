@@ -242,8 +242,8 @@ the keep-current round knew when main moved.
 
 - **Which failures.** A failed gate records `mainRetry { cause, checks, mainSha? }` only when the failure
   was not the branch's: `no-change` (its checks failed and every check-failure round was answered with no
-  change to the work; main merged in cleanly counts as no change), or `base-failing` / `environment` when a
-  later step learns that. A round that changed the work, review findings, or a send-back that never
+  change to the work; main merged in cleanly counts as no change), `environment` (the machine retries were
+  used up), `line` (held for the line alarm), or `base-failing` when a later step learns that. A round that changed the work, review findings, or a send-back that never
   reached the agent: the branch stays Gate failed.
 - **When.** The keep-current round (after each background fetch round and after a local Merge) looks at
   such idle agents **whether or not Keep branches current is on**: this is the gate's own recovery, and the

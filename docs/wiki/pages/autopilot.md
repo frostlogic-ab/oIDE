@@ -96,7 +96,7 @@ resumed by oIDE.
 ## Gate failed work comes back when main moves
 
 A card whose agent ended **Gate failed** only because of main (every check-failure round answered with
-no change, or later a `base-failing` / `environment` cause) does not wait for a click: when the head of
+no change, the machine retries used up, or held for the line alarm) does not wait for a click: when the head of
 the branch it lands on moves, oIDE merges it in when clean and runs the gate again with a fresh round
 budget, once per head ([verification](verification.md#gate-failed-work-comes-back-when-main-moves)). The
 card gets one oIDE comment, "Main moved (<sha7>): checking again", and a pass ends Verified, which landing
