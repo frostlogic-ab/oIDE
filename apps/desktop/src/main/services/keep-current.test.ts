@@ -16,7 +16,15 @@ import { REVIEW_KEPT_NOTE, VerificationService } from './verification.js';
 
 const dirs: string[] = [];
 afterEach(() => {
-  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  for (const d of dirs.splice(0)) {
+    try {
+      rmSync(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    } catch {
+      // Windows under load (wiki testing.md, "Load and flakes"): a git that just ran in the folder may
+      // hold it a moment after it exited (EPERM on the folder itself). A temp folder left behind fails
+      // nothing; the OS clears it.
+    }
+  }
 });
 
 const run = (cwd: string, ...a: string[]) => execFileSync('git', ['-c', 'core.autocrlf=false', ...a], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
@@ -122,6 +130,9 @@ function repo(opts: { keepCurrent?: boolean; trusted?: boolean; openPr?: 'never'
   };
 }
 
+// Genuinely slow (wiki testing.md, "Load and flakes"): each test builds an origin, a main checkout and
+// agent worktrees, and the PR test pushes and fetches to a local remote (git-receive-pack through MSYS
+// sh.exe on Windows); 3-8 s on an idle machine and 3-4 times that while other agents share it.
 describe('GitService keep branches current (ADR 0038)', { timeout: 60_000 }, () => {
   it('off by default: a branch behind main is not touched', async () => {
     const t = repo({ keepCurrent: false });
