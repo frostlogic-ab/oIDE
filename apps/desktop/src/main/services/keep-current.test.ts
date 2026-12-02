@@ -447,3 +447,199 @@ describe('GitService keep branches current (ADR 0038)', { timeout: 60_000 }, () 
     while (gitWork.size) await Promise.allSettled([...gitWork]);
   });
 });
+
+/** A gate that failed for reasons not of the branch's making (every round answered with no change). */
+const FAILED_NOT_OURS: AgentVerification = {
+  state: 'failed',
+  round: 3,
+  maxRounds: 3,
+  checks: 'failed',
+  reviewer: 'off',
+  reason: 'The checks still fail after 3 rounds of fixes.',
+  mainRetry: { cause: 'no-change', checks: ['test'] },
+  startedAt: 1,
+  finishedAt: 2,
+};
+
+describe('GitService: gate failed work comes back when main moves', { timeout: 60_000 }, () => {
+  /** A fake gate: wants every head it has not been told about, and records what it was asked. */
+  function fakeGate() {
+    const tried: string[] = [];
+    const started: string[] = [];
+    return {
+      tried,
+      started,
+      gate: {
+        wants: (_id: string, sha: string) => !tried.includes(sha) && !started.includes(sha),
+        start: (_id: string, sha: string) => (started.push(sha), true),
+        tried: (_id: string, sha: string) => void tried.push(sha),
+      },
+    };
+  }
+
+  /** The real verification gate over the repo, wired to GitService as core does; main is fixed (checks pass). */
+  function realGate(t: ReturnType<typeof repo>) {
+    const gitWork = new Set<Promise<unknown>>();
+    const tracked = <T,>(p: Promise<T>): Promise<T> => {
+      gitWork.add(p);
+      const done = () => void gitWork.delete(p);
+      p.then(done, done);
+      return p;
+    };
+    const checksRun = vi.fn(async (id: string) => {
+      t.update(id, { checksRun: { state: 'done', trigger: 'submit', startedAt: 3, finishedAt: 4, checks: [{ id: 'test', name: 'pnpm test', status: 'passed', exitCode: 0 }] } });
+    });
+    const comments: string[] = [];
+    const notifyReady = vi.fn();
+    let limited = false;
+    const verification = new VerificationService({
+      settings: { get: () => t.settings },
+      agents: {
+        get: (id) => t.agents.get(id),
+        spec: () => undefined,
+        list: () => [...t.agents.values()],
+        send: async () => {},
+        setVerification: (id, v) => t.update(id, { verification: v }),
+      },
+      projects: { get: () => t.project },
+      checks: { planned: async () => ({ run: true }), run: checksRun, idle: async () => {}, cancel: () => true, output: async () => ({ text: '' }) },
+      reviewer: { whyNot: () => undefined, start: async () => ({}), cancel: async () => {}, onEnded: () => () => {} },
+      sendFeedback: () => true,
+      fingerprint: async (id) => {
+        const w = t.agents.get(id)?.worktreePath;
+        return w ? tracked(worktreeFingerprint(w)) : undefined;
+      },
+      accountLimited: () => limited,
+      notifyReady,
+      onMainRetry: (_id, sha) => void comments.push(`Main moved (${sha.slice(0, 7)}): checking again`),
+    });
+    t.onSummary((a) => verification.noteSummary(a));
+    t.svc.onKeptCurrent = (id) => verification.noteWorkChanged(id);
+    t.svc.gateRetry = {
+      wants: (id, sha) => verification.wantsMainRetry(id, sha),
+      start: (id, sha) => verification.retryOnMainMoved(id, sha),
+      tried: (id, sha) => verification.noteMainTried(id, sha),
+    };
+    return {
+      verification,
+      checksRun,
+      comments,
+      notifyReady,
+      setLimited: (l: boolean) => void (limited = l),
+      close: async () => {
+        verification.dispose();
+        await t.svc.dispose();
+        while (gitWork.size) await Promise.allSettled([...gitWork]);
+      },
+    };
+  }
+
+  it('acceptance: a Gate failed agent whose failures were main\'s is merged up and Verified on its own, with Keep branches current off; once per head', async () => {
+    const t = repo({ keepCurrent: false });
+    const wt = t.agent('a1', 'a.txt', 'a\n', { verification: FAILED_NOT_OURS });
+    const before = run(wt, 'rev-parse', 'HEAD');
+    const g = realGate(t);
+
+    // Main moves (the flaky-tests fix lands): the round merges it in and the gate runs again, no click.
+    const mainSha = t.landOnMain('fix.txt', 'fixed\n');
+    await t.svc.keepCurrent();
+    expect(t.parents(wt)).toEqual([before, mainSha]);
+    await vi.waitFor(() => expect(t.agents.get('a1')?.verification?.state).toBe('verified'), { timeout: 10_000, interval: 20 });
+    expect(g.checksRun).toHaveBeenCalledTimes(1);
+    expect(g.comments).toEqual([`Main moved (${mainSha.slice(0, 7)}): checking again`]);
+    expect(g.notifyReady).toHaveBeenCalledWith('a1', { outcome: 'verified' });
+
+    // The same head again: nothing more.
+    await t.svc.keepCurrent();
+    expect(g.checksRun).toHaveBeenCalledTimes(1);
+    expect(g.comments).toHaveLength(1);
+    await g.close();
+  });
+
+  it('acceptance with Keep branches current on and a plan limit as main moves: nothing is merged meanwhile, and once the limit resets the head is merged, checked and Verified', async () => {
+    const t = repo({ keepCurrent: true });
+    const wt = t.agent('a1', 'a.txt', 'a\n', { verification: FAILED_NOT_OURS });
+    const before = run(wt, 'rev-parse', 'HEAD');
+    const g = realGate(t);
+    g.setLimited(true);
+
+    const mainSha = t.landOnMain('fix.txt', 'fixed\n');
+    await t.svc.keepCurrent();
+    // The retry waits, and Keep branches current leaves the branch to it: the head stays untried.
+    expect(run(wt, 'rev-parse', 'HEAD')).toBe(before);
+    expect(g.checksRun).not.toHaveBeenCalled();
+    expect(t.agents.get('a1')?.verification?.state).toBe('failed');
+
+    g.setLimited(false);
+    await t.svc.keepCurrent();
+    expect(t.parents(wt)).toEqual([before, mainSha]);
+    await vi.waitFor(() => expect(t.agents.get('a1')?.verification?.state).toBe('verified'), { timeout: 10_000, interval: 20 });
+    expect(g.checksRun).toHaveBeenCalledTimes(1);
+    expect(g.comments).toEqual([`Main moved (${mainSha.slice(0, 7)}): checking again`]);
+    await g.close();
+  });
+
+  it('a Gate failed agent whose own tests failed is not touched', async () => {
+    const t = repo({ keepCurrent: false });
+    const { mainRetry: _m, ...own } = FAILED_NOT_OURS;
+    const wt = t.agent('a1', 'a.txt', 'a\n', { verification: own });
+    const head = run(wt, 'rev-parse', 'HEAD');
+    const f = fakeGate();
+    t.svc.gateRetry = f.gate;
+    t.landOnMain('m.txt', 'm\n');
+    expect(await t.svc.retryGateFailed('a1')).toBe('skipped');
+    await t.svc.keepCurrent();
+    expect(run(wt, 'rev-parse', 'HEAD')).toBe(head);
+    expect(f.started).toEqual([]);
+    await t.svc.dispose();
+  });
+
+  it('main that has not moved past the failed work brings nothing back', async () => {
+    const t = repo({ keepCurrent: false });
+    t.agent('a1', 'a.txt', 'a\n', { verification: FAILED_NOT_OURS });
+    const f = fakeGate();
+    t.svc.gateRetry = f.gate;
+    expect(await t.svc.retryGateFailed('a1')).toBe('skipped');
+    expect(f.started).toEqual([]);
+    await t.svc.dispose();
+  });
+
+  it('a retry a plan limit or a restart stopped tries again on the head the branch already has, with no new merge', async () => {
+    const t = repo({ keepCurrent: false });
+    const wt = t.agent('a1', 'a.txt', 'a\n', { verification: { ...FAILED_NOT_OURS, mainRetry: { cause: 'no-change', checks: ['test'], again: true } } });
+    const head = run(wt, 'rev-parse', 'HEAD');
+    const f = fakeGate();
+    t.svc.gateRetry = f.gate;
+    expect(await t.svc.retryGateFailed('a1')).toBe('started');
+    expect(f.started).toEqual([run(t.main, 'rev-parse', 'HEAD')]);
+    expect(run(wt, 'rev-parse', 'HEAD')).toBe(head);
+    await t.svc.dispose();
+  });
+
+  it('a conflict merges nothing: "Conflicts with main" for Ask to resolve, that head is not tried again; under Autopilot the gate takes it as a round', async () => {
+    const t = repo({ keepCurrent: false });
+    const onConflict = vi.fn(async () => true);
+    t.svc.onBaseConflict = onConflict;
+    const wt = t.agent('a1', 'shared.txt', 'agent line\nline 2\n', { verification: FAILED_NOT_OURS });
+    const head = run(wt, 'rev-parse', 'HEAD');
+    const f = fakeGate();
+    t.svc.gateRetry = f.gate;
+    const mainSha = t.landOnMain('shared.txt', 'main line\nline 2\n');
+    expect(await t.svc.retryGateFailed('a1')).toBe('conflicts');
+    expect(run(wt, 'rev-parse', 'HEAD')).toBe(head);
+    expect(t.agents.get('a1')?.baseConflict).toMatchObject({ target: 'main', targetSha: mainSha, files: ['shared.txt'] });
+    expect(f.tried).toEqual([mainSha]);
+    expect(f.started).toEqual([]);
+    // Not under Autopilot: a person asks the agent (Review › Ask to resolve).
+    expect(onConflict).not.toHaveBeenCalled();
+    expect(await t.svc.retryGateFailed('a1')).toBe('skipped');
+
+    // Under Autopilot, a new conflicting head goes to the gate as a round.
+    t.update('a1', { autopilot: { boardId: 'b1', cardId: 'c1' } });
+    const next = t.landOnMain('shared.txt', 'main line 2\nline 2\n');
+    expect(await t.svc.retryGateFailed('a1')).toBe('conflicts');
+    expect(onConflict).toHaveBeenCalledWith('a1');
+    expect(f.tried).toEqual([mainSha, next]);
+    await t.svc.dispose();
+  });
+});

@@ -1415,6 +1415,24 @@ describe('GitService auto-merge through the forge (ADR 0038)', () => {
     await t.svc.dispose();
   });
 
+  it('never asks to merge work Verified with its checks skipped while the project declares checks, and turns off a request it made', async () => {
+    const declared = { current: true };
+    const t = merger({ agent: { verification: { ...VERIFIED(), checks: 'skipped', reviewer: 'pass' } } });
+    const uncheckedDeclared = vi.fn(async () => declared.current);
+    t.svc.landing = { ...t.svc.landing!, uncheckedDeclared };
+    expect(await t.look()).toBe('skipped');
+    expect(t.gh.prMerge).not.toHaveBeenCalled();
+    expect(uncheckedDeclared).toHaveBeenCalledWith('a1');
+    // A project that declares no checks: "checks skipped" is right there, and it may merge.
+    declared.current = false;
+    expect(await t.look()).toBe('requested');
+    // The project declares checks after all (or oIDE cannot tell): oIDE's request is turned off.
+    t.svc.landing = { ...t.svc.landing!, uncheckedDeclared: async () => Promise.reject(new Error('git failed')) };
+    expect(await t.look({ autoMerge: { on: true, method: 'squash' } })).toBe('turned_off');
+    expect(t.gh.prAutoMergeOff).toHaveBeenCalledWith(t.wt, 12);
+    await t.svc.dispose();
+  });
+
   it('a CI fix on its way through the gate turns it off too, even with the switch since turned off', async () => {
     const t = merger();
     expect(await t.look()).toBe('requested');

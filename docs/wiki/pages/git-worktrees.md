@@ -255,14 +255,26 @@ that merged in:
   "Conflicts with main" on the tile and a note with **Ask to resolve** in Review
   (`git.askToResolve { source: 'keep-current' }`). With the gate on, `onBaseConflict` →
   `VerificationService.conflictRound` sends it as a gated round instead. Once per target commit.
-- **Both sides only added lines.** Before the conflict path, with Settings › Projects › Resolve conflicts
+- **Both sides only added lines.** In `mergeLandsOn` (so for keep-current and the gate-failed retry
+  below), before the conflict path, with Settings › Projects › Resolve conflicts
   where both sides only added lines on (`agents.landing.keepBoth[projectId] !== false`, the default), the
   merge is tried with `mergeKeepingBothSides` (below). Resolved: committed, `baseConflict` cleared,
   `AgentSummary.keptBoth` set (`Supervisor.setKeptBoth`), `onKeptCurrent` → re-verify on its own (checks
   in full, and a [resolution review](verification.md) of the kept hunks when the last verdict passed; a
   failing check is a normal round). Otherwise the conflict path as above.
+- **Gate failed work comes back** ([verification](verification.md#gate-failed-work-comes-back-when-main-moves)).
+  The same round runs `retryGateFailed` for each agent first, whatever the setting: a waiting agent whose
+  gate failed for reasons that were not its branch's (`AgentVerification.mainRetry`), on a head of the
+  target it does not yet contain and the gate has not tried (`gateRetry.wants`), gets that head merged in by
+  the same code (`mergeLandsOn`: merge-tree, then `git merge --no-ff` in the push queue) and the gate runs
+  again (`gateRetry.start`). A conflict sets `baseConflict` for Ask to resolve and notes the head as tried;
+  under Autopilot (or with the setting on) `onBaseConflict` makes it a gated round. A branch that already
+  contains the head is left alone. `keepBranchCurrent` skips an agent whose failed state carries
+  `mainRetry`: only its retry merges it up, together with the check run, so a merge made while the retry
+  waits on a plan limit cannot put the head in the branch unchecked.
 - Tests: `apps/desktop/src/main/services/keep-current.test.ts` (real repos, including two Verified
-  agents where one is merged and the other is kept current and re-verified with no click).
+  agents where one is merged and the other is kept current and re-verified with no click, and a Gate
+  failed agent merged up and Verified with the setting off, once per head).
 
 ### Keep both sides of add/add conflicts (`keep-both.ts`)
 
@@ -279,7 +291,7 @@ committed (`git commit -m`, hooks run as for any commit). Anything else, or any 
 hunks for Review), `clean` (git merged it without a conflict after all) or `needs_agent` (`reason`:
 `changed`, `not_text`, `unsupported`, `too_many`, `git_failed`).
 
-Used by keep-current (above) and local landing's `mergeMainIntoBranch` (after `mergeRefInto` found
+Used by keep-current and the gate-failed retry (`mergeLandsOn`, above) and local landing's `mergeMainIntoBranch` (after `mergeRefInto` found
 conflicts). Conflicted files of every merge oIDE makes (also a local Merge's) are noted locally for
 Usage › Flow's conflict hotspots (`apps/desktop/src/main/services/conflict-hotspots.ts`, kv
 `merge.conflictFiles`, 30 days, never sent). Tests: `packages/git/test/keep-both.test.ts`,
