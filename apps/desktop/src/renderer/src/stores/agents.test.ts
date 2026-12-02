@@ -35,6 +35,9 @@ describe('agent selectors (design fixtures)', () => {
       }
       const failed = { ...webhook, verification: gate('failed') };
       expect([isGateFailed(failed), isRunning(failed), isReview(failed), isNeedsYou(failed)]).toEqual([true, false, false, true]);
+      // Declared checks that did not run: over to you like a failed gate, never under Review.
+      const missing = { ...webhook, verification: gate('checks-missing') };
+      expect([isGateFailed(missing), isRunning(missing), isReview(missing), isNeedsYou(missing)]).toEqual([true, false, false, true]);
       const verified = { ...webhook, verification: gate('verified') };
       expect([isRunning(verified), isReview(verified), isNeedsYou(verified)]).toEqual([false, true, false]);
       // A stale gate state never makes a working agent "need you" or count twice.

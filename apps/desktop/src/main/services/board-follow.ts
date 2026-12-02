@@ -131,14 +131,15 @@ export function reviewComment(summary: string | undefined, gate?: string): strin
 }
 
 /** The gate states that end it: the work is over to a person. */
-const GATE_ENDED: ReadonlySet<AgentVerification['state']> = new Set(['verified', 'failed', 'needs-person']);
+const GATE_ENDED: ReadonlySet<AgentVerification['state']> = new Set(['verified', 'failed', 'needs-person', 'checks-missing']);
 /** Characters of the gate's reason, and of the paths that need a person, a comment names. */
 const GATE_DETAIL_MAX = 300;
 const rounds = (n: number) => `${n} ${n === 1 ? 'round' : 'rounds'}`;
 
 /**
  * The first line of a review comment once the verification gate ended: "Verified · checks 4/4 ·
- * reviewer pass", "Gate failed after 3 rounds: <reason>", "Needs a person: touches <paths>". oIDE's
+ * reviewer pass", "Gate failed after 3 rounds: <reason>", "Needs a person: touches <paths>", "Checks did
+ * not run: <reason>" (declared checks that did not run, never "Verified · checks skipped"). oIDE's
  * own words (the gate's reason is written by oIDE), apart from the paths that matched.
  */
 export function gateLine(s: Pick<AgentSummary, 'verification' | 'checksRun' | 'needsPerson'>): string | undefined {
@@ -148,6 +149,7 @@ export function gateLine(s: Pick<AgentSummary, 'verification' | 'checksRun' | 'n
     const reason = cut(v.reason ?? 'over to you.', GATE_DETAIL_MAX);
     return v.round > 0 ? `Gate failed after ${rounds(v.round)}: ${reason}` : `Gate failed: ${reason}`;
   }
+  if (v.state === 'checks-missing') return `Checks did not run: ${cut(v.reason ?? 'the project declares checks, but none ran on this work.', GATE_DETAIL_MAX)}`;
   if (v.state === 'needs-person') {
     const np = s.needsPerson;
     if (!np?.count) return 'Needs a person: it touches paths that always need one.';

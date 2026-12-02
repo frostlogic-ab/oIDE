@@ -800,9 +800,12 @@ export type VerificationReviewerStep = z.infer<typeof VerificationReviewerStep>;
  * - `failed`: the bound was reached, or a step could not give an answer (`reason`); over to the user.
  * - `needs-person`: every step that ran passed, but the work touches paths that always need a person
  *   (`needsPerson`, ADR 0035): it is never Verified; a person reads it.
+ * - `checks-missing`: the project declares checks (on main) but none ran on this work (`missing` says
+ *   why): never Verified, whatever the reviewer said. Over to a person; a change to the worktree (main
+ *   merged in, by hand or by Keep waiting branches current) runs the gate again on its own.
  */
 export const AgentVerification = z.object({
-  state: z.enum(['checking', 'reviewing', 'fixing', 'verified', 'failed', 'needs-person']),
+  state: z.enum(['checking', 'reviewing', 'fixing', 'verified', 'failed', 'needs-person', 'checks-missing']),
   /** Send-backs in a row so far (0 on the first pass). */
   round: z.number().int().nonnegative().max(100),
   /** The bound in force when the gate started (Settings › Agents › Verify work before review). */
@@ -813,7 +816,13 @@ export const AgentVerification = z.object({
   fixing: z.enum(['checks', 'review', 'conflicts']).optional(),
   /** Why a step was skipped, or why the gate failed (written by oIDE, no repository text). */
   reason: z.string().max(500).optional(),
-  /** `verified` only: the worktree fingerprint it was reached on (`worktreeFingerprint`). */
+  /**
+   * `checks-missing` only: why the declared checks did not run. `not-accepted`: the list changed and
+   * nobody accepted it on this machine; `off`: checks are off in Settings › Agents; `not-run`: they could
+   * not start (merging main usually fixes it).
+   */
+  missing: z.enum(['not-accepted', 'off', 'not-run']).optional(),
+  /** `verified` and `checks-missing`: the worktree fingerprint it was reached on (`worktreeFingerprint`). */
   fingerprint: z.string().max(100).optional(),
   startedAt: z.number(),
   finishedAt: z.number().optional(),

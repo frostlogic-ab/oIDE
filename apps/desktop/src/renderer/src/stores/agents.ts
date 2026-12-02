@@ -193,9 +193,13 @@ export function isVerifying(a: Pick<AgentSummary, 'status' | 'verification'>): b
   return (s === 'checking' || s === 'reviewing') && settled(a);
 }
 
-/** The verification gate handed the work over (bound reached, or a step gave no answer): it needs you. */
+/**
+ * The verification gate handed the work over (bound reached, a step gave no answer, or the project's
+ * declared checks did not run): it needs you.
+ */
 export function isGateFailed(a: Pick<AgentSummary, 'status' | 'verification'>): boolean {
-  return a.verification?.state === 'failed' && settled(a);
+  const s = a.verification?.state;
+  return (s === 'failed' || s === 'checks-missing') && settled(a);
 }
 
 /**

@@ -40,7 +40,7 @@ import { HumanPathsService } from './human-paths.js';
 import { ProjectsService } from './projects.js';
 import { ReviewerService, reviewerCliProblem } from './reviewer.js';
 import { sendReviewFeedback } from './review-feedback.js';
-import { VerificationService } from './verification.js';
+import { RECHECKED_STATES, VerificationService } from './verification.js';
 import { CardBudgetService } from './card-budget.js';
 import type { TerminalService } from './terminals.js';
 import type { UpdaterService } from './updater.js';
@@ -1065,9 +1065,11 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       planned: async (id) => {
         const a = agents.supervisor.get(id);
         if (!a) return { run: false, reason: 'The agent is gone.' };
+        // The list from main (the main checkout, else the default branch's commit), never the agent's copy.
         const list = await checks.forProject(a.projectId);
-        if (!list.checks.length) return { run: false, reason: 'This project declares no checks (.oide/checks.json).' };
-        if (!list.accepted) return { run: false, reason: "This project's checks changed and are not accepted yet." };
+        if (!list.declared) return { run: false, reason: 'This project declares no checks (.oide/checks.json).' };
+        if (!list.checks.length) return { run: false, reason: `its checks.json could not be read: ${list.errors[0] ?? 'unknown error'}`.slice(0, 300), missing: 'not-run' };
+        if (!list.accepted) return { run: false, reason: "the project's checks changed and nobody accepted them on this machine yet", missing: 'not-accepted' };
         return { run: true };
       },
       run: (id, trigger, opts) => checks.run(id, trigger, opts),
@@ -1161,9 +1163,10 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   agents.budget = budget;
   agents.supervisor.on('archived', (s) => budget.forget(s.id));
   agents.supervisor.on('removed', (id) => budget.forget(id));
-  // Re-verify on its own: a change in a Verified agent's worktree is looked at once it is quiet.
+  // Re-verify on its own: a change in a Verified agent's worktree (or one whose declared checks did not
+  // run) is looked at once it is quiet.
   git.onCheckoutChange((path) => {
-    for (const a of agents.supervisor.list()) if (a.verification?.state === 'verified' && a.worktreePath && (samePath(a.worktreePath, path) || isInside(path, a.worktreePath))) verification.noteWorkChanged(a.id);
+    for (const a of agents.supervisor.list()) if (a.verification && RECHECKED_STATES.has(a.verification.state) && a.worktreePath && (samePath(a.worktreePath, path) || isInside(path, a.worktreePath))) verification.noteWorkChanged(a.id);
   });
   git.prGate = (id) => verification.prPush(id);
   // Keep branches current (ADR 0038): with the gate on, conflicts with main are a gated round; a clean
