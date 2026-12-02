@@ -1,7 +1,8 @@
 # Changelog
 
 All notable changes to oIDE are recorded here. The project uses
-[Semantic Versioning](https://semver.org/spec/v2.0.0.html); pre-1.0 minor versions may break things.
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html); from 1.0.0 on, breaking changes bump the major version
+(0.x minor versions could break things).
 The detailed build history lives in [docs/wiki/log.md](docs/wiki/log.md).
 
 New entries are written by [release-please](https://github.com/googleapis/release-please) from the
