@@ -632,10 +632,11 @@ export const TELEMETRY_EVENTS = {
   pr_autofix: def({
     from: 'main',
     question:
-      "When an agent's pull request conflicts with its base or fails CI, how often does oIDE hand it back to the agent on its own, does the fix get pushed, and how often does oIDE give up after repeated tries?",
+      "When an agent's pull request conflicts with its base or fails CI, how often does oIDE hand it back to the agent on its own, does the fix get pushed, how often does oIDE give up after repeated tries, and how often did CI fail only on jobs that never ran (no runner, cancelled by another job's failure)?",
     props: z.object({
       kind: z.enum(['conflicts', 'ci']),
-      outcome: z.enum(['sent', 'pushed', 'push_failed', 'gave_up']),
+      /** `not_run` (kind `ci`): every failed check produced no result about the code; no agent turn, one PR comment. */
+      outcome: z.enum(['sent', 'pushed', 'push_failed', 'gave_up', 'not_run']),
       attempt: CountBucket,
       /** On `pushed`: the fix was Verified first (false: a conflict fix pushed before its reviewer, or no gate). */
       verified: z.boolean().optional(),
@@ -1047,6 +1048,12 @@ export const TELEMETRY_EVENTS = {
     from: 'main',
     question: 'Do people turn a goal into cards with Plan with an agent (kanban boards), and how many files or docs do they give it as context?',
     props: z.object({ context: CountBucket }),
+  }),
+  card_proposed: def({
+    from: 'main',
+    question:
+      'Do agents file the problems they find on the way as Proposed cards (propose_card) instead of fixing them in the wrong branch: who files them (the builder of a card or the reviewer of its work), and how often is the problem already on the board (a comment on a proposed card with a close title, or nothing because one is already approved or in work)?',
+    props: z.object({ by: z.enum(['builder', 'reviewer']), outcome: z.enum(['card', 'comment', 'existing']) }),
   }),
   board_plan_refused: def({
     from: 'main',

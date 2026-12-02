@@ -4,7 +4,7 @@ import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { AGY_DEFAULT_MODEL, CODEX_DEFAULT_MODEL, type AgentDriver, type detectAntigravity, type detectCodex } from '@oide/agent-core';
 import { Git, WorktreeManager, commit as gitCommit, isInside, onlyBaseMergedIn, resolvedBaseMerge, resolveTool, samePath, setRepoTrustResolver, status as gitStatus, worktreeFingerprint, type GhCli } from '@oide/git';
 import { OideMcpServer, type ArtifactsBackend as McpArtifactsBackend } from '@oide/mcp-server';
-import { forgeAutoMergeOn, landingModeOf, migrateLandingModes, BOARD_OIDE_AUTHOR, BOARD_OIDE_AUTHOR_NAME, BoardPlanError, boardOpsArea, checkPlanningOps, type BoardPlanRefusal, countBucket, DEFAULT_ACCOUNT, reachCommands, parseBoard, PERMISSION_MODE_LABELS, providerOf, resolveModel, serializeBoard, type AgentArtifactFileInput, type ArtifactMeta, type BoardOp, type AgentProvider, type ModelStrategy, type PermissionMode } from '@oide/protocol';
+import { forgeAutoMergeOn, landingModeOf, migrateLandingModes, BOARD_OIDE_AUTHOR, BOARD_OIDE_AUTHOR_NAME, BoardPlanError, boardOpsArea, checkPlanningOps, planProposal, type ProposalPlan, type ProposedBy, type BoardPlanRefusal, countBucket, DEFAULT_ACCOUNT, reachCommands, parseBoard, PERMISSION_MODE_LABELS, providerOf, resolveModel, serializeBoard, type AgentArtifactFileInput, type ArtifactMeta, type BoardOp, type AgentProvider, type ModelStrategy, type PermissionMode } from '@oide/protocol';
 import { ArtifactStore, SqliteSecretStore, openStore, readOideFile, type Store } from '@oide/store';
 import type { MainContext } from '../context.js';
 import { CleanupQueue, CleanupScheduler, folderName } from '../reliability/cleanup-queue.js';
@@ -189,6 +189,13 @@ export interface McpArtifactsExtras {
   boardPlanOf?: (agentId: string) => boolean;
   /** A planning agent's batch was refused (telemetry: which rule only). */
   onBoardPlanRefused?: (reason: BoardPlanRefusal) => void;
+  /**
+   * The card an agent's `propose_card` hangs off (kanban-boards.md › Found on the way): the card it was
+   * started for. Undefined: the tool is not offered.
+   */
+  proposalCardOf?: (agentId: string) => { boardId: string; cardId: string; by: ProposedBy } | undefined;
+  /** An agent filed a problem found on the way (telemetry: who, and card or comment). */
+  onCardProposed?: (by: ProposedBy, outcome: 'card' | 'comment' | 'existing') => void;
 }
 
 export function mcpArtifacts(store: ArtifactStore, trusted: (projectId: string) => boolean, extras: McpArtifactsExtras = {}): McpArtifactsBackend {
@@ -334,6 +341,42 @@ export function mcpArtifacts(store: ArtifactStore, trusted: (projectId: string) 
       extras.onBoardChange?.(ops);
       return out;
     },
+    proposalCardOf: (ctx) => {
+      const link = extras.proposalCardOf?.(ctx.agentId);
+      if (!link) return undefined;
+      try {
+        requireVisible(ctx, link.boardId);
+      } catch {
+        return undefined;
+      }
+      return link;
+    },
+    proposeCard: async (ctx, input) => {
+      const link = extras.proposalCardOf?.(ctx.agentId);
+      if (!link) throw new Error('propose_card is only for an agent oIDE started for a kanban card.');
+      const meta = requireVisible(ctx, link.boardId);
+      const name = extras.agentTitle?.(ctx.agentId);
+      // Decided under the board's lock: a card someone added a moment before is seen as a duplicate.
+      // Only the text is the agent's; the board, source card and column are main's (never the queue).
+      let plan: ProposalPlan | undefined;
+      const out = await store.updateBoardFrom(
+        link.boardId,
+        (board) => {
+          plan = planProposal(board, link.cardId, input);
+          return plan.ops;
+        },
+        { author: `agent:${ctx.agentId}`, ...(name ? { authorName: name } : {}) },
+      );
+      if (!plan) throw new Error('Nothing to change.');
+      extras.onCardProposed?.(link.by, plan.kind);
+      // Already tracked in the queue or in work: nothing was written (updateBoardFrom skips an empty batch).
+      if (plan.kind === 'existing') return { outcome: 'existing', boardId: meta.id, cardId: plan.cardId, title: plan.title, column: plan.column };
+      if (!out) throw new Error('Nothing to change.');
+      if (plan.kind === 'comment') return { outcome: 'comment', boardId: meta.id, cardId: plan.cardId, title: plan.title };
+      const cardId = out.results[0]?.cardId ?? '';
+      const columnId = plan.column;
+      return { outcome: 'card', boardId: meta.id, cardId, title: input.title, column: out.board.columns.find((c) => c.id === columnId)?.name ?? columnId };
+    },
     create: async (ctx, input) => {
       const own = extras.artifactOf?.(ctx.agentId);
       if (own !== undefined) throw new Error(`You are the artifact agent of ${own}: you change only that artifact and cannot create others. Add files to it with artifacts_write instead.`);
@@ -403,6 +446,14 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     onBoardChange: (ops) => ctx.telemetry?.service.track('board_changed', { by: 'agent', area: boardOpsArea(ops), ops: countBucket(ops.length) }),
     boardPlanOf: (agentId) => late.agents?.supervisor.spec(agentId)?.boardPlan === true,
     onBoardPlanRefused: (reason) => ctx.telemetry?.service.track('board_plan_refused', { reason }),
+    // The card the agent was started for (the board-follow index), newest link first. Reviewers stay
+    // read-only (ADR 0034): they are never linked to a card, and the MCP server never lists the tool for them.
+    proposalCardOf: (agentId) => {
+      if (late.agents?.supervisor.spec(agentId)?.reviewOf !== undefined) return undefined;
+      const card = late.boardFollow?.cardsOf(agentId).at(-1);
+      return card ? { ...card, by: 'builder' } : undefined;
+    },
+    onCardProposed: (by, outcome) => ctx.telemetry?.service.track('card_proposed', { by, outcome }),
   });
   // Screenshots of the agent's running app (ADR 0041). No renderer in web mode: capture_page is not offered there.
   const capture = new PageCaptureService({

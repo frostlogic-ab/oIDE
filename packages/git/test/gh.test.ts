@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { GhCli, ISSUE_LIST_MAX, MAX_FAILING, MERGE_METHODS, parseAutoMerge, parseBranchRulesets, parseIssueList, parsePrView, parseProtection, parseRepoUrl, summarizeChecks } from '../src/gh.js';
+import { GhCli, ISSUE_LIST_MAX, MAX_FAILING, MERGE_METHODS, actionsJobIds, parseAutoMerge, parseBranchRulesets, parseIssueList, parsePrView, parseProtection, parseRepoUrl, parseRunJobs, sortCiFailures, summarizeChecks, type RunJob } from '../src/gh.js';
 
 /** CI checks on a PR (`statusCheckRollup` from `gh pr view --json`), counted for the tile's CI indicator. */
 
@@ -330,5 +330,74 @@ describe('workflow runs on a branch (main stays green)', () => {
     expect(await cli.runFailedJobs('/repo', 7)).toEqual({ jobs: [{ name: 'test (ubuntu)', url: 'https://github.com/o/r/actions/runs/1/job/9' }, { name: 'build' }] });
     expect(calls.at(-1)).toEqual(['run', 'view', '7', '--json', 'jobs']);
     expect(await cli.runFailedJobs('/repo', -1)).toEqual({ error: 'not a run id' });
+  });
+});
+
+describe('sorting failed PR checks: jobs that never ran do not wake the builder', () => {
+  const job = (id: number, name: string, conclusion: string, steps = 3) => ({ databaseId: id, name, conclusion, url: `https://github.com/o/r/actions/runs/5/job/${id}`, steps: Array.from({ length: steps }, (_, i) => ({ name: `s${i}` })) });
+  const check = (id: number, name: string) => ({ name, url: `https://github.com/o/r/actions/runs/5/job/${id}` });
+
+  it('parseRunJobs reads every job with its id, conclusion and step count', () => {
+    const json = JSON.stringify({ jobs: [job(1, 'a', 'FAILURE', 0), { name: 'b\nx', conclusion: 'success', url: 'https://github.com/o/r/actions/runs/5/job/2' }, 'junk'] });
+    expect(parseRunJobs(json)).toEqual([
+      { id: 1, name: 'a', conclusion: 'failure', steps: 0 },
+      { id: 2, name: 'b x', conclusion: 'success', steps: 0 },
+    ]);
+    expect(parseRunJobs('{')).toBeUndefined();
+    expect(parseRunJobs('{}')).toBeUndefined();
+  });
+
+  it('actionsJobIds reads the run and job of a GitHub Actions job page only', () => {
+    expect(actionsJobIds('https://github.com/o/r/actions/runs/12/job/34')).toEqual({ run: 12, job: 34 });
+    expect(actionsJobIds('https://github.com/o/r/actions/runs/12/job/34?pr=7')).toEqual({ run: 12, job: 34 });
+    expect(actionsJobIds('https://github.com/o/r/actions/runs/12')).toBeUndefined();
+    expect(actionsJobIds('https://ci.example.com/build/34')).toBeUndefined();
+    expect(actionsJobIds(undefined)).toBeUndefined();
+  });
+
+  it('a job no runner acquired (no steps) is infrastructure; a job that ran and failed is code', () => {
+    const runs = new Map([[5, parseRunJobs(JSON.stringify({ jobs: [job(1, 'Unit tests (macos-latest)', 'failure', 0), job(2, 'Unit tests (ubuntu-latest)', 'success')] }))]]);
+    expect(sortCiFailures({ failed: 1, failing: [check(1, 'CI / Unit tests (macos-latest)')] }, runs)).toEqual([{ name: 'CI / Unit tests (macos-latest)', reason: 'no-runner' }]);
+    const ran = new Map([[5, parseRunJobs(JSON.stringify({ jobs: [job(1, 'test', 'failure', 4)] }))]]);
+    expect(sortCiFailures({ failed: 1, failing: [check(1, 'CI / test')] }, ran)).toEqual([]);
+  });
+
+  it('a job cancelled because another failed is a knock-on; a job cancelled on its own (a timeout, a person) stays code', () => {
+    const runs = new Map([[5, parseRunJobs(JSON.stringify({ jobs: [job(1, 'win', 'failure'), job(2, 'mac', 'cancelled', 2)] }))]]);
+    expect(sortCiFailures({ failed: 2, failing: [check(1, 'win'), check(2, 'mac')] }, runs)).toEqual([{ name: 'mac', reason: 'knock-on' }]);
+    // The other failure may only be counted (beyond MAX_FAILING) or be a commit status.
+    expect(sortCiFailures({ failed: 2, failing: [check(2, 'mac')] }, runs)).toEqual([{ name: 'mac', reason: 'knock-on' }]);
+    expect(sortCiFailures({ failed: 1, failing: [check(2, 'mac')] }, runs)).toEqual([]);
+    // No runner on macOS, Linux cancelled by fail-fast: nothing about the code at all.
+    const infra = new Map([[5, parseRunJobs(JSON.stringify({ jobs: [job(1, 'mac', 'failure', 0), job(2, 'linux', 'cancelled', 1)] }))]]);
+    expect(sortCiFailures({ failed: 2, failing: [check(1, 'mac'), check(2, 'linux')] }, infra)).toEqual([
+      { name: 'mac', reason: 'no-runner' },
+      { name: 'linux', reason: 'knock-on' },
+    ]);
+  });
+
+  it('commit statuses, other CI and runs gh could not read stay code failures', () => {
+    const runs = new Map<number, RunJob[] | undefined>([[5, undefined]]);
+    expect(sortCiFailures({ failed: 3, failing: [check(1, 'mac'), { name: 'ci/jenkins', url: 'https://ci.example.com/1' }, { name: 'status' }] }, runs)).toEqual([]);
+  });
+
+  it('ciNotRun reads each run behind the failed checks once, and prComment posts through gh', async () => {
+    const calls: string[][] = [];
+    const cli = new GhCli({
+      run: async (args) => {
+        calls.push(args);
+        if (args[0] === '--version' || args[0] === 'auth') return { stdout: '', stderr: '', code: 0 };
+        if (args[0] === 'run') return { stdout: JSON.stringify({ jobs: [job(1, 'mac', 'failure', 0), job(2, 'linux', 'cancelled', 1)] }), stderr: '', code: 0 };
+        return { stdout: '', stderr: '', code: 0 };
+      },
+    });
+    expect(await cli.ciNotRun('/repo', { failed: 2, failing: [check(1, 'mac'), check(2, 'linux')] })).toEqual([
+      { name: 'mac', reason: 'no-runner' },
+      { name: 'linux', reason: 'knock-on' },
+    ]);
+    expect(calls.filter((c) => c[0] === 'run')).toEqual([['run', 'view', '5', '--json', 'jobs']]);
+    expect(await cli.prComment('/repo', 7, 'CI did not run')).toBe(true);
+    expect(calls.at(-1)).toEqual(['pr', 'comment', '7', '--body', 'CI did not run']);
+    await expect(cli.prComment('/repo', 0, 'x')).rejects.toThrow(/not a pull request number/);
   });
 });

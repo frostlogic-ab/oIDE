@@ -37,6 +37,7 @@ import {
   type DivergedStrategy,
   type BranchRules,
   type LiveWorktree,
+  type CiNotRun,
   type MergeForecast,
   type PrInfo,
   type WorktreeManager,
@@ -142,6 +143,30 @@ const MERGED_KEY = (agentId: string) => `merged:${agentId}`;
 /** `prCache` key: the project and the branch (branch names repeat across projects). */
 const prKey = (projectId: string, branch: string) => `${projectId}\0${branch}`;
 const AUTOFIX_KEY = (agentId: string) => `prfix:${agentId}`;
+
+/** Every failed check of the PR is one that produced no result about the code (`checks.notRun`). */
+export function ciOnlyNotRun(checks: AgentPrInfo['checks']): boolean {
+  const n = checks?.notRun?.length ?? 0;
+  return !!checks && n > 0 && checks.failed <= n;
+}
+
+const NOT_RUN_WHY: Record<CiNotRun['reason'], string> = { 'no-runner': 'no runner', 'knock-on': 'cancelled because another job failed' };
+
+/** The PR comment for CI that did not run: "CI did not run `Unit tests (macos-latest)`: no runner". */
+export function ciNotRunComment(notRun: readonly CiNotRun[], headSha: string | undefined): string {
+  // Check names come from the repository: one line, no backticks, in code spans (no mentions or links).
+  const name = (s: string) => `\`${s.replace(/[`\r\n]/g, ' ').trim().slice(0, 200)}\``;
+  const lines = notRun.slice(0, 20).map((n) => `- CI did not run ${name(n.name)}: ${NOT_RUN_WHY[n.reason]}`);
+  const head = headSha ? ` on ${headSha.slice(0, 7)}` : '';
+  return [
+    `oIDE: these checks${head} produced no result about the code, so no agent was asked to fix them.`,
+    '',
+    ...lines,
+    '',
+    'Rerun the failed jobs from the Checks tab once GitHub has a runner for them.',
+  ].join('\n');
+}
+
 /** Fixes of one kind oIDE sends in a row for one PR before it leaves the PR to the user. */
 export const MAX_AUTO_FIXES = 3;
 const AUTOFIX_HANDLED_MAX = 50;
@@ -254,6 +279,8 @@ export class GitService {
   /** PR auto-fix: agents with a send or push in flight, and agents seen working on their fix. */
   private readonly autoFixBusy = new Set<string>();
   private readonly fixWorking = new Set<string>();
+  /** Failed CI checks sorted per agent (`sortCi`), kept while the PR head and its failed checks stay the same. */
+  private readonly ciSorted = new Map<string, { key: string; notRun: CiNotRun[] }>();
   /**
    * The verification gate (set by core, ADR 0036): a submitted PR fix is pushed only once the gate
    * reached Verified (`push`), or when it does not apply; `wait` while it works; `hand-over` when it failed.
@@ -392,6 +419,7 @@ export class GitService {
       intervalMinutes: () => this.o.settings.get().agents.fetchIntervalMinutes,
       ...(o.isOnline ? { isOnline: o.isOnline } : {}),
       onMerged: (a, pr) => this.archiveForMergedPr(a, pr),
+      sortCi: (a, pr) => this.sortCi(a, pr),
       // PR auto-fix, then auto-merge through the forge (it sees a fix just sent, and turns auto-merge off).
       onPr: async (a, pr) => {
         await this.autoFixPr(a, pr).catch((err: unknown) => this.o.ctx.log.warn('PR auto-fix failed', a.id, (err as Error).message));
@@ -1471,6 +1499,12 @@ export class GitService {
       const want = this.o.settings.get().agents.autoFixPrs;
       const kind: AutoFixKind | undefined = pr.mergeable === 'conflicting' && want.conflicts ? 'conflicts' : pr.checks?.state === 'failure' && want.ci ? 'ci' : undefined;
       if (!kind || !pr.headSha) return;
+      // CI failed only on jobs that produced no result about the code (no runner, cancelled by another
+      // job's failure): no agent turn, one comment on the PR per head; a person reruns from the checks.
+      if (kind === 'ci' && ciOnlyNotRun(pr.checks)) {
+        if (await this.noteCiNotRun(a.id, cur, pr, st)) dirty = true;
+        return;
+      }
       const now = this.o.agents.get(a.id) ?? cur;
       if (now.prFix || this.autoFixBusy.has(a.id) || !AUTOFIX_FROM.has(now.status) || now.mergeConflict) return;
       // Over its budget per card (ADR 0039): it waits for the person; oIDE sends it nothing.
@@ -1513,9 +1547,55 @@ export class GitService {
     }
   }
 
+  /** Only the code failures: checks that never ran or were cancelled by another job's failure are left out. */
   private ciFailureMessage(pr: NonNullable<AgentSummary['pr']>): CiFailureMessage | undefined {
     if (!pr.headSha) return undefined;
-    return { kind: 'ci-failure', pr: pr.number, url: pr.url, headSha: pr.headSha, failed: (pr.checks?.failing ?? []).slice(0, 20), failedCount: pr.checks?.failed ?? 0 };
+    const notRun = new Set((pr.checks?.notRun ?? []).map((n) => n.name));
+    const failed = (pr.checks?.failing ?? []).filter((f) => !notRun.has(f.name)).slice(0, 20);
+    return { kind: 'ci-failure', pr: pr.number, url: pr.url, headSha: pr.headSha, failed, failedCount: Math.max(failed.length, (pr.checks?.failed ?? 0) - notRun.size) };
+  }
+
+  /**
+   * The PR watcher's sorter (before the PR is stored): which failed checks produced no result about the
+   * code, from the GitHub Actions jobs behind them (`GhCli.ciNotRun`). Read once per PR head and set of
+   * failed checks; trusted projects only (the watcher polls nothing else).
+   */
+  private async sortCi(a: AgentSummary, pr: AgentPrInfo): Promise<AgentPrInfo> {
+    const c = pr.checks;
+    const p = this.o.projects.get(a.projectId);
+    if (!c || c.state !== 'failure' || !c.failing?.length || !pr.headSha || !p?.trusted || !a.worktreePath || !existsSync(a.worktreePath)) return pr;
+    const key = `${pr.number}:${pr.headSha}:${c.failed}:${c.failing.map((f) => f.url ?? f.name).join('|')}`;
+    let hit = this.ciSorted.get(a.id);
+    if (hit?.key !== key) {
+      hit = { key, notRun: await this.gh.ciNotRun(a.worktreePath, c) };
+      this.ciSorted.set(a.id, hit);
+      if (hit.notRun.length) this.o.ctx.log.debug('PR CI failures that produced no result', { agent: a.id, notRun: hit.notRun.length, failed: c.failed });
+    }
+    return hit.notRun.length ? { ...pr, checks: { ...c, notRun: hit.notRun.map((n) => ({ ...n })) } } : pr;
+  }
+
+  /**
+   * CI failed only on jobs that never ran or were cancelled by another job's failure: no agent turn. Once
+   * per PR head: one comment on the PR ("CI did not run …") and a notification. True when `st` changed.
+   */
+  private async noteCiNotRun(agentId: string, a: AgentSummary, pr: NonNullable<AgentSummary['pr']>, st: AutoFixState): Promise<boolean> {
+    const key = `ci-not-run:${pr.headSha}`;
+    if (st.handled.includes(key)) return false;
+    const p = this.o.projects.get(a.projectId);
+    if (!p?.trusted || !a.worktreePath || !existsSync(a.worktreePath)) return false;
+    st.handled.push(key);
+    const notRun = pr.checks?.notRun ?? [];
+    await this.gh
+      .prComment(a.worktreePath, pr.number, ciNotRunComment(notRun, pr.headSha))
+      .catch((err: unknown) => this.o.ctx.log.warn('could not comment on the PR that its CI did not run', agentId, (err as Error).message));
+    const noRunner = notRun.some((n) => n.reason === 'no-runner');
+    this.o.ctx.emit('notify', {
+      level: 'warning',
+      message: `PR #${pr.number}: CI did not run${noRunner ? ' (no runner)' : ''}. Nothing for ${a.title} to fix; rerun the jobs from the PR's checks.`,
+      agentId,
+    });
+    this.o.ctx.telemetry?.service.track('pr_autofix', { kind: 'ci', outcome: 'not_run', attempt: countBucket(0) });
+    return true;
   }
 
   /** The PR's conflicts with `origin/<base>`, predicted with `git merge-tree` in the worktree (files may be empty). */

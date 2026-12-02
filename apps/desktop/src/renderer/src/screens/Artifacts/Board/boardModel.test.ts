@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyBoardOps, boardHasWorkRoles, CRITERIA_LINE, defaultBoard, goalForCard } from '@oide/protocol';
+import { applyBoardOps, boardHasWorkRoles, CRITERIA_LINE, defaultBoard, FOUND_ON_THE_WAY_LINE, goalForCard } from '@oide/protocol';
 import { approvalsAfterUserMove, approvalText, blockerCandidates, cardChips, cardsByColumn, commentAuthorLabel, dropIndex, filterCards, roleOfColumn, setRoleOp, typeChangeLoss, withAcceptanceCriteria } from './boardModel';
 
 function sample() {
@@ -51,7 +51,8 @@ describe('board helpers', () => {
     expect(goal).not.toContain('board_update');
     expect(goal).not.toContain('move the card');
     expect(goal).not.toContain('add_comment');
-    expect(goal.split('\n---\n')[1]).toBe(`This task is a ticket on the oIDE kanban board "Backlog" (board id art-b, card id ${b.cards[0]!.id}). Read the card in full with oIDE's board_read tool {"id":"art-b","cardId":"${b.cards[0]!.id}"}.`);
+    expect(goal.split('\n---\n')[1]).toBe(`This task is a ticket on the oIDE kanban board "Backlog" (board id art-b, card id ${b.cards[0]!.id}). Read the card in full with oIDE's board_read tool {"id":"art-b","cardId":"${b.cards[0]!.id}"}.
+${FOUND_ON_THE_WAY_LINE}`);
   });
 
   it('goalForCard: a board without roles keeps asking the agent to move the card (columns named like In progress and In review)', () => {

@@ -476,6 +476,22 @@ describe('BoardViewer (ADR 0022)', () => {
     expect(within(within(panel).getByRole('region', { name: 'Blocked by' })).getByText('Pick cards this one waits for.')).toBeTruthy();
   });
 
+  it('Found on the way links a proposed card and the card its agent was working on, both ways', async () => {
+    const fix = board.cards[0]!.id;
+    board = applyBoardOps(board, [{ op: 'add_card', title: 'Heap flake in m2-soak', column: 'Proposed', foundOn: fix }], { author: 'agent:a1' }).board;
+    render(<Harness />);
+    fireEvent.click(screen.getByRole('button', { name: 'Heap flake in m2-soak' }));
+    let section = within(screen.getByRole('complementary', { name: 'Card' })).getByRole('region', { name: 'Found on the way' });
+    expect(section.textContent).toContain('Found while working on');
+    fireEvent.click(within(section).getByRole('link', { name: 'Fix login' }));
+    await waitFor(() => expect(within(screen.getByRole('complementary', { name: 'Card' })).getByRole('region', { name: 'Found on the way' }).textContent).toContain('A problem its agents found outside this card'));
+    section = within(screen.getByRole('complementary', { name: 'Card' })).getByRole('region', { name: 'Found on the way' });
+    expect(within(section).getByRole('link', { name: 'Heap flake in m2-soak' })).toBeTruthy();
+    // A card with neither end shows no section.
+    fireEvent.click(screen.getByRole('button', { name: 'Dark mode' }));
+    await waitFor(() => expect(within(screen.getByRole('complementary', { name: 'Card' })).queryByRole('region', { name: 'Found on the way' })).toBeNull());
+  });
+
   it('the Blocked by field adds a blocker found by title, removes it, and lists what the card blocks', async () => {
     board = applyBoardOps(board, [{ op: 'add_card', title: 'Schema migration', column: 'Proposed' }], { author: 'user' }).board;
     const [fix, dark, schema] = board.cards.map((c) => c.id) as [string, string, string];
