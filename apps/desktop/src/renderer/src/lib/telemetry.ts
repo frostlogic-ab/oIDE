@@ -118,11 +118,11 @@ export function trackArtifactHostAnswered(decision: 'once' | 'always' | 'deny'):
 /** Autopilot readiness opened on a board: from where, and how many of its stations were ready. Never the board. */
 export function trackReadinessOpened(from: 'header' | 'switch' | 'board_settings' | 'menu', ready: number): void {
   if (!usageOn()) return;
-  send({ type: 'event', name: 'autopilot_readiness_opened', props: { from, ready: Math.max(0, Math.min(9, Math.round(ready))) } });
+  send({ type: 'event', name: 'autopilot_readiness_opened', props: { from, ready: Math.max(0, Math.min(10, Math.round(ready))) } });
 }
 
 /** A station's action in Autopilot readiness: which station only. */
-export function trackReadinessAction(station: 'project' | 'board' | 'cards' | 'checks' | 'gate' | 'human-paths' | 'landing' | 'merge' | 'limits'): void {
+export function trackReadinessAction(station: 'project' | 'board' | 'cards' | 'checks' | 'gate' | 'human-paths' | 'landing' | 'merge' | 'main-ci' | 'limits'): void {
   if (!usageOn()) return;
   send({ type: 'event', name: 'autopilot_readiness_action', props: { station } });
 }
