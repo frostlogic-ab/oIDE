@@ -34,14 +34,17 @@ type Agent = {
 
 const git = (...args: string[]) => execFileSync('git', args, { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 
-/** Passes once fixed.txt is in the worktree (where checks run). Same as e2e/verification-gate.spec.ts. */
+/**
+ * Passes once fixed.txt is in the worktree (where checks run), and on main (no feature.txt): the gate's base
+ * comparison finds the failure to be the branch's. Same as e2e/verification-gate.spec.ts.
+ */
 const CHECKS = {
   version: 1,
   checks: [
     {
       id: 'fixed',
       name: 'fixed.txt exists',
-      command: `node -e "const ok = require('fs').existsSync('fixed.txt'); console.log(ok ? 'fixed.txt is there' : 'fixed.txt is missing'); process.exit(ok ? 0 : 1)"`,
+      command: `node -e "const fs = require('fs'); const ok = !fs.existsSync('feature.txt') || fs.existsSync('fixed.txt'); console.log(ok ? 'fixed.txt is there' : 'fixed.txt is missing'); process.exit(ok ? 0 : 1)"`,
       timeoutSec: 60,
     },
   ],
