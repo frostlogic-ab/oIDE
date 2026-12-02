@@ -4,7 +4,9 @@ The board is the queue. With Autopilot on for a [kanban board](kanban-boards.md)
 for the next card a person approved into the board's queue column, whenever there is room, with no
 click. Decision: [ADR 0039](../../adr/0039-autopilot-dispatch.md). It is the second station of the
 Autopilot line sketched in [software-factory-gap](software-factory-gap.md); the first is the
-[verification gate](verification.md#the-verification-gate), the last (landing pull requests) is not built.
+[verification gate](verification.md#the-verification-gate), the last is landing
+([ADR 0038](../../adr/0038-landing-policy.md), [verification](verification.md#landing-open-the-pull-request-once-verified)).
+How the stations fit together is tested in one run: [The line, end to end](#the-line-end-to-end).
 
 Code: `apps/desktop/src/main/services/autopilot.ts` (`AutopilotService`, created in `services/core.ts`
 next to `AgentStarterService`), `packages/protocol/src/autopilot.ts` (hold reasons, status schema,
@@ -161,11 +163,53 @@ approved it (read during the evaluation, before the approval is spent). Core rec
 agent's `card_started` and `card_approved` flow events, so the Usage screen's lead time and the
 board header's line run from the approval ([screen-usage](screen-usage.md#flow)). Local only, never sent.
 
+## The line, end to end
+
+The stations were built as separate cards, each with its own tests; the seams between them are tested
+in one file, `test/integration/autopilot-line.test.ts` (plain Node, the real IPC router and services,
+tools/fake-claude as every agent, and a fake forge: a `FakeForge` answering the command lines a real
+`GhCli({ run })` sends, with the branch really pushed to a bare origin). One card, nobody clicking
+(`.oide/permissions.json` allows the fake agent's two commands, so nothing waits for a permission):
+
+| # | Station | What the test pins |
+| --- | --- | --- |
+| 1 | Approval | the default board (column roles); a card with `## Acceptance criteria` added by the person into the queue is `approved` (`artifacts.boardApply`) |
+| 2 | Dispatch | Autopilot on, Max running 1, Bypass allowed and the default: the agent starts with no click in **Auto**, `worktree-from-main`, linked to the card; the approval is spent (gone from `artifacts.boardApprovals`) and a later evaluation starts nothing more; the card is In progress |
+| 3 | Checks | `.oide/checks.json` has a check that fails until `fixed.txt` exists: exactly one check-failure message, the builder's fix, the checks pass |
+| 4 | Reviewer | reviewer on (fake-claude `reviewer-criteria`): the last criterion unmet → one feedback "1 unmet criterion" → the builder's fix → every criterion met; gate states `checking → fixing:checks → checking → reviewing → fixing:review → checking → reviewing → verified`; no permission prompt on the way |
+| 5 | Landing | Verified at round 2; the card moves to In review once, the gate's outcome leading its comment; the PR is opened by oIDE (`openedBy: 'oide'`, one `gh pr create` for the agent's branch into `main`), and the pushed head's tree **is** the verified fingerprint; the card gets "oIDE opened PR #N after verification: <url>" |
+| 6 | Auto-merge | the base branch is protected (fake `gh api …/protection`: a required check and review); over three PR lookups oIDE runs exactly one `gh pr merge N --auto --squash --match-head-commit <verified head>` |
+| 7 | Merge | the fake forge merges; one lookup later the agent is archived `merged` with the merge commit and the card is Shipped with "Merged (pull request #N)" |
+| 8 | Flow | `flow_events`: `card_approved` (the approval's own time), `card_started`, `started`, three `submitted`, `gate_verified` (value 2), `pr_opened`, `merged`, in time order; `usage.stats` shows 1 shipped, lead time from the approval (`fromApproval: 1`, merge − approval), gated 1, first pass 0, rounds `[0, 0, 1, 0]`; `usage.boardFlow` the same lead from `approval` |
+
+Each station records itself as it passes and the test ends by comparing the list with all eight, so a
+station skipped or reordered fails it; it has a 60 second limit and runs in about 6 to 30 seconds.
+
+Negative runs in the same file, each stopping where it should:
+
+- **A change to `.github/workflows/`** (fake-claude `review-workflow`): the gate ends `needs-person`
+  (built-in pattern, [human-paths](human-paths.md)); no `gh pr create`, no `gh pr merge`, the branch is
+  never pushed, no PR comment, no `pr_opened` or `gate_verified` event; the card waits In review.
+- **A rate-limited account** (another agent on it hit fake-claude `rate-limit`): Autopilot holds
+  `rate_limited` with the card as next; no agent, the approval not spent, the card still in the queue.
+- **A second approved card** with Max running 1: holds `no_slot` while the first works, its approval
+  kept; once the first submits and stops working, the next evaluation starts it.
+
+Station 5 also pins the seam between board-follow and the gate ([verification](verification.md#board-cards)):
+the card stays In progress while the gate sends work back and moves to In review once, when the gate
+ends, so the card's oIDE comments are exactly three: "Verified · checks 1/1 · reviewer pass · after 2
+rounds of fixes" (with the agent's summary), the PR, and "Merged (pull request #N)". The workflow run's
+card gets one comment, "Needs a person: touches .github/workflows/ci.yml".
+
+The Playwright e2e `apps/desktop/e2e/autopilot-line.spec.ts` walks the happy path through the real UI
+(board → Wall → Review → board) with a local merge, since e2e has no fake `gh`.
+
 ## Tests
 
 `apps/desktop/src/main/services/autopilot.test.ts` (fake clock and timers, fakes for the supervisor,
 accounts and store: eligibility, order, every governor line, reasons, the switch, restart),
 `test/integration/autopilot.test.ts` (fake-claude `review` scenario: two cards with Max running 1, a
-card an agent moved or edited, a blocked card, restart), `test/security/autopilot.test.ts` (no agent,
+card an agent moved or edited, a blocked card, restart), `test/integration/autopilot-line.test.ts` (the
+whole line, [above](#the-line-end-to-end)), `test/security/autopilot.test.ts` (no agent,
 extension or file reaches the switch; untrusted projects; Spawn cannot forge the mark),
 `Board.test.tsx`, `StatusBar.test.tsx`, `Wall.test.tsx` (each tip's moment, none with Autopilot off), `Settings.test.tsx`.
