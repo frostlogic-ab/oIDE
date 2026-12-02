@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { applyBoardOps, BOARD_LIMITS, defaultBoard, type AgentSummary, type ArtifactMeta, type BoardOp, type BoardOpContext, type KanbanBoard } from '@oide/protocol';
-import { BoardFollowService, DISCARDED_TEXT, FOLLOW_SUMMARY_MAX, followOps, followTargets, mergedComment, REVIEW_PREFIX, reviewComment, type BoardFollowDeps } from './board-follow.js';
+import { BoardFollowService, DISCARDED_TEXT, FOLLOW_SUMMARY_MAX, followOps, followTargets, gateLine, mergedComment, REVIEW_PREFIX, reviewComment, type BoardFollowDeps } from './board-follow.js';
 
 /** A review comment as oIDE writes it: the fixed line, then the agent's summary. */
 const q = (summary: string) => `${REVIEW_PREFIX}\n\n${summary}`;
@@ -141,6 +141,8 @@ function setup(opts: { boardMeta?: Partial<ArtifactMeta>; trusted?: boolean; pro
   const writes: Array<{ ops: BoardOp[]; ctx: BoardOpContext }> = [];
   const tracked: unknown[] = [];
   const gone = new Set<string>();
+  /** Agents the verification gate is working on (`VerificationService.active`). */
+  const gating = new Set<string>();
   /** The stored records when each board write starts. */
   const kvAtWrite: Array<Record<string, unknown>> = [];
   const deps: BoardFollowDeps = {
@@ -158,6 +160,7 @@ function setup(opts: { boardMeta?: Partial<ArtifactMeta>; trusted?: boolean; pro
       return { board: b };
     },
     agent: (id) => live.get(id),
+    gateActive: (id) => gating.has(id),
     agentExists: (id) => !gone.has(id),
     hasProject: (id) => (opts.projects ?? ['p1']).includes(id),
     trusted: () => opts.trusted ?? true,
@@ -177,7 +180,7 @@ function setup(opts: { boardMeta?: Partial<ArtifactMeta>; trusted?: boolean; pro
     await svc.idle();
   };
   const moveTo = (column: string) => (b = applyBoardOps(b, [{ op: 'move_card', cardId: b.cards[0]!.id, column }], { author: 'user' }).board);
-  return { svc, deps, kv, kvAtWrite, writes, tracked, live, gone, link, emit, moveTo, card: () => b.cards[0]!, column: () => b.columns.find((c) => c.id === b.cards[0]!.column)!.name };
+  return { svc, deps, kv, kvAtWrite, writes, tracked, live, gone, gating, link, emit, moveTo, card: () => b.cards[0]!, column: () => b.columns.find((c) => c.id === b.cards[0]!.column)!.name };
 }
 
 describe('BoardFollowService', () => {
@@ -371,5 +374,99 @@ describe('BoardFollowService', () => {
     expect(t.svc.cardsOf('a1')).toHaveLength(0);
     await t.emit(summary('a1', { status: 'running', createdAt: 900 }));
     expect(t.writes).toEqual([]);
+  });
+
+  it('gate on: stays In progress through checking and fixing, moves to In review once when the gate ends, with its outcome', async () => {
+    const t = setup({ link: ['a1'] });
+    await t.svc.start();
+    await t.emit(summary('a1', { status: 'running', createdAt: 900 }));
+    expect(t.column()).toBe('In progress');
+    const review = { agentId: 'a1', summary: 'Fixed the login loop.', checks: [], submittedAt: 1000 };
+    // The gate took the submit (active before the reducer applies it), then publishes its steps.
+    t.gating.add('a1');
+    await t.emit(summary('a1', { status: 'ready-for-review', createdAt: 900, review }));
+    const v = { round: 0, maxRounds: 3, checks: 'running' as const, reviewer: 'pending' as const, startedAt: 1000 };
+    await t.emit(summary('a1', { status: 'ready-for-review', createdAt: 900, review, verification: { ...v, state: 'checking' } }));
+    await t.emit(summary('a1', { status: 'running', createdAt: 900, review, verification: { ...v, state: 'fixing', checks: 'failed', fixing: 'checks', round: 1 } }));
+    // The fix is submitted: a new round, still held.
+    const again = { ...review, summary: 'Fixed the failing test.', submittedAt: 2000 };
+    await t.emit(summary('a1', { status: 'ready-for-review', createdAt: 900, review: again, verification: { ...v, state: 'reviewing', checks: 'passed', reviewer: 'running', round: 1 } }));
+    expect(t.column()).toBe('In progress');
+    expect(t.card().comments).toEqual([]);
+    expect(t.writes).toHaveLength(1);
+    // Verified: the gate is no longer active and its state names this submit.
+    t.gating.delete('a1');
+    const checksRun = { state: 'done' as const, trigger: 'submit' as const, startedAt: 2001, finishedAt: 2002, checks: ['a', 'b', 'c', 'd'].map((id) => ({ id, name: id, status: 'passed' as const })) };
+    const verified = summary('a1', { status: 'ready-for-review', createdAt: 900, review: again, checksRun, verification: { ...v, state: 'verified', checks: 'passed', reviewer: 'pass', round: 1, fingerprint: 'f', finishedAt: 2500 } });
+    await t.emit(verified);
+    t.svc.gateEnded('a1');
+    await t.svc.idle();
+    await t.emit(verified);
+    expect(t.column()).toBe('In review');
+    expect(t.card().comments.map((m) => m.text)).toEqual([`Verified · checks 4/4 · reviewer pass · after 1 round of fixes\n\n${q('Fixed the failing test.')}`]);
+    expect(t.tracked).toEqual([
+      { step: 'in_progress', moved: true },
+      { step: 'in_review', moved: true },
+    ]);
+  });
+
+  it('gate on and the card not started yet: the submit moves it to In progress, not In review', async () => {
+    const t = setup({ link: ['a1'] });
+    await t.svc.start();
+    t.gating.add('a1');
+    await t.emit(summary('a1', { status: 'ready-for-review', createdAt: 900, review: { agentId: 'a1', summary: 'Done.', checks: [], submittedAt: 1000 } }));
+    expect(t.column()).toBe('In progress');
+  });
+
+  it('gate failed (a fix turn ended without a submit) or needs a person: In review with the outcome', async () => {
+    const review = { agentId: 'a1', summary: 'Done.', checks: [], submittedAt: 1000 };
+    const v = { round: 3, maxRounds: 3, checks: 'failed' as const, reviewer: 'off' as const, startedAt: 1000, finishedAt: 5000 };
+    const t = setup({ link: ['a1'] });
+    await t.svc.start();
+    t.gating.add('a1');
+    await t.emit(summary('a1', { status: 'ready-for-review', createdAt: 900, review }));
+    t.gating.delete('a1');
+    await t.emit(summary('a1', { status: 'done', createdAt: 900, review, verification: { ...v, state: 'failed', reason: 'The checks still fail after 3 rounds of fixes.' } }));
+    expect(t.column()).toBe('In review');
+    expect(t.card().comments[0]!.text.split('\n')[0]).toBe('Gate failed after 3 rounds: The checks still fail after 3 rounds of fixes.');
+
+    const n = setup({ link: ['a1'] });
+    await n.svc.start();
+    const needsPerson = { count: 7, sample: [{ path: '.github/workflows/ci.yml', pattern: '.github/**', source: 'built-in' as const }], submittedAt: 1000 };
+    await n.emit(summary('a1', { status: 'ready-for-review', createdAt: 900, review, needsPerson, verification: { ...v, round: 0, checks: 'passed', state: 'needs-person' } }));
+    expect(n.card().comments[0]!.text.split('\n')[0]).toBe('Needs a person: touches .github/workflows/ci.yml and 6 more');
+  });
+
+  it('gate stepped aside (nothing to verify) or off: the submit moves the card as before, without an outcome line', async () => {
+    const review = { agentId: 'a1', summary: 'Done.', checks: [], submittedAt: 1000 };
+    const t = setup({ link: ['a1'] });
+    await t.svc.start();
+    t.gating.add('a1');
+    await t.emit(summary('a1', { status: 'ready-for-review', createdAt: 900, review }));
+    expect(t.column()).toBe('In progress');
+    // No checks declared, reviewer off: the gate drops itself and publishes nothing; notifyReady does.
+    t.gating.delete('a1');
+    t.svc.gateEnded('a1');
+    await t.svc.idle();
+    expect(t.column()).toBe('In review');
+    expect(t.card().comments.map((m) => m.text)).toEqual([q('Done.')]);
+    // Later the gate is switched off: a Verified state from the earlier submit is not this submit's outcome.
+    const old = { state: 'verified' as const, round: 0, maxRounds: 3, checks: 'passed' as const, reviewer: 'off' as const, startedAt: 1000, finishedAt: 1500 };
+    await t.emit(summary('a1', { status: 'ready-for-review', createdAt: 900, review: { ...review, summary: 'Again.', submittedAt: 2000 }, verification: old }));
+    expect(t.card().comments.at(-1)!.text).toBe(q('Again.'));
+  });
+});
+
+describe('gateLine', () => {
+  const v = { round: 0, maxRounds: 3, checks: 'passed' as const, reviewer: 'off' as const, startedAt: 1, finishedAt: 2 };
+  it('says the outcome in oIDE words; nothing while the gate works', () => {
+    expect(gateLine({ verification: { ...v, state: 'checking' } })).toBeUndefined();
+    expect(gateLine({ verification: { ...v, state: 'fixing' } })).toBeUndefined();
+    expect(gateLine({})).toBeUndefined();
+    expect(gateLine({ verification: { ...v, state: 'verified' } })).toBe('Verified · checks passed');
+    expect(gateLine({ verification: { ...v, state: 'verified', checks: 'skipped', reviewer: 'pass' } })).toBe('Verified · checks skipped · reviewer pass');
+    expect(gateLine({ verification: { ...v, state: 'failed', reason: 'The reviewer ended without a verdict.' } })).toBe('Gate failed: The reviewer ended without a verdict.');
+    expect(gateLine({ verification: { ...v, state: 'failed', round: 1, reason: 'x'.repeat(600) } })!.length).toBeLessThan(330);
+    expect(gateLine({ verification: { ...v, state: 'needs-person' } })).toBe('Needs a person: it touches paths that always need one.');
   });
 });
