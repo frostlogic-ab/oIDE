@@ -323,6 +323,8 @@ export const Settings = z.object({
      * `antigravity` always that CLI. When the chosen CLI is not found, signed out or out of quota, the
      * builder's own CLI reviews and the verdict says why. `reviewerAgyModel`: the model an Antigravity
      * reviewer uses (an `agy models` slug); unset or empty = Settings › Antigravity › Model.
+     * `rerunFailedChecks`: in a gate run, the checks that failed or timed out run once more on the same
+     * worktree before anything goes back to the builder; one that passes then is `flaky` and counts as passed.
      */
     verification: z
       .object({
@@ -332,8 +334,9 @@ export const Settings = z.object({
         reviewerModel: z.string().max(200).optional(),
         reviewerCli: ReviewerCli.default('other'),
         reviewerAgyModel: z.string().max(200).optional(),
+        rerunFailedChecks: z.boolean().default(true),
       })
-      .default({ checks: true, reviewer: false, maxRounds: 3, reviewerCli: 'other' }),
+      .default({ checks: true, reviewer: false, maxRounds: 3, reviewerCli: 'other', rerunFailedChecks: true }),
     /**
      * Landing (ADR 0038, wiki verification.md): what oIDE publishes on its own. `openPr`: `verified` opens
      * (or pushes to) the agent's pull request once the verification gate reaches Verified, on the
@@ -441,8 +444,13 @@ export const Settings = z.object({
        * registry for each dependency's latest version (package names only).
        */
       npmVersions: z.boolean().default(true),
+      /**
+       * Settings › Editor › Auto save: an edited file is written to disk a moment after you stop
+       * typing (and before its tab closes), with no need for Ctrl/Cmd+S. Off: only Ctrl/Cmd+S saves.
+       */
+      autoSave: z.boolean().default(true),
     })
-    .default({ npmVersions: true }),
+    .default({ npmVersions: true, autoSave: true }),
   /**
    * Artifact previews (ADR 0032). `allowedHosts`: web hosts every artifact preview may load assets
    * from (fonts, images, scripts, styles), added with "Always allow" in a preview's "Allow this site?"

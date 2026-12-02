@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { boardFlowLine } from '../../lib/format';
-import { chartable, flowDuration, flowTiles, leadBars, yieldBars } from './model';
+import { chartable, flakyBars, flowDuration, flowTiles, leadBars, yieldBars } from './model';
 
 const H = 3_600_000;
 const none = { outcome: { merged: 0, discarded: 0, closed: 0, open: 0 }, shipped: 0, gated: 0, firstPass: 0, rounds: [0, 0, 0, 0] };
@@ -66,5 +66,21 @@ describe('flow', () => {
     expect(boardFlowLine({ shipped: 2, medianLeadMs: 90 * 60_000, leadFrom: 'start' })).toBe('Last 30 days: 2 shipped · median 1.5 h from start to merge');
     expect(boardFlowLine({ shipped: 3, medianLeadMs: 2 * H, leadFrom: 'mixed' })).toBe('Last 30 days: 3 shipped · median 2 h from approval or start to merge');
     expect(boardFlowLine({ shipped: 1 })).toBe('Last 30 days: 1 shipped');
+  });
+});
+
+describe('flaky checks per week', () => {
+  it('counts each week; a week without gate ends or flaky checks has no data', () => {
+    const weeks = [
+      { start: '2026-11-02', merged: 1, gated: 2, firstPass: 1, flaky: 1 },
+      { start: '2026-11-09', merged: 0, gated: 3, firstPass: 3 },
+      { start: '2026-11-16', merged: 0, gated: 0, firstPass: 0 },
+    ];
+    expect(flakyBars(weeks).map((b) => [b.value, !!b.missing])).toEqual([
+      [1, false],
+      [0, false],
+      [0, true],
+    ]);
+    expect(chartable(flakyBars(weeks))).toBe(true);
   });
 });

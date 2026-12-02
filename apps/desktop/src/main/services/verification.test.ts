@@ -54,7 +54,7 @@ interface Opts {
  * `verification` or `checksRun`) goes back to the gate through noteSummary.
  */
 function harness(opts: Opts = {}) {
-  const v = { checks: true, reviewer: false, maxRounds: 3, ...opts.verification };
+  const v = { checks: true, reviewer: false, maxRounds: 3, rerunFailedChecks: true, ...opts.verification };
   const settings = { agents: { verification: v } } as unknown as Settings;
   let agent = { id: 'a1', projectId: 'p1', title: 'Fix login', status: 'ready-for-review', mode: 'auto', model: 'opus', workIn: 'worktree-from-main', branch: 'oide/fix-login', baseRef: 'main', worktreePath: '/wt/a1', ...opts.agent } as AgentSummary;
   const spec = opts.spec ? (opts.spec as AgentSpec) : undefined;
@@ -278,7 +278,7 @@ describe('VerificationService: checks (ADR 0036)', () => {
     const h = harness({ checks: FAILED });
     h.outputs.set('lint', 'x'.repeat(CHECK_FAILURE_OUTPUT_MAX + 500) + 'END');
     expect(await h.submit()).toBe(true);
-    expect(h.checks.run).toHaveBeenCalledWith('a1', 'submit');
+    expect(h.checks.run).toHaveBeenCalledWith('a1', 'submit', { rerunFailed: true });
     expect(h.sent).toHaveLength(1);
     const msg = h.sent[0]!;
     expect(msg).toMatchObject({ kind: 'check-failure', round: 1, maxRounds: 3 });
@@ -782,7 +782,7 @@ describe('VerificationService: PR auto-fix, restart, lifecycle', () => {
     const h = harness({ agent: { verification: { ...base, state: 'checking' } } });
     h.svc.recover();
     await flush();
-    expect(h.checks.run).toHaveBeenCalledWith('a1', 'submit');
+    expect(h.checks.run).toHaveBeenCalledWith('a1', 'submit', { rerunFailed: true });
     expect(h.history).toEqual(['checking', 'verified']);
     expect(h.ver()).toMatchObject({ state: 'verified', round: 1, checks: 'passed', fingerprint: 'fp-1' });
     expect(h.sent).toEqual([]);
@@ -1038,5 +1038,39 @@ describe('VerificationService: re-verify on its own when Verified work changes',
     await flush();
     expect(h.ver()).toBeUndefined();
     expect(h.svc.active('a1')).toBe(false);
+  });
+});
+
+describe('VerificationService: flaky checks', () => {
+  const FLAKY: ChecksRunCheck[] = [
+    { id: 'types', name: 'pnpm typecheck', status: 'passed', exitCode: 0 },
+    { id: 'test', name: 'pnpm test', status: 'flaky', exitCode: 0, firstTry: { status: 'timed-out' } },
+  ];
+
+  it('asks ChecksService to rerun failed checks, as Settings › Agents says', async () => {
+    const on = harness({ verification: { rerunFailedChecks: true } });
+    await on.submit();
+    expect(on.checks.run).toHaveBeenCalledWith('a1', 'submit', { rerunFailed: true });
+    const off = harness({ verification: { rerunFailedChecks: false } });
+    await off.submit();
+    expect(off.checks.run).toHaveBeenCalledWith('a1', 'submit', { rerunFailed: false });
+  });
+
+  it('a flaky check counts as passed: nothing goes to the builder and the gate goes on to the reviewer', async () => {
+    const h = harness({ verification: { reviewer: true, rerunFailedChecks: true }, checks: FLAKY });
+    await h.submit();
+    expect(h.sent).toEqual([]);
+    expect(h.reviewer.start).toHaveBeenCalledWith('a1', 'gate');
+    expect(h.ver()).toMatchObject({ state: 'reviewing', checks: 'passed', round: 0 });
+    h.endReview('pass', verdict('pass'));
+    await flush();
+    expect(h.ver()).toMatchObject({ state: 'verified', checks: 'passed' });
+  });
+
+  it('a check that failed again on the rerun is sent back as before', async () => {
+    const h = harness({ verification: { rerunFailedChecks: true }, checks: [{ id: 'lint', name: 'pnpm lint', status: 'failed', exitCode: 1, firstTry: { status: 'failed', exitCode: 1 } }, ...FLAKY] });
+    await h.submit();
+    expect(h.sent).toEqual([expect.objectContaining({ kind: 'check-failure', round: 1, failed: [expect.objectContaining({ name: 'pnpm lint', status: 'failed', exitCode: 1 })] })]);
+    expect(h.ver()).toMatchObject({ state: 'fixing', checks: 'failed' });
   });
 });

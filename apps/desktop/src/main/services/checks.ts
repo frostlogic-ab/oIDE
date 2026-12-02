@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { runShellCommand, samePath, worktreeFingerprint } from '@oide/git';
 import { countBucket, type AgentStatus, type AgentSummary, type ChecksRun, type ChecksRunCheck, type Project, type ProjectCheck, type Settings } from '@oide/protocol';
@@ -17,6 +17,9 @@ import { IpcError } from '../ipc/router.js';
  * - They run unattended with the user's rights, so they run only while the list's hash equals the
  *   one a person accepted on this machine (kept in oIDE's local state, never in the repo).
  * - One run per agent, at most `maxConcurrent` in the app; the rest wait (`queued`).
+ * - Flaky checks: a run the verification gate starts (`rerunFailed`) runs the checks that failed or
+ *   timed out once more, right away and in the same slot, when the worktree did not change during the
+ *   run. One that passes then ends `flaky` (counts as passed); both outputs are kept. Manual runs never rerun.
  * - A run is cancelled when the agent starts working again, is stopped, archived or removed, and on
  *   quit. Output (the last 64 KB, ANSI codes stripped) is kept in files, read on demand; it is
  *   untrusted text and never goes to telemetry or logs.
@@ -54,7 +57,9 @@ export interface ChecksServiceOptions {
     get(id: string): AgentSummary | undefined;
     setChecksRun(id: string, run: ChecksRun | undefined): void;
   };
-  track?: (props: { trigger: ChecksRun['trigger']; outcome: 'passed' | 'failed' | 'timed_out' | 'cancelled'; checks: ReturnType<typeof countBucket> }) => void;
+  track?: (props: { trigger: ChecksRun['trigger']; outcome: 'passed' | 'failed' | 'timed_out' | 'cancelled'; checks: ReturnType<typeof countBucket>; flaky: ReturnType<typeof countBucket> }) => void;
+  /** A finished run had `count` flaky checks (Usage › Flow counts them per week). */
+  onFlaky?: (agentId: string, count: number) => void;
   log?: { debug(...a: unknown[]): void; warn(...a: unknown[]): void };
   /** Tests: the command runner and the fingerprint. */
   runCommand?: typeof runShellCommand;
@@ -76,6 +81,8 @@ interface Entry {
   agentId: string;
   ctrl: AbortController;
   run: ChecksRun;
+  /** Run the failed and timed-out checks once more before the run ends (gate runs only). */
+  rerunFailed: boolean;
   done: Promise<void>;
   resolveDone: () => void;
 }
@@ -228,8 +235,11 @@ export class ChecksService {
     return { cwd: a.worktreePath, checks: list.checks };
   }
 
-  /** Queue a run of the project's checks on the agent's worktree. Refuses with an IpcError (see `prepare`). */
-  async run(agentId: string, trigger: ChecksRun['trigger']): Promise<void> {
+  /**
+   * Queue a run of the project's checks on the agent's worktree. Refuses with an IpcError (see `prepare`).
+   * `rerunFailed`: the verification gate's runs (when Settings › Agents allows it) run a failed check once more.
+   */
+  async run(agentId: string, trigger: ChecksRun['trigger'], opts: { rerunFailed?: boolean } = {}): Promise<void> {
     if (this.disposed) throw new IpcError('oIDE is quitting', 'unavailable');
     if (this.entries.has(agentId) || this.preparing.has(agentId)) throw new IpcError('Checks are already running for this agent.', 'conflict');
     this.preparing.add(agentId);
@@ -246,6 +256,7 @@ export class ChecksService {
       agentId,
       ctrl: new AbortController(),
       run: { state: 'queued', trigger, startedAt: Date.now(), checks: checks.map((c) => ({ id: c.id, name: c.name, status: 'pending' })) },
+      rerunFailed: opts.rerunFailed === true,
       done,
       resolveDone,
     };
@@ -319,25 +330,79 @@ export class ChecksService {
     const dir = this.outputDir(agentId);
     await rm(dir, { recursive: true, force: true }).catch(() => undefined);
     await mkdir(dir, { recursive: true });
+    // A rerun needs proof that the worktree stayed the same: its fingerprint before and after the first pass.
+    const before = e.rerunFailed ? await this.fingerprintSafe(agentId, plan.cwd) : undefined;
     for (let i = 0; i < plan.checks.length; i++) {
       const c = plan.checks[i]!;
       if (ctrl.signal.aborted) break;
       this.setCheck(e, i, { status: 'running' });
       const r = await this.runOne(plan.cwd, c, ctrl.signal);
-      await writeFile(this.outputFile(agentId, c.id), r.output, 'utf8').catch(() => undefined);
-      if (r.truncated) await writeFile(this.truncatedMarker(agentId, c.id), '', 'utf8').catch(() => undefined);
+      await this.writeOutput(agentId, c.id, r);
       this.setCheck(e, i, { status: r.status, durationMs: r.durationMs, ...(r.exitCode !== undefined ? { exitCode: r.exitCode } : {}) });
     }
-    if (!ctrl.signal.aborted) {
-      // After the run, so files the checks wrote themselves do not count as a change.
-      try {
-        const fp = await this.fingerprintOf(plan.cwd);
-        e.run = { ...e.run, fingerprint: fp };
-      } catch (err) {
-        this.o.log?.debug('worktree fingerprint failed', agentId, err instanceof Error ? err.name : 'error');
+    // After the run, so files the checks wrote themselves do not count as a change.
+    let fp = ctrl.signal.aborted ? undefined : await this.fingerprintSafe(agentId, plan.cwd);
+    const failed = e.run.checks.flatMap((c, i) => (c.status === 'failed' || c.status === 'timed-out' ? [i] : []));
+    if (e.rerunFailed && failed.length && !ctrl.signal.aborted) {
+      if (before !== undefined && fp === before) fp = await this.rerun(e, plan, failed, fp);
+      else this.o.log?.debug('failed checks not run again: the worktree changed during the run', agentId);
+    }
+    if (fp !== undefined) e.run = { ...e.run, fingerprint: fp };
+    this.finish(e, ctrl.signal.aborted);
+  }
+
+  /**
+   * Run the checks at `indexes` (failed or timed out) once more, in the same slot. A pass is `flaky`; a
+   * failure is the rerun's. The first try's output moves aside (`checks.output` returns both). When the
+   * worktree changed during the rerun, its passes prove nothing: those checks keep their first failure.
+   * Returns the fingerprint after the rerun.
+   */
+  private async rerun(e: Entry, plan: { cwd: string; checks: ProjectCheck[] }, indexes: number[], fp: string): Promise<string | undefined> {
+    const { agentId, ctrl } = e;
+    const firstTries = new Map<number, NonNullable<ChecksRunCheck['firstTry']>>();
+    for (const i of indexes) {
+      if (ctrl.signal.aborted) break;
+      const c = plan.checks[i]!;
+      const prev = e.run.checks[i]!;
+      const firstTry: NonNullable<ChecksRunCheck['firstTry']> = {
+        status: prev.status === 'timed-out' ? 'timed-out' : 'failed',
+        ...(prev.exitCode !== undefined ? { exitCode: prev.exitCode } : {}),
+        ...(prev.durationMs !== undefined ? { durationMs: prev.durationMs } : {}),
+      };
+      firstTries.set(i, firstTry);
+      await rename(this.outputFile(agentId, c.id), this.outputFile(agentId, c.id, 'first')).catch(() => undefined);
+      await rename(this.truncatedMarker(agentId, c.id), this.truncatedMarker(agentId, c.id, 'first')).catch(() => undefined);
+      this.replaceCheck(e, i, { id: prev.id, name: prev.name, status: 'running', firstTry });
+      const r = await this.runOne(plan.cwd, c, ctrl.signal);
+      await this.writeOutput(agentId, c.id, r);
+      const status = r.status === 'passed' ? 'flaky' : r.status;
+      this.replaceCheck(e, i, { id: prev.id, name: prev.name, status, durationMs: r.durationMs, ...(r.exitCode !== undefined ? { exitCode: r.exitCode } : {}), firstTry });
+    }
+    if (ctrl.signal.aborted) return undefined;
+    const after = await this.fingerprintSafe(agentId, plan.cwd);
+    if (after !== fp) {
+      this.o.log?.debug('the worktree changed during the rerun: its passes do not count', agentId);
+      for (const [i, t] of firstTries) {
+        const c = e.run.checks[i]!;
+        if (c.status !== 'flaky') continue;
+        this.replaceCheck(e, i, { id: c.id, name: c.name, status: t.status, ...(t.exitCode !== undefined ? { exitCode: t.exitCode } : {}), ...(t.durationMs !== undefined ? { durationMs: t.durationMs } : {}), firstTry: t });
       }
     }
-    this.finish(e, ctrl.signal.aborted);
+    return after;
+  }
+
+  private async fingerprintSafe(agentId: string, cwd: string): Promise<string | undefined> {
+    try {
+      return await this.fingerprintOf(cwd);
+    } catch (err) {
+      this.o.log?.debug('worktree fingerprint failed', agentId, err instanceof Error ? err.name : 'error');
+      return undefined;
+    }
+  }
+
+  private async writeOutput(agentId: string, checkId: string, r: { output: string; truncated: boolean }): Promise<void> {
+    await writeFile(this.outputFile(agentId, checkId), r.output, 'utf8').catch(() => undefined);
+    if (r.truncated) await writeFile(this.truncatedMarker(agentId, checkId), '', 'utf8').catch(() => undefined);
   }
 
   private async runOne(cwd: string, c: ProjectCheck, outer: AbortSignal): Promise<{ status: ChecksRunCheck['status']; exitCode?: number; durationMs: number; output: string; truncated: boolean }> {
@@ -374,7 +439,12 @@ export class ChecksService {
   }
 
   private setCheck(e: Entry, i: number, patch: Partial<ChecksRunCheck>): void {
-    const checks = e.run.checks.map((c, j) => (j === i ? { ...c, ...patch } : c));
+    this.replaceCheck(e, i, { ...e.run.checks[i]!, ...patch });
+  }
+
+  /** Set check `i` to exactly `check` (fields it lacks are dropped, unlike `setCheck`). */
+  private replaceCheck(e: Entry, i: number, check: ChecksRunCheck): void {
+    const checks = e.run.checks.map((c, j) => (j === i ? check : c));
     e.run = { ...e.run, checks };
     this.publish(e);
   }
@@ -385,9 +455,15 @@ export class ChecksService {
     this.entries.delete(e.agentId);
     this.publish(e);
     const outcome = cancelled ? 'cancelled' : checks.some((c) => c.status === 'failed') ? 'failed' : checks.some((c) => c.status === 'timed-out') ? 'timed_out' : checks.some((c) => c.status === 'cancelled') ? 'cancelled' : 'passed';
+    const flaky = cancelled ? 0 : checks.filter((c) => c.status === 'flaky').length;
     try {
-      this.o.track?.({ trigger: e.run.trigger, outcome, checks: countBucket(checks.length) });
+      this.o.track?.({ trigger: e.run.trigger, outcome, checks: countBucket(checks.length), flaky: countBucket(flaky) });
     } catch {}
+    if (flaky) {
+      try {
+        this.o.onFlaky?.(e.agentId, flaky);
+      } catch {}
+    }
     e.resolveDone();
   }
 
@@ -487,23 +563,33 @@ export class ChecksService {
     return join(this.outputRoot, safeSegment(agentId));
   }
 
-  // `check-` prefix: an id like `con` or `nul` is a device name on Windows.
-  private outputFile(agentId: string, checkId: string): string {
-    return join(this.outputDir(agentId), `check-${safeSegment(checkId)}.log`);
+  // `check-` prefix: an id like `con` or `nul` is a device name on Windows. `first`: the first try of a
+  // check the gate ran again (no clash: ids have no dots).
+  private outputFile(agentId: string, checkId: string, attempt?: 'first'): string {
+    return join(this.outputDir(agentId), `check-${safeSegment(checkId)}${attempt ? '.first' : ''}.log`);
   }
 
-  private truncatedMarker(agentId: string, checkId: string): string {
-    return join(this.outputDir(agentId), `check-${safeSegment(checkId)}.truncated`);
+  private truncatedMarker(agentId: string, checkId: string, attempt?: 'first'): string {
+    return join(this.outputDir(agentId), `check-${safeSegment(checkId)}${attempt ? '.first' : ''}.truncated`);
   }
 
-  /** One check's output from the agent's last run (plain text; empty when there is none). */
-  async output(agentId: string, checkId: string): Promise<{ text: string; truncated: boolean }> {
+  /**
+   * One check's output from the agent's last run (plain text; empty when there is none). `first`: the
+   * first try's output when the gate ran the check a second time.
+   */
+  async output(agentId: string, checkId: string): Promise<{ text: string; truncated: boolean; first?: { text: string; truncated: boolean } }> {
     if (!this.o.agents.get(agentId)) throw new IpcError('Unknown agent', 'not_found');
+    const last = (await this.readOutput(agentId, checkId)) ?? { text: '', truncated: false };
+    const first = await this.readOutput(agentId, checkId, 'first');
+    return first ? { ...last, first } : last;
+  }
+
+  private async readOutput(agentId: string, checkId: string, attempt?: 'first'): Promise<{ text: string; truncated: boolean } | undefined> {
     try {
-      const text = await readFile(this.outputFile(agentId, checkId), 'utf8');
-      return { ...tailBytes(text), truncated: existsSync(this.truncatedMarker(agentId, checkId)) || Buffer.byteLength(text) > CHECK_OUTPUT_MAX_BYTES };
+      const text = await readFile(this.outputFile(agentId, checkId, attempt), 'utf8');
+      return { ...tailBytes(text), truncated: existsSync(this.truncatedMarker(agentId, checkId, attempt)) || Buffer.byteLength(text) > CHECK_OUTPUT_MAX_BYTES };
     } catch {
-      return { text: '', truncated: false };
+      return undefined;
     }
   }
 

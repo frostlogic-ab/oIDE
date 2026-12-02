@@ -118,8 +118,22 @@ describe('Settings › Agents › checks on submit', () => {
     expect(screen.getByText(/Then the work is handed to you/)).toBeTruthy();
     fireEvent.change(rounds, { target: { value: '1' } });
     await waitFor(() => expect(invoke).toHaveBeenCalledWith('settings.update', { patch: { agents: { verification: { maxRounds: 1 } } } }));
-    expect(useSettings.getState().settings!.agents.verification).toEqual({ checks: true, reviewer: true, maxRounds: 1, reviewerModel: 'claude-sonnet-5-5', reviewerCli: 'other' });
+    expect(useSettings.getState().settings!.agents.verification).toEqual({ checks: true, reviewer: true, maxRounds: 1, reviewerModel: 'claude-sonnet-5-5', reviewerCli: 'other', rerunFailedChecks: true });
     rerender(<AgentsSection settings={useSettings.getState().settings!} />);
     expect(screen.getByText('round')).toBeTruthy();
+  });
+
+  it('"Rerun a failed check once" is on by default, saves as a patch, and is off-limits while checks are off', async () => {
+    const { invoke } = await setupMockApp();
+    await useSettings.getState().load();
+    const { rerender } = render(<AgentsSection settings={useSettings.getState().settings!} />);
+    const rerun = screen.getByRole('switch', { name: 'Rerun a failed check once' }) as HTMLButtonElement;
+    expect(rerun.getAttribute('aria-checked')).toBe('true');
+    expect(screen.getByText(/One that passes then is marked Flaky, counts as passed, and nothing is sent/)).toBeTruthy();
+    fireEvent.click(rerun);
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('settings.update', { patch: { agents: { verification: { rerunFailedChecks: false } } } }));
+    await useSettings.getState().update({ agents: { verification: { checks: false } } });
+    rerender(<AgentsSection settings={useSettings.getState().settings!} />);
+    expect((screen.getByRole('switch', { name: 'Rerun a failed check once' }) as HTMLButtonElement).disabled).toBe(true);
   });
 });

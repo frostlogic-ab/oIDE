@@ -1,6 +1,8 @@
 /**
  * The single live Monaco editor of the Files screen (lazy chunk: Monaco loads only when a file is
  * opened). One model per open tab, view state kept per tab, Ctrl/Cmd+S saves through files.write.
+ * With Settings › Editor › Auto save on (the default), an edited file is also written a moment after
+ * the last keystroke (and before its tab closes), so Ctrl/Cmd+S is never needed.
  * Markdown tabs show the rendered page alone (`mdView` preview) or the source beside it (edit);
  * SVG tabs do the same with the rendered image. Raster images (png, jpg, webp, ico...) have no
  * model: they open in the image viewer, with its crop / resize / convert tools.
@@ -14,7 +16,9 @@ import type { LspDiagnostic } from '@oide/protocol';
 import { ipcErrorMessage, oide } from '../../lib/bridge';
 import { toast } from '../../stores/ui';
 import type { DiffLayout } from './diffView';
-import { onTabsMoved, onTabsReloaded, useFiles, type FileTab } from './filesStore';
+import { autoSaveOn, onTabsMoved, onTabsReloaded, setPendingSavesFlusher, setPendingSavesHolder, useFiles, type FileTab } from './filesStore';
+import { cancelAutoSave, createSaver, isDirty, type SaveState } from './autoSave';
+import { useSettings } from '../../stores/settings';
 import type { UpgradeRequest } from './dependencies';
 import { RasterImage, ImageView } from './ImageViewer';
 import { extOf, isRasterImagePath, isSvgPath, svgDataUrl } from './imageFiles';
@@ -43,13 +47,13 @@ export interface EditorStatus {
   against?: 'head' | 'branch';
   /** A raster image tab (no cursor, nothing to save). */
   image?: boolean;
+  /** Auto save could not write the file: the Save button shows again so you can retry. */
+  autoSaveFailed?: boolean;
 }
 
-interface Entry {
+interface Entry extends SaveState {
   model: monaco.editor.ITextModel;
-  saved: number;
   view?: monaco.editor.ICodeEditorViewState | null;
-  readOnly: boolean;
 }
 
 /**
@@ -57,7 +61,22 @@ interface Entry {
  * there when you come back. Entries are dropped only when their tab closes.
  */
 const entries = new Map<string, Entry>();
-const isDirty = (e: Entry) => e.model.getAlternativeVersionId() !== e.saved;
+/** Ctrl/Cmd+S, Save and Auto save (autoSave.ts). */
+const saver = createSaver(entries);
+
+// Tabs about to close: write their pending auto saves now instead of asking about unsaved changes.
+setPendingSavesFlusher((ids) => saver.flush(ids));
+// A rename, move, delete or Discard changes is about to run: no auto save until it is done.
+setPendingSavesHolder((root, paths) => saver.hold(root, paths));
+
+// Turning Auto save on writes the files already edited; turning it off drops the pending writes.
+let lastAutoSave = autoSaveOn();
+useSettings.subscribe(() => {
+  const now = autoSaveOn();
+  if (now === lastAutoSave) return;
+  lastAutoSave = now;
+  for (const e of entries.values()) saver.schedule(e);
+});
 
 // A renamed or moved file keeps its model (and unsaved edits) under its tab's new id; saving then
 // writes to the new path. The model's language follows the new name.
@@ -67,6 +86,8 @@ onTabsMoved((moves) => {
   for (const [m, e] of taken) {
     if (!e) continue;
     entries.set(m.to, e);
+    // An auto save that ran into the move skipped the old path: write to the new one.
+    saver.schedule(e);
     const at = m.to.indexOf('::');
     const lang = languageFor(m.to.slice(at + 2));
     if (lang !== e.model.getLanguageId()) monaco.editor.setModelLanguage(e.model, lang);
@@ -82,6 +103,9 @@ onTabsReloaded((ids) => {
   for (const id of ids) {
     const e = entries.get(id);
     if (!e) continue;
+    // A pending auto save would write the discarded edits back over the file.
+    cancelAutoSave(e);
+    e.reloading = true;
     const at = id.indexOf('::');
     oide
       .invoke('files.read', { root: id.slice(0, at), path: id.slice(at + 2) })
@@ -89,10 +113,15 @@ onTabsReloaded((ids) => {
         if (binary || entries.get(id) !== e || e.model.isDisposed()) return;
         if (e.model.getValue() !== content) e.model.setValue(content);
         e.saved = e.model.getAlternativeVersionId();
+        e.base = content;
+        e.autoSaveFailed = false;
         useFiles.getState().setDirty(id, false);
       })
       .catch(() => {
         /* gone meanwhile: the tab shows the error when it is next opened */
+      })
+      .finally(() => {
+        e.reloading = false;
       });
   }
 });
@@ -103,6 +132,8 @@ let releaseDiff: (model: monaco.editor.ITextModel) => void = () => {};
 function disposeClosed(open: Set<string>): void {
   for (const [id, e] of entries) {
     if (!open.has(id)) {
+      // Closed (its pending auto save was written first) or deleted: nothing more to write.
+      cancelAutoSave(e);
       lspDetach(e.model);
       releaseDiff(e.model);
       e.model.dispose();
@@ -180,7 +211,6 @@ export default function EditorPane({ tabs, active, reveal, onStatus, onDirty, on
   // Discard changes rewrote the open image: show what is on disk now.
   useEffect(() => onTabsReloaded((ids) => ids.includes(activeRef.current.id) && isRasterImagePath(activeRef.current.path) && setImageReload((n) => n + 1)), []);
   const [selection, setSelection] = useState<(SelectionInfo & { top: number; left: number }) | null>(null);
-  const [saving, setSaving] = useState(false);
   const cb = useRef({ onStatus, onDirty, onAsk, onOpenLocation, onUpgradeDependency, onFixProblems });
   cb.current = { onStatus, onDirty, onAsk, onOpenLocation, onUpgradeDependency, onFixProblems };
   const mdRef = useRef(mdView);
@@ -213,33 +243,25 @@ export default function EditorPane({ tabs, active, reveal, onStatus, onDirty, on
       column: pos?.column ?? 1,
       language: e ? languageLabel(e.model.getLanguageId()) : '',
       dirty: e ? isDirty(e) : false,
-      saving,
+      saving: Boolean(e?.pending),
       readOnly: e?.readOnly ?? false,
+      ...(e?.autoSaveFailed ? { autoSaveFailed: true } : {}),
       ...(diffActive.current && againstRef.current ? { against: againstRef.current } : {}),
       ...overrides,
     });
   };
 
+  // Ctrl/Cmd+S and the Save button: write now (a pending auto save is part of this write).
   const save = async () => {
     const tab = activeRef.current;
     const e = entries.get(tab.id);
     if (!e || e.readOnly) return;
-    const version = e.model.getAlternativeVersionId();
-    setSaving(true);
-    status({ saving: true });
-    try {
-      await oide.invoke('files.write', { root: tab.root, path: tab.path, content: e.model.getValue() });
-      e.saved = version;
-      cb.current.onDirty(tab.id, isDirty(e));
-      toast(`Saved ${tab.path}`, 'success', { duration: 2500 });
-    } catch (err) {
-      toast(`Couldn't save ${tab.path}: ${ipcErrorMessage(err)}`, 'error');
-    } finally {
-      setSaving(false);
-      status({ saving: false });
-    }
+    cancelAutoSave(e);
+    if (await saver.write(e, false)) toast(`Saved ${tab.path}`, 'success', { duration: 2500 });
   };
   if (saveRef) saveRef.current = save;
+  const statusRef = useRef(status);
+  statusRef.current = status;
   if (actionsRef)
     actionsRef.current = {
       nextProblem: () => {
@@ -304,6 +326,9 @@ export default function EditorPane({ tabs, active, reveal, onStatus, onDirty, on
         }
       }),
     ];
+    saver.onWriteState = (tabId) => {
+      if (tabId === activeRef.current.id) statusRef.current();
+    };
     releaseDiff = (model) => {
       const de = diffRef.current;
       if (de && de.getModel()?.modified === model) de.setModel(null);
@@ -312,6 +337,7 @@ export default function EditorPane({ tabs, active, reveal, onStatus, onDirty, on
       clearTimeout(revTimer.current);
       subs.forEach((d) => d.dispose());
       releaseDiff = () => {};
+      saver.onWriteState = () => {};
       diffSubs.current.forEach((d) => d.dispose());
       diffSubs.current = [];
       diffRef.current?.dispose();
@@ -378,8 +404,10 @@ export default function EditorPane({ tabs, active, reveal, onStatus, onDirty, on
         // A model a references peek created for this file becomes the tab's, with the content on disk.
         if (existing && !owned) adoptPeekModel(existing, content);
         const model = (!owned && existing) || monaco.editor.createModel(content, languageFor(active.path), uri);
-        const e: Entry = { model, saved: model.getAlternativeVersionId(), readOnly: content.length > 5_000_000 };
+        const e: Entry = { model, saved: model.getAlternativeVersionId(), base: content, readOnly: content.length > 5_000_000 };
         entries.set(active.id, e);
+        // Auto save follows the model, not the editor: a pending write still lands after you leave Files.
+        model.onDidChangeContent(() => saver.schedule(e));
         // A file outside every project has no workspace for a language server (they run for trusted projects).
         if (!active.external) lspAttach(model, active.root, active.path, e.readOnly);
         if (isSvgPath(active.path)) seenImage(active.id, active.path);

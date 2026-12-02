@@ -26,7 +26,8 @@ Code: `apps/desktop/src/renderer/src/screens/Files/`. Shares the git store with
 - File status bar (`<footer aria-label="File status">`, 32px, chrome, under the editor while a file is
   open): on the left a "Changes view" File / Unified / Split toggle for a changed file and a
   "Markdown view" Preview / Edit toggle for a Markdown file; on the right the language-server status and problem counts, Read only, "Ln, Col ·
-  Language", "vs last commit" / "vs base branch" and Save when unsaved. Anything else about the open
+  Language", "vs last commit" / "vs base branch", and Save when unsaved with Auto save off ("Saving…"
+  while Auto save writes; Save comes back when an auto save failed). Anything else about the open
   file belongs here too, never in the tab bar.
 - Tab labels (`tabLabels.ts`): a tab shows only the file name; its tooltip is the full absolute path.
   When several open tabs share a name, each gets a dim hint after it, as in VS Code: the project
@@ -42,8 +43,9 @@ Code: `apps/desktop/src/renderer/src/screens/Files/`. Shares the git store with
   link, a new file): `useFiles.openFile(…, { preview })` and `useFiles.pinTab`.
   At most one tab is a preview; tabs are not kept across launches.
 - Tab menu: right-click a tab (or Menu key / Shift+F10 on it) for Keep open (preview tab only), Close, Close all to the right
-  (disabled on the last tab) and Close all. Middle click closes a tab. Closing several tabs asks
-  once when any has unsaved changes; `useFiles.closeTabs` keeps the active tab if it stays, else
+  (disabled on the last tab) and Close all. Middle click closes a tab. With Auto save on, closing first
+  writes the tabs' pending saves (`flushPendingSaves`); closing several tabs asks once when any still
+  has unsaved changes; `useFiles.closeTabs` keeps the active tab if it stays, else
   picks the kept tab nearest its place (Close all to the right makes the clicked tab active).
 - Right ("File activity"): Problems (the open file's diagnostics, when it has any), This file's history,
   Mentioned in, the language-servers note.
@@ -201,6 +203,19 @@ Like the VS Code explorer's git decorations, each shown checkout marks what it c
 - At most one live editor; one model per tab with saved view state; models of closed tabs are disposed.
 - Ctrl/Cmd+S or Save → `files.write`. Files over 5 MB open read only; binary files other than
   images show a notice.
+- Auto save (Settings › Editor › Auto save, `editor.autoSave`, on by default; `autoSave.ts`): an
+  edited file is written `AUTO_SAVE_DELAY_MS` (1 s) after the last edit, with no toast, so Ctrl/Cmd+S
+  is never needed (it still saves at once, with its "Saved" toast). The timer follows the model, not
+  the editor, so a pending write still lands after leaving Files, and a renamed tab writes to its new
+  path. Writes of one file run one after another. Before each auto save the file is read: if it no
+  longer holds what the tab last read or wrote (an agent, Replace, Source Control changed it, or it was
+  renamed, moved or deleted under the tab), nothing is written and a toast says auto save stopped for
+  it; Save overwrites. A failed or stopped auto save toasts once (until a write works again), keeps the
+  dot and brings the Save button back; the next edit tries again (never a retry loop). A rename,
+  move, delete or Discard changes holds the auto saves of the files it touches until it is done
+  (`setPendingSavesHolder`), so none lands on an old path or undoes the discard. Editing pins the tab's view (`setDiffView`),
+  so the save that makes a clean file "changed" does not swap the editor for its diff. Turning the
+  setting on writes files already edited; turning it off drops pending writes.
 - Cut / Copy / Paste work from the keyboard and Monaco's context menu (Paste reads the system
   clipboard, which main allows for the app page only; see [security](security.md)).
 - The context menu is an opaque card (`menu.*` colours in `oide-dark`: `#15181D` card, `#343A44`
@@ -487,7 +502,8 @@ agents or language server. See [file associations](file-associations.md).
 ## Unsaved edits and load errors
 - Each tab's unsaved state lives in the `useFiles` store (`dirty`, `setDirty`), and `EditorPane` reports
   it again from its models when it mounts and when it shows a tab. The tab dot, the Save button and the
-  close warning survive leaving Files and coming back. Closing a tab, including the last one, disposes
+  close warning survive leaving Files and coming back (with Auto save on, the dot shows only until the
+  write lands). Closing a tab, including the last one, disposes
   its model, so reopening the file reads it fresh from disk.
 - A folder that fails to load shows its error with a Retry button, on the root row and on each failing
   sub-folder row (Enter on a failed folder row retries too). Retry forces `loadDir(root, dir, true)`

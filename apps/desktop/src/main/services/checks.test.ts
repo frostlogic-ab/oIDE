@@ -36,6 +36,7 @@ interface Setup {
   kv: Map<string, unknown>;
   read: string[];
   track: ReturnType<typeof vi.fn>;
+  onFlaky: ReturnType<typeof vi.fn>;
   setStatus(status: AgentStatus): void;
   accept(): Promise<void>;
   settings: Settings;
@@ -57,6 +58,7 @@ function setup(opts: { trusted?: boolean; checks?: Array<Partial<ProjectCheck> &
   const read: string[] = [];
   const settings: Settings = defaultSettings();
   const track = vi.fn();
+  const onFlaky = vi.fn();
   const o: ChecksServiceOptions = {
     userDataDir: userData,
     kv: { get: <T,>(k: string) => kv.get(k) as T | undefined, set: (k, v) => void kv.set(k, v), delete: (k) => kv.delete(k) },
@@ -81,6 +83,7 @@ function setup(opts: { trusted?: boolean; checks?: Array<Partial<ProjectCheck> &
       },
     },
     track,
+    onFlaky,
     fingerprint: async (cwd) => `fp:${existsSync(join(cwd, 'changed.txt')) ? 'changed' : 'clean'}`,
     ...(opts.runCommand ? { runCommand: opts.runCommand } : {}),
     ...(opts.maxConcurrent ? { maxConcurrent: opts.maxConcurrent } : {}),
@@ -97,6 +100,7 @@ function setup(opts: { trusted?: boolean; checks?: Array<Partial<ProjectCheck> &
     kv,
     read,
     track,
+    onFlaky,
     settings,
     setStatus(status) {
       agent.status = status;
@@ -270,7 +274,7 @@ describe('ChecksService: real commands', () => {
     expect(out.text).not.toContain('\x1b');
     expect(out.truncated).toBe(false);
     expect((await s.svc.output('a1', 'pass')).text).toContain('fine');
-    expect(s.track).toHaveBeenCalledWith({ trigger: 'manual', outcome: 'failed', checks: '2-5' });
+    expect(s.track).toHaveBeenCalledWith({ trigger: 'manual', outcome: 'failed', checks: '2-5', flaky: '0' });
     // The run went queued → running → done, publishing each check as it went.
     expect(s.runs.map((r) => r.state)).toContain('running');
   });
@@ -434,7 +438,7 @@ describe('ChecksService: run on submit', () => {
     f.release('A');
     await s.svc.idle('a1');
     expect(s.agent.checksRun?.state).toBe('done');
-    expect(s.track).toHaveBeenCalledWith({ trigger: 'submit', outcome: 'passed', checks: '1' });
+    expect(s.track).toHaveBeenCalledWith({ trigger: 'submit', outcome: 'passed', checks: '1', flaky: '0' });
   });
 
   it('drops the run on submit when the agent stops before its turn ends', async () => {
@@ -459,5 +463,125 @@ describe('ChecksService: run on submit', () => {
     await new Promise((r) => setTimeout(r, 20));
     expect(f.started).toEqual([]);
     expect(s.agent.checksRun).toBeUndefined();
+  });
+});
+
+describe('ChecksService: flaky checks (a gate run runs a failed check once more)', () => {
+  /** Fails the first time it runs in a worktree, passes after (it leaves a marker file; the fake fingerprint ignores it). */
+  const failsOnce = node("const fs=require('fs'); const f='tries.txt'; const again=fs.existsSync(f); fs.appendFileSync(f,'x'); console.log(again?'second try ok':'first try boom'); process.exit(again?0:1)");
+  const tries = (s: Setup) => (existsSync(join(s.worktree, 'tries.txt')) ? readFileSync(join(s.worktree, 'tries.txt'), 'utf8').length : 0);
+
+  it('a check that fails once and passes on the rerun ends flaky; the run counts as passed and keeps both outputs', async () => {
+    const s = setup({ checks: [{ id: 'ok', name: 'Lint', command: node("console.log('fine')") }, { id: 'test', name: 'Tests', command: failsOnce }] });
+    await s.accept();
+    await s.svc.run('a1', 'submit', { rerunFailed: true });
+    await s.svc.idle('a1');
+    expect(tries(s)).toBe(2);
+    const run = s.agent.checksRun!;
+    expect(run).toMatchObject({ state: 'done', fingerprint: 'fp:clean' });
+    expect(run.checks[0]).toMatchObject({ id: 'ok', status: 'passed' });
+    expect(run.checks[0]!.firstTry).toBeUndefined();
+    expect(run.checks[1]).toMatchObject({ id: 'test', status: 'flaky', exitCode: 0, firstTry: { status: 'failed', exitCode: 1 } });
+    // The rerun showed as running before it ended.
+    expect(s.runs.some((r) => r.checks[1]?.status === 'running' && r.checks[1].firstTry)).toBe(true);
+    const out = await s.svc.output('a1', 'test');
+    expect(out.text).toContain('second try ok');
+    expect(out.first?.text).toContain('first try boom');
+    expect((await s.svc.output('a1', 'ok')).first).toBeUndefined();
+    expect(s.track).toHaveBeenCalledWith({ trigger: 'submit', outcome: 'passed', checks: '2-5', flaky: '1' });
+    expect(s.onFlaky).toHaveBeenCalledWith('a1', 1);
+  });
+
+  it('a check that fails twice stays failed with the rerun result, and keeps both outputs', async () => {
+    const s = setup({ checks: [{ id: 'bad', name: 'Tests', command: node("console.log('boom'); process.exit(2)") }] });
+    await s.accept();
+    await s.svc.run('a1', 'submit', { rerunFailed: true });
+    await s.svc.idle('a1');
+    expect(s.agent.checksRun!.checks[0]).toMatchObject({ status: 'failed', exitCode: 2, firstTry: { status: 'failed', exitCode: 2 } });
+    expect((await s.svc.output('a1', 'bad')).first?.text).toContain('boom');
+    expect(s.track).toHaveBeenCalledWith({ trigger: 'submit', outcome: 'failed', checks: '1', flaky: '0' });
+    expect(s.onFlaky).not.toHaveBeenCalled();
+  });
+
+  it('runs only the failed and timed-out checks again, right away in the same slot', async () => {
+    const r = fakeRunner();
+    const s = setup({ checks: [{ id: 'a', command: 'a' }, { id: 'b', command: 'b' }, { id: 'c', command: 'c' }], runCommand: r.run, maxConcurrent: 1 });
+    await s.accept();
+    await s.svc.run('a1', 'submit', { rerunFailed: true });
+    await r.until(1);
+    r.release('a', 0);
+    await r.until(2);
+    r.release('b', 1);
+    await r.until(3);
+    r.release('c', 0);
+    await r.until(4);
+    expect(r.started).toEqual(['a', 'b', 'c', 'b']);
+    expect(s.svc.isRunning('a1')).toBe(true);
+    r.release('b', 0);
+    await s.svc.idle('a1');
+    expect(s.agent.checksRun!.checks.map((c) => c.status)).toEqual(['passed', 'flaky', 'passed']);
+  });
+
+  it('never reruns when the worktree changed during the run', async () => {
+    const r = fakeRunner();
+    const s = setup({ checks: [{ id: 'a', command: 'a' }], runCommand: r.run });
+    await s.accept();
+    await s.svc.run('a1', 'submit', { rerunFailed: true });
+    await r.until(1);
+    writeFileSync(join(s.worktree, 'changed.txt'), 'x');
+    r.release('a', 1);
+    await s.svc.idle('a1');
+    expect(r.started).toEqual(['a']);
+    const c = s.agent.checksRun!.checks[0]!;
+    expect(c).toMatchObject({ status: 'failed', exitCode: 1 });
+    expect(c.firstTry).toBeUndefined();
+    expect(s.agent.checksRun!.fingerprint).toBe('fp:changed');
+  });
+
+  it('a pass on the rerun does not count when the worktree changed during the rerun', async () => {
+    const r = fakeRunner();
+    const s = setup({ checks: [{ id: 'a', command: 'a' }], runCommand: r.run });
+    await s.accept();
+    await s.svc.run('a1', 'submit', { rerunFailed: true });
+    await r.until(1);
+    r.release('a', 1);
+    await r.until(2);
+    writeFileSync(join(s.worktree, 'changed.txt'), 'x');
+    r.release('a', 0);
+    await s.svc.idle('a1');
+    expect(s.agent.checksRun!.checks[0]).toMatchObject({ status: 'failed', exitCode: 1, firstTry: { status: 'failed', exitCode: 1 } });
+    expect(s.agent.checksRun!.fingerprint).toBe('fp:changed');
+    expect(s.onFlaky).not.toHaveBeenCalled();
+  });
+
+  it('a manual run never reruns, nor a run on submit without the option', async () => {
+    const s = setup({ checks: [{ id: 'test', command: failsOnce }] });
+    await s.accept();
+    await s.svc.run('a1', 'manual');
+    await s.svc.idle('a1');
+    expect(tries(s)).toBe(1);
+    expect(s.agent.checksRun!.checks[0]).toMatchObject({ status: 'failed', exitCode: 1 });
+    expect(s.agent.checksRun!.checks[0]!.firstTry).toBeUndefined();
+    expect((await s.svc.output('a1', 'test')).first).toBeUndefined();
+    rmSync(join(s.worktree, 'tries.txt'));
+    await s.svc.run('a1', 'submit');
+    await s.svc.idle('a1');
+    expect(tries(s)).toBe(1);
+    expect(s.agent.checksRun!.checks[0]!.status).toBe('failed');
+  });
+
+  it('cancelling during the rerun cancels the check and keeps its first try', async () => {
+    const r = fakeRunner();
+    const s = setup({ checks: [{ id: 'a', command: 'a' }], runCommand: r.run });
+    await s.accept();
+    await s.svc.run('a1', 'submit', { rerunFailed: true });
+    await r.until(1);
+    r.release('a', 1);
+    await r.until(2);
+    s.svc.cancel('a1');
+    await s.svc.idle('a1');
+    expect(s.agent.checksRun).toMatchObject({ state: 'cancelled' });
+    expect(s.agent.checksRun!.checks[0]).toMatchObject({ status: 'cancelled', firstTry: { status: 'failed' } });
+    expect(s.onFlaky).not.toHaveBeenCalled();
   });
 });

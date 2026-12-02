@@ -157,7 +157,8 @@ export function gateLine(s: Pick<AgentSummary, 'verification' | 'checksRun' | 'n
   }
   const parts = ['Verified'];
   const list = s.checksRun?.state === 'done' ? s.checksRun.checks : [];
-  if (v.checks === 'passed') parts.push(list.length ? `checks ${list.filter((c) => c.status === 'passed').length}/${list.length}` : 'checks passed');
+  const flaky = list.filter((c) => c.status === 'flaky').length;
+  if (v.checks === 'passed') parts.push(list.length ? `checks ${list.filter((c) => c.status === 'passed' || c.status === 'flaky').length}/${list.length}${flaky ? ` (${flaky} flaky)` : ''}` : 'checks passed');
   else if (v.checks === 'skipped') parts.push('checks skipped');
   if (v.reviewer === 'pass') parts.push('reviewer pass');
   else if (v.reviewer === 'skipped') parts.push('reviewer skipped');
