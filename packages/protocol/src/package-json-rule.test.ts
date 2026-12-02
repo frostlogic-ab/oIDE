@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { checkReach, commandWords, isLifecycleScript, packageJsonFindings, type CheckCommand, type PackageJsonContext } from './package-json-rule.js';
+import { PACKAGE_JSON_LIMITS, checkReach, commandWords, isLifecycleScript, packageJsonFindings, type CheckCommand, type PackageJsonContext } from './package-json-rule.js';
 
 const pkg = (o: object) => `${JSON.stringify(o, null, 2)}\n`;
 
@@ -133,6 +133,23 @@ describe('packageJsonFindings: when the reach cannot be followed, every changed 
     const dyn = { ...ROOT, scripts: { ...ROOT.scripts, lint: 'eslint $(cat files)' } };
     const out = packageJsonFindings([{ path: 'package.json', base: pkg(dyn), head: pkg({ ...dyn, scripts: { ...dyn.scripts, extra: 'x' } }) }], CHECKS, CONTEXT);
     expect(out[0]?.why).toEqual({ kind: 'unknown-checks', name: 'extra', check: 'Lint' });
+  });
+});
+
+describe('packageJsonFindings: limits never cut the reach short', () => {
+  const added = { ...ROOT, scripts: { ...ROOT.scripts, 'test:stress': 'x' } };
+  it('more scripts than the limit, or an unchanged package.json that is not JSON, make the reach unknown', () => {
+    const many = Object.fromEntries(Array.from({ length: PACKAGE_JSON_LIMITS.scripts + 1 }, (_, i) => [`s${i}`, 'x']));
+    expect(rootWith(added, CHECKS, { manifests: [pkg({ scripts: many })], turbo: [] })[0]?.why).toEqual({ kind: 'unknown-checks', name: 'test:stress' });
+    expect(rootWith(added, CHECKS, { manifests: ['{ nope'], turbo: [] })[0]?.why).toEqual({ kind: 'unknown-checks', name: 'test:stress' });
+  });
+
+  it('a reached body with more words than the limit makes the reach unknown for its check', () => {
+    const long = Array.from({ length: PACKAGE_JSON_LIMITS.words + 1 }, (_, i) => `w${i}`).join(' ');
+    const head = { ...ROOT, scripts: { ...ROOT.scripts, 'test:stress': 'x' } };
+    const base = { ...ROOT, scripts: { ...ROOT.scripts, lint: long } };
+    const out = packageJsonFindings([{ path: 'package.json', base: pkg(base), head: pkg({ ...head, scripts: { ...head.scripts, lint: long } }) }], CHECKS, CONTEXT);
+    expect(out[0]?.why).toEqual({ kind: 'unknown-checks', name: 'test:stress', check: 'Lint' });
   });
 });
 

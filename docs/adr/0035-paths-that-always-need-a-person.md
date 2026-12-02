@@ -93,7 +93,8 @@ A `package.json` change (any folder; added, deleted or edited) needs a person wh
   accepted, unreadable `checks.json`), a reached command builds names at run time (`$`, a backtick,
   `%VAR%`, a `/regex/` script pattern) or runs another task runner (`nx`, `moon`, `rush`, `lage`,
   `ultra`, `wireit`), or the repo holds more `package.json`/`turbo.json` files than oIDE reads
-  (2,000 files, 32 MB). Then every changed script counts, as before this amendment.
+  (2,000 files, 32 MB), holds an unchanged one that is not JSON, or passes a word or script limit
+  (20,000 each; never cut short). Then every changed script counts, as before this amendment.
 
 Anything else in `package.json` (a new script no check reaches, `description`, `version`, `exports`,
 `type`, `engines`, ...) passes through the gate as normal.

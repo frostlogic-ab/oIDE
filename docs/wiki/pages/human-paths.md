@@ -60,7 +60,8 @@ The reach is **unknown** (every changed script counts, as before the amendment) 
 accepted list (untrusted project, not accepted, unreadable `checks.json`), when a reached line builds
 names at run time (`$`, a backtick, `%VAR%`, a `/regex/` pattern) or runs `nx`, `moon`, `rush`, `lage`,
 `ultra` or `wireit`, or when the repo has more than 2,000 `package.json`/`turbo.json` files or 32 MB of
-them. An accepted list with no checks reaches nothing (only lifecycle and dependency changes count;
+them, an unchanged `package.json` that is not JSON, or more than 20,000 scripts or words to follow (a limit
+never cuts the reach short). An accepted list with no checks reaches nothing (only lifecycle and dependency changes count;
 such work is never Verified anyway).
 
 ## When it runs

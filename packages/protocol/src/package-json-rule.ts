@@ -25,10 +25,27 @@ export const PACKAGE_JSON_DEPENDENCY_FIELDS: readonly string[] = Object.freeze([
 ]);
 
 /** Fields that change how the package manager installs or what lands on the scripts' PATH. */
-export const PACKAGE_JSON_MANAGER_FIELDS: readonly string[] = Object.freeze(['pnpm', 'overrides', 'resolutions', 'packageManager', 'workspaces', 'bin', 'wireit']);
+export const PACKAGE_JSON_MANAGER_FIELDS: readonly string[] = Object.freeze([
+  'pnpm',
+  'overrides',
+  'resolutions',
+  'packageManager',
+  'workspaces',
+  'bin',
+  'wireit',
+]);
 
 /** Scripts npm or pnpm runs on their own (besides every `pre*` and `post*`), lower case. */
-const LIFECYCLE = new Set(['install', 'prepare', 'dependencies', 'publish', 'uninstall', 'version', 'shrinkwrap', 'pnpm:devpreinstall']);
+const LIFECYCLE = new Set([
+  'install',
+  'prepare',
+  'dependencies',
+  'publish',
+  'uninstall',
+  'version',
+  'shrinkwrap',
+  'pnpm:devpreinstall',
+]);
 
 /** Task runners whose task graph oIDE does not read: a check that runs one reaches every script. */
 const OPAQUE_RUNNERS = new Set(['nx', 'moon', 'rush', 'lage', 'ultra', 'wireit']);
@@ -36,10 +53,20 @@ const OPAQUE_RUNNERS = new Set(['nx', 'moon', 'rush', 'lage', 'ultra', 'wireit']
 /** npm's short names for `test`. */
 const ALIASES: Record<string, string> = { t: 'test', tst: 'test' };
 
-/** Bounds: a repo file is untrusted input. */
+/** Bounds: a repo file is untrusted input. Past one, the reach is unknown (never cut short). */
 export const PACKAGE_JSON_LIMITS = { name: 200, words: 20_000, scripts: 20_000 } as const;
 
-export const PackageJsonReasonKind = z.enum(['unreadable', 'check-script', 'unknown-checks', 'lifecycle', 'dependencies', 'package-manager']);
+/** Thrown when input passes a limit: the reach is then unknown, so every changed script counts. */
+class ReachTooLarge extends Error {}
+
+export const PackageJsonReasonKind = z.enum([
+  'unreadable',
+  'check-script',
+  'unknown-checks',
+  'lifecycle',
+  'dependencies',
+  'package-manager',
+]);
 export type PackageJsonReasonKind = z.infer<typeof PackageJsonReasonKind>;
 
 /** Why a `package.json` change needs a person (on `HumanPathMatch.why`). */
@@ -78,7 +105,14 @@ export interface PackageJsonContext {
 }
 
 /** Order of importance when one file has several reasons: the one Review shows. */
-const ORDER: readonly PackageJsonReasonKind[] = ['unreadable', 'check-script', 'lifecycle', 'dependencies', 'package-manager', 'unknown-checks'];
+const ORDER: readonly PackageJsonReasonKind[] = [
+  'unreadable',
+  'check-script',
+  'lifecycle',
+  'dependencies',
+  'package-manager',
+  'unknown-checks',
+];
 
 /** The pattern a `package.json` match shows (never sent anywhere). */
 export function packageJsonPattern(why: PackageJsonReason): string {
@@ -112,7 +146,8 @@ function canonical(v: unknown): string {
   return JSON.stringify(v) ?? 'undefined';
 }
 
-const own = (o: Record<string, unknown> | undefined, k: string): unknown => (o && Object.prototype.hasOwnProperty.call(o, k) ? o[k] : undefined);
+const own = (o: Record<string, unknown> | undefined, k: string): unknown =>
+  o && Object.prototype.hasOwnProperty.call(o, k) ? o[k] : undefined;
 
 /** The `scripts` object, `{}` when absent, or undefined when it is there but not a plain object. */
 function scriptsOf(o: Record<string, unknown> | undefined): Record<string, unknown> | undefined {
@@ -121,7 +156,8 @@ function scriptsOf(o: Record<string, unknown> | undefined): Record<string, unkno
   return s && typeof s === 'object' && !Array.isArray(s) ? (s as Record<string, unknown>) : undefined;
 }
 
-const cut = (s: string) => (s.length > PACKAGE_JSON_LIMITS.name ? `${s.slice(0, PACKAGE_JSON_LIMITS.name - 1)}…` : s);
+const cut = (s: string) =>
+  s.length > PACKAGE_JSON_LIMITS.name ? `${s.slice(0, PACKAGE_JSON_LIMITS.name - 1)}…` : s;
 
 /** True for a script npm or pnpm runs on its own (`pre*`, `post*`, `install`, `prepare`, ...). */
 export function isLifecycleScript(name: string): boolean {
@@ -139,7 +175,8 @@ function isDynamic(line: string): boolean {
 /**
  * The words of a shell line that could name a script, lower case. Splits on blanks, quotes and shell
  * operators (and `=` and `,`, so `--filter=web` and `run-p a,b` give their parts); `npm:lint` (the
- * `concurrently` form) gives `lint` too; `t` and `tst` give `test`.
+ * `concurrently` form) gives `lint` too; `t` and `tst` give `test`. Throws past
+ * `PACKAGE_JSON_LIMITS.words` (callers treat that as a reach they cannot follow).
  */
 export function commandWords(line: string): string[] {
   const out = new Set<string>();
@@ -150,7 +187,7 @@ export function commandWords(line: string): string[] {
     const colon = /^(npm|pnpm|yarn|bun):(.+)$/.exec(w);
     if (colon) out.add(colon[2]!);
     if (ALIASES[w]) out.add(ALIASES[w]);
-    if (out.size > PACKAGE_JSON_LIMITS.words) break;
+    if (out.size > PACKAGE_JSON_LIMITS.words) throw new ReachTooLarge();
   }
   return [...out];
 }
@@ -225,7 +262,7 @@ function turboStrings(texts: readonly string[]): string[] {
   for (const text of texts) {
     for (const m of text.matchAll(/"((?:[^"\\\n]|\\.){1,200})"/g)) {
       out.push(turboTask(m[1]!));
-      if (out.length > PACKAGE_JSON_LIMITS.words) return out;
+      if (out.length > PACKAGE_JSON_LIMITS.words) throw new ReachTooLarge();
     }
   }
   return out;
@@ -237,10 +274,11 @@ function turboRuns(words: readonly string[], turbo: readonly string[]): string[]
   if (!graph) return turboStrings(turbo);
   const out = new Set<string>();
   const queue = [...words];
-  while (queue.length && out.size < PACKAGE_JSON_LIMITS.words) {
+  while (queue.length) {
     const w = queue.shift()!;
     if (out.has(w)) continue;
     out.add(w);
+    if (out.size > PACKAGE_JSON_LIMITS.words) throw new ReachTooLarge();
     queue.push(...(graph.get(w) ?? []));
   }
   return [...out];
@@ -260,52 +298,70 @@ export interface CheckReach {
  * Follow each check's command through the scripts of every manifest (`bodies`: script name, lower
  * case → every body that name has anywhere in the repo, before or after the change).
  */
-export function checkReach(checks: readonly CheckCommand[], bodies: ReadonlyMap<string, readonly string[]>, turbo: readonly string[]): CheckReach {
+export function checkReach(
+  checks: readonly CheckCommand[],
+  bodies: ReadonlyMap<string, readonly string[]>,
+  turbo: readonly string[],
+): CheckReach {
   const reached = new Map<string, string>();
   const names = [...bodies.keys()];
   let unknown: string | undefined;
-  for (const c of checks) {
-    const seen = new Set<string>();
-    const queue: string[] = [c.command];
-    while (queue.length && unknown === undefined) {
-      const line = queue.shift()!;
-      if (isDynamic(line)) {
-        unknown = c.check;
-        break;
-      }
-      const words = commandWords(line);
-      if (words.some((w) => OPAQUE_RUNNERS.has(w) || (w.length > 2 && w.startsWith('/') && w.endsWith('/')))) {
-        unknown = c.check;
-        break;
-      }
-      // `turbo run typecheck`: typecheck and whatever turbo.json makes it depend on (`^build`).
-      const more = words.includes('turbo') ? turboRuns(words, turbo) : words;
-      for (const w of more) {
-        const hits = w.includes('*') ? names.filter((n) => starMatch(w, n)) : bodies.has(w) ? [w] : [];
-        for (const n of hits) {
-          if (seen.has(n)) continue;
-          seen.add(n);
-          if (!reached.has(n)) reached.set(n, c.check);
-          for (const b of bodies.get(n) ?? []) queue.push(b);
-        }
-      }
-    }
-    if (unknown !== undefined) break;
+  let current = '';
+  try {
+    follow();
+  } catch (err) {
+    if (!(err instanceof ReachTooLarge)) throw err;
+    // Too much to follow: never a partial answer.
+    return { reached: new Map(), unknown: current };
   }
   return { reached, unknown };
+
+  function follow(): void {
+    for (const c of checks) {
+      current = c.check;
+      const seen = new Set<string>();
+      const queue: string[] = [c.command];
+      while (queue.length && unknown === undefined) {
+        const line = queue.shift()!;
+        if (isDynamic(line)) {
+          unknown = c.check;
+          break;
+        }
+        const words = commandWords(line);
+        if (
+          words.some((w) => OPAQUE_RUNNERS.has(w) || (w.length > 2 && w.startsWith('/') && w.endsWith('/')))
+        ) {
+          unknown = c.check;
+          break;
+        }
+        // `turbo run typecheck`: typecheck and whatever turbo.json makes it depend on (`^build`).
+        const more = words.includes('turbo') ? turboRuns(words, turbo) : words;
+        for (const w of more) {
+          const hits = w.includes('*') ? names.filter((n) => starMatch(w, n)) : bodies.has(w) ? [w] : [];
+          for (const n of hits) {
+            if (seen.has(n)) continue;
+            seen.add(n);
+            if (!reached.has(n)) reached.set(n, c.check);
+            for (const b of bodies.get(n) ?? []) queue.push(b);
+          }
+        }
+      }
+      if (unknown !== undefined) break;
+    }
+  }
 }
 
 // ------------------------------------------------------------------------------------ findings
 
-/** Add a manifest's scripts to `bodies` (name lower case → bodies). */
+/** Add a manifest's scripts to `bodies` (name lower case → bodies); throws `ReachTooLarge` past the limit. */
 function addBodies(bodies: Map<string, string[]>, scripts: Record<string, unknown> | undefined): void {
   if (!scripts) return;
   for (const [k, v] of Object.entries(scripts)) {
-    if (bodies.size > PACKAGE_JSON_LIMITS.scripts) return;
     const n = k.toLowerCase();
     const list = bodies.get(n) ?? [];
     if (typeof v === 'string' && !list.includes(v)) list.push(v);
     bodies.set(n, list);
+    if (bodies.size > PACKAGE_JSON_LIMITS.scripts) throw new ReachTooLarge();
   }
 }
 
@@ -321,20 +377,28 @@ export function packageJsonFindings(
 ): Array<{ path: string; why: PackageJsonReason }> {
   const parsed = changes.map((c) => ({ c, base: parseManifest(c.base), head: parseManifest(c.head) }));
 
-  // Every script body in the repo, before and after, for the reach.
+  // Every script body in the repo, before and after, for the reach. An unchanged manifest that is not
+  // JSON, or more scripts than the limit: the reach is unknown rather than followed through part of it.
   const bodies = new Map<string, string[]>();
-  for (const p of parsed) {
-    if (p.base.ok) addBodies(bodies, scriptsOf(p.base.obj));
-    if (p.head.ok) addBodies(bodies, scriptsOf(p.head.obj));
-  }
-  for (const text of context?.manifests ?? []) {
-    const m = parseManifest(text);
-    if (m.ok) addBodies(bodies, scriptsOf(m.obj));
+  let complete = true;
+  try {
+    for (const p of parsed) {
+      if (p.base.ok) addBodies(bodies, scriptsOf(p.base.obj));
+      if (p.head.ok) addBodies(bodies, scriptsOf(p.head.obj));
+    }
+    for (const text of context?.manifests ?? []) {
+      const m = parseManifest(text);
+      if (!m.ok) complete = false;
+      else addBodies(bodies, scriptsOf(m.obj));
+    }
+  } catch (err) {
+    if (!(err instanceof ReachTooLarge)) throw err;
+    complete = false;
   }
   // No accepted list, or the rest of the repo could not be read: the reach is unknown ('' = no one check).
   let reach: CheckReach;
   if (checks && !checks.length) reach = { reached: new Map(), unknown: undefined };
-  else if (!checks || !context) reach = { reached: new Map(), unknown: '' };
+  else if (!checks || !context || !complete) reach = { reached: new Map(), unknown: '' };
   else reach = checkReach(checks, bodies, context.turbo);
 
   const out: Array<{ path: string; why: PackageJsonReason }> = [];
@@ -344,12 +408,15 @@ export function packageJsonFindings(
     else {
       const a = base.obj;
       const b = head.obj;
-      for (const f of PACKAGE_JSON_DEPENDENCY_FIELDS) if (canonical(own(a, f)) !== canonical(own(b, f))) reasons.push({ kind: 'dependencies', name: f });
-      for (const f of PACKAGE_JSON_MANAGER_FIELDS) if (canonical(own(a, f)) !== canonical(own(b, f))) reasons.push({ kind: 'package-manager', name: f });
+      for (const f of PACKAGE_JSON_DEPENDENCY_FIELDS)
+        if (canonical(own(a, f)) !== canonical(own(b, f))) reasons.push({ kind: 'dependencies', name: f });
+      for (const f of PACKAGE_JSON_MANAGER_FIELDS)
+        if (canonical(own(a, f)) !== canonical(own(b, f))) reasons.push({ kind: 'package-manager', name: f });
       const sa = scriptsOf(a);
       const sb = scriptsOf(b);
       if (!sa || !sb) {
-        if (canonical(own(a, 'scripts')) !== canonical(own(b, 'scripts'))) reasons.push({ kind: 'unreadable', name: 'scripts' });
+        if (canonical(own(a, 'scripts')) !== canonical(own(b, 'scripts')))
+          reasons.push({ kind: 'unreadable', name: 'scripts' });
       } else {
         const keys = new Set([...Object.keys(sa), ...Object.keys(sb)]);
         for (const k of keys) {
@@ -357,7 +424,12 @@ export function packageJsonFindings(
           const by = reach.reached.get(k.toLowerCase());
           if (by !== undefined) reasons.push({ kind: 'check-script', name: cut(k), check: cut(by) });
           else if (isLifecycleScript(k)) reasons.push({ kind: 'lifecycle', name: cut(k) });
-          else if (reach.unknown !== undefined) reasons.push({ kind: 'unknown-checks', name: cut(k), ...(reach.unknown ? { check: cut(reach.unknown) } : {}) });
+          else if (reach.unknown !== undefined)
+            reasons.push({
+              kind: 'unknown-checks',
+              name: cut(k),
+              ...(reach.unknown ? { check: cut(reach.unknown) } : {}),
+            });
         }
       }
     }
