@@ -658,6 +658,8 @@ comes back on its own ([ADR 0036 amendment](../../adr/0036-verification-gate.md#
   send-back as usual (`runPass`, `mayAsk`), but the failure is still not the branch's: it ends failed with
   `mainRetry { again: true }` and no `mainSha` ("… oIDE checks it again on its own once the limit has
   reset."), and the next round starts the gate again on the head the branch already has, with no new merge.
+- A card over its budget ([autopilot](autopilot.md#budget-per-card), `budgetHeld`) is not retried until the person's
+  Continue.
 - A person's message, Stop, Pause or a new submit clears the failed state and with it `mainRetry`. A main
   that only moves in the project folder without a fetch round or a local Merge is seen at the next round.
 - Code: `VerificationService.wantsMainRetry` / `retryOnMainMoved` / `noteMainTried`,

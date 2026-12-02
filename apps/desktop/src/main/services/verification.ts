@@ -1,5 +1,6 @@
 import { samePath } from '@oide/git';
 import {
+  budgetHeld,
   CHECK_FAILURE_OUTPUT_MAX,
   countBucket,
   type AgentSpec,
@@ -581,6 +582,8 @@ export class VerificationService {
     const v = a?.verification;
     if (!a || a.archived || v?.state !== 'failed' || !v.mainRetry) return false;
     if (!SETTLED.has(a.status) || a.mergeConflict || a.prFix) return false;
+    // Over its card's budget: held for the person (Continue), whatever its status; nothing of oIDE's runs on it.
+    if (budgetHeld(a)) return false;
     // Hard rule 6: under a plan limit it waits (a reviewer turn or a send-back could not follow); the next
     // round after the limit resets tries the same head, which was neither merged nor noted as tried.
     if (this.o.accountLimited?.(agentId)) return false;

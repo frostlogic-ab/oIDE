@@ -1508,6 +1508,16 @@ describe('VerificationService: gate failed work comes back when main moves', () 
     expect(h.svc.wantsMainRetry('a1', 'sha-1')).toBe(true);
   });
 
+  it("not while the card is over its budget (held for the person's Continue)", async () => {
+    const h = harness({ checks: FAILED });
+    await failedNoChange(h);
+    h.publish({ budget: { tokens: 2_100_000, workingMs: 0, maxTokens: 2_000_000, maxMs: 3_600_000, budgets: 1, over: { kind: 'tokens', at: 1 } } });
+    expect(h.svc.wantsMainRetry('a1', 'sha-1')).toBe(false);
+    expect(h.svc.retryOnMainMoved('a1', 'sha-1')).toBe(false);
+    h.publish({ budget: undefined });
+    expect(h.svc.wantsMainRetry('a1', 'sha-1')).toBe(true);
+  });
+
   it('not while the agent works, nor once a person takes over', async () => {
     const h = harness({ checks: FAILED });
     await failedNoChange(h);
