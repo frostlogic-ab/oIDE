@@ -19,8 +19,8 @@ agent is doing.
 
 Installers for Windows, macOS and Linux are built by CI for every release and
 published on [GitHub Releases](https://github.com/frostlogic-ab/oIDE/releases) (the newest is always at
-[releases/latest](https://github.com/frostlogic-ab/oIDE/releases/latest)). Until the first release is
-published, [build from source](#build-from-source).
+[releases/latest](https://github.com/frostlogic-ab/oIDE/releases/latest)). You can also
+[build from source](#build-from-source).
 
 The links below always download the newest stable release. Each release has every file twice: with
 the version in its name (`oIDE-<version>-win-x64.exe`) and without it (`oIDE-win-x64.exe`); they are
