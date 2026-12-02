@@ -56,6 +56,11 @@ the Max running queue (2 attempts, max 1); resume with `--resume <same session i
 restart (`--fake-record` argv check); artifacts preview URL resolution, picked-file rule for imports,
 custom model keys stay in the secret store and never appear in `settings.get`.
 
+`autopilot-line.test.ts` drives the whole Autopilot line in one run, with a fake forge: a `FakeForge` class
+answers the `gh` command lines a real `GhCli({ run })` sends (`pr view|create|merge`, `api` for the base
+branch's rules, `repo view`), keyed by head branch, reading heads from a bare origin oIDE really pushes to
+([autopilot](autopilot.md#the-line-end-to-end)).
+
 ## Milestone gate tests (`test/gates/`)
 
 Automated proof for each milestone gate, on the same plain-Node services layer as
@@ -176,6 +181,7 @@ exercised end to end.
 | `tools` | TodoWrite, Read, Write + Edit of `fake-output.txt` in cwd (real file changes for diffs), Bash `npm test` (prompted) |
 | `permission` | Bash `npm test` through the prompt tool; reply depends on allow / deny |
 | `review` | Write `feature.txt`, Bash `npm test`, `mcp__oide__submit_for_review` over MCP |
+| `review-workflow` | As `review`, and also Write `.github/workflows/ci.yml` (a path that always needs a person, ADR 0035; `test/integration/autopilot-line.test.ts`) |
 | `subagents` | foreground `Agent` (report as tool_result) and async `Agent` (lead result first, then tagged subagent events, a prompted Bash with the subagent's tool_use id, `task_notification`, a woken lead turn) |
 | `rate-limit` | rejected `rate_limit_event` with `resetsAt`, synthetic assistant `error:"rate_limit"`, result 429 |
 | `auth` | synthetic `authentication_failed`, result 401 "Not logged in · Please run /login" |
@@ -190,9 +196,10 @@ exercised end to end.
 | `artifact-update` | `mcp__oide__artifacts_read` of the `{"id":"…"}` in the message, then `artifacts_write` of a new version (a design gets an `<h2>`, a doc a list item): an agent-written update of an artifact the user may have open |
 | `resolve-conflicts` | Bash `git merge <ref>` (the ref named in oIDE's merge-conflicts message; prompted, real), Write each conflicted file with both sides kept (ours, then theirs), Bash `git commit` of the merge with the trailer, submit_for_review. Picked automatically for any message starting "[Sent by oIDE] Merge conflicts", whatever the list says |
 | `fix-checks` | Write `fixed.txt` (with the round from the message), Bash `git commit` with the trailer, submit_for_review. Picked automatically for any message starting "[Sent by oIDE] Checks failed" (the verification gate's check-failure message, ADR 0036) |
-| `fix-review` | Write `review-fixed.txt`, Bash `git commit` with the trailer, submit_for_review. Picked automatically for review feedback that carries the gate's note ("[Sent by oIDE] An independent reviewer found problems"); feedback a person sends follows the list |
+| `fix-review` | Write `review-fixed.txt`, Bash `git commit` with the trailer, submit_for_review. Picked automatically for review feedback that carries the gate's note ("[Sent by oIDE] An independent reviewer found problems"), whether it starts "Review feedback on your changes" or, with unmet acceptance criteria, "Acceptance criteria not met"; feedback a person sends follows the list |
 | `capture-evidence` | Calls `mcp__oide__capture_page` for every `http://localhost`, `http://127.0.0.1` or `http://[::1]` URL with a port in the message, then submit_for_review with the captures that worked as `evidence` (caption "The <path> page"); says which were refused ([ADR 0041](../../adr/0041-evidence-screenshots-of-the-running-app.md), `e2e/evidence.spec.ts`) |
 | `reviewer-until-fixed` | a reviewer (`[fake-reviewer:reviewer-until-fixed]`): `review_diff`, then `submit_verdict` fail with a blocker until `review-fixed.txt` is in its worktree, pass after |
+| `reviewer-criteria` | a reviewer (`[fake-reviewer:reviewer-criteria]`): `review_diff`, a `submit_verdict` that answers all but the last acceptance criterion (refused), then one answering each, the last unmet with a note, until `review-fixed.txt` is in its worktree (then all met) |
 | any + `/compact` | compacting status, `compact_boundary`, local-command stdout, result `local_command:"compact"` |
 
 A user message containing `[fake-scenario:<name>]` runs that scenario for its turn, whatever the list says
