@@ -1259,6 +1259,12 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       if (f.errors.length) throw new Error(f.errors.join('; '));
       return f.value.humanPaths;
     },
+    // The package.json rule follows the scripts the ACCEPTED checks run (ADR 0035 amendment 2026-12-02).
+    checkCommands: async (projectId) => {
+      const list = await checks.forProject(projectId);
+      if (!list.trusted || !list.accepted || list.errors.length) return undefined;
+      return list.checks.flatMap((c) => [{ check: c.name, command: c.command }, ...(c.rerunFiles ? [{ check: c.name, command: c.rerunFiles.command }] : [])]);
+    },
     set: (id, info) => agents.supervisor.setNeedsPerson(id, info),
     track: (name, props) => void ctx.telemetry?.service.track(name, props),
     log: (m, d) => ctx.log.warn(m, d ?? ''),

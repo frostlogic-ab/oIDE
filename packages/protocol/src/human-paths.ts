@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { PackageJsonReason, packageJsonPattern } from './package-json-rule.js';
 
 /**
  * Paths that always need a person (ADR 0035).
@@ -6,7 +7,7 @@ import { z } from 'zod';
  * Some changes must never land without a person reading them, whatever the measured checks and a
  * reviewer agent say: the files that define the checks and the agents' own rules, and whatever the
  * project names (auth, billing, migrations). This module holds the list's sources, the gitignore-style
- * matcher and the `package.json` scripts trigger. It is pure (no Node APIs): main computes the result
+ * matcher; the `package.json` rule is in `package-json-rule.ts`. It is pure (no Node APIs): main computes the result
  * at submit_for_review, the renderer only reads it.
  *
  * Security: every doubt fails towards "needs a person". Paths are normalized the way Windows and macOS
@@ -14,8 +15,38 @@ import { z } from 'zod';
  * repo or cannot be read matches on its own.
  */
 
-/** Built in, always on, cannot be removed (not stored anywhere, so nothing can drop them). */
-export const BUILTIN_HUMAN_PATHS: readonly string[] = Object.freeze(['.oide/**', '.claude/**', '.mcp.json', '.agents/**', '.github/workflows/**']);
+/**
+ * Built in, always on, cannot be removed (not stored anywhere, so nothing can drop them). The files
+ * that define the checks and the agents' rules, and (ADR 0035 amendment 2026-12-02) the files that
+ * change what a check runs without touching `package.json`: lockfiles, package-manager settings and
+ * loaders, the other manifest formats pnpm reads, turbo's task graph and committed `node_modules`.
+ */
+export const BUILTIN_HUMAN_PATHS: readonly string[] = Object.freeze([
+  '.oide/**',
+  '.claude/**',
+  '.mcp.json',
+  '.agents/**',
+  '.github/workflows/**',
+  'pnpm-lock.yaml',
+  'package-lock.json',
+  'npm-shrinkwrap.json',
+  'yarn.lock',
+  'bun.lock',
+  'bun.lockb',
+  '.npmrc',
+  '.yarnrc',
+  '.yarnrc.yml',
+  '.yarn/',
+  '.pnp.cjs',
+  '.pnp.loader.mjs',
+  '.pnpmfile.cjs',
+  'pnpm-workspace.yaml',
+  'package.yaml',
+  'package.json5',
+  'turbo.json',
+  'turbo.jsonc',
+  'node_modules/',
+]);
 
 /** Limits for one pattern and for each list (a repo file is untrusted input). */
 export const HUMAN_PATHS_LIMITS = { patternLength: 500, patterns: 200, pathLength: 4096 } as const;
@@ -28,20 +59,24 @@ export const HumanPathPattern = z
   .max(HUMAN_PATHS_LIMITS.patternLength)
   .refine((p) => !p.startsWith('!') && !p.startsWith('#'), 'A pattern can only add paths (no "!" or "#")');
 
-/** Where a pattern comes from. `scripts`: the diff changes the `scripts` of a `package.json`. */
-export const HumanPathSource = z.enum(['built-in', 'global', 'project', 'scripts', 'unreadable']);
+/**
+ * Where a match comes from. `package-json`: the `package.json` rule (`why` says which part).
+ * `scripts`: the rule before 2026-12-02 (any `scripts` change), kept so older summaries still read.
+ */
+export const HumanPathSource = z.enum(['built-in', 'global', 'project', 'package-json', 'scripts', 'unreadable']);
 export type HumanPathSource = z.infer<typeof HumanPathSource>;
 
-/** The pattern shown for the scripts trigger and for paths that cannot be matched safely. */
-export const SCRIPTS_TRIGGER = 'package.json "scripts"';
+/** The pattern shown for paths that cannot be matched safely. */
 export const UNREADABLE_PATH = 'unusual path';
 
 export const HumanPathMatch = z.object({
   /** Repo-relative path as git reported it (forward slashes). */
   path: z.string().max(HUMAN_PATHS_LIMITS.pathLength),
-  /** The pattern that matched, as written (or `SCRIPTS_TRIGGER` / `UNREADABLE_PATH`). */
+  /** The pattern that matched, as written (or `UNREADABLE_PATH`, or `package.json "<field>"`). */
   pattern: z.string().max(HUMAN_PATHS_LIMITS.patternLength),
   source: HumanPathSource,
+  /** `package-json` only: which part of the file needs a person, for Review's sentence. */
+  why: PackageJsonReason.optional(),
 });
 export type HumanPathMatch = z.infer<typeof HumanPathMatch>;
 
@@ -68,7 +103,7 @@ export function needsPerson(summary: { needsPerson?: NeedsPerson | undefined } |
 /** A pattern with where it came from. */
 export interface HumanPathRule {
   pattern: string;
-  source: Exclude<HumanPathSource, 'scripts' | 'unreadable'>;
+  source: Exclude<HumanPathSource, 'package-json' | 'scripts' | 'unreadable'>;
 }
 
 /**
@@ -274,10 +309,15 @@ export interface ChangedPath {
 }
 
 /**
- * Every changed file that matches (a rename by its new path, else by its old one; the side that matched is reported). `scripts` lists the
- * `package.json` files whose `scripts` changed (see `scriptsChanged`); they match as `SCRIPTS_TRIGGER`.
+ * Every changed file that matches (a rename by its new path, else by its old one; the side that
+ * matched is reported). `packageJson` lists the `package.json` files the package.json rule caught
+ * (`packageJsonFindings`); a file a path pattern caught already is listed once, by the pattern.
  */
-export function matchChangedPaths(files: readonly ChangedPath[], rules: readonly HumanPathRule[], scripts: readonly string[] = []): HumanPathMatch[] {
+export function matchChangedPaths(
+  files: readonly ChangedPath[],
+  rules: readonly HumanPathRule[],
+  packageJson: ReadonlyArray<{ path: string; why: PackageJsonReason }> = [],
+): HumanPathMatch[] {
   const out: HumanPathMatch[] = [];
   const seen = new Set<string>();
   for (const f of files) {
@@ -287,10 +327,10 @@ export function matchChangedPaths(files: readonly ChangedPath[], rules: readonly
       out.push(m);
     }
   }
-  for (const path of scripts) {
+  for (const { path, why } of packageJson) {
     if (seen.has(path)) continue;
     seen.add(path);
-    out.push({ path, pattern: SCRIPTS_TRIGGER, source: 'scripts' });
+    out.push({ path, pattern: packageJsonPattern(why), source: 'package-json', why });
   }
   return out;
 }
@@ -306,44 +346,10 @@ export function needsPersonFrom(matches: readonly HumanPathMatch[], submittedAt:
   };
 }
 
-// ------------------------------------------------------------------------------------- scripts
+// ---------------------------------------------------------------------------------- package.json
 
 /** True for a path whose file name is `package.json` (any folder, any case). */
 export function isPackageJson(path: string): boolean {
   const segs = normalizeRepoPath(path);
   return segs?.at(-1) === 'package.json';
-}
-
-function canonical(v: unknown): string {
-  if (Array.isArray(v)) return `[${v.map(canonical).join(',')}]`;
-  if (v && typeof v === 'object') {
-    const o = v as Record<string, unknown>;
-    return `{${Object.keys(o)
-      .sort()
-      .map((k) => `${JSON.stringify(k)}:${canonical(o[k])}`)
-      .join(',')}}`;
-  }
-  return JSON.stringify(v) ?? 'undefined';
-}
-
-/**
- * True when the `scripts` of a `package.json` differ between the base text and the new text
- * (undefined = the file does not exist on that side). Text that is not JSON counts as changed:
- * the checks would run whatever it holds.
- */
-export function scriptsChanged(base: string | undefined, head: string | undefined): boolean {
-  const scriptsOf = (text: string | undefined): { ok: boolean; value: string } => {
-    if (text === undefined) return { ok: true, value: canonical(undefined) };
-    try {
-      const j: unknown = JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text);
-      const s = j && typeof j === 'object' && !Array.isArray(j) ? (j as Record<string, unknown>).scripts : undefined;
-      return { ok: true, value: canonical(s) };
-    } catch {
-      return { ok: false, value: '' };
-    }
-  };
-  const a = scriptsOf(base);
-  const b = scriptsOf(head);
-  if (!a.ok || !b.ok) return true;
-  return a.value !== b.value;
 }

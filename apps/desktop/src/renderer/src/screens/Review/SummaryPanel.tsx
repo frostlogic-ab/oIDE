@@ -396,6 +396,8 @@ export function SummaryPanel({ agent, worktree, comments, prAvailable, prReason,
 /** Why a changed file always needs a person, in the words of Settings and the project's config. */
 export function humanPathReason(m: HumanPathMatch): string {
   switch (m.source) {
+    case 'package-json':
+      return packageJsonReasonText(m.why);
     case 'scripts':
       return 'changes the scripts of package.json (the checks run them)';
     case 'unreadable':
@@ -406,6 +408,27 @@ export function humanPathReason(m: HumanPathMatch): string {
       return `matches ${m.pattern} (this project's .oide/config.json)`;
     default:
       return `matches ${m.pattern} (built in)`;
+  }
+}
+
+/** Which part of a package.json needs a person (ADR 0035 amendment 2026-12-02), as one sentence. */
+export function packageJsonReasonText(why: HumanPathMatch['why']): string {
+  const name = why?.name ?? '';
+  switch (why?.kind) {
+    case 'check-script':
+      return why.check ? `changes the ${name} script used by the ${why.check} check` : `changes the ${name} script the checks run`;
+    case 'lifecycle':
+      return `changes the ${name} script, which npm or pnpm runs on its own`;
+    case 'dependencies':
+      return `changes ${name} (installing runs package code)`;
+    case 'package-manager':
+      return `changes ${name} (how packages are installed and which commands the scripts find)`;
+    case 'unknown-checks':
+      return why.check
+        ? `changes the ${name} script, and the ${why.check} check's command cannot be followed to the scripts it runs`
+        : `changes the ${name} script, and oIDE could not work out which scripts the checks run`;
+    default:
+      return name === 'scripts' ? 'its scripts could not be read' : 'it could not be read as JSON';
   }
 }
 
