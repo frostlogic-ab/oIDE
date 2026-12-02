@@ -106,10 +106,11 @@ export function lineDiff(before: string, after: string): string | undefined {
       skipped = true;
       return;
     }
-    if (skipped && out.length) out.push('  …');
+    if (skipped) out.push('  …');
     skipped = false;
     out.push(`${r.t} ${r.line}`);
   });
+  if (skipped && out.length) out.push('  …');
   return out.join('\n');
 }
 
