@@ -19,9 +19,12 @@ export const runActive = (run: ChecksRun | undefined): boolean => run?.state ===
 
 /** A check that ran to an end (has output worth reading). Cancelled ones count when they had started. */
 export const checkFinished = (c: ChecksRunCheck): boolean =>
-  c.status === 'passed' || c.status === 'failed' || c.status === 'timed-out' || (c.status === 'cancelled' && c.durationMs !== undefined);
+  c.status === 'passed' || c.status === 'flaky' || c.status === 'failed' || c.status === 'timed-out' || (c.status === 'cancelled' && c.durationMs !== undefined);
 
 export const checkFailed = (c: ChecksRunCheck): boolean => c.status === 'failed' || c.status === 'timed-out';
+
+/** Passed, or flaky (failed, then passed when the gate ran it again): both count as passed. */
+export const checkPassed = (c: ChecksRunCheck): boolean => c.status === 'passed' || c.status === 'flaky';
 
 /** The agent is working on a turn: main refuses `checks.run` until it stops. */
 export const agentWorking = (a: Pick<AgentSummary, 'status'>): boolean => a.status === 'starting' || a.status === 'running' || a.status === 'needs-permission';
@@ -32,15 +35,16 @@ export const hasOwnWorktree = (a: Pick<AgentSummary, 'workIn' | 'artifactId' | '
 
 export type ChecksTone = 'ok' | 'bad' | 'running' | 'muted';
 
-/** The Wall review tile's one line: "oIDE checks: 3 of 3 passed" / "1 of 3 failed" / "running…" / "cancelled". */
+/** The Wall review tile's one line: "oIDE checks: 3 of 3 passed" (" · 1 flaky") / "1 of 3 failed" / "running…" / "cancelled". */
 export function checksRunLine(run: ChecksRun): { text: string; tone: ChecksTone } {
   if (runActive(run)) return { text: 'oIDE checks: running…', tone: 'running' };
   if (run.state === 'cancelled') return { text: 'oIDE checks: cancelled', tone: 'muted' };
   const total = run.checks.length;
   const failed = run.checks.filter(checkFailed).length;
   if (failed > 0) return { text: `oIDE checks: ${failed} of ${total} failed`, tone: 'bad' };
-  const passed = run.checks.filter((c) => c.status === 'passed').length;
-  return { text: `oIDE checks: ${passed} of ${total} passed`, tone: passed === total ? 'ok' : 'muted' };
+  const passed = run.checks.filter(checkPassed).length;
+  const flaky = run.checks.filter((c) => c.status === 'flaky').length;
+  return { text: `oIDE checks: ${passed} of ${total} passed${flaky ? ` · ${flaky} flaky` : ''}`, tone: passed === total ? 'ok' : 'muted' };
 }
 
 const ID_MAX = 40;

@@ -140,6 +140,11 @@ The summary panel block under "Checks the agent ran" (the agent's claim) shows w
 - A row per check: name, status (pending, running, passed, failed with the exit code, timed out,
   cancelled) and duration. **View output** opens a mono panel with the last 64 KB, as plain text
   (`checks.output`, read on demand, never HTML or a link).
+- **Flaky**: a check the gate ran once more after it failed or timed out, and that passed then
+  ([verification](verification.md#flaky-checks-one-rerun-before-a-send-back)), shows an amber check icon,
+  a "Flaky" chip (warning colour, `Badge tone="warn"`) and "Failed, then passed on a rerun"; it counts as
+  passed. One that failed again says "failed again on a rerun". For both, View output shows the two
+  outputs, headed "First try (failed)" (or "(timed out)") and "Rerun (passed)" / "Rerun".
 - **Run checks** (nothing ran yet) / **Run again** (`checks.run`), **Cancel** while queued or running
   (`checks.cancel`). Refused with the reason while the agent is working, or for an agent in the
   project folder.
@@ -150,10 +155,13 @@ The summary panel block under "Checks the agent ran" (the agent's claim) shows w
   trusted project, linking to Settings. No checks declared (trusted project): a compact `EmptyState`
   "Declare your check commands and oIDE runs them on every submit." with **Declare checks…**
   (Settings › Projects, where each project's checks are declared).
-- The Wall tile's review line reads "oIDE checks: 3 of 3 passed", "1 of 3 failed" or "running…"
+- The Wall tile's review line reads "oIDE checks: 3 of 3 passed" (with " · 1 flaky" when a check
+  passed only on the rerun; flaky checks count as passed), "1 of 3 failed" or "running…"
   ([screen-wall](screen-wall.md)).
 - A run starts on its own when the agent submits (Settings › Agents switch, on by default). It is the
-  first step of the [verification gate](#verification-gate): failures are sent back to the agent.
+  first step of the [verification gate](#verification-gate): failures are sent back to the agent, after
+  one rerun of the failed checks (Settings › Agents › Rerun a failed check once, on by default; a run
+  from **Run checks** / **Run again** never reruns).
 
 ## Evidence
 

@@ -9,7 +9,7 @@ import { Button, EmptyState, SegmentedControl, Spinner, cn } from '@oide/ui';
 import { ipcErrorMessage, oide } from '../../lib/bridge';
 import { formatTokens, plural } from '../../lib/format';
 import { navigate, useRouter } from '../../stores/router';
-import { RANGE_LABEL, ROUND_LABELS, changeText, chartable, dayBars, facts, flowDuration, flowProjects, flowTiles, hourBars, leadBars, niceMax, percent, weekdayBars, yieldBars, type Bar } from './model';
+import { RANGE_LABEL, ROUND_LABELS, changeText, chartable, dayBars, facts, flakyBars, flowDuration, flowProjects, flowTiles, hourBars, leadBars, niceMax, percent, weekdayBars, yieldBars, type Bar } from './model';
 
 const RANGES: Array<{ value: UsageRange; label: string }> = [
   { value: '7d', label: '7 days' },
@@ -206,6 +206,7 @@ function Flow({ flow }: { flow: UsageFlow }) {
   const tiles = flowTiles(flow);
   const lead = useMemo(() => leadBars(flow.weeks), [flow]);
   const passed = useMemo(() => yieldBars(flow.weeks), [flow]);
+  const flaky = useMemo(() => (flow.flaky ? flakyBars(flow.weeks) : []), [flow]);
   const projects = flowProjects(flow);
   if (!tiles.length && flow.gated === 0) return null;
   return (
@@ -224,7 +225,7 @@ function Flow({ flow }: { flow: UsageFlow }) {
         ))}
       </dl>
 
-      {(chartable(lead) || chartable(passed)) && (
+      {(chartable(lead) || chartable(passed) || chartable(flaky)) && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 mt-4">
           {chartable(lead) && (
             <div className="min-w-0">
@@ -236,6 +237,12 @@ function Flow({ flow }: { flow: UsageFlow }) {
             <div className="min-w-0">
               <h3 className="mt-0 mb-2 text-[11px] font-semibold uppercase tracking-[0.04em] text-ink-3">First-pass yield per week</h3>
               <BarChart bars={passed} name="First-pass yield" format={(n) => `${Math.round(n)}%`} height={110} max={100} />
+            </div>
+          )}
+          {chartable(flaky) && (
+            <div className="min-w-0">
+              <h3 className="mt-0 mb-2 text-[11px] font-semibold uppercase tracking-[0.04em] text-ink-3">Flaky checks per week</h3>
+              <BarChart bars={flaky} name="Flaky checks" format={String} height={110} />
             </div>
           )}
         </div>
@@ -262,9 +269,14 @@ function Flow({ flow }: { flow: UsageFlow }) {
               key: p.projectId ?? 'unknown',
               name: p.name,
               value: p.shipped,
-              cells: [`${p.shipped} merged`, p.leadMs ? `${flowDuration(p.leadMs.median)} lead` : '—', p.gated ? `${percent(p.firstPass, p.gated)} first pass` : '—'],
+              cells: [
+                `${p.shipped} merged`,
+                p.leadMs ? `${flowDuration(p.leadMs.median)} lead` : '—',
+                p.gated ? `${percent(p.firstPass, p.gated)} first pass` : '—',
+                ...(flow.flaky ? [p.flaky ? plural(p.flaky, 'flaky check') : '—'] : []),
+              ],
             }))}
-            headers={['Merged', 'Median lead time', 'First-pass yield']}
+            headers={['Merged', 'Median lead time', 'First-pass yield', ...(flow.flaky ? ['Flaky checks'] : [])]}
             empty=""
           />
         </>

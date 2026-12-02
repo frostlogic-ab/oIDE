@@ -91,13 +91,17 @@ test('a changed file opens on its changes, unified or side by side, and stays ed
   await expect(diff.locator('.editor.modified .view-lines:not(.line-delete)')).toContainText('MAX_ATTEMPTS = 8');
   await page.screenshot({ path: join(shots, 'files-diff-split.png') });
 
-  // The right side is the file itself: type, save, and the file on disk changes.
+  // The right side is the file itself: type, and Auto save (on by default) writes it to disk with no
+  // Ctrl/Cmd+S; the unsaved dot goes once it is written.
   await diff.locator('.editor.modified .view-lines:not(.line-delete)').click();
   await page.keyboard.press(`${mod}+End`);
   await page.keyboard.type('// tuned');
-  await expect(page.getByRole('tab', { name: /retry\.ts/ })).toContainText('●');
-  await page.keyboard.press(`${mod}+S`);
   await expect.poll(() => readFileSync(join(repo, 'src/retry.ts'), 'utf8')).toContain('// tuned');
+  await expect(page.getByRole('tab', { name: /retry\.ts/ })).not.toContainText('●');
+  // Ctrl/Cmd+S still saves at once.
+  await page.keyboard.type(' again');
+  await page.keyboard.press(`${mod}+S`);
+  await expect.poll(() => readFileSync(join(repo, 'src/retry.ts'), 'utf8')).toContain('// tuned again');
 
   // File: the plain editor, with the same content.
   await group.getByRole('button', { name: 'File' }).click();
