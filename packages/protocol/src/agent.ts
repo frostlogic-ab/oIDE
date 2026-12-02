@@ -200,6 +200,13 @@ export const AgentSpec = z.object({
    */
   artifactId: Id.optional(),
   /**
+   * A board's planning agent (kanban-boards.md › Plan with an agent): the artifact agent of the board
+   * `artifactId`, started by the board header's Plan with an agent… It reads the project read-only and
+   * may only add cards to the board's first column without a role and set what they wait for. Set by
+   * main only (`artifacts.planBoard`); refused from Spawn. Claude Code only.
+   */
+  boardPlan: z.literal(true).optional(),
+  /**
    * Started by another agent through `mcp__oide__agents_start` (ADR 0027): that agent's id. Set by
    * main only (refused from Spawn). An agent started by an agent cannot start agents itself.
    */
@@ -822,6 +829,8 @@ export const AgentSummary = z.object({
   workIn: WorkIn.optional(),
   /** The artifact an artifact agent edits (from its spec). */
   artifactId: Id.optional(),
+  /** A board's planning agent (from its spec): it only adds cards to the board `artifactId`. */
+  boardPlan: z.literal(true).optional(),
   /** The agent that started this one through `mcp__oide__agents_start` (from its spec, ADR 0027). */
   startedBy: Id.optional(),
   /** Started by Autopilot for a board card (from its spec, ADR 0039). */

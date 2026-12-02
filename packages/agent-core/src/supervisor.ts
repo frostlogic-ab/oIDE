@@ -315,7 +315,10 @@ export class Supervisor {
       if (spec.strategy.kind !== 'single') throw new LaunchError(`${name} agents use one model (no subagent or routed strategies).`);
       if (spec.workIn === 'project-folder') throw new LaunchError(`${name} agents work in a worktree, never in the project folder.`);
       if (provider === 'codex' && spec.reviewOf !== undefined) throw new LaunchError('Codex agents cannot review yet. Pick Claude Code or Antigravity as the reviewer.');
+      // Its read-only tool set (--tools) and project folder (--add-dir) are Claude Code flags.
+      if (spec.boardPlan) throw new LaunchError(`${name} agents cannot plan a board yet. Plan with Claude Code.`);
     }
+    if (spec.boardPlan && (!spec.artifactId || spec.workIn !== 'artifact-folder')) throw new LaunchError("A planning agent is a board's artifact agent.");
     if (spec.mode === 'bypassPermissions') {
       if (!bypassSetting(settings, spec)) throw new LaunchError('Bypass mode is off in Settings');
       if (spec.workIn === 'project-folder') throw new LaunchError('Bypass agents must run in a worktree');
@@ -345,6 +348,7 @@ export class Supervisor {
         workIn: s.workIn,
         ...(attemptGroup ? { attemptGroup } : {}),
         ...(s.artifactId ? { artifactId: s.artifactId } : {}),
+        ...(s.boardPlan ? { boardPlan: true as const } : {}),
         ...(s.startedBy ? { startedBy: s.startedBy } : {}),
         ...(s.autopilot ? { autopilot: s.autopilot } : {}),
         ...(s.schedule ? { schedule: s.schedule } : {}),
@@ -526,8 +530,10 @@ export class Supervisor {
       // agent needs for its mcp.json placeholders (no secret is written to the file).
       // A reviewer (ADR 0034) gets oIDE's MCP server only: no extension or custom server, no extension tools.
       const reviewer = rec.spec.reviewOf !== undefined;
-      const extra = reviewer ? {} : ((await this.deps.settings.extraMcpServers?.(rec.spec, rec.id)) ?? {});
-      const secretEnv = reviewer ? {} : ((await this.deps.settings.extraEnv?.(rec.spec, rec.id)) ?? {});
+      // A board's planning agent reads and adds cards only: no extension or custom server either.
+      const planner = rec.spec.boardPlan === true;
+      const extra = reviewer || planner ? {} : ((await this.deps.settings.extraMcpServers?.(rec.spec, rec.id)) ?? {});
+      const secretEnv = reviewer || planner ? {} : ((await this.deps.settings.extraEnv?.(rec.spec, rec.id)) ?? {});
       const reg = await this.deps.broker.registerAgent(
         rec.id,
         {
@@ -579,7 +585,7 @@ export class Supervisor {
         techniques: (await this.deps.settings.techniques?.(rec.spec.projectId)) ?? settings.techniques,
         ...(project?.rules ? { projectRules: project.rules } : {}),
         trusted: project?.trusted ?? false,
-        extensionTools: reviewer ? [] : ((await this.deps.settings.extensionTools?.(rec.spec, rec.id)) ?? []),
+        extensionTools: reviewer || planner ? [] : ((await this.deps.settings.extensionTools?.(rec.spec, rec.id)) ?? []),
         extraEnv: agentEnv,
         mcpConfigPath: rec.mcpConfigPath,
         ...(customModel ? { customModel } : {}),
@@ -587,9 +593,10 @@ export class Supervisor {
         ...(claudeConfigDir ? { claudeConfigDir } : {}),
         ...(this.deps.baseEnv ? { baseEnv: this.deps.baseEnv } : {}),
         ...(this.deps.settings.resolveArtifact ? { resolveArtifact: this.deps.settings.resolveArtifact } : {}),
-        ...(reviewer ? { startAgents: false } : this.deps.settings.startAgents ? { startAgents: this.deps.settings.startAgents(rec.spec, rec.id) } : {}),
+        ...(reviewer || planner ? { startAgents: false } : this.deps.settings.startAgents ? { startAgents: this.deps.settings.startAgents(rec.spec, rec.id) } : {}),
         ...(firstAttachments ? { firstAttachments } : {}),
-        ...(!reviewer && this.deps.settings.capturePages?.() ? { capturePages: true } : {}),
+        ...(!reviewer && !planner && this.deps.settings.capturePages?.() ? { capturePages: true } : {}),
+        ...(planner && project?.path ? { projectPath: project.path } : {}),
       };
       const plan =
         provider === 'antigravity'
@@ -1058,6 +1065,7 @@ export class Supervisor {
     if (rec.spec.reviewOf !== undefined && mode !== 'default') throw new LaunchError('A reviewer agent runs in the manual permission mode only.');
     // An Antigravity reviewer runs in Plan, where agy refuses edits itself: Manual (agy's Default) would let it write.
     if (rec.spec.reviewOf !== undefined && providerOf(rec.spec) === 'antigravity') throw new LaunchError('An Antigravity reviewer stays in Plan mode.');
+    if (rec.spec.boardPlan && mode === 'bypassPermissions') throw new LaunchError('A planning agent never runs in Bypass.');
     if (mode === 'bypassPermissions' && (!bypassSetting(settings, rec.spec) || rec.spec.workIn === 'project-folder')) {
       throw new LaunchError('Bypass mode is not allowed for this agent');
     }
