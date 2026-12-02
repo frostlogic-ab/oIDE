@@ -297,6 +297,13 @@ ready. The tile reads `AgentSummary.verification`:
 - While checking or reviewing, the tile says "Verifying" and lists the steps (checks, review) with
   their state. It counts under Running, not Review, and the filter chips follow. A `failed` gate counts
   under Needs you (the `N` key goes to it). A `verified` agent counts under Review as before.
+- Overloaded machine ([verification](verification.md#overloaded-machine-capacity-before-a-run-retries-and-the-line-alarm)):
+  the steps say "Checks: waiting for the machine" while the gate's run waits for room, and the badge
+  "Checks retry later" (steps: "retry in 2 min") after a failure that looked like the machine. Agents
+  held for one line alarm carry "Line problem" instead of "Gate failed", count once under Needs you, and
+  share one banner above the tiles (All and Needs you): "The line has a problem: same failures in N
+  agents", the shared test files, and a button per agent that focuses its tile (`LineAlarmBanners` in
+  `components/LineAlarms.tsx`, grouped by `lineAlarms` in `stores/agents.ts`).
 - While `fixing`, the agent is working on the fix turn like any agent; the badge tells why.
 - The gate waits while the agent is working, paused, rate-limited or resolving merge conflicts. A user
   message, Stop, Pause, Send feedback or Ask to resolve conflicts takes over: the badge goes away and
