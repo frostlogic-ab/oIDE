@@ -662,12 +662,17 @@ export class AgentsService {
    * re-verified changed Verified work on its own: Verified again (or nothing to report) is quiet, the
    * person already heard this work was ready; a failure still warns.
    */
-  notifyGateEnded(agentId: string, end: { outcome: 'verified' | 'failed' | 'skipped' | 'needs-person'; message?: string; again?: boolean }): void {
+  notifyGateEnded(agentId: string, end: { outcome: 'verified' | 'failed' | 'skipped' | 'needs-person' | 'base-failing'; message?: string; again?: boolean }): void {
     const s = this.supervisor.get(agentId);
     if (!s) return;
     // A failed gate counts on the app icon badge (its status did not change).
     this.updateAttention();
-    if (end.again && (end.outcome === 'verified' || end.outcome === 'skipped')) return;
+    if (end.again && (end.outcome === 'verified' || end.outcome === 'skipped' || end.outcome === 'base-failing')) return;
+    // Main fails the same checks: an in-app note only. It waits for main, not for the person.
+    if (end.outcome === 'base-failing') {
+      this.o.ctx.emit('notify', { level: 'info', message: end.message ?? `${s.title}: main fails these checks too. It waits for main.`, agentId });
+      return;
+    }
     if (end.outcome === 'skipped') {
       if (s.status === 'ready-for-review') this.notifyFor(s);
       return;

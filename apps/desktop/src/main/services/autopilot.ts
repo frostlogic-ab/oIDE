@@ -105,6 +105,11 @@ export interface AutopilotDeps {
   agyFound(): boolean;
   /** Codex's CLI was found (ADR 0040). */
   codexFound?(): boolean;
+  /**
+   * A declared check the verification gate found failing on the project's main (BaseChecksService): its
+   * name. Undefined while main passes, or nobody looked.
+   */
+  mainFailing?(projectId: string): string | undefined;
   /** What Spawn starts with for this project and CLI: the default mode and model strategy. */
   defaults(projectId: string, provider: AgentProvider): Promise<{ mode: PermissionMode; strategy: ModelStrategy }>;
   defaultTechniques(projectId: string): Promise<string[]>;
@@ -156,12 +161,14 @@ const WORKING = new Set(['queued', 'starting', 'running']);
 /**
  * An Autopilot agent that waits for the person: ready for review and not Verified, a failed gate, a
  * question, a permission, or an error (as the Wall's "Needs you" counts it). An error counts so that a
- * broken setup (an expired sign-in) cannot use up the queue one start a minute.
+ * broken setup (an expired sign-in) cannot use up the queue one start a minute. Work whose checks fail on
+ * main too (`base-failing`) waits for main, not for a person (main failing holds starts on its own).
  */
 export function waitsForPerson(a: AgentSummary): boolean {
   const v = a.verification?.state;
   if (a.status === 'needs-permission' || a.status === 'has-question' || a.status === 'error') return true;
   if (v === 'failed' || v === 'needs-person') return true;
+  if (v === 'base-failing') return false;
   return a.status === 'ready-for-review' && v !== 'verified' && !(v && GATE_BUSY.has(v));
 }
 
@@ -443,8 +450,14 @@ export class AutopilotService {
     }
     const ordered = orderQueue(board, eligible);
     const status: AutopilotBoardStatus = { ...base, eligible: ordered.length, waiting: inQueue.length - ordered.length, unapproved, blocked, busy: withAgent, ...(ordered[0] ? { next: ordered[0].id } : {}) };
+    const mainFailing = project?.trusted && ordered.length && meta.projectId && this.d.settings().agents.autopilot.holdWhileMainFails !== false ? this.d.mainFailing?.(meta.projectId) : undefined;
     if (!project?.trusted) status.holding = 'untrusted';
     else if (!ordered.length) status.holding = 'nothing_eligible';
+    else if (mainFailing) {
+      // The gate found one of the project's checks failing on main: a new agent would start from a broken base.
+      status.holding = 'main_failing';
+      status.mainFailing = mainFailing.slice(0, 100);
+    }
     const approvedAt = Object.fromEntries(ordered.flatMap((c) => (approvals[c.id]?.at !== undefined ? [[c.id, approvals[c.id]!.at!]] : [])));
     return { meta, board, status, eligible: project?.trusted ? ordered : [], approvedAt };
   }

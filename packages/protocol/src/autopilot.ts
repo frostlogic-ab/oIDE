@@ -15,8 +15,11 @@ import { z } from 'zod';
  * - `paused`: Autopilot is paused (status bar);
  * - `nothing_eligible`: no card in the queue is approved, unchanged, unblocked and without a live agent;
  * - `untrusted`: the board's project is not trusted (or not open): nothing starts.
+ * - `main_failing`: the verification gate found one of the project's declared checks failing on main (its
+ *   base comparison), so a new agent would start from a broken base (Settings › Agents › Autopilot › Hold
+ *   starts while main fails a check, on by default).
  */
-export const AUTOPILOT_HOLD_REASONS = ['no_slot', 'rate_limited', 'usage_ceiling', 'daily_cap', 'review_wip', 'paused', 'nothing_eligible', 'untrusted', 'signed_out'] as const;
+export const AUTOPILOT_HOLD_REASONS = ['no_slot', 'rate_limited', 'usage_ceiling', 'daily_cap', 'review_wip', 'paused', 'nothing_eligible', 'untrusted', 'signed_out', 'main_failing'] as const;
 export const AutopilotHoldReason = z.enum(AUTOPILOT_HOLD_REASONS);
 export type AutopilotHoldReason = z.infer<typeof AutopilotHoldReason>;
 
@@ -37,6 +40,8 @@ export const AutopilotBoardStatus = z.object({
   holding: AutopilotHoldReason.optional(),
   /** With `holding: 'usage_ceiling'`: the account's tightest plan window (0..1), for "Plan usage 84%, ceiling 80%". */
   usage: z.number().min(0).max(1).optional(),
+  /** With `holding: 'main_failing'`: the name of a declared check that fails on main ("Test"). */
+  mainFailing: z.string().max(100).optional(),
   /** Cards that would start (approved, unchanged, unblocked, no live agent). */
   eligible: z.number().int().nonnegative(),
   /** Cards in the queue column that wait for something else: not approved by a person, changed since, or blocked. */
@@ -61,7 +66,7 @@ export const AutopilotStatus = z.object({
 export type AutopilotStatus = z.infer<typeof AutopilotStatus>;
 
 /** What the board header says about a hold, in plain words. */
-export function autopilotHoldText(reason: AutopilotHoldReason, opts: { usageCeiling?: number } = {}): string {
+export function autopilotHoldText(reason: AutopilotHoldReason, opts: { usageCeiling?: number; mainFailing?: string } = {}): string {
   switch (reason) {
     case 'no_slot':
       return 'waiting for a free slot';
@@ -81,5 +86,7 @@ export function autopilotHoldText(reason: AutopilotHoldReason, opts: { usageCeil
       return 'the project is not trusted';
     case 'signed_out':
       return 'the Claude Code CLI is not signed in (sign in from Settings › Claude Code)';
+    case 'main_failing':
+      return opts.mainFailing ? `main fails ${opts.mainFailing}` : 'main fails a check';
   }
 }

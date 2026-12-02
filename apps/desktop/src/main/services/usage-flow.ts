@@ -29,6 +29,8 @@ interface Trail {
   gateEnds: Array<{ at: number; verified: boolean; rounds: number }>;
   /** Gate check runs that ended with flaky checks: when, and how many. */
   flaky: Array<{ at: number; count: number }>;
+  /** Rounds on check failures not caused by the branch (`not_branch`): when. */
+  notBranch: number[];
   boards: Set<string>;
 }
 
@@ -43,7 +45,7 @@ export function trails(events: readonly FlowEvent[]): Trail[] {
   const out: Trail[] = [];
   for (const [agentId, list] of by) {
     list.sort((a, b) => a.at - b.at);
-    const t: Trail = { agentId, projectId: list[0]!.projectId, waits: [], gateEnds: [], flaky: [], boards: new Set() };
+    const t: Trail = { agentId, projectId: list[0]!.projectId, waits: [], gateEnds: [], flaky: [], notBranch: [], boards: new Set() };
     let readyAt: number | undefined;
     for (const e of list) {
       switch (e.kind) {
@@ -87,6 +89,9 @@ export function trails(events: readonly FlowEvent[]): Trail[] {
         case 'checks_flaky':
           if ((e.value ?? 0) > 0) t.flaky.push({ at: e.at, count: e.value! });
           break;
+        case 'not_branch':
+          t.notBranch.push(e.at);
+          break;
         case 'pr_opened':
           break;
       }
@@ -129,6 +134,7 @@ export function flowNumbers(list: readonly Trail[], since: number, until: number
   let firstPass = 0;
   let shipped = 0;
   let flaky = 0;
+  let notBranch = 0;
   for (const t of list) {
     if (inRange(t.startedAt)) {
       if (t.mergedAt !== undefined) outcome.merged++;
@@ -154,6 +160,7 @@ export function flowNumbers(list: readonly Trail[], since: number, until: number
       rounds[Math.min(3, g.rounds)]!++;
     }
     for (const f of t.flaky) if (inRange(f.at)) flaky += f.count;
+    for (const at of t.notBranch) if (inRange(at)) notBranch++;
   }
   const leadSpread = spread(lead);
   const workingSpread = spread(working);
@@ -170,12 +177,13 @@ export function flowNumbers(list: readonly Trail[], since: number, until: number
     rounds,
     ...(tokenSpread ? { tokensPerMerge: { median: tokenSpread.median, n: tokenSpread.n } } : {}),
     ...(flaky ? { flaky } : {}),
+    ...(notBranch ? { notBranch } : {}),
   };
 }
 
 /** Whether a scope has anything to show (a project row with nothing is left out). */
 function hasFlow(n: FlowNumbers): boolean {
-  return n.shipped > 0 || n.gated > 0 || !!n.flaky || n.outcome.merged + n.outcome.discarded + n.outcome.closed + n.outcome.open > 0 || !!n.waitingMs;
+  return n.shipped > 0 || n.gated > 0 || !!n.flaky || !!n.notBranch || n.outcome.merged + n.outcome.discarded + n.outcome.closed + n.outcome.open > 0 || !!n.waitingMs;
 }
 
 /** `YYYY-MM-DD` of a local day number. */
@@ -203,7 +211,7 @@ function flowWeeks(list: readonly Trail[], input: UsageFlowInput): UsageFlowWeek
   const starts: number[] = [];
   for (let d = sinceDay; d <= today; d++) if (d === sinceDay || weekOf(d) === d) starts.push(d);
   const index = new Map(starts.map((d, i) => [d, i]));
-  const weeks = starts.map(() => ({ leads: [] as number[], merged: 0, gated: 0, firstPass: 0, flaky: 0 }));
+  const weeks = starts.map(() => ({ leads: [] as number[], merged: 0, gated: 0, firstPass: 0, flaky: 0, notBranch: 0 }));
   const at = (ts: number) => {
     const d = dayOf(ts);
     if (d < sinceDay || d > today) return undefined;
@@ -228,11 +236,15 @@ function flowWeeks(list: readonly Trail[], input: UsageFlowInput): UsageFlowWeek
       const w = at(f.at);
       if (w) w.flaky += f.count;
     }
+    for (const ts of t.notBranch) {
+      const w = at(ts);
+      if (w) w.notBranch++;
+    }
   }
   return starts.map((d, i) => {
     const w = weeks[i]!;
     const s = spread(w.leads);
-    return { start: dayDate(d), merged: w.merged, ...(s ? { leadMs: s.median } : {}), gated: w.gated, firstPass: w.firstPass, ...(w.flaky ? { flaky: w.flaky } : {}) };
+    return { start: dayDate(d), merged: w.merged, ...(s ? { leadMs: s.median } : {}), gated: w.gated, firstPass: w.firstPass, ...(w.flaky ? { flaky: w.flaky } : {}), ...(w.notBranch ? { notBranch: w.notBranch } : {}) };
   });
 }
 

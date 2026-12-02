@@ -918,7 +918,7 @@ export const TELEMETRY_EVENTS = {
     question:
       'Does the verification gate (ADR 0036) get agents to Verified on their own: how often does it end verified, failed or cancelled, after how many send-backs, and what did the checks and the reviewer say?',
     props: z.object({
-      outcome: z.enum(['verified', 'failed', 'cancelled', 'needs_person']),
+      outcome: z.enum(['verified', 'failed', 'cancelled', 'needs_person', 'base_failing']),
       rounds: CountBucket,
       checks: z.enum(['none', 'passed', 'failed']),
       reviewer: z.enum(['off', 'pass', 'fail', 'no_verdict']),
@@ -926,6 +926,8 @@ export const TELEMETRY_EVENTS = {
       trigger: z.enum(['submit', 'changed', 'restart']).optional(),
       /** Only main was merged in cleanly: the checks ran again and the reviewer's earlier pass was kept. */
       review_kept: z.boolean().optional(),
+      /** A check that failed on the branch failed on its base (main) too, in the gate's last pass. */
+      base_failing: z.boolean().optional(),
     }),
   }),
   review_agent_run: def({

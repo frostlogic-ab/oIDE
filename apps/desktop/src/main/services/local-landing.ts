@@ -335,6 +335,12 @@ export class LocalLandingService {
       return true;
     }
     if (v?.state === 'needs-person') return true;
+    // Main fails the same checks (the gate's base comparison): nothing of the branch's to fix, nothing to merge yet.
+    if (v?.state === 'base-failing') {
+      this.o.track('checks_failed');
+      this.o.notify({ level: 'info', message: `Main fails ${v.base?.failing.join(', ') || 'a check'} too, so oIDE did not merge ${a.title}. It waits until main passes.`, agentId: a.id });
+      return true;
+    }
     // The gate did not run (or stepped aside): nothing says the merged tree is good.
     if (v?.state === 'verified' && v.fingerprint) this.skipped.set(a.id, v.fingerprint);
     this.o.track('failed');

@@ -7,7 +7,7 @@ import { useProjects } from '../../stores/projects';
 import { navigate } from '../../stores/router';
 import { useSettings } from '../../stores/settings';
 import { timeAgo } from '../SourceControl/model';
-import { gateNotApplying, roundText, verificationSteps, type GateNotApplying, type StepTone } from './verification';
+import { gateNotApplying, mainFailsLabel, roundText, verificationSteps, type GateNotApplying, type StepTone } from './verification';
 
 const SECTION_LABEL = 'text-[11px] font-semibold tracking-[0.08em] uppercase text-ink-3';
 
@@ -28,6 +28,8 @@ function headline(v: AgentVerification): { text: string; className: string } {
       return { text: 'Gate failed', className: 'text-warn' };
     case 'needs-person':
       return { text: 'Passed, needs a person', className: 'text-warn' };
+    case 'base-failing':
+      return { text: mainFailsLabel(v), className: 'text-ink-2' };
   }
 }
 

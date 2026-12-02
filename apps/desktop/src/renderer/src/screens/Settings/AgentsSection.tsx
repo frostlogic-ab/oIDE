@@ -409,6 +409,19 @@ export function AgentsSection({ settings }: { settings: Settings }) {
         validate={(n) => (n < 1 || n > 50 ? 'Choose between 1 and 50' : undefined)}
         onSave={(n) => void savePatch({ agents: { autopilot: { reviewWip: n } } })}
       />
+      <Row
+        title="Hold starts while main fails a check"
+        desc="When the verification gate finds that one of the project's checks fails on main too, Autopilot starts no new agent for that project until it passes there again. A new agent would start from a broken base."
+      >
+        {({ titleId, descId }) => (
+          <Toggle
+            aria-labelledby={titleId}
+            aria-describedby={descId}
+            checked={a.autopilot?.holdWhileMainFails ?? true}
+            onChange={(on) => void savePatch({ agents: { autopilot: { holdWhileMainFails: on } } })}
+          />
+        )}
+      </Row>
 
       <SchedulesBlock />
 

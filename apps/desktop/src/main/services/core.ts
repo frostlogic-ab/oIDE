@@ -27,6 +27,7 @@ import { AccountsService } from './accounts.js';
 import { ExtensionsService } from './extensions.js';
 import { LanguageServerService, lspLanguageBucket, type LanguageServerDef } from './lsp/language-servers.js';
 import { ChecksService } from './checks.js';
+import { BaseChecksService } from './base-checks.js';
 import { GitService, LandingChanged, parcelWatch, type WatchFn } from './git.js';
 import { LocalLandingService } from './local-landing.js';
 import { bundledInitializationOptions, bundledServerScript } from '@oide/language-servers';
@@ -536,6 +537,16 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     log: ctx.log,
   });
   agents.checks = checks;
+  // Not caused by this branch (verification.md): failed gate checks run once on the branch's base, one base
+  // run at a time, cached per base commit. What main fails holds Autopilot's starts for that project.
+  const baseChecks = new BaseChecksService({
+    userDataDir: ctx.userDataDir,
+    project: (id) => projects.get(id),
+    checks: (projectId) => checks.forProject(projectId),
+    setup: async (projectPath) => (await settings.forProject(projectPath, { trusted: true })).setup,
+    onMainChanged: () => late.autopilot?.poke(),
+    log: ctx.log,
+  });
   const extensions = new ExtensionsService({
     ctx,
     store,
@@ -793,6 +804,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     rateLimitedUntil: (account) => (account === 'antigravity' ? agy.current().rateLimitedUntil : account === 'codex' ? codex.current().rateLimitedUntil : accounts.rateLimitedUntil(account)),
     agyFound: () => agy.current().found,
     codexFound: () => codex.current().found && codex.current().signedIn !== 'no',
+    mainFailing: (projectId) => baseChecks.mainFailing(projectId)?.checks[0]?.name,
     defaults: agentDefaults,
     defaultTechniques: async (projectId) => {
       const p = projects.require(projectId);
@@ -879,7 +891,16 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     changed: (projectId) => git.changed(projectId),
     log: (m, d) => ctx.log.warn(m, d ?? ''),
   });
-  git.afterFetch = () => issueSync.syncAll();
+  git.afterFetch = async () => {
+    await issueSync.syncAll();
+    // Main may have moved: a project whose main failed a check looks at its new tip (one base run, not awaited).
+    void baseChecks.refresh().catch((err: unknown) => ctx.log.warn('base checks refresh failed', (err as Error).message));
+  };
+  // A commit in a project folder (a local merge into main): the same look, for that project.
+  git.onCheckoutChange((path) => {
+    const p = projects.list().find((x) => samePath(x.path, path));
+    if (p && baseChecks.mainFailing(p.id)) void baseChecks.refresh(p.id).catch(() => undefined);
+  });
   // Before the round's PR poll, so the auto-merge in it sees this round's main CI.
   git.mainCiPoll = () => mainCi.pollAll();
   git.mainCiHold = (projectId, base) => mainCi.holding(projectId, base);
@@ -1079,6 +1100,16 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       const wt = agents.supervisor.get(id)?.worktreePath;
       return wt && existsSync(wt) ? worktreeFingerprint(wt) : undefined;
     },
+    // Not caused by this branch: the failed checks once on the merge-base with what the branch lands on.
+    base: {
+      compare: async (id, checkIds) => {
+        const s = agents.supervisor.get(id);
+        if (!s?.worktreePath || !s.baseRef) return undefined;
+        const r = await baseChecks.compare({ projectId: s.projectId, worktree: s.worktreePath, baseRef: s.baseRef, checkIds });
+        return r ? { sha: r.sha, failing: Object.keys(r.results).filter((k) => r.results[k] === 'failing') } : undefined;
+      },
+    },
+    onNotBranch: (id) => agents.noteFlow(id, 'not_branch', { value: 1 }),
     // Re-verify on its own: only main merged in cleanly since `from` keeps the reviewer's pass.
     mergedMainOnly: async (id, from, now) => {
       const s = agents.supervisor.get(id);
@@ -1119,9 +1150,10 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     },
     track: (props) => ctx.telemetry?.service.track('verification_gate', props),
     // Flow (Usage › Flow): local only, never in the telemetry event above. A re-verify of changed work is
-    // not a submission: it does not count towards first-pass yield.
+    // not a submission: it does not count towards first-pass yield. A gate that went on from `base-failing`
+    // (main merged in) ends the submit's gate, so it counts.
     onEnded: (id, end) => {
-      if (end.trigger !== 'changed') agents.noteFlow(id, end.outcome === 'failed' ? 'gate_failed' : end.outcome === 'needs_person' ? 'gate_needs_person' : 'gate_verified', { value: end.rounds });
+      if (end.trigger !== 'changed' || end.afterBase) agents.noteFlow(id, end.outcome === 'failed' ? 'gate_failed' : end.outcome === 'needs_person' ? 'gate_needs_person' : 'gate_verified', { value: end.rounds });
     },
     log: ctx.log,
   });
@@ -1458,6 +1490,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       artifactNetwork.dispose();
       // Check commands run in worktrees: end them before agents and watchers let go of the folders.
       await checks.dispose().catch(() => undefined);
+      await baseChecks.dispose().catch(() => undefined);
       await agents.shutdown().catch((err) => ctx.log.warn('agent shutdown failed', err));
       // After agents: closes watchers and waits for in-flight git work, so nothing holds files
       // in a worktree when the process exits or the caller deletes it.

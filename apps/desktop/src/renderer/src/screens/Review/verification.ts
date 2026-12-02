@@ -33,7 +33,14 @@ export function verificationBadge(v: AgentVerification): VerificationBadge {
       return { label: 'Gate failed', tone: 'warn' };
     case 'needs-person':
       return { label: 'Checked, needs a person', tone: 'warn' };
+    case 'base-failing':
+      return { label: mainFailsLabel(v), tone: 'neutral' };
   }
+}
+
+/** "Main fails this check too" (one check), "Main fails these checks too" (more). */
+export function mainFailsLabel(v: Pick<AgentVerification, 'base'>): string {
+  return (v.base?.failing.length ?? 1) > 1 ? 'Main fails these checks too' : 'Main fails this check too';
 }
 
 /** The gate is still at work (checking, reviewing, or waiting on the agent's fix): a user message stops it. */
@@ -49,6 +56,7 @@ const CHECKS_STEP: Record<AgentVerification['checks'], { text: string; tone: Ste
   passed: { text: 'passed', tone: 'ok' },
   failed: { text: 'failed', tone: 'bad' },
   skipped: { text: 'skipped', tone: 'muted' },
+  'base-failing': { text: 'fail on main too', tone: 'muted' },
 };
 
 const REVIEWER_STEP: Record<AgentVerification['reviewer'], { text: string; tone: StepTone }> = {
