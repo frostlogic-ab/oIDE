@@ -872,6 +872,8 @@ export class AgentsService {
   /** Synchronous unless the message has attachments (then they are checked and copied first). */
   send(agentId: string, msg: UserMessage): void | Promise<void> {
     const a = this.require(agentId);
+    // Back at work: the reason it was stopped for its card no longer applies.
+    this.supervisor.setStoppedFor(agentId, undefined);
     if ((msg.kind === 'text' || msg.kind === 'artifact') && msg.attachments?.length) return this.sendWithAttachments(a, msg);
     try {
       this.supervisor.send(agentId, msg);
@@ -884,6 +886,7 @@ export class AgentsService {
   /** Resume a stopped, paused, crashed or interrupted agent (`--resume`). */
   async resume(agentId: string): Promise<void> {
     this.require(agentId);
+    this.supervisor.setStoppedFor(agentId, undefined);
     try {
       await this.supervisor.resume(agentId);
     } catch (err) {
