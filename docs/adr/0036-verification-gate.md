@@ -90,7 +90,8 @@ shown when at least one step ran and passed.
 PR auto-fix (`GitService.autoFixPr`) pushes a builder's CI or conflict fix when it submits. With the
 gate on, it pushes only once the gate is `verified`, or when the gate does not apply to the agent. A
 `failed` gate leaves the push to the user (warning toast). While the gate works, auto-fix does not
-send a new PR problem to the agent.
+send a new PR problem to the agent. A conflict fix goes up once its checks passed, without waiting
+for the reviewer (amendment of 2026-12-02 below).
 
 ### Notifications
 With the gate on, "ready for review" fires when the gate ends, not on the first submit: "<title> is
@@ -206,3 +207,28 @@ Verified alone, so a warning does not stop the merge); still run the reviewer wh
 (spends a plan turn for a verdict that cannot make the work Verified); treat checks turned off in Settings
 as a skip (a person may turn them off for one project's sake and silently lose them on another that
 declares checks: the safe reading is "not Verified").
+
+## Amendment (2026-12-02): a PR conflict fix does not wait for the reviewer
+
+Seen with Autopilot on: an agent resolved its PR's conflicts and submitted, but the push waited for the
+whole gate, and the gate's reviewer waited for a free slot under Max running behind Autopilot's own
+agents (once 21 minutes in the queue). The PR kept showing conflicts, auto-merge stayed off, and by the
+time the fix went up main had moved and the PR conflicted again.
+
+- **A conflict fix goes up once its checks passed.** `prPush(agentId, 'conflicts')` answers `push` while
+  the gate is in its reviewer step and the checks passed (or the project declares none). Checks still
+  come first: while they run, or after they failed and went back, it waits. A `failed`, `needs-person`
+  or `checks-missing` end still hands over.
+- **The reviewer still runs, and Verified still needs it.** Auto-merge (turned off while the agent works)
+  and landing wait for Verified as before. A reviewer send-back is fixed and pushed like any other
+  follow-up work (landing's Push to PR on Verified, or the person).
+- **CI fixes are unchanged.** They wait for Verified: a failing PR does not block others the way a
+  conflicting one does, and the reviewer is the point of a second look at a CI fix.
+- **Paths that always need a person.** A fix pushed before Verified (a conflict fix ahead of its
+  reviewer, or with no gate at all) is first asked `needsPerson` (ADR 0035); touching such paths, or a
+  check that cannot answer, hands it over with a warning instead of pushing.
+- **Telemetry.** `pr_autofix` gains `verified` (boolean) on `pushed`.
+
+Alternatives considered: push a conflict fix right after the submit, before its checks (a broken merge
+would reach the PR); let the reviewer jump the Max running queue (breaks hard rule 6); skip the reviewer
+for conflict fixes (the merge can change behaviour, and Verified must keep meaning the same thing).

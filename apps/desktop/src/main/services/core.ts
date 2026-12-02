@@ -1137,7 +1137,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   git.onCheckoutChange((path) => {
     for (const a of agents.supervisor.list()) if (a.verification && RECHECKED_STATES.has(a.verification.state) && a.worktreePath && (samePath(a.worktreePath, path) || isInside(path, a.worktreePath))) verification.noteWorkChanged(a.id);
   });
-  git.prGate = (id) => verification.prPush(id);
+  git.prGate = (id, kind) => verification.prPush(id, kind);
   // Keep branches current (ADR 0038): with the gate on, conflicts with main are a gated round; a clean
   // merge is looked at by re-verify on its own (the checkout watcher sees it too).
   git.onBaseConflict = (id) => verification.conflictRound(id, () => git.askToResolve(id, 'keep-current'));
