@@ -767,6 +767,64 @@ tells those apart:
   The checks and the reviewer run as before: this changes what is said, not what is checked.
 - Telemetry: `verification_gate.merge_only`.
 
+### Gate failed work comes back when main moves
+
+A gate that failed because of main, not the branch, used to sit at Gate failed until a person asked the
+agent to merge main and submit again, although the line knew why it failed and when that changed. Now it
+comes back on its own ([ADR 0036 amendment](../../adr/0036-verification-gate.md#amendment-2026-12-02-gate-failed-work-comes-back-when-main-moves)):
+
+- **Only when the failure was not the branch's.** A failed gate keeps `AgentVerification.mainRetry
+  { cause, checks, mainSha? }` when its checks failed and **every** check-failure round was answered with
+  no change to the work (`cause: 'no-change'`; the fingerprint the checks failed on is the one the next pass
+  runs on, or only main was merged in cleanly since, `onlyBaseMergedIn`). A fix turn that ends without a
+  submit counts the same way. Two more causes come from the [overloaded machine](#overloaded-machine-capacity-before-a-run-retries-and-the-line-alarm) steps: `environment`
+  when the machine retries are used up (every run failed because of the machine), and `line` when the work
+  is held for the line alarm (the same test files failed in two or more agents); their reasons end "oIDE
+  checks it again on its own when main moves." The schema also takes `base-failing`, for a step that
+  learns the base fails too. A round that changed the work, a review send-back, or a
+  send-back that never reached the agent leaves no `mainRetry`: the branch stays Gate failed. The reason
+  says so: "… The agent changed nothing, so oIDE checks it again when main moves."
+- **Watching main.** The keep-current round (`GitService.keepCurrent`, after each background fetch round
+  and after a local Merge) runs `retryGateFailed` for every agent first, **whatever the Keep branches
+  current setting**: an idle (`ready-for-review` / `done`) waiting branch agent with `mainRetry`, whose
+  branch does not yet contain the head of what it lands on, and that head is not one the gate already
+  tried (`VerificationService.wantsMainRetry`).
+- **Merge, then the gate.** The head is merged in by the same code as Keep branches current
+  ([git-worktrees](git-worktrees.md#keep-waiting-branches-current-gitservicekeepcurrent): `git merge-tree`
+  first, then `git merge --no-ff` in the agent's push queue; never a rebase, never a push here, never over
+  uncommitted work), then `retryOnMainMoved(agentId, sha)` starts the gate at step 1 (`trigger: main_moved`,
+  round 0 of a fresh `maxRounds`). While it checks, the state says "Main moved, so oIDE checks this work
+  again." The card gets one oIDE comment: "Main moved (<sha7>): checking again" (`onMainRetry`).
+- **Once per head.** The head is kept per agent in memory and on the failed state (`mainRetry.mainSha`), so
+  a restart does not try it twice either. While the retry runs, its `checking` / `reviewing` state carries
+  the same `mainRetry`, so a restart in the middle goes on as a retry (`recover()`: the checks run again with
+  the same "same checks" rule); a retry that waited for its reviewer is set failed with `mainRetry.again`.
+- **Same checks fail again.** When only checks that failed before fail again, main is still red: the gate
+  ends failed again with `mainRetry.mainSha` set, sends nothing to the builder, and raises no notice
+  ("Main moved (<sha7>), but the same checks still fail. oIDE checks it again when main moves."). A
+  different failure goes back to the builder as round 1, as on any submit.
+- **Verified.** Fires the ordinary "ready for review · Verified" notice (the person last heard it failed),
+  and landing acts on it as on any Verified; a PR branch that got main merged in is pushed once Verified.
+- **Conflict.** Nothing merged; "Conflicts with main" with Ask to resolve, as today, and that head is not
+  tried again. Under Autopilot (the agent carries `autopilot`), or with Keep branches current on, the gate
+  sends the conflicts itself as a round (`conflictRound`, within `maxRounds`).
+- **Hard rule 6.** No agent turn on a rate-limited account. While the agent's account is limited the
+  retry waits (`wantsMainRetry` says no, so the head is neither merged nor used up) and goes ahead at the
+  first round after the limit resets. Keep branches current leaves such an agent to its retry (it never
+  merges a branch whose failed state carries `mainRetry`), so the head is not merged in unchecked while the
+  retry waits. A limit that starts during the retry refuses the reviewer turn or the
+  send-back as usual (`runPass`, `mayAsk`), but the failure is still not the branch's: it ends failed with
+  `mainRetry { again: true }` and no `mainSha` ("… oIDE checks it again on its own once the limit has
+  reset."), and the next round starts the gate again on the head the branch already has, with no new merge.
+- A card over its budget ([autopilot](autopilot.md#budget-per-card), `budgetHeld`) is not retried until the person's
+  Continue.
+- A person's message, Stop, Pause or a new submit clears the failed state and with it `mainRetry`. A main
+  that only moves in the project folder without a fetch round or a local Merge is seen at the next round.
+- Code: `VerificationService.wantsMainRetry` / `retryOnMainMoved` / `noteMainTried`,
+  `GitService.retryGateFailed` (wired in `core.ts` as `git.gateRetry`). Tests: `verification.test.ts`
+  ("gate failed work comes back when main moves") and `keep-current.test.ts` (real repositories: a failed
+  agent merged up and Verified with the setting off, once per head; own failures untouched; conflicts).
+
 ### State
 
 `AgentSummary.verification` (`AgentVerification`), set through `Supervisor.setVerification` by main
@@ -782,6 +840,7 @@ only:
 | `reason` | why a step was skipped or the gate failed; written by oIDE, no repository text |
 | `missing` | `checks-missing` only: `not-accepted`, `unreadable`, `off` or `not-run` |
 | `fingerprint` | `verified` and `checks-missing` |
+| `mainRetry` | on `failed`, only when the failure was not the branch's: `cause` (`no-change`, `environment`, `line`, `base-failing`), the failed check ids, `mainSha` (the head it was last tried on) and `again` (a plan limit or a restart stopped the retry: try the same head again); on a retry's `checking` / `reviewing`, the failure it checks again ([comes back when main moves](#gate-failed-work-comes-back-when-main-moves)) |
 | `startedAt`, `finishedAt` | times |
 
 IPC: `verification.changed { agentId }` → `{ changed }` ("Changed since verified": the worktree's
@@ -928,8 +987,8 @@ user sees and a local dev server can run (only where the tool is offered).
 ### Telemetry
 
 `verification_gate { outcome: verified | failed | cancelled | needs_person, rounds, checks: none | passed | failed,
-reviewer: off | pass | fail | no_verdict, trigger: submit | changed | restart, review_kept }` once per
-gate that ends (`trigger`: what started it; `review_kept`: only main was merged in cleanly and the
+reviewer: off | pass | fail | no_verdict, trigger: submit | changed | restart | main_moved, review_kept }` once per
+gate that ends (`trigger`: what started it, `main_moved` for gate failed work that came back; `review_kept`: only main was merged in cleanly and the
 reviewer's earlier pass was kept), and the setting keys
 `agents.verification.reviewer`, `agents.verification.maxRounds` and `agents.verification.rerunFailedChecks`
 ([telemetry](telemetry.md)). `checks_run.flaky` counts the checks that passed only on the rerun; `checks_run.file_reruns` the checks
@@ -941,7 +1000,7 @@ titles, check names, commands, output, findings or paths. `page_captured { outco
 
 Every gate that ends Verified, needs-person or handed over also writes a local `gate_verified` /
 `gate_needs_person` / `gate_failed` flow event with its exact round count (`VerificationOptions.onEnded`); a cancelled gate
-writes none, nor does a re-verify of changed Verified work (`trigger: changed`, not a submission). The Usage screen's Flow section turns them into first-pass yield and fix rounds
+writes none, nor does a re-verify of changed Verified work (`trigger: changed`, not a submission) or gate failed work brought back when main moved (`trigger: main_moved`). The Usage screen's Flow section turns them into first-pass yield and fix rounds
 ([screen-usage](screen-usage.md#flow)). A checks run with flaky checks writes `checks_flaky` (`value`: how
 many; `ChecksServiceOptions.onFlaky`), shown as flaky checks per week. Never sent.
 

@@ -680,13 +680,15 @@ export class AgentsService {
    * person already heard this work was ready; a failure still warns. `mergeOnly`: a submit Verified again
    * whose only change since it was last Verified is main merged in: quiet too. Declared checks that did not run
    * (`checks-missing`) warn like a failure: the work is not Verified and waits for a person. A changed
-   * checks list that is not accepted (`held`) says so once for the project, not once per agent.
+   * checks list that is not accepted (`held`) says so once for the project, not once per agent. `quiet`:
+   * nothing new to tell (gate failed work that came back when main moved and still fails the same checks).
    */
-  notifyGateEnded(agentId: string, end: { outcome: 'verified' | 'failed' | 'skipped' | 'needs-person' | 'checks-missing'; message?: string; again?: boolean; mergeOnly?: boolean; line?: { agents: number; raised: boolean }; held?: { raised: boolean } }): void {
+  notifyGateEnded(agentId: string, end: { outcome: 'verified' | 'failed' | 'skipped' | 'needs-person' | 'checks-missing'; message?: string; again?: boolean; mergeOnly?: boolean; quiet?: boolean; line?: { agents: number; raised: boolean }; held?: { raised: boolean } }): void {
     const s = this.supervisor.get(agentId);
     if (!s) return;
     // A failed gate counts on the app icon badge (its status did not change).
     this.updateAttention();
+    if (end.quiet) return;
     // Held for the line alarm: one notice for the line when it is raised, none for each agent after that.
     if (end.line) {
       if (!end.line.raised) return;
