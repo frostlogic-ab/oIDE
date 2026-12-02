@@ -136,6 +136,20 @@ const rawAgents = [
       submittedAt: ago(3),
     },
     checksRun: sampleChecksRun(NOW),
+    keptBoth: {
+      target: 'main',
+      targetSha: 'c0ffee1234567890',
+      sha: 'beefcafe12345678',
+      files: [
+        { path: 'CHANGELOG.md', hunks: 1, shown: [{ base: ['- Invoices: show the tax id on PDFs'], branch: ['- Webhooks: retry failed Stripe events with backoff'] }] },
+        {
+          path: 'src/routes/index.ts',
+          hunks: 1,
+          shown: [{ base: ["router.use('/invoices/export', exportRoutes);"], branch: ["router.use('/webhooks/stripe/retry', retryRoutes);", "router.use('/webhooks/stripe/dead-letter', deadLetterRoutes);"] }],
+        },
+      ],
+      at: ago(1),
+    },
     subagents: [
       sub({ id: 'sa-backoff', name: 'Backoff', task: 'Implement exponential backoff.', tier: 'standard', model: 'sonnet', effort: 'medium', status: 'done', startedAt: ago(30), endedAt: ago(21), usage: tokens(52_000) }),
       sub({ id: 'sa-reviewer', name: 'Reviewer', task: 'Review the change.', tier: 'complex', model: 'opus', effort: 'high', status: 'done', startedAt: ago(15), endedAt: ago(5), usage: tokens(40_000), report: '2 rounds, nothing left' }),

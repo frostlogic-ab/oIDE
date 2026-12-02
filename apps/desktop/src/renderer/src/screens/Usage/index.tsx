@@ -4,7 +4,7 @@
  * it is measured locally by oIDE (`usage.stats`); see docs/wiki/pages/screen-usage.md.
  */
 import { useEffect, useId, useMemo, useState } from 'react';
-import { tokenSum, type UsageFlow, type UsageRange, type UsageStats } from '@oide/protocol';
+import { tokenSum, type ConflictHotspot, type UsageFlow, type UsageRange, type UsageStats } from '@oide/protocol';
 import { Button, EmptyState, SegmentedControl, Spinner, cn } from '@oide/ui';
 import { ipcErrorMessage, oide } from '../../lib/bridge';
 import { formatTokens, plural } from '../../lib/format';
@@ -193,7 +193,12 @@ function Stats({ stats, stale }: { stats: UsageStats; stale: boolean }) {
         </>
       )}
 
-      {stats.flow && <Flow flow={stats.flow} />}
+      {stats.flow && <Flow flow={stats.flow} hotspots={stats.conflictHotspots} />}
+      {!stats.flow && stats.conflictHotspots?.length ? (
+        <Card title="Conflict hotspots" aside="Last 30 days">
+          <ConflictHotspots hotspots={stats.conflictHotspots} />
+        </Card>
+      ) : null}
     </div>
   );
 }
@@ -202,13 +207,19 @@ function Stats({ stats, stale }: { stats: UsageStats; stale: boolean }) {
  * Flow: what came out of the agents' work, from oIDE's local `flow_events` (lead time, waiting time,
  * first-pass yield, fix rounds, outcome, tokens per merged change). Only numbers with data show.
  */
-function Flow({ flow }: { flow: UsageFlow }) {
+function Flow({ flow, hotspots }: { flow: UsageFlow; hotspots?: ConflictHotspot[] | undefined }) {
   const tiles = flowTiles(flow);
   const lead = useMemo(() => leadBars(flow.weeks), [flow]);
   const passed = useMemo(() => yieldBars(flow.weeks), [flow]);
   const flaky = useMemo(() => (flow.flaky ? flakyBars(flow.weeks) : []), [flow]);
   const projects = flowProjects(flow);
-  if (!tiles.length && flow.gated === 0) return null;
+  if (!tiles.length && flow.gated === 0) {
+    return hotspots?.length ? (
+      <Card title="Conflict hotspots" aside="Last 30 days">
+        <ConflictHotspots hotspots={hotspots} />
+      </Card>
+    ) : null;
+  }
   return (
     <Card title="Flow" aside="From start or a card's approval to merge">
       <dl className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 m-0" data-testid="flow-tiles">
@@ -281,7 +292,36 @@ function Flow({ flow }: { flow: UsageFlow }) {
           />
         </>
       )}
+
+      {hotspots?.length ? (
+        <>
+          <h3 className="mt-4 mb-2 text-[11px] font-semibold uppercase tracking-[0.04em] text-ink-3">Conflict hotspots · last 30 days</h3>
+          <ConflictHotspots hotspots={hotspots} />
+        </>
+      ) : null}
     </Card>
+  );
+}
+
+/**
+ * The files that conflicted most often over the last 30 days when oIDE merged main into an agent's branch or
+ * a branch into main (ADR 0038 amendment 2026-12-02): a list a team can act on (split the table, sort the
+ * list, generate the registry). "Kept both" counts the ones oIDE resolved on its own.
+ */
+function ConflictHotspots({ hotspots }: { hotspots: ConflictHotspot[] }) {
+  const projects = new Set(hotspots.map((h) => h.projectId ?? '')).size;
+  return (
+    <MeterList
+      caption="Files that conflicted most often over the last 30 days"
+      rows={hotspots.map((h) => ({
+        key: `${h.projectId ?? ''}:${h.path}`,
+        name: projects > 1 ? `${h.path} · ${h.project ?? 'Removed project'}` : h.path,
+        value: h.count,
+        cells: [plural(h.count, 'conflict'), h.keptBoth ? `${h.keptBoth} kept both` : '—'],
+      }))}
+      headers={['Conflicts', 'Resolved by oIDE']}
+      empty=""
+    />
   );
 }
 
