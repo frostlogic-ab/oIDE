@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { needsPerson, type AgentSummary, type AgentVerification } from '@oide/protocol';
+import { AGENT_PROVIDER_LABELS, gateProducedByLine, needsPerson, type AgentSummary, type AgentVerification, type GateProducedBy } from '@oide/protocol';
 import { Button, EmptyState, Icon } from '@oide/ui';
 import { invokeOr } from '../../lib/bridge';
 import { OnceTip } from '../../components/OnceTip';
@@ -12,6 +12,25 @@ import { checksMissingLabel, gateNotApplying, roundText, verificationSteps, type
 const SECTION_LABEL = 'text-[11px] font-semibold tracking-[0.08em] uppercase text-ink-3';
 
 const STEP_TONE: Record<StepTone, string> = { ok: 'text-ok', bad: 'text-bad', running: 'text-ink-2', muted: 'text-ink-3' };
+
+/** States the gate ended in: the verdict, and what produced it, are final. */
+const ENDED: ReadonlySet<AgentVerification['state']> = new Set(['verified', 'failed', 'needs-person', 'checks-missing']);
+
+/** The tooltip of the produced-by line: the whole hash, where the list came from, the reviewer CLI. */
+function producedByDetail(p: GateProducedBy): string {
+  const lines = [`oIDE version that ran the gate: ${p.oide}`];
+  const l = p.checksList;
+  if (l) {
+    lines.push(`Checks list: ${l.hash}`);
+    lines.push(`Read from: ${l.source === 'default-branch' ? "the default branch's commit" : "the project's main checkout"}`);
+    lines.push(l.accepted ? 'Accepted on this computer' : 'Not accepted on this computer');
+  } else lines.push('No checks list was read: the project declares none, or it could not be read');
+  const r = p.reviewer;
+  if (!r) lines.push('No reviewer gave this pass a verdict');
+  else if (!r.cli) lines.push('Reviewer: not recorded (its earlier pass was kept)');
+  else lines.push(`Reviewer: ${AGENT_PROVIDER_LABELS[r.cli]}${r.version ? ` ${r.version}` : ' (version unknown)'}${r.kept ? ' (its earlier pass was kept)' : ''}`);
+  return lines.join('\n');
+}
 
 /** The headline of the block and its colour. */
 function headline(v: AgentVerification): { text: string; className: string } {
@@ -69,6 +88,11 @@ export function VerificationSection({ agent }: { agent: AgentSummary }) {
             </span>
           )}
         </span>
+        {v.producedBy && ENDED.has(v.state) && (
+          <span className="text-[11.5px] leading-[1.45] text-ink-3 break-words" title={producedByDetail(v.producedBy)} data-testid="verification-produced-by">
+            {gateProducedByLine(v.producedBy)}
+          </span>
+        )}
         <span className="text-[12px] text-ink-3">{roundText(v)}</span>
         <ul className="list-none m-0 p-0 flex flex-col gap-1 text-[12.5px]" aria-label="Verification steps">
           {verificationSteps(v).map((s) => (

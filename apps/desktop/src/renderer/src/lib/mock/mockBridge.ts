@@ -371,7 +371,7 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
       return { ok: true as const };
     },
     'accounts.openSignIn': () => ({ terminalId: 'term-signin' }),
-    'usage.stats': ({ range }) => mockUsageStats(range),
+    'usage.stats': ({ range, oideVersion }) => mockUsageStats(range, Date.now(), oideVersion),
     'usage.boardFlow': () => ({ shipped: 14, medianLeadMs: 5 * 3_600_000, leadFrom: 'approval' as const }),
     'updates.status': () => ({ state: 'disabled', currentVersion: '0.1.0-mock', channel: settings.updates.channel, disabledReason: 'Updates are off in development builds.', canInstall: false }),
     'extensions.installed': () => [],

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { BOARD_LIMITS, BOARD_OIDE_AUTHOR, BOARD_OIDE_AUTHOR_NAME, needsPersonPathsText, resolveRoles, type AgentSummary, type AgentVerification, type ArtifactMeta, type BoardCard, type BoardOp, type BoardOpContext, type KanbanBoard } from '@oide/protocol';
+import { BOARD_LIMITS, BOARD_OIDE_AUTHOR, BOARD_OIDE_AUTHOR_NAME, gateProducedByLine, needsPersonPathsText, resolveRoles, type AgentSummary, type AgentVerification, type ArtifactMeta, type BoardCard, type BoardOp, type BoardOpContext, type KanbanBoard } from '@oide/protocol';
 
 /**
  * Cards follow their agents (kanban-boards.md › Cards follow their agents). When an agent linked to a
@@ -124,10 +124,23 @@ export const REVIEW_PREFIX = "Ready for review. The agent's summary:";
  * never rendered as HTML). The comment is signed oIDE, so the agent's words are framed as a quote: an
  * agent reading the card later (board_read, the goal's latest comments) must not take them for oIDE's.
  */
-export function reviewComment(summary: string | undefined, gate?: string): string {
+export function reviewComment(summary: string | undefined, gate?: string, producedBy?: string): string {
   const quoted = cut(summary ?? '', FOLLOW_SUMMARY_MAX);
   const body = quoted ? `${REVIEW_PREFIX}\n\n${quoted}` : 'Ready for review.';
-  return gate ? `${gate}\n\n${body}` : body;
+  const withGate = gate ? `${gate}\n\n${body}` : body;
+  // What produced the verdict ends the comment, after the agent's quoted words, in oIDE's own voice.
+  return producedBy ? `${withGate}\n\nVerdict by ${producedBy}.` : withGate;
+}
+
+/**
+ * The end of a gate comment once the gate ended: what produced the verdict ("oIDE 0.42.1 · checks list
+ * a1b2c3 (accepted) · reviewer Codex 1.3"). Undefined for a gate that has not ended, or one from before
+ * oIDE recorded it.
+ */
+export function gateProducedBy(s: Pick<AgentSummary, 'verification'>): string | undefined {
+  const v = s.verification;
+  if (!v?.producedBy || !GATE_ENDED.has(v.state)) return undefined;
+  return gateProducedByLine(v.producedBy);
 }
 
 /** The gate states that end it: the work is over to a person. */
@@ -187,7 +200,7 @@ export function followOps(b: KanbanBoard, card: BoardCard, step: FollowStep, inf
   if (step !== 'discarded' && !target) return [];
   const ops: BoardOp[] = [];
   if (target && rank(t, target) > rank(t, card.column)) ops.push({ op: 'move_card', cardId: card.id, column: target });
-  const text = step === 'review' ? reviewComment(info.summary, info.gate) : step === 'merged' ? mergedComment(info) : step === 'discarded' ? DISCARDED_TEXT : undefined;
+  const text = step === 'review' ? reviewComment(info.summary, info.gate, info.producedBy) : step === 'merged' ? mergedComment(info) : step === 'discarded' ? DISCARDED_TEXT : undefined;
   // A card full of comments still moves.
   if (text && card.comments.length < BOARD_LIMITS.comments) ops.push({ op: 'add_comment', cardId: card.id, text });
   return ops;
@@ -452,7 +465,8 @@ export class BoardFollowService {
     // gate also fails when a fix turn ends without a submit). Gate off or stepped aside: on the submit.
     if (fresh && (gate === 'ended' || (gate === 'none' && s.status === 'ready-for-review'))) {
       const line = gate === 'ended' ? gateLine(s) : undefined;
-      this.step(s.id, { ...rec, started: true, reviewed: fresh.submittedAt }, 'review', { summary: fresh.summary, ...(line ? { gate: line } : {}) });
+      const producedBy = gate === 'ended' ? gateProducedBy(s) : undefined;
+      this.step(s.id, { ...rec, started: true, reviewed: fresh.submittedAt }, 'review', { summary: fresh.summary, ...(line ? { gate: line } : {}), ...(producedBy ? { producedBy } : {}) });
     } else if (!rec.started && STARTED.has(s.status)) {
       this.step(s.id, { ...rec, started: true }, 'start');
     }
@@ -550,7 +564,7 @@ export function boardVisibleTo(projectId: string | undefined, m: ArtifactMeta, t
 }
 
 /** What a step's comment says: the agent's summary and the gate's outcome (review), the PR or merge commit (merged). */
-type FollowInfo = { summary?: string; gate?: string; pr?: number; mergeCommit?: string };
+type FollowInfo = { summary?: string; gate?: string; producedBy?: string; pr?: number; mergeCommit?: string };
 
 /** agent id → its cards, from the boards' links. */
 function agentIndex(boards: ReadonlyMap<string, BoardEntry>): Map<string, CardRef[]> {

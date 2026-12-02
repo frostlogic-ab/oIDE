@@ -813,12 +813,47 @@ only:
 | `missing` | `checks-missing` only: `not-accepted`, `unreadable`, `off` or `not-run` |
 | `fingerprint` | `verified` and `checks-missing` |
 | `mainRetry` | on `failed`, only when the failure was not the branch's: `cause` (`no-change`, `environment`, `line`, `base-failing`), the failed check ids, `mainSha` (the head it was last tried on) and `again` (a plan limit or a restart stopped the retry: try the same head again); on a retry's `checking` / `reviewing`, the failure it checks again ([comes back when main moves](#gate-failed-work-comes-back-when-main-moves)) |
+| `producedBy` | what produced the verdict: oIDE version, checks list, reviewer CLI ([below](#what-produced-the-verdict-producedby)) |
 | `startedAt`, `finishedAt` | times |
 
 IPC: `verification.changed { agentId }` → `{ changed }` ("Changed since verified": the worktree's
 fingerprint differs from the one recorded; the gate then [checks it again on its own](#re-verify-on-its-own-when-verified-work)). **`VerificationService.isVerified()` (state `verified` and
 unchanged worktree) is what any other feature must use** to ask whether work is verified; never read
 `state` alone.
+
+### What produced the verdict (`producedBy`)
+
+When a verdict looks wrong ("Verified · checks skipped" where checks were expected), a person must be able
+to tell what produced it, and after an oIDE update or a change to the checks list, old and new verdicts
+must not look the same. So every gate pass records `AgentVerification.producedBy` (`GateProducedBy` in
+`packages/protocol/src/agent.ts`), written by main only:
+
+| Field | Meaning |
+| --- | --- |
+| `oide` | the oIDE version that ran the gate (`app.getVersion()`, `unknown` when it is not a version) |
+| `checksList.hash` | sha256 of the checks list the gate read (`checksHash`, the same hash a person accepts) |
+| `checksList.source` | `checkout` (the project's main checkout, its working tree) or `default-branch` (the default branch's commit, when the checkout has no `.oide/checks.json`; `checks.forProject` → `fromRef`) |
+| `checksList.accepted` | whether that list was accepted on this machine when the gate read it |
+| `reviewer.cli`, `reviewer.version` | the CLI the reviewer ran on (`ReviewEnded.provider`; a fallback review: the CLI that gave the verdict) and the version oIDE detected for it (`--version`, `shortCliVersion`), when known. `reviewer.kept`: the earlier pass was kept (no `cli` when that pass predates this field) |
+
+- Set at step 1 of each pass, from `checks.planned` (`checksPlan` returns the list it planned from).
+  `checksList` is absent when the project declares no checks, and when the declared list could not be read
+  (`missing: 'unreadable'`): then no list was read, and the empty list's hash, "accepted", would name a list
+  that never existed.
+- `reviewer` is set only when a reviewer gave the pass a verdict (pass, or findings sent back); off, skipped,
+  no verdict and an error leave it out.
+- A re-verify that keeps the review (main merged in cleanly, or checks run on work verified without them)
+  records the earlier reviewer with `kept: true`, with this oIDE's version and list. A kept pass from before
+  oIDE recorded its reviewer has no `cli`.
+- One line, `gateProducedByLine`: "oIDE 0.42.1 · checks list a1b2c3 (accepted) · reviewer Codex 1.3"; a list
+  read from the default branch says "(accepted, from the default branch)"; no list: "no checks list read";
+  no reviewer: "no reviewer"; a kept review: "reviewer Codex 1.3 (earlier pass kept)", or "reviewer not
+  recorded (earlier pass kept)". The hash shows its first 6 characters (`CHECKS_HASH_SHOWN`).
+- Shown under the verdict in [Review](screen-review.md#verification) (the whole hash, the source and the
+  reviewer on hover), and at the end of the [card's gate comment](#board-cards).
+- Gate-end flow events keep the version and the first 12 characters of the hash, so
+  [Usage › Flow](screen-usage.md#flow) splits yield by both and filters by version ([below](#flow-numbers)).
+- Verdicts from before this field have none, and show no line.
 
 ### The bound and the hand-over
 
@@ -896,7 +931,9 @@ A board card linked to the agent follows the gate, not the submit
 review once, when the gate ends `verified`, `failed`, `needs-person` or `checks-missing`. The oIDE comment leads with the
 outcome (`gateLine` in `services/board-follow.ts`): "Verified · checks 4/4 · reviewer pass", "Gate
 failed after 3 rounds: <reason>", "Needs a person: touches .github/workflows/ci.yml", "Checks did not
-run: <reason>". "Verified · checks skipped" only appears for a project that declares no checks. Work that
+run: <reason>". "Verified · checks skipped" only appears for a project that declares no checks. The comment
+ends with what produced the verdict (`gateProducedBy`, [above](#what-produced-the-verdict-producedby)),
+after the agent's quoted summary: "Verdict by oIDE 0.42.1 · checks list a1b2c3 (accepted) · reviewer Codex 1.3.". Work that
 touches [paths that always need a person](human-paths.md) names them with every outcome, not only a pass:
 "Gate failed · needs a person: .oide/checks.json. The checks were cancelled before they finished." (and
 "Checks did not run · needs a person: …"), so failed work merged by hand never lands a guarded path
@@ -968,6 +1005,13 @@ Every gate that ends Verified, needs-person or handed over also writes a local `
 writes none, nor does a re-verify of changed Verified work (`trigger: changed`, not a submission) or gate failed work brought back when main moved (`trigger: main_moved`). The Usage screen's Flow section turns them into first-pass yield and fix rounds
 ([screen-usage](screen-usage.md#flow)). A checks run with flaky checks writes `checks_flaky` (`value`: how
 many; `ChecksServiceOptions.onFlaky`), shown as flaky checks per week. Never sent.
+
+Gate ends also keep what produced them (migration 10, `flow_events.oide_version` and `checks_list`: the
+oIDE version and the first 12 characters of the checks-list hash; never a path or a name). Usage › Flow
+then shows first-pass yield **by oIDE version** and **by checks list**, and an **oIDE version** filter
+(`usage.stats { range, oideVersion }`): only the gate ends that version ran count, and only the agents it
+gated, so a change in yield after an update or a list change is visible. Gate ends from before have
+neither and show as "Not recorded".
 
 ## How work lands: one choice per project
 

@@ -20,7 +20,10 @@ export interface TooltipProps {
   /** A single focusable element (button, link). Receives `aria-describedby`. */
   children: ReactElement<{ 'aria-describedby'?: string }>;
   placement?: TooltipPlacement;
+  /** Classes for the bubble. */
   className?: string;
+  /** Classes for the wrapper around the trigger (e.g. `flex w-full` so a truncating trigger can fill its row). */
+  anchorClassName?: string;
   /**
    * Render the bubble in `document.body` at fixed coordinates, so a scrolling or clipping
    * ancestor (`overflow: auto`) cannot cut it off. Off by default: the pure-CSS bubble is cheaper.
@@ -66,18 +69,18 @@ export function tooltipPosition(
  * keyboard focus of the trigger. Pure CSS, no portal, unless `portal` is set; either way the
  * trigger keeps its own semantics.
  */
-export function Tooltip({ content, children, placement = 'top', className, portal = false, disabled = false }: TooltipProps) {
+export function Tooltip({ content, children, placement = 'top', className, anchorClassName, portal = false, disabled = false }: TooltipProps) {
   const id = useId();
   const trigger = isValidElement(children) ? cloneElement(children, { 'aria-describedby': disabled ? undefined : id }) : children;
   if (portal) {
     return (
-      <PortalTooltip id={id} content={content} placement={placement} className={className} disabled={disabled}>
+      <PortalTooltip id={id} content={content} placement={placement} className={className} anchorClassName={anchorClassName} disabled={disabled}>
         {trigger}
       </PortalTooltip>
     );
   }
   return (
-    <span className="relative inline-flex group/tip">
+    <span className={cn('relative inline-flex group/tip', anchorClassName)}>
       {trigger}
       <span
         id={id}
@@ -101,11 +104,12 @@ interface PortalTooltipProps {
   content: ReactNode;
   placement: TooltipPlacement;
   className?: string;
+  anchorClassName?: string;
   disabled: boolean;
   children: ReactNode;
 }
 
-function PortalTooltip({ id, content, placement, className, disabled, children }: PortalTooltipProps) {
+function PortalTooltip({ id, content, placement, className, anchorClassName, disabled, children }: PortalTooltipProps) {
   const anchor = useRef<HTMLSpanElement>(null);
   const bubble = useRef<HTMLSpanElement>(null);
   const [style, setStyle] = useState<CSSProperties | null>(null);
@@ -176,7 +180,7 @@ function PortalTooltip({ id, content, placement, className, disabled, children }
   return (
     <span
       ref={anchor}
-      className="relative inline-flex min-w-0 max-w-full"
+      className={cn('relative inline-flex min-w-0 max-w-full', anchorClassName)}
       onPointerEnter={() => show('hover')}
       onPointerLeave={() => {
         // A press that ends outside the trigger (and never focused it) must not swallow a later keyboard focus.

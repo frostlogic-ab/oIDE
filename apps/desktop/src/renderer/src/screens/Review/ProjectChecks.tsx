@@ -7,12 +7,6 @@ import { toast } from '../../stores/ui';
 /** `checks.forProject`: the project's checks as its main checkout declares them, and whether they are accepted here. */
 export type ProjectChecksInfo = CommandOutput<'checks.forProject'>;
 
-/** Every `useProjectChecks` of a project reloads when its checks were saved or accepted somewhere else. */
-const changedListeners = new Set<(projectId: string) => void>();
-export function projectChecksChanged(projectId: string): void {
-  for (const l of changedListeners) l(projectId);
-}
-
 /**
  * The project's declared checks (`checks.forProject`), loaded on mount and when the project (or its
  * trust) changes; `reload` after an accept or a save. `info` is null while loading, and stays null
@@ -44,13 +38,6 @@ export function useProjectChecks(projectId: string | undefined, trusted?: boolea
     setError(undefined);
     void reload();
   }, [reload, trusted]);
-  useEffect(() => {
-    const l = (id: string) => {
-      if (id === projectId) void reload();
-    };
-    changedListeners.add(l);
-    return () => void changedListeners.delete(l);
-  }, [projectId, reload]);
   return { info, error, reload };
 }
 

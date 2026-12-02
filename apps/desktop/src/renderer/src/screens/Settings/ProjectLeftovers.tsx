@@ -212,6 +212,11 @@ export function ProjectLeftovers({ project }: { project: Project }) {
         title="Agent branches and worktrees"
         desc={
           <>
+            Every <span className="font-mono">oide/*</span> branch and worktree folder of this project, with its agent.
+          </>
+        }
+        info={
+          <>
             Every <span className="font-mono">oide/*</span> branch and worktree folder of this project, with its agent. oIDE never deletes them on its own; branches with a live agent or an open pull
             request can't be deleted here.
           </>

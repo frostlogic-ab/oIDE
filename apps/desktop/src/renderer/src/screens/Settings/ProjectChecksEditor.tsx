@@ -4,8 +4,11 @@ import { Icon, cn } from '@oide/ui';
 import { invokeOr, ipcErrorMessage, oide } from '../../lib/bridge';
 import { toast } from '../../stores/ui';
 import { checkIdFromName, suggestChecks } from '../Review/checks';
-import { ChecksAcceptBanner, projectChecksChanged, useProjectChecks } from '../Review/ProjectChecks';
-import { Rd, inpSm, inpInvalid, outlineBtn } from './ui';
+import { ChecksAcceptBanner, type useProjectChecks } from '../Review/ProjectChecks';
+import { GroupHeading, Rd, inpSm, inpInvalid, outlineBtn } from './ui';
+
+/** What `useProjectChecks` returns: the panel reads it (for its "3 checks" chip) and hands it down. */
+export type ProjectChecksState = ReturnType<typeof useProjectChecks>;
 
 interface Draft {
   /** React key, stable while the row moves. */
@@ -53,10 +56,11 @@ const same = (a: Draft[], b: Draft[]) =>
  * Settings › Projects › Checks (ADR 0033): the commands oIDE runs on an agent's worktree, kept in the
  * project's `.oide/checks.json` (main checkout). Trusted projects only. Save writes the file and
  * accepts it (main confirms in a native dialog); Suggest from scripts offers the project's own
- * typecheck, lint, test and build scripts.
+ * typecheck, lint, test and build scripts. `checks` comes from the project's panel, which shows the count;
+ * `onDirtyChange` tells it about unsaved edits, which keep the panel open.
  */
-export function ProjectChecksEditor({ project }: { project: Project }) {
-  const { info, error, reload } = useProjectChecks(project.id, project.trusted);
+export function ProjectChecksEditor({ project, checks, onDirtyChange }: { project: Project; checks: ProjectChecksState; onDirtyChange?: (dirty: boolean) => void }) {
+  const { info, error, reload } = checks;
   const [drafts, setDrafts] = useState<Draft[]>([]);
   const saved = useRef<Draft[]>([]);
   const [busy, setBusy] = useState(false);
@@ -75,11 +79,13 @@ export function ProjectChecksEditor({ project }: { project: Project }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only when the list on disk changes
   }, [hash]);
 
+  const dirty = !!info && !same(drafts, saved.current);
+  useEffect(() => onDirtyChange?.(dirty), [dirty, onDirtyChange]);
+
   if (!project.trusted) return <Rd className="block mt-1.5">Checks need a trusted project: oIDE never runs commands from an untrusted one.</Rd>;
   if (error) return <Rd className="block mt-1.5 text-bad">Couldn't read the project's checks: {error}</Rd>;
   if (!info) return null;
 
-  const dirty = !same(drafts, saved.current);
   const errors = drafts.map(rowErrors);
   const invalid = errors.some((e) => e.name || e.command || e.timeout);
   const full = drafts.length >= L.maxChecks;
@@ -102,7 +108,6 @@ export function ProjectChecksEditor({ project }: { project: Project }) {
       // The new list from disk replaces the drafts.
       saved.current = drafts;
       await reload();
-      projectChecksChanged(project.id);
       toast(`Saved the checks for ${project.name}`, 'success');
     } catch (err) {
       toast(`Couldn't save the checks: ${ipcErrorMessage(err)}`, 'error');
@@ -125,13 +130,21 @@ export function ProjectChecksEditor({ project }: { project: Project }) {
   const shown = suggestions?.filter((s) => !drafts.some((d) => d.name.trim().toLowerCase() === s.name.toLowerCase() || d.command.trim() === s.command.trim())) ?? null;
 
   return (
-    <section aria-labelledby={headingId} className="flex flex-col gap-2 mt-2.5">
-      <span id={headingId} className="text-[12.5px] font-semibold text-ink-2">
+    <section aria-labelledby={headingId} className="flex flex-col gap-2">
+      <GroupHeading
+        id={headingId}
+        infoLabel="About checks"
+        info={
+          <>
+            Commands oIDE runs in an agent's worktree when it submits for review, or when you click Run checks in Review. Saved in <span className="font-mono">.oide/checks.json</span>. Each runs
+            from the worktree's root and is stopped after its timeout.
+          </>
+        }
+      >
         Checks
-      </span>
+      </GroupHeading>
       <Rd>
-        Commands oIDE runs in an agent's worktree when it submits for review, or when you click Run checks in Review. Saved in <span className="font-mono">.oide/checks.json</span>. Each runs from
-        the worktree's root and is stopped after its timeout.
+        Commands oIDE runs on an agent's work before review, from <span className="font-mono">.oide/checks.json</span>.
       </Rd>
       {info.fromRef && (
         <Rd>

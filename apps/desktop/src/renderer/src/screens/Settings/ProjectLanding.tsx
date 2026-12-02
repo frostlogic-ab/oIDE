@@ -5,6 +5,7 @@ import { invokeOr } from '../../lib/bridge';
 import { useLanding } from '../../stores/landing';
 import { useProjectChecks } from '../Review/ProjectChecks';
 import { ProjectAutoMerge } from './ProjectAutoMerge';
+import type { ProjectChecksState } from './ProjectChecksEditor';
 import { Rd, Row, savePatch } from './ui';
 
 /** Why "Merge into main" cannot be chosen for a project without declared checks (main refuses it too). */
@@ -34,12 +35,30 @@ export const LANDING_OPTIONS: ReadonlyArray<{ value: LandingMode; label: string;
  * computer, Manual by default; trusted projects only. Main confirms "Merge into main" natively the first
  * time and refuses it without declared checks; nothing in the repository can change the choice.
  */
-export function ProjectLanding({ project, settings }: { project: Project; settings: Settings }) {
+export function ProjectLanding({
+  project,
+  settings,
+  checks: shared,
+  onRulesUnreadable,
+}: {
+  project: Project;
+  settings: Settings;
+  /** The project panel's checks state (one read for the panel); without it, this reads its own. */
+  checks?: ProjectChecksState;
+  /** The forge switch could not read the base branch rules (the panel's "Can't read branch rules" chip). */
+  onRulesUnreadable?: (unreadable: boolean) => void;
+}) {
   const mode = landingModeOf(settings, project.id);
   const push = settings.agents.landing.localMerge[project.id]?.push === true;
   const forgeOn = settings.agents.landing.autoMerge[project.id]?.on === true;
   const [busy, setBusy] = useState(false);
-  const { info: checks } = useProjectChecks(project.trusted ? project.id : undefined, project.trusted);
+  const own = useProjectChecks(project.trusted && !shared ? project.id : undefined, project.trusted);
+  const checks = (shared ?? own).info;
+  const showForge = mode === 'pull_request' || (mode === 'manual' && forgeOn);
+  // The forge block is not shown: nothing of it can be unreadable.
+  useEffect(() => {
+    if (!showForge) onRulesUnreadable?.(false);
+  }, [showForge, onRulesUnreadable]);
   const hold = useLanding((s) => s.status.projects.find((p) => p.projectId === project.id)?.holding);
   const groupId = useId();
   const name = `landing-mode-${project.id}`;
@@ -105,14 +124,14 @@ export function ProjectLanding({ project, settings }: { project: Project; settin
           </Rd>
         )}
       </div>
-      {(mode === 'pull_request' || (mode === 'manual' && forgeOn)) && (
-        <div className="pl-5">
+      {showForge && (
+        <div className="pl-6">
           {mode === 'manual' && <Rd className="block pt-3">Still on from before: oIDE asks GitHub to merge the verified pull requests you open with the button.</Rd>}
-          <ProjectAutoMerge project={project} settings={settings} />
+          <ProjectAutoMerge project={project} settings={settings} {...(onRulesUnreadable ? { onRulesUnreadable } : {})} />
         </div>
       )}
       {mode === 'merge_main' && (
-        <div className="pl-5">
+        <div className="pl-6">
           <Row
             title="And push main"
             desc="After each merge, push the project folder's branch to its upstream. Only when main is not behind it and holds no commits that are not pushed yet, so your own commits are never published. Never a force-push. A push the remote refuses stops the queue."
