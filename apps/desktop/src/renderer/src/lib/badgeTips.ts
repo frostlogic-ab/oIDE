@@ -7,7 +7,7 @@
  * A tooltip is a list of lines: first the specifics of this badge (round, reason, file count, blockers,
  * a number), then the fixed sentence. Pure: no React, no stores.
  */
-import { AGENT_PROVIDER_LABELS, reviewedByLine, type AgentProvider, type AgentVerification, type AutopilotHoldReason, type ReviewVerdict } from '@oide/protocol';
+import { AGENT_PROVIDER_LABELS, budgetSpendText, reviewedByLine, type AgentBudget, type AgentProvider, type AgentVerification, type AutopilotHoldReason, type ReviewVerdict } from '@oide/protocol';
 import { roundText } from '../screens/Review/verification';
 
 /** A one-time tip's title and the fixed sentence it shares with the badge's tooltip. */
@@ -89,8 +89,19 @@ export const STARTED_BY_AUTOPILOT_TIP: TipText = {
   body: "Autopilot started this agent. It never runs in Bypass and can't start other agents.",
 };
 
-export function startedByAutopilotTip(cardTitle: string): string[] {
-  return [`Started by Autopilot for the card ${cardTitle}, which you approved.`, STARTED_BY_AUTOPILOT_TIP.body];
+export function startedByAutopilotTip(cardTitle: string, budget?: AgentBudget): string[] {
+  return [`Started by Autopilot for the card ${cardTitle}, which you approved.`, STARTED_BY_AUTOPILOT_TIP.body, ...budgetTip(budget)];
+}
+
+/** The Wall's "Started by schedule" badge. */
+export function startedByScheduleTip(budget?: AgentBudget): string[] {
+  return ['Started by one of your schedules (Settings › Agents › Schedules), with nobody watching.', ...budgetTip(budget)];
+}
+
+/** Budget per card (ADR 0039): "Spent so far: 1.2M of 2M tokens · 40 min of 3 h." (nothing without a budget). */
+export function budgetTip(budget?: AgentBudget): string[] {
+  if (!budget) return [];
+  return [`Spent so far: ${budgetSpendText(budget)}.`];
 }
 
 /** The queue card's "Next" chip (`board.autopilot-next`). */

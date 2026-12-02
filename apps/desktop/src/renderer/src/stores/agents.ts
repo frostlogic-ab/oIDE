@@ -1,6 +1,6 @@
 import { useEffect, useMemo } from 'react';
 import { create } from 'zustand';
-import { NEEDS_YOU, needsPerson, type AgentEvent, type AgentSummary, type Scope } from '@oide/protocol';
+import { NEEDS_YOU, isOverBudget, needsPerson, type AgentEvent, type AgentSummary, type Scope } from '@oide/protocol';
 import { invokeOr, ipcErrorMessage, oide } from '../lib/bridge';
 
 /**
@@ -204,13 +204,13 @@ function needsAPerson(a: AgentSummary): boolean {
 }
 
 /**
- * Waits on the user: the statuses in `NEEDS_YOU`, a failed verification gate (ADR 0036), and work ready
+ * Waits on the user: the statuses in `NEEDS_YOU`, a failed verification gate (ADR 0036), work ready
  * for review that touches paths that always need a person (ADR 0035): it can never be merged without
- * someone reading it. Needs you, Running and Review never overlap: an agent counts under one of them at
+ * someone reading it, and unattended work paused over its budget per card (ADR 0039). Needs you, Running and Review never overlap: an agent counts under one of them at
  * most (or none, e.g. paused or stopped).
  */
 export function isNeedsYou(a: AgentSummary): boolean {
-  return NEEDS_YOU.has(a.status) || isGateFailed(a) || needsAPerson(a);
+  return NEEDS_YOU.has(a.status) || isGateFailed(a) || needsAPerson(a) || isOverBudget(a);
 }
 
 export function isRunning(a: AgentSummary): boolean {

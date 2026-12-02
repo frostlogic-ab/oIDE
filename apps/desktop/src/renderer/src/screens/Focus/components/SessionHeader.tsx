@@ -13,7 +13,7 @@ import { formatTokens } from '../../../lib/format';
 import type { WorktreeAction } from '../../../lib/telemetry';
 import { useRenameRequest } from '../actions';
 import { MODE_LABEL, type ModeChoice, isSubagentActive, modelEffort, routeLabel, runningText, subagentStatusText, tokenCount } from '../model/focus';
-import { startedByAutopilotTip } from '../../../lib/badgeTips';
+import { budgetTip, startedByAutopilotTip, startedByScheduleTip } from '../../../lib/badgeTips';
 
 const SEP = (
   <span aria-hidden="true" className="text-ink-3 shrink-0">
@@ -248,7 +248,7 @@ export function LeadHeader({ agent, project, now, warnAt, dangerAt, modeShortcut
           {agent.autopilot && (
             <span className="contents @max-[700px]:hidden">
               {SEP}
-              <span className="truncate min-w-[3ch]" title={startedByAutopilotTip(agent.autopilot.cardTitle ?? agent.autopilot.cardId)[0]}>
+              <span className="truncate min-w-[3ch]" title={[startedByAutopilotTip(agent.autopilot.cardTitle ?? agent.autopilot.cardId)[0], ...budgetTip(agent.budget)].join(' ')}>
                 Started by Autopilot{agent.autopilot.cardTitle ? ` · ${agent.autopilot.cardTitle}` : ''}
               </span>
             </span>
@@ -256,7 +256,7 @@ export function LeadHeader({ agent, project, now, warnAt, dangerAt, modeShortcut
           {agent.schedule && (
             <span className="contents @max-[700px]:hidden">
               {SEP}
-              <span className="truncate min-w-[3ch]" title="Started by one of your schedules (Settings › Agents › Schedules), with nobody watching">
+              <span className="truncate min-w-[3ch]" title={startedByScheduleTip(agent.budget).join(' ')}>
                 Started by schedule
               </span>
             </span>

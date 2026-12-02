@@ -849,6 +849,11 @@ export function overBudgetText(b: Pick<AgentBudget, 'tokens' | 'workingMs'>): st
   return `Over its budget: ${budgetTokens(b.tokens)} tokens / ${budgetHours(b.workingMs)}`;
 }
 
+/** The limits in force: "2M tokens · 3 h". */
+export function budgetLimitText(b: Pick<AgentBudget, 'maxTokens' | 'maxMs'>): string {
+  return `${budgetTokens(b.maxTokens)} tokens · ${budgetHours(b.maxMs)}`;
+}
+
 /** Spend so far: "1.2M of 2M tokens · 40 min of 3 h". */
 export function budgetSpendText(b: Pick<AgentBudget, 'tokens' | 'workingMs' | 'maxTokens' | 'maxMs'>): string {
   return `${budgetTokens(b.tokens)} of ${budgetTokens(b.maxTokens)} tokens · ${budgetHours(b.workingMs)} of ${budgetHours(b.maxMs)}`;

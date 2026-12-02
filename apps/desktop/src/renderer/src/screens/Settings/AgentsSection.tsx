@@ -378,6 +378,44 @@ export function AgentsSection({ settings }: { settings: Settings }) {
         validate={(n) => (n < 1 || n > 50 ? 'Choose between 1 and 50' : undefined)}
         onSave={(n) => void savePatch({ agents: { autopilot: { reviewWip: n } } })}
       />
+      <Rd className="block mt-3">
+        <span className="text-ink-2 font-semibold">Per card.</span> What one agent started by Autopilot or a schedule may use, its
+        reviewers included. Past either limit, oIDE lets the current turn finish, pauses the agent and hands it to you under Needs
+        you. Continue gives it one more budget.
+      </Rd>
+      <NumberSetting
+        title="Tokens per card"
+        desc="The builder's and its reviewers' input, output and cache-write tokens (cache reads are not counted), in thousands."
+        value={Math.round((a.autopilot?.maxTokens ?? 2_000_000) / 1000)}
+        min={100}
+        max={1_000_000}
+        suffix="thousand"
+        validate={(n) => (n < 100 || n > 1_000_000 ? 'Choose between 100 and 1,000,000' : undefined)}
+        onSave={(n) => void savePatch({ agents: { autopilot: { maxTokens: n * 1000 } } })}
+      />
+      <NumberSetting
+        title="Working time per card"
+        desc="Time the builder and its reviewers spend running turns. Waiting for you or for a slot does not count."
+        value={Math.max(1, Math.round(a.autopilot?.maxHours ?? 3))}
+        min={1}
+        max={72}
+        suffix="hours"
+        validate={(n) => (n < 1 || n > 72 ? 'Choose between 1 and 72' : undefined)}
+        onSave={(n) => void savePatch({ agents: { autopilot: { maxHours: n } } })}
+      />
+      <Row
+        title="Budget agents you start by hand too"
+        desc="Off: only agents started by Autopilot or a schedule have a budget per card. On: agents you start from Spawn get the same one."
+      >
+        {({ titleId, descId }) => (
+          <Toggle
+            aria-labelledby={titleId}
+            aria-describedby={descId}
+            checked={a.autopilot?.budgetHandStarted ?? false}
+            onChange={(on) => void savePatch({ agents: { autopilot: { budgetHandStarted: on } } })}
+          />
+        )}
+      </Row>
 
       <SchedulesBlock />
 

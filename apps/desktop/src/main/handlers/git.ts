@@ -121,7 +121,7 @@ export function registerReviewHandlers(router: IpcRouter, s: Services, _ctx: Mai
     s.verification.noteUserAction(agentId);
     // The same code as the gate's send-back: deliver first, then mark sent (unmet criteria go once, first).
     sendReviewFeedback(
-      { send: (id, m) => s.agents.send(id, m), review: r, verdict: (id) => s.agents.supervisor.get(id)?.reviewVerdict, setVerdict: (id, v) => s.agents.supervisor.setReviewVerdict(id, v) },
+      { send: (id, m) => s.agents.send(id, m, { byPerson: true }), review: r, verdict: (id) => s.agents.supervisor.get(id)?.reviewVerdict, setVerdict: (id, v) => s.agents.supervisor.setReviewVerdict(id, v) },
       agentId,
       note,
     );

@@ -15,6 +15,7 @@ import { ResizableAside } from '../../components/ResizableAside';
 import { PANELS } from '../../lib/panels';
 import { OnceTip } from '../../components/OnceTip';
 import { CardChangeNote } from '../../components/CardChangeNote';
+import { BudgetNote } from '../../components/BudgetNote';
 import { MergeDialog, MergeStatus, SensitiveWarning } from './MergeDialog';
 import { archiveAgent } from '../../stores/archive';
 import { canArchive, worksInProjectFolder } from '../Wall/logic';
@@ -243,6 +244,8 @@ export function SummaryPanel({ agent, worktree, comments, prAvailable, prReason,
       </div>
 
       <CardChangeNote agent={agent} />
+
+      <BudgetNote agent={agent} />
 
       {needsPerson(agent) && <NeedsPersonBlock info={agent.needsPerson!} onJump={onJump} />}
 

@@ -10,7 +10,7 @@ import { useWall } from '../wallState';
 import { TileBody, TileFooter } from './TileBody';
 import { OnceTip } from '../../../components/OnceTip';
 import { verificationBadge } from '../../Review/verification';
-import { GATE_TIPS, STARTED_BY_AUTOPILOT_TIP, gateTip, needsPersonTip, reviewerTip, startedByAutopilotTip, verdictTip } from '../../../lib/badgeTips';
+import { GATE_TIPS, STARTED_BY_AUTOPILOT_TIP, gateTip, needsPersonTip, reviewerTip, startedByAutopilotTip, startedByScheduleTip, verdictTip } from '../../../lib/badgeTips';
 import { TIP_TRIGGER, TipLines } from '../../../components/TipLines';
 import { useShortcutLabel } from '../../../lib/useKeymap';
 
@@ -156,7 +156,7 @@ function TileView({ agent, projectName, focused, highlighted }: TileViewProps) {
           {agent.reviewOf && <span className="text-[11.5px] text-ink-3 min-w-0 truncate">Reviewing {builderTitle}</span>}
           {agent.autopilot && (
             <span ref={autopilotRef} className="inline-flex">
-              <Tooltip content={<TipLines lines={startedByAutopilotTip(agent.autopilot.cardTitle ?? agent.autopilot.cardId)} />} placement="bottom-start" portal>
+              <Tooltip content={<TipLines lines={startedByAutopilotTip(agent.autopilot.cardTitle ?? agent.autopilot.cardId, agent.budget)} />} placement="bottom-start" portal>
                 <Badge tone="neutral" tabIndex={0} className={TIP_TRIGGER} data-testid="autopilot-badge">
                   Started by Autopilot
                 </Badge>
@@ -164,9 +164,11 @@ function TileView({ agent, projectName, focused, highlighted }: TileViewProps) {
             </span>
           )}
           {agent.schedule && (
-            <Badge tone="neutral" title="Started by one of your schedules (Settings › Agents › Schedules), with nobody watching">
-              Started by schedule
-            </Badge>
+            <Tooltip content={<TipLines lines={startedByScheduleTip(agent.budget)} />} placement="bottom-start" portal>
+              <Badge tone="neutral" tabIndex={0} className={TIP_TRIGGER} data-testid="schedule-badge">
+                Started by schedule
+              </Badge>
+            </Tooltip>
           )}
           {verdict && (
             <Tooltip content={<TipLines lines={verdictTip(verdict)} />} placement="bottom-start" portal>

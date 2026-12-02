@@ -900,17 +900,16 @@ export class AgentsService {
     }
   }
 
-  /** Synchronous unless the message has attachments (then they are checked and copied first). */
-  send(agentId: string, msg: UserMessage): void | Promise<void> {
+  /**
+   * Synchronous unless the message has attachments (then they are checked and copied first). `byPerson`:
+   * the person sent it from the window (an IPC handler), the only sender that may continue an agent over
+   * its budget per card; oIDE's own senders (PR fixes, extensions, the gate) are refused then.
+   */
+  send(agentId: string, msg: UserMessage, opts: { byPerson?: boolean } = {}): void | Promise<void> {
     const a = this.require(agentId);
+    this.continueOverBudget(a, opts);
     // Back at work: the reason it was stopped for its card no longer applies.
     this.supervisor.setStoppedFor(agentId, undefined);
-    // A message to an agent over its budget per card is the person's Continue: one more budget, and a
-    // paused one resumes so the message goes out.
-    if (isOverBudget(a)) {
-      this.budget?.noteContinue(agentId);
-      if (a.status === 'paused') void this.supervisor.resume(agentId).catch((err: unknown) => this.o.ctx.log.warn('resume after budget failed', agentId, err));
-    }
     if ((msg.kind === 'text' || msg.kind === 'artifact') && msg.attachments?.length) return this.sendWithAttachments(a, msg);
     try {
       this.supervisor.send(agentId, msg);
@@ -920,12 +919,27 @@ export class AgentsService {
     }
   }
 
-  /** Resume a stopped, paused, crashed or interrupted agent (`--resume`). */
-  async resume(agentId: string): Promise<void> {
-    this.require(agentId);
+  /**
+   * Budget per card (ADR 0039): an agent over its budget runs again only when the person continues it
+   * (Continue, Resume or a message from the window): that gives it one more budget. oIDE's own senders
+   * are refused, so nothing automated spends past the cap.
+   */
+  private continueOverBudget(a: AgentSummary, opts: { byPerson?: boolean }): void {
+    if (!isOverBudget(a)) return;
+    if (!opts.byPerson) throw new IpcError('This agent is over its budget per card. Continue it first.', 'conflict');
+    this.budget?.noteContinue(a.id);
+    // A message to a paused one goes out once it resumes.
+    if (a.status === 'paused') void this.supervisor.resume(a.id).catch((err: unknown) => this.o.ctx.log.warn('resume after budget failed', a.id, err));
+  }
+
+  /** Resume a stopped, paused, crashed or interrupted agent (`--resume`). `byPerson` as for `send`. */
+  async resume(agentId: string, opts: { byPerson?: boolean } = {}): Promise<void> {
+    const a = this.require(agentId);
+    if (isOverBudget(a)) {
+      if (!opts.byPerson) throw new IpcError('This agent is over its budget per card. Continue it first.', 'conflict');
+      this.budget?.noteContinue(agentId);
+    }
     this.supervisor.setStoppedFor(agentId, undefined);
-    // Continue on an agent over its budget per card: one more budget.
-    this.budget?.noteContinue(agentId);
     try {
       await this.supervisor.resume(agentId);
     } catch (err) {
