@@ -30,15 +30,17 @@ export function ProjectLocalMerge({ project, settings }: { project: Project; set
     <>
       <Row
         title="Merge Verified work into main on this machine"
-        desc="For projects that land work with Merge rather than pull requests. One at a time, oldest first: oIDE merges main into the agent's branch, runs the checks again on that merged tree, and merges into the branch checked out in the project folder only if they pass and the work is still exactly what was verified. Never for work that needs a person, failed or changed, a card in Won't do, or a project folder with local changes. Each merge's notice offers Revert this merge. On this computer only."
+        desc="For projects that land with Merge: oIDE merges Verified work into main, one at a time, after the checks pass again."
+        info="For projects that land work with Merge rather than pull requests. One at a time, oldest first: oIDE merges main into the agent's branch, runs the checks again on that merged tree, and merges into the branch checked out in the project folder only if they pass and the work is still exactly what was verified. Never for work that needs a person, failed or changed, a card in Won't do, or a project folder with local changes. Each merge's notice offers Revert this merge. On this computer only."
       >
         {({ titleId, descId }) => <Toggle aria-labelledby={titleId} aria-describedby={descId} disabled={busy} checked={on} onChange={(v) => void save({ on: v })} />}
       </Row>
       {on && (
-        <>
+        <div className="pl-6">
           <Row
             title="And push main"
-            desc="After each merge, push the project folder's branch to its upstream. Only when main is not behind it and holds no commits that are not pushed yet, so your own commits are never published. Never a force-push."
+            desc="After each merge, push main to its upstream. Never a force-push."
+            info="After each merge, push the project folder's branch to its upstream. Only when main is not behind it and holds no commits that are not pushed yet, so your own commits are never published. Never a force-push."
           >
             {({ titleId, descId }) => <Toggle aria-labelledby={titleId} aria-describedby={descId} disabled={busy} checked={push} onChange={(v) => void save({ push: v })} />}
           </Row>
@@ -48,7 +50,7 @@ export function ProjectLocalMerge({ project, settings }: { project: Project; set
               {forge && <Rd>Open pull requests on their own does not open pull requests for this project while this is on: Verified work lands here.</Rd>}
             </div>
           )}
-        </>
+        </div>
       )}
     </>
   );

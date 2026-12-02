@@ -6,11 +6,20 @@ import { useProjects } from '../../stores/projects';
 import { useSettings } from '../../stores/settings';
 import { AgentsSection } from './AgentsSection';
 import { ProjectsSection } from './OtherSections';
+import { useProjectPanels } from './ProjectPanels';
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  localStorage.clear();
+  useProjectPanels.setState({ expanded: {} });
+});
 
 const projectsSection = () => render(<ProjectsSection projects={useProjects.getState().list} errors={[]} settings={useSettings.getState().settings} />);
-const checksOf = (name: string) => screen.findByRole('list', { name: `Checks for ${name}` });
+/** The project's checks, once its panel (collapsed by default) is opened. */
+const checksOf = (name: string) => {
+  fireEvent.click(screen.getByRole('button', { name, expanded: false }));
+  return screen.findByRole('list', { name: `Checks for ${name}` });
+};
 
 describe('Settings › Projects › Checks', () => {
   it('edits, reorders and saves a project’s checks with ids made from their names', async () => {
@@ -78,12 +87,13 @@ describe('Settings › Projects › Checks', () => {
     await waitFor(() => expect(within(section).queryByRole('region', { name: 'Checks to accept' })).toBeNull());
   });
 
-  it('says checks need a trusted project', async () => {
+  it('says checks need a trusted project, with no disabled controls', async () => {
     await setupMockApp();
     const p = useProjects.getState().list[0]!;
     render(<ProjectsSection projects={[{ ...p, trusted: false }]} errors={[]} settings={useSettings.getState().settings} />);
-    expect(screen.getByText(/Checks need a trusted project/)).toBeTruthy();
+    expect(screen.getByText('Trust this project to set checks and landing.')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Save checks' })).toBeNull();
+    expect(screen.queryByRole('switch')).toBeNull();
   });
 });
 
