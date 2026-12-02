@@ -17,6 +17,7 @@
     "format": "prettier --write .",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:stress": "node tools/test-stress.mjs",
     "e2e": "pnpm --filter @oide/desktop e2e",
     "wiki:lint": "node tools/wiki-lint.mjs",
     "wiki:log": "node tools/wiki-log.mjs",
