@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { AgentSummary, SCRIPTS_TRIGGER, UNREADABLE_PATH, needsPerson, type ChangedPath, type NeedsPerson } from '@oide/protocol';
+import { AgentSummary, UNREADABLE_PATH, needsPerson, type ChangedPath, type NeedsPerson, type PackageJsonChange } from '@oide/protocol';
 import { HumanPathsService, type HumanPathsDeps } from './human-paths.js';
 
 const PROJECT = { path: '/repo', trusted: true };
@@ -24,11 +24,12 @@ function summary(over: Partial<AgentSummary> = {}): AgentSummary {
 function setup(files: ChangedPath[], over: Partial<HumanPathsDeps> = {}) {
   const set = vi.fn<(id: string, info: NeedsPerson | undefined) => void>();
   const track = vi.fn();
-  const changes = vi.fn(async () => ({ files, scripts: [] as string[] }));
+  const changes = vi.fn(async () => ({ files, packageJsons: [] as PackageJsonChange[], context: undefined }));
   const svc = new HumanPathsService({
     project: () => PROJECT,
     globalPatterns: () => [],
     projectPatterns: async () => [],
+    checkCommands: async () => [{ check: 'Test', command: 'pnpm test' }],
     changes,
     set,
     track,
@@ -77,9 +78,44 @@ describe('HumanPathsService', () => {
     expect((await svc.check(summary(), 100))?.sample[0]?.pattern).toBe('.github/workflows/**');
   });
 
-  it('a package.json whose scripts changed needs a person', async () => {
-    const { svc } = setup([{ path: 'package.json' }], { changes: async () => ({ files: [{ path: 'package.json' }], scripts: ['package.json'] }) });
-    expect((await svc.check(summary(), 100))?.sample).toEqual([{ path: 'package.json', pattern: SCRIPTS_TRIGGER, source: 'scripts' }]);
+  describe('package.json (ADR 0035 amendment 2026-12-02)', () => {
+    const pkg = (scripts: Record<string, string>, extra: object = {}) => JSON.stringify({ name: 'x', scripts, ...extra });
+    const BASE = { test: 'vitest run', lint: 'eslint .' };
+    const withPkg = (head: string, over: Partial<HumanPathsDeps> = {}) =>
+      setup([], {
+        changes: async () => ({ files: [{ path: 'package.json' }], packageJsons: [{ path: 'package.json', base: pkg(BASE), head }], context: { manifests: [], turbo: [] } }),
+        ...over,
+      });
+
+    it('adding a script no check uses does not need a person', async () => {
+      const { svc, set } = withPkg(pkg({ ...BASE, 'test:stress': 'node x' }));
+      expect(await svc.check(summary(), 100)).toBeUndefined();
+      expect(set).toHaveBeenCalledWith('a1', undefined);
+    });
+
+    it('changing the script behind a check needs a person, and says which check', async () => {
+      const { svc } = withPkg(pkg({ ...BASE, test: 'true' }));
+      expect((await svc.check(summary(), 100))?.sample).toEqual([
+        { path: 'package.json', pattern: 'package.json "test"', source: 'package-json', why: { kind: 'check-script', name: 'test', check: 'Test' } },
+      ]);
+    });
+
+    it('a lifecycle script or a dependency needs a person', async () => {
+      expect((await withPkg(pkg({ ...BASE, postinstall: 'node x' })).svc.check(summary(), 100))?.sample[0]?.why?.kind).toBe('lifecycle');
+      expect((await withPkg(pkg(BASE, { dependencies: { a: '1' } })).svc.check(summary(), 100))?.sample[0]?.why?.kind).toBe('dependencies');
+    });
+
+    it('with no accepted check list, every script change needs a person', async () => {
+      const { svc } = withPkg(pkg({ ...BASE, 'test:stress': 'node x' }), { checkCommands: async () => undefined });
+      expect((await svc.check(summary(), 100))?.sample[0]?.why).toEqual({ kind: 'unknown-checks', name: 'test:stress' });
+    });
+
+    it('reports scripts and dependencies to telemetry as booleans only', async () => {
+      const { svc, track } = withPkg(pkg({ ...BASE, test: 'true' }, { devDependencies: { secret: '1' } }));
+      await svc.check(summary(), 100);
+      expect(track).toHaveBeenCalledWith('needs_person_flagged', { files: '1', built_in: false, global: false, project: false, scripts: true, dependencies: false, unreadable: false });
+      expect(JSON.stringify(track.mock.calls)).not.toMatch(/secret|test/);
+    });
   });
 
   it('clears the field when nothing matches', async () => {
@@ -121,7 +157,7 @@ describe('HumanPathsService', () => {
   it('reports kinds and a count bucket to telemetry, never a path or a pattern', async () => {
     const { svc, track } = setup([{ path: '.oide/checks.json' }], { projectPatterns: async () => ['src/secret-billing/**'] });
     await svc.check(summary(), 100);
-    expect(track).toHaveBeenCalledWith('needs_person_flagged', { files: '1', built_in: true, global: false, project: false, scripts: false, unreadable: false });
+    expect(track).toHaveBeenCalledWith('needs_person_flagged', { files: '1', built_in: true, global: false, project: false, scripts: false, dependencies: false, unreadable: false });
     expect(JSON.stringify(track.mock.calls)).not.toMatch(/oide|secret/);
   });
 });

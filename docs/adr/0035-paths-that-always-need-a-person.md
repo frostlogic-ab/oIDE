@@ -58,3 +58,75 @@ check), and whatever the project names (auth, billing, migrations, a public API)
   each file matched without parsing text.
 - Blocking agents from editing these paths stays the permission system's job (SEC-12); this only
   decides who has to read the result. No risk scoring.
+
+## Amendment (2026-12-02): package.json only when it can run code or weaken checks
+
+### Context
+The scripts trigger above sent every `scripts` change to a person. Two cards in one session ("Flaky
+tests under load" adding `test:stress`, "ADR numbers" adding `adr:new`) ended "Needs a person" only
+because they added a script no check runs. Meanwhile a dependency change, which runs package code at
+install time, passed. The rule was both too wide and too narrow. Whatever replaces it must keep the
+original hole closed: the gate runs the project's checks, which usually call scripts defined in the
+very `package.json` the branch can edit.
+
+### Decision
+A `package.json` change (any folder; added, deleted or edited) needs a person when it:
+
+- **Changes a dependency field**: `dependencies`, `devDependencies`, `optionalDependencies`,
+  `peerDependencies`, `peerDependenciesMeta`, `bundleDependencies`/`bundledDependencies`,
+  `dependenciesMeta` (installing runs package code).
+- **Changes a package-manager field**: `pnpm`, `overrides`, `resolutions`, `packageManager`,
+  `workspaces`, `bin` (a workspace package's `bin` lands on the PATH the scripts run with), `wireit`.
+- **Changes a lifecycle script**, one npm or pnpm runs on its own: any name starting `pre` or `post`,
+  and `install`, `prepare`, `dependencies`, `publish`, `uninstall`, `version`, `shrinkwrap`,
+  `pnpm:devPreinstall`.
+- **Changes a script a check reaches.** The commands of the **accepted** `.oide/checks.json` (and
+  each check's `rerunFiles.command`), and the project's `setup` line (it runs unattended in every new
+  worktree once the branch lands; Review names it "Setup"), read from the main checkout as the checks
+  themselves are, are
+  split into words; a script is *named* when its name is one of those words (`pnpm test`, `npm t`,
+  `yarn lint`, `turbo run typecheck`, `concurrently npm:lint`; `*` in a word matches as a wildcard).
+  It is *reached* when a named or reached script's body names it in turn, in any `package.json` of
+  the repo, before or after the change. When a reached command runs `turbo`, every task name in the
+  repo's `turbo.json`/`turbo.jsonc` counts as named (`dependsOn: ["^build"]` makes `build` part of
+  the typecheck). Over-matching is the intent: a word that only looks like a script name still counts.
+- **Cannot be followed.** It is not JSON, `scripts` is not an object, the file is a link or over
+  1 MB, or the reach cannot be worked out: the project has no accepted check list (untrusted, not
+  accepted, unreadable `checks.json`), a reached command builds names at run time (`$`, a backtick,
+  `%VAR%`, a `/regex/` script pattern) or runs another task runner (`nx`, `moon`, `rush`, `lage`,
+  `ultra`, `wireit`), or the repo holds more `package.json`/`turbo.json` files than oIDE reads
+  (2,000 files, 32 MB), holds an unchanged one that is not JSON, or passes a word or script limit
+  (20,000 each; never cut short). Then every changed script counts, as before this amendment.
+
+Anything else in `package.json` (a new script no check reaches, `description`, `version`, `exports`,
+`type`, `engines`, ...) passes through the gate as normal.
+
+**Built-in paths grow** by the files that change what a check runs without touching `package.json`:
+lockfiles (`pnpm-lock.yaml`, `package-lock.json`, `npm-shrinkwrap.json`, `yarn.lock`, `bun.lock`,
+`bun.lockb`), package-manager configuration and loaders (`.npmrc`, `.yarnrc`, `.yarnrc.yml`,
+`.yarn/`, `.pnp.cjs`, `.pnp.loader.mjs`, `.pnpmfile.cjs`, `.pnpmfile.mjs`, `bunfig.toml`, `.bunfig.toml`,
+`pnpm-workspace.yaml`), the other manifest
+formats pnpm reads (`package.yaml`, `package.json5`), `turbo.json`/`turbo.jsonc`, and committed
+`node_modules/`. All match at any depth.
+
+**Review says which rule applied**, per file: "changes the test:check script used by the Test
+check", "changes devDependencies (installing runs package code)", "changes the postinstall script,
+which npm or pnpm runs on its own". The match carries a structured `why` (`kind`, the field or
+script name, the check name) next to `source: 'package-json'`; `source: 'scripts'` stays readable
+for summaries recorded before this change. Telemetry `needs_person_flagged` gains `dependencies`
+(a dependency or package-manager field matched); `scripts` covers the script kinds. Never a name.
+
+### Consequences
+- Adding a script no check reaches no longer stops Autopilot; changing the script behind a check,
+  a lifecycle script, a dependency or a lockfile still does, and now a dependency change does too.
+- The reach is computed when the work is submitted, against the check list accepted at that moment.
+  A person who later accepts a list that reaches more scripts has already read that list.
+- The reach reads every `package.json` and `turbo.json` of the repo: unchanged ones from the
+  worktree (the diff proves they equal the base), changed ones on both sides.
+- Word splitting rather than a shell parser: it cannot miss a name written plainly, only over-match.
+  Scripts a command runs *without* naming them are known by list (`IMPLICIT_SCRIPTS`): `t`, `tst`,
+  `it`, `install-test`, `cit`, `sit`, `clean-install-test`, `install-ci-test` give `test`; `restart`
+  gives `restart`, `stop` and `start`. Install-time and `pre*`/`post*` scripts are lifecycle scripts,
+  caught whatever runs them. A package-manager command that runs a script implicitly and is not on
+  this list is a gap: add it to the list (and its test) rather than relying on the splitter.
+  Script names are compared without case.

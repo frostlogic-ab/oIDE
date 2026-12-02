@@ -28,26 +28,36 @@ describe('humanPathChanges', () => {
     commitAll(repo, 'move');
     write(repo, 'a.ts', 'a2\n');
     write(repo, 'new/u.ts', 'u\n');
-    const { files, scripts } = await humanPathChanges(repo, 'main');
+    const { files, packageJsons, context } = await humanPathChanges(repo, 'main');
     expect(files).toEqual(expect.arrayContaining([{ path: 'checks.json', oldPath: '.oide/checks.json' }, { path: 'a.ts' }, { path: 'new/u.ts' }]));
-    expect(scripts).toEqual([]);
+    expect(packageJsons).toEqual([]);
+    expect(context).toBeUndefined();
   });
 
-  it('flags a package.json whose scripts changed, not one whose dependencies changed', async () => {
-    const repo = agentRepo({ 'package.json': pkg({ name: 'x', scripts: { test: 'vitest run' }, dependencies: { a: '1' } }), 'web/package.json': pkg({ name: 'w', scripts: { build: 'vite' } }) });
-    write(repo, 'package.json', pkg({ name: 'x', scripts: { test: 'vitest run' }, dependencies: { a: '2' } }));
-    write(repo, 'web/package.json', pkg({ name: 'w', scripts: { build: 'true' } }));
-    const { scripts } = await humanPathChanges(repo, 'main');
-    expect(scripts).toEqual(['web/package.json']);
+  it('reads each changed package.json on both sides, and the rest of the repo for the reach', async () => {
+    const repo = agentRepo({
+      'package.json': pkg({ name: 'x', scripts: { test: 'vitest run' } }),
+      'web/package.json': pkg({ name: 'w', scripts: { build: 'vite' } }),
+      'turbo.json': pkg({ tasks: { typecheck: { dependsOn: ['^build'] } } }),
+      'node_modules/dep/package.json': pkg({ name: 'dep' }),
+    });
+    write(repo, 'package.json', pkg({ name: 'x', scripts: { test: 'vitest run', extra: 'x' } }));
+    const { packageJsons, context } = await humanPathChanges(repo, 'main');
+    expect(packageJsons).toEqual([{ path: 'package.json', base: pkg({ name: 'x', scripts: { test: 'vitest run' } }), head: pkg({ name: 'x', scripts: { test: 'vitest run', extra: 'x' } }) }]);
+    // The unchanged package.json and turbo.json, never one inside node_modules, never the changed one again.
+    expect(context).toEqual({ manifests: [pkg({ name: 'w', scripts: { build: 'vite' } })], turbo: [pkg({ tasks: { typecheck: { dependsOn: ['^build'] } } })] });
   });
 
-  it('flags a new package.json with scripts, a deleted one, and one that is not JSON', async () => {
+  it('a new package.json, a deleted one and one that is not JSON', async () => {
     const repo = agentRepo({ 'old/package.json': pkg({ scripts: { test: 'x' } }), 'bad/package.json': pkg({ scripts: {} }) });
     write(repo, 'new/package.json', pkg({ scripts: { test: 'x' } }));
-    write(repo, 'plain/package.json', pkg({ name: 'no scripts' }));
     rmSync(join(repo, 'old/package.json'));
     write(repo, 'bad/package.json', '{ nope');
-    const { scripts } = await humanPathChanges(repo, 'main');
-    expect(scripts.sort()).toEqual(['bad/package.json', 'new/package.json', 'old/package.json']);
+    const { packageJsons, context } = await humanPathChanges(repo, 'main');
+    const by = Object.fromEntries(packageJsons.map((p) => [p.path, p]));
+    expect(by['new/package.json']).toMatchObject({ base: undefined, head: pkg({ scripts: { test: 'x' } }) });
+    expect(by['old/package.json']).toMatchObject({ base: pkg({ scripts: { test: 'x' } }), head: undefined });
+    expect(by['bad/package.json']).toMatchObject({ head: '{ nope' });
+    expect(context).toEqual({ manifests: [], turbo: [] });
   });
 });

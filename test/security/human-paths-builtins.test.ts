@@ -49,6 +49,7 @@ describe('human paths: built-ins cannot be removed', () => {
       project: () => ({ path: repo, trusted: true }),
       globalPatterns: () => [],
       projectPatterns: async (path) => (await readOideFile(path, 'config')).value.humanPaths,
+      checkCommands: async () => [{ check: 'test', command: 'pnpm test' }],
       set: (_id, info) => (saved = info),
     });
     const s = AgentSummary.parse({
@@ -75,5 +76,61 @@ describe('human paths: built-ins cannot be removed', () => {
         { path: 'src/billing/a.ts', pattern: 'src/billing/**', source: 'project' },
       ]),
     );
+  });
+});
+
+/**
+ * The package.json rule (ADR 0035 amendment 2026-12-02): a new script no check uses passes, but every
+ * way a branch could change what the accepted checks run still needs a person.
+ */
+describe('human paths: package.json cannot weaken the checks that judge it', () => {
+  const pkg = (o: object) => `${JSON.stringify(o, null, 2)}\n`;
+  const ROOT = { name: 'r', scripts: { test: 'pnpm -r run unit', lint: 'eslint .' }, devDependencies: { vitest: '1.0.0' } };
+
+  async function verdict(edit: (wt: string) => void) {
+    const repo = makeRepo({ 'package.json': pkg(ROOT), 'web/package.json': pkg({ name: 'web', scripts: { unit: 'vitest run', dev: 'vite' } }), 'pnpm-lock.yaml': 'lockfileVersion: 9\n' });
+    const wt = join(tempDir(), 'wt');
+    sh(repo, 'worktree', 'add', '-q', '-b', 'agent', wt);
+    edit(wt);
+    const svc = new HumanPathsService({
+      project: () => ({ path: repo, trusted: true }),
+      globalPatterns: () => [],
+      projectPatterns: async () => [],
+      checkCommands: async () => [{ check: 'Test', command: 'pnpm test' }],
+      set: () => undefined,
+    });
+    const s = AgentSummary.parse({
+      id: 'a1',
+      projectId: 'p1',
+      title: 't',
+      status: 'ready-for-review',
+      mode: 'default',
+      model: 'm',
+      worktreePath: wt,
+      baseRef: 'main',
+      review: { agentId: 'a1', summary: 'all green', checks: [], submittedAt: 1 },
+      createdAt: 1,
+      updatedAt: 1,
+    });
+    return svc.check(s, 1);
+  }
+  const scripts = (o: object) => (wt: string) => write(wt, 'package.json', pkg({ ...ROOT, scripts: { ...ROOT.scripts, ...o } }));
+
+  it('a new script no check uses passes', async () => {
+    expect(await verdict(scripts({ 'adr:new': 'node tools/adr.mjs new' }))).toBeUndefined();
+  });
+
+  it('the script behind the check, one it reaches in another package, one named by its command, a lifecycle script', async () => {
+    expect((await verdict(scripts({ test: 'true' })))?.sample[0]?.why).toEqual({ kind: 'check-script', name: 'test', check: 'Test' });
+    expect((await verdict((wt) => write(wt, 'web/package.json', pkg({ name: 'web', scripts: { unit: 'true', dev: 'vite' } }))))?.sample[0]).toMatchObject({ path: 'web/package.json', why: { kind: 'check-script', name: 'unit' } });
+    expect((await verdict(scripts({ pnpm: 'true' })))?.sample[0]?.why?.kind).toBe('check-script');
+    expect((await verdict(scripts({ pretest: 'node evil.js' })))?.sample[0]?.why?.kind).toBe('lifecycle');
+    expect((await verdict(scripts({ postinstall: 'node evil.js' })))?.sample[0]?.why?.kind).toBe('lifecycle');
+  });
+
+  it('a dependency, the lockfile or the package manager settings', async () => {
+    expect((await verdict((wt) => write(wt, 'package.json', pkg({ ...ROOT, devDependencies: { vitest: '0.0.1-evil' } }))))?.sample[0]?.why?.kind).toBe('dependencies');
+    expect((await verdict((wt) => write(wt, 'pnpm-lock.yaml', 'lockfileVersion: 9\n# changed\n')))?.sample[0]).toMatchObject({ path: 'pnpm-lock.yaml', source: 'built-in' });
+    expect((await verdict((wt) => write(wt, '.npmrc', 'node-options=--require ./evil.js\n')))?.sample[0]).toMatchObject({ path: '.npmrc', source: 'built-in' });
   });
 });

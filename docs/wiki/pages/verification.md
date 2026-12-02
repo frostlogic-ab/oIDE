@@ -104,6 +104,13 @@ oIDE gates its own agents. The repository declares four checks in `.oide/checks.
   the file changes on `main`.
 - `.oide/**` is a built-in [path that always needs a person](human-paths.md), so a change to these
   files (including the one that added them) ends `needs-person` instead of landing by itself.
+- **`package.json` and the checks.** The checks call root scripts (`pnpm test:check`, `pnpm typecheck`,
+  ...), so a branch could weaken them through `package.json`. The [package.json rule](human-paths.md#the-packagejson-rule)
+  ends `needs-person` when a change touches a script these commands reach (through other scripts,
+  `pnpm -r`, and turbo's `dependsOn`: Typecheck reaches every package's `build`), a lifecycle script,
+  a dependency or package-manager field, or a lockfile; Review names the rule ("changes the
+  test:check script used by the Test check"). A new script no check reaches (`test:stress`,
+  `adr:new`) goes through the gate as normal.
 - Under load the suite still has timing-sensitive integration tests that pass alone but time out with
   other agents running. Until they are fixed (board card "Flaky tests under load"), the gate may send
   work back for a flake.

@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
   BUILTIN_HUMAN_PATHS,
-  SCRIPTS_TRIGGER,
   UNREADABLE_PATH,
   humanPathPatternProblem,
   humanPathRules,
@@ -10,7 +9,6 @@ import {
   needsPerson,
   needsPersonFrom,
   normalizeRepoPath,
-  scriptsChanged,
 } from './human-paths.js';
 import { ProjectConfig, Settings } from './settings.js';
 import { AgentSummary } from './agent.js';
@@ -124,29 +122,26 @@ describe('renames', () => {
     expect(matchChangedPaths([{ path: 'b.ts', oldPath: 'a.ts' }], builtIns)).toEqual([]);
   });
 
-  it('adds the scripts trigger once per package.json', () => {
-    const m = matchChangedPaths([{ path: 'package.json' }, { path: 'src/a.ts' }], withProject('src/**'), ['package.json']);
+  it('adds each package.json the package.json rule caught once, after the path patterns', () => {
+    const why = { kind: 'check-script' as const, name: 'test', check: 'Test' };
+    const m = matchChangedPaths([{ path: 'package.json' }, { path: 'src/a.ts' }, { path: 'web/package.json' }], withProject('src/**', 'web/**'), [
+      { path: 'package.json', why },
+      { path: 'web/package.json', why },
+    ]);
     expect(m).toEqual([
       { path: 'src/a.ts', pattern: 'src/**', source: 'project' },
-      { path: 'package.json', pattern: SCRIPTS_TRIGGER, source: 'scripts' },
+      { path: 'web/package.json', pattern: 'web/**', source: 'project' },
+      { path: 'package.json', pattern: 'package.json "test"', source: 'package-json', why },
     ]);
   });
 });
 
-describe('scriptsChanged', () => {
-  const pkg = (o: object) => JSON.stringify(o, null, 2);
-  it('is true for a change to scripts only', () => {
-    expect(scriptsChanged(pkg({ scripts: { test: 'vitest' } }), pkg({ scripts: { test: 'true' } }))).toBe(true);
-    expect(scriptsChanged(pkg({ name: 'a' }), pkg({ name: 'a', scripts: { test: 'x' } }))).toBe(true);
-    expect(scriptsChanged(undefined, pkg({ scripts: { test: 'x' } }))).toBe(true);
-    expect(scriptsChanged(pkg({ scripts: { test: 'x' } }), undefined)).toBe(true);
-  });
-  it('is false for a change to dependencies only, or key order', () => {
-    expect(scriptsChanged(pkg({ scripts: { a: '1', b: '2' }, dependencies: { x: '1' } }), pkg({ scripts: { b: '2', a: '1' }, dependencies: { x: '2' } }))).toBe(false);
-    expect(scriptsChanged(undefined, pkg({ name: 'new' }))).toBe(false);
-  });
-  it('fails closed on text that is not JSON', () => {
-    expect(scriptsChanged(pkg({ scripts: {} }), '{ not json')).toBe(true);
+describe('built-in paths for what a check runs besides package.json', () => {
+  it('match lockfiles, package-manager settings and turbo at any depth', () => {
+    for (const p of ['pnpm-lock.yaml', 'web/package-lock.json', 'yarn.lock', 'bun.lockb', '.npmrc', 'apps/x/.npmrc', '.yarnrc.yml', '.yarn/releases/yarn.cjs', '.pnp.cjs', '.pnpmfile.cjs', 'pnpm-workspace.yaml', 'packages/a/package.yaml', 'turbo.json', 'node_modules/.bin/vitest']) {
+      expect(hit(p), p).toBeDefined();
+    }
+    for (const p of ['package.json', 'src/lock.ts', 'docs/npmrc.md']) expect(hit(p), p).toBeUndefined();
   });
 });
 
