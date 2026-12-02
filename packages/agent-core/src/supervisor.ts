@@ -1246,7 +1246,7 @@ export class Supervisor {
     if (!rec) return;
     const cur = rec.reducer.summary.baseConflict;
     if (!info && !cur) return;
-    if (info && cur && cur.targetSha === info.targetSha && cur.target === info.target && cur.files.join(' ') === info.files.join(' ')) return;
+    if (info && cur && cur.targetSha === info.targetSha && cur.target === info.target && JSON.stringify(cur.files) === JSON.stringify(info.files)) return;
     if (info) rec.reducer.summary.baseConflict = info;
     else delete rec.reducer.summary.baseConflict;
     this.publishSummary(rec);
