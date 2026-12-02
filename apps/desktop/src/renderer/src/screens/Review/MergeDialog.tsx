@@ -1,4 +1,4 @@
-import type { AgentSummary, MergePrediction } from '@oide/protocol';
+import { needsPersonPathsText, type AgentSummary, type MergePrediction, type NeedsPerson } from '@oide/protocol';
 import { Badge, Button, Dialog, Icon } from '@oide/ui';
 import { formatDuration, plural } from '../../lib/format';
 import { fileList, freshnessText } from '../../stores/mergePrediction';
@@ -23,6 +23,8 @@ export interface MergeDialogProps {
   /** The agent is already resolving conflicts oIDE sent it. */
   resolving: boolean;
   sensitiveFiles: Array<{ path: string; reason: string }>;
+  /** The work touches paths that always need a person (ADR 0035), whatever the gate said. */
+  needsPerson?: NeedsPerson;
   onClose(): void;
   onMerge(): void;
   onAsk(from: 'prediction' | 'merge'): void;
@@ -35,7 +37,7 @@ export interface MergeDialogProps {
  * the real merge stops on conflicts (prediction missed them or could not run), the result offers
  * the same action. Merging never happens on its own: the user clicks Merge again.
  */
-export function MergeDialog({ state, agentTitle, branch, target, prediction, predicting, resolving, sensitiveFiles, onClose, onMerge, onAsk, onHandOff }: MergeDialogProps) {
+export function MergeDialog({ state, agentTitle, branch, target, prediction, predicting, resolving, sensitiveFiles, needsPerson, onClose, onMerge, onAsk, onHandOff }: MergeDialogProps) {
   const step = state?.step;
   const busy = step === 'busy' || step === 'asking';
   const isResult = step === 'conflicts' || (step === 'asking' && state?.from === 'merge');
@@ -108,6 +110,7 @@ export function MergeDialog({ state, agentTitle, branch, target, prediction, pre
       }
     >
       <div className="flex flex-col gap-2.5 wrap-anywhere">
+        {!isResult && needsPerson && needsPerson.count > 0 && <NeedsPersonNote info={needsPerson} />}
         {!isResult && sensitiveFiles.length > 0 && <SensitiveWarning files={sensitiveFiles} />}
         {!isResult && prediction?.mainDirty && prediction.mainDirty.length > 0 && (
           <div role="note" aria-label="Uncommitted changes in the main checkout" className="flex gap-2 items-start p-2.5 rounded-md border border-warn-line bg-warn-bg text-[12.5px] leading-normal text-ink-2">
@@ -207,6 +210,21 @@ export function SensitiveWarning({ files, onJump }: { files: Array<{ path: strin
           </li>
         ))}
       </ul>
+    </div>
+  );
+}
+
+/**
+ * In the merge confirmation: the work touches paths that always need a person (ADR 0035). Shown with
+ * every gate outcome (Gate failed included), so a merge by hand never lands them unseen.
+ */
+function NeedsPersonNote({ info }: { info: NeedsPerson }) {
+  return (
+    <div role="note" aria-label="Paths that always need a person" data-testid="merge-needs-person" className="flex gap-2 items-start p-2.5 rounded-md border border-warn-line bg-warn-bg text-[12.5px] leading-normal text-ink-2">
+      <Icon name="eye" size={16} className="text-warn mt-px shrink-0" />
+      <span>
+        Needs a person: {info.count === 1 ? 'this work touches a path' : `this work touches ${info.count} paths`} that always need one: <span className="font-mono text-[12px] text-ink">{needsPersonPathsText(info)}</span>. Read {info.count === 1 ? 'it' : 'them'} before you merge.
+      </span>
     </div>
   );
 }
