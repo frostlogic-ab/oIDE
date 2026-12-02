@@ -194,5 +194,12 @@
     "author": "agent:agt-5a7beba4-9c91-494f-a3c0-b7e2f2650464",
     "note": "More space between sections and between the elements inside them",
     "entry": "Full.dc.html"
+  },
+  {
+    "version": 29,
+    "ts": 1796201028062,
+    "author": "agent:agt-6f2bace1-b3e6-4e40-8def-62f20c0e923a",
+    "note": "Codex support and the Autopilot software factory: new Autopilot section, copy updates throughout",
+    "entry": "Full.dc.html"
   }
 ]
