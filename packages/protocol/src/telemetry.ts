@@ -960,6 +960,8 @@ export const TELEMETRY_EVENTS = {
       review_kept: z.boolean().optional(),
       /** Verified, and the only change since it was last Verified is main merged in (its card got one line, no notice). */
       merge_only: z.boolean().optional(),
+      /** `checks_missing` only: why the declared checks did not run (a changed list not accepted, an unreadable file...). */
+      missing: z.enum(['not_accepted', 'unreadable', 'off', 'not_run']).optional(),
     }),
   }),
   review_agent_run: def({

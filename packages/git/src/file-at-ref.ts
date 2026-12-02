@@ -26,11 +26,13 @@ export async function readFileAtRef(repo: Repo, ref: string, path: string, max =
 /**
  * A file as committed on the project's default branch (`defaultBranch`): the local branch first (what
  * this machine merged into), then `origin/<branch>` (a pull request merged on the host and not pulled
- * yet). The ref it came from, or undefined when neither has it.
+ * yet). The ref it came from, or undefined when neither has it. Throws when git fails (cannot run, times
+ * out, the repository is broken): a caller that reads a declared list must not take that for "no file"
+ * (ADR 0036 › checks-missing).
  */
 export async function readFileOnDefaultBranch(repo: Repo, path: string): Promise<{ text: string; ref: string } | undefined> {
   const git = toGit(repo);
-  const name = await defaultBranch(git).catch(() => undefined);
+  const name = await defaultBranch(git);
   if (!name || !isSafeRef(name)) return undefined;
   // Exact refs only: a bare `main` resolves to a tag `main` first (an agent can create one from its
   // worktree), and even `refs/heads/main`, when missing, falls back to `refs/tags/refs/heads/main` and
@@ -39,10 +41,10 @@ export async function readFileOnDefaultBranch(repo: Repo, path: string): Promise
     [`refs/heads/${name}`, name],
     [`refs/remotes/origin/${name}`, `origin/${name}`],
   ] as const) {
-    const r = await git.run(['show-ref', '--verify', '--hash', '--', full], { env: { GIT_OPTIONAL_LOCKS: '0' }, okExitCodes: [0, 1, 128] }).catch(() => undefined);
-    const sha = r?.exitCode === 0 ? r.stdout.trim() : '';
+    const r = await git.run(['show-ref', '--verify', '--hash', '--', full], { env: { GIT_OPTIONAL_LOCKS: '0' }, okExitCodes: [0, 1, 128] });
+    const sha = r.exitCode === 0 ? r.stdout.trim() : '';
     if (!/^[0-9a-f]{40,64}$/.test(sha)) continue;
-    const text = await readFileAtRef(git, sha, path).catch(() => undefined);
+    const text = await readFileAtRef(git, sha, path);
     if (text !== undefined) return { text, ref: label };
   }
   return undefined;

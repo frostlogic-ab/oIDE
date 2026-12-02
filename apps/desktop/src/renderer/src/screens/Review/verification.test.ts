@@ -26,8 +26,9 @@ describe('verificationBadge: checks-missing (ADR 0036)', () => {
   it('says the checks did not run and what gets them to run, never Verified', () => {
     expect(verificationBadge({ ...base, missing: 'not-run' })).toEqual({ label: 'Checks did not run: merge main', tone: 'warn' });
     expect(verificationBadge({ ...base })).toEqual({ label: 'Checks did not run: merge main', tone: 'warn' });
-    expect(verificationBadge({ ...base, missing: 'not-accepted' }).label).toBe('Checks did not run: accept them');
+    expect(verificationBadge({ ...base, missing: 'not-accepted' }).label).toBe('Checks list changed: accept it');
+    expect(verificationBadge({ ...base, missing: 'unreadable' }).label).toBe('Checks file unreadable');
     expect(verificationBadge({ ...base, missing: 'off' }).label).toBe('Checks did not run: turned off');
-    for (const m of ['not-run', 'not-accepted', 'off'] as const) expect(checksMissingLabel(m)).not.toMatch(/Verified/);
+    for (const m of ['not-run', 'not-accepted', 'unreadable', 'off'] as const) expect(checksMissingLabel(m)).not.toMatch(/Verified/);
   });
 });

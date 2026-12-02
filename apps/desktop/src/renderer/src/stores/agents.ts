@@ -237,11 +237,21 @@ export function lineOf(a: Pick<AgentSummary, 'status' | 'verification'>): string
 }
 
 /**
- * Counts each line alarm once: true for an agent that is not held for one, and for the first agent of
- * each alarm `seen` has not met yet.
+ * The project whose changed checks list holds this agent's work (`checks-missing`, not accepted on this
+ * computer): its agents count once under Needs you, like a line alarm. Accepting the list in Review runs
+ * every held gate again.
  */
-export function firstOfLine(a: Pick<AgentSummary, 'status' | 'verification'>, seen: Set<string>): boolean {
-  const id = lineOf(a);
+export function heldForChecksList(a: Pick<AgentSummary, 'status' | 'verification' | 'projectId'>): string | undefined {
+  return isGateFailed(a) && a.verification?.state === 'checks-missing' && a.verification.missing === 'not-accepted' ? a.projectId : undefined;
+}
+
+/**
+ * Counts each line alarm, and each project's changed checks list, once: true for an agent that is not
+ * held for one, and for the first agent of each `seen` has not met yet.
+ */
+export function firstOfLine(a: Pick<AgentSummary, 'status' | 'verification' | 'projectId'>, seen: Set<string>): boolean {
+  const held = heldForChecksList(a);
+  const id = lineOf(a) ?? (held ? `checks-list:${held}` : undefined);
   if (!id) return true;
   if (seen.has(id)) return false;
   seen.add(id);
