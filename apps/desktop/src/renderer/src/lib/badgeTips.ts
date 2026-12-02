@@ -204,6 +204,12 @@ export const BLOCKED_TIP: TipText = {
   body: 'This card waits until every card in Blocked by reaches a done column.',
 };
 
+/**
+ * The quiet No criteria chip on a queued card whose description has no acceptance criteria (kanban-boards.md ›
+ * Acceptance criteria): the gate's reviewer judges the work against them.
+ */
+export const NO_CRITERIA_TIP = ['No criteria: the reviewer can only guess.', 'Open the card and add acceptance criteria: a list of what done means, each one testable.'] as const;
+
 /** The Blocked chip: each card it still waits for, by title and column, then the fixed sentence. */
 export function blockedTip(waitingFor: ReadonlyArray<{ title: string; column?: string }>): string[] {
   const list = waitingFor.map((c) => (c.column ? `${c.title} (${c.column})` : c.title)).join(', ');

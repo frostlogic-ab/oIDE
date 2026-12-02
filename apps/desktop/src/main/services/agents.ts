@@ -872,6 +872,10 @@ export class AgentsService {
     ) {
       throw new IpcError('A scheduled agent works in its own worktree of a trusted project, never in Bypass.', 'invalid_input');
     }
+    // A board's planning agent (`boardPlan`) is started only by main's artifacts.planBoard, as the board's artifact agent.
+    if (input.boardPlan !== undefined && (!opts.artifactAgent || input.workIn !== 'artifact-folder' || !input.artifactId || providerOf(input) !== 'claude')) {
+      throw new IpcError('Only Plan with an agent (a board) starts a planning agent, on Claude Code.', 'forbidden');
+    }
     const isArtifact = input.workIn === 'artifact-folder' || input.artifactId !== undefined;
     if (isArtifact && !opts.artifactAgent) throw new IpcError('Artifact agents start from the artifact (Artifacts › open view).', 'forbidden');
     if (opts.artifactAgent && (input.workIn !== 'artifact-folder' || !input.artifactId || (input.attempts ?? 1) > 1)) throw new IpcError('An artifact agent needs its artifact and its own folder.', 'invalid_input');

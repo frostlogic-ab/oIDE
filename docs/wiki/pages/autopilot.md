@@ -195,7 +195,7 @@ in order, each with its state and the one action that fixes it:
 | --- | --- | --- |
 | Project | open and trusted | Trust this project… (Settings › Projects, on the project) |
 | Board | `resolveRoles`: a queue and at least one done column | Set roles… (Columns and properties › Columns) |
-| Cards | every card in the queue has `acceptanceCriteria(body)` (count of those without) | Open the first one (the card, beside the panel) |
+| Cards | every card in the queue has `acceptanceCriteria(body)` (count of those without; second line "No criteria: the reviewer can only guess. Plan with an agent writes cards with them.") | Open the first one (the card, beside the panel) |
 | Checks | `checks.forProject`: declared and accepted on this computer | Declare checks… (Settings › Projects › checks) / Accept (`checks.accept`, main confirms natively) |
 | Gate | `agents.verification.checks`; a second line names the reviewer (`reviewingCli`, mirrors main's `wantedReviewerCli` for Spawn's default CLI) or "Reviewer off" | Open Verify work before review (Settings › Agents) |
 | Human paths | always: built-ins, global and project counts (`settings.humanPaths`) | Edit… (Settings › Permissions, the board's project picked) |
@@ -208,6 +208,13 @@ merge by hand", counted as ready, never an error), `missing`, `waiting` (after a
 untrusted project's checks, cards without a queue) and `loading`. `readyCount` gives the header's
 **"Ready: 7 of 9"** link (`AutopilotBar`, boards of a project, Autopilot on or off). A new trusted
 project with a default board misses only its checks (and queued cards without criteria).
+
+The board shows the same gap where it is: a queued card without criteria carries a quiet **No criteria**
+chip ([kanban-boards › Acceptance criteria](kanban-boards.md#acceptance-criteria)). The line's input can
+also come from **Plan with an agent…** ([kanban-boards › Plan with an agent](kanban-boards.md#plan-with-an-agent)):
+a planning agent turns a goal into cards in Proposed, each with Why, What to build, testable acceptance
+criteria, Priority, Effort and Blocked by, so Autopilot's order and the reviewer's judgement have what
+they need. It never puts a card in the queue: Autopilot starts only what a person moved there.
 
 Opened from: the header link; the switch, when it is switched on while a station is missing (after main's
 first-time dialog, whatever the answer; that dialog's text points at "Ready"); Columns and properties

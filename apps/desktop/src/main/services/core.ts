@@ -4,7 +4,7 @@ import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { AGY_DEFAULT_MODEL, CODEX_DEFAULT_MODEL, type AgentDriver, type detectAntigravity, type detectCodex } from '@oide/agent-core';
 import { Git, WorktreeManager, commit as gitCommit, isInside, onlyBaseMergedIn, resolveTool, samePath, setRepoTrustResolver, status as gitStatus, worktreeFingerprint, type GhCli } from '@oide/git';
 import { OideMcpServer, type ArtifactsBackend as McpArtifactsBackend } from '@oide/mcp-server';
-import { BOARD_OIDE_AUTHOR, BOARD_OIDE_AUTHOR_NAME, boardOpsArea, countBucket, DEFAULT_ACCOUNT, parseBoard, PERMISSION_MODE_LABELS, providerOf, resolveModel, serializeBoard, type AgentArtifactFileInput, type ArtifactMeta, type BoardOp, type AgentProvider, type ModelStrategy, type PermissionMode } from '@oide/protocol';
+import { BOARD_OIDE_AUTHOR, BOARD_OIDE_AUTHOR_NAME, BoardPlanError, boardOpsArea, checkPlanningOps, type BoardPlanRefusal, countBucket, DEFAULT_ACCOUNT, parseBoard, PERMISSION_MODE_LABELS, providerOf, resolveModel, serializeBoard, type AgentArtifactFileInput, type ArtifactMeta, type BoardOp, type AgentProvider, type ModelStrategy, type PermissionMode } from '@oide/protocol';
 import { ArtifactStore, SqliteSecretStore, openStore, readOideFile, type Store } from '@oide/store';
 import type { MainContext } from '../context.js';
 import { CleanupQueue, CleanupScheduler, folderName } from '../reliability/cleanup-queue.js';
@@ -170,6 +170,13 @@ export interface McpArtifactsExtras {
   agentTitle?: (agentId: string) => string | undefined;
   /** An agent changed a board (telemetry: the operations' kinds only). */
   onBoardChange?: (ops: BoardOp[]) => void;
+  /**
+   * A board's planning agent (`AgentSpec.boardPlan`, kanban-boards.md › Plan with an agent): its
+   * board_update may only add cards to the plan column and change the cards it added there.
+   */
+  boardPlanOf?: (agentId: string) => boolean;
+  /** A planning agent's batch was refused (telemetry: which rule only). */
+  onBoardPlanRefused?: (reason: BoardPlanRefusal) => void;
 }
 
 export function mcpArtifacts(store: ArtifactStore, trusted: (projectId: string) => boolean, extras: McpArtifactsExtras = {}): McpArtifactsBackend {
@@ -283,9 +290,35 @@ export function mcpArtifacts(store: ArtifactStore, trusted: (projectId: string) 
       if (ops.some((o) => o.op === 'set_roles')) throw new Error('Only the user sets column roles (Board settings > Columns). Leave set_roles out.');
       // Sources decide which strangers' text becomes cards (GitHub issues): only the user sets them.
       if (ops.some((o) => o.op === 'set_sources')) throw new Error('Only the user sets the sources of a board (Board settings > Sources). Leave set_sources out.');
+      const author = `agent:${ctx.agentId}`;
+      const opCtx = { author, ...(name ? { authorName: name } : {}) };
+      // A planning agent: checked against the board as it is under the lock, every add_card pinned to
+      // the plan column. Nothing it sends moves a card, touches another's card or reaches the queue.
+      if (extras.boardPlanOf?.(ctx.agentId)) {
+        let refused: BoardPlanRefusal | undefined;
+        try {
+          const out = await store.updateBoardFrom(
+            id,
+            (board) => {
+              try {
+                return checkPlanningOps(board, ops, { author });
+              } catch (e) {
+                if (e instanceof BoardPlanError) refused = e.reason;
+                throw e;
+              }
+            },
+            opCtx,
+          );
+          if (!out) throw new Error('Nothing to change.');
+          extras.onBoardChange?.(ops);
+          return out;
+        } finally {
+          if (refused) extras.onBoardPlanRefused?.(refused);
+        }
+      }
       // Never approves anything (no approveEntered): a card the agent moves into the queue is not
       // approved, and a card it moves out of the queue loses its approval (the store drops it).
-      const out = await store.updateBoard(id, ops, { author: `agent:${ctx.agentId}`, ...(name ? { authorName: name } : {}) });
+      const out = await store.updateBoard(id, ops, opCtx);
       extras.onBoardChange?.(ops);
       return out;
     },
@@ -356,6 +389,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     artifactOf: (agentId) => late.agents?.supervisor.spec(agentId)?.artifactId,
     agentTitle: (agentId) => late.agents?.supervisor.get(agentId)?.title,
     onBoardChange: (ops) => ctx.telemetry?.service.track('board_changed', { by: 'agent', area: boardOpsArea(ops), ops: countBucket(ops.length) }),
+    boardPlanOf: (agentId) => late.agents?.supervisor.spec(agentId)?.boardPlan === true,
+    onBoardPlanRefused: (reason) => ctx.telemetry?.service.track('board_plan_refused', { reason }),
   });
   // Screenshots of the agent's running app (ADR 0041). No renderer in web mode: capture_page is not offered there.
   const capture = new PageCaptureService({
@@ -597,6 +632,10 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     hasProject: (id) => !!projects.get(id),
     defaults: agentDefaults,
     track: (name, props) => void ctx.telemetry?.service.track(name, props),
+    plan: {
+      readBoard: (id) => artifacts.readBoard(id),
+      projectPath: (id) => projects.get(id)?.path,
+    },
     repo: {
       projectPath: (id) => projects.get(id)?.path,
       dirOf: (id) => artifacts.dirOf(id),

@@ -10,7 +10,7 @@ import { freshnessText, useMergePrediction } from '../../../stores/mergePredicti
 import { useSetting } from '../../../stores/settings';
 import { repoStateText, useArtifactRepoState } from '../../../components/ArtifactCommit';
 import { AttachFileButton, AttachmentTray, useAttachments } from '../../../components/Attachments';
-import { PrLink, PrStatus } from '../../../components/PrLink';
+import { PrButton, PrStatus } from '../../../components/PrLink';
 import { answerPermission, resumeAgent, sendReply, type PermissionChoice } from '../actions';
 import { CommitArtifactAction, OpenArtifactLink, PrActions, ReviewDiffLink } from './ReviewActions';
 import { isPlanApproval } from '../../Focus/model/focus';
@@ -362,7 +362,9 @@ export function TileFooter({ agent, projectName, focused }: { agent: AgentSummar
         <div className={`${FOOTER} gap-2.5 text-ink-3 text-[12px]`}>
           {kind === 'queued' ? <span>Queued</span> : agent.diff ? <Diff agent={agent} /> : <span>No changes yet</span>}
           <div className={TRAILING}>
-            {agent.pr && <PrLink pr={agent.pr} />}
+            {/* Button and status as separate items, so the trailing group wraps inside the tile instead of overflowing it. */}
+            {agent.pr && <PrButton pr={agent.pr} />}
+            {agent.pr && <PrStatus pr={agent.pr} />}
             {(agent.status === 'paused' || agent.status === 'stopped' || agent.status === 'done') && <ArchiveButton agent={agent} />}
             {(agent.status === 'paused' || agent.status === 'stopped') && <ResumeButton agent={agent} />}
             {open()}
