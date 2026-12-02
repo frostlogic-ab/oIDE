@@ -42,7 +42,11 @@ option order; cards without one last), then position in the column (`orderQueue`
 
 The goal is `goalForCard(board, card, ids, { approvedOnly: true })` (`@oide/protocol`): only the title and
 body (what the approval covers), the board and columns by id. No properties, comments or names an
-agent could change without voiding the approval.
+agent could change without voiding the approval. It ends, like every card goal, with the
+[Found on the way](kanban-boards.md#found-on-the-way) rule: a problem the card did not cause goes into
+`propose_card` (a card in Proposed, never the queue, so Autopilot never picks it up without a person's
+approval), not into this branch, unless the card cannot pass without it. The tool needs no prompt, so an
+unattended builder files it and carries on.
 
 An Autopilot agent is an ordinary agent otherwise: it asks the person for permissions and questions
 (Autopilot answers nothing), goes through the gate when it submits, and cannot start agents
@@ -301,12 +305,45 @@ agents nobody watches main's CI, so oIDE does (`MainCiWatcher`, `apps/desktop/sr
 - **Readiness.** The Main CI station (above) reads `git.mainCi` (`MainCiStatus`: `reason`, `branch`,
   `state`, `workflows`, `error`, `holding`), so without gh, untrusted or offline it says why.
 
+## CI that did not run (no runner, knock-on cancels)
+
+A PR check that failed without running anything is not a result about the code: on PR #161 "Unit tests
+(macos-latest)" failed with "The job was not acquired by Runner of type hosted even after multiple
+attempts" and had no log; on PR #154 a macOS job was cancelled only because Windows failed. Waking the
+builder for those spent a turn to report that GitHub had no runner. Nothing is rerun to hide a flake:
+jobs that produced no result are simply not reported as failures.
+
+- **Sort.** When a PR lookup sees its checks end in `failure`, `PrWatcher` asks `sortCi` (`GitService.sortCi`)
+  before it stores the PR. For each failed check that is a GitHub Actions job (details link
+  `…/actions/runs/<run>/job/<job>`) it reads the run's jobs (`gh run view <run> --json jobs`,
+  `GhCli.runJobs`, at most 5 runs per lookup) and sorts them (`sortCiFailures` in `packages/git/src/gh.ts`):
+  **infrastructure** is a job with **no steps** (`no-runner`: no runner picked it up, "not acquired by
+  Runner") or a job **cancelled while another check failed** (`knock-on`: a matrix's fail-fast).
+  **Code** is everything else: a job that ran and failed or timed out, a job cancelled on its own (a
+  timeout, a person), commit statuses, other CI, and any run gh could not read (as before: the builder
+  is woken). The result is `summary.pr.checks.notRun` (`{ name, reason }`, names from `checks.failing`),
+  read once per PR head and set of failed checks. Trusted projects only.
+- **Only infrastructure failed.** No agent turn. Once per PR head (`ci-not-run:<sha>` in the PR auto-fix
+  state): one oIDE comment on the PR through the user's `gh` (`gh pr comment`: "CI did not run `Unit tests
+  (macos-latest)`: no runner", one line per check, names in code spans), a warning toast "PR #12: CI did
+  not run (no runner). Nothing for <agent> to fix; rerun the jobs from the PR's checks." and
+  `pr_autofix { kind: ci, outcome: not_run }`. The Wall tile's CI badge reads **did not run** (amber);
+  clicking it opens the PR's Checks tab, where a person reruns the jobs. The PR fix streak is untouched.
+- **Any code failure.** The builder is woken as before (`ci-failure`), listing only the code failures;
+  `failedCount` leaves out the checks that did not run.
+- With Settings › Agents › Fix pull requests › CI off, nothing is sent or commented; the badge still says
+  "did not run". Main's own CI watch ([Main stays green](#main-stays-green)) is unchanged: it already
+  leaves cancelled jobs out.
+- **Tests.** `packages/git/test/gh.test.ts` (sorting failed PR checks), `services/git.test.ts` (PR
+  auto-fix: no runner, mixed failures, sort cache), `services/pr-watch.test.ts`, `PrLink.test.tsx`.
+
 ## Telemetry
 
 `autopilot_toggled { enabled }`, `autopilot_start { outcome: started | held, reason? }` (a hold once
 per change of reason per board), `autopilot_budget_hit { kind: tokens | time }` (once per hit), `main_ci_watch { outcome: red | green }` (once per change, per
 workflow), setting keys `agents.autopilot.*`; from the renderer
 `autopilot_readiness_opened { from, ready }` and `autopilot_readiness_action { station }` ([telemetry](telemetry.md)).
+Builders' proposals count in `card_proposed { by, outcome }`.
 
 ## Flow numbers
 

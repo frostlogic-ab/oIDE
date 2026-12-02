@@ -133,6 +133,8 @@ export function CardPanel({ meta, board, card, agents, approval, onApprove, onOp
 
         <BlockersField board={board} card={card} apply={apply} announce={announce} onOpenCard={onOpenCard} />
 
+        <FoundOnTheWay board={board} card={card} onOpenCard={onOpenCard} />
+
         <section aria-label="Agents" className="flex flex-col gap-2">
           <h4 className="m-0 text-[11px] font-semibold text-ink-3 uppercase tracking-[0.04em]">Agents</h4>
           {card.agents.length === 0 && <p className="m-0 text-[12.5px] text-ink-3">No agent has worked on this card yet.</p>}
@@ -329,6 +331,54 @@ function OutsideQueueRow({ queueName, onMove }: { queueName: string; onMove: () 
 }
 
 /** "Blocked by": the cards this one waits for (search by title, remove), and the read-only "Blocks". */
+/**
+ * Found on the way (kanban-boards.md): the card whose agent filed this one with propose_card, and the
+ * cards this card's agents filed. Nothing to edit: the link only says where a problem was seen.
+ */
+function FoundOnTheWay({ board, card, onOpenCard }: { board: KanbanBoard; card: BoardCard; onOpenCard?: ((id: string) => void) | undefined }) {
+  const from = card.foundOn ? board.cards.find((c) => c.id === card.foundOn) : undefined;
+  const found = board.cards.filter((c) => c.foundOn === card.id);
+  if (!from && !found.length) return null;
+  const link = (c: BoardCard) =>
+    onOpenCard ? (
+      <a
+        href="#card"
+        className="min-w-0 truncate text-link hover:text-link-hover"
+        onClick={(e) => {
+          e.preventDefault();
+          onOpenCard(c.id);
+        }}
+      >
+        {c.title}
+      </a>
+    ) : (
+      <span className="min-w-0 truncate">{c.title}</span>
+    );
+  return (
+    <section aria-label="Found on the way" className="flex flex-col gap-2">
+      <h4 className="m-0 text-[11px] font-semibold text-ink-3 uppercase tracking-[0.04em]">Found on the way</h4>
+      {from && (
+        <p className="m-0 flex items-center gap-1.5 min-w-0 text-[12.5px]">
+          <span className="text-ink-3 shrink-0">Found while working on</span>
+          {link(from)}
+        </p>
+      )}
+      {found.length > 0 && (
+        <>
+          <p className="m-0 text-[12.5px] text-ink-3">{found.length === 1 ? 'A problem its agents found outside this card:' : `${found.length} problems its agents found outside this card:`}</p>
+          <ul className="list-none m-0 p-0 flex flex-col gap-1.5 text-[12.5px]">
+            {found.map((c) => (
+              <li key={c.id} className="flex min-w-0">
+                {link(c)}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </section>
+  );
+}
+
 function BlockersField({
   board,
   card,
