@@ -170,7 +170,7 @@ tool and hands them over with its review:
   one to see it large. The Wall tile says how many ("3 screenshots").
 - With the independent reviewer on, the reviewer gets the screenshots too and is asked whether they
   show what the task asks for.
-- In the modes that ask, each capture asks you first ("Capture http://localhost:5173/settings").
+- In the modes that ask, each capture asks you first (`Capture http://localhost:5173/settings`).
 
 What oIDE will and will not do:
 
