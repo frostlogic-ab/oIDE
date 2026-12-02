@@ -42,6 +42,12 @@ shows as an amber banner at the top of every section, and per project under Proj
 | Updates (M7) | Current version and state line (a downloaded update "installs when you close oIDE" while that is on), Channel (Stable / Beta), Check automatically, Download automatically and Install when oIDE closes (both on by default, [ADR 0018](../../adr/0018-updates-download-and-install-on-quit-by-default.md)), Check now with "Last checked …", an available-update card (notes, Download, progress bar, Restart to update with an inline confirm that running agents stop), Open release page when the build cannot install itself, the disabled reason otherwise | `updates.status`, `updates.check`, `updates.download`, `updates.install({ consent: true, from: 'settings' })`, `updates.changed` event, `settings.update({ updates: { channel / checkAutomatically / downloadAutomatically / installOnQuit } })` |
 | Diagnostics | Checks (Shell PATH, CLI, git ≥ 2.38, gh, node, keychain, database, MCP port, logs), Copy report, Check again; Folders waiting to be removed (only when there are some: worktrees a program held open, with tries, last holders, Show holders, Retry now); Open logs folder | `app.diagnostics`, `app.pendingCleanups`, `app.retryCleanup`, `app.cleanupHolders`, `app.openLogsFolder` ([reliability](reliability.md#windows)) |
 
+**Opening on a block.** The route `settings { section, anchor?, projectId? }` scrolls to and focuses one
+block once it is drawn, then drops the anchor (Autopilot readiness' actions, [autopilot › Setup](autopilot.md#setup-readiness)):
+`project-<id>`, `checks-<id>`, `auto-merge-<id>` (Projects), `verify`, `landing`, `autopilot` (Agents),
+`human-paths` (Permissions, with `projectId` picking the project in "Rules for"). `settingsAnchorId` in
+`stores/router.ts` makes the DOM ids.
+
 ## Save and validation rules
 
 - Every control saves on change with the smallest deep-merge patch through `useSettings.update`

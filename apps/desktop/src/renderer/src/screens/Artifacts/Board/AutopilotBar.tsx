@@ -6,6 +6,9 @@
  *
  * When the switch can't go on, it stays focusable (aria-disabled) and says why on hover and focus,
  * and the one action that fixes it sits next to it: Trust this project…, or Columns and properties….
+ *
+ * "Ready: 7 of 9" opens the Autopilot readiness panel (ReadinessPanel.tsx). Switching Autopilot on while a
+ * station is missing opens that panel too, once main's first-time dialog has closed (whatever the answer).
  */
 import { useEffect, useRef } from 'react';
 import { autopilotHoldText, resolveRoles, type AutopilotBoardStatus, type ArtifactMeta, type KanbanBoard } from '@oide/protocol';
@@ -20,6 +23,7 @@ import { navigate } from '../../../stores/router';
 import { useSettings } from '../../../stores/settings';
 import { toast } from '../../../stores/ui';
 import { OnceTip } from '../../../components/OnceTip';
+import { readyCount, type Station } from './readiness';
 
 const LINK = 'shrink-0 bg-transparent border-0 p-0 text-link hover:text-link-hover hover:underline cursor-pointer text-[12px] whitespace-nowrap';
 
@@ -102,7 +106,20 @@ export function autopilotHolding(status: AutopilotBoardStatus, board: KanbanBoar
   return !!status.next && board.cards.some((c) => c.id === status.next);
 }
 
-export function AutopilotBar({ meta, board, onOpenSettings }: { meta: ArtifactMeta; board: KanbanBoard | null; onOpenSettings?: () => void }) {
+export function AutopilotBar({
+  meta,
+  board,
+  onOpenSettings,
+  readiness,
+  onOpenReadiness,
+}: {
+  meta: ArtifactMeta;
+  board: KanbanBoard | null;
+  onOpenSettings?: () => void;
+  /** The readiness stations (boards of a project): the "Ready: 7 of 9" link. */
+  readiness?: readonly Station[];
+  onOpenReadiness?: (from: 'header' | 'switch') => void;
+}) {
   const status = useAutopilot((s) => s.boards[meta.id]);
   const paused = useAutopilot((s) => s.paused);
   const limits = useSettings((s) => s.settings?.agents.autopilot);
@@ -115,11 +132,16 @@ export function AutopilotBar({ meta, board, onOpenSettings }: { meta: ArtifactMe
   const enabled = status?.enabled ?? false;
   const blocker = autopilotBlocker(meta, board, project);
   const off = !enabled && !!blocker;
+  const counts = meta.projectId && readiness?.length ? readyCount(readiness) : undefined;
+  const missing = !!readiness?.some((s) => s.state === 'missing');
   const toggle = async (on: boolean) => {
     try {
       await useAutopilot.getState().setEnabled(meta.id, on);
     } catch (err) {
       toast(on ? `Autopilot is still off: ${ipcErrorMessage(err)}` : `Couldn't switch Autopilot off: ${ipcErrorMessage(err)}`, on ? 'info' : 'error');
+    } finally {
+      // On, or declined in the first-time dialog: show what the line still lacks.
+      if (on && missing) onOpenReadiness?.('switch');
     }
   };
   const lineRef = useRef<HTMLSpanElement>(null);
@@ -175,6 +197,18 @@ export function AutopilotBar({ meta, board, onOpenSettings }: { meta: ArtifactMe
             {line}
           </span>
         </Tooltip>
+      )}
+      {counts && onOpenReadiness && (
+        <button
+          type="button"
+          className={LINK}
+          onClick={() => onOpenReadiness('header')}
+          aria-label={`Ready: ${counts.ready} of ${counts.total}, Autopilot readiness`}
+          title="What Autopilot needs, station by station"
+          data-testid="readiness-link"
+        >
+          Ready: {counts.ready} of {counts.total}
+        </button>
       )}
       <OnceTip id="board.autopilot-holding" anchorRef={lineRef} when={holding} placement="bottom" title={AUTOPILOT_HOLDING_TIP.title}>
         {AUTOPILOT_HOLDING_TIP.body}

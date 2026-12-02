@@ -760,6 +760,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
           `• Agents start in ${PERMISSION_MODE_LABELS[info.mode]} mode (never Bypass), in their own worktree. They still ask you for permissions and questions.`,
           `• Limits: at most ${info.maxRunning} running at once (Max running), one start a minute, ${info.limits.startsPerDay} starts a day per board, none while plan usage is at ${Math.round(info.limits.usageCeiling * 100)}% or more or the plan is rate-limited, none while ${info.limits.reviewWip} Autopilot agents wait for your review.`,
           '• It runs only while oIDE is open. Pause it from the status bar at any time.',
+          '• "Ready" next to the switch lists what the line still lacks (checks, the gate, landing), station by station.',
         ].join('\n'),
         confirmLabel: 'Switch Autopilot on',
       }),

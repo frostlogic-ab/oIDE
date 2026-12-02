@@ -91,6 +91,34 @@ afterEach(() => cleanup());
 const updates = () => invoke.mock.calls.filter(([c]) => c === 'settings.update').map(([, i]) => (i as { patch: unknown }).patch);
 
 describe('Settings screen', () => {
+  it('opens on a block named by the route (the Autopilot readiness actions), focuses it, then drops the anchor', async () => {
+    const scrolled: string[] = [];
+    Element.prototype.scrollIntoView = function (this: Element) {
+      scrolled.push(this.id);
+    };
+    act(() => useRouter.setState({ route: { screen: 'settings', params: { section: 'agents', anchor: 'verify' } }, back: [], forward: [] }));
+    render(<SettingsScreen />);
+    await waitFor(() => expect(scrolled).toEqual(['settings-verify']));
+    expect(document.activeElement?.id).toBe('settings-verify');
+    expect(document.activeElement?.textContent).toBe('Verify work before review');
+    expect(useRouter.getState().route).toEqual({ screen: 'settings', params: { section: 'agents' } });
+  });
+
+  it('Permissions opens on the project the route names (Human paths, Edit)', async () => {
+    Element.prototype.scrollIntoView = () => undefined;
+    useProjects.setState({
+      list: [
+        { id: 'a', name: 'Alpha', path: '/p/a', trusted: true, createdAt: 1 },
+        { id: 'b', name: 'Beta', path: '/p/b', trusted: true, createdAt: 1 },
+      ],
+      loaded: true,
+    });
+    act(() => useRouter.setState({ route: { screen: 'settings', params: { section: 'perms', anchor: 'human-paths', projectId: 'b' } }, back: [], forward: [] }));
+    render(<SettingsScreen />);
+    await waitFor(() => expect(document.activeElement?.id).toBe('settings-human-paths'));
+    expect(invoke.mock.calls.some(([c, i]) => c === 'settings.projectPermissions' && (i as { projectId: string }).projectId === 'b')).toBe(true);
+  });
+
   it('Techniques opens with the first technique expanded (as on the canvas)', async () => {
     open('tech');
     const first = builtInTechniques[0]!;

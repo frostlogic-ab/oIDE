@@ -153,7 +153,8 @@ With Autopilot on for a board (its header's switch, local to this machine), oIDE
 each card a person approved into the queue column, within the plan's limits, links it and moves the
 card to the in-progress column (author `oide`). See [autopilot](autopilot.md) and
 [ADR 0039](../../adr/0039-autopilot-dispatch.md). The queue column shows "Next" on the card that starts
-first.
+first. **Autopilot readiness** (the header's "Ready: 7 of 9", Columns and properties' footer, More actions)
+lists what the line still lacks, station by station ([autopilot › Setup](autopilot.md#setup-readiness)).
 
 ## Sources (GitHub issues)
 
