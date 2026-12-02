@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import type { BaseMergeResolution } from '@oide/git';
 import { CliInfo, reviewedByLine, type AgentProvider, type AgentSpec, type AgentSpecInput, type AgentStatus, type AgentSummary, type FileDiff, type ReviewComment, type ReviewerCli, type ReviewVerdict } from '@oide/protocol';
 // The recorder's reviewer goal must be the one oIDE sends (checked below).
 // @ts-expect-error: a plain .mjs script without types
@@ -305,7 +306,7 @@ describe('ReviewerService (ADR 0034)', () => {
   });
 
   describe('resolution review after a merge of main with conflicts (ADR 0036)', () => {
-    const DOCS = {
+    const DOCS: BaseMergeResolution = {
       head: 'b'.repeat(40),
       reviewedCommit: 'a'.repeat(40),
       files: [{ path: 'docs/wiki/index.md', hunks: [{ line: 12, ours: '| b | from the branch |\n', ancestor: '', theirs: '| c | from main |\n', result: '| b | from the branch |\n| c | from main |\n' }] }],
@@ -355,6 +356,17 @@ describe('ReviewerService (ADR 0034)', () => {
       expect(h.tracked).toEqual([{ name: 'review_agent_run', trigger: 'gate', outcome: 'pass', findings: '0', criteria: '0', unmet: '0', reviewer: 'same', fallback: false, provider: 'claude', evidence: '0', scope: 'resolution' }]);
     });
 
+    it('quotes a resolution larger than one data block in full, never cut', async () => {
+      const big = `${'z'.repeat(29_999)}\n`;
+      const h = harness({ builder: { reviewVerdict: passed() }, resolution: async () => ({ ...DOCS, files: [{ path: 'big.txt', hunks: [{ line: 1, ours: 'x\n', theirs: 'y\n', result: big }] }] }) });
+      h.setFingerprint('b'.repeat(40));
+      await h.svc.recover();
+      await h.svc.start('agt-b', 'gate');
+      const goal = h.spawned[0]!.goal;
+      expect(goal).toContain(`Resolution in the merge commit:\n${big}`);
+      expect(goal).not.toContain('[cut:');
+    });
+
     it('a chain of merges keeps the commit the feature itself was reviewed at', async () => {
       const h = harness({ builder: { reviewVerdict: passed({ fingerprint: 'c'.repeat(40), resolution: { files: ['x.md'], featureReviewedAt: 'f'.repeat(40) } }) }, resolution: async () => ({ ...DOCS, reviewedCommit: 'c'.repeat(40) }) });
       h.setFingerprint('d'.repeat(40));
@@ -367,7 +379,7 @@ describe('ReviewerService (ADR 0034)', () => {
     });
 
     it('a full review when git finds any other change, the last verdict failed, a person asked, or the resolution is too large', async () => {
-      const cases: Array<{ name: string; verdict: ReviewVerdict; trigger: 'gate' | 'manual'; merge: typeof DOCS | undefined }> = [
+      const cases: Array<{ name: string; verdict: ReviewVerdict; trigger: 'gate' | 'manual'; merge: BaseMergeResolution | undefined }> = [
         { name: 'other change', verdict: passed(), trigger: 'gate', merge: undefined },
         { name: 'failed before', verdict: passed({ result: 'fail' }), trigger: 'gate', merge: DOCS },
         { name: 'manual', verdict: passed(), trigger: 'manual', merge: DOCS },

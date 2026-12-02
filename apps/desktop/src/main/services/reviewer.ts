@@ -290,8 +290,27 @@ export function reviewerGoal(input: { builder: AgentSummary; spec?: AgentSpec; c
 /** The longest resolution (all hunks, both sides and the result) quoted to a reviewer; a larger one gets a full review. */
 export const RESOLUTION_MAX_CHARS = 60_000;
 
+/** The characters of the resolution as the reviewer is shown it (every hunk with its labels). */
 function resolutionChars(m: BaseMergeResolution): number {
-  return m.files.reduce((n, f) => n + f.path.length + f.hunks.reduce((k, h) => k + h.ours.length + (h.ancestor?.length ?? 0) + h.theirs.length + h.result.length, 0), 0);
+  return m.files.reduce((n, f) => n + resolutionText(f).length, 0);
+}
+
+/** One conflicted file as the reviewer reads it: each hunk's sides and the result, labelled. */
+function resolutionText(f: BaseMergeResolution['files'][number]): string {
+  return f.hunks
+    .map((h, i) =>
+      [
+        `--- Conflict ${i + 1} of ${f.hunks.length}, resolved at line ${h.line} of ${f.path}`,
+        "This branch's side:",
+        h.ours || '(nothing)',
+        ...(h.ancestor !== undefined ? ['Common ancestor:', h.ancestor || '(nothing)'] : []),
+        "Main's side:",
+        h.theirs || '(nothing)',
+        'Resolution in the merge commit:',
+        h.result || '(nothing: both sides dropped)',
+      ].join('\n'),
+    )
+    .join('\n\n');
 }
 
 /** The brief of a resolution review (ADR 0036). */
@@ -317,21 +336,8 @@ export function resolutionGoal(input: { builder: AgentSummary; spec?: AgentSpec;
   ];
   const measured = measuredChecks(builder);
   if (measured) parts.push('', dataBlock('Checks oIDE ran on the merged work', measured));
-  for (const f of resolution.files) {
-    const hunks = f.hunks.map((h, i) =>
-      [
-        `--- Conflict ${i + 1} of ${f.hunks.length}, resolved at line ${h.line} of ${f.path}`,
-        "This branch's side:",
-        h.ours || '(nothing)',
-        ...(h.ancestor !== undefined ? ['Common ancestor:', h.ancestor || '(nothing)'] : []),
-        "Main's side:",
-        h.theirs || '(nothing)',
-        'Resolution in the merge commit:',
-        h.result || '(nothing: both sides dropped)',
-      ].join('\n'),
-    );
-    parts.push('', dataBlock(`Conflicted file: ${f.path.slice(0, 300)}`, hunks.join('\n\n')));
-  }
+  // Never cut: the reviewer must see every resolution (a resolution over RESOLUTION_MAX_CHARS gets a full review instead).
+  for (const f of resolution.files) parts.push('', dataBlock(`Conflicted file: ${f.path.slice(0, 300)}`, resolutionText(f), Number.POSITIVE_INFINITY));
   parts.push(
     '',
     'Review only the resolution, with this rubric:',
