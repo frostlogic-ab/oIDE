@@ -1,6 +1,6 @@
 import { memo, useId, useRef, type KeyboardEvent, type MouseEvent, type PointerEvent, type RefObject } from 'react';
-import { AGENT_PROVIDER_LABELS, needsPerson, providerOf, reviewedByLine, type AgentSummary } from '@oide/protocol';
-import { Badge, Card, ContextRingButton, Icon, ModelLetterChip, StatusLabel, agentStatusMeta, cn, contextFraction, contextTooltip } from '@oide/ui';
+import { AGENT_PROVIDER_LABELS, needsPerson, providerOf, type AgentSummary } from '@oide/protocol';
+import { Badge, Card, ContextRingButton, Icon, ModelLetterChip, StatusLabel, Tooltip, agentStatusMeta, cn, contextFraction, contextTooltip } from '@oide/ui';
 import { isGateFailed, useAgent, useAgents } from '../../../stores/agents';
 import { navigate } from '../../../stores/router';
 import { useSetting } from '../../../stores/settings';
@@ -10,6 +10,8 @@ import { useWall } from '../wallState';
 import { TileBody, TileFooter } from './TileBody';
 import { OnceTip } from '../../../components/OnceTip';
 import { verificationBadge } from '../../Review/verification';
+import { GATE_TIPS, STARTED_BY_AUTOPILOT_TIP, gateTip, needsPersonTip, reviewerTip, startedByAutopilotTip, verdictTip } from '../../../lib/badgeTips';
+import { TIP_TRIGGER, TipLines } from '../../../components/TipLines';
 import { useShortcutLabel } from '../../../lib/useKeymap';
 
 export const tileDomId = (agentId: string) => `wall-tile-${agentId}`;
@@ -40,9 +42,10 @@ function TileView({ agent, projectName, focused, highlighted }: TileViewProps) {
   const now = useNow();
   const warnAt = useSetting((s) => s.agents.contextWarnAt, 0.65);
   const suggestAt = useSetting((s) => s.agents.contextSuggestCompactAt, 0.85);
-  // The mode badge hides the CLI's own default mode; an Antigravity agent compares with Antigravity's (ADR 0030).
+  // The mode badge hides the CLI's own default mode; an Antigravity or Codex agent compares with its CLI's (ADR 0030, 0040).
   const agy = agent.provider === 'antigravity';
-  const defaultMode = useSetting((s) => (agy ? s.antigravity.defaultMode : s.claude.defaultMode), 'auto');
+  const codex = agent.provider === 'codex';
+  const defaultMode = useSetting((s) => (agy ? s.antigravity.defaultMode : codex ? s.codex.defaultMode : s.claude.defaultMode), codex ? 'acceptEdits' : 'auto');
   const meta = agentStatusMeta(agent.status);
   // A failed verification gate is over to you (ADR 0036): the tile reads as Needs you, like the N key.
   const tone = isGateFailed(agent) ? 'needs' : meta.tone;
@@ -141,29 +144,40 @@ function TileView({ agent, projectName, focused, highlighted }: TileViewProps) {
       <h2 id={titleId} className="m-0 mx-3 mt-1 mb-2 min-w-0 text-[14px] font-semibold leading-[1.35] break-words">
         {agent.title}
       </h2>
-      {(badge || agy || agent.mergeConflict || agent.prFix || agent.reviewOf || agent.autopilot || verdict || gate || personFiles > 0) && (
+      {(badge || agy || codex || agent.mergeConflict || agent.prFix || agent.reviewOf || agent.autopilot || verdict || gate || personFiles > 0) && (
         <div className="flex flex-wrap items-center gap-1.5 mx-3 -mt-1 mb-2">
           {agent.reviewOf && (
-            <Badge tone="review" icon="eye" title={`A read-only ${AGENT_PROVIDER_LABELS[providerOf(agent)]} reviewer for ${builderTitle}`}>
-              {`Reviewer · ${AGENT_PROVIDER_LABELS[providerOf(agent)]}`}
-            </Badge>
+            <Tooltip content={<TipLines lines={reviewerTip(providerOf(agent), builderTitle)} />} placement="bottom-start" portal>
+              <Badge tone="review" icon="eye" tabIndex={0} className={TIP_TRIGGER} data-testid="reviewer-badge">
+                {`Reviewer · ${AGENT_PROVIDER_LABELS[providerOf(agent)]}`}
+              </Badge>
+            </Tooltip>
           )}
           {agent.reviewOf && <span className="text-[11.5px] text-ink-3 min-w-0 truncate">Reviewing {builderTitle}</span>}
           {agent.autopilot && (
             <span ref={autopilotRef} className="inline-flex">
-              <Badge tone="neutral" title={`Started by Autopilot for the card ${agent.autopilot.cardTitle ?? agent.autopilot.cardId}, which you approved`}>
-                Started by Autopilot
-              </Badge>
+              <Tooltip content={<TipLines lines={startedByAutopilotTip(agent.autopilot.cardTitle ?? agent.autopilot.cardId)} />} placement="bottom-start" portal>
+                <Badge tone="neutral" tabIndex={0} className={TIP_TRIGGER} data-testid="autopilot-badge">
+                  Started by Autopilot
+                </Badge>
+              </Tooltip>
             </span>
           )}
           {verdict && (
-            <Badge tone={verdict.result === 'pass' ? 'ok' : 'bad'} title={`${reviewedByLine(verdict)}. ${verdict.summary.slice(0, 200)}`}>
-              {verdictLabel(verdict)}
-            </Badge>
+            <Tooltip content={<TipLines lines={verdictTip(verdict)} />} placement="bottom-start" portal>
+              <Badge tone={verdict.result === 'pass' ? 'ok' : 'bad'} tabIndex={0} className={TIP_TRIGGER} data-testid="verdict-badge">
+                {verdictLabel(verdict)}
+              </Badge>
+            </Tooltip>
           )}
           {agy && !agent.reviewOf && (
             <Badge tone="neutral" title="Runs on your Antigravity CLI (agy)">
               Antigravity
+            </Badge>
+          )}
+          {codex && (
+            <Badge tone="neutral" title="Runs on your Codex CLI (codex)">
+              Codex
             </Badge>
           )}
           {badge && (
@@ -172,9 +186,11 @@ function TileView({ agent, projectName, focused, highlighted }: TileViewProps) {
             </Badge>
           )}
           {personFiles > 0 && (
-            <Badge tone="warn" icon="eye" title={`${personFiles} changed ${personFiles === 1 ? 'file' : 'files'} always ${personFiles === 1 ? 'needs' : 'need'} a person's review`}>
-              Needs a person
-            </Badge>
+            <Tooltip content={<TipLines lines={needsPersonTip(personFiles)} />} placement="bottom-start" portal>
+              <Badge tone="warn" icon="eye" tabIndex={0} className={TIP_TRIGGER} data-testid="needs-person-badge">
+                Needs a person
+              </Badge>
+            </Tooltip>
           )}
           {agent.mergeConflict && (
             <Badge tone="warn" icon="branch" title={`Resolving the merge conflicts with ${agent.mergeConflict.target} that oIDE sent it`}>
@@ -196,16 +212,18 @@ function TileView({ agent, projectName, focused, highlighted }: TileViewProps) {
           )}
           {gate && (
             <span ref={gateRef} className="inline-flex">
-              <Badge tone={gate.tone} icon={gate.tone === 'ok' ? 'check' : gate.tone === 'warn' ? 'warning' : 'eye'} title={gate.title} data-testid="verification-badge">
-                {gate.label}
-              </Badge>
+              <Tooltip content={<TipLines lines={gateTip(agent.verification!)} />} placement="bottom-start" portal>
+                <Badge tone={gate.tone} icon={gate.tone === 'ok' ? 'check' : gate.tone === 'warn' ? 'warning' : 'eye'} tabIndex={0} className={TIP_TRIGGER} data-testid="verification-badge">
+                  {gate.label}
+                </Badge>
+              </Tooltip>
             </span>
           )}
         </div>
       )}
       {gate && <GateTips agent={agent} anchorRef={gateRef} />}
-      <OnceTip id="wall.started-by-autopilot" anchorRef={autopilotRef} when={!!agent.autopilot} placement="bottom" title="Started for a card you approved">
-        Autopilot started this agent. It never runs in Bypass and can't start other agents.
+      <OnceTip id="wall.started-by-autopilot" anchorRef={autopilotRef} when={!!agent.autopilot} placement="bottom" title={STARTED_BY_AUTOPILOT_TIP.title}>
+        {STARTED_BY_AUTOPILOT_TIP.body}
       </OnceTip>
       <TileBody agent={agent} />
       <SubagentChips agent={agent} now={now} />
@@ -223,20 +241,20 @@ function GateTips({ agent, anchorRef }: { agent: AgentSummary; anchorRef: RefObj
   const state = agent.verification?.state;
   return (
     <>
-      <OnceTip id="wall.verifying" anchorRef={anchorRef} when={state === 'checking' || state === 'reviewing'} placement="bottom" title="oIDE is checking this work">
-        It runs the project's checks, then the reviewer if it's on, and sends failures back to the agent before you see it.
+      <OnceTip id="wall.verifying" anchorRef={anchorRef} when={state === 'checking' || state === 'reviewing'} placement="bottom" title={GATE_TIPS.checking.title}>
+        {GATE_TIPS.checking.body}
       </OnceTip>
-      <OnceTip id="wall.gate-fixing" anchorRef={anchorRef} when={state === 'fixing'} placement="bottom" title="Fixing what failed">
-        The agent got the failures from oIDE and is fixing them. After a few rounds it hands over to you.
+      <OnceTip id="wall.gate-fixing" anchorRef={anchorRef} when={state === 'fixing'} placement="bottom" title={GATE_TIPS.fixing.title}>
+        {GATE_TIPS.fixing.body}
       </OnceTip>
-      <OnceTip id="wall.verified" anchorRef={anchorRef} when={state === 'verified'} placement="bottom" title="Verified">
-        Checks passed and the reviewer agreed. It's evidence, not proof: still read the change.
+      <OnceTip id="wall.verified" anchorRef={anchorRef} when={state === 'verified'} placement="bottom" title={GATE_TIPS.verified.title}>
+        {GATE_TIPS.verified.body}
       </OnceTip>
-      <OnceTip id="wall.gate-failed" anchorRef={anchorRef} when={isGateFailed(agent)} placement="bottom" title="Over to you">
-        The agent couldn't fix this on its own. It waits under Needs you: press {needsKey} to jump to the next one.
+      <OnceTip id="wall.gate-failed" anchorRef={anchorRef} when={isGateFailed(agent)} placement="bottom" title={GATE_TIPS.failed.title}>
+        {GATE_TIPS.failed.body} Press {needsKey} to jump to the next one.
       </OnceTip>
-      <OnceTip id="wall.needs-person" anchorRef={anchorRef} when={state === 'needs-person'} placement="bottom" title="Needs your review">
-        This change touches paths your project marks as always needing a person, so it can't be Verified on its own.
+      <OnceTip id="wall.needs-person" anchorRef={anchorRef} when={state === 'needs-person'} placement="bottom" title={GATE_TIPS['needs-person'].title}>
+        {GATE_TIPS['needs-person'].body}
       </OnceTip>
     </>
   );

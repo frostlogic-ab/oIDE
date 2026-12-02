@@ -3,6 +3,7 @@ import type { AgentSummary, PermissionMode, SubagentInfo } from '@oide/protocol'
 import { Badge, Button, ContextRing, ContextRingButton, Icon, IconButton, Menu, type MenuItem, Tooltip, contextFraction, contextPercent, contextTooltip, modelFamily, subagentStatusMeta } from '@oide/ui';
 import { useAgents } from '../../../stores/agents';
 import { useAgy } from '../../../stores/agy';
+import { useCodex } from '../../../stores/codex';
 import { toast } from '../../../stores/ui';
 import { ipcErrorMessage, oide } from '../../../lib/bridge';
 import { ARCHIVE_REASON_LABEL, formatEnded } from '../../../stores/archive';
@@ -12,6 +13,7 @@ import { formatTokens } from '../../../lib/format';
 import type { WorktreeAction } from '../../../lib/telemetry';
 import { useRenameRequest } from '../actions';
 import { MODE_LABEL, type ModeChoice, isSubagentActive, modelEffort, routeLabel, runningText, subagentStatusText, tokenCount } from '../model/focus';
+import { startedByAutopilotTip } from '../../../lib/badgeTips';
 
 const SEP = (
   <span aria-hidden="true" className="text-ink-3 shrink-0">
@@ -246,18 +248,18 @@ export function LeadHeader({ agent, project, now, warnAt, dangerAt, modeShortcut
           {agent.autopilot && (
             <span className="contents @max-[700px]:hidden">
               {SEP}
-              <span className="truncate min-w-[3ch]" title={`Started by Autopilot for the card ${agent.autopilot.cardTitle ?? agent.autopilot.cardId}, which you approved`}>
+              <span className="truncate min-w-[3ch]" title={startedByAutopilotTip(agent.autopilot.cardTitle ?? agent.autopilot.cardId)[0]}>
                 Started by Autopilot{agent.autopilot.cardTitle ? ` · ${agent.autopilot.cardTitle}` : ''}
               </span>
             </span>
           )}
           {SEP}
           <ModeMenu current={agent.mode} modes={modes} shortcut={modeShortcut} onSetMode={onSetMode} />
-          {/* Antigravity agents (ADR 0030): the CLI and a menu of agy's models (applies from the next turn), at every width. */}
-          {agent.provider === 'antigravity' ? (
+          {/* Antigravity and Codex agents (ADR 0030, 0040): the CLI and a menu of its models (from the next turn), at every width. */}
+          {agent.provider === 'antigravity' || agent.provider === 'codex' ? (
             <>
               {SEP}
-              <AgyModelMenu agent={agent} />
+              <CliModelMenu agent={agent} provider={agent.provider} />
             </>
           ) : (
             <span className="contents @max-[700px]:hidden">
@@ -452,18 +454,22 @@ export function SubagentHeader({ agent, sub, now, onLead, onStop, stopRequested 
 }
 
 /**
- * The model of an Antigravity agent: agy's models (`agy models`), switched on the live session with
- * `session/set_model` through `agents.setModel`. The slug carries the thinking level.
+ * The model of an Antigravity or Codex agent: its CLI's models (`agy models`, `codex debug models`), switched on the
+ * live session through `agents.setModel` (agy: `session/set_model`; Codex: the next `turn/start`). An agy slug
+ * carries the thinking level.
  */
-function AgyModelMenu({ agent }: { agent: AgentSummary }) {
-  const models = useAgy((s) => s.info?.models ?? []);
+function CliModelMenu({ agent, provider }: { agent: AgentSummary; provider: 'antigravity' | 'codex' }) {
+  const agyModels = useAgy((s) => s.info?.models);
+  const codexModels = useCodex((s) => s.info?.models);
+  const models = (provider === 'codex' ? codexModels : agyModels) ?? [];
+  const name = provider === 'codex' ? 'Codex' : 'Antigravity';
   const label = agent.model === 'default' ? 'default model' : (models.find((m) => m.id === agent.model)?.label ?? agent.model);
   return (
     <label className="shrink-0 inline-flex items-center gap-1">
-      <span>Antigravity ·</span>
+      <span>{name} ·</span>
       <select
-        aria-label="Antigravity model"
-        title="Model and thinking level, from the next turn"
+        aria-label={`${name} model`}
+        title={provider === 'codex' ? 'Model, from the next turn' : 'Model and thinking level, from the next turn'}
         className="bg-transparent border-0 text-ink-3 text-[12px] p-0 outline-none hover:text-ink focus-visible:text-ink cursor-pointer max-w-[220px]"
         value={agent.model}
         onChange={(e) => {

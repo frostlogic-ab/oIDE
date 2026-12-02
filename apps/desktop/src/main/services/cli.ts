@@ -1,5 +1,5 @@
-import { detectAntigravity, detectCli } from '@oide/agent-core';
-import { CliInfo } from '@oide/protocol';
+import { detectAntigravity, detectCli, detectCodex } from '@oide/agent-core';
+import { CliInfo, type AgentProvider } from '@oide/protocol';
 import type { SettingsService } from '@oide/store';
 import type { Emit } from '../ipc/emit.js';
 
@@ -60,28 +60,31 @@ export class CliService {
 }
 
 /**
- * Finds and checks the user's Antigravity CLI, `agy` (ADR 0030): `agy --version` and `agy models` only
- * (no model call; `agy models` uses agy's own sign-in, oIDE never touches the keyring). Sign-in state is
- * learned from agents. Re-detects when Settings › Antigravity › CLI path changes. `override`
- * (OIDE_AGY_PATH) wins for tests. Emits `providers.cliChanged`.
+ * Finds and checks an agent CLI other than Claude Code (ADR 0030, ADR 0040): the user's Antigravity `agy` (`agy
+ * --version`, `agy models`) or Codex `codex` (`codex --version`, `codex debug models`, `codex login status`). No
+ * model call; these commands use the CLI's own sign-in and oIDE never touches it. Sign-in state is also learned from
+ * agents. Re-detects when Settings › <CLI> › CLI path changes. `override` (OIDE_AGY_PATH, OIDE_CODEX_PATH) wins for
+ * tests. Emits `providers.cliChanged`.
  */
-export class AgyCliService {
-  private info: CliInfo = CliInfo.parse({ provider: 'antigravity', found: false });
+export class ProviderCliService {
+  private info: CliInfo;
   private detected: Promise<CliInfo> | undefined;
   private signedIn: CliInfo['signedIn'] = 'unknown';
-  /** What agents learned from agy (kept across a re-detect): its plan and when a used-up quota resets. */
-  private learned: Pick<CliInfo, 'planName' | 'rateLimitedUntil'> = {};
+  /** What agents learned from the CLI (kept across a re-detect): its plan, when a used-up quota resets, its usage. */
+  private learned: Pick<CliInfo, 'planName' | 'rateLimitedUntil' | 'usage'> = {};
   private lastPath: string | undefined;
   /** Numbers detections, so only the latest one's answer is kept. */
   private runs = 0;
 
   constructor(
-    private readonly o: { settings: SettingsService; emit: Emit; override?: string | undefined; detect?: typeof detectAntigravity },
+    private readonly provider: Exclude<AgentProvider, 'claude'>,
+    private readonly o: { settings: SettingsService; emit: Emit; override?: string | undefined; detect: (path?: string) => Promise<CliInfo> },
   ) {
-    this.lastPath = o.settings.get().antigravity.cliPath;
+    this.info = CliInfo.parse({ provider, found: false });
+    this.lastPath = o.settings.get()[provider].cliPath;
     o.settings.onChange((s) => {
-      if (s.antigravity.cliPath !== this.lastPath) {
-        this.lastPath = s.antigravity.cliPath;
+      if (s[provider].cliPath !== this.lastPath) {
+        this.lastPath = s[provider].cliPath;
         void this.detect();
       }
     });
@@ -96,13 +99,15 @@ export class AgyCliService {
   }
 
   detect(): Promise<CliInfo> {
-    const path = this.o.override ?? this.o.settings.get().antigravity.cliPath;
+    const path = this.o.override ?? this.o.settings.get()[this.provider].cliPath;
     const run = ++this.runs;
-    const p = (this.o.detect ?? detectAntigravity)(path || undefined).then((info) => {
-      // A detection that started earlier (`agy models` can take 30 s) never overwrites a newer one: the CLI path
+    const p = this.o.detect(path || undefined).then((info) => {
+      // A detection that started earlier (listing models can take 30 s) never overwrites a newer one: the CLI path
       // may have changed meanwhile, and its answer is for the old one.
       if (run !== this.runs) return this.detected ?? this.info;
-      this.info = { ...info, provider: 'antigravity', signedIn: this.signedIn, ...this.learned };
+      // Codex says itself whether it is signed in (`codex login status`); otherwise what agents reported stands.
+      if (info.signedIn !== 'unknown') this.signedIn = info.signedIn;
+      this.info = { ...info, provider: this.provider, signedIn: this.signedIn, ...this.learned };
       this.o.emit('providers.cliChanged', this.info);
       return this.info;
     });
@@ -112,8 +117,8 @@ export class AgyCliService {
 
   /**
    * The user asked to check again (Settings › Check again, or closing the sign-in dialog): they may have just signed
-   * in through agy, so an agent's earlier "not signed in" is no longer known to hold. It reads "unknown" until an
-   * agent reports again (an auth error during this detection still wins: it is noted after the reset).
+   * in through the CLI, so an agent's earlier "not signed in" is no longer known to hold. It reads "unknown" until the
+   * CLI or an agent reports again (an auth error during this detection still wins: it is noted after the reset).
    */
   recheck(): Promise<CliInfo> {
     if (this.signedIn === 'no') {
@@ -130,7 +135,7 @@ export class AgyCliService {
     this.o.emit('providers.cliChanged', this.info);
   }
 
-  /** The plan agy reported when a session started (`init.planName`). */
+  /** The plan the CLI reported when a session started (`init.planName`). */
   notePlan(name: string): void {
     if (this.learned.planName === name) return;
     this.learned = { ...this.learned, planName: name };
@@ -138,7 +143,7 @@ export class AgyCliService {
   }
 
   /**
-   * agy said the quota is used up (until `resetAt`, or an unknown time: one hour, as a reminder only;
+   * The CLI said the quota is used up (until `resetAt`, or an unknown time: one hour, as a reminder only;
    * oIDE never retries on its own), or `undefined`: a turn went through, so the quota is back.
    */
   noteRateLimit(resetAt: number | undefined, now = Date.now()): void {
@@ -151,11 +156,40 @@ export class AgyCliService {
     this.publishLearned();
   }
 
+  /** Codex: one usage window (`plan-usage`, window `<minutes>m`), kept per window length. */
+  noteUsage(window: string | undefined, utilization: number | undefined, resetsAt: number | undefined): void {
+    const minutes = window ? /^(\d{1,7})m$/.exec(window)?.[1] : undefined;
+    if (utilization === undefined || !Number.isFinite(utilization)) return;
+    const entry = { usedPercent: Math.max(0, Math.min(1000, Math.round(utilization * 1000) / 10)), ...(minutes ? { windowMinutes: Number(minutes) } : {}), ...(resetsAt !== undefined ? { resetsAt } : {}) };
+    const others = (this.learned.usage ?? []).filter((u) => u.windowMinutes !== entry.windowMinutes);
+    const usage = [...others, entry].sort((a, b) => (a.windowMinutes ?? 0) - (b.windowMinutes ?? 0)).slice(0, 4);
+    if (JSON.stringify(usage) === JSON.stringify(this.learned.usage)) return;
+    this.learned = { ...this.learned, usage };
+    this.publishLearned();
+  }
+
   private publishLearned(): void {
     const info = { ...this.info };
     delete info.planName;
     delete info.rateLimitedUntil;
+    delete info.usage;
     this.info = { ...info, ...this.learned };
     this.o.emit('providers.cliChanged', this.info);
+  }
+}
+
+/** The Antigravity CLI, `agy` (ADR 0030). */
+export class AgyCliService extends ProviderCliService {
+  constructor(o: { settings: SettingsService; emit: Emit; override?: string | undefined; detect?: typeof detectAntigravity }) {
+    const detect = o.detect ?? detectAntigravity;
+    super('antigravity', { ...o, detect: (path) => detect(path) });
+  }
+}
+
+/** The Codex CLI, `codex` (ADR 0040). */
+export class CodexCliService extends ProviderCliService {
+  constructor(o: { settings: SettingsService; emit: Emit; override?: string | undefined; detect?: typeof detectCodex }) {
+    const detect = o.detect ?? detectCodex;
+    super('codex', { ...o, detect: (path) => detect(path) });
   }
 }

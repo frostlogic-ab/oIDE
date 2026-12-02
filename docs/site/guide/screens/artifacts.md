@@ -114,6 +114,24 @@ Every version is a complete snapshot of all the files. Click an older version to
   the version preview show the entry file.
 - **Back to latest** leaves the old version.
 
+## GitHub issues on a board
+
+A board can bring in GitHub issues as cards, through the GitHub CLI (`gh`) you are already signed in to.
+Open the board, then **Columns and properties › Sources**, and add a **GitHub Issues** source with a label
+(`oide` is suggested). Only issues that carry the label come in: on a public repository anyone can open an issue,
+but only people with triage rights can label one.
+
+- oIDE reads the issues after each background fetch, and when you click **Sync now** in the board's header (at
+  most every 2 minutes). The header says how many issues the board has and when it last synced, or why it can't:
+  gh is missing or signed out, you are offline, or the project is not trusted.
+- Each open issue becomes one card in **Proposed** (or the column you picked), never in the queue, so you read it
+  before an agent works on it. The card's **Issue** property links to the issue.
+- When an issue changes on GitHub, its card gets a comment, and the card stays as it was until you click
+  **Refresh from issue** in the card. A closed issue gets a comment, and the card does not move.
+- When an agent started from such a card opens a pull request, the description ends with `Closes #12`, so
+  merging it closes the issue.
+- oIDE never writes to GitHub on its own: no labels, comments or closing.
+
 ## Acceptance criteria on board cards
 
 A board card's description is free Markdown. To say how the work will be judged, add a heading

@@ -339,6 +339,8 @@ importers:
 
   tools/agy-fixtures: {}
 
+  tools/codex-fixtures: {}
+
   tools/fake-claude:
     dependencies:
       '@oide/protocol':

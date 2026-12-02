@@ -5,12 +5,14 @@
  * (`apply`), the same ones agents send with board_update.
  */
 import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type KeyboardEvent } from 'react';
-import { BOARD_COLORS, blockersOf, isBlocked, resolveRoles, type AgentSummary, type BoardCard, type BoardColumn, type BoardOp, type BoardOpResult, type KanbanBoard } from '@oide/protocol';
-import { Button, Dialog, Icon, Menu, Select, StatusDot, cn, type MenuItem } from '@oide/ui';
+import { BOARD_COLORS, blockersOf, type AutopilotHoldReason, isBlocked, resolveRoles, type AgentSummary, type BoardCard, type BoardColumn, type BoardOp, type BoardOpResult, type KanbanBoard } from '@oide/protocol';
+import { Button, Dialog, Icon, Menu, Select, StatusDot, Tooltip, cn, type MenuItem } from '@oide/ui';
 import { plural } from '../../../lib/format';
 import { isImeComposing } from '../../../lib/ime';
 import { cardChips, cardStyle, chipStyle, COLOR_LABEL, dropIndex, laneStyle, type CardApproval } from './boardModel';
 import { OnceTip } from '../../../components/OnceTip';
+import { TIP_TRIGGER, TipLines } from '../../../components/TipLines';
+import { APPROVAL_TIPS, BLOCKED_TIP, NEXT_CHIP_TIP, approvalTip, blockedTip, nextChipTip } from '../../../lib/badgeTips';
 
 const CARD_TYPE = 'application/x-oide-board-card';
 const COLUMN_TYPE = 'application/x-oide-board-column';
@@ -30,6 +32,8 @@ export interface BoardViewProps {
   nextCardId?: string | undefined;
   /** The next card really starts once a slot is free: not paused, the project trusted, the CLI signed in. */
   nextStarts?: boolean;
+  /** Why Autopilot holds right now (`paused` while paused everywhere), for the Next chip's tooltip. */
+  nextHolding?: AutopilotHoldReason | undefined;
   onOpenCard: (id: string) => void;
   apply: (ops: BoardOp[]) => Promise<BoardOpResult[] | null>;
   /** Says something to screen readers (a card moved). */
@@ -38,7 +42,7 @@ export interface BoardViewProps {
 
 type Drag = { kind: 'card'; id: string } | { kind: 'column'; id: string } | null;
 
-export function BoardView({ board, cards, searching, pendingIds, selectedCardId, agents, approvals = null, nextCardId, nextStarts = false, onOpenCard, apply, announce }: BoardViewProps) {
+export function BoardView({ board, cards, searching, pendingIds, selectedCardId, agents, approvals = null, nextCardId, nextStarts = false, nextHolding, onOpenCard, apply, announce }: BoardViewProps) {
   const queue = resolveRoles(board).queue;
   const [drag, setDrag] = useState<Drag>(null);
   /** Where a dragged card would land: column and index among the other cards. */
@@ -190,6 +194,7 @@ export function BoardView({ board, cards, searching, pendingIds, selectedCardId,
                       agents={agents}
                       next={col.id === queue && nextCardId === card.id}
                       nextStarts={nextStarts}
+                      nextHolding={nextHolding}
                       notApproved={!!approvals && col.id === queue && approvals[card.id]?.state !== 'approved' ? (approvals[card.id]?.state === 'changed' ? 'changed' : 'none') : null}
                       onOpen={() => onOpenCard(card.id)}
                       onKeyDown={(e) => onCardKey(e, card)}
@@ -339,6 +344,8 @@ interface CardTileProps {
   next?: boolean;
   /** ...and nothing but a slot or the plan holds it (the "Starts next" tip is true then). */
   nextStarts?: boolean;
+  /** Why Autopilot holds right now (`paused` while paused everywhere), for the Next chip's tooltip. */
+  nextHolding?: AutopilotHoldReason | undefined;
   menu: MenuItem[];
   onOpen: () => void;
   onKeyDown: (e: KeyboardEvent) => void;
@@ -346,10 +353,16 @@ interface CardTileProps {
   onDragEnd: () => void;
 }
 
-function CardTile({ board, card, column, selected, dragging, draggable, pending, agents, notApproved, next = false, nextStarts = false, menu, onOpen, onKeyDown, onDragStart, onDragEnd }: CardTileProps) {
+function CardTile({ board, card, column, selected, dragging, draggable, pending, agents, notApproved, next = false, nextStarts = false, nextHolding, menu, onOpen, onKeyDown, onDragStart, onDragEnd }: CardTileProps) {
   const chips = cardChips(board, card);
   const blocked = isBlocked(board, card);
-  const waitingFor = blocked ? blockersOf(board, card).map((c) => c.title) : [];
+  const done = new Set(resolveRoles(board).done);
+  // What it still waits for: the blockers outside the done columns, by title and column.
+  const waitingFor = blocked
+    ? blockersOf(board, card)
+        .filter((c) => !done.has(c.column))
+        .map((c) => ({ title: c.title, column: board.columns.find((x) => x.id === c.column)?.name }))
+    : [];
   const linked = card.agents.map((id) => agents[id]).filter((a): a is AgentSummary => !!a);
   const tileRef = useRef<HTMLDivElement>(null);
   const blockedRef = useRef<HTMLLIElement>(null);
@@ -411,45 +424,51 @@ function CardTile({ board, card, column, selected, dragging, draggable, pending,
         {(blocked || notApproved || next) && (
           <ul aria-label="Status" className="list-none m-0 p-0 flex flex-wrap gap-1">
             {next && (
-              <li
-                ref={nextRef}
-                title="Autopilot starts an agent for this card first, when there is room"
-                className="h-5 px-1.5 rounded-[4px] border border-accent/40 bg-accent/15 text-accent text-[11px] leading-[18px] inline-flex items-center gap-1 max-w-full truncate"
-              >
-                Next<span className="sr-only"> for Autopilot</span>
+              <li ref={nextRef} className="flex max-w-full min-w-0">
+                <Tooltip content={<TipLines lines={[nextChipTip(nextHolding)]} />} placement="bottom-start" portal>
+                  <span
+                    tabIndex={0}
+                    className={cn(TIP_TRIGGER, 'h-5 px-1.5 rounded-[4px] border border-accent/40 bg-accent/15 text-accent text-[11px] leading-[18px] inline-flex items-center gap-1 max-w-full truncate')}
+                  >
+                    Next<span className="sr-only"> for Autopilot</span>
+                  </span>
+                </Tooltip>
               </li>
             )}
             {blocked && (
-              <li
-                ref={blockedRef}
-                title={`Waiting for ${waitingFor.join(', ')}`}
-                className="h-5 px-1.5 rounded-[4px] border border-bad-line bg-bad-bg text-bad text-[11px] leading-[18px] inline-flex items-center gap-1 max-w-full truncate"
-              >
-                <Icon name="alert-circle" size={11} />
-                Blocked<span className="sr-only">: waiting for {waitingFor.join(', ')}</span>
+              <li ref={blockedRef} className="flex max-w-full min-w-0">
+                <Tooltip content={<TipLines lines={blockedTip(waitingFor)} />} placement="bottom-start" portal>
+                  <span
+                    tabIndex={0}
+                    className={cn(TIP_TRIGGER, 'h-5 px-1.5 rounded-[4px] border border-bad-line bg-bad-bg text-bad text-[11px] leading-[18px] inline-flex items-center gap-1 max-w-full truncate')}
+                  >
+                    <Icon name="alert-circle" size={11} />
+                    Blocked
+                  </span>
+                </Tooltip>
               </li>
             )}
             {notApproved && (
-              <li
-                ref={notApprovedRef}
-                title={notApproved === 'changed' ? 'Changed since you approved it: approve it again in the card' : 'Not approved by a person: open the card to approve it'}
-                className="h-5 px-1.5 rounded-[4px] border border-warn-line bg-warn-bg text-warn text-[11px] leading-[18px] max-w-full truncate"
-              >
-                {notApproved === 'changed' ? 'Changed since approved' : 'Not approved'}
+              <li ref={notApprovedRef} className="flex max-w-full min-w-0">
+                <Tooltip content={<TipLines lines={approvalTip(notApproved)} />} placement="bottom-start" portal>
+                  <span tabIndex={0} className={cn(TIP_TRIGGER, 'h-5 px-1.5 rounded-[4px] border border-warn-line bg-warn-bg text-warn text-[11px] leading-[18px] max-w-full truncate')}>
+                    {notApproved === 'changed' ? 'Changed since approved' : 'Not approved'}
+                  </span>
+                </Tooltip>
               </li>
             )}
           </ul>
         )}
         {/* One copy per card; the first card with the chip shows each tip, once. */}
-        <OnceTip id="board.blocked" anchorRef={blockedRef} when={blocked && !dragging} placement="bottom" title="Waiting on other cards">
-          This card waits until every card in Blocked by reaches a done column.
+        <OnceTip id="board.blocked" anchorRef={blockedRef} when={blocked && !dragging} placement="bottom" title={BLOCKED_TIP.title}>
+          {BLOCKED_TIP.body}
         </OnceTip>
         {/* Only with Autopilot on (`next` is set only then, BoardViewer), and not while paused, untrusted or signed out. */}
-        <OnceTip id="board.autopilot-next" anchorRef={nextRef} when={next && nextStarts && !dragging} placement="bottom" title="Starts next">
-          Autopilot starts this card as soon as a slot is free and your plan allows it.
+        <OnceTip id="board.autopilot-next" anchorRef={nextRef} when={next && nextStarts && !dragging} placement="bottom" title={NEXT_CHIP_TIP.title}>
+          {NEXT_CHIP_TIP.body}
         </OnceTip>
-        <OnceTip id="board.not-approved" anchorRef={notApprovedRef} when={notApproved === 'none' && !dragging} placement="bottom" title="Waiting for your approval">
-          Something other than you put this card here, an agent or a pull. Read it, then press Approve if it should run.
+        <OnceTip id="board.not-approved" anchorRef={notApprovedRef} when={notApproved === 'none' && !dragging} placement="bottom" title={APPROVAL_TIPS.none.title}>
+          {APPROVAL_TIPS.none.body}
         </OnceTip>
         {chips.length > 0 && (
           <ul aria-label="Properties" className="list-none m-0 p-0 flex flex-wrap gap-1">

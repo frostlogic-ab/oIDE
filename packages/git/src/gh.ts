@@ -1,4 +1,6 @@
 import { execFile } from 'node:child_process';
+import { parseIssueUrl } from '@oide/protocol';
+import { z } from 'zod';
 import { resolveTool } from './bin.js';
 
 /**
@@ -100,9 +102,13 @@ export class GhCli {
   private noAutoMerge = false;
   private readonly runner: ((args: string[], cwd?: string) => Promise<Run>) | undefined;
 
-  /** `run`: test seam that stands in for the gh process. */
-  constructor(opts: { ghBinary?: string; timeoutMs?: number; run?: (args: string[], cwd?: string) => Promise<GhRun> } = {}) {
+  /** Arguments put before every command (tests: `node fake-gh.mjs`). */
+  private readonly prefix: string[];
+
+  /** `run`: test seam that stands in for the gh process; `ghArgs`: arguments put before every command. */
+  constructor(opts: { ghBinary?: string; ghArgs?: string[]; timeoutMs?: number; run?: (args: string[], cwd?: string) => Promise<GhRun> } = {}) {
     this.bin = opts.ghBinary ?? resolveTool('gh');
+    this.prefix = opts.ghArgs ?? [];
     this.timeoutMs = opts.timeoutMs ?? 30_000;
     this.runner = opts.run;
   }
@@ -112,7 +118,7 @@ export class GhCli {
     return new Promise((resolve) => {
       execFile(
         this.bin,
-        args,
+        [...this.prefix, ...args],
         {
           cwd,
           timeout: this.timeoutMs,
@@ -182,6 +188,51 @@ export class GhCli {
     const msg = (r.stderr || r.stdout).trim();
     if (NO_PR.test(msg)) return {};
     return { error: msg.slice(0, 300) || `gh exited with ${r.code}` };
+  }
+
+  /**
+   * Issues of the repository of `cwd` that carry `label` (`gh issue list --state <state> --label <label>`),
+   * newest first, at most `limit` (1 to ISSUE_LIST_MAX). Issues gh returns in a shape oIDE does not
+   * know are left out. `unavailable` when gh is missing or signed out; `error` with gh's message.
+   */
+  async issueList(cwd: string, opts: { label: string; limit?: number; state?: 'open' | 'closed' }): Promise<IssueListResult> {
+    if (!(await this.available())) return { unavailable: true };
+    const limit = Math.max(1, Math.min(ISSUE_LIST_MAX, Math.floor(opts.limit ?? ISSUE_LIST_MAX)));
+    const closed = opts.state === 'closed';
+    // `--label=<label>`: a label that starts with "-" is never read as a flag. Closed issues: the most recently
+    // updated first (closing one updates it, so an old issue closed today is in the list), and no bodies.
+    const args = ['issue', 'list', '--state', closed ? 'closed' : 'open', `--label=${opts.label}`, '--json', closed ? CLOSED_FIELDS : ISSUE_FIELDS, '--limit', String(limit)];
+    if (closed) args.push('--search', 'sort:updated-desc');
+    const r = await this.run(args, cwd);
+    if (r.code !== 0) return { error: (r.stderr || r.stdout).trim().slice(0, 300) || `gh exited with ${r.code}` };
+    const issues = parseIssueList(r.stdout);
+    return issues ? { issues } : { error: 'gh issue list returned something oIDE could not read' };
+  }
+
+  /** One issue by its URL (Refresh from issue); `cwd` is where gh runs. */
+  async issueView(cwd: string, url: string): Promise<{ issue?: GhIssue; error?: string; unavailable?: boolean }> {
+    if (!parseIssueUrl(url)) return { error: 'Not a GitHub issue link' };
+    if (!(await this.available())) return { unavailable: true };
+    const r = await this.run(['issue', 'view', url, '--json', `${ISSUE_FIELDS},state`], cwd);
+    if (r.code !== 0) return { error: (r.stderr || r.stdout).trim().slice(0, 300) || `gh exited with ${r.code}` };
+    const issue = parseIssueList(`[${r.stdout}]`)?.[0];
+    return issue ? { issue } : { error: 'gh issue view returned something oIDE could not read' };
+  }
+
+  /**
+   * The repository gh works with in `cwd` (the one `gh pr create` opens pull requests in): host, owner
+   * and name. Undefined when gh is unavailable or cannot tell.
+   */
+  async repoView(cwd: string): Promise<GhRepoRef | undefined> {
+    if (!(await this.available())) return undefined;
+    const r = await this.run(['repo', 'view', '--json', 'url'], cwd);
+    if (r.code !== 0) return undefined;
+    try {
+      const url = (JSON.parse(r.stdout) as { url?: unknown }).url;
+      return typeof url === 'string' ? parseRepoUrl(url) : undefined;
+    } catch {
+      return undefined;
+    }
   }
 
   /** Create a PR. Returns its URL, or undefined when gh is unavailable. Throws with gh's message on failure. */
@@ -282,6 +333,77 @@ export class GhCli {
     if (classicRead && rulesRead) return { state: 'unprotected', requiredChecks: 0, requiredReviews: 0 };
     return unknown(classicError || rulesError || 'the branch rules could not be read');
   }
+}
+
+/** At most this many issues per `gh issue list`. */
+export const ISSUE_LIST_MAX = 100;
+const ISSUE_FIELDS = 'number,title,body,url,author,updatedAt';
+/** A closed issue only needs to be recognised (its comment says it was closed). */
+const CLOSED_FIELDS = 'number,title,url,updatedAt';
+
+/** An issue as `gh issue list --json number,title,body,url,author,updatedAt` gives it. */
+export interface GhIssue {
+  number: number;
+  title: string;
+  body: string;
+  url: string;
+  /** The author's login (absent for a deleted account, "ghost"). */
+  author?: string;
+  updatedAt: string;
+  /** `open` or `closed` (`gh issue view` only). */
+  state?: 'open' | 'closed';
+}
+
+export interface IssueListResult {
+  issues?: GhIssue[];
+  error?: string;
+  /** gh is missing or signed out. */
+  unavailable?: boolean;
+}
+
+/** A GitHub repository: `host` lower-cased (github.com, or a GitHub Enterprise host). */
+export interface GhRepoRef {
+  host: string;
+  owner: string;
+  repo: string;
+}
+
+const GhIssueRow = z.object({
+  number: z.number().int().positive(),
+  title: z.string().max(10_000),
+  body: z.string().max(1_000_000).nullish(),
+  url: z.string().max(2000).refine((u) => parseIssueUrl(u) !== undefined),
+  author: z.object({ login: z.string().max(100).nullish() }).nullish(),
+  updatedAt: z.string().max(64),
+  state: z.string().max(20).optional(),
+});
+
+/** `gh issue list --json …` → issues; rows that do not fit are skipped. Undefined when it is not a JSON list. */
+export function parseIssueList(json: string): GhIssue[] | undefined {
+  let rows: unknown;
+  try {
+    rows = JSON.parse(json);
+  } catch {
+    return undefined;
+  }
+  if (!Array.isArray(rows)) return undefined;
+  const out: GhIssue[] = [];
+  for (const raw of rows) {
+    const r = GhIssueRow.safeParse(raw);
+    if (!r.success) continue;
+    const v = r.data;
+    // A login is letters, digits and dashes (apps: `app/<name>`, bots: `<name>[bot]`); anything else is left out.
+    const login = v.author?.login && /^(?:app\/)?[A-Za-z0-9][A-Za-z0-9-]{0,99}(?:\[bot\])?$/.test(v.author.login) ? v.author.login : undefined;
+    const state = v.state?.toUpperCase() === 'OPEN' ? 'open' : v.state?.toUpperCase() === 'CLOSED' ? 'closed' : undefined;
+    out.push({ number: v.number, title: v.title, body: v.body ?? '', url: v.url, ...(login ? { author: login } : {}), updatedAt: v.updatedAt, ...(state ? { state } : {}) });
+  }
+  return out;
+}
+
+/** `https://<host>/<owner>/<repo>` (a trailing `.git` or slash is fine) → its parts, or undefined. */
+export function parseRepoUrl(url: string): GhRepoRef | undefined {
+  const m = /^https:\/\/([A-Za-z0-9.-]+(?::\d{1,5})?)\/([A-Za-z0-9_.-]{1,100})\/([A-Za-z0-9_.-]{1,100}?)(?:\.git)?\/?$/.exec(url.trim());
+  return m ? { host: m[1]!.toLowerCase(), owner: m[2]!, repo: m[3]! } : undefined;
 }
 
 /** A plain branch name to put in a gh api path (no spaces, control characters, `..`, or a leading dash). */

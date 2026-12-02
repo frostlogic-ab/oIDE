@@ -2,6 +2,7 @@ import { Suspense, lazy } from 'react';
 import { Button, Dialog, Spinner } from '@oide/ui';
 import { useAccounts } from '../../stores/accounts';
 import { useAgy } from '../../stores/agy';
+import { useCodex } from '../../stores/codex';
 import { useCli } from '../../stores/cli';
 import { SIGN_IN_GROUP, useTerminals } from '../../stores/terminals';
 
@@ -22,10 +23,12 @@ export function SignInDialog() {
   if (!session) return null;
 
   const agy = session.provider === 'antigravity';
-  const cli = agy ? 'agy' : 'claude';
+  const codex = session.provider === 'codex';
+  const cli = agy ? 'agy' : codex ? 'codex' : 'claude';
   const close = () => {
     useTerminals.getState().close(session.key);
     if (agy) void useAgy.getState().detect(true);
+    else if (codex) void useCodex.getState().detect(true);
     else void useCli.getState().detect();
     void useAccounts.getState().refresh();
   };
@@ -43,6 +46,8 @@ export function SignInDialog() {
       description={
         agy ? (
           <>This is the Antigravity CLI. Follow its steps to sign in with your Google account. oIDE never sees your credentials.</>
+        ) : codex ? (
+          <>This is the Codex CLI signing in (codex login). Follow its steps in your browser. oIDE never sees your credentials.</>
         ) : (
           <>
             This is the Claude Code CLI. If it does not ask you to sign in, type <code className="font-mono text-ink-2">/login</code>. oIDE never sees your credentials.
@@ -64,7 +69,7 @@ export function SignInDialog() {
       </div>
       <div className="flex items-center gap-3 px-5 py-3 border-t border-line">
         <span className="flex-1 text-[12px] text-ink-3" role="status">
-          {exited ? `${cli} has exited. You can close this window.` : agy ? 'When agy shows its prompt, you are signed in: type /exit or close this window.' : 'When claude says you are signed in, type /exit or close this window.'}
+          {exited ? `${cli} has exited. You can close this window.` : agy ? 'When agy shows its prompt, you are signed in: type /exit or close this window.' : codex ? 'When codex says you are logged in, close this window.' : 'When claude says you are signed in, type /exit or close this window.'}
         </span>
         <Button variant={exited ? 'primary' : 'secondary'} onClick={close}>
           {exited ? 'Done' : 'Close'}

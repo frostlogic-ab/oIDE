@@ -40,7 +40,7 @@ describe('Settings › Agents › Reviewer', () => {
     expect(radios.map((r) => r.value)).toEqual(['other', 'same', 'claude', 'antigravity']);
     expect(radios.find((r) => r.checked)?.value).toBe('other');
     expect(radios.every((r) => !r.disabled)).toBe(true);
-    expect(within(group).getByText(/Antigravity reviews Claude Code work, and Claude Code reviews Antigravity work/)).toBeTruthy();
+    expect(within(group).getByText(/Antigravity reviews Claude Code work, and Claude Code reviews Antigravity and Codex work/)).toBeTruthy();
     expect(screen.getByText('Verify work before review')).toBeTruthy();
   });
 

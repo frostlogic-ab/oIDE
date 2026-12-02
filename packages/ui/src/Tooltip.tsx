@@ -3,6 +3,7 @@ import {
   isValidElement,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   type CSSProperties,
@@ -25,6 +26,11 @@ export interface TooltipProps {
    * ancestor (`overflow: auto`) cannot cut it off. Off by default: the pure-CSS bubble is cheaper.
    */
   portal?: boolean;
+  /**
+   * Nothing to say right now: no bubble and no `aria-describedby`, but the same element tree, so the
+   * trigger stays mounted (keeps focus, a live region keeps announcing) when the tooltip comes and goes.
+   */
+  disabled?: boolean;
 }
 
 const PLACEMENT: Record<TooltipPlacement, string> = {
@@ -38,6 +44,8 @@ const PLACEMENT: Record<TooltipPlacement, string> = {
 
 const BUBBLE = 'pointer-events-none whitespace-nowrap px-2.5 py-[7px] rounded-[7px] bg-toast text-on-accent text-[12px] font-medium shadow-tip';
 const GAP = 6;
+/** A portalled bubble keeps this far from the window's edges (px). */
+const EDGE = 8;
 
 /** Fixed-position style for a portalled bubble next to `rect`, in viewport coordinates. */
 export function tooltipPosition(
@@ -58,12 +66,12 @@ export function tooltipPosition(
  * keyboard focus of the trigger. Pure CSS, no portal, unless `portal` is set; either way the
  * trigger keeps its own semantics.
  */
-export function Tooltip({ content, children, placement = 'top', className, portal = false }: TooltipProps) {
+export function Tooltip({ content, children, placement = 'top', className, portal = false, disabled = false }: TooltipProps) {
   const id = useId();
-  const trigger = isValidElement(children) ? cloneElement(children, { 'aria-describedby': id }) : children;
+  const trigger = isValidElement(children) ? cloneElement(children, { 'aria-describedby': disabled ? undefined : id }) : children;
   if (portal) {
     return (
-      <PortalTooltip id={id} content={content} placement={placement} className={className}>
+      <PortalTooltip id={id} content={content} placement={placement} className={className} disabled={disabled}>
         {trigger}
       </PortalTooltip>
     );
@@ -75,7 +83,8 @@ export function Tooltip({ content, children, placement = 'top', className, porta
         id={id}
         role="tooltip"
         className={cn(
-          'absolute z-30 hidden group-hover/tip:block group-focus-within/tip:block',
+          'absolute z-30 hidden',
+          !disabled && 'group-hover/tip:block group-focus-within/tip:block',
           BUBBLE,
           PLACEMENT[placement],
           className,
@@ -92,15 +101,21 @@ interface PortalTooltipProps {
   content: ReactNode;
   placement: TooltipPlacement;
   className?: string;
+  disabled: boolean;
   children: ReactNode;
 }
 
-function PortalTooltip({ id, content, placement, className, children }: PortalTooltipProps) {
+function PortalTooltip({ id, content, placement, className, disabled, children }: PortalTooltipProps) {
   const anchor = useRef<HTMLSpanElement>(null);
+  const bubble = useRef<HTMLSpanElement>(null);
   const [style, setStyle] = useState<CSSProperties | null>(null);
   // Hover and focus each hold the bubble open; it closes when neither does.
   const holds = useRef({ hover: false, focus: false });
+  // A press (click, drag) closes the bubble, and the focus it gives the trigger does not reopen it:
+  // only keyboard focus does.
+  const pressed = useRef(false);
   const show = (why: 'hover' | 'focus') => {
+    if (disabled) return;
     holds.current[why] = true;
     const rect = anchor.current?.getBoundingClientRect();
     if (rect) setStyle(tooltipPosition(rect, placement, window.innerWidth));
@@ -110,32 +125,80 @@ function PortalTooltip({ id, content, placement, className, children }: PortalTo
     if (!holds.current.hover && !holds.current.focus) setStyle(null);
   };
   const hide = () => setStyle(null);
+  const press = () => {
+    pressed.current = true;
+    holds.current = { hover: false, focus: false };
+    hide();
+  };
+
+  // Switched off while open: it closes, and does not come back stale when switched on again.
+  useEffect(() => {
+    if (disabled) setStyle(null);
+  }, [disabled]);
+
+  // Kept inside the window: a wide bubble near the right (or left) edge slides back in. Measured after
+  // every render while open, so content that changes while it shows is measured again. A bubble placed
+  // by `right` (the -end placements) moves through its right margin, the others through the left one.
+  useLayoutEffect(() => {
+    const el = bubble.current;
+    if (!style || !el) return;
+    el.style.marginLeft = '';
+    el.style.marginRight = '';
+    const r = el.getBoundingClientRect();
+    const max = window.innerWidth - EDGE;
+    let dx = r.right > max ? max - r.right : 0;
+    if (r.left + dx < EDGE) dx = EDGE - r.left;
+    if (!dx) return;
+    if (style.right !== undefined) el.style.marginRight = `${-dx}px`;
+    else el.style.marginLeft = `${dx}px`;
+  });
 
   // The bubble is pinned to where the trigger was: any scroll (the list, the Wall) hides it.
+  // Escape dismisses it wherever focus is, also when only hover opened it (WCAG 1.4.13). The event
+  // goes on: the Wall's or a dialog's own Escape still runs.
   useEffect(() => {
     if (!style) return;
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      holds.current = { hover: false, focus: false };
+      hide();
+    };
     window.addEventListener('scroll', hide, { capture: true, passive: true });
     window.addEventListener('resize', hide);
+    window.addEventListener('keydown', onKey, true);
     return () => {
       window.removeEventListener('scroll', hide, { capture: true });
       window.removeEventListener('resize', hide);
+      window.removeEventListener('keydown', onKey, true);
     };
   }, [style]);
 
   return (
     <span
       ref={anchor}
-      className="relative inline-flex"
+      className="relative inline-flex min-w-0 max-w-full"
       onPointerEnter={() => show('hover')}
-      onPointerLeave={() => release('hover')}
-      onFocus={() => show('focus')}
-      onBlur={() => release('focus')}
+      onPointerLeave={() => {
+        // A press that ends outside the trigger (and never focused it) must not swallow a later keyboard focus.
+        pressed.current = false;
+        release('hover');
+      }}
+      onPointerDown={press}
+      onPointerUp={() => (pressed.current = false)}
+      onFocus={() => {
+        if (!pressed.current) show('focus');
+      }}
+      onBlur={() => {
+        pressed.current = false;
+        release('focus');
+      }}
     >
       {children}
       {/* Always mounted so `aria-describedby` resolves; hidden until hover or focus. */}
       {typeof document !== 'undefined' &&
+        !disabled &&
         createPortal(
-          <span id={id} role="tooltip" style={style ?? undefined} className={cn('fixed z-50', BUBBLE, !style && 'hidden', className)}>
+          <span ref={bubble} id={id} role="tooltip" style={style ?? undefined} className={cn('fixed z-50', BUBBLE, !style && 'hidden', className)}>
             {content}
           </span>,
           document.body,

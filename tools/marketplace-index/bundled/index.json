@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generatedAt": "2026-11-27T15:53:06.876Z",
+  "generatedAt": "2026-12-01T23:35:51.796Z",
   "extensions": [
     {
       "name": "@oide/ext-browser-preview",
@@ -69,7 +69,7 @@
       "name": "@oide/ext-languages",
       "displayName": "Languages",
       "publisher": "oide",
-      "description": "Language servers for the Files editor: TypeScript and JavaScript, Python, Rust, Go, C and C++, CSS, HTML, JSON, YAML and shell scripts. Uses the servers you have installed.",
+      "description": "Language servers for the Files editor: TypeScript and JavaScript, Python, Rust, Go, C and C++, CSS, HTML, JSON, YAML and shell scripts. Uses the servers you have installed; TypeScript and JavaScript, CSS, HTML, JSON and YAML also come with oIDE and run with your Node.js.",
       "categories": [
         "languages"
       ],
@@ -80,7 +80,7 @@
         {
           "version": "1.0.0",
           "tarball": "oide-builtin:@oide/ext-languages@1.0.0",
-          "integrity": "sha512-QZhWLszzcuhG4Q+mMwCTpItjM5X89TSOkSoyq7YHC3SHhPQlZHlqEqsAzQyHGiD03h+sgBny4DMtFQtDmuAx7g==",
+          "integrity": "sha512-rGJMoKZrnoQJCpal87ib0lrCDAUg5I0RoDsA+l9SQXhYC5C+nI5lXHq6Uw2VFPgOk71iFIp9cqerjmyoxBGJGw==",
           "engine": "^1.0.0",
           "tools": [],
           "capabilities": {

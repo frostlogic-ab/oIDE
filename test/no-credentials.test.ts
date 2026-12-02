@@ -29,6 +29,11 @@ export const CREDENTIAL_PATTERNS: Array<{ name: string; re: RegExp }> = [
   // files under ~/.gemini. oIDE touches neither.
   { name: 'Gemini / Antigravity OAuth credentials file', re: new RegExp('oauth' + '_creds' + DOT + 'json', 'i') },
   { name: 'path into the Gemini config folder credentials', re: new RegExp('[\\\\/]' + DOT + 'gemini[\\\\/][^\\n\'"`]*(credential|oauth|token|google_' + 'accounts)', 'i') },
+  // Codex (ADR 0040): its sign-in is `auth.json` (and its locks) in the Codex home (~/.codex, or $CODEX_HOME), or the
+  // OS keyring item "Codex Auth" when Codex is set to use the keyring. oIDE touches none of them.
+  { name: 'Codex sign-in file', re: new RegExp('(?:^|[\\\\/\'"`\\s])auth' + DOT + 'json', 'i') },
+  { name: 'path into the Codex home sign-in', re: new RegExp('[\\\\/]' + DOT + 'codex[\\\\/][^\\n\'"`]*(auth|credential|token)', 'i') },
+  { name: 'keyring item for Codex', re: new RegExp('Codex' + ' Auth\\b') },
 ];
 
 function* walk(dir: string): Generator<string> {
@@ -59,9 +64,16 @@ describe('no Claude credentials in source', () => {
       '{ "claude' + 'AiOauth": {} }',
       ['~', '.gemini', 'oauth' + '_creds.json'].join('/'),
       ['C:', 'Users', 'u', '.gemini', 'google_' + 'accounts.json'].join('\\'),
+      ['~', '.codex', 'auth' + '.json'].join('/'),
+      `join(codexHome, '${'auth' + '.json'}')`,
+      ['C:', 'Users', 'u', '.codex', 'auth' + '.lock'].join('\\'),
+      `keyring.get('${'Codex' + ' Auth'}')`,
     ];
     for (const s of samples) expect(findCredentialReferences(s).length, s).toBeGreaterThan(0);
     expect(findCredentialReferences('const home = os.homedir(); // ~/.claude.json is the CLI config')).toEqual([]);
+    // Codex's project layer and its own config file are not its sign-in.
+    expect(findCredentialReferences("const files = ['.codex']; // .codex/config.toml, .codex/hooks.json")).toEqual([]);
+    expect(findCredentialReferences('oauth.json and author.json are other files')).toEqual([]);
   });
 
   it('finds none under apps/, packages/, extensions/ and tools/', () => {

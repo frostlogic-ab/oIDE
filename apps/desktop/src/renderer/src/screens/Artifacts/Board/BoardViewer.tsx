@@ -25,6 +25,7 @@ import { approvalsAfterUserMove, filterCards, type CardApproval } from './boardM
 import { BoardSettings } from './BoardSettings';
 import { BoardView } from './BoardView';
 import { CardPanel } from './CardPanel';
+import { issueSyncLine, syncNowTitle, useIssueSync, type IssueSync } from './issueSync';
 
 type Detail = CommandOutput<'artifacts.get'>;
 
@@ -44,6 +45,7 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
   const panelOpen = useArtifactFeedback((s) => s.panelOpen);
   /** With Autopilot on: the queue card that starts first (ADR 0039). */
   const nextCardId = useAutopilot((s) => (s.boards[meta.id]?.enabled ? s.boards[meta.id]?.next : undefined));
+  const nextHolding = useAutopilot((s) => (s.paused ? 'paused' : s.boards[meta.id]?.holding));
   const nextStarts = useAutopilot((s) => {
     const holding = s.boards[meta.id]?.holding;
     return !s.paused && holding !== 'paused' && holding !== 'untrusted' && holding !== 'signed_out';
@@ -78,7 +80,9 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
     if (to !== openCard) guard(() => setOpenCard(to));
   };
   const close = () => guard(onClose);
-  const [settings, setSettings] = useState(false);
+  const [settings, setSettings] = useState<false | 'properties' | 'columns' | 'sources'>(false);
+  /** GitHub issues as cards (kanban-boards.md › Sources): the sync status, Sync now, Refresh from issue. */
+  const issues = useIssueSync(meta.id, meta.version);
   const [message, setMessage] = useState('');
   const announce = useCallback((m: string) => setMessage(m), []);
 
@@ -248,7 +252,8 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
           )}
         </div>
         <div className="flex-1" />
-        <AutopilotBar meta={meta} board={'board' in saved ? saved.board : null} onOpenSettings={() => setSettings(true)} />
+        <AutopilotBar meta={meta} board={'board' in saved ? saved.board : null} onOpenSettings={() => setSettings('columns')} />
+        <IssueSyncBar issues={issues} />
         <label className="flex items-center gap-1.5 h-8 px-2.5 rounded-md border border-line-3 bg-card text-ink-3 focus-within:border-accent">
           <Icon name="search" size={14} />
           <span className="sr-only">Search cards</span>
@@ -260,7 +265,7 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
             className="w-[180px] bg-transparent border-0 outline-none text-ink text-[12.5px] placeholder:text-ink-3"
           />
         </label>
-        <Button size={32} icon="settings" onClick={() => setSettings(true)} disabled={!board}>
+        <Button size={32} icon="settings" onClick={() => setSettings('properties')} disabled={!board}>
           Columns and properties
         </Button>
         <Button size={32} variant="primary" icon="plus" onClick={() => void addCard()} disabled={!board}>
@@ -272,6 +277,7 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
           trigger={<Icon name="more" size={16} />}
           triggerClassName="h-8 w-8 rounded-md border border-line-3 text-ink-2 hover:bg-raised"
           items={[
+            { id: 'sources', label: 'Sources (GitHub issues)', onSelect: () => setSettings('sources') },
             { id: 'rename', label: 'Rename', onSelect: onRename },
             { id: 'delete', label: 'Delete', danger: true, icon: 'trash', onSelect: onDelete },
           ]}
@@ -298,6 +304,7 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
               approvals={approvals}
               nextCardId={nextCardId}
               nextStarts={nextStarts}
+              nextHolding={nextHolding}
               onOpenCard={goTo}
               apply={apply}
               announce={announce}
@@ -324,7 +331,10 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
             onClose={() => goTo(null)}
             guard={guard}
             onDirtyChange={setCardDirty}
-            onEditProperties={() => setSettings(true)}
+            onEditProperties={() => setSettings('properties')}
+            issueImported={issues.status?.importedCards.includes(card.id) ?? false}
+            issueChanged={issues.status?.changedCards.includes(card.id) ?? false}
+            onRefreshIssue={() => issues.refreshCard(card.id)}
           />
         )}
       </div>
@@ -356,7 +366,44 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
           }
         />
       )}
-      {settings && board && <BoardSettings board={board} apply={apply} onClose={() => setSettings(false)} />}
+      {settings && board && <BoardSettings board={board} apply={apply} onClose={() => setSettings(false)} initialTab={settings} issues={issues} />}
     </section>
+  );
+}
+
+/**
+ * The board header's issue line (kanban-boards.md › Sources): Sync now and "12 issues · synced 3m ago",
+ * or why the board does not sync. Nothing for a board without a source.
+ */
+function IssueSyncBar({ issues }: { issues: IssueSync }) {
+  const s = issues.status;
+  // Re-render each minute so "synced 3m ago" and the 2-minute limit stay true.
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!s?.sources) return;
+    setNow(Date.now());
+    const t = setInterval(() => setNow(Date.now()), 30_000);
+    // Sync now comes back the moment the 2-minute limit ends, not on the next tick.
+    const wait = s.nextAt ? s.nextAt - Date.now() : 0;
+    const once = wait > 0 ? setTimeout(() => setNow(Date.now()), wait + 50) : undefined;
+    return () => {
+      clearInterval(t);
+      if (once) clearTimeout(once);
+    };
+  }, [s]);
+  if (!s?.sources) return null;
+  const line = issueSyncLine(s, now);
+  const blocked = !!s.reason || s.syncing || (!!s.nextAt && s.nextAt > now);
+  return (
+    <div className="flex items-center gap-2 min-w-0">
+      <Button size={32} icon="refresh" onClick={() => void issues.syncNow()} disabled={blocked} title={syncNowTitle(s, now)}>
+        Sync now
+      </Button>
+      {line && (
+        <span role="status" className={`text-[12px] truncate max-w-[300px] ${s.reason || s.last?.outcome === 'error' ? 'text-warn' : 'text-ink-3'}`} title={line}>
+          {line}
+        </span>
+      )}
+    </div>
   );
 }

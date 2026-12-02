@@ -16,8 +16,12 @@ product. Breaking any of them puts users' accounts at risk. Mirrored in [CLAUDE.
 to Google's Antigravity CLI. oIDE drives the user's own unmodified `agy`; sign-in happens only in agy itself (a
 terminal running `agy`, Google's own flow), never through ACP `authenticate` from oIDE; no code reads the
 keyring item or `~/.gemini` credentials (`test/no-credentials.test.ts` checks the Gemini/Antigravity paths too);
-no HTTP calls to Google's model APIs; Max running applies to the Antigravity sign-in on its own.
+no HTTP calls to Google's model APIs; Max running applies to the Antigravity sign-in on its own. The same holds for
+OpenAI's Codex CLI ([ADR 0040](../../adr/0040-codex-over-its-app-server-protocol.md), [codex](codex.md)): the user's own
+unmodified `codex`, driven over its own app-server protocol (no adapter); sign-in only in `codex login`; no code
+reads `auth.json` in the Codex home or the "Codex Auth" keyring item (the credentials test checks both); no calls
+to OpenAI's API; Max running applies to the Codex sign-in on its own.
 
 Non-goals for v1: a full manual-editing IDE, cloud or multi-user features, a hosted
-marketplace backend. Other agent CLIs were a non-goal until ADR 0030 (Antigravity first; Codex and Cursor
-later, over the same ACP driver).
+marketplace backend. Other agent CLIs were a non-goal until ADR 0030 (Antigravity first, then Codex over its own
+protocol in ADR 0040; Cursor later).
