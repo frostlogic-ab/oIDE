@@ -2,7 +2,7 @@ import { existsSync, realpathSync, statSync } from 'node:fs';
 import { rmdir } from 'node:fs/promises';
 import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { AGY_DEFAULT_MODEL, CODEX_DEFAULT_MODEL, type AgentDriver, type detectAntigravity, type detectCodex } from '@oide/agent-core';
-import { Git, WorktreeManager, commit as gitCommit, isInside, resolveTool, samePath, setRepoTrustResolver, status as gitStatus, worktreeFingerprint, type GhCli } from '@oide/git';
+import { Git, WorktreeManager, commit as gitCommit, isInside, onlyBaseMergedIn, resolveTool, samePath, setRepoTrustResolver, status as gitStatus, worktreeFingerprint, type GhCli } from '@oide/git';
 import { OideMcpServer, type ArtifactsBackend as McpArtifactsBackend } from '@oide/mcp-server';
 import { BOARD_OIDE_AUTHOR, BOARD_OIDE_AUTHOR_NAME, boardOpsArea, countBucket, DEFAULT_ACCOUNT, parseBoard, PERMISSION_MODE_LABELS, providerOf, resolveModel, serializeBoard, type AgentArtifactFileInput, type ArtifactMeta, type BoardOp, type AgentProvider, type ModelStrategy, type PermissionMode } from '@oide/protocol';
 import { ArtifactStore, SqliteSecretStore, openStore, readOideFile, type Store } from '@oide/store';
@@ -962,6 +962,12 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       const wt = agents.supervisor.get(id)?.worktreePath;
       return wt && existsSync(wt) ? worktreeFingerprint(wt) : undefined;
     },
+    // Re-verify on its own: only main merged in cleanly since `from` keeps the reviewer's pass.
+    mergedMainOnly: async (id, from, now) => {
+      const s = agents.supervisor.get(id);
+      if (!s?.worktreePath || !s.baseRef || !existsSync(s.worktreePath)) return false;
+      return onlyBaseMergedIn(s.worktreePath, { fromTree: from, currentTree: now, base: s.baseRef });
+    },
     accountLimited: (id) => {
       const spec = agents.supervisor.spec(id);
       if (providerOf(spec) !== 'claude') return false;
@@ -984,11 +990,18 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       if (s) void git.autoOpenPr(s).catch((err: unknown) => ctx.log.warn('landing failed', (err as Error).message));
     },
     track: (props) => ctx.telemetry?.service.track('verification_gate', props),
-    // Flow (Usage › Flow): local only, never in the telemetry event above.
-    onEnded: (id, end) => agents.noteFlow(id, end.outcome === 'failed' ? 'gate_failed' : end.outcome === 'needs_person' ? 'gate_needs_person' : 'gate_verified', { value: end.rounds }),
+    // Flow (Usage › Flow): local only, never in the telemetry event above. A re-verify of changed work is
+    // not a submission: it does not count towards first-pass yield.
+    onEnded: (id, end) => {
+      if (end.trigger !== 'changed') agents.noteFlow(id, end.outcome === 'failed' ? 'gate_failed' : end.outcome === 'needs_person' ? 'gate_needs_person' : 'gate_verified', { value: end.rounds });
+    },
     log: ctx.log,
   });
   agents.verification = verification;
+  // Re-verify on its own: a change in a Verified agent's worktree is looked at once it is quiet.
+  git.onCheckoutChange((path) => {
+    for (const a of agents.supervisor.list()) if (a.verification?.state === 'verified' && a.worktreePath && (samePath(a.worktreePath, path) || isInside(path, a.worktreePath))) verification.noteWorkChanged(a.id);
+  });
   git.prGate = (id) => verification.prPush(id);
   // Flow (Usage › Flow): every pull request oIDE creates, by the button or by landing (ADR 0038).
   git.onPrOpened = (id) => agents.noteFlow(id, 'pr_opened');

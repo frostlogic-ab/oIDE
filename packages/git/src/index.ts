@@ -16,6 +16,7 @@ export { fetch as gitFetch, pull as gitPull, pullDiverged as gitPullDiverged, pu
 export * from './gh.js';
 export * from './commit.js';
 export * from './fingerprint.js';
+export * from './base-merge.js';
 export * from './clone.js';
 export { findExecutable, resolveTool } from './bin.js';
 export * from './pr-draft.js';
