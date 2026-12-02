@@ -44,7 +44,7 @@ interface Opts {
   whyNot?: string;
   accountLimited?: boolean;
   /** Paths that always need a person (ADR 0035): the answer, or 'throw'. */
-  needsPerson?: boolean | 'throw';
+  needsPerson?: boolean | 'throw' | (() => Promise<boolean>);
   /** Re-verify: only main was merged in cleanly since the work was Verified. */
   mergedMainOnly?: boolean;
 }
@@ -143,6 +143,7 @@ function harness(opts: Opts = {}) {
     ...(opts.needsPerson !== undefined
       ? {
           needsPerson: async () => {
+            if (typeof opts.needsPerson === 'function') return opts.needsPerson();
             if (opts.needsPerson === 'throw') throw new Error('git failed');
             return opts.needsPerson === true;
           },
@@ -236,6 +237,36 @@ describe('VerificationService: paths that always need a person (ADR 0035)', () =
     const h = harness({ needsPerson: false });
     await h.submit();
     expect(h.ver()?.state).toBe('verified');
+  });
+
+  it('a failed gate waits for the paths check too, so its end names the guarded paths; the outcome stays failed', async () => {
+    const d = deferred();
+    // Failing checks on an account at its plan limit: nothing is sent back, the gate fails.
+    const h = harness({ needsPerson: () => d.promise.then(() => true), checks: FAILED, accountLimited: true });
+    await h.submit();
+    expect(h.ver()?.state).not.toBe('failed');
+    expect(h.notifyReady).not.toHaveBeenCalled();
+    d.resolve();
+    await flush();
+    expect(h.ver()).toMatchObject({ state: 'failed', reason: expect.stringMatching(/plan limit/) });
+    expect(h.notifyReady).toHaveBeenCalledWith('a1', expect.objectContaining({ outcome: 'failed' }));
+    expect(h.sent).toEqual([]);
+  });
+
+  it('a paths check that cannot answer does not stop the gate from failing', async () => {
+    const h = harness({ needsPerson: 'throw', checks: FAILED, accountLimited: true });
+    await h.submit();
+    expect(h.ver()?.state).toBe('failed');
+  });
+
+  it('declared checks that did not run wait for the paths check too', async () => {
+    const d = deferred();
+    const h = harness({ needsPerson: () => d.promise.then(() => true), planned: { run: false, reason: 'not accepted', missing: 'not-accepted' } });
+    await h.submit();
+    expect(h.ver()?.state).not.toBe('checks-missing');
+    d.resolve();
+    await flush();
+    expect(h.ver()?.state).toBe('checks-missing');
   });
 
   it('failing checks still go back to the agent first', async () => {

@@ -852,7 +852,13 @@ A board card linked to the agent follows the gate, not the submit
 review once, when the gate ends `verified`, `failed`, `needs-person` or `checks-missing`. The oIDE comment leads with the
 outcome (`gateLine` in `services/board-follow.ts`): "Verified · checks 4/4 · reviewer pass", "Gate
 failed after 3 rounds: <reason>", "Needs a person: touches .github/workflows/ci.yml", "Checks did not
-run: <reason>". "Verified · checks skipped" only appears for a project that declares no checks. A gate that
+run: <reason>". "Verified · checks skipped" only appears for a project that declares no checks. Work that
+touches [paths that always need a person](human-paths.md) names them with every outcome, not only a pass:
+"Gate failed · needs a person: .oide/checks.json. The checks were cancelled before they finished." (and
+"Checks did not run · needs a person: …"), so failed work merged by hand never lands a guarded path
+unseen. Every gate end (`fail`, `finishMissing`, not only `finishPass`) waits for main's check of the
+paths (`pathsChecked` → `HumanPathsService.verdictFor`) before it publishes, so the summary carries
+`needsPerson` when the comment is written; the answer only changes the outcome on a pass. A gate that
 steps aside (nothing to verify) or does not apply: the card moves on the submit, as before. A gate the
 user cancels (a message, Stop, Pause) leaves the card in progress until the next submit.
 

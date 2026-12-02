@@ -205,9 +205,11 @@ export function isGateFailed(a: Pick<AgentSummary, 'status' | 'verification'>): 
 /**
  * Work ready for review that touches paths that always need a person (ADR 0035), the gate not verifying
  * it: while the gate still checks or reviews, nothing waits on the person yet (the tile says Verifying).
+ * A failed gate (also after a fix turn that ended without a submit) does not hide it: "Gate failed" and
+ * "Needs a person" show together.
  */
 export function needsAPerson(a: AgentSummary): boolean {
-  return a.status === 'ready-for-review' && needsPerson(a) && !isVerifying(a);
+  return (a.status === 'ready-for-review' || isGateFailed(a)) && needsPerson(a) && !isVerifying(a);
 }
 
 /**

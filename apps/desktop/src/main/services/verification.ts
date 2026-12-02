@@ -932,6 +932,7 @@ export class VerificationService {
    */
   private async finishMissing(g: Gate, token: number, missing: ChecksMissing, why: string): Promise<void> {
     const fingerprint = await this.o.fingerprint(g.agentId).catch(() => undefined);
+    await this.pathsChecked(g);
     if (token !== g.token || this.gates.get(g.agentId) !== g) return;
     this.gates.delete(g.agentId);
     g.token++;
@@ -963,6 +964,9 @@ export class VerificationService {
     }
     const retry = await this.mainRetryOf(g).catch(() => undefined);
     if (this.gates.get(g.agentId) !== g) return;
+    const token = g.token;
+    await this.pathsChecked(g);
+    if (token !== g.token || this.gates.get(g.agentId) !== g) return;
     this.gates.delete(g.agentId);
     g.token++;
     this.clearRetry(g);
@@ -1069,6 +1073,15 @@ export class VerificationService {
     // The same failures in several agents point at main or the machine: it comes back when main moves.
     g.retryAs = { cause: 'line', checks: g.failedChecks ?? [], ...(g.mainSha ? { mainSha: g.mainSha } : {}) };
     return this.fail(g, reason.slice(0, 500), 'line alarm', `The line has a problem: same failures in ${n} agents.`, { line: { v, raised: alarm.raised } });
+  }
+
+  /**
+   * Every gate end waits for main's check of the paths that always need a person (ADR 0035), not only a
+   * pass: Gate failed and Checks did not run name the guarded paths too (the card comment, the Wall,
+   * Review), so whoever merges such work by hand sees them. Its answer does not change the outcome.
+   */
+  private async pathsChecked(g: Gate): Promise<void> {
+    await this.o.needsPerson?.(g.agentId).catch(() => true);
   }
 
   /** A gate oIDE started on changed Verified work: no new submit, so no new "ready for review". */
