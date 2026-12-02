@@ -1,0 +1,294 @@
+import { describe, expect, it } from 'vitest';
+import type { GhWorkflowRun } from '@oide/git';
+import { applyBoardOps, BOARD_OIDE_AUTHOR, defaultBoard, resolveRoles, type ArtifactMeta, type BoardOp, type BoardOpContext, type KanbanBoard } from '@oide/protocol';
+import { commitLine, latestPerWorkflow, MAIN_CI_MAX_COMMITS, MainCiWatcher, pickBoard, type MainCiCommit, type MainCiDeps } from './main-ci.js';
+
+const sha = (n: number) => String(n).padStart(40, '0');
+let runSeq = 0;
+const run = (over: Partial<GhWorkflowRun> & { n?: number } = {}): GhWorkflowRun => {
+  const id = over.id ?? ++runSeq;
+  return { id, workflow: 'CI', status: 'completed', conclusion: 'success', url: `https://github.com/o/r/actions/runs/${id}`, headSha: sha(over.n ?? id), event: 'push', createdAt: `2026-12-01T10:${String(id % 60).padStart(2, '0')}:00Z`, ...over };
+};
+
+function setup(opts: { trusted?: boolean; boards?: number; autopilotOn?: string; hold?: boolean } = {}) {
+  let n = 0;
+  const newId = (p: string) => `${p}_${++n}`;
+  const boards = new Map<string, KanbanBoard>();
+  const metas: ArtifactMeta[] = [];
+  for (let i = 0; i < (opts.boards ?? 1); i++) {
+    const id = `b${i + 1}`;
+    boards.set(id, defaultBoard(newId));
+    metas.push({ id, kind: 'board', title: `Board ${i + 1}`, projectId: 'p1', createdAt: i, updatedAt: i } as ArtifactMeta);
+  }
+  let t = 1_000_000;
+  const kv = new Map<string, unknown>();
+  const gh = { available: true, runs: [] as GhWorkflowRun[], fail: undefined as string | undefined, jobs: [{ name: 'test', url: 'https://github.com/o/r/actions/runs/1/job/2' }], calls: [] as string[] };
+  const writes: Array<{ board: string; ops: BoardOp[]; ctx: BoardOpContext }> = [];
+  const tracked: string[] = [];
+  const changed: string[] = [];
+  let commits: MainCiCommit[] | undefined = [
+    { sha: sha(901), subject: 'feat: rename the parser (#41)' },
+    { sha: sha(902), subject: 'Merge pull request #40 from o/caller' },
+    { sha: sha(903), subject: 'Merge oide/x (Fix the thing)' },
+  ];
+  const commitCalls: string[] = [];
+  let online = true;
+  const deps: MainCiDeps = {
+    projects: () => [{ id: 'p1', path: '/repo', trusted: opts.trusted ?? true }],
+    hasRemote: async () => true,
+    defaultBranch: async () => 'main',
+    gh: {
+      available: async () => gh.available,
+      runList: async (_cwd, branch) => {
+        gh.calls.push(`list ${branch}`);
+        if (gh.fail) return { error: gh.fail };
+        return { runs: gh.runs };
+      },
+      runFailedJobs: async (_cwd, id) => {
+        gh.calls.push(`jobs ${id}`);
+        return { jobs: gh.jobs };
+      },
+    },
+    commits: async (_cwd, from, to) => {
+      commitCalls.push(`${from.slice(-3)}..${to.slice(-3)}`);
+      return commits;
+    },
+    boards: async () => metas,
+    readBoard: async (id) => ({ board: boards.get(id)! }),
+    updateBoardFrom: async (id, make, ctx) => {
+      const b = boards.get(id)!;
+      const ops = make(b);
+      if (!ops.length) return null;
+      const out = applyBoardOps(b, ops, { ...ctx, newId, now: () => t });
+      boards.set(id, out.board);
+      writes.push({ board: id, ops, ctx });
+      return { board: out.board, results: out.results };
+    },
+    autopilotOn: (id) => id === opts.autopilotOn,
+    holdOn: () => opts.hold ?? true,
+    isOnline: () => online,
+    intervalMinutes: () => 10,
+    kv: {
+      get: (key, schema) => {
+        const v = kv.get(key);
+        if (v === undefined) return undefined;
+        const r = schema.safeParse(JSON.parse(JSON.stringify(v)));
+        return r.success ? r.data : undefined;
+      },
+      set: (key, value) => void kv.set(key, JSON.parse(JSON.stringify(value))),
+    },
+    track: (o) => void tracked.push(o),
+    changed: (id) => void changed.push(id),
+    now: () => t,
+  };
+  const w = new MainCiWatcher(deps);
+  return {
+    w,
+    gh,
+    writes,
+    tracked,
+    changed,
+    commitCalls,
+    board: (id = 'b1') => boards.get(id)!,
+    setBoard: (id: string, b: KanbanBoard) => boards.set(id, b),
+    setCommits: (c: MainCiCommit[] | undefined) => (commits = c),
+    setOnline: (v: boolean) => (online = v),
+    advance: (ms: number) => (t += ms),
+  };
+}
+
+describe('latestPerWorkflow', () => {
+  it('takes each workflow’s latest finished decisive run, skipping pull requests, running, cancelled and skipped runs', () => {
+    const runs = [
+      run({ id: 10, conclusion: '', status: 'in_progress' }),
+      run({ id: 9, conclusion: 'cancelled' }),
+      run({ id: 8, conclusion: 'failure', event: 'pull_request' }),
+      run({ id: 7, conclusion: 'failure' }),
+      run({ id: 6, conclusion: 'success', n: 600 }),
+      run({ id: 5, workflow: 'Docs', conclusion: 'skipped' }),
+      run({ id: 4, workflow: 'Docs', conclusion: 'success' }),
+    ];
+    const m = latestPerWorkflow(runs);
+    expect(m.get('CI')).toMatchObject({ state: 'red', run: { id: 7 }, greenSha: sha(600) });
+    expect(m.get('Docs')).toMatchObject({ state: 'green', run: { id: 4 } });
+  });
+});
+
+describe('commitLine', () => {
+  it('names the pull request of a squash merge or a GitHub merge commit, else the short sha', () => {
+    expect(commitLine({ sha: sha(1), subject: 'feat: rename (#41)' })).toBe('#41 feat: rename');
+    expect(commitLine({ sha: sha(1), subject: 'Merge pull request #40 from o/caller' })).toBe('#40');
+    expect(commitLine({ sha: 'abcdef1234', subject: 'Merge oide/x (Fix\nit)' })).toBe('`abcdef1` Merge oide/x (Fix it)');
+  });
+});
+
+describe('pickBoard', () => {
+  const m = (id: string, createdAt: number, projectId = 'p1') => ({ id, kind: 'board', projectId, createdAt }) as ArtifactMeta;
+  it('prefers the project board with Autopilot on, else its first board', () => {
+    const metas = [m('x', 5), m('y', 1), m('z', 0, 'p2')];
+    expect(pickBoard(metas, 'p1', () => false)?.id).toBe('y');
+    expect(pickBoard(metas, 'p1', (id) => id === 'x')?.id).toBe('x');
+    expect(pickBoard(metas, 'p3', () => true)).toBeUndefined();
+  });
+});
+
+describe('MainCiWatcher (main stays green)', () => {
+  it('a failing run on main adds exactly one card (author oide, never the queue) with the run, the failing jobs and the merges since green', async () => {
+    const s = setup();
+    s.gh.runs = [run({ id: 2, conclusion: 'success', n: 100 })];
+    await s.w.poll('p1');
+    expect(s.writes).toHaveLength(0);
+    expect(s.tracked).toEqual([]);
+    s.gh.runs = [run({ id: 3, conclusion: 'failure', n: 200 }), run({ id: 2, conclusion: 'success', n: 100 })];
+    const st = await s.w.poll('p1');
+    expect(s.writes).toHaveLength(1);
+    expect(s.writes[0]!.ctx.author).toBe(BOARD_OIDE_AUTHOR);
+    const b = s.board();
+    expect(b.cards).toHaveLength(1);
+    const card = b.cards[0]!;
+    expect(card.title).toBe('main is failing: CI');
+    expect(card.column).not.toBe(resolveRoles(b).queue);
+    expect(b.columns.find((c) => c.id === card.column)?.name).toBe('Proposed');
+    expect(card.body).toContain('https://github.com/o/r/actions/runs/3');
+    expect(card.body).toContain('- [test](https://github.com/o/r/actions/runs/1/job/2)');
+    expect(card.body).toContain('- #41 feat: rename the parser');
+    expect(card.body).toContain('- #40');
+    expect(card.body).toContain('Merge oide/x (Fix the thing)');
+    expect(card.body).toContain('## Acceptance criteria');
+    expect(s.commitCalls).toEqual(['100..200']);
+    expect(s.tracked).toEqual(['red']);
+    expect(st).toMatchObject({ state: 'red', branch: 'main', holding: true, workflows: [{ name: 'CI', state: 'red', card: { boardId: 'b1', cardId: card.id } }] });
+    expect(s.changed).toEqual(['p1', 'p1']);
+
+    // Still red, a newer failing run, the card still open: no second card, no second event.
+    s.gh.runs = [run({ id: 4, conclusion: 'failure', n: 300 }), ...s.gh.runs];
+    await s.w.poll('p1');
+    expect(s.board().cards).toHaveLength(1);
+    expect(s.tracked).toEqual(['red']);
+  });
+
+  it('green again: one oIDE comment on the card; red after that is a new card', async () => {
+    const s = setup();
+    s.gh.runs = [run({ id: 3, conclusion: 'failure', n: 200 }), run({ id: 2, n: 100 })];
+    await s.w.poll('p1');
+    const cardId = s.board().cards[0]!.id;
+    s.gh.runs = [run({ id: 5, n: 400 }), ...s.gh.runs];
+    const st = await s.w.poll('p1');
+    expect(st).toMatchObject({ state: 'green', holding: false });
+    expect(s.board().cards[0]!.comments.map((c) => [c.author, c.text])).toEqual([[BOARD_OIDE_AUTHOR, 'main is green again.']]);
+    expect(s.tracked).toEqual(['red', 'green']);
+    await s.w.poll('p1');
+    expect(s.board().cards[0]!.comments).toHaveLength(1);
+    // The fixed card is closed; main breaks again later: a new card, since the last green commit.
+    s.setBoard('b1', applyBoardOps(s.board(), [{ op: 'move_card', cardId, column: 'Shipped' }], { author: 'user' }).board);
+    s.gh.runs = [run({ id: 6, conclusion: 'failure', n: 500 }), ...s.gh.runs];
+    await s.w.poll('p1');
+    expect(s.board().cards).toHaveLength(2);
+    expect(s.commitCalls.at(-1)).toBe('400..500');
+  });
+
+  it('a card closed while main is still red: no new card for the same run; a newer failing run gets one', async () => {
+    const s = setup();
+    s.gh.runs = [run({ id: 3, conclusion: 'failure', n: 200 }), run({ id: 2, n: 100 })];
+    await s.w.poll('p1');
+    const cardId = s.board().cards[0]!.id;
+    s.setBoard('b1', applyBoardOps(s.board(), [{ op: 'delete_card', cardId }], { author: 'user' }).board);
+    await s.w.poll('p1');
+    expect(s.board().cards).toHaveLength(0);
+    s.gh.runs = [run({ id: 7, conclusion: 'failure', n: 600 }), ...s.gh.runs];
+    await s.w.poll('p1');
+    expect(s.board().cards).toHaveLength(1);
+    expect(s.tracked).toEqual(['red']);
+  });
+
+  it('an open card with the same title (made on another computer) is kept, not doubled', async () => {
+    const s = setup();
+    s.setBoard('b1', applyBoardOps(s.board(), [{ op: 'add_card', title: 'main is failing: CI', column: 'In progress' }], { author: 'user' }).board);
+    s.gh.runs = [run({ id: 3, conclusion: 'failure', n: 200 })];
+    const st = await s.w.poll('p1');
+    expect(s.board().cards).toHaveLength(1);
+    expect(st.workflows[0]!.card?.cardId).toBe(s.board().cards[0]!.id);
+  });
+
+  it('goes on the board with Autopilot on; says when it has not seen a green run', async () => {
+    const s = setup({ boards: 2, autopilotOn: 'b2' });
+    s.gh.runs = [run({ id: 3, conclusion: 'failure', n: 200 })];
+    await s.w.poll('p1');
+    expect(s.board('b1').cards).toHaveLength(0);
+    expect(s.board('b2').cards[0]!.body).toContain('oIDE has not seen a green run of CI');
+    expect(s.commitCalls).toEqual([]);
+  });
+
+  it('lists at most MAIN_CI_MAX_COMMITS commits and says when git cannot tell', async () => {
+    const s = setup();
+    s.setCommits(Array.from({ length: MAIN_CI_MAX_COMMITS + 1 }, (_, i) => ({ sha: sha(1000 + i), subject: `c${i}` })));
+    s.gh.runs = [run({ id: 3, conclusion: 'failure', n: 200 }), run({ id: 2, n: 100 })];
+    await s.w.poll('p1');
+    const body = s.board().cards[0]!.body!;
+    expect(body.match(/^- `/gm)).toHaveLength(MAIN_CI_MAX_COMMITS);
+    expect(body).toContain('… and more');
+    const t = setup();
+    t.setCommits(undefined);
+    t.gh.runs = [run({ id: 3, conclusion: 'failure', n: 200 }), run({ id: 2, n: 100 })];
+    await t.w.poll('p1');
+    expect(t.board().cards[0]!.body).toContain('oIDE could not read them from git');
+  });
+
+  it('untrusted, offline or without gh: no gh call, no card, and the status says why', async () => {
+    const u = setup({ trusted: false });
+    u.gh.runs = [run({ conclusion: 'failure' })];
+    expect(await u.w.poll('p1')).toMatchObject({ reason: 'untrusted' });
+    expect(u.gh.calls).toEqual([]);
+    const o = setup();
+    o.setOnline(false);
+    o.gh.runs = [run({ conclusion: 'failure' })];
+    expect(await o.w.poll('p1')).toMatchObject({ reason: 'offline' });
+    expect(await o.w.status('p1')).toMatchObject({ reason: 'offline', state: 'unknown' });
+    expect(o.gh.calls).toEqual([]);
+    const g = setup();
+    g.gh.available = false;
+    g.gh.runs = [run({ conclusion: 'failure' })];
+    expect(await g.w.poll('p1')).toMatchObject({ reason: 'gh-missing' });
+    expect(g.gh.calls).toEqual([]);
+    for (const x of [u, o, g]) expect(x.writes).toEqual([]);
+  });
+
+  it('backs off after a gh error, and pollAll never throws', async () => {
+    const s = setup();
+    s.gh.fail = 'HTTP 502';
+    expect(await s.w.poll('p1')).toMatchObject({ error: 'HTTP 502', state: 'unknown' });
+    expect(s.gh.calls).toEqual(['list main']);
+    await s.w.pollAll();
+    expect(s.gh.calls).toEqual(['list main']);
+    s.advance(s.w.backoffMs(1) + 1);
+    s.gh.fail = undefined;
+    s.gh.runs = [run({ n: 100 })];
+    const st = await s.w.poll('p1');
+    expect(st.error).toBeUndefined();
+    expect(st.state).toBe('green');
+    expect(s.w.backoffMs(20)).toBe(2 * 60 * 60_000);
+  });
+
+  it('holds the auto-merge only while red, only into the watched branch, and only with the hold on', async () => {
+    const s = setup();
+    s.gh.runs = [run({ id: 3, conclusion: 'failure', n: 200 })];
+    await s.w.poll('p1');
+    expect(s.w.holding('p1', 'main')).toBe(true);
+    expect(s.w.holding('p1', 'release')).toBe(false);
+    expect(s.w.holding('p2', 'main')).toBe(false);
+    const off = setup({ hold: false });
+    off.gh.runs = [run({ id: 3, conclusion: 'failure', n: 200 })];
+    await off.w.poll('p1');
+    expect(off.w.isRed('p1')).toBe(true);
+    expect(off.w.holding('p1', 'main')).toBe(false);
+  });
+
+  it('no board for the project: nothing written; the next newer failing run tries again', async () => {
+    const s = setup({ boards: 0 });
+    s.gh.runs = [run({ id: 3, conclusion: 'failure', n: 200 })];
+    await s.w.poll('p1');
+    expect(s.writes).toEqual([]);
+    expect(s.tracked).toEqual(['red']);
+    expect(await s.w.status('p1')).toMatchObject({ state: 'red', holding: true });
+  });
+});

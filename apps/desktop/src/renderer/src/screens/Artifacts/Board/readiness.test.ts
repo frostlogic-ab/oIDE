@@ -26,14 +26,15 @@ const input = (over: Partial<ReadinessInput> = {}): ReadinessInput => ({
   humanPaths: { builtIn: ['.oide/**', '.claude/**'], global: [], project: [], projectTrusted: true },
   pr: undefined,
   guard: undefined,
+  mainCi: { projectId: 'p1', branch: 'main', state: 'green', workflows: [{ name: 'CI', state: 'green' }], holding: false },
   ...over,
 });
 
 const byId = (stations: Station[], id: Station['id']) => stations.find((s) => s.id === id)!;
 
 describe('readinessStations (autopilot.md › Setup)', () => {
-  it('lists the nine stations in order', () => {
-    expect(readinessStations(input()).map((s) => s.name)).toEqual(['Project', 'Board', 'Cards', 'Checks', 'Gate', 'Human paths', 'Landing', 'Merge', 'Limits']);
+  it('lists the ten stations in order', () => {
+    expect(readinessStations(input()).map((s) => s.name)).toEqual(['Project', 'Board', 'Cards', 'Checks', 'Gate', 'Human paths', 'Landing', 'Merge', 'Main CI', 'Limits']);
   });
 
   it('a new trusted project with a default board misses only its checks; landing and merge are off, not errors', () => {
@@ -44,7 +45,7 @@ describe('readinessStations (autopilot.md › Setup)', () => {
     expect(byId(s, 'merge')).toMatchObject({ state: 'off', text: 'Off: you merge by hand' });
     expect(byId(s, 'gate')).toMatchObject({ state: 'ready', detail: 'Reviewer off: you review the work yourself' });
     expect(byId(s, 'board').text).toBe("Queue: Approved · Done: Shipped, Won't do");
-    expect(readyCount(s)).toEqual({ ready: 8, total: 9 });
+    expect(readyCount(s)).toEqual({ ready: 9, total: 10 });
   });
 
   it('an untrusted project: Trust this project…, and the stations that need trust wait for it', () => {
@@ -103,7 +104,7 @@ describe('readinessStations (autopilot.md › Setup)', () => {
 
   it('Merge on: needs Landing, then a protected base branch', () => {
     const st = fresh();
-    st.agents.landing.autoMerge = { p1: { on: true, method: 'squash', withoutRequiredChecks: false } };
+    st.agents.landing.autoMerge = { p1: { on: true, method: 'squash', withoutRequiredChecks: false, holdWhileMainRed: true } };
     expect(byId(readinessStations(input({ settings: st })), 'merge')).toMatchObject({ state: 'missing', action: { do: { kind: 'landing' } } });
     st.agents.landing.openPr = 'verified';
     const base = { requiredChecks: 2, requiredReviews: 0, checkedAt: 0 };
@@ -112,6 +113,35 @@ describe('readinessStations (autopilot.md › Setup)', () => {
       state: 'missing',
       text: 'main has no required checks, so oIDE does not ask GitHub to merge.',
     });
+  });
+
+  it('Main CI: says why it is not watched (no gh, offline), off without a remote, waits for trust', () => {
+    const ci = (over: object) => byId(readinessStations(input({ mainCi: { projectId: 'p1', state: 'unknown', workflows: [], holding: false, ...over } })), 'main-ci');
+    expect(ci({ reason: 'gh-missing' })).toMatchObject({ state: 'missing', text: 'Not watched: The GitHub CLI (gh) is not installed or not signed in.' });
+    expect(ci({ reason: 'offline' })).toMatchObject({ state: 'missing', text: "Not watched: Offline: main's CI is read again once you are back online." });
+    expect(ci({ reason: 'no-remote' }).state).toBe('off');
+    expect(ci({ branch: 'main' })).toMatchObject({ state: 'ready', text: 'Watching main: a failing run becomes a card' });
+    expect(ci({ error: 'HTTP 502' })).toMatchObject({ state: 'missing', text: 'gh could not read the runs on main: HTTP 502' });
+    expect(byId(readinessStations(input({ project: { trusted: false } })), 'main-ci').state).toBe('waiting');
+    expect(byId(readinessStations(input({ mainCi: undefined })), 'main-ci').state).toBe('loading');
+  });
+
+  it('Main CI red: missing, says whether auto-merge waits, and opens the card when it is on this board', () => {
+    const board = boardWith([{ title: 'main is failing: CI', column: 'Proposed' }]);
+    const cardId = board.cards[0]!.id;
+    const st = fresh();
+    st.agents.landing.autoMerge = { p1: { on: true, method: 'squash', withoutRequiredChecks: false, holdWhileMainRed: true } };
+    const red = { projectId: 'p1', branch: 'main', state: 'red' as const, workflows: [{ name: 'CI', state: 'red' as const, card: { boardId: 'b1', cardId } }, { name: 'Docs', state: 'green' as const }], holding: true };
+    expect(byId(readinessStations(input({ board, settings: st, mainCi: red })), 'main-ci')).toMatchObject({
+      state: 'missing',
+      text: 'main is failing: CI.',
+      detail: 'oIDE asks GitHub to merge nothing until it is green again.',
+      action: { label: 'Open the card', do: { kind: 'card', cardId } },
+    });
+    const other = byId(readinessStations(input({ mainCi: { ...red, holding: false, workflows: [{ name: 'CI', state: 'red', card: { boardId: 'b2', cardId: 'elsewhere' } }] } })), 'main-ci');
+    expect(other).toMatchObject({ state: 'missing', detail: 'Auto-merge is not held (Settings › Projects).' });
+    expect(other.action).toBeUndefined();
+    expect(byId(readinessStations(input({ settings: st })), 'main-ci')).toMatchObject({ state: 'ready', text: 'main is green: a failing run becomes a card', detail: 'Auto-merge waits while it is red.' });
   });
 
   it('Limits: the three numbers from Settings › Agents › Autopilot', () => {

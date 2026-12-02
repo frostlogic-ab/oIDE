@@ -184,7 +184,7 @@ const AUTOMERGE_BACKOFF_MS = 10 * 60_000;
 const AUTOMERGE_MAX_BACKOFF_MS = 2 * 60 * 60_000;
 /** A turn-off gh refused is tried again on a later lookup, at most this often per agent. */
 const AUTOMERGE_OFF_RETRY_MS = 2 * 60_000;
-export type AutoMergeOutcome = 'requested' | 'turned_off' | 'refused_unprotected' | 'failed' | 'skipped';
+export type AutoMergeOutcome = 'requested' | 'turned_off' | 'refused_unprotected' | 'held_main_red' | 'failed' | 'skipped';
 export interface BaseRules {
   base: string;
   state: BranchRules['state'];
@@ -265,8 +265,15 @@ export class GitService {
    * a GitHub issue (set by core; kanban-boards.md › Sources). The PR then ends with `Closes #<n>`.
    */
   issueLink: ((a: AgentSummary) => Promise<string | undefined>) | undefined;
-  /** After each background fetch round and its PR poll (set by core: the boards' issue sync). */
+  /** After each background fetch round and its PR poll (set by core: the boards' issue sync, main's CI). */
   afterFetch: (() => Promise<void>) | undefined;
+  /**
+   * Main stays green (set by core, autopilot.md): true while the latest CI run on the project's default
+   * branch fails and the project's hold is on. The auto-merge then asks GitHub for nothing new into `base`.
+   */
+  mainCiHold: ((projectId: string, base: string) => boolean) | undefined;
+  /** PR heads already held because main is red (said and counted once each). */
+  private readonly heldMainRed = new Set<string>();
   /** Agents with an auto-open in flight (one at a time per agent), and those Verified again meanwhile. */
   private readonly landingBusy = new Set<string>();
   private readonly landingAgain = new Set<string>();
@@ -1553,6 +1560,17 @@ export class GitService {
       // The guard: GitHub merges at once into a base branch that requires nothing.
       const base = pr.baseBranch;
       if (!base) return 'skipped';
+      // Main stays green: while the base branch's CI is red, nothing new is merged into it on its own.
+      if (this.mainCiHold?.(a.projectId, base)) {
+        const key = `${a.id}\0${pr.headSha}`;
+        if (!this.heldMainRed.has(key)) {
+          this.heldMainRed.add(key);
+          this.o.ctx.telemetry?.service.track('pr_auto_merge', { outcome: 'held_main_red' });
+          this.o.ctx.emit('notify', { level: 'info', message: `${base} is failing CI, so oIDE waits to ask GitHub to merge PR #${pr.number} until it is green again.`, agentId: a.id, ...this.viewUrl(pr.url) });
+          this.o.ctx.log.debug('auto-merge: held while the base branch is red', { agent: a.id });
+        }
+        return 'held_main_red';
+      }
       const { rules, fresh } = await this.rulesFor(a.projectId, p.path, base);
       if (rules.state !== 'protected' && !cfg.withoutRequiredChecks) {
         if (fresh) {
@@ -1564,6 +1582,7 @@ export class GitService {
       // Everything again right before asking (the rules lookup took a while).
       const cfgNow = this.o.settings.get().agents.landing?.autoMerge?.[a.projectId];
       if (this.closed || !cfgNow?.on || (rules.state !== 'protected' && !cfgNow.withoutRequiredChecks) || !this.o.projects.get(a.projectId)?.trusted) return 'skipped';
+      if (this.mainCiHold?.(a.projectId, base)) return 'held_main_red';
       if ((await this.mergeReady(a, pr)) !== 'ok') return 'skipped';
       const cur = this.o.agents.get(a.id);
       if (!cur?.worktreePath || (cur.pr && (cur.pr.number !== pr.number || cur.pr.headSha !== pr.headSha))) return 'skipped';
@@ -1701,6 +1720,12 @@ export class GitService {
 
   private *cachedRules(projectId: string): Iterable<BaseRules> {
     for (const [k, v] of this.branchRulesCache) if (k.startsWith(`${projectId}\0`)) yield v;
+  }
+
+  /** The project's default branch: the remote's (`origin/HEAD`), else the main checkout's branch. */
+  async defaultBranch(projectId: string): Promise<string | undefined> {
+    const p = this.o.projects.get(projectId);
+    return p ? this.defaultBase(p.path) : undefined;
   }
 
   /** The remote's default branch (`origin/HEAD`), else the main checkout's branch. */

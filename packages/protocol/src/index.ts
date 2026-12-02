@@ -10,6 +10,7 @@ export * from './extensions.js';
 export * from './artifacts.js';
 export * from './board.js';
 export * from './issue-sync.js';
+export * from './main-ci.js';
 export * from './autopilot.js';
 export * from './schedules.js';
 export * from './sha256.js';

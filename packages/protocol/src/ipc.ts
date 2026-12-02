@@ -6,6 +6,7 @@ import { EvidenceId, EvidenceImage } from './evidence.js';
 import { AutopilotStatus } from './autopilot.js';
 import { ScheduleSaveInput, ScheduleView } from './schedules.js';
 import { IssueSyncStatus } from './issue-sync.js';
+import { MainCiStatus } from './main-ci.js';
 import { AgentEvent } from './events.js';
 import { CustomServer, ExtensionSettingField, ExtensionSettingValue, ExtensionUpdate, InstalledExtension, MarketplaceEntry } from './extensions.js';
 import { CloneProgress, CloneUrl, FolderName, GithubRepo } from './newProject.js';
@@ -376,6 +377,11 @@ export const Commands = {
    * the rules of the project's base branches (cached an hour per project and base; `refresh` reads them
    * again). Trusted projects only; `bases` is empty when gh or a remote is missing (`reason` says why).
    */
+  /**
+   * Main stays green (autopilot.md): the project's main CI as oIDE's last look found it, or why it is not
+   * watched (untrusted, offline, no gh, no remote). Read only: the watch runs after each background fetch.
+   */
+  'git.mainCi': cmd(z.object({ projectId: Id }), MainCiStatus),
   'git.autoMergeGuard': cmd(
     z.object({ projectId: Id, refresh: z.boolean().optional() }),
     z.object({

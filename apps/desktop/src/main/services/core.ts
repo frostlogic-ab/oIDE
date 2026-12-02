@@ -17,6 +17,7 @@ import { AutopilotService } from './autopilot.js';
 import { AccountGovernor } from './governor.js';
 import { ScheduleService } from './schedules.js';
 import { IssueSyncService } from './issue-sync.js';
+import { MainCiWatcher, type MainCiCommit } from './main-ci.js';
 import { BoardFollowService, isClosedColumn } from './board-follow.js';
 import { CardChangeService } from './card-changes.js';
 import { ArtifactAgentService } from './artifact-agent.js';
@@ -84,6 +85,8 @@ export interface Services {
   schedules: ScheduleService;
   /** GitHub issues as board cards, through the user's gh (kanban-boards.md › Sources). */
   issueSync: IssueSyncService;
+  /** Main stays green: a failing CI run on the default branch becomes a card (autopilot.md). */
+  mainCi: MainCiWatcher;
   /** Independent read-only reviewer agents (Review › Request a review, ADR 0034). */
   reviewer: ReviewerService;
   /** The verification gate: checks, review, send back, until Verified (ADR 0036). */
@@ -797,7 +800,44 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     log: (m, d) => ctx.log.warn(m, d ?? ''),
   });
   late.issueSync = issueSync;
-  git.afterFetch = () => issueSync.syncAll();
+  // Main stays green (autopilot.md): a failing CI run on the default branch becomes a card; auto-merge waits.
+  const mainCi = new MainCiWatcher({
+    projects: () => projects.list().map((p) => ({ id: p.id, path: p.path, trusted: p.trusted })),
+    hasRemote: (id) => git.hasRemote(id),
+    defaultBranch: (id) => git.defaultBranch(id),
+    gh: git.gh,
+    commits: async (cwd, from, to, max): Promise<MainCiCommit[] | undefined> => {
+      if (!/^[0-9a-f]{7,64}$/.test(from) || !/^[0-9a-f]{7,64}$/.test(to)) return undefined;
+      const r = await new Git({ cwd }).run(['log', '--first-parent', '--format=%H%x1f%s', '-n', String(max), `${from}..${to}`], { okExitCodes: [0, 128] }).catch(() => undefined);
+      if (!r || r.exitCode !== 0) return undefined;
+      return r.stdout
+        .split(/\r?\n/)
+        .filter(Boolean)
+        .map((l) => {
+          const [sha = '', subject = ''] = l.split('\x1f');
+          return { sha, subject };
+        });
+    },
+    boards: () => artifacts.list({ kind: 'board' }),
+    readBoard: (id) => artifacts.readBoard(id),
+    updateBoardFrom: (id, make, c) => artifacts.updateBoardFrom(id, make, c),
+    autopilotOn: (id) => autopilot.watches(id),
+    holdOn: (projectId) => {
+      const cfg = settings.get().agents.landing.autoMerge[projectId];
+      return !!cfg?.on && cfg.holdWhileMainRed !== false;
+    },
+    ...(platform.isOnline ? { isOnline: platform.isOnline } : {}),
+    intervalMinutes: () => settings.get().agents.fetchIntervalMinutes,
+    kv: store.ui.kv,
+    track: (outcome) => void ctx.telemetry?.service.track('main_ci_watch', { outcome }),
+    changed: (projectId) => git.changed(projectId),
+    log: (m, d) => ctx.log.warn(m, d ?? ''),
+  });
+  git.afterFetch = async () => {
+    await issueSync.syncAll();
+    await mainCi.pollAll();
+  };
+  git.mainCiHold = (projectId, base) => mainCi.holding(projectId, base);
   // A pull request for an agent started from a card imported from a GitHub issue ends with "Closes #<n>".
   git.issueLink = async (a) => {
     for (const m of await artifacts.list({ kind: 'board' })) {
@@ -1247,6 +1287,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     autopilot,
     schedules,
     issueSync,
+    mainCi,
     reviewer,
     verification,
     thumbnails,
