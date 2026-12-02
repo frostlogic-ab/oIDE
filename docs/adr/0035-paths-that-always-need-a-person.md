@@ -81,7 +81,9 @@ A `package.json` change (any folder; added, deleted or edited) needs a person wh
   and `install`, `prepare`, `dependencies`, `publish`, `uninstall`, `version`, `shrinkwrap`,
   `pnpm:devPreinstall`.
 - **Changes a script a check reaches.** The commands of the **accepted** `.oide/checks.json` (and
-  each check's `rerunFiles.command`), read from the main checkout as the checks themselves are, are
+  each check's `rerunFiles.command`), and the project's `setup` line (it runs unattended in every new
+  worktree once the branch lands; Review names it "Setup"), read from the main checkout as the checks
+  themselves are, are
   split into words; a script is *named* when its name is one of those words (`pnpm test`, `npm t`,
   `yarn lint`, `turbo run typecheck`, `concurrently npm:lint`; `*` in a word matches as a wildcard).
   It is *reached* when a named or reached script's body names it in turn, in any `package.json` of
@@ -102,7 +104,8 @@ Anything else in `package.json` (a new script no check reaches, `description`, `
 **Built-in paths grow** by the files that change what a check runs without touching `package.json`:
 lockfiles (`pnpm-lock.yaml`, `package-lock.json`, `npm-shrinkwrap.json`, `yarn.lock`, `bun.lock`,
 `bun.lockb`), package-manager configuration and loaders (`.npmrc`, `.yarnrc`, `.yarnrc.yml`,
-`.yarn/`, `.pnp.cjs`, `.pnp.loader.mjs`, `.pnpmfile.cjs`, `pnpm-workspace.yaml`), the other manifest
+`.yarn/`, `.pnp.cjs`, `.pnp.loader.mjs`, `.pnpmfile.cjs`, `.pnpmfile.mjs`, `bunfig.toml`, `.bunfig.toml`,
+`pnpm-workspace.yaml`), the other manifest
 formats pnpm reads (`package.yaml`, `package.json5`), `turbo.json`/`turbo.jsonc`, and committed
 `node_modules/`. All match at any depth.
 

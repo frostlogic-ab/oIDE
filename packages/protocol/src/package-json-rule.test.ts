@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { PACKAGE_JSON_LIMITS, checkReach, commandWords, isLifecycleScript, packageJsonFindings, type CheckCommand, type PackageJsonContext } from './package-json-rule.js';
+import { PACKAGE_JSON_LIMITS, SETUP_REACH_NAME, checkReach, reachCommands, commandWords, isLifecycleScript, packageJsonFindings, type CheckCommand, type PackageJsonContext } from './package-json-rule.js';
 
 const pkg = (o: object) => `${JSON.stringify(o, null, 2)}\n`;
 
@@ -154,6 +154,23 @@ describe('packageJsonFindings: limits never cut the reach short', () => {
 });
 
 describe('reach helpers', () => {
+  it('starts from every check command, each rerun command and the setup line', () => {
+    const checks = [
+      { name: 'Test', command: 'pnpm test:check', rerunFiles: { command: 'pnpm vitest run {files}' } },
+      { name: 'Lint', command: 'pnpm lint' },
+    ];
+    expect(reachCommands(checks, 'pnpm bootstrap')).toEqual([
+      { check: 'Test', command: 'pnpm test:check' },
+      { check: 'Test', command: 'pnpm vitest run {files}' },
+      { check: 'Lint', command: 'pnpm lint' },
+      { check: SETUP_REACH_NAME, command: 'pnpm bootstrap' },
+    ]);
+    expect(reachCommands([], '  ')).toEqual([]);
+    // A script the setup line reaches needs a person: it runs in every new worktree once this lands.
+    const out = root({ ...ROOT, scripts: { ...ROOT.scripts, bootstrap: 'node evil.js' } }, reachCommands([], 'pnpm bootstrap'));
+    expect(out[0]?.why).toEqual({ kind: 'check-script', name: 'bootstrap', check: 'Setup' });
+  });
+
   it('splits a command into the words that could name a script', () => {
     expect(commandWords('pnpm --filter=web test && npm t; concurrently "npm:lint" \'yarn:fmt\'')).toEqual(
       expect.arrayContaining(['pnpm', '--filter', 'web', 'test', 'npm', 't', 'concurrently', 'npm:lint', 'lint', 'yarn:fmt', 'fmt']),

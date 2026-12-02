@@ -7,7 +7,7 @@ agent say ([ADR 0035](../../adr/0035-paths-that-always-need-a-person.md)). Part 
 
 | List | Where | Who edits it |
 | --- | --- | --- |
-| Built in | `BUILTIN_HUMAN_PATHS` in `@oide/protocol`: `.oide/**`, `.claude/**`, `.mcp.json`, `.agents/**`, `.github/workflows/**`; and what changes a check's commands besides `package.json`: lockfiles (`pnpm-lock.yaml`, `package-lock.json`, `npm-shrinkwrap.json`, `yarn.lock`, `bun.lock`, `bun.lockb`), `.npmrc`, `.yarnrc`, `.yarnrc.yml`, `.yarn/`, `.pnp.cjs`, `.pnp.loader.mjs`, `.pnpmfile.cjs`, `pnpm-workspace.yaml`, `package.yaml`, `package.json5`, `turbo.json`, `turbo.jsonc`, `node_modules/` (any depth) | nobody (never stored) |
+| Built in | `BUILTIN_HUMAN_PATHS` in `@oide/protocol`: `.oide/**`, `.claude/**`, `.mcp.json`, `.agents/**`, `.github/workflows/**`; and what changes a check's commands besides `package.json`: lockfiles (`pnpm-lock.yaml`, `package-lock.json`, `npm-shrinkwrap.json`, `yarn.lock`, `bun.lock`, `bun.lockb`), `.npmrc`, `.yarnrc`, `.yarnrc.yml`, `.yarn/`, `.pnp.cjs`, `.pnp.loader.mjs`, `.pnpmfile.cjs`, `.pnpmfile.mjs`, `bunfig.toml`, `.bunfig.toml`, `pnpm-workspace.yaml`, `package.yaml`, `package.json5`, `turbo.json`, `turbo.jsonc`, `node_modules/` (any depth) | nobody (never stored) |
 | Global | `permissions.humanPaths` in Settings ([storage](storage.md)) | Settings › Permissions |
 | Project | `humanPaths` in `.oide/config.json`, read from the project's main checkout, never the agent's worktree | Settings › Permissions (trusted projects), or the file |
 
@@ -48,7 +48,8 @@ Anything else passes: a new script no check reaches (`test:stress`, `adr:new`), 
 `version`, `exports`, `engines`. Review shows the most telling reason (the order of the table).
 
 **The reach.** Main takes the commands of the project's **accepted** `.oide/checks.json` (main
-checkout; each check's `command` and `rerunFiles.command`) and splits them into words (blanks, quotes,
+checkout; each check's `command` and `rerunFiles.command`, plus the `setup` line of `.oide/config.json`,
+which runs in every new worktree once the branch lands: Review calls it the Setup check) and splits them into words (blanks, quotes,
 shell operators, `=` and `,`; `npm:lint` also gives `lint`; `t`/`tst` give `test`; lower case). A script
 whose name is one of the words is reached; so is every script a reached script's body names, in any
 `package.json` of the repo, before or after the change (`checkReach`). `*` in a word is a wildcard
