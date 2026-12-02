@@ -46,6 +46,11 @@ export interface PrWatcherDeps {
   intervalMinutes(): number;
   isOnline?: () => boolean;
   onMerged(agent: AgentSummary, pr: AgentPrInfo): Promise<void>;
+  /**
+   * A PR whose CI failed, before it is stored: sorts its failed checks (`checks.notRun`: jobs that never
+   * ran or were cancelled by another job's failure). Errors keep the PR as gh reported it.
+   */
+  sortCi?(agent: AgentSummary, pr: AgentPrInfo): Promise<AgentPrInfo>;
   /** After each lookup that found a PR (open, draft, merged or closed). Errors are logged, never thrown. */
   onPr?(agent: AgentSummary, pr: AgentPrInfo): Promise<void>;
   log?: { debug(...a: unknown[]): void; warn(...a: unknown[]): void };
@@ -182,8 +187,15 @@ export class PrWatcher {
         }
         checked++;
         this.discovered.add(a.id);
-        const pr = toAgentPr(r.pr, this.now());
+        let pr = toAgentPr(r.pr, this.now());
         if (!pr) continue;
+        if (this.d.sortCi && pr.checks?.state === 'failure') {
+          const gh = pr;
+          pr = await this.d.sortCi(a, gh).catch((err: unknown) => {
+            this.d.log?.warn('sorting the failed CI checks failed', a.id, err);
+            return gh;
+          });
+        }
         this.d.agents.setPr(a.id, pr);
         if (pr.state === 'merged' && !this.mergedHandled.has(a.id)) {
           this.mergedHandled.add(a.id);
