@@ -37,6 +37,17 @@ through `needsPerson(summary)` ([ADR 0035](../../adr/0035-paths-that-always-need
   (`packages/store/src/oide-files.ts`); JSON Schema `packages/protocol/schemas/oide-checks.schema.json`.
 - At most 20 checks. `id`: letters, digits, `-`, `_`, unique. `command`: one line, 1 to 2000
   characters. `timeoutSec`: default 900, at most 3600.
+- `rerunFiles` (optional, `ProjectCheckRerunFiles`): how the gate's flaky rerun runs only the failing
+  test files instead of the whole check ([below](#rerun-only-the-failing-test-files-rerunfiles)).
+  `command`: one line with a `{files}` placeholder. `report`: the Vitest JSON or JUnit XML file the
+  check's own `command` writes, a plain path relative to the worktree (letters, digits, `.`, `_`,
+  `-`, `/`; no `..`, at most 300 characters). Keep it in a git-ignored folder: a new untracked file
+  changes the worktree fingerprint, and the gate never reruns on changed work.
+
+  ```json
+  { "id": "test", "name": "Test", "command": "npx vitest run --reporter=default --reporter=json --outputFile.json=test-results/report.json",
+    "rerunFiles": { "command": "npx vitest run {files}", "report": "test-results/report.json" } }
+  ```
 - A file of its own, not a field of `config.json`: an older build strips unknown fields when it
   rewrites a file and would delete the list.
 
@@ -46,7 +57,7 @@ through `needsPerson(summary)` ([ADR 0035](../../adr/0035-paths-that-always-need
   `checks`), never the copy in the agent's worktree, which the agent can edit. Same as `.oide/setup`.
   Untrusted projects have no checks.
 - **Accepted by a person, on this machine.** oIDE keeps a sha256 of the accepted list (canonical JSON
-  of `id`, `name`, `command`, `timeoutSec`, in order) per project in its database (`ui_state` key
+  of `id`, `name`, `command`, `timeoutSec`, and `rerunFiles.command` and `.report` when set, in order) per project in its database (`ui_state` key
   `checks:accepted:<projectId>`). Checks run only while the current list's hash equals it. A new or
   changed file (a pull, a merged PR) shows "This project's checks changed" in Review and Settings,
   with the commands and **Accept** (`checks.accept { projectId, hash }`). Saving from Settings ›
@@ -62,7 +73,7 @@ oIDE gates its own agents. The repository declares four checks in `.oide/checks.
 |---|---|---|---|
 | Typecheck | `pnpm typecheck` | 600 s | 3 s with the turbo cache, 44 s cold |
 | Lint | `pnpm lint` | 600 s | 31 s alone, up to about 120 s next to two test runs |
-| Test | `pnpm test` | 1200 s | 230 to 270 s with two runs and four other agents going |
+| Test | `pnpm test:check` (`vitest run` that also writes `test-results/oide-check-test.json`) | 1200 s | 230 to 270 s with two runs and four other agents going |
 | Wiki lint | `pnpm wiki:lint` | 120 s | 5 s |
 
 - Timeouts are about four times the slowest time measured under load. The slowest check (Test) took
@@ -71,6 +82,9 @@ oIDE gates its own agents. The repository declares four checks in `.oide/checks.
 - A new worktree has no `node_modules`, so `.oide/config.json` sets `setup` to
   `pnpm install --frozen-lockfile --prefer-offline` (about 50 s from a warm pnpm store). Without it
   every check would fail at once.
+- Test declares `rerunFiles`: `pnpm vitest run --maxWorkers=1 {files}` with the report
+  `test-results/oide-check-test.json` (git-ignored). A flake under load then costs seconds (the failing
+  files alone) instead of another six-minute suite.
 - `test/oide-own-checks.test.ts` keeps both files valid and in step with the root `package.json`
   scripts: a bad file reads as "no checks" and would quietly turn the gate off.
 - **Accept once per machine.** The list runs only after a person accepts it: Review (or Settings ›
@@ -127,6 +141,8 @@ ended `failed` or `timed-out` **once more**, right away, before the run ends:
   try ended; `status`, `exitCode` and `durationMs` are the rerun's. The first try's output moves to
   `check-<id>.first.log`, and `checks.output` returns it as `first`, so Review shows both.
 - Manual Run checks / Run again and the run on submit outside the gate never rerun.
+- A check with `rerunFiles` reruns only its failing test files when it can
+  ([below](#rerun-only-the-failing-test-files-rerunfiles)); otherwise the whole check runs again.
 - Each finished run with flaky checks writes a `checks_flaky` flow event (`value`: how many), so
   [Usage › Flow](screen-usage.md) shows flaky checks per week and per project; `checks_run` carries
   `flaky` (count bucket).
@@ -134,11 +150,38 @@ ended `failed` or `timed-out` **once more**, right away, before the run ends:
 Why: one timeout under load used to cost a whole fix round (an agent turn that learns "not caused by
 this branch") and could end the work as "Gate failed".
 
+### Rerun only the failing test files (`rerunFiles`)
+
+Rerunning a whole test suite costs as long as the first try (about 6 minutes for oIDE) under the same
+load that made it fail. Builders kept proving flakes by hand instead ("these four files pass when run
+alone"); the gate now does the same (`apps/desktop/src/main/services/check-report.ts`):
+
+- Gate runs only (`rerunFailed`). Before the run, `ChecksService` deletes each check's `report`, so a
+  report left by an earlier run never names this run's failures; one it cannot delete is not used.
+- Right after a check with `rerunFiles` fails, oIDE reads its report: a plain file inside the worktree
+  (no symlink, at most 32 MB), Vitest/Jest JSON (`testResults[].name` with `status: failed` or a failed
+  assertion) or JUnit XML (a `<testcase>` with `<failure>`/`<error>` names its `file`, else
+  `classname`; a `<testsuite>` counting failures or errors without one names its own `file`, else `name`).
+- Each named file must be an existing file inside the worktree whose relative path is plain (letters,
+  digits, `.`, `_`, `-`, `@`, `+`, `/`; not starting with `-`), because the path goes into a shell line.
+  At most 10 files.
+- The rerun runs `rerunFiles.command` once per file, `{files}` replaced by that path, **one at a time**,
+  within the check's `timeoutSec` for all of them together. It stops at the first file that fails again.
+  All pass: `flaky`. Any fail or time-out: the check ends with that result, as a whole-check rerun would.
+- **Falls back to the whole-check rerun** when the report is missing, unreadable, in neither format,
+  names no failing file (a failure outside the tests, such as Vitest's unhandled errors), more than 10,
+  or any file that fails the checks above. A timed-out first try always reruns whole.
+- `ChecksRunCheck.rerunFiles` lists the files (set while the rerun runs and after). Review shows "Failed,
+  then its 3 failing files passed on their own" and the list ("Ran again on their own, one at a time"); the
+  rerun's output heads each file's part with `[oIDE] Running failing file 1 of 3 again on its own: <path>`,
+  and the first try's output is kept as before.
+- `checks_run.file_reruns` counts the checks rerun this way (count bucket).
+
 ### Result and fingerprint
 
 - `AgentSummary.checksRun = { state: queued|running|done|cancelled, trigger: submit|manual,
   fingerprint?, startedAt, finishedAt?, checks: [{ id, name, status: pending|running|passed|failed|
-  timed-out|cancelled|flaky, exitCode?, durationMs?, firstTry? }] }`, set through `Supervisor.setChecksRun`.
+  timed-out|cancelled|flaky, exitCode?, durationMs?, firstTry?, rerunFiles? }] }`, set through `Supervisor.setChecksRun`.
 - `fingerprint` is `worktreeFingerprint` ([git-worktrees](git-worktrees.md#worktree-fingerprint)),
   taken **after** the run so files the checks write do not count. Review shows "Changed since these
   checks ran" when the current fingerprint differs (`checks.changed { agentId }` → `{ changed }`).
@@ -593,7 +636,8 @@ reviewer: off | pass | fail | no_verdict, trigger: submit | changed | restart, r
 gate that ends (`trigger`: what started it; `review_kept`: only main was merged in cleanly and the
 reviewer's earlier pass was kept), and the setting keys
 `agents.verification.reviewer`, `agents.verification.maxRounds` and `agents.verification.rerunFailedChecks`
-([telemetry](telemetry.md)). `checks_run.flaky` counts the checks that passed only on the rerun. Never
+([telemetry](telemetry.md)). `checks_run.flaky` counts the checks that passed only on the rerun; `checks_run.file_reruns` the checks
+rerun by their failing test files only. Never
 titles, check names, commands, output, findings or paths. `page_captured { outcome }` per capture and
 `review_agent_run.evidence` (how many screenshots the reviewer was shown); never a URL, caption or image.
 

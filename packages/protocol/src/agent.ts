@@ -757,6 +757,11 @@ export const ChecksRunCheck = z.object({
       durationMs: z.number().int().nonnegative().optional(),
     })
     .optional(),
+  /**
+   * Set when the rerun ran only the failing test files from the first try's report (the check's
+   * `rerunFiles`, one file at a time) instead of the whole check: those files, relative to the worktree.
+   */
+  rerunFiles: z.array(z.string().max(300)).max(10).optional(),
 });
 export type ChecksRunCheck = z.infer<typeof ChecksRunCheck>;
 

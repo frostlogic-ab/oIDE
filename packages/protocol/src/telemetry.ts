@@ -670,13 +670,15 @@ export const TELEMETRY_EVENTS = {
   checks_run: def({
     from: 'main',
     question:
-      "How often does oIDE run a project's own checks on an agent's work (on submit or by hand), how many checks do projects declare, how often do they pass, fail, time out or get cancelled, and how many only passed on a rerun (flaky)?",
+      "How often does oIDE run a project's own checks on an agent's work (on submit or by hand), how many checks do projects declare, how often do they pass, fail, time out or get cancelled, how many only passed on a rerun (flaky), and how many reruns ran only the failing test files instead of the whole check?",
     props: z.object({
       trigger: z.enum(['submit', 'manual']),
       outcome: z.enum(['passed', 'failed', 'timed_out', 'cancelled']),
       checks: CountBucket,
       /** Checks that failed, then passed when the gate ran them once more (0 for manual runs). */
       flaky: CountBucket,
+      /** Checks the gate reran by their failing test files only (`rerunFiles`), not as a whole. */
+      file_reruns: CountBucket,
     }),
   }),
   pr_checks_opened: def({

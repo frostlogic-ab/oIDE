@@ -4,7 +4,13 @@
   "checks": [
     { "id": "typecheck", "name": "Typecheck", "command": "pnpm typecheck", "timeoutSec": 600 },
     { "id": "lint", "name": "Lint", "command": "pnpm lint", "timeoutSec": 600 },
-    { "id": "test", "name": "Test", "command": "pnpm test", "timeoutSec": 1200 },
+    {
+      "id": "test",
+      "name": "Test",
+      "command": "pnpm test:check",
+      "timeoutSec": 1200,
+      "rerunFiles": { "command": "pnpm vitest run --maxWorkers=1 {files}", "report": "test-results/oide-check-test.json" }
+    },
     { "id": "wiki-lint", "name": "Wiki lint", "command": "pnpm wiki:lint", "timeoutSec": 120 }
   ]
 }
