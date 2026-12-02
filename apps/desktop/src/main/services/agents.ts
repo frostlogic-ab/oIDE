@@ -133,6 +133,16 @@ export interface AgentsServiceOptions {
 }
 
 /** Do not disturb is on (Settings › agents.notifications.snoozedUntil is in the future). */
+/**
+ * A gate end that says nothing new to the person: a re-verify on its own that ended Verified (or found
+ * nothing to check), or a submit Verified again whose only change since it was last Verified is main
+ * merged in (`mergeOnly`). Failures always speak.
+ */
+export function quietGateEnd(end: { outcome: string; again?: boolean; mergeOnly?: boolean }): boolean {
+  if (end.again && (end.outcome === 'verified' || end.outcome === 'skipped')) return true;
+  return !!end.mergeOnly && end.outcome === 'verified';
+}
+
 export function notificationsSnoozed(n: { snoozedUntil?: number }, now = Date.now()): boolean {
   return (n.snoozedUntil ?? 0) > now;
 }
@@ -667,10 +677,11 @@ export class AgentsService {
    * The verification gate ended on this agent (ADR 0036): the "ready for review" notice its submit held
    * back. Verified says so; a failed gate is a warning with the reason (over to you). `again`: the gate
    * re-verified changed Verified work on its own: Verified again (or nothing to report) is quiet, the
-   * person already heard this work was ready; a failure still warns. Declared checks that did not run
+   * person already heard this work was ready; a failure still warns. `mergeOnly`: a submit Verified again
+   * whose only change since it was last Verified is main merged in: quiet too. Declared checks that did not run
    * (`checks-missing`) warn like a failure: the work is not Verified and waits for a person.
    */
-  notifyGateEnded(agentId: string, end: { outcome: 'verified' | 'failed' | 'skipped' | 'needs-person' | 'checks-missing'; message?: string; again?: boolean; line?: { agents: number; raised: boolean } }): void {
+  notifyGateEnded(agentId: string, end: { outcome: 'verified' | 'failed' | 'skipped' | 'needs-person' | 'checks-missing'; message?: string; again?: boolean; mergeOnly?: boolean; line?: { agents: number; raised: boolean } }): void {
     const s = this.supervisor.get(agentId);
     if (!s) return;
     // A failed gate counts on the app icon badge (its status did not change).
@@ -691,7 +702,7 @@ export class AgentsService {
       });
       return;
     }
-    if (end.again && (end.outcome === 'verified' || end.outcome === 'skipped')) return;
+    if (quietGateEnd(end)) return;
     if (end.outcome === 'skipped') {
       if (s.status === 'ready-for-review') this.notifyFor(s);
       return;

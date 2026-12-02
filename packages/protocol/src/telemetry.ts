@@ -958,6 +958,8 @@ export const TELEMETRY_EVENTS = {
       trigger: z.enum(['submit', 'changed', 'restart']).optional(),
       /** Only main was merged in cleanly: the checks ran again and the reviewer's earlier pass was kept. */
       review_kept: z.boolean().optional(),
+      /** Verified, and the only change since it was last Verified is main merged in (its card got one line, no notice). */
+      merge_only: z.boolean().optional(),
     }),
   }),
   review_agent_run: def({
@@ -1018,8 +1020,8 @@ export const TELEMETRY_EVENTS = {
   board_card_followed: def({
     from: 'main',
     question:
-      'Do kanban cards follow their agents without anyone moving them: how often does oIDE move a linked card to in progress, in review or done (or note that its agent was discarded), and how often was the card already there or further along?',
-    props: z.object({ step: z.enum(['in_progress', 'in_review', 'done', 'discarded']), moved: z.boolean() }),
+      'Do kanban cards follow their agents without anyone moving them: how often does oIDE move a linked card to in progress, in review or done (or note that its agent was discarded), how often does it add a one-line re-verify comment instead of a full summary (re_verified), and how often was the card already there or further along?',
+    props: z.object({ step: z.enum(['in_progress', 'in_review', 'done', 'discarded', 're_verified']), moved: z.boolean() }),
   }),
   board_change_reached_agent: def({
     from: 'main',

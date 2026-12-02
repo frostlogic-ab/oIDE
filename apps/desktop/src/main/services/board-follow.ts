@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { BOARD_LIMITS, BOARD_OIDE_AUTHOR, BOARD_OIDE_AUTHOR_NAME, resolveRoles, type AgentSummary, type AgentVerification, type ArtifactMeta, type BoardCard, type BoardOp, type BoardOpContext, type KanbanBoard } from '@oide/protocol';
+import { BOARD_CHANGED_LEAD as CHANGED_LEAD, BOARD_LIMITS, BOARD_MERGED_IN_LEAD as MERGED_IN_LEAD, BOARD_OIDE_AUTHOR, BOARD_OIDE_AUTHOR_NAME, resolveRoles, type AgentSummary, type AgentVerification, type ArtifactMeta, type BoardCard, type BoardOp, type BoardOpContext, type KanbanBoard } from '@oide/protocol';
 
 /**
  * Cards follow their agents (kanban-boards.md › Cards follow their agents). When an agent linked to a
@@ -10,6 +10,8 @@ import { BOARD_LIMITS, BOARD_OIDE_AUTHOR, BOARD_OIDE_AUTHOR_NAME, resolveRoles, 
  * | starts working for the first time        | to the in-progress column                                     |
  * | reaches `ready-for-review` (each submit) | to the in-review column, comment quoting the start of its summary |
  * | its verification gate ends (gate on)     | to the in-review column, the same comment led by the gate's outcome |
+ * | … Verified again, only main merged in    | to the in-review column, one line: "Main merged in (9f5b307), 2 conflicts in docs resolved · Verified again · checks 4/4" |
+ * | the gate re-verified on its own          | no move, one line: the same, or "Checked again after the work changed · <outcome>" |
  * | archived with reason `merged`            | to the first done column, comment "Merged" (PR # or commit)    |
  * | archived as `discarded`, or removed      | no move, comment "The agent was discarded"                    |
  * | ends in `error`                          | nothing (the Wall already calls the user)                     |
@@ -25,7 +27,7 @@ import { BOARD_LIMITS, BOARD_OIDE_AUTHOR, BOARD_OIDE_AUTHOR_NAME, resolveRoles, 
  */
 
 /** What happened to the agent. */
-export type FollowStep = 'start' | 'review' | 'merged' | 'discarded';
+export type FollowStep = 'start' | 'review' | 're-verified' | 'merged' | 'discarded';
 
 /** A done column for a merge on a board without `roles.done` (and the preferred one among several). */
 export const SHIPPED_NAME = /shipped|done|merged|released/i;
@@ -168,6 +170,35 @@ export function gateLine(s: Pick<AgentSummary, 'verification' | 'checksRun' | 'n
   return parts.join(' · ');
 }
 
+/** " in docs": the top folder every conflicted file shares (or the one file at the root); empty when they differ. */
+function conflictArea(files: readonly string[]): string {
+  const tops = new Set(files.map((f) => f.split('/')[0]!));
+  return tops.size === 1 ? ` in ${cut([...tops][0]!, 80)}` : '';
+}
+
+/**
+ * The one line for a gate that ended Verified with only main merged in since the work was last Verified
+ * (`AgentVerification.mergedIn`): "Main merged in (9f5b307), 2 conflicts in docs resolved · Verified again
+ * · checks 4/4". Undefined when the gate did not end so. oIDE's own words, apart from the folder name.
+ */
+export function mergedInLine(s: Pick<AgentSummary, 'verification' | 'checksRun' | 'needsPerson'>): string | undefined {
+  const m = s.verification?.state === 'verified' ? s.verification.mergedIn : undefined;
+  const outcome = m && gateLine(s);
+  if (!m || !outcome) return undefined;
+  const times = m.merges > 1 ? ` ${m.merges} times` : '';
+  const n = m.conflicts.length;
+  const conflicts = n ? `, ${n} ${n === 1 ? 'conflict' : 'conflicts'}${conflictArea(m.conflicts)} resolved` : '';
+  return `${MERGED_IN_LEAD}${times} (${m.commit.slice(0, 7)})${conflicts} · ${outcome.replace(/^Verified/, 'Verified again')}`;
+}
+
+/** The one line for a gate oIDE ran on its own on changed work, once it ended. */
+export function reverifiedLine(s: Pick<AgentSummary, 'verification' | 'checksRun' | 'needsPerson'>): string | undefined {
+  const merged = mergedInLine(s);
+  if (merged) return merged;
+  const outcome = gateLine(s);
+  return outcome ? `${CHANGED_LEAD} · ${outcome.replace(/^Verified/, 'Verified again')}` : undefined;
+}
+
 /** "Merged", with the pull request number or the short merge commit when there is one. */
 export function mergedComment(info: { pr?: number; mergeCommit?: string }): string {
   if (info.pr) return `Merged (pull request #${info.pr})`;
@@ -184,10 +215,11 @@ export function followOps(b: KanbanBoard, card: BoardCard, step: FollowStep, inf
   const t = followTargets(b);
   if (!t.inProgress && !t.inReview && !t.done) return [];
   const target = step === 'start' ? t.inProgress : step === 'review' ? t.inReview : step === 'merged' ? t.done : undefined;
-  if (step !== 'discarded' && !target) return [];
+  if (step !== 'discarded' && step !== 're-verified' && !target) return [];
   const ops: BoardOp[] = [];
   if (target && rank(t, target) > rank(t, card.column)) ops.push({ op: 'move_card', cardId: card.id, column: target });
-  const text = step === 'review' ? reviewComment(info.summary, info.gate) : step === 'merged' ? mergedComment(info) : step === 'discarded' ? DISCARDED_TEXT : undefined;
+  // `line`: the whole comment (a merge-only re-verify), never the agent's summary.
+  const text = info.line ?? (step === 'review' ? reviewComment(info.summary, info.gate) : step === 'merged' ? mergedComment(info) : step === 'discarded' ? DISCARDED_TEXT : undefined);
   // A card full of comments still moves.
   if (text && card.comments.length < BOARD_LIMITS.comments) ops.push({ op: 'add_comment', cardId: card.id, text });
   return ops;
@@ -204,6 +236,8 @@ const FollowRecord = z.object({
   started: z.boolean().optional(),
   /** `review.submittedAt` of the last submit main followed. */
   reviewed: z.number().optional(),
+  /** `verification.finishedAt` of the last re-verify on its own main commented on. */
+  reverified: z.number().optional(),
   merged: z.boolean().optional(),
   discarded: z.boolean().optional(),
 });
@@ -242,7 +276,7 @@ export interface BoardFollowDeps {
   trusted: (projectId: string) => boolean;
   kv: FollowKv;
   /** Telemetry: which step, and whether the card moved. */
-  track?: (props: { step: 'in_progress' | 'in_review' | 'done' | 'discarded'; moved: boolean }) => void;
+  track?: (props: { step: 'in_progress' | 'in_review' | 'done' | 'discarded' | 're_verified'; moved: boolean }) => void;
   log?: (message: string, detail?: unknown) => void;
   now?: () => number;
 }
@@ -451,8 +485,10 @@ export class BoardFollowService {
     // Gate on: the submit only starts the checks; the card moves once the gate ends (in any status: the
     // gate also fails when a fix turn ends without a submit). Gate off or stepped aside: on the submit.
     if (fresh && (gate === 'ended' || (gate === 'none' && s.status === 'ready-for-review'))) {
-      const line = gate === 'ended' ? gateLine(s) : undefined;
-      this.step(s.id, { ...rec, started: true, reviewed: fresh.submittedAt }, 'review', { summary: fresh.summary, ...(line ? { gate: line } : {}) });
+      // Verified again with only main merged in since it was last Verified: one line, not the summary.
+      const merged = gate === 'ended' ? mergedInLine(s) : undefined;
+      const line = gate === 'ended' && !merged ? gateLine(s) : undefined;
+      this.step(s.id, { ...rec, started: true, reviewed: fresh.submittedAt }, 'review', merged ? { line: merged } : { summary: fresh.summary, ...(line ? { gate: line } : {}) });
     } else if (!rec.started && STARTED.has(s.status)) {
       this.step(s.id, { ...rec, started: true }, 'start');
     }
@@ -475,10 +511,23 @@ export class BoardFollowService {
    * The gate ended or stepped aside (`notifyReady`): follow the agent from where it is now. A gate that
    * steps aside publishes no new summary, so without this its submit would never move the card.
    */
-  gateEnded(agentId: string): void {
+  gateEnded(agentId: string, end?: { outcome: string; again?: boolean }): void {
     if (this.disposed) return;
     const s = this.deps.agent(agentId);
-    if (s) this.observe(s);
+    if (!s) return;
+    this.observe(s);
+    // A gate oIDE ran on its own on changed work (no submit): one line with its outcome, no move.
+    if (end?.again && end.outcome !== 'skipped') this.reverified(s);
+  }
+
+  /** One line for a re-verify on its own, once per gate run (its `finishedAt`). */
+  private reverified(s: AgentSummary): void {
+    if (!this.byAgent.has(s.id)) return;
+    const rec = this.record(s.id) ?? {};
+    const at = s.verification?.finishedAt;
+    const line = reverifiedLine(s);
+    if (rec.merged || at === undefined || !line || rec.reverified === at) return;
+    this.step(s.id, { ...rec, projectId: s.projectId, reverified: at }, 're-verified', { line });
   }
 
   /** The supervisor's `archived` event: merged or discarded. */
@@ -521,7 +570,7 @@ export class BoardFollowService {
           },
           { author: BOARD_OIDE_AUTHOR, authorName: BOARD_OIDE_AUTHOR_NAME },
         );
-        if (out) this.deps.track?.({ step: step === 'start' ? 'in_progress' : step === 'review' ? 'in_review' : step === 'merged' ? 'done' : 'discarded', moved });
+        if (out) this.deps.track?.({ step: step === 're-verified' || (step === 'review' && info.line) ? 're_verified' : step === 'start' ? 'in_progress' : step === 'review' ? 'in_review' : step === 'merged' ? 'done' : 'discarded', moved });
       } catch (err) {
         // A board that cannot be read or changed: never retried (no loop), the next step tries again.
         this.deps.log?.(`board follow: ${step} on a card failed`, err);
@@ -550,7 +599,7 @@ export function boardVisibleTo(projectId: string | undefined, m: ArtifactMeta, t
 }
 
 /** What a step's comment says: the agent's summary and the gate's outcome (review), the PR or merge commit (merged). */
-type FollowInfo = { summary?: string; gate?: string; pr?: number; mergeCommit?: string };
+type FollowInfo = { summary?: string; gate?: string; line?: string; pr?: number; mergeCommit?: string };
 
 /** agent id → its cards, from the boards' links. */
 function agentIndex(boards: ReadonlyMap<string, BoardEntry>): Map<string, CardRef[]> {

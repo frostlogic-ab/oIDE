@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { branchDiffKey, onlyBaseMergedIn, worktreeFingerprint } from '../src/index.js';
+import { branchDiffKey, changedLinesKey, mergedInOnly, onlyBaseMergedIn, worktreeFingerprint } from '../src/index.js';
 import { cleanup, commitAll, makeRepo, sh, write } from './helpers.js';
 
 afterAll(cleanup);
@@ -99,6 +99,113 @@ describe('onlyBaseMergedIn', () => {
     expect(await onlyBaseMergedIn(wt, { fromTree: 'nope', currentTree: verified, base: 'main' })).toBe(false);
     // Not a merge commit at all.
     expect(await onlyBaseMergedIn(wt, { fromTree: verified, currentTree: verified, base: 'main' })).toBe(false);
+  });
+});
+
+describe('mergedInOnly', () => {
+  const head = (wt: string) => sh(wt, 'rev-parse', 'HEAD').trim();
+
+  it('a clean merge of main: the merge commit, no conflicts', async () => {
+    const { repo, wt, verified } = await setup();
+    write(repo, 'b.txt', 'b from main\n');
+    commitAll(repo, 'main moves on');
+    sh(wt, 'merge', '-q', '--no-edit', 'main');
+    expect(await mergedInOnly(wt, { fromTree: verified, currentTree: await worktreeFingerprint(wt), base: 'main' })).toEqual({ commit: head(wt), merges: 1, conflicts: [] });
+  });
+
+  it('main changed lines next to the branch hunk: still merge-only (context is not the feature)', async () => {
+    const { repo, wt, verified } = await setup();
+    write(repo, 'a.txt', lines(40).replace('line 4\n', 'line 4 from main\n'));
+    commitAll(repo, 'main touches the context');
+    sh(wt, 'merge', '-q', '--no-edit', 'main');
+    expect(await mergedInOnly(wt, { fromTree: verified, currentTree: await worktreeFingerprint(wt), base: 'main' })).toMatchObject({ merges: 1, conflicts: [] });
+  });
+
+  it('a conflict resolved by keeping both sides (two rows added at the same place): merge-only, the file named', async () => {
+    const repo = makeRepo({ 'docs/table.md': '| a |\n| b |\n' });
+    const wt = join(repo, '..', 'wt-table');
+    sh(repo, 'worktree', 'add', '-q', '-b', 'rows', wt, 'main');
+    write(wt, 'docs/table.md', '| a |\n| b |\n| branch row |\n');
+    commitAll(wt, 'a row');
+    const verified = await worktreeFingerprint(wt);
+    write(repo, 'docs/table.md', '| a |\n| b |\n| main row |\n');
+    commitAll(repo, 'a row on main');
+    try {
+      sh(wt, 'merge', '-q', '--no-edit', 'main');
+    } catch {
+      // conflict expected
+    }
+    write(wt, 'docs/table.md', '| a |\n| b |\n| main row |\n| branch row |\n');
+    sh(wt, 'add', '-A');
+    sh(wt, 'commit', '-q', '--no-edit');
+    expect(await mergedInOnly(wt, { fromTree: verified, currentTree: await worktreeFingerprint(wt), base: 'main' })).toEqual({ commit: head(wt), merges: 1, conflicts: ['docs/table.md'] });
+  });
+
+  it('a conflict resolved by rewriting the branch line: the feature changed', async () => {
+    const { repo, wt, verified } = await setup();
+    write(repo, 'a.txt', lines(40).replace('line 2\n', 'line 2 changed by main\n'));
+    commitAll(repo, 'main conflicts');
+    try {
+      sh(wt, 'merge', '-q', '--no-edit', 'main');
+    } catch {
+      // conflict expected
+    }
+    write(wt, 'a.txt', lines(40).replace('line 2\n', 'line 2 changed by both\n'));
+    sh(wt, 'add', '-A');
+    sh(wt, 'commit', '-q', '--no-edit');
+    expect(await mergedInOnly(wt, { fromTree: verified, currentTree: await worktreeFingerprint(wt), base: 'main' })).toBeUndefined();
+  });
+
+  it('two merges of main in a row: both counted, the latest named', async () => {
+    const { repo, wt, verified } = await setup();
+    write(repo, 'b.txt', 'b from main\n');
+    commitAll(repo, 'main 1');
+    sh(wt, 'merge', '-q', '--no-edit', 'main');
+    write(repo, 'c.txt', 'c from main\n');
+    commitAll(repo, 'main 2');
+    sh(wt, 'merge', '-q', '--no-edit', 'main');
+    expect(await mergedInOnly(wt, { fromTree: verified, currentTree: await worktreeFingerprint(wt), base: 'main' })).toEqual({ commit: head(wt), merges: 2, conflicts: [] });
+  });
+
+  it('a commit of its own after the merge, an edit in the merge, or uncommitted work: not merge-only', async () => {
+    const own = await setup();
+    write(own.repo, 'b.txt', 'b from main\n');
+    commitAll(own.repo, 'main moves on');
+    sh(own.wt, 'merge', '-q', '--no-edit', 'main');
+    write(own.wt, 'c.txt', 'new\n');
+    expect(await mergedInOnly(own.wt, { fromTree: own.verified, currentTree: await worktreeFingerprint(own.wt), base: 'main' })).toBeUndefined();
+    commitAll(own.wt, 'more work');
+    expect(await mergedInOnly(own.wt, { fromTree: own.verified, currentTree: await worktreeFingerprint(own.wt), base: 'main' })).toBeUndefined();
+
+    const amended = await setup();
+    write(amended.repo, 'b.txt', 'b from main\n');
+    commitAll(amended.repo, 'main moves on');
+    sh(amended.wt, 'merge', '-q', '--no-edit', 'main');
+    write(amended.wt, 'a.txt', lines(40).replace('line 2\n', 'line 2 changed by the branch\n').replace('line 30\n', 'line 30 edited\n'));
+    sh(amended.wt, 'commit', '-q', '-a', '--amend', '--no-edit');
+    expect(await mergedInOnly(amended.wt, { fromTree: amended.verified, currentTree: await worktreeFingerprint(amended.wt), base: 'main' })).toBeUndefined();
+  });
+
+  it('another branch merged in, nothing merged, or input it cannot trust: undefined', async () => {
+    const other = await setup();
+    sh(other.repo, 'checkout', '-q', '-b', 'other');
+    write(other.repo, 'b.txt', 'b from other\n');
+    commitAll(other.repo, 'other work');
+    sh(other.repo, 'checkout', '-q', 'main');
+    sh(other.wt, 'merge', '-q', '--no-edit', 'other');
+    expect(await mergedInOnly(other.wt, { fromTree: other.verified, currentTree: await worktreeFingerprint(other.wt), base: 'main' })).toBeUndefined();
+    expect(await mergedInOnly(other.wt, { fromTree: other.verified, currentTree: other.verified, base: 'main' })).toBeUndefined();
+    expect(await mergedInOnly(other.wt, { fromTree: other.verified, currentTree: await worktreeFingerprint(other.wt), base: '--output=x' })).toBeUndefined();
+  });
+});
+
+describe('changedLinesKey', () => {
+  it('ignores context, positions and blob ids, not the changed lines or files', () => {
+    const a = 'diff --git a/x b/x\nindex 111..222 100644\n--- a/x\n+++ b/x\n@@ -1,3 +1,3 @@ fn\n a\n-b\n+c\n';
+    const b = 'diff --git a/x b/x\nindex 333..444 100644\n--- a/x\n+++ b/x\n@@ -10,3 +10,3 @@ other\n z\n-b\n+c\n';
+    expect(changedLinesKey(a)).toBe(changedLinesKey(b));
+    expect(changedLinesKey(a)).not.toBe(changedLinesKey(a.replace('+c', '+d')));
+    expect(changedLinesKey(a)).not.toBe(changedLinesKey(a.replaceAll('/x', '/y')));
   });
 });
 
