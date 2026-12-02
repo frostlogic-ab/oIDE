@@ -24,8 +24,11 @@ function producedByDetail(p: GateProducedBy): string {
     lines.push(`Checks list: ${l.hash}`);
     lines.push(`Read from: ${l.source === 'default-branch' ? "the default branch's commit" : "the project's main checkout"}`);
     lines.push(l.accepted ? 'Accepted on this computer' : 'Not accepted on this computer');
-  } else lines.push('The project declares no checks');
-  lines.push(p.reviewer ? `Reviewer: ${AGENT_PROVIDER_LABELS[p.reviewer.cli]}${p.reviewer.version ? ` ${p.reviewer.version}` : ' (version unknown)'}` : 'No reviewer judged this pass');
+  } else lines.push('No checks list was read: the project declares none, or it could not be read');
+  const r = p.reviewer;
+  if (!r) lines.push('No reviewer gave this pass a verdict');
+  else if (!r.cli) lines.push('Reviewer: not recorded (its earlier pass was kept)');
+  else lines.push(`Reviewer: ${AGENT_PROVIDER_LABELS[r.cli]}${r.version ? ` ${r.version}` : ' (version unknown)'}${r.kept ? ' (its earlier pass was kept)' : ''}`);
   return lines.join('\n');
 }
 

@@ -100,7 +100,12 @@ describe('gateProducedByLine and shortCliVersion', () => {
   it('names the oIDE version, the checks list with its acceptance and source, and the reviewer', () => {
     expect(gateProducedByLine({ oide: '0.42.1', checksList: { hash, source: 'checkout', accepted: true }, reviewer: { cli: 'codex', version: '1.3' } })).toBe('oIDE 0.42.1 · checks list a1b2c3 (accepted) · reviewer Codex 1.3');
     expect(gateProducedByLine({ oide: '0.42.1', checksList: { hash, source: 'default-branch', accepted: false }, reviewer: { cli: 'claude' } })).toBe('oIDE 0.42.1 · checks list a1b2c3 (not accepted, from the default branch) · reviewer Claude Code');
-    expect(gateProducedByLine({ oide: 'unknown' })).toBe('oIDE unknown · no checks list · no reviewer');
+    expect(gateProducedByLine({ oide: 'unknown' })).toBe('oIDE unknown · no checks list read · no reviewer');
+  });
+  it('a kept review names the earlier reviewer, or says it was not recorded', () => {
+    const list = { hash, source: 'checkout' as const, accepted: true };
+    expect(gateProducedByLine({ oide: '0.42.1', checksList: list, reviewer: { cli: 'codex', version: '1.3', kept: true } })).toBe('oIDE 0.42.1 · checks list a1b2c3 (accepted) · reviewer Codex 1.3 (earlier pass kept)');
+    expect(gateProducedByLine({ oide: '0.42.1', checksList: list, reviewer: { kept: true } })).toBe('oIDE 0.42.1 · checks list a1b2c3 (accepted) · reviewer not recorded (earlier pass kept)');
   });
   it('keeps only a version out of what a CLI prints', () => {
     expect(shortCliVersion('2.1.3 (Claude Code)')).toBe('2.1.3');

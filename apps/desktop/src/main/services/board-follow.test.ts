@@ -486,7 +486,7 @@ describe('BoardFollowService', () => {
 describe('reviewComment and gateProducedBy', () => {
   const producedBy = { oide: '0.42.1', checksList: { hash: 'a1b2c3'.padEnd(64, '0'), source: 'default-branch' as const, accepted: false } };
   it('ends the comment with what produced the verdict, after the quoted summary', () => {
-    expect(reviewComment('Done.', 'Gate failed: x', 'oIDE 0.42.1 · no checks list · no reviewer')).toBe(`Gate failed: x\n\n${q('Done.')}\n\nVerdict by oIDE 0.42.1 · no checks list · no reviewer.`);
+    expect(reviewComment('Done.', 'Gate failed: x', 'oIDE 0.42.1 · no checks list read · no reviewer')).toBe(`Gate failed: x\n\n${q('Done.')}\n\nVerdict by oIDE 0.42.1 · no checks list read · no reviewer.`);
     expect(reviewComment('Done.')).toBe(q('Done.'));
   });
   it('only once the gate ended, and only when it was recorded', () => {

@@ -828,8 +828,10 @@ export type VerificationReviewerStep = z.infer<typeof VerificationReviewerStep>;
  * - `checksList` is absent when the project declares no checks.
  *   `source`: `checkout` (the project's main checkout, its working tree) or `default-branch` (the default
  *   branch's commit, when the checkout has no `.oide/checks.json`).
- * - `reviewer` is absent when no reviewer judged this pass (off, skipped, or the earlier pass was kept).
- *   `version`: the version oIDE detected for that CLI (`--version`), when known.
+ * - `reviewer` is absent when no reviewer gave this pass a verdict (off, skipped, no verdict, an error).
+ *   `version`: the version oIDE detected for that CLI (`--version`), when known. `kept`: the reviewer's
+ *   earlier pass was kept (main merged in cleanly, or checks run on work verified without them); `cli` is
+ *   absent when that earlier verdict is from before oIDE recorded it.
  */
 export const GateProducedBy = z.object({
   oide: z.string().min(1).max(40),
@@ -840,7 +842,7 @@ export const GateProducedBy = z.object({
       accepted: z.boolean(),
     })
     .optional(),
-  reviewer: z.object({ cli: AgentProvider, version: z.string().max(40).optional() }).optional(),
+  reviewer: z.object({ cli: AgentProvider.optional(), version: z.string().max(40).optional(), kept: z.literal(true).optional() }).optional(),
 });
 export type GateProducedBy = z.infer<typeof GateProducedBy>;
 
@@ -855,7 +857,9 @@ export function shortCliVersion(v: string | undefined | null): string | undefine
 /**
  * The one line under a verdict (Review) and at the end of the card's gate comment:
  * "oIDE 0.42.1 · checks list a1b2c3 (accepted) · reviewer Codex 1.3". A list read from the default
- * branch says so ("accepted, from the default branch"); no list: "no checks list"; no reviewer: "no reviewer".
+ * branch says so ("accepted, from the default branch"); no list read (none declared, or unreadable): "no checks list read"; no reviewer: "no reviewer".
+ * A kept review says so: "reviewer Codex 1.3 (earlier pass kept)", or "reviewer not recorded (earlier pass
+ * kept)" when that pass is from before oIDE recorded its reviewer.
  */
 export function gateProducedByLine(p: GateProducedBy): string {
   const parts = [`oIDE ${p.oide}`];
@@ -863,9 +867,12 @@ export function gateProducedByLine(p: GateProducedBy): string {
   if (l) {
     const state = l.accepted ? 'accepted' : 'not accepted';
     parts.push(`checks list ${l.hash.slice(0, CHECKS_HASH_SHOWN)} (${l.source === 'default-branch' ? `${state}, from the default branch` : state})`);
-  } else parts.push('no checks list');
-  if (p.reviewer) parts.push(`reviewer ${AGENT_PROVIDER_LABELS[p.reviewer.cli]}${p.reviewer.version ? ` ${p.reviewer.version}` : ''}`);
-  else parts.push('no reviewer');
+  } else parts.push('no checks list read');
+  const r = p.reviewer;
+  if (r) {
+    const who = r.cli ? `reviewer ${AGENT_PROVIDER_LABELS[r.cli]}${r.version ? ` ${r.version}` : ''}` : 'reviewer not recorded';
+    parts.push(r.kept ? `${who} (earlier pass kept)` : who);
+  } else parts.push('no reviewer');
   return parts.join(' · ');
 }
 

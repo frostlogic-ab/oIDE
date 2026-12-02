@@ -834,15 +834,21 @@ must not look the same. So every gate pass records `AgentVerification.producedBy
 | `checksList.hash` | sha256 of the checks list the gate read (`checksHash`, the same hash a person accepts) |
 | `checksList.source` | `checkout` (the project's main checkout, its working tree) or `default-branch` (the default branch's commit, when the checkout has no `.oide/checks.json`; `checks.forProject` → `fromRef`) |
 | `checksList.accepted` | whether that list was accepted on this machine when the gate read it |
-| `reviewer.cli`, `reviewer.version` | the CLI the reviewer ran on (`ReviewEnded.provider`; a fallback review: the CLI that gave the verdict) and the version oIDE detected for it (`--version`, `shortCliVersion`), when known |
+| `reviewer.cli`, `reviewer.version` | the CLI the reviewer ran on (`ReviewEnded.provider`; a fallback review: the CLI that gave the verdict) and the version oIDE detected for it (`--version`, `shortCliVersion`), when known. `reviewer.kept`: the earlier pass was kept (no `cli` when that pass predates this field) |
 
-- Set at step 1 of each pass, from `checks.planned` (which now returns the list it looked at). `checksList`
-  is absent when the project declares no checks; `reviewer` is absent until a reviewer judges the pass (off,
-  skipped, not started). A re-verify that keeps the review after main was merged in cleanly keeps the
-  earlier reviewer (its pass still stands) with this oIDE's version and list.
+- Set at step 1 of each pass, from `checks.planned` (`checksPlan` returns the list it planned from).
+  `checksList` is absent when the project declares no checks, and when the declared list could not be read
+  (`missing: 'unreadable'`): then no list was read, and the empty list's hash, "accepted", would name a list
+  that never existed.
+- `reviewer` is set only when a reviewer gave the pass a verdict (pass, or findings sent back); off, skipped,
+  no verdict and an error leave it out.
+- A re-verify that keeps the review (main merged in cleanly, or checks run on work verified without them)
+  records the earlier reviewer with `kept: true`, with this oIDE's version and list. A kept pass from before
+  oIDE recorded its reviewer has no `cli`.
 - One line, `gateProducedByLine`: "oIDE 0.42.1 · checks list a1b2c3 (accepted) · reviewer Codex 1.3"; a list
-  read from the default branch says "(accepted, from the default branch)"; none: "no checks list", "no
-  reviewer". The hash shows its first 6 characters (`CHECKS_HASH_SHOWN`).
+  read from the default branch says "(accepted, from the default branch)"; no list: "no checks list read";
+  no reviewer: "no reviewer"; a kept review: "reviewer Codex 1.3 (earlier pass kept)", or "reviewer not
+  recorded (earlier pass kept)". The hash shows its first 6 characters (`CHECKS_HASH_SHOWN`).
 - Shown under the verdict in [Review](screen-review.md#verification) (the whole hash, the source and the
   reviewer on hover), and at the end of the [card's gate comment](#board-cards).
 - Gate-end flow events keep the version and the first 12 characters of the hash, so

@@ -302,6 +302,15 @@ const AUTO_NOTE: Record<NonNullable<Gate['auto']>, string> = {
 /** The reason while the gate runs again on work whose declared checks had not run. */
 const MISSING_AGAIN_NOTE = 'Its checks did not run before; oIDE runs them now.';
 
+/**
+ * The reviewer a kept review records (`GateProducedBy.reviewer` with `kept`): the earlier verdict's, or, for a
+ * verdict from before oIDE recorded it, none named, so the line says "reviewer not recorded (earlier pass kept)".
+ */
+function keptReviewer(v: Pick<AgentVerification, 'producedBy'>): NonNullable<GateProducedBy['reviewer']> {
+  const { kept: _kept, ...earlier } = v.producedBy?.reviewer ?? {};
+  return { ...earlier, kept: true };
+}
+
 /** Whether the gate runs the project's checks, and when not, why (`missing`: the project declares checks). */
 export type ChecksPlan = ({ run: true } | { run: false; reason: string; missing?: ChecksMissing }) & {
   /** The list the plan was made from, for what produced the verdict (`GateProducedBy.checksList`); absent when none is declared. */
@@ -315,10 +324,12 @@ export type ChecksPlan = ({ run: true } | { run: false; reason: string; missing?
  */
 export function checksPlan(list: { declared: boolean; checks: readonly unknown[]; accepted: boolean; errors: readonly string[]; fromRef?: string; hash?: string }): ChecksPlan {
   if (!list.declared) return { run: false, reason: 'This project declares no checks (.oide/checks.json).' };
+  // Declared but unreadable: no list was read, so the verdict names none (an empty list's hash, "accepted",
+  // would be a list nobody accepted and that never existed).
+  if (!list.checks.length) return { run: false, reason: (list.errors[0] ?? 'unknown error').slice(0, 300), missing: 'unreadable' };
   // What the verdict records it used: the list's hash, where it was read from, and whether it was accepted here.
   const used: { list?: GateChecksList } =
     list.hash && /^[0-9a-f]{6,64}$/.test(list.hash) ? { list: { hash: list.hash, source: list.fromRef ? 'default-branch' : 'checkout', accepted: list.accepted } } : {};
-  if (!list.checks.length) return { run: false, reason: (list.errors[0] ?? 'unknown error').slice(0, 300), missing: 'unreadable', ...used };
   if (!list.accepted) return { run: false, reason: list.fromRef ? `as committed on ${list.fromRef}` : '', missing: 'not-accepted', ...used };
   return { run: true, ...used };
 }
@@ -662,7 +673,7 @@ export class VerificationService {
     if (!SETTLED.has(cur.status) || cur.mergeConflict || cur.prFix) return;
     this.reverified.set(agentId, [...(this.reverified.get(agentId) ?? []), now].slice(-REVERIFIED_MAX));
     const afterMissing = v.state === 'checks-missing';
-    const g: Gate = { agentId, phase: 'turn-ended', round: 0, maxRounds: s.maxRounds, startedAt: this.now, token: 0, sawWorking: false, checks: 'pending', reviewer: 'off', auto: 'changed', ...(keepReview ? { keepReview, ...(v.producedBy?.reviewer ? { keptReviewer: v.producedBy.reviewer } : {}) } : {}), ...(afterMissing ? { afterMissing } : {}) };
+    const g: Gate = { agentId, phase: 'turn-ended', round: 0, maxRounds: s.maxRounds, startedAt: this.now, token: 0, sawWorking: false, checks: 'pending', reviewer: 'off', auto: 'changed', ...(keepReview ? { keepReview, keptReviewer: keptReviewer(v) } : {}), ...(afterMissing ? { afterMissing } : {}) };
     this.gates.set(agentId, g);
     this.o.log?.debug(afterMissing ? 'work whose checks did not run changed: checking it again' : 'verified work changed: verifying it again', { agent: agentId, keepReview });
     this.maybeStart(cur);
@@ -787,7 +798,7 @@ export class VerificationService {
       if (this.closed || !cur || !v || !verifiedWithoutChecks(v) || v.fingerprint !== a.verification?.fingerprint || !this.mayRestart(cur)) continue;
       this.unschedule(a.id);
       const keepReview = v.reviewer === 'pass' && !!fp && fp === v.fingerprint;
-      const g: Gate = { agentId: a.id, phase: 'turn-ended', round: 0, maxRounds: this.settings.maxRounds, startedAt: this.now, token: 0, sawWorking: false, checks: 'pending', reviewer: 'off', auto: 'changed', afterMissing: true, ...(keepReview ? { keepReview, keepNote: UNCHECKED_KEPT_NOTE, ...(v.producedBy?.reviewer ? { keptReviewer: v.producedBy.reviewer } : {}) } : {}) };
+      const g: Gate = { agentId: a.id, phase: 'turn-ended', round: 0, maxRounds: this.settings.maxRounds, startedAt: this.now, token: 0, sawWorking: false, checks: 'pending', reviewer: 'off', auto: 'changed', afterMissing: true, ...(keepReview ? { keepReview, keepNote: UNCHECKED_KEPT_NOTE, keptReviewer: keptReviewer(v) } : {}) };
       this.gates.set(a.id, g);
       this.o.log?.debug('verified without checks in a project that declares them: running its checks', { agent: a.id, keepReview });
       this.maybeStart(cur);
@@ -982,7 +993,8 @@ export class VerificationService {
     const g = this.gates.get(e.builderId);
     if (!g || g.phase !== 'reviewing') return;
     const token = g.token;
-    if (e.provider && g.producedBy) {
+    // Only a reviewer that gave a verdict judged the work: no verdict or an error is not a judgement.
+    if (e.provider && g.producedBy && (e.outcome === 'pass' || e.outcome === 'fail')) {
       const version = this.o.producedBy?.cliVersion?.(e.provider);
       g.producedBy = { ...g.producedBy, reviewer: { cli: e.provider, ...(version ? { version: version.slice(0, 40) } : {}) } };
     }
