@@ -642,6 +642,16 @@ export const TELEMETRY_EVENTS = {
       verified: z.boolean().optional(),
     }),
   }),
+  merge_conflict_auto: def({
+    from: 'main',
+    question:
+      'When keeping a branch current or local landing merges main in and it conflicts, how often is every conflicted hunk one where both sides only added lines (resolved by keeping both, no agent turn), and how often does it still need the agent? How many hunks? (Never file names.)',
+    props: z.object({
+      outcome: z.enum(['resolved', 'needs_agent']),
+      /** Conflicted hunks found (resolved, or classified before one that was not add/add). */
+      hunks: CountBucket,
+    }),
+  }),
   branch_kept_current: def({
     from: 'main',
     question:

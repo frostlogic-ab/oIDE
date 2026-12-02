@@ -112,6 +112,22 @@ export const BoardFlow = z.object({
 });
 export type BoardFlow = z.infer<typeof BoardFlow>;
 
+/**
+ * A file that conflicted often (Usage › Flow, "Conflict hotspots", ADR 0038 amendment 2026-12-02): how many
+ * times over the last 30 days merging main into an agent's branch, or a branch into main, conflicted in it,
+ * and how many of those oIDE resolved by keeping both sides. Local only; never sent.
+ */
+export const ConflictHotspot = z.object({
+  path: z.string(),
+  /** No `projectId`: a removed project. */
+  projectId: Id.optional(),
+  project: z.string().optional(),
+  count: Count,
+  keptBoth: Count,
+  lastAt: z.number(),
+});
+export type ConflictHotspot = z.infer<typeof ConflictHotspot>;
+
 export const UsageStats = z.object({
   range: UsageRange,
   /** One entry per day of the range, oldest first, today last. */
@@ -149,6 +165,8 @@ export const UsageStats = z.object({
   busiestDay: z.object({ date: z.string(), tokens: Count }).optional(),
   /** Flow numbers (lead time, first-pass yield, fix rounds, …): see `UsageFlow`. */
   flow: UsageFlow.optional(),
+  /** The files that conflicted most often over the last 30 days, whatever the range (at most 10, most first). Absent when none. */
+  conflictHotspots: z.array(ConflictHotspot).max(10).optional(),
 });
 export type UsageStats = z.infer<typeof UsageStats>;
 

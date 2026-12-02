@@ -55,6 +55,14 @@ weeks starting Monday (the first one on the range's first day), drawn when the r
 weeks and one has data. **By project** lists merges, median lead time and yield per project (and flaky
 checks and rounds not the branch's, when the range had any) when more than one project has flow; a removed project folds into one row.
 
+**Conflict hotspots · last 30 days** lists the files that conflicted most often when oIDE merged main
+into an agent's branch (keep branches current, local landing) or a branch into main (at most 10, most
+conflicts first), with how many of those oIDE resolved by keeping both sides
+([ADR 0038 amendment](../../adr/0038-landing-policy.md#amendment-2026-12-02-conflicts-where-both-sides-only-added-lines)):
+a table everyone appends to, a registry, a changelog. Whatever the range; its own card when there is no
+other flow. From `UsageStats.conflictHotspots` (`conflict-hotspots.ts`, kv `merge.conflictFiles`); local
+only, never sent.
+
 The **board header** (`BoardViewer`) shows one quiet line for the board's cards, "Last 30 days: 14
 shipped · median 5 h from approval to merge" (`from start` when none had an approval, `from approval or
 start` when some did), and nothing when none shipped. It reloads when the board changes and when an
