@@ -3,7 +3,9 @@
  * problem its card did not cause (a flaky test, a bug elsewhere, a slow suite) files it with
  * `propose_card` instead of fixing it in its own branch. The card lands where a person reads it before
  * approving (the plan column: Proposed on a new board), never in the queue, linked to the card it came
- * from (`BoardCard.foundOn`). A title close to an open card's title becomes a comment on that card.
+ * from (`BoardCard.foundOn`). A title close to an open card's title becomes a comment on that card when
+ * it is still a proposal (a column without a role); a card in the queue, in progress or in review is
+ * already tracked and gets nothing (an agent never writes, unasked, where approved or running work reads).
  * Pure: main runs `planProposal` under the board's lock (`ArtifactStore.updateBoardFrom`).
  */
 import { z } from 'zod';
@@ -103,7 +105,11 @@ export function nearDuplicate(board: KanbanBoard, title: string): BoardCard | un
 
 /* ---------------------------------------------------------------- the batch */
 
-export type ProposalPlan = { kind: 'card'; ops: BoardOp[]; column: string } | { kind: 'comment'; ops: BoardOp[]; cardId: string; title: string };
+export type ProposalPlan =
+  | { kind: 'card'; ops: BoardOp[]; column: string }
+  | { kind: 'comment'; ops: BoardOp[]; cardId: string; title: string }
+  /** A near-duplicate in the queue, in progress or in review: already tracked, nothing is written. */
+  | { kind: 'existing'; ops: []; cardId: string; title: string; column: string };
 
 const cut = (s: string, max: number) => (s.length <= max ? s : `${s.slice(0, max - 12).trimEnd()}\n\n[…cut]`);
 
@@ -119,7 +125,9 @@ export function proposalComment(input: ProposeCardInput, source: Pick<BoardCard,
 
 /**
  * The batch for one proposal, from the board as it is under the lock. A near-duplicate of an open card
- * becomes one `add_comment` on it; else one `add_card` in the plan column (never the queue), linked to
+ * becomes one `add_comment` on it when it sits in a column without a role (a proposal nobody approved
+ * yet); one in the queue, in progress or in review is `existing` (no write: approved or running work
+ * never gets an agent's text it did not ask for). Else one `add_card` in the plan column (never the queue), linked to
  * the source card, with Priority P2 or P3 only when asked and the board has that option. Throws a
  * `BoardOpError` the agent can act on when the source card is gone or no column can take the card.
  */
@@ -127,7 +135,13 @@ export function planProposal(board: KanbanBoard, sourceCardId: string, input: Pr
   const source = board.cards.find((c) => c.id === sourceCardId);
   if (!source) throw new BoardOpError('The card you were started for is no longer on its board, so oIDE cannot link a proposal to it. Mention the problem in your summary instead.');
   const dup = nearDuplicate(board, input.title);
-  if (dup) return { kind: 'comment', cardId: dup.id, title: dup.title, ops: [{ op: 'add_comment', cardId: dup.id, text: proposalComment(input, source) }] };
+  if (dup) {
+    const r = resolveRoles(board);
+    if (dup.column === r.queue || dup.column === r.inProgress || dup.column === r.inReview) {
+      return { kind: 'existing', cardId: dup.id, title: dup.title, column: board.columns.find((c) => c.id === dup.column)?.name ?? dup.column, ops: [] };
+    }
+    return { kind: 'comment', cardId: dup.id, title: dup.title, ops: [{ op: 'add_comment', cardId: dup.id, text: proposalComment(input, source) }] };
+  }
   const column = boardPlanColumn(board);
   const queue = resolveRoles(board).queue;
   if (!column || column.id === queue) throw new BoardOpError('This board has no column for proposed cards (every column is the queue or done). Mention the problem in your summary instead.');

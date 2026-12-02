@@ -93,14 +93,17 @@ export interface ArtifactsBackend {
   retrievalFinish?(ctx: ArtifactContext, id: string, result: RetrievalResult): Promise<{ status: 'ready' | 'failed'; version: number; entry?: string; error?: string }>;
 }
 
-/** What `propose_card` did: a new card (in `column`), or a comment on the open card `cardId` with a close title. */
+/**
+ * What `propose_card` did: a new card (in `column`), a comment on the proposed card `cardId` with a close
+ * title, or nothing because a card with a close title is already in the queue or in work (`existing`).
+ */
 export interface ProposeCardResult {
-  outcome: 'card' | 'comment';
+  outcome: 'card' | 'comment' | 'existing';
   boardId: string;
   cardId: string;
   /** The new card's title, or the title of the card that got the comment. */
   title: string;
-  /** The column the new card is in (its name). */
+  /** The column the new card (or the existing card) is in, by name. */
   column?: string;
 }
 

@@ -80,6 +80,19 @@ describe('propose_card (found on the way)', () => {
     expect(proposed).toEqual([['builder', 'comment']]);
   });
 
+  it('never writes on an approved or in-progress card: a near-duplicate there is reported, nothing changes', async () => {
+    const { store, backend, b, p, queued, source, proposed } = await setup();
+    const before = await store.readBoard(b.id);
+    const approvalsBefore = await store.boardApprovals(b.id);
+    expect(await backend.proposeCard!({ agentId: 'builder', projectId: p.id }, { ...input, title: 'Ship the settings pages' })).toMatchObject({ outcome: 'existing', cardId: queued, column: 'Approved' });
+    expect(await backend.proposeCard!({ agentId: 'builder', projectId: p.id }, { ...input, title: 'Budget per card for unattended work' })).toMatchObject({ outcome: 'existing', cardId: source, column: 'In progress' });
+    const after = await store.readBoard(b.id);
+    expect(after.meta.version).toBe(before.meta.version);
+    expect(after.board).toEqual(before.board);
+    expect(await store.boardApprovals(b.id)).toEqual(approvalsBefore);
+    expect(proposed).toEqual([['builder', 'existing'], ['builder', 'existing']]);
+  });
+
   it('only for an agent linked to a card on a board it may see', async () => {
     const { store, backend, b, p, q, links } = await setup();
     expect(backend.proposalCardOf!({ agentId: 'builder', projectId: p.id })).toMatchObject({ boardId: b.id });

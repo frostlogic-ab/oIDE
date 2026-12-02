@@ -358,7 +358,7 @@ const TOOLS = {
   propose_card: {
     name: 'propose_card',
     description:
-      `File a problem you found on the way that your card did not cause (a flaky test, a bug elsewhere, a slow suite, a broken runner) as a card a person reads before approving it, instead of fixing it in your branch. oIDE adds it to the board's first column that is not the queue (Proposed on a new board), as yours and linked to the card you work on; never to the queue, and it edits no other card. When an open card already has a close title, your text becomes a comment on that card instead. title: the problem in a few words (at most ${PROPOSE_CARD_LIMITS.title} characters); why: why it matters and that your card did not cause it; evidence: what you saw (test names, error lines, timings, file paths). priority: leave it out, or P2 or P3 (never higher: a person decides). At most ${PROPOSE_CARD_LIMITS.perAgent} proposals per agent. Fix the problem in your branch only when your card cannot pass without it, and propose it as well.`,
+      `File a problem you found on the way that your card did not cause (a flaky test, a bug elsewhere, a slow suite, a broken runner) as a card a person reads before approving it, instead of fixing it in your branch. oIDE adds it to the board's first column that is not the queue (Proposed on a new board), as yours and linked to the card you work on; never to the queue, and it edits no other card. When an open card already has a close title, your text becomes a comment on that card instead (or, when that card is already approved or in work, nothing is added and you are told which card it is). title: the problem in a few words (at most ${PROPOSE_CARD_LIMITS.title} characters); why: why it matters and that your card did not cause it; evidence: what you saw (test names, error lines, timings, file paths). priority: leave it out, or P2 or P3 (never higher: a person decides). At most ${PROPOSE_CARD_LIMITS.perAgent} proposals per agent. Fix the problem in your branch only when your card cannot pass without it, and propose it as well.`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -1132,7 +1132,9 @@ export class OideMcpServer {
     const next =
       out.outcome === 'card'
         ? `Added "${out.title}" to ${out.column ? `"${out.column}"` : 'the board'} (card ${out.cardId}), linked to your card. A person decides whether it is worth doing. Carry on with your own card; do not fix this problem in your branch unless your card cannot pass without it.`
-        : `An open card already has a close title: "${out.title}" (card ${out.cardId}). Your text was added to it as a comment instead of a new card. Carry on with your own card.`;
+        : out.outcome === 'comment'
+          ? `A proposed card already has a close title: "${out.title}" (card ${out.cardId}). Your text was added to it as a comment instead of a new card. Carry on with your own card.`
+          : `This is already tracked: "${out.title}" (card ${out.cardId}) is ${out.column ? `in "${out.column}"` : 'approved or in work'}. Nothing was added. Carry on with your own card.`;
     return text(JSON.stringify({ ok: true, outcome: out.outcome, boardId: out.boardId, cardId: out.cardId, next }));
   }
 

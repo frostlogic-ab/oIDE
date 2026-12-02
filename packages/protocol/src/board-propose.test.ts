@@ -74,6 +74,14 @@ describe('planProposal', () => {
     expect(after.column).toBe(dup.column);
   });
 
+  it('a near-duplicate of an approved or in-progress card writes nothing: it is already tracked', () => {
+    const { b, source } = board();
+    const plan = planProposal(b, source, input('Budget per card for unattended work'));
+    expect(plan).toMatchObject({ kind: 'existing', cardId: source, column: 'In progress', ops: [] });
+    const { board: queued, results } = applyBoardOps(b, [{ op: 'add_card', title: 'Ship the settings page', column: 'Approved' }], { author: 'user', newId });
+    expect(planProposal(queued, source, input('Ship the settings pages'))).toMatchObject({ kind: 'existing', cardId: results[0]!.cardId, column: 'Approved', ops: [] });
+  });
+
   it('never above P2: P2 or P3 only when the board has that option, and P0 or P1 are refused', () => {
     const { b, source } = board();
     const priority = b.properties.find((p) => p.name === 'Priority')!;

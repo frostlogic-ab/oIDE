@@ -195,7 +195,7 @@ export interface McpArtifactsExtras {
    */
   proposalCardOf?: (agentId: string) => { boardId: string; cardId: string; by: ProposedBy } | undefined;
   /** An agent filed a problem found on the way (telemetry: who, and card or comment). */
-  onCardProposed?: (by: ProposedBy, outcome: 'card' | 'comment') => void;
+  onCardProposed?: (by: ProposedBy, outcome: 'card' | 'comment' | 'existing') => void;
 }
 
 export function mcpArtifacts(store: ArtifactStore, trusted: (projectId: string) => boolean, extras: McpArtifactsExtras = {}): McpArtifactsBackend {
@@ -367,8 +367,11 @@ export function mcpArtifacts(store: ArtifactStore, trusted: (projectId: string) 
         },
         { author: `agent:${ctx.agentId}`, ...(name ? { authorName: name } : {}) },
       );
-      if (!out || !plan) throw new Error('Nothing to change.');
+      if (!plan) throw new Error('Nothing to change.');
       extras.onCardProposed?.(link.by, plan.kind);
+      // Already tracked in the queue or in work: nothing was written (updateBoardFrom skips an empty batch).
+      if (plan.kind === 'existing') return { outcome: 'existing', boardId: meta.id, cardId: plan.cardId, title: plan.title, column: plan.column };
+      if (!out) throw new Error('Nothing to change.');
       if (plan.kind === 'comment') return { outcome: 'comment', boardId: meta.id, cardId: plan.cardId, title: plan.title };
       const cardId = out.results[0]?.cardId ?? '';
       const columnId = plan.column;

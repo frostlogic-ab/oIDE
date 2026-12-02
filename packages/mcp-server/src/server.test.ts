@@ -1012,6 +1012,7 @@ describe('propose_card (found on the way)', () => {
       proposalCardOf: (ctx) => (ctx.agentId === 'agent-card' || ctx.agentId === 'agent-rev' ? { boardId: 'art-b', cardId: 'c_1', by: 'builder' } : undefined),
       proposeCard: async (ctx, input) => {
         calls.push({ agentId: ctx.agentId, title: input.title, ...(input.priority ? { priority: input.priority } : {}) });
+        if (input.title.startsWith('tracked')) return { outcome: 'existing', boardId: 'art-b', cardId: 'c_work', title: 'In work', column: 'In progress' };
         return input.title.startsWith('dup') ? { outcome: 'comment', boardId: 'art-b', cardId: 'c_open', title: 'Open card' } : { outcome: 'card', boardId: 'art-b', cardId: `c_${calls.length + 1}`, title: input.title, column: 'Proposed' };
       },
     };
@@ -1048,9 +1049,13 @@ describe('propose_card (found on the way)', () => {
     const dup = JSON.parse(textOf(await card.callTool({ name: 'propose_card', arguments: { ...args, title: 'dup of open' } })));
     expect(dup).toMatchObject({ outcome: 'comment', cardId: 'c_open' });
     expect(dup.next).toMatch(/comment/);
+    const tracked = JSON.parse(textOf(await card.callTool({ name: 'propose_card', arguments: { ...args, title: 'tracked already' } })));
+    expect(tracked).toMatchObject({ outcome: 'existing', cardId: 'c_work' });
+    expect(tracked.next).toMatch(/already tracked.*In progress.*Nothing was added/);
     expect(calls).toEqual([
       { agentId: 'agent-card', title: args.title, priority: 'P3' },
       { agentId: 'agent-card', title: 'dup of open' },
+      { agentId: 'agent-card', title: 'tracked already' },
     ]);
   });
 

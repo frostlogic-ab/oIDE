@@ -1035,8 +1035,8 @@ export const TELEMETRY_EVENTS = {
   card_proposed: def({
     from: 'main',
     question:
-      'Do agents file the problems they find on the way as Proposed cards (propose_card) instead of fixing them in the wrong branch: who files them (the builder of a card or the reviewer of its work), and how often is the problem already on the board (a comment on that card instead of a new one)?',
-    props: z.object({ by: z.enum(['builder', 'reviewer']), outcome: z.enum(['card', 'comment']) }),
+      'Do agents file the problems they find on the way as Proposed cards (propose_card) instead of fixing them in the wrong branch: who files them (the builder of a card or the reviewer of its work), and how often is the problem already on the board (a comment on a proposed card with a close title, or nothing because one is already approved or in work)?',
+    props: z.object({ by: z.enum(['builder', 'reviewer']), outcome: z.enum(['card', 'comment', 'existing']) }),
   }),
   board_plan_refused: def({
     from: 'main',

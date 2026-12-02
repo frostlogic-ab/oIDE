@@ -42,7 +42,11 @@ option order; cards without one last), then position in the column (`orderQueue`
 
 The goal is `goalForCard(board, card, ids, { approvedOnly: true })` (`@oide/protocol`): only the title and
 body (what the approval covers), the board and columns by id. No properties, comments or names an
-agent could change without voiding the approval.
+agent could change without voiding the approval. It ends, like every card goal, with the
+[Found on the way](kanban-boards.md#found-on-the-way) rule: a problem the card did not cause goes into
+`propose_card` (a card in Proposed, never the queue, so Autopilot never picks it up without a person's
+approval), not into this branch, unless the card cannot pass without it. The tool needs no prompt, so an
+unattended builder files it and carries on.
 
 An Autopilot agent is an ordinary agent otherwise: it asks the person for permissions and questions
 (Autopilot answers nothing), goes through the gate when it submits, and cannot start agents
@@ -296,6 +300,7 @@ agents nobody watches main's CI, so oIDE does (`MainCiWatcher`, `apps/desktop/sr
 per change of reason per board), `autopilot_budget_hit { kind: tokens | time }` (once per hit), `main_ci_watch { outcome: red | green }` (once per change, per
 workflow), setting keys `agents.autopilot.*`; from the renderer
 `autopilot_readiness_opened { from, ready }` and `autopilot_readiness_action { station }` ([telemetry](telemetry.md)).
+Builders' proposals count in `card_proposed { by, outcome }`.
 
 ## Flow numbers
 
