@@ -200,8 +200,14 @@ describe('SummaryPanel independent review', () => {
     expect((await screen.findByTestId('review-verdict-cli')).textContent).toBe('Reviewed by Antigravity');
     unmount();
     const fallback = { ...cross, reviewVerdict: verdict({ provider: 'claude', builderProvider: 'claude', fallbackReason: 'Antigravity is not signed in' }) };
-    render(panel(fallback));
+    const { unmount: unmountFallback } = render(panel(fallback));
     expect((await screen.findByTestId('review-verdict-cli')).textContent).toBe('Reviewed by the same CLI (Claude Code): Antigravity is not signed in');
+    expect(screen.queryByTestId('review-verdict-scope')).toBeNull();
+    unmountFallback();
+    // A resolution review (ADR 0036) says what it covered.
+    const scoped = { ...cross, reviewVerdict: verdict({ provider: 'claude', builderProvider: 'claude', resolution: { files: ['docs/a.md', 'docs/b.md'], featureReviewedAt: '1a2b3c4d'.repeat(5) } }) };
+    render(panel(scoped));
+    expect((await screen.findByTestId('review-verdict-scope')).textContent).toBe('Resolution reviewed (2 files); feature reviewed at 1a2b3c4: docs/a.md, docs/b.md');
   });
 
   it('shows Pass in green and no "changed" note for an up-to-date review', async () => {
