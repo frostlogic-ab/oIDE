@@ -1,0 +1,5 @@
+{
+  "$schema": "../packages/protocol/schemas/oide-config.schema.json",
+  "version": 1,
+  "setup": "pnpm install --frozen-lockfile --prefer-offline"
+}

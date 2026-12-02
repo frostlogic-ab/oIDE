@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { AgentSummary, ChecksRun, ChecksRunCheck } from '@oide/protocol';
-import { Button, EmptyState, Icon, Spinner } from '@oide/ui';
+import { Badge, Button, EmptyState, Icon, Spinner } from '@oide/ui';
 import { invokeOr, ipcErrorMessage, oide } from '../../lib/bridge';
 import { navigate } from '../../stores/router';
 import { toast } from '../../stores/ui';
@@ -184,6 +184,7 @@ const STATUS: Record<ChecksRunCheck['status'], { label: string; className: strin
   pending: { label: 'Waiting', className: 'text-ink-3' },
   running: { label: 'Running', className: 'text-ink-2' },
   passed: { label: 'Passed', className: 'text-ink' },
+  flaky: { label: 'Flaky', className: 'text-ink' },
   failed: { label: 'Failed', className: 'text-bad' },
   'timed-out': { label: 'Timed out', className: 'text-bad' },
   cancelled: { label: 'Cancelled', className: 'text-ink-3' },
@@ -194,6 +195,8 @@ function StatusIcon({ status }: { status: ChecksRunCheck['status'] }) {
   switch (status) {
     case 'passed':
       return <Icon name="check" size={16} className="text-ok shrink-0" title={label} />;
+    case 'flaky':
+      return <Icon name="check" size={16} className="text-warn shrink-0" title={label} />;
     case 'failed':
       return <Icon name="close" size={16} className="shrink-0" title={label} />;
     case 'timed-out':
@@ -207,12 +210,27 @@ function StatusIcon({ status }: { status: ChecksRunCheck['status'] }) {
   }
 }
 
-/** One check of the run: icon, name, result detail and duration; View output for finished ones. */
+type Output = { text: string; truncated: boolean };
+
+/** What the gate's rerun of a failed check showed ("Failed, then passed on a rerun"), when it ran one. */
+function rerunNote(c: ChecksRunCheck): string | undefined {
+  if (!c.firstTry) return undefined;
+  if (c.status === 'flaky') return 'Failed, then passed on a rerun';
+  if (c.status === 'running') return 'failed, running it again…';
+  if (c.status === 'failed' || c.status === 'timed-out') return 'failed again on a rerun';
+  return undefined;
+}
+
+/**
+ * One check of the run: icon, name, result detail and duration; View output for finished ones. A check
+ * the gate ran a second time shows both outputs (first try, then rerun); a flaky one has a Flaky chip.
+ */
 function RunRow({ agentId, check: c }: { agentId: string; check: ChecksRunCheck }) {
-  const [output, setOutput] = useState<{ state: 'loading' } | { state: 'error'; message: string } | { state: 'ok'; text: string; truncated: boolean } | null>(null);
+  const [output, setOutput] = useState<{ state: 'loading' } | { state: 'error'; message: string } | ({ state: 'ok'; first?: Output } & Output) | null>(null);
   const finished = checkFinished(c);
   const detail = [
-    c.status === 'pending' ? 'waiting' : c.status === 'running' ? 'running…' : c.status === 'timed-out' ? 'timed out' : c.status === 'cancelled' ? 'cancelled' : undefined,
+    c.status === 'pending' ? 'waiting' : c.status === 'running' ? (c.firstTry ? undefined : 'running…') : c.status === 'timed-out' ? 'timed out' : c.status === 'cancelled' ? 'cancelled' : undefined,
+    rerunNote(c),
     c.status === 'failed' && c.exitCode !== undefined ? `exit code ${c.exitCode}` : undefined,
     c.durationMs !== undefined && c.status !== 'running' && c.status !== 'pending' ? formatDuration(c.durationMs) : undefined,
   ].filter(Boolean);
@@ -226,7 +244,7 @@ function RunRow({ agentId, check: c }: { agentId: string; check: ChecksRunCheck 
     setOutput({ state: 'loading' });
     try {
       const r = await oide.invoke('checks.output', { agentId, checkId: c.id });
-      setOutput({ state: 'ok', text: r.text, truncated: r.truncated });
+      setOutput({ state: 'ok', text: r.text, truncated: r.truncated, ...(r.first ? { first: r.first } : {}) });
     } catch (err) {
       setOutput({ state: 'error', message: ipcErrorMessage(err) });
     }
@@ -239,6 +257,11 @@ function RunRow({ agentId, check: c }: { agentId: string; check: ChecksRunCheck 
         <span className="min-w-0 truncate" title={c.name}>
           {c.name}
         </span>
+        {c.status === 'flaky' && (
+          <Badge tone="warn" title="It failed, then passed when oIDE ran it once more on the same work. It counts as passed.">
+            Flaky
+          </Badge>
+        )}
         {detail.length > 0 && <span className="text-ink-3 text-[12px] whitespace-nowrap">· {detail.join(' · ')}</span>}
         {finished && (
           <button
@@ -257,21 +280,34 @@ function RunRow({ agentId, check: c }: { agentId: string; check: ChecksRunCheck 
         <div id={outputId} className="flex flex-col gap-1">
           {output.state === 'loading' && <span className="text-[12px] text-ink-3">Loading the output…</span>}
           {output.state === 'error' && <span className="text-[12px] text-bad">Couldn't load the output: {output.message}</span>}
-          {output.state === 'ok' && (
-            <>
-              {output.truncated && <span className="text-[11.5px] text-ink-3">Showing the last 64 KB</span>}
-              {/* Plain text only: the output is whatever the command printed, never HTML or markdown. */}
-              <pre
-                tabIndex={0}
-                aria-label={`Output of ${c.name}`}
-                className="m-0 p-2.5 rounded-md bg-chrome border border-line-2 font-mono text-[11.5px] leading-[1.5] text-ink-2 whitespace-pre-wrap break-all max-h-[320px] overflow-auto"
-              >
-                {output.text || '(no output)'}
-              </pre>
-            </>
-          )}
+          {output.state === 'ok' &&
+            (output.first ? (
+              <>
+                <OutputBlock name={c.name} heading={c.firstTry?.status === 'timed-out' ? 'First try (timed out)' : 'First try (failed)'} out={output.first} />
+                <OutputBlock name={c.name} heading={c.status === 'flaky' ? 'Rerun (passed)' : 'Rerun'} out={output} />
+              </>
+            ) : (
+              <OutputBlock name={c.name} out={output} />
+            ))}
         </div>
       )}
     </li>
+  );
+}
+
+/** One output, as plain text: whatever the command printed, never HTML or markdown. */
+function OutputBlock({ name, heading, out }: { name: string; heading?: string; out: Output }) {
+  return (
+    <>
+      {heading && <span className="text-[11.5px] font-semibold text-ink-2">{heading}</span>}
+      {out.truncated && <span className="text-[11.5px] text-ink-3">Showing the last 64 KB</span>}
+      <pre
+        tabIndex={0}
+        aria-label={heading ? `Output of ${name}, ${heading.toLowerCase()}` : `Output of ${name}`}
+        className="m-0 p-2.5 rounded-md bg-chrome border border-line-2 font-mono text-[11.5px] leading-[1.5] text-ink-2 whitespace-pre-wrap break-all max-h-[320px] overflow-auto"
+      >
+        {out.text || '(no output)'}
+      </pre>
+    </>
   );
 }

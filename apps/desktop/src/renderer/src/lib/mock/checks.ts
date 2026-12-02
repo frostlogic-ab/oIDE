@@ -2,7 +2,8 @@
  * Measured checks (ADR 0033) for the dev mock bridge: each project's `.oide/checks.json`, the hash a
  * person accepted, and pretend runs that finish one check every second or so.
  * - oide: three checks, accepted.
- * - billing-api: two checks, accepted (Retry failed Stripe webhooks has a finished run).
+ * - billing-api: two checks, accepted (Retry failed Stripe webhooks has a finished run whose Tests
+ *   check is flaky: it timed out, then passed on the gate's rerun).
  * - docs-site: one check, not accepted (Review and Settings show the accept banner).
  */
 import type { AgentSummary, ChecksRun, CommandInput, CommandName, CommandOutput, Project, ProjectCheck } from '@oide/protocol';
@@ -39,7 +40,7 @@ export function sampleChecksRun(now: number): ChecksRun {
     finishedAt: now - 3 * 60_000 + 31_800,
     checks: [
       { id: 'typecheck', name: 'Typecheck', status: 'passed', exitCode: 0, durationMs: 8_400 },
-      { id: 'tests', name: 'Tests', status: 'passed', exitCode: 0, durationMs: 23_400 },
+      { id: 'tests', name: 'Tests', status: 'flaky', exitCode: 0, durationMs: 23_400, firstTry: { status: 'timed-out', durationMs: 900_000 } },
     ],
   };
 }
@@ -50,6 +51,10 @@ const OUTPUT: Record<string, string> = {
   tests: ' RUN  v3.2.4\n\n ✓ src/webhooks/retry.test.ts (12 tests) 184ms\n ✓ src/webhooks/deadLetter.test.ts (6 tests) 92ms\n\n Test Files  2 passed (2)\n      Tests  18 passed (18)\n',
   build: '> astro build\n\n built 48 pages in 6.2s\n',
 };
+
+/** The first try of a check the gate ran again (the sample's flaky Tests). */
+const FIRST_TRY_OUTPUT =
+  " RUN  v3.2.4\n\n ✓ src/webhooks/retry.test.ts (12 tests) 184ms\n ❯ src/webhooks/deadLetter.test.ts (6 tests)\n\n[oIDE] Stopped after 900 s (the check's timeout).\n";
 
 export interface ChecksMockDeps {
   agents: Map<string, AgentSummary>;
@@ -144,7 +149,11 @@ export function checksHandlers({ agents, updateAgent, getProjects }: ChecksMockD
       }
       return { ok: true as const };
     },
-    'checks.output': ({ checkId }) => ({ text: OUTPUT[checkId] ?? `(mock) output of ${checkId}\n`, truncated: false }),
+    'checks.output': ({ agentId, checkId }) => {
+      const out = { text: OUTPUT[checkId] ?? `(mock) output of ${checkId}\n`, truncated: false };
+      const c = agents.get(agentId)?.checksRun?.checks.find((x) => x.id === checkId);
+      return c?.firstTry ? { ...out, first: { text: FIRST_TRY_OUTPUT, truncated: false } } : out;
+    },
     // The pretend worktree never changes after a run.
     'checks.changed': () => ({ changed: false }),
     // The verification gate (ADR 0036): nothing in the mock changes a Verified worktree either.
