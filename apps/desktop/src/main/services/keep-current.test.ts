@@ -223,13 +223,13 @@ describe('GitService keep branches current (ADR 0038)', { timeout: 60_000 }, () 
     expect(run(wt, 'log', '-1', '--format=%s')).toBe('Merge origin/main into oide/a1');
     expect(t.tracked).toEqual([['branch_kept_current', { outcome: 'merged', pr: true, gated: false }]]);
 
-    let fp: string | undefined;
-    t.svc.landing = { verified: async () => fp, needsPerson: async () => false };
+    const verifiedOn: { fp?: string } = {};
+    t.svc.landing = { verified: async () => verifiedOn.fp, needsPerson: async () => false };
     // Not Verified (again) yet: nothing is pushed.
     expect(await t.svc.pushKeptCurrent('a1')).toBe('skipped');
     expect(run(t.bare, 'rev-parse', 'oide/a1')).toBe(pushed);
-    fp = 'fp-2';
-    t.update('a1', { verification: { state: 'verified', round: 0, maxRounds: 3, checks: 'passed', reviewer: 'off', startedAt: 1, finishedAt: 2, fingerprint: fp } });
+    verifiedOn.fp = 'fp-2';
+    t.update('a1', { verification: { state: 'verified', round: 0, maxRounds: 3, checks: 'passed', reviewer: 'off', startedAt: 1, finishedAt: 2, fingerprint: 'fp-2' } });
     expect(await t.svc.pushKeptCurrent('a1')).toBe('pushed');
     expect(run(t.bare, 'rev-parse', 'oide/a1')).toBe(run(wt, 'rev-parse', 'HEAD'));
     // Once only.
