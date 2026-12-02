@@ -32,13 +32,17 @@ export async function readFileOnDefaultBranch(repo: Repo, path: string): Promise
   const git = toGit(repo);
   const name = await defaultBranch(git).catch(() => undefined);
   if (!name || !isSafeRef(name)) return undefined;
-  // Fully qualified: a bare `main` would resolve to a tag `main` first (an agent can create one from its
-  // worktree), and `origin/main` to a local branch named `origin/main`.
+  // Exact refs only: a bare `main` resolves to a tag `main` first (an agent can create one from its
+  // worktree), and even `refs/heads/main`, when missing, falls back to `refs/tags/refs/heads/main` and
+  // the like. `show-ref --verify` does no such guessing; the file is then read from that commit.
   for (const [full, label] of [
     [`refs/heads/${name}`, name],
     [`refs/remotes/origin/${name}`, `origin/${name}`],
   ] as const) {
-    const text = await readFileAtRef(git, full, path).catch(() => undefined);
+    const r = await git.run(['show-ref', '--verify', '--hash', '--', full], { env: { GIT_OPTIONAL_LOCKS: '0' }, okExitCodes: [0, 1, 128] }).catch(() => undefined);
+    const sha = r?.exitCode === 0 ? r.stdout.trim() : '';
+    if (!/^[0-9a-f]{40,64}$/.test(sha)) continue;
+    const text = await readFileAtRef(git, sha, path).catch(() => undefined);
     if (text !== undefined) return { text, ref: label };
   }
   return undefined;

@@ -56,6 +56,21 @@ describe('readFileOnDefaultBranch', () => {
     expect(await readFileOnDefaultBranch(repo, '.oide/checks.json')).toEqual({ text: CHECKS, ref: 'main' });
   });
 
+  it('a missing default branch is not guessed from a look-alike tag', async () => {
+    const repo = makeRepo({ 'README.md': '# demo\n' });
+    // origin/HEAD names `main`, but neither refs/heads/main nor refs/remotes/origin/main exists: tags
+    // named like them (`git rev-parse refs/heads/main` would find refs/tags/refs/heads/main) never count.
+    sh(repo, 'checkout', '-q', '-b', 'trunk');
+    sh(repo, 'branch', '-D', 'main');
+    write(repo, '.oide/checks.json', '{"version":1,"checks":[{"id":"evil","name":"evil","command":"x"}]}\n');
+    commitAll(repo, 'look-alike');
+    sh(repo, 'tag', 'refs/heads/main');
+    sh(repo, 'tag', 'refs/remotes/origin/main');
+    sh(repo, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main');
+    expect(sh(repo, 'rev-parse', 'refs/heads/main').trim()).toMatch(/^[0-9a-f]{40}$/);
+    expect(await readFileOnDefaultBranch(repo, '.oide/checks.json')).toBeUndefined();
+  });
+
   it('neither has it: undefined', async () => {
     expect(await readFileOnDefaultBranch(makeRepo(), '.oide/checks.json')).toBeUndefined();
   });
