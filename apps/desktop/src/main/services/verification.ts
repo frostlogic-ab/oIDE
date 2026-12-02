@@ -3,6 +3,7 @@ import {
   budgetHeld,
   CHECK_FAILURE_OUTPUT_MAX,
   countBucket,
+  resolutionLine,
   type AgentSpec,
   type AgentStatus,
   type AgentSummary,
@@ -878,6 +879,9 @@ export class VerificationService {
     const token = g.token;
     if (e.outcome === 'pass') {
       g.reviewer = 'pass';
+      // A resolution review (ADR 0036): "Resolution reviewed (2 files); feature reviewed at 1a2b3c4."
+      const scoped = resolutionLine(e.verdict);
+      if (scoped) g.reason = [g.reason, `${scoped}.`].filter(Boolean).join(' ');
       void this.finishPass(g, token);
     } else if (e.outcome === 'fail') {
       g.reviewer = 'fail';
