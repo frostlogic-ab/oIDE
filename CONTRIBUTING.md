@@ -4,7 +4,13 @@ Thanks for helping. Please read [CLAUDE.md](CLAUDE.md) first: it holds the hard 
 must keep (no Claude credentials, no direct Anthropic API calls, the user's own unmodified CLI only).
 
 1. Fork and branch from `main`.
-2. `pnpm install`, then `pnpm typecheck && pnpm lint && pnpm test` before you push.
+2. `pnpm install`, then `pnpm typecheck && pnpm lint && pnpm test && pnpm wiki:lint` before you push.
+   oIDE gates its own agents: these four are declared in `.oide/checks.json`, and oIDE runs them on
+   every agent's work when it submits (the `.oide/config.json` setup line installs dependencies in
+   each worktree). If you work on oIDE with oIDE, accept the list once per machine: Review (or
+   Settings › Projects › Checks) shows "This project's checks changed" with **Accept**. Do it again
+   whenever the file changes. See
+   [docs/wiki/pages/verification.md](docs/wiki/pages/verification.md#oides-own-checks-this-repository).
 3. New behaviour comes with tests. Agent behaviour is tested against `tools/fake-claude`; add a
    fixture under `tools/fake-claude/fixtures/` when you need a new CLI scenario.
 4. Update the wiki page that describes what you changed (`docs/wiki/pages/`), add it to
