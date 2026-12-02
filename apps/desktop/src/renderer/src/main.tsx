@@ -21,6 +21,15 @@ async function boot() {
     const { createMockBridge } = await import('./lib/mock');
     installFallbackBridge(createMockBridge());
     console.info('[oide] running with the mock bridge (no Electron preload found)');
+    // `?settings=<section>[&anchor=<block>&project=<id>]` opens Settings there (dev screenshots).
+    const q = new URLSearchParams(location.search);
+    const section = q.get('settings');
+    if (section) {
+      const { useRouter } = await import('./stores/router');
+      const anchor = q.get('anchor') as import('./stores/router').SettingsAnchor | null;
+      const projectId = q.get('project');
+      useRouter.getState().replace('settings', { section, ...(anchor ? { anchor } : {}), ...(projectId ? { projectId } : {}) });
+    }
   }
   // Web mode: shortcuts follow the browser's OS (a Mac user on a Linux server keeps Cmd), not the server's.
   keymap.setPlatform(isWebMode() ? /Mac|iPhone|iPad/i.test(navigator.platform) : oide.platform === 'darwin');
