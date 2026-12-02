@@ -2,7 +2,7 @@ import { existsSync, realpathSync, statSync } from 'node:fs';
 import { rmdir } from 'node:fs/promises';
 import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { AGY_DEFAULT_MODEL, CODEX_DEFAULT_MODEL, type AgentDriver, type detectAntigravity, type detectCodex } from '@oide/agent-core';
-import { Git, WorktreeManager, commit as gitCommit, isInside, onlyBaseMergedIn, resolveTool, samePath, setRepoTrustResolver, status as gitStatus, worktreeFingerprint, type GhCli } from '@oide/git';
+import { Git, WorktreeManager, commit as gitCommit, isInside, onlyBaseMergedIn, resolvedBaseMerge, resolveTool, samePath, setRepoTrustResolver, status as gitStatus, worktreeFingerprint, type GhCli } from '@oide/git';
 import { OideMcpServer, type ArtifactsBackend as McpArtifactsBackend } from '@oide/mcp-server';
 import { BOARD_OIDE_AUTHOR, BOARD_OIDE_AUTHOR_NAME, BoardPlanError, boardOpsArea, checkPlanningOps, type BoardPlanRefusal, countBucket, DEFAULT_ACCOUNT, reachCommands, parseBoard, PERMISSION_MODE_LABELS, providerOf, resolveModel, serializeBoard, type AgentArtifactFileInput, type ArtifactMeta, type BoardOp, type AgentProvider, type ModelStrategy, type PermissionMode } from '@oide/protocol';
 import { ArtifactStore, SqliteSecretStore, openStore, readOideFile, type Store } from '@oide/store';
@@ -41,7 +41,7 @@ import { HumanPathsService } from './human-paths.js';
 import { ProjectsService } from './projects.js';
 import { ReviewerService, reviewerCliProblem } from './reviewer.js';
 import { sendReviewFeedback } from './review-feedback.js';
-import { RECHECKED_STATES, VerificationService } from './verification.js';
+import { checksPlan, RECHECKED_STATES, VerificationService, verifiedWithoutChecks } from './verification.js';
 import { CardBudgetService } from './card-budget.js';
 import type { TerminalService } from './terminals.js';
 import type { UpdaterService } from './updater.js';
@@ -1034,6 +1034,12 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       commitForReview: (id) => git.commitForReview(id),
       diff: (id) => git.diff(id),
       fingerprint: (id) => git.workFingerprint(id),
+      // Resolution review (ADR 0036): only main merged in since the last pass, conflicts resolved, nothing else.
+      resolution: async (id, reviewed, current) => {
+        const s = agents.supervisor.get(id);
+        if (!s?.worktreePath || !s.baseRef || !existsSync(s.worktreePath)) return undefined;
+        return resolvedBaseMerge(s.worktreePath, { reviewed, current, base: s.baseRef.replace(/^origin\//, '') });
+      },
     },
     addComments: (builderId, findings) => store.review.addReviewerComments(builderId, findings),
     onCommentsChanged: (agentId) => ctx.emit('review.commentsChanged', { agentId }),
@@ -1077,11 +1083,9 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
         const a = agents.supervisor.get(id);
         if (!a) return { run: false, reason: 'The agent is gone.' };
         // The list from main (the main checkout, else the default branch's commit), never the agent's copy.
+        // Fail closed: a list oIDE could not read counts as declared (checks-missing), never as none.
         const list = await checks.forProject(a.projectId);
-        if (!list.declared) return { run: false, reason: 'This project declares no checks (.oide/checks.json).' };
-        if (!list.checks.length) return { run: false, reason: `its checks.json could not be read: ${list.errors[0] ?? 'unknown error'}`.slice(0, 300), missing: 'not-run' };
-        if (!list.accepted) return { run: false, reason: "the project's checks changed and nobody accepted them on this machine yet", missing: 'not-accepted' };
-        return { run: true };
+        return checksPlan(list);
       },
       run: (id, trigger, opts) => checks.run(id, trigger, opts),
       idle: (id) => checks.idle(id),
@@ -1141,10 +1145,15 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       void git.autoOpenPr(s).catch((err: unknown) => ctx.log.warn('landing failed', (err as Error).message));
     },
     track: (props) => ctx.telemetry?.service.track('verification_gate', props),
-    // Flow (Usage › Flow): local only, never in the telemetry event above. A re-verify of changed work is
-    // not a submission: it does not count towards first-pass yield.
+    // Gate failed work comes back when main moves: one oIDE comment on the agent's card.
+    onMainRetry: (id, sha) => {
+      const s = agents.supervisor.get(id);
+      if (s && git.landing?.commentOnCard) void git.landing.commentOnCard(s, `Main moved (${sha.slice(0, 7)}): checking again`).catch((err: unknown) => ctx.log.warn('could not comment on the board card', (err as Error).message));
+    },
+    // Flow (Usage › Flow): local only, never in the telemetry event above. A re-verify of changed work, or
+    // gate failed work brought back when main moved, is not a submission: neither counts towards first-pass yield.
     onEnded: (id, end) => {
-      if (end.trigger !== 'changed') agents.noteFlow(id, end.outcome === 'failed' ? 'gate_failed' : end.outcome === 'needs_person' ? 'gate_needs_person' : 'gate_verified', { value: end.rounds });
+      if (end.trigger !== 'changed' && end.trigger !== 'main_moved') agents.noteFlow(id, end.outcome === 'failed' ? 'gate_failed' : end.outcome === 'needs_person' ? 'gate_needs_person' : 'gate_verified', { value: end.rounds });
     },
     log: ctx.log,
   });
@@ -1186,8 +1195,23 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   // merge is looked at by re-verify on its own (the checkout watcher sees it too).
   git.onBaseConflict = (id) => verification.conflictRound(id, () => git.askToResolve(id, 'keep-current'));
   git.onKeptCurrent = (id) => verification.noteWorkChanged(id);
+  // Gate failed work comes back when main moves (verification.md): the keep-current round asks the gate.
+  git.gateRetry = {
+    wants: (id, sha) => verification.wantsMainRetry(id, sha),
+    start: (id, sha) => verification.retryOnMainMoved(id, sha),
+    tried: (id, sha) => verification.noteMainTried(id, sha),
+  };
   // Flow (Usage › Flow): every pull request oIDE creates, by the button or by landing (ADR 0038).
   git.onPrOpened = (id) => agents.noteFlow(id, 'pr_opened');
+  // Verified with no check run while the project declares checks (a record from before the gate held such
+  // work, ADR 0036 amendment 2026-12-02): never opened as a PR, auto-merged or landed. A list oIDE cannot
+  // read counts as declared.
+  const uncheckedDeclared = async (id: string): Promise<boolean> => {
+    const s = agents.supervisor.get(id);
+    if (!s) return true;
+    if (!verifiedWithoutChecks(s.verification)) return false;
+    return checks.forProject(s.projectId).then((l) => l.declared, () => true);
+  };
   git.landing = {
     // The fingerprint it was Verified on, while the worktree still matches it exactly. A fingerprint that
     // cannot be computed (git failed, timed out) counts as changed: landing fails closed.
@@ -1195,10 +1219,12 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       const s = agents.supervisor.get(id);
       const v = s?.verification;
       if (v?.state !== 'verified' || !v.fingerprint || !s?.worktreePath || !existsSync(s.worktreePath)) return undefined;
+      if (await uncheckedDeclared(id)) return undefined;
       const now = await worktreeFingerprint(s.worktreePath).catch(() => undefined);
       const after = agents.supervisor.get(id)?.verification;
-      return now !== undefined && now.slice(0, 100) === v.fingerprint && after?.state === 'verified' && after.fingerprint === v.fingerprint ? v.fingerprint : undefined;
+      return now !== undefined && now.slice(0, 100) === v.fingerprint && after?.state === 'verified' && after.fingerprint === v.fingerprint && after.checks === v.checks ? v.fingerprint : undefined;
     },
+    uncheckedDeclared,
     needsPerson: async (id) => {
       const s = agents.supervisor.get(id);
       return s ? humanPaths.verdictFor(s) : true;

@@ -312,6 +312,12 @@ ready. The tile reads `AgentSummary.verification`:
   share one banner above the tiles (All and Needs you): "The line has a problem: same failures in N
   agents", the shared test files, and a button per agent that focuses its tile (`LineAlarmBanners` in
   `components/LineAlarms.tsx`, grouped by `lineAlarms` in `stores/agents.ts`).
+- A changed checks list ([verification](verification.md#a-changed-checks-list)): agents held because their
+  project's `.oide/checks.json` changed and is not accepted here carry "Checks list changed: accept it",
+  count once per project under Needs you, and share one banner per project above the tiles (All and Needs
+  you): "The checks list of <project> changed", a button per held agent, and the list with **Accept**
+  (`ChecksListHeldBanners` in `components/ChecksListHeld.tsx`, `heldForChecksList` in `stores/agents.ts`).
+  Accepting runs every held gate again.
 - While `fixing`, the agent is working on the fix turn like any agent; the badge tells why.
 - The gate waits while the agent is working, paused, rate-limited or resolving merge conflicts. A user
   message, Stop, Pause, Send feedback or Ask to resolve conflicts takes over: the badge goes away and
