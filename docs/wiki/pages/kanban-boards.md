@@ -283,11 +283,20 @@ relying on the agent:
 | Agent | Card |
 | --- | --- |
 | starts working for the first time (running, asking, …) | to the in-progress column |
-| reaches `ready-for-review` (each new `submit_for_review`) | to the in-review column, with a comment "Ready for review. The agent's summary:" and the start of its review summary (500 characters at most) |
+| reaches `ready-for-review` (each new `submit_for_review`), gate off or not applicable | to the in-review column, with a comment "Ready for review. The agent's summary:" and the start of its review summary (500 characters at most) |
+| its verification gate ends (`verified`, `failed`, `needs-person`), gate on | to the in-review column, once, with the same comment led by the gate's outcome ("Verified · checks 4/4 · reviewer pass", "Gate failed after 3 rounds: <reason>", "Needs a person: touches <paths>") |
 | is archived with reason `merged` (Merge in oIDE, or its PR merged on the forge) | to the first done column, with a comment "Merged (pull request #N)" or "Merged (<short commit>)" |
 | is archived as `discarded`, or removed | no move; a comment "The agent was discarded" |
 | ends in `error` | nothing (the Wall already calls the user) |
 
+- **The verification gate** ([verification](verification.md#board-cards)): with the gate on, a submit
+  is when oIDE starts checking, not when the work is ready for a person. While the gate works on the
+  submit (`VerificationService.active`, or `verification.state` `checking`, `reviewing` or `fixing`)
+  the card stays in progress (a card not started yet moves there); it moves to in review when the gate
+  ends, on the gate's `notifyReady` or the summary that publishes the end. Only an end at or after
+  this submit counts (`finishedAt >= review.submittedAt`), so a Verified state from an earlier submit
+  never labels a later one. A gate that steps aside (no checks declared, reviewer off) publishes no
+  new state: `notifyReady` (`gateEnded`) moves the card as on any submit.
 - **Columns**: `followTargets`. In progress and in review from the roles, else the name patterns of
   `resolveRoles`. The done column for a merge: among `roles.done` (board order) the first named like
   Shipped, Done, Merged or Released, else the first; without `roles.done`, the first column named
@@ -325,6 +334,52 @@ relying on the agent:
 - **Autopilot** ([autopilot](autopilot.md)) links its agent and moves the card to in progress itself
   in one batch; from there the card follows the agent like any other (in review, done).
 - **Telemetry**: `board_card_followed { step, moved }` ([telemetry](telemetry.md)).
+
+## Board changes reach the agent
+
+The board drives agents (Autopilot starts them, cards follow them); this is the way back, so a card the
+person closes or rewrites while its agent works changes what happens to that work.
+
+- **Closed columns** (`isClosedColumn` in `services/board-follow.ts`): a done column that is not the one a
+  merge moves cards to (`followTargets(...).done`), e.g. Won't do or Cancelled. A board with
+  `roles.done: []` has none.
+- **Card closed.** When the person's own batch (`artifacts.boardApply`, author `user`) moves a card into a
+  closed column, or deletes it, while a linked agent is live (`liveOnCard`: queued, starting, running,
+  asking, paused or rate-limited, or ready for review while the gate may still send it back), main
+  returns the card in `closed` (`closedCards`). The board asks **Stop the agent working on this card?**
+  with **Stop** / **Keep**; Stop has the focus when one of the agents was started by Autopilot, Keep
+  otherwise. Stop calls `agents.stopForCard { agentId, boardId, cardId }`: main checks the card is still
+  closed with the agent linked, or gone from the board (else `conflict`), stops the agent and sets
+  `AgentSummary.stoppedFor` (`card-closed` with the column, or `card-deleted`). The worktree is never
+  discarded: the agent stays on the Wall as stopped with the reason ("Card moved to Won't do",
+  "Card deleted") until the person resumes, messages, archives or discards it (resume and send clear
+  it). A move by an agent, Autopilot or board-follow never asks.
+- **Landing guard.** `GitService.autoOpenPr` and `autoMergePr` refuse work whose card sits in a closed
+  column (`landing.cardClosed`, checked before publishing, again inside the push queue, and on every PR
+  lookup; an error counts as closed). An auto-merge oIDE asked for is turned off on GitHub once the card
+  is closed ("The card of PR #12 was closed, so oIDE turned its auto-merge off."). The buttons stay: a
+  person can still open or merge it by hand.
+- **Card edited.** `CardChangeService` (`services/card-changes.ts`) keeps, per live agent on a card,
+  what the builder last received (`ui_state` `cardsnap:<agent id>`: title and description when it was
+  first found on the card, then after each send). On every board change it compares the card with it
+  and sets `AgentSummary.cardChange { boardId, cardId, cardTitle, parts, canSend }` (`parts`: title,
+  body, criteria). Focus and Review say "The card changed since this agent started" with **Send the
+  changes** (`agents.sendCardChanges`): main builds a message from the card as it is now (the old and
+  new title, a line diff of the description, the acceptance criteria now with "how this work will be
+  judged") and sends it as the person's message, then records it as what the builder received.
+- **Only the person's edits are sent.** Main records, per card, a hash of the title and of the
+  description the person last wrote through `artifacts.boardApply` (`ui_state` `carduser:<board id>`).
+  `canSend` is true only when every changed part still hashes to the person's write. A part changed by an
+  agent (`board_update`), a pull (a repo board), an issue refresh or a restore shows the note without
+  the button ("An agent or a pull changed it, so oIDE won't send it."); `agents.sendCardChanges` refuses
+  it too (`conflict`).
+- **The reviewer judges what the builder last received**: after a send, `reviewCriteria` takes the
+  criteria of the sent card instead of the goal's, and the reviewer's first message quotes that card
+  ([verification](verification.md#acceptance-criteria)).
+- Records go when the agent is archived or removed; at startup those of agents that no longer exist.
+- **Telemetry**: `board_change_reached_agent { kind: stop_offered | stopped | changes_sent | landing_refused, autopilot }`
+  ([telemetry](telemetry.md)).
+- Tests: `apps/desktop/src/main/services/card-changes.test.ts`, `git.test.ts` (the landing guard).
 
 ## Acceptance criteria
 

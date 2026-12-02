@@ -68,3 +68,24 @@ describe('an agent resumed after a prompt was cut off by quitting', () => {
     expect(within(menu).getAllByRole('option').map((o) => o.querySelector('span')?.textContent)).toEqual(['/compact', '/review', '/security-review']);
   });
 });
+
+describe('an agent oIDE stopped because its card was closed', () => {
+  const stopped = AgentSummary.parse({ ...agent, id: 'a-card', status: 'stopped', interruptedPermission: undefined, stoppedFor: { reason: 'card-closed', cardTitle: 'Fix login', column: "Won't do", at: 5 } });
+
+  it('the tile says the card moved, and Focus says why it stopped', async () => {
+    render(<TileBody agent={stopped} />);
+    expect(screen.getByRole('note', { name: 'Stopped for its card' }).textContent).toContain("Card moved to Won't do");
+    cleanup();
+
+    useAgents.setState({ byId: { [stopped.id]: stopped }, order: [stopped.id], events: { [stopped.id]: [] }, loaded: true });
+    useRouter.setState({ route: { screen: 'focus', params: { agentId: stopped.id } }, back: [], forward: [] });
+    render(<FocusScreen />);
+    const note = await screen.findByRole('note', { name: 'Stopped for its card' });
+    expect(note.textContent).toContain("Stopped because you moved its card to Won't do");
+  });
+
+  it('a deleted card reads "Card deleted" on the tile', () => {
+    render(<TileBody agent={AgentSummary.parse({ ...stopped, stoppedFor: { reason: 'card-deleted', cardTitle: 'Fix login', at: 5 } })} />);
+    expect(screen.getByRole('note', { name: 'Stopped for its card' }).textContent).toContain('Card deleted');
+  });
+});

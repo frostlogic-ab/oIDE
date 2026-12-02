@@ -776,6 +776,34 @@ export const AgentVerification = z.object({
 });
 export type AgentVerification = z.infer<typeof AgentVerification>;
 
+/**
+ * Why oIDE stopped the agent (kanban-boards.md › Board changes reach the agent): the person closed its
+ * card (moved it to a done column that is not the merged one, e.g. Won't do) or deleted it, and chose
+ * Stop. Shown on the Wall and in Focus while the agent is stopped; its worktree stays.
+ */
+export const AgentStoppedFor = z.object({
+  reason: z.enum(['card-closed', 'card-deleted']),
+  cardTitle: z.string().max(500),
+  /** The column the card was moved to (card-closed). */
+  column: z.string().max(200).optional(),
+  at: z.number(),
+});
+export type AgentStoppedFor = z.infer<typeof AgentStoppedFor>;
+
+/**
+ * The agent's card changed since the builder last received it (at start, or the last Send the changes).
+ * Set by main's CardChangeService. `canSend`: every changed part was written by the person in oIDE (an
+ * agent's edit or a pull only shows the note, never sends anything). `parts`: what changed.
+ */
+export const AgentCardChange = z.object({
+  boardId: Id,
+  cardId: z.string().min(1).max(64),
+  cardTitle: z.string().max(500),
+  parts: z.array(z.enum(['title', 'body', 'criteria'])).max(3),
+  canSend: z.boolean(),
+});
+export type AgentCardChange = z.infer<typeof AgentCardChange>;
+
 /** Compact per-agent state the Wall renders. Reduced from the event stream in main. */
 export const AgentSummary = z.object({
   id: Id,
@@ -856,6 +884,10 @@ export const AgentSummary = z.object({
   reviewVerdict: ReviewVerdict.optional(),
   /** The verification gate on this agent's last submit (ADR 0036): checking, reviewing, fixing, verified or failed. */
   verification: AgentVerification.optional(),
+  /** oIDE stopped it because the person closed or deleted its card (shown while it is stopped). */
+  stoppedFor: AgentStoppedFor.optional(),
+  /** Its card changed since it last received it: Focus and Review offer Send the changes. */
+  cardChange: AgentCardChange.optional(),
   /** Cost the CLI reported (`total_cost_usd`), summed over the agent's processes. */
   costUsd: z.number().nonnegative().optional(),
   /** Latest plan usage window from the CLI's `rate_limit_event` (utilization is 0..1 when reported). */

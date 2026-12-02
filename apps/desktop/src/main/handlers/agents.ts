@@ -2,6 +2,8 @@ import type { MainContext } from '../context.js';
 import { IpcError, type IpcRouter } from '../ipc/router.js';
 import { confirmNative, safeDialogText } from '../security/confirm.js';
 import type { Services } from '../services/index.js';
+import { isClosedColumn } from '../services/board-follow.js';
+import { CardChangeError } from '../services/card-changes.js';
 
 const OK = { ok: true as const };
 
@@ -37,6 +39,41 @@ export function registerAgentHandlers(router: IpcRouter, s: Services, ctx: MainC
     a.require(agentId);
     s.verification.noteUserAction(agentId);
     await a.supervisor.stop(agentId);
+    return OK;
+  });
+  // The board's "Stop the agent working on this card?" (kanban-boards.md › Board changes reach the agent):
+  // only for a card that is closed (in a done column that is not the merged one, the agent still linked)
+  // or gone from the board. The worktree stays; the Wall says why it stopped.
+  router.register('agents.stopForCard', async ({ agentId, boardId, cardId, cardTitle }) => {
+    const agent = a.require(agentId);
+    let board;
+    try {
+      board = (await s.artifacts.readBoard(boardId)).board;
+    } catch {
+      throw new IpcError('The board could not be read.', 'not_found');
+    }
+    const card = board.cards.find((c) => c.id === cardId);
+    if (card && (!card.agents.includes(agentId) || !isClosedColumn(board, card.column))) throw new IpcError('The card is open again, so the agent was not stopped.', 'conflict');
+    const stoppedFor = card
+      ? { reason: 'card-closed' as const, cardTitle: card.title.slice(0, 500), column: (board.columns.find((c) => c.id === card.column)?.name ?? '').slice(0, 200), at: Date.now() }
+      : { reason: 'card-deleted' as const, cardTitle: (cardTitle ?? '').slice(0, 500), at: Date.now() };
+    s.verification.noteUserAction(agentId);
+    a.supervisor.setStoppedFor(agentId, stoppedFor);
+    await a.supervisor.stop(agentId);
+    ctx.telemetry?.service.track('board_change_reached_agent', { kind: 'stopped', autopilot: !!agent.autopilot });
+    return OK;
+  });
+  // Send the changes: main builds the message from the card (only the person's own edits are sent).
+  router.register('agents.sendCardChanges', async ({ agentId }) => {
+    const agent = a.require(agentId);
+    s.verification.noteUserAction(agentId);
+    try {
+      await s.cardChanges.send(agentId);
+    } catch (err) {
+      if (err instanceof CardChangeError) throw new IpcError(err.message, 'conflict');
+      throw err;
+    }
+    ctx.telemetry?.service.track('board_change_reached_agent', { kind: 'changes_sent', autopilot: !!agent.autopilot });
     return OK;
   });
   router.register('agents.pause', async ({ agentId }) => {

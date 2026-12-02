@@ -17,7 +17,7 @@ import { isPlanApproval } from '../../Focus/model/focus';
 import { checksRunLine, type ChecksTone } from '../../Review/checks';
 import { verificationSteps, type StepTone } from '../../Review/verification';
 import { OnceTip } from '../../../components/OnceTip';
-import { allowedFromTile, canArchive, interruptionText, parseActivity, permissionView, tileBodyKind } from '../logic';
+import { allowedFromTile, canArchive, interruptionText, parseActivity, stoppedForText, permissionView, tileBodyKind } from '../logic';
 
 /**
  * The black box in the middle of a tile. The canvas draws the prompt boxes 92px tall
@@ -70,6 +70,17 @@ export function TileBody({ agent }: { agent: AgentSummary }) {
           <span className="text-warn">{interruptionText(agent.interrupted!.reason)}</span>
           <span className="text-ink-3 line-clamp-2">
             {agent.resumeBlocked ?? (lastLine ? <>Last step: <span className="font-mono text-ink-2">{lastLine}</span></> : 'Resume continues the same session where it stopped.')}
+          </span>
+        </div>
+      );
+    }
+    case 'stopped-for-card': {
+      const s = agent.stoppedFor!;
+      return (
+        <div className={`${BOX} p-2.5 flex flex-col gap-1.5 text-[12px] leading-normal`} role="note" aria-label="Stopped for its card">
+          <span className="text-ink-2">{stoppedForText(s)}</span>
+          <span className="text-ink-3 line-clamp-2" title={s.cardTitle}>
+            {s.cardTitle ? `"${s.cardTitle}" · ` : ''}oIDE stopped this agent. Its worktree is kept.
           </span>
         </div>
       );
@@ -313,6 +324,7 @@ export function TileFooter({ agent, projectName, focused }: { agent: AgentSummar
         </div>
       );
     case 'interrupted-run':
+    case 'stopped-for-card':
       return (
         <div className={`${FOOTER} gap-2.5 text-ink-3 text-[12px]`}>
           {agent.diff ? <Diff agent={agent} /> : <span>No changes yet</span>}

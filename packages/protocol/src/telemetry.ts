@@ -943,6 +943,12 @@ export const TELEMETRY_EVENTS = {
       'Do kanban cards follow their agents without anyone moving them: how often does oIDE move a linked card to in progress, in review or done (or note that its agent was discarded), and how often was the card already there or further along?',
     props: z.object({ step: z.enum(['in_progress', 'in_review', 'done', 'discarded']), moved: z.boolean() }),
   }),
+  board_change_reached_agent: def({
+    from: 'main',
+    question:
+      "Do board changes reach the running agent: how often does closing or deleting a card with a live agent offer to stop it, how often is it stopped, how often does a person send a changed card to its agent, and how often is landing or auto-merge refused because the card is in Won't do?",
+    props: z.object({ kind: z.enum(['stop_offered', 'stopped', 'changes_sent', 'landing_refused']), autopilot: z.boolean() }),
+  }),
   artifact_agent_started: def({
     from: 'main',
     question: 'Do people work on artifacts with an agent in the open view, on which kinds, and in which permission mode?',

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { BOARD_LIMITS, BOARD_OIDE_AUTHOR, BOARD_OIDE_AUTHOR_NAME, resolveRoles, type AgentSummary, type ArtifactMeta, type BoardCard, type BoardOp, type BoardOpContext, type KanbanBoard } from '@oide/protocol';
+import { BOARD_LIMITS, BOARD_OIDE_AUTHOR, BOARD_OIDE_AUTHOR_NAME, resolveRoles, type AgentSummary, type AgentVerification, type ArtifactMeta, type BoardCard, type BoardOp, type BoardOpContext, type KanbanBoard } from '@oide/protocol';
 
 /**
  * Cards follow their agents (kanban-boards.md › Cards follow their agents). When an agent linked to a
@@ -9,9 +9,15 @@ import { BOARD_LIMITS, BOARD_OIDE_AUTHOR, BOARD_OIDE_AUTHOR_NAME, resolveRoles, 
  * | --------------------------------------- | ------------------------------------------------------------- |
  * | starts working for the first time        | to the in-progress column                                     |
  * | reaches `ready-for-review` (each submit) | to the in-review column, comment quoting the start of its summary |
+ * | its verification gate ends (gate on)     | to the in-review column, the same comment led by the gate's outcome |
  * | archived with reason `merged`            | to the first done column, comment "Merged" (PR # or commit)    |
  * | archived as `discarded`, or removed      | no move, comment "The agent was discarded"                    |
  * | ends in `error`                          | nothing (the Wall already calls the user)                     |
+ *
+ * When the verification gate (ADR 0036) takes a submit, the submit is when checks start, not when the
+ * work is ready for a person: the card stays in progress while the gate is checking, reviewing or
+ * fixing, and moves to in review once, when the gate ends (`verified`, `failed`, `needs-person`). A
+ * gate that steps aside (nothing to verify) or does not apply: the submit moves it, as before.
  *
  * A card never moves backwards (in progress < in review < done), so a second agent starting on a card
  * in review leaves it there, and a card the user moved stays until the next transition. The agent no
@@ -53,6 +59,49 @@ export function followTargets(b: KanbanBoard): FollowTargets {
   return { ...(r.inProgress ? { inProgress: r.inProgress } : {}), ...(r.inReview ? { inReview: r.inReview } : {}), ...(done ? { done } : {}), doneSet: new Set([...r.done, ...(done ? [done] : [])]) };
 }
 
+/**
+ * A closed column: a done column that is not the one a merge moves cards to (Won't do, Cancelled). A card
+ * there was closed by a person, not shipped: its agent's work is never published (landing, auto-merge),
+ * and a person moving it there is asked whether to stop the agent.
+ */
+export function isClosedColumn(b: KanbanBoard, columnId: string): boolean {
+  const t = followTargets(b);
+  return t.doneSet.has(columnId) && columnId !== t.done;
+}
+
+/** A card a batch closed or deleted, with the agents linked to it. */
+export interface ClosedCard {
+  cardId: string;
+  cardTitle: string;
+  how: 'moved' | 'deleted';
+  /** The closed column's name (moved). */
+  column?: string;
+  agentIds: string[];
+}
+
+/**
+ * The cards a batch closed (moved from a column that is not closed into one that is) or deleted, that
+ * have agents linked. Moves inside closed columns, and cards that end the batch elsewhere, are left out.
+ */
+export function closedCards(before: KanbanBoard, after: KanbanBoard, moves: ReadonlyArray<{ cardId: string; from: string | null; to: string }>): ClosedCard[] {
+  const out: ClosedCard[] = [];
+  const seen = new Set<string>();
+  for (const m of moves) {
+    if (seen.has(m.cardId)) continue;
+    const card = after.cards.find((c) => c.id === m.cardId);
+    const was = before.cards.find((c) => c.id === m.cardId);
+    if (!card || !was || !card.agents.length || !isClosedColumn(after, card.column) || isClosedColumn(before, was.column)) continue;
+    seen.add(card.id);
+    out.push({ cardId: card.id, cardTitle: card.title, how: 'moved', column: after.columns.find((c) => c.id === card.column)?.name ?? '', agentIds: [...card.agents] });
+  }
+  const kept = new Set(after.cards.map((c) => c.id));
+  for (const was of before.cards) {
+    if (kept.has(was.id) || !was.agents.length || isClosedColumn(before, was.column)) continue;
+    out.push({ cardId: was.id, cardTitle: was.title, how: 'deleted', agentIds: [...was.agents] });
+  }
+  return out;
+}
+
 /** How far along a column is: 3 done, 2 in review, 1 in progress, 0 anything else. */
 function rank(t: FollowTargets, columnId: string): number {
   if (t.doneSet.has(columnId)) return 3;
@@ -75,9 +124,45 @@ export const REVIEW_PREFIX = "Ready for review. The agent's summary:";
  * never rendered as HTML). The comment is signed oIDE, so the agent's words are framed as a quote: an
  * agent reading the card later (board_read, the goal's latest comments) must not take them for oIDE's.
  */
-export function reviewComment(summary: string | undefined): string {
+export function reviewComment(summary: string | undefined, gate?: string): string {
   const quoted = cut(summary ?? '', FOLLOW_SUMMARY_MAX);
-  return quoted ? `${REVIEW_PREFIX}\n\n${quoted}` : 'Ready for review.';
+  const body = quoted ? `${REVIEW_PREFIX}\n\n${quoted}` : 'Ready for review.';
+  return gate ? `${gate}\n\n${body}` : body;
+}
+
+/** The gate states that end it: the work is over to a person. */
+const GATE_ENDED: ReadonlySet<AgentVerification['state']> = new Set(['verified', 'failed', 'needs-person']);
+/** Characters of the gate's reason, and of the paths that need a person, a comment names. */
+const GATE_DETAIL_MAX = 300;
+const rounds = (n: number) => `${n} ${n === 1 ? 'round' : 'rounds'}`;
+
+/**
+ * The first line of a review comment once the verification gate ended: "Verified · checks 4/4 ·
+ * reviewer pass", "Gate failed after 3 rounds: <reason>", "Needs a person: touches <paths>". oIDE's
+ * own words (the gate's reason is written by oIDE), apart from the paths that matched.
+ */
+export function gateLine(s: Pick<AgentSummary, 'verification' | 'checksRun' | 'needsPerson'>): string | undefined {
+  const v = s.verification;
+  if (!v || !GATE_ENDED.has(v.state)) return undefined;
+  if (v.state === 'failed') {
+    const reason = cut(v.reason ?? 'over to you.', GATE_DETAIL_MAX);
+    return v.round > 0 ? `Gate failed after ${rounds(v.round)}: ${reason}` : `Gate failed: ${reason}`;
+  }
+  if (v.state === 'needs-person') {
+    const np = s.needsPerson;
+    if (!np?.count) return 'Needs a person: it touches paths that always need one.';
+    const shown = np.sample.map((m) => m.path);
+    const more = np.count > shown.length ? ` and ${np.count - shown.length} more` : '';
+    return `Needs a person: touches ${cut(shown.join(', '), GATE_DETAIL_MAX)}${more}`;
+  }
+  const parts = ['Verified'];
+  const list = s.checksRun?.state === 'done' ? s.checksRun.checks : [];
+  if (v.checks === 'passed') parts.push(list.length ? `checks ${list.filter((c) => c.status === 'passed').length}/${list.length}` : 'checks passed');
+  else if (v.checks === 'skipped') parts.push('checks skipped');
+  if (v.reviewer === 'pass') parts.push('reviewer pass');
+  else if (v.reviewer === 'skipped') parts.push('reviewer skipped');
+  if (v.round > 0) parts.push(`after ${rounds(v.round)} of fixes`);
+  return parts.join(' · ');
 }
 
 /** "Merged", with the pull request number or the short merge commit when there is one. */
@@ -92,14 +177,14 @@ export function mergedComment(info: { pr?: number; mergeCommit?: string }): stri
  * is in progress, in review or done is left alone; a step whose column is missing does nothing; a move
  * that would go backwards is left out (the comment still goes).
  */
-export function followOps(b: KanbanBoard, card: BoardCard, step: FollowStep, info: { summary?: string; pr?: number; mergeCommit?: string } = {}): BoardOp[] {
+export function followOps(b: KanbanBoard, card: BoardCard, step: FollowStep, info: FollowInfo = {}): BoardOp[] {
   const t = followTargets(b);
   if (!t.inProgress && !t.inReview && !t.done) return [];
   const target = step === 'start' ? t.inProgress : step === 'review' ? t.inReview : step === 'merged' ? t.done : undefined;
   if (step !== 'discarded' && !target) return [];
   const ops: BoardOp[] = [];
   if (target && rank(t, target) > rank(t, card.column)) ops.push({ op: 'move_card', cardId: card.id, column: target });
-  const text = step === 'review' ? reviewComment(info.summary) : step === 'merged' ? mergedComment(info) : step === 'discarded' ? DISCARDED_TEXT : undefined;
+  const text = step === 'review' ? reviewComment(info.summary, info.gate) : step === 'merged' ? mergedComment(info) : step === 'discarded' ? DISCARDED_TEXT : undefined;
   // A card full of comments still moves.
   if (text && card.comments.length < BOARD_LIMITS.comments) ops.push({ op: 'add_comment', cardId: card.id, text });
   return ops;
@@ -142,6 +227,11 @@ export interface BoardFollowDeps {
   updateBoardFrom: (id: string, make: (board: KanbanBoard) => BoardOp[], ctx: BoardOpContext) => Promise<unknown>;
   /** A live agent (on the Wall). */
   agent: (id: string) => AgentSummary | undefined;
+  /**
+   * The verification gate is working on this agent's submit (`VerificationService.active`): a step
+   * runs or waits to start, or the agent is fixing. Unset: there is no gate.
+   */
+  gateActive?: (id: string) => boolean;
   /** The agent still exists, on the Wall or archived (records of agents that are gone are pruned). */
   agentExists: (id: string) => boolean;
   /** The project is open in oIDE (boards of projects that are gone are skipped). */
@@ -353,11 +443,39 @@ export class BoardFollowService {
       this.persist(s.id, { projectId: s.projectId });
     }
     if (rec.merged) return;
-    if (s.status === 'ready-for-review' && s.review && s.review.submittedAt > (rec.reviewed ?? -Infinity)) {
-      this.step(s.id, { ...rec, started: true, reviewed: s.review.submittedAt }, 'review', { summary: s.review.summary });
+    const fresh = s.review && s.review.submittedAt > (rec.reviewed ?? -Infinity) ? s.review : undefined;
+    const gate = fresh ? this.gateOf(s, fresh.submittedAt) : 'none';
+    // Gate on: the submit only starts the checks; the card moves once the gate ends (in any status: the
+    // gate also fails when a fix turn ends without a submit). Gate off or stepped aside: on the submit.
+    if (fresh && (gate === 'ended' || (gate === 'none' && s.status === 'ready-for-review'))) {
+      const line = gate === 'ended' ? gateLine(s) : undefined;
+      this.step(s.id, { ...rec, started: true, reviewed: fresh.submittedAt }, 'review', { summary: fresh.summary, ...(line ? { gate: line } : {}) });
     } else if (!rec.started && STARTED.has(s.status)) {
       this.step(s.id, { ...rec, started: true }, 'start');
     }
+  }
+
+  /**
+   * Where the verification gate is on this submit: `hold` while it works (checking, reviewing, fixing,
+   * or about to start), `ended` when it ended after this submit, `none` when it does not apply, stepped
+   * aside, or its state is from an earlier submit.
+   */
+  private gateOf(s: AgentSummary, submittedAt: number): 'hold' | 'ended' | 'none' {
+    if (this.deps.gateActive?.(s.id)) return 'hold';
+    const v = s.verification;
+    if (!v) return 'none';
+    if (!GATE_ENDED.has(v.state)) return 'hold';
+    return (v.finishedAt ?? v.startedAt) >= submittedAt ? 'ended' : 'none';
+  }
+
+  /**
+   * The gate ended or stepped aside (`notifyReady`): follow the agent from where it is now. A gate that
+   * steps aside publishes no new summary, so without this its submit would never move the card.
+   */
+  gateEnded(agentId: string): void {
+    if (this.disposed) return;
+    const s = this.deps.agent(agentId);
+    if (s) this.observe(s);
   }
 
   /** The supervisor's `archived` event: merged or discarded. */
@@ -414,12 +532,22 @@ export class BoardFollowService {
    * project-less boards.
    */
   private visible(projectId: string | undefined, m: ArtifactMeta): boolean {
-    if (m.projectId && m.projectId !== projectId) return false;
-    return !(m.location === 'repo' && m.projectId && !this.deps.trusted(m.projectId));
+    return boardVisibleTo(projectId, m, this.deps.trusted);
   }
 }
 
-type FollowInfo = { summary?: string; pr?: number; mergeCommit?: string };
+/**
+ * The rules of `mcpArtifacts` (SEC-26) for main's own work on an agent's card: a board of another project
+ * is not the agent's, and a repo board of an untrusted project is never touched. An agent whose project
+ * is unknown reaches only project-less boards.
+ */
+export function boardVisibleTo(projectId: string | undefined, m: ArtifactMeta, trusted: (projectId: string) => boolean): boolean {
+  if (m.projectId && m.projectId !== projectId) return false;
+  return !(m.location === 'repo' && m.projectId && !trusted(m.projectId));
+}
+
+/** What a step's comment says: the agent's summary and the gate's outcome (review), the PR or merge commit (merged). */
+type FollowInfo = { summary?: string; gate?: string; pr?: number; mergeCommit?: string };
 
 /** agent id → its cards, from the boards' links. */
 function agentIndex(boards: ReadonlyMap<string, BoardEntry>): Map<string, CardRef[]> {

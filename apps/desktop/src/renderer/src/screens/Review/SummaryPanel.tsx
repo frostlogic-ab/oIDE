@@ -14,6 +14,7 @@ import { DeployActions } from '../../extensions/DeployActions';
 import { ResizableAside } from '../../components/ResizableAside';
 import { PANELS } from '../../lib/panels';
 import { OnceTip } from '../../components/OnceTip';
+import { CardChangeNote } from '../../components/CardChangeNote';
 import { MergeDialog, MergeStatus, SensitiveWarning } from './MergeDialog';
 import { archiveAgent } from '../../stores/archive';
 import { canArchive, worksInProjectFolder } from '../Wall/logic';
@@ -240,6 +241,8 @@ export function SummaryPanel({ agent, worktree, comments, prAvailable, prReason,
         <h2 className="m-0 text-[12px] font-semibold text-ink-2">Agent's summary</h2>
         <span className="text-ink-2">{agent.review?.summary ?? "The agent hasn't submitted this for review yet. You can still read the diff and leave feedback."}</span>
       </div>
+
+      <CardChangeNote agent={agent} />
 
       {needsPerson(agent) && <NeedsPersonBlock info={agent.needsPerson!} onJump={onJump} />}
 

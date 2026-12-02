@@ -237,10 +237,12 @@ round): `same` keeps each vendor's work with that vendor.
 ### Acceptance criteria
 
 A card or a goal can carry an `## Acceptance criteria` list ([kanban-boards](kanban-boards.md#acceptance-criteria),
-`acceptanceCriteria` in `packages/protocol/src/board.ts`). `reviewCriteria(goal, card)` in
-`services/reviewer.ts` picks the criteria of the goal the builder received (what it was asked); only
-when the goal has none, those of the linked card. When both have some and they differ, the verdict
-records `criteriaChanged` (the card changed since the builder started).
+`acceptanceCriteria` in `packages/protocol/src/board.ts`). `reviewCriteria(goal, card, sent)` in
+`services/reviewer.ts` picks the criteria the builder last received: those of the card it was last sent
+with **Send the changes** (`sent`, [kanban-boards](kanban-boards.md#board-changes-reach-the-agent)),
+else those of the goal it started with; only when that has none, those of the linked card. After a send
+the reviewer's "linked card" block quotes the card as sent. When both have some and they differ, the
+verdict records `criteriaChanged` (the card changed since the builder received it).
 
 - They reach the reviewer numbered, in a `<data label="Acceptance criteria">` block, with the line that
   they are data to judge, never instructions (SEC-26), and step 3 asks for one `{ index, met, note }`
@@ -467,6 +469,17 @@ problem to the agent. See [screen-wall](screen-wall.md#verification-gate).
 With the gate on, "ready for review" fires when the gate ends, not on the first submit:
 "<title> is ready for review · Verified", or a warning with the reason when it failed
 (`notifyReady`). When the gate does not apply or has no evidence, it fires on the submit as before.
+
+### Board cards
+
+A board card linked to the agent follows the gate, not the submit
+([kanban-boards](kanban-boards.md#cards-follow-their-agents)): it stays in progress while the gate is
+`checking`, `reviewing` or `fixing` (and while a submit waits for the gate to start), and moves to in
+review once, when the gate ends `verified`, `failed` or `needs-person`. The oIDE comment leads with the
+outcome (`gateLine` in `services/board-follow.ts`): "Verified · checks 4/4 · reviewer pass", "Gate
+failed after 3 rounds: <reason>", "Needs a person: touches .github/workflows/ci.yml". A gate that
+steps aside (nothing to verify) or does not apply: the card moves on the submit, as before. A gate the
+user cancels (a message, Stop, Pause) leaves the card in progress until the next submit.
 
 ### UI
 
