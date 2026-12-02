@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { CHECK_FAILURE_OUTPUT_MAX, type AgentSpec, type AgentStatus, type AgentSummary, type AgentVerification, type ChecksRun, type ChecksRunCheck, type ReviewVerdict, type Settings, type UserMessage } from '@oide/protocol';
-import { REVIEW_KEPT_NOTE, REVERIFY_DELAY_MS, VerificationService, type ReviewEnded } from './verification.js';
+import { MAIN_RETRY_NOTE, REVIEW_KEPT_NOTE, REVERIFY_DELAY_MS, VerificationService, type ReviewEnded } from './verification.js';
 import type { ReviewOutcome } from './reviewer.js';
 
 /** Let queued microtasks and the gate's async steps run. */
@@ -120,6 +120,7 @@ function harness(opts: Opts = {}) {
   const onVerified = vi.fn();
   const track = vi.fn();
   const onEnded = vi.fn();
+  const onMainRetry = vi.fn();
   const svc: VerificationService = new VerificationService({
     settings: { get: () => settings },
     agents: {
@@ -151,6 +152,7 @@ function harness(opts: Opts = {}) {
     onVerified,
     track,
     onEnded,
+    onMainRetry,
     now: () => 1000,
   });
 
@@ -182,6 +184,7 @@ function harness(opts: Opts = {}) {
     onVerified,
     track,
     onEnded,
+    onMainRetry,
     setVerification,
     outputs,
     submit,
@@ -506,10 +509,13 @@ describe('VerificationService: the bound', () => {
       expect(h.sent.at(-1)).toMatchObject({ kind: 'check-failure', round: i, maxRounds: 3 });
       expect(h.ver()).toMatchObject({ state: 'fixing', round: i });
       h.work();
+      // The agent tries a fix each round: the failures are its branch's own.
+      h.setFingerprint(`fp-${i + 1}`);
     }
     await h.submit();
     expect(h.sent).toHaveLength(3);
     expect(h.ver()).toMatchObject({ state: 'failed', round: 3, checks: 'failed', reason: 'The checks still fail after 3 rounds of fixes.' });
+    expect(h.ver()!.mainRetry).toBeUndefined();
     expect(h.notifyReady).toHaveBeenCalledTimes(1);
     expect(h.notifyReady).toHaveBeenCalledWith('a1', { outcome: 'failed', message: 'Fix login still fails its checks after 3 rounds. Over to you.' });
     expect(h.track).toHaveBeenCalledTimes(1);
@@ -695,9 +701,11 @@ describe('VerificationService: the fix turn', () => {
     h.publish({});
     expect(h.ver()?.state).toBe('fixing');
     h.work();
+    h.setFingerprint('fp-2');
     h.setStatus('done');
     await flush();
     expect(h.ver()).toMatchObject({ state: 'failed', reason: 'Fix login ended its turn without submitting again.' });
+    expect(h.ver()!.mainRetry).toBeUndefined();
     expect(h.notifyReady).toHaveBeenCalledWith('a1', { outcome: 'failed', message: 'Fix login ended its turn without submitting again.' });
     expect(h.track).toHaveBeenCalledWith({ outcome: 'failed', rounds: '1', checks: 'failed', reviewer: 'off', trigger: 'submit', review_kept: false });
   });
@@ -1128,5 +1136,202 @@ describe('VerificationService: conflicts with main as a gated round (keep branch
     expect(await h.svc.conflictRound('a1', async () => Promise.reject(new Error('gone')))).toBe(false);
     expect(h.ver()).toEqual(VERIFIED);
     expect(h.svc.active('a1')).toBe(false);
+  });
+});
+
+describe('VerificationService: gate failed work comes back when main moves', () => {
+  /** Three check-failure rounds the agent answers with no change (fingerprint fp-1 throughout), then failed. */
+  async function failedNoChange(h: ReturnType<typeof harness>) {
+    for (let i = 1; i <= 3; i++) {
+      await h.submit();
+      h.work();
+    }
+    await h.submit();
+  }
+
+  it('every round answered with no change: failed, and it says it checks again when main moves', async () => {
+    const h = harness({ checks: FAILED });
+    await failedNoChange(h);
+    expect(h.sent).toHaveLength(3);
+    expect(h.ver()).toMatchObject({ state: 'failed', round: 3, mainRetry: { cause: 'no-change', checks: ['lint', 'test'] } });
+    expect(h.ver()!.mainRetry!.mainSha).toBeUndefined();
+    expect(h.ver()!.reason).toBe(`The checks still fail after 3 rounds of fixes. ${MAIN_RETRY_NOTE}`);
+    expect(h.svc.wantsMainRetry('a1', 'sha-1')).toBe(true);
+  });
+
+  it("a Gate failed agent whose failures were main's is Verified on its own once main is fixed, with no click", async () => {
+    const h = harness({ checks: FAILED });
+    await failedNoChange(h);
+    h.notifyReady.mockClear();
+    h.track.mockClear();
+    h.onEnded.mockClear();
+    // Main moved to a fixed head and was merged in: the suite passes now.
+    h.setChecks(PASSED);
+    h.setFingerprint('fp-merged');
+    expect(h.svc.retryOnMainMoved('a1', 'sha-1')).toBe(true);
+    expect(h.onMainRetry).toHaveBeenCalledWith('a1', 'sha-1');
+    await flush();
+    expect(h.ver()).toMatchObject({ state: 'verified', round: 0, checks: 'passed', fingerprint: 'fp-merged' });
+    expect(h.sent).toHaveLength(3);
+    // Ready for review, Verified: the person last heard it failed.
+    expect(h.notifyReady).toHaveBeenCalledWith('a1', { outcome: 'verified' });
+    expect(h.onVerified).toHaveBeenCalledWith('a1');
+    expect(h.track).toHaveBeenCalledWith({ outcome: 'verified', rounds: '0', checks: 'passed', reviewer: 'off', trigger: 'main_moved', review_kept: false });
+    expect(h.onEnded).toHaveBeenCalledWith('a1', { outcome: 'verified', rounds: 0, trigger: 'main_moved' });
+  });
+
+  it('says why it checks again while the checks run', async () => {
+    const h = harness({ checks: FAILED });
+    await failedNoChange(h);
+    const release = h.holdIdle();
+    h.setChecks(PASSED);
+    h.svc.retryOnMainMoved('a1', 'sha-1');
+    await flush();
+    expect(h.ver()).toMatchObject({ state: 'checking', reason: 'Main moved, so oIDE checks this work again.' });
+    release();
+    await flush();
+    expect(h.ver()?.state).toBe('verified');
+  });
+
+  it('a Gate failed agent whose own tests failed is not retried', async () => {
+    const h = harness({ checks: FAILED });
+    for (let i = 1; i <= 3; i++) {
+      await h.submit();
+      h.work();
+      h.setFingerprint(`fp-${i + 1}`);
+    }
+    await h.submit();
+    expect(h.ver()).toMatchObject({ state: 'failed' });
+    expect(h.ver()!.mainRetry).toBeUndefined();
+    expect(h.svc.wantsMainRetry('a1', 'sha-1')).toBe(false);
+    expect(h.svc.retryOnMainMoved('a1', 'sha-1')).toBe(false);
+    expect(h.onMainRetry).not.toHaveBeenCalled();
+  });
+
+  it('one round that changed the work is enough to keep it Gate failed', async () => {
+    const h = harness({ checks: FAILED });
+    await h.submit();
+    h.work();
+    h.setFingerprint('fp-2');
+    await h.submit();
+    h.work();
+    await h.submit();
+    h.work();
+    await h.submit();
+    expect(h.ver()).toMatchObject({ state: 'failed' });
+    expect(h.ver()!.mainRetry).toBeUndefined();
+  });
+
+  it("review findings sent back are the branch's: not retried", async () => {
+    const h = harness({ checks: PASSED, verification: { reviewer: true, maxRounds: 1 } });
+    await h.submit();
+    h.endReview('fail', verdict('fail'));
+    await flush();
+    h.work();
+    await h.submit();
+    h.endReview('fail', verdict('fail'));
+    await flush();
+    expect(h.ver()).toMatchObject({ state: 'failed', reviewer: 'fail' });
+    expect(h.ver()!.mainRetry).toBeUndefined();
+  });
+
+  it('main merged in cleanly by the agent counts as no change', async () => {
+    const h = harness({ checks: FAILED, mergedMainOnly: true });
+    for (let i = 1; i <= 3; i++) {
+      await h.submit();
+      h.work();
+      h.setFingerprint(`fp-main-${i}`);
+    }
+    await h.submit();
+    expect(h.ver()).toMatchObject({ state: 'failed', mainRetry: { cause: 'no-change' } });
+  });
+
+  it('a fix turn that ends without a submit and changed nothing comes back too', async () => {
+    const h = harness({ checks: FAILED });
+    await h.submit();
+    h.work();
+    h.setStatus('done');
+    await flush();
+    expect(h.ver()).toMatchObject({ state: 'failed', mainRetry: { cause: 'no-change' } });
+  });
+
+  it('a send-back that never reached the agent says nothing about whose failure it was', async () => {
+    const h = harness({ checks: FAILED });
+    h.failSends();
+    await h.submit();
+    expect(h.ver()).toMatchObject({ state: 'failed', reason: 'oIDE could not send the failed checks to the agent.' });
+    expect(h.ver()!.mainRetry).toBeUndefined();
+  });
+
+  it('the same main head never triggers two retries; the same checks failing again sends nothing and stays quiet', async () => {
+    const h = harness({ checks: FAILED });
+    await failedNoChange(h);
+    h.notifyReady.mockClear();
+    expect(h.svc.retryOnMainMoved('a1', 'sha-1')).toBe(true);
+    await flush();
+    // Main is still red: the same checks fail. Nothing goes back to the builder, no toast.
+    expect(h.sent).toHaveLength(3);
+    expect(h.ver()).toMatchObject({ state: 'failed', round: 0, mainRetry: { cause: 'no-change', checks: ['lint', 'test'], mainSha: 'sha-1' } });
+    expect(h.ver()!.reason).toBe('Main moved (sha-1), but the same checks still fail. oIDE checks it again when main moves.');
+    expect(h.notifyReady).toHaveBeenCalledWith('a1', { outcome: 'failed', message: h.ver()!.reason, quiet: true });
+    expect(h.svc.wantsMainRetry('a1', 'sha-1')).toBe(false);
+    expect(h.svc.retryOnMainMoved('a1', 'sha-1')).toBe(false);
+    expect(h.onMainRetry).toHaveBeenCalledTimes(1);
+    // A new head: once more.
+    expect(h.svc.wantsMainRetry('a1', 'sha-2')).toBe(true);
+  });
+
+  it('the head it last tried survives a restart (it is on the failed state, not only in memory)', async () => {
+    const h = harness({ checks: FAILED });
+    await failedNoChange(h);
+    h.svc.retryOnMainMoved('a1', 'sha-1');
+    await flush();
+    const saved = h.ver()!;
+    const h2 = harness({ checks: FAILED, agent: { verification: saved } });
+    expect(h2.svc.wantsMainRetry('a1', 'sha-1')).toBe(false);
+    expect(h2.svc.wantsMainRetry('a1', 'sha-2')).toBe(true);
+  });
+
+  it('a head noted as tried (the merge conflicted) is not tried again', async () => {
+    const h = harness({ checks: FAILED });
+    await failedNoChange(h);
+    h.svc.noteMainTried('a1', 'sha-1');
+    expect(h.svc.wantsMainRetry('a1', 'sha-1')).toBe(false);
+    expect(h.svc.wantsMainRetry('a1', 'sha-2')).toBe(true);
+  });
+
+  it('a new failure after main moved goes back to the builder with a fresh round budget', async () => {
+    const h = harness({ checks: FAILED });
+    await failedNoChange(h);
+    h.setChecks([{ id: 'build', name: 'pnpm build', status: 'failed', exitCode: 2 }]);
+    h.svc.retryOnMainMoved('a1', 'sha-1');
+    await flush();
+    expect(h.sent).toHaveLength(4);
+    expect(h.sent.at(-1)).toMatchObject({ kind: 'check-failure', round: 1, maxRounds: 3 });
+    expect(h.ver()).toMatchObject({ state: 'fixing', round: 1 });
+  });
+
+  it('hard rule 6: the merge and check run go ahead under a plan limit, a send-back does not', async () => {
+    const h = harness({ checks: FAILED });
+    await failedNoChange(h);
+    h.setLimited(true);
+    h.setChecks([{ id: 'build', name: 'pnpm build', status: 'failed', exitCode: 2 }]);
+    expect(h.svc.retryOnMainMoved('a1', 'sha-1')).toBe(true);
+    await flush();
+    expect(h.checks.run).toHaveBeenCalledTimes(5);
+    expect(h.sent).toHaveLength(3);
+    expect(h.ver()).toMatchObject({ state: 'failed' });
+    expect(h.ver()!.reason).toMatch(/plan limit/);
+  });
+
+  it('not while the agent works, nor once a person takes over', async () => {
+    const h = harness({ checks: FAILED });
+    await failedNoChange(h);
+    h.setStatus('running');
+    expect(h.svc.wantsMainRetry('a1', 'sha-1')).toBe(false);
+    h.setStatus('ready-for-review');
+    expect(h.svc.wantsMainRetry('a1', 'sha-1')).toBe(true);
+    h.svc.noteUserAction('a1');
+    expect(h.svc.wantsMainRetry('a1', 'sha-1')).toBe(false);
   });
 });
