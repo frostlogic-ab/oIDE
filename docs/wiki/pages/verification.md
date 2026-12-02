@@ -572,7 +572,7 @@ Screens read `reviewOf`, `reviewVerdict` and `review.reviewerState`:
 
 ### Telemetry
 
-`review_agent_run { trigger, outcome: pass | fail | no_verdict | cancelled | error, findings, criteria, unmet, reviewer: same | cross, fallback }`
+`review_agent_run { trigger, outcome: pass | fail | no_verdict | cancelled | error, findings, criteria, unmet, reviewer: same | cross, fallback, scope: full | resolution }`
 ([telemetry](telemetry.md)); never titles, summaries, finding or criterion text, notes or paths.
 
 ### Gaps
@@ -683,6 +683,21 @@ again by itself instead of waiting for a click or a new submit:
   aside), passing checks are enough: the reviewer does not run, its earlier pass is kept, and the state
   says "Reviewed before main was merged in." Without a reviewer pass to keep, or when the checks did not
   run, the reviewer runs as usual.
+- **A merge with resolved conflicts gets a resolution review.** When main did not merge cleanly but the
+  merge commit differs from what `git merge-tree --write-tree` writes (markers and all) only inside the
+  conflicted hunks (`resolvedBaseMerge` in `packages/git/src/base-merge.ts`: same parents rule as above, every
+  other file, mode and auto-merged line exactly as git merged it, only line-by-line conflicts), the gate's
+  reviewer reviews the resolution, not the whole branch. This holds on a submit too (agents merge main right
+  before they submit), whenever the builder's last verdict passed at the merge's first parent. The reviewer's
+  first message (`resolutionGoal` in `services/reviewer.ts`) quotes each conflicted hunk: the branch's side,
+  the common ancestor (zdiff3), main's side and the result, with the brief "Check that the resolution keeps
+  both sides' intent; the feature was reviewed before". It answers no acceptance criteria (the verdict
+  carries over the feature review's answers) and gets no screenshots. Checks run in full. On a pass the
+  verdict (`ReviewVerdict.resolution`), the gate state, Review and the tile tip say "Resolution reviewed (2
+  files); feature reviewed at 1a2b3c4" (`resolutionLine`); in a chain of merges the commit stays the one the
+  last full review saw. Any change outside a conflicted hunk, a binary, submodule, modify/delete or rename
+  conflict, a last verdict that failed, a person's Request a review, or a resolution over 60,000 characters
+  (`RESOLUTION_MAX_CHARS`) gets a full review.
 - **Quiet when it passes.** No new submit, so Verified again fires no new "ready for review" notice;
   landing (below) may open or update the PR as on any Verified. A failure warns as usual. While it runs
   the state's `reason` says "The work changed after it was verified, so oIDE checks it again."
