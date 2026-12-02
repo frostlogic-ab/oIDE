@@ -552,7 +552,42 @@ export const ProjectExtensions = z.object({
 export type ProjectExtensions = z.infer<typeof ProjectExtensions>;
 
 /** Limits of `.oide/checks.json` (measured checks, ADR 0033). */
-export const PROJECT_CHECK_LIMITS = { maxChecks: 20, maxCommand: 2000, maxName: 100, defaultTimeoutSec: 900, maxTimeoutSec: 3600 } as const;
+export const PROJECT_CHECK_LIMITS = {
+  maxChecks: 20,
+  maxCommand: 2000,
+  maxName: 100,
+  defaultTimeoutSec: 900,
+  maxTimeoutSec: 3600,
+  /** `rerunFiles.report`: the longest path. */
+  maxReport: 300,
+  /** A gate rerun runs at most this many failing files one by one; more, and the whole check reruns. */
+  maxRerunFiles: 10,
+  /** The longest failing-file path oIDE puts into `rerunFiles.command`. */
+  maxRerunFile: 300,
+} as const;
+
+/** The placeholder a `rerunFiles.command` carries: oIDE puts one failing file's path there. */
+export const RERUN_FILES_PLACEHOLDER = '{files}';
+
+/** A relative path inside the worktree: plain segments of letters, digits, `.`, `_` and `-`; no `.` or `..` segment. */
+const plainRelativePath = (p: string): boolean => /^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*$/.test(p) && !p.split('/').some((seg) => seg === '.' || seg === '..');
+
+/**
+ * How the verification gate reruns a failed check by its failing test files only (wiki verification.md).
+ * `report` is a file the check's own command writes (Vitest JSON or JUnit XML), relative to the worktree
+ * and git-ignored; oIDE reads the failing files from it and runs `command` once per file, one at a time,
+ * with `{files}` replaced by that file. Without a usable report, the whole check runs again.
+ */
+export const ProjectCheckRerunFiles = z.object({
+  command: z
+    .string()
+    .min(1)
+    .max(PROJECT_CHECK_LIMITS.maxCommand)
+    .refine((c) => c.trim().length > 0 && !/[\r\n\0]/.test(c), 'one line, not empty')
+    .refine((c) => c.includes(RERUN_FILES_PLACEHOLDER), `must contain ${RERUN_FILES_PLACEHOLDER}`),
+  report: z.string().min(1).max(PROJECT_CHECK_LIMITS.maxReport).refine(plainRelativePath, 'a relative path inside the worktree (letters, digits, . _ - and /)'),
+});
+export type ProjectCheckRerunFiles = z.infer<typeof ProjectCheckRerunFiles>;
 
 /** One check command a project declares: run by oIDE in an agent's worktree (wiki verification.md). */
 export const ProjectCheck = z.object({
@@ -562,8 +597,10 @@ export const ProjectCheck = z.object({
   /** A shell line, run like `.oide/setup` (`cmd.exe /d /s /c` on Windows, `/bin/sh -c` elsewhere). */
   command: z.string().min(1).max(PROJECT_CHECK_LIMITS.maxCommand).refine((c) => c.trim().length > 0 && !/[\r\n\0]/.test(c), 'one line, not empty'),
   timeoutSec: z.number().int().min(1).max(PROJECT_CHECK_LIMITS.maxTimeoutSec).default(PROJECT_CHECK_LIMITS.defaultTimeoutSec),
+  /** Optional: a gate rerun runs only the failing test files, one at a time, instead of the whole check. */
+  rerunFiles: ProjectCheckRerunFiles.optional(),
 });
-export type ProjectCheck = z.infer<typeof ProjectCheck>;
+export type ProjectCheck =z.infer<typeof ProjectCheck>;
 
 /**
  * `<repo>/.oide/checks.json`. Its own file, not a field of `config.json`: an older build strips

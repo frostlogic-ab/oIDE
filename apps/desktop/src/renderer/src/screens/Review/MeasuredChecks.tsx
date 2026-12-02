@@ -212,12 +212,18 @@ function StatusIcon({ status }: { status: ChecksRunCheck['status'] }) {
 
 type Output = { text: string; truncated: boolean };
 
-/** What the gate's rerun of a failed check showed ("Failed, then passed on a rerun"), when it ran one. */
+/**
+ * What the gate's rerun of a failed check showed ("Failed, then passed on a rerun"), when it ran one;
+ * a rerun of only the failing test files says how many ("Failed, then its 3 failing files passed on their own").
+ */
 function rerunNote(c: ChecksRunCheck): string | undefined {
   if (!c.firstTry) return undefined;
-  if (c.status === 'flaky') return 'Failed, then passed on a rerun';
-  if (c.status === 'running') return 'failed, running it again…';
-  if (c.status === 'failed' || c.status === 'timed-out') return 'failed again on a rerun';
+  const n = c.rerunFiles?.length ?? 0;
+  const what = n ? `its ${n} failing ${n === 1 ? 'file' : 'files'}` : undefined;
+  const own = n === 1 ? 'on its own' : 'on their own';
+  if (c.status === 'flaky') return what ? `Failed, then ${what} passed ${own}` : 'Failed, then passed on a rerun';
+  if (c.status === 'running') return what ? `failed, running ${what} again…` : 'failed, running it again…';
+  if (c.status === 'failed' || c.status === 'timed-out') return what ? `failed again when ${what} ran ${own}` : 'failed again on a rerun';
   return undefined;
 }
 
@@ -276,6 +282,18 @@ function RunRow({ agentId, check: c }: { agentId: string; check: ChecksRunCheck 
           </button>
         )}
       </div>
+      {c.firstTry && c.rerunFiles && c.rerunFiles.length > 0 && (
+        <div className="pl-6 flex flex-col gap-0.5 min-w-0 text-[12px] text-ink-3">
+          <span>Ran again on their own, one at a time:</span>
+          <ul aria-label={`Files ${c.name} ran again`} className="m-0 p-0 list-none flex flex-col gap-0.5 min-w-0">
+            {c.rerunFiles.map((f) => (
+              <li key={f} className="font-mono text-[11.5px] text-ink-2 truncate" title={f}>
+                {f}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       {output && (
         <div id={outputId} className="flex flex-col gap-1">
           {output.state === 'loading' && <span className="text-[12px] text-ink-3">Loading the output…</span>}
@@ -284,7 +302,7 @@ function RunRow({ agentId, check: c }: { agentId: string; check: ChecksRunCheck 
             (output.first ? (
               <>
                 <OutputBlock name={c.name} heading={c.firstTry?.status === 'timed-out' ? 'First try (timed out)' : 'First try (failed)'} out={output.first} />
-                <OutputBlock name={c.name} heading={c.status === 'flaky' ? 'Rerun (passed)' : 'Rerun'} out={output} />
+                <OutputBlock name={c.name} heading={`${c.rerunFiles?.length ? 'Rerun of the failing files' : 'Rerun'}${c.status === 'flaky' ? ' (passed)' : ''}`} out={output} />
               </>
             ) : (
               <OutputBlock name={c.name} out={output} />
