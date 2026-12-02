@@ -7,7 +7,7 @@
  * Optional stations (the reviewer, landing, merge) that are off read "off: you … by hand" and count as
  * ready: off is a choice, not a fault.
  */
-import { AGENT_PROVIDER_LABELS, BUILTIN_HUMAN_PATHS, MAIN_CI_REASON_TEXT, acceptanceCriteria, resolveRoles, reviewerCandidates, type AgentProvider, type CommandOutput, type KanbanBoard, type ReviewerCli, type Settings } from '@oide/protocol';
+import { AGENT_PROVIDER_LABELS, BUILTIN_HUMAN_PATHS, MAIN_CI_REASON_TEXT, acceptanceCriteria, landingModeOf, resolveRoles, reviewerCandidates, type AgentProvider, type CommandOutput, type KanbanBoard, type ReviewerCli, type Settings } from '@oide/protocol';
 import { plural } from '../../../lib/format';
 
 export type StationId = 'project' | 'board' | 'cards' | 'checks' | 'gate' | 'human-paths' | 'landing' | 'merge' | 'main-ci' | 'limits';
@@ -151,28 +151,35 @@ export function readinessStations(input: ReadinessInput): Station[] {
     out.push({ id: 'human-paths', name: 'Human paths', state: 'ready', text: parts.join(' · '), action: { label: 'Edit…', do: { kind: 'human-paths' } } });
   }
 
-  // Landing
-  const landingOn = settings?.agents.landing.openPr === 'verified';
+  // Landing: the project's How work lands (Settings › Projects), one choice per project.
+  const mode = settings && projectId ? landingModeOf(settings, projectId) : 'manual';
+  const choose = { label: 'Choose…', do: { kind: 'landing' } } as const;
   if (!settings) out.push(loading('landing', 'Landing'));
-  else if (!landingOn) out.push({ id: 'landing', name: 'Landing', state: 'off', text: 'Off: you open pull requests by hand', action: { label: 'Turn on…', do: { kind: 'landing' } } });
+  else if (mode === 'manual') out.push({ id: 'landing', name: 'Landing', state: 'off', text: 'Manual: you open pull requests or merge by hand', action: choose });
   else if (!projectReady) out.push(afterProject('landing', 'Landing'));
   else if (!v?.checks && !v?.reviewer) out.push({ id: 'landing', name: 'Landing', state: 'missing', text: 'Idle: the gate is off, so no work reaches Verified.', action: { label: 'Open Verify work before review', do: { kind: 'gate' } } });
-  else if (pr === undefined) out.push(loading('landing', 'Landing'));
-  else if (pr === null || !pr.available) out.push({ id: 'landing', name: 'Landing', state: 'missing', text: `Idle: ${pr?.reason ?? 'the GitHub CLI (gh) or a git remote is missing.'}`, action: { label: 'Edit…', do: { kind: 'landing' } } });
-  else out.push({ id: 'landing', name: 'Landing', state: 'ready', text: 'Opens the pull request once the work is Verified' });
+  else if (mode === 'merge_main') {
+    const push = projectId ? settings.agents.landing.localMerge[projectId]?.push === true : false;
+    if (checks === undefined) out.push(loading('landing', 'Landing'));
+    else if (!checks?.checks.length) out.push({ id: 'landing', name: 'Landing', state: 'missing', text: 'Merge into main: declare checks first: oIDE merges only after they pass.', action: { label: 'Declare checks…', do: { kind: 'checks' } } });
+    else out.push({ id: 'landing', name: 'Landing', state: 'ready', text: `Merge into main: merges Verified work once the checks pass on main merged in${push ? ', then pushes' : ', without pushing'}`, action: choose });
+  } else if (pr === undefined) out.push(loading('landing', 'Landing'));
+  else if (pr === null || !pr.available) out.push({ id: 'landing', name: 'Landing', state: 'missing', text: `Idle: ${pr?.reason ?? 'the GitHub CLI (gh) or a git remote is missing.'}`, action: choose });
+  else out.push({ id: 'landing', name: 'Landing', state: 'ready', text: 'Pull request: opens the pull request once the work is Verified', action: choose });
 
   // Merge
   const merge = projectId ? settings?.agents.landing.autoMerge[projectId] : undefined;
   if (!settings) out.push(loading('merge', 'Merge'));
+  else if (mode === 'merge_main') out.push({ id: 'merge', name: 'Merge', state: 'ready', text: 'Merge into main: oIDE merges itself, no pull request to merge' });
   else if (!merge?.on) out.push({ id: 'merge', name: 'Merge', state: 'off', text: 'Off: you merge by hand', action: { label: 'Turn on…', do: { kind: 'merge' } } });
   else if (!projectReady) out.push(afterProject('merge', 'Merge'));
-  else if (!landingOn) out.push({ id: 'merge', name: 'Merge', state: 'missing', text: 'Idle: oIDE asks to merge only pull requests it opened. Turn Landing on.', action: { label: 'Turn on Landing…', do: { kind: 'landing' } } });
+  else if (mode !== 'pull_request') out.push({ id: 'merge', name: 'Merge', state: 'missing', text: 'Idle: oIDE asks to merge only pull requests it opened. Choose Pull request.', action: { label: 'Choose Pull request…', do: { kind: 'landing' } } });
   else if (guard === undefined) out.push(loading('merge', 'Merge'));
   else out.push(mergeStation(guard, merge.withoutRequiredChecks));
 
   // Main CI
   if (!projectReady) out.push(afterProject('main-ci', 'Main CI'));
-  else out.push(mainCiStation(board, mainCi, merge?.on === true && merge.holdWhileMainRed !== false));
+  else out.push(mainCiStation(board, mainCi, merge?.on === true && mode !== 'merge_main' && merge.holdWhileMainRed !== false));
 
   // Limits
   const l = settings?.agents.autopilot;

@@ -44,6 +44,8 @@ import {
 import {
   budgetHeld,
   countBucket,
+  forgeAutoMergeOn,
+  landingModeOf,
   parseIssueUrl,
   sameRepo,
   sensitivePathReason,
@@ -934,7 +936,7 @@ export class GitService {
     if (!label || label === 'HEAD' || !isSafeRef(label)) return undefined;
     const git = new Git({ cwd: p.path });
     const [local, remote] = await Promise.all([git.revParse(`refs/heads/${label}`), git.revParse(`refs/remotes/origin/${label}`)]);
-    const viaPr = (a.pr && (a.pr.state === 'open' || a.pr.state === 'draft')) || this.o.settings.get().agents.landing.openPr === 'verified';
+    const viaPr = (a.pr && (a.pr.state === 'open' || a.pr.state === 'draft')) || landingModeOf(this.o.settings.get(), a.projectId) === 'pull_request';
     if (remote && (viaPr || !local)) return { ref: `origin/${label}`, sha: remote, label };
     if (local) return { ref: label, sha: local, label };
     return undefined;
@@ -1086,7 +1088,7 @@ export class GitService {
   /**
    * The verification gate reached Verified again (core's onVerified): a branch that got main merged in
    * (or its conflicts with main sent) is pushed to its open pull request, on the verified worktree only.
-   * With landing's Open pull requests on their own on, landing pushes it instead (`autoOpenPr`).
+   * When the project lands as a pull request (How work lands), landing pushes it instead (`autoOpenPr`).
    */
   pushKeptCurrent(agentId: string): Promise<'pushed' | 'skipped' | 'failed'> {
     if (this.closed || !this.keptCurrent.has(agentId)) return Promise.resolve('skipped');
@@ -1094,11 +1096,11 @@ export class GitService {
   }
 
   private async pushKeptCurrentNow(agentId: string): Promise<'pushed' | 'skipped' | 'failed'> {
-    if (this.o.settings.get().agents.landing.openPr === 'verified') {
+    const a = this.o.agents.get(agentId);
+    if (a && landingModeOf(this.o.settings.get(), a.projectId) === 'pull_request') {
       this.keptCurrent.delete(agentId);
       return 'skipped';
     }
-    const a = this.o.agents.get(agentId);
     if (!a || !this.landing) return 'skipped';
     const pr = a.pr;
     if (!pr || (pr.state !== 'open' && pr.state !== 'draft')) {
@@ -1644,8 +1646,8 @@ export class GitService {
   }
 
   /**
-   * Settings › Agents › Open pull requests on their own (`agents.landing.openPr: 'verified'`): called
-   * by the verification gate when an agent reaches Verified. In order: the setting is on; the project is
+   * Settings › Projects › How work lands › Pull request (`agents.landing.mode[projectId]: 'pull_request'`):
+   * called by the verification gate when an agent reaches Verified. In order: that is the project's mode; the project is
    * trusted; the agent is a branch agent with a worktree of its own that exists, not working, its
    * verification `verified`; its work needs no person; the worktree still matches what was verified;
    * `gh` and a remote are there (else nothing, silently); this fingerprint was not handled before. Then
@@ -1662,7 +1664,7 @@ export class GitService {
 
   private async autoOpenPrNow(a: AgentSummary): Promise<AutoOpenOutcome> {
     if (this.closed || !this.landing) return 'skipped';
-    if (this.o.settings.get().agents.landing.openPr !== 'verified') return 'skipped';
+    if (landingModeOf(this.o.settings.get(), a.projectId) !== 'pull_request') return 'skipped';
     const p = this.o.projects.get(a.projectId);
     if (!p?.trusted) return 'skipped';
     const cur = this.o.agents.get(a.id);
@@ -2015,10 +2017,11 @@ export class GitService {
     if (!p?.trusted) return 'skipped';
     if (this.o.isOnline && !this.o.isOnline()) return 'skipped';
     const cfg = this.o.settings.get().agents.landing?.autoMerge?.[a.projectId];
+    const cfgOn = forgeAutoMergeOn(this.o.settings.get(), a.projectId);
     const st = this.autoMergeState(a.id, pr.number);
     const ours = !!st.requestedHead && pr.autoMerge?.on === true;
     // Nothing to do (the switch is off and oIDE asked for nothing on this PR): no git, no gh.
-    if (!cfg?.on && !ours) return 'skipped';
+    if (!cfgOn && !ours) return 'skipped';
     if (this.autoMergeBusy.has(a.id)) return 'skipped';
     this.autoMergeBusy.add(a.id);
     try {
@@ -2059,7 +2062,7 @@ export class GitService {
         this.o.ctx.log.debug('auto-merge: turned off for unverified work', { agent: a.id });
         return 'turned_off';
       }
-      if (ready !== 'ok' || !cfg?.on || !pr.headSha || !/^[0-9a-f]{40,64}$/.test(pr.headSha)) return 'skipped';
+      if (ready !== 'ok' || !cfg?.on || !cfgOn || !pr.headSha || !/^[0-9a-f]{40,64}$/.test(pr.headSha)) return 'skipped';
       // Condition 5. gh too old to say whether auto-merge is on: it cannot be checked, so not asked.
       if (!pr.autoMerge) return 'skipped';
       if (pr.autoMerge.on) {
@@ -2097,7 +2100,7 @@ export class GitService {
       }
       // Everything again right before asking (the rules lookup took a while).
       const cfgNow = this.o.settings.get().agents.landing?.autoMerge?.[a.projectId];
-      if (this.closed || !cfgNow?.on || (rules.state !== 'protected' && !cfgNow.withoutRequiredChecks) || !this.o.projects.get(a.projectId)?.trusted) return 'skipped';
+      if (this.closed || !cfgNow?.on || !forgeAutoMergeOn(this.o.settings.get(), a.projectId) || (rules.state !== 'protected' && !cfgNow.withoutRequiredChecks) || !this.o.projects.get(a.projectId)?.trusted) return 'skipped';
       if (this.mainCiHold?.(a.projectId, base)) return 'held_main_red';
       if ((await this.mergeReady(a, pr)) !== 'ok') return 'skipped';
       const cur = this.o.agents.get(a.id);

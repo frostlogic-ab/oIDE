@@ -4,7 +4,7 @@ import { Icon, cn } from '@oide/ui';
 import { invokeOr, ipcErrorMessage, oide } from '../../lib/bridge';
 import { toast } from '../../stores/ui';
 import { checkIdFromName, suggestChecks } from '../Review/checks';
-import { ChecksAcceptBanner, useProjectChecks } from '../Review/ProjectChecks';
+import { ChecksAcceptBanner, projectChecksChanged, useProjectChecks } from '../Review/ProjectChecks';
 import { Rd, inpSm, inpInvalid, outlineBtn } from './ui';
 
 interface Draft {
@@ -102,6 +102,7 @@ export function ProjectChecksEditor({ project }: { project: Project }) {
       // The new list from disk replaces the drafts.
       saved.current = drafts;
       await reload();
+      projectChecksChanged(project.id);
       toast(`Saved the checks for ${project.name}`, 'success');
     } catch (err) {
       toast(`Couldn't save the checks: ${ipcErrorMessage(err)}`, 'error');

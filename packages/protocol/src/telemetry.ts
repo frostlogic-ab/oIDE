@@ -270,6 +270,7 @@ export const TELEMETRY_SETTING_KEYS = [
   'agents.verification.reviewerCli',
   'agents.verification.reviewerOrder',
   'agents.verification.rerunFailedChecks',
+  'agents.landing.mode',
   'agents.landing.openPr',
   'agents.landing.autoMerge',
   'agents.landing.keepCurrent',
@@ -666,6 +667,14 @@ export const TELEMETRY_EVENTS = {
       'With Settings › Projects › Ask the forge to merge verified pull requests on, how often does oIDE ask GitHub to auto-merge, refuse because the base branch requires nothing, hold because main is red, turn auto-merge off for unverified work, hit a gh error, and see the PR merged?',
     props: z.object({
       outcome: z.enum(['requested', 'refused_unprotected', 'held_main_red', 'turned_off_stale', 'error', 'merged']),
+    }),
+  }),
+  landing_mode_changed: def({
+    from: 'main',
+    question:
+      'Which landing mode do people choose per project in Settings › Projects › How work lands (Manual, Pull request, Merge into main), and how often do they change it?',
+    props: z.object({
+      mode: z.enum(['manual', 'pull_request', 'merge_main']),
     }),
   }),
   local_landing: def({

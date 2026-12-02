@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { Settings } from './settings.js';
+import { LANDING_MODES, Settings, forgeAutoMergeOn, landingModeOf, migrateLandingModes } from './settings.js';
 
 const base = { claude: {}, models: {}, agents: { notifications: {} }, permissions: {}, ui: {} };
 
@@ -32,7 +32,7 @@ describe('Settings › agents.autoFixPrs (Fix pull requests on their own)', () =
 
 describe('Settings › agents.landing (Open pull requests on their own, ADR 0038)', () => {
   it('is off by default, also for settings saved before it existed', () => {
-    expect(Settings.parse(base).agents.landing).toEqual({ openPr: 'never', autoMerge: {}, keepCurrent: false, localMerge: {} });
+    expect(Settings.parse(base).agents.landing).toEqual({ mode: {}, openPr: 'never', autoMerge: {}, keepCurrent: false, localMerge: {} });
     expect(Settings.parse({ ...base, agents: { notifications: {}, landing: { openPr: 'verified' } } }).agents.landing.autoMerge).toEqual({});
     expect(Settings.parse({ ...base, agents: { notifications: {}, landing: { openPr: 'verified' } } }).agents.landing.localMerge).toEqual({});
   });
@@ -52,6 +52,69 @@ describe('Settings › agents.landing (Open pull requests on their own, ADR 0038
   it('keeps "verified" and refuses anything else', () => {
     expect(Settings.parse({ ...base, agents: { notifications: {}, landing: { openPr: 'verified' } } }).agents.landing.openPr).toBe('verified');
     expect(Settings.safeParse({ ...base, agents: { notifications: {}, landing: { openPr: 'always' } } }).success).toBe(false);
+  });
+});
+
+describe('Settings › agents.landing.mode (How work lands, ADR 0038 amendment "One choice per project")', () => {
+  const parse = (landing: Record<string, unknown>) => Settings.parse({ ...base, agents: { notifications: {}, landing } });
+
+  it('is Manual for every project by default, and only the three modes are accepted', () => {
+    const s = Settings.parse(base);
+    expect(s.agents.landing.mode).toEqual({});
+    expect(landingModeOf(s, 'p1')).toBe('manual');
+    expect(landingModeOf(parse({ mode: { p1: 'merge_main' } }), 'p1')).toBe('merge_main');
+    expect(Settings.safeParse({ ...base, agents: { notifications: {}, landing: { mode: { p1: 'both' } } } }).success).toBe(false);
+    // One value per project: the two landing paths can never both be on.
+    expect(LANDING_MODES).toEqual(['manual', 'pull_request', 'merge_main']);
+  });
+
+  it('forge auto-merge applies unless the project merges into main itself', () => {
+    const am = { p1: { on: true } };
+    expect(forgeAutoMergeOn(parse({ mode: { p1: 'pull_request' }, autoMerge: am }), 'p1')).toBe(true);
+    // A switch left on from before still asks for PRs a person opens under Manual, as it did.
+    expect(forgeAutoMergeOn(parse({ autoMerge: am }), 'p1')).toBe(true);
+    expect(forgeAutoMergeOn(parse({ mode: { p1: 'merge_main' }, autoMerge: am }), 'p1')).toBe(false);
+    expect(forgeAutoMergeOn(parse({ mode: { p1: 'pull_request' } }), 'p1')).toBe(false);
+  });
+
+  describe('migrateLandingModes', () => {
+    const migrate = (landing: Record<string, unknown>, ids: string[]) => {
+      const s = parse(landing);
+      const patch = migrateLandingModes(s, ids);
+      return patch ? Settings.parse({ ...s, agents: { ...s.agents, landing: { ...s.agents.landing, ...patch.agents.landing, mode: { ...s.agents.landing.mode, ...(patch.agents.landing.mode as object) }, localMerge: { ...s.agents.landing.localMerge, ...Object.fromEntries(Object.entries(patch.agents.landing.localMerge as object).map(([k, v]) => [k, { ...s.agents.landing.localMerge[k], ...v }])) } } } }) : s;
+    };
+
+    it('nothing to migrate: nothing changes', () => {
+      expect(migrateLandingModes(parse({}), ['p1'])).toBeUndefined();
+      expect(migrateLandingModes(parse({ localMerge: { p1: { push: true } } }), ['p1'])).toBeUndefined();
+    });
+
+    it('global Open pull requests on, queue off: Pull request; queue on: Merge into main; else Manual', () => {
+      const s = migrate({ openPr: 'verified', localMerge: { p2: { on: true, push: false }, p3: { on: false, push: true } } }, ['p1', 'p2', 'p3']);
+      expect(landingModeOf(s, 'p1')).toBe('pull_request');
+      expect(landingModeOf(s, 'p2')).toBe('merge_main');
+      expect(landingModeOf(s, 'p3')).toBe('pull_request');
+      // "and push" is kept as it was: no project changes behaviour on upgrade.
+      expect(s.agents.landing.localMerge.p2).toEqual({ on: false, push: false });
+      expect(s.agents.landing.localMerge.p3).toEqual({ on: false, push: true });
+      // The old switches are off now: a project opened later starts on Manual, and running it again changes nothing.
+      expect(s.agents.landing.openPr).toBe('never');
+      expect(landingModeOf(s, 'later')).toBe('manual');
+      expect(migrateLandingModes(s, ['p1', 'p2', 'p3', 'later'])).toBeUndefined();
+    });
+
+    it('without the global switch, only projects with the queue on move; the rest stay Manual', () => {
+      const s = migrate({ localMerge: { p1: { on: true, push: true }, closed: { on: true } } }, ['p1', 'p2']);
+      expect(s.agents.landing.mode).toEqual({ p1: 'merge_main', closed: 'merge_main' });
+      expect(landingModeOf(s, 'p2')).toBe('manual');
+      expect(s.agents.landing.localMerge.p1).toEqual({ on: false, push: true });
+    });
+
+    it('a mode a person already chose wins', () => {
+      const s = migrate({ openPr: 'verified', mode: { p1: 'manual' }, localMerge: { p2: { on: true } } }, ['p1', 'p2']);
+      expect(landingModeOf(s, 'p1')).toBe('manual');
+      expect(landingModeOf(s, 'p2')).toBe('merge_main');
+    });
   });
 });
 

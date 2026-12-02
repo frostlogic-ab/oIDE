@@ -759,7 +759,7 @@ describe('GitService PR auto-open (landing, ADR 0038)', { timeout: 60_000 }, () 
     const tracked: Array<[string, unknown]> = [];
     const comments: string[] = [];
     const project = { id: 'p1', name: 'P', path: main, trusted: opts.trusted ?? true };
-    const landing = { openPr: opts.openPr ?? 'verified' };
+    const landing = { mode: (opts.openPr ?? 'verified') === 'verified' ? { p1: 'pull_request' } : {} };
     const svc = new GitService({
       ctx: {
         log: { debug: () => {}, warn: () => {}, error: () => {} },

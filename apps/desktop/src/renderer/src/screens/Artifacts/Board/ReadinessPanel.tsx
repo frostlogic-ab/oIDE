@@ -15,7 +15,7 @@
  */
 import { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { create } from 'zustand';
-import type { ArtifactMeta, KanbanBoard } from '@oide/protocol';
+import { landingModeOf, type ArtifactMeta, type KanbanBoard } from '@oide/protocol';
 import { Icon, IconButton, cn } from '@oide/ui';
 import { ResizableAside } from '../../../components/ResizableAside';
 import { invokeOr, ipcErrorMessage, oide } from '../../../lib/bridge';
@@ -50,7 +50,8 @@ export function useReadiness(meta: Pick<ArtifactMeta, 'projectId'>, board: Kanba
   const project = useBoardProject(projectId);
   const settings = useSettings((s) => s.settings);
   const trusted = project?.trusted === true;
-  const landingOn = settings?.agents.landing.openPr === 'verified';
+  // Pull request is the only landing mode that needs gh; "Merge into main" runs no gh call.
+  const landingOn = !!projectId && !!settings && landingModeOf(settings, projectId) === 'pull_request';
   const mergeOn = !!projectId && settings?.agents.landing.autoMerge[projectId]?.on === true;
   const globalPaths = settings?.permissions.humanPaths;
 
@@ -137,9 +138,9 @@ const STATE_STYLE: Record<StationState, { icon: 'check' | 'warning' | 'minimize'
 const SETTINGS_FOR: Partial<Record<ReadinessAction['kind'], { section: string; anchor: SettingsAnchor; withProject?: boolean }>> = {
   trust: { section: 'projects', anchor: 'project', withProject: true },
   checks: { section: 'projects', anchor: 'checks', withProject: true },
-  merge: { section: 'projects', anchor: 'auto-merge', withProject: true },
+  merge: { section: 'projects', anchor: 'landing', withProject: true },
   gate: { section: 'agents', anchor: 'verify' },
-  landing: { section: 'agents', anchor: 'landing' },
+  landing: { section: 'projects', anchor: 'landing', withProject: true },
   limits: { section: 'agents', anchor: 'autopilot' },
   'human-paths': { section: 'perms', anchor: 'human-paths', withProject: true },
 };

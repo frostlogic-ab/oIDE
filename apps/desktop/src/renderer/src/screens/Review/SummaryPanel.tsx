@@ -1,11 +1,12 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { Button, Icon, agentStatusMeta } from '@oide/ui';
-import { needsPerson, resolutionLine, reviewedByLine, unmetCriteria, type AgentSummary, type CheckResult, type CommandOutput, type HumanPathMatch, type ReviewComment, type WorktreeInfo } from '@oide/protocol';
+import { landingModeOf, needsPerson, resolutionLine, reviewedByLine, unmetCriteria, type AgentSummary, type LandingMode, type CheckResult, type CommandOutput, type HumanPathMatch, type ReviewComment, type WorktreeInfo } from '@oide/protocol';
 import { ipcErrorMessage, oide } from '../../lib/bridge';
 import { targetName, useMergePrediction, useMergePredictions } from '../../stores/mergePrediction';
 import { navigate, useRouter } from '../../stores/router';
 import { isVerifying, useAgents } from '../../stores/agents';
 import { toast } from '../../stores/ui';
+import { useSettings } from '../../stores/settings';
 import { hasPendingForPr, useGit, useProjectGit } from '../SourceControl/gitStore';
 import { localChangesLabel, shortBranch, syncView } from '../SourceControl/model';
 import { runSync } from '../SourceControl/actions';
@@ -363,6 +364,7 @@ export function SummaryPanel({ agent, worktree, comments, prAvailable, prReason,
                 {prLabel}
               </Button>
             )}
+            <LandingNote agent={agent} base={base} />
             {agent.pr?.openedBy === 'oide' && <span className="text-[11.5px] text-ink-3 leading-[1.45]">{OPENED_BY_OIDE}</span>}
             <AutoMergeNote agent={agent} />
             <BaseConflictNote agent={agent} />
@@ -394,6 +396,28 @@ export function SummaryPanel({ agent, worktree, comments, prAvailable, prReason,
         onHandOff={(files) => handConflicts(files)}
       />
     </ResizableAside>
+  );
+}
+
+/**
+ * How this work lands on its own (Settings › Projects › How work lands): one quiet line under the buttons.
+ * Nothing for Manual. Work that needs a person never lands on its own, whatever the mode.
+ */
+export function landingNoteText(mode: LandingMode, agent: Pick<AgentSummary, 'verification' | 'needsPerson'>, base: string): string | undefined {
+  if (mode === 'manual') return undefined;
+  if (needsPerson(agent) || agent.verification?.state === 'needs-person') return 'Needs a person: oIDE will not land it on its own.';
+  if (mode === 'merge_main') return `Will merge into ${base} once checks pass`;
+  return agent.verification?.state === 'verified' ? 'Will land as a pull request' : 'Will land as a pull request once Verified';
+}
+
+function LandingNote({ agent, base }: { agent: AgentSummary; base: string }) {
+  const mode = useSettings((s) => (s.settings ? landingModeOf(s.settings, agent.projectId) : 'manual'));
+  const text = landingNoteText(mode, agent, base);
+  if (!text) return null;
+  return (
+    <span className="text-[11.5px] text-ink-3 leading-[1.45]" data-testid="landing-note">
+      {text}
+    </span>
   );
 }
 
