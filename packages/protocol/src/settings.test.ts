@@ -38,7 +38,7 @@ describe('Settings › agents.landing (Open pull requests on their own, ADR 0038
 
   it('auto-merge through the forge: per project, off, squash and guarded by default', () => {
     const s = Settings.parse({ ...base, agents: { notifications: {}, landing: { autoMerge: { p1: { on: true } } } } });
-    expect(s.agents.landing.autoMerge).toEqual({ p1: { on: true, method: 'squash', withoutRequiredChecks: false } });
+    expect(s.agents.landing.autoMerge).toEqual({ p1: { on: true, method: 'squash', withoutRequiredChecks: false, holdWhileMainRed: true } });
     expect(Settings.safeParse({ ...base, agents: { notifications: {}, landing: { autoMerge: { p1: { on: true, method: 'octopus' } } } } }).success).toBe(false);
   });
 

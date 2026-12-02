@@ -336,15 +336,12 @@ export class MainCiWatcher {
       }
       // Red.
       if (prev?.state !== 'red') this.d.track?.('red');
-      let card = prev?.state === 'red' ? prev.card : undefined;
-      if (card) {
-        const still = await this.cardOpen(card.boardId, card.cardId);
-        // The card is open: nothing more. Closed or deleted while still red: only a newer failing run gets a new card.
-        if (still || card.runId === run.id) {
-          workflows[name] = { state: 'red', ...base, card };
-          continue;
-        }
-        card = undefined;
+      const card = prev?.state === 'red' ? prev.card : undefined;
+      // The card is open: nothing more (it follows the latest red run). Closed or deleted while still red: only a
+      // failing run newer than the last one seen while it was open gets a new card.
+      if (card && (card.runId === run.id || (await this.cardOpen(card.boardId, card.cardId)))) {
+        workflows[name] = { state: 'red', ...base, card: { ...card, runId: run.id } };
+        continue;
       }
       // The red run before this one already had its attempt (no board, no room): only a newer run tries again.
       if (prev?.state === 'red' && !prev.card && prev.runId === run.id) {

@@ -192,6 +192,10 @@ describe('MainCiWatcher (main stays green)', () => {
     s.gh.runs = [run({ id: 3, conclusion: 'failure', n: 200 }), run({ id: 2, n: 100 })];
     await s.w.poll('p1');
     const cardId = s.board().cards[0]!.id;
+    // A newer failing run while the card is open: followed, no card.
+    s.gh.runs = [run({ id: 4, conclusion: 'failure', n: 300 }), ...s.gh.runs];
+    await s.w.poll('p1');
+    expect(s.board().cards).toHaveLength(1);
     s.setBoard('b1', applyBoardOps(s.board(), [{ op: 'delete_card', cardId }], { author: 'user' }).board);
     await s.w.poll('p1');
     expect(s.board().cards).toHaveLength(0);

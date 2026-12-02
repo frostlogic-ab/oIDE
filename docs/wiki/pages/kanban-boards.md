@@ -224,6 +224,15 @@ token, no direct call to GitHub's API from oIDE ([ADR 0006](../../adr/0006-pull-
 - Out of scope: writing back to GitHub (labels, comments, closing), Linear and Jira, starting agents from
   issues without a board.
 
+## Main CI cards
+
+When the latest finished CI run of a workflow on a trusted project's default branch fails, main adds one
+card (author `oide`) titled `<branch> is failing: <workflow>` to the project's board with Autopilot on,
+else its first board, in the first column that is not the queue: the run, the failing jobs, the commits
+since the last green run and acceptance criteria. Never into the queue, so a person approves the fix.
+While it is open no second card is added; once the workflow is green again it gets the oIDE comment
+`<branch> is green again.` Details: [autopilot](autopilot.md#main-stays-green).
+
 ## Store and main
 
 - `ArtifactStore.updateBoard(id, ops, { author, authorName? })`: under the artifact's lock, parse the
