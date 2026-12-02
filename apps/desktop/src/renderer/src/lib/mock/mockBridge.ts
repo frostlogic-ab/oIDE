@@ -187,8 +187,25 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
     // The Wall toasts "Sent /compact to …" itself after this resolves.
     'agents.compact': () => ({ ok: true as const }),
     'agents.pause': ({ agentId }) => (updateAgent(agentId, { status: 'paused' }), { ok: true as const }),
-    'agents.resume': ({ agentId }) => (updateAgent(agentId, { status: 'running' }), { ok: true as const }),
+    'agents.resume': ({ agentId }) => (updateAgent(agentId, { status: 'running', stoppedFor: undefined }), { ok: true as const }),
     'agents.stop': ({ agentId }) => (updateAgent(agentId, { status: 'stopped' }), { ok: true as const }),
+    // Like main: stops the agent (its worktree is kept) and records why; the card shown is the one the board named.
+    'agents.stopForCard': ({ agentId, cardTitle }) => {
+      const a = agents.get(agentId);
+      if (!a) throw new Error(`[not_found] No agent ${agentId}`);
+      updateAgent(agentId, { status: 'stopped', stoppedFor: { reason: 'card-closed', cardTitle: cardTitle ?? a.title, column: "Won't do", at: Date.now() } });
+      return { ok: true as const };
+    },
+    'agents.sendCardChanges': ({ agentId }) => {
+      const a = agents.get(agentId);
+      if (!a) throw new Error(`[not_found] No agent ${agentId}`);
+      if (!a.cardChange) throw new Error('[conflict] The card has not changed since this agent last had it.');
+      if (!a.cardChange.canSend) throw new Error("[conflict] An agent or a pull changed the card, so oIDE won't send it. Edit the card yourself to send it.");
+      const { cardChange: _sent, ...rest } = a;
+      agents.set(agentId, { ...rest, updatedAt: Date.now() });
+      emit('agents.summary', agents.get(agentId)!);
+      return { ok: true as const };
+    },
     'agents.setMode': ({ agentId, mode }) => (updateAgent(agentId, { mode }), { ok: true as const }),
     // Like main: refused for a custom model; the next message uses the new model and effort.
     'agents.setModel': ({ agentId, model, effort }) => {

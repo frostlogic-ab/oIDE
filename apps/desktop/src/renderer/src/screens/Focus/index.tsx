@@ -22,6 +22,7 @@ import { useScope } from '../../stores/scope';
 import { useSetting } from '../../stores/settings';
 import { toast } from '../../stores/ui';
 import { copyTranscript, renameAgent, runAgain, worktreeAction } from './actions';
+import { CardChangeNote, StoppedForNote } from '../../components/CardChangeNote';
 import { AgentList } from './components/AgentList';
 import { CompactDialog } from './components/CompactDialog';
 import { Composer } from './components/Composer';
@@ -348,6 +349,8 @@ function FocusBody({ agent, subagentId, list, projectName, warnAt, dangerAt, lab
                 </span>
               </div>
             )}
+            {!readOnly && !sub && <StoppedForNote agent={agent} />}
+            {!readOnly && !sub && <CardChangeNote agent={agent} />}
             {!readOnly && !sub && goalEditable(agent) && <QueuedGoal key={agent.id} agent={agent} />}
             {!readOnly && !sub && !pending && <SuggestedActions agent={agent} />}
             {readOnly ? (

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { z } from 'zod';
+import type { z } from 'zod';
 import { applyBoardOps, defaultBoard, type AgentCardChange, type AgentSummary, type ArtifactMeta, type BoardOp, type KanbanBoard } from '@oide/protocol';
 import { closedCards, isClosedColumn } from './board-follow.js';
 import { CardChangeError, CardChangeService, cardChangeMessage, changedParts, lineDiff, liveOnCard } from './card-changes.js';
