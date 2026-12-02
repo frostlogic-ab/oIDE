@@ -18,7 +18,7 @@ describe('Review › Checks oIDE ran', () => {
     panel(agentWith());
     const list = await screen.findByRole('list', { name: 'Checks oIDE ran' });
     const rows = within(list).getAllByRole('listitem');
-    expect(rows.map((r) => r.textContent)).toEqual(['Typecheck· 8.4 sView output', 'Tests· 23.4 sView output']);
+    expect(rows.map((r) => r.textContent)).toEqual(['Typecheck· 8.4 sView output', 'TestsFlaky· Failed, then passed on a rerun · 23.4 sView output']);
     expect(within(rows[0]!).getByRole('img', { name: 'Passed' })).toBeTruthy();
     fireEvent.click(await screen.findByRole('button', { name: 'Run again' }));
     await waitFor(() => expect(invoke).toHaveBeenCalledWith('checks.run', { agentId: 'a-webhook' }));
