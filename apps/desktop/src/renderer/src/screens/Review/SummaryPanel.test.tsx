@@ -63,6 +63,17 @@ describe('SummaryPanel: Needs a person', () => {
     expect(screen.queryByText('Needs a person')).toBeNull();
   });
 
+  it('Gate failed does not hide it: Verification says both, the block lists the guarded path', async () => {
+    await setupMockApp();
+    const needsPerson: NeedsPerson = { count: 1, submittedAt: 1, sample: [{ path: '.oide/checks.json', pattern: '.oide/**', source: 'built-in' }] };
+    const verification: AgentVerification = { state: 'failed', round: 0, maxRounds: 3, checks: 'pending', reviewer: 'off', reason: 'The checks were cancelled before they finished.', startedAt: 1, finishedAt: 2 };
+    const agent = { ...useAgents.getState().byId['a-webhook']!, needsPerson, verification };
+    render(<SummaryPanel agent={agent} comments={[]} onSendFeedback={async () => {}} onJump={vi.fn()} />);
+    expect(screen.getByTestId('verification').textContent).toContain('Gate failed · needs a person');
+    const block = screen.getByRole('region', { name: 'Needs a person' });
+    expect(within(block).getByText('.oide/checks.json')).toBeTruthy();
+  });
+
   it('lists each file with the pattern and where it comes from, scripts and "and N more"', async () => {
     const onJump = await panel({
       count: 10,
