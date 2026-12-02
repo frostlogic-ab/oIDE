@@ -395,7 +395,7 @@ describe('VerificationService: checks (ADR 0036)', () => {
     expect(h.onVerified).not.toHaveBeenCalled();
     expect(h.svc.prPush('a1')).toBe('hand-over');
     expect(h.notifyReady).toHaveBeenCalledWith('a1', { outcome: 'checks-missing', message: 'Fix login: its checks did not run, so it is not Verified. Over to you.' });
-    expect(h.track).toHaveBeenCalledWith({ outcome: 'checks_missing', rounds: '0', checks: 'none', reviewer: 'off', trigger: 'submit', review_kept: false });
+    expect(h.track).toHaveBeenCalledWith({ outcome: 'checks_missing', rounds: '0', checks: 'none', reviewer: 'off', trigger: 'submit', review_kept: false, missing: 'not_run' });
     expect(h.onEnded).toHaveBeenCalledWith('a1', { outcome: 'failed', rounds: 0, trigger: 'submit' });
   });
 
