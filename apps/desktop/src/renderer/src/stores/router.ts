@@ -35,10 +35,10 @@ export interface ScreenParams {
 export type ScreenId = keyof ScreenParams;
 
 /** Blocks of Settings another screen can open on (the Autopilot readiness panel's actions). */
-export type SettingsAnchor = 'project' | 'checks' | 'auto-merge' | 'verify' | 'landing' | 'autopilot' | 'human-paths';
+export type SettingsAnchor = 'project' | 'checks' | 'auto-merge' | 'local-merge' | 'verify' | 'landing' | 'autopilot' | 'human-paths';
 
 /** Blocks Settings shows once per project (Settings › Projects); the others are once per screen. */
-const PER_PROJECT_ANCHORS: ReadonlySet<SettingsAnchor> = new Set(['project', 'checks', 'auto-merge']);
+const PER_PROJECT_ANCHORS: ReadonlySet<SettingsAnchor> = new Set(['project', 'checks', 'auto-merge', 'local-merge']);
 
 /** The DOM id of a Settings block: `settings-checks-<projectId>` for a project's own block, else `settings-verify`. */
 export function settingsAnchorId(anchor: SettingsAnchor, projectId?: string): string {

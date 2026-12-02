@@ -1,0 +1,65 @@
+import { z } from 'zod';
+import { Id } from './agent.js';
+
+/**
+ * Local landing (ADR 0038 amendment 2026-12-02): with Settings › Projects › "Merge Verified work into
+ * main on this machine" on, a queue per project merges Verified work into the main checkout, oldest
+ * first, one at a time, after checking it again with main merged in; "and push" pushes main after.
+ *
+ * Why a project's queue holds:
+ * - `paused`: Pause in the status bar;
+ * - `main_dirty`: the main checkout has local changes (tracked or untracked) or a merge in progress;
+ * - `main_not_base`: the main checkout is not on the agents' base branch (or on a detached HEAD);
+ * - `no_upstream`: push is on and main's branch has no upstream to push to;
+ * - `main_behind`: push is on and main is behind its upstream (pull first);
+ * - `main_ahead`: push is on and main has commits that are not pushed (a person's, or a push that failed).
+ */
+export const LOCAL_LANDING_HOLDS = ['paused', 'main_dirty', 'main_not_base', 'no_upstream', 'main_behind', 'main_ahead'] as const;
+export const LocalLandingHold = z.enum(LOCAL_LANDING_HOLDS);
+export type LocalLandingHold = z.infer<typeof LocalLandingHold>;
+
+/** What the queue does with its current agent: merge main in, wait for the gate's checks, merge into main, push. */
+export const LocalLandingStep = z.enum(['updating', 'checking', 'merging', 'pushing']);
+export type LocalLandingStep = z.infer<typeof LocalLandingStep>;
+
+/** Safety-net evaluation interval (ms); everything else is event-driven. */
+export const LOCAL_LANDING_TICK_MS = 60_000;
+
+export const LocalLandingProjectStatus = z.object({
+  projectId: Id,
+  push: z.boolean(),
+  /** The agent the queue works on now, and the step. */
+  current: z.object({ agentId: Id, step: LocalLandingStep }).optional(),
+  /** Verified agents waiting their turn, oldest first (the current one not included). */
+  queued: z.array(Id).max(100),
+  holding: LocalLandingHold.optional(),
+});
+export type LocalLandingProjectStatus = z.infer<typeof LocalLandingProjectStatus>;
+
+export const LocalLandingStatus = z.object({
+  paused: z.boolean(),
+  /** Trusted, open projects with the switch on. */
+  projects: z.array(LocalLandingProjectStatus),
+});
+export type LocalLandingStatus = z.infer<typeof LocalLandingStatus>;
+
+/** A merge the queue made, named by the id main gave it (the toast's Revert this merge). */
+export const LocalMergeId = z.string().regex(/^[a-z0-9-]{8,64}$/);
+
+/** What the status bar says about a hold, in plain words. */
+export function localLandingHoldText(reason: LocalLandingHold): string {
+  switch (reason) {
+    case 'paused':
+      return 'paused';
+    case 'main_dirty':
+      return 'main has local changes';
+    case 'main_not_base':
+      return 'the project folder is not on the base branch';
+    case 'no_upstream':
+      return 'main has no upstream to push to';
+    case 'main_behind':
+      return 'main is behind its remote: pull first';
+    case 'main_ahead':
+      return 'main has commits that are not pushed';
+  }
+}

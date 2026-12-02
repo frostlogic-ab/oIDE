@@ -1,0 +1,391 @@
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { worktreeFingerprint } from '@oide/git';
+import type { AgentSummary, AgentVerification, ChecksRunCheck, LocalLandingStatus, Settings, UserMessage } from '@oide/protocol';
+import { GitService, LandingChanged } from './git.js';
+import { baseBranchOf, LocalLandingService, type LocalLandingOutcome } from './local-landing.js';
+import { VerificationService } from './verification.js';
+
+/**
+ * Local landing (ADR 0038 amendment 2026-12-02) end to end on real repositories: an origin, the project's
+ * main checkout and one worktree per agent; the real GitService (merges, push, revert) and the real
+ * verification gate, whose "checks" read the worktree they run in.
+ */
+
+const dirs: string[] = [];
+const disposers: Array<() => Promise<void>> = [];
+afterEach(async () => {
+  // Disposed even when a test failed, so no git process holds a folder open (Windows) when it is removed.
+  for (const d of disposers.splice(0)) await d().catch(() => undefined);
+  for (const d of dirs.splice(0)) {
+    try {
+      rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    } catch {
+      // A folder Windows still holds is left to the OS temp cleanup.
+    }
+  }
+});
+/**
+ * Genuinely slow (wiki testing.md, Load and flakes): each case builds an origin, a main checkout and two or
+ * three worktrees, merges, runs the gate and pushes to a local bare origin (git-receive-pack through MSYS
+ * sh.exe on Windows, 1-2 s a push even idle). 5-14 s a case idle, 3-4 times that when the machine is busy.
+ * The waits poll a state (never a fixed sleep) and return as soon as it holds.
+ */
+const WAIT = { timeout: 240_000, interval: 50 };
+
+const run = (cwd: string, ...a: string[]) => execFileSync('git', ['-c', 'core.autocrlf=false', ...a], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+const configure = (cwd: string) => {
+  run(cwd, 'config', 'user.name', 't');
+  run(cwd, 'config', 'user.email', 't@t.invalid');
+  run(cwd, 'config', 'commit.gpgsign', 'false');
+};
+
+interface Opts {
+  on?: boolean;
+  push?: boolean;
+  /** Agents to start, oldest first, each committing `<id>.txt` on its own branch. */
+  agents?: string[];
+  /** The project's checks: fail for this agent when its worktree holds this file. */
+  failWhen?: { agent: string; file: string };
+  needsPerson?: string[];
+  cardClosed?: string[];
+}
+
+async function setup(opts: Opts = {}) {
+  const root = mkdtempSync(join(tmpdir(), 'oide-landing-'));
+  dirs.push(root);
+  const bare = join(root, 'origin.git');
+  const main = join(root, 'main');
+  run(root, 'init', '-q', '--bare', '-b', 'main', bare);
+  run(root, 'init', '-q', '-b', 'main', main);
+  configure(main);
+  writeFileSync(join(main, 'base.txt'), 'base\n');
+  run(main, 'add', '-A');
+  run(main, 'commit', '-q', '-m', 'base');
+  run(main, 'remote', 'add', 'origin', bare);
+  run(main, 'push', '-q', '-u', 'origin', 'main');
+
+  const live = new Map<string, AgentSummary>();
+  const merged: string[] = [];
+  let t = 1000;
+  for (const id of opts.agents ?? ['a1', 'a2']) {
+    const wt = join(root, `wt-${id}`);
+    run(main, 'worktree', 'add', '-q', '-b', `oide/${id}`, wt, 'main');
+    writeFileSync(join(wt, `${id}.txt`), `${id} work\n`);
+    run(wt, 'add', '-A');
+    run(wt, 'commit', '-q', '-m', `${id} work`);
+    const fingerprint = (await worktreeFingerprint(wt)).slice(0, 100);
+    const verification: AgentVerification = { state: 'verified', round: 0, maxRounds: 3, checks: 'passed', reviewer: 'off', fingerprint, startedAt: t, finishedAt: ++t };
+    live.set(id, { id, projectId: 'p1', title: `Agent ${id}`, status: 'ready-for-review', mode: 'auto', model: 'opus', workIn: 'worktree-from-main', branch: `oide/${id}`, baseRef: 'main', worktreePath: wt, verification } as AgentSummary);
+  }
+
+  const settings = {
+    agents: {
+      fetchIntervalMinutes: 10,
+      cleanup: 'after-7-days',
+      autoFixPrs: { conflicts: true, ci: true },
+      verification: { checks: true, reviewer: false, maxRounds: 3, reviewerCli: 'other' },
+      landing: { openPr: 'never', autoMerge: {}, localMerge: { p1: { on: opts.on ?? true, push: opts.push ?? false } } },
+    },
+  } as unknown as Settings;
+  const project = { id: 'p1', name: 'P', path: main, trusted: true };
+  const kv = new Map<string, unknown>();
+  const kvApi = { get: <T>(k: string) => kv.get(k) as T | undefined, set: (k: string, v: unknown) => void kv.set(k, v), delete: (k: string) => void kv.delete(k), keys: () => [...kv.keys()] };
+  const notices: Array<{ level: string; message: string; agentId?: string; revert?: { mergeId: string } }> = [];
+  const tracked: LocalLandingOutcome[] = [];
+  const sent: Array<{ id: string; msg: UserMessage }> = [];
+  /** Per agent: whether each check run saw every earlier agent's file (the tree it ran on). */
+  const checkedTrees: Array<{ agent: string; files: string[] }> = [];
+
+  const git = new GitService({
+    ctx: { log: { debug: () => {}, warn: () => {}, error: () => {} }, emit: () => true } as never,
+    store: { ui: { kv: kvApi }, agents: { archivedWorktrees: () => [] } } as never,
+    settings: { get: () => settings, onChange: () => () => {} } as never,
+    worktrees: {} as never,
+    projects: { get: () => project, require: () => project, list: () => [project] } as never,
+    agents: {
+      list: () => [...live.values()],
+      get: (id) => live.get(id),
+      setDiff: (id, d) => {
+        const a = live.get(id);
+        if (a) live.set(id, { ...a, diff: d } as AgentSummary);
+      },
+    },
+    archiveMerged: async (id) => {
+      merged.push(id);
+      live.delete(id);
+      landing.poke();
+    },
+    removeWorktreeOf: async () => false,
+    gh: { available: async () => false } as never,
+  });
+
+  const files = (wt: string) => ['a1', 'a2', 'a3'].filter((f) => existsSync(join(wt, `${f}.txt`)));
+  const verification: VerificationService = new VerificationService({
+    settings: { get: () => settings },
+    agents: {
+      get: (id) => live.get(id),
+      spec: () => undefined,
+      list: () => [...live.values()],
+      send: (id, msg) => {
+        sent.push({ id, msg });
+      },
+      setVerification: (id, v) => {
+        const a = live.get(id);
+        if (!a) return;
+        const { verification: _old, ...rest } = a;
+        live.set(id, (v ? { ...rest, verification: v } : rest) as AgentSummary);
+        verification.noteSummary(live.get(id)!);
+        landing.poke();
+      },
+    },
+    projects: { get: () => project },
+    checks: {
+      planned: async () => ({ run: true }),
+      run: async (id) => {
+        const a = live.get(id)!;
+        const seen = files(a.worktreePath!);
+        checkedTrees.push({ agent: id, files: seen });
+        const fail = opts.failWhen && opts.failWhen.agent === id && existsSync(join(a.worktreePath!, opts.failWhen.file));
+        const checks: ChecksRunCheck[] = [{ id: 'test', name: 'pnpm test', status: fail ? 'failed' : 'passed', exitCode: fail ? 1 : 0 }];
+        live.set(id, { ...a, checksRun: { state: 'done', trigger: 'submit', startedAt: 1, finishedAt: 2, checks } } as AgentSummary);
+      },
+      idle: async () => {},
+      cancel: () => true,
+      output: async () => ({ text: 'expected a1 to be compatible' }),
+    },
+    reviewer: { whyNot: () => undefined, start: async () => ({}), cancel: async () => {}, onEnded: () => () => {} },
+    sendFeedback: () => true,
+    fingerprint: async (id) => {
+      const wt = live.get(id)?.worktreePath;
+      return wt && existsSync(wt) ? worktreeFingerprint(wt) : undefined;
+    },
+    notifyReady: () => {},
+    onVerified: () => landing.poke(),
+  });
+
+  const verified = async (id: string) => {
+    const a = live.get(id);
+    const v = a?.verification;
+    if (v?.state !== 'verified' || !v.fingerprint || !a?.worktreePath) return undefined;
+    const now = (await worktreeFingerprint(a.worktreePath)).slice(0, 100);
+    return now === v.fingerprint ? v.fingerprint : undefined;
+  };
+  const statuses: LocalLandingStatus[] = [];
+  const landing: LocalLandingService = new LocalLandingService({
+    settings: () => settings,
+    kv: kvApi,
+    project: (id) => (id === 'p1' ? project : undefined),
+    agents: () => [...live.values()],
+    agent: (id) => live.get(id),
+    verified,
+    needsPerson: async (id) => (opts.needsPerson ?? []).includes(id),
+    cardClosed: async (id) => (opts.cardClosed ?? []).includes(id),
+    git: {
+      mainCheck: (projectId, base, push) => git.localMainCheck(projectId, base, push),
+      branchHas: (id, sha) => git.branchHas(id, sha),
+      mergeMainIn: (id, base, sha) => git.mergeMainIntoBranch(id, base, sha),
+      mergeIntoMain: (id, beforeMerge) => git.mergeLocal(id, { autoStash: false, beforeMerge }),
+      push: (projectId) => git.pushMain(projectId),
+      revert: (projectId, sha, push) => git.revertLocalMerge(projectId, sha, push),
+    },
+    reverify: async (id) => {
+      await verification.recheck(id);
+      return verification.active(id);
+    },
+    gateActive: (id) => verification.active(id),
+    isChanged: (err) => err instanceof LandingChanged,
+    emit: (s) => void statuses.push(s),
+    notify: (n) => void notices.push(n),
+    track: (o) => void tracked.push(o),
+    tickMs: 0,
+  });
+
+  /** Main's first-parent history, newest first (subjects). */
+  const mainLog = () => run(main, 'log', '--first-parent', '--format=%s').trim().split('\n');
+  const onOrigin = (path: string) => {
+    try {
+      return run(bare, 'show', `main:${path}`);
+    } catch {
+      return undefined;
+    }
+  };
+  let disposed = false;
+  const dispose = async () => {
+    if (disposed) return;
+    disposed = true;
+    await landing.dispose();
+    verification.dispose();
+    await git.dispose();
+  };
+  disposers.push(dispose);
+  return { root, main, bare, git, live, merged, settings, landing, verification, notices, tracked, sent, checkedTrees, statuses, mainLog, onOrigin, dispose };
+}
+
+describe('LocalLandingService (local landing, ADR 0038)', { timeout: 360_000 }, () => {
+  it('two Verified agents land one after the other; the second’s checks run on a tree that contains the first', async () => {
+    const t = await setup({ push: true });
+    t.landing.start();
+    await vi.waitFor(() => expect(t.notices).toHaveLength(2), WAIT);
+    expect(t.merged).toEqual(['a1', 'a2']);
+    // a1 already held main: merged at once. a2 got main (with a1) merged in, and the checks ran on that tree.
+    expect(t.checkedTrees).toEqual([{ agent: 'a2', files: ['a1', 'a2'] }]);
+    expect(t.mainLog().slice(0, 2)).toEqual(['Merge oide/a2 (Agent a2)', 'Merge oide/a1 (Agent a1)']);
+    expect(existsSync(join(t.main, 'a1.txt')) && existsSync(join(t.main, 'a2.txt'))).toBe(true);
+    // Pushed after each merge (and push is on): origin has both.
+    expect(t.onOrigin('a1.txt')).toBe('a1 work\n');
+    expect(t.onOrigin('a2.txt')).toBe('a2 work\n');
+    expect(t.tracked).toEqual(['pushed', 'pushed']);
+    expect(t.notices.map((n) => n.message)).toEqual(['Merged Agent a1 into main and pushed it (verified).', 'Merged Agent a2 into main and pushed it (verified).']);
+    expect(t.notices.every((n) => n.revert?.mergeId)).toBe(true);
+    // Never a rebase: a2's own commit is still on its branch, under the merge of main.
+    expect(run(t.main, 'log', '--format=%s', 'oide/a2').split('\n')).toContain('a2 work');
+    await t.dispose();
+  });
+
+  it('a check that fails on the merged tree stops the queue for that agent, sends it back as a gate round, and the queue moves on', async () => {
+    const t = await setup({ agents: ['a1', 'a2', 'a3'], failWhen: { agent: 'a2', file: 'a1.txt' } });
+    t.landing.start();
+    await vi.waitFor(() => expect(t.tracked).toEqual(['merged', 'checks_failed', 'merged']), WAIT);
+    expect(t.merged).toEqual(['a1', 'a3']);
+    // a2's checks failed with main (a1) merged in: a check-failure went back to it, round 1.
+    expect(t.sent).toEqual([{ id: 'a2', msg: expect.objectContaining({ kind: 'check-failure', round: 1 }) }]);
+    expect(t.live.get('a2')?.verification).toMatchObject({ state: 'fixing', fixing: 'checks', round: 1 });
+    expect(existsSync(join(t.main, 'a2.txt'))).toBe(false);
+    expect(t.tracked).toEqual(['merged', 'checks_failed', 'merged']);
+    expect(t.notices.find((n) => n.agentId === 'a2')?.message).toMatch(/did not pass its checks with main merged in.*sent back/);
+    // a3's checks ran on main with a1 in it, not a2.
+    expect(t.checkedTrees.find((c) => c.agent === 'a3')?.files).toEqual(['a1', 'a3']);
+    await t.dispose();
+  });
+
+  it('nothing is merged with the switch off', async () => {
+    const t = await setup({ on: false });
+    const before = t.mainLog();
+    await t.landing.evaluate();
+    await t.landing.evaluate();
+    expect(t.mainLog()).toEqual(before);
+    expect(t.merged).toEqual([]);
+    expect(t.landing.status().projects).toEqual([]);
+    await t.dispose();
+  });
+
+  it('nothing is merged for needs-person work, work whose card is in Won’t do, or work that changed since it was verified', async () => {
+    const t = await setup({ agents: ['a1', 'a2', 'a3'], needsPerson: ['a1'], cardClosed: ['a2'] });
+    // a3 changed after it was verified (an uncommitted edit): not the verified work.
+    writeFileSync(join(t.live.get('a3')!.worktreePath!, 'a3.txt'), 'edited\n');
+    const before = t.mainLog();
+    await t.landing.evaluate();
+    await t.landing.evaluate();
+    expect(t.mainLog()).toEqual(before);
+    expect(t.merged).toEqual([]);
+    expect(t.checkedTrees).toEqual([]);
+    // And work the gate itself ended needs-person never enters the queue.
+    const a = t.live.get('a1')!;
+    t.live.set('a1', { ...a, verification: { ...a.verification!, state: 'needs-person' } } as AgentSummary);
+    expect(t.landing.status().projects[0]!.queued).not.toContain('a1');
+    await t.dispose();
+  });
+
+  it('holds while the project folder has local changes; Pause stops the next step', async () => {
+    const t = await setup();
+    writeFileSync(join(t.main, 'scratch.txt'), 'mine\n');
+    await t.landing.evaluate();
+    expect(t.merged).toEqual([]);
+    expect(t.landing.status().projects[0]).toMatchObject({ holding: 'main_dirty', queued: ['a1', 'a2'] });
+    rmSync(join(t.main, 'scratch.txt'));
+    t.landing.setPaused(true);
+    await t.landing.evaluate();
+    expect(t.merged).toEqual([]);
+    expect(t.landing.status()).toMatchObject({ paused: true, projects: [{ holding: 'paused' }] });
+    t.landing.setPaused(false);
+    await vi.waitFor(() => expect(t.tracked).toEqual(['merged', 'merged']), WAIT);
+    expect(t.merged).toEqual(['a1', 'a2']);
+    await t.dispose();
+  });
+
+  it('with push on, holds while main has commits that are not pushed (never publishes a person’s commits)', async () => {
+    const t = await setup({ push: true });
+    writeFileSync(join(t.main, 'mine.txt'), 'mine\n');
+    run(t.main, 'add', '-A');
+    run(t.main, 'commit', '-q', '-m', 'my own commit');
+    await t.landing.evaluate();
+    expect(t.merged).toEqual([]);
+    expect(t.landing.status().projects[0]?.holding).toBe('main_ahead');
+    expect(t.onOrigin('mine.txt')).toBeUndefined();
+    await t.dispose();
+  });
+
+  it('main that conflicts with a branch: the merge is aborted, the worktree is as before, and the agent is skipped', async () => {
+    const t = await setup({ agents: ['a1', 'a2'] });
+    // a2 also writes a1.txt, differently: merging main (with a1) into it conflicts.
+    const wt2 = t.live.get('a2')!.worktreePath!;
+    writeFileSync(join(wt2, 'a1.txt'), 'a2 says otherwise\n');
+    run(wt2, 'add', '-A');
+    run(wt2, 'commit', '-q', '-m', 'a2 touches a1.txt');
+    const a2 = t.live.get('a2')!;
+    t.live.set('a2', { ...a2, verification: { ...a2.verification!, fingerprint: (await worktreeFingerprint(wt2)).slice(0, 100) } } as AgentSummary);
+    const head2 = run(wt2, 'rev-parse', 'HEAD');
+    t.landing.start();
+    await vi.waitFor(() => expect(t.tracked).toEqual(['merged', 'conflicts']), WAIT);
+    expect(t.merged).toEqual(['a1']);
+    expect(run(wt2, 'rev-parse', 'HEAD')).toBe(head2);
+    expect(run(wt2, 'status', '--porcelain').trim()).toBe('');
+    expect(t.notices[1]?.message).toMatch(/main conflicts with Agent a2's branch \(a1\.txt\)/);
+    // Skipped until its work changes: the next look does not try again.
+    await t.landing.evaluate();
+    expect(t.tracked).toEqual(['merged', 'conflicts']);
+    await t.dispose();
+  });
+
+  it('merges the commit the last check approved: a branch that moves during the check is not merged', async () => {
+    const t = await setup({ agents: ['a1'] });
+    const wt = t.live.get('a1')!.worktreePath!;
+    const before = t.mainLog();
+    const merge = t.git.mergeLocal('a1', {
+      autoStash: false,
+      beforeMerge: async () => {
+        // A commit lands on the branch while the check runs.
+        writeFileSync(join(wt, 'late.txt'), 'not verified\n');
+        run(wt, 'add', '-A');
+        run(wt, 'commit', '-q', '-m', 'late');
+        return true;
+      },
+    });
+    await expect(merge).rejects.toBeInstanceOf(LandingChanged);
+    expect(t.mainLog()).toEqual(before);
+    expect(t.merged).toEqual([]);
+    await t.dispose();
+  });
+
+  it('Revert this merge adds a revert commit (never a reset) and pushes it when the merge was pushed', async () => {
+    const t = await setup({ agents: ['a1'], push: true });
+    t.landing.start();
+    await vi.waitFor(() => expect(t.notices).toHaveLength(1), WAIT);
+    expect(t.merged).toEqual(['a1']);
+    const mergeSha = run(t.main, 'rev-parse', 'HEAD').trim();
+    const r = await t.landing.revert(t.notices[0]!.revert!.mergeId);
+    expect(r.pushed).toBe(true);
+    expect(t.mainLog()[0]).toBe('Revert "Merge oide/a1 (Agent a1)"');
+    expect(run(t.main, 'rev-parse', 'HEAD~1').trim()).toBe(mergeSha);
+    expect(existsSync(join(t.main, 'a1.txt'))).toBe(false);
+    expect(t.onOrigin('a1.txt')).toBeUndefined();
+    expect(t.tracked).toEqual(['pushed', 'reverted']);
+    await expect(t.landing.revert(t.notices[0]!.revert!.mergeId)).rejects.toThrow(/already reverted/);
+    await expect(t.landing.revert('0123456789abcdef')).rejects.toThrow(/no longer knows/);
+    await t.dispose();
+  });
+});
+
+describe('baseBranchOf', () => {
+  it('names the local branch the work lands on, never a commit', () => {
+    expect(baseBranchOf({ baseRef: 'main' })).toBe('main');
+    expect(baseBranchOf({ baseRef: 'origin/main' })).toBe('main');
+    expect(baseBranchOf({ baseRef: 'refs/heads/dev' })).toBe('dev');
+    expect(baseBranchOf({ baseRef: '0123456789abcdef0123456789abcdef01234567' })).toBeUndefined();
+    expect(baseBranchOf({})).toBeUndefined();
+  });
+});
