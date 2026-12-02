@@ -14,6 +14,7 @@ import { useRouter } from '../../../stores/router';
 import { BoardViewer } from './BoardViewer';
 import { APPROVAL_TIPS, BLOCKED_TIP, NEXT_CHIP_HELD_TIP, NEXT_CHIP_TIP } from '../../../lib/badgeTips';
 import { autopilotLine } from './AutopilotBar';
+import { useReadinessPanel } from './ReadinessPanel';
 
 type Detail = CommandOutput<'artifacts.get'>;
 const now = Date.now();
@@ -34,6 +35,12 @@ const seenCalls: Array<Record<string, string>> = [];
 /** Main's issue sync of this board (kanban-boards.md › Sources), as `issues.status` returns it; null: not answered. */
 let issueStatus: CommandOutput<'issues.status'> | null;
 const issueCalls: Array<[string, unknown]> = [];
+/** The board project's checks (`checks.forProject`); null: not answered. */
+let checksInfo: CommandOutput<'checks.forProject'> | null;
+const acceptCalls: unknown[] = [];
+/** What main says the next apply closed while a linked agent is live (`closed` in the boardApply answer). */
+let closedNext: CommandOutput<'artifacts.boardApply'>['closed'] | undefined;
+const stopCalls: unknown[] = [];
 
 const meta = () => ArtifactMeta.parse({ id: 'art-b', slug: 'backlog', title: 'Product Backlog', kind: 'board', projectId: 'oide', location: 'repo', version, entry: 'board.json', createdAt: now, updatedAt: now });
 const detailNow = (): Detail => ({ meta: meta(), content: serializeBoard(board), uses: [], versions: [{ version, ts: now, author: 'user' }] });
@@ -51,7 +58,13 @@ const invoke = vi.fn(async (command: string, input: unknown): Promise<unknown> =
     const approved = out.moves.filter((m) => m.to === queue).map((m) => m.cardId);
     for (const id of approved) approvals[id] = { at: now, state: 'approved' };
     for (const m of out.moves) if (m.from === queue && !approved.includes(m.cardId)) delete approvals[m.cardId];
-    return { meta: meta(), board, results: out.results, ...(approved.length ? { approved } : {}) };
+    const closed = closedNext;
+    closedNext = undefined;
+    return { meta: meta(), board, results: out.results, ...(approved.length ? { approved } : {}), ...(closed ? { closed } : {}) };
+  }
+  if (command === 'agents.stopForCard') {
+    stopCalls.push(input);
+    return { ok: true };
   }
   if (command === 'artifacts.boardApprovals') return { cards: { ...approvals } };
   if (command === 'issues.status' || command === 'issues.sync' || command === 'issues.refreshCard') {
@@ -60,6 +73,16 @@ const invoke = vi.fn(async (command: string, input: unknown): Promise<unknown> =
     return issueStatus;
   }
   if (command === 'usage.boardFlow') return boardFlow;
+  if (command === 'checks.forProject') {
+    if (!checksInfo) throw new Error(`[not_implemented] ${command}`);
+    return checksInfo;
+  }
+  if (command === 'checks.accept') {
+    acceptCalls.push(input);
+    if (checksInfo) checksInfo = { ...checksInfo, accepted: true };
+    return { ok: true };
+  }
+  if (command === 'settings.humanPaths') return { builtIn: ['.oide/**', '.claude/**'], global: [], project: ['infra/**'], projectTrusted: true };
   if (command === 'autopilot.status') return { paused: false, boards: [{ boardId: 'art-b', ...autopilot }] };
   if (command === 'autopilot.setEnabled') {
     autopilotCalls.push(input);
@@ -109,6 +132,11 @@ beforeEach(() => {
   refuse = null;
   issueStatus = null;
   issueCalls.length = 0;
+  checksInfo = null;
+  acceptCalls.length = 0;
+  useReadinessPanel.setState({ boardId: null });
+  closedNext = undefined;
+  stopCalls.length = 0;
   invoke.mockClear();
   useAgents.setState({ byId: {} });
   useSettings.setState({ settings: null });
@@ -819,5 +847,124 @@ describe('GitHub issues as cards (kanban-boards.md › Sources)', () => {
     expect(within(section).getByText(/changed on GitHub/)).toBeTruthy();
     fireEvent.click(within(section).getByRole('button', { name: 'Refresh from issue' }));
     await waitFor(() => expect(issueCalls).toContainEqual(['issues.refreshCard', { boardId: 'art-b', cardId }]));
+  });
+
+  describe('Stop the agent working on this card?', () => {
+    const closeFixLogic = async (agents: Array<{ id: string; title: string; autopilot: boolean }>) => {
+      const card = board.cards.find((c) => c.title === 'Fix login')!;
+      closedNext = [{ cardId: card.id, cardTitle: 'Fix login', how: 'moved', column: "Won't do", agents }];
+      render(<Harness />);
+      const el = screen.getByRole('button', { name: 'Fix login' });
+      el.focus();
+      // Alt+ArrowRight moves it one column; main's answer says the move closed the card.
+      fireEvent.keyDown(el, { key: 'ArrowRight', altKey: true });
+      return await screen.findByRole('dialog', { name: /^Stop the agents? working on/ });
+    };
+
+    it('with an Autopilot agent on the card, Stop has focus and stops it; the worktree stays (no other call)', async () => {
+      const dialog = await closeFixLogic([{ id: 'a1', title: 'Login agent', autopilot: true }]);
+      expect(dialog.textContent).toContain("\"Fix login\" is in Won't do");
+      expect(dialog.textContent).toContain('Login agent');
+      expect(dialog.textContent).toContain('Stopping keeps its worktree; discard it from the Wall when you are done with it.');
+      await waitFor(() => expect(document.activeElement).toBe(within(dialog).getByRole('button', { name: 'Stop' })));
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Stop' }));
+      await waitFor(() => expect(stopCalls).toEqual([{ agentId: 'a1', boardId: 'art-b', cardId: board.cards.find((c) => c.title === 'Fix login')!.id, cardTitle: 'Fix login' }]));
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: /Stop the agent/ })).toBeNull());
+    });
+
+    it('without Autopilot, Keep has focus and closing it (Keep or Esc) stops nothing', async () => {
+      const dialog = await closeFixLogic([{ id: 'a1', title: 'Login agent', autopilot: false }]);
+      await waitFor(() => expect(document.activeElement).toBe(within(dialog).getByRole('button', { name: 'Keep' })));
+      fireEvent.keyDown(dialog, { key: 'Escape' });
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: /Stop the agent/ })).toBeNull());
+      expect(stopCalls).toEqual([]);
+    });
+
+    it('says "agents" and "these cards" when several agents work on it, and Keep stops nothing', async () => {
+      const dialog = await closeFixLogic([
+        { id: 'a1', title: 'Login agent', autopilot: false },
+        { id: 'a2', title: 'Second agent', autopilot: false },
+      ]);
+      expect(within(dialog).getByRole('heading', { name: 'Stop the agents working on these cards?' })).toBeTruthy();
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Keep' }));
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(stopCalls).toEqual([]);
+    });
+  });
+});
+
+describe('Autopilot readiness (autopilot.md › Setup)', () => {
+  const trusted = () => useProjects.setState({ list: [{ id: 'oide', name: 'oide', path: '/p/oide', trusted: true, createdAt: 1 }], loaded: true });
+  const station = (id: string) => document.querySelector(`[data-station="${id}"]`) as HTMLElement;
+
+  it('a trusted project with a default board: "Ready: n of 9" opens the panel, which names what is missing', async () => {
+    useSettings.setState({ settings: Settings.parse(fxSettings) });
+    trusted();
+    checksInfo = { checks: [{ id: 'test', name: 'Tests', command: 'pnpm test', timeoutSec: 600 }], trusted: true, accepted: false, hash: 'a'.repeat(64), exists: true, errors: [] };
+    render(<Harness />);
+    // Missing: the two queued cards have no acceptance criteria, and the checks are not accepted.
+    const link = await screen.findByTestId('readiness-link');
+    await waitFor(() => expect(link.textContent).toBe('Ready: 7 of 9'));
+    fireEvent.click(link);
+    const panel = await screen.findByTestId('readiness-panel');
+    expect(within(panel).getAllByRole('listitem').map((li) => li.getAttribute('data-station'))).toEqual(['project', 'board', 'cards', 'checks', 'gate', 'human-paths', 'landing', 'merge', 'limits']);
+    expect(station('cards').getAttribute('data-state')).toBe('missing');
+    expect(station('landing').textContent).toContain('Off: you open pull requests by hand');
+    expect(station('human-paths').textContent).toContain('2 built in · 0 for every project · 1 in this project');
+
+    // Accept: main is asked (it confirms natively), and the panel reads the checks again without reopening.
+    fireEvent.click(within(station('checks')).getByRole('button', { name: 'Accept' }));
+    await waitFor(() => expect(station('checks').getAttribute('data-state')).toBe('ready'));
+    expect(acceptCalls).toEqual([{ projectId: 'oide', hash: 'a'.repeat(64) }]);
+    expect(within(panel).getByRole('status').textContent).toContain('Ready: 8 of 9');
+
+    // A setting changed elsewhere shows at once.
+    const s = Settings.parse(fxSettings);
+    s.agents.verification.checks = false;
+    act(() => useSettings.setState({ settings: s }));
+    expect(station('gate').getAttribute('data-state')).toBe('missing');
+    expect(screen.getByTestId('readiness-link').textContent).toBe('Ready: 7 of 9');
+
+    // Open the first one: the first queued card without criteria opens next to the panel.
+    fireEvent.click(within(station('cards')).getByRole('button', { name: 'Open the first one' }));
+    expect(await screen.findByRole('textbox', { name: 'Title' })).toBeTruthy();
+    expect((screen.getByRole('textbox', { name: 'Title' }) as HTMLInputElement).value).toBe('Fix login');
+    expect(screen.getByTestId('readiness-panel')).toBeTruthy();
+  });
+
+  it('actions open the right place: Settings on the block (Back reopens the board), or Columns and properties', async () => {
+    useSettings.setState({ settings: Settings.parse(fxSettings) });
+    useProjects.setState({ list: [{ id: 'oide', name: 'oide', path: '/p/oide', trusted: false, createdAt: 1 }], loaded: true });
+    act(() => useReadinessPanel.getState().open('art-b'));
+    render(<Harness />);
+    fireEvent.click(within(station('project')).getByRole('button', { name: 'Trust this project…' }));
+    expect(useRouter.getState().route).toEqual({ screen: 'settings', params: { section: 'projects', anchor: 'project', projectId: 'oide' } });
+    expect(useRouter.getState().back.at(-1)).toEqual({ screen: 'artifacts', params: { artifactId: 'art-b', open: true } });
+    expect(useReadinessPanel.getState().boardId).toBe('art-b');
+
+    fireEvent.click(within(station('limits')).getByRole('button', { name: 'Edit…' }));
+    expect(useRouter.getState().route).toEqual({ screen: 'settings', params: { section: 'agents', anchor: 'autopilot' } });
+
+    // Trusting the project (in Settings) shows here at once.
+    act(() => trusted());
+    expect(station('project').getAttribute('data-state')).toBe('ready');
+
+    const noRoles = { ...board, roles: { done: [] } } as KanbanBoard;
+    board = noRoles;
+    cleanup();
+    render(<Harness />);
+    fireEvent.click(within(station('board')).getByRole('button', { name: 'Set roles…' }));
+    expect(await screen.findByRole('dialog', { name: 'Columns and properties' })).toBeTruthy();
+    expect(screen.getByRole('tab', { name: 'Columns' }).getAttribute('aria-selected')).toBe('true');
+  });
+
+  it('Columns and properties opens the panel too', async () => {
+    useSettings.setState({ settings: Settings.parse(fxSettings) });
+    trusted();
+    render(<Harness />);
+    fireEvent.click(screen.getByRole('button', { name: 'Columns and properties' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Autopilot readiness…' }));
+    expect(await screen.findByTestId('readiness-panel')).toBeTruthy();
+    expect(screen.queryByRole('dialog', { name: 'Columns and properties' })).toBeNull();
   });
 });

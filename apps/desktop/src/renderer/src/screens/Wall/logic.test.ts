@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { AgentSummary, type AgentVerification, type SubagentInfo } from '@oide/protocol';
 import { agents } from '../../lib/mock/fixtures';
-import { allowedFromTile, branchLabel, filterCounts, matchesFilter, matchesQuery, modeBadge, parseActivity, permissionView, subagentDetail, subagentSummary, tileBodyKind, tileStatusLabel, worksInProjectFolder } from './logic';
+import { allowedFromTile, branchLabel, filterCounts, matchesFilter, matchesQuery, modeBadge, parseActivity, permissionView, subagentDetail, stoppedForText, subagentSummary, tileBodyKind, tileStatusLabel, worksInProjectFolder } from './logic';
 
 const byId = Object.fromEntries(agents.map((a) => [a.id, a]));
 const sub = (status: SubagentInfo['status'], extra: Partial<SubagentInfo> = {}): SubagentInfo => ({ id: `s-${Math.random()}`, agentId: 'a', name: 'S', task: '', status, ...extra });
@@ -153,6 +153,12 @@ describe('tile helpers', () => {
     expect(tileBodyKind(base)).toBe('rate-limited');
     expect(tileBodyKind({ ...base, status: 'error' })).toBe('error');
     expect(tileBodyKind({ ...base, status: 'queued' })).toBe('queued');
+    // oIDE stopped it because its card was closed: the reason, only while it is stopped.
+    const closed = { reason: 'card-closed' as const, cardTitle: 'Fix login', column: "Won't do", at: 1 };
+    expect(tileBodyKind({ ...base, status: 'stopped', stoppedFor: closed })).toBe('stopped-for-card');
+    expect(tileBodyKind({ ...base, status: 'running', stoppedFor: closed })).toBe('activity');
+    expect(stoppedForText(closed)).toBe("Card moved to Won't do");
+    expect(stoppedForText({ reason: 'card-deleted', cardTitle: 'Fix login', at: 1 })).toBe('Card deleted');
     // An artifact agent's finished turn: open the artifact or commit it, no diff or PR.
     expect(tileBodyKind({ ...base, status: 'ready-for-review', artifactId: 'art-1' })).toBe('artifact-review');
     expect(tileBodyKind({ ...base, status: 'has-question', artifactId: 'art-1' })).toBe('question');

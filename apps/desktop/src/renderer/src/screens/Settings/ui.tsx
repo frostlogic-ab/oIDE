@@ -46,8 +46,13 @@ export function LoadFailed({ what, error, onRetry, className }: { what: string; 
   );
 }
 
-export function Sec({ children, className }: { children: ReactNode; className?: string }) {
-  return <h2 className={cn('m-0 mt-[22px] text-[11px] font-semibold tracking-[0.08em] uppercase text-ink-3', className)}>{children}</h2>;
+/** A section heading. `id`: an anchor another screen opens Settings on (`settingsAnchorId`); it takes focus then. */
+export function Sec({ children, className, id }: { children: ReactNode; className?: string; id?: string }) {
+  return (
+    <h2 id={id} tabIndex={id ? -1 : undefined} className={cn('m-0 mt-[22px] text-[11px] font-semibold tracking-[0.08em] uppercase text-ink-3 outline-none scroll-mt-4', className)}>
+      {children}
+    </h2>
+  );
 }
 
 /**

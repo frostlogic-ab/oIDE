@@ -18,7 +18,22 @@ const ROLE_OPTIONS = [{ value: '', label: 'No role' }, ...(['queue', 'inProgress
 
 type SettingsTab = 'columns' | 'properties' | 'sources';
 
-export function BoardSettings({ board, apply, onClose, initialTab = 'properties', issues }: { board: KanbanBoard; apply: Apply; onClose: () => void; initialTab?: SettingsTab; issues?: IssueSync }) {
+export function BoardSettings({
+  board,
+  apply,
+  onClose,
+  initialTab = 'properties',
+  issues,
+  onOpenReadiness,
+}: {
+  board: KanbanBoard;
+  apply: Apply;
+  onClose: () => void;
+  initialTab?: SettingsTab;
+  issues?: IssueSync;
+  /** Boards of a project: closes this dialog and opens the Autopilot readiness panel. */
+  onOpenReadiness?: () => void;
+}) {
   const [tab, setTab] = useState<SettingsTab>(initialTab);
   const tabsId = useId();
   return (
@@ -29,9 +44,16 @@ export function BoardSettings({ board, apply, onClose, initialTab = 'properties'
       description="Changes save as you make them; History keeps every version."
       width={620}
       footer={
-        <Button size={32} variant="primary" onClick={onClose}>
-          Done
-        </Button>
+        <>
+          {onOpenReadiness && (
+            <Button size={32} variant="ghost" onClick={onOpenReadiness}>
+              Autopilot readiness…
+            </Button>
+          )}
+          <Button size={32} variant="primary" onClick={onClose}>
+            Done
+          </Button>
+        </>
       }
     >
       <div className="flex flex-col gap-3 min-h-[320px]">

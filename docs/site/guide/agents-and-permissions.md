@@ -105,6 +105,31 @@ further click.
   only for trusted projects. The first time you switch a board on, oIDE explains what will happen and
   asks. Autopilot runs only while oIDE is open.
 
+### Set up Autopilot: the readiness checklist
+
+Autopilot works best when the rest of the line is set too: checks that test the work, the review gate,
+and (if you want it) pull requests that open and merge on their own. **Ready: 7 of 9** next to the switch
+opens the board's **Autopilot readiness** panel, which lists each station in order with what is missing
+and one action that fixes it:
+
+| Station | Ready when | Action |
+| --- | --- | --- |
+| Project | the project is trusted | Trust this project… |
+| Board | the board has a Queue and a Done column | Set roles… |
+| Cards | the cards in the queue have acceptance criteria | Open the first one |
+| Checks | the project declares checks and you accepted them on this computer | Declare checks… / Accept |
+| Gate | checks run when an agent submits (the line under it names the reviewer, if on) | Open Verify work before review |
+| Human paths | always: counts the built-in, global and project paths that need a person | Edit… |
+| Landing | pull requests open once work is Verified, with `gh` and a git remote | Turn on… |
+| Merge | GitHub auto-merge is on and the base branch is protected | Turn on… |
+| Limits | always: the plan usage ceiling, starts per day and review limit | Edit… |
+
+Landing, Merge and the reviewer are optional: off, they read "off: you merge by hand" and still count as
+ready. The panel also opens when you switch Autopilot on while a station is missing, and from **Columns
+and properties**. It switches nothing itself: each action opens the place you change it (Settings opens on
+the right block; Back returns to the board with the panel still open), and the panel follows every change
+at once.
+
 ## Project settings in `.oide/`
 
 | File | What |

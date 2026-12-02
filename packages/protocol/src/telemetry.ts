@@ -858,6 +858,17 @@ export const TELEMETRY_EVENTS = {
       reason: z.enum(AUTOPILOT_HOLD_REASONS).optional(),
     }),
   }),
+  autopilot_readiness_opened: def({
+    from: 'renderer',
+    question:
+      'Do people open Autopilot readiness (autopilot.md › Setup), from where (the header link, the switch when a station is missing, Columns and properties, the board menu), and how many of its nine stations are ready when they do?',
+    props: z.object({ from: z.enum(['header', 'switch', 'board_settings', 'menu']), ready: z.number().int().min(0).max(9) }),
+  }),
+  autopilot_readiness_action: def({
+    from: 'renderer',
+    question: 'Which station of Autopilot readiness do people fix from the panel (its action: trust, roles, a card, checks, the gate, human paths, landing, merge, limits)?',
+    props: z.object({ station: z.enum(['project', 'board', 'cards', 'checks', 'gate', 'human-paths', 'landing', 'merge', 'limits']) }),
+  }),
   schedule_saved: def({
     from: 'main',
     question: 'Do people save schedules (ADR 0039, Schedules), and which kind of time rule do they use: daily, chosen weekdays or every N hours? Never the goal, the project or the times.',
@@ -878,6 +889,10 @@ export const TELEMETRY_EVENTS = {
       rounds: CountBucket,
       checks: z.enum(['none', 'passed', 'failed']),
       reviewer: z.enum(['off', 'pass', 'fail', 'no_verdict']),
+      /** What started the gate: a submit, a change to Verified work, or a restart during its checks. */
+      trigger: z.enum(['submit', 'changed', 'restart']).optional(),
+      /** Only main was merged in cleanly: the checks ran again and the reviewer's earlier pass was kept. */
+      review_kept: z.boolean().optional(),
     }),
   }),
   review_agent_run: def({
@@ -938,6 +953,12 @@ export const TELEMETRY_EVENTS = {
     question:
       'Do kanban cards follow their agents without anyone moving them: how often does oIDE move a linked card to in progress, in review or done (or note that its agent was discarded), and how often was the card already there or further along?',
     props: z.object({ step: z.enum(['in_progress', 'in_review', 'done', 'discarded']), moved: z.boolean() }),
+  }),
+  board_change_reached_agent: def({
+    from: 'main',
+    question:
+      "Do board changes reach the running agent: how often does closing or deleting a card with a live agent offer to stop it, how often is it stopped, how often does a person send a changed card to its agent, and how often is landing or auto-merge refused because the card is in Won't do?",
+    props: z.object({ kind: z.enum(['stop_offered', 'stopped', 'changes_sent', 'landing_refused']), autopilot: z.boolean() }),
   }),
   artifact_agent_started: def({
     from: 'main',

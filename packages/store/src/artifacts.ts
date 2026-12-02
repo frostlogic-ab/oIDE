@@ -1317,7 +1317,7 @@ export class ArtifactStore {
      * queue that the user saw as they are (`seen`: card id → `cardContentHash`), ADR 0037.
      */
     opts: { approve?: { seen: Readonly<Record<string, string>> } } = {},
-  ): Promise<{ meta: ArtifactMeta; board: KanbanBoard; results: BoardOpResult[]; approved: string[] }> {
+  ): Promise<{ meta: ArtifactMeta; board: KanbanBoard; results: BoardOpResult[]; approved: string[]; before: KanbanBoard; moves: BoardCardMove[] }> {
     return this.withLock(id, async () => (await this.applyBoardLocked(id, () => ops, ctx, opts))!);
   }
 
@@ -1336,7 +1336,7 @@ export class ArtifactStore {
     make: (board: KanbanBoard) => readonly BoardOp[],
     ctx: BoardOpContext,
     opts: { approve?: { seen: Readonly<Record<string, string>> }; skipEmpty?: boolean },
-  ): Promise<{ meta: ArtifactMeta; board: KanbanBoard; results: BoardOpResult[]; approved: string[] } | null> {
+  ): Promise<{ meta: ArtifactMeta; board: KanbanBoard; results: BoardOpResult[]; approved: string[]; before: KanbanBoard; moves: BoardCardMove[] } | null> {
     const cur = this.metaFromIndex(id);
     if (cur.kind !== 'board') throw new ArtifactError(`${cur.title} is a ${cur.kind}, not a board.`, 'invalid_input', 'wrong_kind');
     if (cur.version === 0) throw new ArtifactError(`${cur.title} has no files yet.`, 'invalid_input', 'no_content');
@@ -1366,7 +1366,7 @@ export class ArtifactStore {
       if (opts.approve && ctx.author === 'user') approved = this.approvals.afterUserApply(id, before, after.board, after.moves, opts.approve.seen);
       else this.approvals.prune(id, after.board, after.moves);
     }
-    return { meta, board: after.board, results: after.results, approved };
+    return { meta, board: after.board, results: after.results, approved, before, moves: after.moves };
   }
 
   /**

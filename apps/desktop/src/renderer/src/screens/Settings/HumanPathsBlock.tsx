@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { BUILTIN_HUMAN_PATHS, humanPathPatternProblem, type Project, type Settings } from '@oide/protocol';
 import { IconButton, cn } from '@oide/ui';
 import { invokeOr, ipcErrorMessage, oide } from '../../lib/bridge';
+import { settingsAnchorId } from '../../stores/router';
 import { toast } from '../../stores/ui';
 import { Rd, Sec, inpInvalid, inpSm, savePatch } from './ui';
 
@@ -52,7 +53,7 @@ export function HumanPathsBlock({ settings, project }: { settings: Settings; pro
 
   return (
     <>
-      <Sec>Paths that always need a person</Sec>
+      <Sec id={settingsAnchorId('human-paths')}>Paths that always need a person</Sec>
       <Rd className="block mt-1.5">
         Changes that touch these paths never end Verified and are never opened or merged on their own; a person reviews them. A package.json whose "scripts" change counts too.
       </Rd>

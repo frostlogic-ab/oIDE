@@ -139,3 +139,39 @@ touching them. Such work counts under Needs you, a PR fix is not pushed on its o
   passed / failed, reviewer off / pass / fail / no_verdict), and the setting keys
   `agents.verification.reviewer` and `agents.verification.maxRounds`. Never titles, check names,
   commands, output, findings or paths.
+
+## Amendment (2026-12-02): re-verify on its own when Verified work changes
+
+"Changed since verified" was only a label. Landing and auto-merge rightly refuse such work, so the line
+stopped until a person acted or the agent happened to submit again, although work changes after Verified
+all the time (main merged into the branch, a conflict resolved, a small edit by a person). And on a
+restart the gate handed over a step that was running even when that step was a check run, which is not an
+agent turn and can safely run again.
+
+- **Re-verify.** When a Verified agent is idle (`ready-for-review` or `done`, not resolving conflicts, no
+  PR fix on its way) and its worktree fingerprint differs from the verified one, the gate starts again from
+  step 1 (checks, then the reviewer when it is on), once the worktree has been quiet for 30 seconds. The
+  checkout watcher, a summary whose status or diff moved, and a restart schedule the look.
+- **Once per fingerprint.** The gate never starts on its own twice on the same fingerprint, so a check
+  that changes the worktree cannot loop.
+- **Main merged in cleanly keeps the review.** When the only change is a clean merge of the agent's base
+  branch with the branch's diff against the merge base unchanged (`onlyBaseMergedIn`, `@oide/git`), passing
+  checks are enough: the reviewer is skipped, its pass is kept, and the state notes "Reviewed before main was
+  merged in." A conflict resolved, an edit inside the merge, another branch merged in, or main touching the
+  lines around the branch's own changes runs the reviewer.
+- **Same rounds.** A failure goes back to the builder as a normal round within `maxRounds`. Verified again
+  is quiet (no second "ready for review"); a failure warns as usual; landing (ADR 0038) acts on the new
+  Verified as on any other.
+- **Restart.** `recover()` runs the checks again for a gate that was `checking` (at the round it was in);
+  it hands over only steps that need an agent turn (`reviewing`, a PR fix submitted again) or a gate whose
+  agent is not idle.
+- **Hard rule 6.** Nothing here starts an agent turn on a rate-limited account: a re-verify waits while
+  the agent's account is limited (it looks again in 5 minutes), never starts a reviewer under a limit (it
+  hands over), and send-backs follow the existing rule. A check run uses no plan.
+- **Telemetry.** `verification_gate` gains `trigger` (submit / changed / restart) and `review_kept`
+  (boolean). Flow numbers do not count a re-verify as a submission.
+
+Alternatives considered: re-verify on every fingerprint change without a debounce (runs the checks on
+every keystroke of a person's edit); always run the reviewer (a full agent turn on the plan for every
+merge of main, though the reviewed diff did not change); keep the label and leave it to the person (the
+line stops, which is what this amendment fixes).

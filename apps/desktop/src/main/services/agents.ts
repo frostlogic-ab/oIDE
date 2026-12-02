@@ -658,13 +658,16 @@ export class AgentsService {
 
   /**
    * The verification gate ended on this agent (ADR 0036): the "ready for review" notice its submit held
-   * back. Verified says so; a failed gate is a warning with the reason (over to you).
+   * back. Verified says so; a failed gate is a warning with the reason (over to you). `again`: the gate
+   * re-verified changed Verified work on its own: Verified again (or nothing to report) is quiet, the
+   * person already heard this work was ready; a failure still warns.
    */
-  notifyGateEnded(agentId: string, end: { outcome: 'verified' | 'failed' | 'skipped' | 'needs-person'; message?: string }): void {
+  notifyGateEnded(agentId: string, end: { outcome: 'verified' | 'failed' | 'skipped' | 'needs-person'; message?: string; again?: boolean }): void {
     const s = this.supervisor.get(agentId);
     if (!s) return;
     // A failed gate counts on the app icon badge (its status did not change).
     this.updateAttention();
+    if (end.again && (end.outcome === 'verified' || end.outcome === 'skipped')) return;
     if (end.outcome === 'skipped') {
       if (s.status === 'ready-for-review') this.notifyFor(s);
       return;
@@ -872,6 +875,8 @@ export class AgentsService {
   /** Synchronous unless the message has attachments (then they are checked and copied first). */
   send(agentId: string, msg: UserMessage): void | Promise<void> {
     const a = this.require(agentId);
+    // Back at work: the reason it was stopped for its card no longer applies.
+    this.supervisor.setStoppedFor(agentId, undefined);
     if ((msg.kind === 'text' || msg.kind === 'artifact') && msg.attachments?.length) return this.sendWithAttachments(a, msg);
     try {
       this.supervisor.send(agentId, msg);
@@ -884,6 +889,7 @@ export class AgentsService {
   /** Resume a stopped, paused, crashed or interrupted agent (`--resume`). */
   async resume(agentId: string): Promise<void> {
     this.require(agentId);
+    this.supervisor.setStoppedFor(agentId, undefined);
     try {
       await this.supervisor.resume(agentId);
     } catch (err) {

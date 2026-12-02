@@ -1,0 +1,208 @@
+/**
+ * Autopilot readiness (wiki autopilot.md › Setup): the stations of the line for one board, in order, each
+ * with its state and the one action that fixes it. Pure: the panel and the header's "Ready: 7 of 9" both
+ * read `readinessStations`. It only reads what the person set (trust, local settings, accepted checks) and
+ * what main reports; it switches nothing on by itself.
+ *
+ * Optional stations (the reviewer, landing, merge) that are off read "off: you … by hand" and count as
+ * ready: off is a choice, not a fault.
+ */
+import { AGENT_PROVIDER_LABELS, BUILTIN_HUMAN_PATHS, acceptanceCriteria, resolveRoles, type AgentProvider, type CommandOutput, type KanbanBoard, type ReviewerCli, type Settings } from '@oide/protocol';
+import { plural } from '../../../lib/format';
+
+export type StationId = 'project' | 'board' | 'cards' | 'checks' | 'gate' | 'human-paths' | 'landing' | 'merge' | 'limits';
+/**
+ * `ready`: set; `off`: an optional station the person left off (counts as ready); `missing`: needs the
+ * person; `waiting`: depends on an earlier station that is missing; `loading`: main has not answered yet.
+ */
+export type StationState = 'ready' | 'off' | 'missing' | 'waiting' | 'loading';
+
+/** What a station's action does. Every one opens the place a person changes it; `accept-checks` asks main, which confirms natively. */
+export type ReadinessAction =
+  | { kind: 'trust' }
+  | { kind: 'roles' }
+  | { kind: 'card'; cardId: string }
+  | { kind: 'checks' }
+  | { kind: 'accept-checks'; hash: string }
+  | { kind: 'gate' }
+  | { kind: 'human-paths' }
+  | { kind: 'landing' }
+  | { kind: 'merge' }
+  | { kind: 'limits' };
+
+export interface Station {
+  id: StationId;
+  name: string;
+  state: StationState;
+  /** One line: what is set, or what is missing. */
+  text: string;
+  /** A second, quieter line (the reviewer under the gate). */
+  detail?: string;
+  action?: { label: string; do: ReadinessAction };
+}
+
+export type ChecksInfo = CommandOutput<'checks.forProject'>;
+export type HumanPathsInfo = CommandOutput<'settings.humanPaths'>;
+export type PrAvailable = CommandOutput<'git.prAvailable'>;
+export type AutoMergeGuard = CommandOutput<'git.autoMergeGuard'>;
+
+/**
+ * For each source: `undefined` while loading, `null` when it could not be read (or does not apply).
+ * `project`: `undefined` while the project list loads, `null` when the board's project is not open.
+ */
+export interface ReadinessInput {
+  board: KanbanBoard;
+  project: { trusted: boolean } | null | undefined;
+  settings: Settings | null;
+  projectId: string | undefined;
+  checks: ChecksInfo | null | undefined;
+  humanPaths: HumanPathsInfo | null | undefined;
+  pr: PrAvailable | null | undefined;
+  guard: AutoMergeGuard | null | undefined;
+}
+
+/** The CLI that would review an Autopilot agent's work (it starts on Spawn's default CLI). Mirrors main's `wantedReviewerCli`. */
+export function reviewingCli(setting: ReviewerCli | undefined, builder: AgentProvider): AgentProvider {
+  switch (setting ?? 'other') {
+    case 'same':
+      // Codex cannot review yet: Claude Code reviews Codex work.
+      return builder === 'codex' ? 'claude' : builder;
+    case 'claude':
+      return 'claude';
+    case 'antigravity':
+      return 'antigravity';
+    default:
+      return builder === 'claude' ? 'antigravity' : 'claude';
+  }
+}
+
+const loading = (id: StationId, name: string): Station => ({ id, name, state: 'loading', text: 'Reading…' });
+
+export function readinessStations(input: ReadinessInput): Station[] {
+  const { board, project, settings, checks, humanPaths, pr, guard, projectId } = input;
+  const trusted = project?.trusted === true;
+  const out: Station[] = [];
+
+  // Project
+  if (!projectId) out.push({ id: 'project', name: 'Project', state: 'missing', text: 'This board belongs to no project: Autopilot needs one to work in.' });
+  else if (project === undefined) out.push(loading('project', 'Project'));
+  else if (project === null) out.push({ id: 'project', name: 'Project', state: 'missing', text: "The board's project is not open in oIDE." });
+  else if (!trusted) out.push({ id: 'project', name: 'Project', state: 'missing', text: 'Not trusted: Autopilot, checks and landing work only in trusted projects.', action: { label: 'Trust this project…', do: { kind: 'trust' } } });
+  else out.push({ id: 'project', name: 'Project', state: 'ready', text: 'Trusted' });
+  const projectReady = out[0]!.state === 'ready';
+  const afterProject = (id: StationId, name: string): Station => ({ id, name, state: 'waiting', text: 'After Project: trust the project first.' });
+
+  // Board
+  const roles = resolveRoles(board);
+  const queue = roles.queue ? board.columns.find((c) => c.id === roles.queue) : undefined;
+  const done = board.columns.filter((c) => roles.done.includes(c.id));
+  if (!queue || done.length === 0) {
+    const what = !queue && done.length === 0 ? 'No Queue and no Done column' : !queue ? 'No Queue column: Autopilot starts cards from it' : 'No Done column: shipped cards have nowhere to go';
+    out.push({ id: 'board', name: 'Board', state: 'missing', text: what, action: { label: 'Set roles…', do: { kind: 'roles' } } });
+  } else {
+    out.push({ id: 'board', name: 'Board', state: 'ready', text: `Queue: ${queue.name} · Done: ${done.map((c) => c.name).join(', ')}` });
+  }
+
+  // Cards
+  if (!queue) out.push({ id: 'cards', name: 'Cards', state: 'waiting', text: 'After Board: set a Queue column first.' });
+  else {
+    const queued = board.cards.filter((c) => c.column === queue.id);
+    const without = queued.filter((c) => acceptanceCriteria(c.body ?? '').length === 0);
+    if (queued.length === 0) out.push({ id: 'cards', name: 'Cards', state: 'ready', text: `No cards in ${queue.name} yet` });
+    else if (without.length === 0) out.push({ id: 'cards', name: 'Cards', state: 'ready', text: `${queued.length === 1 ? 'The card' : `All ${queued.length} cards`} in ${queue.name} ${queued.length === 1 ? 'has' : 'have'} acceptance criteria` });
+    else
+      out.push({
+        id: 'cards',
+        name: 'Cards',
+        state: 'missing',
+        text: `${without.length} of ${plural(queued.length, 'card')} in ${queue.name} ${without.length === 1 ? 'has' : 'have'} no acceptance criteria`,
+        action: { label: 'Open the first one', do: { kind: 'card', cardId: without[0]!.id } },
+      });
+  }
+
+  // Checks
+  if (!projectReady) out.push(afterProject('checks', 'Checks'));
+  else if (checks === undefined) out.push(loading('checks', 'Checks'));
+  else if (checks === null) out.push({ id: 'checks', name: 'Checks', state: 'missing', text: "Couldn't read this project's checks.", action: { label: 'Declare checks…', do: { kind: 'checks' } } });
+  else if (checks.checks.length === 0)
+    out.push({ id: 'checks', name: 'Checks', state: 'missing', text: checks.errors.length ? `.oide/checks.json can't be read: ${checks.errors[0]}` : 'No checks declared: nothing tests the work before you see it.', action: { label: 'Declare checks…', do: { kind: 'checks' } } });
+  else if (!checks.accepted)
+    out.push({ id: 'checks', name: 'Checks', state: 'missing', text: `${plural(checks.checks.length, 'check')} declared, not accepted on this computer`, action: { label: 'Accept', do: { kind: 'accept-checks', hash: checks.hash } } });
+  else out.push({ id: 'checks', name: 'Checks', state: 'ready', text: `${plural(checks.checks.length, 'check')} accepted: ${checks.checks.map((c) => c.name).join(', ')}` });
+
+  // Gate
+  const v = settings?.agents.verification;
+  if (!settings || !v) out.push(loading('gate', 'Gate'));
+  else {
+    const builder = settings.spawn.defaultProvider;
+    const detail = v.reviewer ? `Reviewer: ${AGENT_PROVIDER_LABELS[reviewingCli(v.reviewerCli, builder)]}` : 'Reviewer off: you review the work yourself';
+    out.push(
+      v.checks
+        ? { id: 'gate', name: 'Gate', state: 'ready', text: 'Checks run when an agent submits', detail, action: { label: 'Open Verify work before review', do: { kind: 'gate' } } }
+        : { id: 'gate', name: 'Gate', state: 'missing', text: "Checks don't run when an agent submits: its work reaches you unchecked.", detail, action: { label: 'Open Verify work before review', do: { kind: 'gate' } } },
+    );
+  }
+
+  // Human paths
+  if (!settings) out.push(loading('human-paths', 'Human paths'));
+  else if (humanPaths === undefined) out.push(loading('human-paths', 'Human paths'));
+  else {
+    const builtIn = humanPaths?.builtIn.length ?? BUILTIN_HUMAN_PATHS.length;
+    const global = humanPaths?.global.length ?? settings.permissions.humanPaths.length;
+    const inProject = humanPaths?.projectTrusted ? (humanPaths.project?.length ?? 0) : undefined;
+    const parts = [`${builtIn} built in`, `${global} for every project`, ...(inProject !== undefined ? [`${inProject} in this project`] : [])];
+    out.push({ id: 'human-paths', name: 'Human paths', state: 'ready', text: parts.join(' · '), action: { label: 'Edit…', do: { kind: 'human-paths' } } });
+  }
+
+  // Landing
+  const landingOn = settings?.agents.landing.openPr === 'verified';
+  if (!settings) out.push(loading('landing', 'Landing'));
+  else if (!landingOn) out.push({ id: 'landing', name: 'Landing', state: 'off', text: 'Off: you open pull requests by hand', action: { label: 'Turn on…', do: { kind: 'landing' } } });
+  else if (!projectReady) out.push(afterProject('landing', 'Landing'));
+  else if (!v?.checks && !v?.reviewer) out.push({ id: 'landing', name: 'Landing', state: 'missing', text: 'Idle: the gate is off, so no work reaches Verified.', action: { label: 'Open Verify work before review', do: { kind: 'gate' } } });
+  else if (pr === undefined) out.push(loading('landing', 'Landing'));
+  else if (pr === null || !pr.available) out.push({ id: 'landing', name: 'Landing', state: 'missing', text: `Idle: ${pr?.reason ?? 'the GitHub CLI (gh) or a git remote is missing.'}`, action: { label: 'Edit…', do: { kind: 'landing' } } });
+  else out.push({ id: 'landing', name: 'Landing', state: 'ready', text: 'Opens the pull request once the work is Verified' });
+
+  // Merge
+  const merge = projectId ? settings?.agents.landing.autoMerge[projectId] : undefined;
+  if (!settings) out.push(loading('merge', 'Merge'));
+  else if (!merge?.on) out.push({ id: 'merge', name: 'Merge', state: 'off', text: 'Off: you merge by hand', action: { label: 'Turn on…', do: { kind: 'merge' } } });
+  else if (!projectReady) out.push(afterProject('merge', 'Merge'));
+  else if (!landingOn) out.push({ id: 'merge', name: 'Merge', state: 'missing', text: 'Idle: oIDE asks to merge only pull requests it opened. Turn Landing on.', action: { label: 'Turn on Landing…', do: { kind: 'landing' } } });
+  else if (guard === undefined) out.push(loading('merge', 'Merge'));
+  else out.push(mergeStation(guard, merge.withoutRequiredChecks));
+
+  // Limits
+  const l = settings?.agents.autopilot;
+  if (!l) out.push(loading('limits', 'Limits'));
+  else
+    out.push({
+      id: 'limits',
+      name: 'Limits',
+      state: 'ready',
+      text: `Holds at ${Math.round(l.usageCeiling * 100)}% plan usage · ${l.startsPerDay} starts a day · ${l.reviewWip} agents waiting for you`,
+      action: { label: 'Edit…', do: { kind: 'limits' } },
+    });
+
+  return out;
+}
+
+function mergeStation(guard: AutoMergeGuard | null, withoutRequiredChecks: boolean): Station {
+  const edit = { label: 'Edit…', do: { kind: 'merge' } } as const;
+  const base = { id: 'merge', name: 'Merge' } as const;
+  if (!guard) return { ...base, state: 'missing', text: "Couldn't read the base branch rules.", action: edit };
+  if (guard.reason) return { ...base, state: 'missing', text: `Idle: ${guard.reason}`, action: edit };
+  if (guard.bases.length === 0) return { ...base, state: 'missing', text: 'The base branch rules are not read yet.', action: edit };
+  const open = guard.bases.filter((b) => b.state !== 'protected');
+  if (open.length === 0) return { ...base, state: 'ready', text: `Auto-merge on · ${guard.bases.map((b) => b.base).join(', ')} protected` };
+  const names = open.map((b) => b.base).join(', ');
+  if (open.some((b) => b.state === 'unknown')) return { ...base, state: 'missing', text: `Couldn't read the rules of ${names}.`, action: edit };
+  if (withoutRequiredChecks) return { ...base, state: 'ready', text: `Auto-merge on · ${names} has no required checks: GitHub merges at once (you allowed it)` };
+  return { ...base, state: 'missing', text: `${names} has no required checks, so oIDE does not ask GitHub to merge.`, action: edit };
+}
+
+/** How many stations are ready (an optional one that is off counts), of how many. */
+export function readyCount(stations: readonly Station[]): { ready: number; total: number } {
+  return { ready: stations.filter((s) => s.state === 'ready' || s.state === 'off').length, total: stations.length };
+}

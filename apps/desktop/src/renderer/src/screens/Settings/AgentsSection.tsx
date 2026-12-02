@@ -5,7 +5,7 @@ import { useAgy } from '../../stores/agy';
 import { useCodex } from '../../stores/codex';
 import { useCli } from '../../stores/cli';
 import { useProjects } from '../../stores/projects';
-import { useRouter } from '../../stores/router';
+import { settingsAnchorId, useRouter } from '../../stores/router';
 import { invokeOr } from '../../lib/bridge';
 import { H1, Pills, Rd, Row, Sec, describedBy, inp, inpInvalid, savePatch } from './ui';
 import { SchedulesBlock } from './SchedulesBlock';
@@ -111,6 +111,7 @@ function LandingSetting({ settings }: { settings: Settings }) {
   }, [on]);
   const idle = !on ? undefined : gateOff ? 'Idle: the verification gate is off (below), so no work reaches Verified.' : gh && !gh.available ? `Idle: ${gh.reason ?? 'the GitHub CLI (gh) is not available.'}` : undefined;
   return (
+    <div id={settingsAnchorId('landing')} tabIndex={-1} className="outline-none scroll-mt-4">
     <Row
       title="Open pull requests on their own"
       desc="When an agent's work reaches Verified (its checks and reviewer passed, and nothing changed since), oIDE pushes its branch and opens the pull request, or pushes to the one already open. Trusted projects with a remote and the GitHub CLI only. Never for work that needs a person."
@@ -131,6 +132,7 @@ function LandingSetting({ settings }: { settings: Settings }) {
         </span>
       )}
     </Row>
+    </div>
   );
 }
 
@@ -249,7 +251,7 @@ export function AgentsSection({ settings }: { settings: Settings }) {
         )}
       </Row>
 
-      <Sec>Verify work before review</Sec>
+      <Sec id={settingsAnchorId('verify')}>Verify work before review</Sec>
       <Rd className="block mt-1.5">
         When a branch agent submits for review, oIDE checks the work first and sends failures back to the agent, before it tells you the work
         is ready. Trusted projects only.
@@ -342,7 +344,7 @@ export function AgentsSection({ settings }: { settings: Settings }) {
         )}
       </Row>
 
-      <Sec>Autopilot</Sec>
+      <Sec id={settingsAnchorId('autopilot')}>Autopilot</Sec>
       <Rd className="block mt-1.5">
         With Autopilot on for a board (its switch in the board's header, on this computer only), oIDE starts an agent for each card you
         approve into the board's queue column, one at a time, within Max running. These limits hold it back. Trusted projects only.
