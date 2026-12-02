@@ -199,7 +199,7 @@ export function buildAntigravityLaunch(spec: AgentSpec, ctx: LaunchContext & { a
   const agentName = ctx.agentName ?? spec.title;
   const startAgents = ctx.startAgents ?? (settings.agents.agentsCanStartAgents !== false && !spec.startedBy && !spec.autopilot && !spec.schedule);
   const contract = reviewer
-    ? reviewerContract({ agentName, agentId: ctx.agentId, cwd: ctx.cwd, ...(ctx.branch ? { branch: ctx.branch } : {}), builderId: spec.reviewOf!, antigravity: true })
+    ? reviewerContract({ agentName, agentId: ctx.agentId, cwd: ctx.cwd, ...(ctx.branch ? { branch: ctx.branch } : {}), builderId: spec.reviewOf!, cli: 'antigravity' })
     : spec.artifactId
     ? artifactContract({ agentName, agentId: ctx.agentId, cwd: ctx.cwd, artifactId: spec.artifactId, routed: false, startAgents, ...(ctx.resolveArtifact?.(spec.artifactId)?.kind ? { kind: ctx.resolveArtifact(spec.artifactId)!.kind! } : {}) })
     : oideContract({ agentName, agentId: ctx.agentId, cwd: ctx.cwd, ...(ctx.branch ? { branch: ctx.branch } : {}), ...(ctx.baseRef ? { baseRef: ctx.baseRef } : {}), routed: false, startAgents, ...(spec.autoTitle ? { autoTitle: true } : {}), ...(ctx.capturePages ? { capturePages: true } : {}) });

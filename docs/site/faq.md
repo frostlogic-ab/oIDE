@@ -58,7 +58,8 @@ kept in your OS keychain. Subagents use the Claude model families only.
 oIDE also runs agents on two other CLIs you install yourself: Google's Antigravity CLI (`agy`) and OpenAI's Codex
 CLI (`codex`). Each uses your own sign-in and plan, and oIDE drives the CLI itself, never the vendor's API. Codex
 agents ask before commands, file changes and MCP tools through oIDE's prompts, and your permission rules apply to
-them. They cannot review other agents' work yet. Set them up in Settings > Codex and Settings > Antigravity.
+them. Any of the three can review another's work (Settings > Agents > Reviewer). Set them up in Settings > Codex and
+Settings > Antigravity.
 
 ## How many agents can I run?
 
