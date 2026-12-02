@@ -41,7 +41,10 @@ Narrow tiles wrap their footer by group, not button by button (`TileBody.tsx`, `
 the buttons stay on the first row, and the trailing group moves to its own row with its last control
 on the right. On review tiles that row holds the PR state badge and CI (`PrStatus`, split from the
 `PrButton`) on the left and Archive on the right. On the other tiles it holds Archive · Resume · Open,
-right-aligned. When the tile is wide enough, everything fits on one row.
+right-aligned, after View PR and the PR status when the agent has a PR (a queued or running agent
+whose earlier work was opened as a PR). `PrButton` and `PrStatus` are separate items there, never one
+`PrLink`, so the group wraps inside the tile instead of running past its edge. When the tile is wide
+enough, everything fits on one row.
 
 Subagent chips: `ModelLetterChip` per subagent (dot = status, letter = model family H/S/O/F), summary
 from `subagentSummary()` ("2 of 3 running", "1 needs you", "1 running, 1 queued", "3 done"), tooltip from
