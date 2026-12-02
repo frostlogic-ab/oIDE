@@ -20,6 +20,7 @@ import {
   autoStashNote,
   branchSubjects,
   composePr,
+  withClosesLine,
   readPrConventions,
   mergeLocal as gitMergeLocal,
   parseMergeTree,
@@ -39,6 +40,8 @@ import {
 } from '@oide/git';
 import {
   countBucket,
+  parseIssueUrl,
+  sameRepo,
   sensitivePathReason,
   type AgentPrInfo,
   type AgentStatus,
@@ -252,6 +255,13 @@ export class GitService {
         commentOnCard?(a: AgentSummary, text: string): Promise<void>;
       }
     | undefined;
+  /**
+   * The issue link (URL) of the board card the agent was started from, when oIDE imported that card from
+   * a GitHub issue (set by core; kanban-boards.md › Sources). The PR then ends with `Closes #<n>`.
+   */
+  issueLink: ((a: AgentSummary) => Promise<string | undefined>) | undefined;
+  /** After each background fetch round and its PR poll (set by core: the boards' issue sync). */
+  afterFetch: (() => Promise<void>) | undefined;
   /** Agents with an auto-open in flight (one at a time per agent), and those Verified again meanwhile. */
   private readonly landingBusy = new Set<string>();
   private readonly landingAgain = new Set<string>();
@@ -792,7 +802,11 @@ export class GitService {
     await this.pushBranch(a, cwd, branch, ownWorktree);
     if (known) return this.notePr(a, known, true);
     const base = a.baseRef && !/^[0-9a-f]{40}$/.test(a.baseRef) ? a.baseRef.replace(/^origin\//, '') : undefined;
-    const draft = title?.trim() ? { title: title.trim(), body: body ?? '', source: 'given' as const } : await this.draftPr(a, cwd, branch);
+    // The card the agent works on came from a GitHub issue in this repository: the PR closes it.
+    const closesIssue = await this.closesIssue(a, cwd);
+    const draft = title?.trim()
+      ? { title: title.trim(), body: closesIssue ? withClosesLine(body ?? '', closesIssue) : (body ?? ''), source: 'given' as const }
+      : await this.draftPr(a, cwd, branch, closesIssue);
     let created: { url: string } | undefined;
     try {
       created = await this.gh.prCreate(cwd, { title: draft.title, body: draft.body, head: branch, ...(base ? { base } : {}) });
@@ -926,7 +940,7 @@ export class GitService {
    * submit_for_review when it gave one, else the project's PR template filled with the review
    * summary and checks, with a Conventional Commits title when the project uses them.
    */
-  private async draftPr(a: AgentSummary, cwd: string, branch: string): Promise<{ title: string; body: string; source: 'agent' | 'template' | 'plain' }> {
+  private async draftPr(a: AgentSummary, cwd: string, branch: string, closesIssue?: number): Promise<{ title: string; body: string; source: 'agent' | 'template' | 'plain' }> {
     const baseRef = a.baseRef ?? '';
     const [conventions, commits] = await Promise.all([
       readPrConventions(cwd, { baseRef }).catch(() => ({ conventional: false })),
@@ -939,7 +953,27 @@ export class GitService {
       ...(a.review?.pr ? { agentDraft: a.review.pr } : {}),
       conventions,
       commits,
+      ...(closesIssue ? { closesIssue } : {}),
     });
+  }
+
+  /**
+   * The number of the GitHub issue the agent's board card was imported from (`issueLink`, set by core),
+   * when that issue is in the repository gh opens the pull request in (host, owner and name); else
+   * undefined. Never fails the PR: any error means no `Closes` line.
+   */
+  private async closesIssue(a: AgentSummary, cwd: string): Promise<number | undefined> {
+    if (!this.issueLink) return undefined;
+    try {
+      const url = await this.issueLink(a);
+      const ref = url ? parseIssueUrl(url) : undefined;
+      if (!ref) return undefined;
+      const repo = await this.gh.repoView(cwd);
+      return repo && sameRepo(ref, repo) ? ref.number : undefined;
+    } catch (err) {
+      this.o.ctx.log.debug('could not tell which issue the pull request closes', (err as Error).message);
+      return undefined;
+    }
   }
 
   /** After a push: the PR's head moved, so its old CI checks are stale and new ones are about to start. */
@@ -1843,6 +1877,8 @@ export class GitService {
     await this.fetchRoundNow();
     // Then the PR states (open/draft PRs only; backs off on gh errors).
     if (!this.closed) await this.track(() => this.prs.poll('timer'));
+    // Then the boards' GitHub issues (kanban-boards.md › Sources; the same rules as the PR states).
+    if (!this.closed && this.afterFetch) await this.track(() => this.afterFetch!()).catch((err: unknown) => this.o.ctx.log.warn('issue sync failed', (err as Error).message));
   }
 
   /** The window got focus: look at open PRs again (throttled in PrWatcher). */

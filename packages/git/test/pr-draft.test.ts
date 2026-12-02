@@ -8,6 +8,7 @@ import {
   historyIsConventional,
   parseConventional,
   readPrConventions,
+  withClosesLine,
 } from '../src/pr-draft.js';
 import { cleanup, commitAll, makeRepo, sh, tempDir, write } from './helpers.js';
 
@@ -178,5 +179,23 @@ describe('composePr', () => {
       body: 'S\n\nChecks the agent ran:\n- [x] t',
       source: 'plain',
     });
+  });
+});
+
+describe('the pull request closes the issue its card came from', () => {
+  const conventions = { conventional: false };
+  it('ends every kind of body with Closes #<n>', () => {
+    expect(composePr({ title: 'Fix login', summary: 'Fixed it.', conventions, closesIssue: 12 }).body).toBe('Fixed it.\n\nCloses #12\n');
+    expect(composePr({ title: 'Fix login', agentDraft: { title: 'Fix login', body: 'The agent wrote this.\n' }, conventions, closesIssue: 12 }).body).toBe('The agent wrote this.\n\nCloses #12\n');
+    const template = { path: '.github/pull_request_template.md', text: '## Summary\n\n## Checklist\n- [ ] Tests\n' };
+    expect(composePr({ title: 'x', summary: 'S', conventions: { conventional: false, template }, closesIssue: 3 }).body.trimEnd().split('\n').pop()).toBe('Closes #3');
+    expect(composePr({ title: 'x', conventions, closesIssue: 4 }).body).toBe('Closes #4\n');
+  });
+
+  it('adds nothing without an issue, and does not repeat a Closes line that is already last', () => {
+    expect(composePr({ title: 'x', summary: 'S', conventions }).body).toBe('S');
+    expect(withClosesLine('Done.\n\ncloses #9\n', 9)).toBe('Done.\n\ncloses #9\n');
+    expect(withClosesLine('Done.\n\nCloses #8', 9)).toBe('Done.\n\nCloses #8\n\nCloses #9\n');
+    expect(withClosesLine('Done.', 0)).toBe('Done.');
   });
 });

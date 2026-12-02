@@ -14,6 +14,7 @@ import { confirmNative, safeDialogText } from '../security/confirm.js';
 import { AgentsService } from './agents.js';
 import { AgentStarterService } from './agent-starter.js';
 import { AutopilotService } from './autopilot.js';
+import { IssueSyncService } from './issue-sync.js';
 import { BoardFollowService } from './board-follow.js';
 import { ArtifactAgentService } from './artifact-agent.js';
 import { agentFileBytes, ArtifactRetrievalService } from './artifact-retrieval.js';
@@ -73,6 +74,8 @@ export interface Services {
   boardFollow: BoardFollowService;
   /** Autopilot: the board starts agents for cards a person approved (ADR 0039). */
   autopilot: AutopilotService;
+  /** GitHub issues as board cards, through the user's gh (kanban-boards.md › Sources). */
+  issueSync: IssueSyncService;
   /** Independent read-only reviewer agents (Review › Request a review, ADR 0034). */
   reviewer: ReviewerService;
   /** The verification gate: checks, review, send back, until Verified (ADR 0036). */
@@ -190,7 +193,7 @@ export function mcpArtifacts(store: ArtifactStore, trusted: (projectId: string) 
   };
   /**
    * A board an agent creates is attributed to that agent, whatever its JSON says: every card and
-   * comment is the agent's (author, name), no card links an agent, and it has no column roles (only
+   * comment is the agent's (author, name), no card links an agent, and it has no column roles or sources (only
    * the user sets them, ADR 0037: the queue is where a person's approval counts). Approvals are never
    * in the file, so nothing here can approve a card. Returns the content to store.
    */
@@ -200,6 +203,8 @@ export function mcpArtifacts(store: ArtifactStore, trusted: (projectId: string) 
     if (input.content === undefined) return undefined;
     const board = parseBoard(input.content);
     delete board.roles;
+    // Sources pick which strangers' text becomes cards (GitHub issues): only the user sets them.
+    delete board.sources;
     const author = `agent:${agentId}`;
     const name = extras.agentTitle?.(agentId);
     for (const c of board.cards) {
@@ -261,6 +266,8 @@ export function mcpArtifacts(store: ArtifactStore, trusted: (projectId: string) 
       if (ops.some((o) => o.op === 'link_agent' || o.op === 'unlink_agent')) throw new Error('Agents are linked to cards when the user starts them from a card.');
       // Roles say which column is the queue a person approves cards into (ADR 0037): only the user sets them.
       if (ops.some((o) => o.op === 'set_roles')) throw new Error('Only the user sets column roles (Board settings > Columns). Leave set_roles out.');
+      // Sources decide which strangers' text becomes cards (GitHub issues): only the user sets them.
+      if (ops.some((o) => o.op === 'set_sources')) throw new Error('Only the user sets the sources of a board (Board settings > Sources). Leave set_sources out.');
       // Never approves anything (no approveEntered): a card the agent moves into the queue is not
       // approved, and a card it moves out of the queue loses its approval (the store drops it).
       const out = await store.updateBoard(id, ops, { author: `agent:${ctx.agentId}`, ...(name ? { authorName: name } : {}) });
@@ -306,7 +313,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   settings.onChange((s) => ctx.emit('settings.changed', s));
 
   // Set below: the artifact store and the MCP server are created before the services they call into.
-  const late: { agents?: AgentsService; retrieval?: ArtifactRetrievalService; starter?: AgentStarterService; reviewer?: ReviewerService; boardFollow?: BoardFollowService; autopilot?: AutopilotService } = {};
+  const late: { agents?: AgentsService; retrieval?: ArtifactRetrievalService; starter?: AgentStarterService; reviewer?: ReviewerService; boardFollow?: BoardFollowService; autopilot?: AutopilotService; issueSync?: IssueSyncService } = {};
   const worktrees = new WorktreeManager({ appDataDir: ctx.userDataDir, location: settings.get().agents.worktreeLocation });
   const artifacts = new ArtifactStore({
     db: store.database,
@@ -319,6 +326,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       // A board with Autopilot on changed (a card moved, approved, edited), or the list did.
       if (!id || late.autopilot?.watches(id)) late.autopilot?.poke();
       if (id && info?.change === 'deleted') late.autopilot?.forget(id);
+      if (id && info?.change === 'deleted') late.issueSync?.forget(id);
     },
     // A person's card approvals (ADR 0037): pruned on every board change, added only by the user's path.
     approvals: store.boardApprovals,
@@ -683,6 +691,45 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     ...(opts.autopilotNow ? { now: opts.autopilotNow } : {}),
   });
   late.autopilot = autopilot;
+  // GitHub issues as cards (kanban-boards.md › Sources): after each background fetch, and on Sync now.
+  const issueSync = new IssueSyncService({
+    boards: () => artifacts.list({ kind: 'board' }),
+    metaOf: (id) => {
+      try {
+        return artifacts.metaOf(id);
+      } catch {
+        return undefined;
+      }
+    },
+    readBoard: (id) => artifacts.readBoard(id),
+    updateBoardFrom: (id, make, c) => artifacts.updateBoardFrom(id, make, c),
+    project: (id) => {
+      const p = projects.get(id);
+      return p ? { path: p.path, trusted: p.trusted } : undefined;
+    },
+    hasRemote: (id) => git.hasRemote(id),
+    gh: git.gh,
+    ...(platform.isOnline ? { isOnline: platform.isOnline } : {}),
+    intervalMinutes: () => settings.get().agents.fetchIntervalMinutes,
+    kv: store.ui.kv,
+    emit: (status) => void ctx.emit('issues.changed', status),
+    track: (props) => void ctx.telemetry?.service.track('issues_synced', props),
+    log: (m, d) => ctx.log.warn(m, d ?? ''),
+  });
+  late.issueSync = issueSync;
+  git.afterFetch = () => issueSync.syncAll();
+  // A pull request for an agent started from a card imported from a GitHub issue ends with "Closes #<n>".
+  git.issueLink = async (a) => {
+    for (const m of await artifacts.list({ kind: 'board' })) {
+      if (m.projectId !== a.projectId) continue;
+      const board = (await artifacts.readBoard(m.id).catch(() => undefined))?.board;
+      const card = board?.cards.find((c) => c.agents.includes(a.id));
+      if (!board || !card) continue;
+      // Only the card oIDE made for the issue, still linking there: an agent editing an Issue link cannot pick what the PR closes.
+      return issueSync.importedIssue(m.id, board, card);
+    }
+    return undefined;
+  };
   // Re-evaluate when an agent's status or gate state changes (not on every activity line), or it leaves the Wall.
   const autopilotSeen = new Map<string, string>();
   agents.supervisor.on('summary', (s) => {
@@ -1029,6 +1076,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     agentStarter,
     boardFollow,
     autopilot,
+    issueSync,
     reviewer,
     verification,
     thumbnails,

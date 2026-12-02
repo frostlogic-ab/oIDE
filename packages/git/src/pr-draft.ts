@@ -246,12 +246,35 @@ export interface PrDraftInput {
   conventions: PrConventions;
   /** Subjects of the branch's commits (for the Conventional Commits type and scope). */
   commits?: readonly string[];
+  /**
+   * The issue the work is for (the agent's board card was imported from it), in the repository the PR
+   * goes to: the body ends with `Closes #<n>`, so merging the PR closes the issue.
+   */
+  closesIssue?: number;
 }
 
 export type PrDraftSource = 'agent' | 'template' | 'plain';
 
 /** Title and body for `gh pr create`, and where they came from. */
 export function composePr(input: PrDraftInput): { title: string; body: string; source: PrDraftSource } {
+  const draft = composeDraft(input);
+  return input.closesIssue ? { ...draft, body: withClosesLine(draft.body, input.closesIssue) } : draft;
+}
+
+/**
+ * `body` ending with `Closes #<n>` (GitHub closes the issue when the PR is merged into the default
+ * branch). A body whose last line already is that line is left as it is.
+ */
+export function withClosesLine(body: string, issue: number): string {
+  if (!Number.isSafeInteger(issue) || issue <= 0) return body;
+  const line = `Closes #${issue}`;
+  const text = body.trimEnd();
+  const last = text.split('\n').pop()?.trim() ?? '';
+  if (last.toLowerCase() === line.toLowerCase()) return `${text}\n`;
+  return text ? `${text}\n\n${line}\n` : `${line}\n`;
+}
+
+function composeDraft(input: PrDraftInput): { title: string; body: string; source: PrDraftSource } {
   if (input.agentDraft?.title.trim()) {
     const title = input.agentDraft.title.trim();
     return { title: input.conventions.conventional ? conventionalTitle(title, input.commits) : title, body: input.agentDraft.body, source: 'agent' };

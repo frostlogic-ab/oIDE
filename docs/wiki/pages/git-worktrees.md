@@ -157,10 +157,11 @@ holders ([reliability](reliability.md#windows)).
   main checks `git remote` once per project, caches it (refreshed on every fetch, and after 10
   minutes), and a local-only repo is skipped quietly; gh's "no git remotes found" corrects the cache
   instead of counting as a gh failure (no backoff, no warning).
-- `new GhCli({ ghBinary? })`: `available()` (installed and `gh auth status` ok, cached),
+- `new GhCli({ ghBinary?, ghArgs? })`: `available()` (installed and `gh auth status` ok, cached),
   `prView(cwd, branch)` → `{ state: open|draft|closed|merged, number, url }` or `undefined`,
   `prCreate(cwd, { title, body, base, head, draft })`. Everything is `undefined` when gh is missing
-  or signed out, so the UI hides PR state.
+  or signed out, so the UI hides PR state. `ghArgs` go before every command (tests run
+  `node test/fixtures/fake-gh.mjs`, a scripted stand-in that logs what it was asked).
 - Auto-merge through the forge ([ADR 0038](../../adr/0038-landing-policy.md#auto-merge-through-the-forge)):
   `prMerge(cwd, n, { method, headSha })` runs `gh pr merge <n> --auto --squash|--merge|--rebase
   --match-head-commit <headSha>` (never without `--auto`; oIDE does not merge itself; pinned to the head
@@ -176,6 +177,12 @@ holders ([reliability](reliability.md#windows)).
   `git rev-parse <headSha>^{tree}` in the worktree with the verification fingerprint (a
   [worktree fingerprint](#worktree-fingerprint) is the tree id `git add -A` would commit), so a commit
   of exactly the verified files matches and anything else does not.
+- Issues (board sources, [kanban-boards](kanban-boards.md#sources-github-issues)): `issueList(cwd, { label, limit, state })`
+  (`gh issue list --state open|closed --label=<label> --json number,title,body,url,author,updatedAt --limit ≤100`,
+  parsed by `parseIssueList` with a Zod row schema; rows that do not fit are skipped), `issueView(cwd, url)` (Refresh
+  from issue; a GitHub issue URL only) and `repoView(cwd)` (`gh repo view --json url` → host, owner, repository: the
+  repository a PR goes to, compared with an issue URL before a PR body gets `Closes #<n>`).
+- `composePr({ …, closesIssue })` ends the body with `Closes #<n>` (`withClosesLine`; not twice).
 - `commit(repo, { message, files?, agent?, trailers? })` → `CommitInfo`. With `files`: `add -A` +
   `commit --only` for exactly those paths (deletions included, literal pathspecs). `agent` adds the
   `Oide-Agent:` trailer. Hooks and signing follow the user's config.

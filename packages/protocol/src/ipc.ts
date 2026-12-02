@@ -3,6 +3,7 @@ import { AgentProvider, AgentSpec, AgentStatus, AgentSummary, Effort, GitRef, Id
 import { ArtifactFile, ArtifactFileContent, ArtifactHost, ArtifactHostScope, ArtifactKind, ArtifactMeta, ArtifactPath, ArtifactRepoState, ArtifactUse, ArtifactVersion, ARTIFACT_LIMITS, IMPORT_NEEDS_CONTENT } from './artifacts.js';
 import { BOARD_LIMITS, BoardOps, KanbanBoard } from './board.js';
 import { AutopilotStatus } from './autopilot.js';
+import { IssueSyncStatus } from './issue-sync.js';
 import { AgentEvent } from './events.js';
 import { CustomServer, ExtensionSettingField, ExtensionSettingValue, ExtensionUpdate, InstalledExtension, MarketplaceEntry } from './extensions.js';
 import { CloneProgress, CloneUrl, FolderName, GithubRepo } from './newProject.js';
@@ -749,6 +750,18 @@ export const Commands = {
   'autopilot.setEnabled': cmd(z.object({ boardId: Id, enabled: z.boolean() }), AutopilotStatus),
   /** Pause (or resume) every Autopilot start, at once. */
   'autopilot.pause': cmd(z.object({ paused: z.boolean() }), AutopilotStatus),
+  /**
+   * GitHub issues as cards (kanban-boards.md › Sources): whether a board syncs its issues (and why not),
+   * its last sync, and the cards whose issue changed since. Kept on this machine, never in board.json.
+   */
+  'issues.status': cmd(z.object({ boardId: Id }), IssueSyncStatus),
+  /** Sync now: read the sources' issues with the user's gh and add or note them (at most every 2 minutes). */
+  'issues.sync': cmd(z.object({ boardId: Id }), IssueSyncStatus),
+  /**
+   * Refresh from issue (the user's path only): replace the card's body with the issue's text as it is on
+   * GitHub now. Only cards oIDE imported from an issue. A card approved for the queue loses its approval.
+   */
+  'issues.refreshCard': cmd(z.object({ boardId: Id, cardId: z.string().min(1).max(64) }), IssueSyncStatus),
   'artifacts.previewUrl': cmd(z.object({ id: Id }), z.object({ url: z.string() })),
   /**
    * The user answered a preview's "Allow this site?" bar (ADR 0032): let the artifact load assets
@@ -939,6 +952,8 @@ export const Events = {
   'accounts.usage': z.array(AccountUsage),
   /** Autopilot's state changed (a board switched, a start, a new hold reason, Pause). */
   'autopilot.changed': AutopilotStatus,
+  /** A board's issue sync changed (a sync ran, a card was refreshed): its status, for the board's header. */
+  'issues.changed': IssueSyncStatus,
   'terminal.data': z.object({ terminalId: Id, data: z.string() }),
   'terminal.exit': z.object({ terminalId: Id, code: z.number().nullable() }),
   'extensions.changed': z.array(InstalledExtension),
