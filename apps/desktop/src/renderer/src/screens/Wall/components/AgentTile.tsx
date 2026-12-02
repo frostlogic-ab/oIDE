@@ -1,7 +1,7 @@
 import { memo, useId, useRef, type KeyboardEvent, type MouseEvent, type PointerEvent, type RefObject } from 'react';
-import { AGENT_PROVIDER_LABELS, needsPerson, providerOf, type AgentSummary } from '@oide/protocol';
+import { AGENT_PROVIDER_LABELS, providerOf, type AgentSummary } from '@oide/protocol';
 import { Badge, Card, ContextRingButton, Icon, ModelLetterChip, StatusLabel, Tooltip, agentStatusMeta, cn, contextFraction, contextTooltip } from '@oide/ui';
-import { isGateFailed, useAgent, useAgents } from '../../../stores/agents';
+import { isGateFailed, needsAPerson, useAgent, useAgents } from '../../../stores/agents';
 import { navigate } from '../../../stores/router';
 import { useSetting } from '../../../stores/settings';
 import { useNow } from '../actions';
@@ -54,7 +54,8 @@ function TileView({ agent, projectName, focused, highlighted }: TileViewProps) {
   const badge = modeBadge(agent.mode, defaultMode);
   const statusLabel = tileStatusLabel(agent, meta.label);
   // Work that touches paths that always need a person (ADR 0035): never Verified, never merged on its own.
-  const personFiles = agent.status === 'ready-for-review' && needsPerson(agent) ? agent.needsPerson!.count : 0;
+  // Shown once the gate is done with it, like the Needs you count: while it checks, nobody is needed yet.
+  const personFiles = needsAPerson(agent) ? agent.needsPerson!.count : 0;
   const ringRef = useRef<HTMLSpanElement>(null);
   // A reviewer names the builder it reviews; the builder's tile carries the verdict.
   const builderTitle = useAgents((s) => (agent.reviewOf ? (s.byId[agent.reviewOf]?.title ?? agent.reviewOf) : undefined));

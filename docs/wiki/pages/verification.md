@@ -94,6 +94,9 @@ Then:
 
 - Checks run one after another in the worktree through `runShellCommand` from `@oide/git`
   (`cmd.exe /d /s /c` on Windows, `/bin/sh -c` elsewhere). Every check runs even after one failed.
+- Each command gets `OIDE_CHECK_RUN=1` in its environment, so a project's test runner can tell it
+  shares the machine with working agents and maybe a second run (oIDE's own `vitest.config.ts` then
+  uses a quarter of the CPUs; see [testing](testing.md#load-and-flakes)).
 - Per check: `passed` (exit 0), `failed` (exit code shown), `timed-out` (the whole process tree is
   killed; `taskkill /T /F` on Windows), `cancelled`; the duration; the last 64 KB of output with ANSI
   codes stripped.
