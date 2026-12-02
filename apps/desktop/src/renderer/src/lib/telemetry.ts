@@ -32,6 +32,7 @@ import { useAgents } from '../stores/agents';
 import { useRouter, type Route } from '../stores/router';
 import { useSettings } from '../stores/settings';
 import { oide, setInvokeTimer } from './bridge';
+import { isBenignWindowError } from './benignErrors';
 
 const usageOn = (): boolean => !!useSettings.getState().settings?.privacy?.usageAnalytics;
 const errorsOn = (): boolean => !!useSettings.getState().settings?.privacy?.errorReports;
@@ -397,7 +398,7 @@ export function connectTelemetry(
 
   // Uncaught errors and unhandled rejections (main scrubs them; dropped unless error reports are on).
   const onError = (e: ErrorEvent) => {
-    if (!errorsOn() || !e.message) return;
+    if (!errorsOn() || !e.message || isBenignWindowError(e.message)) return;
     const err = e.error as { name?: unknown; stack?: unknown } | undefined;
     send({
       type: 'error',

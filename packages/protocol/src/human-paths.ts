@@ -103,6 +103,18 @@ export function needsPerson(summary: { needsPerson?: NeedsPerson | undefined } |
   return Boolean(summary?.needsPerson && summary.needsPerson.count > 0);
 }
 
+/**
+ * The guarded paths in one short phrase, for every place that names them next to the gate's outcome
+ * (the card comment, the Wall tile, Review, the merge confirmation): ".oide/checks.json, package.json
+ * and 2 more". A check that could not read the diff has no path: "paths oIDE could not check".
+ */
+export function needsPersonPathsText(info: NeedsPerson): string {
+  const shown = [...new Set(info.sample.map((m) => m.path).filter(Boolean))];
+  if (!shown.length) return 'paths oIDE could not check';
+  const more = info.count - shown.length;
+  return more > 0 ? `${shown.join(', ')} and ${more} more` : shown.join(', ');
+}
+
 /** A pattern with where it came from. */
 export interface HumanPathRule {
   pattern: string;
