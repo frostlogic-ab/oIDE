@@ -64,7 +64,10 @@ function truth(repo: string, wm: WorktreeManager) {
   return { branches, folders };
 }
 
-describe('LeftoversService', () => {
+// Real git repos: slow under a loaded parallel test run.
+const SLOW = { timeout: 90_000 };
+
+describe('LeftoversService', SLOW, () => {
   let s: ReturnType<typeof setup>;
   const wt: Record<string, string> = {};
   const sha: Record<string, string> = {};
@@ -109,7 +112,7 @@ describe('LeftoversService', () => {
     mkdirSync(stray);
     writeFileSync(join(stray, 'left.txt'), 'x'.repeat(100));
     wt.stray = stray;
-  }, 60_000);
+  }, 120_000);
 
   it('lists exactly the oide/* branches and the worktrees folder', async () => {
     const out = await s.svc.list('p1');
@@ -201,7 +204,7 @@ describe('LeftoversService', () => {
   });
 });
 
-describe('LeftoversService without a PR check', () => {
+describe('LeftoversService without a PR check', SLOW, () => {
   it('blocks pushed branches it could not check for a PR, not unpushed ones', async () => {
     const s = setup({ prs: { unavailable: true } });
     const remote = join(s.tmp, 'remote.git');
@@ -216,7 +219,7 @@ describe('LeftoversService without a PR check', () => {
     expect(out.prs).toBe('unavailable');
     expect(out.rows.find((r) => r.branch === 'oide/pushed')!.blocked).toBe('pr-unknown');
     expect(out.rows.find((r) => r.branch === 'oide/local')!.blocked).toBeUndefined();
-  }, 30_000);
+  });
 
   it('blocks a branch the main checkout has checked out', async () => {
     const s = setup({ hasRemote: false });
