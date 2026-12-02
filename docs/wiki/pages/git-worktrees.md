@@ -45,6 +45,34 @@ security (trust and bypass rules; `security.md` once written), [architecture.md]
 | `info({ projectId, path, branch, baseRef, agentId? })` | A protocol `WorktreeInfo` (ahead/behind, `DiffStat`, changed files, `unpushed`/`uncommitted` from `pushState`; `orphaned` when the folder is gone) |
 | `pushState(cwd, branch)` | What Push to PR would send: `unpushed` = commits on HEAD that the branch's own remote branch lacks (upstream when it carries the branch name, else `origin/<branch>`; absent if never pushed), `uncommitted` = `git status` entries |
 
+### Leftover agent branches and worktrees
+
+Agents that are gone leave `oide/*` branches and worktree folders behind (merged-and-archived agents keep their
+folder for Unarchive; deletes that failed leave stray folders; Autopilot starts agents on its own). oIDE never
+cleans these up by itself: Settings › Projects › **Agent branches and worktrees** lists them and a person
+deletes them ([screen-settings](screen-settings.md#agent-branches-and-worktrees)).
+
+`leftovers.ts` (package): `listAgentBranches(repo)` (`for-each-ref refs/heads/oide/`: name, tip, committer
+date), `mergeBases(repo, default)` (the local default branch and `origin/<default>`, when they exist),
+`mergedAgentBranches(repo, bases)` (`for-each-ref --merged=<base>` per base), `commitsNotIn(repo, branch,
+bases, limit)` (what a delete would lose: `rev-list --count` and the newest `limit` subjects of
+`<branch> --not <bases>`), `uncommittedCount(path)` (`git status --porcelain`, renames counted once,
+ignored files not), `folderSize(path, { maxEntries })` (walk without following symlinks or junctions,
+`capped` past 300,000 entries). `GhCli.prList(cwd, { state })` is one `gh pr list --json
+number,state,url,isDraft,headRefName,headRefOid` per state (open, merged).
+
+`LeftoversService` (`apps/desktop/src/main/services/leftovers.ts`, on `GitService.leftovers`) joins them:
+registered worktrees in oIDE's two roots (or on an `oide/*` branch anywhere), every `oide/*` branch, and
+folders in the roots git no longer lists. Each row gets its agent (an agent on the Wall by branch or folder,
+else an archived one from `agents.archivedCheckouts`), merged (ancestry, or a merged PR whose `headRefOid` is
+the tip: squash merges), unmerged commits, uncommitted files, the open PR, and a `blocked` reason:
+`live-agent`, `open-pr`, `pr-unknown` (pushed to `origin` and the open-PR list could not be read),
+`checked-out` (main checkout, or a worktree outside the roots), `locked`. `remove(projectId, items)` runs one
+at a time per project, re-reads the list, refuses blocked rows, an unmerged branch without the exact
+`confirmSha`, and uncommitted files without `discardUncommitted`; then removes the folder with
+`WorktreeManager.remove(force)` (only inside the roots) and/or `git branch -D -- oide/<slug>`, prunes and
+emits `git.changed`. The startup notice about orphaned worktrees points here.
+
 Path comparisons go through `pathKey()` / `samePath()` / `isInside()` (`paths.ts`), which case-fold
 on Windows and macOS. git prints `C:/x` on Windows; entries are normalised to native paths.
 
