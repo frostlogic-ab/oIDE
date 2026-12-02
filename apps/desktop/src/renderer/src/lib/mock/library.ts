@@ -22,6 +22,8 @@ import {
   Technique,
   IMPORT_NEEDS_CONTENT,
   applyBoardOps,
+  boardPlanColumn,
+  checkPlanningOps,
   cardApprovalContent,
   cardContentHash,
   resolveRoles,
@@ -768,7 +770,77 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
     }, 3200);
   };
 
+  /**
+   * Plan with an agent, simulated: a planning agent (`boardPlan`) that, a moment later, adds two cards with
+   * criteria to the plan column and makes the second wait for the first, through the same check main runs.
+   */
+  const runPlanningAgent = (a: MockArtifact, agentId: string, goal: string) => {
+    const said = goal.replace(/\s+/g, ' ').trim().slice(0, 60);
+    setTimeout(() => {
+      const cur = ctx.getAgent?.(agentId) ?? agentFor.get(agentId);
+      if (!cur || artifacts.get(a.meta.id) !== a) return;
+      const author = `agent:${agentId}`;
+      const commit = (ops: Parameters<typeof applyBoardOps>[1]) => {
+        const out = applyBoardOps(parseBoard(a.content), checkPlanningOps(parseBoard(a.content), ops, { author }), { author, authorName: cur.title });
+        const next = a.meta.version + 1;
+        a.content = serializeBoard(out.board);
+        a.snapshots[next] = a.content;
+        a.versions = [ArtifactVersion.parse({ version: next, ts: Date.now(), author, note: 'Planned cards' }), ...a.versions];
+        a.meta = { ...a.meta, version: next, updatedAt: Date.now() };
+        ctx.emit('artifacts.changed', { id: a.meta.id, change: 'saved', version: next, author });
+        return out.results;
+      };
+      const card = (title: string, why: string, what: string, criteria: string[], priority: string, effort: string) => ({
+        op: 'add_card' as const,
+        title,
+        body: `## Why\n\n${why}\n\n## What to build\n\n${what}\n\n## Acceptance criteria\n\n${criteria.map((c) => `- [ ] ${c}`).join('\n')}`,
+        props: { Priority: priority, Effort: effort },
+      });
+      const added = commit([
+        card(`Design: ${said}`, 'The work needs a shape before it is built.', 'Write down the approach and the modules it touches.', ['The approach names every module that changes', 'pnpm typecheck passes'], 'P1', 'S'),
+        card(`Build: ${said}`, 'The goal itself.', 'Build it as designed, with tests.', ['The new tests pass', 'pnpm test passes'], 'P1', 'M'),
+      ]);
+      const [first, second] = added.map((r) => r.cardId!);
+      if (first && second) commit([{ op: 'update_card', cardId: second, blockedBy: [first] }]);
+      const report = 'Added 2 cards: Design, then Build (waits for Design).';
+      ctx.addEvents?.(agentId, [{ type: 'assistant-text', text: report }]);
+      putAgent({ ...(ctx.getAgent?.(agentId) ?? cur), status: 'ready-for-review', lastMessage: report, updatedAt: Date.now() });
+    }, 1500);
+  };
+
   return {
+    'artifacts.planBoard': ({ id, projectId, goal, mode, model }) => {
+      const a = getArt(id);
+      if (a.meta.kind !== 'board') fail('invalid_input', `${a.meta.title} is not a kanban board.`);
+      const prev = artifactAgents.get(id);
+      if (prev && (ctx.getAgent ? ctx.getAgent(prev) : agentFor.get(prev))) fail('busy', 'This board already has an agent. Wait for it to finish, or archive it, then plan again.');
+      const runIn = a.meta.projectId ?? projectId;
+      if (!runIn) fail('needs_project', 'Choose the project the artifact agent runs under.');
+      if (!boardPlanColumn(parseBoard(a.content))) fail('conflict', 'This board has no column for proposed cards.');
+      const agentId = newId('a-plan');
+      const now = Date.now();
+      const line = goal.replace(/\s+/g, ' ').trim();
+      const summary = AgentSummary.parse({
+        id: agentId,
+        projectId: runIn,
+        title: `Plan: ${line.length > 60 ? `${line.slice(0, 59)}…` : line}`,
+        status: 'running',
+        mode: mode === 'bypassPermissions' ? 'auto' : (mode ?? 'auto'),
+        model: model?.model ?? 'opus',
+        workIn: 'artifact-folder',
+        artifactId: id,
+        boardPlan: true,
+        activity: ['Reading the board…'],
+        contextUsed: 18_000,
+        createdAt: now,
+        updatedAt: now,
+      });
+      artifactAgents.set(id, agentId);
+      putAgent(summary);
+      ctx.addEvents?.(agentId, [{ type: 'user-text', text: goal }]);
+      runPlanningAgent(a, agentId, goal);
+      return summary;
+    },
     'artifacts.startAgent': ({ id, projectId, text, mode, model }) => {
       const a = getArt(id);
       const prev = artifactAgents.get(id);

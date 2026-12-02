@@ -4,7 +4,7 @@ import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { AGY_DEFAULT_MODEL, CODEX_DEFAULT_MODEL, type AgentDriver, type detectAntigravity, type detectCodex } from '@oide/agent-core';
 import { Git, WorktreeManager, commit as gitCommit, isInside, onlyBaseMergedIn, resolveTool, samePath, setRepoTrustResolver, status as gitStatus, worktreeFingerprint, type GhCli } from '@oide/git';
 import { OideMcpServer, type ArtifactsBackend as McpArtifactsBackend } from '@oide/mcp-server';
-import { BOARD_OIDE_AUTHOR, BOARD_OIDE_AUTHOR_NAME, boardOpsArea, countBucket, DEFAULT_ACCOUNT, parseBoard, PERMISSION_MODE_LABELS, providerOf, resolveModel, serializeBoard, type AgentArtifactFileInput, type ArtifactMeta, type BoardOp, type AgentProvider, type ModelStrategy, type PermissionMode } from '@oide/protocol';
+import { BOARD_OIDE_AUTHOR, BOARD_OIDE_AUTHOR_NAME, BoardPlanError, boardOpsArea, checkPlanningOps, type BoardPlanRefusal, countBucket, DEFAULT_ACCOUNT, parseBoard, PERMISSION_MODE_LABELS, providerOf, resolveModel, serializeBoard, type AgentArtifactFileInput, type ArtifactMeta, type BoardOp, type AgentProvider, type ModelStrategy, type PermissionMode } from '@oide/protocol';
 import { ArtifactStore, SqliteSecretStore, openStore, readOideFile, type Store } from '@oide/store';
 import type { MainContext } from '../context.js';
 import { CleanupQueue, CleanupScheduler, folderName } from '../reliability/cleanup-queue.js';
@@ -170,6 +170,13 @@ export interface McpArtifactsExtras {
   agentTitle?: (agentId: string) => string | undefined;
   /** An agent changed a board (telemetry: the operations' kinds only). */
   onBoardChange?: (ops: BoardOp[]) => void;
+  /**
+   * A board's planning agent (`AgentSpec.boardPlan`, kanban-boards.md › Plan with an agent): its
+   * board_update may only add cards to the plan column and change the cards it added there.
+   */
+  boardPlanOf?: (agentId: string) => boolean;
+  /** A planning agent's batch was refused (telemetry: which rule only). */
+  onBoardPlanRefused?: (reason: BoardPlanRefusal) => void;
 }
 
 export function mcpArtifacts(store: ArtifactStore, trusted: (projectId: string) => boolean, extras: McpArtifactsExtras = {}): McpArtifactsBackend {
@@ -283,9 +290,35 @@ export function mcpArtifacts(store: ArtifactStore, trusted: (projectId: string) 
       if (ops.some((o) => o.op === 'set_roles')) throw new Error('Only the user sets column roles (Board settings > Columns). Leave set_roles out.');
       // Sources decide which strangers' text becomes cards (GitHub issues): only the user sets them.
       if (ops.some((o) => o.op === 'set_sources')) throw new Error('Only the user sets the sources of a board (Board settings > Sources). Leave set_sources out.');
+      const author = `agent:${ctx.agentId}`;
+      const opCtx = { author, ...(name ? { authorName: name } : {}) };
+      // A planning agent: checked against the board as it is under the lock, every add_card pinned to
+      // the plan column. Nothing it sends moves a card, touches another's card or reaches the queue.
+      if (extras.boardPlanOf?.(ctx.agentId)) {
+        let refused: BoardPlanRefusal | undefined;
+        try {
+          const out = await store.updateBoardFrom(
+            id,
+            (board) => {
+              try {
+                return checkPlanningOps(board, ops, { author });
+              } catch (e) {
+                if (e instanceof BoardPlanError) refused = e.reason;
+                throw e;
+              }
+            },
+            opCtx,
+          );
+          if (!out) throw new Error('Nothing to change.');
+          extras.onBoardChange?.(ops);
+          return out;
+        } finally {
+          if (refused) extras.onBoardPlanRefused?.(refused);
+        }
+      }
       // Never approves anything (no approveEntered): a card the agent moves into the queue is not
       // approved, and a card it moves out of the queue loses its approval (the store drops it).
-      const out = await store.updateBoard(id, ops, { author: `agent:${ctx.agentId}`, ...(name ? { authorName: name } : {}) });
+      const out = await store.updateBoard(id, ops, opCtx);
       extras.onBoardChange?.(ops);
       return out;
     },
@@ -356,6 +389,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     artifactOf: (agentId) => late.agents?.supervisor.spec(agentId)?.artifactId,
     agentTitle: (agentId) => late.agents?.supervisor.get(agentId)?.title,
     onBoardChange: (ops) => ctx.telemetry?.service.track('board_changed', { by: 'agent', area: boardOpsArea(ops), ops: countBucket(ops.length) }),
+    boardPlanOf: (agentId) => late.agents?.supervisor.spec(agentId)?.boardPlan === true,
+    onBoardPlanRefused: (reason) => ctx.telemetry?.service.track('board_plan_refused', { reason }),
   });
   // Screenshots of the agent's running app (ADR 0041). No renderer in web mode: capture_page is not offered there.
   const capture = new PageCaptureService({
@@ -461,6 +496,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       setPr: (id, pr) => agents.supervisor.setPr(id, pr),
       // Merge conflicts handed back to the agent (git.askToResolve).
       setMergeConflict: (id, m) => agents.supervisor.setMergeConflict(id, m),
+      // Keep branches current: "Conflicts with main".
+      setBaseConflict: (id, c) => agents.supervisor.setBaseConflict(id, c),
       // PR auto-fix: "Fixing CI" / "Fixing PR conflicts".
       setPrFix: (id, f) => agents.supervisor.setPrFix(id, f),
       archived: (id) => {
@@ -595,6 +632,10 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     hasProject: (id) => !!projects.get(id),
     defaults: agentDefaults,
     track: (name, props) => void ctx.telemetry?.service.track(name, props),
+    plan: {
+      readBoard: (id) => artifacts.readBoard(id),
+      projectPath: (id) => projects.get(id)?.path,
+    },
     repo: {
       projectPath: (id) => projects.get(id)?.path,
       dirOf: (id) => artifacts.dirOf(id),
@@ -1063,6 +1104,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     onVerified: (id) => {
       const s = agents.supervisor.get(id);
       if (s) void git.autoOpenPr(s).catch((err: unknown) => ctx.log.warn('landing failed', (err as Error).message));
+      // Keep branches current: a PR branch that got main merged in is pushed only now, Verified again.
+      void git.pushKeptCurrent(id).catch((err: unknown) => ctx.log.warn('pushing a branch kept current failed', (err as Error).message));
     },
     track: (props) => ctx.telemetry?.service.track('verification_gate', props),
     // Flow (Usage › Flow): local only, never in the telemetry event above. A re-verify of changed work is
@@ -1079,6 +1122,10 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     for (const a of agents.supervisor.list()) if (a.verification?.state === 'verified' && a.worktreePath && (samePath(a.worktreePath, path) || isInside(path, a.worktreePath))) verification.noteWorkChanged(a.id);
   });
   git.prGate = (id) => verification.prPush(id);
+  // Keep branches current (ADR 0038): with the gate on, conflicts with main are a gated round; a clean
+  // merge is looked at by re-verify on its own (the checkout watcher sees it too).
+  git.onBaseConflict = (id) => verification.conflictRound(id, () => git.askToResolve(id, 'keep-current'));
+  git.onKeptCurrent = (id) => verification.noteWorkChanged(id);
   // Flow (Usage › Flow): every pull request oIDE creates, by the button or by landing (ADR 0038).
   git.onPrOpened = (id) => agents.noteFlow(id, 'pr_opened');
   git.landing = {

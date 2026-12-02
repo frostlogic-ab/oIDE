@@ -84,7 +84,9 @@ docs/wiki/               The product wiki (see below); docs/adr/ holds ADRs
 - Tests: Vitest (`pnpm test`), co-located `*.test.ts`. Agent tests run against `tools/fake-claude`.
   E2E: Playwright for Electron (`pnpm e2e`).
 - Commands: `pnpm install`, `pnpm dev`, `pnpm typecheck`, `pnpm test`, `pnpm lint`, `pnpm e2e`.
-- Any decision that departs from the build brief gets a short ADR in `docs/adr/NNNN-title.md`.
+- Any decision that departs from the build brief gets a short ADR in `docs/adr/`. Create it with
+  `pnpm adr:new "<title>"`: it fetches `origin/main` and picks the next free number (ADR 0042). Never
+  choose the number by hand; `pnpm wiki:lint` fails on a duplicate.
 - Commits made by agents carry an `Oide-Agent: <name>` trailer when made from inside oIDE.
 
 ## Design rules (from the Mission Control canvas)
@@ -114,4 +116,5 @@ Full token list: [docs/wiki/pages/design-system.md](docs/wiki/pages/design-syste
 Workflow: **ingest** (read a source, write or update the pages it touches, add cross-links
 `[[page-name]]`-style as relative markdown links, log it), **query** (answer from the wiki; file
 useful answers back as pages), **lint** (`pnpm wiki:lint`: broken links, orphan pages, pages missing
-from the index, malformed log entries, anything appended to `log.md`). When you change code, update the page that describes it in the same change.
+from the index, malformed log entries, anything appended to `log.md`, duplicate ADR numbers, an
+`ADR NNNN` that names no file). When you change code, update the page that describes it in the same change.

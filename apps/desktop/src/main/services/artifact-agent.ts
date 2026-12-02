@@ -1,6 +1,10 @@
-import { isAbsolute, relative, sep } from 'node:path';
+import { isAbsolute, relative, resolve, sep } from 'node:path';
 import {
+  boardPlanBrief,
+  boardPlanColumn,
   countBucket,
+  type ContextChip,
+  type KanbanBoard,
   type AgentProvider,
   type AgentSpecInput,
   type AgentStatus,
@@ -16,6 +20,7 @@ import {
   type TelemetryEventProps,
 } from '@oide/protocol';
 import { IpcError } from '../ipc/router.js';
+import { assertInside } from '../security/paths.js';
 
 /**
  * The artifact agent (Artifacts › open view): an ordinary oIDE agent (the user's own `claude` CLI,
@@ -50,6 +55,11 @@ export interface ArtifactAgentDeps {
   /** What Spawn would use for this project and agent CLI: the default permission mode and model strategy. */
   defaults(projectId: string, provider?: AgentProvider): Promise<{ mode: PermissionMode; strategy: ModelStrategy }>;
   track?: <K extends TelemetryEventName>(name: K, props: TelemetryEventProps<K>) => void;
+  /** Plan with an agent (boards): the board as it is, and the project folder the planning agent reads. */
+  plan?: {
+    readBoard(id: string): Promise<{ board: KanbanBoard }>;
+    projectPath(projectId: string): string | undefined;
+  };
   /** Repo artifacts: where projects and artifacts are on disk, and git (absent: never committable). */
   repo?: {
     projectPath(projectId: string): string | undefined;
@@ -82,6 +92,23 @@ export interface StartArtifactAgentInput {
   provider?: AgentProvider;
 }
 
+export interface PlanBoardInput {
+  id: string;
+  projectId?: string;
+  /** What the person wants (the dialog's goal). */
+  goal: string;
+  /** Files of the project (relative paths) and artifacts the planning agent reads first. */
+  context?: ContextChip[];
+  mode?: PermissionMode;
+  model?: ModelSlot;
+}
+
+/** A planning agent's title: "Plan: " and the start of the goal. */
+export function boardPlanTitle(goal: string): string {
+  const line = goal.replace(/\s+/g, ' ').trim();
+  return `Plan: ${line.length > 60 ? `${line.slice(0, 59)}…` : line}`;
+}
+
 /** The agent's title on the Wall and in the panel. */
 export function artifactAgentTitle(meta: Pick<ArtifactMeta, 'title'>): string {
   return `Edit ${meta.title}`.replace(/\s+/g, ' ').trim().slice(0, 200);
@@ -101,18 +128,11 @@ export class ArtifactAgentService {
    * (`needs_project` when neither). Refused with `busy` while the artifact already has a live agent.
    */
   async start(input: StartArtifactAgentInput): Promise<AgentSummary> {
-    let meta: ArtifactMeta;
-    try {
-      meta = this.d.metaOf(input.id);
-    } catch {
-      throw new IpcError(`Unknown artifact ${input.id}`, 'not_found');
-    }
+    const meta = this.meta(input.id);
     if (meta.retrieval?.status === 'retrieving') throw new IpcError(`${meta.title} is still being retrieved. Start its agent when the files are in.`, 'busy');
     const live = liveArtifactAgent(this.d.agents(), meta.id);
     if (live) throw new IpcError(`${live.title} already works on this artifact. Send it a message instead.`, 'busy');
-    const own = meta.projectId && this.d.hasProject(meta.projectId) ? meta.projectId : undefined;
-    const projectId = own ?? (input.projectId && this.d.hasProject(input.projectId) ? input.projectId : undefined);
-    if (!projectId) throw new IpcError('Choose the project the artifact agent runs under.', 'needs_project');
+    const projectId = this.projectFor(meta, input.projectId);
     const defaults = await this.d.defaults(projectId, input.provider);
     const mode = input.mode ?? defaults.mode;
     const strategy: ModelStrategy = input.model ? { kind: 'single', lead: input.model } : defaults.strategy;
@@ -133,6 +153,77 @@ export class ArtifactAgentService {
     if (!agent) throw new IpcError('The artifact agent could not be started.', 'internal');
     this.d.track?.('artifact_agent_started', { kind: meta.kind, mode });
     return agent;
+  }
+
+  /**
+   * Plan with an agent (kanban-boards.md › Plan with an agent): start the board's artifact agent in
+   * planning mode (`boardPlan`) with a brief main builds from the goal and the board as it is now. It
+   * runs on Claude Code (its read-only tools and the project folder are Claude Code flags), never in
+   * Bypass, and reads the project folder; main checks every board_update it makes (`checkPlanningOps`).
+   * Context files must be inside the project; they reach the agent as absolute paths it can read.
+   */
+  async plan(input: PlanBoardInput): Promise<AgentSummary> {
+    const meta = this.meta(input.id);
+    if (meta.kind !== 'board') throw new IpcError(`${meta.title} is a ${meta.kind}, not a kanban board.`, 'invalid_input');
+    const plan = this.d.plan;
+    if (!plan) throw new IpcError('Planning is not available here.', 'unavailable');
+    const live = liveArtifactAgent(this.d.agents(), meta.id);
+    if (live) throw new IpcError(`${live.title} already works on this board. Wait for it to finish, or archive it, then plan again.`, 'busy');
+    const projectId = this.projectFor(meta, input.projectId);
+    const projectPath = plan.projectPath(projectId);
+    if (!projectPath) throw new IpcError("The board's project is not open in oIDE.", 'needs_project');
+    let board: KanbanBoard;
+    try {
+      board = (await plan.readBoard(meta.id)).board;
+    } catch (err) {
+      throw new IpcError(`Can't read ${meta.title}: ${(err as Error).message}`, 'invalid_input');
+    }
+    if (!boardPlanColumn(board)) throw new IpcError('This board has no column for proposed cards (every column is the queue or done). Add one, then plan.', 'conflict');
+    const context: ContextChip[] = [];
+    for (const c of input.context ?? []) {
+      if (c.kind === 'file') {
+        // Relative to the project and inside it (links followed): the agent reads it with Read.
+        if (isAbsolute(c.path) || /^[\\/]/.test(c.path)) throw new IpcError(`Give ${c.path} as a path relative to the project.`, 'invalid_input');
+        let abs: string;
+        try {
+          abs = assertInside(projectPath, resolve(projectPath, c.path));
+        } catch {
+          throw new IpcError(`${c.path} is not inside the project.`, 'invalid_input');
+        }
+        context.push({ kind: 'file', path: abs, title: c.title ?? c.path });
+      } else if (c.kind === 'artifact') {
+        context.push({ kind: 'artifact', id: this.meta(c.id).id, title: this.meta(c.id).title });
+      } else throw new IpcError('Give files of the project or artifacts: the planning agent does not browse.', 'invalid_input');
+    }
+    const defaults = await this.d.defaults(projectId);
+    // Never Bypass: the planning agent's writes are board cards, and Auto already adds them without asking.
+    const wanted = input.mode ?? defaults.mode;
+    const mode: PermissionMode = wanted === 'bypassPermissions' ? 'auto' : wanted;
+    const strategy: ModelStrategy = input.model ? { kind: 'single', lead: input.model } : defaults.strategy;
+    const [agent] = await this.d.spawn({
+      projectId,
+      title: boardPlanTitle(input.goal),
+      goal: boardPlanBrief({ board, boardId: meta.id, boardTitle: meta.title, goal: input.goal, projectPath }),
+      workIn: 'artifact-folder',
+      artifactId: meta.id,
+      boardPlan: true,
+      mode,
+      strategy,
+      context,
+      techniques: [],
+      extensions: [],
+    });
+    if (!agent) throw new IpcError('The planning agent could not be started.', 'internal');
+    this.d.track?.('board_plan_started', { context: countBucket(context.length) });
+    return agent;
+  }
+
+  /** The project an artifact agent runs under: the artifact's own, else `fallback` (`needs_project` when neither is open). */
+  private projectFor(meta: ArtifactMeta, fallback: string | undefined): string {
+    const own = meta.projectId && this.d.hasProject(meta.projectId) ? meta.projectId : undefined;
+    const projectId = own ?? (fallback && this.d.hasProject(fallback) ? fallback : undefined);
+    if (!projectId) throw new IpcError('Choose the project the artifact agent runs under.', 'needs_project');
+    return projectId;
   }
 
   /** Whether the artifact sits in a git checkout and how many uncommitted files its folder has. */

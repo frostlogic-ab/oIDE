@@ -27,7 +27,23 @@ function chipKey(c: ContextChip): string {
  * `attachments`: screenshots and files pasted, dropped or picked for the goal, as chips in the same row
  * (images with a thumbnail; click one to preview it), plus the Attach file button; they go with the first message.
  */
-export function ContextChips({ value, onChange, projectId, attachments }: { value: ContextChip[]; onChange: (next: ContextChip[]) => void; projectId: string; attachments?: AttachmentsState }) {
+export function ContextChips({
+  value,
+  onChange,
+  projectId,
+  attachments,
+  kinds = ['artifact', 'file', 'url'],
+  tip = true,
+}: {
+  value: ContextChip[];
+  onChange: (next: ContextChip[]) => void;
+  projectId: string;
+  attachments?: AttachmentsState;
+  /** The kinds of context offered (Plan with an agent: artifacts and files, no URLs). */
+  kinds?: readonly Kind[];
+  /** Spawn's one-time tip on the trigger. */
+  tip?: boolean;
+}) {
   const [adding, setAdding] = useState(false);
   const preview = useImagePreview(attachments);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -80,28 +96,38 @@ export function ContextChips({ value, onChange, projectId, attachments }: { valu
           onClick={() => setAdding((a) => !a)}
           className="h-[26px] px-2.5 rounded-[13px] border border-dashed border-line-hover bg-transparent text-ink-2 text-[12px] hover:text-ink hover:border-ink-4"
         >
-          + Artifact, file or URL
+          {addLabel(kinds)}
         </button>
         {attachments && <AttachFileButton state={attachments} variant="pill" />}
       </div>
-      <OnceTip id="spawn.context" anchorRef={triggerRef} inDialog placement="bottom" delayMs={CONTEXT_TIP_DELAY_MS} title="Give it what it needs">
-        Add an artifact (a design, doc or board), a file in the project or a link, and the agent reads it before it
-        starts. You can also paste or drop files and screenshots into the goal.
-      </OnceTip>
+      {tip && (
+        <OnceTip id="spawn.context" anchorRef={triggerRef} inDialog placement="bottom" delayMs={CONTEXT_TIP_DELAY_MS} title="Give it what it needs">
+          Add an artifact (a design, doc or board), a file in the project or a link, and the agent reads it before it
+          starts. You can also paste or drop files and screenshots into the goal.
+        </OnceTip>
+      )}
       {attachments?.error && (
         <span className="text-[12px] text-bad" role="alert">
           {attachments.error}
         </span>
       )}
-      {adding && <AddContext projectId={projectId} onAdd={add} onCancel={cancelAdding} />}
+      {adding && <AddContext projectId={projectId} kinds={kinds} onAdd={add} onCancel={cancelAdding} />}
       {preview.dialog}
     </div>
   );
 }
 
-function AddContext({ projectId, onAdd, onCancel }: { projectId: string; onAdd: (c: ContextChip) => void; onCancel: () => void }) {
+const KIND_LABELS: Record<Kind, string> = { artifact: 'Artifact', file: 'File', url: 'URL' };
+
+/** "+ Artifact, file or URL" for the kinds offered. */
+function addLabel(kinds: readonly Kind[]): string {
+  const words = kinds.map((k, i) => (i === 0 ? KIND_LABELS[k] : k === 'url' ? 'URL' : KIND_LABELS[k].toLowerCase()));
+  return `+ ${words.length > 1 ? `${words.slice(0, -1).join(', ')} or ${words[words.length - 1]}` : words[0]}`;
+}
+
+function AddContext({ projectId, kinds, onAdd, onCancel }: { projectId: string; kinds: readonly Kind[]; onAdd: (c: ContextChip) => void; onCancel: () => void }) {
   const id = useId();
-  const [kind, setKind] = useState<Kind>('artifact');
+  const [kind, setKind] = useState<Kind>(kinds[0] ?? 'artifact');
   const [artifacts, setArtifacts] = useState<ArtifactMeta[]>([]);
   const [artifactId, setArtifactId] = useState('');
   const [text, setText] = useState('');
@@ -186,11 +212,7 @@ function AddContext({ projectId, onAdd, onCancel }: { projectId: string; onAdd: 
         variant="inset"
         value={kind}
         onChange={setKind}
-        options={[
-          { value: 'artifact', label: 'Artifact' },
-          { value: 'file', label: 'File' },
-          { value: 'url', label: 'URL' },
-        ]}
+        options={kinds.map((k) => ({ value: k, label: KIND_LABELS[k] }))}
         className="self-start"
       />
       <div className="flex items-center gap-2">

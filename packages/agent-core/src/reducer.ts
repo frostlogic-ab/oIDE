@@ -170,6 +170,8 @@ export interface NewSummaryInput {
   sessionId?: string;
   workIn?: WorkIn;
   artifactId?: string;
+  /** A board's planning agent (kanban-boards.md › Plan with an agent). */
+  boardPlan?: true;
   startedBy?: string;
   /** Started by Autopilot for a board card (ADR 0039). */
   autopilot?: AutopilotMark;
@@ -195,6 +197,7 @@ export function createSummary(input: NewSummaryInput): AgentSummary {
     ...(input.attemptGroup ? { attemptGroup: input.attemptGroup } : {}),
     ...(input.workIn ? { workIn: input.workIn } : {}),
     ...(input.artifactId ? { artifactId: input.artifactId } : {}),
+    ...(input.boardPlan ? { boardPlan: true as const } : {}),
     ...(input.startedBy ? { startedBy: input.startedBy } : {}),
     ...(input.autopilot ? { autopilot: input.autopilot } : {}),
     ...(input.schedule ? { schedule: input.schedule } : {}),
@@ -459,6 +462,8 @@ export class AgentReducer {
         if (s.status !== 'needs-permission') s.status = 'ready-for-review';
         // Merge conflicts oIDE sent are resolved once the agent submits again (the user merges by hand).
         if (lead) delete s.mergeConflict;
+        // So is "Conflicts with main": the next keep-current round looks again.
+        if (lead) delete s.baseConflict;
         pushActivity('Submitted for review');
         break;
       case 'rate-limit':

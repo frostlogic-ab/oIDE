@@ -119,6 +119,7 @@ export function readinessStations(input: ReadinessInput): Station[] {
         name: 'Cards',
         state: 'missing',
         text: `${without.length} of ${plural(queued.length, 'card')} in ${queue.name} ${without.length === 1 ? 'has' : 'have'} no acceptance criteria`,
+        detail: 'No criteria: the reviewer can only guess. Plan with an agent writes cards with them.',
         action: { label: 'Open the first one', do: { kind: 'card', cardId: without[0]!.id } },
       });
   }

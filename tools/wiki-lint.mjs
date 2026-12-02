@@ -1,9 +1,11 @@
 #!/usr/bin/env node
 // Wiki lint: broken relative links, pages missing from index.md, orphan pages, and log entries
-// (one file per entry in log/, nothing appended to the frozen log.md).
+// (one file per entry in log/, nothing appended to the frozen log.md), and ADRs: no duplicate
+// numbers, every "ADR NNNN" in docs/ names an existing one (tools/adr.mjs, ADR 0042).
 import { readFileSync, readdirSync, existsSync, statSync } from 'node:fs';
 import { join, dirname, resolve, relative } from 'node:path';
 import { wikiRoot as root, logDir, entryFiles, checkEntry } from './wiki-log.mjs';
+import { checkAdrs } from './adr.mjs';
 
 const pagesDir = join(root, 'pages');
 const logFiles = existsSync(logDir) ? readdirSync(logDir).filter((f) => f.endsWith('.md')).map((f) => join(logDir, f)) : [];
@@ -41,6 +43,8 @@ for (const line of archive.slice(last + 1).filter((l) => l.startsWith('## ['))) 
 for (const f of entryFiles()) {
   for (const p of checkEntry(f, readFileSync(join(logDir, f), 'utf8'))) problems.push(`log/${f}: ${p}`);
 }
+
+problems.push(...checkAdrs());
 
 if (problems.length) { console.log(problems.join('\n')); console.log(`\n${problems.length} wiki problem(s).`); process.exit(1); }
 console.log('wiki: ok');

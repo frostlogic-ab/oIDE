@@ -200,6 +200,13 @@ export const AgentSpec = z.object({
    */
   artifactId: Id.optional(),
   /**
+   * A board's planning agent (kanban-boards.md › Plan with an agent): the artifact agent of the board
+   * `artifactId`, started by the board header's Plan with an agent… It reads the project read-only and
+   * may only add cards to the board's first column without a role and set what they wait for. Set by
+   * main only (`artifacts.planBoard`); refused from Spawn. Claude Code only.
+   */
+  boardPlan: z.literal(true).optional(),
+  /**
    * Started by another agent through `mcp__oide__agents_start` (ADR 0027): that agent's id. Set by
    * main only (refused from Spawn). An agent started by an agent cannot start agents itself.
    */
@@ -709,6 +716,23 @@ export const AgentMergeConflict = z.object({
 export type AgentMergeConflict = z.infer<typeof AgentMergeConflict>;
 
 /**
+ * Keep waiting branches current (ADR 0038): merging the branch the agent lands on (`main`, or
+ * `origin/main` for a pull request) into its worktree would conflict, so oIDE merged nothing. The tile
+ * says "Conflicts with main" and Review offers Ask to resolve. Cleared once the branch is current again.
+ */
+export const AgentBaseConflict = z.object({
+  /** What would be merged in: the local base branch, or its remote-tracking ref. */
+  target: z.string().min(1).max(255),
+  targetSha: z.string().regex(/^[0-9a-f]{7,64}$/),
+  /** Conflicted paths as `git merge-tree` predicted them. */
+  files: z.array(z.string()).max(1000).default([]),
+  binary: z.array(z.string()).max(1000).default([]),
+  submodules: z.array(z.string()).max(1000).default([]),
+  at: z.number(),
+});
+export type AgentBaseConflict = z.infer<typeof AgentBaseConflict>;
+
+/**
  * One measured check: `pending` (waiting its turn in the run), `running`, then a result. `flaky`: in a
  * run the verification gate started, it failed (or timed out), then passed when oIDE ran it once more
  * on the same worktree; it counts as passed.
@@ -780,8 +804,8 @@ export const AgentVerification = z.object({
   maxRounds: z.number().int().min(1).max(5),
   checks: VerificationChecksStep.default('pending'),
   reviewer: VerificationReviewerStep.default('off'),
-  /** While `fixing`: what was sent back. */
-  fixing: z.enum(['checks', 'review']).optional(),
+  /** While `fixing`: what was sent back (`conflicts`: main no longer merges cleanly into the branch). */
+  fixing: z.enum(['checks', 'review', 'conflicts']).optional(),
   /** Why a step was skipped, or why the gate failed (written by oIDE, no repository text). */
   reason: z.string().max(500).optional(),
   /** `verified` only: the worktree fingerprint it was reached on (`worktreeFingerprint`). */
@@ -837,6 +861,8 @@ export const AgentSummary = z.object({
   workIn: WorkIn.optional(),
   /** The artifact an artifact agent edits (from its spec). */
   artifactId: Id.optional(),
+  /** A board's planning agent (from its spec): it only adds cards to the board `artifactId`. */
+  boardPlan: z.literal(true).optional(),
   /** The agent that started this one through `mcp__oide__agents_start` (from its spec, ADR 0027). */
   startedBy: Id.optional(),
   /** Started by Autopilot for a board card (from its spec, ADR 0039). */
@@ -886,6 +912,8 @@ export const AgentSummary = z.object({
   pr: AgentPrInfo.optional(),
   /** Resolving merge conflicts oIDE sent it (tile badge "Resolving merge conflicts"). */
   mergeConflict: AgentMergeConflict.optional(),
+  /** Its branch is behind the branch it lands on and merging that in conflicts (tile "Conflicts with main"). */
+  baseConflict: AgentBaseConflict.optional(),
   /**
    * Its submitted diff touches paths that always need a person (ADR 0035): never Verified, never opened
    * or merged on its own. Main sets it at each submit_for_review; read it through `needsPerson(summary)`.
@@ -1010,6 +1038,11 @@ export const MergeConflictsMessage = z.object({
    * the user started): the wording says so, and oIDE pushes the branch to the PR after the agent submits.
    */
   pr: z.number().int().positive().optional(),
+  /**
+   * oIDE keeps the branch current with the branch it lands on (Settings › Agents › Keep branches current)
+   * and merging that in conflicts: the wording says so. Not set when a person started the merge.
+   */
+  keepCurrent: z.boolean().optional(),
 });
 export type MergeConflictsMessage = z.infer<typeof MergeConflictsMessage>;
 

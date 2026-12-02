@@ -26,7 +26,7 @@ export function verificationBadge(v: AgentVerification): VerificationBadge {
     case 'reviewing':
       return { label: 'In review', tone: 'review' };
     case 'fixing':
-      return { label: v.fixing === 'review' ? 'Fixing review findings' : 'Fixing checks', tone: 'warn' };
+      return { label: v.fixing === 'review' ? 'Fixing review findings' : v.fixing === 'conflicts' ? 'Resolving conflicts with main' : 'Fixing checks', tone: 'warn' };
     case 'verified':
       return { label: 'Verified', tone: 'ok' };
     case 'failed':

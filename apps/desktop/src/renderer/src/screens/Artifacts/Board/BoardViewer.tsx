@@ -30,6 +30,7 @@ import { ReadinessPanel, useReadiness, useReadinessPanel } from './ReadinessPane
 import { readyCount } from './readiness';
 import { trackReadinessOpened } from '../../../lib/telemetry';
 import { mergeClosed, StopAgentsDialog, type ClosedCard } from './StopAgentsDialog';
+import { PlanDialog } from './PlanDialog';
 
 type Detail = CommandOutput<'artifacts.get'>;
 
@@ -90,6 +91,8 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
       onClose();
     });
   const [settings, setSettings] = useState<false | 'properties' | 'columns' | 'sources'>(false);
+  /** Plan with an agent… is open. */
+  const [planning, setPlanning] = useState(false);
   /** Cards this person closed or deleted while an agent still works on them: "Stop the agent working on this card?". */
   const [closedCards, setClosedCards] = useState<ClosedCard[]>([]);
   /** GitHub issues as cards (kanban-boards.md › Sources): the sync status, Sync now, Refresh from issue. */
@@ -292,6 +295,9 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
         <Button size={32} icon="settings" onClick={() => setSettings('properties')} disabled={!board}>
           Columns and properties
         </Button>
+        <Button size={32} icon="agents" onClick={() => setPlanning(true)} disabled={!board}>
+          Plan with an agent…
+        </Button>
         <Button size={32} variant="primary" icon="plus" onClick={() => void addCard()} disabled={!board}>
           New card
         </Button>
@@ -399,6 +405,19 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
               </Button>
             </>
           }
+        />
+      )}
+      {planning && board && (
+        <PlanDialog
+          meta={meta}
+          board={board}
+          onClose={() => setPlanning(false)}
+          onStarted={() => {
+            setPlanning(false);
+            // The planning agent is the board's artifact agent: its panel shows what it reads and adds.
+            useArtifactFeedback.getState().setPanelOpen(true);
+            toast('The planning agent is reading the project. Its cards appear here as it adds them.', 'success');
+          }}
         />
       )}
       {closedCards.length > 0 && <StopAgentsDialog boardId={meta.id} items={closedCards} onClose={(done) => setClosedCards((list) => list.filter((c) => !done.some((d) => d.cardId === c.cardId)))} />}
