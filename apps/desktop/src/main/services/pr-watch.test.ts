@@ -325,7 +325,14 @@ describe('PrWatcher', () => {
 describe('GitService.openPr is idempotent', () => {
   const dirs: string[] = [];
   afterEach(() => {
-    for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    for (const d of dirs.splice(0)) {
+      try {
+        rmSync(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+      } catch {
+        // Windows may hold a handle a little longer (a git process still exiting): a temp folder left
+        // behind is not this test's failure, as in packages/git/test/helpers.ts.
+      }
+    }
   });
 
   function repoWithRemote(): string {

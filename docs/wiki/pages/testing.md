@@ -19,6 +19,16 @@ rewriting others. Related: [agent-supervisor](agent-supervisor.md), [cli-integra
 
 - `pnpm test` (root `vitest.config.ts`): co-located `packages/*/src/**/*.test.ts`, plus `packages/*/test`,
   `tools/*/test`, `test/`. Default timeout 20 s.
+- **Workers**: half the logical CPUs on a big machine, never fewer than Vitest's default on a small one
+  (`maxWorkers` in `vitest.config.ts`; a 4-core CI runner keeps 3). Many files drive real processes (git,
+  fake-claude, the agy and codex replayers), so one worker per logical CPU oversubscribed a 32-thread
+  machine: git tests of 2-4 s hit the 20 s limit, a different few on every run (worst when other agents
+  ran too). With the cap, two full suites at once on that machine both pass. `--maxWorkers` still wins.
+- **No background git** in tests: `test/setup/env.ts` sets `maintenance.auto=false` and `gc.auto=0`
+  through `GIT_CONFIG_COUNT`/`GIT_CONFIG_KEY_n`, so a commit or fetch does not leave a detached
+  `git maintenance run --auto` competing for CPU or holding a temp repository open (EPERM on cleanup).
+- Wait for a state, not a fixed delay, before asserting that something did not happen (the agy driver's
+  held-prompt test waits for `session/new` in the replayer's log, then checks no prompt went out).
 - Agent tests never need a Claude login: they run against `tools/fake-claude`.
 - `test/no-credentials.test.ts` fails the build if a Claude credential location appears in code.
 - `test/setup/env.ts` (Vitest `setupFiles`) makes the machine irrelevant: `TMPDIR`/`TEMP`/`TMP` point

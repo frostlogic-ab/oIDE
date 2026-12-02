@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -73,8 +73,9 @@ async function start(fixture: string, opts: { spec?: AgentSpec; resume?: string;
   return { handle, events, log, turn: () => new Promise((r) => waiting.push(r)), exited: () => exit };
 }
 
+/** What oIDE sent the replayer so far (nothing before the replayer has written its log). */
 const sent = (log: string) =>
-  readFileSync(log, 'utf8')
+  (existsSync(log) ? readFileSync(log, 'utf8') : '')
     .split('\n')
     .filter(Boolean)
     .map((l) => JSON.parse(l) as { in?: string; argv?: string[] })
@@ -145,6 +146,10 @@ describe('AcpDriver (replayed real agy sessions)', () => {
   it('holds the first prompt when interrupted before the session is ready, until the next message', async () => {
     const r = await start('basic');
     await r.handle.interrupt();
+    // Wait for the session to be ready (on a busy machine the replayer may not even have started after a
+    // fixed delay), then a little longer: the held goal still does not go out.
+    for (let i = 0; i < 500 && !sent(r.log).some((m) => m.method === 'session/new'); i++) await new Promise((res) => setTimeout(res, 20));
+    expect(sent(r.log).some((m) => m.method === 'session/new')).toBe(true);
     await new Promise((res) => setTimeout(res, 400));
     expect(sent(r.log).some((m) => m.method === 'session/prompt')).toBe(false);
     expect(r.handle.hasHeld?.()).toBe(true);
