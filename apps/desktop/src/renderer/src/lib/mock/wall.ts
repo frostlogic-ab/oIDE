@@ -3,7 +3,7 @@
  *
  * The default fixtures (./fixtures.ts) are the six agents drawn on the canvas. Add `?wall=<mode>`
  * to the dev:web URL to see the other tile states and the empty states:
- *   ?wall=states       + queued, rate-limited, error, paused and Bypass-mode tiles
+ *   ?wall=states       + queued, rate-limited, error, paused, Bypass-mode and Gate failed + Needs a person tiles
  *   ?wall=empty        projects but no agents
  *   ?wall=no-projects  nothing open yet
  * `agents.spawn` creates queued agents that start (up to Settings › Agents › Max running) and
@@ -107,6 +107,25 @@ export const stateAgents: AgentSummary[] = [
     activity: ['Read .github/workflows/ci.yml', 'Thinking about caching pnpm store'],
     contextUsed: 40_000,
     createdAt: ago(50),
+  },
+  {
+    // Gate failed on work that touches a path that always needs a person (ADR 0035): both show.
+    id: 'a-gate-person',
+    projectId: 'oide',
+    title: 'Rerun only the failing test files',
+    status: 'ready-for-review',
+    mode: 'auto',
+    model: 'opus',
+    branch: 'oide/rerun-failing',
+    baseRef: 'main',
+    worktreePath: '/mock/worktrees/a-gate-person',
+    activity: ['Submitted for review'],
+    contextUsed: 88_000,
+    diff: { files: 4, additions: 96, deletions: 12 },
+    review: { agentId: 'a-gate-person', summary: 'Checks rerun only the failing test files.', checks: [], submittedAt: ago(2) },
+    verification: { state: 'failed', round: 0, maxRounds: 3, checks: 'failed', reviewer: 'off', reason: 'The checks were cancelled in Review before they finished.', startedAt: ago(2), finishedAt: ago(1) },
+    needsPerson: { count: 1, sample: [{ path: '.oide/checks.json', pattern: '.oide/**', source: 'built-in' }], submittedAt: ago(2) },
+    createdAt: ago(25),
   },
 ].map((a) => AgentSummary.parse({ ...a, contextWindow: 200_000, usage: tokens(a.contextUsed), updatedAt: now }));
 

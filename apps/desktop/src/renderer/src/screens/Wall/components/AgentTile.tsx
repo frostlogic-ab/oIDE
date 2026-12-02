@@ -1,5 +1,5 @@
 import { memo, useId, useRef, type KeyboardEvent, type MouseEvent, type PointerEvent, type RefObject } from 'react';
-import { AGENT_PROVIDER_LABELS, providerOf, type AgentSummary } from '@oide/protocol';
+import { AGENT_PROVIDER_LABELS, needsPersonPathsText, providerOf, type AgentSummary } from '@oide/protocol';
 import { Badge, Card, ContextRingButton, Icon, ModelLetterChip, StatusLabel, Tooltip, agentStatusMeta, cn, contextFraction, contextTooltip } from '@oide/ui';
 import { isGateFailed, needsAPerson, useAgent, useAgents } from '../../../stores/agents';
 import { navigate } from '../../../stores/router';
@@ -204,7 +204,7 @@ function TileView({ agent, projectName, focused, highlighted }: TileViewProps) {
             </Badge>
           )}
           {personFiles > 0 && (
-            <Tooltip content={<TipLines lines={needsPersonTip(personFiles)} />} placement="bottom-start" portal>
+            <Tooltip content={<TipLines lines={needsPersonTip(personFiles, needsPersonPathsText(agent.needsPerson!))} />} placement="bottom-start" portal>
               <Badge tone="warn" icon="eye" tabIndex={0} className={TIP_TRIGGER} data-testid="needs-person-badge">
                 Needs a person
               </Badge>
