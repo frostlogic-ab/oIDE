@@ -758,6 +758,41 @@ export class Supervisor {
     return { title, wasAutoTitle: autoTitle === true };
   }
 
+  /**
+   * The user edited the goal of an agent still waiting in the queue (Focus). Only before it ever
+   * launched: queued (or paused while queued), no launch under way, no worktree, no process, never started or shown its goal.
+   * A stand-in title (`autoTitle`) is remade from the new goal by `standInTitle` (parallel attempts
+   * keep their " #n" suffix) and stays a stand-in, so the agent still names the task once it starts.
+   * Synchronous, so the queue cannot launch it between the check and the edit. Throws LaunchError when
+   * it may not be edited, RangeError for an empty or too long goal.
+   */
+  setGoal(agentId: string, goal: string, standInTitle?: (goal: string) => string): { titleChanged: boolean } {
+    const rec = this.require(agentId);
+    const s = rec.reducer.summary;
+    // Paused while it waited (Pause on a queued agent): still never launched, so still editable.
+    if ((s.status !== 'queued' && s.status !== 'paused') || rec.launching || rec.started || rec.goalShown || rec.worktree || rec.handle || s.worktreePath) {
+      throw new LaunchError('This agent has already started; its goal can no longer be edited. Send it a message instead.');
+    }
+    if (rec.spec.reviewOf !== undefined) throw new LaunchError('A reviewer’s goal is set by oIDE and cannot be edited.');
+    const next = AgentSpec.shape.goal.safeParse(goal.trim());
+    if (!next.success) throw new RangeError('The goal was empty or too long.');
+    rec.spec = { ...rec.spec, goal: next.data };
+    let titleChanged = false;
+    if (rec.spec.autoTitle && standInTitle) {
+      const suffix = rec.spec.attemptGroup ? (/ #\d+$/.exec(rec.spec.title)?.[0] ?? '') : '';
+      const title = `${(standInTitle(next.data).trim() || 'Untitled agent').slice(0, 200 - suffix.length)}${suffix}`;
+      if (title !== rec.spec.title) {
+        // Still a stand-in, not a rename: no `title-changed` event (the transcript would say "Renamed to …").
+        rec.spec = { ...rec.spec, title };
+        s.title = title;
+        s.updatedAt = Date.now();
+        this.publishSummary(rec);
+        titleChanged = true;
+      }
+    }
+    return { titleChanged };
+  }
+
   private publishSummary(rec: AgentRecord): void {
     const s = rec.reducer.summary;
     this.fire('summary', s);

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { AgentProvider, AgentSpec, AgentStatus, AgentSummary, Effort, GitRef, Id, MessageAttachments, ModelSlot, PermissionAnswer, PermissionMode, UserMessage } from './agent.js';
+import { AGENT_GOAL_MAX, AgentProvider, AgentSpec, AgentStatus, AgentSummary, Effort, GitRef, Id, MessageAttachments, ModelSlot, PermissionAnswer, PermissionMode, UserMessage } from './agent.js';
 import { ArtifactFile, ArtifactFileContent, ArtifactHost, ArtifactHostScope, ArtifactKind, ArtifactMeta, ArtifactPath, ArtifactRepoState, ArtifactUse, ArtifactVersion, ARTIFACT_LIMITS, IMPORT_NEEDS_CONTENT } from './artifacts.js';
 import { BOARD_LIMITS, BoardOps, KanbanBoard } from './board.js';
 import { EvidenceId, EvidenceImage } from './evidence.js';
@@ -241,6 +241,12 @@ export const Commands = {
   'agents.rename': cmd(z.object({ agentId: Id, title: z.string().trim().min(1).max(200) }), AgentSummary),
   /** The goal and project an agent was spawned with (Run again prefills Spawn with them). Also for archived agents. */
   'agents.goal': cmd(z.object({ agentId: Id }), z.object({ projectId: Id, goal: z.string() })),
+  /**
+   * Edit the goal of a queued agent that has not started yet (`goalEditable`, Focus). Its first message
+   * becomes the new goal; a stand-in title Spawn made from the old goal is remade from the new one.
+   * Refused (`conflict`) once it is starting or has run; files attached at Spawn are kept.
+   */
+  'agents.setGoal': cmd(z.object({ agentId: Id, goal: z.string().trim().min(1).max(AGENT_GOAL_MAX) }), AgentSummary),
   // Archived agents: finished, merged, discarded or archived by hand. Row, summary and transcript stay.
   /** Archive a finished or stopped agent (Wall tile, Focus header). Refused while it works (`conflict`). */
   'agents.archive': cmd(z.object({ agentId: Id }), AgentSummary),

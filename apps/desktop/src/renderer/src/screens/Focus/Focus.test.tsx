@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AgentSummary, KEEP_PLANNING_MESSAGE, TIP_IDS, type AgentVerification, type OideBridge } from '@oide/protocol';
 import { installFallbackBridge } from '../../lib/bridge';
@@ -15,6 +15,7 @@ import { resetTips } from '../../stores/tips';
 import { Composer, afterSent } from './components/Composer';
 import { clearDraft, getDraft, resetDrafts } from './composerDrafts';
 import { PermissionPrompt } from './components/PermissionPrompt';
+import { resetGoalDrafts } from './components/QueuedGoal';
 import { useUi } from '../../stores/ui';
 import { useRenameRequest } from './actions';
 import FocusScreen from './index';
@@ -89,6 +90,7 @@ const calls = (command: string) => invoke.mock.calls.filter((c) => c[0] === comm
 
 beforeEach(() => {
   resetDrafts();
+  resetGoalDrafts();
   invoke.mockClear();
   useAgents.setState({ byId: { [bridge.id]: bridge }, order: [bridge.id], events: {}, loaded: true });
   useProjects.setState({ list: projects, loaded: true });
@@ -657,6 +659,113 @@ describe('Focus header: rename, Run again and More actions', () => {
     await waitFor(() => expect(calls('shell.revealPath')).toEqual([{ path: '/w/cli-bridge' }]));
     pick('Open worktree in Files');
     expect(useRouter.getState().route).toEqual({ screen: 'files', params: { root: '/w/cli-bridge' } });
+  });
+});
+
+describe('Focus: editing the goal of a queued agent that has not started', () => {
+  const queued = AgentSummary.parse({ ...bridge, status: 'queued', pendingPermission: undefined, subagents: [], worktreePath: undefined, branch: undefined, contextUsed: 0 });
+  const show = (a: AgentSummary) => useAgents.setState({ byId: { [a.id]: a }, order: [a.id] });
+
+  it('shows the goal it will start with, and saves an edit through agents.setGoal', async () => {
+    show(queued);
+    render(<FocusScreen />);
+    const card = await screen.findByRole('region', { name: 'Waiting for a free slot' });
+    expect((await screen.findByTestId('queued-goal')).textContent).toBe('Wire the CLI bridge up');
+    expect(screen.getByRole('figure', { name: 'Goal' })).toBeTruthy();
+    expect(calls('agents.goal')).toEqual([{ agentId: 'a-bridge' }]);
+    fireEvent.click(screen.getByRole('button', { name: 'Edit goal' }));
+    const field = screen.getByRole('textbox', { name: 'Goal' }) as HTMLTextAreaElement;
+    expect(field.value).toBe('Wire the CLI bridge up');
+    expect(document.activeElement).toBe(field);
+    // Unchanged or empty: nothing to save.
+    expect((screen.getByRole('button', { name: 'Save goal' }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(field, { target: { value: '   ' } });
+    expect((screen.getByRole('button', { name: 'Save goal' }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(field, { target: { value: '  Wire the CLI bridge up\nand test it  ' } });
+    fireEvent.keyDown(field, { key: 'Enter', ctrlKey: true });
+    await waitFor(() => expect(calls('agents.setGoal')).toEqual([{ agentId: 'a-bridge', goal: 'Wire the CLI bridge up\nand test it' }]));
+    await waitFor(() => expect(screen.queryByRole('textbox', { name: 'Goal' })).toBeNull());
+    expect(screen.getByTestId('queued-goal').textContent).toBe('Wire the CLI bridge up\nand test it');
+    expect(card.isConnected).toBe(true);
+  });
+
+  it('Esc cancels without a call', async () => {
+    show(queued);
+    render(<FocusScreen />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit goal' }));
+    const field = screen.getByRole('textbox', { name: 'Goal' });
+    fireEvent.change(field, { target: { value: 'Something else' } });
+    fireEvent.keyDown(field, { key: 'Escape' });
+    expect(screen.queryByRole('textbox', { name: 'Goal' })).toBeNull();
+    expect(calls('agents.setGoal')).toEqual([]);
+    // Still on Focus: Esc in the editor does not go back to the wall.
+    expect(useRouter.getState().route.screen).toBe('focus');
+  });
+
+  it('says so when it started before the edit was saved', async () => {
+    show(queued);
+    const base = invoke.getMockImplementation()!;
+    invoke.mockImplementation(async (command, input) => {
+      if (command === 'agents.setGoal') throw new Error('[conflict] This agent has already started; its goal can no longer be edited. Send it a message instead.');
+      return base(command, input);
+    });
+    try {
+      render(<FocusScreen />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Edit goal' }));
+      fireEvent.change(screen.getByRole('textbox', { name: 'Goal' }), { target: { value: 'Too late' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Save goal' }));
+      await waitFor(() => expect(useUi.getState().toasts.some((t) => t.message.includes('already started'))).toBe(true));
+      expect(screen.queryByRole('textbox', { name: 'Goal' })).toBeNull();
+    } finally {
+      invoke.mockImplementation(base);
+    }
+  });
+
+  it('keeps an open edit when another agent is opened, and says so when the agent starts before it is saved', async () => {
+    const other = AgentSummary.parse({ ...queued, id: 'a-other', title: 'Other', status: 'running', worktreePath: '/w/other', createdAt: queued.createdAt + 1 });
+    useAgents.setState({ byId: { [queued.id]: queued, [other.id]: other }, order: [queued.id, other.id] });
+    render(<FocusScreen />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit goal' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Goal' }), { target: { value: 'Half-typed change' } });
+    act(() => useRouter.setState({ route: { screen: 'focus', params: { agentId: 'a-other' } }, back: [], forward: [] }));
+    expect(screen.queryByRole('textbox', { name: 'Goal' })).toBeNull();
+    act(() => useRouter.setState({ route: { screen: 'focus', params: { agentId: 'a-bridge' } }, back: [], forward: [] }));
+    expect(((await screen.findByRole('textbox', { name: 'Goal' })) as HTMLTextAreaElement).value).toBe('Half-typed change');
+    expect(useUi.getState().toasts.some((t) => t.message.includes('started before'))).toBe(false);
+    // Its slot comes up: the editor goes, with a toast, and no call was made.
+    act(() => useAgents.setState({ byId: { [queued.id]: { ...queued, status: 'starting' }, [other.id]: other } }));
+    expect(screen.queryByRole('textbox', { name: 'Goal' })).toBeNull();
+    expect(useUi.getState().toasts.some((t) => t.message.includes('started before your goal edit was saved'))).toBe(true);
+    expect(calls('agents.setGoal')).toEqual([]);
+  });
+
+  it('changes the model it starts on', async () => {
+    show(queued);
+    render(<FocusScreen />);
+    const group = await screen.findByRole('group', { name: 'Model it starts on' });
+    fireEvent.change(within(group).getByRole('combobox', { name: 'Model' }), { target: { value: 'sonnet' } });
+    await waitFor(() => expect(calls('agents.setModel')).toHaveLength(1));
+    expect(calls('agents.setModel')[0]).toMatchObject({ agentId: 'a-bridge', model: expect.stringMatching(/sonnet/) });
+  });
+
+  it('is offered while paused before it started', async () => {
+    show(AgentSummary.parse({ ...queued, status: 'paused' }));
+    render(<FocusScreen />);
+    expect(await screen.findByRole('region', { name: 'Paused before it started' })).toBeTruthy();
+  });
+
+  it('is not offered once it has run, nor for a reviewer', () => {
+    show(AgentSummary.parse({ ...queued, worktreePath: '/w/cli-bridge' }));
+    const { unmount } = render(<FocusScreen />);
+    expect(screen.queryByRole('region', { name: 'Waiting for a free slot' })).toBeNull();
+    unmount();
+    show(AgentSummary.parse({ ...queued, reviewOf: 'a-builder' }));
+    const second = render(<FocusScreen />);
+    expect(screen.queryByRole('region', { name: 'Waiting for a free slot' })).toBeNull();
+    second.unmount();
+    show(bridge);
+    render(<FocusScreen />);
+    expect(screen.queryByRole('button', { name: 'Edit goal' })).toBeNull();
   });
 });
 

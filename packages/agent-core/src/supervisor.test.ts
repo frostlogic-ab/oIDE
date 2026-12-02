@@ -604,6 +604,47 @@ describe('Supervisor with fake-claude and the oIDE MCP server', () => {
     expect(h.sup.rename('nope', 'x')).toBeUndefined();
   });
 
+  it('edits the goal of a queued agent until it starts; it starts with the new goal; a stand-in title follows it', async () => {
+    const h = await harness({ extraFlags: '--fake-scenario permission', maxRunning: 1 });
+    const [a] = await h.sup.spawn(spec({ title: 'Runs first' }));
+    const pa = await status(h, a!.id, 'needs-permission');
+    const [b, c] = await h.sup.spawn(spec({ title: 'Old goal', autoTitle: true, attempts: 2, goal: 'Old goal' }));
+    const [given] = await h.sup.spawn(spec({ title: 'Given title' }));
+    const [rev] = await h.sup.spawn(spec({ title: 'Review: x', reviewOf: 'agt-builder' }));
+    expect(h.get(b!.id).status).toBe('queued');
+    const stand = (g: string) => g.split('\n')[0]!;
+
+    expect(() => h.sup.setGoal(a!.id, 'Too late', stand)).toThrow(/already started/);
+    expect(() => h.sup.setGoal(rev!.id, 'Do something else', stand)).toThrow(/reviewer/);
+    expect(() => h.sup.setGoal(b!.id, '  \n ', stand)).toThrow(RangeError);
+    expect(() => h.sup.setGoal('nope', 'x', stand)).toThrow();
+
+    expect(h.sup.setGoal(b!.id, '  Fix the login page\nIt breaks on Safari.  ', stand)).toEqual({ titleChanged: true });
+    expect(h.sup.spec(b!.id)).toMatchObject({ goal: 'Fix the login page\nIt breaks on Safari.', title: 'Fix the login page #1', autoTitle: true });
+    expect(h.get(b!.id).title).toBe('Fix the login page #1');
+    expect(h.saved.get(b!.id)?.title).toBe('Fix the login page #1');
+    // Still a stand-in, not a rename: no "Renamed to …" line in its transcript.
+    expect(h.events.some((e) => e.agentId === b!.id && e.type === 'title-changed')).toBe(false);
+    // The other attempt and an agent with a title of its own keep their titles.
+    expect(h.get(c!.id).title).toBe('Old goal #2');
+    expect(h.sup.setGoal(given!.id, 'Another goal', stand)).toEqual({ titleChanged: false });
+    expect(h.get(given!.id).title).toBe('Given title');
+    expect(h.sup.spec(given!.id)!.goal).toBe('Another goal');
+    // Paused while it waited: still never launched, so still editable.
+    await h.sup.pause(given!.id);
+    expect(h.get(given!.id).status).toBe('paused');
+    h.sup.setGoal(given!.id, 'Paused goal', stand);
+    expect(h.sup.spec(given!.id)!.goal).toBe('Paused goal');
+
+    // A gets its answer and finishes: b starts, with its new goal as the first message, and is no longer editable.
+    await h.sup.answerPermission(a!.id, { requestId: pa.pendingPermission!.requestId, behavior: 'allow', always: false });
+    await waitFor(() => h.events.some((e) => e.agentId === b!.id && e.type === 'user-text'), 10_000, 'b started');
+    const first = h.events.find((e) => e.agentId === b!.id && e.type === 'user-text');
+    expect(first?.type === 'user-text' && first.text).toContain('Fix the login page\nIt breaks on Safari.');
+    expect(first?.type === 'user-text' && first.text).not.toContain('Old goal');
+    expect(() => h.sup.setGoal(b!.id, 'Changed my mind', stand)).toThrow(/already started/);
+  });
+
   it('parallel attempts each name their task and keep their #n suffix', async () => {
     const h = await harness({ extraFlags: '--fake-scenario name-task' });
     const out = await h.sup.spawn(spec({ title: 'Stand-in', autoTitle: true, attempts: 2 }));

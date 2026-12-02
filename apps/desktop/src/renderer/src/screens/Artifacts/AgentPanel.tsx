@@ -13,9 +13,10 @@
  * - Feedback: the preview comments (point and comment), sent together with "Send N to agent".
  */
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
-import { AGENT_PROVIDER_LABELS, AGY_DEFAULT_MODEL as AGY_DEFAULT, CODEX_DEFAULT_MODEL, MODEL_FAMILIES, type AgentProvider, type AgentSummary, type ArtifactMeta, type Effort, type ModelSlot, type PermissionMode, type Settings, type SubagentInfo, type UserMessage } from '@oide/protocol';
+import { AGENT_PROVIDER_LABELS, AGY_DEFAULT_MODEL as AGY_DEFAULT, CODEX_DEFAULT_MODEL, type AgentProvider, type AgentSummary, type ArtifactMeta, type ModelSlot, type PermissionMode, type Settings, type SubagentInfo, type UserMessage } from '@oide/protocol';
 import { Button, Checkbox, ContextRingButton, IconButton, Menu, Icon, Select, StatusDot, StatusLabel, agentStatusMeta, contextFraction, contextTooltip, modelFamily, cn } from '@oide/ui';
 import { CommitArtifactButton, repoStateText, useArtifactRepoState } from '../../components/ArtifactCommit';
+import { MODEL_HINT, ModelPickers, SELECT } from '../../components/ModelPickers';
 import { AttachFileButton, AttachmentTray, useAttachments } from '../../components/Attachments';
 import { ResizableAside } from '../../components/ResizableAside';
 import { invokeOr, ipcErrorCode, ipcErrorMessage, oide } from '../../lib/bridge';
@@ -42,13 +43,11 @@ import { DEFAULT_SLASH_COMMANDS, MODE_LABEL, modeChoices, nextMode, type ModeCho
 import { isImeComposing } from '../../lib/ime';
 import { loadOlder, useFocusHistory, useTranscriptHistory } from '../Focus/model/history';
 import { buildRows, eventsFor, groupByParent, reportedSlashCommands } from '../Focus/model/transcript';
-import { EFFORTS, FALLBACK_PRESETS, availableEfforts, defaultModelFor, familyOf, presetsOf } from '../Spawn/spawnModel';
+import { FALLBACK_PRESETS, defaultModelFor, familyOf, presetsOf } from '../Spawn/spawnModel';
 import { useArtifactFeedback, usePins } from './feedbackStore';
 import { artifactAgentOf, buildFeedbackMessage, isAgentWorking, pinWhere, type FeedbackPin } from './model';
 
 const EMPTY_SUBS: Record<string, SubagentInfo> = {};
-const SELECT = 'h-7 max-w-full px-1.5 rounded-md border border-line-3 bg-chrome text-ink text-[12px] outline-none focus:border-accent disabled:opacity-50';
-const MODEL_HINT = 'Model and effort apply from the next message.';
 
 export const AGENT_INTRO = "Tell an agent what to change. It can edit, add and delete this artifact's files; each change is a new version you can compare or restore.";
 
@@ -100,93 +99,6 @@ export function defaultLeadSlot(settings: Settings | null, presetId?: string): M
 }
 
 /* ------------------------------------------------------------------ pickers */
-
-function ModelPickers({ slot, onChange, disabled, hintId, provider = 'claude', started = false }: { slot: ModelSlot; onChange: (slot: ModelSlot) => void; disabled?: boolean; hintId: string; provider?: AgentProvider; started?: boolean }) {
-  const versions = useSettings((s) => s.settings?.models.versions);
-  const cli = useCli((s) => s.info);
-  const agyModels = useAgy((s) => s.info?.models);
-  const codexModels = useCodex((s) => s.info?.models);
-  const efforts = availableEfforts(cli);
-  const fam = familyOf(slot.model);
-  // Codex (ADR 0040): one Codex model slug.
-  if (provider === 'codex') {
-    const models = codexModels ?? [];
-    return (
-      <select aria-label="Model" aria-describedby={hintId} title={MODEL_HINT} value={slot.model} disabled={disabled} onChange={(e) => onChange({ model: e.target.value })} className={SELECT}>
-        {/* A thread Codex started keeps its model: it cannot go back to Codex's default (the supervisor refuses). */}
-        {(!started || slot.model === CODEX_DEFAULT_MODEL) && <option value={CODEX_DEFAULT_MODEL}>Codex’s default</option>}
-        {slot.model !== CODEX_DEFAULT_MODEL && !models.some((m) => m.id === slot.model) && <option value={slot.model}>{slot.model}</option>}
-        {models.map((m) => (
-          <option key={m.id} value={m.id}>
-            {m.label}
-          </option>
-        ))}
-      </select>
-    );
-  }
-  // Antigravity (ADR 0030): one agy model slug, which carries the thinking level.
-  if (provider === 'antigravity') {
-    const models = agyModels ?? [];
-    return (
-      <select aria-label="Model" aria-describedby={hintId} title={MODEL_HINT} value={slot.model} disabled={disabled} onChange={(e) => onChange({ model: e.target.value })} className={SELECT}>
-        {/* A session agy started keeps its model: it cannot go back to agy's default (the supervisor refuses). */}
-        {(!started || slot.model === AGY_DEFAULT) && <option value={AGY_DEFAULT}>Antigravity’s default</option>}
-        {slot.model !== AGY_DEFAULT && !models.some((m) => m.id === slot.model) && <option value={slot.model}>{slot.model}</option>}
-        {models.map((m) => (
-          <option key={m.id} value={m.id}>
-            {m.label}
-          </option>
-        ))}
-      </select>
-    );
-  }
-  if (!fam)
-    return (
-      <span className="text-[12px] text-ink-3 truncate" title={`Model: ${slot.model}`}>
-        {slot.model}
-      </span>
-    );
-  return (
-    <>
-      <select
-        aria-label="Model"
-        aria-describedby={hintId}
-        title={MODEL_HINT}
-        value={fam}
-        disabled={disabled}
-        onChange={(e) => {
-          const next = familyOf(e.target.value);
-          if (next) onChange({ ...slot, model: defaultModelFor(next, versions) });
-        }}
-        className={SELECT}
-      >
-        {MODEL_FAMILIES.map((f) => (
-          <option key={f} value={f}>
-            {f[0]!.toUpperCase() + f.slice(1)}
-          </option>
-        ))}
-      </select>
-      {efforts.length > 0 && (
-        <select
-          aria-label="Effort"
-          aria-describedby={hintId}
-          title={MODEL_HINT}
-          value={slot.effort ?? ''}
-          disabled={disabled}
-          onChange={(e) => onChange({ ...slot, effort: (e.target.value || undefined) as Effort | undefined })}
-          className={SELECT}
-        >
-          {!slot.effort && <option value="">Effort: Default</option>}
-          {EFFORTS.filter((x) => efforts.includes(x.value)).map((x) => (
-            <option key={x.value} value={x.value}>
-              {x.label}
-            </option>
-          ))}
-        </select>
-      )}
-    </>
-  );
-}
 
 function ModePicker({ mode, modes, onChange, disabled }: { mode: PermissionMode; modes: readonly ModeChoice[]; onChange: (mode: PermissionMode) => void; disabled?: boolean }) {
   return (
