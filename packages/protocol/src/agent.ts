@@ -819,6 +819,55 @@ export type VerificationReviewerStep = z.infer<typeof VerificationReviewerStep>;
  *   why): never Verified, whatever the reviewer said. Over to a person; a change to the worktree (main
  *   merged in, by hand or by Keep waiting branches current) runs the gate again on its own.
  */
+/**
+ * What produced a gate's verdict (wiki verification.md › What produced the verdict): the oIDE version that
+ * ran the gate, the checks list it used (its hash, where it was read from, and whether a person had accepted
+ * it on this machine), and the reviewer CLI with its version. Written by main only; no repository text.
+ *
+ * - `checksList` is absent when the project declares no checks.
+ *   `source`: `checkout` (the project's main checkout, its working tree) or `default-branch` (the default
+ *   branch's commit, when the checkout has no `.oide/checks.json`).
+ * - `reviewer` is absent when no reviewer judged this pass (off, skipped, or the earlier pass was kept).
+ *   `version`: the version oIDE detected for that CLI (`--version`), when known.
+ */
+export const GateProducedBy = z.object({
+  oide: z.string().min(1).max(40),
+  checksList: z
+    .object({
+      hash: z.string().regex(/^[0-9a-f]{6,64}$/),
+      source: z.enum(['checkout', 'default-branch']),
+      accepted: z.boolean(),
+    })
+    .optional(),
+  reviewer: z.object({ cli: AgentProvider, version: z.string().max(40).optional() }).optional(),
+});
+export type GateProducedBy = z.infer<typeof GateProducedBy>;
+
+/** Characters of a checks-list hash shown to a person ("a1b2c3"). */
+export const CHECKS_HASH_SHOWN = 6;
+
+/** `2.1.3` out of `2.1.3 (Claude Code)` or `codex-cli 0.46.0`; undefined when there is none. */
+export function shortCliVersion(v: string | undefined | null): string | undefined {
+  return /\d{1,4}\.\d{1,4}(?:\.\d{1,6})?(?:-[0-9A-Za-z.]{1,20})?/.exec(v ?? '')?.[0];
+}
+
+/**
+ * The one line under a verdict (Review) and at the end of the card's gate comment:
+ * "oIDE 0.42.1 · checks list a1b2c3 (accepted) · reviewer Codex 1.3". A list read from the default
+ * branch says so ("accepted, from the default branch"); no list: "no checks list"; no reviewer: "no reviewer".
+ */
+export function gateProducedByLine(p: GateProducedBy): string {
+  const parts = [`oIDE ${p.oide}`];
+  const l = p.checksList;
+  if (l) {
+    const state = l.accepted ? 'accepted' : 'not accepted';
+    parts.push(`checks list ${l.hash.slice(0, CHECKS_HASH_SHOWN)} (${l.source === 'default-branch' ? `${state}, from the default branch` : state})`);
+  } else parts.push('no checks list');
+  if (p.reviewer) parts.push(`reviewer ${AGENT_PROVIDER_LABELS[p.reviewer.cli]}${p.reviewer.version ? ` ${p.reviewer.version}` : ''}`);
+  else parts.push('no reviewer');
+  return parts.join(' · ');
+}
+
 export const AgentVerification = z.object({
   state: z.enum(['checking', 'reviewing', 'fixing', 'verified', 'failed', 'needs-person', 'checks-missing']),
   /** Send-backs in a row so far (0 on the first pass). */
@@ -858,6 +907,8 @@ export const AgentVerification = z.object({
       files: z.array(z.string().max(300)).max(20),
     })
     .optional(),
+  /** What produced this verdict: oIDE version, checks list, reviewer CLI (`GateProducedBy`). Set once the gate read its checks list. */
+  producedBy: GateProducedBy.optional(),
   startedAt: z.number(),
   finishedAt: z.number().optional(),
 });

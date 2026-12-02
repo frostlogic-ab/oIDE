@@ -35,6 +35,8 @@ export interface UsageStatsInput {
   projects: Array<{ id: string; name: string }>;
   /** Whole flow trails of the agents with a flow event in the range (`FlowRepo.trailsSince`). */
   flow?: readonly FlowEvent[];
+  /** Flow counts only the gates this oIDE version ran (`usage.stats { oideVersion }`). */
+  oideVersion?: string;
 }
 
 /** The first local day of `range` ending today, and the epoch ms it starts at. */
@@ -135,7 +137,7 @@ export function buildUsageStats(input: UsageStatsInput): UsageStats {
     if (t > 0 && (!busiestDay || t > busiestDay.tokens)) busiestDay = { date: d.date, tokens: t };
   }
 
-  const flow = input.flow ? buildUsageFlow({ events: input.flow, sinceDay, today, offsetMs, now, projects: input.projects }) : undefined;
+  const flow = input.flow ? buildUsageFlow({ events: input.flow, sinceDay, today, offsetMs, now, projects: input.projects, ...(input.oideVersion ? { oideVersion: input.oideVersion } : {}) }) : undefined;
 
   durations.sort((a, b) => a - b);
   const medianMs = durations.length ? durations[Math.floor((durations.length - 1) / 2)]! : undefined;
@@ -159,7 +161,7 @@ export function buildUsageStats(input: UsageStatsInput): UsageStats {
 }
 
 /** `usage.stats`: read the store and build the stats for `range`. */
-export function usageStats(store: Store, range: UsageRange, now = Date.now()): UsageStats {
+export function usageStats(store: Store, range: UsageRange, now = Date.now(), opts: { oideVersion?: string } = {}): UsageStats {
   const offsetMs = localOffsetMs(now);
   const { sinceDay, sinceTs } = rangeStart(range, now, offsetMs);
   return buildUsageStats({
@@ -171,6 +173,7 @@ export function usageStats(store: Store, range: UsageRange, now = Date.now()): U
     subagents: store.subagents.countSince(sinceTs),
     projects: store.projects.list().map((p) => ({ id: p.id, name: p.name })),
     flow: store.flow.trailsSince(sinceTs),
+    ...(opts.oideVersion ? { oideVersion: opts.oideVersion } : {}),
   });
 }
 

@@ -4,7 +4,7 @@ import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { AGY_DEFAULT_MODEL, CODEX_DEFAULT_MODEL, type AgentDriver, type detectAntigravity, type detectCodex } from '@oide/agent-core';
 import { Git, WorktreeManager, commit as gitCommit, isInside, onlyBaseMergedIn, resolveTool, samePath, setRepoTrustResolver, status as gitStatus, worktreeFingerprint, type GhCli } from '@oide/git';
 import { OideMcpServer, type ArtifactsBackend as McpArtifactsBackend } from '@oide/mcp-server';
-import { BOARD_OIDE_AUTHOR, BOARD_OIDE_AUTHOR_NAME, BoardPlanError, boardOpsArea, checkPlanningOps, type BoardPlanRefusal, countBucket, DEFAULT_ACCOUNT, reachCommands, parseBoard, PERMISSION_MODE_LABELS, providerOf, resolveModel, serializeBoard, type AgentArtifactFileInput, type ArtifactMeta, type BoardOp, type AgentProvider, type ModelStrategy, type PermissionMode } from '@oide/protocol';
+import { appVersionValue, FLOW_CHECKS_HASH_LENGTH, shortCliVersion, BOARD_OIDE_AUTHOR, BOARD_OIDE_AUTHOR_NAME, BoardPlanError, boardOpsArea, checkPlanningOps, type BoardPlanRefusal, countBucket, DEFAULT_ACCOUNT, reachCommands, parseBoard, PERMISSION_MODE_LABELS, providerOf, resolveModel, serializeBoard, type AgentArtifactFileInput, type ArtifactMeta, type BoardOp, type AgentProvider, type ModelStrategy, type PermissionMode } from '@oide/protocol';
 import { ArtifactStore, SqliteSecretStore, openStore, readOideFile, type Store } from '@oide/store';
 import type { MainContext } from '../context.js';
 import { CleanupQueue, CleanupScheduler, folderName } from '../reliability/cleanup-queue.js';
@@ -1079,9 +1079,11 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
         // The list from main (the main checkout, else the default branch's commit), never the agent's copy.
         const list = await checks.forProject(a.projectId);
         if (!list.declared) return { run: false, reason: 'This project declares no checks (.oide/checks.json).' };
-        if (!list.checks.length) return { run: false, reason: `its checks.json could not be read: ${list.errors[0] ?? 'unknown error'}`.slice(0, 300), missing: 'not-run' };
-        if (!list.accepted) return { run: false, reason: "the project's checks changed and nobody accepted them on this machine yet", missing: 'not-accepted' };
-        return { run: true };
+        // What the verdict records it used: the list's hash, where it was read from, and whether it was accepted here.
+        const used = { hash: list.hash, source: list.fromRef ? ('default-branch' as const) : ('checkout' as const), accepted: list.accepted };
+        if (!list.checks.length) return { run: false, reason: `its checks.json could not be read: ${list.errors[0] ?? 'unknown error'}`.slice(0, 300), missing: 'not-run', list: used };
+        if (!list.accepted) return { run: false, reason: "the project's checks changed and nobody accepted them on this machine yet", missing: 'not-accepted', list: used };
+        return { run: true, list: used };
       },
       run: (id, trigger, opts) => checks.run(id, trigger, opts),
       idle: (id) => checks.idle(id),
@@ -1095,6 +1097,11 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       start: (id, trigger) => reviewer.start(id, trigger),
       cancel: (id) => reviewer.cancel(id),
       onEnded: (fn) => reviewer.onEnded(fn),
+    },
+    // Every verdict records the oIDE version that ran the gate and the reviewer CLI's detected version.
+    producedBy: {
+      oideVersion: appVersionValue(ctx.appVersion),
+      cliVersion: (provider) => shortCliVersion((provider === 'antigravity' ? agy : provider === 'codex' ? codex : cli).current().version),
     },
     sendFeedback: (id, note) => sendReviewFeedback({ send: (agentId, m) => agents.send(agentId, m), review: store.review, verdict: (agentId) => agents.supervisor.get(agentId)?.reviewVerdict, setVerdict: (agentId, v) => agents.supervisor.setReviewVerdict(agentId, v) }, id, note, { onlyReviewer: true }),
     // The worktree's content (tracked edits and untracked files; a commit of the same content keeps it).
@@ -1144,7 +1151,13 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     // Flow (Usage › Flow): local only, never in the telemetry event above. A re-verify of changed work is
     // not a submission: it does not count towards first-pass yield.
     onEnded: (id, end) => {
-      if (end.trigger !== 'changed') agents.noteFlow(id, end.outcome === 'failed' ? 'gate_failed' : end.outcome === 'needs_person' ? 'gate_needs_person' : 'gate_verified', { value: end.rounds });
+      // With what produced it, so Usage › Flow can split yield by oIDE version and by checks list.
+      if (end.trigger !== 'changed') {
+        agents.noteFlow(id, end.outcome === 'failed' ? 'gate_failed' : end.outcome === 'needs_person' ? 'gate_needs_person' : 'gate_verified', {
+          value: end.rounds,
+          ...(end.producedBy ? { oideVersion: end.producedBy.oide, ...(end.producedBy.checksList ? { checksList: end.producedBy.checksList.hash.slice(0, FLOW_CHECKS_HASH_LENGTH) } : {}) } : {}),
+        });
+      }
     },
     log: ctx.log,
   });

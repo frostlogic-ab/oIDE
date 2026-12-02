@@ -295,6 +295,26 @@ describe('SummaryPanel verification (ADR 0036)', () => {
     expect(b.queryByText('Changed since verified')).toBeNull();
   });
 
+  it('shows what produced the verdict in one line under it, with the details on hover', async () => {
+    await setupMockApp();
+    const producedBy = { oide: '0.42.1', checksList: { hash: 'a1b2c3'.padEnd(64, '9'), source: 'checkout' as const, accepted: true }, reviewer: { cli: 'codex' as const, version: '1.3' } };
+    render(panel({ ...useAgents.getState().byId['a-webhook']!, verification: gate('verified', { fingerprint: 'fp', finishedAt: Date.now(), producedBy }) }));
+    const line = within(block()).getByTestId('verification-produced-by');
+    expect(line.textContent).toBe('oIDE 0.42.1 · checks list a1b2c3 (accepted) · reviewer Codex 1.3');
+    expect(line.getAttribute('title')).toContain(`Checks list: ${'a1b2c3'.padEnd(64, '9')}`);
+    expect(line.getAttribute('title')).toContain("Read from: the project's main checkout");
+  });
+
+  it('no produced-by line while the gate works, or for a verdict from before oIDE recorded it', async () => {
+    await setupMockApp();
+    const producedBy = { oide: '0.42.1' };
+    render(panel({ ...useAgents.getState().byId['a-webhook']!, verification: gate('reviewing', { producedBy }) }));
+    expect(within(block()).queryByTestId('verification-produced-by')).toBeNull();
+    cleanup();
+    render(panel({ ...useAgents.getState().byId['a-webhook']!, verification: gate('verified', { fingerprint: 'fp', finishedAt: Date.now() }) }));
+    expect(within(block()).queryByTestId('verification-produced-by')).toBeNull();
+  });
+
   it('says "Changed since verified" when the worktree moved on', async () => {
     const { invoke, real } = await setupMockApp();
     invoke.mockImplementation(async (command, input) => (command === 'verification.changed' ? { changed: true } : real(command, input)) as never);

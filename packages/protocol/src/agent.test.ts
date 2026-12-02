@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { AGENT_TITLE_MAX, AgentSummary, answeredQuestionInput, askedQuestions, cleanAgentTitle, repairAgentSummary } from './agent.js';
+import { AGENT_TITLE_MAX, AgentSummary, answeredQuestionInput, askedQuestions, cleanAgentTitle, GateProducedBy, gateProducedByLine, repairAgentSummary, shortCliVersion } from './agent.js';
 import { Commands, Events } from './ipc.js';
 
 const base = { id: 'a1', projectId: 'p1', title: 'T', status: 'running', mode: 'auto', model: 'opus', createdAt: 1, updatedAt: 2 };
@@ -92,5 +92,24 @@ describe('AskUserQuestion', () => {
     expect(answeredQuestionInput(input, { answers: {} })).toBeUndefined();
     expect(answeredQuestionInput(input, undefined)).toBeUndefined();
     expect(answeredQuestionInput({ command: 'ls' }, { answers: { 'Which one?': 'A' } })).toBeUndefined();
+  });
+});
+
+describe('gateProducedByLine and shortCliVersion', () => {
+  const hash = 'a1b2c3'.padEnd(64, '0');
+  it('names the oIDE version, the checks list with its acceptance and source, and the reviewer', () => {
+    expect(gateProducedByLine({ oide: '0.42.1', checksList: { hash, source: 'checkout', accepted: true }, reviewer: { cli: 'codex', version: '1.3' } })).toBe('oIDE 0.42.1 · checks list a1b2c3 (accepted) · reviewer Codex 1.3');
+    expect(gateProducedByLine({ oide: '0.42.1', checksList: { hash, source: 'default-branch', accepted: false }, reviewer: { cli: 'claude' } })).toBe('oIDE 0.42.1 · checks list a1b2c3 (not accepted, from the default branch) · reviewer Claude Code');
+    expect(gateProducedByLine({ oide: 'unknown' })).toBe('oIDE unknown · no checks list · no reviewer');
+  });
+  it('keeps only a version out of what a CLI prints', () => {
+    expect(shortCliVersion('2.1.3 (Claude Code)')).toBe('2.1.3');
+    expect(shortCliVersion('codex-cli 0.46.0')).toBe('0.46.0');
+    expect(shortCliVersion('1.3')).toBe('1.3');
+    expect(shortCliVersion('no version here')).toBeUndefined();
+    expect(shortCliVersion(undefined)).toBeUndefined();
+  });
+  it('the schema refuses a hash that is not one', () => {
+    expect(GateProducedBy.safeParse({ oide: '0.42.1', checksList: { hash: '../etc', source: 'checkout', accepted: true } }).success).toBe(false);
   });
 });

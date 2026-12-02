@@ -1233,7 +1233,7 @@ export class AgentsService {
    * titles, goals or paths). Only branch work counts: reviewers and artifact agents are left out.
    * Local only: no telemetry event carries any of it. Never throws.
    */
-  noteFlow(agentId: string, kind: FlowEventKind, extra: { at?: number; value?: number; boardId?: string; cardId?: string } = {}, opts: { once?: boolean } = {}): void {
+  noteFlow(agentId: string, kind: FlowEventKind, extra: { at?: number; value?: number; boardId?: string; cardId?: string; oideVersion?: string; checksList?: string } = {}, opts: { once?: boolean } = {}): void {
     try {
       const spec = this.supervisor.spec(agentId) ?? this.o.store.agents.get(agentId)?.spec;
       if (!spec || spec.reviewOf !== undefined || spec.artifactId !== undefined || spec.workIn === 'artifact-folder' || spec.workIn === 'project-folder') return;
@@ -1248,6 +1248,8 @@ export class AgentsService {
           ...(value !== undefined ? { value } : {}),
           ...(extra.boardId ? { boardId: extra.boardId } : {}),
           ...(extra.cardId ? { cardId: extra.cardId } : {}),
+          ...(extra.oideVersion ? { oideVersion: extra.oideVersion } : {}),
+          ...(extra.checksList ? { checksList: extra.checksList } : {}),
         },
         opts,
       );

@@ -5,8 +5,10 @@ import {
   type AgentSpec,
   type AgentStatus,
   type AgentSummary,
+  type AgentProvider,
   type AgentVerification,
   type CheckFailureMessage,
+  type GateProducedBy,
   type ChecksRun,
   type ReviewVerdict,
   type Settings,
@@ -117,6 +119,10 @@ interface Gate {
   retryTimer?: ReturnType<typeof setTimeout>;
   /** Started on changed work whose declared checks had not run (`checks-missing`). */
   afterMissing?: boolean;
+  /** What produces this pass's verdict (oIDE version, checks list, reviewer CLI); set once the list is read. */
+  producedBy?: GateProducedBy;
+  /** `keepReview`: the reviewer of the pass that is kept (its verdict stands, so it is still what judged). */
+  keptReviewer?: GateProducedBy['reviewer'];
 }
 
 export type PrPushDecision = 'push' | 'wait' | 'hand-over';
@@ -126,7 +132,12 @@ export interface ReviewEnded {
   trigger: ReviewTrigger;
   outcome: ReviewOutcome;
   verdict?: ReviewVerdict;
+  /** The CLI the reviewer ran on (a fallback review: the CLI that gave the verdict). */
+  provider?: AgentProvider;
 }
+
+/** The checks list a gate pass used (`GateProducedBy.checksList`). */
+export type GateChecksList = NonNullable<GateProducedBy['checksList']>;
 
 export interface VerificationOptions {
   settings: { get(): Settings };
@@ -144,7 +155,7 @@ export interface VerificationOptions {
      * Whether the project's checks would run: a non-empty, accepted list. `missing` when they would not
      * but the project declares checks (then the gate never ends Verified).
      */
-    planned(agentId: string): Promise<{ run: true } | { run: false; reason: string; missing?: ChecksMissing }>;
+    planned(agentId: string): Promise<({ run: true } | { run: false; reason: string; missing?: ChecksMissing }) & { list?: GateChecksList }>;
     /** `rerunFailed`: run a failed or timed-out check once more before the run ends (Settings › Agents). */
     run(agentId: string, trigger: 'submit', opts?: { rerunFailed?: boolean }): Promise<void>;
     idle(agentId: string): Promise<void>;
@@ -178,6 +189,11 @@ export interface VerificationOptions {
    * own diff against the merge base unchanged (`onlyBaseMergedIn`). False when it cannot tell.
    */
   mergedMainOnly?(agentId: string, from: string, now: string): Promise<boolean>;
+  /**
+   * What every verdict records it was produced by: the running oIDE version, and the version oIDE detected for a
+   * reviewer CLI (`--version`). Without it the gate records `unknown` as the oIDE version.
+   */
+  producedBy?: { oideVersion: string; cliVersion?(provider: AgentProvider): string | undefined };
   /** Quiet time before changed Verified work is checked again (default REVERIFY_DELAY_MS). */
   reverifyDelayMs?: number;
   /**
@@ -195,7 +211,7 @@ export interface VerificationOptions {
    * a flow moment (Usage › Flow, first-pass yield and fix rounds). Not called when it was cancelled.
    * Declared checks that did not run count as `failed` (not Verified on its own).
    */
-  onEnded?(agentId: string, end: { outcome: 'verified' | 'failed' | 'needs_person'; rounds: number; trigger: GateTrigger }): void;
+  onEnded?(agentId: string, end: { outcome: 'verified' | 'failed' | 'needs_person'; rounds: number; trigger: GateTrigger; producedBy?: GateProducedBy }): void;
   /**
    * The agent reached `verified` (only then): landing (ADR 0038) may open its pull request
    * (GitService.autoOpenPr), which checks the setting and everything else itself.
@@ -544,7 +560,7 @@ export class VerificationService {
     if (!SETTLED.has(cur.status) || cur.mergeConflict || cur.prFix) return;
     this.reverified.set(agentId, [...(this.reverified.get(agentId) ?? []), now].slice(-REVERIFIED_MAX));
     const afterMissing = v.state === 'checks-missing';
-    const g: Gate = { agentId, phase: 'turn-ended', round: 0, maxRounds: s.maxRounds, startedAt: this.now, token: 0, sawWorking: false, checks: 'pending', reviewer: 'off', auto: 'changed', ...(keepReview ? { keepReview } : {}), ...(afterMissing ? { afterMissing } : {}) };
+    const g: Gate = { agentId, phase: 'turn-ended', round: 0, maxRounds: s.maxRounds, startedAt: this.now, token: 0, sawWorking: false, checks: 'pending', reviewer: 'off', auto: 'changed', ...(keepReview ? { keepReview, ...(v.producedBy?.reviewer ? { keptReviewer: v.producedBy.reviewer } : {}) } : {}), ...(afterMissing ? { afterMissing } : {}) };
     this.gates.set(agentId, g);
     this.o.log?.debug(afterMissing ? 'work whose checks did not run changed: checking it again' : 'verified work changed: verifying it again', { agent: agentId, keepReview });
     this.maybeStart(cur);
@@ -629,6 +645,7 @@ export class VerificationService {
       reviewer: g.reviewer,
       ...(g.fixing && state === 'fixing' ? { fixing: g.fixing } : {}),
       ...(g.reason ? { reason: g.reason } : g.auto && (state === 'checking' || state === 'reviewing') ? { reason: g.afterMissing ? MISSING_AGAIN_NOTE : AUTO_NOTE[g.auto] } : {}),
+      ...(g.producedBy ? { producedBy: g.producedBy } : {}),
       startedAt: g.startedAt,
       ...extra,
     };
@@ -665,8 +682,12 @@ export class VerificationService {
     g.phase = 'checking';
     let skippedWhy: string | undefined;
     // A list oIDE cannot read may be a declared one: fail closed (checks-missing, never Verified).
-    const plan = await this.o.checks.planned(id).catch(() => ({ run: false as const, reason: 'oIDE could not read the project’s checks.', missing: 'not-run' as const }));
+    const plan: Awaited<ReturnType<VerificationOptions['checks']['planned']>> = await this.o.checks
+      .planned(id)
+      .catch(() => ({ run: false as const, reason: 'oIDE could not read the project’s checks.', missing: 'not-run' as const }));
     if (token !== g.token) return;
+    // What produces this pass's verdict: a new pass starts with no reviewer (one is added when it judges).
+    g.producedBy = { oide: this.o.producedBy?.oideVersion || 'unknown', ...(plan.list ? { checksList: plan.list } : {}) };
     if (!v.checks) {
       // Checks off in Settings: fine for a project that declares none, never Verified for one that does.
       if (plan.run || plan.missing) return this.finishMissing(g, token, 'off', 'Checks are off in Settings › Agents');
@@ -720,6 +741,7 @@ export class VerificationService {
     if (g.keepReview && g.checks === 'passed') {
       g.reviewer = 'pass';
       g.reason = REVIEW_KEPT_NOTE;
+      if (g.keptReviewer) g.producedBy = { ...g.producedBy!, reviewer: g.keptReviewer };
       return this.finishPass(g, token);
     }
     const why = this.o.reviewer.whyNot(id);
@@ -752,6 +774,10 @@ export class VerificationService {
     const g = this.gates.get(e.builderId);
     if (!g || g.phase !== 'reviewing') return;
     const token = g.token;
+    if (e.provider && g.producedBy) {
+      const version = this.o.producedBy?.cliVersion?.(e.provider);
+      g.producedBy = { ...g.producedBy, reviewer: { cli: e.provider, ...(version ? { version: version.slice(0, 40) } : {}) } };
+    }
     if (e.outcome === 'pass') {
       g.reviewer = 'pass';
       void this.finishPass(g, token);
@@ -1007,7 +1033,7 @@ export class VerificationService {
     const trigger: GateTrigger = g.auto ?? 'submit';
     if (outcome !== 'cancelled') {
       try {
-        this.o.onEnded?.(g.agentId, { outcome: outcome === 'checks_missing' ? 'failed' : outcome, rounds: g.round, trigger });
+        this.o.onEnded?.(g.agentId, { outcome: outcome === 'checks_missing' ? 'failed' : outcome, rounds: g.round, trigger, ...(g.producedBy ? { producedBy: g.producedBy } : {}) });
       } catch {}
     }
     try {
