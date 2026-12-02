@@ -232,3 +232,34 @@ time the fix went up main had moved and the PR conflicted again.
 Alternatives considered: push a conflict fix right after the submit, before its checks (a broken merge
 would reach the PR); let the reviewer jump the Max running queue (breaks hard rule 6); skip the reviewer
 for conflict fixes (the merge can change behaviour, and Verified must keep meaning the same thing).
+
+## Amendment (2026-12-02): after a merge with resolved conflicts, review the resolution
+
+"Re-verify on its own" keeps the reviewer's pass when main merged in cleanly, but any conflict, even one wiki
+table row where both sides were kept, sent the whole branch to a new reviewer. One card had 8 gate passes for
+one feature, 4 of them main merges, each a full review that read the same feature again and passed it again.
+
+- **When.** A gate review (not a person's Request a review) of work whose last verdict passed at commit `R`,
+  where HEAD is now a merge commit whose first parent has `R`'s tree and whose second parent is on the base
+  branch, nothing is uncommitted, and `git merge-tree --write-tree` of the two parents reports line-by-line
+  conflicts. HEAD's tree must differ from the tree merge-tree writes (conflict markers and all) only inside the
+  conflicted hunks: every other file, every mode and every line git merged on its own is as git merged it
+  (`resolvedBaseMerge`, `@oide/git`). It works on submit as well as on a re-verify, since agents merge main
+  right before they submit.
+- **What the reviewer gets.** A resolution review: the conflicted files, each hunk's branch side, common
+  ancestor (zdiff3), main's side and the merge commit's result, with the brief "Check that the resolution keeps
+  both sides' intent; the feature was reviewed before". It answers no acceptance criteria and is shown no
+  screenshots: the verdict carries over the criteria answers of the review the feature passed.
+- **Checks run in full** as for any gate pass.
+- **The verdict says so.** `ReviewVerdict.resolution { files, featureReviewedAt }`; the gate state, Review and
+  the tile tip read "Resolution reviewed (2 files); feature reviewed at 1a2b3c4". In a chain of merges the
+  commit stays the one the last full review saw.
+- **Anything else is a full review**: a change outside a conflicted hunk (in the conflicted file or any other),
+  a binary, submodule, modify/delete or rename conflict, a last verdict that failed, a git that cannot answer,
+  or a resolution longer than 60,000 characters (too long to quote).
+- **Telemetry.** `review_agent_run` gains `scope: full | resolution`.
+
+Alternatives considered: keep the earlier pass for any merge of main (a resolution can drop one side's change
+and nothing would look at it); compare only the list of changed files (an edit next to a conflict would pass
+unseen); ask the reviewer to read the whole branch with a hint to focus on the merge (it still reads the
+feature again).
