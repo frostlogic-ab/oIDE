@@ -1074,3 +1074,59 @@ describe('VerificationService: flaky checks', () => {
     expect(h.ver()).toMatchObject({ state: 'fixing', checks: 'failed' });
   });
 });
+
+describe('VerificationService: conflicts with main as a gated round (keep branches current, ADR 0038)', () => {
+  const VERIFIED: AgentVerification = { state: 'verified', round: 0, maxRounds: 3, checks: 'passed', reviewer: 'off', startedAt: 1, finishedAt: 2, fingerprint: 'fp-1' };
+
+  it('a Verified agent gets its conflicts as round 1; it resolves, submits, the checks pass: Verified again', async () => {
+    const h = harness({ agent: { verification: VERIFIED } });
+    const send = vi.fn(async () => {});
+    expect(await h.svc.conflictRound('a1', send)).toBe(true);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(h.ver()).toMatchObject({ state: 'fixing', fixing: 'conflicts', round: 1, maxRounds: 3 });
+    expect(h.svc.active('a1')).toBe(true);
+    expect(h.svc.prPush('a1')).toBe('wait');
+    h.work();
+    h.setFingerprint('fp-resolved');
+    await h.submit();
+    expect(h.ver()).toMatchObject({ state: 'verified', round: 1, checks: 'passed', fingerprint: 'fp-resolved' });
+    expect(h.onVerified).toHaveBeenCalledWith('a1');
+  });
+
+  it('counts within maxRounds: with one round, a check failure after resolving hands over', async () => {
+    const h = harness({ agent: { verification: VERIFIED }, verification: { maxRounds: 1 }, checks: FAILED });
+    expect(await h.svc.conflictRound('a1', async () => {})).toBe(true);
+    h.work();
+    await h.submit();
+    expect(h.sent).toEqual([]);
+    expect(h.ver()).toMatchObject({ state: 'failed', round: 1, reason: 'The checks still fail after 1 round of fixes.' });
+  });
+
+  it('ending the turn without resolving and submitting hands the work over', async () => {
+    const h = harness({ agent: { verification: VERIFIED } });
+    await h.svc.conflictRound('a1', async () => {});
+    h.work();
+    h.setStatus('ready-for-review');
+    await flush();
+    expect(h.ver()).toMatchObject({ state: 'failed', reason: 'Fix login ended its turn without submitting again.' });
+  });
+
+  it('not a round (offered to a person instead): gate off, untrusted, working, account limited, or already active', async () => {
+    const send = vi.fn(async () => {});
+    expect(await harness({ verification: { checks: false, reviewer: false } }).svc.conflictRound('a1', send)).toBe(false);
+    expect(await harness({ trusted: false }).svc.conflictRound('a1', send)).toBe(false);
+    expect(await harness({ agent: { status: 'running' } }).svc.conflictRound('a1', send)).toBe(false);
+    expect(await harness({ accountLimited: true }).svc.conflictRound('a1', send)).toBe(false);
+    const busy = harness({ checks: FAILED });
+    await busy.submit();
+    expect(await busy.svc.conflictRound('a1', send)).toBe(false);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('a send that fails leaves the Verified state as it was', async () => {
+    const h = harness({ agent: { verification: VERIFIED } });
+    expect(await h.svc.conflictRound('a1', async () => Promise.reject(new Error('gone')))).toBe(false);
+    expect(h.ver()).toEqual(VERIFIED);
+    expect(h.svc.active('a1')).toBe(false);
+  });
+});

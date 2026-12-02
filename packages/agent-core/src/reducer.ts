@@ -459,6 +459,8 @@ export class AgentReducer {
         if (s.status !== 'needs-permission') s.status = 'ready-for-review';
         // Merge conflicts oIDE sent are resolved once the agent submits again (the user merges by hand).
         if (lead) delete s.mergeConflict;
+        // So is "Conflicts with main": the next keep-current round looks again.
+        if (lead) delete s.baseConflict;
         pushActivity('Submitted for review');
         break;
       case 'rate-limit':

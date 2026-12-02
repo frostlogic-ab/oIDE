@@ -1240,6 +1240,18 @@ export class Supervisor {
     this.publishSummary(rec);
   }
 
+  /** "Conflicts with main" (keep branches current, ADR 0038): main sets and clears it; the reducer clears it on submit_for_review. */
+  setBaseConflict(agentId: string, info: AgentSummary['baseConflict']): void {
+    const rec = this.agents.get(agentId);
+    if (!rec) return;
+    const cur = rec.reducer.summary.baseConflict;
+    if (!info && !cur) return;
+    if (info && cur && cur.targetSha === info.targetSha && cur.target === info.target && JSON.stringify(cur.files) === JSON.stringify(info.files)) return;
+    if (info) rec.reducer.summary.baseConflict = info;
+    else delete rec.reducer.summary.baseConflict;
+    this.publishSummary(rec);
+  }
+
   /** Paths that always need a person (ADR 0035): main sets it for each submit_for_review. */
   setNeedsPerson(agentId: string, info: AgentSummary['needsPerson']): void {
     const rec = this.agents.get(agentId);
