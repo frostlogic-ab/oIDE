@@ -95,7 +95,7 @@ wiki at [docs/wiki/index.md](docs/wiki/index.md); decisions in [docs/adr/](docs/
 
 ## Status
 
-Pre-1.0. See [docs/wiki/pages/milestones.md](docs/wiki/pages/milestones.md).
+Stable from 1.0.0: breaking changes bump the major version. See [docs/wiki/pages/milestones.md](docs/wiki/pages/milestones.md).
 
 ## License
 

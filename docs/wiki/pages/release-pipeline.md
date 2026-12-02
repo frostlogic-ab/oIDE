@@ -81,7 +81,7 @@ once it is published and, for stable, marked latest.
 
 ## Versions
 
-| Commit on main | Before 1.0 (now) | From 1.0 |
+| Commit on main | Before 1.0 | From 1.0 (now) |
 | --- | --- | --- |
 | `fix: …`, `perf: …`, `security: …`, `deps: …` | patch (0.2.0 → 0.2.1) | patch |
 | `feat: …` | minor (0.2.0 → 0.3.0) | minor |
@@ -89,7 +89,8 @@ once it is published and, for stable, marked latest.
 | `docs`, `chore`, `ci`, `test`, `refactor`, `build`, `style` | no release (hidden in the changelog) | no release |
 
 - Force a version with a `Release-As: 1.0.0` line in the body of a commit on `main` (for example in
-  the squash-merge message). Use it for 1.0 and for betas: `Release-As: 0.3.0-beta.1` gives a
+  the squash-merge message). 1.0.0 was forced this way (the "prepare the 1.0.0 release" PR,
+  2026-12-02); `bump-minor-pre-major` stays in the config but no longer applies. Use it for betas: `Release-As: 0.3.0-beta.1` gives a
   pre-release on the beta update channel ([packaging](packaging.md#auto-update-m7)).
   The next normal release after a beta needs `Release-As` too (e.g. `0.3.0`), otherwise the default
   strategy bumps past it.
