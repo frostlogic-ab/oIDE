@@ -265,6 +265,9 @@ export const TELEMETRY_SETTING_KEYS = [
   'agents.autopilot.startsPerDay',
   'agents.autopilot.reviewWip',
   'agents.autopilot.holdWhileMainFails',
+  'agents.autopilot.maxTokens',
+  'agents.autopilot.maxHours',
+  'agents.autopilot.budgetHandStarted',
   'agents.verification.reviewerCli',
   'agents.verification.reviewerOrder',
   'agents.verification.rerunFailedChecks',
@@ -541,13 +544,16 @@ export const TELEMETRY_EVENTS = {
   }),
   needs_person_flagged: def({
     from: 'main',
-    question: 'How often does submitted work touch paths that always need a person, and which kind of rule catches it (built-in, global, project, package.json scripts)? Never a path or a pattern.',
+    question: 'How often does submitted work touch paths that always need a person, and which kind of rule catches it (built-in, global, project, package.json scripts, package.json dependencies)? Never a path, a pattern or a name.',
     props: z.object({
       files: CountBucket,
       built_in: z.boolean(),
       global: z.boolean(),
       project: z.boolean(),
+      /** package.json: a script a check reaches, a lifecycle script, or any script when the reach is unknown. */
       scripts: z.boolean(),
+      /** package.json: a dependency or package-manager field. */
+      dependencies: z.boolean(),
       unreadable: z.boolean(),
     }),
   }),
@@ -631,6 +637,8 @@ export const TELEMETRY_EVENTS = {
       kind: z.enum(['conflicts', 'ci']),
       outcome: z.enum(['sent', 'pushed', 'push_failed', 'gave_up']),
       attempt: CountBucket,
+      /** On `pushed`: the fix was Verified first (false: a conflict fix pushed before its reviewer, or no gate). */
+      verified: z.boolean().optional(),
     }),
   }),
   branch_kept_current: def({
@@ -894,6 +902,12 @@ export const TELEMETRY_EVENTS = {
       outcome: z.enum(['started', 'held']),
       reason: z.enum(AUTOPILOT_HOLD_REASONS).optional(),
     }),
+  }),
+  autopilot_budget_hit: def({
+    from: 'main',
+    question:
+      'How often does an unattended card (Autopilot, a schedule, or by hand with the option on) go over its budget per card (autopilot.md › Budget per card), and is it the token cap or the working time that stops it? One event per hit; never the card, its tokens or its time.',
+    props: z.object({ kind: z.enum(['tokens', 'time']) }),
   }),
   autopilot_readiness_opened: def({
     from: 'renderer',

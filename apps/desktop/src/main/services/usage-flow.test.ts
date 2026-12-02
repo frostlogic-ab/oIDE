@@ -70,6 +70,24 @@ describe('flow numbers', () => {
     expect(buildBoardFlow(events, 'b2', now - 30 * DAY, now)).toEqual({ shipped: 0 });
   });
 
+  it('budget hits: a card that went over in the range counts once, however often; a hit before the range does not count', () => {
+    const since = now - 7 * DAY;
+    const events = [
+      // Two hits in the range (Continue in between): one card.
+      ...trail('a1', 'p1', now - 3 * DAY, [['started', 0], ['budget_hit', 2, 0], ['budget_hit', 5, 1]]),
+      // Its only hit is before the range.
+      ...trail('a2', 'p1', now - 10 * DAY, [['started', 0], ['budget_hit', 1, 0]]),
+      // No hit.
+      ...trail('a3', 'p2', now - 2 * DAY, [['started', 0], ['submitted', 1]]),
+    ];
+    const n = flowNumbers(trails(events), since, now);
+    expect(n.budgetHits).toBe(1);
+    // None in the range: absent, not 0.
+    expect(flowNumbers(trails(trail('a2', 'p1', now - 10 * DAY, [['started', 0], ['budget_hit', 1, 0]])), since, now).budgetHits).toBeUndefined();
+    // A scope with only a hit still has flow to show.
+    expect(flow(trail('a4', 'p1', now - DAY, [['budget_hit', 1, 1]]))?.budgetHits).toBe(1);
+  });
+
   it('first-pass yield and fix rounds follow the gate ends', () => {
     const base = now - DAY;
     const events = [

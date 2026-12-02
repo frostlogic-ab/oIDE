@@ -31,6 +31,8 @@ interface Trail {
   flaky: Array<{ at: number; count: number }>;
   /** Rounds on check failures not caused by the branch (`not_branch`): when. */
   notBranch: number[];
+  /** Times it went over its budget per card (each Continue gives it one more). */
+  budgetHits: number[];
   boards: Set<string>;
 }
 
@@ -45,7 +47,7 @@ export function trails(events: readonly FlowEvent[]): Trail[] {
   const out: Trail[] = [];
   for (const [agentId, list] of by) {
     list.sort((a, b) => a.at - b.at);
-    const t: Trail = { agentId, projectId: list[0]!.projectId, waits: [], gateEnds: [], flaky: [], notBranch: [], boards: new Set() };
+    const t: Trail = { agentId, projectId: list[0]!.projectId, waits: [], gateEnds: [], flaky: [], notBranch: [], budgetHits: [], boards: new Set() };
     let readyAt: number | undefined;
     for (const e of list) {
       switch (e.kind) {
@@ -85,6 +87,9 @@ export function trails(events: readonly FlowEvent[]): Trail[] {
         case 'archived':
           t.closedAt ??= e.at;
           readyAt = undefined;
+          break;
+        case 'budget_hit':
+          t.budgetHits.push(e.at);
           break;
         case 'checks_flaky':
           if ((e.value ?? 0) > 0) t.flaky.push({ at: e.at, count: e.value! });
@@ -135,7 +140,9 @@ export function flowNumbers(list: readonly Trail[], since: number, until: number
   let shipped = 0;
   let flaky = 0;
   let notBranch = 0;
+  let budgetHits = 0;
   for (const t of list) {
+    if (t.budgetHits.some(inRange)) budgetHits++;
     if (inRange(t.startedAt)) {
       if (t.mergedAt !== undefined) outcome.merged++;
       else if (t.discardedAt !== undefined) outcome.discarded++;
@@ -175,6 +182,7 @@ export function flowNumbers(list: readonly Trail[], since: number, until: number
     gated,
     firstPass,
     rounds,
+    ...(budgetHits ? { budgetHits } : {}),
     ...(tokenSpread ? { tokensPerMerge: { median: tokenSpread.median, n: tokenSpread.n } } : {}),
     ...(flaky ? { flaky } : {}),
     ...(notBranch ? { notBranch } : {}),
@@ -183,7 +191,7 @@ export function flowNumbers(list: readonly Trail[], since: number, until: number
 
 /** Whether a scope has anything to show (a project row with nothing is left out). */
 function hasFlow(n: FlowNumbers): boolean {
-  return n.shipped > 0 || n.gated > 0 || !!n.flaky || !!n.notBranch || n.outcome.merged + n.outcome.discarded + n.outcome.closed + n.outcome.open > 0 || !!n.waitingMs;
+  return n.shipped > 0 || n.gated > 0 || !!n.flaky || !!n.notBranch || !!n.budgetHits || n.outcome.merged + n.outcome.discarded + n.outcome.closed + n.outcome.open > 0 || !!n.waitingMs;
 }
 
 /** `YYYY-MM-DD` of a local day number. */

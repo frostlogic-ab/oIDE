@@ -104,6 +104,13 @@ oIDE gates its own agents. The repository declares four checks in `.oide/checks.
   the file changes on `main`.
 - `.oide/**` is a built-in [path that always needs a person](human-paths.md), so a change to these
   files (including the one that added them) ends `needs-person` instead of landing by itself.
+- **`package.json` and the checks.** The checks call root scripts (`pnpm test:check`, `pnpm typecheck`,
+  ...), so a branch could weaken them through `package.json`. The [package.json rule](human-paths.md#the-packagejson-rule)
+  ends `needs-person` when a change touches a script these commands reach (through other scripts,
+  `pnpm -r`, and turbo's `dependsOn`: Typecheck reaches every package's `build`), a lifecycle script,
+  a dependency or package-manager field, or a lockfile; Review names the rule ("changes the
+  test:check script used by the Test check"). A new script no check reaches (`test:stress`,
+  `adr:new`) goes through the gate as normal.
 - Under load the suite still has timing-sensitive integration tests that pass alone but time out with
   other agents running. Until they are fixed (board card "Flaky tests under load"), the gate may send
   work back for a flake.
@@ -718,10 +725,20 @@ technique does a similar job inside the builder's own session (not independent, 
 
 ### PR auto-fix interplay
 
-A builder with an open PR that submits a CI or conflict fix: `GitService` asks `prPush(agentId)` and
+A builder with an open PR that submits a CI or conflict fix: `GitService` asks `prPush(agentId, kind)` and
 pushes only once the gate is `verified`, or when the gate does not apply to the agent. A `failed` gate
 leaves the push to the user (warning toast). While the gate works, auto-fix does not send a new PR
-problem to the agent. See [screen-wall](screen-wall.md#verification-gate).
+problem to the agent (it asks `prPush(agentId)`, the strict answer). See [screen-wall](screen-wall.md#verification-gate).
+
+A **conflict fix** does not wait for the reviewer ([ADR 0036](../../adr/0036-verification-gate.md),
+amendment of 2026-12-02): once the gate's checks passed (or the project declares none) and the reviewer
+step is what is left, `prPush(agentId, 'conflicts')` answers `push`. A conflicting PR blocks its merge
+and its CI, and the reviewer waits for a free slot under Max running, often behind Autopilot's own
+agents, while main moves on. The reviewer still runs; Verified, auto-merge and landing still wait for it.
+CI fixes still wait for Verified. Any fix pushed before Verified is first asked `landing.needsPerson`
+([human-paths](human-paths.md)): touching paths that always need a person (or a check that cannot answer)
+hands it over with a warning ("…changes paths that always need a person, so oIDE did not push it to
+PR #N. Over to you.").
 
 ### Notifications
 

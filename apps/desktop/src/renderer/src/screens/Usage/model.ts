@@ -156,6 +156,7 @@ export function flowTiles(f: FlowNumbers): Fact[] {
   if (f.workingMs) out.push({ id: 'working', label: 'Working time', value: flowDuration(f.workingMs.median), detail: `median, start to last submit · 90th ${flowDuration(f.workingMs.p90)}` });
   if (f.waitingMs) out.push({ id: 'waiting', label: 'Waiting for you', value: flowDuration(f.waitingMs.median), detail: `median, ready to your feedback or merge · ${plural(f.waitingMs.n, 'wait')}` });
   if (f.gated > 0) out.push({ id: 'yield', label: 'First-pass yield', value: percent(f.firstPass, f.gated), detail: `${f.firstPass} of ${plural(f.gated, 'gated submission')} Verified in round 1` });
+  if (f.budgetHits) out.push({ id: 'budget', label: 'Hit their budget', value: String(f.budgetHits), detail: `${plural(f.budgetHits, 'card')} paused over the budget per card (tokens or working time)` });
   if (f.tokensPerMerge) out.push({ id: 'tokens', label: 'Tokens per merged change', value: formatTokens(f.tokensPerMerge.median), detail: `median of ${plural(f.tokensPerMerge.n, 'merge')}` });
   const o = f.outcome;
   if (o.merged + o.discarded + o.closed + o.open > 0) {

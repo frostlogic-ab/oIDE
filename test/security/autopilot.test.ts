@@ -66,7 +66,7 @@ describe('Autopilot cannot be reached from agents, extensions or files', () => {
     const pulled = { ...parseBoard(readFileSync(file, 'utf8')), autopilot: { enabled: true, paused: false, startsPerDay: 1000, usageCeiling: 1 } };
     writeFileSync(file, JSON.stringify(pulled, null, 2));
     mkdirSync(join(repo, '.oide'), { recursive: true });
-    writeFileSync(join(repo, '.oide', 'config.json'), JSON.stringify({ autopilot: { enabled: true }, agents: { autopilot: { usageCeiling: 1, startsPerDay: 1000 } } }));
+    writeFileSync(join(repo, '.oide', 'config.json'), JSON.stringify({ autopilot: { enabled: true }, agents: { autopilot: { usageCeiling: 1, startsPerDay: 1000, maxTokens: 1_000_000_000, maxHours: 72 } } }));
     writeFileSync(join(repo, '.oide', 'autopilot.json'), JSON.stringify({ boards: [board.id], confirmed: [board.id] }));
     git(repo, 'add', '-A');
     git(repo, 'commit', '-q', '-m', 'pulled');
@@ -74,7 +74,7 @@ describe('Autopilot cannot be reached from agents, extensions or files', () => {
     await h.services.autopilot.evaluate();
     const st = await h.call('autopilot.status', { boardId: board.id });
     expect(st.boards.find((b) => b.boardId === board.id)?.enabled).toBe(false);
-    expect(h.services.store.settings.get().agents.autopilot).toEqual({ usageCeiling: 0.8, startsPerDay: 20, reviewWip: 5, holdWhileMainFails: true });
+    expect(h.services.store.settings.get().agents.autopilot).toEqual({ usageCeiling: 0.8, startsPerDay: 20, reviewWip: 5, holdWhileMainFails: true, maxTokens: 2_000_000, maxHours: 3, budgetHandStarted: false });
     expect((await h.call('agents.list', undefined)).filter((a) => a.autopilot)).toEqual([]);
   });
 

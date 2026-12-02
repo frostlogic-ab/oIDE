@@ -4,7 +4,7 @@ import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { AGY_DEFAULT_MODEL, CODEX_DEFAULT_MODEL, type AgentDriver, type detectAntigravity, type detectCodex } from '@oide/agent-core';
 import { Git, WorktreeManager, commit as gitCommit, isInside, onlyBaseMergedIn, resolveTool, samePath, setRepoTrustResolver, status as gitStatus, worktreeFingerprint, type GhCli } from '@oide/git';
 import { OideMcpServer, type ArtifactsBackend as McpArtifactsBackend } from '@oide/mcp-server';
-import { BOARD_OIDE_AUTHOR, BOARD_OIDE_AUTHOR_NAME, BoardPlanError, boardOpsArea, checkPlanningOps, type BoardPlanRefusal, countBucket, DEFAULT_ACCOUNT, parseBoard, PERMISSION_MODE_LABELS, providerOf, resolveModel, serializeBoard, type AgentArtifactFileInput, type ArtifactMeta, type BoardOp, type AgentProvider, type ModelStrategy, type PermissionMode } from '@oide/protocol';
+import { BOARD_OIDE_AUTHOR, BOARD_OIDE_AUTHOR_NAME, BoardPlanError, boardOpsArea, checkPlanningOps, type BoardPlanRefusal, countBucket, DEFAULT_ACCOUNT, reachCommands, parseBoard, PERMISSION_MODE_LABELS, providerOf, resolveModel, serializeBoard, type AgentArtifactFileInput, type ArtifactMeta, type BoardOp, type AgentProvider, type ModelStrategy, type PermissionMode } from '@oide/protocol';
 import { ArtifactStore, SqliteSecretStore, openStore, readOideFile, type Store } from '@oide/store';
 import type { MainContext } from '../context.js';
 import { CleanupQueue, CleanupScheduler, folderName } from '../reliability/cleanup-queue.js';
@@ -42,6 +42,7 @@ import { ProjectsService } from './projects.js';
 import { ReviewerService, reviewerCliProblem } from './reviewer.js';
 import { sendReviewFeedback } from './review-feedback.js';
 import { RECHECKED_STATES, VerificationService } from './verification.js';
+import { CardBudgetService } from './card-budget.js';
 import type { TerminalService } from './terminals.js';
 import type { UpdaterService } from './updater.js';
 import { bundledChangelog, WhatsNewService } from './whats-new.js';
@@ -95,6 +96,8 @@ export interface Services {
   reviewer: ReviewerService;
   /** The verification gate: checks, review, send back, until Verified (ADR 0036). */
   verification: VerificationService;
+  /** Budget per card for unattended work: tokens and working time (ADR 0039). */
+  budget: CardBudgetService;
   /** Artifacts grid thumbnails: cached design snapshots, doc excerpts (artifact-thumbnails.ts). */
   thumbnails: ArtifactThumbnails;
   /** Screenshots of the agent's dev server as evidence on its review (`capture_page`, ADR 0041); desktop only. */
@@ -512,8 +515,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
         }
       },
       unarchive: (id) => agents.unarchive(id),
-      send: (id, msg) => agents.send(id, msg),
-      resume: (id) => agents.resume(id),
+      send: (id, msg, o) => agents.send(id, msg, o),
+      resume: (id, o) => agents.resume(id, o),
     },
     ...(platform.isOnline ? { isOnline: platform.isOnline } : {}),
     archiveMerged: async (id, o) => void (await agents.archiveAgent(id, { reason: 'merged', ...o })),
@@ -762,7 +765,9 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     trusted: (id) => projects.get(id)?.trusted === true,
     kv: { get: (key, schema) => store.ui.kv.get(key, schema), set: (key, value) => store.ui.kv.set(key, value), delete: (key) => store.ui.kv.delete(key), keys: () => store.ui.kv.keys() },
     setCardChange: (id, change) => agents.supervisor.setCardChange(id, change),
-    send: (id, text) => agents.send(id, { kind: 'text', text }),
+    // Only the person's Send the changes reaches this (agents.sendCardChanges): it may continue an agent
+    // over its budget per card, as a message from the window does.
+    send: (id, text) => agents.send(id, { kind: 'text', text }, { byPerson: true }),
     log: (m, d) => ctx.log.warn(m, d ?? ''),
   });
   agents.supervisor.on('archived', (s) => cardChanges.forget(s.id));
@@ -1164,12 +1169,38 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   });
   agents.verification = verification;
   late.verification = verification;
+  // Budget per card (ADR 0039): unattended work is paused after the turn that takes it over its tokens
+  // or working time, and handed over under Needs you; the gate stops as for a person's Pause.
+  const budget = new CardBudgetService({
+    agents: {
+      get: (id) => agents.supervisor.get(id),
+      spec: (id) => agents.supervisor.spec(id),
+      setBudget: (id, b) => agents.supervisor.setBudget(id, b),
+      pause: (id) => agents.supervisor.pause(id),
+    },
+    cardTokens: (id) => store.usage.cardTokens(id),
+    settings: () => settings.get().agents.autopilot,
+    stopGate: (id) => verification.noteUserAction(id),
+    // As if the work were submitted again: the gate starts its pass on the Ready for review summary.
+    restartGate: (id) => {
+      if (verification.noteSubmitted(id)) verification.noteTurnEnded(id);
+    },
+    onHit: (id, kind) => {
+      agents.noteFlow(id, 'budget_hit', { value: kind === 'tokens' ? 0 : 1 });
+      ctx.telemetry?.service.track('autopilot_budget_hit', { kind });
+      agents.notifyOverBudget(id);
+    },
+    log: ctx.log,
+  });
+  agents.budget = budget;
+  agents.supervisor.on('archived', (s) => budget.forget(s.id));
+  agents.supervisor.on('removed', (id) => budget.forget(id));
   // Re-verify on its own: a change in a Verified agent's worktree (or one whose declared checks did not
   // run) is looked at once it is quiet.
   git.onCheckoutChange((path) => {
     for (const a of agents.supervisor.list()) if (a.verification && RECHECKED_STATES.has(a.verification.state) && a.worktreePath && (samePath(a.worktreePath, path) || isInside(path, a.worktreePath))) verification.noteWorkChanged(a.id);
   });
-  git.prGate = (id) => verification.prPush(id);
+  git.prGate = (id, kind) => verification.prPush(id, kind);
   // Keep branches current (ADR 0038): with the gate on, conflicts with main are a gated round; a clean
   // merge is looked at by re-verify on its own (the checkout watcher sees it too).
   git.onBaseConflict = (id) => verification.conflictRound(id, () => git.askToResolve(id, 'keep-current'));
@@ -1293,6 +1324,15 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       const f = await readOideFile(path, 'config');
       if (f.errors.length) throw new Error(f.errors.join('; '));
       return f.value.humanPaths;
+    },
+    // The package.json rule follows the scripts the ACCEPTED checks and the setup line run (ADR 0035
+    // amendment 2026-12-02), both read from the main checkout.
+    checkCommands: async (projectId) => {
+      const list = await checks.forProject(projectId);
+      if (!list.trusted || !list.accepted || list.errors.length) return undefined;
+      const p = store.projects.get(projectId);
+      const eff = p ? await settings.forProject(p.path, { trusted: p.trusted }) : undefined;
+      return reachCommands(list.checks, eff?.setup);
     },
     set: (id, info) => agents.supervisor.setNeedsPerson(id, info),
     track: (name, props) => void ctx.telemetry?.service.track(name, props),
@@ -1437,6 +1477,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     mainCi,
     reviewer,
     verification,
+    budget,
     thumbnails,
     capture,
     artifactNetwork,

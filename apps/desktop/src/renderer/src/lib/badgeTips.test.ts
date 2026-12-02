@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { AUTOPILOT_HOLD_REASONS, AgentVerification } from '@oide/protocol';
-import { APPROVAL_TIPS, AUTOPILOT_HOLD_TIPS, GATE_TIPS, NEXT_CHIP_HELD_TIP, NEXT_CHIP_TIP, nextChipTip, approvalTip, blockedTip, gateTip, needsPersonTip, reviewerTip, startedByAutopilotTip, verdictTip, type ApprovalState } from './badgeTips';
+import { APPROVAL_TIPS, AUTOPILOT_HOLD_TIPS, GATE_TIPS, NEXT_CHIP_HELD_TIP, NEXT_CHIP_TIP, nextChipTip, approvalTip, blockedTip, gateTip, needsPersonTip, reviewerTip, startedByAutopilotTip, startedByScheduleTip, verdictTip, type ApprovalState } from './badgeTips';
 
 /** Every line is real text: no blanks, no "undefined" or "NaN" from a missing number. */
 function expectWords(lines: string[]) {
@@ -66,6 +66,11 @@ describe('badge tooltips: one source of wording', () => {
     expect(verdictTip({ result: 'fail', summary: 'Two tests are missing.', provider: 'claude' })).toEqual(['Reviewed by Claude Code.', 'Two tests are missing.', 'Open Review to read each finding.']);
     expect(verdictTip({ result: 'pass', summary: '   ', provider: 'claude' })).toHaveLength(2);
     expect(startedByAutopilotTip('Dark mode')[0]).toBe('Started by Autopilot for the card Dark mode, which you approved.');
+    // Budget per card (ADR 0039): the spend so far, on the Autopilot and schedule badges.
+    const budget = { tokens: 1_234_567, workingMs: 40 * 60_000, maxTokens: 2_000_000, maxMs: 3 * 3_600_000, budgets: 1 };
+    expect(startedByAutopilotTip('Dark mode', budget).at(-1)).toBe('Spent so far: 1.2M of 2M tokens · 40 min of 3 h.');
+    expect(startedByAutopilotTip('Dark mode')).toHaveLength(2);
+    expect(startedByScheduleTip(budget)).toEqual(['Started by one of your schedules (Settings › Agents › Schedules), with nobody watching.', 'Spent so far: 1.2M of 2M tokens · 40 min of 3 h.']);
     expect(blockedTip([{ title: 'Schema', column: 'Proposed' }, { title: 'API' }])[0]).toBe('Waiting for Schema (Proposed), API.');
   });
 });

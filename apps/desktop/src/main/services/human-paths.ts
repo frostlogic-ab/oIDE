@@ -1,19 +1,26 @@
-import { countBucket, humanPathRules, matchChangedPaths, needsPersonFrom, UNREADABLE_PATH, type AgentSummary, type HumanPathRule, type NeedsPerson, type Settings, type TelemetryEventName, type TelemetryEventProps } from '@oide/protocol';
-import { humanPathChanges, samePath } from '@oide/git';
+import { countBucket, humanPathRules, matchChangedPaths, needsPersonFrom, packageJsonFindings, UNREADABLE_PATH, type AgentSummary, type CheckCommand, type HumanPathMatch, type HumanPathRule, type NeedsPerson, type Settings, type TelemetryEventName, type TelemetryEventProps } from '@oide/protocol';
+import { humanPathChanges, samePath, type HumanPathChanges } from '@oide/git';
 
 /**
  * Paths that always need a person (ADR 0035). At each submit_for_review of an agent that works in a
  * worktree, main checks its diff against the built-ins, the global list (Settings) and the project's
  * list (`.oide/config.json` read from the project's MAIN checkout, never from the agent's worktree)
- * and sets `AgentSummary.needsPerson`. Anything that goes wrong sets it too: a failure must end
+ * and sets `AgentSummary.needsPerson`. A changed `package.json` needs a person only when it can run
+ * code or weaken the checks (`packageJsonFindings`: dependencies, lifecycle scripts, scripts the
+ * accepted `.oide/checks.json` reaches). Anything that goes wrong sets it too: a failure must end
  * "needs a person", never let the work pass as if nothing matched.
  */
 export interface HumanPathsDeps {
   project(id: string): { path: string; trusted: boolean } | undefined;
   globalPatterns(): Settings['permissions']['humanPaths'];
   projectPatterns(projectPath: string, trusted: boolean): Promise<readonly string[] | undefined>;
-  /** Changed paths and the package.json files whose scripts changed (`humanPathChanges` by default). */
-  changes?: (worktree: string, baseRef: string) => Promise<Awaited<ReturnType<typeof humanPathChanges>>>;
+  /**
+   * The commands of the project's accepted `.oide/checks.json` (main checkout), or undefined when
+   * there is no accepted list (untrusted, not accepted, unreadable): then every changed script counts.
+   */
+  checkCommands(projectId: string): Promise<readonly CheckCommand[] | undefined>;
+  /** Changed paths and the package.json texts (`humanPathChanges` by default). */
+  changes?: (worktree: string, baseRef: string) => Promise<HumanPathChanges>;
   set(agentId: string, info: NeedsPerson | undefined): void;
   track?: <K extends TelemetryEventName>(name: K, props: TelemetryEventProps<K>) => void;
   log?(message: string, detail?: unknown): void;
@@ -85,8 +92,9 @@ export class HumanPathsService {
       // Working in the project folder itself: no branch of its own to land, nothing to gate.
       if (!p || !s.worktreePath || !s.baseRef || samePath(p.path, s.worktreePath)) return undefined;
       const rules = await this.rules(s.projectId);
-      const { files, scripts } = await (this.d.changes ?? humanPathChanges)(s.worktreePath, s.baseRef);
-      result = needsPersonFrom(matchChangedPaths(files, rules, scripts), submittedAt);
+      const { files, packageJsons, context } = await (this.d.changes ?? humanPathChanges)(s.worktreePath, s.baseRef);
+      const pkg = packageJsons.length ? packageJsonFindings(packageJsons, await this.d.checkCommands(s.projectId), context) : [];
+      result = needsPersonFrom(matchChangedPaths(files, rules, pkg), submittedAt);
     } catch (err) {
       this.d.log?.('paths that need a person: check failed', err);
       result = { count: 1, sample: [{ path: '', pattern: UNREADABLE_PATH, source: 'unreadable' }], submittedAt };
@@ -95,14 +103,16 @@ export class HumanPathsService {
     if (this.checked.get(s.id) !== submittedAt) return result;
     this.d.set(s.id, result);
     if (result) {
-      const has = (src: string) => result.sample.some((m) => m.source === src);
+      const has = (test: (m: HumanPathMatch) => boolean) => result.sample.some(test);
+      const kind = (...kinds: string[]) => (m: HumanPathMatch) => m.source === 'package-json' && kinds.includes(m.why?.kind ?? '');
       this.d.track?.('needs_person_flagged', {
         files: countBucket(result.count),
-        built_in: has('built-in'),
-        global: has('global'),
-        project: has('project'),
-        scripts: has('scripts'),
-        unreadable: has('unreadable'),
+        built_in: has((m) => m.source === 'built-in'),
+        global: has((m) => m.source === 'global'),
+        project: has((m) => m.source === 'project'),
+        scripts: has(kind('check-script', 'unknown-checks', 'lifecycle')),
+        dependencies: has(kind('dependencies', 'package-manager')),
+        unreadable: has((m) => m.source === 'unreadable' || kind('unreadable')(m)),
       });
     }
     return result;
