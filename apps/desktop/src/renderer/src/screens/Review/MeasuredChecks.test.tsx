@@ -74,6 +74,36 @@ describe('Review › Checks oIDE ran', () => {
     expect(invoke).toHaveBeenCalledWith('checks.output', { agentId: 'a-webhook', checkId: 'tests' });
   });
 
+  it('marks a check that passed only on the rerun Flaky and shows both outputs', async () => {
+    const { invoke, real } = await setupMockApp();
+    invoke.mockImplementation(
+      async (command, input) =>
+        (command === 'checks.output' ? { text: 'all 120 passed', truncated: false, first: { text: 'Timeout of 5000ms exceeded', truncated: false } } : real(command, input)) as never,
+    );
+    panel(
+      agentWith({
+        checksRun: {
+          state: 'done',
+          trigger: 'submit',
+          startedAt: 1,
+          finishedAt: 2,
+          checks: [
+            { id: 'types', name: 'Typecheck', status: 'passed', exitCode: 0, durationMs: 8_400 },
+            { id: 'tests', name: 'Tests', status: 'flaky', exitCode: 0, durationMs: 23_400, firstTry: { status: 'failed', exitCode: 1, durationMs: 21_000 } },
+          ],
+        },
+      }),
+    );
+    const rows = within(await screen.findByRole('list', { name: 'Checks oIDE ran' })).getAllByRole('listitem');
+    expect(rows[1]!.textContent).toContain('Flaky');
+    expect(rows[1]!.textContent).toContain('Failed, then passed on a rerun · 23.4 s');
+    expect(within(rows[1]!).getByRole('img', { name: 'Flaky' })).toBeTruthy();
+    expect(rows[0]!.textContent).not.toContain('Flaky');
+    fireEvent.click(within(rows[1]!).getByRole('button', { name: 'View output of Tests' }));
+    expect((await screen.findByLabelText('Output of Tests, first try (failed)')).textContent).toBe('Timeout of 5000ms exceeded');
+    expect(screen.getByLabelText('Output of Tests, rerun (passed)').textContent).toBe('all 120 passed');
+  });
+
   it('notes when the worktree changed since the checks ran', async () => {
     const { invoke, real } = await setupMockApp();
     invoke.mockImplementation(async (command, input) => (command === 'checks.changed' ? { changed: true } : real(command, input)) as never);

@@ -203,7 +203,7 @@ function measuredChecks(builder: AgentSummary): string | undefined {
   const run = builder.checksRun;
   if (!run?.checks.length) return undefined;
   const head = run.state === 'done' ? [] : [`(the run is ${run.state}: results so far)`];
-  const lines = run.checks.map((c) => `- ${c.name}: ${c.status}${c.exitCode !== undefined && c.status === 'failed' ? ` (exit ${c.exitCode})` : ''}`);
+  const lines = run.checks.map((c) => `- ${c.name}: ${c.status}${c.exitCode !== undefined && c.status === 'failed' ? ` (exit ${c.exitCode})` : ''}${c.status === 'flaky' ? ' (failed, then passed when oIDE ran it again)' : ''}`);
   return [...head, ...lines].join('\n');
 }
 
