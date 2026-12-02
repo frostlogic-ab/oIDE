@@ -23,6 +23,7 @@ import { pushToPullRequest } from '../Wall/actions';
 import { MeasuredChecks } from './MeasuredChecks';
 import { CriteriaChecklist } from './CriteriaChecklist';
 import { VerificationSection } from './VerificationSection';
+import { KeptBothNote } from './KeptBothNote';
 import { EvidenceBlock } from './EvidenceBlock';
 import { AUTO_MERGE_BY_OIDE, OPENED_BY_OIDE } from '../../components/PrLink';
 
@@ -296,6 +297,8 @@ export function SummaryPanel({ agent, worktree, comments, prAvailable, prReason,
       )}
 
       <EvidenceBlock agent={agent} />
+
+      <KeptBothNote agent={agent} />
 
       <VerificationSection agent={agent} />
 
