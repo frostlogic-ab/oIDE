@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { CHECK_FAILURE_OUTPUT_MAX, type AgentSpec, type AgentStatus, type AgentSummary, type AgentVerification, type ChecksRun, type ChecksRunCheck, type ReviewVerdict, type Settings, type UserMessage } from '@oide/protocol';
-import { MAIN_RETRY_NOTE, REVIEW_KEPT_NOTE, REVERIFY_DELAY_MS, VerificationService, type ReviewEnded } from './verification.js';
+import { LIMIT_RETRY_NOTE, MAIN_RETRY_NOTE, REVIEW_KEPT_NOTE, REVERIFY_DELAY_MS, VerificationService, type ReviewEnded } from './verification.js';
 import type { ReviewOutcome } from './reviewer.js';
 
 /** Let queued microtasks and the gate's async steps run. */
@@ -1311,17 +1311,81 @@ describe('VerificationService: gate failed work comes back when main moves', () 
     expect(h.ver()).toMatchObject({ state: 'fixing', round: 1 });
   });
 
-  it('hard rule 6: the merge and check run go ahead under a plan limit, a send-back does not', async () => {
+  it('hard rule 6: under a plan limit it waits, without using up the head; once the limit resets it goes ahead', async () => {
     const h = harness({ checks: FAILED });
     await failedNoChange(h);
     h.setLimited(true);
-    h.setChecks([{ id: 'build', name: 'pnpm build', status: 'failed', exitCode: 2 }]);
+    expect(h.svc.wantsMainRetry('a1', 'sha-1')).toBe(false);
+    expect(h.svc.retryOnMainMoved('a1', 'sha-1')).toBe(false);
+    expect(h.checks.run).toHaveBeenCalledTimes(4);
+    h.setLimited(false);
+    expect(h.svc.wantsMainRetry('a1', 'sha-1')).toBe(true);
+  });
+
+  it('a limit that starts during the retry: no reviewer turn, and the failure keeps coming back (the same head, once the limit resets)', async () => {
+    const h = harness({ checks: FAILED, verification: { reviewer: true } });
+    await failedNoChange(h);
+    h.setChecks(PASSED);
+    expect(h.svc.retryOnMainMoved('a1', 'sha-1')).toBe(true);
+    h.setLimited(true);
+    await flush();
+    expect(h.reviewer.start).not.toHaveBeenCalled();
+    expect(h.ver()).toMatchObject({ state: 'failed', checks: 'passed', mainRetry: { cause: 'no-change', checks: ['lint', 'test'], again: true } });
+    expect(h.ver()!.mainRetry!.mainSha).toBeUndefined();
+    expect(h.ver()!.reason).toBe(`Its account hit its plan limit, so oIDE did not start the reviewer. Request a review yourself once the limit resets. ${LIMIT_RETRY_NOTE}`);
+    expect(h.svc.wantsMainRetry('a1', 'sha-1')).toBe(false);
+    h.setLimited(false);
+    expect(h.svc.wantsMainRetry('a1', 'sha-1')).toBe(true);
     expect(h.svc.retryOnMainMoved('a1', 'sha-1')).toBe(true);
     await flush();
-    expect(h.checks.run).toHaveBeenCalledTimes(5);
+    expect(h.reviewer.start).toHaveBeenCalledTimes(1);
+    h.endReview('pass', verdict('pass'));
+    await flush();
+    expect(h.ver()).toMatchObject({ state: 'verified', checks: 'passed', reviewer: 'pass' });
+  });
+
+  it('a limit that refuses the send-back of a new failure keeps the failure coming back too', async () => {
+    const h = harness({ checks: FAILED });
+    await failedNoChange(h);
+    h.setChecks([{ id: 'build', name: 'pnpm build', status: 'failed', exitCode: 2 }]);
+    expect(h.svc.retryOnMainMoved('a1', 'sha-1')).toBe(true);
+    h.setLimited(true);
+    await flush();
     expect(h.sent).toHaveLength(3);
-    expect(h.ver()).toMatchObject({ state: 'failed' });
+    expect(h.ver()).toMatchObject({ state: 'failed', mainRetry: { cause: 'no-change', again: true } });
     expect(h.ver()!.reason).toMatch(/plan limit/);
+    h.setLimited(false);
+    expect(h.svc.wantsMainRetry('a1', 'sha-1')).toBe(true);
+  });
+
+  it('the running retry carries its failure, so a restart during its checks still sends nothing back for the same checks', async () => {
+    const h = harness({ checks: FAILED });
+    await failedNoChange(h);
+    const release = h.holdIdle();
+    h.svc.retryOnMainMoved('a1', 'sha-1');
+    await flush();
+    const running = h.ver()!;
+    expect(running).toMatchObject({ state: 'checking', mainRetry: { cause: 'no-change', checks: ['lint', 'test'], mainSha: 'sha-1' } });
+    release();
+    // oIDE quits here; the next run finds the checking state.
+    const h2 = harness({ checks: FAILED, agent: { verification: running } });
+    h2.svc.recover();
+    await flush();
+    expect(h2.checks.run).toHaveBeenCalledTimes(1);
+    expect(h2.sent).toHaveLength(0);
+    expect(h2.ver()).toMatchObject({ state: 'failed', mainRetry: { cause: 'no-change', checks: ['lint', 'test'], mainSha: 'sha-1' } });
+    expect(h2.svc.wantsMainRetry('a1', 'sha-1')).toBe(false);
+    expect(h2.track).toHaveBeenCalledWith(expect.objectContaining({ trigger: 'main_moved' }));
+  });
+
+  it('a restart while the retry waited for its reviewer: failed, and it comes back on its own on the same head', async () => {
+    const h = harness({ verification: { reviewer: true } });
+    const reviewing: AgentVerification = { state: 'reviewing', round: 0, maxRounds: 3, checks: 'passed', reviewer: 'running', startedAt: 1, mainRetry: { cause: 'no-change', checks: ['test'], mainSha: 'sha-1' } };
+    h.publish({ verification: reviewing });
+    h.svc.recover();
+    expect(h.ver()).toMatchObject({ state: 'failed', mainRetry: { cause: 'no-change', checks: ['test'], again: true } });
+    expect(h.ver()!.mainRetry!.mainSha).toBeUndefined();
+    expect(h.svc.wantsMainRetry('a1', 'sha-1')).toBe(true);
   });
 
   it('not while the agent works, nor once a person takes over', async () => {

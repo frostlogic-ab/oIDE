@@ -199,7 +199,11 @@ the keep-current round knew when main moved.
   notice is raised; the work waits for the next head. A new failure is an ordinary round 1.
 - **Conflicts.** Nothing is merged; Ask to resolve as with Keep branches current. Under Autopilot (or with
   Keep branches current on) the gate sends them as a round within `maxRounds`.
-- **Hard rule 6.** A merge and a check run use no plan; send-backs and reviewer turns keep their rules.
+- **Hard rule 6.** No retry starts while the agent's account is rate-limited; it waits for the first round
+  after the limit resets. A limit that starts during a retry refuses the reviewer turn or send-back as usual,
+  but keeps the failure coming back (`mainRetry.again`: the same head is tried again once the limit resets).
+- **Restart.** A running retry carries its failure on its `checking` / `reviewing` state, so a restart
+  goes on as a retry and still sends nothing back for the same checks.
 - **Visible.** One oIDE comment on the card, "Main moved (<sha7>): checking again"; Verified notifies
   as usual. Telemetry: `verification_gate.trigger` gains `main_moved`; flow numbers do not count it.
 

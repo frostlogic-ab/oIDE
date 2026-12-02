@@ -68,6 +68,9 @@ const REVERIFIED_MAX = 50;
 const MAIN_TRIED_MAX = 50;
 /** Added to the reason of a failed gate that comes back on its own when main moves. */
 export const MAIN_RETRY_NOTE = 'The agent changed nothing, so oIDE checks it again when main moves.';
+/** Added to the reason of a retry after main moved that a plan limit or a restart stopped. */
+export const LIMIT_RETRY_NOTE = 'oIDE checks it again on its own once the limit has reset.';
+const RESTART_RETRY_NOTE = 'oIDE quit while it checked this work again after main moved; it checks it again on its own.';
 /** The note on a Verified state whose reviewer verdict is from before main was merged in. */
 export const REVIEW_KEPT_NOTE = 'Reviewed before main was merged in.';
 /** The reason on a gate that sent the agent its conflicts with main (keep branches current). */
@@ -375,11 +378,21 @@ export class VerificationService {
     for (const a of this.o.agents.list()) {
       const v = a.verification;
       if (!v) continue;
+      // A retry after main moved carries its earlier failure on the running state: it goes on as one.
+      const r = v.mainRetry;
+      const retry = r && (v.state === 'checking' || v.state === 'reviewing') ? { earlier: { cause: r.cause, checks: r.checks } satisfies GateMainRetry, ...(r.mainSha ? { mainSha: r.mainSha } : {}) } : undefined;
       if (v.state === 'checking' && !this.gates.has(a.id) && SETTLED.has(a.status) && !a.mergeConflict && this.applies(a.id)) {
-        const g: Gate = { agentId: a.id, phase: 'turn-ended', round: v.round, maxRounds: this.settings.maxRounds, startedAt: v.startedAt, token: 0, sawWorking: false, checks: 'pending', reviewer: 'off', auto: 'restart' };
+        const g: Gate = { agentId: a.id, phase: 'turn-ended', round: v.round, maxRounds: this.settings.maxRounds, startedAt: v.startedAt, token: 0, sawWorking: false, checks: 'pending', reviewer: 'off', ...(retry ? { auto: 'main_moved', ...retry } : { auto: 'restart' }) };
         this.gates.set(a.id, g);
-        this.o.log?.debug('verification gate: checks run again after a restart', { agent: a.id, round: v.round });
+        if (retry?.mainSha) this.noteMainTried(a.id, retry.mainSha);
+        this.o.log?.debug('verification gate: checks run again after a restart', { agent: a.id, round: v.round, mainMoved: !!retry });
         this.maybeStart(a);
+        continue;
+      }
+      if (retry) {
+        // The retry could not go on (a reviewer turn, or the agent is not idle): still not the branch's
+        // failure, so it is tried again on its own, on the head it already has.
+        this.o.agents.setVerification(a.id, { ...v, state: 'failed', reason: RESTART_RETRY_NOTE, mainRetry: { ...retry.earlier, again: true }, finishedAt: this.now });
         continue;
       }
       // A fix it had already submitted again (PR auto-fix marks that) lost its round with the restart too.
@@ -526,6 +539,9 @@ export class VerificationService {
     const v = a?.verification;
     if (!a || a.archived || v?.state !== 'failed' || !v.mainRetry) return false;
     if (!SETTLED.has(a.status) || a.mergeConflict || a.prFix) return false;
+    // Hard rule 6: under a plan limit it waits (a reviewer turn or a send-back could not follow); the next
+    // round after the limit resets tries the same head, which was neither merged nor noted as tried.
+    if (this.o.accountLimited?.(agentId)) return false;
     return v.mainRetry.mainSha !== sha && !(this.mainTried.get(agentId) ?? []).includes(sha);
   }
 
@@ -542,7 +558,8 @@ export class VerificationService {
   retryOnMainMoved(agentId: string, sha: string): boolean {
     if (!this.wantsMainRetry(agentId, sha)) return false;
     const a = this.o.agents.get(agentId)!;
-    const earlier = a.verification!.mainRetry!;
+    const { cause, checks } = a.verification!.mainRetry!;
+    const earlier: GateMainRetry = { cause, checks };
     this.noteMainTried(agentId, sha);
     const g: Gate = { agentId, phase: 'turn-ended', round: 0, maxRounds: this.settings.maxRounds, startedAt: this.now, token: 0, sawWorking: false, checks: 'pending', reviewer: 'off', auto: 'main_moved', mainSha: sha, earlier };
     this.gates.set(agentId, g);
@@ -581,6 +598,8 @@ export class VerificationService {
       reviewer: g.reviewer,
       ...(g.fixing && state === 'fixing' ? { fixing: g.fixing } : {}),
       ...(g.reason ? { reason: g.reason } : g.auto && (state === 'checking' || state === 'reviewing') ? { reason: AUTO_NOTE[g.auto] } : {}),
+      // A retry after main moved carries the failure it checks again, so a restart does not lose it.
+      ...(g.auto === 'main_moved' && g.earlier && (state === 'checking' || state === 'reviewing') ? { mainRetry: { cause: g.earlier.cause, checks: g.earlier.checks, ...(g.mainSha ? { mainSha: g.mainSha } : {}) } } : {}),
       startedAt: g.startedAt,
       ...extra,
     };
@@ -761,6 +780,13 @@ export class VerificationService {
    */
   private async fail(g: Gate, reason: string, logReason: string, toast?: string, quiet?: boolean): Promise<void> {
     if (this.gates.get(g.agentId) !== g) return;
+    // A retry after main moved that a plan limit stopped (no reviewer turn, no send-back) has not answered:
+    // it keeps its failure and tries the same head again once the limit has reset.
+    if (logReason === 'rate-limited' && g.auto === 'main_moved' && g.earlier) {
+      g.retryAs = { cause: g.earlier.cause, checks: g.earlier.checks, again: true };
+      if (g.mainSha) this.mainTried.set(g.agentId, (this.mainTried.get(g.agentId) ?? []).filter((x) => x !== g.mainSha));
+      reason = `${reason} ${LIMIT_RETRY_NOTE}`;
+    }
     const retry = await this.mainRetryOf(g).catch(() => undefined);
     if (this.gates.get(g.agentId) !== g) return;
     this.gates.delete(g.agentId);

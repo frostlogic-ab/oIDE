@@ -447,6 +447,18 @@ describe('GitService: gate failed work comes back when main moves', { timeout: 6
     await t.svc.dispose();
   });
 
+  it('a retry a plan limit or a restart stopped tries again on the head the branch already has, with no new merge', async () => {
+    const t = repo({ keepCurrent: false });
+    const wt = t.agent('a1', 'a.txt', 'a\n', { verification: { ...FAILED_NOT_OURS, mainRetry: { cause: 'no-change', checks: ['test'], again: true } } });
+    const head = run(wt, 'rev-parse', 'HEAD');
+    const f = fakeGate();
+    t.svc.gateRetry = f.gate;
+    expect(await t.svc.retryGateFailed('a1')).toBe('started');
+    expect(f.started).toEqual([run(t.main, 'rev-parse', 'HEAD')]);
+    expect(run(wt, 'rev-parse', 'HEAD')).toBe(head);
+    await t.svc.dispose();
+  });
+
   it('a conflict merges nothing: "Conflicts with main" for Ask to resolve, that head is not tried again; under Autopilot the gate takes it as a round', async () => {
     const t = repo({ keepCurrent: false });
     const onConflict = vi.fn(async () => true);

@@ -18,3 +18,8 @@ Pages: [verification](../pages/verification.md#gate-failed-work-comes-back-when-
 [git-worktrees](../pages/git-worktrees.md#keep-waiting-branches-current-gitservicekeepcurrent),
 [autopilot](../pages/autopilot.md#gate-failed-work-comes-back-when-main-moves),
 [telemetry](../pages/telemetry.md).
+
+Review round: a retry no longer starts while the agent's account is rate-limited (it waits for the first
+round after the limit resets), and a limit that starts during a retry keeps the failure coming back
+(`mainRetry.again`: the same head is tried again). A running retry carries `mainRetry` on its `checking` /
+`reviewing` state, so a restart goes on as a retry and never sends the same failing checks to the builder.

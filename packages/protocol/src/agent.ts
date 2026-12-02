@@ -817,6 +817,11 @@ export const GateMainRetry = z.object({
   checks: z.array(z.string().max(100)).max(20).default([]),
   /** The head of the branch it lands on that the gate last tried it on: never twice for the same head. */
   mainSha: z.string().max(64).optional(),
+  /**
+   * A retry that a plan limit or a restart stopped before it could answer: try again on the head the
+   * branch already has (once the limit has reset), not only on a new one.
+   */
+  again: z.boolean().optional(),
 });
 export type GateMainRetry = z.infer<typeof GateMainRetry>;
 
@@ -835,8 +840,9 @@ export const AgentVerification = z.object({
   /** `verified` only: the worktree fingerprint it was reached on (`worktreeFingerprint`). */
   fingerprint: z.string().max(100).optional(),
   /**
-   * `failed` only, and only when the failure was not the branch's fault: the gate tries again on its own
-   * when main moves (verification.md › Gate failed work comes back when main moves).
+   * On `failed`, only when the failure was not the branch's fault: the gate tries again on its own when
+   * main moves (verification.md › Gate failed work comes back when main moves). On `checking` and
+   * `reviewing`, the failure such a retry is checking again, so a restart carries it on.
    */
   mainRetry: GateMainRetry.optional(),
   startedAt: z.number(),

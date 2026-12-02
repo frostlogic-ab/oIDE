@@ -591,7 +591,9 @@ comes back on its own ([ADR 0036 amendment](../../adr/0036-verification-gate.md#
   round 0 of a fresh `maxRounds`). While it checks, the state says "Main moved, so oIDE checks this work
   again." The card gets one oIDE comment: "Main moved (<sha7>): checking again" (`onMainRetry`).
 - **Once per head.** The head is kept per agent in memory and on the failed state (`mainRetry.mainSha`), so
-  a restart does not try it twice either.
+  a restart does not try it twice either. While the retry runs, its `checking` / `reviewing` state carries
+  the same `mainRetry`, so a restart in the middle goes on as a retry (`recover()`: the checks run again with
+  the same "same checks" rule); a retry that waited for its reviewer is set failed with `mainRetry.again`.
 - **Same checks fail again.** When only checks that failed before fail again, main is still red: the gate
   ends failed again with `mainRetry.mainSha` set, sends nothing to the builder, and raises no notice
   ("Main moved (<sha7>), but the same checks still fail. oIDE checks it again when main moves."). A
@@ -601,9 +603,12 @@ comes back on its own ([ADR 0036 amendment](../../adr/0036-verification-gate.md#
 - **Conflict.** Nothing merged; "Conflicts with main" with Ask to resolve, as today, and that head is not
   tried again. Under Autopilot (the agent carries `autopilot`), or with Keep branches current on, the gate
   sends the conflicts itself as a round (`conflictRound`, within `maxRounds`).
-- **Hard rule 6.** A merge and a check run use no plan, so they go ahead under a plan limit; a send-back or
-  a reviewer turn does not (the ordinary rules: `mayAsk`, and no reviewer turn on a limited account for a
-  gate oIDE started itself).
+- **Hard rule 6.** No agent turn on a rate-limited account. While the agent's account is limited the
+  retry waits (`wantsMainRetry` says no, so the head is neither merged nor used up) and goes ahead at the
+  first round after the limit resets. A limit that starts during the retry refuses the reviewer turn or the
+  send-back as usual (`runPass`, `mayAsk`), but the failure is still not the branch's: it ends failed with
+  `mainRetry { again: true }` and no `mainSha` ("… oIDE checks it again on its own once the limit has
+  reset."), and the next round starts the gate again on the head the branch already has, with no new merge.
 - A person's message, Stop, Pause or a new submit clears the failed state and with it `mainRetry`. A main
   that only moves in the project folder without a fetch round or a local Merge is seen at the next round.
 - Code: `VerificationService.wantsMainRetry` / `retryOnMainMoved` / `noteMainTried`,
@@ -625,7 +630,7 @@ only:
 | `fixing` | while `fixing`: `checks` or `review` |
 | `reason` | why a step was skipped or the gate failed; written by oIDE, no repository text |
 | `fingerprint` | `verified` only |
-| `mainRetry` | `failed` only, when the failure was not the branch's: `cause` (`no-change`, `base-failing`, `environment`), the failed check ids, and `mainSha`, the head it was last tried on ([comes back when main moves](#gate-failed-work-comes-back-when-main-moves)) |
+| `mainRetry` | on `failed`, only when the failure was not the branch's: `cause` (`no-change`, `base-failing`, `environment`), the failed check ids, `mainSha` (the head it was last tried on) and `again` (a plan limit or a restart stopped the retry: try the same head again); on a retry's `checking` / `reviewing`, the failure it checks again ([comes back when main moves](#gate-failed-work-comes-back-when-main-moves)) |
 | `startedAt`, `finishedAt` | times |
 
 IPC: `verification.changed { agentId }` → `{ changed }` ("Changed since verified": the worktree's

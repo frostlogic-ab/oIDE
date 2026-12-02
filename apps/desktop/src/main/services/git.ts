@@ -951,7 +951,10 @@ export class GitService {
     const { a, target } = sub;
     const head = await new Git({ cwd: a.worktreePath! }).revParse('HEAD');
     if (!head) return 'skipped';
-    if (await new Git({ cwd: a.worktreePath! }).test(['merge-base', '--is-ancestor', '--end-of-options', target.sha, head], { env: { GIT_OPTIONAL_LOCKS: '0' } })) return 'skipped';
+    // Main has not moved past the failed work, unless a plan limit or a restart stopped a retry on this head.
+    if (await new Git({ cwd: a.worktreePath! }).test(['merge-base', '--is-ancestor', '--end-of-options', target.sha, head], { env: { GIT_OPTIONAL_LOCKS: '0' } })) {
+      return pre.mainRetry.again && r.start(agentId, target.sha) ? 'started' : 'skipped';
+    }
     const outcome = await this.mergeLandsOn(sub, {
       still: () => r.wants(agentId, target.sha),
       // Under Autopilot (or with Keep branches current on, as that does) the gate sends the conflicts as a
