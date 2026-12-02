@@ -68,6 +68,7 @@ import { IpcError } from '../ipc/router.js';
 import { isAllowedExternalUrl } from '../security/external.js';
 import type { ProjectsService } from './projects.js';
 import { CHECKS_POLL_MS, PrWatcher, toAgentPr } from './pr-watch.js';
+import { LeftoversService } from './leftovers.js';
 
 /** Minimal view of the agents the git service needs (avoids a cycle with AgentsService). */
 export interface AgentLookup {
@@ -224,6 +225,8 @@ const DAY = 24 * 60 * 60 * 1000;
  */
 export class GitService {
   readonly gh: GhCli;
+  /** Settings › Projects › Agent branches and worktrees. */
+  readonly leftovers: LeftoversService;
   /** Polls open/draft PRs; a merged one archives its agent (pr-watch.ts). */
   readonly prs: PrWatcher;
   private readonly lastFetchAt = new Map<string, number>();
@@ -352,6 +355,22 @@ export class GitService {
     },
   ) {
     this.gh = o.gh ?? new GhCli();
+    this.leftovers = new LeftoversService({
+      worktrees: o.worktrees,
+      project: (projectId) => this.project(projectId),
+      liveAgents: (projectId) => this.o.agents.list().filter((a) => a.projectId === projectId),
+      archivedAgents: (projectId) => this.o.store.agents.archivedCheckouts(projectId),
+      hasRemote: (projectId) => this.hasRemote(projectId),
+      prs: async (cwd) => {
+        const [open, merged] = await Promise.all([this.gh.prList(cwd, { state: 'open' }), this.gh.prList(cwd, { state: 'merged' })]);
+        if (open.unavailable) return { unavailable: true };
+        // Only the open list decides whether PRs were checked; without the merged list, squash-merged branches just read as unmerged.
+        const error = open.error;
+        return { ...(open.prs ? { open: open.prs } : {}), ...(merged.prs ? { merged: merged.prs } : {}), ...(error ? { error } : {}) };
+      },
+      changed: (projectId) => this.changed(projectId),
+      log: o.ctx.log,
+    });
     this.prs = new PrWatcher({
       gh: this.gh,
       agents: { list: () => this.o.agents.list(), setPr: (id, pr) => this.o.agents.setPr?.(id, pr) },
