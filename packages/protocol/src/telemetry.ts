@@ -269,6 +269,7 @@ export const TELEMETRY_SETTING_KEYS = [
   'agents.landing.openPr',
   'agents.landing.autoMerge',
   'agents.landing.keepCurrent',
+  'agents.landing.localMerge',
   'permissions.defaults',
   'ui.accent',
   'ui.crashReports',
@@ -656,6 +657,14 @@ export const TELEMETRY_EVENTS = {
       'With Settings › Projects › Ask the forge to merge verified pull requests on, how often does oIDE ask GitHub to auto-merge, refuse because the base branch requires nothing, turn auto-merge off for unverified work, hit a gh error, and see the PR merged?',
     props: z.object({
       outcome: z.enum(['requested', 'refused_unprotected', 'turned_off_stale', 'error', 'merged']),
+    }),
+  }),
+  local_landing: def({
+    from: 'main',
+    question:
+      'With Settings › Projects › Merge Verified work into main on this machine on, how often does the queue merge (and push) verified work, how often do the checks fail on main merged in, how often does main conflict or a push fail, and how often does a person revert a merge?',
+    props: z.object({
+      outcome: z.enum(['merged', 'pushed', 'push_failed', 'checks_failed', 'conflicts', 'failed', 'reverted']),
     }),
   }),
   checks_run: def({

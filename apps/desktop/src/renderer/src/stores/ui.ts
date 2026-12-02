@@ -169,7 +169,7 @@ export function promptOnScreen(agentId: string, v: ToastView): boolean {
  * open view, whose Agent panel shows it).
  */
 export function connectNotifications(onScreen: (agentId: string) => boolean = () => false, reviewOnScreen: (agentId: string) => boolean = () => false): () => void {
-  return oide.on('notify', ({ level, message, agentId, kind, requestId, url }) => {
+  return oide.on('notify', ({ level, message, agentId, kind, requestId, url, revert }) => {
     if ((kind === 'needs-permission' || kind === 'has-question') && agentId && onScreen(agentId)) return;
     if ((kind === 'ready-for-review' || kind === 'has-question') && agentId && reviewOnScreen(agentId)) return;
     useUi.getState().pushToast({
@@ -180,9 +180,21 @@ export function connectNotifications(onScreen: (agentId: string) => boolean = ()
       ...(requestId ? { requestId } : {}),
       // A pull request page (landing, ADR 0038): View opens it in the system browser.
       ...(url ? { action: { label: 'View', run: () => void oide.invoke('shell.openExternal', { url }).catch(() => undefined) } } : {}),
+      // A merge the local merge queue made (ADR 0038): undone with a revert commit, never a reset.
+      ...(revert ? { action: { label: 'Revert this merge', run: () => void revertLocalMerge(revert.mergeId) }, duration: 15000 } : {}),
       ...(kind && agentId ? { key: `${kind}:${agentId}` } : {}),
     });
   });
+}
+
+/** Revert this merge (local landing): main reverts it and pushes the revert when the merge was pushed. */
+async function revertLocalMerge(mergeId: string): Promise<void> {
+  try {
+    const r = await oide.invoke('landing.revert', { mergeId });
+    toast(r.pushed ? 'Reverted the merge and pushed the revert.' : 'Reverted the merge.', 'success');
+  } catch (err) {
+    toast(`Could not revert the merge: ${(err as Error).message}`, 'warning');
+  }
 }
 
 /** The part of an agent summary that decides whether its toasts still apply. */

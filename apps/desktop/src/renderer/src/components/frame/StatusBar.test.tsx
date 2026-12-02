@@ -6,6 +6,7 @@ import { installFallbackBridge } from '../../lib/bridge';
 import { agents, projects, settings as fxSettings } from '../../lib/mock/fixtures';
 import { useAccounts } from '../../stores/accounts';
 import { useAutopilot } from '../../stores/autopilot';
+import { useLanding } from '../../stores/landing';
 import { useSettings } from '../../stores/settings';
 import { countAgents, useAgents } from '../../stores/agents';
 import { useCli } from '../../stores/cli';
@@ -37,6 +38,7 @@ beforeEach(() => {
   useSettings.setState({ settings: structuredClone(fxSettings) });
   useAccounts.setState({ usage: [] });
   useAutopilot.setState({ paused: false, boards: {} });
+  useLanding.setState({ status: { paused: false, projects: [] } });
 });
 
 const HOUR = 3_600_000;
@@ -70,6 +72,31 @@ describe('StatusBar', () => {
     await act(async () => fireEvent.click(within(group).getByRole('button', { name: 'Pause Autopilot' })));
     expect(within(screen.getByRole('group', { name: 'Autopilot' })).getByRole('button', { name: 'Resume Autopilot' })).toBeTruthy();
     expect(screen.getByRole('group', { name: 'Autopilot' }).textContent).toContain('Autopilot paused');
+  });
+
+  it('Landing shows only while a project merges Verified work locally: the step, who waits, a hold, and Pause (ADR 0038)', async () => {
+    render(<StatusBar />);
+    expect(screen.queryByRole('group', { name: 'Landing' })).toBeNull();
+    cleanup();
+    const [a, b] = Object.keys(useAgents.getState().byId);
+    const title = useAgents.getState().byId[a!]!.title;
+    useLanding.setState({ status: { paused: false, projects: [{ projectId: 'p1', push: true, current: { agentId: a!, step: 'checking' }, queued: [b!] }] } });
+    invoke.mockImplementationOnce(async (command: string, input: unknown) => {
+      expect(command).toBe('landing.pause');
+      expect(input).toEqual({ paused: true });
+      return { paused: true, projects: [{ projectId: 'p1', push: true, queued: [b!], holding: 'paused' }] };
+    });
+    render(<StatusBar />);
+    const group = screen.getByRole('group', { name: 'Landing' });
+    expect(group.textContent).toContain(`Landing · checking ${title} with main · 1 waiting`);
+    await act(async () => fireEvent.click(within(group).getByRole('button', { name: 'Pause landing' })));
+    const paused = screen.getByRole('group', { name: 'Landing' });
+    expect(paused.textContent).toContain('Landing paused · 1 waiting');
+    expect(within(paused).getByRole('button', { name: 'Resume landing' })).toBeTruthy();
+    cleanup();
+    useLanding.setState({ status: { paused: false, projects: [{ projectId: 'p1', push: false, queued: [a!, b!], holding: 'main_dirty' }] } });
+    render(<StatusBar />);
+    expect(screen.getByTestId('landing-status').textContent).toBe('Landing · 2 waiting · main has local changes');
   });
 
   describe('status.autopilot tip', () => {
