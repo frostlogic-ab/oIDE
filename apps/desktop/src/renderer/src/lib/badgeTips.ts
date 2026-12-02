@@ -48,7 +48,7 @@ export const GATE_TIPS: Record<GateState, TipText> = {
   },
   'checks-missing': {
     title: 'Checks did not run',
-    body: "The project declares checks, but none ran on this work, so it isn't Verified. Merge main into the branch (Keep waiting branches current does it for you) and oIDE runs them again.",
+    body: "The project declares checks, but none ran on this work, so it isn't Verified, and it is never opened as a pull request or landed. The reason says what gets them to run: accept a changed list in Review, fix an unreadable checks file, or merge main into the branch.",
   },
 };
 
