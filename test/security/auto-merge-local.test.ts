@@ -62,7 +62,7 @@ describe('auto-merge through the forge is local and guarded', () => {
     const seen: ConfirmOptions[] = [];
     setConfirmOverride((o) => (seen.push(o), true));
     const s = await h.call('settings.update', { patch: { agents: { landing: { autoMerge: { [p.id]: { on: true } } } } } });
-    expect(s.agents.landing.autoMerge[p.id]).toEqual({ on: true, method: 'squash', withoutRequiredChecks: false });
+    expect(s.agents.landing.autoMerge[p.id]).toEqual({ on: true, method: 'squash', withoutRequiredChecks: false, holdWhileMainRed: true });
     expect(seen).toHaveLength(1);
     expect(seen[0]!.detail).toMatch(/never merges by itself/);
     // Off and on again: confirmed once per project.

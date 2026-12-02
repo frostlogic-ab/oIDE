@@ -285,3 +285,50 @@ describe('branchRules (the guard for unprotected branches)', () => {
     expect(parseBranchRulesets(JSON.stringify([[{ type: 'pull_request', parameters: { required_approving_review_count: 2 } }], [null]]))).toEqual({ checks: 0, reviews: 2 });
   });
 });
+
+describe('workflow runs on a branch (main stays green)', () => {
+  const row = (id: number, over: Record<string, unknown> = {}) => ({ databaseId: id, workflowName: 'CI', status: 'completed', conclusion: 'success', url: `https://github.com/o/r/actions/runs/${id}`, headSha: 'a'.repeat(40), event: 'push', createdAt: '2026-12-01T10:00:00Z', ...over });
+  const fake = (out: (args: string[]) => { stdout?: string; stderr?: string; code?: number }) => {
+    const calls: string[][] = [];
+    const cli = new GhCli({
+      run: async (args) => {
+        calls.push(args);
+        if (args[0] === '--version' || args[0] === 'auth') return { stdout: '', stderr: '', code: 0 };
+        const o = out(args);
+        return { stdout: o.stdout ?? '', stderr: o.stderr ?? '', code: o.code ?? 0 };
+      },
+    });
+    return { cli, calls };
+  };
+
+  it('runList asks gh for the branch (never read as a flag) and parses the runs', async () => {
+    const { cli, calls } = fake(() => ({ stdout: JSON.stringify([row(2, { status: 'IN_PROGRESS', conclusion: '' }), row(1, { conclusion: 'FAILURE', workflowName: 'CI\nbuild' }), { databaseId: 'x' }]) }));
+    const r = await cli.runList('/repo', 'main', 500);
+    expect(calls.at(-1)).toEqual(['run', 'list', '--branch=main', '--limit', '100', '--json', 'databaseId,workflowName,status,conclusion,url,headSha,event,createdAt']);
+    expect(r.runs).toEqual([
+      { id: 2, workflow: 'CI', status: 'in_progress', conclusion: '', url: 'https://github.com/o/r/actions/runs/2', headSha: 'a'.repeat(40), event: 'push', createdAt: '2026-12-01T10:00:00Z' },
+      { id: 1, workflow: 'CI build', status: 'completed', conclusion: 'failure', url: 'https://github.com/o/r/actions/runs/1', headSha: 'a'.repeat(40), event: 'push', createdAt: '2026-12-01T10:00:00Z' },
+    ]);
+  });
+
+  it('runList refuses a branch that is not one, says gh failures and an unavailable gh', async () => {
+    expect(await fake(() => ({})).cli.runList('/repo', '-x')).toEqual({ error: 'not a branch name' });
+    expect(await fake(() => ({ code: 1, stderr: 'HTTP 502' })).cli.runList('/repo', 'main')).toEqual({ error: 'HTTP 502' });
+    expect(await fake(() => ({ stdout: '{' })).cli.runList('/repo', 'main')).toEqual({ error: expect.stringMatching(/could not read/) });
+    const off = new GhCli({ run: async () => ({ stdout: '', stderr: '', code: 1 }) });
+    expect(await off.runList('/repo', 'main')).toEqual({ unavailable: true });
+  });
+
+  it('runFailedJobs keeps the failed jobs only (not cancelled ones)', async () => {
+    const jobs = [
+      { name: 'test (ubuntu)', conclusion: 'failure', url: 'https://github.com/o/r/actions/runs/1/job/9' },
+      { name: 'lint', conclusion: 'success' },
+      { name: 'e2e', conclusion: 'cancelled' },
+      { name: 'build', conclusion: 'timed_out', url: 'javascript:alert(1)' },
+    ];
+    const { cli, calls } = fake(() => ({ stdout: JSON.stringify({ jobs }) }));
+    expect(await cli.runFailedJobs('/repo', 7)).toEqual({ jobs: [{ name: 'test (ubuntu)', url: 'https://github.com/o/r/actions/runs/1/job/9' }, { name: 'build' }] });
+    expect(calls.at(-1)).toEqual(['run', 'view', '7', '--json', 'jobs']);
+    expect(await cli.runFailedJobs('/repo', -1)).toEqual({ error: 'not a run id' });
+  });
+});

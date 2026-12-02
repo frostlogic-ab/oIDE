@@ -7,10 +7,10 @@
  * Optional stations (the reviewer, landing, merge) that are off read "off: you … by hand" and count as
  * ready: off is a choice, not a fault.
  */
-import { AGENT_PROVIDER_LABELS, BUILTIN_HUMAN_PATHS, acceptanceCriteria, resolveRoles, reviewerCandidates, type AgentProvider, type CommandOutput, type KanbanBoard, type ReviewerCli, type Settings } from '@oide/protocol';
+import { AGENT_PROVIDER_LABELS, BUILTIN_HUMAN_PATHS, MAIN_CI_REASON_TEXT, acceptanceCriteria, resolveRoles, reviewerCandidates, type AgentProvider, type CommandOutput, type KanbanBoard, type ReviewerCli, type Settings } from '@oide/protocol';
 import { plural } from '../../../lib/format';
 
-export type StationId = 'project' | 'board' | 'cards' | 'checks' | 'gate' | 'human-paths' | 'landing' | 'merge' | 'limits';
+export type StationId = 'project' | 'board' | 'cards' | 'checks' | 'gate' | 'human-paths' | 'landing' | 'merge' | 'main-ci' | 'limits';
 /**
  * `ready`: set; `off`: an optional station the person left off (counts as ready); `missing`: needs the
  * person; `waiting`: depends on an earlier station that is missing; `loading`: main has not answered yet.
@@ -45,6 +45,7 @@ export type ChecksInfo = CommandOutput<'checks.forProject'>;
 export type HumanPathsInfo = CommandOutput<'settings.humanPaths'>;
 export type PrAvailable = CommandOutput<'git.prAvailable'>;
 export type AutoMergeGuard = CommandOutput<'git.autoMergeGuard'>;
+export type MainCiInfo = CommandOutput<'git.mainCi'>;
 
 /**
  * For each source: `undefined` while loading, `null` when it could not be read (or does not apply).
@@ -59,6 +60,8 @@ export interface ReadinessInput {
   humanPaths: HumanPathsInfo | null | undefined;
   pr: PrAvailable | null | undefined;
   guard: AutoMergeGuard | null | undefined;
+  /** Main stays green: the project's main CI as main last saw it (`git.mainCi`). */
+  mainCi: MainCiInfo | null | undefined;
 }
 
 /**
@@ -72,7 +75,7 @@ export function reviewingCli(setting: ReviewerCli | undefined, builder: AgentPro
 const loading = (id: StationId, name: string): Station => ({ id, name, state: 'loading', text: 'Reading…' });
 
 export function readinessStations(input: ReadinessInput): Station[] {
-  const { board, project, settings, checks, humanPaths, pr, guard, projectId } = input;
+  const { board, project, settings, checks, humanPaths, pr, guard, mainCi, projectId } = input;
   const trusted = project?.trusted === true;
   const out: Station[] = [];
 
@@ -167,6 +170,10 @@ export function readinessStations(input: ReadinessInput): Station[] {
   else if (guard === undefined) out.push(loading('merge', 'Merge'));
   else out.push(mergeStation(guard, merge.withoutRequiredChecks));
 
+  // Main CI
+  if (!projectReady) out.push(afterProject('main-ci', 'Main CI'));
+  else out.push(mainCiStation(board, mainCi, merge?.on === true && merge.holdWhileMainRed !== false));
+
   // Limits
   const l = settings?.agents.autopilot;
   if (!l) out.push(loading('limits', 'Limits'));
@@ -180,6 +187,35 @@ export function readinessStations(input: ReadinessInput): Station[] {
     });
 
   return out;
+}
+
+/**
+ * Main stays green: whether oIDE watches the CI of the project's default branch (a failing run becomes a
+ * card), and whether it is green. Red is missing: it holds the auto-merge (when the hold is on) until fixed.
+ */
+function mainCiStation(board: KanbanBoard, ci: MainCiInfo | null | undefined, holdOn: boolean): Station {
+  const base = { id: 'main-ci', name: 'Main CI' } as const;
+  if (ci === undefined) return loading('main-ci', 'Main CI');
+  if (ci === null) return { ...base, state: 'missing', text: "Couldn't read main's CI." };
+  // Off, not missing: no remote, or the person turned the background fetch off (nothing looks, nothing is held).
+  if (ci.reason === 'no-remote' || ci.reason === 'fetch-off') return { ...base, state: 'off', text: `Off: ${MAIN_CI_REASON_TEXT[ci.reason]}` };
+  if (ci.reason) return { ...base, state: 'missing', text: `Not watched: ${MAIN_CI_REASON_TEXT[ci.reason]}` };
+  const branch = ci.branch ?? 'main';
+  const holdText = holdOn ? 'Auto-merge waits while it is red.' : undefined;
+  if (ci.state === 'red') {
+    const red = ci.workflows.filter((w) => w.state === 'red');
+    const card = red.map((w) => w.card).find((c) => c && board.cards.some((x) => x.id === c.cardId));
+    return {
+      ...base,
+      state: 'missing',
+      text: `${branch} is failing: ${red.map((w) => w.name).join(', ')}.`,
+      detail: ci.holding ? 'oIDE asks GitHub to merge nothing until it is green again.' : 'Auto-merge is not held (Settings › Projects).',
+      ...(card ? { action: { label: 'Open the card', do: { kind: 'card', cardId: card.cardId } } } : {}),
+    };
+  }
+  if (ci.error && ci.state === 'unknown') return { ...base, state: 'missing', text: `gh could not read the runs on ${branch}: ${ci.error}` };
+  if (ci.state === 'green') return { ...base, state: 'ready', text: `${branch} is green: a failing run becomes a card`, ...(holdText ? { detail: holdText } : {}) };
+  return { ...base, state: 'ready', text: `Watching ${branch}: a failing run becomes a card`, ...(holdText ? { detail: holdText } : {}) };
 }
 
 function mergeStation(guard: AutoMergeGuard | null, withoutRequiredChecks: boolean): Station {

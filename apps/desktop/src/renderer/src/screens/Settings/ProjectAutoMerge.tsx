@@ -83,6 +83,14 @@ export function ProjectAutoMerge({ project, settings }: { project: Project; sett
               <Toggle aria-labelledby={titleId} aria-describedby={descId} disabled={busy} checked={withoutRequiredChecks} onChange={(v) => void save({ withoutRequiredChecks: v })} />
             )}
           </Row>
+          <Row
+            title="Hold while main is red"
+            desc="While the latest CI run on the default branch fails, oIDE asks GitHub to merge nothing new; it asks again once main is green. The failing run becomes a card on the project's board either way."
+          >
+            {({ titleId, descId }) => (
+              <Toggle aria-labelledby={titleId} aria-describedby={descId} disabled={busy} checked={cfg?.holdWhileMainRed !== false} onChange={(v) => void save({ holdWhileMainRed: v })} />
+            )}
+          </Row>
           <div className="py-3 border-b border-line-6 flex items-start gap-3">
             <div className="flex-1 min-w-0 flex flex-col gap-1" aria-live="polite">
               {checking && !guard ? (
