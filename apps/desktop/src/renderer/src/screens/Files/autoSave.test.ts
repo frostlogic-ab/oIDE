@@ -228,7 +228,13 @@ describe('auto save', () => {
     // Another folder or checkout is not held.
     expect(await saver.hold(ROOT, ['srcx'])).toBeTypeOf('function');
     expect(await saver.hold('/code/other', ['src'])).toBeTypeOf('function');
+    // A second operation on the file (a folder delete during a rename) keeps it held until both end.
+    const second = await saver.hold(ROOT, ['src/a.ts']);
     release();
+    await vi.advanceTimersByTimeAsync(AUTO_SAVE_DELAY_MS * 3);
+    expect(await saver.write(e, false)).toBe(false);
+    expect(writes()).toEqual([]);
+    second();
     await vi.advanceTimersByTimeAsync(AUTO_SAVE_DELAY_MS);
     expect(writes()).toEqual([{ root: ROOT, path: 'src/a.ts', content: 'one!?' }]);
   });

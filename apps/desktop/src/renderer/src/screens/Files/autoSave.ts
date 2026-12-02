@@ -4,7 +4,7 @@
  * and before its tab closes. No Monaco here (the editor chunk passes its models in), so it is tested
  * on its own (`autoSave.test.ts`).
  */
-import { ipcErrorMessage, oide } from '../../lib/bridge';
+import { ipcErrorCode, ipcErrorMessage, oide } from '../../lib/bridge';
 import { toast } from '../../stores/ui';
 import { autoSaveOn, useFiles } from './filesStore';
 
@@ -40,8 +40,8 @@ export interface SaveState {
   autoSaveFailed?: boolean;
   /** Discard changes is reading the file again: nothing is auto-saved meanwhile. */
   reloading?: boolean;
-  /** A rename, move, delete or Discard changes of this file is running: nothing is auto-saved meanwhile. */
-  held?: boolean;
+  /** Renames, moves, deletes or Discard changes of this file running: nothing is written meanwhile. */
+  held?: number;
 }
 
 export const isDirty = (e: SaveState): boolean => e.model.getAlternativeVersionId() !== e.saved;
@@ -83,7 +83,7 @@ export function createSaver<E extends SaveState>(entries: Map<string, E>): Saver
       e.pending = (e.pending ?? 0) + 1;
       const run = async (): Promise<boolean> => {
         const id = idOf(e);
-        if (!id || e.model.isDisposed() || e.readOnly) return false;
+        if (!id || e.model.isDisposed() || e.readOnly || e.held) return false;
         if (auto && (e.reloading || e.held || !isDirty(e))) return !isDirty(e);
         const at = id.indexOf('::');
         const root = id.slice(0, at);
@@ -91,10 +91,18 @@ export function createSaver<E extends SaveState>(entries: Map<string, E>): Saver
         saver.onWriteState(id);
         try {
           if (auto) {
-            const disk = await oide.invoke('files.read', { root, path }).catch(() => null);
+            let readError: unknown;
+            const disk = await oide.invoke('files.read', { root, path }).catch((err: unknown) => {
+              readError = err;
+              return null;
+            });
             if (idOf(e) !== id || e.model.isDisposed() || e.reloading || e.held) return false;
             if (!disk || disk.binary || disk.content !== e.base) {
-              const why = disk ? 'changed on disk since you opened it' : 'is no longer on disk (renamed, moved or deleted)';
+              const why = disk
+                ? 'changed on disk since you opened it'
+                : ipcErrorCode(readError) === 'not_found'
+                  ? 'is no longer on disk (renamed, moved or deleted)'
+                  : `could not be read (${ipcErrorMessage(readError)})`;
               if (!e.autoSaveFailed) toast(`${path} ${why}, so auto save stopped for it. Save writes your version.`, 'warning');
               e.autoSaveFailed = true;
               return false;
@@ -141,12 +149,12 @@ export function createSaver<E extends SaveState>(entries: Map<string, E>): Saver
       const list = [...entries].filter(([id]) => id.slice(0, id.indexOf('::')) === root && under(id.slice(id.indexOf('::') + 2))).map(([, e]) => e);
       for (const e of list) {
         cancelAutoSave(e);
-        e.held = true;
+        e.held = (e.held ?? 0) + 1;
       }
       await Promise.all(list.map((e) => e.writing));
       return () => {
         for (const e of list) {
-          e.held = false;
+          e.held = Math.max(0, (e.held ?? 1) - 1);
           saver.schedule(e);
         }
       };
