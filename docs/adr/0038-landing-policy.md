@@ -27,7 +27,11 @@ person's click.
 2. **Push a PR fix to the open PR** (PR auto-fix, 2026-11-29): only once the gate reached Verified
    again, or when the gate does not apply (ADR 0036). Unchanged.
 3. **Ask the forge to merge a verified pull request** (2026-12-01, [below](#auto-merge-through-the-forge)):
-   per project, `agents.landing.autoMerge[projectId]`, off by default. oIDE never merges itself.
+   per project, `agents.landing.autoMerge[projectId]`, off by default. oIDE never merges a pull request itself.
+4. **Merge Verified work into main on this machine, and push it** (2026-12-02,
+   [below](#local-landing-a-merge-queue-for-verified-work)): per project, `agents.landing.localMerge[projectId]`,
+   off by default; "and push" is a second switch, also off. The one exception to "oIDE never merges by itself",
+   for repositories that land work with oIDE's own Merge rather than a forge.
 
 ### Conditions for opening a pull request
 `GitService.autoOpenPr(agent)` (`apps/desktop/src/main/services/git.ts`), called by
@@ -136,8 +140,76 @@ message; that head is never asked for again, and the project backs off (10 min �
 Telemetry: `pr_auto_merge { outcome: requested | refused_unprotected | turned_off_stale | error | merged }`
 and the setting key `agents.landing.autoMerge`, never repository or branch names.
 
+## Local landing: a merge queue for Verified work
+
+Amendment, 2026-12-02 (card "Local landing: a merge queue for Verified work"). **Decision: approved by the
+project's owner, merge and push.** Until now this ADR said oIDE never merges by itself and left "a merge queue
+for local merges" out of scope.
+
+### Why an exception
+The forge path assumes a pull request: open it, let GitHub merge it under the branch's rules. Some repositories,
+oIDE's own among them, land work with oIDE's local **Merge** (`git.mergeLocal`, a `--no-ff` merge into the main
+checkout) and a push: main's history is a row of `Merge oide/… (…)` commits. For them the two landing steps above
+never fire, and the last click of every card is a person's. Here there are no branch rules to defer to, so the
+queue brings its own: the work is checked again **on main merged into it**, and only that exact tree is merged.
+
+### The local switch
+Settings › Projects › "Merge Verified work into main on this machine", per project, on this computer:
+`agents.landing.localMerge[projectId] = { on, push }`, both off. "And push main" is the second switch. Never read
+from `.oide/`, a board or anything else in the repository. Trusted projects only. Main shows a native confirmation
+the first time it goes on for a project, and every time "and push" goes on. While it is on for a project, landing
+does not also open pull requests there (one landing path per project).
+
+### The queue
+`LocalLandingService` (`apps/desktop/src/main/services/local-landing.ts`). Per project, oldest Verified first,
+one agent at a time:
+
+1. **Who may enter.** A branch agent in its own worktree, idle (ready for review or done), not paused, not
+   resolving conflicts, no PR fix in flight; verification `verified` and the worktree still exactly the verified
+   fingerprint; no path that always needs a person (ADR 0035; a check that fails counts as needing one); its board
+   card not in a closed column (Won't do); its base is a branch (not a commit).
+2. **Main must be safe to merge into.** The main checkout is on the agent's base branch, has no local changes
+   (tracked or untracked) and no merge in progress. With push on: the branch has an upstream, is not behind it
+   (after the last fetch) and has no unpushed commits of its own (oIDE never publishes a person's commits).
+   Otherwise the project's queue holds, and the status bar says why.
+3. **Keep the branch current.** When main's HEAD is not in the branch, main is merged into the agent's
+   worktree (`git merge --no-edit <base>`, never a rebase; leftovers committed first for the agent, as Merge does).
+   A conflict aborts that merge, changes nothing, says so in one toast and skips the agent until its work changes.
+4. **Check the merged tree.** The verification gate runs again at once on the merged worktree (its re-verify,
+   ADR 0036: only main merged in cleanly keeps the reviewer's pass, so only the checks run). The queue waits for it.
+   Failed checks are a normal gate round: the failures go back to the agent (`check-failure`), the queue moves on to
+   the next agent, and the agent comes back to the queue once it is Verified again.
+5. **Merge.** Only when the gate is Verified on the merged tree, main's HEAD is in the branch and the worktree is
+   still that fingerprint (checked again right before the merge): the Merge button's path (`GitService.mergeLocal`,
+   `--no-ff`, `Merge <branch> (<title>)`), without its auto-stash. The agent is archived as merged, as by the button.
+6. **Push.** With push on, `git push` of the main checkout's branch, one at a time per project (`serialPush`).
+   Never `--force`; a rejected push leaves main ahead of its upstream, so the queue holds (point 2) until a person
+   pulls and pushes.
+
+### Undo
+The toast after each merge offers **Revert this merge**: `git revert -m 1 <merge>` in the main checkout (a new
+commit, never a reset), refused when main has local changes. When that merge was pushed, the revert is pushed too.
+Main keeps the last 20 merges it made (`local-landing:merges` in `ui_state`); the renderer can only name one of
+those, never a commit.
+
+### Pause
+The status bar shows the queue next to Autopilot ("Landing · merging <title> · 2 waiting") with Pause. Pause stops
+the next step at once; a step already running (a merge, a push) finishes.
+
+### Never
+Work that is `needs-person`, `failed`, changed since it was verified, or whose card is in Won't do. An untrusted
+project. A main checkout with local changes or on another branch. A rebase, a reset or a force-push. Pushing commits
+oIDE did not make by this queue. Anything while the switch is off.
+
+### Telemetry
+`local_landing { outcome: merged | pushed | push_failed | checks_failed | conflicts | failed | reverted }` and the
+setting key `agents.landing.localMerge`; never repository, branch or agent names.
+
 ## Consequences
 - With the setting on, a card goes from approved to an open PR with CI running, with no click.
+- With "Merge Verified work into main on this machine" on, a card goes from approved to merged into main (and,
+  with "and push", pushed) with no click; the person's levers are the checks the project declares, the gate,
+  Pause, and Revert this merge.
 - With auto-merge on too, on a protected branch, it goes on to merged without a click once CI and the
   required reviews pass; the person's levers are the branch rules, the gate, and Review's Turn off.
 - The person who set up the gate (checks they accepted, a reviewer they switched on) decides what
