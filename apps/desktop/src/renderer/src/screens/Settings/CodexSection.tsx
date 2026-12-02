@@ -3,6 +3,7 @@ import { CODEX_DEFAULT_MODEL, TESTED_CODEX_RANGE, type CliInfo, type Settings } 
 import { cn } from '@oide/ui';
 import { useCodex } from '../../stores/codex';
 import { formatResetIn, formatResetTime } from '../../lib/format';
+import { codexWindowLabel } from '../../lib/planWindows';
 import { useTerminals } from '../../stores/terminals';
 import { CliPathInput, ExtraFlagsInput, MODE_OPTIONS } from './ClaudeCodeSection';
 import { H1, Rd, Row, Sec, describedBy, inp, savePatch } from './ui';
@@ -29,13 +30,7 @@ export function codexHealth(info: CliInfo | null, detected: boolean): CodexHealt
   return 'connected';
 }
 
-/** A usage window as people say it: "5 hours", "7 days", "30 days". */
-export function codexWindowLabel(minutes: number | undefined): string {
-  if (minutes === undefined) return 'Usage';
-  if (minutes % 1440 === 0) return `${minutes / 1440} ${minutes === 1440 ? 'day' : 'days'}`;
-  if (minutes % 60 === 0) return `${minutes / 60} ${minutes === 60 ? 'hour' : 'hours'}`;
-  return `${minutes} minutes`;
-}
+export { codexWindowLabel };
 
 /**
  * Settings › Agent CLIs › Codex (ADR 0040): the user's own `codex`, its sign-in (a terminal running `codex login`,

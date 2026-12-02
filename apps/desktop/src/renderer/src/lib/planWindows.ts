@@ -51,3 +51,19 @@ export function meterWindows(windows: readonly PlanWindowUsage[], now: number): 
 
 /** 0..100, from the CLI's 0..1 utilization. */
 export const pctOf = (w: Pick<PlanWindowUsage, 'utilization'>): number => Math.round(Math.min(1, Math.max(0, w.utilization ?? 0)) * 100);
+
+/** A Codex usage window (`CliInfo.usage`, its length in minutes) as people say it: "5 hours", "7 days", "30 days". */
+export function codexWindowLabel(minutes: number | undefined): string {
+  if (minutes === undefined || minutes <= 0) return 'Usage';
+  if (minutes % 1440 === 0) return `${minutes / 1440} ${minutes === 1440 ? 'day' : 'days'}`;
+  if (minutes % 60 === 0) return `${minutes / 60} ${minutes === 60 ? 'hour' : 'hours'}`;
+  return `${minutes} minutes`;
+}
+
+/** The same, for a meter: "5h", "7d", "30d", "90m"; empty without a length. */
+export function codexWindowShort(minutes: number | undefined): string {
+  if (minutes === undefined || minutes <= 0) return '';
+  if (minutes % 1440 === 0) return `${minutes / 1440}d`;
+  if (minutes % 60 === 0) return `${minutes / 60}h`;
+  return `${minutes}m`;
+}

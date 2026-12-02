@@ -133,8 +133,9 @@ nothing in the file counts (SEC-26).
 - **UI**: in the queue column, a **Not approved** (or **Changed since approved**) chip on cards
   without a valid approval; the card panel says "Approved by you · <date>", "Not approved by a
   person" or "Changed since you approved it" with **Approve**. A card in a column without a role (a
-  backlog) shows "Not in <Queue>, so no agent picks it up." with Approve shown but `aria-disabled`,
-  its tooltip (hover and focus) saying "Move this card to <Queue> to approve it for an agent."; cards
+  backlog) shows "Not in <Queue>, so no agent picks it up." with **Move to <Queue>** (tooltip: "Moves this
+  card to <Queue>, which approves it for an agent."), the same user move as the Column select, so it
+  approves the card as it was on screen (an Approve that could not be pressed read as broken); cards
   in the in-progress, in-review and done columns show no approval row. The empty queue column says
   "Move a card here to approve it for an agent." `artifacts.changed` with
   `change: 'approval'` refreshes open boards. One-time teaching tips explain each rule the first

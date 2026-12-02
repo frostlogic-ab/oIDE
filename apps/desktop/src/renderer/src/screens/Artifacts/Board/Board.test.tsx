@@ -396,7 +396,7 @@ describe('BoardViewer (ADR 0022)', () => {
     expect(within(panel).queryByRole('button', { name: 'Approve' })).toBeNull();
   });
 
-  it('a card outside the queue shows Approve that says why it cannot be pressed, and a done card shows none', async () => {
+  it('a card outside the queue offers the move that approves it, and a done card shows no approval row', async () => {
     const [fix, dark] = board.cards.map((c) => c.id) as [string, string];
     board = applyBoardOps(board, [{ op: 'move_card', cardId: fix, column: 'Proposed' }, { op: 'move_card', cardId: dark, column: 'Shipped' }], { author: 'user' }).board;
     render(<Harness />);
@@ -404,15 +404,20 @@ describe('BoardViewer (ADR 0022)', () => {
     let panel = screen.getByRole('complementary', { name: 'Card' });
     await act(async () => undefined);
     const row = within(panel).getByRole('region', { name: 'Approval' });
+    expect(row.textContent).toContain('Not in Approved, so no agent picks it up.');
     expect(within(panel).queryByText('Not approved by a person')).toBeNull();
-    const approve = within(row).getByRole('button', { name: 'Approve' });
-    // Focusable (aria-disabled, not disabled), and the reason is its description on hover and focus.
-    expect(approve.getAttribute('aria-disabled')).toBe('true');
-    expect((approve as HTMLButtonElement).disabled).toBe(false);
-    expect(document.getElementById(approve.getAttribute('aria-describedby')!)!.textContent).toBe('Move this card to Approved to approve it for an agent.');
-    fireEvent.click(approve);
-    await act(async () => undefined);
+    // No Approve that cannot be pressed: the row offers the move, and says what it does.
+    expect(within(row).queryByRole('button', { name: 'Approve' })).toBeNull();
+    const move = within(row).getByRole('button', { name: 'Move to Approved' });
+    expect(move.hasAttribute('aria-disabled')).toBe(false);
+    expect(document.getElementById(move.getAttribute('aria-describedby')!)!.textContent).toBe('Moves this card to Approved, which approves it for an agent.');
+    fireEvent.click(move);
+    // The user's move into the queue approves the card as it was on screen (no separate Approve call).
+    await waitFor(() => expect(approvals[fix]).toMatchObject({ state: 'approved' }));
+    expect(seenCalls).toEqual([{ [fix]: cardContentHash(board.cards.find((c) => c.id === fix)!) }]);
     expect(approveCalls).toEqual([]);
+    await waitFor(() => expect(within(panel).getByRole('region', { name: 'Approval' }).textContent).toMatch(/Approved by you · /));
+    expect(within(column(/^Approved/)).getByRole('button', { name: 'Fix login' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Dark mode' }));
     panel = screen.getByRole('complementary', { name: 'Card' });
     await act(async () => undefined);

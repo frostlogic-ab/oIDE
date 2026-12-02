@@ -108,7 +108,7 @@ started cannot go back to it (the supervisor refuses, as for Antigravity).
 | `contextCompaction`, `thread/compacted` | `compact` started / done |
 | `turn/plan/updated` | `todos` (from the schema; not seen in a recording) |
 | `thread/tokenUsage/updated` | `context-usage` (last request's tokens of `modelContextWindow`); per-turn `usage` (`totalsOnly`, cached input apart) |
-| `account/rateLimits/updated` | `plan-usage` per window (`43200m` = 30 days on a free plan) → Settings › Codex and the status-bar chip |
+| `account/rateLimits/updated` | `plan-usage` per window (`43200m` = 30 days on a free plan) → Settings › Codex and the status-bar Codex meter |
 | `turn/completed` | `result`: success, `error_during_execution` (interrupted), or failed with Codex's `codexErrorInfo` |
 | `warning`, `configWarning`, a failed MCP server | `stderr` note |
 
@@ -151,7 +151,7 @@ Autopilot starts Codex agents only while Codex is found and not signed out.
 | Artifact agents, Autopilot starts | yes (Agent CLI picker; Settings › Agents › Agent CLI for new agents) |
 | Stop / resume / restart restore | yes (`turn/interrupt`, `thread/resume`) |
 | Context ring, `/compact` | yes |
-| Plan usage | the plan type and its usage windows (Settings › Codex, status bar); Autopilot's usage ceiling does not read them yet |
+| Plan usage | the plan type and its usage windows (Settings › Codex, the status bar's Codex meter); Autopilot's usage ceiling does not read them yet |
 | Reviewer agents | no: Claude Code reviews Codex work |
 | Work in the project folder, focus presets, routed / subagent strategies, effort control, custom models, Claude Code accounts | no |
 
