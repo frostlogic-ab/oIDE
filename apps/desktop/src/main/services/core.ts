@@ -325,7 +325,11 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   settings.onChange((s) => ctx.emit('settings.changed', s));
 
   // Set below: the artifact store and the MCP server are created before the services they call into.
+<<<<<<< HEAD
   const late: { agents?: AgentsService; retrieval?: ArtifactRetrievalService; starter?: AgentStarterService; reviewer?: ReviewerService; boardFollow?: BoardFollowService; cardChanges?: CardChangeService; autopilot?: AutopilotService; schedules?: ScheduleService; issueSync?: IssueSyncService } = {};
+=======
+  const late: { agents?: AgentsService; retrieval?: ArtifactRetrievalService; starter?: AgentStarterService; reviewer?: ReviewerService; boardFollow?: BoardFollowService; verification?: VerificationService; autopilot?: AutopilotService; schedules?: ScheduleService; issueSync?: IssueSyncService } = {};
+>>>>>>> main
   const worktrees = new WorktreeManager({ appDataDir: ctx.userDataDir, location: settings.get().agents.worktreeLocation });
   const artifacts = new ArtifactStore({
     db: store.database,
@@ -673,6 +677,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     metaOf: (id) => artifacts.metaOf(id),
     updateBoardFrom: (id, make, c) => artifacts.updateBoardFrom(id, make, c),
     agent: (id) => agents.supervisor.get(id),
+    // Gate on, the card moves when the gate ends, not on the submit (set up further down).
+    gateActive: (id) => late.verification?.active(id) ?? false,
     agentExists: (id) => !!agents.supervisor.get(id) || !!store.agents.get(id),
     hasProject: (id) => !!projects.get(id),
     trusted: (id) => projects.get(id)?.trusted === true,
@@ -1003,6 +1009,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     },
     notifyReady: (id, end) => {
       agents.notifyGateEnded(id, end);
+      // Cards follow the gate: a card linked to the agent moves to In review now, with the outcome.
+      boardFollow.gateEnded(id);
       // A PR fix held for the gate: pushed now, or left to the user (GitService decides).
       const s = agents.supervisor.get(id);
       if (s?.prFix) git.noteSummary(s);
@@ -1018,6 +1026,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     log: ctx.log,
   });
   agents.verification = verification;
+  late.verification = verification;
   git.prGate = (id) => verification.prPush(id);
   // Flow (Usage › Flow): every pull request oIDE creates, by the button or by landing (ADR 0038).
   git.onPrOpened = (id) => agents.noteFlow(id, 'pr_opened');

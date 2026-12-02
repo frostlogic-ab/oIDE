@@ -435,6 +435,17 @@ With the gate on, "ready for review" fires when the gate ends, not on the first 
 "<title> is ready for review · Verified", or a warning with the reason when it failed
 (`notifyReady`). When the gate does not apply or has no evidence, it fires on the submit as before.
 
+### Board cards
+
+A board card linked to the agent follows the gate, not the submit
+([kanban-boards](kanban-boards.md#cards-follow-their-agents)): it stays in progress while the gate is
+`checking`, `reviewing` or `fixing` (and while a submit waits for the gate to start), and moves to in
+review once, when the gate ends `verified`, `failed` or `needs-person`. The oIDE comment leads with the
+outcome (`gateLine` in `services/board-follow.ts`): "Verified · checks 4/4 · reviewer pass", "Gate
+failed after 3 rounds: <reason>", "Needs a person: touches .github/workflows/ci.yml". A gate that
+steps aside (nothing to verify) or does not apply: the card moves on the submit, as before. A gate the
+user cancels (a message, Stop, Pause) leaves the card in progress until the next submit.
+
 ### UI
 
 - Wall ([screen-wall](screen-wall.md#verification-gate)): badges Checking, In review, Fixing checks /

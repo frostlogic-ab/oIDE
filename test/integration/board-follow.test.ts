@@ -1,3 +1,5 @@
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { AgentSummary, KanbanBoard } from '../../packages/protocol/src/index.js';
 import { cleanup, git, makeRepo, startHarness, waitFor, type Harness } from './harness.js';
@@ -105,5 +107,96 @@ describe('cards follow their agents (main services, fake-claude)', () => {
     const plainAfter = await boardOf(h, plain.id);
     expect(columnOf(plainAfter, plainCard)).toBe('Approved');
     expect(plainAfter.cards.find((c) => c.id === plainCard)!.comments).toEqual([]);
+  }, 120_000);
+
+  it('gate on: the card stays In progress while the gate checks and the agent fixes, then moves to In review once, with the outcome', async () => {
+    // A trusted repo whose accepted check passes only once fixed.txt exists: round 1 fails and goes back.
+    const repo = makeRepo();
+    dirs.push(repo);
+    mkdirSync(join(repo, '.oide'), { recursive: true });
+    const check = { id: 'fixed', name: 'fixed.txt exists', command: `node -e "process.exit(require('fs').existsSync('fixed.txt') ? 0 : 1)"`, timeoutSec: 60 };
+    writeFileSync(join(repo, '.oide', 'checks.json'), JSON.stringify({ version: 1, checks: [check] }, null, 2));
+    git(repo, 'add', '-A');
+    git(repo, 'commit', '-q', '-m', 'checks');
+    const h = await startHarness({ confirm: 'accept', trust: true });
+    open.push(h);
+    dirs.push(h.userData);
+    await h.call('settings.update', { patch: { agents: { verification: { checks: true, reviewer: false } } } });
+    h.allowOpen(repo);
+    const p = (await h.call('projects.open', { path: repo }))!;
+    const info = await h.call('checks.forProject', { projectId: p.id });
+    await h.call('checks.accept', { projectId: p.id, hash: info.hash });
+
+    const board = await h.call('artifacts.create', { title: 'Backlog', kind: 'board', projectId: p.id, location: 'app-data' });
+    const cardId = (await h.call('artifacts.boardApply', { id: board.id, ops: [{ op: 'add_card', title: 'Add feature', column: 'Approved' }] })).results[0]!.cardId!;
+    const [a] = await h.call('agents.spawn', { projectId: p.id, title: 'Gated', goal: 'Add feature.txt [fake-scenario:review]', mode: 'acceptEdits', strategy });
+    await h.call('artifacts.boardApply', { id: board.id, ops: [{ op: 'link_agent', cardId, agentId: a!.id }] });
+
+    // While the gate works, the card is In progress every time it is looked at.
+    const seen = new Map<string, string | undefined>();
+    const done = await waitFor(
+      async () => {
+        const s = await agent(h, a!.id);
+        if (s?.status === 'needs-permission' && s.pendingPermission) {
+          await h.call('agents.answerPermission', { agentId: a!.id, answer: { requestId: s.pendingPermission.requestId, behavior: 'allow' } }).catch(() => undefined);
+          return false;
+        }
+        const st = s?.verification?.state;
+        if (st === 'checking' || st === 'fixing' || st === 'reviewing') seen.set(st, columnOf(await boardOf(h, board.id), cardId));
+        return st === 'verified' && s;
+      },
+      'Verified',
+      90_000,
+    );
+    expect(done.verification).toMatchObject({ state: 'verified', round: 1, checks: 'passed' });
+    expect(seen.get('fixing')).toBe('In progress');
+    expect([...seen.values()].every((c) => c === 'In progress')).toBe(true);
+    const reviewed = await waitFor(async () => {
+      const b = await boardOf(h, board.id);
+      return columnOf(b, cardId) === 'In review' && b;
+    }, 'card in In review');
+    await h.services.boardFollow.idle();
+    const comments = (await boardOf(h, board.id)).cards.find((c) => c.id === cardId)!.comments;
+    expect(reviewed && comments).toHaveLength(1);
+    expect(comments[0]).toMatchObject({ author: 'oide' });
+    expect(comments[0]!.text.split('\n')[0]).toBe('Verified · checks 1/1 · after 1 round of fixes');
+  }, 120_000);
+
+  it('an agent a board agent started for a card (agents_start { card }), merged locally: its card moves to Shipped', async () => {
+    const repo = makeRepo();
+    dirs.push(repo);
+    const h = await startHarness({ confirm: 'accept' });
+    open.push(h);
+    dirs.push(h.userData);
+    await h.call('settings.update', { patch: { claude: { extraFlags: '--fake-scenario review' } } });
+    h.allowOpen(repo);
+    const p = (await h.call('projects.open', { path: repo }))!;
+    const board = await h.call('artifacts.create', { title: 'Backlog', kind: 'board', projectId: p.id, location: 'app-data' });
+    const cardId = (await h.call('artifacts.boardApply', { id: board.id, ops: [{ op: 'add_card', title: 'Add feature', column: 'Approved' }] })).results[0]!.cardId!;
+
+    // The board's artifact agent starts the builder through agents_start, linked to the card.
+    const boardAgent = await h.call('artifacts.startAgent', { id: board.id, text: 'Start an agent for the feature ticket.', mode: 'default' });
+    const child = await h.services.agentStarter.start({ agentId: boardAgent.id, projectId: p.id }, { goal: 'Add feature.txt', card: { boardId: board.id, cardId } });
+    expect(child.linkedCard).toBe(true);
+    await waitFor(
+      async () => {
+        const s = await agent(h, child.id);
+        if (s?.status === 'needs-permission' && s.pendingPermission) {
+          await h.call('agents.answerPermission', { agentId: child.id, answer: { requestId: s.pendingPermission.requestId, behavior: 'allow' } }).catch(() => undefined);
+          return false;
+        }
+        return s?.status === 'ready-for-review' && columnOf(await boardOf(h, board.id), cardId) === 'In review';
+      },
+      'builder ready, card in In review',
+      60_000,
+    );
+
+    expect(await h.call('git.mergeLocal', { agentId: child.id })).toMatchObject({ ok: true });
+    const head = git(repo, 'rev-parse', 'HEAD');
+    const shipped = await waitFor(async () => {
+      const b = await boardOf(h, board.id);
+      return columnOf(b, cardId) === 'Shipped' && b;
+    }, 'card in Shipped');
+    expect(shipped.cards.find((c) => c.id === cardId)!.comments.at(-1)).toMatchObject({ author: 'oide', text: `Merged (${head.slice(0, 7)})` });
   }, 120_000);
 });
