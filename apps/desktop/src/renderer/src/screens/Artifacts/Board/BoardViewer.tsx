@@ -29,6 +29,7 @@ import { issueSyncLine, syncNowTitle, useIssueSync, type IssueSync } from './iss
 import { ReadinessPanel, useReadiness, useReadinessPanel } from './ReadinessPanel';
 import { readyCount } from './readiness';
 import { trackReadinessOpened } from '../../../lib/telemetry';
+import { mergeClosed, StopAgentsDialog, type ClosedCard } from './StopAgentsDialog';
 
 type Detail = CommandOutput<'artifacts.get'>;
 
@@ -89,6 +90,8 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
       onClose();
     });
   const [settings, setSettings] = useState<false | 'properties' | 'columns' | 'sources'>(false);
+  /** Cards this person closed or deleted while an agent still works on them: "Stop the agent working on this card?". */
+  const [closedCards, setClosedCards] = useState<ClosedCard[]>([]);
   /** GitHub issues as cards (kanban-boards.md › Sources): the sync status, Sync now, Refresh from issue. */
   const issues = useIssueSync(meta.id, meta.version);
   /** Autopilot readiness (ReadinessPanel.tsx): open for this board, and its stations (also the header's "Ready: 7 of 9"). */
@@ -199,6 +202,7 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
         try {
           const out = await oide.invoke('artifacts.boardApply', { id: meta.id, ops, ...(Object.keys(seen).length ? { seen } : {}) });
           onSaved(out.meta, serializeBoard(out.board));
+          if (out.closed?.length) setClosedCards((list) => mergeClosed(list, out.closed!));
           return out.results as BoardOpResult[];
         } catch (err) {
           toast(`Couldn't change the board: ${ipcErrorMessage(err)}`, 'error');
@@ -397,7 +401,9 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
           }
         />
       )}
-      {settings && board && <BoardSettings
+      {closedCards.length > 0 && <StopAgentsDialog boardId={meta.id} items={closedCards} onClose={(done) => setClosedCards((list) => list.filter((c) => !done.some((d) => d.cardId === c.cardId)))} />}
+      {settings && board && (
+        <BoardSettings
           board={board}
           apply={apply}
           onClose={() => setSettings(false)}
@@ -411,7 +417,8 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
                 },
               }
             : {})}
-        />}
+        />
+      )}
     </section>
   );
 }

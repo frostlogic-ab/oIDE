@@ -758,6 +758,26 @@ describe('GitService PR auto-open (landing, ADR 0038)', { timeout: 60_000 }, () 
     await t.svc.dispose();
   });
 
+  it("the landing guard: work whose card is in Won't do is never pushed or opened; a failing check counts as closed", async () => {
+    for (const cardClosed of [vi.fn(async () => true), vi.fn(async (): Promise<boolean> => Promise.reject(new Error('board unreadable')))]) {
+      const t = lander();
+      t.svc.landing = { ...t.svc.landing!, cardClosed };
+      expect(await t.svc.autoOpenPr(t.agent)).toBe('skipped');
+      expect(cardClosed).toHaveBeenCalledWith('a1');
+      expect(t.created).toEqual([]);
+      expect(t.onRemote('work.txt')).toBeUndefined();
+      expect(t.notes).toEqual([]);
+      expect(t.tracked).toEqual([['board_change_reached_agent', { kind: 'landing_refused', autopilot: false }]]);
+      // Not recorded as handled: reopening the card lets the next Verified land it.
+      expect(t.kv.get('landing:a1')).toBeUndefined();
+      await t.svc.dispose();
+    }
+    const open = lander();
+    open.svc.landing = { ...open.svc.landing!, cardClosed: async () => false };
+    expect(await open.svc.autoOpenPr(open.agent)).toBe('opened');
+    await open.svc.dispose();
+  });
+
   it('off by default: nothing happens unless the setting is "verified"', async () => {
     const t = lander({ openPr: 'never' });
     expect(await t.svc.autoOpenPr(t.agent)).toBe('skipped');
@@ -1282,6 +1302,25 @@ describe('GitService auto-merge through the forge (ADR 0038)', () => {
     expect(await t.look({ headSha: sha(2), autoMerge: { on: false } })).toBe('requested');
     expect(t.gh.prMerge).toHaveBeenCalledTimes(2);
     expect(t.kv.get('automerge:a1')).toMatchObject({ requestedHead: sha(2) });
+    await t.svc.dispose();
+  });
+
+  it("the landing guard: never asks to merge work whose card is in Won't do, and turns off a request it made once the card is closed", async () => {
+    const closed = { current: true };
+    const t = merger();
+    t.svc.landing = { ...t.svc.landing!, cardClosed: async () => closed.current };
+    expect(await t.look()).toBe('skipped');
+    expect(t.gh.prMerge).not.toHaveBeenCalled();
+    closed.current = false;
+    expect(await t.look()).toBe('requested');
+    // The person moves the card to Won't do: oIDE's request is turned off on GitHub.
+    closed.current = true;
+    expect(await t.look({ autoMerge: { on: true, method: 'squash' } })).toBe('turned_off');
+    expect(t.gh.prAutoMergeOff).toHaveBeenCalledWith(t.wt, 12);
+    expect(t.notes.at(-1)).toMatchObject({ level: 'info', message: 'The card of PR #12 was closed, so oIDE turned its auto-merge off.' });
+    expect(t.tracked).toContainEqual(['board_change_reached_agent', { kind: 'landing_refused', autopilot: false }]);
+    expect(await t.look({ autoMerge: { on: false } })).toBe('skipped');
+    expect(t.gh.prMerge).toHaveBeenCalledTimes(1);
     await t.svc.dispose();
   });
 

@@ -17,7 +17,8 @@ import { AutopilotService } from './autopilot.js';
 import { AccountGovernor } from './governor.js';
 import { ScheduleService } from './schedules.js';
 import { IssueSyncService } from './issue-sync.js';
-import { BoardFollowService } from './board-follow.js';
+import { BoardFollowService, isClosedColumn } from './board-follow.js';
+import { CardChangeService } from './card-changes.js';
 import { ArtifactAgentService } from './artifact-agent.js';
 import { agentFileBytes, ArtifactRetrievalService } from './artifact-retrieval.js';
 import { AgyCliService, CliService, CodexCliService } from './cli.js';
@@ -75,6 +76,8 @@ export interface Services {
   agentStarter: AgentStarterService;
   /** Cards follow their agents: main moves a linked card to in progress, in review and done (kanban-boards.md). */
   boardFollow: BoardFollowService;
+  /** Board changes reach the running agent: card edits since it started, Send the changes (kanban-boards.md). */
+  cardChanges: CardChangeService;
   /** Autopilot: the board starts agents for cards a person approved (ADR 0039). */
   autopilot: AutopilotService;
   /** Schedules: saved Spawns that start at set times while oIDE is open (ADR 0039, Schedules). */
@@ -322,7 +325,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   settings.onChange((s) => ctx.emit('settings.changed', s));
 
   // Set below: the artifact store and the MCP server are created before the services they call into.
-  const late: { agents?: AgentsService; retrieval?: ArtifactRetrievalService; starter?: AgentStarterService; reviewer?: ReviewerService; boardFollow?: BoardFollowService; verification?: VerificationService; autopilot?: AutopilotService; schedules?: ScheduleService; issueSync?: IssueSyncService } = {};
+  const late: { agents?: AgentsService; retrieval?: ArtifactRetrievalService; starter?: AgentStarterService; reviewer?: ReviewerService; boardFollow?: BoardFollowService; cardChanges?: CardChangeService; verification?: VerificationService; autopilot?: AutopilotService; schedules?: ScheduleService; issueSync?: IssueSyncService } = {};
   const worktrees = new WorktreeManager({ appDataDir: ctx.userDataDir, location: settings.get().agents.worktreeLocation });
   const artifacts = new ArtifactStore({
     db: store.database,
@@ -332,6 +335,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       ctx.emit('artifacts.changed', id ? { id, ...info } : {});
       // Cards follow their agents: the agent → card index follows the boards.
       late.boardFollow?.artifactChanged(id, info);
+      // Board changes reach the running agent: a card that reads differently from what its agent got.
+      late.cardChanges?.boardChanged(id, info);
       // A board with Autopilot on changed (a card moved, approved, edited), or the list did.
       if (!id || late.autopilot?.watches(id)) late.autopilot?.poke();
       if (id && info?.change === 'deleted') late.autopilot?.forget(id);
@@ -680,6 +685,28 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   agents.supervisor.on('summary', (s) => boardFollow.observe(s));
   agents.supervisor.on('archived', (s) => boardFollow.archived(s));
   agents.supervisor.on('removed', (id) => boardFollow.removed(id));
+  // Board changes reach the running agent (kanban-boards.md): what each linked agent last received of its card.
+  const cardChanges = new CardChangeService({
+    boards: () => artifacts.list({ kind: 'board' }),
+    metaOf: (id) => {
+      try {
+        return artifacts.metaOf(id);
+      } catch {
+        return undefined;
+      }
+    },
+    readBoard: (id) => artifacts.readBoard(id),
+    agent: (id) => agents.supervisor.get(id),
+    agentExists: (id) => !!agents.supervisor.get(id) || !!store.agents.get(id),
+    hasProject: (id) => !!projects.get(id),
+    trusted: (id) => projects.get(id)?.trusted === true,
+    kv: { get: (key, schema) => store.ui.kv.get(key, schema), set: (key, value) => store.ui.kv.set(key, value), delete: (key) => store.ui.kv.delete(key), keys: () => store.ui.kv.keys() },
+    setCardChange: (id, change) => agents.supervisor.setCardChange(id, change),
+    send: (id, text) => agents.send(id, { kind: 'text', text }),
+    log: (m, d) => ctx.log.warn(m, d ?? ''),
+  });
+  agents.supervisor.on('archived', (s) => cardChanges.forget(s.id));
+  agents.supervisor.on('removed', (id) => cardChanges.forget(id));
   // The governor's account lines (hard rule 6), one instance for Autopilot and Schedules.
   const governor = new AccountGovernor({
     settings: () => settings.get(),
@@ -908,6 +935,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     addComments: (builderId, findings) => store.review.addReviewerComments(builderId, findings),
     onCommentsChanged: (agentId) => ctx.emit('review.commentsChanged', { agentId }),
     // The board card that links the builder (the user started it from that card), in its own project.
+    // The criteria the builder last received through Send the changes, if it was sent any.
+    sentCard: (id) => cardChanges.sentFor(id),
     card: async (builder) => {
       for (const m of await artifacts.list({ kind: 'board' })) {
         if (m.projectId && m.projectId !== builder.projectId) continue;
@@ -1014,6 +1043,20 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       return s ? humanPaths.verdictFor(s) : true;
     },
     // The board card the agent is linked to (started from it), in its own project: an oIDE comment.
+    // The landing guard: the card the agent is linked to sits in a closed column (Won't do).
+    cardClosed: async (id) => {
+      const s = agents.supervisor.get(id);
+      if (!s) return false;
+      for (const m of await artifacts.list({ kind: 'board' })) {
+        if (m.projectId && m.projectId !== s.projectId) continue;
+        const board = (await artifacts.readBoard(m.id).catch(() => undefined))?.board;
+        if (!board) continue;
+        for (const card of board.cards) {
+          if (card.agents.includes(id) && isClosedColumn(board, card.column)) return true;
+        }
+      }
+      return false;
+    },
     commentOnCard: async (a, text) => {
       for (const m of await artifacts.list({ kind: 'board' })) {
         if (m.projectId && m.projectId !== a.projectId) continue;
@@ -1139,6 +1182,10 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   await agents.restore();
   // Restored agents on a card: followed from where they are (agents from an older build are baselined).
   boardFollow.afterRestore();
+  // Restored agents on a card: baselined (first seen) or compared with what they last received.
+  cardChanges.prune();
+  late.cardChanges = cardChanges;
+  cardChanges.boardChanged(undefined);
   // agy's used-up quota outlives a restart on the agents that wait for it (ADR 0030); the next turn that goes through clears it.
   for (const [provider, svc] of [['antigravity', agy], ['codex', codex]] as const) {
     const resets = agents.list().flatMap((a) => (providerOf(a) === provider && a.status === 'rate-limited' && a.rateLimitResetAt && a.rateLimitResetAt > Date.now() ? [a.rateLimitResetAt] : []));
@@ -1183,6 +1230,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     artifactAgents,
     agentStarter,
     boardFollow,
+    cardChanges,
     autopilot,
     schedules,
     issueSync,
@@ -1241,6 +1289,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       // No new board moves; the ones queued (a merge just before quit) are written before the store closes.
       boardFollow.dispose();
       await Promise.race([boardFollow.idle(), new Promise((r) => setTimeout(r, 5_000).unref?.())]);
+      cardChanges.dispose();
       verification.dispose();
       artifactNetwork.dispose();
       // Check commands run in worktrees: end them before agents and watchers let go of the folders.

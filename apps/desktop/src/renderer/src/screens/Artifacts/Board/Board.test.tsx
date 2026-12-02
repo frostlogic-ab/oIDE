@@ -38,6 +38,9 @@ const issueCalls: Array<[string, unknown]> = [];
 /** The board project's checks (`checks.forProject`); null: not answered. */
 let checksInfo: CommandOutput<'checks.forProject'> | null;
 const acceptCalls: unknown[] = [];
+/** What main says the next apply closed while a linked agent is live (`closed` in the boardApply answer). */
+let closedNext: CommandOutput<'artifacts.boardApply'>['closed'] | undefined;
+const stopCalls: unknown[] = [];
 
 const meta = () => ArtifactMeta.parse({ id: 'art-b', slug: 'backlog', title: 'Product Backlog', kind: 'board', projectId: 'oide', location: 'repo', version, entry: 'board.json', createdAt: now, updatedAt: now });
 const detailNow = (): Detail => ({ meta: meta(), content: serializeBoard(board), uses: [], versions: [{ version, ts: now, author: 'user' }] });
@@ -55,7 +58,13 @@ const invoke = vi.fn(async (command: string, input: unknown): Promise<unknown> =
     const approved = out.moves.filter((m) => m.to === queue).map((m) => m.cardId);
     for (const id of approved) approvals[id] = { at: now, state: 'approved' };
     for (const m of out.moves) if (m.from === queue && !approved.includes(m.cardId)) delete approvals[m.cardId];
-    return { meta: meta(), board, results: out.results, ...(approved.length ? { approved } : {}) };
+    const closed = closedNext;
+    closedNext = undefined;
+    return { meta: meta(), board, results: out.results, ...(approved.length ? { approved } : {}), ...(closed ? { closed } : {}) };
+  }
+  if (command === 'agents.stopForCard') {
+    stopCalls.push(input);
+    return { ok: true };
   }
   if (command === 'artifacts.boardApprovals') return { cards: { ...approvals } };
   if (command === 'issues.status' || command === 'issues.sync' || command === 'issues.refreshCard') {
@@ -126,6 +135,8 @@ beforeEach(() => {
   checksInfo = null;
   acceptCalls.length = 0;
   useReadinessPanel.setState({ boardId: null });
+  closedNext = undefined;
+  stopCalls.length = 0;
   invoke.mockClear();
   useAgents.setState({ byId: {} });
   useSettings.setState({ settings: null });
@@ -829,6 +840,49 @@ describe('GitHub issues as cards (kanban-boards.md › Sources)', () => {
     expect(within(section).getByText(/changed on GitHub/)).toBeTruthy();
     fireEvent.click(within(section).getByRole('button', { name: 'Refresh from issue' }));
     await waitFor(() => expect(issueCalls).toContainEqual(['issues.refreshCard', { boardId: 'art-b', cardId }]));
+  });
+
+  describe('Stop the agent working on this card?', () => {
+    const closeFixLogic = async (agents: Array<{ id: string; title: string; autopilot: boolean }>) => {
+      const card = board.cards.find((c) => c.title === 'Fix login')!;
+      closedNext = [{ cardId: card.id, cardTitle: 'Fix login', how: 'moved', column: "Won't do", agents }];
+      render(<Harness />);
+      const el = screen.getByRole('button', { name: 'Fix login' });
+      el.focus();
+      // Alt+ArrowRight moves it one column; main's answer says the move closed the card.
+      fireEvent.keyDown(el, { key: 'ArrowRight', altKey: true });
+      return await screen.findByRole('dialog', { name: /^Stop the agents? working on/ });
+    };
+
+    it('with an Autopilot agent on the card, Stop has focus and stops it; the worktree stays (no other call)', async () => {
+      const dialog = await closeFixLogic([{ id: 'a1', title: 'Login agent', autopilot: true }]);
+      expect(dialog.textContent).toContain("\"Fix login\" is in Won't do");
+      expect(dialog.textContent).toContain('Login agent');
+      expect(dialog.textContent).toContain('Stopping keeps its worktree; discard it from the Wall when you are done with it.');
+      await waitFor(() => expect(document.activeElement).toBe(within(dialog).getByRole('button', { name: 'Stop' })));
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Stop' }));
+      await waitFor(() => expect(stopCalls).toEqual([{ agentId: 'a1', boardId: 'art-b', cardId: board.cards.find((c) => c.title === 'Fix login')!.id, cardTitle: 'Fix login' }]));
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: /Stop the agent/ })).toBeNull());
+    });
+
+    it('without Autopilot, Keep has focus and closing it (Keep or Esc) stops nothing', async () => {
+      const dialog = await closeFixLogic([{ id: 'a1', title: 'Login agent', autopilot: false }]);
+      await waitFor(() => expect(document.activeElement).toBe(within(dialog).getByRole('button', { name: 'Keep' })));
+      fireEvent.keyDown(dialog, { key: 'Escape' });
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: /Stop the agent/ })).toBeNull());
+      expect(stopCalls).toEqual([]);
+    });
+
+    it('says "agents" and "these cards" when several agents work on it, and Keep stops nothing', async () => {
+      const dialog = await closeFixLogic([
+        { id: 'a1', title: 'Login agent', autopilot: false },
+        { id: 'a2', title: 'Second agent', autopilot: false },
+      ]);
+      expect(within(dialog).getByRole('heading', { name: 'Stop the agents working on these cards?' })).toBeTruthy();
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Keep' }));
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(stopCalls).toEqual([]);
+    });
   });
 });
 

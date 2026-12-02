@@ -253,6 +253,11 @@ export class GitService {
         verified(agentId: string): Promise<string | undefined>;
         needsPerson(agentId: string): Promise<boolean>;
         commentOnCard?(a: AgentSummary, text: string): Promise<void>;
+        /**
+         * The agent's card sits in a closed column (a done column that is not the merged one, e.g. Won't
+         * do): nobody wants the work, so it is never published. Throwing counts as closed (fail closed).
+         */
+        cardClosed?(agentId: string): Promise<boolean>;
       }
     | undefined;
   /**
@@ -1252,6 +1257,12 @@ export class GitService {
     this.landingBusy.add(a.id);
     try {
       if (await this.landing.needsPerson(a.id).catch(() => true)) return 'skipped';
+      // The person closed the card (Won't do): the work is not wanted, nothing is published.
+      if (await this.cardClosed(a.id)) {
+        this.o.ctx.log.debug('landing: the card is closed', { agent: a.id });
+        this.o.ctx.telemetry?.service.track('board_change_reached_agent', { kind: 'landing_refused', autopilot: !!cur.autopilot });
+        return 'skipped';
+      }
       const fp = await this.landing.verified(a.id).catch(() => undefined);
       if (!fp) return 'skipped';
       // Without gh or a remote nothing can be published: idle, no toast (Settings says why).
@@ -1288,6 +1299,7 @@ export class GitService {
     if (this.closed) return false;
     const now = this.o.agents.get(agentId);
     if (!now || WORKING.has(now.status) || now.status === 'paused' || now.verification?.state !== 'verified' || now.prFix) return false;
+    if (await this.cardClosed(agentId)) return false;
     return (await this.landing?.verified(agentId).catch(() => undefined)) === fp;
   }
 
@@ -1382,7 +1394,14 @@ export class GitService {
    * oIDE's PR, not open, no worktree any more). `unknown`: a check failed this time (git, the paths
    * check) or the agent is paused: neither asked nor turned off this round.
    */
-  private async mergeReady(a: AgentSummary, pr: AgentPrInfo): Promise<'ok' | 'stale' | 'no' | 'unknown'> {
+  /** The landing guard: the agent's card is closed (Won't do). An error counts as closed. */
+  private async cardClosed(agentId: string): Promise<boolean> {
+    const check = this.landing?.cardClosed;
+    if (!check) return false;
+    return check(agentId).catch(() => true);
+  }
+
+  private async mergeReady(a: AgentSummary, pr: AgentPrInfo): Promise<'ok' | 'stale' | 'no' | 'closed' | 'unknown'> {
     const cur = this.o.agents.get(a.id);
     if (!cur || cur.archived || !this.openedByOide(cur, pr.number) || pr.state !== 'open') return 'no';
     if (!pr.headSha || !cur.worktreePath || !existsSync(cur.worktreePath) || samePath(cur.worktreePath, this.o.projects.get(cur.projectId)?.path ?? '')) return 'no';
@@ -1406,6 +1425,7 @@ export class GitService {
       return 'unknown';
     }
     if (person) return 'stale';
+    if (await this.cardClosed(a.id)) return 'closed';
     // Still the same agent state after the awaits.
     const now = this.o.agents.get(a.id);
     if (!now || WORKING.has(now.status) || now.prFix || now.verification?.state !== 'verified' || now.verification.fingerprint !== v.fingerprint) return 'stale';
@@ -1483,7 +1503,7 @@ export class GitService {
       const backoff = this.autoMergeBackoff.get(a.projectId);
       const backingOff = !!backoff && this.nowMs() < backoff.until;
       const ready = await this.mergeReady(a, pr);
-      if ((ready === 'stale' || ready === 'no' || st.personOff) && ours) {
+      if ((ready === 'stale' || ready === 'no' || ready === 'closed' || st.personOff) && ours) {
         // oIDE's request no longer holds (the head is not the verified work, or there is nothing left to
         // check it against): turned off, fail closed. The project's backoff never holds this back; a failed
         // turn-off is tried again on a later lookup, at most every AUTOMERGE_OFF_RETRY_MS.
@@ -1498,7 +1518,7 @@ export class GitService {
           if (!st.failed.includes(key)) {
             st.failed.push(key);
             this.saveAutoMerge(a.id, st);
-            const why = st.personOff ? 'You turned auto-merge off' : `PR #${pr.number} is no longer exactly the verified work`;
+            const why = st.personOff ? 'You turned auto-merge off' : ready === 'closed' ? `The card of PR #${pr.number} was closed` : `PR #${pr.number} is no longer exactly the verified work`;
             this.o.ctx.emit('notify', { level: 'warning', message: `${why}, but oIDE could not turn it off on GitHub: ${(err as Error).message}`, agentId: a.id, ...this.viewUrl(pr.url) });
             this.o.ctx.telemetry?.service.track('pr_auto_merge', { outcome: 'error' });
           }
@@ -1509,7 +1529,10 @@ export class GitService {
         this.noteAutoMerge(a.id, pr.number, { on: false });
         // A person's Turn off that failed before, done now: said already, nothing to count.
         if (st.personOff) return 'turned_off';
-        this.o.ctx.emit('notify', { level: 'info', message: `PR #${pr.number} is no longer exactly the verified work, so oIDE turned its auto-merge off. It asks again once the work is verified.`, agentId: a.id });
+        if (ready === 'closed') {
+          this.o.ctx.telemetry?.service.track('board_change_reached_agent', { kind: 'landing_refused', autopilot: !!a.autopilot });
+          this.o.ctx.emit('notify', { level: 'info', message: `The card of PR #${pr.number} was closed, so oIDE turned its auto-merge off.`, agentId: a.id });
+        } else this.o.ctx.emit('notify', { level: 'info', message: `PR #${pr.number} is no longer exactly the verified work, so oIDE turned its auto-merge off. It asks again once the work is verified.`, agentId: a.id });
         this.o.ctx.telemetry?.service.track('pr_auto_merge', { outcome: 'turned_off_stale' });
         this.o.ctx.log.debug('auto-merge: turned off for unverified work', { agent: a.id });
         return 'turned_off';

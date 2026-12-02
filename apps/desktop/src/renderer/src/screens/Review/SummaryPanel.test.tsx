@@ -304,3 +304,16 @@ describe('SummaryPanel verification (ADR 0036)', () => {
     expect(steps).toEqual(['ChecksRunning', 'ReviewWaiting']);
   });
 });
+
+describe('SummaryPanel: the card changed', () => {
+  it('shows the card-change note with Send the changes, and none when the card is as the agent had it', async () => {
+    await setupMockApp();
+    const base = useAgents.getState().byId['a-webhook']!;
+    const { rerender } = render(<SummaryPanel agent={base} comments={[]} onSendFeedback={async () => {}} onJump={() => {}} />);
+    expect(screen.queryByRole('note', { name: 'Card changed' })).toBeNull();
+    const agent = { ...base, cardChange: { boardId: 'b-1', cardId: 'c-1', cardTitle: 'Webhook', parts: ['criteria' as const], canSend: true } };
+    rerender(<SummaryPanel agent={agent} comments={[]} onSendFeedback={async () => {}} onJump={() => {}} />);
+    expect(screen.getByRole('note', { name: 'Card changed' }).textContent).toContain('The card changed since this agent started · criteria');
+    expect(screen.getByRole('button', { name: 'Send the changes' })).toBeTruthy();
+  });
+});

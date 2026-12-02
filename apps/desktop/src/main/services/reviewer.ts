@@ -74,6 +74,8 @@ export interface ReviewerOptions {
   onCommentsChanged?: (builderId: string) => void;
   /** The board card the builder works on, when one links it. */
   card?: (builder: AgentSummary) => Promise<{ title: string; body: string } | undefined>;
+  /** The card as the builder last received it through Send the changes (its criteria are judged), if ever. */
+  sentCard?: (builderId: string) => { title: string; body: string } | undefined;
   /**
    * The builder's screenshots (ADR 0041) as image attachments, in order and within `limits`; those
    * that are gone or too large are left out. None: the reviewer is shown no images.
@@ -175,11 +177,12 @@ export function forReviewerCli(text: string, provider: AgentProvider): string {
 }
 
 /**
- * The acceptance criteria a review judges: those of the goal the builder received (what it was asked),
- * else those of its linked card. `changed` says the card's criteria are no longer the goal's.
+ * The acceptance criteria a review judges: those the builder last received. That is the card it was last
+ * sent with Send the changes (`sent`), else the goal it started with, else its linked card. `changed`
+ * says the card's criteria are no longer the ones the builder received.
  */
-export function reviewCriteria(goal: string | undefined, card: { body: string } | undefined): { criteria: string[]; changed: boolean } {
-  const fromGoal = acceptanceCriteria(goal ?? '');
+export function reviewCriteria(goal: string | undefined, card: { body: string } | undefined, sent?: { body: string }): { criteria: string[]; changed: boolean } {
+  const fromGoal = acceptanceCriteria(sent ? sent.body : (goal ?? ''));
   const fromCard = card ? acceptanceCriteria(card.body) : [];
   if (!fromGoal.length) return { criteria: fromCard, changed: false };
   const changed = card !== undefined && (fromCard.length !== fromGoal.length || fromCard.some((c, i) => c !== fromGoal[i]));
@@ -415,7 +418,10 @@ export class ReviewerService {
       const spec = this.o.agents.spec(builderId);
       const fingerprint = (await this.o.git.fingerprint(builderId).catch(() => undefined)) ?? `unknown-${this.now}`;
       const card = await this.o.card?.(builder).catch(() => undefined);
-      const { criteria, changed } = reviewCriteria(spec?.goal, card);
+      const sent = this.o.sentCard?.(builderId);
+      const { criteria, changed } = reviewCriteria(spec?.goal, card, sent);
+      // The reviewer reads the card as the builder last received it.
+      const shown = sent ?? card;
       // Screenshots the builder handed over with its review (ADR 0041), as images on the first message.
       const submitted = builder.review?.evidence ?? [];
       const shots = submitted.length && this.o.evidence ? await this.o.evidence(builderId, submitted, ATTACHMENT_LIMITS).catch(() => []) : [];
@@ -428,7 +434,7 @@ export class ReviewerService {
         projectId: builder.projectId,
         ...(cli.provider !== 'claude' ? { provider: cli.provider } : {}),
         title: `Review: ${builder.title}`.replace(/\s+/g, ' ').trim().slice(0, 200),
-        goal: forReviewerCli(reviewerGoal({ builder, ...(spec ? { spec } : {}), ...(card ? { card } : {}), criteria, evidence: shots.map((s) => s.evidence), evidenceLeftOut: submitted.length - shots.length }), cli.provider),
+        goal: forReviewerCli(reviewerGoal({ builder, ...(spec ? { spec } : {}), ...(shown ? { card: shown } : {}), criteria, evidence: shots.map((s) => s.evidence), evidenceLeftOut: submitted.length - shots.length }), cli.provider),
         ...(shots.length ? { attachments: shots.map((s) => s.image) } : {}),
         workIn: 'worktree-from-main',
         baseRef: builder.branch,
