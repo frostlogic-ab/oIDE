@@ -205,6 +205,29 @@ describe('Supervisor with fake-claude and the oIDE MCP server', () => {
     expect(h.saved.get(a!.id)?.status).toBe('has-question');
   });
 
+  it('a raised Max running starts queued agents at once; a lowered one stops no running agent', async () => {
+    const h = await harness({ extraFlags: '--fake-scenario permission', maxRunning: 1 });
+    const [a, b, c] = await h.sup.spawn(spec({ attempts: 3 }));
+    await status(h, a!.id, 'needs-permission');
+    expect(h.get(b!.id).status).toBe('queued');
+    expect(h.get(c!.id).status).toBe('queued');
+
+    // Raised to 2 while a still runs: b starts without waiting for a to finish, c stays queued.
+    h.settings.agents.maxRunning = 2;
+    h.sup.limitsChanged();
+    await status(h, b!.id, 'needs-permission');
+    expect(h.get(a!.id).status).toBe('needs-permission');
+    expect(h.get(c!.id).status).toBe('queued');
+
+    // Lowered to 1: both running agents keep running; c waits until fewer than 1 run.
+    h.settings.agents.maxRunning = 1;
+    h.sup.limitsChanged();
+    await new Promise((r) => setTimeout(r, 200));
+    expect(h.get(a!.id).status).toBe('needs-permission');
+    expect(h.get(b!.id).status).toBe('needs-permission');
+    expect(h.get(c!.id).status).toBe('queued');
+  });
+
   it('refuses to launch an agent whose custom model was removed, instead of falling back to the Claude plan', async () => {
     const models: CustomModel[] = [{ id: 'cm', name: 'Local', provider: 'compatible-api', baseUrl: 'http://127.0.0.1:8080', model: 'qwen', hasKey: false, extraEnv: {} }];
     const h = await harness({ extraFlags: '', customModels: models });

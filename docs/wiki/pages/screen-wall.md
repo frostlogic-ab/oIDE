@@ -56,6 +56,17 @@ Context ring: `contextUsed / contextWindow`, amber from Settings `contextWarnAt`
 "/compact suggested" from `contextSuggestCompactAt`. Clicking opens the confirm; only Compact calls
 `agents.compact` and then toasts "Sent /compact to … Compacting…". oIDE never compacts without it.
 
+Badge tooltips: the Autopilot line's badges (the verification gate badge, the reviewer badge, the
+verdict, "Needs a person" and "Started by Autopilot") use the kit's `Tooltip` (portal mode), not a
+native `title`. Each is a tab stop, so the tooltip opens on keyboard focus as on hover, and it is the
+badge's accessible description (`aria-describedby`). The first line carries the specifics (round and
+reason, file count, reviewer and builder, verdict summary, card title), the next the fixed sentence.
+The words live in one place, `lib/badgeTips.ts` (rendered by `components/TipLines.tsx`); the matching
+one-time tips (`wall.verifying`, `wall.gate-fixing`, `wall.verified`, `wall.gate-failed`,
+`wall.needs-person`) use the same sentences. `badgeTips.test.ts` fails when a gate state, approval
+state or Autopilot hold reason has no wording. The other badges (mode, Antigravity, merge conflicts,
+PR fix) still use `title`.
+
 Merge conflicts ([screen-review](screen-review.md#merge-conflicts)): a tile whose agent is resolving conflicts oIDE sent it
 (`summary.mergeConflict`) carries a "Resolving merge conflicts" badge in the badge row under the title, after the mode badge; one fixing its PR on its own (`summary.prFix`, see PR auto-fix below) carries "Fixing CI" or "Fixing PR conflicts"; a Ready-for-review one whose diff touches [paths that always need a person](human-paths.md) (`needsPerson(summary)`) carries an amber "Needs a person" badge (tooltip: how many files), never anything green, and counts under Needs you (`isNeedsYou` in `stores/agents.ts`; main's app icon badge counts it too). A Ready-for-review tile
 shows, next to its diff stat, how its branch stands against the main checkout ("Up to date with main",
@@ -278,7 +289,8 @@ ready. The tile reads `AgentSummary.verification`:
 
 - Badges: "Checking" (the project's checks run), "In review" (an independent reviewer reads it),
   "Fixing checks" or "Fixing review findings" (oIDE sent the failures back and the agent works on
-  them), "Verified" (green), "Gate failed" (amber). The tooltip gives the round ("Round 2 of 3").
+  them), "Verified" (green), "Gate failed" (amber). The tooltip gives the round ("Round 2 of 3"),
+  the reason when there is one, and what the state means.
 - While checking or reviewing, the tile says "Verifying" and lists the steps (checks, review) with
   their state. It counts under Running, not Review, and the filter chips follow. A `failed` gate counts
   under Needs you (the `N` key goes to it). A `verified` agent counts under Review as before.

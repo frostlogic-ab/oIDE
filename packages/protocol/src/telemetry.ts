@@ -838,6 +838,12 @@ export const TELEMETRY_EVENTS = {
       files: CountBucket,
     }),
   }),
+  issues_synced: def({
+    from: 'main',
+    question:
+      'Do boards bring GitHub issues in as cards (kanban-boards.md › Sources): how often a sync runs, how often it fails or cannot run (gh missing, offline, untrusted project), and how many cards one adds?',
+    props: z.object({ outcome: z.enum(['ok', 'error', 'unavailable']), added: CountBucket }),
+  }),
   autopilot_toggled: def({
     from: 'main',
     question: 'Do people switch Autopilot (ADR 0039) on for their boards, and do they switch it off again?',
@@ -909,7 +915,7 @@ export const TELEMETRY_EVENTS = {
       'Do people and agents work kanban boards together: who changes a board (the user or an agent), what they change (cards, comments, columns, properties, agents started from a card) and how many changes go at once?',
     props: z.object({
       by: z.enum(['user', 'agent']),
-      area: z.enum(['cards', 'comments', 'columns', 'properties', 'agent_link', 'roles', 'blockers', 'mixed']),
+      area: z.enum(['cards', 'comments', 'columns', 'properties', 'agent_link', 'roles', 'blockers', 'sources', 'mixed']),
       ops: CountBucket,
     }),
   }),

@@ -387,18 +387,18 @@ export class AutopilotService {
    * The account lines of the governor (the same for every board: Autopilot starts on the account
    * Spawn preselects). Undefined when a start may go ahead.
    */
-  private accountHold(): AutopilotHoldReason | undefined {
+  private accountHold(): { reason: AutopilotHoldReason; usage?: number } | undefined {
     const now = this.now;
     const { provider, account } = this.accountKey();
     // The shared lines (governor.ts): rate limit, signed out, usage ceiling, a free slot and nobody queued.
     const v = this.governor.check(account, provider, now);
     if (v.retryAt !== undefined) this.wakeAt(v.retryAt);
-    if (v.hold) return v.hold;
+    if (v.hold) return { reason: v.hold, ...(v.usage !== undefined ? { usage: v.usage } : {}) };
     // Autopilot's own: the pace.
     const last = this.state.lastStart[account];
     if (last !== undefined && now - last < AUTOPILOT_PACE_MS && now >= last) {
       this.wakeAt(last + AUTOPILOT_PACE_MS);
-      return 'no_slot';
+      return { reason: 'no_slot' };
     }
     return undefined;
   }
@@ -502,7 +502,10 @@ export class AutopilotService {
       if (global) ev.status.holding = global;
       else if (ev.status.holding) continue; // nothing eligible
       else if (ev.status.startsToday >= cap) ev.status.holding = 'daily_cap';
-      else if (account) ev.status.holding = account;
+      else if (account) {
+        ev.status.holding = account.reason;
+        if (account.usage !== undefined) ev.status.usage = account.usage;
+      }
     }
     // One start per evaluation: the board with the fewest starts today goes first (then the switch order).
     const ready = evals.filter((ev) => !ev.status.holding && ev.eligible.length).sort((a, b) => a.status.startsToday - b.status.startsToday);

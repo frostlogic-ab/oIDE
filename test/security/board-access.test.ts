@@ -87,4 +87,21 @@ describe('board access for agents (ADR 0022)', () => {
     expect(board.cards[0]).toMatchObject({ createdBy: 'agent:a1', agents: [], comments: [{ author: 'agent:a1', authorName: 'Fix login', text: 'Ship it' }] });
     await expect(backend.create({ agentId: 'a1', projectId: p.id }, { title: 'Two', kind: 'board', files: [{ path: 'board.json', content: '{}' }] })).rejects.toThrow(/one file/);
   });
+
+  it('an agent cannot add or change a board source (GitHub issues), not even on a board it creates', async () => {
+    const { store, backend, p } = setup();
+    const b = await store.create({ title: 'Backlog', kind: 'board', projectId: p.id });
+    const ctx = { agentId: 'a1', projectId: p.id };
+    await expect(backend.updateBoard!(ctx, b.id, [{ op: 'set_sources', sources: [{ kind: 'github-issues', label: 'oide' }] }])).rejects.toThrow(/Only the user sets the sources/);
+    await expect(backend.updateBoard!(ctx, b.id, [{ op: 'add_card', title: 'x' }, { op: 'set_sources', sources: [] }])).rejects.toThrow(/Only the user/);
+    // The user may (main's artifacts.boardApply).
+    await store.updateBoard(b.id, [{ op: 'set_sources', sources: [{ kind: 'github-issues', label: 'oide' }] }], { author: 'user' });
+    expect((await store.readBoard(b.id)).board.sources).toEqual([{ kind: 'github-issues', label: 'oide' }]);
+    // An agent cannot clear it either.
+    await expect(backend.updateBoard!(ctx, b.id, [{ op: 'set_sources', sources: [] }])).rejects.toThrow(/Only the user/);
+    expect((await store.readBoard(b.id)).board.sources).toHaveLength(1);
+    // A board an agent creates with sources in its JSON gets none.
+    const made = await backend.create(ctx, { title: 'Agent board', kind: 'board', content: serializeBoard({ ...defaultBoard(), sources: [{ kind: 'github-issues', label: 'oide' }] }) });
+    expect((await store.readBoard(made.id)).board.sources).toBeUndefined();
+  });
 });

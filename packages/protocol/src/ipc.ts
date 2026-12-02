@@ -4,6 +4,7 @@ import { ArtifactFile, ArtifactFileContent, ArtifactHost, ArtifactHostScope, Art
 import { BOARD_LIMITS, BoardOps, KanbanBoard } from './board.js';
 import { AutopilotStatus } from './autopilot.js';
 import { ScheduleSaveInput, ScheduleView } from './schedules.js';
+import { IssueSyncStatus } from './issue-sync.js';
 import { AgentEvent } from './events.js';
 import { CustomServer, ExtensionSettingField, ExtensionSettingValue, ExtensionUpdate, InstalledExtension, MarketplaceEntry } from './extensions.js';
 import { CloneProgress, CloneUrl, FolderName, GithubRepo } from './newProject.js';
@@ -768,6 +769,18 @@ export const Commands = {
    * live previous run, the governor). Its next time does not change. `conflict` with the reason when held.
    */
   'schedules.runNow': cmd(z.object({ id: Id }), z.object({ agentId: Id })),
+  /**
+   * GitHub issues as cards (kanban-boards.md › Sources): whether a board syncs its issues (and why not),
+   * its last sync, and the cards whose issue changed since. Kept on this machine, never in board.json.
+   */
+  'issues.status': cmd(z.object({ boardId: Id }), IssueSyncStatus),
+  /** Sync now: read the sources' issues with the user's gh and add or note them (at most every 2 minutes). */
+  'issues.sync': cmd(z.object({ boardId: Id }), IssueSyncStatus),
+  /**
+   * Refresh from issue (the user's path only): replace the card's body with the issue's text as it is on
+   * GitHub now. Only cards oIDE imported from an issue. A card approved for the queue loses its approval.
+   */
+  'issues.refreshCard': cmd(z.object({ boardId: Id, cardId: z.string().min(1).max(64) }), IssueSyncStatus),
   'artifacts.previewUrl': cmd(z.object({ id: Id }), z.object({ url: z.string() })),
   /**
    * The user answered a preview's "Allow this site?" bar (ADR 0032): let the artifact load assets
@@ -960,6 +973,8 @@ export const Events = {
   'autopilot.changed': AutopilotStatus,
   /** A schedule was saved, switched, deleted, ran or was skipped (the whole list). */
   'schedules.changed': z.array(ScheduleView),
+  /** A board's issue sync changed (a sync ran, a card was refreshed): its status, for the board's header. */
+  'issues.changed': IssueSyncStatus,
   'terminal.data': z.object({ terminalId: Id, data: z.string() }),
   'terminal.exit': z.object({ terminalId: Id, code: z.number().nullable() }),
   'extensions.changed': z.array(InstalledExtension),

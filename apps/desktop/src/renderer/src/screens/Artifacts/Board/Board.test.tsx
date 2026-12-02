@@ -12,6 +12,7 @@ import { useAutopilot } from '../../../stores/autopilot';
 import { useProjects } from '../../../stores/projects';
 import { useRouter } from '../../../stores/router';
 import { BoardViewer } from './BoardViewer';
+import { APPROVAL_TIPS, BLOCKED_TIP, NEXT_CHIP_HELD_TIP, NEXT_CHIP_TIP } from '../../../lib/badgeTips';
 import { autopilotLine } from './AutopilotBar';
 
 type Detail = CommandOutput<'artifacts.get'>;
@@ -30,6 +31,9 @@ let boardFlow: { shipped: number; medianLeadMs?: number; leadFrom?: 'approval' |
 let autopilot: { enabled: boolean; next?: string; holding?: string; eligible: number; waiting: number; unapproved: number; running: number; startsToday: number };
 const autopilotCalls: unknown[] = [];
 const seenCalls: Array<Record<string, string>> = [];
+/** Main's issue sync of this board (kanban-boards.md › Sources), as `issues.status` returns it; null: not answered. */
+let issueStatus: CommandOutput<'issues.status'> | null;
+const issueCalls: Array<[string, unknown]> = [];
 
 const meta = () => ArtifactMeta.parse({ id: 'art-b', slug: 'backlog', title: 'Product Backlog', kind: 'board', projectId: 'oide', location: 'repo', version, entry: 'board.json', createdAt: now, updatedAt: now });
 const detailNow = (): Detail => ({ meta: meta(), content: serializeBoard(board), uses: [], versions: [{ version, ts: now, author: 'user' }] });
@@ -50,6 +54,11 @@ const invoke = vi.fn(async (command: string, input: unknown): Promise<unknown> =
     return { meta: meta(), board, results: out.results, ...(approved.length ? { approved } : {}) };
   }
   if (command === 'artifacts.boardApprovals') return { cards: { ...approvals } };
+  if (command === 'issues.status' || command === 'issues.sync' || command === 'issues.refreshCard') {
+    issueCalls.push([command, input]);
+    if (!issueStatus) throw new Error(`[not_implemented] ${command}`);
+    return issueStatus;
+  }
   if (command === 'usage.boardFlow') return boardFlow;
   if (command === 'autopilot.status') return { paused: false, boards: [{ boardId: 'art-b', ...autopilot }] };
   if (command === 'autopilot.setEnabled') {
@@ -98,6 +107,8 @@ beforeEach(() => {
   autopilotCalls.length = 0;
   useAutopilot.setState({ paused: false, boards: {} });
   refuse = null;
+  issueStatus = null;
+  issueCalls.length = 0;
   invoke.mockClear();
   useAgents.setState({ byId: {} });
   useSettings.setState({ settings: null });
@@ -108,6 +119,10 @@ beforeEach(() => {
 afterEach(cleanup);
 
 const column = (name: RegExp) => screen.getByRole('listitem', { name });
+
+
+/** A chip's tooltip text: its accessible description (the kit's `Tooltip`). */
+const tipOf = (el: Element) => document.getElementById(el.getAttribute('aria-describedby') ?? '')?.textContent;
 
 describe('BoardViewer (ADR 0022)', () => {
   it('shows the columns with their counts and the cards with their property chips', () => {
@@ -338,7 +353,11 @@ describe('BoardViewer (ADR 0022)', () => {
     const darkTile = within(approved).getByRole('button', { name: 'Dark mode' }).closest('li')!;
     expect(within(darkTile).getByText('Not approved')).toBeTruthy();
     expect(within(darkTile).getByText('Blocked')).toBeTruthy();
-    expect(darkTile.textContent).toContain('waiting for Schema');
+    // The Blocked chip's tooltip (its accessible description) names each blocker and its column.
+    const blockedChip = within(darkTile).getByText('Blocked');
+    expect(blockedChip.hasAttribute('title')).toBe(false);
+    expect(tipOf(blockedChip)).toBe(`Waiting for Schema (Proposed). ${BLOCKED_TIP.body}`);
+    expect(tipOf(within(darkTile).getByText('Not approved'))).toBe(`Not approved by a person. ${APPROVAL_TIPS.none.body}`);
     // Shipping the blocker unblocks it.
     board = applyBoardOps(board, [{ op: 'move_card', cardId: schema.id, column: 'Shipped' }], { author: 'user' }).board;
     cleanup();
@@ -350,6 +369,7 @@ describe('BoardViewer (ADR 0022)', () => {
     cleanup();
     render(<Harness />);
     await waitFor(() => expect(within(column(/^Approved/)).getByText('Changed since approved')).toBeTruthy());
+    expect(tipOf(within(column(/^Approved/)).getByText('Changed since approved'))).toBe(`Changed since you approved it. ${APPROVAL_TIPS.changed.body}`);
   });
 
   it('moving a card into the queue approves it at once; the card panel shows it, and Approve restores a changed one', async () => {
@@ -478,14 +498,38 @@ describe('BoardViewer (ADR 0022)', () => {
     fireEvent.click(sw);
     await waitFor(() => expect(screen.getByRole('switch', { name: /Autopilot/ }).getAttribute('aria-checked')).toBe('true'));
     expect(autopilotCalls).toEqual([{ boardId: 'art-b', enabled: true }]);
-    expect(screen.getByText('Next: Fix login · waiting for a free slot')).toBeTruthy();
+    const line = () => screen.getByTestId('autopilot-line');
+    expect(line().textContent).toBe('Next: Fix login · waiting for a free slot');
+    expect(line().hasAttribute('title')).toBe(false);
+    expect(line().tabIndex).toBe(0);
+    expect(tipOf(line())).toMatch(/^Every running slot is in use/);
     const tile = within(column(/^Approved/)).getByRole('button', { name: 'Fix login' }).closest('li')!;
-    expect(within(tile).getByText('Next')).toBeTruthy();
+    const next = within(tile).getByText('Next');
+    expect(tipOf(next)).toBe(NEXT_CHIP_TIP.body);
+    // The chip is a tab stop: focus opens its tooltip, as hover does.
+    const bubble = document.getElementById(next.getAttribute('aria-describedby')!)!;
+    expect(bubble.className).toContain('hidden');
+    act(() => next.focus());
+    expect(document.activeElement).toBe(next);
+    expect(bubble.className).not.toContain('hidden');
+    act(() => next.blur());
+    expect(bubble.className).toContain('hidden');
     // Other holds and an empty queue read in plain words.
     act(() => useAutopilot.getState().apply({ paused: false, boards: [{ boardId: 'art-b', ...autopilot, holding: 'usage_ceiling' }] }));
-    expect(screen.getByText('Holding: plan usage above 80%')).toBeTruthy();
+    expect(line().textContent).toBe('Holding: plan usage above 80%');
+    expect(tipOf(line())).toBe('Plan usage is at or above the ceiling of 80%. Autopilot starts again once usage drops below it (Settings › Agents › Autopilot).');
+    // With the number main measured: "Plan usage 84%, ceiling 80%".
+    act(() => useAutopilot.getState().apply({ paused: false, boards: [{ boardId: 'art-b', ...autopilot, holding: 'usage_ceiling', usage: 0.84 }] }));
+    expect(tipOf(line())).toContain('Plan usage 84%, ceiling 80%.');
+    // A hold that clears keeps the same element (focus and the live region survive); it loses the tooltip.
+    const held = line();
+    act(() => useAutopilot.getState().apply({ paused: false, boards: [{ boardId: 'art-b', ...autopilot, holding: undefined }] }));
+    expect(line()).toBe(held);
+    expect(line().textContent).toBe('Next: Fix login · starting');
+    expect(line().hasAttribute('aria-describedby')).toBe(false);
+    expect(line().getAttribute('title')).toBe('Next: Fix login · starting');
     act(() => useAutopilot.getState().apply({ paused: false, boards: [{ boardId: 'art-b', enabled: true, holding: 'nothing_eligible', eligible: 0, waiting: 3, unapproved: 3, running: 0, startsToday: 0 }] }));
-    expect(screen.getByText('3 cards are not approved by a person')).toBeTruthy();
+    expect(line().textContent).toBe('3 cards are not approved by a person');
     expect(within(column(/^Approved/)).queryByText('Next')).toBeNull();
   });
 
@@ -648,7 +692,8 @@ describe('Board teaching tips', () => {
       only('board.autopilot-holding');
       render(<Harness />);
       const t = await tip('Waiting, not stuck');
-      expect(screen.getByText(line).getAttribute('role')).toBe('status');
+      expect(screen.getByTestId('autopilot-line').textContent).toBe(line);
+      expect(screen.getByTestId('autopilot-line').getAttribute('role')).toBe('status');
       expect(t.textContent).toContain('It starts again on its own when that changes');
     });
   }
@@ -657,14 +702,17 @@ describe('Board teaching tips', () => {
     autopilot = { ...autopilot, enabled: true, next: board.cards[0]!.id, eligible: 1 };
     only('board.autopilot-holding');
     render(<Harness />);
-    await waitFor(() => expect(screen.getByText('Next: Fix login · starting')).toBeTruthy());
+    await waitFor(() => expect(screen.getByTestId('autopilot-line').textContent).toBe('Next: Fix login · starting'));
     await noTip();
     // Paused everywhere, while main's last status for this board still names a governor reason.
     act(() => useAutopilot.getState().apply({ paused: true, boards: [{ boardId: 'art-b', ...autopilot, holding: 'usage_ceiling' }] }));
-    expect(screen.getByText('Paused · next: Fix login')).toBeTruthy();
+    expect(screen.getByTestId('autopilot-line').textContent).toBe('Paused · next: Fix login');
+    // Paused, the Next chip promises no start: it points at the state line instead.
+    const chip = within(column(/^Approved/)).getByText('Next');
+    expect(document.getElementById(chip.getAttribute('aria-describedby')!)!.textContent).toBe(NEXT_CHIP_HELD_TIP);
     await noTip();
     act(() => useAutopilot.getState().apply({ paused: false, boards: [{ boardId: 'art-b', enabled: true, holding: 'nothing_eligible', eligible: 0, waiting: 0, unapproved: 2, running: 0, startsToday: 0 }] }));
-    expect(screen.getByText('2 cards are not approved by a person')).toBeTruthy();
+    expect(screen.getByTestId('autopilot-line').textContent).toBe('2 cards are not approved by a person');
     await noTip();
   });
 
@@ -696,5 +744,73 @@ describe('Board teaching tips', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Columns and properties' });
     fireEvent.click(within(dialog).getByRole('tab', { name: 'Columns' }));
     await noTip();
+  });
+});
+
+describe('GitHub issues as cards (kanban-boards.md › Sources)', () => {
+  const status = (patch: Partial<CommandOutput<'issues.status'>> = {}): CommandOutput<'issues.status'> => ({ boardId: 'art-b', sources: 1, issues: 0, changedCards: [], importedCards: [], syncing: false, ...patch });
+
+  it('Sources adds a GitHub Issues source with the suggested label oide, as a set_sources operation', async () => {
+    issueStatus = status({ sources: 0, reason: 'no-source' });
+    render(<Harness />);
+    fireEvent.click(screen.getByRole('button', { name: 'Columns and properties' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Sources' }));
+    expect((screen.getByRole('textbox', { name: 'Label' }) as HTMLInputElement).value).toBe('oide');
+    // The queue column is not offered.
+    expect(within(screen.getByRole('combobox', { name: 'Into column' })).queryByRole('option', { name: 'Approved' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Add GitHub Issues source' }));
+    await waitFor(() => expect(calls.at(-1)).toEqual([{ op: 'set_sources', sources: [{ kind: 'github-issues', label: 'oide' }] }]));
+    expect(board.sources).toEqual([{ kind: 'github-issues', label: 'oide' }]);
+    await waitFor(() => expect(screen.getByRole('list', { name: 'Sources' })).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: 'Remove the source for oide' }));
+    await waitFor(() => expect(calls.at(-1)).toEqual([{ op: 'set_sources', sources: [] }]));
+  });
+
+  it('Sources is disabled with the reason when gh is missing', async () => {
+    issueStatus = status({ sources: 0, reason: 'gh-missing' });
+    render(<Harness />);
+    fireEvent.click(screen.getByRole('button', { name: 'Columns and properties' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Sources' }));
+    await waitFor(() => expect(screen.getByText(/GitHub CLI \(gh\) is not installed or not signed in/)).toBeTruthy());
+    expect((screen.getByRole('button', { name: 'Add GitHub Issues source' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('the header shows Sync now and "12 issues · synced 3m ago"; Sync now asks main', async () => {
+    board = { ...board, sources: [{ kind: 'github-issues', label: 'oide' }] };
+    issueStatus = status({ issues: 12, last: { at: Date.now() - 3 * 60_000, outcome: 'ok', added: 0, changed: 0, closed: 0, open: 12 } });
+    render(<Harness />);
+    await waitFor(() => expect(screen.getByText('12 issues · synced 3m ago')).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: 'Sync now' }));
+    await waitFor(() => expect(issueCalls.some(([c]) => c === 'issues.sync')).toBe(true));
+  });
+
+  it('the header says why a board does not sync', async () => {
+    board = { ...board, sources: [{ kind: 'github-issues', label: 'oide' }] };
+    issueStatus = status({ reason: 'untrusted' });
+    render(<Harness />);
+    await waitFor(() => expect(screen.getByText(/not syncing: The project is not trusted/)).toBeTruthy());
+    expect((screen.getByRole('button', { name: 'Sync now' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('the card panel shows the Issue link and Refresh from issue for a card oIDE imported', async () => {
+    let n = 100;
+    const out = applyBoardOps(
+      board,
+      [
+        { op: 'add_property', name: 'Issue', type: 'url' },
+        { op: 'add_card', title: 'From GitHub', column: 'Proposed', body: 'Imported from https://github.com/o/r/issues/7 · opened by @octo\n\nHello', props: { Issue: 'https://github.com/o/r/issues/7' } },
+      ],
+      { author: 'oide', newId: (p) => `${p}_${++n}` },
+    );
+    board = out.board;
+    const cardId = out.results[1]!.cardId!;
+    issueStatus = status({ issues: 1, importedCards: [cardId], changedCards: [cardId] });
+    render(<Harness />);
+    fireEvent.click(screen.getByRole('button', { name: 'From GitHub' }));
+    const section = await screen.findByRole('region', { name: 'GitHub issue' });
+    expect(within(section).getByRole('link', { name: '#7 in o/r' }).getAttribute('href')).toBe('https://github.com/o/r/issues/7');
+    expect(within(section).getByText(/changed on GitHub/)).toBeTruthy();
+    fireEvent.click(within(section).getByRole('button', { name: 'Refresh from issue' }));
+    await waitFor(() => expect(issueCalls).toContainEqual(['issues.refreshCard', { boardId: 'art-b', cardId }]));
   });
 });

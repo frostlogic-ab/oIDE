@@ -41,6 +41,8 @@ export interface GovernorVerdict {
   hold?: GovernorHold;
   /** When the hold is known to end (the end of a rate-limit margin): look again then. */
   retryAt?: number;
+  /** `usage_ceiling`: the tightest window's usage, in whole percents (0-1), so a small drift is not a change. */
+  usage?: number;
 }
 
 /** The account key whose Max running slots an agent uses (as the supervisor counts them). */
@@ -70,7 +72,8 @@ export class AccountGovernor {
       const usage = this.d.accounts().find((u) => u.accountId === account);
       if (usage?.signedIn === 'no') return { hold: 'signed_out' };
       const w = usage ? tightestWindow(usage.windows, now) : undefined;
-      if (w?.utilization !== undefined && w.utilization >= s.agents.autopilot.usageCeiling) return { hold: 'usage_ceiling' };
+      if (w?.utilization !== undefined && w.utilization >= s.agents.autopilot.usageCeiling)
+        return { hold: 'usage_ceiling', usage: Math.round(Math.min(1, Math.max(0, w.utilization)) * 100) / 100 };
     }
     if (this.d.runningCount(account) >= s.agents.maxRunning) return { hold: 'no_slot' };
     if (live.some((a) => a.status === 'queued' && onAccount(a))) return { hold: 'no_slot' };

@@ -35,6 +35,8 @@ export const AutopilotBoardStatus = z.object({
   next: z.string().max(64).optional(),
   /** Why nothing starts right now (unset while a start can go ahead). */
   holding: AutopilotHoldReason.optional(),
+  /** With `holding: 'usage_ceiling'`: the account's tightest plan window (0..1), for "Plan usage 84%, ceiling 80%". */
+  usage: z.number().min(0).max(1).optional(),
   /** Cards that would start (approved, unchanged, unblocked, no live agent). */
   eligible: z.number().int().nonnegative(),
   /** Cards in the queue column that wait for something else: not approved by a person, changed since, or blocked. */

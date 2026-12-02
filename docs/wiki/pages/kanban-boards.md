@@ -93,7 +93,9 @@ a card that blocks itself and loops are refused with the cards named ("Blocked b
 "A" waits for "B" waits for "A""). The card panel's **Blocked by** field searches the board's cards
 by title (never the card itself, one it already waits for, or one that already waits for it), shows
 each blocker with its column and a remove button, and lists what the card **Blocks** (read-only); with
-no blocker it says "Pick cards this one waits for." The board shows a **Blocked** chip on blocked cards.
+no blocker it says "Pick cards this one waits for." The board shows a **Blocked** chip on blocked
+cards; its tooltip lists the cards it still waits for by title and column ("Waiting for Schema
+(Proposed).").
 
 ## Approval by a person
 
@@ -140,6 +142,10 @@ nothing in the file counts (SEC-26).
   on "Approved by you", `board.not-approved` on the chip, `board.changed-since-approved` on Approve,
   `board.blocked` on the Blocked chip and `board.roles` on the first role select in Columns. A board
   without a queue role shows none of the approval tips.
+- **Chip tooltips**: the Blocked, Not approved, Changed since approved and Next chips are tab stops
+  with the kit's `Tooltip` (hover and keyboard focus; the accessible description), never a native
+  `title`. Their words, the approval line's and the tips' come from one place, `lib/badgeTips.ts`
+  (`APPROVAL_TIPS`, `BLOCKED_TIP`, `NEXT_CHIP_TIP`; see [screen-wall](screen-wall.md)).
 
 ## Autopilot
 
@@ -148,6 +154,73 @@ each card a person approved into the queue column, within the plan's limits, lin
 card to the in-progress column (author `oide`). See [autopilot](autopilot.md) and
 [ADR 0039](../../adr/0039-autopilot-dispatch.md). The queue column shows "Next" on the card that starts
 first.
+
+## Sources (GitHub issues)
+
+A board can bring GitHub issues in as cards, through the `gh` CLI the user already signed in to. No
+token, no direct call to GitHub's API from oIDE ([ADR 0006](../../adr/0006-pull-requests-through-gh-from-main.md)).
+
+- **Model.** `KanbanBoard.sources?: [{ kind: 'github-issues', label, column? }]`, at most 5
+  (`BOARD_SOURCES_MAX`). A label is required (`IssueLabel`: 1 to 50 characters, no commas or control
+  characters; the UI suggests `oide`). On a public repository anyone can open an issue, but only people
+  with triage rights can label one. The op `set_sources` replaces the whole list. Only the user sets it:
+  `applyBoardOps` refuses it from any author but `user`, `mcpArtifacts.updateBoard` refuses it from
+  agents before that, and `ownNewBoard` drops `sources` from a board an agent creates. A source's column
+  can never be the queue. Deleting that column, or making it the queue (`set_roles`), makes the source use
+  the default column again. Labels have no commas or double quotes (gh reads `--label` as CSV).
+- **Reading.** `GhCli.issueList(cwd, { label, limit, state })` runs `gh issue list --state open|closed
+  --label=<label> --json number,title,body,url,author,updatedAt --limit 100` in the project folder.
+  Rows that do not parse are skipped (`parseIssueList`). The URL must be a GitHub issue URL
+  (`parseIssueUrl`), and the author login must look like a login.
+- **Sync** (`apps/desktop/src/main/services/issue-sync.ts`, `IssueSyncService`). It runs after each
+  background fetch round (`GitService.afterFetch`, after the PR poll) and on **Sync now**, at most once
+  every 2 minutes per board (`ISSUE_SYNC_MIN_MS`). It follows the PR watcher's rules: trusted projects
+  only, only when `gh.available()`, never offline, a project without a git remote is skipped quietly,
+  and gh errors back off (fetch interval × 2^(n-1), capped at 2 h; Sync now is not held by the
+  back-off). Without a source a board costs nothing; with one, what keeps it from syncing (no project,
+  untrusted, offline, no remote, no gh) is reported first, so Sources says it before the first source is
+  added. Each sync reads the open issues and the most recently updated closed ones per source
+  (`--search sort:updated-desc`, no bodies), then writes one batch through
+  `ArtifactStore.updateBoardFrom` with author `oide`:
+  - **New issue**: one card in the source's column (default: Proposed, else the first column that is not
+    the queue; **never the queue**). Title = the issue title. Body = `Imported from <url> · opened by
+    @login`, a blank line, then the issue body, cut to the body limit (`issueCardBody`). The url property
+    **Issue** links it (created when missing, shown on the card).
+  - **Changed issue** (its title or body hash changed; `updatedAt` alone is not a change): one oIDE
+    comment per change ("The issue changed on GitHub…"; on a card oIDE did not make, without the hint
+    about Refresh from issue, which only such cards offer). The body is not overwritten.
+  - **Closed issue**: one oIDE comment, "Closed on GitHub." The card does not move.
+  - A card the user deleted does not come back. The same issue under two labels is one card. A batch
+    stays within `BOARD_LIMITS.ops` and the card and comment limits; the rest arrives on the next sync.
+- **What main remembers**, per board, in `ui_state` (`issue-sync:<boardId>`, this machine only, never in
+  board.json): per issue URL a hash of its title and body, whether it was seen closed, whether it changed
+  since the body was taken, and the card oIDE made for it (`cardId`), plus the last sync's result. At most
+  2000 issues; closed ones without a card are forgotten first. Nothing is written for a board deleted mid-sync.
+- **Reading a file**: `sources` is read leniently (entries that do not fit, such as an unknown kind or a bad
+  label, are dropped; at most 5 are kept), so a merge or a hand edit never stops a board from opening.
+- **Refresh from issue** (`issues.refreshCard`, the user's click only): `gh issue view <url>` and the card's
+  body becomes the issue's text now. On an approved card in the queue this voids the approval
+  ("Changed since you approved it"), as any body change does.
+- **The pull request closes the issue.** When an agent linked to a card oIDE imported opens a pull request,
+  `GitService.openPr` passes the issue number to `composePr` (`closesIssue`), and the body ends with
+  `Closes #<n>` (`withClosesLine`; also on a title and body the user gave). This happens only when
+  `gh repo view` in the worktree names the same host, owner and repository as the issue URL. Only the card
+  oIDE made for the issue counts (`IssueSyncService.importedIssue`, bound by card id): an agent that points
+  an Issue link somewhere else does not choose which issue oIDE's `Closes` line names. (A closing keyword
+  an agent writes into its own PR draft, `submit_for_review` `pr`, stays as written, like the rest of that
+  draft, for the person to see before merging.) A card linked by hand, or
+  imported on another machine, is matched (nothing is added twice) but never closes or refreshes.
+- **Untrusted text.** Issue text is written by strangers and reaches agents through the card. That is
+  why imported cards never land in the queue. An agent starts on one only after a person acts: Start an
+  agent on the card, or an approval of that exact text in the queue (ADR 0037) for Autopilot. Bodies
+  render as Markdown like every card body, with no HTML trusted.
+- **IPC** (user only; no MCP tool or extension API): `issues.status`, `issues.sync`,
+  `issues.refreshCard`, and the event `issues.changed` (`IssueSyncStatus`: sources, why it does not
+  sync, the last result, linked and changed cards, the next allowed sync).
+- **Telemetry**: `issues_synced { outcome: ok | error | unavailable, added: CountBucket }` (see
+  [telemetry](telemetry.md)).
+- Out of scope: writing back to GitHub (labels, comments, closing), Linear and Jira, starting agents from
+  issues without a board.
 
 ## Store and main
 
@@ -290,6 +363,9 @@ code fences (``` or ~~~) is never read, so a heading inside an example is not th
 
 Tests: `packages/protocol/src/board.test.ts`, `packages/store/test/artifacts-board.test.ts`,
 `packages/store/test/board-approvals.test.ts`, `packages/mcp-server/src/server.test.ts` (board tools),
-`test/security/board-access.test.ts`, `test/security/board-approval.test.ts` (every forgery path),
+`test/security/board-access.test.ts` (agents cannot set sources), `test/security/board-approval.test.ts` (every forgery path),
+`packages/protocol/src/issue-sync.test.ts`, `apps/desktop/src/main/services/issue-sync.test.ts` (new, changed, closed, no
+duplicates, limits, back-off, the card binding), `packages/git/test/gh.test.ts` (`issueList` with the fake gh),
+`packages/git/test/pr-draft.test.ts` (the `Closes` line),
 `packages/agent-core/src/args.test.ts` and `supervisor.test.ts` (contracts, auto-allow),
 `apps/desktop/src/renderer/src/screens/Artifacts/Board/*.test.ts(x)`.
