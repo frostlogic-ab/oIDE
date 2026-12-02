@@ -34,7 +34,8 @@ agents with `tools/fake-claude`, a scriptable fake CLI that replays recorded str
 | `pnpm lint` | ESLint |
 | `pnpm test` | Vitest unit and integration tests |
 | `pnpm e2e` | Playwright end-to-end tests against the built app |
-| `pnpm wiki:lint` | Broken links and orphan pages in the wiki |
+| `pnpm wiki:lint` | Broken links and orphan pages in the wiki, duplicate ADR numbers |
+| `pnpm adr:new "<title>"` | A new ADR in `docs/adr/` with the next free number |
 | `pnpm docs:dev` | This documentation site |
 | `pnpm --filter @oide/desktop dist` | An unsigned installer for your OS |
 
@@ -70,7 +71,8 @@ docs/site/               This site
 - Tests are co-located `*.test.ts`. New behaviour comes with tests; add a fake-claude fixture when you
   need a new CLI scenario.
 - Dark UI built from the design tokens; real buttons, links and inputs with labels; 4.5:1 contrast.
-- A decision that departs from the build brief gets a short ADR in `docs/adr/`.
+- A decision that departs from the build brief gets a short ADR in `docs/adr/`, created with
+  `pnpm adr:new "<title>"` so parallel branches never pick the same number.
 
 ## The wiki
 
