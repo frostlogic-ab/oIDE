@@ -182,31 +182,28 @@ describe('GitService keep branches current (ADR 0038)', { timeout: 60_000 }, () 
   });
 
   it('never while the agent works or is paused, never with uncommitted work, never in an untrusted project', async () => {
+    // One repository, one agent behind main; each case changes only what it is about.
+    const t = repo();
+    const wt = t.agent('a1', 'a.txt', 'a\n');
+    const head = run(wt, 'rev-parse', 'HEAD');
+    t.landOnMain('m.txt', 'm\n');
     for (const status of ['running', 'queued', 'paused', 'needs-permission', 'has-question', 'stopped'] as const) {
-      const t = repo();
-      const wt = t.agent('a1', 'a.txt', 'a\n', { status });
-      const head = run(wt, 'rev-parse', 'HEAD');
-      t.landOnMain('m.txt', 'm\n');
-      expect(await t.svc.keepBranchCurrent('a1')).toBe('skipped');
-      expect(run(wt, 'rev-parse', 'HEAD')).toBe(head);
-      await t.svc.dispose();
+      t.update('a1', { status });
+      expect(await t.svc.keepBranchCurrent('a1'), status).toBe('skipped');
     }
-    const dirty = repo();
-    const wt = dirty.agent('a1', 'a.txt', 'a\n');
+    t.update('a1', { status: 'ready-for-review', verification: { state: 'checking', round: 0, maxRounds: 3, checks: 'running', reviewer: 'off', startedAt: 1 } });
+    expect(await t.svc.keepBranchCurrent('a1')).toBe('skipped');
+    t.update('a1', { verification: undefined });
+    t.project.trusted = false;
+    expect(await t.svc.keepBranchCurrent('a1')).toBe('skipped');
+    t.project.trusted = true;
     writeFileSync(join(wt, 'a.txt'), 'half-done\n');
-    dirty.landOnMain('m.txt', 'm\n');
-    expect(await dirty.svc.keepBranchCurrent('a1')).toBe('skipped');
-    await dirty.svc.dispose();
-    const untrusted = repo({ trusted: false });
-    untrusted.agent('a1', 'a.txt', 'a\n');
-    untrusted.landOnMain('m.txt', 'm\n');
-    expect(await untrusted.svc.keepBranchCurrent('a1')).toBe('skipped');
-    await untrusted.svc.dispose();
-    const checking = repo();
-    checking.agent('a1', 'a.txt', 'a\n', { verification: { state: 'checking', round: 0, maxRounds: 3, checks: 'running', reviewer: 'off', startedAt: 1 } });
-    checking.landOnMain('m.txt', 'm\n');
-    expect(await checking.svc.keepBranchCurrent('a1')).toBe('skipped');
-    await checking.svc.dispose();
+    expect(await t.svc.keepBranchCurrent('a1')).toBe('skipped');
+    expect(run(wt, 'rev-parse', 'HEAD')).toBe(head);
+    // The same agent, idle and clean again: now it is kept current.
+    run(wt, 'checkout', '--', 'a.txt');
+    expect(await t.svc.keepBranchCurrent('a1')).toBe('merged');
+    await t.svc.dispose();
   });
 
   it('a PR branch merges origin/main (what the PR lands on), and is pushed only once Verified again', async () => {

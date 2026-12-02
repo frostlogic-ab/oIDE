@@ -802,7 +802,7 @@ export class GitService {
    * time; a round asked for meanwhile runs once this one is over.
    */
   keepCurrent(): Promise<void> {
-    if (this.closed || !this.o.settings.get().agents.landing.keepCurrent) return Promise.resolve();
+    if (this.closed || !this.keepCurrentOn()) return Promise.resolve();
     if (this.keepRound) {
       this.keepAgain = true;
       return this.keepRound;
@@ -817,6 +817,11 @@ export class GitService {
       } while (this.keepAgain && !this.closed);
     }).finally(() => (this.keepRound = undefined));
     return this.keepRound;
+  }
+
+  /** Settings › Agents › Keep waiting branches current with main (a settings object without it counts as off). */
+  private keepCurrentOn(): boolean {
+    return this.o.settings.get().agents.landing?.keepCurrent === true;
   }
 
   /** The agent waits on a person or on landing: its turn is over, and nothing of oIDE's works on its branch. */
@@ -853,7 +858,7 @@ export class GitService {
    * after checking again that nothing moved. Never a rebase, never a push here.
    */
   async keepBranchCurrent(agentId: string): Promise<KeepCurrentOutcome> {
-    if (this.closed || !this.o.settings.get().agents.landing.keepCurrent) return 'skipped';
+    if (this.closed || !this.keepCurrentOn()) return 'skipped';
     const a = this.o.agents.get(agentId);
     if (!a?.branch || !a.worktreePath || !a.baseRef) return 'skipped';
     const p = this.o.projects.get(a.projectId);
@@ -890,7 +895,7 @@ export class GitService {
     return this.serialPush(a.id, async (): Promise<KeepCurrentOutcome> => {
       // Still the same waiting agent on the same commit, with nothing uncommitted, right before the merge.
       const now = this.o.agents.get(a.id);
-      if (this.closed || !now || !this.waitingToLand(now) || !this.o.settings.get().agents.landing.keepCurrent) return 'skipped';
+      if (this.closed || !now || !this.waitingToLand(now) || !this.keepCurrentOn()) return 'skipped';
       if ((await git.revParse('HEAD')) !== head || (await this.hasLocalChanges(worktree))) return 'skipped';
       const title = now.title.replace(/[\r\n]+/g, ' ').trim().slice(0, 200);
       const message = `Merge ${target.ref} into ${now.branch ?? a.branch}${title ? `\n\n${AGENT_TRAILER}: ${title}` : ''}`;
