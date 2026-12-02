@@ -237,7 +237,11 @@ older gh that rejects the field is asked without it from then on) and counts it 
 once not `PENDING`/`EXPECTED`; skipped and neutral count as passed). Open and draft PRs only. Next to
 the state badge, `PrChecks` (`components/PrLink.tsx`) shows an amber pulsing dot and "7/9" while
 checks run, a green check and "9/9" when all passed, a red mark and "2 failed" when some failed (the
-dot turns red as soon as one fails, even while others run); clicking opens the PR's Checks tab. While
+dot turns red as soon as one fails, even while others run), and an amber mark and "did not run" when every
+failed check produced no result about the code (no runner, or cancelled because another job failed:
+`checks.notRun`, [CI that did not run](autopilot.md#ci-that-did-not-run-no-runner-knock-on-cancels)); its
+tooltip names each one ("CI did not run Unit tests (macos-latest): no runner"). Clicking opens the PR's
+Checks tab, where a person reruns the jobs. While
 any PR has running checks, the git service runs `poll('checks')` every minute for just those PRs (same
 offline / gh / trust / backoff rules); after Open PR or Push to PR the old checks are dropped and the
 PR is watched up to 10 minutes for new ones to start.
@@ -257,7 +261,9 @@ fetch, files predicted with `git merge-tree` in the worktree against `origin/<ba
 first, best effort with a 30 s cap and skipped when the project was fetched in the last 2 minutes,
 because GitHub judges the conflict against its base as it is now), or `ci-failure` (failed checks as
 JSON-quoted data, `gh pr checks` / `gh run view --log-failed`, "fix the cause, never skip or disable
-tests, change nothing for a flaky or unrelated failure, never push or force-push"). A stopped agent is
+tests, change nothing for a flaky or unrelated failure, never push or force-push"), listing only the code
+failures: jobs that never ran or were cancelled by another job's failure are left out, and a PR whose
+CI failed only that way wakes nobody ([CI that did not run](autopilot.md#ci-that-did-not-run-no-runner-knock-on-cancels)). A stopped agent is
 resumed with `--resume` under Max running. `summary.prFix = { kind, pr, headSha, attempt, submitted }`
 shows "Fixing CI" / "Fixing PR conflicts" on the tile. When the agent calls submit_for_review the fix
 is marked submitted, and once it stops working oIDE runs Push to PR (commits leftovers, plain push)

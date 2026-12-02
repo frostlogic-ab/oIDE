@@ -890,6 +890,11 @@ to an open PR with CI running, with no click.
   offered only for a URL main's external-link allow-list accepts. Tracked, so shutdown waits for it.
 - **Failure.** One warning toast with gh's reason; the fingerprint was recorded before acting, so it is
   not tried again. Open PR stays.
+- **CI on the landed PR.** A failed check that never ran (no runner picked it up) or was cancelled
+  because another job failed is not a result about the code: it wakes nobody, the PR gets one oIDE
+  comment and the tile says "did not run"; the builder hears only of code failures
+  ([CI that did not run](autopilot.md#ci-that-did-not-run-no-runner-knock-on-cancels)). Auto-merge still
+  waits: CI did not pass.
 - **Telemetry.** `pr_auto_opened { outcome: opened | pushed | failed }`, setting key
   `agents.landing.openPr` ([telemetry](telemetry.md)).
 - **Tests.** `services/git.test.ts` (describe "GitService PR auto-open", real repositories and the gh
