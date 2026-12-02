@@ -40,9 +40,10 @@ Measured checks ([verification](verification.md)) run `pnpm test` on every submi
 once, while other agents work. A test that passes only on an idle machine sends good work back
 through the gate, so the suite must pass under load.
 
-- **Worker limits** (`vitest.config.ts`): half the CPUs (at least 2), a quarter when `OIDE_CHECK_RUN=1`
-  (`ChecksService` sets it on every check command). Vitest's default (one per CPU but one) let one run
-  fill every core, and tests that start processes (git, fake-claude, node) starved their own children.
+- **Worker limits** (`vitest.config.ts`): a third of the CPUs (at least 2), a quarter when
+  `OIDE_CHECK_RUN=1` (`ChecksService` sets it on every check command). Vitest's default (one per CPU but
+  one) let one run fill every core, and tests that start processes (git, fake-claude, node) starved
+  their own children. Half the CPUs was still too many for two plain runs at once beside other work.
   `--maxWorkers` on the command line still wins.
 - **`pnpm test:stress`** (`tools/test-stress.mjs`) is the guard: it runs the suite twice at once (as
   check runs, `OIDE_CHECK_RUN=1`) and fails on any failing test, or on any test whose outcome differs
@@ -51,8 +52,8 @@ through the gate, so the suite must pass under load.
   runs), and anything else goes to `vitest run` (a filter: `pnpm test:stress --rounds 10 --hog 16
   test/integration/board-follow.test.ts`). Reports and each run's output land in a temp folder it prints.
   Run it before adding tests that start processes, touch files other services read, or wait on time.
-- **Causes found and fixed (2026-12-02)**, from 3 rounds of two runs plus 16 hog threads on a 32-CPU
-  Windows machine (43 failures before, none after):
+- **Causes found and fixed (2026-12-02)**, on a 32-CPU Windows machine that other agents were using
+  at the same time: 3 rounds of two runs plus 16 hog threads gave 43 failures before the fixes.
   - *Worker oversubscription*: git tests (`packages/git` repo, worktrees, pull-diverged,
     merge-autostash; `pr-watch` Push to PR; conformance review-merge) and fake-claude integration
     tests (archive, reviewer, main-services, autopilot-line, reviewer-readonly) timed out. Fixed by
@@ -63,6 +64,14 @@ through the gate, so the suite must pass under load.
     open at that moment; the card never moved (`board-follow.test.ts`). The artifacts store and
     `.oide` files now replace through `renameReplacing` (`packages/store/src/util.ts`): on Windows it
     retries `EPERM`/`EACCES`/`EBUSY` with short waits, at most 5 s.
+  - *Genuinely slow tests*: with the limits, the heaviest tests still ran 3–4 times slower whenever the
+    whole machine was busy (both parallel runs slowed down together: other agents, not the suite).
+    They take 5–8 s on an idle machine, too close to the 20 s default, so these blocks have 60 s, each
+    with a comment saying why: `packages/git` repo `remote` and `pullDiverged` (local push, fetch
+    and clone), and the integration `reviewer` and `main-services` suites (every main service plus
+    several fake CLIs and worktrees). No other timeout was raised.
+  - *Temp-folder cleanup*: deleting a folder a git process just searched can fail with `EPERM` on
+    Windows for a moment; `file-search.test.ts` retries longer and then leaves the temp folder.
   - *Wall-clock dependence*: fake-claude's `slow` scenario was 400 timers of 25 ms, 20 s and more under
     load; it now streams for about 10 s by the clock. The ACP driver's "holds the first prompt" test
     slept 400 ms and then read the replayer's log (not even written yet under load); it waits for
