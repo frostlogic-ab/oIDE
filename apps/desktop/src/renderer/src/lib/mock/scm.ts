@@ -5,6 +5,7 @@
  * (`pnpm dev:web`) and renderer tests. Every value goes through the protocol schemas.
  */
 import {
+  AgentLeftover,
   AgentSummary,
   applyReplacements,
   buildSearchRegExp,
@@ -94,6 +95,24 @@ export const worktrees: Record<string, WorktreeInfo[]> = {
       unpushed: 1,
       uncommitted: 2,
     }),
+  ],
+};
+
+// ---------------------------------------------------------------- leftover agent branches and worktrees
+
+const lo = (r: Partial<AgentLeftover> & { key: string }) => AgentLeftover.parse(r);
+const sha = (c: string) => c.repeat(40).slice(0, 40);
+
+/** Settings › Projects › Agent branches and worktrees (dev preview). */
+export const leftovers: Record<string, AgentLeftover[]> = {
+  oide: [
+    lo({ key: `path:${WT_ROOT}/oide/stray-notes`, path: `${WT_ROOT}/oide/stray-notes`, folderExists: true }),
+    lo({ key: 'branch:oide/fix-flaky-test', branch: 'oide/fix-flaky-test', sha: sha('a'), lastCommitAt: ago(6 * DAY), path: `${WT_ROOT}/oide/fix-flaky-test`, folderExists: true, registered: true, merged: true, mergedBy: 'git', uncommitted: 0 }),
+    lo({ key: 'branch:oide/telemetry-buckets', branch: 'oide/telemetry-buckets', sha: sha('b'), lastCommitAt: ago(5 * DAY), merged: false, unmergedCount: 3, unmergedCommits: [{ sha: sha('b'), subject: 'Bucket the session lengths' }, { sha: sha('c'), subject: 'Add the consent banner copy' }, { sha: sha('d'), subject: 'Wire the opt-in switch' }] }),
+    lo({ key: 'branch:oide/docs-wiki-lint', branch: 'oide/docs-wiki-lint', sha: sha('e'), lastCommitAt: ago(4 * DAY), path: `${WT_ROOT}/oide/docs-wiki-lint`, folderExists: true, registered: true, merged: true, mergedBy: 'pr', pr: { number: 141, state: 'merged', url: 'https://github.com/acme/oide/pull/141' }, agent: { id: 'a-old-docs', title: 'Lint the wiki links', state: 'archived' }, uncommitted: 0 }),
+    lo({ key: 'branch:oide/keymap-chords', branch: 'oide/keymap-chords', sha: sha('f'), lastCommitAt: ago(3 * DAY), path: `${WT_ROOT}/oide/keymap-chords`, folderExists: true, registered: true, merged: false, unmergedCount: 1, unmergedCommits: [{ sha: sha('f'), subject: 'Chord bindings for the Wall' }], uncommitted: 2 }),
+    lo({ key: 'branch:oide/pr-preview', branch: 'oide/pr-preview', sha: sha('1'), lastCommitAt: ago(2 * DAY), path: `${WT_ROOT}/oide/pr-preview`, folderExists: true, registered: true, merged: false, unmergedCount: 4, pr: { number: 150, state: 'open', url: 'https://github.com/acme/oide/pull/150' }, blocked: 'open-pr', uncommitted: 0 }),
+    lo({ key: 'branch:oide/shell-layout', branch: 'oide/shell-layout', sha: sha('2'), lastCommitAt: ago(40 * MIN), path: `${WT_ROOT}/oide/shell-layout`, folderExists: true, registered: true, merged: false, unmergedCount: 4, agent: { id: 'a-shell', title: 'Build the window shell layout', state: 'live' }, blocked: 'live-agent' }),
   ],
 };
 
@@ -654,6 +673,7 @@ export function createScmHandlers({ agents, emit, fallbackDiffs = {}, artifacts 
     commits: structuredClone(commitsByProject),
     comments: structuredClone(reviewComments),
     viewed: structuredClone(viewed),
+    leftovers: structuredClone(leftovers),
   };
   let nextId = 100;
   /** Agents asked to resolve their merge conflicts (their prediction is clean afterwards). */
@@ -806,6 +826,29 @@ export function createScmHandlers({ agents, emit, fallbackDiffs = {}, artifacts 
       agents.set(id, summary);
       emit('agents.summary', summary);
       return [summary];
+    },
+    'git.leftovers': ({ projectId }) => ({ base: 'main', prs: 'checked' as const, roots: [`${WT_ROOT}/${projectId}`], rows: state.leftovers[projectId] ?? [] }),
+    'git.leftoverSize': ({ path }) => {
+      let h = 0;
+      for (const c of path) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+      return { bytes: 40_000_000 + (h % 900_000_000), files: 1000 + (h % 50_000), capped: false };
+    },
+    'git.leftoverRemove': ({ projectId, items }) => {
+      const rows = state.leftovers[projectId] ?? [];
+      const results = items.map((item) => {
+        const row = item.branch ? rows.find((r) => r.branch === item.branch) : rows.find((r) => r.path === item.path);
+        const base = { ...(item.branch ? { branch: item.branch } : {}), ...(item.path ? { path: item.path } : {}) };
+        if (!row) return { ...base, ok: false, removedFolder: false, deletedBranch: false, error: 'It is no longer there. Refresh the list.' };
+        if (row.blocked) return { ...base, ok: false, removedFolder: false, deletedBranch: false, error: 'An agent or an open pull request still uses it.' };
+        if (item.branch && !row.merged && item.confirmSha !== row.sha) return { ...base, ok: false, removedFolder: false, deletedBranch: false, error: 'Confirm deleting the unmerged commits.' };
+        const removedFolder = !!row.path;
+        if (item.branch) state.leftovers[projectId] = (state.leftovers[projectId] ?? []).filter((r) => r !== row);
+        else if (row.branch) Object.assign(row, { path: undefined, folderExists: false, registered: false, uncommitted: undefined });
+        else state.leftovers[projectId] = (state.leftovers[projectId] ?? []).filter((r) => r !== row);
+        return { ...base, ok: true, removedFolder, deletedBranch: !!item.branch };
+      });
+      changed(projectId);
+      return { results };
     },
     'git.pruneOrphans': ({ projectId }) => {
       const removed = (state.worktrees[projectId] ?? []).filter((w) => w.orphaned).map((w) => w.path);
