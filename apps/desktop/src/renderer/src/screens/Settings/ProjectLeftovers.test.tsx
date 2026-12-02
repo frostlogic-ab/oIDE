@@ -83,6 +83,26 @@ describe('Settings › Projects › Agent branches and worktrees', () => {
     fireEvent.click(within(d2).getByRole('button', { name: 'Remove folders' }));
     await waitFor(() => expect(invoke).toHaveBeenCalledWith('git.leftoverRemove', expect.objectContaining({ action: 'orphan-folders', items: [{ path: '/Users/you/.oide/worktrees/oide/stray-notes' }] })));
   });
+
+  it('stops loading folder sizes once unmounted, so nothing sets state after the test ends', async () => {
+    const { invoke, real } = await setupMockApp();
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    invoke.mockImplementation(async (cmd, ...rest) => {
+      if (cmd === 'git.leftoverSize') await held;
+      return real(cmd, ...rest);
+    });
+    const p = useProjects.getState().list.find((x) => x.id === 'oide')!;
+    const { unmount } = render(<ProjectLeftovers project={p} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Show' }));
+    await screen.findByRole('table');
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('git.leftoverSize', expect.anything()));
+    unmount();
+    release();
+    await new Promise((r) => setTimeout(r, 20));
+    // The first size was in flight at unmount; the loop must not go on to the next folder.
+    expect(invoke.mock.calls.filter(([c]) => c === 'git.leftoverSize')).toHaveLength(1);
+  });
 });
 
 describe('leftovers model', () => {
