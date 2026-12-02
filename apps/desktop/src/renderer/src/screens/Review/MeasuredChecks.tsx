@@ -110,8 +110,18 @@ export function MeasuredChecks({ agent }: { agent: AgentSummary }) {
 
       {run && (
         <>
-          {run.state === 'queued' && <span className={NOTE}>Waiting for a free slot (oIDE runs checks for at most 2 agents at once).</span>}
+          {run.state === 'queued' &&
+            (run.waiting === 'machine' ? (
+              <span className={NOTE}>Checks waiting for the machine: the CPU is busy, or agents are working, so oIDE runs one check run at a time. They start on their own.</span>
+            ) : (
+              <span className={NOTE}>Waiting for a free slot (oIDE runs checks for at most 2 agents at once).</span>
+            ))}
           {run.state === 'cancelled' && <span className={NOTE}>This run was cancelled.</span>}
+          {run.state === 'done' && run.environment && (
+            <span className={NOTE}>
+              These failures look like an overloaded machine, not the code ({run.environment === 'timeout' ? 'a check hit its timeout' : run.environment === 'slow' ? 'it took more than twice its usual time' : 'only timeouts, locked files or test workers that could not start'}).
+            </span>
+          )}
           <ul className="list-none m-0 p-0 flex flex-col gap-2" aria-label="Checks oIDE ran">
             {run.checks.map((c) => (
               <RunRow key={`${run.startedAt}-${c.id}`} agentId={agent.id} check={c} />

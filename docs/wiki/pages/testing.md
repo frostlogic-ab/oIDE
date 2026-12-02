@@ -52,6 +52,18 @@ through the gate, so the suite must pass under load.
   ([verification](verification.md#rerun-only-the-failing-test-files-rerunfiles)). A failure outside the
   test files (unhandled errors, a missing report) still reruns the whole suite.
 
+- **The gate waits for the machine and does not blame the builder for load.** A gate run starts only
+  while the CPU is under 85 %, one at a time while two or more agents work; a run that was cancelled, hit
+  its timeout, took more than twice its usual time (and 30 s more), or failed only with timeouts, `EPERM`/`EBUSY` or a
+  worker that could not start (and no assertion failure) is retried after 2, 5, then 15 minutes instead
+  of going back to the builder. Two agents failing the same test files within an hour raise one "The
+  line has a problem" alarm ([verification](verification.md#overloaded-machine-capacity-before-a-run-retries-and-the-line-alarm)).
+  So a test that fails only under load costs minutes, not a round; it is still worth fixing, and an
+  assertion message is what tells the gate a failure is real.
+  Tests: `checks.test.ts` (capacity and classification, with a stubbed `machine`), `check-failures.test.ts`,
+  `line-alarm.test.ts`, `machine-load.test.ts`, and `verification-machine.test.ts` (several agents; the
+  retry timers are fake `setTimeout`, the gate's async steps run on real immediates).
+
 - **Worker limits** (`vitest.config.ts`): a third of the CPUs (at least 2), a quarter when
   `OIDE_CHECK_RUN=1` (`ChecksService` sets it on every check command). Vitest's default (one per CPU but
   one) let one run fill every core, and tests that start processes (git, fake-claude, node) starved

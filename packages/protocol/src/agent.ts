@@ -778,6 +778,21 @@ export const ChecksRun = z.object({
   startedAt: z.number(),
   finishedAt: z.number().optional(),
   checks: z.array(ChecksRunCheck).max(20),
+  /**
+   * While `queued`: `machine` when the run waits for the machine to have room (a gate run waits while the
+   * CPU is busy, and only one run goes at a time while agents are busy), not just for a free slot.
+   */
+  waiting: z.enum(['machine']).optional(),
+  /** How long the run waited in the queue before it started. */
+  waitedMs: z.number().int().nonnegative().optional(),
+  /**
+   * `done` with failures that look like the machine, not the code (wiki verification.md › Overloaded
+   * machine): `timeout` a check hit its own timeout, `slow` it took more than twice its typical time, and
+   * `load-errors` every failure is a timeout, EPERM/EBUSY or a worker that could not start. Never set
+   * when any failed check shows an assertion failure. The gate retries such a run later instead of
+   * sending it to the builder.
+   */
+  environment: z.enum(['timeout', 'slow', 'load-errors']).optional(),
 });
 export type ChecksRun = z.infer<typeof ChecksRun>;
 
@@ -824,6 +839,25 @@ export const AgentVerification = z.object({
   missing: z.enum(['not-accepted', 'off', 'not-run']).optional(),
   /** `verified` and `checks-missing`: the worktree fingerprint it was reached on (`worktreeFingerprint`). */
   fingerprint: z.string().max(100).optional(),
+  /**
+   * While `checking`: the last check run failed because of the machine (cancelled, timed out, far slower
+   * than usual, or only load errors), so the gate runs the checks again at `at` (`attempt` of 3). Not a
+   * round, and nothing was sent to the builder.
+   */
+  retry: z.object({ attempt: z.number().int().min(1).max(10), at: z.number() }).optional(),
+  /**
+   * `failed` only: held for the line alarm. Two or more agents' gate runs failed in the same test files
+   * within an hour, so the problem is likely in main or the machine, not in this agent's work: one
+   * "The line has a problem" under Needs you (grouped by `id`) instead of a send-back to each builder.
+   * `files`: the failing test files they share (relative to the worktree).
+   */
+  line: z
+    .object({
+      id: z.string().max(60),
+      agents: z.number().int().min(2).max(1000),
+      files: z.array(z.string().max(300)).max(20),
+    })
+    .optional(),
   startedAt: z.number(),
   finishedAt: z.number().optional(),
 });

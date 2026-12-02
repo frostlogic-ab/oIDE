@@ -27,6 +27,7 @@ import { AccountsService } from './accounts.js';
 import { ExtensionsService } from './extensions.js';
 import { LanguageServerService, lspLanguageBucket, type LanguageServerDef } from './lsp/language-servers.js';
 import { ChecksService } from './checks.js';
+import { cpuLoadSampler } from './machine-load.js';
 import { GitService, LandingChanged, parcelWatch, type WatchFn } from './git.js';
 import { LocalLandingService } from './local-landing.js';
 import { bundledInitializationOptions, bundledServerScript } from '@oide/language-servers';
@@ -157,6 +158,11 @@ export interface CoreOptions {
   schedulesNow?: () => number;
   /** Test seam: how the MCP server starts (default `mcp.start()`), e.g. to simulate a failed bind. */
   startMcp?: (mcp: OideMcpServer) => Promise<{ port: number }>;
+  /**
+   * Test seam: the CPU load the checks' capacity check reads (0..1; default `cpuLoadSampler()`), so
+   * integration tests do not wait on the load of the machine running them.
+   */
+  cpuLoad?: () => number | undefined;
 }
 
 /**
@@ -536,6 +542,11 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     track: (props) => ctx.telemetry?.service.track('checks_run', props),
     // Usage › Flow: flaky checks per week, so a project sees its suite getting worse.
     onFlaky: (id, count) => agents.noteFlow(id, 'checks_flaky', { value: count }),
+    // Overloaded machine: gate runs wait for the CPU, and one run at a time while agents are busy.
+    machine: {
+      cpuLoad: opts.cpuLoad ?? cpuLoadSampler(),
+      workingAgents: () => agents.supervisor.list().filter((a) => a.status === 'running' || a.status === 'starting').length,
+    },
     log: ctx.log,
   });
   agents.checks = checks;
@@ -1076,6 +1087,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       idle: (id) => checks.idle(id),
       cancel: (id) => checks.cancel(id),
       output: (id, checkId) => checks.output(id, checkId),
+      failingFiles: (id) => checks.failingFiles(id),
+      endReason: (id) => checks.endReason(id),
     },
     reviewer: {
       whyNot: (id) => reviewer.whyNot(id),

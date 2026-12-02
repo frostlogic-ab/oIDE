@@ -35,13 +35,17 @@ export const hasOwnWorktree = (a: Pick<AgentSummary, 'workIn' | 'artifactId' | '
 
 export type ChecksTone = 'ok' | 'bad' | 'running' | 'muted';
 
-/** The Wall review tile's one line: "oIDE checks: 3 of 3 passed" (" · 1 flaky") / "1 of 3 failed" / "running…" / "cancelled". */
+/**
+ * The Wall review tile's one line: "oIDE checks: 3 of 3 passed" (" · 1 flaky") / "1 of 3 failed" (" · looks
+ * like the machine") / "running…" / "cancelled", or "Checks waiting for the machine" while a run waits for room.
+ */
 export function checksRunLine(run: ChecksRun): { text: string; tone: ChecksTone } {
+  if (run.state === 'queued' && run.waiting === 'machine') return { text: 'Checks waiting for the machine', tone: 'running' };
   if (runActive(run)) return { text: 'oIDE checks: running…', tone: 'running' };
   if (run.state === 'cancelled') return { text: 'oIDE checks: cancelled', tone: 'muted' };
   const total = run.checks.length;
   const failed = run.checks.filter(checkFailed).length;
-  if (failed > 0) return { text: `oIDE checks: ${failed} of ${total} failed`, tone: 'bad' };
+  if (failed > 0) return { text: `oIDE checks: ${failed} of ${total} failed${run.environment ? ' · looks like the machine' : ''}`, tone: 'bad' };
   const passed = run.checks.filter(checkPassed).length;
   const flaky = run.checks.filter((c) => c.status === 'flaky').length;
   return { text: `oIDE checks: ${passed} of ${total} passed${flaky ? ` · ${flaky} flaky` : ''}`, tone: passed === total ? 'ok' : 'muted' };

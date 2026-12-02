@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { AgentSummary, ChecksRun, repairAgentSummary } from './agent.js';
+import { AgentSummary, AgentVerification, ChecksRun, repairAgentSummary } from './agent.js';
 import { Commands } from './ipc.js';
 import { PROJECT_CHECK_LIMITS, ProjectCheck, ProjectChecks, Settings } from './settings.js';
 
@@ -126,6 +126,14 @@ describe('AgentSummary.checksRun', () => {
     expect(ChecksRun.safeParse({ ...run, checks: [{ id: 'x', name: 'X', status: 'timed_out' }] }).success).toBe(false);
   });
 
+  it('says when a run waits for the machine and when its failures look like the machine', () => {
+    expect(ChecksRun.safeParse({ ...run, state: 'queued', waiting: 'machine', waitedMs: 1200 }).success).toBe(true);
+    expect(ChecksRun.safeParse({ ...run, waiting: 'slot' }).success).toBe(false);
+    for (const environment of ['timeout', 'slow', 'load-errors']) expect(ChecksRun.safeParse({ ...run, environment }).success, environment).toBe(true);
+    expect(ChecksRun.safeParse({ ...run, environment: 'cpu' }).success).toBe(false);
+    expect(ChecksRun.safeParse({ ...run, waitedMs: -1 }).success).toBe(false);
+  });
+
   it('allows at most 20 checks and no negative durations', () => {
     const c = (i: number) => ({ id: 'c' + i, name: 'C', status: 'passed' });
     expect(ChecksRun.safeParse({ ...run, checks: Array.from({ length: 20 }, (_, i) => c(i)) }).success).toBe(true);
@@ -138,6 +146,18 @@ describe('AgentSummary.checksRun', () => {
     expect(r.summary?.id).toBe('a1');
     expect(r.summary?.checksRun).toBeUndefined();
     expect(r.dropped).toContain('checksRun');
+  });
+});
+
+describe('AgentVerification on an overloaded machine', () => {
+  const v = { state: 'checking', round: 0, maxRounds: 3, checks: 'pending', reviewer: 'off', startedAt: 1 };
+  it('carries a retry of the checks and the line alarm the work is held for', () => {
+    expect(AgentVerification.safeParse({ ...v, retry: { attempt: 1, at: 2 } }).success).toBe(true);
+    expect(AgentVerification.safeParse({ ...v, retry: { attempt: 0, at: 2 } }).success).toBe(false);
+    const line = { id: 'line-1', agents: 2, files: ['src/a.test.ts'] };
+    expect(AgentVerification.safeParse({ ...v, state: 'failed', line }).success).toBe(true);
+    expect(AgentVerification.safeParse({ ...v, state: 'failed', line: { ...line, agents: 1 } }).success).toBe(false);
+    expect(AgentVerification.safeParse({ ...v, state: 'failed', line: { ...line, files: Array.from({ length: 21 }, (_, i) => `f${i}.test.ts`) } }).success).toBe(false);
   });
 });
 

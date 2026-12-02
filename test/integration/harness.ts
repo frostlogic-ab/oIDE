@@ -145,7 +145,8 @@ export async function startHarness(opts: HarnessOptions = {}): Promise<Harness> 
     background: false,
     ...opts.platform,
   };
-  const services = await createCoreServices({ ctx, platform, terminals, ...(opts.gh ? { gh: opts.gh } : {}), ...(opts.findHolders ? { findHolders: opts.findHolders } : {}), ...(opts.autopilotNow ? { autopilotNow: opts.autopilotNow } : {}), ...(opts.schedulesNow ? { schedulesNow: opts.schedulesNow } : {}), ...(opts.mcpFails ? { startMcp: () => Promise.reject(new Error('listen EACCES 127.0.0.1')) } : {}) });
+  // The checks' capacity check would wait on the load of the machine running the suite: an idle CPU here.
+  const services = await createCoreServices({ ctx, platform, terminals, cpuLoad: () => 0, ...(opts.gh ? { gh: opts.gh } : {}), ...(opts.findHolders ? { findHolders: opts.findHolders } : {}), ...(opts.autopilotNow ? { autopilotNow: opts.autopilotNow } : {}), ...(opts.schedulesNow ? { schedulesNow: opts.schedulesNow } : {}), ...(opts.mcpFails ? { startMcp: () => Promise.reject(new Error('listen EACCES 127.0.0.1')) } : {}) });
   const router = new IpcRouter({ validateOutput: true, log: quiet });
   registerDomainHandlers(router, services, ctx);
   const dispatch = (command: string, input: unknown) => router.dispatch({ command, input }, { senderId: 1, frameUrl: 'file:///app/index.html' });
