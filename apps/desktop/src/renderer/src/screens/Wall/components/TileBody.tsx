@@ -17,6 +17,7 @@ import { isPlanApproval } from '../../Focus/model/focus';
 import { checksRunLine, type ChecksTone } from '../../Review/checks';
 import { verificationSteps, type StepTone } from '../../Review/verification';
 import { OnceTip } from '../../../components/OnceTip';
+import { budgetGateLine } from '../../../components/BudgetNote';
 import { allowedFromTile, canArchive, interruptionText, parseActivity, stoppedForText, permissionView, tileBodyKind } from '../logic';
 
 /**
@@ -91,7 +92,7 @@ export function TileBody({ agent }: { agent: AgentSummary }) {
         <div className={`${BOX} p-2.5 flex flex-col gap-1.5 text-[12px] leading-normal`} role="note" aria-label="Over its budget">
           <span className="text-warn">{overBudgetText(b)}</span>
           <span className="text-ink-3 line-clamp-2">
-            Paused after its turn, past its {b.over!.kind === 'tokens' ? 'token cap' : 'working time'} ({budgetLimitText(b)}). Continue gives it one more budget.
+            Paused after its turn, past its {b.over!.kind === 'tokens' ? 'token cap' : 'working time'} ({budgetLimitText(b)}). {budgetGateLine(b)}
           </span>
         </div>
       );

@@ -13,7 +13,13 @@ import type { AgentBudget, AgentSpec, AgentStatus, AgentSummary, Settings } from
  * - Over: the gate stops (as a person's Pause stops it), and the builder is paused once it is not in a
  *   turn. A request is never cut (hard rule 6): a builder still working finishes its turn first.
  * - It waits under Needs you with "Over its budget: 2.1M tokens / 3 h". Continue (Resume, or a message
- *   from the person) gives it one more budget: the limits become Settings × budgets.
+ *   from the person) gives it one more budget, counted from its spend at the hit: limits = Settings ×
+ *   budgets + carry, where carry is how far past the limits the card was when it went over.
+ * - The hold is `budget.over`, whatever the status (a turn can go over and end in an error): only a
+ *   person's Continue clears it. A turn that ends while it holds (a path that went around the hold)
+ *   pauses the agent again, without a new hit.
+ * - A hit that stopped the gate on submitted work (`regate`) starts the gate again once the person
+ *   continues and the agent is back at Ready for review.
  */
 
 /** Statuses in which the agent works a turn: its time counts. */
@@ -40,6 +46,8 @@ export interface CardBudgetOptions {
   settings(): PerCard;
   /** Stop the verification gate on the builder (its running checks or reviewer), as Pause does. */
   stopGate(builderId: string): void;
+  /** Start the gate again on the builder's submitted work (after a Continue that the hit had stopped it for). */
+  restartGate?(builderId: string): void;
   /** The builder went over and was paused: flow event, telemetry, the notice. */
   onHit?(builderId: string, kind: BudgetKind, budget: AgentBudget): void;
   now?: () => number;
@@ -52,6 +60,8 @@ export class CardBudgetService {
   private readonly runningSince = new Map<string, number>();
   /** Builders over their budget, to pause once their turn ends. */
   private readonly pending = new Map<string, BudgetKind>();
+  /** Builders held over their budget that worked a turn anyway: paused again, with no new hit. */
+  private readonly repause = new Set<string>();
 
   constructor(private readonly o: CardBudgetOptions) {
     this.now = o.now ?? Date.now;
@@ -81,7 +91,16 @@ export class CardBudgetService {
       this.runningSince.delete(s.id);
       this.addTime(s.id, this.now() - since);
     }
-    if (this.pending.has(s.id) && !IN_TURN.has(s.status)) this.pauseNow(s.id);
+    if ((this.pending.has(s.id) || this.repause.has(s.id)) && !IN_TURN.has(s.status)) this.pauseNow(s.id);
+    // Continued after a hit that stopped the gate on submitted work: the gate runs again once the agent
+    // is back at Ready for review. New work (it runs a turn) gets its own gate at its next submit.
+    const b = s.budget;
+    if (b?.regate && !b.over) {
+      if (s.status === 'ready-for-review') {
+        this.o.agents.setBudget(s.id, this.withoutRegate(b));
+        this.o.restartGate?.(s.id);
+      } else if (RUNNING.has(s.status)) this.o.agents.setBudget(s.id, this.withoutRegate(b));
+    }
   }
 
   /**
@@ -92,7 +111,17 @@ export class CardBudgetService {
     const builder = this.builderOf(agentId);
     if (!builder || !this.o.agents.get(builder)) return;
     const b = this.refresh(builder);
-    if (b.over || this.pending.has(builder)) return;
+    if (this.pending.has(builder)) return;
+    if (b.over) {
+      // Held, yet it worked a turn (something went around the hold): pause it again once the turn is over.
+      this.repause.add(builder);
+      this.o.stopGate(builder);
+      queueMicrotask(() => {
+        const a = this.o.agents.get(builder);
+        if (a && !IN_TURN.has(a.status)) this.pauseNow(builder);
+      });
+      return;
+    }
     const live = b.workingMs + this.openMs(builder);
     const kind: BudgetKind | undefined = b.tokens > b.maxTokens ? 'tokens' : live > b.maxMs ? 'time' : undefined;
     if (!kind) return;
@@ -109,14 +138,26 @@ export class CardBudgetService {
 
   /**
    * The person continues an agent that is over its budget (Resume, or a message): one more budget.
-   * Call before resuming. Nothing for an agent that is not over.
+   * Call before resuming. Nothing for an agent that is not over. `resumeGate`: a plain Resume, so a gate
+   * the hit stopped on submitted work runs again; a message is new work and takes over from the gate.
    */
-  noteContinue(agentId: string): void {
+  noteContinue(agentId: string, opts: { resumeGate?: boolean } = {}): void {
     this.pending.delete(agentId);
+    this.repause.delete(agentId);
     const a = this.o.agents.get(agentId);
     const b = a?.budget;
     if (!b?.over) return;
-    const rest: Omit<AgentBudget, 'over'> = { tokens: b.tokens, workingMs: b.workingMs, maxTokens: b.maxTokens, maxMs: b.maxMs, budgets: Math.min(1000, b.budgets + 1) };
+    // One more whole budget from where the card is: a turn is never cut, so it can end well past its limits.
+    const rest: Omit<AgentBudget, 'over'> = {
+      tokens: b.tokens,
+      workingMs: b.workingMs,
+      maxTokens: b.maxTokens,
+      maxMs: b.maxMs,
+      budgets: Math.min(1000, b.budgets + 1),
+      carryTokens: (b.carryTokens ?? 0) + Math.max(0, b.tokens - b.maxTokens),
+      carryMs: (b.carryMs ?? 0) + Math.max(0, b.workingMs - b.maxMs),
+      ...(b.regate && opts.resumeGate ? { regate: true } : {}),
+    };
     this.o.agents.setBudget(agentId, this.withLimits(rest));
   }
 
@@ -124,6 +165,7 @@ export class CardBudgetService {
   forget(agentId: string): void {
     this.runningSince.delete(agentId);
     this.pending.delete(agentId);
+    this.repause.delete(agentId);
   }
 
   /** The builder's budget with fresh tokens and the limits in force (written to its summary). */
@@ -142,7 +184,13 @@ export class CardBudgetService {
 
   private withLimits<T extends Omit<AgentBudget, 'maxTokens' | 'maxMs'>>(b: T): T & Pick<AgentBudget, 'maxTokens' | 'maxMs'> {
     const s = this.o.settings();
-    return { ...b, maxTokens: s.maxTokens * b.budgets, maxMs: s.maxHours * HOUR_MS * b.budgets };
+    return { ...b, maxTokens: s.maxTokens * b.budgets + (b.carryTokens ?? 0), maxMs: s.maxHours * HOUR_MS * b.budgets + (b.carryMs ?? 0) };
+  }
+
+  private withoutRegate(b: AgentBudget): AgentBudget {
+    const { regate: _regate, ...rest } = b;
+    void _regate;
+    return rest;
   }
 
   /** Running time not yet added: the builder's open turn and its reviewers'. */
@@ -162,20 +210,33 @@ export class CardBudgetService {
   }
 
   private pauseNow(builderId: string): void {
+    const a = this.o.agents.get(builderId);
+    if (this.repause.has(builderId)) {
+      // Held already: pause again between turns, no new hit.
+      if (!a || !a.budget?.over) return void this.repause.delete(builderId);
+      if (IN_TURN.has(a.status)) return;
+      this.repause.delete(builderId);
+      if (a.status !== 'stopped' && a.status !== 'error' && a.status !== 'paused' && a.status !== 'done') {
+        void this.o.agents.pause(builderId).catch((err: unknown) => this.o.log?.warn('card budget: pause failed', builderId, err));
+      }
+      return;
+    }
     const kind = this.pending.get(builderId);
     if (!kind) return;
     this.pending.delete(builderId);
-    const a = this.o.agents.get(builderId);
     if (!a || a.budget?.over) return;
     // Only between turns: a turn in progress (a fix the gate sent before it stopped) ends first.
     if (IN_TURN.has(a.status)) {
       this.pending.set(builderId, kind);
       return;
     }
-    const b = this.withLimits({ ...(a.budget ?? { tokens: 0, workingMs: 0, budgets: 1 }), over: { kind, at: this.now() } });
+    // Work submitted for review whose gate this stops: the gate runs again after the person's Continue.
+    const regate = a.status === 'ready-for-review' && !a.reviewOf;
+    const b = this.withLimits({ ...(a.budget ?? { tokens: 0, workingMs: 0, budgets: 1 }), ...(regate ? { regate: true } : {}), over: { kind, at: this.now() } });
     this.o.agents.setBudget(builderId, b);
     this.o.stopGate(builderId);
-    // A stopped, errored or finished agent is not working anyway: it only carries the note.
+    // A stopped, errored or finished agent is not working anyway: it carries the hold, which only a
+    // person's Continue (Resume, a message) clears, with one more budget.
     if (a.status !== 'stopped' && a.status !== 'error' && a.status !== 'paused' && a.status !== 'done') {
       void this.o.agents.pause(builderId).catch((err: unknown) => this.o.log?.warn('card budget: pause failed', builderId, err));
     }

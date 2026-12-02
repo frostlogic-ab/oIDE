@@ -5,7 +5,7 @@ import { LaunchError, Supervisor, WORKTREE_GONE, type AgentDriver, type EventSin
 import { Git, isInside, pathKey, samePath, type WorktreeManager } from '@oide/git';
 import type { OideMcpServer } from '@oide/mcp-server';
 import { ENTRY_FILES, entryFileOf, readOideFile, type SecretStore, type SettingsService, type Store } from '@oide/store';
-import { askedQuestions, cleanAgentTitle, DEFAULT_ACCOUNT, isEmptyOideBoard, isOverBudget, overBudgetText, providerOf, isImportStubContent, modelFamilyOf, needsPerson, isSafeArtifactPath, LEGACY_IMPORT_STUB_MAX_BYTES, repairAgentSummary, type AgentEvent, type AgentSpecInput, type AgentStatus, type AgentSummary, type ArchiveReason, type ArtifactKind, type Effort, type FlowEventKind, type PermissionAnswer, type PermissionMode, type UserMessage } from '@oide/protocol';
+import { askedQuestions, budgetHeld, cleanAgentTitle, DEFAULT_ACCOUNT, isEmptyOideBoard, isOverBudget, overBudgetText, providerOf, isImportStubContent, modelFamilyOf, needsPerson, isSafeArtifactPath, LEGACY_IMPORT_STUB_MAX_BYTES, repairAgentSummary, type AgentEvent, type AgentSpecInput, type AgentStatus, type AgentSummary, type ArchiveReason, type ArtifactKind, type Effort, type FlowEventKind, type PermissionAnswer, type PermissionMode, type UserMessage } from '@oide/protocol';
 import type { MainContext } from '../context.js';
 import { IpcError } from '../ipc/router.js';
 import { boundModelKey } from '../security/model-keys.js';
@@ -934,8 +934,9 @@ export class AgentsService {
    * are refused, so nothing automated spends past the cap.
    */
   private continueOverBudget(a: AgentSummary, opts: { byPerson?: boolean }): void {
-    if (!isOverBudget(a)) return;
+    if (!budgetHeld(a)) return;
     if (!opts.byPerson) throw new IpcError('This agent is over its budget per card. Continue it first.', 'conflict');
+    // A message is new work: it takes over from a gate the hit stopped (as any message from the person does).
     this.budget?.noteContinue(a.id);
     // A message to a paused one goes out once it resumes.
     if (a.status === 'paused') void this.supervisor.resume(a.id).catch((err: unknown) => this.o.ctx.log.warn('resume after budget failed', a.id, err));
@@ -944,9 +945,11 @@ export class AgentsService {
   /** Resume a stopped, paused, crashed or interrupted agent (`--resume`). `byPerson` as for `send`. */
   async resume(agentId: string, opts: { byPerson?: boolean } = {}): Promise<void> {
     const a = this.require(agentId);
-    if (isOverBudget(a)) {
+    // Held over its budget, whatever its status (an error at the turn that went over, a restart).
+    if (budgetHeld(a)) {
       if (!opts.byPerson) throw new IpcError('This agent is over its budget per card. Continue it first.', 'conflict');
-      this.budget?.noteContinue(agentId);
+      // A plain Resume: the gate the hit stopped on submitted work runs again once it is back at Ready for review.
+      this.budget?.noteContinue(agentId, { resumeGate: true });
     }
     this.supervisor.setStoppedFor(agentId, undefined);
     try {

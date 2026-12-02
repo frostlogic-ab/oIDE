@@ -156,11 +156,20 @@ card. On a plan shared with the person's own work, one runaway card can use the 
   person's Pause stops it), and the builder is **paused** once it is between turns. It waits under Needs
   you with "Over its budget: 2.1M tokens / 3 h" (`AgentSummary.budget.over`), a warning toast and a
   desktop notification, and counts towards Autopilot's review limit.
-- **Continue** (the tile's Continue, Resume, or a message or review feedback from the window) gives it
-  one more budget: the limits become Settings × budgets. oIDE's own senders (PR fixes, extensions, the
-  gate, `GitService`'s resume) are refused while it is over, so nothing automated spends past the cap.
-- Spend so far shows on the Wall tile's "Started by Autopilot" / "Started by schedule" tooltip, in the
-  Focus header's tooltip, and in Review (Budget per card). Usage › Flow gains "Hit their budget": the
+- The hold is `budget.over`, whatever the agent's status: a turn can go over and end in an error, and
+  the hold stays until a person continues the agent. A turn that ends while it holds (a path that went
+  around it) pauses the agent again, with no new hit.
+- **Continue** (the tile's Continue, Resume, a message, review feedback, Send the changes, or Ask to
+  resolve from the window) gives it **one more whole budget from its spend at the hit**: limits =
+  Settings × budgets + how far past them the card was at its hits (a turn is never cut, so it can end
+  well past them). oIDE's own senders (PR fixes, keep-current, extensions, the gate) are refused while it
+  holds, and PR auto-fix skips it, so nothing automated spends past the cap.
+- A hit that stopped the gate on work submitted for review runs the gate again on that work after a
+  plain Continue (Resume). A message is new work and takes over from the gate, as any message from the
+  person does; that work is gated at its next submit.
+- Spend so far shows on the Wall tile's "Started by Autopilot" / "Started by schedule" tooltip (a
+  "Budget" badge for an agent started by hand with the option on), in the Focus header's tooltip, and in
+  Review (Budget per card). Usage › Flow gains "Hit their budget": the
   cards that went over in the range (`budget_hit` flow event; migration 9 rebuilds `flow_events` for its
   CHECK).
 

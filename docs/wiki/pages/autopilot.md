@@ -116,11 +116,21 @@ Code: `apps/desktop/src/main/services/card-budget.ts` (`CardBudgetService`, crea
   holds starts), the tile says "Over its budget: 2.1M tokens / 3 h" with **Continue**, Focus and Review
   show the same note, a warning toast and a desktop notification say so, and the flow records
   `budget_hit`. After a restart it is stopped and still over.
-- **Continue**: Continue, Resume, a message or review feedback from the window gives it one more budget
-  (limits × `budgets`). oIDE's own senders (PR fixes, extensions, the gate, landing) are refused while it
-  is over (`AgentsService.send` / `resume` without `byPerson`).
+- **The hold** is `budget.over` (`budgetHeld`), whatever the status: a turn that goes over and ends in an
+  error is held too (it is not paused, nothing runs; Focus and Review show the note with Continue). A turn
+  that ends while it holds (something went around it) pauses the agent again, with no new hit.
+- **Continue**: Continue, Resume, a message, review feedback, Send the changes or Ask to resolve from the
+  window (`byPerson`) gives it one more whole budget from its spend at the hit: limits = Settings ×
+  `budgets` + `carryTokens` / `carryMs` (how far past them it was). oIDE's own senders (PR fixes,
+  keep-current, extensions, the gate) are refused while it holds (`AgentsService.send` / `resume` without
+  `byPerson`), and PR auto-fix skips it.
+- **The gate after Continue**: a hit that stopped the gate on submitted work sets `regate`; a plain
+  Continue (Resume) runs the gate again on that work once the agent is back at Ready for review
+  (`restartGate`: `noteSubmitted` + `noteTurnEnded`). A message is new work: it takes over from the gate,
+  and the work is gated at its next submit. The note says which.
 - **Spend so far**: the Wall tile's "Started by Autopilot" and "Started by schedule" tooltips ("Spent so
-  far: 1.2M of 2M tokens · 40 min of 3 h."), the Focus header's tooltip, and Review's **Budget per card**.
+  far: 1.2M of 2M tokens · 40 min of 3 h."), a **Budget** badge with the same tooltip for an agent started
+  by hand with the option on, the Focus header's tooltip, and Review's **Budget per card**.
 - **Flow**: Usage › Flow's **Hit their budget** tile counts the cards that went over in the range
   (`FlowNumbers.budgetHits`).
 
@@ -299,4 +309,8 @@ Budget per card: `services/card-budget.test.ts` (fake clock: pause after the tur
 tokens; working time; who has a budget; Continue), `test/integration/card-budget.test.ts` (fake-claude:
 an Autopilot card over its token cap is paused after its turn and continues only on the person's Resume;
 a reviewer's tokens count; a hand-started agent only with the option on), `packages/store/test/flow.test.ts`
-(migration 9) and `repos.test.ts` (`cardTokens`).
+(migration 9) and `repos.test.ts` (`cardTokens`), `usage-flow.test.ts` (a card with two hits in the range
+counts once, a hit before it not at all) and `flow-model.test.ts` (the tile), `git.test.ts` (PR auto-fix
+skips a held card), `Settings.test.tsx` (Per card controls), `Wall.test.tsx` (the over-budget tile and
+Continue, the Budget badge's spend) and `BudgetNote.test.tsx`. The service tests also cover a hit at a
+turn that ends in an error (held, re-paused, Continue from the spend), and the gate after Continue.

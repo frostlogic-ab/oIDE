@@ -511,8 +511,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
         }
       },
       unarchive: (id) => agents.unarchive(id),
-      send: (id, msg) => agents.send(id, msg),
-      resume: (id) => agents.resume(id),
+      send: (id, msg, o) => agents.send(id, msg, o),
+      resume: (id, o) => agents.resume(id, o),
     },
     ...(platform.isOnline ? { isOnline: platform.isOnline } : {}),
     archiveMerged: async (id, o) => void (await agents.archiveAgent(id, { reason: 'merged', ...o })),
@@ -751,7 +751,9 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     trusted: (id) => projects.get(id)?.trusted === true,
     kv: { get: (key, schema) => store.ui.kv.get(key, schema), set: (key, value) => store.ui.kv.set(key, value), delete: (key) => store.ui.kv.delete(key), keys: () => store.ui.kv.keys() },
     setCardChange: (id, change) => agents.supervisor.setCardChange(id, change),
-    send: (id, text) => agents.send(id, { kind: 'text', text }),
+    // Only the person's Send the changes reaches this (agents.sendCardChanges): it may continue an agent
+    // over its budget per card, as a message from the window does.
+    send: (id, text) => agents.send(id, { kind: 'text', text }, { byPerson: true }),
     log: (m, d) => ctx.log.warn(m, d ?? ''),
   });
   agents.supervisor.on('archived', (s) => cardChanges.forget(s.id));
@@ -1103,6 +1105,10 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     cardTokens: (id) => store.usage.cardTokens(id),
     settings: () => settings.get().agents.autopilot,
     stopGate: (id) => verification.noteUserAction(id),
+    // As if the work were submitted again: the gate starts its pass on the Ready for review summary.
+    restartGate: (id) => {
+      if (verification.noteSubmitted(id)) verification.noteTurnEnded(id);
+    },
     onHit: (id, kind) => {
       agents.noteFlow(id, 'budget_hit', { value: kind === 'tokens' ? 0 : 1 });
       ctx.telemetry?.service.track('autopilot_budget_hit', { kind });

@@ -100,6 +100,13 @@ function exposeGc(): (() => void) | undefined {
     return typeof gc === 'function' ? (gc as () => void) : undefined;
   } catch {
     return undefined;
+  } finally {
+    // Only this function holds `gc`: contexts made later in this worker do not get it.
+    try {
+      setFlagsFromString('--no-expose-gc');
+    } catch {
+      // Nothing to undo.
+    }
   }
 }
 

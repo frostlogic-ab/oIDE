@@ -853,7 +853,11 @@ export type AgentCardChange = z.infer<typeof AgentCardChange>;
  * - `workingMs`: time the builder and its reviewers spent starting or running a turn.
  * - `maxTokens`, `maxMs`: the limits in force (Settings × `budgets`).
  * - `budgets`: budgets granted, 1 at the start; each Continue after a hit adds one.
- * - `over`: the card went over and oIDE paused it after its turn: it waits under Needs you until Continue.
+ * - `carryTokens`, `carryMs`: how far past the limits the card was at its hits (a turn is never cut, so it
+ *   can end well past them). Added to the limits, so each Continue gives a whole budget from the spend
+ *   at the hit: limits = Settings × budgets + carry.
+ * - `over`: the card went over and oIDE paused it after its turn: held until a person continues it,
+ *   whatever its status (`budgetHeld`).
  */
 export const AgentBudget = z.object({
   tokens: z.number().int().nonnegative(),
@@ -861,13 +865,26 @@ export const AgentBudget = z.object({
   maxTokens: z.number().int().positive(),
   maxMs: z.number().positive(),
   budgets: z.number().int().min(1).max(1000),
+  carryTokens: z.number().int().nonnegative().optional(),
+  carryMs: z.number().nonnegative().optional(),
+  /** The hit stopped the gate on work submitted for review: it runs again once the person continues. */
+  regate: z.boolean().optional(),
   over: z.object({ kind: z.enum(['tokens', 'time']), at: z.number() }).optional(),
 });
 export type AgentBudget = z.infer<typeof AgentBudget>;
 
-/** Over its budget and held for the person (paused after its turn, or stopped by a restart since). */
+/**
+ * Held over its budget: only a person's Continue (Resume, or a message from the window) runs it again,
+ * and that gives it one more budget. Whatever its status: a card can go over at a turn that ended in an
+ * error. oIDE's own senders are refused while this holds.
+ */
+export function budgetHeld(a: Pick<AgentSummary, 'budget'>): boolean {
+  return !!a.budget?.over;
+}
+
+/** Over its budget and waiting for the person on the Wall: held, and paused (or stopped by a restart since). */
 export function isOverBudget(a: Pick<AgentSummary, 'status' | 'budget'>): boolean {
-  return !!a.budget?.over && (a.status === 'paused' || a.status === 'stopped');
+  return budgetHeld(a) && (a.status === 'paused' || a.status === 'stopped');
 }
 
 /** "2.1M", "640k", "900": a token count for the budget lines. */

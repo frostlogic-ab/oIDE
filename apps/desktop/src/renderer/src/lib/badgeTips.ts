@@ -98,6 +98,11 @@ export function startedByScheduleTip(budget?: AgentBudget): string[] {
   return ['Started by one of your schedules (Settings › Agents › Schedules), with nobody watching.', ...budgetTip(budget)];
 }
 
+/** The Wall's "Budget" badge: a hand-started agent with a budget per card (Settings: budget hand-started agents). */
+export function handBudgetTip(budget?: AgentBudget): string[] {
+  return ['A budget per card: past it, oIDE pauses this agent after its turn and hands it to you.', ...budgetTip(budget)];
+}
+
 /** Budget per card (ADR 0039): "Spent so far: 1.2M of 2M tokens · 40 min of 3 h." (nothing without a budget). */
 export function budgetTip(budget?: AgentBudget): string[] {
   if (!budget) return [];

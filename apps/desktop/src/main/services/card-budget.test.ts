@@ -11,6 +11,7 @@ function setup(o: { maxTokens?: number; maxHours?: number; budgetHandStarted?: b
   const settings = { maxTokens: o.maxTokens ?? 2_000_000, maxHours: o.maxHours ?? 3, budgetHandStarted: o.budgetHandStarted ?? false };
   const paused: string[] = [];
   const gateStopped: string[] = [];
+  const gateRestarted: string[] = [];
   const hits: Array<{ id: string; kind: BudgetKind; budget: AgentBudget }> = [];
   const svc: CardBudgetService = new CardBudgetService({
     agents: {
@@ -31,6 +32,7 @@ function setup(o: { maxTokens?: number; maxHours?: number; budgetHandStarted?: b
     cardTokens: (builder) => [...tokens].filter(([id]) => id === builder || specs.get(id)?.reviewOf === builder).reduce((n, [, t]) => n + t, 0),
     settings: () => settings,
     stopGate: (id) => gateStopped.push(id),
+    restartGate: (id) => gateRestarted.push(id),
     onHit: (id, kind, budget) => hits.push({ id, kind, budget }),
     now: () => clock.now,
   });
@@ -46,7 +48,7 @@ function setup(o: { maxTokens?: number; maxHours?: number; budgetHandStarted?: b
     svc.noteSummary(s);
   };
   const flush = () => new Promise<void>((r) => queueMicrotask(r));
-  return { svc, clock, specs, summaries, tokens, settings, paused, gateStopped, hits, add, set, flush };
+  return { svc, clock, specs, summaries, tokens, settings, paused, gateStopped, gateRestarted, hits, add, set, flush };
 }
 
 const AUTOPILOT = { autopilot: { boardId: 'b1', cardId: 'c1' } };
@@ -145,7 +147,7 @@ describe('CardBudgetService (budget per card, ADR 0039)', () => {
     expect(t.paused).not.toContain('g1');
   });
 
-  it('Continue gives one more budget: the limits double and the next check passes until that is spent too', async () => {
+  it('Continue gives one more whole budget from the spend at the hit, and the next check passes until that is spent too', async () => {
     const t = setup();
     t.add('a1', AUTOPILOT);
     t.tokens.set('a1', 2_100_000);
@@ -153,15 +155,16 @@ describe('CardBudgetService (budget per card, ADR 0039)', () => {
     t.set('a1', 'ready-for-review');
     expect(t.paused).toHaveLength(1);
     t.svc.noteContinue('a1');
-    expect(t.summaries.get('a1')!.budget).toMatchObject({ budgets: 2, maxTokens: 4_000_000, maxMs: 6 * 3_600_000 });
+    // 2M more from 2.1M: limit 4.1M (Settings x 2 budgets + the 0.1M it was past the cap).
+    expect(t.summaries.get('a1')!.budget).toMatchObject({ budgets: 2, maxTokens: 4_100_000, maxMs: 6 * 3_600_000, carryTokens: 100_000 });
     expect(t.summaries.get('a1')!.budget?.over).toBeUndefined();
     t.set('a1', 'running');
-    t.tokens.set('a1', 3_900_000);
+    t.tokens.set('a1', 4_000_000);
     t.svc.noteTurnEnded('a1');
     t.set('a1', 'ready-for-review');
     expect(t.paused).toHaveLength(1);
     t.set('a1', 'running');
-    t.tokens.set('a1', 4_100_000);
+    t.tokens.set('a1', 4_200_000);
     t.svc.noteTurnEnded('a1');
     t.set('a1', 'ready-for-review');
     expect(t.paused).toHaveLength(2);
@@ -169,6 +172,46 @@ describe('CardBudgetService (budget per card, ADR 0039)', () => {
     t.svc.noteContinue('a1');
     t.svc.noteContinue('a1');
     expect(t.summaries.get('a1')!.budget?.budgets).toBe(3);
+  });
+
+  it('a long turn far past the cap still gets a whole budget on Continue, not what is left of Settings x 2', async () => {
+    const t = setup();
+    t.add('a1', AUTOPILOT);
+    t.tokens.set('a1', 3_900_000);
+    t.svc.noteTurnEnded('a1');
+    t.set('a1', 'ready-for-review');
+    t.svc.noteContinue('a1');
+    expect(t.summaries.get('a1')!.budget).toMatchObject({ budgets: 2, maxTokens: 5_900_000 });
+    t.set('a1', 'running');
+    t.tokens.set('a1', 5_000_000);
+    t.svc.noteTurnEnded('a1');
+    t.set('a1', 'ready-for-review');
+    expect(t.paused).toHaveLength(1);
+  });
+
+  it('a hit that stopped the gate on submitted work: a plain Continue runs the gate again; a message (new work) does not', async () => {
+    const t = setup();
+    t.add('a1', AUTOPILOT);
+    t.tokens.set('a1', 2_100_000);
+    t.svc.noteTurnEnded('a1');
+    t.set('a1', 'ready-for-review');
+    expect(t.summaries.get('a1')!.budget?.regate).toBe(true);
+    t.svc.noteContinue('a1', { resumeGate: true });
+    // Back at Ready for review after the resume: the gate starts its pass, once.
+    t.set('a1', 'ready-for-review');
+    t.set('a1', 'ready-for-review');
+    expect(t.gateRestarted).toEqual(['a1']);
+    expect(t.summaries.get('a1')!.budget?.regate).toBeUndefined();
+
+    const m = setup();
+    m.add('a2', AUTOPILOT);
+    m.tokens.set('a2', 2_100_000);
+    m.svc.noteTurnEnded('a2');
+    m.set('a2', 'ready-for-review');
+    m.svc.noteContinue('a2');
+    m.set('a2', 'running');
+    m.set('a2', 'ready-for-review');
+    expect(m.gateRestarted).toEqual([]);
   });
 
   it('under budget: spend is recorded, nothing is paused or stopped', async () => {
@@ -183,15 +226,31 @@ describe('CardBudgetService (budget per card, ADR 0039)', () => {
     expect(t.summaries.get('a1')!.budget).toMatchObject({ tokens: 1_000_000, budgets: 1 });
   });
 
-  it('a stopped or finished agent only carries the note; a pause that fails is logged, not thrown', async () => {
+  it('a card that goes over as its turn ends in an error stays held until the person continues it, and a turn while held pauses it again with no new hit', async () => {
     const t = setup();
     t.add('a1', AUTOPILOT);
-    t.tokens.set('a1', 9_000_000);
+    t.tokens.set('a1', 2_100_000);
     t.svc.noteTurnEnded('a1');
-    t.set('a1', 'done');
+    // The CLI exits with an error right after the result: no pause (nothing runs), but the hold stays.
+    t.set('a1', 'error');
     expect(t.paused).toEqual([]);
     expect(t.summaries.get('a1')!.budget?.over?.kind).toBe('tokens');
+    expect(t.hits).toHaveLength(1);
+    // Something went around the hold and the agent ran a turn: paused again once it ends, no second hit.
+    t.set('a1', 'running');
+    t.tokens.set('a1', 2_500_000);
+    t.svc.noteTurnEnded('a1');
+    t.set('a1', 'has-question');
+    expect(t.paused).toEqual(['a1']);
+    expect(t.hits).toHaveLength(1);
+    // The person's Continue clears the hold and gives a budget from where it stands (2.5M + 2M).
+    t.svc.noteContinue('a1');
+    expect(t.summaries.get('a1')!.budget?.over).toBeUndefined();
+    expect(t.summaries.get('a1')!.budget?.maxTokens).toBe(4_500_000);
+  });
 
+  it('a pause that fails is logged, not thrown', async () => {
+    const t = setup();
     const warn = vi.fn();
     const svc = new CardBudgetService({
       agents: {

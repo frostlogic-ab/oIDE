@@ -25,7 +25,8 @@ export function registerGitHandlers(router: IpcRouter, s: Services, _ctx: MainCo
   router.register('git.askToResolve', ({ agentId, source }) => {
     // The user hands the agent its merge conflicts: the verification gate steps aside (ADR 0036).
     s.verification.noteUserAction(agentId);
-    return g.askToResolve(agentId, source);
+    // The person's click: it may continue an agent over its budget per card (one more budget).
+    return g.askToResolve(agentId, source, { byPerson: true });
   });
   router.register('git.openPr', ({ agentId, title, body }) => g.openPr(agentId, title, body));
   router.register('git.pushToPr', ({ agentId }) => g.pushToPr(agentId));

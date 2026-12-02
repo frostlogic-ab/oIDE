@@ -314,6 +314,19 @@ describe('GitService PR auto-fix', () => {
     }
   });
 
+  it('leaves an agent held over its budget per card alone (ADR 0039): nothing sent, nothing logged, every lookup', async () => {
+    for (const status of ['stopped', 'paused', 'ready-for-review'] as const) {
+      const budget = { tokens: 2_100_000, workingMs: 0, maxTokens: 2_000_000, maxMs: 10_800_000, budgets: 1, over: { kind: 'tokens' as const, at: 1 } };
+      const t = fixer({ status, agent: { budget } });
+      await t.svc.autoFixPr(t.agent, prOf());
+      await t.svc.autoFixPr(t.agent, prOf());
+      expect(t.sent).toEqual([]);
+      expect(t.setPrFix).not.toHaveBeenCalled();
+      expect(t.notes).toEqual([]);
+      await t.svc.dispose();
+    }
+  });
+
   it('sends a problem once per PR head commit (dedupe persisted under prfix:<agent>)', async () => {
     const t = fixer();
     await t.svc.autoFixPr(t.agent, prOf());
