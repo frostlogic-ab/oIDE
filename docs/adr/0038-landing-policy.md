@@ -264,3 +264,42 @@ local Merge, `GitService.keepCurrent()` looks at every live agent once (one roun
 - A person's or the agent's uncommitted work is never merged over; such a branch stays behind.
 - Telemetry: `branch_kept_current { outcome: merged | conflicts, pr, gated }` and the setting key
   `agents.landing.keepCurrent`, never branch names or files.
+
+## Amendment (2026-12-02): conflicts where both sides only added lines
+
+### Context
+With parallel agents, most conflicts in a merge of the default branch are the same kind: both sides
+added lines at the same spot (a table row, a list or registry entry, an import, an enum value, a
+changelog line). Each one went to **Ask to resolve**, cost a builder turn and then a full gate pass, and
+the builder's answer was almost always "kept both sides".
+
+### Decision
+- **Where.** Keep waiting branches current (above) and local landing's "merge main into the branch"
+  (`GitService.mergeMainIntoBranch`): both merge what the branch lands on into the agent's worktree.
+  Never the merge of a branch into main, never a PR's conflicts on the forge.
+- **Sort every conflicted hunk.** `mergeKeepingBothSides` (`packages/git/src/keep-both.ts`) runs
+  `git merge --no-ff --no-commit`, then for every conflicted file (all three index stages, regular files
+  in one mode, no merge driver or `-text` in `.gitattributes`, UTF-8 text ending in a newline, at most
+  1 MiB, at most 100 files) runs `git merge-file -p --diff3` on the three blobs. A hunk is **add/add** when
+  its merge-base part is empty: relative to the merge base, neither side removed or changed a line there
+  and both only inserted lines.
+- **Every hunk add/add.** Each is resolved by keeping both sides, the base branch's lines first, then the
+  branch's; the blobs are written with `hash-object`, `update-index --cacheinfo` and `checkout-index`
+  (smudge and line endings as git does), and the merge is committed with the `Oide-Agent` trailer. Then
+  the gate runs as for any change of Verified work: the checks in full, and the reviewer too (a resolved
+  conflict is not "only main came in"). A failing check goes back to the builder as a normal round.
+- **Any other hunk** (or a file added on both sides, deleted, renamed, binary, a submodule, a hook that
+  refuses the commit): `git merge --abort`, nothing is resolved, and Ask to resolve (or the gated
+  conflicts round) runs as before.
+- **Switch.** Settings › Projects › Resolve conflicts where both sides only added lines
+  (`agents.landing.keepBoth[projectId]`), local, on by default.
+- **Review.** `AgentSummary.keptBoth` → "Resolved by oIDE: kept both sides in N files" with the hunks.
+- **Insight.** Every conflict oIDE meets (kept both or not, and a local Merge's) notes its files locally;
+  Usage › Flow lists the files that conflicted most often over the last 30 days ("Conflict hotspots").
+
+### Consequences
+- The common conflict costs no agent turn; the checks still decide whether keeping both was right (two
+  rows with the same id, a duplicated import), and a failure is an ordinary round.
+- Order is deterministic: main's lines, then the branch's. Ordering rules of a file (a sorted list) are
+  left to the checks and linters.
+- Telemetry: `merge_conflict_auto { outcome: resolved | needs_agent, hunks }`; never file names.

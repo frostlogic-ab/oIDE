@@ -301,6 +301,11 @@ gate will check on its next submit:
   "Conflicts with main in N files. oIDE did not merge it into this branch.", with **Ask to resolve**
   (`git.askToResolve { source: 'keep-current' }`); the Wall tile shows a "Conflicts with main" badge
   ([git-worktrees](git-worktrees.md#keep-waiting-branches-current-gitservicekeepcurrent)).
+- When oIDE merged main into the branch and every conflict was two sets of added lines at the same spot
+  (`summary.keptBoth`), the summary panel has a **Merge of main** section: "Resolved by oIDE: kept both
+  sides in N files", each file a disclosure with its hunks (main's lines first, then the branch's)
+  (`Review/KeptBothNote.tsx`; [git-worktrees](git-worktrees.md#keep-both-sides-of-addadd-conflicts-keep-bothts)).
+  Settings › Projects › "Resolve conflicts where both sides only added lines" turns it off per project.
 - With Settings › Projects › "Ask the forge to merge verified pull requests" on, and once oIDE asked
   GitHub to auto-merge the PR (`summary.pr.autoMerge.byOide`), the summary panel says "oIDE asked GitHub
   to merge this when its checks pass." with **Turn off** (`git.autoMergeOff`: `gh pr merge --disable-auto`;
