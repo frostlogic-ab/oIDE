@@ -13,8 +13,11 @@
 //   fix-checks (writes fixed.txt in cwd, commits it, submits again; picked automatically for oIDE's check-failure
 //   message, "[Sent by oIDE] Checks failed"; a check like `node -e "…existsSync('fixed.txt')…"` then passes)
 //   fix-review (writes review-fixed.txt, commits it, submits again; picked automatically for review feedback the
-//   verification gate sends, which carries "[Sent by oIDE] An independent reviewer found problems")
+//   verification gate sends, which carries "[Sent by oIDE] An independent reviewer found problems"; it starts
+//   "Acceptance criteria not met" when the reviewer left a criterion unmet)
 //   reviewer-until-fixed (a reviewer: fails the work with a blocker until review-fixed.txt is in its worktree, then passes)
+//   reviewer-criteria (a reviewer: answers each acceptance criterion, the last unmet until review-fixed.txt is there)
+//   review-workflow (as review, and also writes .github/workflows/ci.yml: a path that always needs a person)
 //   capture-evidence (captures each http://localhost|127.0.0.1:<port> URL in the message with mcp__oide__capture_page,
 //   then submits for review with the captures that worked as `evidence`; ADR 0041)
 // A user message containing `[fake-scenario:<name>]` runs that scenario for its turn (overrides the list).
@@ -548,13 +551,15 @@ const SCENARIOS = {
   /**
    * A reviewer of work with acceptance criteria: counts the numbered criteria its first message lists,
    * first answers all but the last (refused with the reason), then answers each, the last one unmet
-   * with a note (the verdict is stored as fail).
+   * with a note (the verdict is stored as fail), until review-fixed.txt is in its worktree (the builder's
+   * fix-review turn adds it): then every criterion is met.
    */
   async 'reviewer-criteria'(userText) {
     await useTool('mcp__oide__review_diff', {});
     const block = /<data label="Acceptance criteria">\n([\s\S]*?)\n<\/data>/.exec(String(userText ?? ''))?.[1] ?? '';
     const n = block.split('\n').filter((l) => /^\d+\. /.test(l)).length;
-    const answers = Array.from({ length: n }, (_, i) => ({ index: i + 1, met: i < n - 1, note: i < n - 1 ? 'Done in the change.' : 'No test covers it.' }));
+    const fixed = existsSync(cwdFile('review-fixed.txt'));
+    const answers = Array.from({ length: n }, (_, i) => (fixed || i < n - 1 ? { index: i + 1, met: true, note: 'Done in the change.' } : { index: i + 1, met: false, note: 'No test covers it.' }));
     const first = await useTool('mcp__oide__submit_verdict', { verdict: 'pass', summary: 'Meets most of what was asked.', findings: [], criteria: answers.slice(0, -1) });
     const r = await useTool('mcp__oide__submit_verdict', { verdict: 'pass', summary: 'Meets most of what was asked.', findings: [], criteria: answers });
     const text = `criteria: ${n} | first: ${first.ok ? 'ok' : 'refused'} (${first.text}) | verdict: ${r.ok ? 'ok' : 'refused'} (${r.text})`;
@@ -628,6 +633,17 @@ const SCENARIOS = {
     await useTool('Write', { file_path: cwdFile('feature.txt'), content: 'feature\n' });
     const t = await useTool('Bash', { command: 'npm test', description: 'Run tests' });
     const r = await useTool('mcp__oide__submit_for_review', { summary: 'Added feature.txt.', checks: [{ name: 'npm test', status: t.ok ? 'passed' : 'skipped', detail: t.text }] });
+    const text = r.ok ? 'Submitted for review.' : `Could not submit: ${r.text}`;
+    await assistant([{ type: 'text', text }]);
+    await result(text);
+  },
+
+  /** As `review`, but the change also adds a CI workflow (.github/workflows/: a path that always needs a person, ADR 0035). */
+  async 'review-workflow'() {
+    await useTool('Write', { file_path: cwdFile('feature.txt'), content: 'feature\n' });
+    await useTool('Write', { file_path: cwdFile('.github/workflows/ci.yml'), content: 'on: push\njobs: {}\n' });
+    const t = await useTool('Bash', { command: 'npm test', description: 'Run tests' });
+    const r = await useTool('mcp__oide__submit_for_review', { summary: 'Added feature.txt and a CI workflow.', checks: [{ name: 'npm test', status: t.ok ? 'passed' : 'skipped', detail: t.text }] });
     const text = r.ok ? 'Submitted for review.' : `Could not submit: ${r.text}`;
     await assistant([{ type: 'text', text }]);
     await result(text);
@@ -978,7 +994,7 @@ async function runTurn(msg) {
         /\[fake-scenario:([A-Za-z0-9:._-]+)\]/.exec(text)?.[1] ??
         (text.startsWith('[Sent by oIDE] Merge conflicts') ? 'resolve-conflicts' : undefined) ??
         (text.startsWith('[Sent by oIDE] Checks failed') ? 'fix-checks' : undefined) ??
-        (text.startsWith('Review feedback on your changes') && text.includes('[Sent by oIDE] An independent reviewer found problems') ? 'fix-review' : undefined) ??
+        ((text.startsWith('Review feedback on your changes') || text.startsWith('Acceptance criteria not met')) && text.includes('[Sent by oIDE] An independent reviewer found problems') ? 'fix-review' : undefined) ??
         scenarios[Math.min(turnNo - 1, scenarios.length - 1)] ??
         'basic';
       if (name.startsWith('replay:')) await replay(name.slice('replay:'.length), text);
