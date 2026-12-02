@@ -134,6 +134,15 @@ export function registerReviewHandlers(router: IpcRouter, s: Services, _ctx: Mai
     return OK;
   });
   router.register('review.viewed', ({ agentId }) => r.viewed(agentId));
+  // A screenshot of the agent's review (ADR 0041): only an id on that agent's own review, read from
+  // its own evidence folder and checked as a PNG.
+  router.register('review.evidence', async ({ agentId, id }) => {
+    const agent = s.agents.require(agentId);
+    if (!agent.review?.evidence?.some((e) => e.id === id)) throw new IpcError('This screenshot is not on the review of this agent.', 'not_found');
+    const shot = await s.capture.read(agentId, id);
+    if (!shot) throw new IpcError('This screenshot is no longer available.', 'not_found');
+    return { mediaType: 'image/png' as const, dataBase64: shot.png.toString('base64'), width: shot.width, height: shot.height };
+  });
   // Request a review (ADR 0034): a read-only reviewer agent on the agent's branch.
   router.register('review.requestReview', async ({ agentId }) => {
     s.agents.require(agentId);

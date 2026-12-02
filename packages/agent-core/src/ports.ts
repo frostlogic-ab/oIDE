@@ -9,6 +9,7 @@ import type {
   MessageAttachment,
   PermissionAnswer,
   PermissionRequest,
+  ReviewEvidence,
   Settings,
   Technique,
 } from '@oide/protocol';
@@ -95,6 +96,8 @@ export interface SettingsProvider {
   resolveArtifact?: ArtifactResolver;
   /** Main's check that this agent may start agents (ADR 0027); tells buildLaunch whether to describe the tools. */
   startAgents?(spec: AgentSpec, agentId: string): boolean;
+  /** `mcp__oide__capture_page` is offered (desktop only, ADR 0041): the contract then asks for screenshots as evidence. */
+  capturePages?(): boolean;
 }
 
 /**
@@ -118,7 +121,7 @@ export interface AgentToolHandlers {
   onPermissionRequest(request: PermissionRequest): void;
   /** `reason: 'quit'` when oIDE denied the prompt because it was closing. */
   onPermissionResolved(requestId: string, behavior: 'allow' | 'deny', reason?: 'quit'): void;
-  onReview(review: { summary: string; checks: CheckResult[]; pr?: { title: string; body: string } }): void;
+  onReview(review: { summary: string; checks: CheckResult[]; pr?: { title: string; body: string }; evidence?: ReviewEvidence[] }): void;
   /**
    * `set_title`: the agent names its task. Returns the title oIDE kept, or why it was refused (the
    * user gave the title, or it was empty after cleaning). Optional: without it the tool is refused.

@@ -15,6 +15,8 @@
 //   fix-review (writes review-fixed.txt, commits it, submits again; picked automatically for review feedback the
 //   verification gate sends, which carries "[Sent by oIDE] An independent reviewer found problems")
 //   reviewer-until-fixed (a reviewer: fails the work with a blocker until review-fixed.txt is in its worktree, then passes)
+//   capture-evidence (captures each http://localhost|127.0.0.1:<port> URL in the message with mcp__oide__capture_page,
+//   then submits for review with the captures that worked as `evidence`; ADR 0041)
 // A user message containing `[fake-scenario:<name>]` runs that scenario for its turn (overrides the list).
 // Image content blocks (`{type:'image',source:{type:'base64',media_type,data}}`) are accepted as the real CLI
 // does (2.1.325); `basic` names them in its reply ("[1 image: image/png, 178 bytes]"). A malformed image
@@ -798,6 +800,25 @@ const SCENARIOS = {
 
   // M5 gate: load and call an MCP tool. `[fake-tool:mcp__srv__tool]` and `[fake-args:{…}]` in the
   // message pick it; otherwise the first tool of the first stdio server in --mcp-config.
+  // Evidence in the gate (ADR 0041): capture every loopback URL in the message with mcp__oide__capture_page,
+  // then submit for review with the captures that worked as evidence (the caption is the URL's path).
+  async 'capture-evidence'(userText) {
+    const urls = [...new Set(String(userText ?? '').match(/http:\/\/(?:localhost|127\.0\.0\.1|\[::1\]):\d+[^\s)\]]*/g) ?? [])];
+    const evidence = [];
+    const notes = [];
+    for (const url of urls) {
+      const path = new URL(url).pathname;
+      const r = await useTool('mcp__oide__capture_page', { url, caption: `Page ${path}` });
+      const out = r.ok ? safeJson(r.text.split('\n')[0]) : undefined;
+      if (out?.id) evidence.push({ id: out.id, caption: `The ${path === '/' ? 'home' : path.slice(1)} page` });
+      notes.push(`${path}: ${out?.id ? `captured ${out.width}x${out.height}` : `refused (${r.text.replace(/\s+/g, ' ').slice(0, 160)})`}`);
+    }
+    const r = await useTool('mcp__oide__submit_for_review', { summary: `Captured ${evidence.length} screen${evidence.length === 1 ? '' : 's'}.`, checks: [{ name: 'capture', status: evidence.length ? 'passed' : 'failed' }], evidence });
+    const text = `${notes.join('\n')}\n${r.ok ? 'Submitted for review.' : `Could not submit: ${r.text}`}`;
+    await assistant([{ type: 'text', text }]);
+    await result(text);
+  },
+
   async 'mcp-tool'(userText) {
     let tool = /\[fake-tool:(mcp__[A-Za-z0-9_-]+?__[A-Za-z0-9_-]+)\]/.exec(userText)?.[1];
     const args = safeJson(/\[fake-args:(\{[^\]]*\})\]/.exec(userText)?.[1] ?? '{}') ?? {};

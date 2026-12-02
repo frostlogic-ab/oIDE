@@ -21,6 +21,7 @@ import { pushToPullRequest } from '../Wall/actions';
 import { MeasuredChecks } from './MeasuredChecks';
 import { CriteriaChecklist } from './CriteriaChecklist';
 import { VerificationSection } from './VerificationSection';
+import { EvidenceBlock } from './EvidenceBlock';
 import { AUTO_MERGE_BY_OIDE, OPENED_BY_OIDE } from '../../components/PrLink';
 
 /**
@@ -253,6 +254,8 @@ export function SummaryPanel({ agent, worktree, comments, prAvailable, prReason,
           </ul>
         </div>
       )}
+
+      <EvidenceBlock agent={agent} />
 
       <VerificationSection agent={agent} />
 

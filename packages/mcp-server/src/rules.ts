@@ -48,6 +48,8 @@ export function summarizeTool(toolName: string, input: unknown): string {
       return oneLine(`Start an agent: ${str(input, 'title') ?? str(input, 'goal') ?? 'new task'}`);
     case 'mcp_oide_agents_list':
       return 'List the agents it started';
+    case 'mcp_oide_capture_page':
+      return oneLine(`Capture ${str(input, 'url') ?? 'a local page'}`);
     case 'Bash':
     case 'PowerShell':
       return oneLine(`Run ${str(input, 'command') ?? 'a command'}`);
@@ -75,6 +77,8 @@ export function summarizeTool(toolName: string, input: unknown): string {
       return oneLine(`Start an agent: ${str(input, 'title') ?? str(input, 'goal') ?? 'new task'}`);
     case 'mcp__oide__agents_list':
       return 'List the agents it started';
+    case 'mcp__oide__capture_page':
+      return oneLine(`Capture ${str(input, 'url') ?? 'a local page'}`);
     case 'ExitPlanMode':
       return 'Approve its plan and start implementing';
     default: {

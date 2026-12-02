@@ -126,6 +126,16 @@ describe('buildLaunch', () => {
     expect(design.appendSystemPrompt).not.toMatch(/boardId/);
   });
 
+  it('asks for screenshots as evidence only where capture_page is offered, and never pre-allows a capture (ADR 0041)', () => {
+    const desktop = buildLaunch(spec(), ctx({ capturePages: true }));
+    expect(desktop.appendSystemPrompt).toMatch(/When the task changes what a user sees and a local dev server can run, .*mcp__oide__capture_page.*`evidence` to submit_for_review/);
+    // In the modes that ask, a capture goes through the normal permission prompt.
+    expect(flagValue(desktop.args, '--allowedTools')!.split(',')).not.toContain('mcp__oide__capture_page');
+    // Web mode (no capture backend) and a reviewer are not told about it.
+    expect(buildLaunch(spec(), ctx()).appendSystemPrompt).not.toMatch(/capture_page/);
+    expect(buildLaunch(spec({ reviewOf: 'agt-b', mode: 'default' }), ctx({ capturePages: true })).appendSystemPrompt).not.toMatch(/capture_page/);
+  });
+
   it('adds context chips to the first message, artifacts by MCP id and path', () => {
     const p = buildLaunch(
       spec({ context: [{ kind: 'artifact', id: 'art-1', title: 'Login design' }, { kind: 'file', path: 'src/login.ts' }, { kind: 'url', url: 'https://example.com/spec' }] }),

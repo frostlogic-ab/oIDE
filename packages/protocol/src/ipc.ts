@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { AgentProvider, AgentSpec, AgentStatus, AgentSummary, Effort, GitRef, Id, MessageAttachments, ModelSlot, PermissionAnswer, PermissionMode, UserMessage } from './agent.js';
 import { ArtifactFile, ArtifactFileContent, ArtifactHost, ArtifactHostScope, ArtifactKind, ArtifactMeta, ArtifactPath, ArtifactRepoState, ArtifactUse, ArtifactVersion, ARTIFACT_LIMITS, IMPORT_NEEDS_CONTENT } from './artifacts.js';
 import { BOARD_LIMITS, BoardOps, KanbanBoard } from './board.js';
+import { EvidenceId, EvidenceImage } from './evidence.js';
 import { AutopilotStatus } from './autopilot.js';
 import { IssueSyncStatus } from './issue-sync.js';
 import { AgentEvent } from './events.js';
@@ -413,6 +414,8 @@ export const Commands = {
   'review.sendFeedback': cmd(z.object({ agentId: Id, note: z.string().optional() }), Ok),
   'review.setViewed': cmd(z.object({ agentId: Id, path: z.string(), viewed: z.boolean() }), Ok),
   'review.viewed': cmd(z.object({ agentId: Id }), z.array(z.string())),
+  /** One screenshot of an agent's review (ADR 0041): only from that agent's own evidence folder, checked as PNG. */
+  'review.evidence': cmd(z.object({ agentId: Id, id: EvidenceId }), EvidenceImage),
   /**
    * Request a review (ADR 0034): main commits the agent's pending files and starts a read-only
    * reviewer agent on its branch. Refused with the reason when it cannot start (see `review.reviewerState`).

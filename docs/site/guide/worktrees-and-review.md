@@ -160,6 +160,31 @@ auto-merge off again, and asks again once the new work is Verified. The PR badge
 and Review lets you **Turn off** auto-merge for that pull request. If `gh` refuses (auto-merge is not
 allowed in the repository, or the method is not), you get one warning, and oIDE waits before trying again.
 
+## Screenshots as evidence
+
+For work you can see, a picture says more than a diff. When a task changes what a user sees and the
+agent can run the project's dev server, it captures the changed screens with oIDE's `capture_page`
+tool and hands them over with its review:
+
+- Review shows them under the checks, under **Evidence**, with the agent's caption under each; click
+  one to see it large. The Wall tile says how many ("3 screenshots").
+- With the independent reviewer on, the reviewer gets the screenshots too and is asked whether they
+  show what the task asks for.
+- In the modes that ask, each capture asks you first ("Capture http://localhost:5173/settings").
+
+What oIDE will and will not do:
+
+- It opens only pages on this computer (`http://localhost`, `http://127.0.0.1` or `http://[::1]` with a
+  port). It never starts the dev server for the agent.
+- The page opens in a hidden, sandboxed window with its own empty session: none of your cookies or
+  sign-ins, no camera, microphone or notifications, no downloads, no pop-ups. A page that redirects to
+  another site is cut off, and nothing it loads can come from outside this computer (so web fonts from a
+  CDN do not show).
+- The images stay on your computer, in the agent's folder in oIDE's app data (never in the repository),
+  and are deleted with the agent. A screenshot can show data from your development database; it is
+  never uploaded or sent to analytics.
+- At most 20 captures per agent turn and 10 screenshots per review. Not available in oIDE in a browser.
+
 ## Cleanup
 
 After a merge, the worktree is removed according to **Settings > Agents > Clean up** (after 7 days,

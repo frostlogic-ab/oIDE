@@ -8,7 +8,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { criteriaAnswersProblem, normalizeVerdict, REVIEW_LIMITS, type ArtifactMeta, type ArtifactUse, type CheckResult, type PermissionRequest, type ReviewVerdictInput } from '@oide/protocol';
 import { applyTextEdits, formatReviewDiff, OideMcpServer } from './server.js';
-import type { AgentsBackend, AgentToolHandlers, ArtifactsBackend, ReviewsBackend, StartAgentRequest } from './types.js';
+import type { AgentsBackend, AgentToolHandlers, ArtifactsBackend, CaptureBackend, ReviewsBackend, StartAgentRequest } from './types.js';
 import { suggestRule, summarizeTool } from './rules.js';
 
 const servers: OideMcpServer[] = [];
@@ -19,7 +19,7 @@ afterEach(async () => {
 function recorder() {
   const requests: PermissionRequest[] = [];
   const resolved: Array<[string, string]> = [];
-  const reviews: Array<{ summary: string; checks: CheckResult[] }> = [];
+  const reviews: Array<{ summary: string; checks: CheckResult[]; evidence?: unknown }> = [];
   const handlers: AgentToolHandlers = {
     onPermissionRequest: (r) => requests.push(r),
     onPermissionResolved: (id, b) => resolved.push([id, b]),
@@ -857,5 +857,147 @@ describe('reviewer tools (ADR 0034)', () => {
     expect(out).toContain('[truncated: the diff is too long to show whole');
     expect(out).toContain('[truncated: 1 more changed file not shown: c.ts');
     expect(formatReviewDiff([])).toMatch(/The change is empty/);
+  });
+});
+
+describe('capture_page and evidence (ADR 0041)', () => {
+  /** A capture backend that records calls and knows the ids it made for each agent. */
+  function fakeCapture() {
+    const calls: Array<{ agentId: string; url: string; width?: number; height?: number; fullPage?: boolean }> = [];
+    const made = new Map<string, Set<string>>();
+    let refused = 0;
+    let n = 0;
+    const backend: CaptureBackend = {
+      capture: async (ctx, input) => {
+        calls.push({ agentId: ctx.agentId, url: input.url, ...(input.width ? { width: input.width } : {}), ...(input.height ? { height: input.height } : {}), ...(input.fullPage ? { fullPage: true } : {}) });
+        const id = `ev-${String(++n).padStart(24, '0')}`;
+        made.set(ctx.agentId, new Set([...(made.get(ctx.agentId) ?? []), id]));
+        return { id, png: Buffer.from([0x89, 0x50, 0x4e, 0x47]), width: 1280, height: 800, caption: input.caption ?? '' };
+      },
+      checkEvidence: async (ctx, evidence) => {
+        const mine = made.get(ctx.agentId) ?? new Set<string>();
+        const unknown = evidence.filter((e) => !mine.has(e.id));
+        if (unknown.length) throw new Error(`oIDE does not know these evidence ids: ${unknown.map((e) => e.id).join(', ')}.`);
+        return evidence.map((e) => ({ id: e.id, caption: e.caption ?? '' }));
+      },
+      refused: () => void refused++,
+    };
+    return { backend, calls, refusedCount: () => refused };
+  }
+
+  async function setupCapture(withCapture = true) {
+    const appDataDir = mkdtempSync(join(tmpdir(), 'oide-mcp-cap-'));
+    const cap = fakeCapture();
+    const server = new OideMcpServer({ appDataDir, ...(withCapture ? { capture: cap.backend } : {}) });
+    servers.push(server);
+    await server.start();
+    const a = recorder();
+    const b = recorder();
+    const regA = await server.registerAgent('agent-a', a.handlers, {}, { projectId: 'p1' });
+    const regB = await server.registerAgent('agent-b', b.handlers, {}, { projectId: 'p1' });
+    return { cap, a, b, clientA: await connect(regA.url, regA.secret), clientB: await connect(regB.url, regB.secret) };
+  }
+
+  it('lists capture_page only when main can capture (desktop); web mode has no backend and no tool', async () => {
+    const desktop = await setupCapture(true);
+    expect((await desktop.clientA.listTools()).tools.map((t) => t.name)).toContain('capture_page');
+    const web = await setupCapture(false);
+    const webTools = (await web.clientA.listTools()).tools;
+    expect(webTools.map((t) => t.name)).not.toContain('capture_page');
+    // Nor does submit_for_review offer evidence there.
+    const submitProps = (tools: typeof webTools) => Object.keys((tools.find((t) => t.name === 'submit_for_review')!.inputSchema.properties ?? {}) as object);
+    expect(submitProps(webTools)).not.toContain('evidence');
+    expect(submitProps((await desktop.clientA.listTools()).tools)).toContain('evidence');
+    const res = await web.clientA.callTool({ name: 'capture_page', arguments: { url: 'http://localhost:5173' } });
+    expect(res.isError).toBe(true);
+    expect(textOf(res)).toMatch(/not available/);
+  });
+
+  it('captures a loopback page and returns the evidence id and the image', async () => {
+    const { cap, clientA } = await setupCapture();
+    const res = (await clientA.callTool({ name: 'capture_page', arguments: { url: 'http://localhost:5173/settings', width: 1024, fullPage: true, caption: 'Settings' } })) as {
+      content: Array<{ type: string; text?: string; data?: string; mimeType?: string }>;
+      isError?: boolean;
+    };
+    expect(res.isError).toBeFalsy();
+    expect(JSON.parse(res.content[0]!.text!)).toMatchObject({ ok: true, id: 'ev-000000000000000000000001', width: 1280, height: 800 });
+    expect(res.content[1]).toMatchObject({ type: 'image', mimeType: 'image/png', data: Buffer.from([0x89, 0x50, 0x4e, 0x47]).toString('base64') });
+    expect(cap.calls).toEqual([{ agentId: 'agent-a', url: 'http://localhost:5173/settings', width: 1024, fullPage: true }]);
+  });
+
+  it.each([
+    ['https://localhost:5173/', 'https'],
+    ['http://example.com:80/', 'another host'],
+    ['http://localhost/', 'no port'],
+    ['http://user:pw@localhost:5173/', 'credentials'],
+    ['http://127.1:5173/', 'a short form of 127.0.0.1'],
+    ['http://localhost.evil.com:5173/', 'a host that starts with localhost'],
+    ['http://192.168.1.10:5173/', 'a LAN address'],
+    ['file:///etc/passwd', 'a file URL'],
+    ['http://localhost:99999/', 'a port out of range'],
+    ['javascript:alert(1)', 'a script URL'],
+  ])('refuses %s (%s) before main renders anything', async (url) => {
+    const { cap, clientA } = await setupCapture();
+    const res = await clientA.callTool({ name: 'capture_page', arguments: { url } });
+    expect(res.isError).toBe(true);
+    expect(textOf(res)).toMatch(/only http:\/\/localhost/);
+    expect(cap.calls).toEqual([]);
+    expect(cap.refusedCount()).toBe(1);
+  });
+
+  it.each(['http://localhost:5173', 'http://127.0.0.1:3000/a?b=1#c', 'http://[::1]:8080/', 'http://LOCALHOST:5173/x'])('accepts %s', async (url) => {
+    const { cap, clientA } = await setupCapture();
+    const res = await clientA.callTool({ name: 'capture_page', arguments: { url } });
+    expect(res.isError).toBeFalsy();
+    expect(cap.calls).toHaveLength(1);
+  });
+
+  it('enforces the size limits and the caption length in the input', async () => {
+    const { cap, clientA } = await setupCapture();
+    for (const args of [{ width: 2001 }, { height: 8001 }, { width: 100 }, { width: 12.5 }, { caption: 'x'.repeat(301) }]) {
+      const res = await clientA.callTool({ name: 'capture_page', arguments: { url: 'http://localhost:5173', ...args } });
+      expect(res.isError).toBe(true);
+      expect(textOf(res)).toMatch(/Invalid input/);
+    }
+    expect(cap.calls).toEqual([]);
+  });
+
+  it('submit_for_review carries evidence this agent captured, and refuses unknown ids and ids of another agent', async () => {
+    const { a, b, clientA, clientB } = await setupCapture();
+    const shot = JSON.parse(textOf(await clientA.callTool({ name: 'capture_page', arguments: { url: 'http://localhost:5173' } }))) as { id: string };
+    const ok = await clientA.callTool({ name: 'submit_for_review', arguments: { summary: 'Done', evidence: [{ id: shot.id, caption: 'The new settings page' }] } });
+    expect(ok.isError).toBeFalsy();
+    expect(a.reviews).toEqual([{ summary: 'Done', checks: [], evidence: [{ id: shot.id, caption: 'The new settings page' }] }]);
+
+    // Agent B names A's capture: refused, and no review reaches main.
+    const stolen = await clientB.callTool({ name: 'submit_for_review', arguments: { summary: 'Mine', evidence: [{ id: shot.id, caption: 'x' }] } });
+    expect(stolen.isError).toBe(true);
+    expect(textOf(stolen)).toMatch(/Not submitted: .*does not know/);
+    expect(b.reviews).toEqual([]);
+
+    const unknown = await clientA.callTool({ name: 'submit_for_review', arguments: { summary: 'Again', evidence: [{ id: 'ev-ffffffffffffffffffffffff' }] } });
+    expect(unknown.isError).toBe(true);
+    expect(a.reviews).toHaveLength(1);
+  });
+
+  it('allows at most 10 screenshots on a review, and none when capturing is not available', async () => {
+    const { clientA } = await setupCapture();
+    const many = Array.from({ length: 11 }, (_, i) => ({ id: `ev-${String(i).padStart(24, '0')}` }));
+    const res = await clientA.callTool({ name: 'submit_for_review', arguments: { summary: 'Done', evidence: many } });
+    expect(res.isError).toBe(true);
+    expect(textOf(res)).toMatch(/At most 10/);
+
+    const web = await setupCapture(false);
+    const refused = await web.clientA.callTool({ name: 'submit_for_review', arguments: { summary: 'Done', evidence: [{ id: 'ev-000000000000000000000001' }] } });
+    expect(refused.isError).toBe(true);
+    expect(web.a.reviews).toEqual([]);
+    // Without evidence the same submit goes through.
+    await web.clientA.callTool({ name: 'submit_for_review', arguments: { summary: 'Done' } });
+    expect(web.a.reviews).toHaveLength(1);
+  });
+
+  it('a capture asks in the modes that ask: the prompt reads "Capture <url>"', () => {
+    expect(summarizeTool('mcp__oide__capture_page', { url: 'http://localhost:5173/settings' })).toBe('Capture http://localhost:5173/settings');
+    expect(summarizeTool('mcp_oide_capture_page', { url: 'http://localhost:5173/' })).toBe('Capture http://localhost:5173/');
   });
 });

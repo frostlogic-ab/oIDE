@@ -6,11 +6,11 @@ import { isAbsolute, join } from 'node:path';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { CallToolRequestSchema, ListResourcesRequestSchema, ListToolsRequestSchema, ReadResourceRequestSchema } from '@modelcontextprotocol/sdk/types.js';
-import { AGENT_START_LIMITS, AgentArtifactFileInput, answeredQuestionInput, ASK_USER_QUESTION_TOOL, cleanAgentTitle, ARTIFACT_LIMITS, ArtifactKind, ArtifactPath, boardForAgent, BoardOps, normalizeVerdict, PermissionAnswer, REVIEW_LIMITS, ReviewVerdictInput, type ArtifactMeta, type ArtifactUse, type CheckResult, type PermissionRequest } from '@oide/protocol';
+import { AGENT_START_LIMITS, AgentArtifactFileInput, answeredQuestionInput, ASK_USER_QUESTION_TOOL, cleanAgentTitle, ARTIFACT_LIMITS, ArtifactKind, ArtifactPath, boardForAgent, BoardOps, EVIDENCE_LIMITS, loopbackPageUrl, normalizeVerdict, PermissionAnswer, REVIEW_LIMITS, ReviewVerdictInput, type ArtifactMeta, type ArtifactUse, type CheckResult, type PermissionRequest } from '@oide/protocol';
 import { z } from 'zod';
 import { AGENT_SECRET_ENV, LAUNCHER_FILE, LAUNCHER_SOURCE, expandKnownPlaceholders, expandPlaceholders, placeholders } from './launcher.js';
 import { suggestRule, summarizeTool } from './rules.js';
-import type { AcpMcpServer, AgentToolHandlers, McpServerEntry, OideMcpServerOptions, RegisteredAgent, RegisterOptions, ReviewsBackend, StartAgentRequest } from './types.js';
+import type { AcpMcpServer, AgentToolHandlers, CaptureBackend, McpServerEntry, OideMcpServerOptions, RegisteredAgent, RegisterOptions, ReviewsBackend, StartAgentRequest } from './types.js';
 
 /**
  * oIDE's own MCP server (Streamable HTTP on 127.0.0.1, random port). Each agent gets its own endpoint
@@ -65,6 +65,19 @@ const SubmitInput = z.object({
     .object({ title: z.string().trim().min(1).max(300), body: z.string().max(60_000).default('') })
     .optional()
     .catch(undefined),
+  /** Screenshots made with capture_page (ADR 0041): main refuses an id this agent did not capture. */
+  evidence: z
+    .array(z.object({ id: z.string().min(1).max(100), caption: z.string().max(EVIDENCE_LIMITS.caption).optional() }))
+    .max(EVIDENCE_LIMITS.perReview, `At most ${EVIDENCE_LIMITS.perReview} screenshots per review`)
+    .optional(),
+});
+/** `capture_page` (ADR 0041). The URL rule (loopback only) is checked after parsing, with a reason the agent can act on. */
+const CaptureToolInput = z.object({
+  url: z.string().min(1).max(EVIDENCE_LIMITS.url),
+  width: z.number().int().min(EVIDENCE_LIMITS.minWidth).max(EVIDENCE_LIMITS.maxWidth).optional(),
+  height: z.number().int().min(EVIDENCE_LIMITS.minHeight).max(EVIDENCE_LIMITS.maxHeight).optional(),
+  fullPage: z.boolean().optional(),
+  caption: z.string().max(EVIDENCE_LIMITS.caption).optional(),
 });
 const TitleInput = z.object({ title: z.string().min(1).max(1000) });
 const ListInput = z.object({ kind: ArtifactKind.optional(), query: z.string().optional() });
@@ -192,8 +205,33 @@ const TOOLS = {
           },
           required: ['title', 'body'],
         },
+        evidence: {
+          type: 'array',
+          maxItems: EVIDENCE_LIMITS.perReview,
+          description: `Screenshots you captured with capture_page that show the change (at most ${EVIDENCE_LIMITS.perReview}): the evidence id it returned and a short caption saying what the screen shows.`,
+          items: {
+            type: 'object',
+            properties: { id: { type: 'string', description: 'An evidence id from capture_page.' }, caption: { type: 'string' } },
+            required: ['id'],
+          },
+        },
       },
       required: ['summary'],
+    },
+  },
+  capture_page: {
+    name: 'capture_page',
+    description: `Take a screenshot of a page of the app you are building, served by a local dev server you started: http://localhost, http://127.0.0.1 or http://[::1] with a port (nothing else; a redirect to another site is cut off, and the page cannot load anything from outside this computer). oIDE renders it in a hidden, sandboxed browser window with its own empty session (no cookies, no sign-in) and returns an evidence id and the image, so you can see what you built. width and height set the page size in CSS pixels (default ${EVIDENCE_LIMITS.defaultWidth} x ${EVIDENCE_LIMITS.defaultHeight}); fullPage captures the whole scrolling page (at most ${EVIDENCE_LIMITS.maxWidth} x ${EVIDENCE_LIMITS.maxHeight} pixels). At most ${EVIDENCE_LIMITS.perTurn} captures per turn. Pass the ids of the screens that show your change to submit_for_review as evidence.`,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        url: { type: 'string', description: 'e.g. http://localhost:5173/settings' },
+        width: { type: 'integer', minimum: EVIDENCE_LIMITS.minWidth, maximum: EVIDENCE_LIMITS.maxWidth },
+        height: { type: 'integer', minimum: EVIDENCE_LIMITS.minHeight, maximum: EVIDENCE_LIMITS.maxHeight },
+        fullPage: { type: 'boolean' },
+        caption: { type: 'string', description: 'What this screen shows (used when you pass it as evidence without a caption).' },
+      },
+      required: ['url'],
     },
   },
   set_title: {
@@ -416,6 +454,12 @@ const TOOLS = {
   },
 } as const;
 
+/** `submit_for_review` where oIDE cannot capture pages (web mode, ADR 0041): no `evidence` property. */
+const SUBMIT_WITHOUT_EVIDENCE = (() => {
+  const { evidence: _evidence, ...properties } = TOOLS.submit_for_review.inputSchema.properties;
+  return { ...TOOLS.submit_for_review, inputSchema: { ...TOOLS.submit_for_review.inputSchema, properties } };
+})();
+
 /** oIDE tools a reviewer agent may call (ADR 0034): nothing that writes, submits or starts anything. */
 const REVIEWER_TOOLS: ReadonlySet<string> = new Set(['permission_prompt', 'review_diff', 'submit_verdict']);
 const NOT_FOR_REVIEWERS = 'This tool is not available to a reviewer agent. Review with Read, Grep, Glob and review_diff, then call submit_verdict once and end your turn.';
@@ -524,7 +568,7 @@ interface Pending {
 const START_AGENT_TOOL = 'mcp__oide__agents_start';
 const AGENTS_UNAVAILABLE = 'Starting agents is not available to you: it is off in Settings › Agents, or you were started by another agent. Tell the user instead.';
 
-type ToolResult = { content: Array<{ type: 'text'; text: string }>; isError?: boolean };
+type ToolResult = { content: Array<{ type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string }>; isError?: boolean };
 const text = (t: string, isError = false): ToolResult => ({ content: [{ type: 'text', text: t }], ...(isError ? { isError: true } : {}) });
 
 export class OideMcpServer {
@@ -814,12 +858,15 @@ export class OideMcpServer {
         ? [TOOLS.permission_prompt, TOOLS.review_diff, TOOLS.submit_verdict]
         : [
             TOOLS.permission_prompt,
-            TOOLS.submit_for_review,
+            // Without capture_page (web mode) the schema does not offer evidence either.
+            this.opts.capture ? TOOLS.submit_for_review : SUBMIT_WITHOUT_EVIDENCE,
             TOOLS.set_title,
             ...(backend ? [TOOLS.artifacts_list, TOOLS.artifacts_read, TOOLS.artifacts_write, TOOLS.artifacts_create] : []),
             ...(backend?.readBoard && backend.updateBoard ? [TOOLS.board_read, TOOLS.board_update] : []),
             ...(backend?.retrievalAddFiles && backend.isRetrievalAgent?.(agent.agentId) ? [TOOLS.artifact_retrieval_add_files, TOOLS.artifact_retrieval_finish] : []),
             ...(this.agentToolsFor(agent) ? [TOOLS.agents_start, TOOLS.agents_list] : []),
+            // Desktop only (ADR 0041): web mode has no capture backend, so the tool is not offered.
+            ...(this.opts.capture ? [TOOLS.capture_page] : []),
           ],
     }));
     server.setRequestHandler(CallToolRequestSchema, async (req, extra) => {
@@ -839,9 +886,14 @@ export class OideMcpServer {
           case 'submit_for_review': {
             const r = SubmitInput.safeParse(args);
             if (!r.success) return text(`Invalid input: ${r.error.message}`, true);
-            agent.handlers.onReview({ summary: r.data.summary, checks: r.data.checks, ...(r.data.pr ? { pr: r.data.pr } : {}) });
+            const evidence = r.data.evidence?.length ? await this.checkEvidence(agent, r.data.evidence) : undefined;
+            if (typeof evidence === 'string') return text(evidence, true);
+            agent.handlers.onReview({ summary: r.data.summary, checks: r.data.checks, ...(r.data.pr ? { pr: r.data.pr } : {}), ...(evidence?.length ? { evidence } : {}) });
             return text('Submitted for review. The user will review your changes in oIDE. End your turn now unless they reply.');
           }
+          case 'capture_page':
+            if (!this.opts.capture) return text('Capturing pages is not available here (oIDE in a browser). Describe what you changed instead.', true);
+            return await this.capturePage(agent, args, signal);
           case 'set_title': {
             const r = TitleInput.safeParse(args);
             if (!r.success) return text(`Invalid input: ${r.error.message}`, true);
@@ -1055,6 +1107,51 @@ export class OideMcpServer {
         next: `Your verdict is recorded.${changed} End your turn now; do not call any other tool.`,
       }),
     );
+  }
+
+  /**
+   * `capture_page` (ADR 0041): the URL must be a loopback page (checked here and again in main),
+   * then main renders and stores it. The agent gets the evidence id and the image itself.
+   */
+  private async capturePage(agent: AgentEntry, args: unknown, signal?: AbortSignal): Promise<ToolResult> {
+    const backend = this.opts.capture!;
+    const r = CaptureToolInput.safeParse(args);
+    if (!r.success) return text(`Invalid input: ${r.error.message}`, true);
+    const url = loopbackPageUrl(r.data.url);
+    if (!url.ok) {
+      try {
+        backend.refused?.(this.ctx(agent));
+      } catch (err) {
+        this.opts.log?.('capture.refused threw', err);
+      }
+      return text(url.reason, true);
+    }
+    const out = await backend.capture(this.ctx(agent), { ...r.data, url: url.url.href }, signal);
+    return {
+      content: [
+        {
+          type: 'text',
+          text: JSON.stringify({
+            ok: true,
+            id: out.id,
+            width: out.width,
+            height: out.height,
+            next: 'Look at the image. To show it to the user and the reviewer, pass { id, caption } in evidence when you call submit_for_review.',
+          }),
+        },
+        { type: 'image', data: out.png.toString('base64'), mimeType: 'image/png' },
+      ],
+    };
+  }
+
+  /** The evidence of a submit, checked by main; a string is the refusal the agent gets. */
+  private async checkEvidence(agent: AgentEntry, evidence: ReadonlyArray<{ id: string; caption?: string }>): Promise<Awaited<ReturnType<CaptureBackend['checkEvidence']>> | string> {
+    if (!this.opts.capture) return 'Not submitted: screenshots are not available here, so these evidence ids are unknown. Submit again without evidence.';
+    try {
+      return await this.opts.capture.checkEvidence(this.ctx(agent), evidence);
+    } catch (err) {
+      return `Not submitted: ${(err as Error).message} Submit again with only evidence ids that capture_page returned to you, or without evidence.`;
+    }
   }
 
   private isRetrievalAgent(agent: AgentEntry): boolean {

@@ -39,6 +39,32 @@ rules in [constraints](constraints.md). Where things live: [desktop-shell](deskt
   `producthunt.com/products/oide` and the invite `discord.gg/CNJC7vt9K5` (the Wall promo card), never
   the rest of Product Hunt (user content, `/r/...` redirect links) or other servers' Discord invites.
 
+## Capture window (screenshots of the running app)
+
+[ADR 0041](../../adr/0041-evidence-screenshots-of-the-running-app.md). `capture_page` renders a page of the project's dev server, which may be code the agent just
+wrote, in a hidden window (`services/page-capture-window.ts`), treated as hostile:
+
+- Loopback only (`http://localhost|127.0.0.1|[::1]:<port>`), checked in the MCP server and in main. A
+  navigation or redirect of the top page to another origin cuts the capture off (reported as refused);
+  frames load only from the first origin; other requests only from loopback (`captureRequestAllowed`),
+  and the session's proxy is the dead SEC-33 proxy, so nothing leaves the machine.
+- Offscreen, never shown; `contextIsolation`, `sandbox`, no Node (workers and subframes too),
+  `webSecurity`, no preload, no devtools, no `<webview>`.
+- Its own in-memory session (`oide-capture`, no `persist:`, cache off), used by nothing else and wiped
+  before and after every capture (storage, cache, auth, host cache, open connections); captures run one
+  at a time, so no cookies, storage or permissions are shared with the app or another capture. Every permission request and check is
+  denied; downloads are cancelled.
+- Every response gets a second CSP, `sandbox allow-scripts allow-same-origin`: no dialogs, popups,
+  downloads or forms. Dialogs are also off in the window (`disableDialogs`), and service workers cannot
+  register (their `Service-Worker: script` requests are cancelled), so every document passes webRequest.
+  At most 100 screenshots are kept per agent. `window.open` is refused, and hardening.ts lets the window navigate only within
+  its first origin and never opens the system browser (`allowCaptureOrigin`).
+- 15 seconds to load and settle, at most 2000 x 8000 pixels, 20 captures per agent turn.
+- The PNG is checked (magic bytes, IHDR, size) and stored under the agent's folder in app data, never
+  the worktree; it goes with the agent. `submit_for_review` refuses evidence ids the agent did not
+  capture; `review.evidence` serves only an id on that agent's own review. Nothing is uploaded; URLs,
+  captions and images never reach telemetry or logs. Test: `test/security/capture-window.test.ts`.
+
 ## Board sources (GitHub issues)
 
 Issues reach cards through the user's own `gh` (no token, no call to GitHub's API from oIDE;

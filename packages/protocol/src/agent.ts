@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { AccountId } from './accounts.js';
 import { ACCEPTANCE_CRITERIA_LIMITS } from './board.js';
 import { NeedsPerson } from './human-paths.js';
+import { EVIDENCE_LIMITS, ReviewEvidence } from './evidence.js';
 
 /**
  * Agent-level schemas shared by main, renderer and extensions.
@@ -560,6 +561,8 @@ export const ReviewSubmission = z.object({
   summary: z.string(),
   checks: z.array(CheckResult).default([]),
   pr: PrDraft.optional(),
+  /** Screenshots the agent captured with `capture_page` (ids and captions; the images stay on disk, ADR 0041). */
+  evidence: z.array(ReviewEvidence).max(EVIDENCE_LIMITS.perReview).optional(),
   submittedAt: z.number(),
 });
 export type ReviewSubmission = z.infer<typeof ReviewSubmission>;

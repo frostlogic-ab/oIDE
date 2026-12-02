@@ -1,4 +1,5 @@
 export * from './agent.js';
+export * from './evidence.js';
 export * from './accounts.js';
 export * from './events.js';
 export * from './project.js';

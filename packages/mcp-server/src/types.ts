@@ -1,4 +1,4 @@
-import type { AgentArtifactFileInput, ArtifactFile, ArtifactFileContent, ArtifactKind, ArtifactMeta, ArtifactUse, BoardOp, BoardOpResult, CheckResult, FileDiff, KanbanBoard, PermissionRequest, ReviewVerdictInput } from '@oide/protocol';
+import type { AgentArtifactFileInput, ArtifactFile, ArtifactFileContent, ArtifactKind, ArtifactMeta, ArtifactUse, BoardOp, BoardOpResult, CheckResult, FileDiff, KanbanBoard, PermissionRequest, ReviewEvidence, ReviewVerdictInput } from '@oide/protocol';
 
 /**
  * Types shared with @oide/agent-core. They are declared here structurally (no dependency on
@@ -11,7 +11,7 @@ export interface AgentToolHandlers {
   onPermissionRequest(request: PermissionRequest): void;
   /** `reason: 'quit'` when the prompt was denied because oIDE is shutting down. */
   onPermissionResolved(requestId: string, behavior: 'allow' | 'deny', reason?: 'quit'): void;
-  onReview(review: { summary: string; checks: CheckResult[]; pr?: { title: string; body: string } }): void;
+  onReview(review: { summary: string; checks: CheckResult[]; pr?: { title: string; body: string }; evidence?: ReviewEvidence[] }): void;
   /**
    * `set_title`: the agent names its task. Returns the title oIDE kept, or why it was refused (the
    * user gave the title, or it was empty after cleaning). Optional: without it the tool is refused.
@@ -151,6 +151,43 @@ export interface ReviewsBackend {
   submitVerdict(ctx: ArtifactContext, input: ReviewVerdictInput): Promise<{ result: 'pass' | 'fail'; findings: number; comments: number; inSummary: number }>;
 }
 
+/** What an agent gives `capture_page` (ADR 0041), after the server checked the URL is a loopback page. */
+export interface CaptureInput {
+  url: string;
+  width?: number;
+  height?: number;
+  fullPage?: boolean;
+  caption?: string;
+}
+
+/** One capture: its evidence id and the PNG, which the tool hands back to the agent as image content. */
+export interface CaptureResult {
+  id: string;
+  png: Buffer;
+  width: number;
+  height: number;
+  caption: string;
+}
+
+/**
+ * Implemented in main (`services/page-capture.ts`): screenshots of the agent's local dev server
+ * (ADR 0041). Desktop only: in web mode there is no backend and `capture_page` is not listed.
+ */
+export interface CaptureBackend {
+  /**
+   * Render the page in a hidden, sandboxed window and store the PNG under the agent's folder. Main
+   * checks the URL again, the per-turn limit and the size; throws with a reason the agent can act on.
+   */
+  capture(ctx: ArtifactContext, input: CaptureInput, signal?: AbortSignal): Promise<CaptureResult>;
+  /**
+   * The evidence of a review, checked: every id must be a capture of this agent (else it throws and
+   * names the unknown ids). An empty caption takes the one given at capture time.
+   */
+  checkEvidence(ctx: ArtifactContext, evidence: ReadonlyArray<{ id: string; caption?: string }>): Promise<ReviewEvidence[]>;
+  /** The server refused a capture before main saw it (not a loopback URL): telemetry only. */
+  refused?(ctx: ArtifactContext): void;
+}
+
 export interface OideMcpServerOptions {
   /** `<app-data>`; mcp.json files go to `<app-data>/agents/<id>/mcp.json`. */
   appDataDir: string;
@@ -158,6 +195,8 @@ export interface OideMcpServerOptions {
   agents?: AgentsBackend;
   /** Reviewer agents (ADR 0034): `review_diff` and `submit_verdict`, listed only for them. */
   reviews?: ReviewsBackend;
+  /** Screenshots of the agent's dev server (ADR 0041): `capture_page`, and `evidence` on submit_for_review. Desktop only. */
+  capture?: CaptureBackend;
   onArtifactUse?: (use: ArtifactUse) => void;
   /** Optional: deny a prompt nobody answered after this long. Default: wait for the user. */
   permissionTimeoutMs?: number;

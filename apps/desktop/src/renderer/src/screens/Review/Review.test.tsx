@@ -141,6 +141,50 @@ describe('Review screen for an agent that is not on the Wall', () => {
   });
 });
 
+describe('Review screen evidence (ADR 0041)', () => {
+  const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+
+  it('shows the screenshots under the checks with their captions, fetched from main, and opens one large', async () => {
+    const { invoke, real } = await setupMockApp({ screen: 'review', params: { agentId: 'a-webhook' } });
+    const a = useAgents.getState().byId['a-webhook']!;
+    const evidence = [
+      { id: 'ev-000000000000000000000001', caption: 'Retry settings <b>page</b>' },
+      { id: 'ev-000000000000000000000002', caption: '' },
+      { id: 'ev-000000000000000000000003', caption: 'Deleted since' },
+    ];
+    useAgents.setState((s) => ({ byId: { ...s.byId, [a.id]: { ...a, review: { ...a.review!, evidence } } } }));
+    invoke.mockImplementation(async (command, input) => {
+      if (command !== 'review.evidence') return real(command, input as never);
+      const { id } = input as { id: string };
+      if (id.endsWith('3')) throw new Error('[not_found] This screenshot is no longer available.');
+      return { mediaType: 'image/png', dataBase64: PNG, width: 1, height: 1 } as never;
+    });
+    render(<ReviewScreen />);
+
+    const block = await screen.findByRole('region', { name: 'Evidence' });
+    expect(within(block).getByRole('heading', { name: 'Evidence · 3 screenshots' })).toBeTruthy();
+    // The caption is shown as text, never as markup.
+    expect(within(block).getByText('Retry settings <b>page</b>')).toBeTruthy();
+    expect(within(block).getByText('No caption')).toBeTruthy();
+    expect(await within(block).findByText(/no longer available/)).toBeTruthy();
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('review.evidence', { agentId: 'a-webhook', id: 'ev-000000000000000000000001' }));
+
+    const open = await within(block).findByRole('button', { name: 'Open screenshot: Retry settings <b>page</b>' });
+    expect(within(open).getByRole('img').getAttribute('src')).toBe(`data:image/png;base64,${PNG}`);
+    fireEvent.click(open);
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByRole('img', { name: 'Retry settings <b>page</b>' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Open screenshot: Screenshot 2' })).toBeTruthy();
+  });
+
+  it('shows no Evidence block for a review without screenshots', async () => {
+    await setupMockApp({ screen: 'review', params: { agentId: 'a-webhook' } });
+    render(<ReviewScreen />);
+    expect(await screen.findByRole('heading', { name: '8 files changed' })).toBeTruthy();
+    expect(screen.queryByRole('region', { name: 'Evidence' })).toBeNull();
+  });
+});
+
 describe('Review screen', () => {
   it('adds a comment through review.addComment and sends feedback', async () => {
     const { invoke } = await setupMockApp({ screen: 'review', params: { agentId: 'a-webhook' } });

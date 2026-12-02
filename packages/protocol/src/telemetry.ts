@@ -885,7 +885,15 @@ export const TELEMETRY_EVENTS = {
       reviewer: z.enum(['same', 'cross']),
       /** Settings asked for another CLI than the one that reviewed (it was not found, signed out or out of quota). */
       fallback: z.boolean(),
+      /** Screenshots of the running app the reviewer was shown (ADR 0041; never an image, caption or URL). */
+      evidence: CountBucket.optional(),
     }),
+  }),
+  page_captured: def({
+    from: 'main',
+    question:
+      'Do agents capture screenshots of the pages they build (capture_page, ADR 0041), and how often is a capture refused (not loopback, a redirect to another site, the per-turn limit), timed out or failed?',
+    props: z.object({ outcome: z.enum(['ok', 'refused', 'timeout', 'error']) }),
   }),
   artifact_thumbnail_rendered: def({
     from: 'main',

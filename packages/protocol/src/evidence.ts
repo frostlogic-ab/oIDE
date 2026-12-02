@@ -1,0 +1,95 @@
+import { z } from 'zod';
+
+/**
+ * Evidence in the gate (ADR 0041): screenshots of the running app. An agent captures a page of its
+ * local dev server with `mcp__oide__capture_page` (desktop only), and hands the captures it wants the
+ * user and the reviewer to see to `submit_for_review` as `evidence`. Images stay on disk in the
+ * agent's folder (`<app-data>/agents/<id>/evidence/`); a review carries ids and captions only.
+ */
+export const EVIDENCE_LIMITS = {
+  /** Screenshots on one review. */
+  perReview: 10,
+  /** Captures one agent may make in one turn. */
+  perTurn: 20,
+  /** Characters of one caption. */
+  caption: 300,
+  /** Longest URL `capture_page` takes. */
+  url: 2048,
+  /** Page size (CSS pixels) a capture renders at by default. */
+  defaultWidth: 1280,
+  defaultHeight: 800,
+  /** Smallest and largest page size, and the largest image (pixels). */
+  minWidth: 200,
+  minHeight: 200,
+  maxWidth: 2000,
+  maxHeight: 8000,
+  /** Time to load and settle one page. */
+  timeoutMs: 15_000,
+} as const;
+
+/** `ev-` and 24 hex characters: random, made in main, safe as a file name. */
+export const EvidenceId = z.string().regex(/^ev-[a-f0-9]{24}$/, 'Not an evidence id from capture_page');
+export type EvidenceId = z.infer<typeof EvidenceId>;
+
+/** One screenshot on a review: its id and the caption the agent gave (untrusted text). */
+export const ReviewEvidence = z.object({
+  id: EvidenceId,
+  caption: z.string().max(EVIDENCE_LIMITS.caption).default(''),
+});
+export type ReviewEvidence = z.infer<typeof ReviewEvidence>;
+
+/** The image of one screenshot, for the renderer (`review.evidence`). Main checks the PNG before it sends it. */
+export const EvidenceImage = z.object({
+  mediaType: z.literal('image/png'),
+  dataBase64: z.string().min(4),
+  width: z.number().int().nonnegative().optional(),
+  height: z.number().int().nonnegative().optional(),
+});
+export type EvidenceImage = z.infer<typeof EvidenceImage>;
+
+/** Hosts `capture_page` opens: loopback only, as the URL parser writes them. */
+const LOOPBACK_HOSTS: ReadonlySet<string> = new Set(['localhost', '127.0.0.1', '[::1]']);
+/** `http://<loopback host>:<port>` then a path, query, fragment or nothing; the host written as it is (no 127.1, no credentials). */
+const LOOPBACK_URL = /^http:\/\/(localhost|127\.0\.0\.1|\[::1\]):(\d{1,5})(?=[/?#]|$)/i;
+
+/**
+ * The URL `capture_page` may open, or why not: `http://localhost`, `http://127.0.0.1` or
+ * `http://[::1]` with an explicit port (1 to 65535), nothing else (no https, no other host, no
+ * user name or password). Checked in oIDE's MCP server and again in main.
+ */
+export function loopbackPageUrl(raw: string): { ok: true; url: URL } | { ok: false; reason: string } {
+  const refused = (why: string) => ({ ok: false as const, reason: `${why} capture_page opens only http://localhost, http://127.0.0.1 or http://[::1] with a port, such as http://localhost:5173/settings.` });
+  const s = raw.trim();
+  if (!s || s.length > EVIDENCE_LIMITS.url) return refused('The URL is empty or too long.');
+  const m = LOOPBACK_URL.exec(s);
+  if (!m) return refused('This URL is not a local page.');
+  let url: URL;
+  try {
+    url = new URL(s);
+  } catch {
+    return refused('This URL does not parse.');
+  }
+  const port = Number(m[2]);
+  if (url.protocol !== 'http:' || !LOOPBACK_HOSTS.has(url.hostname.toLowerCase()) || url.username || url.password) return refused('This URL is not a local page.');
+  if (!Number.isInteger(port) || port < 1 || port > 65_535) return refused('The port is not valid.');
+  return { ok: true, url };
+}
+
+/**
+ * Whether a navigation or redirect of a capture stays where it started: same scheme, host and port
+ * as the first URL. Anything else (another site, another port, `about:`, `data:`, `file:`) is cut off.
+ */
+export function sameCaptureOrigin(first: URL | string, next: string): boolean {
+  try {
+    const a = typeof first === 'string' ? new URL(first) : first;
+    const b = new URL(next);
+    return b.protocol === 'http:' && b.origin === a.origin;
+  } catch {
+    return false;
+  }
+}
+
+/** "3 screenshots" (Wall tile, Review). */
+export function screenshotsLabel(n: number): string {
+  return `${n} screenshot${n === 1 ? '' : 's'}`;
+}

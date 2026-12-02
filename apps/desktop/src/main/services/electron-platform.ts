@@ -10,6 +10,7 @@ import { blockExternalOpen } from '../security/hardening.js';
 import { windowsHidden } from '../hidden-windows.js';
 import { artifactIdOfUrl, resolveArtifactRequest } from './artifact-preview.js';
 import type { SnapshotOutcome } from './artifact-thumbnails.js';
+import { captureLoopbackPage, closeCaptureWindows, HIDDEN_PAGE_PREFERENCES } from './page-capture-window.js';
 import { ARTIFACT_CSP, ARTIFACT_SCHEME } from './core.js';
 import { EXTENSION_SCHEME, resolveExtensionUrl, type ExtensionUiLookup } from './extension-ui.js';
 import type { Platform } from './platform.js';
@@ -112,20 +113,8 @@ export function snapshotArtifactPage(url: string): Promise<SnapshotOutcome> {
       skipTaskbar: true,
       focusable: false,
       paintWhenInitiallyHidden: true,
-      webPreferences: {
-        offscreen: true,
-        contextIsolation: true,
-        sandbox: true,
-        nodeIntegration: false,
-        nodeIntegrationInWorker: false,
-        nodeIntegrationInSubFrames: false,
-        webSecurity: true,
-        allowRunningInsecureContent: false,
-        webviewTag: false,
-        spellcheck: false,
-        devTools: false,
-        backgroundThrottling: false,
-      },
+      // The same hardened preferences as the capture window (page-capture-window.ts), on the default session.
+      webPreferences: { ...HIDDEN_PAGE_PREFERENCES },
     });
     snapshotWindows.add(win);
     let done = false;
@@ -166,10 +155,11 @@ export function snapshotArtifactPage(url: string): Promise<SnapshotOutcome> {
   });
 }
 
-/** The last app window closed: drop hidden snapshot windows so `window-all-closed` (quit) fires. */
+/** The last app window closed: drop hidden snapshot and capture windows so `window-all-closed` (quit) fires. */
 export function closeSnapshotWindows(): void {
   for (const w of [...snapshotWindows]) if (!w.isDestroyed()) w.destroy();
   snapshotWindows.clear();
+  closeCaptureWindows();
 }
 
 /**
@@ -270,6 +260,8 @@ export function electronPlatform(ctx: MainContext, terminals: TerminalService): 
     ...(openable ? { openablePaths: openable } : {}),
     terminals,
     snapshotPage: snapshotArtifactPage,
+    // Screenshots of the agent's dev server (ADR 0041): desktop only.
+    capturePage: captureLoopbackPage,
     background: true,
   };
 }
