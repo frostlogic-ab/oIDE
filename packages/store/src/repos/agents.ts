@@ -222,6 +222,19 @@ export class AgentsRepo {
     return rows.map((r) => String(r.worktree_path));
   }
 
+  /** Archived agents of a project that had a branch or a worktree (Settings › Projects › Agent branches and worktrees). */
+  archivedCheckouts(projectId: string): Array<{ id: string; title: string; branch?: string; worktreePath?: string }> {
+    const rows = this.d.db
+      .prepare('SELECT id, title, branch, worktree_path FROM agents WHERE project_id = ? AND archived_at IS NOT NULL AND (branch IS NOT NULL OR worktree_path IS NOT NULL)')
+      .all(projectId) as Row[];
+    return rows.map((r) => ({
+      id: String(r.id),
+      title: String(r.title),
+      ...(r.branch != null ? { branch: String(r.branch) } : {}),
+      ...(r.worktree_path != null ? { worktreePath: String(r.worktree_path) } : {}),
+    }));
+  }
+
   update(id: string, patch: AgentPatch): AgentRecord {
     this.write(id, patch);
     return this.get(id)!;

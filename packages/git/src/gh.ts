@@ -191,6 +191,20 @@ export class GhCli {
   }
 
   /**
+   * Pull requests of the repository of `cwd` in one state (`gh pr list --state <state>`), newest
+   * first, at most `limit` (1 to 1000): their head branch and head commit. `unavailable` when gh is
+   * missing or signed out; `error` with gh's message.
+   */
+  async prList(cwd: string, opts: { state: 'open' | 'merged'; limit?: number }): Promise<{ prs?: PrListItem[]; error?: string; unavailable?: boolean }> {
+    if (!(await this.available())) return { unavailable: true };
+    const limit = String(Math.max(1, Math.min(1000, Math.floor(opts.limit ?? 300))));
+    const r = await this.run(['pr', 'list', '--state', opts.state, '--limit', limit, '--json', 'number,state,url,isDraft,headRefName,headRefOid'], cwd);
+    if (r.code !== 0) return { error: (r.stderr || r.stdout).trim().slice(0, 300) || `gh exited with ${r.code}` };
+    const prs = parsePrList(r.stdout);
+    return prs ? { prs } : { error: 'gh pr list returned an unexpected shape' };
+  }
+
+  /**
    * Issues of the repository of `cwd` that carry `label` (`gh issue list --state <state> --label <label>`),
    * newest first, at most `limit` (1 to ISSUE_LIST_MAX). Issues gh returns in a shape oIDE does not
    * know are left out. `unavailable` when gh is missing or signed out; `error` with gh's message.
@@ -611,4 +625,42 @@ export function parseRepoList(json: string, protocol: 'https' | 'ssh' = 'https')
     });
   }
   return out.sort((a, b) => (b.updatedAt ?? '').localeCompare(a.updatedAt ?? ''));
+}
+
+/** One row of `gh pr list`. */
+export interface PrListItem {
+  number: number;
+  /** `open`, `draft`, `closed` or `merged`. */
+  state: string;
+  url?: string;
+  headRefName: string;
+  headRefOid?: string;
+}
+
+const PrListRow = z.object({
+  number: z.number().int(),
+  state: z.string(),
+  url: z.string().optional(),
+  isDraft: z.boolean().optional(),
+  headRefName: z.string(),
+  headRefOid: z.string().optional(),
+});
+
+/** `gh pr list --json number,state,url,isDraft,headRefName,headRefOid`; rows in another shape are left out. */
+export function parsePrList(json: string): PrListItem[] | undefined {
+  let v: unknown;
+  try {
+    v = JSON.parse(json);
+  } catch {
+    return undefined;
+  }
+  if (!Array.isArray(v)) return undefined;
+  const out: PrListItem[] = [];
+  for (const row of v) {
+    const r = PrListRow.safeParse(row);
+    if (!r.success) continue;
+    const state = r.data.isDraft && r.data.state === 'OPEN' ? 'draft' : r.data.state.toLowerCase();
+    out.push({ number: r.data.number, state, headRefName: r.data.headRefName, ...(r.data.url ? { url: r.data.url } : {}), ...(r.data.headRefOid ? { headRefOid: r.data.headRefOid } : {}) });
+  }
+  return out;
 }

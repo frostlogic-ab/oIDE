@@ -662,6 +662,18 @@ export const TELEMETRY_EVENTS = {
     question: "Do people open a pull request's CI checks from the tile's CI indicator?",
     props: z.object({}),
   }),
+  leftovers_cleaned: def({
+    from: 'main',
+    question:
+      'Do people clean up leftover agent branches and worktree folders (Settings › Projects), with which action (one row, Delete merged branches, Remove orphan folders), how many at once, and do they confirm deleting unmerged commits?',
+    props: z.object({
+      action: z.enum(['row', 'merged', 'orphan-folders']),
+      branches: CountBucket,
+      folders: CountBucket,
+      failed: CountBucket,
+      unmerged: z.boolean(),
+    }),
+  }),
   worktree_delete_failed: def({
     from: 'main',
     question:

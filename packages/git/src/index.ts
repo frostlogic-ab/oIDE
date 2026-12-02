@@ -10,6 +10,7 @@ export * from './changes.js';
 export * from './log.js';
 export * from './merge.js';
 export * from './worktrees.js';
+export * from './leftovers.js';
 export * from './overlaps.js';
 export * as remote from './remote.js';
 export { fetch as gitFetch, pull as gitPull, pullDiverged as gitPullDiverged, push as gitPush, pushRemote, isPushRejected, mergeRemoteBranch, PUSH_REJECTED, type DivergedPullResult, type DivergedStrategy, type RemoteResult } from './remote.js';

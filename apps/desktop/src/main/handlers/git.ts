@@ -3,6 +3,7 @@ import type { MainContext } from '../context.js';
 import { IpcError, type IpcRouter } from '../ipc/router.js';
 import type { Services } from '../services/index.js';
 import { sendReviewFeedback } from '../services/review-feedback.js';
+import { LeftoverError } from '../services/leftovers.js';
 
 const OK = { ok: true as const };
 
@@ -35,6 +36,17 @@ export function registerGitHandlers(router: IpcRouter, s: Services, _ctx: MainCo
     return g.prAvailable(projectId);
   });
   router.register('git.pruneOrphans', ({ projectId }) => g.pruneOrphans(projectId));
+  // Settings › Projects › Agent branches and worktrees: read-only list; deletes only what a person picked.
+  router.register('git.leftovers', ({ projectId }) => g.leftovers.list(projectId));
+  router.register('git.leftoverSize', async ({ projectId, path }) => {
+    try {
+      return await g.leftovers.size(projectId, path);
+    } catch (err) {
+      if (err instanceof LeftoverError) throw new IpcError(err.message, 'invalid_input');
+      throw err;
+    }
+  });
+  router.register('git.leftoverRemove', async ({ projectId, items }) => ({ results: await g.leftovers.remove(projectId, items) }));
   // Auto-merge through the forge (ADR 0038): what oIDE found about the base branch rules, and Review's Turn off.
   router.register('git.autoMergeGuard', ({ projectId, refresh }) => g.autoMergeGuard(projectId, refresh === true));
   router.register('git.autoMergeOff', async ({ agentId }) => {
