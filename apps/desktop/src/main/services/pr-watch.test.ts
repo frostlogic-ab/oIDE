@@ -240,6 +240,35 @@ describe('PrWatcher', () => {
     expect(warnings[0]![0]).toMatch(/auto-fix failed/);
   });
 
+  it('sorts a PR whose CI failed before storing it; a failing sorter keeps the PR as gh reported it', async () => {
+    const stored: AgentPrInfo[] = [];
+    const seen: AgentPrInfo[] = [];
+    const gh = new FakeGh();
+    const failing = { state: 'failure' as const, total: 2, completed: 2, failed: 1, failing: [{ name: 'test (macos)', url: 'https://github.com/o/r/actions/runs/1/job/2' }] };
+    gh.prs.set('oide/a', { state: 'open', number: 12, url: URL1, headSha: 'abc1234', checks: failing });
+    gh.prs.set('oide/b', { state: 'open', number: 13, url: 'https://github.com/o/r/pull/13', checks: { ...failing, failing: [] } });
+    gh.prs.set('oide/c', { state: 'open', number: 14, url: 'https://github.com/o/r/pull/14', checks: { state: 'success', total: 1, completed: 1, failed: 0 } });
+    const sortCi = vi.fn(async (a: AgentSummary, pr: AgentPrInfo): Promise<AgentPrInfo> => {
+      if (a.id === 'b') throw new Error('gh broke');
+      return { ...pr, checks: { ...pr.checks!, notRun: [{ name: 'test (macos)', reason: 'no-runner' }] } };
+    });
+    const w = new PrWatcher({
+      gh,
+      agents: { list: () => [agent('a'), agent('b'), agent('c')], setPr: (_id, pr) => void (pr && stored.push(pr)) },
+      trusted: () => true,
+      intervalMinutes: () => 10,
+      onMerged: async () => {},
+      sortCi,
+      onPr: async (_a, pr) => void seen.push(pr),
+      log: { debug: () => {}, warn: () => {} },
+    });
+    expect(await w.poll('timer')).toEqual({ checked: 3 });
+    expect(sortCi.mock.calls.map(([a]) => a.id)).toEqual(['a', 'b']); // c passed: not sorted
+    expect(stored[0]!.checks?.notRun).toEqual([{ name: 'test (macos)', reason: 'no-runner' }]);
+    expect(seen[0]!.checks?.notRun).toEqual([{ name: 'test (macos)', reason: 'no-runner' }]);
+    expect(stored[1]!.checks).toEqual({ ...failing, failing: [] });
+  });
+
   it('onPr also sees merged PRs, after the agent was handed to onMerged', async () => {
     const order: string[] = [];
     const gh = new FakeGh();

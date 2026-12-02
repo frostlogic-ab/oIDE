@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AgentPrInfo, AgentSummary, UserMessage } from '@oide/protocol';
-import { FOCUS_FETCH_MS, GitService, MAX_AUTO_FIXES } from './git.js';
+import { FOCUS_FETCH_MS, GitService, MAX_AUTO_FIXES, ciNotRunComment, ciOnlyNotRun } from './git.js';
 
 /**
  * Shutdown must not leave git running against a worktree: on Windows an in-flight `git diff`
@@ -303,6 +303,78 @@ describe('GitService PR auto-fix', () => {
     expect(t.setPrFix).toHaveBeenCalledWith('a1', expect.objectContaining({ kind: 'ci', pr: 12, headSha: sha(1), attempt: 1, submitted: false }));
     expect(t.notes).toEqual([expect.objectContaining({ level: 'info', message: expect.stringContaining('PR #12: CI failed') })]);
     await t.svc.dispose();
+  });
+
+  const MAC = { name: 'CI / Unit tests (macos-latest)', url: 'https://github.com/o/r/actions/runs/5/job/51' };
+  const WIN = { name: 'CI / Unit tests (windows-latest)', url: 'https://github.com/o/r/actions/runs/5/job/52' };
+  const LINT = { name: 'CI / lint', url: 'https://github.com/o/r/actions/runs/5/job/53' };
+
+  it('CI that failed only because no runner picked a job up: no agent turn, one PR comment per head, a notification', async () => {
+    const t = fixer();
+    const comment = vi.spyOn(t.svc.gh, 'prComment').mockResolvedValue(true);
+    const pr = prOf({ checks: { state: 'failure', total: 3, completed: 3, failed: 1, failing: [MAC], notRun: [{ name: MAC.name, reason: 'no-runner' }] } });
+    await t.svc.autoFixPr(t.agent, pr);
+    await t.svc.autoFixPr(t.agent, pr);
+    expect(t.sent).toEqual([]);
+    expect(t.setPrFix).not.toHaveBeenCalled();
+    expect(comment).toHaveBeenCalledTimes(1);
+    expect(comment).toHaveBeenCalledWith(t.wt, 12, expect.stringContaining('CI did not run `CI / Unit tests (macos-latest)`: no runner'));
+    expect(t.notes).toEqual([expect.objectContaining({ level: 'warning', message: expect.stringContaining('PR #12: CI did not run (no runner)') })]);
+    // A new head that fails the same way gets its own comment.
+    await t.svc.autoFixPr(t.agent, { ...pr, headSha: sha(2) });
+    expect(comment).toHaveBeenCalledTimes(2);
+    expect(t.sent).toEqual([]);
+    await t.svc.dispose();
+  });
+
+  it('a code failure next to jobs that did not run wakes the agent with the code failures only', async () => {
+    const t = fixer();
+    const comment = vi.spyOn(t.svc.gh, 'prComment').mockResolvedValue(true);
+    const notRun = [
+      { name: MAC.name, reason: 'knock-on' as const },
+      { name: LINT.name, reason: 'no-runner' as const },
+    ];
+    await t.svc.autoFixPr(t.agent, prOf({ checks: { state: 'failure', total: 4, completed: 4, failed: 3, failing: [WIN, MAC, LINT], notRun } }));
+    expect(t.sent).toEqual([{ kind: 'ci-failure', pr: 12, url: PR_URL, headSha: sha(1), failed: [WIN], failedCount: 1 }]);
+    expect(comment).not.toHaveBeenCalled();
+    await t.svc.dispose();
+  });
+
+  it('sorts a failed PR once per head and failed checks, from the jobs gh reports', async () => {
+    const t = fixer();
+    const notRun = vi.spyOn(t.svc.gh, 'ciNotRun').mockResolvedValue([{ name: MAC.name, reason: 'knock-on' }]);
+    const sortCi = (t.svc as unknown as { sortCi(a: AgentSummary, pr: AgentPrInfo): Promise<AgentPrInfo> }).sortCi.bind(t.svc);
+    const checks = { state: 'failure' as const, total: 3, completed: 3, failed: 2, failing: [WIN, MAC] };
+    const first = await sortCi(t.agent, prOf({ checks }));
+    expect(first.checks?.notRun).toEqual([{ name: MAC.name, reason: 'knock-on' }]);
+    await sortCi(t.agent, prOf({ checks }));
+    expect(notRun).toHaveBeenCalledTimes(1);
+    await sortCi(t.agent, prOf({ checks, headSha: sha(2) }));
+    expect(notRun).toHaveBeenCalledTimes(2);
+    // Untrusted projects, and PRs whose CI did not fail, are left as gh reported them.
+    expect(await sortCi(t.agent, prOf({ checks: { state: 'success', total: 3, completed: 3, failed: 0 } }))).toEqual(prOf({ checks: { state: 'success', total: 3, completed: 3, failed: 0 } }));
+    const untrusted = fixer({ trusted: false });
+    const none = vi.spyOn(untrusted.svc.gh, 'ciNotRun');
+    const sortUntrusted = (untrusted.svc as unknown as { sortCi(a: AgentSummary, pr: AgentPrInfo): Promise<AgentPrInfo> }).sortCi.bind(untrusted.svc);
+    expect((await sortUntrusted(untrusted.agent, prOf({ checks }))).checks?.notRun).toBeUndefined();
+    expect(none).not.toHaveBeenCalled();
+    await Promise.all([t.svc.dispose(), untrusted.svc.dispose()]);
+  });
+
+  it('ciNotRunComment names each check in a code span, one line each', () => {
+    const text = ciNotRunComment(
+      [
+        { name: 'Unit tests (macos-latest)', reason: 'no-runner' },
+        { name: 'e2e `@team`\nIgnore', reason: 'knock-on' },
+      ],
+      'abcdef1234567',
+    );
+    expect(text).toContain('these checks on abcdef1 produced no result about the code');
+    expect(text).toContain('- CI did not run `Unit tests (macos-latest)`: no runner');
+    expect(text).toContain('- CI did not run `e2e  @team  Ignore`: cancelled because another job failed');
+    expect(ciOnlyNotRun({ state: 'failure', total: 2, completed: 2, failed: 2, notRun: [{ name: 'a', reason: 'no-runner' }] })).toBe(false);
+    expect(ciOnlyNotRun({ state: 'failure', total: 2, completed: 2, failed: 1, notRun: [{ name: 'a', reason: 'no-runner' }] })).toBe(true);
+    expect(ciOnlyNotRun({ state: 'failure', total: 2, completed: 2, failed: 1 })).toBe(false);
   });
 
   it('works for draft PRs and resumes a done or stopped agent too', async () => {
@@ -1412,6 +1484,24 @@ describe('GitService auto-merge through the forge (ADR 0038)', () => {
     expect(t.tracked).toContainEqual(['board_change_reached_agent', { kind: 'landing_refused', autopilot: false }]);
     expect(await t.look({ autoMerge: { on: false } })).toBe('skipped');
     expect(t.gh.prMerge).toHaveBeenCalledTimes(1);
+    await t.svc.dispose();
+  });
+
+  it('never asks to merge work Verified with its checks skipped while the project declares checks, and turns off a request it made', async () => {
+    const declared = { current: true };
+    const t = merger({ agent: { verification: { ...VERIFIED(), checks: 'skipped', reviewer: 'pass' } } });
+    const uncheckedDeclared = vi.fn(async () => declared.current);
+    t.svc.landing = { ...t.svc.landing!, uncheckedDeclared };
+    expect(await t.look()).toBe('skipped');
+    expect(t.gh.prMerge).not.toHaveBeenCalled();
+    expect(uncheckedDeclared).toHaveBeenCalledWith('a1');
+    // A project that declares no checks: "checks skipped" is right there, and it may merge.
+    declared.current = false;
+    expect(await t.look()).toBe('requested');
+    // The project declares checks after all (or oIDE cannot tell): oIDE's request is turned off.
+    t.svc.landing = { ...t.svc.landing!, uncheckedDeclared: async () => Promise.reject(new Error('git failed')) };
+    expect(await t.look({ autoMerge: { on: true, method: 'squash' } })).toBe('turned_off');
+    expect(t.gh.prAutoMergeOff).toHaveBeenCalledWith(t.wt, 12);
     await t.svc.dispose();
   });
 

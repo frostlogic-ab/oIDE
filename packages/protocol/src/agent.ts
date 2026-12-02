@@ -486,6 +486,12 @@ export const ReviewVerdict = z.object({
   criteriaChanged: z.boolean().optional(),
   /** The unmet criteria went to the builder with Send feedback (they go once, first). */
   criteriaSent: z.boolean().optional(),
+  /**
+   * A resolution review (ADR 0036): the work was reviewed before and only main was merged in since, with
+   * conflicts resolved and nothing else changed. The reviewer judged the resolution, not the whole branch:
+   * the conflicted files, and the commit the feature itself was reviewed at.
+   */
+  resolution: z.object({ files: z.array(z.string().min(1).max(4096)).max(500), featureReviewedAt: z.string().min(1).max(200) }).optional(),
 });
 export type ReviewVerdict = z.infer<typeof ReviewVerdict>;
 
@@ -499,6 +505,17 @@ export function reviewedByLine(v: Pick<ReviewVerdict, 'provider' | 'builderProvi
   if (!v.fallbackReason) return `Reviewed by ${name}`;
   const same = (v.builderProvider ?? v.provider) === v.provider;
   return same ? `Reviewed by the same CLI (${name}): ${v.fallbackReason}` : `Reviewed by ${name} instead: ${v.fallbackReason}`;
+}
+
+/**
+ * What a resolution review covered, as the gate and Review say it: "Resolution reviewed (2 files); feature
+ * reviewed at 1a2b3c4". Undefined for a review of the whole change.
+ */
+export function resolutionLine(v: Pick<ReviewVerdict, 'resolution'> | undefined): string | undefined {
+  const r = v?.resolution;
+  if (!r) return undefined;
+  const at = /^[0-9a-f]{40,64}$/.test(r.featureReviewedAt) ? r.featureReviewedAt.slice(0, 7) : r.featureReviewedAt;
+  return `Resolution reviewed (${r.files.length} file${r.files.length === 1 ? '' : 's'}); feature reviewed at ${at}`;
 }
 
 /** The unmet criteria of a verdict, numbered as the reviewer saw them (1-based). */
@@ -644,6 +661,15 @@ export const AgentPrChecks = z.object({
    */
   failing: z
     .array(z.object({ name: z.string().min(1).max(200), url: z.string().url().max(2000).optional() }))
+    .max(20)
+    .optional(),
+  /**
+   * The failed checks (names from `failing`) that produced no result about the code, sorted by the PR
+   * watcher from the GitHub Actions jobs behind them: `no-runner` (never picked up by a runner, no steps
+   * ran) or `knock-on` (cancelled because another job failed). They never wake the agent.
+   */
+  notRun: z
+    .array(z.object({ name: z.string().min(1).max(200), reason: z.enum(['no-runner', 'knock-on']) }))
     .max(20)
     .optional(),
 });
@@ -819,6 +845,32 @@ export type VerificationReviewerStep = z.infer<typeof VerificationReviewerStep>;
  *   why): never Verified, whatever the reviewer said. Over to a person; a change to the worktree (main
  *   merged in, by hand or by Keep waiting branches current) runs the gate again on its own.
  */
+/**
+ * Why a failed gate was not the branch's fault, so it comes back on its own when main moves:
+ * - `no-change`: every check-failure round was answered with no change to the worktree (the builder
+ *   found nothing of its own to fix);
+ * - `base-failing`: the same checks fail on the base too;
+ * - `environment`: the run failed for reasons of the machine (cancelled, timeouts under load) every
+ *   time it was retried;
+ * - `line`: held for the line alarm (the same test files failed in two or more agents' runs).
+ * A branch whose own checks or review failed carries none: it stays Gate failed.
+ */
+export const GateRetryCause = z.enum(['no-change', 'base-failing', 'environment', 'line']);
+export type GateRetryCause = z.infer<typeof GateRetryCause>;
+export const GateMainRetry = z.object({
+  cause: GateRetryCause,
+  /** The ids of the checks that failed (a retry that sees only these fail again sends nothing back). */
+  checks: z.array(z.string().max(100)).max(20).default([]),
+  /** The head of the branch it lands on that the gate last tried it on: never twice for the same head. */
+  mainSha: z.string().max(64).optional(),
+  /**
+   * A retry that a plan limit or a restart stopped before it could answer: try again on the head the
+   * branch already has (once the limit has reset), not only on a new one.
+   */
+  again: z.boolean().optional(),
+});
+export type GateMainRetry = z.infer<typeof GateMainRetry>;
+
 export const AgentVerification = z.object({
   state: z.enum(['checking', 'reviewing', 'fixing', 'verified', 'failed', 'needs-person', 'checks-missing']),
   /** Send-backs in a row so far (0 on the first pass). */
@@ -833,12 +885,20 @@ export const AgentVerification = z.object({
   reason: z.string().max(500).optional(),
   /**
    * `checks-missing` only: why the declared checks did not run. `not-accepted`: the list changed and
-   * nobody accepted it on this machine; `off`: checks are off in Settings › Agents; `not-run`: they could
-   * not start (merging main usually fixes it).
+   * nobody accepted it on this machine (one notice per project; accepting it runs the held work's gates
+   * again); `unreadable`: `.oide/checks.json` could not be read or parsed (in the main checkout or on the
+   * default branch); `off`: checks are off in Settings › Agents; `not-run`: they could not start
+   * (merging main usually fixes it).
    */
-  missing: z.enum(['not-accepted', 'off', 'not-run']).optional(),
+  missing: z.enum(['not-accepted', 'unreadable', 'off', 'not-run']).optional(),
   /** `verified` and `checks-missing`: the worktree fingerprint it was reached on (`worktreeFingerprint`). */
   fingerprint: z.string().max(100).optional(),
+  /**
+   * On `failed`, only when the failure was not the branch's fault: the gate tries again on its own when
+   * main moves (verification.md › Gate failed work comes back when main moves). On `checking` and
+   * `reviewing`, the failure such a retry is checking again, so a restart carries it on.
+   */
+  mainRetry: GateMainRetry.optional(),
   /**
    * While `checking`: the last check run failed because of the machine (cancelled, timed out, far slower
    * than usual, or only load errors), so the gate runs the checks again at `at` (`attempt` of 3). Not a

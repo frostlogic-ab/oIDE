@@ -97,6 +97,17 @@ plus a 60 second safety net (`AUTOPILOT_TICK_MS`) and a wake-up at the end of th
 Events are coalesced (250 ms). A failed start counts toward the pace. A rate-limited agent is never
 resumed by oIDE.
 
+## Gate failed work comes back when main moves
+
+A card whose agent ended **Gate failed** only because of main (every check-failure round answered with
+no change, the machine retries used up, or held for the line alarm) does not wait for a click: when the head of
+the branch it lands on moves, oIDE merges it in when clean and runs the gate again with a fresh round
+budget, once per head ([verification](verification.md#gate-failed-work-comes-back-when-main-moves)). The
+card gets one oIDE comment, "Main moved (<sha7>): checking again", and a pass ends Verified, which landing
+acts on. A conflict becomes a gated round for an Autopilot agent (Ask to resolve otherwise). Such agents
+count under back pressure (`review_wip`) while they wait, and stop counting once Verified. A merge and a
+check run use no plan; no agent turn starts on a rate-limited account.
+
 ## Budget per card
 
 The governor limits starts; the budget limits what one started card uses ([ADR 0039, amendment
@@ -293,6 +304,38 @@ agents nobody watches main's CI, so oIDE does (`MainCiWatcher`, `apps/desktop/sr
   state, last run, last green commit and the card. Never in a repository or `board.json`.
 - **Readiness.** The Main CI station (above) reads `git.mainCi` (`MainCiStatus`: `reason`, `branch`,
   `state`, `workflows`, `error`, `holding`), so without gh, untrusted or offline it says why.
+
+## CI that did not run (no runner, knock-on cancels)
+
+A PR check that failed without running anything is not a result about the code: on PR #161 "Unit tests
+(macos-latest)" failed with "The job was not acquired by Runner of type hosted even after multiple
+attempts" and had no log; on PR #154 a macOS job was cancelled only because Windows failed. Waking the
+builder for those spent a turn to report that GitHub had no runner. Nothing is rerun to hide a flake:
+jobs that produced no result are simply not reported as failures.
+
+- **Sort.** When a PR lookup sees its checks end in `failure`, `PrWatcher` asks `sortCi` (`GitService.sortCi`)
+  before it stores the PR. For each failed check that is a GitHub Actions job (details link
+  `…/actions/runs/<run>/job/<job>`) it reads the run's jobs (`gh run view <run> --json jobs`,
+  `GhCli.runJobs`, at most 5 runs per lookup) and sorts them (`sortCiFailures` in `packages/git/src/gh.ts`):
+  **infrastructure** is a job with **no steps** (`no-runner`: no runner picked it up, "not acquired by
+  Runner") or a job **cancelled while another check failed** (`knock-on`: a matrix's fail-fast).
+  **Code** is everything else: a job that ran and failed or timed out, a job cancelled on its own (a
+  timeout, a person), commit statuses, other CI, and any run gh could not read (as before: the builder
+  is woken). The result is `summary.pr.checks.notRun` (`{ name, reason }`, names from `checks.failing`),
+  read once per PR head and set of failed checks. Trusted projects only.
+- **Only infrastructure failed.** No agent turn. Once per PR head (`ci-not-run:<sha>` in the PR auto-fix
+  state): one oIDE comment on the PR through the user's `gh` (`gh pr comment`: "CI did not run `Unit tests
+  (macos-latest)`: no runner", one line per check, names in code spans), a warning toast "PR #12: CI did
+  not run (no runner). Nothing for <agent> to fix; rerun the jobs from the PR's checks." and
+  `pr_autofix { kind: ci, outcome: not_run }`. The Wall tile's CI badge reads **did not run** (amber);
+  clicking it opens the PR's Checks tab, where a person reruns the jobs. The PR fix streak is untouched.
+- **Any code failure.** The builder is woken as before (`ci-failure`), listing only the code failures;
+  `failedCount` leaves out the checks that did not run.
+- With Settings › Agents › Fix pull requests › CI off, nothing is sent or commented; the badge still says
+  "did not run". Main's own CI watch ([Main stays green](#main-stays-green)) is unchanged: it already
+  leaves cancelled jobs out.
+- **Tests.** `packages/git/test/gh.test.ts` (sorting failed PR checks), `services/git.test.ts` (PR
+  auto-fix: no runner, mixed failures, sort cache), `services/pr-watch.test.ts`, `PrLink.test.tsx`.
 
 ## Telemetry
 
