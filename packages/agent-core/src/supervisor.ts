@@ -26,11 +26,11 @@ import {
   type PlanImplementMode,
   type UserMessage,
 } from '@oide/protocol';
-import { askRuleCovers, buildLaunch, cliPermissionMode, editStaysInside, requestTargetsProtectedPath, subagentTiers, LaunchError } from './args.js';
+import { askRuleCovers, buildLaunch, cliPermissionMode, editStaysInside, requestTargetsProtectedPath, REVIEWER_CODEX_READ, subagentTiers, LaunchError } from './args.js';
 import { ClaudeCliDriver, rawJsonOf, type AgentDriver, type AgentHandle } from './driver.js';
 import { AcpDriver } from './acp/driver.js';
 import { agyAskRuleCovers, agyRuleMatches } from './acp/rules.js';
-import { agyOideTool, buildAntigravityLaunch } from './acp/launch.js';
+import { agyContract, agyOideTool, buildAntigravityLaunch } from './acp/launch.js';
 import { CodexDriver } from './codex/driver.js';
 import { buildCodexLaunch, codexOideTool } from './codex/launch.js';
 import { codexRuleMatches } from './codex/rules.js';
@@ -191,8 +191,15 @@ function specFromSaved(spec: AgentSpec, s: AgentSummary): AgentSpec {
   return parsed;
 }
 
-/** Why a reviewer's tool call was refused (it never reaches a person). */
+/** Why a reviewer's tool call was refused (it never reaches a person), as a Claude Code reviewer reads it. */
 export const REVIEWER_DENY = 'You are a read-only reviewer: oIDE refuses this tool without asking anyone. Review with Read, Grep, Glob and mcp__oide__review_diff, then call mcp__oide__submit_verdict.';
+
+/** REVIEWER_DENY with the read tools and oIDE's tools as the reviewer's CLI names them (as `forReviewerCli` does for its goal). */
+export function reviewerDenyMessage(provider: AgentProvider): string {
+  if (provider === 'antigravity') return agyContract(REVIEWER_DENY).replace('with Read, Grep, Glob and', 'with your own read-only file tools and');
+  if (provider === 'codex') return REVIEWER_DENY.replace('with Read, Grep, Glob and', `with ${REVIEWER_CODEX_READ} and`);
+  return REVIEWER_DENY;
+}
 
 /** Writes that only touch an artifact agent's own artifact, from the artifact tools (and the board tool, ADR 0022). */
 const ARTIFACT_WRITE_TOOLS: ReadonlySet<string> = new Set(['mcp__oide__artifacts_write', 'mcp__oide__board_update', 'mcp_oide_artifacts_write', 'mcp_oide_board_update']);
@@ -314,7 +321,6 @@ export class Supervisor {
       if (spec.accountId) throw new LaunchError(`${name} agents run on the ${name} sign-in, not on a Claude Code account.`);
       if (spec.strategy.kind !== 'single') throw new LaunchError(`${name} agents use one model (no subagent or routed strategies).`);
       if (spec.workIn === 'project-folder') throw new LaunchError(`${name} agents work in a worktree, never in the project folder.`);
-      if (provider === 'codex' && spec.reviewOf !== undefined) throw new LaunchError('Codex agents cannot review yet. Pick Claude Code or Antigravity as the reviewer.');
       // Its read-only tool set (--tools) and project folder (--add-dir) are Claude Code flags.
       if (spec.boardPlan) throw new LaunchError(`${name} agents cannot plan a board yet. Plan with Claude Code.`);
     }
@@ -821,7 +827,7 @@ export class Supervisor {
     // A reviewer (ADR 0034) is read-only and never waits for a person: whatever reaches a prompt is
     // refused at once (its launch pre-allows only the read tools and its two oIDE tools).
     if (rec.spec.reviewOf !== undefined) {
-      this.deps.broker.answer(req.requestId, { requestId: req.requestId, behavior: 'deny', message: REVIEWER_DENY });
+      this.deps.broker.answer(req.requestId, { requestId: req.requestId, behavior: 'deny', message: reviewerDenyMessage(providerOf(rec.spec)) });
       this.emitDraft(rec, { type: 'stderr', text: `[oide] Refused ${request.toolName}: a reviewer is read-only.` });
       return;
     }
@@ -1063,8 +1069,9 @@ export class Supervisor {
   private async applyMode(rec: AgentRecord, mode: PermissionMode): Promise<void> {
     const settings = await this.deps.settings.get();
     if (rec.spec.reviewOf !== undefined && mode !== 'default') throw new LaunchError('A reviewer agent runs in the manual permission mode only.');
-    // An Antigravity reviewer runs in Plan, where agy refuses edits itself: Manual (agy's Default) would let it write.
-    if (rec.spec.reviewOf !== undefined && providerOf(rec.spec) === 'antigravity') throw new LaunchError('An Antigravity reviewer stays in Plan mode.');
+    // An Antigravity or Codex reviewer runs in Plan (agy refuses edits itself; Codex gets its read-only sandbox and oIDE
+    // declines its file changes): Manual would let it write.
+    if (rec.spec.reviewOf !== undefined && providerOf(rec.spec) !== 'claude') throw new LaunchError(`This ${AGENT_PROVIDER_LABELS[providerOf(rec.spec)]} reviewer stays in Plan mode.`);
     if (rec.spec.boardPlan && mode === 'bypassPermissions') throw new LaunchError('A planning agent never runs in Bypass.');
     if (mode === 'bypassPermissions' && (!bypassSetting(settings, rec.spec) || rec.spec.workIn === 'project-folder')) {
       throw new LaunchError('Bypass mode is not allowed for this agent');

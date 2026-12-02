@@ -1,11 +1,12 @@
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { isAbsolute, join, relative, resolve } from 'node:path';
 import { runShellCommand, samePath, worktreeFingerprint } from '@oide/git';
 import { countBucket, type AgentStatus, type AgentSummary, type ChecksRun, type ChecksRunCheck, type Project, type ProjectCheck, type Settings } from '@oide/protocol';
 import { oideFilePath, writeOideFile } from '@oide/store';
 import { IpcError } from '../ipc/router.js';
+import { filesToRerun, rerunCommand } from './check-report.js';
 
 /**
  * Measured checks (ADR 0033, wiki verification.md): oIDE runs the project's own check commands
@@ -20,6 +21,8 @@ import { IpcError } from '../ipc/router.js';
  * - Flaky checks: a run the verification gate starts (`rerunFailed`) runs the checks that failed or
  *   timed out once more, right away and in the same slot, when the worktree did not change during the
  *   run. One that passes then ends `flaky` (counts as passed); both outputs are kept. Manual runs never rerun.
+ *   A check with `rerunFiles` whose first try wrote a usable report reruns only its failing test files,
+ *   one at a time (`check-report.ts`); without one, the whole check runs again.
  * - A run is cancelled when the agent starts working again, is stopped, archived or removed, and on
  *   quit. Output (the last 64 KB, ANSI codes stripped) is kept in files, read on demand; it is
  *   untrusted text and never goes to telemetry or logs.
@@ -57,7 +60,13 @@ export interface ChecksServiceOptions {
     get(id: string): AgentSummary | undefined;
     setChecksRun(id: string, run: ChecksRun | undefined): void;
   };
-  track?: (props: { trigger: ChecksRun['trigger']; outcome: 'passed' | 'failed' | 'timed_out' | 'cancelled'; checks: ReturnType<typeof countBucket>; flaky: ReturnType<typeof countBucket> }) => void;
+  track?: (props: {
+    trigger: ChecksRun['trigger'];
+    outcome: 'passed' | 'failed' | 'timed_out' | 'cancelled';
+    checks: ReturnType<typeof countBucket>;
+    flaky: ReturnType<typeof countBucket>;
+    file_reruns: ReturnType<typeof countBucket>;
+  }) => void;
   /** A finished run had `count` flaky checks (Usage › Flow counts them per week). */
   onFlaky?: (agentId: string, count: number) => void;
   log?: { debug(...a: unknown[]): void; warn(...a: unknown[]): void };
@@ -77,6 +86,8 @@ export interface ProjectChecksInfo {
   errors: string[];
 }
 
+type RunResult = { status: ChecksRunCheck['status']; exitCode?: number; durationMs: number; output: string; truncated: boolean };
+
 interface Entry {
   agentId: string;
   ctrl: AbortController;
@@ -89,7 +100,8 @@ interface Entry {
 
 /** The identity of a list a person accepts: every field that changes what runs, in order. */
 export function checksHash(checks: readonly ProjectCheck[]): string {
-  const canonical = JSON.stringify(checks.map((c) => [c.id, c.name, c.command, c.timeoutSec]));
+  // `rerunFiles` only when set, so a list without it keeps the hash a person accepted before it existed.
+  const canonical = JSON.stringify(checks.map((c) => [c.id, c.name, c.command, c.timeoutSec, ...(c.rerunFiles ? [c.rerunFiles.command, c.rerunFiles.report] : [])]));
   return createHash('sha256').update(canonical).digest('hex');
 }
 
@@ -330,21 +342,36 @@ export class ChecksService {
     const dir = this.outputDir(agentId);
     await rm(dir, { recursive: true, force: true }).catch(() => undefined);
     await mkdir(dir, { recursive: true });
+    // A report left by an earlier run must never name this run's failures: remove it first. One that
+    // cannot be removed is not read.
+    const reports = new Set<number>();
+    if (e.rerunFailed) {
+      for (const [i, c] of plan.checks.entries()) {
+        if (c.rerunFiles && (await this.removeReport(plan.cwd, c.rerunFiles.report))) reports.add(i);
+      }
+    }
     // A rerun needs proof that the worktree stayed the same: its fingerprint before and after the first pass.
     const before = e.rerunFailed ? await this.fingerprintSafe(agentId, plan.cwd) : undefined;
+    /** The failing test files each failed check's report named, read right after the check ran. */
+    const files = new Map<number, string[]>();
     for (let i = 0; i < plan.checks.length; i++) {
       const c = plan.checks[i]!;
       if (ctrl.signal.aborted) break;
       this.setCheck(e, i, { status: 'running' });
-      const r = await this.runOne(plan.cwd, c, ctrl.signal);
+      const r = await this.runOne(plan.cwd, c.command, c.timeoutSec, ctrl.signal);
       await this.writeOutput(agentId, c.id, r);
       this.setCheck(e, i, { status: r.status, durationMs: r.durationMs, ...(r.exitCode !== undefined ? { exitCode: r.exitCode } : {}) });
+      if (c.rerunFiles && reports.has(i) && r.status === 'failed') {
+        const list = await filesToRerun(plan.cwd, c.rerunFiles.report);
+        if (list) files.set(i, list);
+        else this.o.log?.debug('no usable test report: the whole check runs again', agentId);
+      }
     }
     // After the run, so files the checks wrote themselves do not count as a change.
     let fp = ctrl.signal.aborted ? undefined : await this.fingerprintSafe(agentId, plan.cwd);
     const failed = e.run.checks.flatMap((c, i) => (c.status === 'failed' || c.status === 'timed-out' ? [i] : []));
     if (e.rerunFailed && failed.length && !ctrl.signal.aborted) {
-      if (before !== undefined && fp === before) fp = await this.rerun(e, plan, failed, fp);
+      if (before !== undefined && fp === before) fp = await this.rerun(e, plan, failed, fp, files);
       else this.o.log?.debug('failed checks not run again: the worktree changed during the run', agentId);
     }
     if (fp !== undefined) e.run = { ...e.run, fingerprint: fp };
@@ -355,9 +382,10 @@ export class ChecksService {
    * Run the checks at `indexes` (failed or timed out) once more, in the same slot. A pass is `flaky`; a
    * failure is the rerun's. The first try's output moves aside (`checks.output` returns both). When the
    * worktree changed during the rerun, its passes prove nothing: those checks keep their first failure.
-   * Returns the fingerprint after the rerun.
+   * A check in `files` reruns only those test files, one at a time (its `rerunFiles`). Returns the
+   * fingerprint after the rerun.
    */
-  private async rerun(e: Entry, plan: { cwd: string; checks: ProjectCheck[] }, indexes: number[], fp: string): Promise<string | undefined> {
+  private async rerun(e: Entry, plan: { cwd: string; checks: ProjectCheck[] }, indexes: number[], fp: string, files: ReadonlyMap<number, string[]>): Promise<string | undefined> {
     const { agentId, ctrl } = e;
     const firstTries = new Map<number, NonNullable<ChecksRunCheck['firstTry']>>();
     for (const i of indexes) {
@@ -372,11 +400,13 @@ export class ChecksService {
       firstTries.set(i, firstTry);
       await rename(this.outputFile(agentId, c.id), this.outputFile(agentId, c.id, 'first')).catch(() => undefined);
       await rename(this.truncatedMarker(agentId, c.id), this.truncatedMarker(agentId, c.id, 'first')).catch(() => undefined);
-      this.replaceCheck(e, i, { id: prev.id, name: prev.name, status: 'running', firstTry });
-      const r = await this.runOne(plan.cwd, c, ctrl.signal);
+      const list = c.rerunFiles ? files.get(i) : undefined;
+      const byFiles = list ? { rerunFiles: list } : {};
+      this.replaceCheck(e, i, { id: prev.id, name: prev.name, status: 'running', firstTry, ...byFiles });
+      const r = c.rerunFiles && list ? await this.runFiles(plan.cwd, c, c.rerunFiles.command, list, ctrl.signal) : await this.runOne(plan.cwd, c.command, c.timeoutSec, ctrl.signal);
       await this.writeOutput(agentId, c.id, r);
       const status = r.status === 'passed' ? 'flaky' : r.status;
-      this.replaceCheck(e, i, { id: prev.id, name: prev.name, status, durationMs: r.durationMs, ...(r.exitCode !== undefined ? { exitCode: r.exitCode } : {}), firstTry });
+      this.replaceCheck(e, i, { id: prev.id, name: prev.name, status, durationMs: r.durationMs, ...(r.exitCode !== undefined ? { exitCode: r.exitCode } : {}), firstTry, ...byFiles });
     }
     if (ctrl.signal.aborted) return undefined;
     const after = await this.fingerprintSafe(agentId, plan.cwd);
@@ -385,7 +415,7 @@ export class ChecksService {
       for (const [i, t] of firstTries) {
         const c = e.run.checks[i]!;
         if (c.status !== 'flaky') continue;
-        this.replaceCheck(e, i, { id: c.id, name: c.name, status: t.status, ...(t.exitCode !== undefined ? { exitCode: t.exitCode } : {}), ...(t.durationMs !== undefined ? { durationMs: t.durationMs } : {}), firstTry: t });
+        this.replaceCheck(e, i, { id: c.id, name: c.name, status: t.status, ...(t.exitCode !== undefined ? { exitCode: t.exitCode } : {}), ...(t.durationMs !== undefined ? { durationMs: t.durationMs } : {}), firstTry: t, ...(c.rerunFiles ? { rerunFiles: c.rerunFiles } : {}) });
       }
     }
     return after;
@@ -405,7 +435,45 @@ export class ChecksService {
     if (r.truncated) await writeFile(this.truncatedMarker(agentId, checkId), '', 'utf8').catch(() => undefined);
   }
 
-  private async runOne(cwd: string, c: ProjectCheck, outer: AbortSignal): Promise<{ status: ChecksRunCheck['status']; exitCode?: number; durationMs: number; output: string; truncated: boolean }> {
+  /**
+   * Remove a check's report before its first try. False when it could not be removed (then it is not
+   * read). The schema allows plain relative paths only; checked again here.
+   */
+  private async removeReport(cwd: string, report: string): Promise<boolean> {
+    const path = resolve(cwd, report);
+    const rel = relative(resolve(cwd), path);
+    if (!rel || rel.startsWith('..') || isAbsolute(rel)) return false;
+    try {
+      await rm(path, { force: true });
+      return !existsSync(path);
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * The rerun of a check by its failing test files: `template` once per file, one at a time, within the
+   * check's timeout for all of them together; it stops at the first file that fails again. One output
+   * for all, each part headed with its file.
+   */
+  private async runFiles(cwd: string, c: ProjectCheck, template: string, list: readonly string[], outer: AbortSignal): Promise<RunResult> {
+    const tail = new Tail(CHECK_OUTPUT_MAX_BYTES + 16 * 1024);
+    const start = Date.now();
+    const deadline = start + c.timeoutSec * 1000;
+    let last: RunResult = { status: 'passed', durationMs: 0, output: '', truncated: false };
+    for (const [n, file] of list.entries()) {
+      tail.push(`${n ? '\n' : ''}[oIDE] Running failing file ${n + 1} of ${list.length} again on its own: ${file}\n`);
+      last = await this.runOne(cwd, rerunCommand(template, file), c.timeoutSec, outer, { tail, timeoutMs: Math.max(1, deadline - Date.now()) });
+      if (last.status !== 'passed') {
+        if (last.status === 'failed' && n < list.length - 1) tail.push(`\n[oIDE] ${file} failed again: the files after it did not run.\n`);
+        break;
+      }
+    }
+    const out = tail.result();
+    return { ...last, durationMs: Date.now() - start, output: out.text, truncated: out.truncated };
+  }
+
+  private async runOne(cwd: string, command: string, timeoutSec: number, outer: AbortSignal, opts: { tail?: Tail; timeoutMs?: number } = {}): Promise<RunResult> {
     const local = new AbortController();
     let timedOut = false;
     const onAbort = () => local.abort();
@@ -413,20 +481,20 @@ export class ChecksService {
     const timer = setTimeout(() => {
       timedOut = true;
       local.abort();
-    }, c.timeoutSec * 1000);
-    const tail = new Tail(CHECK_OUTPUT_MAX_BYTES + 16 * 1024);
+    }, opts.timeoutMs ?? timeoutSec * 1000);
+    const tail = opts.tail ?? new Tail(CHECK_OUTPUT_MAX_BYTES + 16 * 1024);
     const start = Date.now();
     let status: ChecksRunCheck['status'];
     let exitCode: number | undefined;
     try {
-      const r = await this.runCommand(cwd, c.command, { signal: local.signal, env: CHECK_RUN_ENV, onOutput: (chunk) => tail.push(chunk) });
+      const r = await this.runCommand(cwd, command, { signal: local.signal, env: CHECK_RUN_ENV, onOutput: (chunk) => tail.push(chunk) });
       if (timedOut) status = 'timed-out';
       else if (outer.aborted) status = 'cancelled';
       else {
         exitCode = r.exitCode ?? undefined;
         status = r.exitCode === 0 ? 'passed' : 'failed';
       }
-      if (timedOut) tail.push(`\n[oIDE] Stopped after ${c.timeoutSec} s (the check's timeout).\n`);
+      if (timedOut) tail.push(`\n[oIDE] Stopped after ${timeoutSec} s (the check's timeout).\n`);
     } catch (err) {
       status = 'failed';
       tail.push(`\n[oIDE] The command could not start: ${err instanceof Error ? err.message : String(err)}\n`);
@@ -456,8 +524,9 @@ export class ChecksService {
     this.publish(e);
     const outcome = cancelled ? 'cancelled' : checks.some((c) => c.status === 'failed') ? 'failed' : checks.some((c) => c.status === 'timed-out') ? 'timed_out' : checks.some((c) => c.status === 'cancelled') ? 'cancelled' : 'passed';
     const flaky = cancelled ? 0 : checks.filter((c) => c.status === 'flaky').length;
+    const fileReruns = checks.filter((c) => c.rerunFiles).length;
     try {
-      this.o.track?.({ trigger: e.run.trigger, outcome, checks: countBucket(checks.length), flaky: countBucket(flaky) });
+      this.o.track?.({ trigger: e.run.trigger, outcome, checks: countBucket(checks.length), flaky: countBucket(flaky), file_reruns: countBucket(fileReruns) });
     } catch {}
     if (flaky) {
       try {

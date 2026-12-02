@@ -229,10 +229,36 @@ export type LocalMergeProject = z.infer<typeof LocalMergeProject>;
 
 /**
  * Which agent CLI reviews a builder's work (Settings › Agents › Verify work before review › Reviewer).
- * `other`: the other vendor's CLI (cross-vendor review); `same`: the builder's own; or always one CLI.
+ * `other`: another vendor's CLI (cross-vendor review), the first in `reviewerOrder` that can run; `same`: the
+ * builder's own; or always one CLI.
  */
-export const ReviewerCli = z.enum(['other', 'same', 'claude', 'antigravity']);
+export const ReviewerCli = z.enum(['other', 'same', 'claude', 'antigravity', 'codex']);
 export type ReviewerCli = z.infer<typeof ReviewerCli>;
+
+/**
+ * The order `other` tries the other vendors' CLIs in (the builder's own CLI is skipped). The default keeps the
+ * two-vendor behaviour: Antigravity reviews a Claude Code builder, Claude Code an Antigravity or a Codex one.
+ */
+export const DEFAULT_REVIEWER_ORDER: readonly AgentProvider[] = ['claude', 'antigravity', 'codex'];
+
+/** A saved preference order made whole: each CLI once, in the saved order, the ones it leaves out after it. */
+export function reviewerOrder(saved?: readonly AgentProvider[]): AgentProvider[] {
+  const out: AgentProvider[] = [];
+  for (const p of [...(saved ?? []), ...DEFAULT_REVIEWER_ORDER]) if (!out.includes(p)) out.push(p);
+  return out;
+}
+
+/**
+ * The CLIs that may review a builder on `builder`, best first, as Settings › Reviewer asks: `other` is every
+ * other vendor's CLI in the preference order, `same` the builder's own, a named CLI only that one. When none of
+ * them can run, the builder's own CLI reviews and the verdict says why.
+ */
+export function reviewerCandidates(setting: ReviewerCli | undefined, builder: AgentProvider, saved?: readonly AgentProvider[]): AgentProvider[] {
+  const s = setting ?? 'other';
+  if (s === 'same') return [builder];
+  if (s !== 'other') return [s];
+  return reviewerOrder(saved).filter((p) => p !== builder);
+}
 
 export const Settings = z.object({
   claude: z.object({
@@ -335,10 +361,13 @@ export const Settings = z.object({
      * the plan; off by default). `maxRounds`: send-backs in a row before the gate hands the work over
      * (ADR 0036). Local settings only: nothing in a repository can switch the gate off. `reviewerCli`:
      * which agent CLI reviews (cross-vendor review): `other` (the default) has Antigravity review a Claude
-     * Code builder and Claude Code an Antigravity one; `same` the builder's own CLI; `claude` /
+     * Code builder and Claude Code an Antigravity or Codex one; `same` the builder's own CLI; `claude` /
      * `antigravity` always that CLI. When the chosen CLI is not found, signed out or out of quota, the
-     * builder's own CLI reviews and the verdict says why. `reviewerAgyModel`: the model an Antigravity
-     * reviewer uses (an `agy models` slug); unset or empty = Settings › Antigravity › Model.
+     * builder's own CLI reviews and the verdict says why. `codex` always Codex. `reviewerOrder`: the order
+     * `other` tries the other vendors' CLIs in, the first that is found, not signed out and not out of quota
+     * reviewing (unset = DEFAULT_REVIEWER_ORDER). `reviewerAgyModel`: the model an Antigravity reviewer uses
+     * (an `agy models` slug); unset or empty = Settings › Antigravity › Model. A Codex reviewer uses
+     * Settings › Codex › Model.
      * `rerunFailedChecks`: in a gate run, the checks that failed or timed out run once more on the same
      * worktree before anything goes back to the builder; one that passes then is `flaky` and counts as passed.
      */
@@ -349,6 +378,7 @@ export const Settings = z.object({
         maxRounds: z.number().int().min(1).max(5).default(3),
         reviewerModel: z.string().max(200).optional(),
         reviewerCli: ReviewerCli.default('other'),
+        reviewerOrder: z.array(AgentProvider).max(AgentProvider.options.length).optional(),
         reviewerAgyModel: z.string().max(200).optional(),
         rerunFailedChecks: z.boolean().default(true),
       })
@@ -565,7 +595,42 @@ export const ProjectExtensions = z.object({
 export type ProjectExtensions = z.infer<typeof ProjectExtensions>;
 
 /** Limits of `.oide/checks.json` (measured checks, ADR 0033). */
-export const PROJECT_CHECK_LIMITS = { maxChecks: 20, maxCommand: 2000, maxName: 100, defaultTimeoutSec: 900, maxTimeoutSec: 3600 } as const;
+export const PROJECT_CHECK_LIMITS = {
+  maxChecks: 20,
+  maxCommand: 2000,
+  maxName: 100,
+  defaultTimeoutSec: 900,
+  maxTimeoutSec: 3600,
+  /** `rerunFiles.report`: the longest path. */
+  maxReport: 300,
+  /** A gate rerun runs at most this many failing files one by one; more, and the whole check reruns. */
+  maxRerunFiles: 10,
+  /** The longest failing-file path oIDE puts into `rerunFiles.command`. */
+  maxRerunFile: 300,
+} as const;
+
+/** The placeholder a `rerunFiles.command` carries: oIDE puts one failing file's path there. */
+export const RERUN_FILES_PLACEHOLDER = '{files}';
+
+/** A relative path inside the worktree: plain segments of letters, digits, `.`, `_` and `-`; no `.` or `..` segment. */
+const plainRelativePath = (p: string): boolean => /^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*$/.test(p) && !p.split('/').some((seg) => seg === '.' || seg === '..');
+
+/**
+ * How the verification gate reruns a failed check by its failing test files only (wiki verification.md).
+ * `report` is a file the check's own command writes (Vitest JSON or JUnit XML), relative to the worktree
+ * and git-ignored; oIDE reads the failing files from it and runs `command` once per file, one at a time,
+ * with `{files}` replaced by that file. Without a usable report, the whole check runs again.
+ */
+export const ProjectCheckRerunFiles = z.object({
+  command: z
+    .string()
+    .min(1)
+    .max(PROJECT_CHECK_LIMITS.maxCommand)
+    .refine((c) => c.trim().length > 0 && !/[\r\n\0]/.test(c), 'one line, not empty')
+    .refine((c) => c.includes(RERUN_FILES_PLACEHOLDER), `must contain ${RERUN_FILES_PLACEHOLDER}`),
+  report: z.string().min(1).max(PROJECT_CHECK_LIMITS.maxReport).refine(plainRelativePath, 'a relative path inside the worktree (letters, digits, . _ - and /)'),
+});
+export type ProjectCheckRerunFiles = z.infer<typeof ProjectCheckRerunFiles>;
 
 /** One check command a project declares: run by oIDE in an agent's worktree (wiki verification.md). */
 export const ProjectCheck = z.object({
@@ -575,8 +640,10 @@ export const ProjectCheck = z.object({
   /** A shell line, run like `.oide/setup` (`cmd.exe /d /s /c` on Windows, `/bin/sh -c` elsewhere). */
   command: z.string().min(1).max(PROJECT_CHECK_LIMITS.maxCommand).refine((c) => c.trim().length > 0 && !/[\r\n\0]/.test(c), 'one line, not empty'),
   timeoutSec: z.number().int().min(1).max(PROJECT_CHECK_LIMITS.maxTimeoutSec).default(PROJECT_CHECK_LIMITS.defaultTimeoutSec),
+  /** Optional: a gate rerun runs only the failing test files, one at a time, instead of the whole check. */
+  rerunFiles: ProjectCheckRerunFiles.optional(),
 });
-export type ProjectCheck = z.infer<typeof ProjectCheck>;
+export type ProjectCheck =z.infer<typeof ProjectCheck>;
 
 /**
  * `<repo>/.oide/checks.json`. Its own file, not a field of `config.json`: an older build strips

@@ -69,7 +69,10 @@ Checked on this machine with the user's own, signed-in `codex-cli 0.172.0` (2026
 - **Not verified:** a used-up plan (`usageLimitExceeded`, `rateLimitReachedType`): handled from the schema, never
   seen; the signed-out shapes of `codex login status` and of a turn; `turn/plan/updated` todos (Codex wrote its plan
   as text in the recordings); macOS and Linux install folders.
-- **Not available for Codex agents:** reviewing other agents' work (Claude Code reviews Codex work), focus presets
+- **Reviewing other agents' work** came on 2026-12-02 (ADR 0034, amendment "Codex in the gate"): a Codex reviewer runs
+  in the read-only sandbox with oIDE declining file changes, only oIDE's two reviewer tools allowed, and Codex's apps,
+  plugins, hooks, web search and the user's own MCP servers switched off.
+- **Not available for Codex agents:** focus presets
   and routed or subagent-model strategies, effort control (only through `-c model_reasoning_effort=…` in Extra
   flags), custom models, Claude Code accounts, Codex's cloud tasks.
 - **Rate limits:** a turn that fails with Codex's usage-limit kinds rate-limits the agent; oIDE never retries.

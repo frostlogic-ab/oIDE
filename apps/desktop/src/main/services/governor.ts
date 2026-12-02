@@ -7,6 +7,7 @@ import {
   type AgentProvider,
   type AgentSpec,
   type AgentSummary,
+  type CliInfo,
   type GovernorHold,
   type Settings,
 } from '@oide/protocol';
@@ -18,7 +19,8 @@ import {
  * - `rate_limited`: the CLI reported a reset for the account (held until two minutes after it, even
  *   once it passed), or an agent on the account still waits for one;
  * - `signed_out`: the account's CLI said it is not signed in (every start would fail);
- * - `usage_ceiling`: the tightest plan window is at or above Settings › Agents › Autopilot's ceiling;
+ * - `usage_ceiling`: the tightest plan window is at or above Settings › Agents › Autopilot's ceiling (Claude Code
+ *   accounts, and Codex, which reports its usage windows; Antigravity reports none, so only the other lines apply);
  * - `no_slot`: the account has no free running slot (Max running), or an agent on it is queued.
  *
  * Autopilot adds its own pace, daily cap and review limit on top; Schedules add their 30 minute window.
@@ -34,6 +36,18 @@ export interface GovernorDeps {
   accounts(): AccountUsage[];
   /** The last rate-limit reset seen for an account key, even when it has passed. */
   rateLimitedUntil(account: string): number | undefined;
+  /** What oIDE learned about another vendor's CLI (Codex: its sign-in and plan usage windows, ADR 0040). */
+  providerCli?(provider: AgentProvider): CliInfo | undefined;
+}
+
+/**
+ * The tightest of Codex's usage windows that has not reset yet, as a share (0-1), or undefined when it reported none.
+ * Codex reports percent used per window (`account/rateLimits/updated`), not a utilization.
+ */
+export function codexUtilization(info: Pick<CliInfo, 'usage'> | undefined, now: number): number | undefined {
+  const live = (info?.usage ?? []).filter((u) => u.resetsAt === undefined || u.resetsAt > now);
+  if (!live.length) return undefined;
+  return Math.max(...live.map((u) => u.usedPercent)) / 100;
 }
 
 export interface GovernorVerdict {
@@ -67,7 +81,14 @@ export class AccountGovernor {
     const seen = this.seenLimit.get(account);
     if (seen !== undefined && now < seen + AUTOPILOT_RATE_LIMIT_MARGIN_MS) return { hold: 'rate_limited', retryAt: seen + AUTOPILOT_RATE_LIMIT_MARGIN_MS };
     if (live.some((a) => a.status === 'rate-limited' && onAccount(a))) return { hold: 'rate_limited' };
-    // Claude Code accounts report plan windows; Antigravity and Codex report none here.
+    // Codex reports its sign-in and plan usage windows; Antigravity reports neither, so only the other lines apply.
+    if (provider === 'codex') {
+      const info = this.d.providerCli?.('codex');
+      if (info?.signedIn === 'no') return { hold: 'signed_out' };
+      const used = codexUtilization(info, now);
+      if (used !== undefined && used >= s.agents.autopilot.usageCeiling) return { hold: 'usage_ceiling', usage: Math.round(Math.min(1, Math.max(0, used)) * 100) / 100 };
+    }
+    // Claude Code accounts report plan windows.
     if (provider === 'claude') {
       const usage = this.d.accounts().find((u) => u.accountId === account);
       if (usage?.signedIn === 'no') return { hold: 'signed_out' };

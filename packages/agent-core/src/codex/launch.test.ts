@@ -5,7 +5,10 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { AgentSpec, Settings, type AgentSpecInput, type CliInfo } from '@oide/protocol';
 import { detectCodex, parseCodexLoginStatus, parseCodexModels } from '../cli.js';
-import { buildCodexLaunch, codexMcpConfig, codexServerNameOk, filterCodexFlags } from './launch.js';
+import { buildCodexLaunch, CODEX_REVIEWER_ALLOW, CODEX_REVIEWER_DISABLED_FEATURES, codexMcpConfig, codexServerNameOk, filterCodexFlags } from './launch.js';
+// The recorder's reviewer launch must be oIDE's: its contract and flags are checked against the code below.
+// @ts-expect-error: a plain .mjs script without types
+import { REVIEW_CONTRACT, REVIEW_DISABLE } from '../../../../tools/codex-fixtures/record.mjs';
 import { codexIgnoredRules, codexRuleMatches } from './rules.js';
 import { readFileSync } from 'node:fs';
 
@@ -40,11 +43,10 @@ describe('buildCodexLaunch', () => {
     expect(plan.env.SECRET).toBeUndefined();
   });
 
-  it('refuses the project folder, custom models, accounts, strategies, reviewers and Bypass unless allowed', () => {
+  it('refuses the project folder, custom models, accounts, strategies and Bypass unless allowed', () => {
     expect(() => buildCodexLaunch(spec({ workIn: 'project-folder' }), ctx())).toThrow(/worktree/);
     expect(() => buildCodexLaunch(spec({ customModel: { id: 'm' } }), ctx())).toThrow(/custom model/);
     expect(() => buildCodexLaunch({ ...spec(), accountId: 'acc-2' } as AgentSpec, ctx())).toThrow(/Codex sign-in/);
-    expect(() => buildCodexLaunch(spec({ reviewOf: 'agt-0' }), ctx())).toThrow(/cannot review/);
     expect(() => buildCodexLaunch(spec({ mode: 'bypassPermissions' }), ctx())).toThrow(/Allow Bypass/);
     const bypass = buildCodexLaunch(spec({ mode: 'bypassPermissions' }), ctx({ settings: settings({ allowBypass: true }) }));
     expect(bypass.codex.mode).toEqual({ approvalPolicy: 'never', sandbox: 'danger-full-access' });
@@ -111,6 +113,64 @@ describe('codexRuleMatches (Claude Code rule syntax)', () => {
     // A path rule is not matched (Codex's file changes are matched by tool only), and is listed as ignored.
     expect(codexRuleMatches(['Edit(src/**)'], 'Edit', { file_path: 'src/a.ts' })).toBe(false);
     expect(codexIgnoredRules(['Edit(src/**)', 'Bash(rm:*)', 'Grep', 'mcp__x'])).toEqual(['Edit(src/**)', 'Grep']);
+  });
+});
+
+describe('buildCodexLaunch for a reviewer (cross-vendor review, ADR 0034)', () => {
+  const reviewer = (over: Partial<AgentSpecInput> = {}) => spec({ reviewOf: 'agt-builder1', title: 'Review: Add a sum helper', techniques: ['t1'], ...over });
+  const techniques = [{ id: 't1', name: 'T', placement: 'system-prompt' as const, text: 'TECHNIQUE TEXT', enabledByDefault: true, builtIn: false }];
+
+  it('sends the reviewer contract with Codex’s read tools, and no technique', () => {
+    const c = ctx({ agentId: 'agt-reviewer1', branch: 'oide/review-add-a-sum-helper', techniques });
+    const plan = buildCodexLaunch(reviewer(), c);
+    expect(plan.codex.developerInstructions).toBe(REVIEW_CONTRACT.split('<CWD>').join(c.cwd as string));
+    expect(plan.codex.developerInstructions).not.toContain('TECHNIQUE TEXT');
+    expect(plan.codex.developerInstructions).not.toMatch(/ToolSearch/);
+  });
+
+  it('runs in the read-only sandbox, declines file changes and allows only oIDE’s two reviewer tools', () => {
+    const plan = buildCodexLaunch(reviewer(), {
+      ...ctx({ projectRules: { allow: ['Bash(npm test)'], ask: ['mcp__x__y'], deny: ['Bash(rm:*)'] } }),
+      extensionTools: [{ server: 'ext', tool: 'read', risk: 'read', enabled: true }],
+    });
+    expect(plan.mode).toBe('plan');
+    expect(plan.codex.mode).toEqual({ approvalPolicy: 'untrusted', sandbox: 'read-only' });
+    expect(plan.codex).toMatchObject({ planMode: true, acceptEdits: false, bypass: false, reviewer: true, config: { web_search: 'disabled', project_doc_max_bytes: 0 } });
+    expect(plan.codex.autoAllow).toEqual([...CODEX_REVIEWER_ALLOW]);
+    expect(plan.codex.autoAllow).toEqual(['mcp__oide__review_diff', 'mcp__oide__submit_verdict']);
+    expect(plan.askRules).toEqual([]);
+    // The user's and the project's deny rules still apply.
+    expect(plan.codex.denyRules).toContain('Bash(rm:*)');
+  });
+
+  it('switches off Codex’s apps, plugins, hooks, subagents, browser, computer use and image generation', () => {
+    const plan = buildCodexLaunch(reviewer(), ctx({ settings: settings({ extraFlags: '--enable apps --enable=hooks --enable=replay-fixture:review -c model_reasoning_effort=high' }) }));
+    expect(REVIEW_DISABLE).toEqual([...CODEX_REVIEWER_DISABLED_FEATURES]);
+    const disables = plan.args.flatMap((a, i) => (a === '--disable' ? [plan.args[i + 1]] : []));
+    expect(disables).toEqual([...CODEX_REVIEWER_DISABLED_FEATURES]);
+    // The user's --enable of a switched-off feature is dropped; other flags pass.
+    expect(plan.args.join(' ')).not.toMatch(/--enable apps/);
+    expect(plan.args).not.toContain('--enable=hooks');
+    expect(plan.args).toContain('--enable=replay-fixture:review');
+    expect(plan.args).toEqual(expect.arrayContaining(['-c', 'model_reasoning_effort=high']));
+    expect(plan.warnings.join(' ')).toMatch(/--enable apps: a reviewer runs without it/);
+  });
+
+  it('refuses any mode but Manual or Plan, and a branch that ships .codex/ in any project', () => {
+    expect(() => buildCodexLaunch(reviewer({ mode: 'acceptEdits' }), ctx())).toThrow(/manual permission mode/);
+    expect(() => buildCodexLaunch(reviewer({ mode: 'bypassPermissions' }), ctx({ settings: settings({ allowBypass: true }) }))).toThrow(/manual permission mode/);
+    expect(buildCodexLaunch(reviewer({ mode: 'plan' }), ctx()).codex.planMode).toBe(true);
+    const c = ctx();
+    mkdirSync(join(c.cwd as string, '.codex'));
+    expect(() => buildCodexLaunch(reviewer(), c)).toThrow(/branch under review contains \.codex\/.*cannot review it/);
+    expect(() => buildCodexLaunch(reviewer(), { ...c, trusted: true })).toThrow(/cannot review it/);
+  });
+
+  it('an ordinary agent gets none of it', () => {
+    const plan = buildCodexLaunch(spec(), ctx());
+    expect(plan.codex.reviewer).toBeUndefined();
+    expect(plan.codex.config).toBeUndefined();
+    expect(plan.args).not.toContain('--disable');
   });
 });
 

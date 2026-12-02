@@ -104,6 +104,48 @@ describe('Review › Checks oIDE ran', () => {
     expect(screen.getByLabelText('Output of Tests, rerun (passed)').textContent).toBe('all 120 passed');
   });
 
+  it('shows which failing files the gate ran again on their own', async () => {
+    const { invoke, real } = await setupMockApp();
+    invoke.mockImplementation(
+      async (command, input) =>
+        (command === 'checks.output' ? { text: '[oIDE] Running failing file 1 of 3 again on its own: a.test.ts', truncated: false, first: { text: '3 failed', truncated: false } } : real(command, input)) as never,
+    );
+    const files = ['packages/a/src/a.test.ts', 'packages/b/test/b.test.ts', 'apps/desktop/src/c.test.tsx'];
+    const view = panel(
+      agentWith({
+        checksRun: {
+          state: 'done',
+          trigger: 'submit',
+          startedAt: 1,
+          finishedAt: 2,
+          checks: [{ id: 'tests', name: 'Tests', status: 'flaky', exitCode: 0, durationMs: 9_000, firstTry: { status: 'failed', exitCode: 1, durationMs: 360_000 }, rerunFiles: files }],
+        },
+      }),
+    );
+    const list = await screen.findByRole('list', { name: 'Checks oIDE ran' });
+    expect(list.textContent).toContain('Failed, then its 3 failing files passed on their own · 9.0 s');
+    const rerun = screen.getByRole('list', { name: 'Files Tests ran again' });
+    expect(within(rerun).getAllByRole('listitem').map((li) => li.textContent)).toEqual(files);
+    fireEvent.click(screen.getByRole('button', { name: 'View output of Tests' }));
+    expect((await screen.findByLabelText('Output of Tests, rerun of the failing files (passed)')).textContent).toContain('1 of 3');
+    view.unmount();
+
+    // Failed again: still names the files; a whole-check rerun names none.
+    panel(
+      agentWith({
+        checksRun: {
+          state: 'done',
+          trigger: 'submit',
+          startedAt: 1,
+          finishedAt: 2,
+          checks: [{ id: 'tests', name: 'Tests', status: 'failed', exitCode: 1, durationMs: 4_000, firstTry: { status: 'failed', exitCode: 1 }, rerunFiles: files.slice(0, 1) }],
+        },
+      }),
+    );
+    expect((await screen.findByRole('list', { name: 'Checks oIDE ran' })).textContent).toContain('failed again when its 1 failing file ran on its own');
+    expect(screen.getByRole('list', { name: 'Files Tests ran again' })).toBeTruthy();
+  });
+
   it('notes when the worktree changed since the checks ran', async () => {
     const { invoke, real } = await setupMockApp();
     invoke.mockImplementation(async (command, input) => (command === 'checks.changed' ? { changed: true } : real(command, input)) as never);

@@ -142,3 +142,8 @@ export const CodexElicitation = z
   })
   .passthrough();
 export type CodexElicitation = z.infer<typeof CodexElicitation>;
+
+/** `mcpServerStatus/list`: the MCP servers Codex loads, a page at a time (checked on 0.172.0; only the names are used). */
+export const CodexMcpServerList = z
+  .object({ data: z.array(z.object({ name: z.string() }).passthrough()), nextCursor: z.string().nullable().optional() })
+  .passthrough();

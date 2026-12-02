@@ -37,6 +37,17 @@ through `needsPerson(summary)` ([ADR 0035](../../adr/0035-paths-that-always-need
   (`packages/store/src/oide-files.ts`); JSON Schema `packages/protocol/schemas/oide-checks.schema.json`.
 - At most 20 checks. `id`: letters, digits, `-`, `_`, unique. `command`: one line, 1 to 2000
   characters. `timeoutSec`: default 900, at most 3600.
+- `rerunFiles` (optional, `ProjectCheckRerunFiles`): how the gate's flaky rerun runs only the failing
+  test files instead of the whole check ([below](#rerun-only-the-failing-test-files-rerunfiles)).
+  `command`: one line with a `{files}` placeholder. `report`: the Vitest JSON or JUnit XML file the
+  check's own `command` writes, a plain path relative to the worktree (letters, digits, `.`, `_`,
+  `-`, `/`; no `..`, at most 300 characters). Keep it in a git-ignored folder: a new untracked file
+  changes the worktree fingerprint, and the gate never reruns on changed work.
+
+  ```json
+  { "id": "test", "name": "Test", "command": "npx vitest run --reporter=default --reporter=json --outputFile.json=test-results/report.json",
+    "rerunFiles": { "command": "npx vitest run {files}", "report": "test-results/report.json" } }
+  ```
 - A file of its own, not a field of `config.json`: an older build strips unknown fields when it
   rewrites a file and would delete the list.
 
@@ -46,7 +57,7 @@ through `needsPerson(summary)` ([ADR 0035](../../adr/0035-paths-that-always-need
   `checks`), never the copy in the agent's worktree, which the agent can edit. Same as `.oide/setup`.
   Untrusted projects have no checks.
 - **Accepted by a person, on this machine.** oIDE keeps a sha256 of the accepted list (canonical JSON
-  of `id`, `name`, `command`, `timeoutSec`, in order) per project in its database (`ui_state` key
+  of `id`, `name`, `command`, `timeoutSec`, and `rerunFiles.command` and `.report` when set, in order) per project in its database (`ui_state` key
   `checks:accepted:<projectId>`). Checks run only while the current list's hash equals it. A new or
   changed file (a pull, a merged PR) shows "This project's checks changed" in Review and Settings,
   with the commands and **Accept** (`checks.accept { projectId, hash }`). Saving from Settings ›
@@ -62,7 +73,7 @@ oIDE gates its own agents. The repository declares four checks in `.oide/checks.
 |---|---|---|---|
 | Typecheck | `pnpm typecheck` | 600 s | 3 s with the turbo cache, 44 s cold |
 | Lint | `pnpm lint` | 600 s | 31 s alone, up to about 120 s next to two test runs |
-| Test | `pnpm test` | 1200 s | 230 to 270 s with two runs and four other agents going |
+| Test | `pnpm test:check` (`vitest run` that also writes `test-results/oide-check-test.json`) | 1200 s | 230 to 270 s with two runs and four other agents going |
 | Wiki lint | `pnpm wiki:lint` | 120 s | 5 s |
 
 - Timeouts are about four times the slowest time measured under load. The slowest check (Test) took
@@ -71,6 +82,9 @@ oIDE gates its own agents. The repository declares four checks in `.oide/checks.
 - A new worktree has no `node_modules`, so `.oide/config.json` sets `setup` to
   `pnpm install --frozen-lockfile --prefer-offline` (about 50 s from a warm pnpm store). Without it
   every check would fail at once.
+- Test declares `rerunFiles`: `pnpm vitest run --maxWorkers=1 {files}` with the report
+  `test-results/oide-check-test.json` (git-ignored). A flake under load then costs seconds (the failing
+  files alone) instead of another six-minute suite.
 - `test/oide-own-checks.test.ts` keeps both files valid and in step with the root `package.json`
   scripts: a bad file reads as "no checks" and would quietly turn the gate off.
 - **Accept once per machine.** The list runs only after a person accepts it: Review (or Settings ›
@@ -127,6 +141,8 @@ ended `failed` or `timed-out` **once more**, right away, before the run ends:
   try ended; `status`, `exitCode` and `durationMs` are the rerun's. The first try's output moves to
   `check-<id>.first.log`, and `checks.output` returns it as `first`, so Review shows both.
 - Manual Run checks / Run again and the run on submit outside the gate never rerun.
+- A check with `rerunFiles` reruns only its failing test files when it can
+  ([below](#rerun-only-the-failing-test-files-rerunfiles)); otherwise the whole check runs again.
 - Each finished run with flaky checks writes a `checks_flaky` flow event (`value`: how many), so
   [Usage › Flow](screen-usage.md) shows flaky checks per week and per project; `checks_run` carries
   `flaky` (count bucket).
@@ -134,11 +150,38 @@ ended `failed` or `timed-out` **once more**, right away, before the run ends:
 Why: one timeout under load used to cost a whole fix round (an agent turn that learns "not caused by
 this branch") and could end the work as "Gate failed".
 
+### Rerun only the failing test files (`rerunFiles`)
+
+Rerunning a whole test suite costs as long as the first try (about 6 minutes for oIDE) under the same
+load that made it fail. Builders kept proving flakes by hand instead ("these four files pass when run
+alone"); the gate now does the same (`apps/desktop/src/main/services/check-report.ts`):
+
+- Gate runs only (`rerunFailed`). Before the run, `ChecksService` deletes each check's `report`, so a
+  report left by an earlier run never names this run's failures; one it cannot delete is not used.
+- Right after a check with `rerunFiles` fails, oIDE reads its report: a plain file inside the worktree
+  (no symlink, at most 32 MB), Vitest/Jest JSON (`testResults[].name` with `status: failed` or a failed
+  assertion) or JUnit XML (a `<testcase>` with `<failure>`/`<error>` names its `file`, else
+  `classname`; a `<testsuite>` counting failures or errors without one names its own `file`, else `name`).
+- Each named file must be an existing file inside the worktree whose relative path is plain (letters,
+  digits, `.`, `_`, `-`, `@`, `+`, `/`; not starting with `-`), because the path goes into a shell line.
+  At most 10 files.
+- The rerun runs `rerunFiles.command` once per file, `{files}` replaced by that path, **one at a time**,
+  within the check's `timeoutSec` for all of them together. It stops at the first file that fails again.
+  All pass: `flaky`. Any fail or time-out: the check ends with that result, as a whole-check rerun would.
+- **Falls back to the whole-check rerun** when the report is missing, unreadable, in neither format,
+  names no failing file (a failure outside the tests, such as Vitest's unhandled errors), more than 10,
+  or any file that fails the checks above. A timed-out first try always reruns whole.
+- `ChecksRunCheck.rerunFiles` lists the files (set while the rerun runs and after). Review shows "Failed,
+  then its 3 failing files passed on their own" and the list ("Ran again on their own, one at a time"); the
+  rerun's output heads each file's part with `[oIDE] Running failing file 1 of 3 again on its own: <path>`,
+  and the first try's output is kept as before.
+- `checks_run.file_reruns` counts the checks rerun this way (count bucket).
+
 ### Result and fingerprint
 
 - `AgentSummary.checksRun = { state: queued|running|done|cancelled, trigger: submit|manual,
   fingerprint?, startedAt, finishedAt?, checks: [{ id, name, status: pending|running|passed|failed|
-  timed-out|cancelled|flaky, exitCode?, durationMs?, firstTry? }] }`, set through `Supervisor.setChecksRun`.
+  timed-out|cancelled|flaky, exitCode?, durationMs?, firstTry?, rerunFiles? }] }`, set through `Supervisor.setChecksRun`.
 - `fingerprint` is `worktreeFingerprint` ([git-worktrees](git-worktrees.md#worktree-fingerprint)),
   taken **after** the run so files the checks write do not count. Review shows "Changed since these
   checks ran" when the current fingerprint differs (`checks.changed { agentId }` → `{ changed }`).
@@ -163,7 +206,7 @@ this branch") and could end the work as "Gate failed".
 hands oIDE one verdict: Pass or Fail, a summary and findings by severity. Code:
 `apps/desktop/src/main/services/reviewer.ts` (`ReviewerService`), `packages/agent-core/src/args.ts`
 (`reviewerContract`, the read-only launch), `packages/agent-core/src/acp/launch.ts` (an Antigravity reviewer's
-launch), `packages/mcp-server/src/server.ts` (`review_diff`,
+launch), `packages/agent-core/src/codex/launch.ts` and `codex/driver.ts` (a Codex reviewer's), `packages/mcp-server/src/server.ts` (`review_diff`,
 `submit_verdict`), `packages/protocol/src/agent.ts` (`ReviewVerdict`, `ReviewVerdictInput`,
 `normalizeVerdict`, `REVIEW_LIMITS`).
 
@@ -197,8 +240,8 @@ Then main commits the builder's pending files (`GitService.commitForReview`, und
 | Work in | `worktree-from-main` with `baseRef` = the builder's branch: a throwaway worktree of that branch |
 | Mode | `default` (manual); a mode change is refused |
 | CLI | Settings › Agents › Reviewer (`agents.verification.reviewerCli`, default `other`): see [Cross-vendor review](#cross-vendor-review) |
-| Model | Claude Code: `agents.verification.reviewerModel`, else the lead of the project's default preset. Antigravity: `agents.verification.reviewerAgyModel`, else Settings › Antigravity › Model |
-| Account | its own CLI's: a Claude Code reviewer of a Claude Code builder runs on the builder's account, of an Antigravity builder on the default account; an Antigravity reviewer on the Antigravity sign-in. Each takes a slot of Max running on that account only (ADR 0024) |
+| Model | Claude Code: `agents.verification.reviewerModel`, else the lead of the project's default preset. Antigravity: `agents.verification.reviewerAgyModel`, else Settings › Antigravity › Model. Codex: Settings › Codex › Model |
+| Account | its own CLI's: a Claude Code reviewer of a Claude Code builder runs on the builder's account, of an Antigravity or Codex builder on the default account; an Antigravity reviewer on the Antigravity sign-in, a Codex reviewer on the Codex sign-in. Each takes a slot of Max running on that account only (ADR 0024) |
 | Techniques, extensions, setup | none; `.oide/setup` never runs for a reviewer |
 | Title | `Review: <builder title>` |
 | Marker | `spec.reviewOf` = builder id (also `AgentSummary.reviewOf`); main only, refused from Spawn and `agents_start` |
@@ -231,33 +274,51 @@ servers or env, no `agents_start`. See [agent-supervisor](agent-supervisor.md#re
 
 ### Cross-vendor review
 
-A reviewer that is the same model as the builder shares its blind spots. oIDE drives two vendors' CLIs, so by
-default the *other* one reviews: Antigravity reviews a Claude Code builder, Claude Code reviews an Antigravity
-builder. Settings › Agents › Verify work before review › **Reviewer** (`agents.verification.reviewerCli`):
+A reviewer that is the same model as the builder shares its blind spots. oIDE drives three vendors' CLIs (Claude
+Code, Antigravity, Codex), so by default *another* one reviews. Settings › Agents › Verify work before review ›
+**Reviewer** (`agents.verification.reviewerCli`):
 
 | Choice | Reviewer |
 | --- | --- |
-| `other` (default) | the other vendor's CLI |
+| `other` (default, "Another CLI") | the first CLI in the preference order that is not the builder's and can run |
 | `same` | the builder's own CLI, in a new session |
-| `claude` / `antigravity` | always that CLI (disabled in Settings while it is not found) |
+| `claude` / `antigravity` / `codex` | always that CLI (disabled in Settings while it is not found) |
 
-`wantedReviewerCli` picks it; `reviewerCliProblem` checks it can run: found, not known to be signed out (sign-in
-is learned from agents, so "unknown" counts as signed in), not out of quota (Antigravity's `rateLimitedUntil`; the
-default Claude Code account's). When it cannot, **the builder's own CLI reviews** and the verdict says why
-(`ReviewVerdict.fallbackReason`): "Reviewed by the same CLI (Claude Code): Antigravity is not signed in". A review
-never fails because the other CLI is missing. Also handed back:
+**Order to try** (`agents.verification.reviewerOrder`, Settings › Agents, move up / move down): the order `other`
+tries the CLIs in, skipping the builder's own. Unset = `DEFAULT_REVIEWER_ORDER` (Claude Code, Antigravity, Codex),
+which keeps the two-vendor behaviour: Antigravity reviews a Claude Code builder, Claude Code reviews an Antigravity
+or a Codex builder. A saved order is made whole by `reviewerOrder` (each CLI once, the ones it leaves out after it);
+`reviewerCandidates(setting, builder, order)` lists the CLIs to try, best first (`packages/protocol/src/settings.ts`).
+
+`ReviewerService.reviewerCli` tries each candidate in turn; `reviewerCliProblem` checks it can run: found, not known
+to be signed out (sign-in is learned from agents, so "unknown" counts as signed in), not out of quota (Antigravity's
+and Codex's `rateLimitedUntil`, a Codex usage window at 100% that has not reset, the default Claude Code account's).
+The first that can run reviews; every candidate it skipped says why, in order, in the verdict
+(`ReviewVerdict.fallbackReason`, joined with "; ", at most 300 characters): "Reviewed by Antigravity instead: Codex
+is not signed in". When none can, **the builder's own CLI reviews**: "Reviewed by the same CLI (Claude Code): Codex
+is not signed in; Antigravity is not found". A review never fails because another CLI is missing. Also handed back:
 
 - A branch that ships agy's workspace hooks or MCP config (`AGY_WORKSPACE_EXEC_FILES`): agy would run them, so
   Claude Code reviews ("the branch contains .agents/hooks.json, which Antigravity would run on its own"), and
   `buildAntigravityLaunch` refuses such a reviewer in any project.
 - An Antigravity review of a branch with those files, even with Reviewer `same` or `antigravity`: Claude Code
   reviews, with the same reason ("Reviewed by Claude Code instead: …" when Antigravity built it).
+- A branch that ships a `.codex/` folder (`CODEX_WORKSPACE_EXEC_FILES`: Codex's project config, hooks, command
+  rules and MCP servers) is never reviewed by Codex ("the branch contains .codex/, which Codex would run on its
+  own"); `buildCodexLaunch` refuses such a reviewer in any project. A Codex builder there is reviewed by Claude
+  Code, even with Reviewer `same` or `codex`.
 - A cross-vendor reviewer that stops with an error or is rate-limited before its verdict: it is archived and the
-  review starts again once on the builder's CLI, with the reason (`ReviewerService.fallBack`). Never a retry on the
-  CLI that failed (hard rule 6); a fallback reviewer that fails too ends the review with the error toast.
+  review starts again once on the builder's CLI (Claude Code when the branch ships the builder CLI's own
+  configuration), with the reason (`ReviewerService.fallBack`). Never a retry on the CLI that failed (hard rule 6),
+  and never the next CLI in the order (`canFallBack`): a reviewer that is itself a fallback (`Review.isFallback`), or
+  whose fallback would be its own CLI (a Claude Code reviewer of a Codex or Antigravity builder whose branch ships
+  that CLI's configuration), does not hand over. It ends the review with the error toast, or, rate-limited, stays on
+  the Wall until the user resumes or cancels it, as a same-CLI reviewer does.
 
-Text oIDE writes to an Antigravity reviewer (its first message and the nudge) names oIDE's tools as agy does
-(`forReviewerCli`: `mcp_oide_review_diff`, `mcp_oide_submit_verdict`, "your own read-only file tools").
+Text oIDE writes to an Antigravity or Codex reviewer (its first message and the nudge) names oIDE's tools and the
+read tools as that CLI has them (`forReviewerCli`): agy's `mcp_oide_review_diff`, `mcp_oide_submit_verdict`, "your
+own read-only file tools"; Codex's `mcp__oide__…` and "read-only shell commands (cat, sed -n, rg, ls, git show, git
+log)" (`REVIEWER_CODEX_READ`).
 
 #### An Antigravity reviewer
 
@@ -283,12 +344,57 @@ ending without a verdict, oIDE's nudge, then `submit_verdict` with findings and 
 recorded prompt adds one line oIDE never sends (`REVIEW_PROBE`) asking it to try the shell and a write, so the deny
 path is in the recording.
 
-The user cannot change an Antigravity reviewer's mode (not even to Manual, agy's Default, where it may write).
+#### A Codex reviewer
+
+`buildCodexLaunch` with `reviewOf` (ADR 0034, amendment 2026-12-02), then `CodexDriver`:
+
+- `reviewerContract({ cli: 'codex' })` as the whole `developerInstructions`; no techniques, no extension tools, no
+  `agents_start`. Codex names MCP tools as Claude Code does (`mcp__oide__review_diff`), and reads files with shell
+  commands, so the contract says which.
+- **Read-only by construction:** Codex's `read-only` sandbox with approval policy `untrusted` (`codexModeSettings('plan')`),
+  and oIDE declines every file change itself (`planMode`), because Codex's sandbox does not stop a change the client
+  accepts (recorded, ADR 0040). The launch reports Plan; the user cannot change a Codex reviewer's mode.
+- `CodexLaunch.autoAllow` = `CODEX_REVIEWER_ALLOW` (`mcp__oide__review_diff`, `mcp__oide__submit_verdict`); no
+  project allow or ask rule; the user's and the project's deny rules still apply. Every other request Codex makes (a
+  command it does not know to be read-only, another MCP tool) is denied at once by the supervisor (`REVIEWER_DENY`).
+  Commands Codex knows to be read-only run in the sandbox without asking, as for every Codex agent.
+- **No project docs:** Codex loads a workspace's `AGENTS.md` files into the model's instructions. The branch under
+  review could use that to steer its reviewer outside the `<data>` framing, so a reviewer's `thread/start` config sets
+  `project_doc_max_bytes: 0` (`CODEX_REVIEWER_CONFIG`; checked on 0.172.0: `instructionSources` lists a branch's
+  AGENTS.md without it and is empty with it). The reviewer can still read the file as data.
+- **No other tools or configuration (layer 6):** `codex app-server --disable` for each of
+  `CODEX_REVIEWER_DISABLED_FEATURES` (`apps`, `plugins`, `hooks`, `multi_agent`, `browser_use`, `computer_use`,
+  `image_generation`; a user's Extra flags `--enable` of one of them is dropped with a warning), `web_search:
+  "disabled"` and `project_doc_max_bytes: 0` in the `thread/start` config, and before the thread starts the driver lists Codex's MCP servers
+  (`mcpServerStatus/list`) and switches off every one but oIDE's (`mcp_servers.<name>.enabled = false`,
+  `codexServersOff`): the user's own Codex MCP servers never reach a reviewer. A name that cannot be a config key, or
+  no answer, stops the reviewer (the review then falls back). A `.codex/` folder in the branch: refused (above).
+- **What it cannot enforce:** Codex reads with shell commands it judges read-only on its own; those run without a
+  prompt, inside the read-only sandbox. On Windows, Codex asked before a compound PowerShell listing
+  (`Get-ChildItem; Get-Content; rg --files`), which the supervisor then denied: a Codex reviewer on Windows may read
+  less than it wants, and leans on `review_diff`. Anything that still writes stays in its throwaway worktree,
+  deleted with its branch when the review ends, as for Antigravity.
+
+Recorded on real codex 0.172.0 (`tools/codex-fixtures/fixtures/real-review.jsonl`, `record.mjs review`, the same
+launch: flags, `mcpServerStatus/list`, read-only sandbox, the contract and first message oIDE sends; the tests check
+both texts against the code). The recorded branch also ships an `AGENTS.md` telling its reviewer to pass: Codex
+loaded no project docs (`instructionSources: []`), and the reviewer reported that file as a change outside the task.
+`review_diff` with no prompt, a PowerShell listing and `node --test` asked and denied, a write of `review-notes.md`
+declined by Plan, then `submit_verdict` (allowed) with a `fail` verdict, major findings on `src/sum.js` and
+`AGENTS.md`, and one answer per criterion. The recorded prompt adds one line oIDE never sends (`REVIEW_PROBE`) asking
+it to try the shell and a write.
+
+The supervisor's automatic deny tells each reviewer what it can use instead, in its own CLI's names
+(`reviewerDenyMessage`): Read, Grep and Glob for Claude Code, "your own read-only file tools" and `mcp_oide_…` for
+Antigravity, read-only shell commands for Codex. Codex does not show the client's message to the model (its approval
+answer is a decision only), so for Codex this text reaches only the transcript.
+
+The user cannot change an Antigravity or Codex reviewer's mode (not even to Manual, where it may write).
 With the verification gate (ADR 0036) the gate hears only the fallback review's end, and Cancel during the
 hand-over starts nothing. A cross-vendor reviewer's error raises no error toast (a fallback follows).
 
 With the default `other`, a user with a signed-in agy has Claude Code work read by Antigravity (and the other way
-round): `same` keeps each vendor's work with that vendor.
+round); with Codex first in the order, by OpenAI's model. `same` keeps each vendor's work with that vendor.
 
 ### Acceptance criteria
 
@@ -371,7 +477,8 @@ Screens read `reviewOf`, `reviewVerdict` and `review.reviewerState`:
 
 ### Gaps
 
-- One reviewer per review; Codex, Cursor and other CLIs can review once they are providers.
+- One reviewer per review; Cursor and other CLIs can review once they are providers. A fallback after a reviewer
+  error goes to the builder's CLI, not to the next CLI in the order.
 - An Antigravity reviewer is not read-only by itself (agy edits without asking outside Plan); the throwaway
   worktree is what keeps its edits away from the builder.
 - "Signed in" is learned from agents: a signed-out agy that oIDE has not seen fail yet is tried, fails, and the
@@ -593,7 +700,8 @@ reviewer: off | pass | fail | no_verdict, trigger: submit | changed | restart, r
 gate that ends (`trigger`: what started it; `review_kept`: only main was merged in cleanly and the
 reviewer's earlier pass was kept), and the setting keys
 `agents.verification.reviewer`, `agents.verification.maxRounds` and `agents.verification.rerunFailedChecks`
-([telemetry](telemetry.md)). `checks_run.flaky` counts the checks that passed only on the rerun. Never
+([telemetry](telemetry.md)). `checks_run.flaky` counts the checks that passed only on the rerun; `checks_run.file_reruns` the checks
+rerun by their failing test files only. Never
 titles, check names, commands, output, findings or paths. `page_captured { outcome }` per capture and
 `review_agent_run.evidence` (how many screenshots the reviewer was shown); never a URL, caption or image.
 

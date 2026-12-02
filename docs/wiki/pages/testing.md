@@ -40,9 +40,17 @@ rewriting others. Related: [agent-supervisor](agent-supervisor.md), [cli-integra
 
 ### Load and flakes
 
-Measured checks ([verification](verification.md)) run `pnpm test` on every submit, up to two runs at
+Measured checks ([verification](verification.md)) run the suite (`pnpm test:check`: `vitest run` that also
+writes a JSON report to `test-results/oide-check-test.json`) on every submit, up to two runs at
 once, while other agents work. A test that passes only on an idle machine sends good work back
 through the gate, so the suite must pass under load.
+
+- **The gate reruns only the failing files.** When the Test check fails, the gate reads that report and
+  runs each failing file again on its own, one at a time (`pnpm vitest run --maxWorkers=1 <file>`); all
+  pass, and the check is `flaky` instead of a send-back. That is the check builders used to run by hand
+  ("these files pass when run alone"), in seconds instead of a second full run
+  ([verification](verification.md#rerun-only-the-failing-test-files-rerunfiles)). A failure outside the
+  test files (unhandled errors, a missing report) still reruns the whole suite.
 
 - **Worker limits** (`vitest.config.ts`): a third of the CPUs (at least 2), a quarter when
   `OIDE_CHECK_RUN=1` (`ChecksService` sets it on every check command). Vitest's default (one per CPU but
