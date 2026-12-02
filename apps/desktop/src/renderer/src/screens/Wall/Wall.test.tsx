@@ -153,7 +153,7 @@ describe('Wall tiles', () => {
     const a = useAgents.getState().byId['a-webhook']!;
     const run = a.checksRun!;
     render(<WallScreen />);
-    expect(within(tile('a-webhook')).getByText('oIDE checks: 2 of 2 passed')).toBeTruthy();
+    expect(within(tile('a-webhook')).getByText('oIDE checks: 2 of 2 passed · 1 flaky')).toBeTruthy();
     const failed = { ...run, checks: [run.checks[0]!, { ...run.checks[1]!, status: 'failed' as const, exitCode: 1 }] };
     act(() => useAgents.getState().applySummary({ ...a, checksRun: failed }));
     expect(within(tile('a-webhook')).getByText('oIDE checks: 1 of 2 failed')).toBeTruthy();

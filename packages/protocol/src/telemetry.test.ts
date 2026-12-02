@@ -184,11 +184,12 @@ describe('telemetry helpers', () => {
   });
 
   it('accepts checks_run with enum and bucket props only, from main', () => {
-    const ok = { trigger: 'submit', outcome: 'timed_out', checks: '2-5' };
+    const ok = { trigger: 'submit', outcome: 'timed_out', checks: '2-5', flaky: '1' };
     expect(validateTelemetryEvent('checks_run', ok)).toEqual({ name: 'checks_run', props: ok });
     expect(validateTelemetryEvent('checks_run', { ...ok, outcome: 'timed-out' })).toBeNull();
     expect(validateTelemetryEvent('checks_run', { ...ok, trigger: 'pnpm test' })).toBeNull();
     expect(validateTelemetryEvent('checks_run', { ...ok, checks: 3 })).toBeNull();
+    expect(validateTelemetryEvent('checks_run', { ...ok, flaky: 1 })).toBeNull();
     expect(validateTelemetryEvent('checks_run', ok, 'renderer')).toBeNull();
   });
 

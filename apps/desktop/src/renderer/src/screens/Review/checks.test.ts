@@ -24,6 +24,9 @@ describe('measured checks helpers', () => {
     expect(checksRunLine(run('queued', ['pending'])).text).toBe('oIDE checks: running…');
     expect(checksRunLine(run('running', ['passed', 'running'])).text).toBe('oIDE checks: running…');
     expect(checksRunLine(run('cancelled', ['passed', 'cancelled'])).text).toBe('oIDE checks: cancelled');
+    // A flaky check (failed, then passed on the gate's rerun) counts as passed and is named.
+    expect(checksRunLine(run('done', ['passed', 'flaky', 'passed']))).toEqual({ text: 'oIDE checks: 3 of 3 passed · 1 flaky', tone: 'ok' });
+    expect(checksRunLine(run('done', ['failed', 'flaky'])).text).toBe('oIDE checks: 1 of 2 failed');
   });
 
   it('makes unique plain-word ids from names', () => {
