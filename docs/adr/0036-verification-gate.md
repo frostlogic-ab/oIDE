@@ -232,3 +232,102 @@ time the fix went up main had moved and the PR conflicted again.
 Alternatives considered: push a conflict fix right after the submit, before its checks (a broken merge
 would reach the PR); let the reviewer jump the Max running queue (breaks hard rule 6); skip the reviewer
 for conflict fixes (the merge can change behaviour, and Verified must keep meaning the same thing).
+
+## Amendment (2026-12-02): a changed checks list holds the gate, never skips it
+
+**Cause.** At 16:07 a change to oIDE's own `.oide/checks.json` was merged on main: each check gained
+`rerunFiles`, part of the list's accepted hash. Nobody had accepted the new list on this machine, and the
+oIDE build running then (before the amendment above shipped) treated a list that was not accepted as no
+list at all. From about 16:34 every gate result read "Verified · checks skipped": five cards and four PRs,
+one of them merged (the fix meant to prevent this). Holes the amendment above left open: git failing while
+it reads the default branch's list read as "no file"; records already Verified with their checks skipped
+were still opened as PRs, auto-merged and landed; every held agent raised its own notice.
+
+- **Fail closed on reading.** `readFileOnDefaultBranch` throws when git fails; `ChecksService.forProject`
+  then counts the list as declared and unreadable in a repository. `missing` gains `unreadable` ("Checks
+  file unreadable (…)"), and the reasons lead with what happened ("The checks list changed: accept it in
+  Review", `checksPlan`, `checksMissingReason`). A run refused at start asks the plan again for its reason.
+- **One notice per project.** A changed list that waits for acceptance warns once for the project
+  (`GateEnd.held`), counts once under Needs you, and shows one Wall banner with the list and Accept.
+  Accepting it (or saving a fixed list) re-runs every gate held on it.
+- **Downstream refuses "checks skipped" where checks are declared.** Opening a PR (landing), local landing
+  and auto-merge refuse a `verified` state whose checks did not pass while the project declares checks
+  (`verifiedWithoutChecks`, `landing.uncheckedDeclared`; unreadable counts as declared). Such records are
+  checked again after a restart and on accept: their checks run, and the reviewer's pass on the same
+  worktree holds.
+- **Telemetry.** `verification_gate` gains `missing` (`not_accepted`, `unreadable`, `off`, `not_run`) on
+  `checks_missing`.
+
+Alternatives considered: run the last accepted list while the new one waits (it is not the list the
+project declares now, and a list that drops a check would keep running a stale command with the user's
+rights); accept a changed list on its own when only fields such as `rerunFiles` changed (the rerun command
+is a command too: a person reads every command that runs unattended); clear old "Verified · checks
+skipped" records without running anything (work that passes would wait for a person for no reason).
+
+## Amendment (2026-12-02): after a merge with resolved conflicts, review the resolution
+
+"Re-verify on its own" keeps the reviewer's pass when main merged in cleanly, but any conflict, even one wiki
+table row where both sides were kept, sent the whole branch to a new reviewer. One card had 8 gate passes for
+one feature, 4 of them main merges, each a full review that read the same feature again and passed it again.
+
+- **When.** A gate review (not a person's Request a review) of work whose last verdict passed at commit `R`,
+  where HEAD is now a merge commit whose first parent has `R`'s tree and whose second parent is on the base
+  branch, nothing is uncommitted, and `git merge-tree --write-tree` of the two parents reports line-by-line
+  conflicts. HEAD's tree must differ from the tree merge-tree writes (conflict markers and all) only inside the
+  conflicted hunks: every other file, every mode and every line git merged on its own is as git merged it
+  (`resolvedBaseMerge`, `@oide/git`). It works on submit as well as on a re-verify, since agents merge main
+  right before they submit.
+- **What the reviewer gets.** A resolution review: the conflicted files, each hunk's branch side, common
+  ancestor (zdiff3), main's side and the merge commit's result, with the brief "Check that the resolution keeps
+  both sides' intent; the feature was reviewed before". It answers no acceptance criteria and is shown no
+  screenshots: the verdict carries over the criteria answers of the review the feature passed.
+- **Checks run in full** as for any gate pass.
+- **The verdict says so.** `ReviewVerdict.resolution { files, featureReviewedAt }`; the gate state, Review and
+  the tile tip read "Resolution reviewed (2 files); feature reviewed at 1a2b3c4". In a chain of merges the
+  commit stays the one the last full review saw.
+- **Anything else is a full review**: a change outside a conflicted hunk (in the conflicted file or any other),
+  a binary, submodule, modify/delete or rename conflict, a last verdict that failed, a git that cannot answer,
+  or a resolution longer than 60,000 characters (too long to quote).
+- **Telemetry.** `review_agent_run` gains `scope: full | resolution`.
+
+Alternatives considered: keep the earlier pass for any merge of main (a resolution can drop one side's change
+and nothing would look at it); compare only the list of changed files (an edit next to a conflict would pass
+unseen); ask the reviewer to read the whole branch with a hint to focus on the merge (it still reads the
+feature again).
+
+## Amendment (2026-12-02): gate failed work comes back when main moves
+
+Eight cards ended Gate failed because main's own suite failed; when main was fixed they waited for a
+person to ask each agent to merge main and submit again, and then all passed first time with no change.
+The gate knew the failures were not the branches' (each builder answered every round with no change) and
+the keep-current round knew when main moved.
+
+- **Which failures.** A failed gate records `mainRetry { cause, checks, mainSha? }` only when the failure
+  was not the branch's: `no-change` (its checks failed and every check-failure round was answered with no
+  change to the work; main merged in cleanly counts as no change), `environment` (the machine retries were
+  used up), `line` (held for the line alarm), or `base-failing` when a later step learns that. A round that changed the work, review findings, or a send-back that never
+  reached the agent: the branch stays Gate failed.
+- **When.** The keep-current round (after each background fetch round and after a local Merge) looks at
+  such idle agents **whether or not Keep branches current is on**: this is the gate's own recovery, and the
+  merge is what a person did by hand. On a head of what the branch lands on that the branch does not
+  contain and that was not tried for this agent: a clean merge (the keep-current code: merge-tree, then
+  `git merge --no-ff` in the worktree; never a rebase, never a push, never over uncommitted work), then
+  the gate from step 1 with a fresh round budget (`trigger: main_moved`). Once per head, kept on the failed
+  state too.
+- **Main still red.** If only checks that failed before fail again, nothing goes to the builder and no
+  notice is raised; the work waits for the next head. A new failure is an ordinary round 1.
+- **Conflicts.** Nothing is merged; Ask to resolve as with Keep branches current. Under Autopilot (or with
+  Keep branches current on) the gate sends them as a round within `maxRounds`.
+- **Hard rule 6.** No retry starts while the agent's account is rate-limited; it waits for the first round
+  after the limit resets; meanwhile Keep branches current does not merge such a branch (only its retry
+  does, together with the check run). A limit that starts during a retry refuses the reviewer turn or send-back as usual,
+  but keeps the failure coming back (`mainRetry.again`: the same head is tried again once the limit resets).
+- **Restart.** A running retry carries its failure on its `checking` / `reviewing` state, so a restart
+  goes on as a retry and still sends nothing back for the same checks.
+- **Visible.** One oIDE comment on the card, "Main moved (<sha7>): checking again"; Verified notifies
+  as usual. Telemetry: `verification_gate.trigger` gains `main_moved`; flow numbers do not count it.
+
+Alternatives considered: only with Keep branches current on (off by default, so the line would still
+stop on every red main); retry every failed gate (a branch that failed its own tests would spend plan on
+every merge to main); send the failure back to the builder on each retry (up to `maxRounds` agent turns
+per main move while main stays red).

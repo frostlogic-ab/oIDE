@@ -954,16 +954,21 @@ export const TELEMETRY_EVENTS = {
       rounds: CountBucket,
       checks: z.enum(['none', 'passed', 'failed']),
       reviewer: z.enum(['off', 'pass', 'fail', 'no_verdict']),
-      /** What started the gate: a submit, a change to Verified work, or a restart during its checks. */
-      trigger: z.enum(['submit', 'changed', 'restart']).optional(),
+      /**
+       * What started the gate: a submit, a change to Verified work, a restart during its checks, or main
+       * moving after a gate that failed for reasons not of the branch's making (`main_moved`).
+       */
+      trigger: z.enum(['submit', 'changed', 'restart', 'main_moved']).optional(),
       /** Only main was merged in cleanly: the checks ran again and the reviewer's earlier pass was kept. */
       review_kept: z.boolean().optional(),
+      /** `checks_missing` only: why the declared checks did not run (a changed list not accepted, an unreadable file...). */
+      missing: z.enum(['not_accepted', 'unreadable', 'off', 'not_run']).optional(),
     }),
   }),
   review_agent_run: def({
     from: 'main',
     question:
-      'Do independent reviewer agents (ADR 0034) end with a verdict: how often do reviews pass, fail, end without a verdict, get cancelled or fail to run, what starts them, how many findings do they report, how many acceptance criteria do they judge and find unmet, how often does the other vendor’s CLI review (cross-vendor review), and how often does it fall back to the builder’s own CLI?',
+      'Do independent reviewer agents (ADR 0034) end with a verdict: how often do reviews pass, fail, end without a verdict, get cancelled or fail to run, what starts them, how many findings do they report, how many acceptance criteria do they judge and find unmet, how often does the other vendor’s CLI review (cross-vendor review), how often does it fall back to the builder’s own CLI, and how often does a merge of main with resolved conflicts get a resolution review instead of a full one?',
     props: z.object({
       trigger: z.enum(['manual', 'gate']),
       outcome: z.enum(['pass', 'fail', 'no_verdict', 'cancelled', 'error']),
@@ -980,6 +985,8 @@ export const TELEMETRY_EVENTS = {
       fallback: z.boolean(),
       /** Screenshots of the running app the reviewer was shown (ADR 0041; never an image, caption or URL). */
       evidence: CountBucket.optional(),
+      /** The whole change (`full`), or only how a merge of main with conflicts was resolved (`resolution`, ADR 0036). */
+      scope: z.enum(['full', 'resolution']).optional(),
     }),
   }),
   page_captured: def({

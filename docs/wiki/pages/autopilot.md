@@ -97,6 +97,17 @@ plus a 60 second safety net (`AUTOPILOT_TICK_MS`) and a wake-up at the end of th
 Events are coalesced (250 ms). A failed start counts toward the pace. A rate-limited agent is never
 resumed by oIDE.
 
+## Gate failed work comes back when main moves
+
+A card whose agent ended **Gate failed** only because of main (every check-failure round answered with
+no change, the machine retries used up, or held for the line alarm) does not wait for a click: when the head of
+the branch it lands on moves, oIDE merges it in when clean and runs the gate again with a fresh round
+budget, once per head ([verification](verification.md#gate-failed-work-comes-back-when-main-moves)). The
+card gets one oIDE comment, "Main moved (<sha7>): checking again", and a pass ends Verified, which landing
+acts on. A conflict becomes a gated round for an Autopilot agent (Ask to resolve otherwise). Such agents
+count under back pressure (`review_wip`) while they wait, and stop counting once Verified. A merge and a
+check run use no plan; no agent turn starts on a rate-limited account.
+
 ## Budget per card
 
 The governor limits starts; the budget limits what one started card uses ([ADR 0039, amendment

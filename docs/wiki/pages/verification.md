@@ -66,8 +66,9 @@ through `needsPerson(summary)` ([ADR 0035](../../adr/0035-paths-that-always-need
   declared its checks still has main's checks run on it. A branch that changes `.oide/checks.json`
   itself is never read; it needs a person ([human-paths](human-paths.md), `.oide/**` is built in).
 - **Declared.** `checks.forProject` also says `declared`: a non-empty list, or a file that could not be
-  read. The [gate](#the-verification-gate) never skips declared checks: when none ran the result is
-  `checks-missing`, never Verified.
+  read (in the main checkout, or on the default branch: git failing while it reads the default branch of
+  a repository counts as unreadable, never as "no file"). The [gate](#the-verification-gate) never skips
+  declared checks: when none ran the result is `checks-missing`, never Verified.
 - **Accepted by a person, on this machine.** oIDE keeps a sha256 of the accepted list (canonical JSON
   of `id`, `name`, `command`, `timeoutSec`, and `rerunFiles.command` and `.report` when set, in order) per project in its database (`ui_state` key
   `checks:accepted:<projectId>`). Checks run only while the current list's hash equals it. A new or
@@ -572,7 +573,7 @@ Screens read `reviewOf`, `reviewVerdict` and `review.reviewerState`:
 
 ### Telemetry
 
-`review_agent_run { trigger, outcome: pass | fail | no_verdict | cancelled | error, findings, criteria, unmet, reviewer: same | cross, fallback }`
+`review_agent_run { trigger, outcome: pass | fail | no_verdict | cancelled | error, findings, criteria, unmet, reviewer: same | cross, fallback, scope: full | resolution }`
 ([telemetry](telemetry.md)); never titles, summaries, finding or criterion text, notes or paths.
 
 ### Gaps
@@ -641,18 +642,44 @@ checks on main minutes before, the branch was older than that, and a reviewer pa
 PR opened and merged. Now a project that declares checks (`checks.forProject` → `declared`) is never
 Verified without them:
 
-- **When.** The checks would not run (the list changed and nobody accepted it here: `missing:
-  'not-accepted'`; Settings › Agents turns checks off: `'off'`; the file on main cannot be read, or
-  `ChecksService.run` refused to start: `'not-run'`), or oIDE could not read the list at all (fails
-  closed). The gate ends at once: no reviewer turn is spent, since its verdict could not make the work
-  Verified anyway.
+- **When.** The checks would not run (`checksPlan` in `services/verification.ts`): the list changed
+  (on the default branch or in the main checkout) and nobody accepted it here: `missing: 'not-accepted'`,
+  reason "The checks list changed: accept it in Review › Project checks…"; the file cannot be read or
+  parsed, or git failed reading it, or oIDE could not read the list at all: `'unreadable'`, "Checks file
+  unreadable (…)"; Settings › Agents turns checks off: `'off'`; `ChecksService.run` refused to start:
+  `'not-run'` (a refusal asks the plan again, so a list that changed meanwhile says `not-accepted`). The
+  gate ends at once: no reviewer turn is spent, since its verdict could not make the work Verified anyway.
 - **State.** `checks-missing`, with `missing`, the reason (what happened and what fixes it), and the
   worktree fingerprint. Over to a person: it counts under Needs you (like `failed`), warns like a failed
   gate, and the card comment says "Checks did not run: <reason>". Autopilot counts it as waiting for a
   person.
 - **Refused downstream.** Landing ([below](#landing-open-the-pull-request-once-verified)), auto-merge, the
   local merge queue and PR fix pushes all need `verified`: they refuse `checks-missing`
-  (`prPush` hands over).
+  (`prPush` hands over). They also refuse a `verified` state whose checks did not pass
+  (`verifiedWithoutChecks`) while the project declares checks (`landing.verified` and
+  `landing.uncheckedDeclared` in core; a list oIDE cannot read counts as declared): records from before
+  this held, which once read "Verified · checks skipped". Auto-merge turns off a request it made for one.
+- **Old "Verified · checks skipped" records.** After a restart, and when a project's checks are accepted,
+  `VerificationService.recheckUnchecked` runs the checks on such work on its own (idle, settled, account not
+  rate-limited): passing checks keep the reviewer's pass on the same worktree ("Its checks had not run when
+  it was first Verified; they ran now, and the earlier review holds."), so no reviewer turn is spent; an
+  unaccepted list moves it to `checks-missing`. A project that declares no checks keeps it as it is.
+
+### A changed checks list
+
+Seen on 2026-12-02: a change to `.oide/checks.json` (it gained `rerunFiles`) was merged on main; its hash no
+longer matched the one accepted on this machine, and the oIDE build running then read "not accepted" as
+"no checks". Every gate after it read "Verified · checks skipped": five cards and four PRs, one merged. Now:
+
+- **Held, not skipped.** Gate runs end in `checks-missing` (`not-accepted`) with "The checks list
+  changed: accept it in Review".
+- **One notice for the project.** The first agent held since the last accept raises the warning ("The
+  project's checks list changed…", `GateEnd.held.raised`); the others raise none. Under Needs you the
+  held agents of a project count once (`heldForChecksList`, `firstOfLine` in `stores/agents.ts`), and the
+  Wall shows one banner per project above the tiles (`ChecksListHeldBanners`) naming the held agents with
+  the list and its **Accept** button.
+- **Accepting re-runs every held gate** (`checksAccepted`: `not-accepted` and `unreadable`, plus
+  `recheckUnchecked`), on the same worktree, with no new submit. The next change raises its notice again.
 - **Runs again on its own.** Like Verified work ([below](#re-verify-on-its-own-when-verified-work-changes)):
   when the worktree changes (main merged in by a person, or by **Keep waiting branches current**, which
   merges main into the waiting branch) the gate starts again from step 1 after 30 quiet seconds, once per
@@ -683,6 +710,21 @@ again by itself instead of waiting for a click or a new submit:
   aside), passing checks are enough: the reviewer does not run, its earlier pass is kept, and the state
   says "Reviewed before main was merged in." Without a reviewer pass to keep, or when the checks did not
   run, the reviewer runs as usual.
+- **A merge with resolved conflicts gets a resolution review.** When main did not merge cleanly but the
+  merge commit differs from what `git merge-tree --write-tree` writes (markers and all) only inside the
+  conflicted hunks (`resolvedBaseMerge` in `packages/git/src/base-merge.ts`: same parents rule as above, every
+  other file, mode and auto-merged line exactly as git merged it, only line-by-line conflicts), the gate's
+  reviewer reviews the resolution, not the whole branch. This holds on a submit too (agents merge main right
+  before they submit), whenever the builder's last verdict passed at the merge's first parent. The reviewer's
+  first message (`resolutionGoal` in `services/reviewer.ts`) quotes each conflicted hunk: the branch's side,
+  the common ancestor (zdiff3), main's side and the result, with the brief "Check that the resolution keeps
+  both sides' intent; the feature was reviewed before". It answers no acceptance criteria (the verdict
+  carries over the feature review's answers) and gets no screenshots. Checks run in full. On a pass the
+  verdict (`ReviewVerdict.resolution`), the gate state, Review and the tile tip say "Resolution reviewed (2
+  files); feature reviewed at 1a2b3c4" (`resolutionLine`); in a chain of merges the commit stays the one the
+  last full review saw. Any change outside a conflicted hunk, a binary, submodule, modify/delete or rename
+  conflict, a last verdict that failed, a person's Request a review, or a resolution over 60,000 characters
+  (`RESOLUTION_MAX_CHARS`) gets a full review.
 - **Quiet when it passes.** No new submit, so Verified again fires no new "ready for review" notice;
   landing (below) may open or update the PR as on any Verified. A failure warns as usual. While it runs
   the state's `reason` says "The work changed after it was verified, so oIDE checks it again."
@@ -697,6 +739,64 @@ again by itself instead of waiting for a click or a new submit:
   'conflicts'`, "Resolving conflicts with main", round 1 of `maxRounds`); with the gate off they are
   offered in Review (Ask to resolve).
 
+### Gate failed work comes back when main moves
+
+A gate that failed because of main, not the branch, used to sit at Gate failed until a person asked the
+agent to merge main and submit again, although the line knew why it failed and when that changed. Now it
+comes back on its own ([ADR 0036 amendment](../../adr/0036-verification-gate.md#amendment-2026-12-02-gate-failed-work-comes-back-when-main-moves)):
+
+- **Only when the failure was not the branch's.** A failed gate keeps `AgentVerification.mainRetry
+  { cause, checks, mainSha? }` when its checks failed and **every** check-failure round was answered with
+  no change to the work (`cause: 'no-change'`; the fingerprint the checks failed on is the one the next pass
+  runs on, or only main was merged in cleanly since, `onlyBaseMergedIn`). A fix turn that ends without a
+  submit counts the same way. Two more causes come from the [overloaded machine](#overloaded-machine-capacity-before-a-run-retries-and-the-line-alarm) steps: `environment`
+  when the machine retries are used up (every run failed because of the machine), and `line` when the work
+  is held for the line alarm (the same test files failed in two or more agents); their reasons end "oIDE
+  checks it again on its own when main moves." The schema also takes `base-failing`, for a step that
+  learns the base fails too. A round that changed the work, a review send-back, or a
+  send-back that never reached the agent leaves no `mainRetry`: the branch stays Gate failed. The reason
+  says so: "… The agent changed nothing, so oIDE checks it again when main moves."
+- **Watching main.** The keep-current round (`GitService.keepCurrent`, after each background fetch round
+  and after a local Merge) runs `retryGateFailed` for every agent first, **whatever the Keep branches
+  current setting**: an idle (`ready-for-review` / `done`) waiting branch agent with `mainRetry`, whose
+  branch does not yet contain the head of what it lands on, and that head is not one the gate already
+  tried (`VerificationService.wantsMainRetry`).
+- **Merge, then the gate.** The head is merged in by the same code as Keep branches current
+  ([git-worktrees](git-worktrees.md#keep-waiting-branches-current-gitservicekeepcurrent): `git merge-tree`
+  first, then `git merge --no-ff` in the agent's push queue; never a rebase, never a push here, never over
+  uncommitted work), then `retryOnMainMoved(agentId, sha)` starts the gate at step 1 (`trigger: main_moved`,
+  round 0 of a fresh `maxRounds`). While it checks, the state says "Main moved, so oIDE checks this work
+  again." The card gets one oIDE comment: "Main moved (<sha7>): checking again" (`onMainRetry`).
+- **Once per head.** The head is kept per agent in memory and on the failed state (`mainRetry.mainSha`), so
+  a restart does not try it twice either. While the retry runs, its `checking` / `reviewing` state carries
+  the same `mainRetry`, so a restart in the middle goes on as a retry (`recover()`: the checks run again with
+  the same "same checks" rule); a retry that waited for its reviewer is set failed with `mainRetry.again`.
+- **Same checks fail again.** When only checks that failed before fail again, main is still red: the gate
+  ends failed again with `mainRetry.mainSha` set, sends nothing to the builder, and raises no notice
+  ("Main moved (<sha7>), but the same checks still fail. oIDE checks it again when main moves."). A
+  different failure goes back to the builder as round 1, as on any submit.
+- **Verified.** Fires the ordinary "ready for review · Verified" notice (the person last heard it failed),
+  and landing acts on it as on any Verified; a PR branch that got main merged in is pushed once Verified.
+- **Conflict.** Nothing merged; "Conflicts with main" with Ask to resolve, as today, and that head is not
+  tried again. Under Autopilot (the agent carries `autopilot`), or with Keep branches current on, the gate
+  sends the conflicts itself as a round (`conflictRound`, within `maxRounds`).
+- **Hard rule 6.** No agent turn on a rate-limited account. While the agent's account is limited the
+  retry waits (`wantsMainRetry` says no, so the head is neither merged nor used up) and goes ahead at the
+  first round after the limit resets. Keep branches current leaves such an agent to its retry (it never
+  merges a branch whose failed state carries `mainRetry`), so the head is not merged in unchecked while the
+  retry waits. A limit that starts during the retry refuses the reviewer turn or the
+  send-back as usual (`runPass`, `mayAsk`), but the failure is still not the branch's: it ends failed with
+  `mainRetry { again: true }` and no `mainSha` ("… oIDE checks it again on its own once the limit has
+  reset."), and the next round starts the gate again on the head the branch already has, with no new merge.
+- A card over its budget ([autopilot](autopilot.md#budget-per-card), `budgetHeld`) is not retried until the person's
+  Continue.
+- A person's message, Stop, Pause or a new submit clears the failed state and with it `mainRetry`. A main
+  that only moves in the project folder without a fetch round or a local Merge is seen at the next round.
+- Code: `VerificationService.wantsMainRetry` / `retryOnMainMoved` / `noteMainTried`,
+  `GitService.retryGateFailed` (wired in `core.ts` as `git.gateRetry`). Tests: `verification.test.ts`
+  ("gate failed work comes back when main moves") and `keep-current.test.ts` (real repositories: a failed
+  agent merged up and Verified with the setting off, once per head; own failures untouched; conflicts).
+
 ### State
 
 `AgentSummary.verification` (`AgentVerification`), set through `Supervisor.setVerification` by main
@@ -710,8 +810,9 @@ only:
 | `reviewer` | `off`, `pending`, `running`, `pass`, `fail`, `no_verdict`, `skipped` |
 | `fixing` | while `fixing`: `checks` or `review` |
 | `reason` | why a step was skipped or the gate failed; written by oIDE, no repository text |
-| `missing` | `checks-missing` only: `not-accepted`, `off` or `not-run` |
+| `missing` | `checks-missing` only: `not-accepted`, `unreadable`, `off` or `not-run` |
 | `fingerprint` | `verified` and `checks-missing` |
+| `mainRetry` | on `failed`, only when the failure was not the branch's: `cause` (`no-change`, `environment`, `line`, `base-failing`), the failed check ids, `mainSha` (the head it was last tried on) and `again` (a plan limit or a restart stopped the retry: try the same head again); on a retry's `checking` / `reviewing`, the failure it checks again ([comes back when main moves](#gate-failed-work-comes-back-when-main-moves)) |
 | `startedAt`, `finishedAt` | times |
 
 IPC: `verification.changed { agentId }` → `{ changed }` ("Changed since verified": the worktree's
@@ -783,7 +884,9 @@ PR #N. Over to you.").
 With the gate on, "ready for review" fires when the gate ends, not on the first submit:
 "<title> is ready for review · Verified", or a warning with the reason when it failed
 (`notifyReady`), or "<title>: its checks did not run, so it is not Verified. Over to you." for
-`checks-missing`. When the gate does not apply or has no evidence, it fires on the submit as before.
+`checks-missing`. A changed checks list that waits for acceptance says so once for the project, not once
+per agent ([above](#a-changed-checks-list)). When the gate does not apply or has no evidence, it fires on
+the submit as before.
 
 ### Board cards
 
@@ -806,9 +909,10 @@ user cancels (a message, Stop, Pause) leaves the card in progress until the next
 ### UI
 
 - Wall ([screen-wall](screen-wall.md#verification-gate)): badges Checking, In review, Fixing checks /
-  Fixing review findings, Verified, Gate failed, and "Checks did not run: merge main" (or ": accept
-  them", ": turned off", by `missing`); while checking or reviewing the tile counts under Running, a
-  failed gate and checks that did not run under Needs you.
+  Fixing review findings, Verified, Gate failed, and "Checks did not run: merge main" (or "Checks list
+  changed: accept it", "Checks file unreadable", "Checks did not run: turned off", by `missing`); while
+  checking or reviewing the tile counts under Running, a failed gate and checks that did not run under
+  Needs you (a project's changed list once, with its banner).
 - Review ([screen-review](screen-review.md#verification)): the Verification block with the steps, the
   round, "Verified · <time>" or the reason, and "Changed since verified".
 - Settings ([screen-settings](screen-settings.md)): "Verify work before review".
@@ -848,8 +952,8 @@ user sees and a local dev server can run (only where the tool is offered).
 ### Telemetry
 
 `verification_gate { outcome: verified | failed | cancelled | needs_person, rounds, checks: none | passed | failed,
-reviewer: off | pass | fail | no_verdict, trigger: submit | changed | restart, review_kept }` once per
-gate that ends (`trigger`: what started it; `review_kept`: only main was merged in cleanly and the
+reviewer: off | pass | fail | no_verdict, trigger: submit | changed | restart | main_moved, review_kept }` once per
+gate that ends (`trigger`: what started it, `main_moved` for gate failed work that came back; `review_kept`: only main was merged in cleanly and the
 reviewer's earlier pass was kept), and the setting keys
 `agents.verification.reviewer`, `agents.verification.maxRounds` and `agents.verification.rerunFailedChecks`
 ([telemetry](telemetry.md)). `checks_run.flaky` counts the checks that passed only on the rerun; `checks_run.file_reruns` the checks
@@ -861,7 +965,7 @@ titles, check names, commands, output, findings or paths. `page_captured { outco
 
 Every gate that ends Verified, needs-person or handed over also writes a local `gate_verified` /
 `gate_needs_person` / `gate_failed` flow event with its exact round count (`VerificationOptions.onEnded`); a cancelled gate
-writes none, nor does a re-verify of changed Verified work (`trigger: changed`, not a submission). The Usage screen's Flow section turns them into first-pass yield and fix rounds
+writes none, nor does a re-verify of changed Verified work (`trigger: changed`, not a submission) or gate failed work brought back when main moved (`trigger: main_moved`). The Usage screen's Flow section turns them into first-pass yield and fix rounds
 ([screen-usage](screen-usage.md#flow)). A checks run with flaky checks writes `checks_flaky` (`value`: how
 many; `ChecksServiceOptions.onFlaky`), shown as flaky checks per week. Never sent.
 
