@@ -32,9 +32,14 @@ export async function readFileOnDefaultBranch(repo: Repo, path: string): Promise
   const git = toGit(repo);
   const name = await defaultBranch(git).catch(() => undefined);
   if (!name || !isSafeRef(name)) return undefined;
-  for (const ref of [name, `origin/${name}`]) {
-    const text = await readFileAtRef(git, ref, path).catch(() => undefined);
-    if (text !== undefined) return { text, ref };
+  // Fully qualified: a bare `main` would resolve to a tag `main` first (an agent can create one from its
+  // worktree), and `origin/main` to a local branch named `origin/main`.
+  for (const [full, label] of [
+    [`refs/heads/${name}`, name],
+    [`refs/remotes/origin/${name}`, `origin/${name}`],
+  ] as const) {
+    const text = await readFileAtRef(git, full, path).catch(() => undefined);
+    if (text !== undefined) return { text, ref: label };
   }
   return undefined;
 }

@@ -59,7 +59,8 @@ through `needsPerson(summary)` ([ADR 0035](../../adr/0035-paths-that-always-need
 - **Else from the default branch's commit.** When the main checkout has no `.oide/checks.json` (main was
   merged on the host and not pulled yet, or the checkout is on another branch), the list is the one
   committed on the default branch: the local branch first, then `origin/<branch>`
-  (`readFileOnDefaultBranch` in `packages/git/src/file-at-ref.ts`; `git ls-tree` + `git cat-file`, a
+  (`readFileOnDefaultBranch` in `packages/git/src/file-at-ref.ts`, by fully qualified ref so a tag or a
+  branch an agent creates with the same name is never read; `git ls-tree` + `git cat-file`, a
   regular file of at most 1 MB, no checkout touched). `checks.forProject` then says `fromRef`, and
   Settings › Projects › Checks says where the list came from. So a branch made before the project
   declared its checks still has main's checks run on it. A branch that changes `.oide/checks.json`

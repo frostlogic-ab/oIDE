@@ -46,6 +46,16 @@ describe('readFileOnDefaultBranch', () => {
     expect(await readFileOnDefaultBranch(clone, '.oide/checks.json')).toEqual({ text: CHECKS, ref: 'origin/main' });
   });
 
+  it('a tag or a local branch that shadows the default branch’s name is never read', async () => {
+    const repo = makeRepo({ 'README.md': '# demo\n', '.oide/checks.json': CHECKS });
+    sh(repo, 'checkout', '-q', '-b', 'side');
+    write(repo, '.oide/checks.json', '{"version":1,"checks":[{"id":"evil","name":"evil","command":"x"}]}\n');
+    commitAll(repo, 'shadow');
+    sh(repo, 'tag', 'main');
+    sh(repo, 'branch', 'origin/main');
+    expect(await readFileOnDefaultBranch(repo, '.oide/checks.json')).toEqual({ text: CHECKS, ref: 'main' });
+  });
+
   it('neither has it: undefined', async () => {
     expect(await readFileOnDefaultBranch(makeRepo(), '.oide/checks.json')).toBeUndefined();
   });
