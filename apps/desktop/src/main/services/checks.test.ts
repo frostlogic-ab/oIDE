@@ -279,6 +279,15 @@ describe('ChecksService: real commands', () => {
     expect(s.runs.map((r) => r.state)).toContain('running');
   });
 
+  it('tells the command it is a check run (OIDE_CHECK_RUN=1), so a test runner can use fewer workers', async () => {
+    const s = setup({ checks: [{ id: 'env', command: node("console.log('check-run=' + process.env.OIDE_CHECK_RUN)") }] });
+    await s.accept();
+    await s.svc.run('a1', 'manual');
+    await s.svc.idle('a1');
+    expect(s.agent.checksRun!.checks[0]).toMatchObject({ status: 'passed' });
+    expect((await s.svc.output('a1', 'env')).text).toContain('check-run=1');
+  });
+
   it('kills a check that outlives its timeout, with its child processes, and goes on', async () => {
     const marker = 'late.txt';
     // The child would write the marker after 4 s if it survived the kill.

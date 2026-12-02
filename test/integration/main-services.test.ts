@@ -35,7 +35,10 @@ const status = (h: Harness, id: string, s: AgentSummary['status'], ms?: number) 
     return a?.status === s && a;
   }, `${id} → ${s}`, ms);
 
-describe('main services (plain Node, fake-claude)', () => {
+// Genuinely slow (wiki testing.md, "Load and flakes"): every main service, fake CLIs, worktrees and
+// restarts of the whole service layer; up to 8 s on an idle machine and 3-4 times that while other
+// agents and a second test run share it. Tests that need more say so themselves.
+describe('main services (plain Node, fake-claude)', { timeout: 60_000 }, () => {
   it('registers a handler for every command in the IPC contract', async () => {
     const h = await harness();
     const missing: string[] = [];
