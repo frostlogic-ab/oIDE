@@ -7,7 +7,7 @@ import { useProjects } from '../../stores/projects';
 import { navigate } from '../../stores/router';
 import { useSettings } from '../../stores/settings';
 import { timeAgo } from '../SourceControl/model';
-import { gateNotApplying, roundText, verificationSteps, type GateNotApplying, type StepTone } from './verification';
+import { checksMissingLabel, gateNotApplying, roundText, verificationSteps, type GateNotApplying, type StepTone } from './verification';
 
 const SECTION_LABEL = 'text-[11px] font-semibold tracking-[0.08em] uppercase text-ink-3';
 
@@ -28,6 +28,8 @@ function headline(v: AgentVerification): { text: string; className: string } {
       return { text: 'Gate failed', className: 'text-warn' };
     case 'needs-person':
       return { text: 'Passed, needs a person', className: 'text-warn' };
+    case 'checks-missing':
+      return { text: checksMissingLabel(v.missing), className: 'text-warn' };
   }
 }
 
@@ -72,7 +74,7 @@ export function VerificationSection({ agent }: { agent: AgentSummary }) {
             </li>
           ))}
         </ul>
-        {v.reason && <span className={`text-[12px] leading-[1.45] ${v.state === 'failed' || v.state === 'needs-person' ? 'text-warn' : 'text-ink-3'}`}>{v.reason}</span>}
+        {v.reason && <span className={`text-[12px] leading-[1.45] ${v.state === 'failed' || v.state === 'needs-person' || v.state === 'checks-missing' ? 'text-warn' : 'text-ink-3'}`}>{v.reason}</span>}
         {changed && (
           <span ref={changedRef} className="flex items-start gap-1.5 text-[12px] text-warn leading-[1.45]">
             <Icon name="info" size={14} className="mt-px shrink-0" />

@@ -401,6 +401,7 @@ describe('AutopilotService (ADR 0039)', () => {
     expect(waitsForPerson(summary('a', { status: 'ready-for-review', verification: { state: 'verified' } as never }))).toBe(false);
     expect(waitsForPerson(summary('a', { status: 'ready-for-review', verification: { state: 'checking' } as never }))).toBe(false);
     expect(waitsForPerson(summary('a', { status: 'stopped', verification: { state: 'failed' } as never }))).toBe(true);
+    expect(waitsForPerson(summary('a', { status: 'ready-for-review', verification: { state: 'checks-missing' } as never }))).toBe(true);
     expect(waitsForPerson(summary('a', { status: 'has-question' }))).toBe(true);
     expect(waitsForPerson(summary('a', { status: 'needs-permission' }))).toBe(true);
     expect(waitsForPerson(summary('a', { status: 'running' }))).toBe(false);

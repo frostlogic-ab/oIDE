@@ -16,7 +16,8 @@ export interface VerificationBadge {
 }
 
 /**
- * The Wall badge: Checking, In review, Fixing checks / Fixing review findings, Verified, Gate failed.
+ * The Wall badge: Checking, In review, Fixing checks / Fixing review findings, Verified, Gate failed,
+ * Checks did not run.
  * Its tooltip (round, reason, what the state means) is `gateTip` in lib/badgeTips.ts.
  */
 export function verificationBadge(v: AgentVerification): VerificationBadge {
@@ -33,7 +34,14 @@ export function verificationBadge(v: AgentVerification): VerificationBadge {
       return { label: 'Gate failed', tone: 'warn' };
     case 'needs-person':
       return { label: 'Checked, needs a person', tone: 'warn' };
+    case 'checks-missing':
+      return { label: checksMissingLabel(v.missing), tone: 'warn' };
   }
+}
+
+/** "Checks did not run: merge main" (or what else gets them to run): never Verified (ADR 0036). */
+export function checksMissingLabel(missing: AgentVerification['missing']): string {
+  return `Checks did not run: ${missing === 'not-accepted' ? 'accept them' : missing === 'off' ? 'turned off' : 'merge main'}`;
 }
 
 /** The gate is still at work (checking, reviewing, or waiting on the agent's fix): a user message stops it. */

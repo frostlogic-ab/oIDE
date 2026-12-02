@@ -176,6 +176,37 @@ every keystroke of a person's edit); always run the reviewer (a full agent turn 
 merge of main, though the reviewed diff did not change); keep the label and leave it to the person (the
 line stops, which is what this amendment fixes).
 
+## Amendment (2026-12-02): declared checks that did not run are never Verified
+
+"Flaky checks: rerun a failed check once" was marked **Verified · checks skipped**: `.oide/checks.json`
+had landed on main minutes earlier, the branch was older than main and the main checkout had no copy,
+so the gate found "no checks declared", a reviewer passed, and landing opened a PR that was merged. "No
+evidence, no Verified" was not enough: a reviewer pass alone counted as evidence even where the project
+declares checks.
+
+- **The list comes from main.** The main checkout's `.oide/checks.json` as before; when it has none, the
+  copy committed on the default branch (local, then `origin/<branch>`). Never the branch's own copy: a
+  branch that changes the file keeps needing a person (ADR 0035, `.oide/**`).
+- **`checks-missing`.** When the project declares checks (a list, or a file that cannot be read) and none
+  ran (not accepted on this machine, turned off in Settings › Agents, refused to start, or the list could
+  not be read), the gate ends in the new state `checks-missing` with `missing` (`not-accepted`, `off`,
+  `not-run`), the reason and the worktree fingerprint. No reviewer turn is spent. It is over to a person
+  (Needs you), and landing, auto-merge, the local merge queue and PR fix pushes refuse it, as they refuse
+  anything that is not `verified`.
+- **"Checks skipped"** is valid only for a project that declares no checks at all.
+- **Runs again on its own.** `checks-missing` work is re-checked like Verified work when its worktree
+  changes (main merged in by hand or by Keep waiting branches current, ADR 0038), and at once when a person
+  accepts the project's checks.
+- **Telemetry.** `verification_gate.outcome` gains `checks_missing`. Flow counts it as a gate that did
+  not pass on its own (`gate_failed`).
+
+Alternatives considered: read the list from the branch's worktree (the agent can edit it; and an older
+branch still has none); keep "Verified · checks skipped" with a warning (landing and auto-merge act on
+Verified alone, so a warning does not stop the merge); still run the reviewer when checks are missing
+(spends a plan turn for a verdict that cannot make the work Verified); treat checks turned off in Settings
+as a skip (a person may turn them off for one project's sake and silently lose them on another that
+declares checks: the safe reading is "not Verified").
+
 ## Amendment (2026-12-02): gate failed work comes back when main moves
 
 Eight cards ended Gate failed because main's own suite failed; when main was fixed they waited for a

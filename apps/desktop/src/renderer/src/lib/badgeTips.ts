@@ -46,6 +46,10 @@ export const GATE_TIPS: Record<GateState, TipText> = {
     title: 'Needs your review',
     body: "This change touches paths your project marks as always needing a person, so it can't be Verified on its own.",
   },
+  'checks-missing': {
+    title: 'Checks did not run',
+    body: "The project declares checks, but none ran on this work, so it isn't Verified. Merge main into the branch (Keep waiting branches current does it for you) and oIDE runs them again.",
+  },
 };
 
 /** The gate badge's tooltip: the round and the reason when there is one, then what the state means. */
