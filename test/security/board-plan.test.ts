@@ -2,7 +2,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { acceptanceCriteria, resolveRoles, type BoardPlanRefusal } from '../../packages/protocol/src/index.js';
+import { acceptanceCriteria, resolveRoles, type BoardPlanRefusal, type KanbanBoard } from '../../packages/protocol/src/index.js';
 import { ArtifactStore, openStore } from '../../packages/store/src/index.js';
 import { mcpArtifacts } from '../../apps/desktop/src/main/services/core.js';
 
@@ -25,7 +25,6 @@ async function setup() {
     onBoardPlanRefused: (r) => refused.push(r),
   });
   // The user's own card in Proposed, and one they approved into the queue.
-  const { board: b0 } = await store.readBoard(meta.id);
   const user = await store.updateBoard(
     meta.id,
     [
@@ -36,7 +35,7 @@ async function setup() {
   );
   const [ideaId, approvedId] = user.results.map((r) => r.cardId!);
   const ctx = { agentId: 'planner', projectId: p.id };
-  const columnName = (board: typeof b0, id: string) => board.columns.find((c) => c.id === id)?.name;
+  const columnName = (board: KanbanBoard, id: string) => board.columns.find((c) => c.id === id)?.name;
   return { store, backend, meta, ctx, ideaId: ideaId!, approvedId: approvedId!, refused, columnName };
 }
 
