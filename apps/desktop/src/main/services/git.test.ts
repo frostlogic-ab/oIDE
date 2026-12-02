@@ -1252,6 +1252,36 @@ describe('GitService auto-merge through the forge (ADR 0038)', () => {
     }
   });
 
+  it('main stays green: while the base branch is red nothing new is asked (said and counted once per head); green again asks', async () => {
+    const t = merger();
+    const red = { current: true };
+    const seen: Array<[string, string]> = [];
+    t.svc.mainCiHold = (projectId, base) => (seen.push([projectId, base]), red.current);
+    expect(await t.look()).toBe('held_main_red');
+    expect(await t.look()).toBe('held_main_red');
+    expect(seen[0]).toEqual(['p1', 'main']);
+    expect(t.gh.prMerge).not.toHaveBeenCalled();
+    expect(t.tracked).toEqual([['pr_auto_merge', { outcome: 'held_main_red' }]]);
+    expect(t.notes).toEqual([expect.objectContaining({ level: 'info', message: expect.stringMatching(/^main is failing CI, so oIDE waits to ask GitHub to merge PR #12/) })]);
+    red.current = false;
+    expect(await t.look()).toBe('requested');
+    expect(t.gh.prMerge).toHaveBeenCalledTimes(1);
+    await t.svc.dispose();
+  });
+
+  it("main stays green: a background round looks at main's CI before its PR poll, so the auto-merge sees this round's state", async () => {
+    const t = merger();
+    const order: string[] = [];
+    (t.svc as unknown as { fetchRoundNow: () => Promise<void> }).fetchRoundNow = async () => void order.push('fetch');
+    t.svc.mainCiPoll = async () => void order.push('main-ci');
+    t.svc.afterFetch = async () => void order.push('issues');
+    const poll = vi.spyOn(t.svc.prs, 'poll').mockImplementation(async () => (order.push('prs'), { checked: 0 }));
+    await t.svc.fetchAll();
+    expect(order).toEqual(['fetch', 'main-ci', 'prs', 'issues']);
+    poll.mockRestore();
+    await t.svc.dispose();
+  });
+
   it('a head commit oIDE does not have locally cannot be checked: not asked', async () => {
     const t = merger();
     expect(await t.look({ headSha: sha(5) })).toBe('skipped');

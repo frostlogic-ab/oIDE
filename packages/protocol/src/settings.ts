@@ -202,12 +202,17 @@ export type TipsSeen = z.infer<typeof TipsSeen>;
  * One project's "Ask the forge to merge verified pull requests" (ADR 0038). `on`: oIDE asks GitHub to
  * auto-merge the pull requests it opened, once their head is the verified commit. `method`: how GitHub
  * merges. `withoutRequiredChecks`: ask even when the base branch requires no check or review (GitHub
- * then merges at once; for solo repositories). All off by default.
+ * then merges at once; for solo repositories). All off by default, except `holdWhileMainRed`.
  */
 export const AutoMergeProject = z.object({
   on: z.boolean().default(false),
   method: ForgeMergeMethod.default('squash'),
   withoutRequiredChecks: z.boolean().default(false),
+  /**
+   * Main stays green: while the latest CI run on the project's default branch fails, oIDE does not ask
+   * GitHub to auto-merge (a person merges by hand, or it is asked once main is green again). On by default.
+   */
+  holdWhileMainRed: z.boolean().default(true),
 });
 export type AutoMergeProject = z.infer<typeof AutoMergeProject>;
 

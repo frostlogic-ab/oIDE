@@ -1,6 +1,6 @@
 /**
  * Autopilot readiness (wiki autopilot.md › Setup): one panel per board listing the stations of the line
- * (Project, Board, Cards, Checks, Gate, Human paths, Landing, Merge, Limits), each with its state and the
+ * (Project, Board, Cards, Checks, Gate, Human paths, Landing, Merge, Main CI, Limits), each with its state and the
  * one action that fixes it. Opened from the header's "Ready: 7 of 9", from the Autopilot switch (when
  * something is missing), and from Columns and properties.
  *
@@ -25,7 +25,7 @@ import { useProjects } from '../../../stores/projects';
 import { useRouter, type SettingsAnchor } from '../../../stores/router';
 import { useSettings } from '../../../stores/settings';
 import { toast } from '../../../stores/ui';
-import { readinessStations, readyCount, type AutoMergeGuard, type ChecksInfo, type HumanPathsInfo, type PrAvailable, type ReadinessAction, type Station, type StationState } from './readiness';
+import { readinessStations, readyCount, type AutoMergeGuard, type ChecksInfo, type HumanPathsInfo, type MainCiInfo, type PrAvailable, type ReadinessAction, type Station, type StationState } from './readiness';
 
 /** Which board's readiness panel is open. Kept outside the board view so a trip to Settings and Back finds it open. */
 export const useReadinessPanel = create<{ boardId: string | null; open(boardId: string): void; close(): void }>()((set) => ({
@@ -66,8 +66,10 @@ export function useReadiness(meta: Pick<ArtifactMeta, 'projectId'>, board: Kanba
   const [humanPaths, setHumanPaths] = useState<HumanPathsInfo | null | undefined>();
   const [pr, setPr] = useState<PrAvailable | null | undefined>();
   const [guard, setGuard] = useState<AutoMergeGuard | null | undefined>();
+  const [mainCi, setMainCi] = useState<MainCiInfo | null | undefined>();
   // Another project: nothing read for this one yet.
   useEffect(() => {
+    setMainCi(undefined);
     setChecks(undefined);
     setHumanPaths(undefined);
     setPr(undefined);
@@ -91,9 +93,15 @@ export function useReadiness(meta: Pick<ArtifactMeta, 'projectId'>, board: Kanba
     return readInto<AutoMergeGuard>(() => invokeOr('git.autoMergeGuard', { projectId }, null), setGuard);
   }, [projectId, trusted, landingOn, mergeOn, tick]);
 
+  useEffect(() => {
+    // What main's last look found (it looks after each background fetch); reading it runs no gh call but the sign-in check.
+    if (!projectId || !trusted) return;
+    return readInto<MainCiInfo>(() => invokeOr('git.mainCi', { projectId }, null), setMainCi);
+  }, [projectId, trusted, tick]);
+
   const stations = useMemo(
-    () => (board ? readinessStations({ board, project, settings, projectId, checks, humanPaths, pr, guard }) : []),
-    [board, project, settings, projectId, checks, humanPaths, pr, guard],
+    () => (board ? readinessStations({ board, project, settings, projectId, checks, humanPaths, pr, guard, mainCi }) : []),
+    [board, project, settings, projectId, checks, humanPaths, pr, guard, mainCi],
   );
   return { stations, refresh };
 }

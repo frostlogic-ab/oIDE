@@ -35,6 +35,11 @@ export function registerGitHandlers(router: IpcRouter, s: Services, _ctx: MainCo
     s.projects.require(projectId);
     return g.prAvailable(projectId);
   });
+  // Main stays green (autopilot.md): main's CI as last seen, or why it is not watched (Readiness).
+  router.register('git.mainCi', ({ projectId }) => {
+    s.projects.require(projectId);
+    return s.mainCi.status(projectId);
+  });
   router.register('git.pruneOrphans', ({ projectId }) => g.pruneOrphans(projectId));
   // Auto-merge through the forge (ADR 0038): what oIDE found about the base branch rules, and Review's Turn off.
   router.register('git.autoMergeGuard', ({ projectId, refresh }) => g.autoMergeGuard(projectId, refresh === true));

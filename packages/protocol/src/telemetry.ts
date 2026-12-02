@@ -657,9 +657,9 @@ export const TELEMETRY_EVENTS = {
   pr_auto_merge: def({
     from: 'main',
     question:
-      'With Settings › Projects › Ask the forge to merge verified pull requests on, how often does oIDE ask GitHub to auto-merge, refuse because the base branch requires nothing, turn auto-merge off for unverified work, hit a gh error, and see the PR merged?',
+      'With Settings › Projects › Ask the forge to merge verified pull requests on, how often does oIDE ask GitHub to auto-merge, refuse because the base branch requires nothing, hold because main is red, turn auto-merge off for unverified work, hit a gh error, and see the PR merged?',
     props: z.object({
-      outcome: z.enum(['requested', 'refused_unprotected', 'turned_off_stale', 'error', 'merged']),
+      outcome: z.enum(['requested', 'refused_unprotected', 'held_main_red', 'turned_off_stale', 'error', 'merged']),
     }),
   }),
   local_landing: def({
@@ -874,6 +874,12 @@ export const TELEMETRY_EVENTS = {
       'Do boards bring GitHub issues in as cards (kanban-boards.md › Sources): how often a sync runs, how often it fails or cannot run (gh missing, offline, untrusted project), and how many cards one adds?',
     props: z.object({ outcome: z.enum(['ok', 'error', 'unavailable']), added: CountBucket }),
   }),
+  main_ci_watch: def({
+    from: 'main',
+    question:
+      "Main stays green (autopilot.md): how often does the latest CI run on a project's default branch turn red (oIDE adds a card) and green again? Sent once per change, per workflow.",
+    props: z.object({ outcome: z.enum(['red', 'green']) }),
+  }),
   autopilot_toggled: def({
     from: 'main',
     question: 'Do people switch Autopilot (ADR 0039) on for their boards, and do they switch it off again?',
@@ -897,13 +903,13 @@ export const TELEMETRY_EVENTS = {
   autopilot_readiness_opened: def({
     from: 'renderer',
     question:
-      'Do people open Autopilot readiness (autopilot.md › Setup), from where (the header link, the switch when a station is missing, Columns and properties, the board menu), and how many of its nine stations are ready when they do?',
-    props: z.object({ from: z.enum(['header', 'switch', 'board_settings', 'menu']), ready: z.number().int().min(0).max(9) }),
+      'Do people open Autopilot readiness (autopilot.md › Setup), from where (the header link, the switch when a station is missing, Columns and properties, the board menu), and how many of its ten stations are ready when they do?',
+    props: z.object({ from: z.enum(['header', 'switch', 'board_settings', 'menu']), ready: z.number().int().min(0).max(10) }),
   }),
   autopilot_readiness_action: def({
     from: 'renderer',
-    question: 'Which station of Autopilot readiness do people fix from the panel (its action: trust, roles, a card, checks, the gate, human paths, landing, merge, limits)?',
-    props: z.object({ station: z.enum(['project', 'board', 'cards', 'checks', 'gate', 'human-paths', 'landing', 'merge', 'limits']) }),
+    question: 'Which station of Autopilot readiness do people fix from the panel (its action: trust, roles, a card, checks, the gate, human paths, landing, merge, main CI, limits)?',
+    props: z.object({ station: z.enum(['project', 'board', 'cards', 'checks', 'gate', 'human-paths', 'landing', 'merge', 'main-ci', 'limits']) }),
   }),
   schedule_saved: def({
     from: 'main',

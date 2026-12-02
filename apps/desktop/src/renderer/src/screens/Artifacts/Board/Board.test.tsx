@@ -89,6 +89,7 @@ const invoke = vi.fn(async (command: string, input: unknown): Promise<unknown> =
     return { ok: true };
   }
   if (command === 'settings.humanPaths') return { builtIn: ['.oide/**', '.claude/**'], global: [], project: ['infra/**'], projectTrusted: true };
+  if (command === 'git.mainCi') return { projectId: 'oide', branch: 'main', state: 'green', workflows: [{ name: 'CI', state: 'green' }], holding: false };
   if (command === 'autopilot.status') return { paused: false, boards: [{ boardId: 'art-b', ...autopilot }] };
   if (command === 'autopilot.setEnabled') {
     autopilotCalls.push(input);
@@ -904,17 +905,17 @@ describe('Autopilot readiness (autopilot.md › Setup)', () => {
   const trusted = () => useProjects.setState({ list: [{ id: 'oide', name: 'oide', path: '/p/oide', trusted: true, createdAt: 1 }], loaded: true });
   const station = (id: string) => document.querySelector(`[data-station="${id}"]`) as HTMLElement;
 
-  it('a trusted project with a default board: "Ready: n of 9" opens the panel, which names what is missing', async () => {
+  it('a trusted project with a default board: "Ready: n of 10" opens the panel, which names what is missing', async () => {
     useSettings.setState({ settings: Settings.parse(fxSettings) });
     trusted();
     checksInfo = { checks: [{ id: 'test', name: 'Tests', command: 'pnpm test', timeoutSec: 600 }], trusted: true, accepted: false, hash: 'a'.repeat(64), exists: true, errors: [] };
     render(<Harness />);
     // Missing: the two queued cards have no acceptance criteria, and the checks are not accepted.
     const link = await screen.findByTestId('readiness-link');
-    await waitFor(() => expect(link.textContent).toBe('Ready: 7 of 9'));
+    await waitFor(() => expect(link.textContent).toBe('Ready: 8 of 10'));
     fireEvent.click(link);
     const panel = await screen.findByTestId('readiness-panel');
-    expect(within(panel).getAllByRole('listitem').map((li) => li.getAttribute('data-station'))).toEqual(['project', 'board', 'cards', 'checks', 'gate', 'human-paths', 'landing', 'merge', 'limits']);
+    expect(within(panel).getAllByRole('listitem').map((li) => li.getAttribute('data-station'))).toEqual(['project', 'board', 'cards', 'checks', 'gate', 'human-paths', 'landing', 'merge', 'main-ci', 'limits']);
     expect(station('cards').getAttribute('data-state')).toBe('missing');
     expect(station('landing').textContent).toContain('Off: you open pull requests by hand');
     expect(station('human-paths').textContent).toContain('2 built in · 0 for every project · 1 in this project');
@@ -923,14 +924,15 @@ describe('Autopilot readiness (autopilot.md › Setup)', () => {
     fireEvent.click(within(station('checks')).getByRole('button', { name: 'Accept' }));
     await waitFor(() => expect(station('checks').getAttribute('data-state')).toBe('ready'));
     expect(acceptCalls).toEqual([{ projectId: 'oide', hash: 'a'.repeat(64) }]);
-    expect(within(panel).getByRole('status').textContent).toContain('Ready: 8 of 9');
+    expect(within(panel).getByRole('status').textContent).toContain('Ready: 9 of 10');
+    expect(station('main-ci').textContent).toContain('main is green: a failing run becomes a card');
 
     // A setting changed elsewhere shows at once.
     const s = Settings.parse(fxSettings);
     s.agents.verification.checks = false;
     act(() => useSettings.setState({ settings: s }));
     expect(station('gate').getAttribute('data-state')).toBe('missing');
-    expect(screen.getByTestId('readiness-link').textContent).toBe('Ready: 7 of 9');
+    expect(screen.getByTestId('readiness-link').textContent).toBe('Ready: 8 of 10');
 
     // Open the first one: the first queued card without criteria opens next to the panel.
     fireEvent.click(within(station('cards')).getByRole('button', { name: 'Open the first one' }));

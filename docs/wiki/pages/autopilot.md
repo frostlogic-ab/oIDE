@@ -211,12 +211,13 @@ in order, each with its state and the one action that fixes it:
 | Human paths | always: built-ins, global and project counts (`settings.humanPaths`) | Edit… (Settings › Permissions, the board's project picked) |
 | Landing | `agents.landing.openPr` `verified`, the gate not all off, `git.prAvailable` (gh and a remote) | Turn on… (Settings › Agents › Open pull requests on their own) |
 | Merge | `agents.landing.autoMerge[project].on`, Landing on, `git.autoMergeGuard` reports every base protected (or the person allowed merging without required checks) | Turn on… (Settings › Projects › auto-merge) |
+| Main CI | `git.mainCi`: watched (trusted, background fetch on, online, gh signed in) and green, or no run seen yet; `missing` when not watched (says why) or red (names the workflows; a second line says whether auto-merge waits); `off` without a git remote or with the background fetch off | Open the card (the main-is-failing card, when it is on this board) |
 | Limits | always: ceiling, starts per day, review limit | Edit… (Settings › Agents › Autopilot) |
 
 States: `ready`, `off` (an optional station the person left off: the reviewer, Landing, Merge; "Off: you
 merge by hand", counted as ready, never an error), `missing`, `waiting` (after an earlier station: an
 untrusted project's checks, cards without a queue) and `loading`. `readyCount` gives the header's
-**"Ready: 7 of 9"** link (`AutopilotBar`, boards of a project, Autopilot on or off). A new trusted
+**"Ready: 8 of 10"** link (`AutopilotBar`, boards of a project, Autopilot on or off). A new trusted
 project with a default board misses only its checks (and queued cards without criteria).
 
 The board shows the same gap where it is: a queued card without criteria carries a quiet **No criteria**
@@ -231,9 +232,10 @@ first-time dialog, whatever the answer; that dialog's text points at "Ready"); C
 (footer, "Autopilot readiness…"); the board's More actions menu. Open or closed is per screen
 (`useReadinessPanel`, a renderer store), so a trip to Settings keeps it.
 
-**Reads only.** No new IPC, no new switch: settings, trust and the board are live stores; checks, human
-paths, `git.prAvailable` and `git.autoMergeGuard` (only while auto-merge is on, as Settings reads it) are
-read again when those change and on window focus. Nothing in the panel comes from an agent or a repository
+**Reads only.** No new switch: settings, trust and the board are live stores; checks, human
+paths, `git.prAvailable`, `git.autoMergeGuard` (only while auto-merge is on, as Settings reads it) and
+`git.mainCi` (what main's last look at the default branch's CI found; no `gh run` call) are read again
+when those change and on window focus. Nothing in the panel comes from an agent or a repository
 file other than what main already vets (the checks list is shown as accepted only after the person accepted
 its hash); every action is a person's click that opens the place they already change it.
 
@@ -242,10 +244,57 @@ waits up to 60 frames for the block, scrolls to it, focuses it, then drops the a
 board's route is replaced with `open: true`, so Back reopens the board's viewer with the panel. Anchors:
 `project`, `checks`, `auto-merge` (per project), `verify`, `landing`, `autopilot`, `human-paths`.
 
+## Main stays green
+
+Each change is verified alone, but two verified changes can still break the default branch together (a
+renamed function and a new caller; two migrations with the same number). With auto-merge and parallel
+agents nobody watches main's CI, so oIDE does (`MainCiWatcher`, `apps/desktop/src/main/services/main-ci.ts`).
+
+- **When.** After each background fetch round and **before** its PR poll (`GitService.mainCiPoll`), so the
+  auto-merge in that poll decides on this round's state; one project at a time. The PR watcher's rules:
+  trusted projects only, gh installed and signed in, never offline, no git remote → nothing; a gh error
+  backs off per project (`interval × 2^(n-1)`, at most 2 h). With Settings › Agents › Fetch interval at 0
+  nothing looks: `git.mainCi` says `fetch-off` and Readiness reads Off.
+- **What.** `gh run list --branch=<default> --limit 30 --json databaseId,workflowName,status,conclusion,url,headSha,event,createdAt`
+  (`GhCli.runList`), the default branch being `origin/HEAD` else the main checkout's branch
+  (`GitService.defaultBranch`). Per workflow, the latest **finished, decisive** run counts
+  (`latestPerWorkflow`): `failure`, `timed_out`, `startup_failure` are red, `success` green; cancelled,
+  skipped and neutral runs and pull request events say nothing. Only the workflows a look returned are
+  kept: one that left the 30-run window (renamed, deleted, rarely run) is forgotten, so it can neither
+  hold the auto-merge nor read as failing.
+- **Red.** A workflow that turns red (or is red the first time oIDE looks) adds **one** card, author
+  `oide`, to the project's board with Autopilot on, else its first board (`pickBoard`), in the first
+  column that is not the queue (`cardColumn`): never the queue, a person approves the fix like any
+  other card. Title `<branch> is failing: <workflow>`; body: the run link and commit, the failing jobs
+  (`gh run view <id> --json jobs`, `GhCli.runFailedJobs`), the commits since the last green run of that
+  workflow (`git log --first-parent <green>..<red>`, at most 30; `#123 title` for squash merges and
+  GitHub merge commits, else the short sha and subject) and `## Acceptance criteria`. An open card with
+  the same title (made on another computer) is adopted instead of doubled.
+- **One card per failure.** A workflow that turns red while another red workflow's card is open joins
+  that card (an oIDE comment `<workflow> is failing too: <run link>`) instead of adding one; two
+  workflows broken by the same merge share one card.
+- **Still red.** While the card is open (on the board, not in a done column), nothing more; it follows the
+  latest red run. Closed or deleted while still red: only a failing run newer than the last one seen while
+  it was open adds a new card. No board: nothing written; a newer failing run tries again.
+- **Green again.** Once none of the card's workflows is red, one oIDE comment, `<branch> is green again.`
+  (the card does not move: a person or the card's agent closes it).
+- **Hold.** Settings › Projects › Ask the forge to merge › **Hold while main is red**
+  (`agents.landing.autoMerge[project].holdWhileMainRed`, on by default): while a workflow is red, the
+  auto-merge (`GitService.autoMergePrNow`, through `git.mainCiHold`) asks GitHub for nothing new into
+  that branch, says so once per PR head (an info toast) and counts `pr_auto_merge { held_main_red }`;
+  it asks on the next PR lookup once main is green. An auto-merge already asked for is left on. Only a
+  current look holds: never with the background fetch off, nor on a look older than a day
+  (`MAIN_CI_STALE_MS`).
+- **Remembered** per project in oIDE's own database (`ui_state`, `main-ci:<projectId>`): each workflow's
+  state, last run, last green commit and the card. Never in a repository or `board.json`.
+- **Readiness.** The Main CI station (above) reads `git.mainCi` (`MainCiStatus`: `reason`, `branch`,
+  `state`, `workflows`, `error`, `holding`), so without gh, untrusted or offline it says why.
+
 ## Telemetry
 
 `autopilot_toggled { enabled }`, `autopilot_start { outcome: started | held, reason? }` (a hold once
-per change of reason per board), `autopilot_budget_hit { kind: tokens | time }` (once per hit), setting keys `agents.autopilot.*`; from the renderer
+per change of reason per board), `autopilot_budget_hit { kind: tokens | time }` (once per hit), `main_ci_watch { outcome: red | green }` (once per change, per
+workflow), setting keys `agents.autopilot.*`; from the renderer
 `autopilot_readiness_opened { from, ready }` and `autopilot_readiness_action { station }` ([telemetry](telemetry.md)).
 
 ## Flow numbers
@@ -300,6 +349,11 @@ The Playwright e2e `apps/desktop/e2e/autopilot-line.spec.ts` walks the happy pat
 
 `apps/desktop/src/main/services/autopilot.test.ts` (fake clock and timers, fakes for the supervisor,
 accounts and store: eligibility, order, every governor line, reasons, the switch, restart),
+`apps/desktop/src/main/services/main-ci.test.ts` (main stays green: one card, one card for two broken
+workflows, a later failure joining it, green comment, closed cards, adoption, the board, a red workflow
+leaving the run window, fetch off, stale memory, untrusted/offline/no gh, back-off, the hold), the
+`main stays green` cases in `git.test.ts` (auto-merge held while red; the watch runs before the round's PR
+poll), `readiness.test.ts`,
 `test/integration/autopilot.test.ts` (fake-claude `review` scenario: two cards with Max running 1, a
 card an agent moved or edited, a blocked card, restart), `test/integration/autopilot-line.test.ts` (the
 whole line, [above](#the-line-end-to-end)), `test/security/autopilot.test.ts` (no agent,
