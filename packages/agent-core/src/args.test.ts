@@ -589,3 +589,37 @@ describe('buildLaunch for a reviewer (ADR 0034)', () => {
     expect(flagValue(p.args, '--allowedTools')).not.toContain('review_diff');
   });
 });
+
+describe('buildLaunch for a board planning agent (Plan with an agent)', () => {
+  const planner = (patch: Partial<AgentSpec> = {}) =>
+    spec({ title: 'Plan: add SSO', workIn: 'artifact-folder', artifactId: 'board-1', boardPlan: true, mode: 'auto', techniques: ['t-sys', 't-first'], strategy: { kind: 'routed', lead: { model: 'opus' }, simple: { model: 'haiku' }, standard: { model: 'sonnet' }, complex: { model: 'opus' } }, ...patch });
+  const pctx = (patch: Partial<LaunchContext> = {}) => ctx({ cli: CliInfo.parse({ ...cli, features: { ...cli.features, tools: true } }), cwd: '/app/artifact-agents/agt-1', projectPath: '/repos/web', extensionTools: [{ server: 'db', tool: 'query', risk: 'read', enabled: true }], startAgents: false, ...patch });
+
+  it('reads the project with the read tools only, and gets the planning contract', () => {
+    const p = buildLaunch(planner(), pctx());
+    expect(flagValue(p.args, '--tools')).toBe('Read,Grep,Glob,ToolSearch');
+    expect(flagValue(p.args, '--add-dir')).toBe('/repos/web');
+    expect(flagValue(p.args, '--allowedTools')).toBe('Read,Grep,Glob,ToolSearch,mcp__oide__board_read');
+    expect(flagValue(p.args, '--disallowedTools')).toMatch(/^Edit,Write,MultiEdit,NotebookEdit,Bash,PowerShell,WebFetch,WebSearch,Agent,Task/);
+    expect(p.args).not.toContain('--agents');
+    expect(p.args).not.toContain('--allow-dangerously-skip-permissions');
+    expect(p.appendSystemPrompt).toMatch(/^You are running inside oIDE as the planning agent "Plan: add SSO"/);
+    expect(p.appendSystemPrompt).toMatch(/The project is \/repos\/web: read it with Read, Grep and Glob/);
+    expect(p.appendSystemPrompt).toMatch(/oIDE refuses anything else: moving cards, the queue, other people's cards/);
+    // No techniques, no extension tools, no agents_start.
+    expect(p.appendSystemPrompt).not.toContain('Be terse.');
+    expect(p.firstMessage && JSON.stringify(p.firstMessage)).not.toContain('Write a failing test first.');
+    expect(p.args.join(' ')).not.toContain('mcp__db__query');
+    expect(p.appendSystemPrompt).not.toMatch(/agents_start/);
+  });
+
+  it('never runs in Bypass', () => {
+    expect(() => buildLaunch(planner({ mode: 'bypassPermissions' }), pctx({ settings: { ...testSettings(), claude: { ...testSettings().claude, allowBypass: true } } }))).toThrow(LaunchError);
+  });
+
+  it('is an ordinary board agent without the flag', () => {
+    const p = buildLaunch(planner({ boardPlan: undefined }), pctx());
+    expect(p.args).not.toContain('--add-dir');
+    expect(p.appendSystemPrompt).toMatch(/artifact agent/);
+  });
+});

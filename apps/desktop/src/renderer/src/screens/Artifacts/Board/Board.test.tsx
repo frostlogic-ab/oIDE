@@ -41,6 +41,8 @@ const acceptCalls: unknown[] = [];
 /** What main says the next apply closed while a linked agent is live (`closed` in the boardApply answer). */
 let closedNext: CommandOutput<'artifacts.boardApply'>['closed'] | undefined;
 const stopCalls: unknown[] = [];
+/** rtifacts.planBoard calls (Plan with an agent…). */
+const planCalls: unknown[] = [];
 
 const meta = () => ArtifactMeta.parse({ id: 'art-b', slug: 'backlog', title: 'Product Backlog', kind: 'board', projectId: 'oide', location: 'repo', version, entry: 'board.json', createdAt: now, updatedAt: now });
 const detailNow = (): Detail => ({ meta: meta(), content: serializeBoard(board), uses: [], versions: [{ version, ts: now, author: 'user' }] });
@@ -61,6 +63,10 @@ const invoke = vi.fn(async (command: string, input: unknown): Promise<unknown> =
     const closed = closedNext;
     closedNext = undefined;
     return { meta: meta(), board, results: out.results, ...(approved.length ? { approved } : {}), ...(closed ? { closed } : {}) };
+  }
+  if (command === 'artifacts.planBoard') {
+    planCalls.push(input);
+    return AgentSummary.parse({ id: 'a-plan', projectId: 'oide', title: 'Plan: Add SSO', status: 'running', mode: 'auto', model: 'opus', workIn: 'artifact-folder', artifactId: 'art-b', boardPlan: true, createdAt: now, updatedAt: now });
   }
   if (command === 'agents.stopForCard') {
     stopCalls.push(input);
@@ -137,6 +143,7 @@ beforeEach(() => {
   useReadinessPanel.setState({ boardId: null });
   closedNext = undefined;
   stopCalls.length = 0;
+  planCalls.length = 0;
   invoke.mockClear();
   useAgents.setState({ byId: {} });
   useSettings.setState({ settings: null });
@@ -966,5 +973,42 @@ describe('Autopilot readiness (autopilot.md › Setup)', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Autopilot readiness…' }));
     expect(await screen.findByTestId('readiness-panel')).toBeTruthy();
     expect(screen.queryByRole('dialog', { name: 'Columns and properties' })).toBeNull();
+  });
+});
+
+describe('Plan with an agent (kanban-boards.md)', () => {
+  it('flags queued cards without acceptance criteria with a quiet No criteria chip', async () => {
+    board = applyBoardOps(
+      board,
+      [
+        { op: 'add_card', title: 'Ready to build', column: 'Approved', body: '## Acceptance criteria\n\n- [ ] It works' },
+        { op: 'add_card', title: 'Just an idea', column: 'Proposed' },
+      ],
+      { author: 'user' },
+    ).board;
+    render(<Harness />);
+    const approved = column(/^Approved, 3 cards/);
+    const chips = within(approved).getAllByText('No criteria');
+    expect(chips).toHaveLength(2);
+    expect(tipOf(chips[0]!)).toContain('No criteria: the reviewer can only guess.');
+    const ready = within(approved).getByRole('button', { name: 'Ready to build' }).closest('li')!;
+    expect(within(ready as HTMLElement).queryByText('No criteria')).toBeNull();
+    // Only the queue: a proposed card is not judged yet.
+    expect(within(column(/^Proposed, 1 card/)).queryByText('No criteria')).toBeNull();
+  });
+
+  it('Plan with an agent… starts the planning agent with the goal, and says where the cards land', async () => {
+    render(<Harness />);
+    fireEvent.click(screen.getByRole('button', { name: 'Plan with an agent…' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Plan with an agent' });
+    expect(dialog.textContent).toMatch(/adds cards to Proposed/);
+    expect(dialog.textContent).toMatch(/Nothing reaches Approved or starts until you move it there/);
+    const start = within(dialog).getByRole('button', { name: 'Start planning' });
+    expect((start as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(within(dialog).getByLabelText('Goal'), { target: { value: 'Add SSO' } });
+    expect(within(dialog).getByRole('button', { name: '+ Artifact or file' })).toBeTruthy();
+    fireEvent.click(start);
+    await waitFor(() => expect(planCalls).toEqual([{ id: 'art-b', goal: 'Add SSO', context: [] }]));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Plan with an agent' })).toBeNull());
   });
 });

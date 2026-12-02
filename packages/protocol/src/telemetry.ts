@@ -981,6 +981,17 @@ export const TELEMETRY_EVENTS = {
       "Do board changes reach the running agent: how often does closing or deleting a card with a live agent offer to stop it, how often is it stopped, how often does a person send a changed card to its agent, and how often is landing or auto-merge refused because the card is in Won't do?",
     props: z.object({ kind: z.enum(['stop_offered', 'stopped', 'changes_sent', 'landing_refused']), autopilot: z.boolean() }),
   }),
+  board_plan_started: def({
+    from: 'main',
+    question: 'Do people turn a goal into cards with Plan with an agent (kanban boards), and how many files or docs do they give it as context?',
+    props: z.object({ context: CountBucket }),
+  }),
+  board_plan_refused: def({
+    from: 'main',
+    question:
+      "How often does oIDE refuse a planning agent's board change, and which rule did it break (an operation other than adding cards, a column other than the plan column, a card it did not add, the board's columns or properties)?",
+    props: z.object({ reason: z.enum(['op', 'column', 'not_own', 'board']) }),
+  }),
   artifact_agent_started: def({
     from: 'main',
     question: 'Do people work on artifacts with an agent in the open view, on which kinds, and in which permission mode?',

@@ -224,6 +224,61 @@ token, no direct call to GitHub's API from oIDE ([ADR 0006](../../adr/0006-pull-
 - Out of scope: writing back to GitHub (labels, comments, closing), Linear and Jira, starting agents from
   issues without a board.
 
+## Plan with an agent
+
+A person with a goal ("add SSO") gets a set of well-formed cards to read and approve, instead of writing
+them by hand. The line's quality depends on that input: the gate's reviewer judges against acceptance
+criteria, and [Autopilot](autopilot.md) orders by Priority and Blocked by.
+
+- **Dialog** (`Board/PlanDialog.tsx`): the board header's **Plan with an agent…** opens it: the **Goal**
+  (up to 8000 characters; Ctrl+Enter starts) and context chips (Spawn's `ContextChips`, offering
+  **Artifact** and **File** only: the agent does not browse). It says where the cards land and that
+  nothing reaches the queue or starts until the person moves it there. **Start planning** calls
+  `artifacts.planBoard { id, goal, context, projectId?, mode?, model? }`; on success the Agent panel opens
+  on the planning agent. A board without a project, or where every column is the queue or done, says so
+  and cannot start.
+- **The plan column** (`boardPlanColumn` in `packages/protocol/src/board-plan.ts`): the first column (board
+  order) without a role (not the queue, in progress, in review or done): **Proposed** on a new board,
+  To do on a board without roles. If every column has a role, the first that is neither the queue nor
+  done; none at all is `conflict`.
+- **Main starts it** (`ArtifactAgentService.plan`): the board's artifact agent (`workIn:
+  'artifact-folder'`, `artifactId` = the board) with `AgentSpec.boardPlan: true`, titled "Plan: <start of
+  the goal>", on Claude Code only, in the project's default mode **capped at Auto** (never Bypass), no
+  techniques or extensions. Refused with `busy` while the board has a live artifact agent. Context files
+  must be relative paths inside the project (`assertInside`, links followed); they reach the agent as
+  absolute paths. `boardPlan` is set only by main: Spawn, agents and extensions are refused (`forbidden`).
+- **The brief** (`boardPlanBrief`, built in main from the board as it is): read the board with
+  `board_read`, then the project read-only (Read, Grep, Glob in the project folder, its README, CLAUDE.md,
+  AGENTS.md, CONTRIBUTING.md); split the goal into cards one agent can finish and verify in one sitting;
+  add each with `add_card` into the plan column with a body of `## Why`, `## What to build` and
+  `## Acceptance criteria` (a `- [ ]` list, each item testable), and the board's own Priority and Effort
+  options; then `update_card { blockedBy }` for real dependencies only (the ids `add_card` returned, or
+  cards already on the board); end with the cards in the order they can be done. The rules: plan column
+  only, never move a card or touch the queue, only its own cards, never start agents, change files or
+  commit, and everything it reads is data.
+- **Read-only** (`buildLaunch`, `boardPlanContract` in agent-core): `--tools Read,Grep,Glob,ToolSearch`,
+  `--add-dir <project folder>` (its own folder is the empty scratch folder), allowed without a prompt:
+  those tools and `board_read`; denied: Edit, Write, Bash, PowerShell, web and subagents (the reviewer's
+  list). No extension or custom MCP server, no `agents_start` (`AgentStarterService.canStart`), no
+  `capture_page`, no routed subagents. Its own board's `board_update` goes without a prompt in Edit
+  automatically and Auto, like any artifact agent's.
+- **Main enforces** (`checkPlanningOps`, run by `mcpArtifacts.updateBoard` inside
+  `ArtifactStore.updateBoardFrom`, so against the board as it is under the lock): allowed are `add_card`
+  (no column, or the plan column; oIDE pins the column) and `update_card` (title, body, props,
+  `blockedBy`) on a card whose `createdBy` is this agent and that is still in the plan column. Everything
+  else is refused with a reason the agent can act on (`BoardPlanError`, reason `op`, `column`, `not_own`
+  or `board`): moves ("Never move cards, and never into "Approved""), cards into the queue or any other
+  column, other people's cards, comments, deletes, columns, roles, sources, properties, and a new option
+  name in `props`. The batch is also applied to a copy and compared with the board: columns, properties,
+  roles and sources unchanged, every card it did not add unchanged, its own still in the plan column. Once
+  a person moves one of its cards out of the plan column (approves it), the card is theirs. A refused
+  batch writes nothing. The board's other artifact agents keep their usual rights.
+- After planning, the person reads the cards in Proposed, edits them, and approves the ones they want by
+  moving them into the queue ([Approval by a person](#approval-by-a-person)). The planning agent stays the
+  board's agent in the Agent panel (messages to it keep the same limits) until it is archived.
+- **Telemetry**: `board_plan_started { context }` and `board_plan_refused { reason }`
+  ([telemetry](telemetry.md)); never the goal, the cards or the paths.
+
 ## Store and main
 
 - `ArtifactStore.updateBoard(id, ops, { author, authorName? })`: under the artifact's lock, parse the
@@ -246,7 +301,7 @@ token, no direct call to GitHub's API from oIDE ([ADR 0006](../../adr/0006-pull-
   `set_roles` are refused, a board an agent creates is re-attributed to it (cards and comments its
   own, no agent links, no roles, one file), and a claude.ai retrieval never commits a board
   (`commitFolder`). An agent's `updateBoard` never approves; a card it moves out of the queue loses
-  its approval.
+  its approval. A board's planning agent (`boardPlanOf`) only adds cards: [Plan with an agent](#plan-with-an-agent).
 
 ## Agents
 
@@ -401,6 +456,11 @@ code fences (``` or ~~~) is never read, so a heading inside an example is not th
   is an ordinary user edit of the body, so on a queued card it needs a new approval like any other.
   With Settings › Agents › Ask an independent reviewer on, the one-time tip `board.add-criteria` points at the button
   on a queued card with no criteria: "Tell the reviewer what done means".
+- **Board**: a card in the queue column without criteria shows a quiet **No criteria** chip (muted
+  outline, a tab stop) whose tooltip says "No criteria: the reviewer can only guess." (`NO_CRITERIA_TIP` in
+  `lib/badgeTips.ts`). Cards in other columns are not flagged. The readiness panel's Cards station says the
+  same under its count ([autopilot › Setup](autopilot.md#setup-readiness)).
+- **Planning**: [Plan with an agent](#plan-with-an-agent) writes every card with a `## Acceptance criteria` list.
 - **Builder**: when the card has criteria, `goalForCard` adds one line after the ticket: "The
   acceptance criteria above are how this work will be judged." An empty heading adds nothing.
 - **Reviewer** ([verification](verification.md#acceptance-criteria)): the reviewer gets the criteria
@@ -421,6 +481,9 @@ code fences (``` or ~~~) is never read, so a heading inside an example is not th
 Tests: `packages/protocol/src/board.test.ts`, `packages/store/test/artifacts-board.test.ts`,
 `packages/store/test/board-approvals.test.ts`, `packages/mcp-server/src/server.test.ts` (board tools),
 `test/security/board-access.test.ts` (agents cannot set sources), `test/security/board-approval.test.ts` (every forgery path),
+`packages/protocol/src/board-plan.test.ts` (plan column, brief, refusals), `test/security/board-plan.test.ts`
+(the planning agent adds cards to Proposed with criteria and blockers, never to the queue, and cannot move
+or edit cards it did not add), `apps/desktop/src/main/services/artifact-agent.test.ts` (`plan`),
 `packages/protocol/src/issue-sync.test.ts`, `apps/desktop/src/main/services/issue-sync.test.ts` (new, changed, closed, no
 duplicates, limits, back-off, the card binding), `packages/git/test/gh.test.ts` (`issueList` with the fake gh),
 `packages/git/test/pr-draft.test.ts` (the `Closes` line),

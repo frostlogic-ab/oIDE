@@ -1,0 +1,115 @@
+/**
+ * Plan with an agent… (kanban-boards.md › Plan with an agent): the board header's dialog. The person
+ * gives a goal and, optionally, files of the project or artifacts as context; main starts the board's
+ * artifact agent in planning mode (`artifacts.planBoard`) with a brief it builds itself. The agent reads
+ * the project read-only and adds cards to the board's first column without a role; nothing reaches the
+ * queue or starts until a person moves it there.
+ */
+import { useRef, useState } from 'react';
+import { BOARD_PLAN_LIMITS, boardPlanColumn, resolveRoles, type AgentSummary, type ArtifactMeta, type ContextChip, type KanbanBoard } from '@oide/protocol';
+import { Button, Dialog, TextArea } from '@oide/ui';
+import { ipcErrorMessage, oide } from '../../../lib/bridge';
+import { ContextChips } from '../../Spawn/components/ContextChips';
+
+export interface PlanDialogProps {
+  meta: ArtifactMeta;
+  board: KanbanBoard;
+  onClose: () => void;
+  /** The planning agent started (the board's Agent panel shows it). */
+  onStarted: (agent: AgentSummary) => void;
+}
+
+const PLAN_KINDS = ['artifact', 'file'] as const;
+
+export function PlanDialog({ meta, board, onClose, onStarted }: PlanDialogProps) {
+  const [goal, setGoal] = useState('');
+  const [context, setContext] = useState<ContextChip[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const goalRef = useRef<HTMLTextAreaElement>(null);
+  const column = boardPlanColumn(board);
+  const queue = board.columns.find((c) => c.id === resolveRoles(board).queue);
+  const canStart = !!column && !!meta.projectId && goal.trim() !== '' && !busy;
+
+  const start = async () => {
+    if (!canStart) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const agent = await oide.invoke('artifacts.planBoard', { id: meta.id, goal: goal.trim(), context: context.slice(0, BOARD_PLAN_LIMITS.context) });
+      onStarted(agent);
+    } catch (err) {
+      setError(ipcErrorMessage(err));
+      setBusy(false);
+    }
+  };
+
+  const where = column ? <strong className="text-ink-2 font-semibold">{column.name}</strong> : 'the first column';
+  return (
+    <Dialog
+      open
+      onClose={onClose}
+      title="Plan with an agent"
+      width={560}
+      position="top"
+      initialFocus={goalRef}
+      description={
+        <>
+          An agent reads the project and this board, then adds cards to {where}: why, what to build, acceptance criteria, priority, effort and what
+          each one waits for. {queue ? <>Nothing reaches {queue.name} or starts until you move it there.</> : 'It never moves cards or starts agents.'}
+        </>
+      }
+      footer={
+        <>
+          <Button size={32} variant="ghost" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button size={32} variant="primary" onClick={() => void start()} disabled={!canStart}>
+            {busy ? 'Starting…' : 'Start planning'}
+          </Button>
+        </>
+      }
+    >
+      <form
+        className="flex flex-col gap-3"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void start();
+        }}
+      >
+        <TextArea
+          ref={goalRef}
+          label="Goal"
+          rows={4}
+          value={goal}
+          maxLength={BOARD_PLAN_LIMITS.goal}
+          placeholder="Add single sign-on with the company's identity provider"
+          hint="What you want, in a few sentences. Ctrl+Enter starts."
+          onChange={(e) => setGoal(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+              e.preventDefault();
+              void start();
+            }
+          }}
+        />
+        {meta.projectId && <ContextChips value={context} onChange={setContext} projectId={meta.projectId} kinds={PLAN_KINDS} tip={false} />}
+        {!meta.projectId && (
+          <p role="alert" className="m-0 text-[12.5px] text-warn">
+            This board belongs to no project, so there is no code to read. Create the board in a project to plan with an agent.
+          </p>
+        )}
+        {!column && (
+          <p role="alert" className="m-0 text-[12.5px] text-warn">
+            Every column is the queue or done. Add a column for proposed cards first (Columns and properties).
+          </p>
+        )}
+        {error && (
+          <p role="alert" className="m-0 text-[12.5px] text-bad">
+            {error}
+          </p>
+        )}
+      </form>
+    </Dialog>
+  );
+}
