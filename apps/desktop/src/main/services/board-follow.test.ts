@@ -437,6 +437,17 @@ describe('BoardFollowService', () => {
     expect(n.card().comments[0]!.text.split('\n')[0]).toBe('Needs a person: touches .github/workflows/ci.yml and 6 more');
   });
 
+  it('gate failed on work that touches a path that needs a person: the comment names both', async () => {
+    const review = { agentId: 'a1', summary: 'Done.', checks: [], submittedAt: 1000 };
+    const needsPerson = { count: 1, sample: [{ path: '.oide/checks.json', pattern: '.oide/**', source: 'built-in' as const }], submittedAt: 1000 };
+    const v = { round: 0, maxRounds: 3, checks: 'pending' as const, reviewer: 'off' as const, startedAt: 1000, finishedAt: 5000 };
+    const t = setup({ link: ['a1'] });
+    await t.svc.start();
+    await t.emit(summary('a1', { status: 'ready-for-review', createdAt: 900, review, needsPerson, verification: { ...v, state: 'failed', reason: 'The checks were cancelled before they finished.' } }));
+    expect(t.column()).toBe('In review');
+    expect(t.card().comments[0]!.text.split('\n')[0]).toBe('Gate failed · needs a person: .oide/checks.json. The checks were cancelled before they finished.');
+  });
+
   it('gate stepped aside (nothing to verify) or off: the submit moves the card as before, without an outcome line', async () => {
     const review = { agentId: 'a1', summary: 'Done.', checks: [], submittedAt: 1000 };
     const t = setup({ link: ['a1'] });
@@ -575,5 +586,15 @@ describe('gateLine', () => {
     const missing = gateLine({ verification: { ...v, state: 'checks-missing', checks: 'skipped', reviewer: 'pass', missing: 'not-run', reason: 'The project declares checks, but none ran on this work, so it is not Verified.' } })!;
     expect(missing).toBe('Checks did not run: The project declares checks, but none ran on this work, so it is not Verified.');
     expect(missing).not.toContain('Verified ·');
+  });
+
+  it('names the paths that need a person with every gate end, not only a pass', () => {
+    const np = { count: 3, sample: [{ path: '.oide/checks.json', pattern: '.oide/**', source: 'built-in' as const }, { path: 'package.json', pattern: 'package.json "scripts"', source: 'package-json' as const }], submittedAt: 1 };
+    expect(gateLine({ needsPerson: np, verification: { ...v, state: 'failed', round: 2, reason: 'The checks still fail after 2 rounds of fixes.' } })).toBe('Gate failed after 2 rounds · needs a person: .oide/checks.json, package.json and 1 more. The checks still fail after 2 rounds of fixes.');
+    expect(gateLine({ needsPerson: np, verification: { ...v, state: 'failed' } })).toBe('Gate failed · needs a person: .oide/checks.json, package.json and 1 more. Over to you.');
+    expect(gateLine({ needsPerson: np, verification: { ...v, state: 'checks-missing', missing: 'not-accepted', reason: 'Nobody accepted the checks.' } })).toBe('Checks did not run · needs a person: .oide/checks.json, package.json and 1 more. Nobody accepted the checks.');
+    expect(gateLine({ needsPerson: np, verification: { ...v, state: 'needs-person' } })).toBe('Needs a person: touches .oide/checks.json, package.json and 1 more');
+    const unreadable = { count: 1, sample: [{ path: '', pattern: 'unusual path', source: 'unreadable' as const }], submittedAt: 1 };
+    expect(gateLine({ needsPerson: unreadable, verification: { ...v, state: 'failed', reason: 'x.' } })).toBe('Gate failed · needs a person: paths oIDE could not check. X.');
   });
 });

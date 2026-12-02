@@ -833,6 +833,7 @@ export class VerificationService {
    */
   private async finishMissing(g: Gate, token: number, missing: ChecksMissing, why: string): Promise<void> {
     const fingerprint = await this.o.fingerprint(g.agentId).catch(() => undefined);
+    await this.pathsChecked(g);
     if (token !== g.token || this.gates.get(g.agentId) !== g) return;
     this.gates.delete(g.agentId);
     g.token++;
@@ -850,6 +851,9 @@ export class VerificationService {
   /** Over to the user, with the reason. Nothing more is sent. */
   private async fail(g: Gate, reason: string, logReason: string, toast?: string, line?: { v: NonNullable<AgentVerification['line']>; raised: boolean }): Promise<void> {
     if (this.gates.get(g.agentId) !== g) return;
+    const token = g.token;
+    await this.pathsChecked(g);
+    if (token !== g.token || this.gates.get(g.agentId) !== g) return;
     this.gates.delete(g.agentId);
     g.token++;
     this.clearRetry(g);
@@ -929,6 +933,15 @@ export class VerificationService {
     const more = alarm.files.length > 3 ? ` and ${alarm.files.length - 3} more` : '';
     const reason = `The line has a problem: same failures in ${n} agents (${shown}${more}). oIDE did not send them back to the agent; look at main or the machine first.`;
     return this.fail(g, reason.slice(0, 500), 'line alarm', `The line has a problem: same failures in ${n} agents.`, { v, raised: alarm.raised });
+  }
+
+  /**
+   * Every gate end waits for main's check of the paths that always need a person (ADR 0035), not only a
+   * pass: Gate failed and Checks did not run name the guarded paths too (the card comment, the Wall,
+   * Review), so whoever merges such work by hand sees them. Its answer does not change the outcome.
+   */
+  private async pathsChecked(g: Gate): Promise<void> {
+    await this.o.needsPerson?.(g.agentId).catch(() => true);
   }
 
   /** A gate oIDE started on changed Verified work: no new submit, so no new "ready for review". */

@@ -7,6 +7,7 @@ import { fileList, freshnessText, useMergePredictions } from '../../stores/merge
 import { setupMockApp } from '../SourceControl/testing';
 import { useRouter } from '../../stores/router';
 import ReviewScreen from './index';
+import { MergeDialog } from './MergeDialog';
 
 /**
  * "Merge into main?" states: predicted clean, predicted conflicts (Ask agent to resolve primary,
@@ -152,5 +153,20 @@ describe('merge freshness text', () => {
     expect(freshnessText(prediction({ target: { sha: 'abcdef123456' } }))).toBe('Up to date with abcdef1');
     expect(freshnessText(prediction({ status: 'unavailable' }))).toBeUndefined();
     expect(fileList(['a', 'b', 'c', 'd', 'e'])).toBe('a, b, c and 2 more');
+  });
+});
+
+describe('merge confirmation: paths that always need a person (ADR 0035)', () => {
+  const base = { agentTitle: 'Rerun failing tests', branch: 'oide/rerun', target: 'main', predicting: false, resolving: false, sensitiveFiles: [], onClose() {}, onMerge() {}, onAsk() {}, onHandOff() {} };
+  it('names the guarded paths whatever the gate said', () => {
+    const needsPerson = { count: 2, sample: [{ path: '.oide/checks.json', pattern: '.oide/**', source: 'built-in' as const }], submittedAt: 1 };
+    render(<MergeDialog {...base} state={{ step: 'confirm', conflicts: [] }} needsPerson={needsPerson} />);
+    const note = screen.getByTestId('merge-needs-person');
+    expect(note.textContent).toBe('Needs a person: this work touches 2 paths that always need one: .oide/checks.json and 1 more. Read them before you merge.');
+  });
+
+  it('says nothing when the work touches none', () => {
+    render(<MergeDialog {...base} state={{ step: 'confirm', conflicts: [] }} />);
+    expect(screen.queryByTestId('merge-needs-person')).toBeNull();
   });
 });

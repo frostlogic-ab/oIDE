@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { BOARD_CHANGED_LEAD as CHANGED_LEAD, BOARD_LIMITS, BOARD_MERGED_IN_LEAD as MERGED_IN_LEAD, BOARD_OIDE_AUTHOR, BOARD_OIDE_AUTHOR_NAME, resolveRoles, type AgentSummary, type AgentVerification, type ArtifactMeta, type BoardCard, type BoardOp, type BoardOpContext, type KanbanBoard } from '@oide/protocol';
+import { BOARD_CHANGED_LEAD as CHANGED_LEAD, BOARD_LIMITS, BOARD_MERGED_IN_LEAD as MERGED_IN_LEAD, BOARD_OIDE_AUTHOR, BOARD_OIDE_AUTHOR_NAME, needsPersonPathsText, resolveRoles, type AgentSummary, type AgentVerification, type ArtifactMeta, type BoardCard, type BoardOp, type BoardOpContext, type KanbanBoard } from '@oide/protocol';
 
 /**
  * Cards follow their agents (kanban-boards.md › Cards follow their agents). When an agent linked to a
@@ -141,24 +141,24 @@ const rounds = (n: number) => `${n} ${n === 1 ? 'round' : 'rounds'}`;
 /**
  * The first line of a review comment once the verification gate ended: "Verified · checks 4/4 ·
  * reviewer pass", "Gate failed after 3 rounds: <reason>", "Needs a person: touches <paths>", "Checks did
- * not run: <reason>" (declared checks that did not run, never "Verified · checks skipped"). oIDE's
- * own words (the gate's reason is written by oIDE), apart from the paths that matched.
+ * not run: <reason>" (declared checks that did not run, never "Verified · checks skipped"). Work that
+ * touches paths that always need a person says so with every outcome, not only a pass: "Gate failed ·
+ * needs a person: .oide/checks.json. <reason>" (ADR 0035), so whoever merges failed work by hand still
+ * sees the guarded paths. oIDE's own words (the gate's reason is written by oIDE), apart from the paths.
  */
 export function gateLine(s: Pick<AgentSummary, 'verification' | 'checksRun' | 'needsPerson'>): string | undefined {
   const v = s.verification;
   if (!v || !GATE_ENDED.has(v.state)) return undefined;
-  if (v.state === 'failed') {
-    const reason = cut(v.reason ?? 'over to you.', GATE_DETAIL_MAX);
-    return v.round > 0 ? `Gate failed after ${rounds(v.round)}: ${reason}` : `Gate failed: ${reason}`;
+  const np = s.needsPerson && s.needsPerson.count > 0 ? s.needsPerson : undefined;
+  const paths = np ? cut(needsPersonPathsText(np), GATE_DETAIL_MAX) : undefined;
+  if (v.state === 'failed' || v.state === 'checks-missing') {
+    const head = v.state === 'checks-missing' ? 'Checks did not run' : v.round > 0 ? `Gate failed after ${rounds(v.round)}` : 'Gate failed';
+    const raw = v.reason ?? (v.state === 'checks-missing' ? 'the project declares checks, but none ran on this work.' : 'over to you.');
+    const reason = cut(raw, GATE_DETAIL_MAX);
+    if (!paths) return `${head}: ${reason}`;
+    return `${head} · needs a person: ${paths}. ${reason.charAt(0).toUpperCase()}${reason.slice(1)}`;
   }
-  if (v.state === 'checks-missing') return `Checks did not run: ${cut(v.reason ?? 'the project declares checks, but none ran on this work.', GATE_DETAIL_MAX)}`;
-  if (v.state === 'needs-person') {
-    const np = s.needsPerson;
-    if (!np?.count) return 'Needs a person: it touches paths that always need one.';
-    const shown = np.sample.map((m) => m.path);
-    const more = np.count > shown.length ? ` and ${np.count - shown.length} more` : '';
-    return `Needs a person: touches ${cut(shown.join(', '), GATE_DETAIL_MAX)}${more}`;
-  }
+  if (v.state === 'needs-person') return paths ? `Needs a person: touches ${paths}` : 'Needs a person: it touches paths that always need one.';
   const parts = ['Verified'];
   const list = s.checksRun?.state === 'done' ? s.checksRun.checks : [];
   const flaky = list.filter((c) => c.status === 'flaky').length;
