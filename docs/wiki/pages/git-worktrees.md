@@ -227,8 +227,17 @@ that merged in:
   "Conflicts with main" on the tile and a note with **Ask to resolve** in Review
   (`git.askToResolve { source: 'keep-current' }`). With the gate on, `onBaseConflict` →
   `VerificationService.conflictRound` sends it as a gated round instead. Once per target commit.
+- **Gate failed work comes back** ([verification](verification.md#gate-failed-work-comes-back-when-main-moves)).
+  The same round runs `retryGateFailed` for each agent first, whatever the setting: a waiting agent whose
+  gate failed for reasons that were not its branch's (`AgentVerification.mainRetry`), on a head of the
+  target it does not yet contain and the gate has not tried (`gateRetry.wants`), gets that head merged in by
+  the same code (`mergeLandsOn`: merge-tree, then `git merge --no-ff` in the push queue) and the gate runs
+  again (`gateRetry.start`). A conflict sets `baseConflict` for Ask to resolve and notes the head as tried;
+  under Autopilot (or with the setting on) `onBaseConflict` makes it a gated round. A branch that already
+  contains the head is left alone.
 - Tests: `apps/desktop/src/main/services/keep-current.test.ts` (real repos, including two Verified
-  agents where one is merged and the other is kept current and re-verified with no click).
+  agents where one is merged and the other is kept current and re-verified with no click, and a Gate
+  failed agent merged up and Verified with the setting off, once per head).
 
 ## Worktree fingerprint
 

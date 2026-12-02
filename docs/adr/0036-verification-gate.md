@@ -175,3 +175,35 @@ Alternatives considered: re-verify on every fingerprint change without a debounc
 every keystroke of a person's edit); always run the reviewer (a full agent turn on the plan for every
 merge of main, though the reviewed diff did not change); keep the label and leave it to the person (the
 line stops, which is what this amendment fixes).
+
+## Amendment (2026-12-02): gate failed work comes back when main moves
+
+Eight cards ended Gate failed because main's own suite failed; when main was fixed they waited for a
+person to ask each agent to merge main and submit again, and then all passed first time with no change.
+The gate knew the failures were not the branches' (each builder answered every round with no change) and
+the keep-current round knew when main moved.
+
+- **Which failures.** A failed gate records `mainRetry { cause, checks, mainSha? }` only when the failure
+  was not the branch's: `no-change` (its checks failed and every check-failure round was answered with no
+  change to the work; main merged in cleanly counts as no change), or `base-failing` / `environment` when a
+  later step learns that. A round that changed the work, review findings, or a send-back that never
+  reached the agent: the branch stays Gate failed.
+- **When.** The keep-current round (after each background fetch round and after a local Merge) looks at
+  such idle agents **whether or not Keep branches current is on**: this is the gate's own recovery, and the
+  merge is what a person did by hand. On a head of what the branch lands on that the branch does not
+  contain and that was not tried for this agent: a clean merge (the keep-current code: merge-tree, then
+  `git merge --no-ff` in the worktree; never a rebase, never a push, never over uncommitted work), then
+  the gate from step 1 with a fresh round budget (`trigger: main_moved`). Once per head, kept on the failed
+  state too.
+- **Main still red.** If only checks that failed before fail again, nothing goes to the builder and no
+  notice is raised; the work waits for the next head. A new failure is an ordinary round 1.
+- **Conflicts.** Nothing is merged; Ask to resolve as with Keep branches current. Under Autopilot (or with
+  Keep branches current on) the gate sends them as a round within `maxRounds`.
+- **Hard rule 6.** A merge and a check run use no plan; send-backs and reviewer turns keep their rules.
+- **Visible.** One oIDE comment on the card, "Main moved (<sha7>): checking again"; Verified notifies
+  as usual. Telemetry: `verification_gate.trigger` gains `main_moved`; flow numbers do not count it.
+
+Alternatives considered: only with Keep branches current on (off by default, so the line would still
+stop on every red main); retry every failed gate (a branch that failed its own tests would spend plan on
+every merge to main); send the failure back to the builder on each retry (up to `maxRounds` agent turns
+per main move while main stays red).
