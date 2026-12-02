@@ -531,6 +531,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     background: platform.background,
     ...(opts.gh ? { gh: opts.gh } : {}),
   });
+  // One CPU sampler for gate check runs and base runs (it compares counters between calls).
+  const cpuLoad = opts.cpuLoad ?? cpuLoadSampler();
   const checks = new ChecksService({
     userDataDir: ctx.userDataDir,
     kv: store.ui.kv,
@@ -545,7 +547,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     onFlaky: (id, count) => agents.noteFlow(id, 'checks_flaky', { value: count }),
     // Overloaded machine: gate runs wait for the CPU, and one run at a time while agents are busy.
     machine: {
-      cpuLoad: opts.cpuLoad ?? cpuLoadSampler(),
+      cpuLoad,
       workingAgents: () => agents.supervisor.list().filter((a) => a.status === 'running' || a.status === 'starting').length,
     },
     log: ctx.log,
@@ -558,6 +560,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     project: (id) => projects.get(id),
     checks: (projectId) => checks.forProject(projectId),
     setup: async (projectPath) => (await settings.forProject(projectPath, { trusted: true })).setup,
+    // Base commands wait for the CPU like gate check runs (a run cut short by load says nothing about main).
+    machine: { cpuLoad },
     onMainChanged: () => late.autopilot?.poke(),
     log: ctx.log,
   });
@@ -822,7 +826,11 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     rateLimitedUntil: (account) => (account === 'antigravity' ? agy.current().rateLimitedUntil : account === 'codex' ? codex.current().rateLimitedUntil : accounts.rateLimitedUntil(account)),
     agyFound: () => agy.current().found,
     codexFound: () => codex.current().found && codex.current().signedIn !== 'no',
-    mainFailing: (projectId) => baseChecks.mainFailing(projectId)?.checks[0]?.name,
+    // Also a (debounced) look at main's tip, so a hold never outlives a fix with the background fetch off.
+    mainFailing: (projectId) => {
+      baseChecks.poke(projectId);
+      return baseChecks.mainFailing(projectId)?.checks[0]?.name;
+    },
     defaults: agentDefaults,
     defaultTechniques: async (projectId) => {
       const p = projects.require(projectId);
@@ -917,7 +925,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   // A commit in a project folder (a local merge into main): the same look, for that project.
   git.onCheckoutChange((path) => {
     const p = projects.list().find((x) => samePath(x.path, path));
-    if (p && baseChecks.mainFailing(p.id)) void baseChecks.refresh(p.id).catch(() => undefined);
+    // Debounced: a burst of file changes is one look, and only a project with a record is looked at.
+    if (p) baseChecks.poke(p.id);
   });
   // Before the round's PR poll, so the auto-merge in it sees this round's main CI.
   git.mainCiPoll = () => mainCi.pollAll();
@@ -1129,7 +1138,9 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
         const s = agents.supervisor.get(id);
         if (!s?.worktreePath || !s.baseRef) return undefined;
         const r = await baseChecks.compare({ projectId: s.projectId, worktree: s.worktreePath, baseRef: s.baseRef, checkIds });
-        return r ? { sha: r.sha, failing: Object.keys(r.results).filter((k) => r.results[k] === 'failing') } : undefined;
+        if (!r) return undefined;
+        const ids = Object.keys(r.results);
+        return { sha: r.sha, failing: ids.filter((k) => r.results[k] === 'failing'), unknown: ids.filter((k) => r.results[k] === 'unknown') };
       },
     },
     onNotBranch: (id) => agents.noteFlow(id, 'not_branch', { value: 1 }),

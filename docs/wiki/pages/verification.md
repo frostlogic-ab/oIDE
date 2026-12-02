@@ -675,13 +675,17 @@ Telling the branch's failures from the base's is the gate's job, not the builder
   worktree (the commit it starts from, or the main it last merged in). They run in a throwaway detached
   worktree (`<userData>/base-checks/<project>/<sha>`, `git worktree add --detach`), after the project's
   `.oide/setup`, and the folder is removed afterwards. Trusted projects and the accepted list only, from
-  the main checkout, like every check run. While it runs the state stays `checking` with the reason
+  the main checkout, like every check run. Each command waits while the CPU is busy, as a gate check run
+  does (`machine`, at most 15 minutes). While it runs the state stays `checking` with the reason
   "Some checks failed. oIDE runs them on main too, to tell this branch's failures from main's."
 - **One base run at a time, cached.** At most one base run in the app; others wait their turn. Results are
   kept in memory per base commit, check list hash and check (500 at most), and a request for a check that
   another request is already running waits for that run: 8 agents on the same main cost one base run. A
-  check passes on the base when it exits 0; a failure or a timeout fails there. When it cannot run (the
-  worktree, the setup) the answer is "unknown" and the failure counts as the branch's, as before.
+  check passes on the base when it exits 0 and fails there when it exits otherwise with no sign of load.
+  A timeout, output with only load symptoms (EPERM, a test timeout, a worker that could not start: the
+  same rules as [Overloaded machine](#overloaded-machine-capacity-before-a-run-retries-and-the-line-alarm)), or a base run that could not run at all (the
+  worktree, the setup) is "unknown": the failure counts as the branch's, as before. "unknown" is never
+  kept (the next request tries again), and "failing" only for 30 minutes (`FAILING_TTL_MS`).
 - **Every failed check fails on the base too** → the gate ends `base-failing` (`checks: base-failing`,
   `base: { sha, failing }` with the check names). Nothing goes to the builder, no round is used
   (`maxRounds` is untouched), and the agent waits as "Main fails this check too" with an in-app note (no
@@ -693,19 +697,22 @@ Telling the branch's failures from the base's is the gate's job, not the builder
 - **Some fail on the base too** → only the branch's go back, as a normal round; the message names the
   others ("These checks fail there too, so they are not yours to fix") and the state carries `base`.
 - **A no-change answer.** When the builder answers a check-failure round and the worktree fingerprint is
-  the one the failures were sent on, the gate does not run the same checks again and does not count the
+  the one the failures were sent on (kept in the state as `sent`, so this holds across a restart), the gate does not run the same checks again and does not count the
   round (round − 1). The base decides: all fail there → `base-failing`; otherwise the gate hands over
   ("The agent changed nothing after the failed checks were sent back, and <checks> pass on main. Over to
-  you."), never another identical round.
+  you.", or "oIDE could not run <checks> on main" for those the base could not tell), never another
+  identical round.
 - **Coming back.** `base-failing` work is watched like Verified work ([below](#re-verify-on-its-own-when-verified-work-changes)):
   when its worktree changes (main merged in by [keep current](git-worktrees.md#keep-waiting-branches-current-gitservicekeepcurrent),
   or a person's merge), the gate runs again from the checks with the round count it had, at most once per
   fingerprint. Verified then is news ("ready for review"); `base-failing` again stays quiet. Merging main
   in on its own when main is fixed is the card "Gate failed work comes back on its own when main moves".
-- **What main fails.** `BaseChecksService` remembers per project the newest base commit found failing a
-  declared check (an older base never overrides a newer one). After each background fetch round, and when
-  the project folder changes, it runs those checks once on the tip of the same branch when that moved; they
-  pass there → main no longer fails them. While it is set, Autopilot holds new starts for that project
+- **What main fails.** `BaseChecksService` keeps, per project, the declared checks that fail on the tip of
+  the project's default branch. A failure on an agent's base is first run on that tip (the base may be an
+  old commit main has fixed since), and only the tip's answer is recorded; a base on another branch (a
+  release or stacked branch) records nothing. After each background fetch round, and (debounced, 3
+  seconds) when the project folder changes or Autopilot evaluates, it looks at the tip again: a new tip, or
+  a record older than 30 minutes, runs those checks once more; passing there clears the record. While it is set, Autopilot holds new starts for that project
   ([autopilot](autopilot.md#the-governor-hard-rule-6), Settings › Agents › Autopilot › Hold starts while
   main fails a check, on by default). Only ids, commits and check names are kept, never output.
 

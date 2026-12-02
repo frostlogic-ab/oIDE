@@ -253,12 +253,16 @@ failures from the base's is the gate's job.
   again on its own when the worktree changes (main merged in), like re-verify, keeping the round count.
 - **Mixed.** Only the checks that pass on the base go back; the message names the others as main's
   (`CheckFailureMessage.mainFails`).
-- **No-change answers.** A check-failure round answered with the same worktree fingerprint is not counted
+- **No-change answers.** A check-failure round answered with the same worktree fingerprint (kept in the
+  state, so across a restart too) is not counted
   and its checks do not run again; the base decides (`base-failing`, or over to the person: never an
   identical round).
-- **Main's state and Autopilot.** The newest base found failing a declared check is remembered per project
-  until those checks pass on a newer tip of the same branch (looked at after each fetch round and when the
-  project folder changes). While it is set, Autopilot holds new starts (`main_failing`, setting on by
+- **Unknown is not main failing.** Base commands wait for the machine like gate check runs; a timeout or
+  load-only output (EPERM, a test timeout) is "unknown", never "main fails it", and is never cached, so the
+  next request tries again. A failing answer is believed for 30 minutes.
+- **Main's state and Autopilot.** Only the tip of the project's default branch is recorded: a failure on an
+  agent's older base is first run on the tip. It is looked at again after each fetch round, and when the
+  project folder changes or Autopilot evaluates (debounced); a record older than 30 minutes runs again. While it is set, Autopilot holds new starts (`main_failing`, setting on by
   default); the status bar says "Autopilot holding: main fails Test".
 - **Hard rule 6.** A base run is a command run, never an agent turn: it uses no plan.
 - **Telemetry and flow.** `verification_gate` gains the outcome `base_failing` and `base_failing:

@@ -1,9 +1,10 @@
 import { existsSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import { Git, isSafeRef, removeTree, runShellCommand } from '@oide/git';
+import { Git, defaultBranch as gitDefaultBranch, isSafeRef, removeTree, runShellCommand } from '@oide/git';
 import type { ProjectCheck } from '@oide/protocol';
-import { CHECK_RUN_ENV } from './checks.js';
+import { hasCodeFailure, hasLoadSymptom } from './check-failures.js';
+import { CHECK_RUN_ENV, CPU_THRESHOLD, MACHINE_POLL_MS, MAX_MACHINE_WAIT_MS } from './checks.js';
 
 /**
  * Not caused by this branch (wiki verification.md › Base comparison): when a gate check fails on an
@@ -13,16 +14,21 @@ import { CHECK_RUN_ENV } from './checks.js';
  * - The base runs in a throwaway detached worktree (`<userData>/base-checks/<project>/<sha>`), with the
  *   project's `.oide/setup` first, then removed. Trusted projects only, and only the accepted list from
  *   the main checkout (the same rules as ChecksService).
- * - At most one base run at a time in the app; every other request waits its turn.
- * - Results are kept per base commit, check list and check: eight agents on the same main cost one base
- *   run. A request for a check another request is already running waits for that run, never a second.
- * - A check passes on the base when it exits 0. Anything else (a failure, a timeout) fails there.
- *   `unknown`: it could not run (the worktree or the setup failed, oIDE quit): the gate then treats the
- *   failure as the branch's, as before.
+ * - At most one base run at a time in the app; every other request waits its turn. Like a gate check run,
+ *   each command waits while the CPU is busy (`machine`, at most `MAX_MACHINE_WAIT_MS`).
+ * - A check passes on the base when it exits 0, and fails there when it exits otherwise with no sign of an
+ *   overloaded machine. A timeout, or output with only load symptoms (EPERM, a test timeout, a worker that
+ *   could not start), is `unknown`, as is a base run that could not run at all (the worktree, the setup,
+ *   oIDE quitting): the gate then treats the failure as the branch's, as before.
+ * - Answers are kept per base commit, check list and check, so eight agents on the same main cost one base
+ *   run, and a request for a check another request is already running waits for that run. `unknown` is
+ *   never kept (the next request tries again), and `failing` only for `FAILING_TTL_MS`.
  *
- * Main's state per project, for Autopilot's hold: the latest base commit found failing a declared check,
- * until those checks pass on a newer commit of the same branch (`refresh`, after each fetch round and
- * when the project folder changes). Only ids, commits and check names; output is not kept.
+ * Main's state per project, for Autopilot's hold: a declared check failing on the tip of the project's
+ * default branch. A failure on an agent's older merge-base is first checked on the tip; only the tip's
+ * answer is recorded. It is looked at again (`refresh`) after each fetch round, and (`poke`, debounced)
+ * when the project folder changes or Autopilot evaluates. Only ids, commits and check names; output is
+ * matched in memory and never kept.
  */
 
 export type BaseCheckResult = 'failing' | 'passing' | 'unknown';
@@ -36,11 +42,13 @@ export interface BaseComparison {
 
 /** What main fails, per project (Autopilot holds starts while it is set). */
 export interface MainFailing {
-  /** The branch the base belongs to (`main`, `origin/main`). */
+  /** The default branch the record is for (`main`, `origin/main`). */
   ref: string;
   sha: string;
   /** Ids and names of the declared checks that fail there. */
   checks: Array<{ id: string; name: string }>;
+  /** When it was found failing (a record older than `FAILING_TTL_MS` is checked again). */
+  at: number;
 }
 
 export interface BaseChecksGit {
@@ -48,8 +56,8 @@ export interface BaseChecksGit {
   mergeBase(worktree: string, ref: string): Promise<string | undefined>;
   /** The commit `ref` names in the project. */
   resolve(projectPath: string, ref: string): Promise<string | undefined>;
-  /** Whether `ancestor` is an ancestor of (or equal to) `of`. */
-  isAncestor(projectPath: string, ancestor: string, of: string): Promise<boolean>;
+  /** The project's default branch name (`main`). */
+  defaultBranch(projectPath: string): Promise<string | undefined>;
   /** `git worktree add --detach <path> <sha>`. */
   add(projectPath: string, path: string, sha: string): Promise<void>;
   /** Delete the folder and `git worktree prune`. */
@@ -64,6 +72,8 @@ export interface BaseChecksOptions {
   checks(projectId: string): Promise<{ checks: ProjectCheck[]; accepted: boolean; hash: string }>;
   /** The project's `.oide/setup` command (trusted projects), if any. */
   setup(projectPath: string): Promise<string | undefined>;
+  /** The machine's CPU use (0..1, undefined while not known): base commands wait while it is busy. */
+  machine?: { cpuLoad(): number | undefined };
   git?: BaseChecksGit;
   run?: typeof runShellCommand;
   /** Main's state for a project changed (it fails a check now, or no longer). */
@@ -71,14 +81,32 @@ export interface BaseChecksOptions {
   log?: { debug(...a: unknown[]): void; warn(...a: unknown[]): void };
   /** Results kept at most (oldest go first). */
   maxEntries?: number;
+  /** Tests. */
+  now?: () => number;
+  sleep?: (ms: number) => Promise<void>;
+  pokeDelayMs?: number;
 }
 
 const SETUP_TIMEOUT_MS = 30 * 60_000;
 const DEFAULT_MAX_ENTRIES = 500;
+/** A base check found failing is believed this long, then run again when asked. */
+export const FAILING_TTL_MS = 30 * 60_000;
+/** Quiet time before a poke looks at main again (a burst of file changes is one look). */
+export const POKE_DELAY_MS = 3_000;
+/** Output kept in memory per base command, to tell load from a code failure. */
+const OUTPUT_KEEP = 64 * 1024;
 const SHA = /^[0-9a-f]{7,64}$/i;
 
 function safeSegment(id: string): string {
   return id.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 60) || 'x';
+}
+
+/** How a base command ended: passing, a real failure, or something that says nothing about main. */
+export function baseResult(r: { exitCode: number | null; timedOut: boolean; output: string }): BaseCheckResult {
+  if (r.timedOut) return 'unknown';
+  if (r.exitCode === 0) return 'passing';
+  if (hasLoadSymptom(r.output) && !hasCodeFailure(r.output)) return 'unknown';
+  return 'failing';
 }
 
 /** The real git operations (tests inject their own). */
@@ -93,9 +121,8 @@ export const realBaseChecksGit: BaseChecksGit = {
     if (!isSafeRef(ref)) return undefined;
     return new Git({ cwd: projectPath }).revParse(ref).catch(() => undefined);
   },
-  async isAncestor(projectPath, ancestor, of) {
-    if (!SHA.test(ancestor) || !SHA.test(of)) return false;
-    return new Git({ cwd: projectPath }).test(['merge-base', '--is-ancestor', '--end-of-options', ancestor, of], { env: { GIT_OPTIONAL_LOCKS: '0' } }).catch(() => false);
+  async defaultBranch(projectPath) {
+    return gitDefaultBranch(new Git({ cwd: projectPath })).catch(() => undefined);
   },
   async add(projectPath, path, sha) {
     if (!SHA.test(sha)) throw new Error('Not a commit');
@@ -109,11 +136,14 @@ export const realBaseChecksGit: BaseChecksGit = {
 };
 
 export class BaseChecksService {
-  private readonly results = new Map<string, BaseCheckResult>();
+  private readonly results = new Map<string, { r: Exclude<BaseCheckResult, 'unknown'>; at: number }>();
   private readonly pending = new Map<string, Promise<BaseCheckResult>>();
   private readonly main = new Map<string, MainFailing>();
+  private readonly pokes = new Map<string, ReturnType<typeof setTimeout>>();
   /** The one base run at a time. */
   private chain: Promise<unknown> = Promise.resolve();
+  /** Main-state work started by `compare` (not awaited by the gate). */
+  private mainWork: Promise<unknown> = Promise.resolve();
   private readonly ctrl = new AbortController();
   private readonly git: BaseChecksGit;
   private readonly run: typeof runShellCommand;
@@ -127,14 +157,23 @@ export class BaseChecksService {
     this.maxEntries = Math.max(10, o.maxEntries ?? DEFAULT_MAX_ENTRIES);
   }
 
+  private get now(): number {
+    return (this.o.now ?? Date.now)();
+  }
+
+  private sleep(ms: number): Promise<void> {
+    if (this.o.sleep) return this.o.sleep(ms);
+    return new Promise((r) => setTimeout(r, ms).unref?.());
+  }
+
   get root(): string {
     return join(this.o.userDataDir, 'base-checks');
   }
 
   /**
    * Run `checkIds` on the merge-base of the agent's worktree with `baseRef` (each at most once per base
-   * commit and check list). Undefined when there is nothing to compare with: an untrusted project, a list
-   * that is not accepted, no merge-base.
+   * commit and check list while the answer holds). Undefined when there is nothing to compare with: an
+   * untrusted project, a list that is not accepted, no merge-base.
    */
   async compare(req: { projectId: string; worktree: string; baseRef: string; checkIds: readonly string[] }): Promise<BaseComparison | undefined> {
     if (this.ctrl.signal.aborted) return undefined;
@@ -147,7 +186,9 @@ export class BaseChecksService {
     const wanted = list.checks.filter((c) => req.checkIds.includes(c.id));
     if (!wanted.length) return undefined;
     const results = await this.resultsAt(req.projectId, p.path, sha, list.hash, wanted);
-    await this.noteMain(req.projectId, p.path, req.baseRef, sha, wanted, results);
+    // Main's state: only for the default branch, and only from its tip (not awaited by the gate).
+    const failing = wanted.filter((c) => results[c.id] === 'failing');
+    if (failing.length) this.mainWork = this.mainWork.then(() => this.checkMainTip(req.projectId, req.baseRef, failing)).catch(() => undefined);
     return { sha, results };
   }
 
@@ -156,10 +197,32 @@ export class BaseChecksService {
     return this.main.get(projectId);
   }
 
+  /** Tests: the main-state work `compare` started has finished. */
+  async settled(): Promise<void> {
+    let seen: Promise<unknown>;
+    do {
+      seen = this.mainWork;
+      await seen;
+    } while (seen !== this.mainWork);
+  }
+
   /**
-   * Main may have moved (a fetch round, a commit in the project folder): when the project's failing record
-   * is for an older commit, run the failing checks on the branch's tip now (once per tip, like any base
-   * run). They pass there: main no longer fails them.
+   * Look at main again soon (debounced): the project folder changed, or Autopilot evaluates. Only a project
+   * with a record is looked at, and only `git rev-parse` runs unless the tip moved or the record expired.
+   */
+  poke(projectId: string): void {
+    if (this.ctrl.signal.aborted || !this.main.has(projectId) || this.pokes.has(projectId)) return;
+    const t = setTimeout(() => {
+      this.pokes.delete(projectId);
+      void this.refresh(projectId).catch(() => undefined);
+    }, this.o.pokeDelayMs ?? POKE_DELAY_MS);
+    (t as { unref?: () => void }).unref?.();
+    this.pokes.set(projectId, t);
+  }
+
+  /**
+   * Main may have moved (a fetch round, a commit in the project folder), or the record is old: run the
+   * failing checks on the default branch's tip (once per tip while the answer holds) and keep that answer.
    */
   async refresh(projectId?: string): Promise<void> {
     for (const [id, rec] of [...this.main]) {
@@ -171,30 +234,84 @@ export class BaseChecksService {
         continue;
       }
       const tip = await this.git.resolve(p.path, rec.ref).catch(() => undefined);
-      if (!tip || tip === rec.sha) continue;
-      const list = await this.o.checks(id).catch(() => undefined);
-      if (!list?.accepted) continue;
-      const wanted = list.checks.filter((c) => rec.checks.some((f) => f.id === c.id));
-      if (!wanted.length) {
-        // The list no longer declares those checks.
-        this.setMain(id, undefined);
-        continue;
-      }
-      const results = await this.resultsAt(id, p.path, tip, list.hash, wanted);
-      await this.noteMain(id, p.path, rec.ref, tip, wanted, results);
+      if (!tip || (tip === rec.sha && this.now - rec.at < FAILING_TTL_MS)) continue;
+      await this.recordTip(id, p.path, rec.ref, tip, rec.checks.map((c) => c.id));
     }
   }
 
   /** Quit: stop the running base run (its results are not kept). */
   async dispose(): Promise<void> {
     this.ctrl.abort();
-    await Promise.race([this.chain.catch(() => undefined), new Promise((r) => setTimeout(r, 15_000).unref?.())]);
+    for (const t of this.pokes.values()) clearTimeout(t);
+    this.pokes.clear();
+    await Promise.race([Promise.all([this.chain, this.mainWork].map((p) => p.catch(() => undefined))), new Promise((r) => setTimeout(r, 15_000).unref?.())]);
   }
 
-  // ------------------------------------------------------------------ internals
+  // ------------------------------------------------------------------ main's state
+
+  /**
+   * Checks failed on an agent's base: when that base is the default branch, ask its tip (the base may be an
+   * old commit main has fixed since) and record what the tip says.
+   */
+  private async checkMainTip(projectId: string, baseRef: string, failing: ProjectCheck[]): Promise<void> {
+    const p = this.o.project(projectId);
+    if (!p?.trusted || this.ctrl.signal.aborted) return;
+    const label = baseRef.replace(/^origin\//, '');
+    const def = await this.git.defaultBranch(p.path).catch(() => undefined);
+    // A stacked or release branch failing says nothing about main.
+    if (!def || def !== label) return;
+    const tip = await this.git.resolve(p.path, baseRef).catch(() => undefined);
+    if (!tip) return;
+    await this.recordTip(projectId, p.path, baseRef, tip, failing.map((c) => c.id));
+  }
+
+  /** Run `checkIds` on `tip` of `ref` and keep the answer as main's state (unknown answers change nothing). */
+  private async recordTip(projectId: string, projectPath: string, ref: string, tip: string, checkIds: string[]): Promise<void> {
+    const list = await this.o.checks(projectId).catch(() => undefined);
+    if (!list?.accepted) return;
+    const wanted = list.checks.filter((c) => checkIds.includes(c.id));
+    const cur = this.main.get(projectId);
+    if (!wanted.length) {
+      // The list no longer declares those checks.
+      if (cur) this.setMain(projectId, undefined);
+      return;
+    }
+    const results = await this.resultsAt(projectId, projectPath, tip, list.hash, wanted);
+    if (this.ctrl.signal.aborted) return;
+    const failing = wanted.filter((c) => results[c.id] === 'failing').map((c) => ({ id: c.id, name: c.name }));
+    const passing = new Set(wanted.filter((c) => results[c.id] === 'passing').map((c) => c.id));
+    // Checks of the record this look did not answer stay as they were.
+    const kept = (cur?.checks ?? []).filter((c) => !passing.has(c.id) && !failing.some((f) => f.id === c.id));
+    const all = [...failing, ...kept].slice(0, 20);
+    if (!all.length) return this.setMain(projectId, undefined);
+    this.setMain(projectId, { ref, sha: tip, checks: all, at: failing.length ? this.now : (cur?.at ?? this.now) });
+  }
+
+  private setMain(projectId: string, rec: MainFailing | undefined): void {
+    const before = this.main.get(projectId);
+    if (rec) this.main.set(projectId, rec);
+    else this.main.delete(projectId);
+    const key = (m: MainFailing | undefined) => (m ? `${m.ref}|${m.sha}|${m.checks.map((c) => c.id).join(',')}` : '');
+    if (key(before) === key(rec)) return;
+    try {
+      this.o.onMainChanged?.(projectId);
+    } catch {}
+  }
+
+  // ------------------------------------------------------------------ base runs
 
   private key(projectId: string, sha: string, hash: string, checkId: string): string {
     return `${projectId}|${sha}|${hash}|${checkId}`;
+  }
+
+  private known(k: string): BaseCheckResult | undefined {
+    const e = this.results.get(k);
+    if (!e) return undefined;
+    if (e.r === 'failing' && this.now - e.at >= FAILING_TTL_MS) {
+      this.results.delete(k);
+      return undefined;
+    }
+    return e.r;
   }
 
   /** Each check's result on `sha`: kept, being run by another request, or run now (one job for the rest). */
@@ -204,7 +321,7 @@ export class BaseChecksService {
     const missing: ProjectCheck[] = [];
     for (const c of wanted) {
       const k = this.key(projectId, sha, hash, c.id);
-      const known = this.results.get(k);
+      const known = this.known(k);
       const running = this.pending.get(k);
       if (known) out[c.id] = known;
       else if (running) waits.push(running.then((r) => void (out[c.id] = r)));
@@ -222,8 +339,8 @@ export class BaseChecksService {
         waits.push(
           one.then((r) => {
             this.pending.delete(k);
-            // A run cut short by quitting proves nothing; every other answer is kept.
-            if (!(r === 'unknown' && this.ctrl.signal.aborted)) this.keep(k, r);
+            // `unknown` (it could not tell: the machine, the setup, a quit) is never kept: the next request tries again.
+            if (r !== 'unknown') this.keep(k, r);
             out[c.id] = r;
           }),
         );
@@ -233,9 +350,9 @@ export class BaseChecksService {
     return out;
   }
 
-  private keep(k: string, r: BaseCheckResult): void {
+  private keep(k: string, r: Exclude<BaseCheckResult, 'unknown'>): void {
     this.results.delete(k);
-    this.results.set(k, r);
+    this.results.set(k, { r, at: this.now });
     while (this.results.size > this.maxEntries) this.results.delete(this.results.keys().next().value!);
   }
 
@@ -243,6 +360,52 @@ export class BaseChecksService {
     const run = this.chain.catch(() => undefined).then(fn);
     this.chain = run.catch(() => undefined);
     return run;
+  }
+
+  /** Wait while the CPU is busy (as a gate check run does), at most `MAX_MACHINE_WAIT_MS`. */
+  private async waitForMachine(signal: AbortSignal): Promise<void> {
+    const m = this.o.machine;
+    if (!m) return;
+    const start = this.now;
+    while (!signal.aborted && this.now - start < MAX_MACHINE_WAIT_MS) {
+      let cpu: number | undefined;
+      try {
+        cpu = m.cpuLoad();
+      } catch {
+        return;
+      }
+      if (cpu !== undefined && cpu < CPU_THRESHOLD) return;
+      await this.sleep(MACHINE_POLL_MS);
+    }
+  }
+
+  /** One command in the base worktree: its exit, whether it hit its timeout, and the end of its output. */
+  private async runCommand(cwd: string, command: string, timeoutMs: number, signal: AbortSignal): Promise<{ exitCode: number | null; timedOut: boolean; output: string }> {
+    const local = new AbortController();
+    let timedOut = false;
+    const onAbort = () => local.abort();
+    signal.addEventListener('abort', onAbort, { once: true });
+    const timer = setTimeout(() => {
+      timedOut = true;
+      local.abort();
+    }, timeoutMs);
+    let output = '';
+    try {
+      const r = await this.run(cwd, command, {
+        signal: local.signal,
+        env: CHECK_RUN_ENV,
+        onOutput: (chunk) => {
+          output += chunk;
+          if (output.length > OUTPUT_KEEP * 2) output = output.slice(-OUTPUT_KEEP);
+        },
+      });
+      return { exitCode: r.exitCode, timedOut, output };
+    } catch {
+      return { exitCode: null, timedOut, output };
+    } finally {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', onAbort);
+    }
   }
 
   /** One base run: a throwaway worktree at `sha`, the setup, each check, then the worktree goes. */
@@ -254,64 +417,33 @@ export class BaseChecksService {
     if (!p?.trusted) return out;
     this.runs++;
     const dir = join(this.root, safeSegment(projectId), sha.slice(0, 12));
-    const started = Date.now();
+    const started = this.now;
     try {
       if (existsSync(dir)) await this.git.remove(projectPath, dir);
       await mkdir(join(this.root, safeSegment(projectId)), { recursive: true });
       await this.git.add(projectPath, dir, sha);
       const setup = await this.o.setup(projectPath).catch(() => undefined);
       if (setup) {
-        const r = await this.run(dir, setup, { signal, timeoutMs: SETUP_TIMEOUT_MS, env: CHECK_RUN_ENV });
+        await this.waitForMachine(signal);
+        const r = await this.runCommand(dir, setup, SETUP_TIMEOUT_MS, signal);
         if (r.exitCode !== 0) {
-          this.o.log?.debug('base checks: the setup failed on the base', { project: projectId, exitCode: r.exitCode });
+          this.o.log?.debug('base checks: the setup failed on the base', { project: projectId, exitCode: r.exitCode, timedOut: r.timedOut });
           return out;
         }
       }
       for (const c of checks) {
+        await this.waitForMachine(signal);
         if (signal.aborted) break;
-        const r = await this.run(dir, c.command, { signal, timeoutMs: c.timeoutSec * 1000, env: CHECK_RUN_ENV }).catch(() => ({ exitCode: null, signal: null }));
+        const r = await this.runCommand(dir, c.command, c.timeoutSec * 1000, signal);
         if (signal.aborted) break;
-        out.set(c.id, r.exitCode === 0 ? 'passing' : 'failing');
+        out.set(c.id, baseResult(r));
       }
-      this.o.log?.debug('base checks ran', { project: projectId, checks: checks.length, failing: [...out.values()].filter((r) => r === 'failing').length, ms: Date.now() - started });
+      this.o.log?.debug('base checks ran', { project: projectId, checks: checks.length, failing: [...out.values()].filter((r) => r === 'failing').length, unknown: [...out.values()].filter((r) => r === 'unknown').length, ms: this.now - started });
     } catch (err) {
       this.o.log?.debug('base checks could not run', { project: projectId, error: err instanceof Error ? err.message.slice(0, 200) : 'error' });
     } finally {
       await this.git.remove(projectPath, dir).catch(() => undefined);
     }
     return out;
-  }
-
-  /**
-   * Keep main's state: failing checks on `sha` set it unless the record is for a newer commit; the
-   * record's checks passing on a commit that descends from its own clear it.
-   */
-  private async noteMain(projectId: string, projectPath: string, ref: string, sha: string, checks: ProjectCheck[], results: Record<string, BaseCheckResult>): Promise<void> {
-    const failing = checks.filter((c) => results[c.id] === 'failing').map((c) => ({ id: c.id, name: c.name }));
-    const cur = this.main.get(projectId);
-    if (failing.length) {
-      if (cur && cur.sha !== sha && (await this.git.isAncestor(projectPath, sha, cur.sha))) return;
-      if (cur?.sha === sha) {
-        const merged = [...cur.checks, ...failing.filter((f) => !cur.checks.some((c) => c.id === f.id))].slice(0, 20);
-        this.setMain(projectId, { ref, sha, checks: merged });
-      } else this.setMain(projectId, { ref, sha, checks: failing.slice(0, 20) });
-      return;
-    }
-    if (!cur) return;
-    const passed = cur.checks.filter((c) => results[c.id] === 'passing');
-    if (!passed.length) return;
-    if (cur.sha !== sha && !(await this.git.isAncestor(projectPath, cur.sha, sha))) return;
-    const left = cur.checks.filter((c) => !passed.some((p) => p.id === c.id));
-    this.setMain(projectId, left.length ? { ...cur, checks: left } : undefined);
-  }
-
-  private setMain(projectId: string, rec: MainFailing | undefined): void {
-    const before = this.main.get(projectId);
-    if (rec) this.main.set(projectId, rec);
-    else this.main.delete(projectId);
-    if (JSON.stringify(before) === JSON.stringify(rec)) return;
-    try {
-      this.o.onMainChanged?.(projectId);
-    } catch {}
   }
 }

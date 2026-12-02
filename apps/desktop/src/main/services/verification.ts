@@ -138,6 +138,14 @@ interface Gate {
 
 type FailedCheck = { id: string; name: string; status: string; exitCode?: number };
 
+/** The base comparison's answer: the merge-base, the check ids that fail there too, and those it could not tell. */
+export interface BaseCompare {
+  sha: string;
+  failing: string[];
+  /** Ids that could not run on the base (the machine, the setup): neither main's nor known to pass. */
+  unknown?: string[];
+}
+
 export type PrPushDecision = 'push' | 'wait' | 'hand-over';
 
 export interface ReviewEnded {
@@ -194,7 +202,7 @@ export interface VerificationOptions {
    * Run `checkIds` on the agent's base (the merge-base with what it lands on), once per base commit
    * (BaseChecksService). `failing`: the ids that fail there too. Undefined when it cannot tell.
    */
-  base?: { compare(agentId: string, checkIds: string[]): Promise<{ sha: string; failing: string[] } | undefined> };
+  base?: { compare(agentId: string, checkIds: string[]): Promise<BaseCompare | undefined> };
   /** A round on check failures not caused by the branch (Usage › Flow): main's, or a no-change answer. */
   onNotBranch?(agentId: string): void;
   /** The agent's Claude Code (or agy) account is rate-limited now. */
@@ -388,10 +396,14 @@ export class VerificationService {
       return false;
     }
     if (!g) {
-      // A send-back from before a restart: the round carries on.
+      // A send-back from before a restart: the round carries on, and so does what was sent (a no-change answer).
       const prev = this.o.agents.get(agentId)?.verification;
       const round = prev?.state === 'fixing' ? prev.round : 0;
       g = { agentId, phase: 'submitted', round, maxRounds: this.settings.maxRounds, startedAt: this.now, token: 0, sawWorking: false, checks: 'pending', reviewer: 'off' };
+      if (prev?.state === 'fixing' && prev.fixing === 'checks' && prev.sent) {
+        g.fixing = 'checks';
+        g.lastSend = { fingerprint: prev.sent.fingerprint, failed: prev.sent.checks.map((c) => ({ id: c.id, name: c.name, status: 'failed' })) };
+      }
       this.gates.set(agentId, g);
     }
     g.token++;
@@ -687,6 +699,7 @@ export class VerificationService {
       ...(g.fixing && state === 'fixing' ? { fixing: g.fixing } : {}),
       ...(g.reason ? { reason: g.reason } : g.auto && (state === 'checking' || state === 'reviewing') ? { reason: g.afterBase ? AFTER_BASE_NOTE : g.afterMissing ? MISSING_AGAIN_NOTE : AUTO_NOTE[g.auto] } : {}),
       ...(g.base && g.base.failing.length && (state === 'fixing' || state === 'base-failing' || state === 'failed') ? { base: { sha: g.base.sha.slice(0, 64), failing: g.base.failing.slice(0, 20).map((n) => n.slice(0, 100)) } } : {}),
+      ...(state === 'fixing' && g.fixing === 'checks' && g.lastSend ? { sent: { fingerprint: g.lastSend.fingerprint.slice(0, 100), checks: g.lastSend.failed.slice(0, 20).map((c) => ({ id: c.id.slice(0, 40), name: c.name.slice(0, 100) })) } } : {}),
       startedAt: g.startedAt,
       ...extra,
     };
@@ -1023,7 +1036,7 @@ export class VerificationService {
    * commit). The ids that fail there too, or undefined when it cannot tell (no base comparison, an error,
    * the gate moved on).
    */
-  private async compareBase(g: Gate, token: number, failed: readonly FailedCheck[]): Promise<{ sha: string; failing: string[] } | undefined> {
+  private async compareBase(g: Gate, token: number, failed: readonly FailedCheck[]): Promise<BaseCompare | undefined> {
     if (!this.o.base) return undefined;
     g.reason = COMPARING_NOTE;
     this.publish(g, 'checking');
@@ -1033,6 +1046,8 @@ export class VerificationService {
     });
     if (token !== g.token) return undefined;
     delete g.reason;
+    // Nothing ran on the base (the machine, the setup): it cannot tell.
+    if (cmp && failed.every((c) => cmp.unknown?.includes(c.id))) return undefined;
     return cmp;
   }
 
@@ -1072,8 +1087,16 @@ export class VerificationService {
     }
     if (cmp && onMain.length === failed.length) return this.endBaseFailing(g, token, undefined, false);
     const a = this.o.agents.get(g.agentId);
-    const own = failed.filter((c) => !onMain.includes(c)).map((c) => c.name.slice(0, 100) || c.id);
-    const why = cmp ? `${names(own)} ${own.length === 1 ? 'passes' : 'pass'} on main` : 'oIDE could not run the checks on main';
+    const own = failed.filter((c) => !onMain.includes(c));
+    // Say only what oIDE knows: which checks passed on main, and which it could not run there.
+    const unknown = own.filter((c) => !cmp || cmp.unknown?.includes(c.id)).map((c) => c.name.slice(0, 100) || c.id);
+    const passing = own.filter((c) => cmp && !cmp.unknown?.includes(c.id)).map((c) => c.name.slice(0, 100) || c.id);
+    const why = [
+      passing.length ? `${names(passing)} ${passing.length === 1 ? 'passes' : 'pass'} on main` : '',
+      unknown.length ? `oIDE could not run ${names(unknown)} on main` : '',
+    ]
+      .filter(Boolean)
+      .join(', and ');
     await this.fail(g, `The agent changed nothing after the failed checks were sent back, and ${why}. Over to you.`, 'no change', `${a?.title ?? 'The agent'} changed nothing after its failed checks were sent back. Over to you.`);
   }
 
@@ -1120,8 +1143,9 @@ export class VerificationService {
     const fp = (fingerprint ?? (await this.o.fingerprint(g.agentId).catch(() => undefined)))?.slice(0, 100);
     if (token !== g.token) return;
     const mainFails = onMain.slice(0, 20).map((c) => c.name.slice(0, 100) || c.id);
+    // Set before the send publishes `fixing`, so the state carries it across a restart (`sent`).
+    if (fp) g.lastSend = { fingerprint: fp, failed: failed.slice(0, 20) };
     await this.sendBack(g, 'checks', { kind: 'check-failure', round, maxRounds: g.maxRounds, failed: items, ...(mainFails.length ? { mainFails } : {}) });
-    if (fp && this.gates.get(g.agentId) === g && g.phase === 'fixing') g.lastSend = { fingerprint: fp, failed };
   }
 
   private async sendBackReview(g: Gate, token: number, verdict: ReviewVerdict | undefined): Promise<void> {

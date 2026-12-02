@@ -857,6 +857,16 @@ export const AgentVerification = z.object({
     })
     .optional(),
   /**
+   * While `fixing` checks: the worktree fingerprint the failures were sent on and which checks they were,
+   * so an answer with no change is known as one after a restart too (the checks do not run again).
+   */
+  sent: z
+    .object({
+      fingerprint: z.string().max(100),
+      checks: z.array(z.object({ id: z.string().max(40), name: z.string().max(100) })).max(20),
+    })
+    .optional(),
+  /**
    * While `checking`: the last check run failed because of the machine (cancelled, timed out, far slower
    * than usual, or only load errors), so the gate runs the checks again at `at` (`attempt` of 3). Not a
    * round, and nothing was sent to the builder.

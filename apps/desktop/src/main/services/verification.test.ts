@@ -48,7 +48,7 @@ interface Opts {
   /** Re-verify: only main was merged in cleanly since the work was Verified. */
   mergedMainOnly?: boolean;
   /** The base comparison: the check ids that fail on main too, or 'unknown' (it cannot tell). Unset: no comparison. */
-  base?: string[] | 'unknown';
+  base?: string[] | 'unknown' | 'nothing-ran';
 }
 
 /**
@@ -124,7 +124,12 @@ function harness(opts: Opts = {}) {
   const track = vi.fn();
   const onEnded = vi.fn();
   const onNotBranch = vi.fn();
-  const baseCompare = vi.fn(async (_id: string, ids: string[]) => (baseFailing === 'unknown' || baseFailing === undefined ? undefined : { sha: 'b'.repeat(40), failing: ids.filter((i) => (baseFailing as string[]).includes(i)) }));
+  const baseCompare = vi.fn(async (_id: string, ids: string[]): Promise<{ sha: string; failing: string[]; unknown?: string[] } | undefined> => {
+    if (baseFailing === 'unknown' || baseFailing === undefined) return undefined;
+    // The base run could not tell (the machine, the setup): every check unknown.
+    if (baseFailing === 'nothing-ran') return { sha: 'b'.repeat(40), failing: [], unknown: ids };
+    return { sha: 'b'.repeat(40), failing: ids.filter((i) => (baseFailing as string[]).includes(i)) };
+  });
   const svc: VerificationService = new VerificationService({
     settings: { get: () => settings },
     agents: {
@@ -214,7 +219,7 @@ function harness(opts: Opts = {}) {
     setLimited: (l: boolean) => void (limited = l),
     setFingerprint: (f: string) => void (fp = f),
     setMainOnly: (m: boolean) => void (mainOnly = m),
-    setBase: (b: string[] | 'unknown') => void (baseFailing = b),
+    setBase: (b: string[] | 'unknown' | 'nothing-ran') => void (baseFailing = b),
     failSends: () => void (sendFails = true),
   };
 }
@@ -334,6 +339,37 @@ describe('VerificationService: not caused by this branch (base comparison)', () 
     expect(h.ver()).toMatchObject({ state: 'failed', round: 0 });
     expect(h.ver()!.reason).toBe('The agent changed nothing after the failed checks were sent back, and pnpm lint and pnpm test pass on main. Over to you.');
     expect(h.onNotBranch).toHaveBeenCalledTimes(1);
+  });
+
+  it('a no-change answer when nothing ran on main says so, never that the checks pass there', async () => {
+    const h = harness({ checks: FAILED, base: [] });
+    await h.submit();
+    h.work();
+    h.setBase('nothing-ran');
+    await h.submit();
+    expect(h.ver()).toMatchObject({ state: 'failed', round: 0 });
+    expect(h.ver()!.reason).toBe('The agent changed nothing after the failed checks were sent back, and oIDE could not run pnpm lint and pnpm test on main. Over to you.');
+  });
+
+  it('nothing ran on main: the failures are the branch’s (sent back), not main’s', async () => {
+    const h = harness({ checks: FAILED, base: 'nothing-ran' });
+    await h.submit();
+    expect(h.sent).toHaveLength(1);
+    expect(h.ver()).toMatchObject({ state: 'fixing', round: 1 });
+  });
+
+  it('the send-back is kept in the state: after a restart a no-change answer still does not rerun the checks', async () => {
+    const h = harness({ checks: FAILED, base: [] });
+    await h.submit();
+    expect(h.ver()).toMatchObject({ state: 'fixing', fixing: 'checks', sent: { fingerprint: 'fp-1', checks: [{ id: 'lint', name: 'pnpm lint' }, { id: 'test', name: 'pnpm test' }] } });
+    // oIDE quits: the gate in memory is gone, the published state stays.
+    h.svc.forget('a1');
+    expect(h.ver()?.state).toBe('fixing');
+    h.work();
+    await h.submit();
+    expect(h.checks.run).toHaveBeenCalledTimes(1);
+    expect(h.baseCompare).toHaveBeenLastCalledWith('a1', ['lint', 'test']);
+    expect(h.ver()).toMatchObject({ state: 'failed', round: 0 });
   });
 
   it('a changed answer runs the checks again as before', async () => {
