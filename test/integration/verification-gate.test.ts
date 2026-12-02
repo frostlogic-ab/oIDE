@@ -23,15 +23,21 @@ afterEach(async () => {
 
 const strategy = { kind: 'single' as const, lead: { model: 'sonnet' } };
 
-/** Passes once fixed.txt is in the worktree (the check runs there); fails before, saying why. */
+/**
+ * Passes once fixed.txt is in the worktree (the check runs there); fails before, saying why. It passes on
+ * main (no feature.txt), so the gate's base comparison finds the failure to be the branch's.
+ */
 const FIXED_CHECK = {
   id: 'fixed',
   name: 'fixed.txt exists',
-  command: `node -e "const ok = require('fs').existsSync('fixed.txt'); console.log(ok ? 'fixed.txt is there' : 'fixed.txt is missing'); process.exit(ok ? 0 : 1)"`,
+  command: `node -e "const fs = require('fs'); const ok = !fs.existsSync('feature.txt') || fs.existsSync('fixed.txt'); console.log(ok ? 'fixed.txt is there' : 'fixed.txt is missing'); process.exit(ok ? 0 : 1)"`,
   timeoutSec: 60,
 };
 const PASSING_CHECK = { id: 'ok', name: 'Passes', command: 'node -e "process.exit(0)"', timeoutSec: 60 };
-const BROKEN_CHECK = { id: 'broken', name: 'Always fails', command: `node -e "console.log('still broken'); process.exit(1)"`, timeoutSec: 60 };
+/** Fails on the branch whatever the agent does (feature.txt is there), passes on main. */
+const BROKEN_CHECK = { id: 'broken', name: 'Always fails', command: `node -e "const bad = require('fs').existsSync('feature.txt'); if (bad) console.log('still broken'); process.exit(bad ? 1 : 0)"`, timeoutSec: 60 };
+/** Fails everywhere, on main too: not the branch's failure. */
+const MAIN_BROKEN_CHECK = { id: 'main-broken', name: 'Broken on main', command: `node -e "console.log('broken on main'); process.exit(1)"`, timeoutSec: 60 };
 /** Fails, after long enough for a message to arrive while it runs. */
 const SLOW_CHECK = { id: 'slow', name: 'Slow and failing', command: 'node -e "setTimeout(function () { process.exit(1) }, 4000)"', timeoutSec: 60 };
 
@@ -253,4 +259,23 @@ describe('the verification gate (main services, fake-claude)', () => {
     expect(await checkFailures(t.h, pid)).toHaveLength(0);
     expect(existsSync(join(t.repo, 'fixed.txt'))).toBe(false);
   }, 120_000);
+
+  it('not caused by this branch: a check that fails on main too ends base-failing; nothing is sent and no round is used', async () => {
+    const { h, project, repo } = await setup({ checks: [PASSING_CHECK, MAIN_BROKEN_CHECK] });
+    const id = await spawn(h, project.id, 'Add feature.txt [fake-scenario:review]');
+
+    const done = await until(h, id, (s) => s.verification?.state === 'base-failing', 'base-failing', 120_000);
+    expect(done.verification).toMatchObject({ state: 'base-failing', round: 0, maxRounds: 3, checks: 'base-failing', base: { failing: ['Broken on main'] } });
+    expect(done.verification!.base!.sha).toMatch(/^[0-9a-f]{40}$/);
+    expect(done.verification!.reason).toMatch(/^Main fails Broken on main too/);
+    expect(await checkFailures(h, id)).toHaveLength(0);
+    // One base run, in a throwaway worktree that is gone again.
+    expect(h.services.verification.active(id)).toBe(false);
+    expect(git(repo, 'worktree', 'list')).not.toContain('base-checks');
+    // An in-app note, not a "needs you" warning.
+    const notes = h.eventsOf('notify').filter((n) => n.agentId === id && /main fails|ready for review|Over to you/.test(n.message));
+    expect(notes.map((n) => [n.level, n.message])).toEqual([['info', 'Gated work: main fails Broken on main too, so nothing went back to the agent. It waits for main.']]);
+    await pause(1500);
+    expect(await checkFailures(h, id)).toHaveLength(0);
+  }, 180_000);
 });

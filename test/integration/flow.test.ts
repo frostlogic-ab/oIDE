@@ -153,7 +153,7 @@ describe('flow events (main services, fake-claude)', () => {
     const check = {
       id: 'fixed',
       name: 'fixed.txt exists',
-      command: `node -e "process.exit(require('fs').existsSync('fixed.txt') ? 0 : 1)"`,
+      command: `node -e "const fs = require('fs'); process.exit(!fs.existsSync('feature.txt') || fs.existsSync('fixed.txt') ? 0 : 1)"`,
       timeoutSec: 60,
     };
     writeFileSync(join(repo, '.oide', 'checks.json'), JSON.stringify({ version: 1, checks: [check] }, null, 2));
