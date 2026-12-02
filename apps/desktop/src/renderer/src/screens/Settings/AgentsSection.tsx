@@ -136,6 +136,22 @@ function LandingSetting({ settings }: { settings: Settings }) {
   );
 }
 
+/**
+ * Keep branches current (ADR 0038): main is merged into waiting branches after each background fetch
+ * round when the merge is clean. Off by default and local.
+ */
+function KeepCurrentSetting({ settings }: { settings: Settings }) {
+  const on = settings.agents.landing.keepCurrent;
+  return (
+    <Row
+      title="Keep waiting branches current with main"
+      desc="After each background fetch, oIDE merges main (origin's, for a pull request) into the branch of every agent that waits for review, is Verified or has a pull request open, when the merge is clean. Then the checks run again, and a pull request branch is pushed only once it is Verified again. A conflict changes nothing: the agent shows Conflicts with main and Review offers Ask to resolve. Never a rebase or force-push, never while the agent works, never in an untrusted project."
+    >
+      {({ titleId, descId }) => <Toggle aria-labelledby={titleId} aria-describedby={descId} checked={on} onChange={(v) => void savePatch({ agents: { landing: { keepCurrent: v } } })} />}
+    </Row>
+  );
+}
+
 export function AgentsSection({ settings }: { settings: Settings }) {
   const a = settings.agents;
   const warnPct = Math.round(a.contextWarnAt * 100);
@@ -232,6 +248,7 @@ export function AgentsSection({ settings }: { settings: Settings }) {
         )}
       </Row>
       <LandingSetting settings={settings} />
+      <KeepCurrentSetting settings={settings} />
       <Row
         title="Agents can start agents"
         desc={`When you ask, an agent (an artifact or board agent too) can start new agents in its own project: each in its own worktree, queued behind Max running, never in Bypass or a mode looser than its own, at most ${AGENT_START_LIMITS.live} at a time. Agents it starts cannot start more.`}

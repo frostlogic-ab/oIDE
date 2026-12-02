@@ -57,6 +57,8 @@ const REVERIFY_LIMITED_RETRY_MS = 5 * 60_000;
 const REVERIFIED_MAX = 50;
 /** The note on a Verified state whose reviewer verdict is from before main was merged in. */
 export const REVIEW_KEPT_NOTE = 'Reviewed before main was merged in.';
+/** The reason on a gate that sent the agent its conflicts with main (keep branches current). */
+export const CONFLICTS_NOTE = 'Main no longer merges cleanly into this branch, so oIDE asked the agent to resolve the conflicts.';
 
 interface Gate {
   agentId: string;
@@ -72,7 +74,7 @@ interface Gate {
   /** The current pass, for the Wall, Review and telemetry. */
   checks: AgentVerification['checks'];
   reviewer: AgentVerification['reviewer'];
-  fixing?: 'checks' | 'review';
+  fixing?: 'checks' | 'review' | 'conflicts';
   reason?: string;
   /** Started by the gate itself (not by a submit): `changed` Verified work, or a `restart` during checks. */
   auto?: Exclude<GateTrigger, 'submit'>;
@@ -437,6 +439,40 @@ export class VerificationService {
     this.gates.set(agentId, g);
     this.o.log?.debug('verified work changed: verifying it again', { agent: agentId, keepReview });
     this.maybeStart(cur);
+  }
+
+  /**
+   * Keep branches current (ADR 0038): merging main into this idle agent's branch conflicts. With the gate
+   * on, the conflicts go to the agent as a gated round (`send`, GitService.askToResolve 'keep-current'):
+   * state `fixing` (`conflicts`), round 1 of `maxRounds`; its next submit runs the gate with the round
+   * count carried on, and ending its turn without one hands the work over. False when the gate does not
+   * apply, is already working, or the agent's account is rate-limited (hard rule 6): the conflicts are then
+   * offered to a person (Ask to resolve). A failed send leaves the earlier state as it was.
+   */
+  async conflictRound(agentId: string, send: () => Promise<unknown>): Promise<boolean> {
+    if (this.closed || this.gates.has(agentId) || !this.applies(agentId)) return false;
+    const a = this.o.agents.get(agentId);
+    if (!a || a.archived || !SETTLED.has(a.status) || a.mergeConflict || a.prFix || a.resumeBlocked) return false;
+    if (this.o.accountLimited?.(agentId)) return false;
+    const s = this.settings;
+    const prev = a.verification;
+    const g: Gate = { agentId, phase: 'fixing', round: 1, maxRounds: s.maxRounds, startedAt: this.now, token: 0, sawWorking: false, checks: 'pending', reviewer: s.reviewer ? 'pending' : 'off', fixing: 'conflicts', reason: CONFLICTS_NOTE };
+    this.gates.set(agentId, g);
+    this.unschedule(agentId);
+    this.publish(g, 'fixing');
+    try {
+      await send();
+    } catch (err) {
+      if (this.gates.get(agentId) === g) {
+        this.gates.delete(agentId);
+        g.token++;
+        this.o.agents.setVerification(agentId, prev);
+      }
+      this.o.log?.debug('verification gate: could not send the conflicts with main', { agent: agentId, error: err instanceof Error ? err.message : 'error' });
+      return false;
+    }
+    this.o.log?.debug('verification gate: conflicts with main sent as a round', { agent: agentId, maxRounds: g.maxRounds });
+    return true;
   }
 
   /** Whether the worktree changed since the agent was Verified ("Changed since verified"). */

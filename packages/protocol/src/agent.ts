@@ -708,6 +708,23 @@ export const AgentMergeConflict = z.object({
 });
 export type AgentMergeConflict = z.infer<typeof AgentMergeConflict>;
 
+/**
+ * Keep waiting branches current (ADR 0038): merging the branch the agent lands on (`main`, or
+ * `origin/main` for a pull request) into its worktree would conflict, so oIDE merged nothing. The tile
+ * says "Conflicts with main" and Review offers Ask to resolve. Cleared once the branch is current again.
+ */
+export const AgentBaseConflict = z.object({
+  /** What would be merged in: the local base branch, or its remote-tracking ref. */
+  target: z.string().min(1).max(255),
+  targetSha: z.string().regex(/^[0-9a-f]{7,64}$/),
+  /** Conflicted paths as `git merge-tree` predicted them. */
+  files: z.array(z.string()).max(1000).default([]),
+  binary: z.array(z.string()).max(1000).default([]),
+  submodules: z.array(z.string()).max(1000).default([]),
+  at: z.number(),
+});
+export type AgentBaseConflict = z.infer<typeof AgentBaseConflict>;
+
 /** One measured check: `pending` (waiting its turn in the run), `running`, then a result. */
 export const ChecksRunCheckStatus = z.enum(['pending', 'running', 'passed', 'failed', 'timed-out', 'cancelled']);
 export type ChecksRunCheckStatus = z.infer<typeof ChecksRunCheckStatus>;
@@ -765,8 +782,8 @@ export const AgentVerification = z.object({
   maxRounds: z.number().int().min(1).max(5),
   checks: VerificationChecksStep.default('pending'),
   reviewer: VerificationReviewerStep.default('off'),
-  /** While `fixing`: what was sent back. */
-  fixing: z.enum(['checks', 'review']).optional(),
+  /** While `fixing`: what was sent back (`conflicts`: main no longer merges cleanly into the branch). */
+  fixing: z.enum(['checks', 'review', 'conflicts']).optional(),
   /** Why a step was skipped, or why the gate failed (written by oIDE, no repository text). */
   reason: z.string().max(500).optional(),
   /** `verified` only: the worktree fingerprint it was reached on (`worktreeFingerprint`). */
@@ -871,6 +888,8 @@ export const AgentSummary = z.object({
   pr: AgentPrInfo.optional(),
   /** Resolving merge conflicts oIDE sent it (tile badge "Resolving merge conflicts"). */
   mergeConflict: AgentMergeConflict.optional(),
+  /** Its branch is behind the branch it lands on and merging that in conflicts (tile "Conflicts with main"). */
+  baseConflict: AgentBaseConflict.optional(),
   /**
    * Its submitted diff touches paths that always need a person (ADR 0035): never Verified, never opened
    * or merged on its own. Main sets it at each submit_for_review; read it through `needsPerson(summary)`.
@@ -995,6 +1014,11 @@ export const MergeConflictsMessage = z.object({
    * the user started): the wording says so, and oIDE pushes the branch to the PR after the agent submits.
    */
   pr: z.number().int().positive().optional(),
+  /**
+   * oIDE keeps the branch current with the branch it lands on (Settings › Agents › Keep branches current)
+   * and merging that in conflicts: the wording says so. Not set when a person started the merge.
+   */
+  keepCurrent: z.boolean().optional(),
 });
 export type MergeConflictsMessage = z.infer<typeof MergeConflictsMessage>;
 

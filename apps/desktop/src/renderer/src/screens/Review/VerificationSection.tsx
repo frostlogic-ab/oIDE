@@ -21,7 +21,7 @@ function headline(v: AgentVerification): { text: string; className: string } {
     case 'reviewing':
       return { text: 'In review', className: 'text-review' };
     case 'fixing':
-      return { text: v.fixing === 'review' ? 'Fixing review findings' : 'Fixing checks', className: 'text-warn' };
+      return { text: v.fixing === 'review' ? 'Fixing review findings' : v.fixing === 'conflicts' ? 'Resolving conflicts with main' : 'Fixing checks', className: 'text-warn' };
     case 'verified':
       return { text: 'Verified', className: 'text-ok' };
     case 'failed':
