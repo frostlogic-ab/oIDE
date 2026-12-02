@@ -284,11 +284,20 @@ relying on the agent:
 | Agent | Card |
 | --- | --- |
 | starts working for the first time (running, asking, …) | to the in-progress column |
-| reaches `ready-for-review` (each new `submit_for_review`) | to the in-review column, with a comment "Ready for review. The agent's summary:" and the start of its review summary (500 characters at most) |
+| reaches `ready-for-review` (each new `submit_for_review`), gate off or not applicable | to the in-review column, with a comment "Ready for review. The agent's summary:" and the start of its review summary (500 characters at most) |
+| its verification gate ends (`verified`, `failed`, `needs-person`), gate on | to the in-review column, once, with the same comment led by the gate's outcome ("Verified · checks 4/4 · reviewer pass", "Gate failed after 3 rounds: <reason>", "Needs a person: touches <paths>") |
 | is archived with reason `merged` (Merge in oIDE, or its PR merged on the forge) | to the first done column, with a comment "Merged (pull request #N)" or "Merged (<short commit>)" |
 | is archived as `discarded`, or removed | no move; a comment "The agent was discarded" |
 | ends in `error` | nothing (the Wall already calls the user) |
 
+- **The verification gate** ([verification](verification.md#board-cards)): with the gate on, a submit
+  is when oIDE starts checking, not when the work is ready for a person. While the gate works on the
+  submit (`VerificationService.active`, or `verification.state` `checking`, `reviewing` or `fixing`)
+  the card stays in progress (a card not started yet moves there); it moves to in review when the gate
+  ends, on the gate's `notifyReady` or the summary that publishes the end. Only an end at or after
+  this submit counts (`finishedAt >= review.submittedAt`), so a Verified state from an earlier submit
+  never labels a later one. A gate that steps aside (no checks declared, reviewer off) publishes no
+  new state: `notifyReady` (`gateEnded`) moves the card as on any submit.
 - **Columns**: `followTargets`. In progress and in review from the roles, else the name patterns of
   `resolveRoles`. The done column for a merge: among `roles.done` (board order) the first named like
   Shipped, Done, Merged or Released, else the first; without `roles.done`, the first column named
