@@ -250,7 +250,10 @@ Reported (when "Send crash and error reports" is on): main uncaught exceptions a
 rejections, renderer `window.onerror` and unhandled rejections (`lib/telemetry.ts`), screen error
 boundaries (through `app.reportError`), renderer process gone, child processes gone, extension host
 failures (never the extension's name), and agent errors as `AgentError` with the code only (never the
-CLI's message). Scrubber: `apps/desktop/src/main/telemetry/scrub.ts`, on top of the log redactor
+CLI's message). Benign browser notices that reach `window.onerror` are never reported
+(`lib/benignErrors.ts`): Chromium's "ResizeObserver loop completed with undelivered notifications"
+(and its older "limit exceeded" form), raised when a ResizeObserver callback changes layout, as the
+Focus transcript and terminals do while they measure. Scrubber: `apps/desktop/src/main/telemetry/scrub.ts`, on top of the log redactor
 (`reliability/redact.ts`):
 
 - name: identifier characters only;
