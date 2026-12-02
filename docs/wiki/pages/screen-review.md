@@ -17,7 +17,9 @@ Design: [../raw/design/Review.dc.html](../raw/design/Review.dc.html). Route `rev
   a **Needs a person** block (amber) when `AgentSummary.needsPerson` is set: up to five matched files
   (click → jump to the file) each with why (`humanPathReason`: "matches `<pattern>` (built in / your
   settings / this project's .oide/config.json)", "changes the scripts of package.json", "the changes
-  could not be checked") and "and N more" ([human-paths](human-paths.md)),
+  could not be checked") and "and N more" ([human-paths](human-paths.md)), shown with every gate
+  outcome (a failed gate's Verification headline reads "Gate failed · needs a person"; the merge
+  confirmation lists the paths too),
   and Checks the agent ran (from `AgentSummary.review`, the `submit_for_review` payload), Your
   feedback list (click → jump to file/line), Send feedback to agent, Open pull request, Merge
   worktree into main locally. Under the agent's checks sits **Checks oIDE ran** (below).

@@ -267,12 +267,25 @@ describe('Wall tile: paths that always need a person', () => {
     flag('a-webhook');
     render(<WallScreen />);
     const badge = within(tile('a-webhook')).getByText('Needs a person');
-    expect(tipOf(badge)).toBe(`2 changed files always need a person's review. ${GATE_TIPS['needs-person'].body}`);
+    expect(tipOf(badge)).toBe(`2 changed files always need a person's review. Paths: .github/workflows/ci.yml and 1 more. ${GATE_TIPS['needs-person'].body}`);
     expect(badge.hasAttribute('title')).toBe(false);
     expect(within(tile('a-webhook')).queryByText(/verified/i)).toBeNull();
     expect(screen.getByRole('button', { name: 'Needs you · 3' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Needs you · 3' }));
     expect([...document.querySelectorAll('article[data-agent-id]')].map((e) => e.getAttribute('data-agent-id')).sort()).toEqual(['a-bridge', 'a-invoice', 'a-webhook']);
+  });
+
+  it('Gate failed does not hide it: both badges show, the tip names the paths, and it counts once under Needs you', () => {
+    const failed = { state: 'failed' as const, round: 0, maxRounds: 3, checks: 'pending' as const, reviewer: 'off' as const, reason: 'The checks were cancelled before they finished.', startedAt: 1, finishedAt: 2 };
+    for (const status of ['ready-for-review', 'done'] as const) {
+      cleanup();
+      flag('a-webhook', { status, verification: failed });
+      render(<WallScreen />);
+      expect(within(tile('a-webhook')).getByTestId('verification-badge').textContent).toBe('Gate failed');
+      const badge = within(tile('a-webhook')).getByText('Needs a person');
+      expect(tipOf(badge)).toContain('Paths: .github/workflows/ci.yml and 1 more.');
+      expect(screen.getByRole('button', { name: 'Needs you · 3' })).toBeTruthy();
+    }
   });
 
   it('N reaches it', () => {

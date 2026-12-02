@@ -390,6 +390,7 @@ export function SummaryPanel({ agent, worktree, comments, prAvailable, prReason,
         predicting={forecast.loading}
         resolving={Boolean(agent.mergeConflict)}
         sensitiveFiles={sensitiveFiles}
+        needsPerson={needsPerson(agent) ? agent.needsPerson : undefined}
         onClose={() => setMerge(null)}
         onMerge={() => void doMerge()}
         onAsk={(from) => void askToResolve(from)}
