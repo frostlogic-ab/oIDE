@@ -1,0 +1,10 @@
+{
+  "$schema": "../packages/protocol/schemas/oide-checks.schema.json",
+  "version": 1,
+  "checks": [
+    { "id": "typecheck", "name": "Typecheck", "command": "pnpm typecheck", "timeoutSec": 600 },
+    { "id": "lint", "name": "Lint", "command": "pnpm lint", "timeoutSec": 600 },
+    { "id": "test", "name": "Test", "command": "pnpm test", "timeoutSec": 1200 },
+    { "id": "wiki-lint", "name": "Wiki lint", "command": "pnpm wiki:lint", "timeoutSec": 120 }
+  ]
+}

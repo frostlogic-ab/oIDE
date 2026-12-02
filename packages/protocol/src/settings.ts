@@ -449,8 +449,13 @@ export const Settings = z.object({
        * registry for each dependency's latest version (package names only).
        */
       npmVersions: z.boolean().default(true),
+      /**
+       * Settings › Editor › Auto save: an edited file is written to disk a moment after you stop
+       * typing (and before its tab closes), with no need for Ctrl/Cmd+S. Off: only Ctrl/Cmd+S saves.
+       */
+      autoSave: z.boolean().default(true),
     })
-    .default({ npmVersions: true }),
+    .default({ npmVersions: true, autoSave: true }),
   /**
    * Artifact previews (ADR 0032). `allowedHosts`: web hosts every artifact preview may load assets
    * from (fonts, images, scripts, styles), added with "Always allow" in a preview's "Allow this site?"

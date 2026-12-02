@@ -151,7 +151,7 @@ describe('Files tree context menu', () => {
     fireEvent.keyDown(await row(tree, 'README copy.md'), { key: 'x', ...mod });
     await waitFor(() => expect(within(tree).getByRole('treeitem', { name: named('README copy.md') }).className).toMatch(/opacity-60/));
     fireEvent.keyDown(await row(tree, /^test/), { key: 'v', ...mod });
-    expect(invoke).toHaveBeenCalledWith('files.copy', { fromRoot: ROOT, from: 'README copy.md', toRoot: ROOT, toDir: 'test', move: true });
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('files.copy', { fromRoot: ROOT, from: 'README copy.md', toRoot: ROOT, toDir: 'test', move: true }));
     await waitFor(() => expect(mockFiles.get(ROOT)!.has('test/README copy.md')).toBe(true));
     expect(mockFiles.get(ROOT)!.has('README copy.md')).toBe(false);
     expect(useFiles.getState().clipboard).toBeUndefined();
