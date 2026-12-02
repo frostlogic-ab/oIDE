@@ -274,7 +274,15 @@ describe('the Autopilot line, end to end (main services, fake-claude, fake gh)',
     // 5. Verified → the card In review → the PR opened by oIDE, from exactly the verified work → the card's PR comment.
     expect(done.verification).toMatchObject({ state: 'verified', round: 2, checks: 'passed', reviewer: 'pass' });
     const fingerprint = done.verification!.fingerprint!;
-    expect(columnOf(await boardOf(h, board.id), cardId)).toBe('In review');
+    // The card follows the gate, not the submits: it moves to In review once, when the gate ends, the outcome first.
+    const reviewed = await waitFor(async () => {
+      const b = await boardOf(h, board.id);
+      return columnOf(b, cardId) === 'In review' && b;
+    }, 'the card In review');
+    const reviewComments = cardOf(reviewed, cardId).comments.filter((c) => c.text.includes('Ready for review'));
+    expect(reviewComments).toHaveLength(1);
+    expect(reviewComments[0]).toMatchObject({ author: 'oide' });
+    expect(reviewComments[0]!.text.startsWith("Verified · checks 1/1 · reviewer pass · after 2 rounds of fixes\n\nReady for review. The agent's summary:")).toBe(true);
     const opened = await until(h, id, (s) => s.pr?.openedBy === 'oide', 'the PR opened by oIDE');
     const prNumber = PR_BASE;
     expect(opened.pr).toMatchObject({ number: prNumber, url: forge.url(prNumber), openedBy: 'oide' });
@@ -308,6 +316,12 @@ describe('the Autopilot line, end to end (main services, fake-claude, fake gh)',
       return columnOf(b, cardId) === 'Shipped' && b;
     }, 'the card Shipped');
     expect(cardOf(shipped, cardId).comments.at(-1)).toMatchObject({ author: 'oide', text: `Merged (pull request #${prNumber})` });
+    // oIDE's whole trail on the card: one review comment (the gate's end), the PR, the merge.
+    expect(cardOf(shipped, cardId).comments.map((c) => [c.author, c.text.split('\n')[0]])).toEqual([
+      ['oide', 'Verified · checks 1/1 · reviewer pass · after 2 rounds of fixes'],
+      ['oide', `oIDE opened PR #${prNumber} after verification: ${forge.url(prNumber)}`],
+      ['oide', `Merged (pull request #${prNumber})`],
+    ]);
     station('shipped');
 
     // 8. The flow trail, lead time from the approval, first-pass yield 0 of 1 (two send-backs).
@@ -356,9 +370,11 @@ describe('the Autopilot line, end to end (main services, fake-claude, fake gh)',
     expect(forge.of(['pr', 'merge'])).toEqual([]);
     expect(git(bare, 'branch', '--list', ended.branch!)).toBe('');
     expect((await live(h, started.id))?.pr).toBeUndefined();
-    const b = await boardOf(h, board.id);
-    expect(columnOf(b, cardId)).toBe('In review');
-    expect(cardOf(b, cardId).comments.some((c) => /PR #/.test(c.text))).toBe(false);
+    const b = await waitFor(async () => {
+      const x = await boardOf(h, board.id);
+      return columnOf(x, cardId) === 'In review' && x;
+    }, 'the card In review');
+    expect(cardOf(b, cardId).comments.map((c) => c.text.split('\n')[0])).toEqual(['Needs a person: touches .github/workflows/ci.yml']);
     expect(kinds(h, started.id)).not.toContain('pr_opened');
     expect(kinds(h, started.id)).not.toContain('gate_verified');
     expect(h.emitErrors).toEqual([]);

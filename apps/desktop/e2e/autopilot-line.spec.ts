@@ -189,8 +189,9 @@ test('an approved card goes board → Wall → Review → board with Autopilot o
   await expect(column(page, 'In review').getByRole('button', { name: CARD, exact: true })).toHaveCount(0);
   await shipped.click();
   const comments = page.getByRole('region', { name: 'Comments' });
-  // It went through In review on the way (oIDE's comment quoting the agent's summary), then Merged.
-  await expect(comments.getByText(/^Ready for review\./).first()).toBeVisible();
+  // It went to In review once, when the gate ended (oIDE's comment leads with the outcome), then Merged.
+  await expect(comments.getByText(/Verified · checks 1\/1 · after 1 round of fixes/)).toHaveCount(1);
+  await expect(comments.getByText(/Ready for review\./)).toHaveCount(1);
   await expect(comments.getByText(`Merged (${head.slice(0, 7)})`, { exact: true })).toBeVisible();
   // The board says Autopilot is still on and has nothing left to start.
   await expect(again.getByRole('switch', { name: 'Autopilot' })).toHaveAttribute('aria-checked', 'true');

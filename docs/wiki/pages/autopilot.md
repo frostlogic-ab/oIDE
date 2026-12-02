@@ -164,7 +164,7 @@ tools/fake-claude as every agent, and a fake forge: a `FakeForge` answering the 
 | 2 | Dispatch | Autopilot on, Max running 1, Bypass allowed and the default: the agent starts with no click in **Auto**, `worktree-from-main`, linked to the card; the approval is spent (gone from `artifacts.boardApprovals`) and a later evaluation starts nothing more; the card is In progress |
 | 3 | Checks | `.oide/checks.json` has a check that fails until `fixed.txt` exists: exactly one check-failure message, the builder's fix, the checks pass |
 | 4 | Reviewer | reviewer on (fake-claude `reviewer-criteria`): the last criterion unmet → one feedback "1 unmet criterion" → the builder's fix → every criterion met; gate states `checking → fixing:checks → checking → reviewing → fixing:review → checking → reviewing → verified`; no permission prompt on the way |
-| 5 | Landing | Verified at round 2; the card is In review; the PR is opened by oIDE (`openedBy: 'oide'`, one `gh pr create` for the agent's branch into `main`), and the pushed head's tree **is** the verified fingerprint; the card gets "oIDE opened PR #N after verification: <url>" |
+| 5 | Landing | Verified at round 2; the card moves to In review once, the gate's outcome leading its comment; the PR is opened by oIDE (`openedBy: 'oide'`, one `gh pr create` for the agent's branch into `main`), and the pushed head's tree **is** the verified fingerprint; the card gets "oIDE opened PR #N after verification: <url>" |
 | 6 | Auto-merge | the base branch is protected (fake `gh api …/protection`: a required check and review); over three PR lookups oIDE runs exactly one `gh pr merge N --auto --squash --match-head-commit <verified head>` |
 | 7 | Merge | the fake forge merges; one lookup later the agent is archived `merged` with the merge commit and the card is Shipped with "Merged (pull request #N)" |
 | 8 | Flow | `flow_events`: `card_approved` (the approval's own time), `card_started`, `started`, three `submitted`, `gate_verified` (value 2), `pr_opened`, `merged`, in time order; `usage.stats` shows 1 shipped, lead time from the approval (`fromApproval: 1`, merge − approval), gated 1, first pass 0, rounds `[0, 0, 1, 0]`; `usage.boardFlow` the same lead from `approval` |
@@ -182,9 +182,11 @@ Negative runs in the same file, each stopping where it should:
 - **A second approved card** with Max running 1: holds `no_slot` while the first works, its approval
   kept; once the first submits and stops working, the next evaluation starts it.
 
-Note what station 5 relies on: a card follows its agent to In review on each submit
-([kanban-boards](kanban-boards.md)), so it is already In review while the gate sends work back; the test
-checks it is there by the time the work is Verified.
+Station 5 also pins the seam between board-follow and the gate ([verification](verification.md#board-cards)):
+the card stays In progress while the gate sends work back and moves to In review once, when the gate
+ends, so the card's oIDE comments are exactly three: "Verified · checks 1/1 · reviewer pass · after 2
+rounds of fixes" (with the agent's summary), the PR, and "Merged (pull request #N)". The workflow run's
+card gets one comment, "Needs a person: touches .github/workflows/ci.yml".
 
 The Playwright e2e `apps/desktop/e2e/autopilot-line.spec.ts` walks the happy path through the real UI
 (board → Wall → Review → board) with a local merge, since e2e has no fake `gh`.
