@@ -12,13 +12,14 @@ A 720px dialog over the Wall (`overlay: true` in `screens/registry.tsx`). Design
 | --- | --- | --- |
 | Goal (textarea, 3 rows; drag the bottom edge to make it taller, up to 60% of the window, for long prompts) | `goal`, `title`, `autoTitle` | title = first sentence of the goal, max 80 chars (`titleFromGoal`), a stand-in: `autoTitle: true` asks the agent to name the task with `set_title` once it starts ([agent-supervisor](agent-supervisor.md#agent-named-titles)) |
 | Attachments (paste into the goal, drop on it, or the "Attach file" pill) | `attachments[]` | images and files as chips in the Context row (thumbnail, name, size; click an image to preview it); sent with the first message (see [screen-focus](screen-focus.md#attachments)); kept in memory by the supervisor, not in the stored spec |
-| Agent CLI (Claude Code / Antigravity; only once `agy` was found, [antigravity](antigravity.md)) | `provider` | default: Settings › Agents › Agent CLI for new agents (`spawn.defaultProvider`) when that CLI was found, else Claude Code. Switching sets the new CLI's default mode (unless you picked one) and moves an Antigravity agent off the project folder |
+| Agent CLI (Claude Code / Antigravity / Codex; only once `agy` was found or `codex` was found and is not signed out, [antigravity](antigravity.md), [codex](codex.md)) | `provider` | default: Settings › Agents › Agent CLI for new agents (`spawn.defaultProvider`) when that CLI was found, else Claude Code. Switching sets the new CLI's default mode (unless you picked one) and moves an Antigravity or Codex agent off the project folder |
 | Context chips + "Artifact, file or URL" | `context[]` | artifact (from `artifacts.list` for the project), file (relative path, no `..`), http(s) URL. Pre-filled from route `params.context` (Artifacts › Give to an agent, Files › Ask an agent) |
 | Project | `projectId` | default: route `params.projectId`, else the scoped project, else the first |
 | Work in | `workIn` | new worktree from main / from current branch / project folder |
 | Account (only with 2+ Claude Code accounts, not for a custom lead model) | `accountId` | default: `settings.accounts.spawnDefault` while it exists, else the CLI's own account (unset). Options show sign-in state and the CLI's last plan usage (`accountOptions`); a not-signed-in account is disabled; a removed one is an error, never a silent fallback ([claude-accounts](claude-accounts.md)) |
 | Mode cards | `mode` | default: the project's `.oide/config.json` `defaultMode` when trusted (`settings.forProject`), else Settings › Claude Code › default mode (Auto). A mode you picked is kept when you switch project. Bypass card only when Allow Bypass is on |
 | Antigravity: Model (a select of `agy models` plus "Antigravity's default") | `strategy: { kind: 'single', lead: { model: <slug> \| 'default' } }` | replaces the presets and Advanced model settings for Antigravity agents; the slug carries the thinking level; default: Settings › Antigravity › Model |
+| Codex: Model (a select of `codex debug models` plus "Codex's default") | `strategy: { kind: 'single', lead: { model: <slug> \| 'default' } }` | replaces the presets for Codex agents; default: Settings › Codex › Model |
 | Models: Cheap / Balanced / Quality / Custom | `strategy` | presets from `settings.models.presets` (built-in fallback); default: the project's `presetId` (`settings.forProject`), else Settings' default preset; hints from the canvas for built-ins |
 | Advanced model settings | `strategy` | How agents pick models (one / separate subagent model / routed), a row per slot (model pills, effort), Model versions (Latest alias or a pinned version per family) |
 | Advanced techniques | `techniques[]` (Settings order) | `settings.forProject({projectId})` (global + `.oide/techniques.json` + extensions; `settings.techniques` without a project); default on = `enabledByDefault`; placement badge (First message / System prompt) and the text when on |
@@ -49,8 +50,11 @@ closes Spawn. Ctrl+Enter while the rule dialog is open does not spawn. Main refu
   `models.lastUsedStrategy`; modes from `availableAgyModes` (Auto, Manual, Edit automatically, Plan, and
   Bypass when Settings › Antigravity › Allow Bypass is on); system-prompt techniques and extension tools are
   offered (they reach agy through ACP). The footer says "Runs agy acp in its own worktree".
+- **Codex** ([ADR 0040](../../adr/0040-codex-over-its-app-server-protocol.md)): the same rules as Antigravity
+  (`modesFor` → `availableCodexModes`, Bypass with Settings › Codex › Allow Bypass); offered only while Codex is
+  not known to be signed out (`codexOffered`). The footer says "Runs codex app-server in its own worktree".
 - **Bypass**: offered only when that CLI's Settings › Allow Bypass is on (on by default for Claude Code,
-  off for Antigravity); never with the project folder. When
+  off for Antigravity and Codex); never with the project folder. When
   Bypass is picked, "Project folder directly" is disabled in Work in; when the project folder is
   picked, the Bypass card is disabled. `buildSpec` refuses both cases anyway. The red warning shows
   while Bypass is selected.

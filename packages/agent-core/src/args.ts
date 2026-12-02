@@ -84,6 +84,8 @@ export interface LaunchPlan {
   warnings: string[];
   /** ACP agents (Antigravity, ADR 0030): what the driver sends over stdin to start the session. */
   acp?: import('./acp/launch.js').AcpLaunch;
+  /** Codex agents (ADR 0040): what the driver sends in `thread/start` and how it answers Codex's requests. */
+  codex?: import('./codex/launch.js').CodexLaunch;
 }
 
 export class LaunchError extends Error {
@@ -714,7 +716,11 @@ export const EDIT_TOOLS: ReadonlySet<string> = new Set(['Edit', 'Write', 'MultiE
 export function editPaths(toolName: string, input: unknown): string[] | undefined {
   if (!EDIT_TOOLS.has(toolName)) return undefined;
   const rec = input && typeof input === 'object' ? (input as Record<string, unknown>) : {};
-  return [rec.file_path, rec.notebook_path, rec.path, rec.Path].filter((v): v is string => typeof v === 'string');
+  // A Codex file change may touch several files (`files: [{path}]`, codex/translate.ts): every one is checked.
+  const files = Array.isArray(rec.files) ? rec.files.map((f) => (f && typeof f === 'object' ? (f as { path?: unknown }).path : undefined)) : [];
+  // An entry with no path cannot be checked: '' fails every check (outside the root, never auto-allowed).
+  const filePaths = files.map((p) => (typeof p === 'string' ? p : ''));
+  return [rec.file_path, rec.notebook_path, rec.path, rec.Path, ...filePaths].filter((v): v is string => typeof v === 'string');
 }
 
 /**
@@ -727,8 +733,9 @@ function pathMayBeProtected(p: string): boolean {
   const parts = p.split(/[\\/]+/).filter((c) => c !== '' && c !== '.' && c !== '..');
   if (parts.some((c) => /[. ]$/.test(c))) return true;
   const lower = parts.map((c) => c.toLowerCase());
-  // `.agents/` and `.gemini/` configure Antigravity (hooks, MCP servers, settings) the way `.claude/` configures Claude Code.
-  return lower.some((c) => c === '.oide' || c === '.claude' || c === '.agents' || c === '.gemini') || lower[lower.length - 1] === '.mcp.json';
+  // `.agents/` and `.gemini/` configure Antigravity (hooks, MCP servers, settings) the way `.claude/` configures Claude Code;
+  // `.codex/` configures Codex (config, hooks, rules that approve commands).
+  return lower.some((c) => c === '.oide' || c === '.claude' || c === '.agents' || c === '.gemini' || c === '.codex') || lower[lower.length - 1] === '.mcp.json';
 }
 
 /**

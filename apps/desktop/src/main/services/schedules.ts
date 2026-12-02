@@ -8,6 +8,7 @@ import {
   ScheduleSaveInput,
   SCHEDULES_MAX,
   scheduleLabel,
+  type AgentProvider,
   type AgentSpecInput,
   type AgentSummary,
   type GovernorHold,
@@ -65,7 +66,7 @@ export interface ScheduleDeps {
   /** Live agents (the Wall). */
   agents(): AgentSummary[];
   /** The governor's account lines (one instance shared with Autopilot). */
-  governor: { check(account: string, provider: 'claude' | 'antigravity', now: number): GovernorVerdict };
+  governor: { check(account: string, provider: AgentProvider, now: number): GovernorVerdict };
   spawn(spec: AgentSpecInput): Promise<AgentSummary[]>;
   /** The first schedule switched on: what it means. True when the person agreed. */
   confirmFirst(info: ScheduleConfirmInfo): Promise<boolean>;

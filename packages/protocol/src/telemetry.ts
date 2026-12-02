@@ -108,14 +108,18 @@ export function appVersionValue(v: string | undefined | null): string {
 
 // ------------------------------------------------------------------------------- enum helpers
 
-export const MODEL_FAMILY_VALUES = ['opus', 'sonnet', 'haiku', 'fable', 'gemini', 'custom', 'other'] as const;
+export const MODEL_FAMILY_VALUES = ['opus', 'sonnet', 'haiku', 'fable', 'gemini', 'gpt', 'custom', 'other'] as const;
 export const ModelFamilyValue = z.enum(MODEL_FAMILY_VALUES);
 export type ModelFamilyValue = z.infer<typeof ModelFamilyValue>;
-/** `opus`, `claude-opus-5-5`, `claude-opus-5-5[1m]` → `opus`; Antigravity's `gemini-…` slugs → `gemini`. Never the raw id of a custom model. */
+/**
+ * `opus`, `claude-opus-5-5`, `claude-opus-5-5[1m]` → `opus`; Antigravity's `gemini-…` slugs → `gemini`; Codex's
+ * `gpt-…` slugs → `gpt` (recorded on codex 0.172.0: `gpt-6-luna`). Never the raw id of a custom model.
+ */
 export function modelFamilyOf(model: string | undefined, custom = false): ModelFamilyValue {
   if (custom) return 'custom';
   const m = /(opus|sonnet|haiku|fable|gemini)/i.exec(model ?? '');
-  return m ? (m[1]!.toLowerCase() as ModelFamilyValue) : 'other';
+  if (m) return m[1]!.toLowerCase() as ModelFamilyValue;
+  return /^gpt-/i.test(model ?? '') ? 'gpt' : 'other';
 }
 
 /** Tool categories for permission answers. MCP tools are only ever `mcp` (never the server or tool name). */
@@ -236,6 +240,11 @@ export const TELEMETRY_SETTING_KEYS = [
   'antigravity.allowBypass',
   'antigravity.extraFlags',
   'antigravity.defaultModel',
+  'codex.cliPath',
+  'codex.defaultMode',
+  'codex.allowBypass',
+  'codex.extraFlags',
+  'codex.defaultModel',
   'spawn.defaultProvider',
   'models.defaultPresetId',
   'models.defaultEffort',
@@ -304,6 +313,7 @@ export const SETTINGS_SECTION_IDS = [
   'cli',
   'models',
   'antigravity',
+  'codex',
   'agents',
   'tech',
   'perms',
@@ -377,6 +387,9 @@ export const TELEMETRY_EVENTS = {
       /** The Antigravity CLI (`agy`) was found, and its version (ADR 0030). */
       agy_found: z.boolean().optional(),
       agy_version: CliVersionBucket.optional(),
+      /** The Codex CLI (`codex`) was found, and its version (ADR 0040). */
+      codex_found: z.boolean().optional(),
+      codex_version: CliVersionBucket.optional(),
       projects: CountBucket,
       agents: CountBucket,
     }),

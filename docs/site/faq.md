@@ -53,13 +53,18 @@ works on its own `oide/<slug>` branch; you review and merge when it is done. See
 
 Settings > Models > Your models adds third-party endpoints (a compatible API, a local server,
 Bedrock, Vertex) for the lead agent. They are passed to the CLI as environment variables; keys are
-kept in your OS keychain. Subagents use the Claude model families only. oIDE supports only the
-Claude Code CLI as the agent runtime.
+kept in your OS keychain. Subagents use the Claude model families only.
+
+oIDE also runs agents on two other CLIs you install yourself: Google's Antigravity CLI (`agy`) and OpenAI's Codex
+CLI (`codex`). Each uses your own sign-in and plan, and oIDE drives the CLI itself, never the vendor's API. Codex
+agents ask before commands, file changes and MCP tools through oIDE's prompts, and your permission rules apply to
+them. They cannot review other agents' work yet. Set them up in Settings > Codex and Settings > Antigravity.
 
 ## How many agents can I run?
 
 As many as you like in the queue; **Max running** (Settings > Agents, default 3) caps how many run at
-once on each Claude Code account: with two accounts and Max running 3, up to 6 run, 3 on each. Subagents add to your usage; Focus > Subagents shows their share of tokens.
+once on each Claude Code account: with two accounts and Max running 3, up to 6 run, 3 on each. Your Codex
+and Antigravity sign-ins each get their own slots too. Subagents add to your usage; Focus > Subagents shows their share of tokens.
 
 ## Can my team share one oIDE?
 

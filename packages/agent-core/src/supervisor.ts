@@ -4,7 +4,10 @@ import {
   AgentSpec,
   cleanAgentTitle,
   AGY_DEFAULT_MODEL,
+  AGENT_PROVIDER_LABELS,
+  CODEX_DEFAULT_MODEL,
   DEFAULT_ACCOUNT,
+  isRpcProvider,
   providerOf,
   EXIT_PLAN_TOOL,
   type AgentProvider,
@@ -28,6 +31,9 @@ import { ClaudeCliDriver, rawJsonOf, type AgentDriver, type AgentHandle } from '
 import { AcpDriver } from './acp/driver.js';
 import { agyAskRuleCovers, agyRuleMatches } from './acp/rules.js';
 import { agyOideTool, buildAntigravityLaunch } from './acp/launch.js';
+import { CodexDriver } from './codex/driver.js';
+import { buildCodexLaunch, codexOideTool } from './codex/launch.js';
+import { codexRuleMatches } from './codex/rules.js';
 import { ContextWindowBook } from './context-window.js';
 import { AgentReducer, createSummary } from './reducer.js';
 import { checkFailureText, ciFailureText, claudeOideTool, isOideMessage, mergeConflictsText, messageText, planFeedbackText } from './messages.js';
@@ -81,7 +87,8 @@ const IDLE_AFTER_RESUME: AgentStatus = 'has-question';
 /**
  * The CLI account whose "Max running" slots an agent uses. Each account is its own plan, so the limit
  * applies per account (two Claude Code accounts with Max running 3 run up to 6 agents, 3 on each).
- * Antigravity has one sign-in (agy keeps it in the OS keyring, ADR 0030): its agents share `antigravity`.
+ * Antigravity has one sign-in (agy keeps it in the OS keyring, ADR 0030): its agents share `antigravity`. Codex has
+ * one sign-in too (in its own home, ADR 0040): its agents share `codex`.
  */
 function accountOf(rec: { spec: Pick<AgentSpec, 'accountId' | 'provider'> }): string {
   const provider = providerOf(rec.spec);
@@ -89,9 +96,17 @@ function accountOf(rec: { spec: Pick<AgentSpec, 'accountId' | 'provider'> }): st
 }
 
 /** Settings › <CLI> › Allow Bypass permissions, for the CLI this agent runs on. */
-function bypassSetting(settings: { claude: { allowBypass: boolean }; antigravity: { allowBypass: boolean } }, spec: Pick<AgentSpec, 'provider'>): boolean {
-  return providerOf(spec) === 'antigravity' ? settings.antigravity.allowBypass : settings.claude.allowBypass;
+function bypassSetting(settings: { claude: { allowBypass: boolean }; antigravity: { allowBypass: boolean }; codex: { allowBypass: boolean } }, spec: Pick<AgentSpec, 'provider'>): boolean {
+  return settings[providerOf(spec)].allowBypass;
 }
+
+/** The model that leaves the choice to the CLI (`default`): never sent, so a running session cannot go back to it. */
+function cliDefaultModel(provider: AgentProvider): string | undefined {
+  return provider === 'antigravity' ? AGY_DEFAULT_MODEL : provider === 'codex' ? CODEX_DEFAULT_MODEL : undefined;
+}
+
+/** The CLI binary as the user knows it, for messages: "The Codex CLI (codex)". */
+const CLI_NAMES: Record<Exclude<AgentProvider, 'claude'>, string> = { antigravity: 'The Antigravity CLI (agy)', codex: 'The Codex CLI (codex)' };
 
 interface QueueEntry {
   id: string;
@@ -215,19 +230,20 @@ export class Supervisor {
 
   constructor(private readonly deps: SupervisorDeps) {
     this.driver = deps.driver ?? new ClaudeCliDriver(deps.log ? { log: deps.log } : {});
-    this.drivers = { claude: this.driver, antigravity: deps.drivers?.antigravity ?? new AcpDriver(deps.log ? { log: deps.log } : {}) };
+    const log = deps.log ? { log: deps.log } : {};
+    this.drivers = { claude: this.driver, antigravity: deps.drivers?.antigravity ?? new AcpDriver(log), codex: deps.drivers?.codex ?? new CodexDriver(log) };
   }
 
   private driverFor(spec: Pick<AgentSpec, 'provider'>): AgentDriver {
     return this.drivers[providerOf(spec)] ?? this.driver;
   }
 
-  /** The CLI an agent runs on (ADR 0030). Antigravity's must have been found, or the launch fails. */
+  /** The CLI an agent runs on (ADR 0030, ADR 0040). Antigravity's and Codex's must have been found, or the launch fails. */
   private async cliFor(spec: Pick<AgentSpec, 'provider'>) {
     const provider = providerOf(spec);
     if (provider === 'claude') return this.deps.settings.cli();
     const cli = await this.deps.settings.providerCli?.(provider);
-    if (!cli?.found) throw new LaunchError('The Antigravity CLI (agy) was not found. Install it, or set its path in Settings › Antigravity.');
+    if (!cli?.found) throw new LaunchError(`${CLI_NAMES[provider]} was not found. Install it, or set its path in Settings › ${AGENT_PROVIDER_LABELS[provider]}.`);
     return cli;
   }
 
@@ -291,11 +307,14 @@ export class Supervisor {
     const attemptGroup = spec.attemptGroup ?? (n > 1 ? this.newId() : undefined);
     const out: AgentSummary[] = [];
     const settings = await this.deps.settings.get();
-    if (providerOf(spec) === 'antigravity') {
-      if (spec.customModel) throw new LaunchError('Antigravity agents cannot use a custom model.');
-      if (spec.accountId) throw new LaunchError('Antigravity agents run on the Antigravity sign-in, not on a Claude Code account.');
-      if (spec.strategy.kind !== 'single') throw new LaunchError('Antigravity agents use one model (no subagent or routed strategies).');
-      if (spec.workIn === 'project-folder') throw new LaunchError('Antigravity agents work in a worktree, never in the project folder.');
+    const provider = providerOf(spec);
+    if (isRpcProvider(provider)) {
+      const name = AGENT_PROVIDER_LABELS[provider];
+      if (spec.customModel) throw new LaunchError(`${name} agents cannot use a custom model.`);
+      if (spec.accountId) throw new LaunchError(`${name} agents run on the ${name} sign-in, not on a Claude Code account.`);
+      if (spec.strategy.kind !== 'single') throw new LaunchError(`${name} agents use one model (no subagent or routed strategies).`);
+      if (spec.workIn === 'project-folder') throw new LaunchError(`${name} agents work in a worktree, never in the project folder.`);
+      if (provider === 'codex' && spec.reviewOf !== undefined) throw new LaunchError('Codex agents cannot review yet. Pick Claude Code or Antigravity as the reviewer.');
     }
     if (spec.mode === 'bypassPermissions') {
       if (!bypassSetting(settings, spec)) throw new LaunchError('Bypass mode is off in Settings');
@@ -536,16 +555,18 @@ export class Supervisor {
       const customModelSecret = customModel?.hasKey ? await this.deps.secrets?.customModelKey(customModel.id) : undefined;
       let firstAttachments: MessageAttachment[] | undefined;
       // ACP agents resend their goal (with its files) until agy reported a session, whatever the queue said.
-      const sendsGoal = providerOf(rec.spec) === 'antigravity' ? !rec.started : !(resume || rec.started);
+      const sendsGoal = isRpcProvider(providerOf(rec.spec)) ? !rec.started : !(resume || rec.started);
       if (sendsGoal && rec.firstAttachments?.length) {
         const cwd = rec.worktree.path;
         firstAttachments = this.deps.attachments ? await this.deps.attachments.materialize({ agentId: rec.id, projectId: rec.spec.projectId, cwd, attachments: rec.firstAttachments }) : rec.firstAttachments;
       }
       const launchedMode = rec.spec.mode;
-      const antigravity = providerOf(rec.spec) === 'antigravity';
-      // An ACP agent resumes only a session agy reported (init): a launch that failed before that, or was
+      const provider = providerOf(rec.spec);
+      // Antigravity and Codex agents (`rpc`): their CLI names the session, and oIDE applies the permission rules.
+      const rpc = isRpcProvider(provider);
+      // Such an agent resumes only a session its CLI reported (init): a launch that failed before that, or was
       // restarted for a mode change while booting, starts again with its goal.
-      const resuming = antigravity ? rec.started : resume || rec.started;
+      const resuming = rpc ? rec.started : resume || rec.started;
       const launchCtx: Parameters<typeof buildLaunch>[1] = {
         agentId: rec.id,
         sessionId: rec.sessionId,
@@ -569,11 +590,16 @@ export class Supervisor {
         ...(reviewer ? { startAgents: false } : this.deps.settings.startAgents ? { startAgents: this.deps.settings.startAgents(rec.spec, rec.id) } : {}),
         ...(firstAttachments ? { firstAttachments } : {}),
       };
-      const plan = antigravity ? buildAntigravityLaunch(rec.spec, { ...launchCtx, acpServers: reg.acpServers ?? [] }) : buildLaunch(rec.spec, launchCtx);
+      const plan =
+        provider === 'antigravity'
+          ? buildAntigravityLaunch(rec.spec, { ...launchCtx, acpServers: reg.acpServers ?? [] })
+          : provider === 'codex'
+            ? buildCodexLaunch(rec.spec, { ...launchCtx, acpServers: reg.acpServers ?? [] })
+            : buildLaunch(rec.spec, launchCtx);
       rec.askRules = plan.askRules;
-      // ACP agents ask oIDE before every tool call, so the project's and Settings' rules are applied here
-      // (the Claude Code CLI applies them itself from --allowedTools / --disallowedTools).
-      if (antigravity) {
+      // Antigravity and Codex agents ask oIDE before tool calls, so the project's and Settings' rules are applied
+      // here (the Claude Code CLI applies them itself from --allowedTools / --disallowedTools).
+      if (rpc) {
         rec.ruleAllow = new Set([...(project?.trusted && project.rules ? project.rules.allow : []), ...settings.permissions.alwaysAllowed]);
         rec.ruleDeny = new Set([...(project?.rules?.deny ?? []), ...settings.permissions.alwaysDenied]);
       }
@@ -609,12 +635,12 @@ export class Supervisor {
       // Running again: no longer "Interrupted" (the next status event publishes this).
       delete rec.reducer.summary.interrupted;
       const wasStarted = rec.started;
-      // ACP agents count as started once agy reported their session (init, in ingest).
-      if (!antigravity) rec.started = true;
+      // Antigravity and Codex agents count as started once their CLI reported the session (init, in ingest).
+      if (!rpc) rec.started = true;
       void this.consume(rec, handle);
       if (plan.firstMessage) {
-        // An ACP agent keeps them until agy reports its session (init), for a relaunch that sends the goal again.
-        if (!antigravity) delete rec.firstAttachments;
+        // Such an agent keeps them until its CLI reports the session (init), for a relaunch that sends the goal again.
+        if (!rpc) delete rec.firstAttachments;
         if (!rec.goalShown) this.emitDraft(rec, { type: 'user-text', text: messageText(plan.firstMessage), ...(firstAttachments?.length ? { attachments: firstAttachments } : {}) });
         rec.goalShown = true;
         this.emitDraft(rec, { type: 'status', status: 'running' });
@@ -761,7 +787,8 @@ export class Supervisor {
       return;
     }
     // ACP agents: a deny rule of the project or Settings names the tool, or the exact rule it would suggest.
-    if (rec.ruleDeny && agyRuleMatches([...rec.ruleDeny], request.toolName, request.input)) {
+    const denies = providerOf(rec.spec) === 'codex' ? codexRuleMatches : agyRuleMatches;
+    if (rec.ruleDeny && denies([...rec.ruleDeny], request.toolName, request.input)) {
       this.deps.broker.answer(req.requestId, { requestId: req.requestId, behavior: 'deny', message: 'A deny rule of this project or of Settings › Permissions blocks this tool call.' });
       return;
     }
@@ -922,7 +949,8 @@ export class Supervisor {
     const isCompact = msg.kind === 'command' && msg.command.trim() === '/compact';
     rec.handle!.send(msg);
     // The transcript shows oIDE's tool names as this agent's CLI got them (agy: `mcp_oide_submit_for_review`).
-    const tool = providerOf(rec.spec) === 'antigravity' ? agyOideTool : claudeOideTool;
+    const p = providerOf(rec.spec);
+    const tool = p === 'antigravity' ? agyOideTool : p === 'codex' ? codexOideTool : claudeOideTool;
     const text =
       msg.kind === 'text'
         ? msg.text
@@ -1027,16 +1055,22 @@ export class Supervisor {
     if (rec.spec.customModel) throw new LaunchError('This agent runs on a custom model. Spawn a new agent to use another model.');
     // "Antigravity's default" is not a model agy can switch to: a session agy started keeps its model (resumed
     // ones too), so the agent would show "default" while it runs the old model. It applies only to a new session.
-    if (providerOf(rec.spec) === 'antigravity' && model === AGY_DEFAULT_MODEL && rec.started && rec.spec.strategy.lead.model !== AGY_DEFAULT_MODEL) {
-      throw new LaunchError('An Antigravity session cannot go back to agy’s default model. Pick one of agy’s models.');
+    // Codex alike: a thread keeps the model it was last given.
+    const cliDefault = cliDefaultModel(providerOf(rec.spec));
+    if (cliDefault !== undefined && model === cliDefault && rec.started && rec.spec.strategy.lead.model !== cliDefault) {
+      throw new LaunchError(
+        providerOf(rec.spec) === 'codex'
+          ? 'A Codex session cannot go back to Codex’s default model. Pick one of Codex’s models.'
+          : 'An Antigravity session cannot go back to agy’s default model. Pick one of agy’s models.',
+      );
     }
     const lead: ModelSlot = { model, ...(effort ? { effort } : {}) };
     rec.spec = { ...rec.spec, strategy: { ...rec.spec.strategy, lead } };
     this.emitDraft(rec, { type: 'model-changed', model, ...(effort ? { effort } : {}) });
     if (!rec.handle?.alive && !rec.launching) return;
     // Not started yet (agy reported no session): a new session opens on agy's default; there is nothing to switch.
-    if (providerOf(rec.spec) === 'antigravity' && model === AGY_DEFAULT_MODEL) return;
-    // ACP agents switch the model of the live session (`session/set_model`); the next turn uses it.
+    if (cliDefault !== undefined && model === cliDefault) return;
+    // ACP and Codex agents switch the model of the live session (`session/set_model`); the next turn uses it.
     if (rec.handle?.alive && !rec.launching && rec.handle.setModel) {
       try {
         await rec.handle.setModel(model);

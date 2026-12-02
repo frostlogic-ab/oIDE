@@ -65,7 +65,7 @@ export class AccountGovernor {
     const seen = this.seenLimit.get(account);
     if (seen !== undefined && now < seen + AUTOPILOT_RATE_LIMIT_MARGIN_MS) return { hold: 'rate_limited', retryAt: seen + AUTOPILOT_RATE_LIMIT_MARGIN_MS };
     if (live.some((a) => a.status === 'rate-limited' && onAccount(a))) return { hold: 'rate_limited' };
-    // Claude Code accounts report plan windows; Antigravity reports none.
+    // Claude Code accounts report plan windows; Antigravity and Codex report none here.
     if (provider === 'claude') {
       const usage = this.d.accounts().find((u) => u.accountId === account);
       if (usage?.signedIn === 'no') return { hold: 'signed_out' };

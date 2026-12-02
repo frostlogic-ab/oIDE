@@ -40,7 +40,8 @@ export function registerDialogHandlers(router: IpcRouter, services: Services, _c
     return paths;
   });
   router.register('dialog.pickCli', async (input) => {
-    const p = await services.platform.pickFile(input?.provider === 'antigravity' ? 'Choose the Antigravity CLI (agy)' : 'Choose the Claude Code CLI', []);
+    const title = input?.provider === 'antigravity' ? 'Choose the Antigravity CLI (agy)' : input?.provider === 'codex' ? 'Choose the Codex CLI (codex)' : 'Choose the Claude Code CLI';
+    const p = await services.platform.pickFile(title, []);
     if (p) services.pickedCli.add(pathKey(resolve(p)));
     return p;
   });

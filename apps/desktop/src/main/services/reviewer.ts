@@ -460,6 +460,9 @@ export class ReviewerService {
     const builderProvider = providerOf(spec ?? builder);
     if (forced) return { provider: forced.provider, builderProvider, fallbackReason: forced.fallbackReason };
     const wanted = wantedReviewerCli(this.o.reviewerCli?.(), builderProvider);
+    // Codex agents do not review yet (ADR 0040): Claude Code reviews a Codex builder, and the verdict says why when
+    // Settings asked for the builder's own CLI.
+    if (wanted === 'codex') return { provider: 'claude', builderProvider, fallbackReason: 'Codex cannot review yet' };
     // agy runs a workspace's hooks and MCP config on its own: a branch that ships them is reviewed by Claude Code,
     // which never loads the repo's configuration for a reviewer (the launch refuses an Antigravity reviewer there too).
     // Also when Antigravity built it: Settings asked for Antigravity, so the verdict says why it did not review.

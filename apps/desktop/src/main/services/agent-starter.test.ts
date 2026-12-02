@@ -33,6 +33,8 @@ function harness(opts: { mode?: PermissionMode; defaultMode?: PermissionMode; sp
     hasProject: (id) => id === 'p1',
     defaults: async (_p, provider) => (defaultsFor.push(provider ?? 'claude'), { mode: opts.defaultMode ?? 'acceptEdits', strategy: STRATEGY }),
     agyModels: () => ['gemini-3.8-flash-low', 'gemini-4-hydrogen-high'],
+    // `codex debug models` as recorded on codex 0.172.0 (tools/codex-fixtures/fixtures/debug-models.json).
+    codexModels: () => ['gpt-6-luna', 'gpt-5.6-terra', 'gpt-5.6-luna'],
     pinModel: async (_p, model) => (model === 'sonnet' ? 'claude-sonnet-5-5' : model),
     defaultTechniques: async () => ['review'],
     isRetrievalAgent: () => opts.retrieval === true,
@@ -81,6 +83,15 @@ describe('AgentStarterService (ADR 0027)', () => {
     const h = harness({ spec: { provider: 'antigravity', strategy: { kind: 'single', lead: { model: 'gemini-3.8-flash-low' } } } });
     await expect(h.svc.start(CTX, { goal: 'x', model: 'opus' })).rejects.toThrow(/Antigravity has no model opus/);
     expect(h.spawned).toHaveLength(0);
+  });
+
+  it('a Codex agent starts Codex agents, on a model Codex lists (ADR 0040)', async () => {
+    const h = harness({ spec: { provider: 'codex', strategy: { kind: 'single', lead: { model: 'gpt-6-luna' } } } });
+    await expect(h.svc.start(CTX, { goal: 'x', model: 'opus' })).rejects.toThrow(/Codex has no model opus/);
+    expect(h.spawned).toHaveLength(0);
+    await h.svc.start(CTX, { goal: 'x', model: 'gpt-5.6-terra' });
+    expect(h.spawned[0]).toMatchObject({ provider: 'codex', strategy: { kind: 'single', lead: { model: 'gpt-5.6-terra' } } });
+    expect(h.spawned[0]!.accountId).toBeUndefined();
   });
 
   it('uses a given title, model and mode, and never more permissive than the caller or Bypass', async () => {

@@ -1,4 +1,4 @@
-import { AGENT_START_LIMITS, AGY_DEFAULT_MODEL, cleanAgentTitle, type AgentProvider, type AgentSpec, type AgentSpecInput, type AgentSummary, type ArtifactKind, type ModelStrategy, type PermissionMode, type Settings, type TelemetryEventName, type TelemetryEventProps } from '@oide/protocol';
+import { AGENT_START_LIMITS, AGY_DEFAULT_MODEL, CODEX_DEFAULT_MODEL, cleanAgentTitle, type AgentProvider, type AgentSpec, type AgentSpecInput, type AgentSummary, type ArtifactKind, type ModelStrategy, type PermissionMode, type Settings, type TelemetryEventName, type TelemetryEventProps } from '@oide/protocol';
 import type { AgentsBackend, ArtifactContext, StartAgentRequest, StartApproval, StartedAgentInfo } from '@oide/mcp-server';
 
 /**
@@ -54,6 +54,8 @@ export interface AgentStarterDeps {
   defaults(projectId: string, provider?: AgentProvider): Promise<{ mode: PermissionMode; strategy: ModelStrategy }>;
   /** The models agy lists (`agy models`), to refuse a model an Antigravity agent names that agy does not offer. */
   agyModels?(): readonly string[] | undefined;
+  /** The models Codex lists (`codex debug models`), to refuse a model a Codex agent names that Codex does not offer. */
+  codexModels?(): readonly string[] | undefined;
   /** A bare model alias the agent named, pinned like Spawn does (Settings › Models › Model versions). */
   pinModel?(projectId: string, model: string): Promise<string>;
   /** The technique ids Spawn preselects for this project (`enabledByDefault`), in Settings order. */
@@ -250,8 +252,13 @@ export class AgentStarterService implements AgentsBackend {
       const known = this.d.agyModels?.();
       if (known?.length && !known.includes(req.model)) throw new AgentStartError(`Antigravity has no model ${req.model}. Leave model out to use yours, or name one of: ${known.join(', ')}.`, 'refused');
     }
+    if (provider === 'codex' && req.model && req.model !== CODEX_DEFAULT_MODEL) {
+      const known = this.d.codexModels?.();
+      if (known?.length && !known.includes(req.model)) throw new AgentStartError(`Codex has no model ${req.model}. Leave model out to use yours, or name one of: ${known.join(', ')}.`, 'refused');
+    }
     const defaults = await this.d.defaults(caller.projectId, provider);
-    const fallback = defaults.mode === 'bypassPermissions' ? 'auto' : defaults.mode;
+    // Never Bypass for a started agent; a Codex agent falls back to Edit automatically, never Auto (ADR 0040).
+    const fallback = defaults.mode === 'bypassPermissions' ? (provider === 'codex' ? 'acceptEdits' : 'auto') : defaults.mode;
     const mode: PermissionMode = req.mode ?? (MODE_RANK[fallback] > MODE_RANK[cap] ? cap : fallback);
     return { title: req.title ?? titleFromGoal(req.goal), autoTitle: !req.title, mode, ...(baseRef ? { baseRef } : {}) };
   }
@@ -261,10 +268,11 @@ export class AgentStarterService implements AgentsBackend {
     const spec = this.d.spec(ctx.agentId);
     if (!caller || !spec) throw new AgentStartError('oIDE does not know this agent.', 'refused');
     const projectId = caller.projectId;
-    // An Antigravity agent starts Antigravity agents (ADR 0030): its own model unless it names an agy model.
-    const antigravity = spec.provider === 'antigravity';
-    const defaults = await this.d.defaults(projectId, antigravity ? 'antigravity' : 'claude');
-    const strategy: ModelStrategy = antigravity
+    // An Antigravity agent starts Antigravity agents (ADR 0030), a Codex agent Codex agents (ADR 0040): its own model
+    // unless it names one of its CLI's models.
+    const other = spec.provider === 'antigravity' || spec.provider === 'codex' ? spec.provider : undefined;
+    const defaults = await this.d.defaults(projectId, other ?? 'claude');
+    const strategy: ModelStrategy = other
       ? { kind: 'single', lead: req.model ? { model: req.model } : spec.strategy.lead }
       : req.model
         ? { kind: 'single', lead: { model: (await this.d.pinModel?.(projectId, req.model)) ?? req.model } }
@@ -282,8 +290,8 @@ export class AgentStarterService implements AgentsBackend {
       mode: plan.mode,
       strategy,
       // The same agent CLI and account (plan and Max running pool) as the agent that asked.
-      ...(antigravity ? { provider: 'antigravity' as const } : {}),
-      ...(spec.accountId && !antigravity ? { accountId: spec.accountId } : {}),
+      ...(other ? { provider: other } : {}),
+      ...(spec.accountId && !other ? { accountId: spec.accountId } : {}),
       context: [],
       techniques,
       extensions: [],

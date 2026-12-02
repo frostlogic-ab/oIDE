@@ -56,6 +56,15 @@ supervisor's `setModel` uses it before falling back to a relaunch). Rules for An
 
 Details, shapes and the feature table: [antigravity](antigravity.md).
 
+**Codex** ([ADR 0040](../../adr/0040-codex-over-its-app-server-protocol.md), [codex](codex.md)): `CodexDriver`
+(`deps.drivers.codex`) runs the user's own `codex app-server`, launched by `buildCodexLaunch` with the same
+ACP-shaped MCP servers (sent as `thread/start` config). The rules above hold for Codex agents too (`isRpcProvider`):
+`accountOf` is `codex` (one Codex sign-in, its own Max running slots), `spawn` refuses the same specs and a
+Codex reviewer, Bypass needs Settings › Codex › Allow Bypass, and the session id is Codex's thread id (known at
+`init`). Codex's calls carry Claude Code's tool names, so deny rules match with `codexRuleMatches` and ask rules
+with Claude Code's `askRuleCovers`. Mode and model changes apply to the live thread from its next turn (no
+restart, Bypass included).
+
 ## Supervisor API
 
 ```ts

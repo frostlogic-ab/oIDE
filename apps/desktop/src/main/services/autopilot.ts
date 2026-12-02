@@ -103,6 +103,8 @@ export interface AutopilotDeps {
   rateLimitedUntil(account: string): number | undefined;
   /** Antigravity's CLI was found (Spawn picks it only then). */
   agyFound(): boolean;
+  /** Codex's CLI was found (ADR 0040). */
+  codexFound?(): boolean;
   /** What Spawn starts with for this project and CLI: the default mode and model strategy. */
   defaults(projectId: string, provider: AgentProvider): Promise<{ mode: PermissionMode; strategy: ModelStrategy }>;
   defaultTechniques(projectId: string): Promise<string[]>;
@@ -359,10 +361,11 @@ export class AutopilotService {
   /** The CLI and account Spawn would preselect, the mode (capped at Auto, never Bypass) and the model. */
   private async startPlan(projectId: string): Promise<{ provider: AgentProvider; account: string; accountId?: string; mode: PermissionMode; strategy: ModelStrategy }> {
     const s = this.d.settings();
-    const provider: AgentProvider = s.spawn.defaultProvider === 'antigravity' && this.d.agyFound() ? 'antigravity' : 'claude';
+    const { provider } = this.accountKey();
     const defaults = await this.d.defaults(projectId, provider);
     const mode: PermissionMode = RANK[defaults.mode] > RANK.auto ? 'auto' : defaults.mode;
-    if (provider === 'antigravity') return { provider, account: 'antigravity', mode, strategy: defaults.strategy };
+    // Antigravity and Codex have one sign-in each: its account is the CLI itself (ADR 0030, ADR 0040).
+    if (provider !== 'claude') return { provider, account: provider, mode, strategy: defaults.strategy };
     const accountId = spawnDefaultAccount(s.accounts);
     return { provider, account: accountId, ...(accountId !== DEFAULT_ACCOUNT ? { accountId } : {}), mode, strategy: defaults.strategy };
   }
@@ -371,6 +374,7 @@ export class AutopilotService {
   private accountKey(): { provider: AgentProvider; account: string } {
     const s = this.d.settings();
     if (s.spawn.defaultProvider === 'antigravity' && this.d.agyFound()) return { provider: 'antigravity', account: 'antigravity' };
+    if (s.spawn.defaultProvider === 'codex' && this.d.codexFound?.()) return { provider: 'codex', account: 'codex' };
     return { provider: 'claude', account: spawnDefaultAccount(s.accounts) };
   }
 
@@ -575,7 +579,7 @@ export class AutopilotService {
         workIn: 'worktree-from-main',
         mode: plan.mode,
         strategy: plan.strategy,
-        ...(plan.provider === 'antigravity' ? { provider: 'antigravity' as const } : {}),
+        ...(plan.provider !== 'claude' ? { provider: plan.provider } : {}),
         ...(plan.accountId ? { accountId: plan.accountId } : {}),
         // The board by id: its title is not part of what the person approved (ADR 0039).
         context: [{ kind: 'artifact', id: meta.id, title: 'The kanban board of this card' }],
