@@ -1,6 +1,5 @@
 <script setup lang="ts">
-// The oIDE home page, built from the "oIDE Website" design artifact (Main, Direct, Features and
-// More artboards). Used by index.md through `layout: landing` (see ./index.ts). Every other page keeps the
+// The oIDE home page, built from the "oIDE Website" design artifact (Full.dc.html, version 29). Used by index.md through `layout: landing` (see ./index.ts). Every other page keeps the
 // default VitePress theme, restyled in ./custom.css.
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useData, withBase } from 'vitepress';
@@ -64,7 +63,7 @@ type SiteEvent =
   | 'download' | 'download-menu' | 'download-platform' | 'product-hunt' | 'discord' | 'github'
   | 'docs' | 'section' | 'copy-command' | 'theme-toggle';
 type Place =
-  | 'nav' | 'hero' | 'close' | 'card' | 'card-alt' | 'cowork' | 'team' | 'download' | 'community'
+  | 'nav' | 'hero' | 'close' | 'card' | 'card-alt' | 'cowork' | 'plan' | 'team' | 'download' | 'community'
   | 'compare' | 'faq' | 'footer';
 type Umami = { track: (event: string, data?: Record<string, string>) => unknown };
 function track(event: SiteEvent, data: Record<string, string> = {}) {
@@ -93,7 +92,7 @@ type GhPage = 'repo' | 'releases' | 'issues' | 'discussions' | 'security' | 'wik
 const github = (place: Place, page: GhPage) => track('github', { place, page });
 type DocPage = 'getting-started' | 'keyboard' | 'extensions' | 'contributing' | 'faq' | 'run-on-a-server';
 const docs = (place: Place, page: DocPage) => track('docs', { place, page });
-type Section = 'plan' | 'direct' | 'review' | 'extend' | 'team' | 'how' | 'compare' | 'download';
+type Section = 'plan' | 'direct' | 'review' | 'autopilot' | 'extend' | 'team' | 'how' | 'compare' | 'download';
 const section = (place: Place, id: Section) => track('section', { place, section: id });
 function toggleTheme() {
   isDark.value = !isDark.value;
@@ -190,6 +189,8 @@ const n = (t = 'No'): Cell => ({ v: 'no', t });
 const s = (t: string): Cell => ({ v: 'some', t });
 const compare: { row: string; cells: [Cell, Cell, Cell, Cell] }[] = [
   { row: 'Uses your own plan through the official CLI', cells: [y(), s('Often API pricing'), y(), y()] },
+  { row: 'Claude Code, Codex and Antigravity side by side', cells: [y(), s('Their own agent first'), n("One vendor's agent"), s('By hand')] },
+  { row: 'A board that starts agents and verifies their work', cells: [y('Yes, Autopilot'), s('Some, in their cloud'), n(), n()] },
   { row: 'Agents from many projects in one window', cells: [y(), n('One project per window'), s('Some'), s('By hand')] },
   { row: 'A worktree per agent, with overlap warnings', cells: [y(), s('Some'), s('Worktrees, no warnings'), n('By hand')] },
   { row: 'A marketplace of tools made for agents', cells: [y(), s('Editor extensions'), n(), n()] },
@@ -206,11 +207,19 @@ const faq = [
   },
   {
     q: 'Which coding agents does oIDE run?',
-    a: 'Claude Code and Antigravity. oIDE starts the official CLI of each one, the copy you installed and signed in to yourself, and you choose which one does the work when you start an agent. Both show up on the same wall and go through the same review.',
+    a: "Claude Code, OpenAI's Codex and Google's Antigravity. oIDE starts the official CLI of each one, the copy you installed and signed in to yourself, and you choose which one does the work when you start an agent. All three show up on the same wall and go through the same review and verification gate.",
   },
   {
     q: 'What is a board?',
-    a: 'A board is the project backlog as an oIDE artifact. You and your agents add items, link the design or doc behind each one and keep them in order. When an item is ready, start an agent on it with the item and its spec as the goal.',
+    a: 'A board is the project backlog as an oIDE artifact. You and your agents add items, link the design or doc behind each one and keep them in order. When an item is ready, start an agent on it with the item and its spec as the goal, or approve it into the queue for Autopilot.',
+  },
+  {
+    q: 'What does Autopilot do?',
+    a: "It turns a board into a line that starts agents by itself. Switch it on for a board and move a card into the queue to approve it. When your plan has room, oIDE starts an agent on that card. When the agent submits, the verification gate runs the project's checks and a reviewer agent until the work is Verified. If you turned them on, oIDE then opens the pull request and auto-merges it. Autopilot runs only while oIDE is open.",
+  },
+  {
+    q: 'Can Autopilot ship code without me?',
+    a: 'Only as far as you let it. It starts only cards a person approved on this computer, never in Bypass mode, and its agents still ask you for permissions and questions. Opening pull requests and auto-merge are off until you turn them on, auto-merge expects a protected branch, and work that touches paths like .github/workflows always waits for a person.',
   },
   {
     q: 'Can I use more than one Claude subscription?',
@@ -222,15 +231,15 @@ const faq = [
   },
   {
     q: 'Do I need an API key?',
-    a: 'No. oIDE runs the Claude Code or Antigravity CLI you already use, so it works with whatever that CLI is signed in to: a Claude Pro or Max plan, a Google AI plan, or an API key if you prefer one. Usage counts against that account the same way it does in your terminal.',
+    a: 'No. oIDE runs the Claude Code, Codex or Antigravity CLI you already use, so it works with whatever that CLI is signed in to: a Claude Pro or Max plan, a ChatGPT plan, a Google AI plan, or an API key if you prefer one. Usage counts against that account the same way it does in your terminal.',
   },
   {
     q: 'Can oIDE see my credentials?',
-    a: "No. You sign in through Anthropic's or Google's own flow in the CLI. oIDE starts the CLI and reads its event stream. It does not touch tokens and it does not modify the CLI.",
+    a: "No. You sign in through Anthropic's, OpenAI's or Google's own flow in the CLI. oIDE starts the CLI and reads its event stream. It does not touch tokens and it does not modify the CLI.",
   },
   {
-    q: 'Is oIDE made by Anthropic or Google?',
-    a: 'No. oIDE is an independent open-source project that works with Claude Code and Antigravity. It is not affiliated with or endorsed by Anthropic or Google.',
+    q: 'Is oIDE made by Anthropic, OpenAI or Google?',
+    a: 'No. oIDE is an independent open-source project that works with Claude Code, Codex and Antigravity. It is not affiliated with or endorsed by Anthropic, OpenAI or Google.',
   },
   {
     q: 'Can I still edit files myself?',
@@ -238,7 +247,7 @@ const faq = [
   },
   {
     q: 'How many agents can I run at once?',
-    a: "As many as your machine and your plan's limits allow. Settings › Agents › Max running (3 by default) queues the rest. The status bar shows session and weekly usage, so you can see how fast you are spending it.",
+    a: "As many as your machine and your plan's limits allow. Settings › Agents › Max running (3 by default) queues the rest, counted per CLI account. The status bar shows session and weekly usage, so you can see how fast you are spending it.",
   },
   {
     q: 'Does it work with local models?',
@@ -253,6 +262,79 @@ const board = [
   { id: 143, title: 'Fix the flaky invoice test', from: 'Agent working · asked a question 2 min ago', st: 'hold', status: 'Has a question', act: 'Answer' },
   { id: 139, title: 'Retry failed Stripe webhooks', from: 'Agent finished · 8 files changed', st: 'review', status: 'Ready for review', act: 'Review diff' },
   { id: 150, title: 'Refunds fail for zero-amount invoices', from: 'From issue #212 · an agent is writing it up', st: '', status: 'Needs a spec' },
+];
+
+// The Autopilot line: six stations on one rail. 05 and 06 are optional (a dashed rail).
+const line = [
+  { by: '01 · You', you: true, name: 'Approve', text: 'Move a card into the queue. Only a person on this computer can, and editing the card afterwards takes the approval back.' },
+  { by: '02 · Autopilot', name: 'Dispatch', text: 'When a slot is free, it starts an agent on the next card, in its own worktree, on the CLI and plan Spawn would pick.' },
+  { by: '03 · oIDE', name: 'Checks', text: "oIDE runs the project's own typecheck, lint, test and build. A failure goes back to the agent to fix." },
+  { by: '04 · Reviewer agent', name: 'Review', text: "A second agent checks the diff and screenshots of the running app against the card's acceptance criteria." },
+  { by: '05 · oIDE', opt: true, name: 'Pull request', text: 'Once Verified, oIDE pushes exactly the tree it verified and opens the pull request.' },
+  { by: '06 · Your repo', opt: true, name: 'Merge', text: 'Auto-merge into a protected branch, or merge it yourself. The card moves to Shipped.' },
+];
+
+// The board on Autopilot (drawn in CSS, not a screenshot).
+type Chip = { t: string; c?: 'go' | 'hold' | 'review' | 'next' | 'ap'; dot?: boolean };
+type KanbanCard = { title: string; note: string; cls?: 'next' | 'done'; chips?: Chip[] };
+const kanban: { name: string; q?: boolean; cards: KanbanCard[] }[] = [
+  {
+    name: 'Proposed',
+    cards: [
+      { title: 'Refunds fail for zero-amount invoices', note: 'From a GitHub issue · labelled billing', chips: [{ t: 'Issue #212' }] },
+      { title: "Dunning emails in the customer's language", note: 'Written up by an agent', chips: [{ t: 'Needs criteria', c: 'hold', dot: true }] },
+    ],
+  },
+  {
+    name: 'Queue',
+    q: true,
+    cards: [
+      { title: 'Add proration to plan changes', note: 'Doc: Proration rules · 4 criteria', cls: 'next', chips: [{ t: 'Next', c: 'next' }, { t: 'Approved', c: 'go', dot: true }, { t: 'P1' }] },
+      { title: 'Export invoices as CSV', note: 'Design: Invoice page · 3 criteria', chips: [{ t: 'Approved', c: 'go', dot: true }, { t: 'Blocked by #142', c: 'hold', dot: true }] },
+    ],
+  },
+  {
+    name: 'In progress',
+    cards: [
+      { title: 'Fix the flaky invoice test', note: 'Codex · gpt-5.6-terra · 6 min', chips: [{ t: 'Autopilot', c: 'ap' }, { t: 'Working', c: 'go', dot: true }] },
+      { title: 'Paginate the invoices endpoint', note: 'Claude Code · Balanced · round 2', chips: [{ t: 'Autopilot', c: 'ap' }, { t: 'Fixing checks', c: 'hold', dot: true }] },
+    ],
+  },
+  {
+    name: 'In review',
+    cards: [
+      { title: 'Retry failed Stripe webhooks', note: 'Verified · checks 4/4 · reviewer pass', chips: [{ t: 'PR #318', c: 'review', dot: true }, { t: 'Auto-merge' }] },
+    ],
+  },
+  {
+    name: 'Shipped',
+    cards: [
+      { title: 'Tax IDs on invoice PDFs', note: 'Merged (pull request #311)', cls: 'done' },
+      { title: 'Check webhook signatures', note: 'Merged (pull request #307)', cls: 'done' },
+    ],
+  },
+];
+
+// The verification gate drawing in Autopilot (drawn in CSS, not a screenshot).
+const gate = [
+  { id: 'R1', name: 'Checks oIDE ran', note: 'Test failed in retry.test.ts · sent back to the agent', st: 'hold', status: 'Fixed' },
+  { id: 'R2', name: 'Reviewer agent', note: 'Criterion 3 not met: retries have no jitter · sent back', st: 'hold', status: 'Fixed' },
+  { id: 'R3', name: 'Checks oIDE ran', note: 'Typecheck, lint, test, build', st: 'go', status: '4 of 4 passed' },
+  { id: 'R3', name: 'Reviewer agent', note: '4 of 4 criteria met · 3 screenshots checked', st: 'go', status: 'Pass' },
+  { id: 'PR', name: 'Verified', note: "oIDE opened pull request #318 with the gate's result", st: 'review', status: 'PR open', act: 'Open PR', next: true },
+];
+
+// The readiness drawing in Autopilot (drawn in CSS, not a screenshot).
+const readiness = [
+  { id: '01', name: 'Project', note: 'Open and trusted', st: 'go', status: 'Ready' },
+  { id: '02', name: 'Board', note: 'Queue, In progress, In review and Shipped columns', st: 'go', status: 'Ready' },
+  { id: '03', name: 'Cards', note: '1 queued card has no acceptance criteria', st: 'hold', status: 'Missing', act: 'Open it', next: true },
+  { id: '04', name: 'Checks', note: '4 checks, accepted on this computer', st: 'go', status: 'Ready' },
+  { id: '05', name: 'Gate', note: 'Checks, then a reviewer agent', st: 'go', status: 'Ready' },
+  { id: '06', name: 'Human paths', note: '.github/workflows, .oide and 2 of yours', st: 'go', status: 'Ready' },
+  { id: '07', name: 'Landing', note: 'Open the pull request once Verified', st: 'go', status: 'Ready' },
+  { id: '08', name: 'Merge', note: 'Off: you merge by hand', st: '', status: 'Off' },
+  { id: '09', name: 'Limits', note: 'Ceiling 80% · 20 starts a day · review limit 5', st: 'go', status: 'Ready' },
 ];
 
 // The accounts drawing in Teams (drawn in CSS, not a screenshot).
@@ -283,17 +365,18 @@ const img = (name: string) => withBase(`/shots/${name}`);
         <a class="brand" :href="withBase('/')"><img class="on-dark" :src="withBase('/logo-mark.svg')" width="28" height="28" alt="" /><img class="on-light" :src="withBase('/logo-mark-light.svg')" width="28" height="28" alt="" />oIDE</a>
         <nav class="nav-links" aria-label="Main">
           <a href="#plan" @click="section('nav', 'plan')">Features</a>
+          <a href="#autopilot" @click="section('nav', 'autopilot')">Autopilot</a>
           <a href="#extend" @click="section('nav', 'extend')">Extensions</a>
           <a href="#team" @click="section('nav', 'team')">Teams</a>
           <a href="#how" @click="section('nav', 'how')">How it works</a>
           <a href="#compare" @click="section('nav', 'compare')">Compare</a>
           <a :href="withBase('/guide/getting-started')" @click="docs('nav', 'getting-started')">Docs</a>
         </nav>
-        <a class="nav-gh" :href="repo" @click="github('nav', 'repo')">
+        <a class="nav-gh" :href="repo" aria-label="GitHub" @click="github('nav', 'repo')">
           <svg class="ic solid" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z" /></svg>
           <span>GitHub</span>
         </a>
-        <a class="nav-gh nav-dc" :href="discord" target="_blank" rel="noopener noreferrer" @click="track('discord', { place: 'nav' })">
+        <a class="nav-gh nav-dc" :href="discord" target="_blank" rel="noopener noreferrer" aria-label="Discord" @click="track('discord', { place: 'nav' })">
           <svg class="ic solid" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.317 4.3698a19.7913 19.7913 0 00-4.8851-1.5152.0741.0741 0 00-.0785.0371c-.211.3753-.4447.8648-.6083 1.2495-1.8447-.2762-3.68-.2762-5.4868 0-.1636-.3933-.4058-.8742-.6177-1.2495a.077.077 0 00-.0785-.037 19.7363 19.7363 0 00-4.8852 1.515.0699.0699 0 00-.0321.0277C.5334 9.0458-.319 13.5799.0992 18.0578a.0824.0824 0 00.0312.0561c2.0528 1.5076 4.0413 2.4228 5.9929 3.0294a.0777.0777 0 00.0842-.0276c.4616-.6304.8731-1.2952 1.226-1.9942a.076.076 0 00-.0416-.1057c-.6528-.2476-1.2743-.5495-1.8722-.8923a.077.077 0 01-.0076-.1277c.1258-.0943.2517-.1923.3718-.2914a.0743.0743 0 01.0776-.0105c3.9278 1.7933 8.18 1.7933 12.0614 0a.0739.0739 0 01.0785.0095c.1202.099.246.1981.3728.2924a.077.077 0 01-.0066.1276 12.2986 12.2986 0 01-1.873.8914.0766.0766 0 00-.0407.1067c.3604.698.7719 1.3628 1.225 1.9932a.076.076 0 00.0842.0286c1.961-.6067 3.9495-1.5219 6.0023-3.0294a.077.077 0 00.0313-.0552c.5004-5.177-.8382-9.6739-3.5485-13.6604a.061.061 0 00-.0312-.0286zM8.02 15.3312c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9555-2.4189 2.157-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.9555 2.4189-2.1569 2.4189zm7.9748 0c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9554-2.4189 2.1569-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.946 2.4189-2.1568 2.4189Z" /></svg>
           <span>Discord</span>
         </a>
@@ -321,13 +404,14 @@ const img = (name: string) => withBase(`/shots/${name}`);
       <!-- HERO: the position, the moat, then proof -->
       <section class="hero">
         <div class="wrap">
-          <span class="label go"><i></i>Developer Cowork · open source · preview</span>
+          <span class="label go"><i></i>Developer Cowork · open source · 1.0</span>
           <h1><span>Your agents</span> <span>work here.</span> <span class="punch">So do you.</span></h1>
           <div class="hero-row">
             <p class="lede">
               oIDE is a Developer Cowork: one workspace for you and a team of coding agents. Plan on shared boards,
-              designs and docs, run many Claude Code and Antigravity sessions side by side across all your repos, and review
-              every change, <b>on the plans you already have</b>. Run it on your desktop, or in Docker on a server your team shares.
+              designs and docs, run many Claude Code, Codex and Antigravity sessions side by side across all your repos, and review
+              every change, <b>on the plans you already have</b>. Switch a board to Autopilot and it runs the line for you, from an
+              approved card to a verified pull request. Run it on your desktop, or in Docker on a server your team shares.
             </p>
             <div class="cta">
               <div class="cta-btns">
@@ -357,7 +441,7 @@ const img = (name: string) => withBase(`/shots/${name}`);
             <li><i class="pin" aria-hidden="true">1</i><b>Many sessions, one window</b><span>Agents from all your repos on one wall, each working in its own git worktree.</span></li>
             <li><i class="pin" aria-hidden="true">2</i><b>Artifacts you both work in</b><span>Boards, designs, docs and whiteboards that you and your agents read and write.</span></li>
             <li><i class="pin" aria-hidden="true">3</i><b>A marketplace of agent tools</b><span>Extensions give agents new abilities. Any MCP server works too, listed or not.</span></li>
-            <li><i class="pin" aria-hidden="true">4</i><b>Runs on your own plans</b><span>oIDE drives your own signed-in <span class="mono">claude</span> or <span class="mono">agy</span> CLI and never sees your credentials. Pick the CLI and the plan per agent, on your desktop or a shared server.</span></li>
+            <li><i class="pin" aria-hidden="true">4</i><b>Runs on your own plans</b><span>oIDE drives your own signed-in <span class="mono">claude</span>, <span class="mono">codex</span> or <span class="mono">agy</span> CLI and never sees your credentials. Pick the CLI and the plan per agent, on your desktop or a shared server.</span></li>
           </ol>
         </div>
 
@@ -379,12 +463,13 @@ const img = (name: string) => withBase(`/shots/${name}`);
           <div class="sec-head">
             <span class="label go"><i></i>Developer Cowork</span>
             <h2><span class="s">One workspace for the plan,</span> <span class="s">the agents and the review.</span></h2>
-            <p>Writing the code is one part of shipping it. Someone has to decide what gets built, and someone has to check the result. oIDE keeps all three in one window, and your agents take part in each.</p>
+            <p>Writing the code is one part of shipping it. Someone has to decide what gets built, and someone has to check the result. oIDE keeps all three in one window, and your agents take part in each. Once you trust the line, a board can run all three on its own.</p>
           </div>
-          <div class="doors">
+          <div class="doors four">
             <a href="#plan" @click="section('cowork', 'plan')"><em class="step">01 · Plan</em><b>Decide what gets built</b><span>Keep the work on a board and write the spec as a design, a doc or a whiteboard. Your agents read and write all of them.</span><code>Plan in oIDE →</code></a>
             <a href="#direct" @click="section('cowork', 'direct')"><em class="step">02 · Direct</em><b>Hand it to an agent</b><span>Start a session for each task, across all your repos. The wall shows who is working and who needs you.</span><code>The agent wall →</code></a>
             <a href="#review" @click="section('cowork', 'review')"><em class="step">03 · Review</em><b>Check it, then merge</b><span>Each agent works in its own worktree. Comment on the diff, the agent fixes it, and nothing reaches main until you say so.</span><code>Review and merge →</code></a>
+            <a href="#autopilot" @click="section('cowork', 'autopilot')"><em class="step">04 · Autopilot</em><b>Let the board run it</b><span>Approve cards into the queue. Autopilot starts the agents, the gate verifies their work, and verified work opens its own pull request.</span><code>The Autopilot line →</code></a>
           </div>
         </div>
       </section>
@@ -418,12 +503,13 @@ const img = (name: string) => withBase(`/shots/${name}`);
 
           <article class="feat split">
             <div class="feat-copy">
-              <span class="label go"><i></i>Boards · new</span>
+              <span class="label go"><i></i>Boards</span>
               <h3><span class="s">One board,</span> <span class="s">kept by you and your agents</span></h3>
-              <p>The project backlog lives in oIDE now, as a board. You and your agents both add items and keep them in order, and agents do the upkeep. When an item is ready, you start an agent on it from the board.</p>
+              <p>The project backlog lives in oIDE now, as a board. You and your agents both add items and keep them in order, and agents do the upkeep. When an item is ready, start an agent on it from the board, or move it into the queue and let <a href="#autopilot" @click="section('plan', 'autopilot')">Autopilot</a> start it.</p>
               <ul class="ticks">
                 <li>Agents write up new items and link the design or doc that describes them.</li>
-                <li>You decide what goes in and what comes first.</li>
+                <li>GitHub issues with a label arrive as cards, read through your own <span class="mono">gh</span>.</li>
+                <li>You decide what goes in and what comes first. Cards can wait for others with Blocked by.</li>
                 <li>Start an agent session from any item, with the item and its spec as the goal.</li>
               </ul>
             </div>
@@ -484,12 +570,13 @@ const img = (name: string) => withBase(`/shots/${name}`);
             <div class="feat-copy">
               <span class="label"><i></i>Spawn</span>
               <h3>Start an agent with a goal, a mode and a budget</h3>
-              <p>Describe the outcome and attach what the agent should read. Then choose Claude Code or Antigravity, how much freedom it gets and how much of your plan it may spend.</p>
+              <p>Describe the outcome and attach what the agent should read. Then choose Claude Code, Codex or Antigravity, how much freedom it gets and how much of your plan it may spend.</p>
               <ul class="ticks">
                 <li>Attach a design, a doc, a file or a URL as context.</li>
-                <li>Every Claude Code permission mode, from Manual to Bypass. Auto is the default.</li>
+                <li>Every Claude Code permission mode, from Manual to Bypass, with Auto as the default. Codex agents get its own approval policy and sandbox.</li>
                 <li>Cheap, Balanced or Quality decides which model leads and which ones do the subagent work.</li>
                 <li>Run the same goal as several parallel attempts and keep the best one.</li>
+                <li>Save the goal as a schedule: every weekday at 07:00, or every six hours. Each run is a normal agent in its own worktree.</li>
                 <li>Signed in to more than one Claude subscription? Choose which one this agent runs on. Max running counts per account, so a busy plan never holds up the others.</li>
               </ul>
             </div>
@@ -576,7 +663,7 @@ const img = (name: string) => withBase(`/shots/${name}`);
               <h3><span class="s">Comment on the diff.</span> <span class="s">The agent fixes it.</span></h3>
               <p>Leave comments on lines and send them back as one round of feedback. The agent revises in the same worktree. When you are happy, open a pull request or merge locally.</p>
               <ul class="ticks">
-                <li>The agent's own summary and the checks it ran sit next to the diff.</li>
+                <li>The agent's summary, the checks oIDE ran and screenshots of the running app sit next to the diff.</li>
                 <li>Unified or split view, with a Viewed mark per file.</li>
               </ul>
             </div>
@@ -587,8 +674,100 @@ const img = (name: string) => withBase(`/shots/${name}`);
         </div>
       </section>
 
+      <!-- AUTOPILOT: the board runs the line -->
+      <section class="sec alt factory" id="autopilot">
+        <div class="wrap">
+          <div class="sec-head">
+            <span class="label go"><i></i>Autopilot · new in 1.0</span>
+            <h2><span class="s">Approve the card.</span> <span class="s">The line does the rest.</span></h2>
+            <p>Switch a board to Autopilot and oIDE runs it as a software factory, on your own plans. Every card you approve into the queue starts an agent. A verification gate checks the work until it is Verified, and verified work opens its own pull request. You decide what goes in, and nothing leaves the line that the gate did not pass.</p>
+          </div>
+
+          <ol class="line" aria-label="The Autopilot line, in six stations">
+            <li v-for="st in line" :key="st.by" :class="{ opt: st.opt }"><span class="rail" aria-hidden="true"><i></i></span><em class="by" :class="{ you: st.you }">{{ st.by }}</em><b>{{ st.name }}</b><span>{{ st.text }}</span></li>
+          </ol>
+          <p class="line-note">Stations 05 and 06 stay off until you turn them on. Without them the line stops at Verified and waits for you in Review.</p>
+
+          <figure class="fig">
+            <div class="shot mock kb" role="img" aria-label="Drawing of the billing-api board with Autopilot switched on. The header reads: Next, Add proration to plan changes, waiting for a free slot, and Ready 9 of 9. Five columns: Proposed with two cards, one imported from GitHub issue 212; Queue with two approved cards, the first marked Next and the second blocked; In progress with two cards started by Autopilot, one on Codex and one fixing failed checks on Claude Code; In review with a Verified card and its pull request 318; and Shipped with two merged cards. The status bar reads Autopilot, 2 running, 1 waiting, with a Pause button, and plan meters for Claude Max and Codex.">
+              <div class="mock-bar"><b>Board</b><span class="proj">billing-api</span><span class="ap"><span class="sw on"></span>Autopilot</span><span class="kb-line">Next: Add proration to plan changes · waiting for a free slot</span><span class="mock-pm"><i></i>Ready: 9 of 9</span></div>
+              <div class="kb-cols">
+                <div v-for="col in kanban" :key="col.name" class="kb-col" :class="{ q: col.q }">
+                  <h5>{{ col.name }}<span>{{ col.cards.length }}</span></h5>
+                  <div v-for="c in col.cards" :key="c.title" class="kc" :class="c.cls">
+                    <b>{{ c.title }}</b><small>{{ c.note }}</small>
+                    <div v-if="c.chips" class="chips"><span v-for="ch in c.chips" :key="ch.t" class="chip" :class="ch.c"><i v-if="ch.dot"></i>{{ ch.t }}</span></div>
+                  </div>
+                </div>
+              </div>
+              <div class="kb-status"><span class="ap-st"><i></i>Autopilot · 2 running · 1 waiting</span><span class="kb-btn">Pause</span><span class="meter">Claude Max<span class="bar"><i style="width: 62%"></i></span>62%</span><span class="meter">Codex<span class="bar"><i style="width: 18%"></i></span>18%</span></div>
+            </div>
+            <figcaption><b>A board on Autopilot.</b> The Next chip marks the card that starts when a slot frees up. Each card follows its agent through the gate to Shipped.</figcaption>
+          </figure>
+
+          <article class="feat split">
+            <div class="feat-copy">
+              <span class="label review"><i></i>Verification gate</span>
+              <h3><span class="s">Done means Verified,</span> <span class="s">not "the agent says so"</span></h3>
+              <p>When an agent submits, the gate takes over: check, review, send back, until the work is Verified or needs a person. It runs for agents you start by hand too.</p>
+              <ul class="ticks">
+                <li>Checks come from the project's <span class="mono">.oide/checks.json</span> in your main checkout, accepted once per computer. An agent can't edit its way past them.</li>
+                <li>A reviewer agent reads the card's acceptance criteria, the diff and the screenshots the agent took of its running app.</li>
+                <li>Work that touches <span class="mono">.github/workflows</span>, <span class="mono">.oide</span> or paths you add always waits for a person.</li>
+                <li>Change Verified work and the gate runs again on its own.</li>
+              </ul>
+            </div>
+            <figure class="fig">
+              <div class="shot mock" role="img" aria-label="Drawing of the verification gate for the card Retry failed Stripe webhooks. Round 1: the checks oIDE ran found a failing test and sent the work back. Round 2: the reviewer agent found one acceptance criterion unmet and sent it back. Round 3: four of four checks passed and the reviewer agent found all four criteria met, after checking three screenshots. The gate reads Verified, and oIDE opened pull request 318.">
+                <div class="mock-bar"><b>Verification</b><span class="proj">Retry failed Stripe webhooks</span><span class="mock-pm"><i></i>Verified after 2 rounds of fixes</span></div>
+                <ul class="mock-rows">
+                  <li v-for="(r, i) in gate" :key="i" :class="{ next: r.next }">
+                    <span class="id">{{ r.id }}</span>
+                    <div class="what"><b>{{ r.name }}</b><small>{{ r.note }}</small></div>
+                    <div class="do"><span class="st" :class="r.st"><i></i>{{ r.status }}</span><span v-if="r.act" class="act primary">{{ r.act }}</span></div>
+                  </li>
+                </ul>
+              </div>
+              <figcaption><b>The gate.</b> Every round is on the card, so you can see why work was sent back.</figcaption>
+            </figure>
+          </article>
+
+          <article class="feat split rev">
+            <div class="feat-copy">
+              <span class="label hold"><i></i>Governor</span>
+              <h3><span class="s">It spends your plan</span> <span class="s">the way you would</span></h3>
+              <p>Autopilot starts one agent at a time and holds whenever a limit says so. The board says what it is waiting for, and Pause in the status bar stops every board at once.</p>
+              <ul class="ticks">
+                <li>Holds at 80% of your plan's usage window, after 20 starts per board a day, and when 5 of its agents wait for you. All three are settings.</li>
+                <li>Waits out rate limits, respects Max running, and starts at most one agent a minute per account.</li>
+                <li>The readiness panel lists the nine switches the line needs, each with the button that sets it.</li>
+              </ul>
+            </div>
+            <figure class="fig">
+              <div class="shot mock" role="img" aria-label="Drawing of the Autopilot readiness panel for the billing-api board, reading Ready 8 of 9. Project, Board, Checks, Gate, Human paths, Landing and Limits are ready. Cards is missing, because one queued card has no acceptance criteria, with an Open it button. Merge is off, so you merge by hand.">
+                <div class="mock-bar"><b>Autopilot readiness</b><span class="proj">billing-api</span><span class="mock-pm"><i></i>Ready: 8 of 9</span></div>
+                <ul class="mock-rows">
+                  <li v-for="r in readiness" :key="r.id" :class="{ next: r.next }">
+                    <span class="id">{{ r.id }}</span>
+                    <div class="what"><b>{{ r.name }}</b><small>{{ r.note }}</small></div>
+                    <div class="do"><span class="st" :class="r.st"><i></i>{{ r.status }}</span><span v-if="r.act" class="act primary">{{ r.act }}</span></div>
+                  </li>
+                </ul>
+              </div>
+              <figcaption><b>Readiness.</b> Each line opens the setting that fixes it.</figcaption>
+            </figure>
+          </article>
+
+          <ul class="facts">
+            <li><b>Only cards you approved</b><span>Agents can write up cards, but only a person on this computer can approve one into the queue. Change a card and its approval no longer holds.</span></li>
+            <li><b>Never Bypass, no answers on your behalf</b><span>Autopilot agents start in Auto at most, ask you for permissions and questions like any agent, and can't start agents of their own.</span></li>
+            <li><b>Yours to switch on</b><span>Autopilot is off for every board until you turn it on, on this computer. No agent, extension or file can switch it, and it runs only while oIDE is open.</span></li>
+          </ul>
+        </div>
+      </section>
+
       <!-- EXTEND -->
-      <section class="sec alt" id="extend">
+      <section class="sec" id="extend">
         <div class="wrap">
           <div class="sec-head">
             <span class="label hold"><i></i>Extend</span>
@@ -630,10 +809,10 @@ const img = (name: string) => withBase(`/shots/${name}`);
             <div class="feat-copy">
               <span class="label hold"><i></i>Models</span>
               <h3>Decide where your usage goes</h3>
-              <p>A preset sets which model leads and which models take the simple, standard and complex subagent tasks, each with its own effort level. Add a local or self-hosted model and it shows up in every picker.</p>
+              <p>A preset sets which model leads and which models take the simple, standard and complex subagent tasks, each with its own effort level. Add a local or self-hosted model and it shows up in every picker. Presets are for Claude Code. Codex and Antigravity agents run one model each, picked in Spawn.</p>
               <div class="usage">
                 <div class="shot"><img :src="img('statusbar.jpg')" width="1008" height="52" loading="lazy" alt="Status bar reading: Max plan, Session 62 percent, Week 38 percent, 3 projects open." /></div>
-                <span>Session and weekly usage stay in the status bar, so you see what a wall of agents costs you.</span>
+                <span>Claude Code's session and weekly usage, and Codex's plan usage, stay in the status bar, so you see what a wall of agents costs you.</span>
               </div>
             </div>
             <figure class="fig">
@@ -644,7 +823,7 @@ const img = (name: string) => withBase(`/shots/${name}`);
       </section>
 
       <!-- TEAMS: oIDE on a server, each teammate on their own Claude plan -->
-      <section class="sec" id="team">
+      <section class="sec alt" id="team">
         <div class="wrap">
           <div class="sec-head">
             <span class="label go"><i></i>Teams · new</span>
@@ -692,7 +871,7 @@ const img = (name: string) => withBase(`/shots/${name}`);
           <div class="sec-head">
             <span class="label"><i></i>How it works</span>
             <h2><span class="s">oIDE directs.</span> <span class="s">Your own CLI does the work.</span></h2>
-            <p>oIDE has no model of its own and no sign-in of its own. It starts the Claude Code or Antigravity CLI you already installed, one process per agent, and shows you what each one is doing.</p>
+            <p>oIDE has no model of its own and no sign-in of its own. It starts the Claude Code, Codex or Antigravity CLI you already installed, one process per agent, and shows you what each one is doing.</p>
           </div>
           <div class="flow">
             <div class="node"><span class="who">You</span><b>Set the goals</b><p>Spawn agents, answer them, review what they made.</p></div>
@@ -701,13 +880,13 @@ const img = (name: string) => withBase(`/shots/${name}`);
             <div class="link">starts it, reads its events</div>
             <div class="yours">
               <span class="yours-tag">Your side: sign-in and tokens stay here</span>
-              <div class="node"><span class="who">Your agent CLI</span><b>Does the work</b><p>The official <code>claude</code> or <code>agy</code> CLI, unmodified, with its own permissions, hooks and settings.</p></div>
+              <div class="node"><span class="who">Your agent CLI</span><b>Does the work</b><p>The official <code>claude</code>, <code>codex</code> or <code>agy</code> CLI, unmodified, with its own permissions, hooks and settings.</p></div>
               <div class="link">your sign-in</div>
-              <div class="node"><span class="who">Anthropic or Google</span><b>Your own plans</b><p>Usage counts against the subscription each agent runs on, the same way it does in a terminal.</p></div>
+              <div class="node"><span class="who">Anthropic, OpenAI or Google</span><b>Your own plans</b><p>Usage counts against the subscription each agent runs on, the same way it does in a terminal.</p></div>
             </div>
           </div>
           <ul class="facts">
-            <li><b>oIDE never holds your credentials</b><span>You sign in through Anthropic's or Google's own flow in the CLI. oIDE does not read, store or send tokens.</span></li>
+            <li><b>oIDE never holds your credentials</b><span>You sign in through Anthropic's, OpenAI's or Google's own flow in the CLI. oIDE does not read, store or send tokens.</span></li>
             <li><b>The same rules as your terminal</b><span>Permissions, hooks and project settings are the CLI's own. oIDE only shows the prompts.</span></li>
             <li><b>Local first, or self-hosted</b><span>Sessions, history and settings live on your machine, or on your own server when you run oIDE in Docker, and in each project's <span class="mono">.oide/</span> folder.</span></li>
           </ul>
@@ -741,7 +920,7 @@ const img = (name: string) => withBase(`/shots/${name}`);
               </tbody>
             </table>
           </div>
-          <p class="fine">These are categories, not specific products. Last checked November 2026. <a :href="`${repo}/issues`" @click="github('compare', 'issues')">Open an issue</a> if a row is out of date.</p>
+          <p class="fine">These are categories, not specific products. Last checked December 2026. <a :href="`${repo}/issues`" @click="github('compare', 'issues')">Open an issue</a> if a row is out of date.</p>
         </div>
       </section>
 
@@ -749,7 +928,7 @@ const img = (name: string) => withBase(`/shots/${name}`);
       <section class="sec" id="download">
         <div class="wrap">
           <div class="sec-head">
-            <span class="label go"><i></i>Download · preview</span>
+            <span class="label go"><i></i>Download · 1.0</span>
             <h2>Get oIDE for your desktop or your server</h2>
             <p>The same app on all three platforms, plus a Docker Compose setup that serves it to a browser, for teams. The desktop app checks for updates and asks before it installs one.</p>
           </div>
@@ -782,7 +961,7 @@ const img = (name: string) => withBase(`/shots/${name}`);
           </div>
           <p class="need">
             <i aria-hidden="true"></i>
-            <span><b>You also need Claude Code or Antigravity.</b> oIDE uses the CLI that you install and sign in to yourself: Claude Code on a Claude Pro or Max plan or an API key, Antigravity on your Google account. Have more than one Claude subscription? oIDE can use them side by side. On first launch oIDE looks for both and points you to the install guide if neither is there. <a :href="withBase('/guide/getting-started')" @click="docs('download', 'getting-started')">Getting started</a></span>
+            <span><b>You also need Claude Code, Codex or Antigravity.</b> oIDE uses the CLI that you install and sign in to yourself: Claude Code on a Claude Pro or Max plan or an API key, Codex 0.172 or later on your ChatGPT plan, Antigravity on your Google account. Have more than one Claude subscription? oIDE can use them side by side. On first launch oIDE looks for all three and points you to the install guide if none is there. <a :href="withBase('/guide/getting-started')" @click="docs('download', 'getting-started')">Getting started</a></span>
           </p>
         </div>
       </section>
@@ -847,6 +1026,7 @@ const img = (name: string) => withBase(`/shots/${name}`);
             <ul>
               <li><a href="#plan" @click="section('footer', 'plan')">Features</a></li>
               <li><a href="#direct" @click="section('footer', 'direct')">The agent wall</a></li>
+              <li><a href="#autopilot" @click="section('footer', 'autopilot')">Autopilot</a></li>
               <li><a href="#extend" @click="section('footer', 'extend')">Extensions</a></li>
               <li><a href="#team" @click="section('footer', 'team')">Teams</a></li>
               <li><a href="#download" @click="section('footer', 'download')">Download</a></li>
@@ -874,7 +1054,7 @@ const img = (name: string) => withBase(`/shots/${name}`);
             </ul>
           </div>
         </div>
-        <p class="legal">oIDE is an independent open-source project released under the MIT License. It is not affiliated with, sponsored by or endorsed by Anthropic or Google. Claude and Claude Code are trademarks of Anthropic, PBC, and Antigravity is a trademark of Google LLC. They are used here only to describe compatibility.</p>
+        <p class="legal">oIDE is an independent open-source project released under the MIT License. It is not affiliated with, sponsored by or endorsed by Anthropic, OpenAI or Google. Claude and Claude Code are trademarks of Anthropic, PBC, Codex and OpenAI are trademarks of OpenAI, and Antigravity is a trademark of Google LLC. They are used here only to describe compatibility.</p>
       </div>
     </footer>
   </div>

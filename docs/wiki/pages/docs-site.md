@@ -5,13 +5,15 @@ extension author guide, the security model and the FAQ. VitePress 2 in `docs/sit
 deployed by `.github/workflows/docs.yml` ([packaging](packaging.md)). Commands: `pnpm docs:dev`,
 `pnpm docs:build`, `pnpm docs:preview`.
 Source design: the "oIDE Website" artifact (`.oide/artifacts/oide-website/`), since version 27 a
-single page, `Full.dc.html`, copied to [raw/design/website-2026-12-01/](../raw/design/website-2026-12-01/).
-The previous copy, split into parts (Main, Direct, Features and More top to bottom; Phone is Main at
+single page, `Full.dc.html`. Version 29 is copied to
+[raw/design/website-2026-12-02/](../raw/design/website-2026-12-02/), version 28 to
+[raw/design/website-2026-12-01/](../raw/design/website-2026-12-01/). The copy before that, split into parts (Main, Direct, Features and More top to bottom; Phone is Main at
 390 px), is in [raw/design/website-2026-11-27/](../raw/design/website-2026-11-27/). The first version
 of the design, before the "Developer Cowork" copy, is in [raw/design/website/](../raw/design/website/).
 
 The page is positioned as a **Developer Cowork**: one workspace for you and your coding agents,
-told as the loop Plan, Direct, Review. Keep new copy in that frame.
+told as the loop Plan, Direct, Review, with Autopilot as the fourth step (the board runs the loop
+itself). Keep new copy in that frame.
 
 ## How it is put together
 
@@ -20,7 +22,7 @@ told as the loop Plan, Direct, Review. Keep new copy in that frame.
 | `docs/site/index.md` | Only frontmatter: `layout: landing`, title and description. The copy lives in `Landing.vue`. |
 | `.vitepress/theme/index.ts` | Extends the default theme, swaps in `Layout.vue`, imports the self-hosted fonts and `custom.css`. |
 | `.vitepress/theme/Layout.vue` | `layout: landing` gets `Landing.vue`; every other page gets `DefaultTheme.Layout`, with the brand lockup in its `nav-bar-title-after` slot (`siteTitle: false` in `config.ts`). |
-| `.vitepress/theme/Landing.vue` | The home page from the design: nav, hero with the four numbered claims pinned on the wall screenshot and the Product Hunt badge, the Developer Cowork loop (Plan, Direct, Review doors), Plan (artifacts and the board), Direct (with Files), Review, Extend, Teams, How it works, Compare, Download (with the Docker card), Open source, FAQ, close, footer. |
+| `.vitepress/theme/Landing.vue` | The home page from the design: nav, hero with the four numbered claims pinned on the wall screenshot and the Product Hunt badge, the Developer Cowork loop (Plan, Direct, Review and Autopilot doors), Plan (artifacts and the board), Direct (with Files), Review, Autopilot (the line, the board on Autopilot, the gate, the Governor), Extend, Teams, How it works, Compare, Download (with the Docker card), Open source, FAQ, close, footer. |
 | `.vitepress/theme/site.css` | The design's `site.css`, loaded as `<style scoped>` by `Landing.vue` so its generic class names (`.link`, `.btn`, `.wrap`) cannot reach VitePress's own components. |
 | `.vitepress/theme/custom.css` | Global: VitePress variables restyled to the design's tokens for doc pages, Archivo headings, the home page's light tokens and the `on-dark` / `on-light` switch. |
 | `docs/site/public/shots/` | The design's screenshots (wall, tiles, spawn, focus, source control, review, marketplace, add custom, artifacts, models, status bar). |
@@ -53,10 +55,25 @@ told as the loop Plan, Direct, Review. Keep new copy in that frame.
   legal line name both CLIs. Several-subscriptions copy stays Claude-only, since accounts are per
   Claude Code sign-in. The Teams section, its FAQ and compare row keep the site's own wording (each
   teammate's Claude Code account, never "pooled" plans), which differs from the design's.
+- **Autopilot and Codex** (artifact version 29, the 1.0 release). An Autopilot section (`#autopilot`,
+  in the nav, the footer and a fourth Cowork door, `.doors.four`) shows the six-station line with a
+  card travelling along the rail (`line`, `.line`; the animation stops under reduced motion), a
+  CSS drawing of a board on Autopilot (`kanban`, `.kb-cols`), the verification gate (`gate`) and
+  the readiness panel (`readiness`), following [autopilot](autopilot.md) and
+  [verification](verification.md). Codex joins Claude Code and Antigravity wherever the copy names
+  the CLIs (`codex`, "Anthropic, OpenAI or Google", Codex 0.172 or later in "You also need",
+  OpenAI in the legal line); presets stay Claude Code only. Two compare rows (three CLIs side by
+  side; a board that starts agents and verifies their work) and two Autopilot FAQ entries were added.
+  The hero and Download labels say 1.0; Boards lost its "new" marker. Extend is now plain and Teams
+  `alt`. The Teams compare row keeps the site's "each teammate's Claude plan" wording.
 - **Spacing** (artifact version 28): `site.css` takes the design's larger section padding and gaps.
   The site's own `.cmd-label` rule differs from the design's and was left as it is.
-- **Discord.** The community invite (`discord` in `Landing.vue`) is in the nav (icon only under
-  1100px), a fourth Open source door (`.doors.four`) and the footer.
+- **Discord.** The community invite (`discord` in `Landing.vue`) is in the nav, a fourth Open
+  source door (`.doors.four`) and the footer.
+- **Header fit.** The nav holds seven links plus GitHub, Discord, the theme toggle and Download,
+  more than the design's header (which has no theme toggle and a plain "Download"). Links never wrap
+  (9px side padding); under 1180px GitHub and Discord show as icons, named by `aria-label`, and
+  Download drops the system name; under 960px the links hide.
 - **Product Hunt badge is self-hosted** (`public/product-hunt-dark.svg`, `product-hunt-light.svg`).
   The design embeds Product Hunt's live badge image from `api.producthunt.com`, which would leak
   each visitor's IP to Product Hunt. The local copies are
@@ -97,7 +114,7 @@ told as the loop Plan, Direct, Review. Keep new copy in that frame.
   | `discord` | `place` (nav, community, footer) | every Discord link |
   | `github` | `place`, `page` (repo, releases, issues, discussions, security, wiki) | every GitHub link |
   | `docs` | `place`, `page` (getting-started, keyboard, extensions, contributing, faq, run-on-a-server) | links into the docs |
-  | `section` | `place` (nav, cowork, footer), `section` (plan, direct, review, extend, team, how, compare, download) | in-page anchors |
+  | `section` | `place` (nav, cowork, plan, footer), `section` (plan, direct, review, autopilot, extend, team, how, compare, download) | in-page anchors |
   | `copy-command` | `place` (team, card, download), `command` (docker, checksum), `os` | Copy buttons |
   | `theme-toggle` | `to` (dark, light) | the theme switch |
 
