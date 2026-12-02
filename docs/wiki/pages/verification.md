@@ -394,6 +394,12 @@ again by itself instead of waiting for a click or a new submit:
   in 5 minutes); a re-verify never starts a reviewer turn under a limit (it hands over instead), and a
   send-back follows the ordinary plan-limit rule below. A check run uses no plan.
 - A re-verify does not count as a submission in the Flow numbers (no `gate_*` flow event).
+- **Keep branches current** ([git-worktrees](git-worktrees.md#keep-waiting-branches-current-gitservicekeepcurrent),
+  ADR 0038 amendment) is the usual source of "main merged in cleanly": with the setting on, oIDE merges
+  main into waiting branches itself, this re-verify keeps them Verified, and a PR branch is pushed once
+  Verified again. When main conflicts, the gate sends the conflicts as a round of its own (`fixing:
+  'conflicts'`, "Resolving conflicts with main", round 1 of `maxRounds`); with the gate off they are
+  offered in Review (Ask to resolve).
 
 ### State
 

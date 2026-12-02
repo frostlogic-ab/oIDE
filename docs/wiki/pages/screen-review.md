@@ -288,6 +288,11 @@ gate will check on its next submit:
   Settings › Agents › "Open pull requests on their own" on does oIDE open the PR itself once Verified
   ([ADR 0038](../../adr/0038-landing-policy.md)); the summary panel then says "Opened by oIDE after
   verification" under the pull request buttons (`summary.pr.openedBy === 'oide'`).
+- With Settings › Agents › "Keep waiting branches current with main" on, a branch that main no longer
+  merges into cleanly (`summary.baseConflict`) gets an amber note under the pull request buttons,
+  "Conflicts with main in N files. oIDE did not merge it into this branch.", with **Ask to resolve**
+  (`git.askToResolve { source: 'keep-current' }`); the Wall tile shows a "Conflicts with main" badge
+  ([git-worktrees](git-worktrees.md#keep-waiting-branches-current-gitservicekeepcurrent)).
 - With Settings › Projects › "Ask the forge to merge verified pull requests" on, and once oIDE asked
   GitHub to auto-merge the PR (`summary.pr.autoMerge.byOide`), the summary panel says "oIDE asked GitHub
   to merge this when its checks pass." with **Turn off** (`git.autoMergeOff`: `gh pr merge --disable-auto`;
