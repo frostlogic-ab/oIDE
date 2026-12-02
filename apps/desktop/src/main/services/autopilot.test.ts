@@ -61,6 +61,8 @@ interface Opts {
   provider?: 'claude' | 'antigravity';
   spawnFails?: boolean;
   confirm?: boolean;
+  /** A check the gate found failing on main. */
+  mainFailing?: string;
 }
 
 function harness(o: Opts = {}) {
@@ -82,12 +84,13 @@ function harness(o: Opts = {}) {
   const confirms: string[] = [];
   const project = { trusted: o.trusted ?? true };
   const settings = {
-    agents: { maxRunning: o.maxRunning ?? 3, autopilot: { usageCeiling: 0.8, startsPerDay: 20, reviewWip: 5 } },
+    agents: { maxRunning: o.maxRunning ?? 3, autopilot: { usageCeiling: 0.8, startsPerDay: 20, reviewWip: 5, holdWhileMainFails: true } },
     accounts: { defaultLabel: 'Default', list: [{ id: 'acc-second', label: 'Second' }], spawnDefault: 'acc-second' },
     spawn: { lastExtensions: {}, defaultProvider: o.provider ?? 'claude' },
   };
   const usage: AccountUsage[] = [{ accountId: 'acc-second', label: 'Second', signedIn: 'yes', windows: [], tokensToday: 0 }];
   const limits = new Map<string, number>();
+  const main = { failing: o.mainFailing };
   let n = 0;
   const deps: AutopilotDeps = {
     settings: () => settings as never,
@@ -130,6 +133,7 @@ function harness(o: Opts = {}) {
     accounts: () => usage,
     rateLimitedUntil: (account) => limits.get(account),
     agyFound: () => true,
+    mainFailing: () => main.failing,
     defaults: async () => ({ mode: o.defaultMode ?? 'acceptEdits', strategy: STRATEGY }),
     defaultTechniques: async () => ['review'],
     spawn: async (spec) => {
@@ -185,6 +189,7 @@ function harness(o: Opts = {}) {
     settings,
     usage,
     limits,
+    main,
     kvStore,
     card,
     cardOf,
@@ -404,6 +409,26 @@ describe('AutopilotService (ADR 0039)', () => {
     expect(waitsForPerson(summary('a', { status: 'has-question' }))).toBe(true);
     expect(waitsForPerson(summary('a', { status: 'needs-permission' }))).toBe(true);
     expect(waitsForPerson(summary('a', { status: 'running' }))).toBe(false);
+    // Checks that fail on main too: it waits for main, not for the person.
+    expect(waitsForPerson(summary('a', { status: 'ready-for-review', verification: { state: 'base-failing' } as never }))).toBe(false);
+  });
+
+  it('holds starts while main fails a declared check (setting on by default), and starts once it passes', async () => {
+    const h = harness({ mainFailing: 'Test' });
+    await ready(h, 'First');
+    expect(h.spawned).toHaveLength(0);
+    expect(await h.status()).toMatchObject({ holding: 'main_failing', mainFailing: 'Test' });
+    expect(h.events).toContainEqual({ name: 'autopilot_start', props: { outcome: 'held', reason: 'main_failing' } });
+    h.main.failing = undefined;
+    await h.svc.evaluate();
+    expect(h.spawned).toHaveLength(1);
+  });
+
+  it('the hold is a setting: off, main failing holds nothing', async () => {
+    const h = harness({ mainFailing: 'Test' });
+    h.settings.agents.autopilot.holdWhileMainFails = false;
+    await ready(h, 'First');
+    expect(h.spawned).toHaveLength(1);
   });
 
   it('Pause stops all starts at once; Resume continues', async () => {

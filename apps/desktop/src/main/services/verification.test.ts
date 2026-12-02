@@ -47,6 +47,8 @@ interface Opts {
   needsPerson?: boolean | 'throw';
   /** Re-verify: only main was merged in cleanly since the work was Verified. */
   mergedMainOnly?: boolean;
+  /** The base comparison: the check ids that fail on main too, or 'unknown' (it cannot tell). Unset: no comparison. */
+  base?: string[] | 'unknown';
 }
 
 /**
@@ -71,6 +73,7 @@ function harness(opts: Opts = {}) {
   let whyNot = opts.whyNot;
   let limited = opts.accountLimited ?? false;
   let mainOnly = opts.mergedMainOnly ?? false;
+  let baseFailing = opts.base;
   const outputs = new Map<string, string>([
     ['lint', 'src/a.ts\n  1:1 error no-unused-vars\n'],
     ['test', 'still running...'],
@@ -120,6 +123,8 @@ function harness(opts: Opts = {}) {
   const onVerified = vi.fn();
   const track = vi.fn();
   const onEnded = vi.fn();
+  const onNotBranch = vi.fn();
+  const baseCompare = vi.fn(async (_id: string, ids: string[]) => (baseFailing === 'unknown' || baseFailing === undefined ? undefined : { sha: 'b'.repeat(40), failing: ids.filter((i) => (baseFailing as string[]).includes(i)) }));
   const svc: VerificationService = new VerificationService({
     settings: { get: () => settings },
     agents: {
@@ -151,6 +156,7 @@ function harness(opts: Opts = {}) {
     onVerified,
     track,
     onEnded,
+    ...(opts.base !== undefined ? { base: { compare: baseCompare }, onNotBranch } : {}),
     now: () => 1000,
   });
 
@@ -182,6 +188,8 @@ function harness(opts: Opts = {}) {
     onVerified,
     track,
     onEnded,
+    onNotBranch,
+    baseCompare,
     setVerification,
     outputs,
     submit,
@@ -206,6 +214,7 @@ function harness(opts: Opts = {}) {
     setLimited: (l: boolean) => void (limited = l),
     setFingerprint: (f: string) => void (fp = f),
     setMainOnly: (m: boolean) => void (mainOnly = m),
+    setBase: (b: string[] | 'unknown') => void (baseFailing = b),
     failSends: () => void (sendFails = true),
   };
 }
@@ -219,7 +228,7 @@ describe('VerificationService: paths that always need a person (ADR 0035)', () =
     expect(h.ver()!.fingerprint).toBeUndefined();
     expect(await h.svc.isVerified('a1')).toBe(false);
     expect(h.notifyReady).toHaveBeenCalledWith('a1', { outcome: 'needs-person' });
-    expect(h.track).toHaveBeenCalledWith({ outcome: 'needs_person', rounds: '0', checks: 'passed', reviewer: 'off', trigger: 'submit', review_kept: false });
+    expect(h.track).toHaveBeenCalledWith({ outcome: 'needs_person', rounds: '0', checks: 'passed', reviewer: 'off', trigger: 'submit', review_kept: false, base_failing: false });
     expect(h.svc.prPush('a1')).toBe('hand-over');
   });
 
@@ -240,6 +249,143 @@ describe('VerificationService: paths that always need a person (ADR 0035)', () =
     await h.submit();
     expect(h.ver()?.state).toBe('fixing');
     expect(h.sent).toHaveLength(1);
+  });
+});
+
+describe('VerificationService: not caused by this branch (base comparison)', () => {
+  it('a check that fails on the branch and on main ends base-failing: nothing sent, no round used', async () => {
+    const h = harness({ checks: FAILED, base: ['lint', 'test'] });
+    await h.submit();
+    expect(h.baseCompare).toHaveBeenCalledWith('a1', ['lint', 'test']);
+    expect(h.sent).toEqual([]);
+    expect(h.history).toEqual(['checking', 'checking', 'base-failing']);
+    expect(h.ver()).toMatchObject({ state: 'base-failing', round: 0, maxRounds: 3, checks: 'base-failing', fingerprint: 'fp-1', base: { sha: 'b'.repeat(40), failing: ['pnpm lint', 'pnpm test'] }, finishedAt: 1000 });
+    expect(h.ver()!.reason).toMatch(/^Main fails pnpm lint and pnpm test too/);
+    expect(h.svc.active('a1')).toBe(false);
+    expect(h.svc.prPush('a1')).toBe('hand-over');
+    expect(h.notifyReady).toHaveBeenCalledWith('a1', { outcome: 'base-failing', message: 'Fix login: main fails pnpm lint and pnpm test too, so nothing went back to the agent. It waits for main.' });
+    expect(h.track).toHaveBeenCalledWith({ outcome: 'base_failing', rounds: '0', checks: 'failed', reviewer: 'off', trigger: 'submit', review_kept: false, base_failing: true });
+    // Not a gate end for flow (the submit's gate goes on when main is merged in); one round not the branch's.
+    expect(h.onEnded).not.toHaveBeenCalled();
+    expect(h.onNotBranch).toHaveBeenCalledTimes(1);
+  });
+
+  it('says what it does while the checks run on main', async () => {
+    const h = harness({ checks: FAILED, base: ['lint', 'test'] });
+    let during: AgentVerification | undefined;
+    h.baseCompare.mockImplementationOnce(async (_id, ids) => {
+      during = h.ver();
+      return { sha: 'b'.repeat(40), failing: ids };
+    });
+    await h.submit();
+    expect(during).toMatchObject({ state: 'checking', reason: 'Some checks failed. oIDE runs them on main too, to tell this branch’s failures from main’s.' });
+  });
+
+  it('a check that fails only on the branch goes back to the builder as today', async () => {
+    const h = harness({ checks: FAILED, base: [] });
+    await h.submit();
+    expect(h.sent).toHaveLength(1);
+    expect(h.sent[0]).toMatchObject({ kind: 'check-failure', round: 1 });
+    expect(h.sent[0]).not.toHaveProperty('mainFails');
+    expect(h.ver()).toMatchObject({ state: 'fixing', round: 1, fixing: 'checks' });
+    expect(h.ver()!.base).toBeUndefined();
+    expect(h.onNotBranch).not.toHaveBeenCalled();
+  });
+
+  it('some fail on main too: only the branch’s go back, naming the others as main’s', async () => {
+    const h = harness({ checks: FAILED, base: ['test'] });
+    await h.submit();
+    const msg = h.sent[0]!;
+    if (msg.kind !== 'check-failure') throw new Error('not a check-failure');
+    expect(msg.failed.map((c) => c.name)).toEqual(['pnpm lint']);
+    expect(msg.mainFails).toEqual(['pnpm test']);
+    expect(h.ver()).toMatchObject({ state: 'fixing', round: 1, base: { failing: ['pnpm test'] } });
+  });
+
+  it('when it cannot tell (no base run), the failures are the branch’s', async () => {
+    const h = harness({ checks: FAILED, base: 'unknown' });
+    await h.submit();
+    expect(h.sent).toHaveLength(1);
+    expect(h.ver()?.state).toBe('fixing');
+  });
+
+  it('a no-change answer never reruns the same checks on the same worktree, and its round does not count', async () => {
+    const h = harness({ checks: FAILED, base: [] });
+    await h.submit();
+    expect(h.checks.run).toHaveBeenCalledTimes(1);
+    h.work();
+    // The agent changed nothing (the same fingerprint) and submitted again; main now fails them too.
+    h.setBase(['lint', 'test']);
+    await h.submit();
+    expect(h.checks.run).toHaveBeenCalledTimes(1);
+    expect(h.sent).toHaveLength(1);
+    expect(h.ver()).toMatchObject({ state: 'base-failing', round: 0, checks: 'base-failing' });
+    // The no-change round counted once as not the branch's (not twice).
+    expect(h.onNotBranch).toHaveBeenCalledTimes(1);
+  });
+
+  it('a no-change answer whose checks pass on main is over to the person (no loop)', async () => {
+    const h = harness({ checks: FAILED, base: [] });
+    await h.submit();
+    h.work();
+    await h.submit();
+    expect(h.checks.run).toHaveBeenCalledTimes(1);
+    expect(h.sent).toHaveLength(1);
+    expect(h.ver()).toMatchObject({ state: 'failed', round: 0 });
+    expect(h.ver()!.reason).toBe('The agent changed nothing after the failed checks were sent back, and pnpm lint and pnpm test pass on main. Over to you.');
+    expect(h.onNotBranch).toHaveBeenCalledTimes(1);
+  });
+
+  it('a changed answer runs the checks again as before', async () => {
+    const h = harness({ checks: FAILED, base: [] });
+    await h.submit();
+    h.work();
+    h.setFingerprint('fp-2');
+    h.setChecks(PASSED);
+    await h.submit();
+    expect(h.checks.run).toHaveBeenCalledTimes(2);
+    expect(h.ver()).toMatchObject({ state: 'verified', round: 1 });
+    expect(h.onNotBranch).not.toHaveBeenCalled();
+  });
+
+  it('base-failing work is checked again on its own when its worktree changes (main merged in), with its round', async () => {
+    const h = harness({ checks: FAILED, base: ['lint', 'test'] });
+    await h.submit();
+    expect(h.ver()?.state).toBe('base-failing');
+    h.notifyReady.mockClear();
+    // Main was fixed and merged in.
+    h.setFingerprint('fp-2');
+    h.setChecks(PASSED);
+    await h.svc.recheck('a1');
+    await flush();
+    expect(h.checks.run).toHaveBeenCalledTimes(2);
+    expect(h.ver()).toMatchObject({ state: 'verified', round: 0, fingerprint: 'fp-2' });
+    // Its submit never reached a person: Verified is news, and it counts as the submit's gate end.
+    expect(h.notifyReady).toHaveBeenCalledWith('a1', { outcome: 'verified' });
+    expect(h.onEnded).toHaveBeenCalledWith('a1', { outcome: 'verified', rounds: 0, trigger: 'changed', afterBase: true });
+  });
+
+  it('base-failing again after main moved: quiet, and the same worktree is never looked at twice', async () => {
+    const h = harness({ checks: FAILED, base: ['lint', 'test'] });
+    await h.submit();
+    h.notifyReady.mockClear();
+    h.setFingerprint('fp-2');
+    await h.svc.recheck('a1');
+    await flush();
+    expect(h.ver()).toMatchObject({ state: 'base-failing', fingerprint: 'fp-2' });
+    expect(h.notifyReady).toHaveBeenCalledWith('a1', expect.objectContaining({ outcome: 'base-failing', again: true }));
+    await h.svc.recheck('a1');
+    await flush();
+    expect(h.checks.run).toHaveBeenCalledTimes(2);
+  });
+
+  it('a new submit clears base-failing', async () => {
+    const h = harness({ checks: FAILED, base: ['lint', 'test'] });
+    await h.submit();
+    h.setChecks(PASSED);
+    h.setFingerprint('fp-2');
+    await h.submit();
+    expect(h.ver()).toMatchObject({ state: 'verified', round: 0 });
   });
 });
 
@@ -314,7 +460,7 @@ describe('VerificationService: checks (ADR 0036)', () => {
     expect(h.notifyReady).toHaveBeenCalledTimes(1);
     expect(h.notifyReady).toHaveBeenCalledWith('a1', { outcome: 'verified' });
     expect(h.track).toHaveBeenCalledTimes(1);
-    expect(h.track).toHaveBeenCalledWith({ outcome: 'verified', rounds: '1', checks: 'passed', reviewer: 'off', trigger: 'submit', review_kept: false });
+    expect(h.track).toHaveBeenCalledWith({ outcome: 'verified', rounds: '1', checks: 'passed', reviewer: 'off', trigger: 'submit', review_kept: false, base_failing: false });
     // Flow (Usage › Flow): the exact round count, once, at the end.
     expect(h.onEnded).toHaveBeenCalledTimes(1);
     expect(h.onEnded).toHaveBeenCalledWith('a1', { outcome: 'verified', rounds: 1, trigger: 'submit' });
@@ -335,7 +481,7 @@ describe('VerificationService: checks (ADR 0036)', () => {
     expect(h.sent).toEqual([]);
     expect(h.history).toEqual(['checking', 'verified']);
     expect(h.ver()).toMatchObject({ state: 'verified', round: 0, fingerprint: 'fp-1' });
-    expect(h.track).toHaveBeenCalledWith({ outcome: 'verified', rounds: '0', checks: 'passed', reviewer: 'off', trigger: 'submit', review_kept: false });
+    expect(h.track).toHaveBeenCalledWith({ outcome: 'verified', rounds: '0', checks: 'passed', reviewer: 'off', trigger: 'submit', review_kept: false, base_failing: false });
     expect(h.onEnded).toHaveBeenCalledWith('a1', { outcome: 'verified', rounds: 0, trigger: 'submit' });
   });
 
@@ -377,7 +523,7 @@ describe('VerificationService: checks (ADR 0036)', () => {
     expect(h.sent).toEqual([]);
     expect(h.ver()).toMatchObject({ state: 'failed', reason: 'The checks were cancelled before they finished.' });
     expect(h.notifyReady).toHaveBeenCalledWith('a1', { outcome: 'failed', message: 'The checks were cancelled before they finished.' });
-    expect(h.track).toHaveBeenCalledWith({ outcome: 'failed', rounds: '0', checks: 'none', reviewer: 'off', trigger: 'submit', review_kept: false });
+    expect(h.track).toHaveBeenCalledWith({ outcome: 'failed', rounds: '0', checks: 'none', reviewer: 'off', trigger: 'submit', review_kept: false, base_failing: false });
     expect(h.onEnded).toHaveBeenCalledWith('a1', { outcome: 'failed', rounds: 0, trigger: 'submit' });
   });
 
@@ -390,7 +536,7 @@ describe('VerificationService: checks (ADR 0036)', () => {
     h.endReview('pass', verdict('pass'));
     await flush();
     expect(h.ver()).toMatchObject({ state: 'verified', checks: 'skipped', reviewer: 'pass', reason: 'Checks skipped: spawn ENOENT' });
-    expect(h.track).toHaveBeenCalledWith({ outcome: 'verified', rounds: '0', checks: 'none', reviewer: 'pass', trigger: 'submit', review_kept: false });
+    expect(h.track).toHaveBeenCalledWith({ outcome: 'verified', rounds: '0', checks: 'none', reviewer: 'pass', trigger: 'submit', review_kept: false, base_failing: false });
   });
 
   it('a send that fails hands the work over', async () => {
@@ -425,7 +571,7 @@ describe('VerificationService: the reviewer step', () => {
     expect(h.history).toEqual(['checking', 'reviewing', 'verified']);
     expect(h.ver()).toMatchObject({ state: 'verified', checks: 'passed', reviewer: 'pass', fingerprint: 'fp-1' });
     expect(h.notifyReady).toHaveBeenCalledWith('a1', { outcome: 'verified' });
-    expect(h.track).toHaveBeenCalledWith({ outcome: 'verified', rounds: '0', checks: 'passed', reviewer: 'pass', trigger: 'submit', review_kept: false });
+    expect(h.track).toHaveBeenCalledWith({ outcome: 'verified', rounds: '0', checks: 'passed', reviewer: 'pass', trigger: 'submit', review_kept: false, base_failing: false });
   });
 
   it('a fail verdict goes back as review feedback with the reviewer summary as data; state fixing review, round 1', async () => {
@@ -449,7 +595,7 @@ describe('VerificationService: the reviewer step', () => {
     h.endReview('pass', verdict('pass'));
     await flush();
     expect(h.ver()).toMatchObject({ state: 'verified', round: 1 });
-    expect(h.track).toHaveBeenCalledWith({ outcome: 'verified', rounds: '1', checks: 'passed', reviewer: 'pass', trigger: 'submit', review_kept: false });
+    expect(h.track).toHaveBeenCalledWith({ outcome: 'verified', rounds: '1', checks: 'passed', reviewer: 'pass', trigger: 'submit', review_kept: false, base_failing: false });
   });
 
   it('failed checks go back before the reviewer runs', async () => {
@@ -471,7 +617,7 @@ describe('VerificationService: the reviewer step', () => {
     expect(h.sendFeedback).not.toHaveBeenCalled();
     expect(h.ver()).toMatchObject({ state: 'failed', reason, finishedAt: 1000 });
     expect(h.notifyReady).toHaveBeenCalledWith('a1', { outcome: 'failed', message: reason });
-    expect(h.track).toHaveBeenCalledWith({ outcome: 'failed', rounds: '0', checks: 'passed', reviewer: tracked, trigger: 'submit', review_kept: false });
+    expect(h.track).toHaveBeenCalledWith({ outcome: 'failed', rounds: '0', checks: 'passed', reviewer: tracked, trigger: 'submit', review_kept: false, base_failing: false });
     expect(h.svc.prPush('a1')).toBe('hand-over');
   });
 
@@ -506,6 +652,8 @@ describe('VerificationService: the bound', () => {
       expect(h.sent.at(-1)).toMatchObject({ kind: 'check-failure', round: i, maxRounds: 3 });
       expect(h.ver()).toMatchObject({ state: 'fixing', round: i });
       h.work();
+      // Each fix changes the worktree (an unchanged one is a no-change answer, not a round).
+      h.setFingerprint(`fp-${i + 1}`);
     }
     await h.submit();
     expect(h.sent).toHaveLength(3);
@@ -513,7 +661,7 @@ describe('VerificationService: the bound', () => {
     expect(h.notifyReady).toHaveBeenCalledTimes(1);
     expect(h.notifyReady).toHaveBeenCalledWith('a1', { outcome: 'failed', message: 'Fix login still fails its checks after 3 rounds. Over to you.' });
     expect(h.track).toHaveBeenCalledTimes(1);
-    expect(h.track).toHaveBeenCalledWith({ outcome: 'failed', rounds: '2-5', checks: 'failed', reviewer: 'off', trigger: 'submit', review_kept: false });
+    expect(h.track).toHaveBeenCalledWith({ outcome: 'failed', rounds: '2-5', checks: 'failed', reviewer: 'off', trigger: 'submit', review_kept: false, base_failing: false });
     expect(h.svc.active('a1')).toBe(false);
     expect(h.svc.prPush('a1')).toBe('hand-over');
   });
@@ -542,7 +690,7 @@ describe('VerificationService: the user takes over', () => {
     h.svc.noteUserAction('a1');
     expect(h.ver()).toBeUndefined();
     expect(h.svc.active('a1')).toBe(false);
-    expect(h.track).toHaveBeenCalledWith({ outcome: 'cancelled', rounds: '1', checks: 'failed', reviewer: 'off', trigger: 'submit', review_kept: false });
+    expect(h.track).toHaveBeenCalledWith({ outcome: 'cancelled', rounds: '1', checks: 'failed', reviewer: 'off', trigger: 'submit', review_kept: false, base_failing: false });
     // A cancelled gate is no flow moment.
     expect(h.onEnded).not.toHaveBeenCalled();
     expect(h.notifyReady).not.toHaveBeenCalled();
@@ -581,7 +729,7 @@ describe('VerificationService: the user takes over', () => {
     expect(h.notifyReady).not.toHaveBeenCalled();
     expect(h.sendFeedback).not.toHaveBeenCalled();
     expect(h.track).toHaveBeenCalledTimes(1);
-    expect(h.track).toHaveBeenCalledWith({ outcome: 'cancelled', rounds: '0', checks: 'passed', reviewer: 'off', trigger: 'submit', review_kept: false });
+    expect(h.track).toHaveBeenCalledWith({ outcome: 'cancelled', rounds: '0', checks: 'passed', reviewer: 'off', trigger: 'submit', review_kept: false, base_failing: false });
   });
 
   it('before the turn ended: nothing tracked, and the gate never starts', async () => {
@@ -699,7 +847,7 @@ describe('VerificationService: the fix turn', () => {
     await flush();
     expect(h.ver()).toMatchObject({ state: 'failed', reason: 'Fix login ended its turn without submitting again.' });
     expect(h.notifyReady).toHaveBeenCalledWith('a1', { outcome: 'failed', message: 'Fix login ended its turn without submitting again.' });
-    expect(h.track).toHaveBeenCalledWith({ outcome: 'failed', rounds: '1', checks: 'failed', reviewer: 'off', trigger: 'submit', review_kept: false });
+    expect(h.track).toHaveBeenCalledWith({ outcome: 'failed', rounds: '1', checks: 'failed', reviewer: 'off', trigger: 'submit', review_kept: false, base_failing: false });
   });
 
   it.each(['has-question', 'stopped', 'error'] as const)('ends with %s: the gate clears (the user is asked or took over)', async (status) => {
@@ -788,7 +936,7 @@ describe('VerificationService: PR auto-fix, restart, lifecycle', () => {
     expect(h.sent).toEqual([]);
     // The submit's "ready for review" was held when oIDE quit: it fires now, as usual.
     expect(h.notifyReady).toHaveBeenCalledWith('a1', { outcome: 'verified' });
-    expect(h.track).toHaveBeenCalledWith({ outcome: 'verified', rounds: '1', checks: 'passed', reviewer: 'off', trigger: 'restart', review_kept: false });
+    expect(h.track).toHaveBeenCalledWith({ outcome: 'verified', rounds: '1', checks: 'passed', reviewer: 'off', trigger: 'restart', review_kept: false, base_failing: false });
   });
 
   it('recover(): checks that fail again after a restart go back to the agent as the next round', async () => {
@@ -847,7 +995,7 @@ describe('VerificationService: re-verify on its own when Verified work changes',
     // No new submit, so no new "ready for review"; landing may open or update the pull request.
     expect(h.notifyReady).toHaveBeenCalledWith('a1', { outcome: 'verified', again: true });
     expect(h.onVerified).toHaveBeenCalledWith('a1');
-    expect(h.track).toHaveBeenCalledWith({ outcome: 'verified', rounds: '0', checks: 'passed', reviewer: 'off', trigger: 'changed', review_kept: false });
+    expect(h.track).toHaveBeenCalledWith({ outcome: 'verified', rounds: '0', checks: 'passed', reviewer: 'off', trigger: 'changed', review_kept: false, base_failing: false });
     expect(h.onEnded).toHaveBeenCalledWith('a1', { outcome: 'verified', rounds: 0, trigger: 'changed' });
   });
 
@@ -886,7 +1034,7 @@ describe('VerificationService: re-verify on its own when Verified work changes',
     expect(h.checks.run).toHaveBeenCalledTimes(1);
     expect(h.reviewer.start).not.toHaveBeenCalled();
     expect(h.ver()).toMatchObject({ state: 'verified', checks: 'passed', reviewer: 'pass', fingerprint: 'fp-2', reason: REVIEW_KEPT_NOTE });
-    expect(h.track).toHaveBeenCalledWith({ outcome: 'verified', rounds: '0', checks: 'passed', reviewer: 'pass', trigger: 'changed', review_kept: true });
+    expect(h.track).toHaveBeenCalledWith({ outcome: 'verified', rounds: '0', checks: 'passed', reviewer: 'pass', trigger: 'changed', review_kept: true, base_failing: false });
   });
 
   it('a clean main merge keeps no review when the earlier pass had none, or when the checks did not run', async () => {

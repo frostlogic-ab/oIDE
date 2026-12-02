@@ -238,6 +238,25 @@ describe('usage.stats and usage.boardFlow read flow_events', () => {
   });
 });
 
+describe('rounds not caused by the branch in the flow', () => {
+  it('counts not_branch rounds per week, overall and per project; none means no field', () => {
+    const events = [
+      ...trail('a1', 'p1', now - 20 * DAY, [['started', 0], ['submitted', 1], ['not_branch', 1.1, 1]]),
+      ...trail('a2', 'p1', now - 2 * DAY, [['started', 0], ['submitted', 1], ['not_branch', 1.1, 1], ['not_branch', 1.2, 1], ['gate_verified', 1.3, 0]]),
+      ...trail('a3', 'p2', now - 2 * DAY, [['started', 0], ['submitted', 1], ['gate_verified', 1.2, 0]]),
+    ];
+    const f = flow(events, '30d')!;
+    expect(f.notBranch).toBe(3);
+    expect(f.weeks.filter((w) => w.notBranch).map((w) => w.notBranch)).toEqual([1, 2]);
+    expect(f.projects.map((p) => [p.name, p.notBranch])).toEqual([
+      ['alpha', 3],
+      ['beta', undefined],
+    ]);
+    expect(flow(events, '7d')!.notBranch).toBe(2);
+    expect(flow(trail('a3', 'p2', now - 2 * DAY, [['started', 0], ['gate_verified', 1, 0]]))!.notBranch).toBeUndefined();
+  });
+});
+
 describe('flaky checks in the flow', () => {
   it('counts flaky checks per week, overall and per project', () => {
     const events = [

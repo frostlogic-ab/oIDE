@@ -74,10 +74,11 @@ At most one start per evaluation, only when every line holds; otherwise each boa
 | Line | Holds with | Rule |
 | --- | --- | --- |
 | Pause | `paused` | the status bar's Pause (global, local state) |
-| Back pressure | `review_wip` | fewer than `agents.autopilot.reviewWip` (5) Autopilot agents wait for the person: ready for review and not Verified (and not in the gate), gate failed or needs a person, has a question, needs permission, or an error (as "Needs you" counts it, so a broken setup cannot use up the queue) (`waitsForPerson`) |
+| Back pressure | `review_wip` | fewer than `agents.autopilot.reviewWip` (5) Autopilot agents wait for the person: ready for review and not Verified (and not in the gate), gate failed or needs a person, has a question, needs permission, or an error (as "Needs you" counts it, so a broken setup cannot use up the queue) (`waitsForPerson`). Work whose checks fail on main too (`base-failing`) waits for main, not the person, and does not count |
 | Signed in | `signed_out` | the Claude Code account is not known to be signed out (an agent on it hit an auth error); opening its sign-in terminal clears that (`AccountsService.signInStarted`) |
 | Trust | `untrusted` | the board's project is open and trusted |
 | Something to start | `nothing_eligible` | an eligible card |
+| Main passes | `main_failing` | the verification gate has not found one of the project's declared checks failing on main ([verification › Not caused by this branch](verification.md#not-caused-by-this-branch-the-base-comparison), `BaseChecksService.mainFailing`); a new agent would start from a broken base. Setting `agents.autopilot.holdWhileMainFails` (Settings › Agents › Autopilot › Hold starts while main fails a check, on by default). The board line says "Holding: main fails Test", the status bar "Autopilot holding: main fails Test". It clears once those checks pass on a newer tip of main (after a fetch round, or a commit in the project folder) |
 | Daily cap | `daily_cap` | fewer than `agents.autopilot.startsPerDay` (20) starts from this board today (local day) |
 | Rate limit | `rate_limited` | no `rateLimitedUntil` ahead for the account, nor less than 2 minutes after it (`AUTOPILOT_RATE_LIMIT_MARGIN_MS`), and no agent on it `rate-limited` |
 | Usage ceiling | `usage_ceiling` | the account's `tightestWindow` below `agents.autopilot.usageCeiling` (0.8); Antigravity has no windows |
@@ -249,7 +250,7 @@ agents nobody watches main's CI, so oIDE does (`MainCiWatcher`, `apps/desktop/sr
 ## Telemetry
 
 `autopilot_toggled { enabled }`, `autopilot_start { outcome: started | held, reason? }` (a hold once
-per change of reason per board), `main_ci_watch { outcome: red | green }` (once per change, per
+per change of reason per board; `main_failing` among the reasons), `main_ci_watch { outcome: red | green }` (once per change, per
 workflow), setting keys `agents.autopilot.*`; from the renderer
 `autopilot_readiness_opened { from, ready }` and `autopilot_readiness_action { station }` ([telemetry](telemetry.md)).
 

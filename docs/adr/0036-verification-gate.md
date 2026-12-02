@@ -175,3 +175,41 @@ Alternatives considered: re-verify on every fingerprint change without a debounc
 every keystroke of a person's edit); always run the reviewer (a full agent turn on the plan for every
 merge of main, though the reviewed diff did not change); keep the label and leave it to the person (the
 line stops, which is what this amendment fixes).
+
+## Amendment (2026-12-02): not caused by this branch, the gate checks main before sending work back
+
+On 2026-12-02, 8 cards ended "Gate failed after 3 rounds" within an hour. In all 24 rounds the builder
+answered "I changed nothing, the failures are not caused by this branch": timeouts and EPERM in files none
+of the branches touched, failing on main as well. Each builder spent a turn proving it, the gate ran the
+same checks again on the same tree, and every card ended up needing a person. Telling the branch's
+failures from the base's is the gate's job.
+
+- **Base comparison.** When gate checks fail (after the flaky rerun), the same checks run once on the
+  branch's base: the merge-base of its HEAD with the branch it lands on (`baseRef`), in a throwaway
+  detached worktree after the project's setup (`BaseChecksService`, `services/base-checks.ts`). Trusted
+  projects and the accepted list only. At most one base run at a time in the app; results are cached per
+  base commit, check list and check, and concurrent requests for the same check share one run, so eight
+  agents on the same main cost one base run.
+- **`base-failing`.** Every failed check fails on the base too: a new gate end state (and checks step).
+  Nothing is sent to the builder, no round is used, the agent waits as "Main fails this check too" (an
+  in-app note, no desktop notification; not under Needs you; its card stays in progress). The gate looks
+  again on its own when the worktree changes (main merged in), like re-verify, keeping the round count.
+- **Mixed.** Only the checks that pass on the base go back; the message names the others as main's
+  (`CheckFailureMessage.mainFails`).
+- **No-change answers.** A check-failure round answered with the same worktree fingerprint is not counted
+  and its checks do not run again; the base decides (`base-failing`, or over to the person: never an
+  identical round).
+- **Main's state and Autopilot.** The newest base found failing a declared check is remembered per project
+  until those checks pass on a newer tip of the same branch (looked at after each fetch round and when the
+  project folder changes). While it is set, Autopilot holds new starts (`main_failing`, setting on by
+  default); the status bar says "Autopilot holding: main fails Test".
+- **Hard rule 6.** A base run is a command run, never an agent turn: it uses no plan.
+- **Telemetry and flow.** `verification_gate` gains the outcome `base_failing` and `base_failing:
+  boolean`; `autopilot_start` gains the hold reason `main_failing`; a local `not_branch` flow event counts
+  rounds on failures not caused by the branch per week.
+
+Alternatives considered: ask the builder to prove it (the status quo: a turn per round, and the gate still
+reran the checks); run the base checks for every gate (doubles the cost when the branch passes); compare
+against main's CI (`gh run list`) instead of running locally (not every project has CI, CI runs on another
+machine and another commit, and the failures on 2026-12-02 were local: timeouts and EPERM under load);
+rebase or merge main in before comparing (changes the builder's branch without asking).

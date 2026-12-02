@@ -44,13 +44,15 @@ empty tiles); a week without data reads "No data" in its chart and its table, ne
 | **Fix rounds** | Every gate end by its send-backs: none, 1, 2, 3 or more (a hand-over after the bound counts its rounds). The "No send-back" row also holds hand-overs and needs-person ends at round 0, so it can be larger than the yield's numerator. | `gate_*` value |
 | **Outcome** | Of the agents started in the range: merged, discarded, archived without a merge (done, or by hand), still open. (The "How you work" Merged fact counts agent rows; this counts agents with a flow trail.) | `started`, `merged`, `discarded`, `archived` |
 | **Flaky checks** | Checks that failed, then passed when the verification gate ran them once more ([flaky checks](verification.md#flaky-checks-one-rerun-before-a-send-back)), in the range. Shown per week and per project, so a project sees its suite getting worse. Absent when there were none. | `checks_flaky` value |
+| **Rounds on failures not caused by the branch** | Check failures main had too, which the gate kept from the agent (`base-failing`), and check-failure rounds the agent answered with no change ([not caused by this branch](verification.md#not-caused-by-this-branch-the-base-comparison)). Shown per week and per project. Absent when there were none. | `not_branch` events |
 | **Tokens per merged change** | Median tokens of each merged agent, subagents included, as `usage_samples` had them at the merge (stored on the `merged` event, so the 90-day sample retention does not lose it). | `merged` value |
 
 Charts: **Lead time per week** (median of that week's merges), **First-pass yield per week** and, when
-the range had any, **Flaky checks per week** (a week with no gate end and no flaky check is "No data"),
+the range had any, **Flaky checks per week** (a week with no gate end and no flaky check is "No data") and
+**Rounds on failures not caused by the branch per week** (the same "No data" rule),
 weeks starting Monday (the first one on the range's first day), drawn when the range has two or more
 weeks and one has data. **By project** lists merges, median lead time and yield per project (and flaky
-checks, when the range had any) when more than one project has flow; a removed project folds into one row.
+checks and rounds not the branch's, when the range had any) when more than one project has flow; a removed project folds into one row.
 
 The **board header** (`BoardViewer`) shows one quiet line for the board's cards, "Last 30 days: 14
 shipped · median 5 h from approval to merge" (`from start` when none had an approval, `from approval or

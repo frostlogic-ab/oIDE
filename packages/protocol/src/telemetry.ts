@@ -264,6 +264,7 @@ export const TELEMETRY_SETTING_KEYS = [
   'agents.autopilot.usageCeiling',
   'agents.autopilot.startsPerDay',
   'agents.autopilot.reviewWip',
+  'agents.autopilot.holdWhileMainFails',
   'agents.verification.reviewerCli',
   'agents.verification.rerunFailedChecks',
   'agents.landing.openPr',
