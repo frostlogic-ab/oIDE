@@ -7,10 +7,12 @@
 //   pnpm test:stress                       two runs at once, once
 //   pnpm test:stress --rounds 5            five rounds of two runs at once
 //   pnpm test:stress --parallel 3 --hog 8  three runs at once, plus 8 busy-looping threads
+//   pnpm test:stress --plain               plain `pnpm test` runs (without OIDE_CHECK_RUN=1)
 //   pnpm test:stress -- packages/git       extra arguments go to `vitest run` (a filter, say)
 //
 // Each run gets OIDE_CHECK_RUN=1, the way ChecksService runs a project's checks, so the suite uses
-// its check-run worker limit (vitest.config.ts). Reports go to a temp folder printed at the end.
+// its check-run worker limit (vitest.config.ts); `--plain` leaves it out. Reports and each run's
+// output go to a temp folder printed at the end.
 import { spawn } from 'node:child_process';
 import { createWriteStream, mkdtempSync, readFileSync, existsSync } from 'node:fs';
 import { tmpdir, availableParallelism } from 'node:os';
@@ -21,7 +23,7 @@ import { Worker } from 'node:worker_threads';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
 export function parseArgs(argv) {
-  const opts = { parallel: 2, rounds: 1, hog: 0, vitestArgs: [] };
+  const opts = { parallel: 2, rounds: 1, hog: 0, checkRun: true, vitestArgs: [] };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     const num = (name) => {
@@ -32,8 +34,11 @@ export function parseArgs(argv) {
     if (a === '--parallel') opts.parallel = Math.max(1, num(a));
     else if (a === '--rounds') opts.rounds = Math.max(1, num(a));
     else if (a === '--hog') opts.hog = num(a);
-    else if (a === '--') opts.vitestArgs.push(...argv.slice(i + 1)), (i = argv.length);
-    else opts.vitestArgs.push(a);
+    else if (a === '--plain') opts.checkRun = false;
+    else if (a === '--') {
+      opts.vitestArgs.push(...argv.slice(i + 1));
+      break;
+    } else opts.vitestArgs.push(a);
   }
   return opts;
 }
@@ -68,12 +73,12 @@ function startHog(threads) {
   return Array.from({ length: threads }, () => new Worker(code, { eval: true }));
 }
 
-function runVitest(outFile, vitestArgs) {
+function runVitest(outFile, vitestArgs, checkRun) {
   const bin = join(root, 'node_modules', 'vitest', 'vitest.mjs');
   return new Promise((done) => {
     const child = spawn(process.execPath, [bin, 'run', '--reporter=dot', '--reporter=json', `--outputFile.json=${outFile}`, ...vitestArgs], {
       cwd: root,
-      env: { ...process.env, OIDE_CHECK_RUN: '1' },
+      env: checkRun ? { ...process.env, OIDE_CHECK_RUN: '1' } : { ...process.env, OIDE_CHECK_RUN: undefined },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     // The whole output next to the report: errors outside a test (a worker that failed to start, an
@@ -94,14 +99,14 @@ async function main() {
   const opts = parseArgs(process.argv.slice(2));
   const dir = mkdtempSync(join(tmpdir(), 'oide-test-stress-'));
   const hogs = startHog(opts.hog);
-  console.log(`test:stress: ${opts.rounds} round(s) of ${opts.parallel} parallel run(s), ${opts.hog} hog thread(s), ${availableParallelism()} CPUs`);
+  console.log(`test:stress: ${opts.rounds} round(s) of ${opts.parallel} parallel run(s)${opts.checkRun ? ' as check runs (OIDE_CHECK_RUN=1)' : ''}, ${opts.hog} hog thread(s), ${availableParallelism()} CPUs`);
   const flaky = new Map();
   let ok = true;
   try {
     for (let round = 1; round <= opts.rounds; round++) {
       const started = Date.now();
       const files = Array.from({ length: opts.parallel }, (_, i) => join(dir, `round${round}-run${i + 1}.json`));
-      const results = await Promise.all(files.map((f) => runVitest(f, opts.vitestArgs)));
+      const results = await Promise.all(files.map((f) => runVitest(f, opts.vitestArgs, opts.checkRun)));
       const runs = [];
       for (const [i, r] of results.entries()) {
         if (!existsSync(files[i])) {

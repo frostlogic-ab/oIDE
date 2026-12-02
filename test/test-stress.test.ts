@@ -5,8 +5,9 @@ import { compare, outcomes, parseArgs } from '../tools/test-stress.mjs';
 /** `pnpm test:stress` (wiki testing.md): its options and how it decides a run was flaky. */
 describe('test:stress', () => {
   it('reads its options; anything else goes to vitest', () => {
-    expect(parseArgs([])).toEqual({ parallel: 2, rounds: 1, hog: 0, vitestArgs: [] });
-    expect(parseArgs(['--rounds', '5', '--hog', '8', '--parallel', '3', 'packages/git'])).toEqual({ parallel: 3, rounds: 5, hog: 8, vitestArgs: ['packages/git'] });
+    expect(parseArgs([])).toEqual({ parallel: 2, rounds: 1, hog: 0, checkRun: true, vitestArgs: [] });
+    expect(parseArgs(['--rounds', '5', '--hog', '8', '--parallel', '3', 'packages/git'])).toEqual({ parallel: 3, rounds: 5, hog: 8, checkRun: true, vitestArgs: ['packages/git'] });
+    expect(parseArgs(['--plain']).checkRun).toBe(false);
     expect(parseArgs(['--', '--rounds', '2']).vitestArgs).toEqual(['--rounds', '2']);
     expect(() => parseArgs(['--rounds', 'many'])).toThrow(/whole number/);
   });

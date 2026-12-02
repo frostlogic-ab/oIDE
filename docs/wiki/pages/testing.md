@@ -34,6 +34,44 @@ rewriting others. Related: [agent-supervisor](agent-supervisor.md), [cli-integra
 - Tests that rely on Windows path rules (`PATHEXT`, UNC) are `it.runIf(process.platform === 'win32')`
   or assert something that holds on every OS.
 
+### Load and flakes
+
+Measured checks ([verification](verification.md)) run `pnpm test` on every submit, up to two runs at
+once, while other agents work. A test that passes only on an idle machine sends good work back
+through the gate, so the suite must pass under load.
+
+- **Worker limits** (`vitest.config.ts`): half the CPUs (at least 2), a quarter when `OIDE_CHECK_RUN=1`
+  (`ChecksService` sets it on every check command). Vitest's default (one per CPU but one) let one run
+  fill every core, and tests that start processes (git, fake-claude, node) starved their own children.
+  `--maxWorkers` on the command line still wins.
+- **`pnpm test:stress`** (`tools/test-stress.mjs`) is the guard: it runs the suite twice at once (as
+  check runs, `OIDE_CHECK_RUN=1`) and fails on any failing test, or on any test whose outcome differs
+  between the runs (a file that failed to load counts). Options: `--rounds <n>`, `--parallel <n>`,
+  `--hog <threads>` (busy-looping threads standing in for other agents), `--plain` (plain `pnpm test`
+  runs), and anything else goes to `vitest run` (a filter: `pnpm test:stress --rounds 10 --hog 16
+  test/integration/board-follow.test.ts`). Reports and each run's output land in a temp folder it prints.
+  Run it before adding tests that start processes, touch files other services read, or wait on time.
+- **Causes found and fixed (2026-12-02)**, from 3 rounds of two runs plus 16 hog threads on a 32-CPU
+  Windows machine (43 failures before, none after):
+  - *Worker oversubscription*: git tests (`packages/git` repo, worktrees, pull-diverged,
+    merge-autostash; `pr-watch` Push to PR; conformance review-merge) and fake-claude integration
+    tests (archive, reviewer, main-services, autopilot-line, reviewer-readonly) timed out. Fixed by
+    the worker limits. A local `git push`/`fetch`/`clone` on Windows starts `git-receive-pack` through
+    MSYS `sh.exe` and takes 1–2 s even idle; that is why the `remote` tests take 5–7 s each.
+  - *Windows replace-while-open*: a rename cannot replace a file that any handle has open, so a board
+    write failed with `EPERM` whenever a reader (the UI, board follow, card changes) had `board.json`
+    open at that moment; the card never moved (`board-follow.test.ts`). The artifacts store and
+    `.oide` files now replace through `renameReplacing` (`packages/store/src/util.ts`): on Windows it
+    retries `EPERM`/`EACCES`/`EBUSY` with short waits, at most 5 s.
+  - *Wall-clock dependence*: fake-claude's `slow` scenario was 400 timers of 25 ms, 20 s and more under
+    load; it now streams for about 10 s by the clock. The ACP driver's "holds the first prompt" test
+    slept 400 ms and then read the replayer's log (not even written yet under load); it waits for
+    `init`. The M2 soak test read the launch record right after the last resume, but a resume shows its
+    idle status as soon as the CLI is spawned, before the CLI records its argv; it waits for the record.
+- **Rules**: wait for an event or a state, never for a fixed time; a test that needs a git repo, a temp
+  folder or a port makes its own; on Windows, expect a file another part of the app reads to be open
+  at any moment. Raise a timeout only where the work is genuinely slow, with a comment saying why.
+
 ## Main-process integration (`test/integration/`)
 
 The whole services layer of `apps/desktop/src/main` runs in plain Node, no Electron:
@@ -186,7 +224,7 @@ exercised end to end.
 | `rate-limit` | rejected `rate_limit_event` with `resetsAt`, synthetic assistant `error:"rate_limit"`, result 429 |
 | `auth` | synthetic `authentication_failed`, result 401 "Not logged in · Please run /login" |
 | `crash` | a partial, stderr line, exit code 3 (or `--fake-exit-code n`) |
-| `slow` | 400 text deltas 25 ms apart (for interrupt / pause tests) |
+| `slow` | text deltas 25 ms apart for about 10 s by the clock, at most 400 (for interrupt / pause tests) |
 | `replay:<file>` | replays a fixture from `fixtures/` turn by turn (up to each `result`) |
 | `commit-work` | Write `committed.txt`, Bash `git commit` (prompted; really commits with `Oide-Agent: <name>` from the system prompt), Write `pending.txt` (left uncommitted), Bash `npm test`, submit_for_review |
 | `address-feedback` | Edit `pending.txt` with the first review comment, submit_for_review again |
