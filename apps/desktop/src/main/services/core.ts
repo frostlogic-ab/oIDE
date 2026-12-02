@@ -325,11 +325,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   settings.onChange((s) => ctx.emit('settings.changed', s));
 
   // Set below: the artifact store and the MCP server are created before the services they call into.
-<<<<<<< HEAD
-  const late: { agents?: AgentsService; retrieval?: ArtifactRetrievalService; starter?: AgentStarterService; reviewer?: ReviewerService; boardFollow?: BoardFollowService; cardChanges?: CardChangeService; autopilot?: AutopilotService; schedules?: ScheduleService; issueSync?: IssueSyncService } = {};
-=======
-  const late: { agents?: AgentsService; retrieval?: ArtifactRetrievalService; starter?: AgentStarterService; reviewer?: ReviewerService; boardFollow?: BoardFollowService; verification?: VerificationService; autopilot?: AutopilotService; schedules?: ScheduleService; issueSync?: IssueSyncService } = {};
->>>>>>> main
+  const late: { agents?: AgentsService; retrieval?: ArtifactRetrievalService; starter?: AgentStarterService; reviewer?: ReviewerService; boardFollow?: BoardFollowService; cardChanges?: CardChangeService; verification?: VerificationService; autopilot?: AutopilotService; schedules?: ScheduleService; issueSync?: IssueSyncService } = {};
   const worktrees = new WorktreeManager({ appDataDir: ctx.userDataDir, location: settings.get().agents.worktreeLocation });
   const artifacts = new ArtifactStore({
     db: store.database,

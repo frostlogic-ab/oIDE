@@ -536,7 +536,6 @@ export class BoardFollowService {
   }
 }
 
-<<<<<<< HEAD
 /**
  * The rules of `mcpArtifacts` (SEC-26) for main's own work on an agent's card: a board of another project
  * is not the agent's, and a repo board of an untrusted project is never touched. An agent whose project
@@ -547,11 +546,8 @@ export function boardVisibleTo(projectId: string | undefined, m: ArtifactMeta, t
   return !(m.location === 'repo' && m.projectId && !trusted(m.projectId));
 }
 
-type FollowInfo = { summary?: string; pr?: number; mergeCommit?: string };
-=======
 /** What a step's comment says: the agent's summary and the gate's outcome (review), the PR or merge commit (merged). */
 type FollowInfo = { summary?: string; gate?: string; pr?: number; mergeCommit?: string };
->>>>>>> main
 
 /** agent id → its cards, from the boards' links. */
 function agentIndex(boards: ReadonlyMap<string, BoardEntry>): Map<string, CardRef[]> {
