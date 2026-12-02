@@ -339,11 +339,7 @@ class CodexAgentHandle implements AgentHandle {
     let cursor: string | undefined;
     for (let page = 0; page < 50; page++) {
       const r = CodexMcpServerList.parse(await this.peer.request('mcpServerStatus/list', { detail: 'toolsAndAuthOnly', ...(cursor ? { cursor } : {}) }, THREAD_TIMEOUT_MS));
-      for (const { name } of r.data) {
-        if (ours.has(name)) continue;
-        if (!/^[A-Za-z0-9_-]{1,128}$/.test(name)) throw new Error('Codex lists an MCP server oIDE cannot switch off for a reviewer');
-        off[`mcp_servers.${name}.enabled`] = false;
-      }
+      Object.assign(off, codexServersOff(r.data.map((d) => d.name), ours));
       cursor = r.nextCursor ?? undefined;
       if (!cursor) return off;
     }
@@ -623,6 +619,20 @@ class CodexAgentHandle implements AgentHandle {
       await Promise.race([this.exited, new Promise((r) => setTimeout(r, 5000).unref())]);
     }
   }
+}
+
+/**
+ * The `thread/start` config that switches off the MCP servers Codex lists (`mcpServerStatus/list`) besides `ours`
+ * (a reviewer, ADR 0034). A name that cannot be a dotted config key throws: the reviewer does not start.
+ */
+export function codexServersOff(names: readonly string[], ours: ReadonlySet<string>): Record<string, false> {
+  const off: Record<string, false> = {};
+  for (const name of names) {
+    if (ours.has(name)) continue;
+    if (!/^[A-Za-z0-9_-]{1,128}$/.test(name)) throw new Error('Codex lists an MCP server oIDE cannot switch off for a reviewer');
+    off[`mcp_servers.${name}.enabled`] = false;
+  }
+  return off;
 }
 
 /** The driver for the user's own `codex app-server` (ADR 0040). */
