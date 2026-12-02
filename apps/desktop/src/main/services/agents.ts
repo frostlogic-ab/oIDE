@@ -5,7 +5,7 @@ import { LaunchError, Supervisor, WORKTREE_GONE, type AgentDriver, type EventSin
 import { Git, isInside, pathKey, samePath, type WorktreeManager } from '@oide/git';
 import type { OideMcpServer } from '@oide/mcp-server';
 import { ENTRY_FILES, entryFileOf, readOideFile, type SecretStore, type SettingsService, type Store } from '@oide/store';
-import { askedQuestions, cleanAgentTitle, DEFAULT_ACCOUNT, isEmptyOideBoard, providerOf, isImportStubContent, modelFamilyOf, needsPerson, isSafeArtifactPath, LEGACY_IMPORT_STUB_MAX_BYTES, repairAgentSummary, type AgentEvent, type AgentSpecInput, type AgentStatus, type AgentSummary, type ArchiveReason, type ArtifactKind, type Effort, type FlowEventKind, type PermissionAnswer, type PermissionMode, type UserMessage } from '@oide/protocol';
+import { askedQuestions, cleanAgentTitle, DEFAULT_ACCOUNT, isEmptyOideBoard, isOverBudget, overBudgetText, providerOf, isImportStubContent, modelFamilyOf, needsPerson, isSafeArtifactPath, LEGACY_IMPORT_STUB_MAX_BYTES, repairAgentSummary, type AgentEvent, type AgentSpecInput, type AgentStatus, type AgentSummary, type ArchiveReason, type ArtifactKind, type Effort, type FlowEventKind, type PermissionAnswer, type PermissionMode, type UserMessage } from '@oide/protocol';
 import type { MainContext } from '../context.js';
 import { IpcError } from '../ipc/router.js';
 import { boundModelKey } from '../security/model-keys.js';
@@ -18,6 +18,7 @@ import { copyAttachments, validateAttachments } from './attachments.js';
 import type { AccountsService } from './accounts.js';
 import type { ChecksService } from './checks.js';
 import type { VerificationService } from './verification.js';
+import type { CardBudgetService } from './card-budget.js';
 import type { AgyCliService, CliService, CodexCliService, ProviderCliService } from './cli.js';
 import type { ExtensionsService } from './extensions.js';
 import type { GitService } from './git.js';
@@ -165,6 +166,8 @@ export class AgentsService {
   private readonly noFlow = new Set<string>();
   /** The verification gate (set by core): checks, review, send back, until Verified (ADR 0036). */
   verification: VerificationService | undefined;
+  /** Budget per card (set by core, ADR 0039): pauses unattended work that goes over after its turn. */
+  budget: CardBudgetService | undefined;
   /** Set by core once AgentStarterService exists: may this agent start agents (ADR 0027)? */
   canStartAgents: ((agentId: string) => boolean) | undefined;
   /** `capture_page` is offered (desktop, ADR 0041): set by core.ts. */
@@ -487,6 +490,8 @@ export class AgentsService {
         // A turn that went through: the Antigravity or Codex quota is back.
         if (rpc && !e.isError) other?.noteRateLimit(undefined);
         this.git?.scheduleDiff(e.agentId);
+        // Budget per card first: a card over its budget stops the gate before the gate starts a step.
+        this.budget?.noteTurnEnded(e.agentId);
         // A submit during this turn: its checks run now that the turn has ended.
         this.checks?.noteTurnEnded(e.agentId);
         this.verification?.noteTurnEnded(e.agentId);
@@ -624,6 +629,8 @@ export class AgentsService {
     this.checks?.noteSummary(s);
     // The verification gate: start on the summary after the submitting turn ended; follow a fix turn.
     this.verification?.noteSummary(s);
+    // Budget per card: working time, and a pause that waited for the turn to end.
+    this.budget?.noteSummary(s);
     // PR auto-fix: push a submitted fix once the agent stops (and the gate passed), or drop one it ended without submitting.
     // Auto-merge oIDE asked for: turned off as soon as the agent works again or leaves Verified.
     if (s.prFix || (s.pr?.autoMerge?.on && s.pr.autoMerge.byOide)) this.git?.noteSummary(s);
@@ -692,6 +699,27 @@ export class AgentsService {
   }
 
   /**
+   * Over its budget per card (ADR 0039): oIDE paused it after its turn; it waits under Needs you. A
+   * warning toast and, unless notifications are off or snoozed, a desktop notification.
+   */
+  notifyOverBudget(agentId: string): void {
+    const s = this.supervisor.get(agentId);
+    if (!s?.budget?.over) return;
+    this.updateAttention();
+    const message = `${s.title}: ${overBudgetText(s.budget)}. Paused after its turn; Continue gives it one more budget.`;
+    this.o.ctx.emit('notify', { level: 'warning', message, agentId });
+    const n = this.o.settings.get().agents.notifications;
+    if (!n.readyForReview || notificationsSnoozed(n)) return;
+    this.o.platform.notify(`${s.title} needs you`, message, () => {
+      const w = this.o.ctx.getWindow();
+      if (w && !w.isDestroyed()) {
+        if (w.isMinimized()) w.restore();
+        w.focus();
+      }
+    });
+  }
+
+  /**
    * Statuses that wait on the user's answer: counted on the app icon badge, with reviews that touch
    * paths that always need a person (ADR 0035). Narrower than the Wall's `NEEDS_YOU` chip (which adds
    * error and rate-limited): the badge is for agents you can unblock now.
@@ -710,7 +738,7 @@ export class AgentsService {
     const n = o.settings.get().agents.notifications;
     // A failed verification gate (ADR 0036) and a review that needs a person (ADR 0035) are over to the user too.
     const waits = (a: AgentSummary) =>
-      AgentsService.WAITS_ON_USER.has(a.status) || (a.status === 'ready-for-review' && needsPerson(a)) || (a.verification?.state === 'failed' && (a.status === 'ready-for-review' || a.status === 'done'));
+      AgentsService.WAITS_ON_USER.has(a.status) || isOverBudget(a) || (a.status === 'ready-for-review' && needsPerson(a)) || (a.verification?.state === 'failed' && (a.status === 'ready-for-review' || a.status === 'done'));
     const count = n.badge ? this.supervisor.list().filter(waits).length : 0;
     const flash = changed !== undefined && AgentsService.WAITS_ON_USER.has(changed) && !notificationsSnoozed(n);
     if (count === this.attentionCount && !flash) return;
@@ -877,6 +905,12 @@ export class AgentsService {
     const a = this.require(agentId);
     // Back at work: the reason it was stopped for its card no longer applies.
     this.supervisor.setStoppedFor(agentId, undefined);
+    // A message to an agent over its budget per card is the person's Continue: one more budget, and a
+    // paused one resumes so the message goes out.
+    if (isOverBudget(a)) {
+      this.budget?.noteContinue(agentId);
+      if (a.status === 'paused') void this.supervisor.resume(agentId).catch((err: unknown) => this.o.ctx.log.warn('resume after budget failed', agentId, err));
+    }
     if ((msg.kind === 'text' || msg.kind === 'artifact') && msg.attachments?.length) return this.sendWithAttachments(a, msg);
     try {
       this.supervisor.send(agentId, msg);
@@ -890,6 +924,8 @@ export class AgentsService {
   async resume(agentId: string): Promise<void> {
     this.require(agentId);
     this.supervisor.setStoppedFor(agentId, undefined);
+    // Continue on an agent over its budget per card: one more budget.
+    this.budget?.noteContinue(agentId);
     try {
       await this.supervisor.resume(agentId);
     } catch (err) {

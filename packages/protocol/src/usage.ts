@@ -39,8 +39,9 @@ export type UsageStatsDay = z.infer<typeof UsageStatsDay>;
  *   it left the Wall that way.
  * - `card_started`: it was linked to a board card; `card_approved`: when a person approved that card
  *   (ADR 0037), recorded at link time with the approval's own time. Both carry the board and card ids.
+ * - `budget_hit`: it went over its budget per card and oIDE paused it (`value`: 0 tokens, 1 working time).
  */
-export const FLOW_EVENT_KINDS = ['started', 'submitted', 'gate_verified', 'gate_needs_person', 'gate_failed', 'feedback_sent', 'pr_opened', 'merged', 'discarded', 'archived', 'card_approved', 'card_started'] as const;
+export const FLOW_EVENT_KINDS = ['started', 'submitted', 'gate_verified', 'gate_needs_person', 'gate_failed', 'feedback_sent', 'pr_opened', 'merged', 'discarded', 'archived', 'card_approved', 'card_started', 'budget_hit'] as const;
 export const FlowEventKind = z.enum(FLOW_EVENT_KINDS);
 export type FlowEventKind = z.infer<typeof FlowEventKind>;
 
@@ -64,6 +65,8 @@ export const FlowNumbers = z.object({
   firstPass: Count,
   /** Gate ends by send-back rounds: 0, 1, 2, 3 or more. */
   rounds: z.array(Count).length(4),
+  /** Agents (cards) that went over their budget per card in the range, each counted once; absent when none. */
+  budgetHits: Count.optional(),
   /** Tokens of each merged agent (subagents included), of the merges in the range. */
   tokensPerMerge: z.object({ median: Count, n: Count }).optional(),
 });

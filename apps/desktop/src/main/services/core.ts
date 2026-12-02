@@ -39,6 +39,7 @@ import { ProjectsService } from './projects.js';
 import { ReviewerService, reviewerCliProblem } from './reviewer.js';
 import { sendReviewFeedback } from './review-feedback.js';
 import { VerificationService } from './verification.js';
+import { CardBudgetService } from './card-budget.js';
 import type { TerminalService } from './terminals.js';
 import type { UpdaterService } from './updater.js';
 import { bundledChangelog, WhatsNewService } from './whats-new.js';
@@ -88,6 +89,8 @@ export interface Services {
   reviewer: ReviewerService;
   /** The verification gate: checks, review, send back, until Verified (ADR 0036). */
   verification: VerificationService;
+  /** Budget per card for unattended work: tokens and working time (ADR 0039). */
+  budget: CardBudgetService;
   /** Artifacts grid thumbnails: cached design snapshots, doc excerpts (artifact-thumbnails.ts). */
   thumbnails: ArtifactThumbnails;
   /** Screenshots of the agent's dev server as evidence on its review (`capture_page`, ADR 0041); desktop only. */
@@ -1033,6 +1036,28 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   });
   agents.verification = verification;
   late.verification = verification;
+  // Budget per card (ADR 0039): unattended work is paused after the turn that takes it over its tokens
+  // or working time, and handed over under Needs you; the gate stops as for a person's Pause.
+  const budget = new CardBudgetService({
+    agents: {
+      get: (id) => agents.supervisor.get(id),
+      spec: (id) => agents.supervisor.spec(id),
+      setBudget: (id, b) => agents.supervisor.setBudget(id, b),
+      pause: (id) => agents.supervisor.pause(id),
+    },
+    cardTokens: (id) => store.usage.cardTokens(id),
+    settings: () => settings.get().agents.autopilot,
+    stopGate: (id) => verification.noteUserAction(id),
+    onHit: (id, kind) => {
+      agents.noteFlow(id, 'budget_hit', { value: kind === 'tokens' ? 0 : 1 });
+      ctx.telemetry?.service.track('autopilot_budget_hit', { kind });
+      agents.notifyOverBudget(id);
+    },
+    log: ctx.log,
+  });
+  agents.budget = budget;
+  agents.supervisor.on('archived', (s) => budget.forget(s.id));
+  agents.supervisor.on('removed', (id) => budget.forget(id));
   // Re-verify on its own: a change in a Verified agent's worktree is looked at once it is quiet.
   git.onCheckoutChange((path) => {
     for (const a of agents.supervisor.list()) if (a.verification?.state === 'verified' && a.worktreePath && (samePath(a.worktreePath, path) || isInside(path, a.worktreePath))) verification.noteWorkChanged(a.id);
@@ -1249,6 +1274,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     issueSync,
     reviewer,
     verification,
+    budget,
     thumbnails,
     capture,
     artifactNetwork,

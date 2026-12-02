@@ -264,6 +264,9 @@ export const TELEMETRY_SETTING_KEYS = [
   'agents.autopilot.usageCeiling',
   'agents.autopilot.startsPerDay',
   'agents.autopilot.reviewWip',
+  'agents.autopilot.maxTokens',
+  'agents.autopilot.maxHours',
+  'agents.autopilot.budgetHandStarted',
   'agents.verification.reviewerCli',
   'agents.landing.openPr',
   'agents.landing.autoMerge',
@@ -857,6 +860,12 @@ export const TELEMETRY_EVENTS = {
       outcome: z.enum(['started', 'held']),
       reason: z.enum(AUTOPILOT_HOLD_REASONS).optional(),
     }),
+  }),
+  autopilot_budget_hit: def({
+    from: 'main',
+    question:
+      'How often does an unattended card (Autopilot, a schedule, or by hand with the option on) go over its budget per card (autopilot.md › Budget per card), and is it the token cap or the working time that stops it? One event per hit; never the card, its tokens or its time.',
+    props: z.object({ kind: z.enum(['tokens', 'time']) }),
   }),
   autopilot_readiness_opened: def({
     from: 'renderer',

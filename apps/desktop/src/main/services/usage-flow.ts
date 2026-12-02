@@ -27,6 +27,8 @@ interface Trail {
   waits: Array<{ end: number; ms: number }>;
   /** `verified` only for `gate_verified` (needs-person work is never Verified, ADR 0035). */
   gateEnds: Array<{ at: number; verified: boolean; rounds: number }>;
+  /** Times it went over its budget per card (each Continue gives it one more). */
+  budgetHits: number[];
   boards: Set<string>;
 }
 
@@ -41,7 +43,7 @@ export function trails(events: readonly FlowEvent[]): Trail[] {
   const out: Trail[] = [];
   for (const [agentId, list] of by) {
     list.sort((a, b) => a.at - b.at);
-    const t: Trail = { agentId, projectId: list[0]!.projectId, waits: [], gateEnds: [], boards: new Set() };
+    const t: Trail = { agentId, projectId: list[0]!.projectId, waits: [], gateEnds: [], budgetHits: [], boards: new Set() };
     let readyAt: number | undefined;
     for (const e of list) {
       switch (e.kind) {
@@ -81,6 +83,9 @@ export function trails(events: readonly FlowEvent[]): Trail[] {
         case 'archived':
           t.closedAt ??= e.at;
           readyAt = undefined;
+          break;
+        case 'budget_hit':
+          t.budgetHits.push(e.at);
           break;
         case 'pr_opened':
           break;
@@ -123,7 +128,9 @@ export function flowNumbers(list: readonly Trail[], since: number, until: number
   let gated = 0;
   let firstPass = 0;
   let shipped = 0;
+  let budgetHits = 0;
   for (const t of list) {
+    if (t.budgetHits.some(inRange)) budgetHits++;
     if (inRange(t.startedAt)) {
       if (t.mergedAt !== undefined) outcome.merged++;
       else if (t.discardedAt !== undefined) outcome.discarded++;
@@ -161,13 +168,14 @@ export function flowNumbers(list: readonly Trail[], since: number, until: number
     gated,
     firstPass,
     rounds,
+    ...(budgetHits ? { budgetHits } : {}),
     ...(tokenSpread ? { tokensPerMerge: { median: tokenSpread.median, n: tokenSpread.n } } : {}),
   };
 }
 
 /** Whether a scope has anything to show (a project row with nothing is left out). */
 function hasFlow(n: FlowNumbers): boolean {
-  return n.shipped > 0 || n.gated > 0 || n.outcome.merged + n.outcome.discarded + n.outcome.closed + n.outcome.open > 0 || !!n.waitingMs;
+  return n.shipped > 0 || n.gated > 0 || !!n.budgetHits || n.outcome.merged + n.outcome.discarded + n.outcome.closed + n.outcome.open > 0 || !!n.waitingMs;
 }
 
 /** `YYYY-MM-DD` of a local day number. */

@@ -5,6 +5,7 @@ import {
   cardContentHash,
   DEFAULT_ACCOUNT,
   goalForCard,
+  isOverBudget,
   isBlocked,
   resolveRoles,
   spawnDefaultAccount,
@@ -160,6 +161,8 @@ const WORKING = new Set(['queued', 'starting', 'running']);
  */
 export function waitsForPerson(a: AgentSummary): boolean {
   const v = a.verification?.state;
+  // Over its budget per card: paused after its turn, waiting for the person's Continue.
+  if (isOverBudget(a)) return true;
   if (a.status === 'needs-permission' || a.status === 'has-question' || a.status === 'error') return true;
   if (v === 'failed' || v === 'needs-person') return true;
   return a.status === 'ready-for-review' && v !== 'verified' && !(v && GATE_BUSY.has(v));

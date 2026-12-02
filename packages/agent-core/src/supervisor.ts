@@ -1283,6 +1283,18 @@ export class Supervisor {
     this.publishSummary(rec);
   }
 
+  /** Its budget per card (main's CardBudgetService, ADR 0039): spend, limits, over. Publishes only on a change. */
+  setBudget(agentId: string, budget: AgentSummary['budget']): void {
+    const rec = this.agents.get(agentId);
+    if (!rec) return;
+    const cur = rec.reducer.summary.budget;
+    if (!budget && !cur) return;
+    if (budget && cur && JSON.stringify(budget) === JSON.stringify(cur)) return;
+    if (budget) rec.reducer.summary.budget = budget;
+    else delete rec.reducer.summary.budget;
+    this.publishSummary(rec);
+  }
+
   /** "Checks oIDE ran" (main's ChecksService sets it while it runs the project's checks, ADR 0033). */
   setChecksRun(agentId: string, run: AgentSummary['checksRun']): void {
     const rec = this.agents.get(agentId);
