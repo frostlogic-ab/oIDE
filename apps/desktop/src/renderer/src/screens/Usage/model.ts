@@ -193,6 +193,14 @@ export function yieldBars(weeks: UsageFlowWeek[]): Bar[] {
   });
 }
 
+/** Flaky checks per week (failed, then passed on the gate's rerun); a week without gate ends or flaky checks is "No data". */
+export function flakyBars(weeks: UsageFlowWeek[]): Bar[] {
+  return weeks.map((w, i) => {
+    const tick = weekTick(weeks, i);
+    return { key: w.start, label: weekLabel(w.start), ...(tick ? { tick } : {}), value: w.flaky ?? 0, ...(w.gated === 0 && !w.flaky ? { missing: true } : {}) };
+  });
+}
+
 /** A weekly chart is worth drawing with two or more weeks and data in at least one. */
 export function chartable(bars: Bar[]): boolean {
   return bars.length > 1 && bars.some((b) => !b.missing);

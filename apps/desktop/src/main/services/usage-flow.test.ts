@@ -237,3 +237,39 @@ describe('usage.stats and usage.boardFlow read flow_events', () => {
     expect(boardFlow(s, 'b1', at + 40 * DAY)).toEqual({ shipped: 0 });
   });
 });
+
+describe('flaky checks in the flow', () => {
+  it('counts flaky checks per week, overall and per project', () => {
+    const events = [
+      ...trail('a1', 'p1', now - 20 * DAY, [['started', 0], ['submitted', 1], ['checks_flaky', 1.1, 1], ['gate_verified', 1.2, 0]]),
+      ...trail('a2', 'p1', now - 2 * DAY, [['started', 0], ['submitted', 1], ['checks_flaky', 1.1, 2], ['gate_verified', 1.2, 0]]),
+      ...trail('a3', 'p2', now - 2 * DAY, [['started', 0], ['submitted', 1], ['gate_verified', 1.2, 0]]),
+    ];
+    const f = flow(events, '30d')!;
+    expect(f.flaky).toBe(3);
+    const weeks = f.weeks.filter((w) => w.flaky);
+    expect(weeks.map((w) => w.flaky)).toEqual([1, 2]);
+    expect(f.projects.map((p) => [p.name, p.flaky])).toEqual([
+      ['alpha', 3],
+      ['beta', undefined],
+    ]);
+    // Out of a 7-day range: only the recent one.
+    expect(flow(events, '7d')!.flaky).toBe(2);
+    // No flaky checks: no field at all.
+    expect(flow(trail('a3', 'p2', now - 2 * DAY, [['started', 0], ['gate_verified', 1, 0]]))!.flaky).toBeUndefined();
+  });
+
+  it('the store takes checks_flaky after the flow_events rebuild, keeping older rows', () => {
+    const at = new Date(2026, 10, 27, 15).getTime();
+    const s = openStore(':memory:');
+    const p = s.projects.open('/code/a', { name: 'alpha' });
+    s.agents.insert({ id: 'a1', projectId: p.id, spec: { projectId: p.id, title: 'Fix it', goal: 'Make it green', strategy: { kind: 'single' as const, lead: { model: 'opus' } } }, status: 'ready-for-review' });
+    s.flow.add({ agentId: 'a1', projectId: p.id, kind: 'started', at: at - 3 * H });
+    expect(s.flow.add({ agentId: 'a1', projectId: p.id, kind: 'checks_flaky', at: at - H, value: 2 })).toBe(true);
+    expect(s.flow.forAgent('a1').map((e) => [e.kind, e.value])).toEqual([
+      ['started', undefined],
+      ['checks_flaky', 2],
+    ]);
+    expect(usageStats(s, '7d', at).flow?.flaky).toBe(2);
+  });
+});

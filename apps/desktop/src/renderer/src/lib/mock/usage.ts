@@ -76,6 +76,12 @@ function mockFlow(dates: string[], merged: number, rand: () => number): UsageFlo
       weeks.push({ start: date, merged: Math.round(2 + rand() * 6), leadMs: Math.round((3 + rand() * 20) * H), gated, firstPass: Math.round(gated * (0.4 + rand() * 0.5)) });
     }
   });
+  // Flaky checks per week (failed, then passed on the gate's rerun): a fixed pattern, so the random numbers above stay as they were.
+  weeks.forEach((w, i) => {
+    const n = [1, 0, 2, 1, 3][i % 5]!;
+    if (n) w.flaky = n;
+  });
+  const flaky = weeks.reduce((n, w) => n + (w.flaky ?? 0), 0);
   const gated = weeks.reduce((n, w) => n + w.gated, 0);
   const firstPass = weeks.reduce((n, w) => n + w.firstPass, 0);
   const rest = gated - firstPass;
@@ -89,6 +95,7 @@ function mockFlow(dates: string[], merged: number, rand: () => number): UsageFlo
     firstPass,
     rounds: [firstPass, Math.round(rest * 0.6), Math.round(rest * 0.3), rest - Math.round(rest * 0.6) - Math.round(rest * 0.3)],
     tokensPerMerge: { median: 1_850_000, n: merged },
+    ...(flaky ? { flaky } : {}),
   };
   return {
     ...numbers,

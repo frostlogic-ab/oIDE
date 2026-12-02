@@ -523,6 +523,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       setChecksRun: (id, run) => agents.supervisor.setChecksRun(id, run),
     },
     track: (props) => ctx.telemetry?.service.track('checks_run', props),
+    // Usage › Flow: flaky checks per week, so a project sees its suite getting worse.
+    onFlaky: (id, count) => agents.noteFlow(id, 'checks_flaky', { value: count }),
     log: ctx.log,
   });
   agents.checks = checks;
@@ -1016,7 +1018,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
         if (!list.accepted) return { run: false, reason: "This project's checks changed and are not accepted yet." };
         return { run: true };
       },
-      run: (id, trigger) => checks.run(id, trigger),
+      run: (id, trigger, opts) => checks.run(id, trigger, opts),
       idle: (id) => checks.idle(id),
       cancel: (id) => checks.cancel(id),
       output: (id, checkId) => checks.output(id, checkId),

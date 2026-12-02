@@ -19,7 +19,9 @@ import type { ReviewOutcome, ReviewTrigger } from './reviewer.js';
  *
  * 1. the project's checks (`ChecksService.run(agentId, 'submit')`), skipped when none are declared or
  *    the list is not accepted;
- * 2. failed → a `check-failure` message to the agent (state `fixing`, round + 1);
+ * 2. failed → a `check-failure` message to the agent (state `fixing`, round + 1). A check that failed
+ *    is first run once more by ChecksService (`rerunFailedChecks`): passing then, it is `flaky` and counts
+ *    as passed, so nothing is sent;
  * 3. passed or skipped → an independent reviewer when Settings turns it on (`ReviewerService.start`);
  * 4. verdict fail → the findings go to the agent as review feedback (state `fixing`, round + 1);
  * 5. verdict pass, or reviewer off → `verified`, on the worktree fingerprint it was reached on;
@@ -103,7 +105,8 @@ export interface VerificationOptions {
   checks: {
     /** Whether the project's checks would run: a non-empty, accepted list. */
     planned(agentId: string): Promise<{ run: true } | { run: false; reason: string }>;
-    run(agentId: string, trigger: 'submit'): Promise<void>;
+    /** `rerunFailed`: run a failed or timed-out check once more before the run ends (Settings › Agents). */
+    run(agentId: string, trigger: 'submit', opts?: { rerunFailed?: boolean }): Promise<void>;
     idle(agentId: string): Promise<void>;
     cancel(agentId: string): boolean;
     output(agentId: string, checkId: string): Promise<{ text: string }>;
@@ -510,7 +513,7 @@ export class VerificationService {
         g.checks = 'running';
         this.publish(g, 'checking');
         try {
-          await this.o.checks.run(id, 'submit');
+          await this.o.checks.run(id, 'submit', { rerunFailed: v.rerunFailedChecks });
           await this.o.checks.idle(id);
         } catch (err) {
           if (token !== g.token) return;
