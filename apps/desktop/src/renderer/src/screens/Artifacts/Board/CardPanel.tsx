@@ -58,6 +58,7 @@ export function CardPanel({ meta, board, card, agents, approval, onApprove, onOp
   // The verification gate asks a reviewer, who answers each acceptance criterion (ADR 0036).
   const reviewerOn = useSettings((s) => s.settings?.agents.verification.reviewer === true);
   const headingId = useId();
+  const columnRef = useRef<HTMLSelectElement>(null);
   const [descDirty, setDescDirty] = useState(false);
   const [commentDirty, setCommentDirty] = useState(false);
   useEffect(() => onDirtyChange(descDirty || commentDirty), [descDirty, commentDirty, onDirtyChange]);
@@ -94,6 +95,7 @@ export function CardPanel({ meta, board, card, agents, approval, onApprove, onOp
           <dt className="text-ink-3">Column</dt>
           <dd className="m-0">
             <Select
+              ref={columnRef}
               label="Column"
               hideLabel
               size={28}
@@ -121,7 +123,11 @@ export function CardPanel({ meta, board, card, agents, approval, onApprove, onOp
         {showOutsideQueue && (
           <OutsideQueueRow
             queueName={queueColumn!.name}
-            onMove={() => apply([{ op: 'move_card', cardId: card.id, column: queueColumn!.id }]).then((r) => r && announce(`Moved ${card.title} to ${queueColumn!.name}.`))}
+            onMove={() => {
+              // The row (and its focused button) goes once the card is in the queue: keep keyboard focus in the panel.
+              columnRef.current?.focus();
+              void apply([{ op: 'move_card', cardId: card.id, column: queueColumn!.id }]).then((r) => r && announce(`Moved ${card.title} to ${queueColumn!.name}.`));
+            }}
           />
         )}
 
@@ -307,27 +313,14 @@ function ApprovalRow({ card, approval, onApprove, announce }: { card: BoardCard;
 /**
  * A card outside the queue column (a backlog): only cards in the queue can be approved, and the user moving a card
  * there approves it (BoardViewer sends what the card looked like). So the row offers that move rather than an
- * Approve that cannot be pressed.
+ * Approve that cannot be pressed. The move applies at once and this row goes, so the panel moves focus to Column.
  */
-function OutsideQueueRow({ queueName, onMove }: { queueName: string; onMove: () => Promise<unknown> }) {
-  const [busy, setBusy] = useState(false);
+function OutsideQueueRow({ queueName, onMove }: { queueName: string; onMove: () => void }) {
   return (
     <section aria-label="Approval" className="flex items-center gap-2 flex-wrap rounded-lg border border-line-2 px-3 py-2 text-[12.5px]">
       <span className="flex-1 min-w-0 text-ink-3">Not in {queueName}, so no agent picks it up.</span>
       <Tooltip content={`Moves this card to ${queueName}, which approves it for an agent.`} placement="top-end" portal className="whitespace-normal! w-max max-w-[300px]">
-        <Button
-          size={28}
-          variant="secondary"
-          disabled={busy}
-          onClick={async () => {
-            setBusy(true);
-            try {
-              await onMove();
-            } finally {
-              setBusy(false);
-            }
-          }}
-        >
+        <Button size={28} variant="secondary" onClick={onMove}>
           Move to {queueName}
         </Button>
       </Tooltip>

@@ -3,8 +3,9 @@
 Three issues the user noticed:
 
 - **Codex plan meter.** The status bar showed Codex usage only as "· 6% used" text on the Codex chip. The
-  Usage group now has a Codex meter beside Claude Code's: one bar per usage window Codex reported
-  (`CliInfo.usage`), with the plan type and resets in its tooltip
+  Usage group now has a Codex meter beside Claude Code's: a bar for the window Codex reported (`CliInfo.usage`)
+  that is closest to its limit, with the plan type and every window's reset in its tooltip. Main drops the
+  windows on sign-out and when the plan changes, so another account's or plan's numbers never show
   ([desktop-shell](../pages/desktop-shell.md), [codex](../pages/codex.md)).
 - **Spawn footer.** With Codex picked, the longer "Runs `codex app-server` in its own worktree" note wrapped Spawn
   agent onto a second line. The note now truncates (full text on hover) and reads "in a worktree"

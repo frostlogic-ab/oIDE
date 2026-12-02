@@ -132,13 +132,23 @@ export class ProviderCliService {
     if (this.signedIn === state) return;
     this.signedIn = state;
     this.info = { ...this.info, signedIn: state };
+    // Signed out: the usage windows were that sign-in's; the next one (maybe another account) reports its own.
+    if (state === 'no' && this.learned.usage) {
+      const next = { ...this.learned };
+      delete next.usage;
+      this.learned = next;
+      this.publishLearned();
+      return;
+    }
     this.o.emit('providers.cliChanged', this.info);
   }
 
-  /** The plan the CLI reported when a session started (`init.planName`). */
+  /** The plan the CLI reported when a session started (`init.planName`). Another plan drops the old plan's usage windows. */
   notePlan(name: string): void {
     if (this.learned.planName === name) return;
-    this.learned = { ...this.learned, planName: name };
+    const next = { ...this.learned, planName: name };
+    if (this.learned.planName !== undefined) delete next.usage;
+    this.learned = next;
     this.publishLearned();
   }
 

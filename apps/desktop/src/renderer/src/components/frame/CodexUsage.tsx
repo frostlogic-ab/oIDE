@@ -2,20 +2,18 @@ import { Fragment } from 'react';
 import type { CliInfo } from '@oide/protocol';
 import { Tooltip, cn } from '@oide/ui';
 import { formatResetWhen } from '../../lib/format';
-import { codexWindowLabel, codexWindowShort } from '../../lib/planWindows';
+import { codexWindowLabel, codexWindowShort, liveCodexWindows } from '../../lib/planWindows';
 import { navigate } from '../../stores/router';
 
 type CodexWindow = NonNullable<CliInfo['usage']>[number];
 
-/** Codex's meters fit beside Claude Code's: at most this many windows get a bar; the tooltip lists every one. */
-const MAX_BARS = 2;
+/**
+ * One bar keeps the meter narrow beside Claude Code's (the status bar must fit 1100px with every chip); the tooltip
+ * lists every window.
+ */
+const MAX_BARS = 1;
 
-/** The Codex windows still current (one whose reset time passed no longer says anything), shortest first. */
-export function liveCodexWindows(usage: CliInfo['usage'], now: number): CodexWindow[] {
-  return (usage ?? []).filter((u) => u.resetsAt === undefined || u.resetsAt > now).sort((a, b) => (a.windowMinutes ?? 0) - (b.windowMinutes ?? 0));
-}
-
-/** The windows that get a bar: every live one up to MAX_BARS; past that, the ones closest to their limit. */
+/** The windows that get a bar: the ones closest to their limit (MAX_BARS of them), shortest first. */
 export function codexMeterWindows(usage: CliInfo['usage'], now: number): CodexWindow[] {
   const live = liveCodexWindows(usage, now);
   if (live.length <= MAX_BARS) return live;

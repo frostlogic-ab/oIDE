@@ -412,6 +412,8 @@ describe('BoardViewer (ADR 0022)', () => {
     expect(move.hasAttribute('aria-disabled')).toBe(false);
     expect(document.getElementById(move.getAttribute('aria-describedby')!)!.textContent).toBe('Moves this card to Approved, which approves it for an agent.');
     fireEvent.click(move);
+    // The row goes once the card is in the queue: keyboard focus stays in the panel, on Column.
+    expect(document.activeElement).toBe(within(panel).getByLabelText('Column'));
     // The user's move into the queue approves the card as it was on screen (no separate Approve call).
     await waitFor(() => expect(approvals[fix]).toMatchObject({ state: 'approved' }));
     expect(seenCalls).toEqual([{ [fix]: cardContentHash(board.cards.find((c) => c.id === fix)!) }]);

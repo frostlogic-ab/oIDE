@@ -1,4 +1,4 @@
-import { liveWindows, tightestWindow, type PlanWindowUsage } from '@oide/protocol';
+import { liveWindows, tightestWindow, type CliInfo, type PlanWindowUsage } from '@oide/protocol';
 
 /** Names of the CLI's plan windows (`rate_limit_event`), shared by the status bar and Spawn. */
 
@@ -66,4 +66,9 @@ export function codexWindowShort(minutes: number | undefined): string {
   if (minutes % 1440 === 0) return `${minutes / 1440}d`;
   if (minutes % 60 === 0) return `${minutes / 60}h`;
   return `${minutes}m`;
+}
+
+/** The Codex windows still current (one whose reset time passed no longer says anything), shortest first. */
+export function liveCodexWindows(usage: CliInfo['usage'], now: number): NonNullable<CliInfo['usage']> {
+  return (usage ?? []).filter((u) => u.resetsAt === undefined || u.resetsAt > now).sort((a, b) => (a.windowMinutes ?? 0) - (b.windowMinutes ?? 0));
 }

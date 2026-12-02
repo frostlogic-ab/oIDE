@@ -340,13 +340,13 @@ describe('StatusBar: Codex (ADR 0040)', () => {
   afterEach(() => useCodex.setState({ info: null, detected: false }));
   const tip = (el: HTMLElement) => document.getElementById(el.getAttribute('aria-describedby')!)!.textContent;
 
-  it('shows a meter for each usage window Codex reported, with every window and its reset on hover', () => {
+  it('shows a meter for the Codex window closest to its limit, with every window and its reset on hover', () => {
     const resets = Date.now() + 3 * HOUR;
     useCodex.setState({ info: codexInfo({ planName: 'plus', usage: [{ usedPercent: 6.4, windowMinutes: 300, resetsAt: resets }, { usedPercent: 71, windowMinutes: 10080 }] }), detected: true });
     render(<StatusBar />);
     expect(screen.getByRole('button', { name: 'Codex CLI connected' })).toBeTruthy();
-    const meter = screen.getByRole('button', { name: 'Codex plan usage: 5 hours 6%, 7 days 71%' });
-    expect(meter.textContent).toBe('Codex5h6%7d71%');
+    const meter = screen.getByRole('button', { name: 'Codex plan usage: 7 days 71%' });
+    expect(meter.textContent).toBe('Codex7d71%');
     expect(within(screen.getByRole('group', { name: 'Usage' })).getByRole('button', { name: /^Codex plan usage/ })).toBe(meter);
     expect(tip(meter)).toMatch(/^Codex plan: plus5 hours: 6% used · resets .+\(in 3 h\)7 days: 71% used/);
     fireEvent.click(meter);

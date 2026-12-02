@@ -143,10 +143,28 @@ describe('CodexCliService (ADR 0040)', () => {
       { usedPercent: 10, windowMinutes: 10080, resetsAt: 2 },
     ]);
     expect(emit).toHaveBeenLastCalledWith('providers.cliChanged', expect.objectContaining({ provider: 'codex' }));
-    // An agent's auth error says signed out; Check again asks codex again.
+    // An agent's auth error says signed out: that sign-in's usage goes with it. Check again asks codex again.
     svc.noteSignedIn('no');
     expect(svc.current().signedIn).toBe('no');
+    expect(svc.current().usage).toBeUndefined();
+    expect(emit).toHaveBeenLastCalledWith('providers.cliChanged', expect.not.objectContaining({ usage: expect.anything() }));
     expect((await svc.recheck()).signedIn).toBe('yes');
-    expect(svc.current().usage).toHaveLength(2);
+    expect(svc.current().usage).toBeUndefined();
+  });
+
+  it('drops the usage windows of a plan the user left; the first plan seen keeps what was reported', async () => {
+    const st = settingsService();
+    const svc = new CodexCliService({ settings: st.svc, emit: vi.fn(), detect: async () => codexFound() });
+    await svc.ensure();
+    svc.noteUsage('43200m', 1, 9);
+    svc.notePlan('free');
+    expect(svc.current()).toMatchObject({ planName: 'free', usage: [{ usedPercent: 100, windowMinutes: 43200, resetsAt: 9 }] });
+    svc.notePlan('free');
+    expect(svc.current().usage).toHaveLength(1);
+    svc.notePlan('plus');
+    expect(svc.current().planName).toBe('plus');
+    expect(svc.current().usage).toBeUndefined();
+    svc.noteUsage('300m', 0.06, 10);
+    expect(svc.current().usage).toEqual([{ usedPercent: 6, windowMinutes: 300, resetsAt: 10 }]);
   });
 });

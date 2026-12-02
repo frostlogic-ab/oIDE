@@ -3,7 +3,7 @@ import { CODEX_DEFAULT_MODEL, TESTED_CODEX_RANGE, type CliInfo, type Settings } 
 import { cn } from '@oide/ui';
 import { useCodex } from '../../stores/codex';
 import { formatResetIn, formatResetTime } from '../../lib/format';
-import { codexWindowLabel } from '../../lib/planWindows';
+import { codexWindowLabel, liveCodexWindows } from '../../lib/planWindows';
 import { useTerminals } from '../../stores/terminals';
 import { CliPathInput, ExtraFlagsInput, MODE_OPTIONS } from './ClaudeCodeSection';
 import { H1, Rd, Row, Sec, describedBy, inp, savePatch } from './ui';
@@ -98,9 +98,9 @@ export function CodexSection({ settings }: { settings: Settings }) {
             Tested with {TESTED_CODEX_RANGE.min} – {TESTED_CODEX_RANGE.max}
             {info?.planName ? ` · Plan: ${info.planName}` : ''}
           </span>
-          {(info?.usage ?? []).map((u) => (
+          {liveCodexWindows(info?.usage, Date.now()).map((u) => (
             <span key={u.windowMinutes ?? 'usage'} className={cn('text-[11.5px]', tone === 'ok' ? 'text-[#A8C9BA]' : 'text-ink-3')}>
-              {codexWindowLabel(u.windowMinutes)}: {Math.round(u.usedPercent)}% used
+              {codexWindowLabel(u.windowMinutes)}: {Math.round(Math.min(100, u.usedPercent))}% used
               {u.resetsAt !== undefined ? ` · resets ${formatResetIn(u.resetsAt)}` : ''}
             </span>
           ))}
