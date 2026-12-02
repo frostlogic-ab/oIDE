@@ -6,11 +6,11 @@ import { isAbsolute, join } from 'node:path';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { CallToolRequestSchema, ListResourcesRequestSchema, ListToolsRequestSchema, ReadResourceRequestSchema } from '@modelcontextprotocol/sdk/types.js';
-import { AGENT_START_LIMITS, AgentArtifactFileInput, answeredQuestionInput, ASK_USER_QUESTION_TOOL, cleanAgentTitle, ARTIFACT_LIMITS, ArtifactKind, ArtifactPath, boardForAgent, BoardOps, EVIDENCE_LIMITS, loopbackPageUrl, normalizeVerdict, PermissionAnswer, REVIEW_LIMITS, ReviewVerdictInput, type ArtifactMeta, type ArtifactUse, type CheckResult, type PermissionRequest } from '@oide/protocol';
+import { AGENT_START_LIMITS, AgentArtifactFileInput, answeredQuestionInput, ASK_USER_QUESTION_TOOL, cleanAgentTitle, ARTIFACT_LIMITS, ArtifactKind, ArtifactPath, boardForAgent, BoardOps, EVIDENCE_LIMITS, loopbackPageUrl, normalizeVerdict, PermissionAnswer, PROPOSE_CARD_LIMITS, ProposeCardInput, REVIEW_LIMITS, ReviewVerdictInput, type ArtifactMeta, type ArtifactUse, type CheckResult, type PermissionRequest } from '@oide/protocol';
 import { z } from 'zod';
 import { AGENT_SECRET_ENV, LAUNCHER_FILE, LAUNCHER_SOURCE, expandKnownPlaceholders, expandPlaceholders, placeholders } from './launcher.js';
 import { suggestRule, summarizeTool } from './rules.js';
-import type { AcpMcpServer, AgentToolHandlers, CaptureBackend, McpServerEntry, OideMcpServerOptions, RegisteredAgent, RegisterOptions, ReviewsBackend, StartAgentRequest } from './types.js';
+import type { AcpMcpServer, AgentToolHandlers, CaptureBackend, McpServerEntry, OideMcpServerOptions, ProposeCardResult, RegisteredAgent, RegisterOptions, ReviewsBackend, StartAgentRequest } from './types.js';
 
 /**
  * oIDE's own MCP server (Streamable HTTP on 127.0.0.1, random port). Each agent gets its own endpoint
@@ -355,6 +355,21 @@ const TOOLS = {
       required: ['id', 'ops'],
     },
   },
+  propose_card: {
+    name: 'propose_card',
+    description:
+      `File a problem you found on the way that your card did not cause (a flaky test, a bug elsewhere, a slow suite, a broken runner) as a card a person reads before approving it, instead of fixing it in your branch. oIDE adds it to the board's first column that is not the queue (Proposed on a new board), as yours and linked to the card you work on; never to the queue, and it edits no other card. When an open card already has a close title, your text becomes a comment on that card instead. title: the problem in a few words (at most ${PROPOSE_CARD_LIMITS.title} characters); why: why it matters and that your card did not cause it; evidence: what you saw (test names, error lines, timings, file paths). priority: leave it out, or P2 or P3 (never higher: a person decides). At most ${PROPOSE_CARD_LIMITS.perAgent} proposals per agent. Fix the problem in your branch only when your card cannot pass without it, and propose it as well.`,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        title: { type: 'string', description: 'The problem in a few words.' },
+        why: { type: 'string', description: 'Why it matters, and that your card did not cause it.' },
+        evidence: { type: 'string', description: 'What you saw: test names, error lines, timings, file paths, links.' },
+        priority: { type: 'string', enum: ['P2', 'P3'] },
+      },
+      required: ['title', 'why', 'evidence'],
+    },
+  },
   agents_start: {
     name: 'agents_start',
     description:
@@ -581,6 +596,8 @@ export class OideMcpServer {
   private readonly calls = new Map<string, AbortController>();
   private launcherPath: string | undefined;
   private closing = false;
+  /** Proposals each agent made (`propose_card`), capped at PROPOSE_CARD_LIMITS.perAgent. */
+  private readonly proposals = new Map<string, number>();
   /** Reviewer agents whose verdict was accepted: a second one is refused (ADR 0034). */
   private readonly verdicts = new Set<string>();
 
@@ -691,6 +708,7 @@ export class OideMcpServer {
     for (const [nonce, l] of this.launches) if (l.agentId === agentId) this.launches.delete(nonce);
     this.agents.delete(agentId);
     this.verdicts.delete(agentId);
+    this.proposals.delete(agentId);
     if (entry) await rm(entry.mcpConfigPath, { force: true }).catch(() => undefined);
     // The whole per-agent folder (<app-data>/agents/<id>/) goes with the agent. The id is ours, but
     // never let one that looks like a path reach rm.
@@ -863,6 +881,8 @@ export class OideMcpServer {
             TOOLS.set_title,
             ...(backend ? [TOOLS.artifacts_list, TOOLS.artifacts_read, TOOLS.artifacts_write, TOOLS.artifacts_create] : []),
             ...(backend?.readBoard && backend.updateBoard ? [TOOLS.board_read, TOOLS.board_update] : []),
+            // Only for an agent started for a board card (kanban-boards.md › Found on the way).
+            ...(this.proposalCard(agent) ? [TOOLS.propose_card] : []),
             ...(backend?.retrievalAddFiles && backend.isRetrievalAgent?.(agent.agentId) ? [TOOLS.artifact_retrieval_add_files, TOOLS.artifact_retrieval_finish] : []),
             ...(this.agentToolsFor(agent) ? [TOOLS.agents_start, TOOLS.agents_list] : []),
             // Desktop only (ADR 0041): web mode has no capture backend, so the tool is not offered.
@@ -910,6 +930,8 @@ export class OideMcpServer {
           case 'board_update':
             if (!backend?.readBoard || !backend.updateBoard) return text('Boards are not available', true);
             return await this.boardTool(agent, req.params.name, args);
+          case 'propose_card':
+            return await this.proposeCard(agent, args);
           case 'agents_start':
             // Main refuses (and counts) a start when the setting is off or the agent was started by an agent.
             if (!this.opts.agents || this.isRetrievalAgent(agent)) return text(AGENTS_UNAVAILABLE, true);
@@ -1073,6 +1095,45 @@ export class OideMcpServer {
     const out = await backend.updateBoard!(ctx, r.data.id, r.data.ops);
     this.logUse(agent, r.data.id, 'write');
     return text(JSON.stringify({ ok: true, id: out.meta.id, version: out.meta.version, results: out.results }));
+  }
+
+  /** The card this agent's proposals hang off (main decides: the card it was started for). */
+  private proposalCard(agent: AgentEntry): { boardId: string; cardId: string } | undefined {
+    const backend = this.opts.artifacts;
+    if (!backend?.proposeCard || !backend.proposalCardOf) return undefined;
+    try {
+      return backend.proposalCardOf(this.ctx(agent));
+    } catch (err) {
+      this.opts.log?.('artifacts.proposalCardOf threw', err);
+      return undefined;
+    }
+  }
+
+  /**
+   * `propose_card` (kanban-boards.md › Found on the way): only the text comes from the agent; main picks
+   * the board, the source card and the column, and never the queue. Capped per agent.
+   */
+  private async proposeCard(agent: AgentEntry, args: unknown): Promise<ToolResult> {
+    if (!this.proposalCard(agent)) return text('propose_card is only for an agent oIDE started for a kanban card. Mention the problem in your summary instead.', true);
+    const r = ProposeCardInput.safeParse(args);
+    if (!r.success) return text(`Invalid input: ${r.error.message}`, true);
+    const made = this.proposals.get(agent.agentId) ?? 0;
+    if (made >= PROPOSE_CARD_LIMITS.perAgent) return text(`You already proposed ${made} cards, the most one agent may. Mention any further problems in your summary instead.`, true);
+    // Counted before the call: two calls at once cannot both pass the cap.
+    this.proposals.set(agent.agentId, made + 1);
+    let out: ProposeCardResult;
+    try {
+      out = await this.opts.artifacts!.proposeCard!(this.ctx(agent), r.data);
+    } catch (err) {
+      this.proposals.set(agent.agentId, Math.max(0, (this.proposals.get(agent.agentId) ?? 1) - 1));
+      throw err;
+    }
+    this.logUse(agent, out.boardId, 'write');
+    const next =
+      out.outcome === 'card'
+        ? `Added "${out.title}" to ${out.column ? `"${out.column}"` : 'the board'} (card ${out.cardId}), linked to your card. A person decides whether it is worth doing. Carry on with your own card; do not fix this problem in your branch unless your card cannot pass without it.`
+        : `An open card already has a close title: "${out.title}" (card ${out.cardId}). Your text was added to it as a comment instead of a new card. Carry on with your own card.`;
+    return text(JSON.stringify({ ok: true, outcome: out.outcome, boardId: out.boardId, cardId: out.cardId, next }));
   }
 
   private isReviewer(agent: AgentEntry): boolean {

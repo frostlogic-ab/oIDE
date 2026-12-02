@@ -1,4 +1,4 @@
-import type { AgentArtifactFileInput, ArtifactFile, ArtifactFileContent, ArtifactKind, ArtifactMeta, ArtifactUse, BoardOp, BoardOpResult, CheckResult, FileDiff, KanbanBoard, PermissionRequest, ReviewEvidence, ReviewVerdictInput } from '@oide/protocol';
+import type { AgentArtifactFileInput, ArtifactFile, ArtifactFileContent, ArtifactKind, ArtifactMeta, ArtifactUse, BoardOp, BoardOpResult, CheckResult, FileDiff, KanbanBoard, PermissionRequest, ProposeCardInput, ProposedBy, ReviewEvidence, ReviewVerdictInput } from '@oide/protocol';
 
 /**
  * Types shared with @oide/agent-core. They are declared here structurally (no dependency on
@@ -72,12 +72,36 @@ export interface ArtifactsBackend {
   readBoard?(ctx: ArtifactContext, id: string): Promise<{ meta: ArtifactMeta; board: KanbanBoard }>;
   /** Apply board operations as one new version (all or nothing). Refused when the agent may not write it. */
   updateBoard?(ctx: ArtifactContext, id: string, ops: BoardOp[]): Promise<{ meta: ArtifactMeta; results: BoardOpResult[] }>;
+  /**
+   * The board card a `propose_card` from this agent hangs off (kanban-boards.md › Found on the way): the
+   * card the agent was started for, and who it is (`builder`; `reviewer` is kept for when reviewers get
+   * the tool, ADR 0034 keeps them read-only). Undefined: the agent is not linked to a card it may see,
+   * and the tool is not offered.
+   */
+  proposalCardOf?(ctx: ArtifactContext): { boardId: string; cardId: string; by: ProposedBy } | undefined;
+  /**
+   * File a problem found on the way: one card in the board's plan column (never the queue), linked to the
+   * agent's card, or one comment on an open card whose title is close. Main decides the board, card and
+   * column; the agent gives only the text.
+   */
+  proposeCard?(ctx: ArtifactContext, input: ProposeCardInput): Promise<ProposeCardResult>;
   /** True when this agent was started by oIDE to retrieve an artifact (it then sees the retrieval tools). */
   isRetrievalAgent?(agentId: string): boolean;
   /** Stage files of a running retrieval. Refused unless `ctx.agentId` is that retrieval's agent. */
   retrievalAddFiles?(ctx: ArtifactContext, id: string, files: AgentArtifactFileInput[]): Promise<{ files: number; bytes: number }>;
   /** Finish a running retrieval: commit the staged files as one new version, or record why it failed. */
   retrievalFinish?(ctx: ArtifactContext, id: string, result: RetrievalResult): Promise<{ status: 'ready' | 'failed'; version: number; entry?: string; error?: string }>;
+}
+
+/** What `propose_card` did: a new card (in `column`), or a comment on the open card `cardId` with a close title. */
+export interface ProposeCardResult {
+  outcome: 'card' | 'comment';
+  boardId: string;
+  cardId: string;
+  /** The new card's title, or the title of the card that got the comment. */
+  title: string;
+  /** The column the new card is in (its name). */
+  column?: string;
 }
 
 /** What an agent gives `agents_start` (ADR 0027); main decides everything else. */

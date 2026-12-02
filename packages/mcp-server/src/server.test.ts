@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { criteriaAnswersProblem, normalizeVerdict, REVIEW_LIMITS, type ArtifactMeta, type ArtifactUse, type CheckResult, type PermissionRequest, type ReviewVerdictInput } from '@oide/protocol';
+import { criteriaAnswersProblem, normalizeVerdict, PROPOSE_CARD_LIMITS, REVIEW_LIMITS, type ArtifactMeta, type ArtifactUse, type CheckResult, type PermissionRequest, type ReviewVerdictInput } from '@oide/protocol';
 import { applyTextEdits, formatReviewDiff, OideMcpServer } from './server.js';
 import type { AgentsBackend, AgentToolHandlers, ArtifactsBackend, CaptureBackend, ReviewsBackend, StartAgentRequest } from './types.js';
 import { suggestRule, summarizeTool } from './rules.js';
@@ -999,5 +999,86 @@ describe('capture_page and evidence (ADR 0041)', () => {
   it('a capture asks in the modes that ask: the prompt reads "Capture <url>"', () => {
     expect(summarizeTool('mcp__oide__capture_page', { url: 'http://localhost:5173/settings' })).toBe('Capture http://localhost:5173/settings');
     expect(summarizeTool('mcp_oide_capture_page', { url: 'http://localhost:5173/' })).toBe('Capture http://localhost:5173/');
+  });
+});
+
+describe('propose_card (found on the way)', () => {
+  async function withProposals(opts: { reviewer?: boolean } = {}) {
+    const calls: Array<{ agentId: string; title: string; priority?: string }> = [];
+    const appDataDir = mkdtempSync(join(tmpdir(), 'oide-mcp-'));
+    const artifacts: ArtifactsBackend = {
+      ...memoryArtifacts(),
+      // Main links agent-card (and, wrongly, the reviewer) to a card; agent-free is on no card.
+      proposalCardOf: (ctx) => (ctx.agentId === 'agent-card' || ctx.agentId === 'agent-rev' ? { boardId: 'art-b', cardId: 'c_1', by: 'builder' } : undefined),
+      proposeCard: async (ctx, input) => {
+        calls.push({ agentId: ctx.agentId, title: input.title, ...(input.priority ? { priority: input.priority } : {}) });
+        return input.title.startsWith('dup') ? { outcome: 'comment', boardId: 'art-b', cardId: 'c_open', title: 'Open card' } : { outcome: 'card', boardId: 'art-b', cardId: `c_${calls.length + 1}`, title: input.title, column: 'Proposed' };
+      },
+    };
+    const reviews: ReviewsBackend | undefined = opts.reviewer ? { isReviewer: (id) => id === 'agent-rev', diff: async () => [], submitVerdict: async () => ({ result: 'pass', findings: 0, comments: 0, inSummary: 0 }) } : undefined;
+    const server = new OideMcpServer({ appDataDir, artifacts, ...(reviews ? { reviews } : {}) });
+    servers.push(server);
+    await server.start();
+    const connectAs = async (id: string) => {
+      const reg = await server.registerAgent(id, recorder().handlers, {}, { projectId: 'p1' });
+      return connect(reg.url, reg.secret);
+    };
+    return { calls, connectAs };
+  }
+  const args = { title: 'm2-soak heap flake', why: 'Red on main too.', evidence: 'heap 412 MB > 400 MB' };
+
+  it('is listed only for an agent started for a card, and refused for any other', async () => {
+    const { calls, connectAs } = await withProposals();
+    const card = await connectAs('agent-card');
+    const free = await connectAs('agent-free');
+    expect((await card.listTools()).tools.map((t) => t.name)).toContain('propose_card');
+    expect((await free.listTools()).tools.map((t) => t.name)).not.toContain('propose_card');
+    const refused = await free.callTool({ name: 'propose_card', arguments: args });
+    expect(refused.isError).toBe(true);
+    expect(textOf(refused)).toMatch(/only for an agent oIDE started for a kanban card/);
+    expect(calls).toEqual([]);
+  });
+
+  it('passes only the text to main and says what happened: a new card, or a comment on a close open card', async () => {
+    const { calls, connectAs } = await withProposals();
+    const card = await connectAs('agent-card');
+    const added = JSON.parse(textOf(await card.callTool({ name: 'propose_card', arguments: { ...args, priority: 'P3', column: 'Approved', boardId: 'other', cardId: 'c_x' } })));
+    expect(added).toMatchObject({ ok: true, outcome: 'card', boardId: 'art-b' });
+    expect(added.next).toMatch(/Proposed/);
+    const dup = JSON.parse(textOf(await card.callTool({ name: 'propose_card', arguments: { ...args, title: 'dup of open' } })));
+    expect(dup).toMatchObject({ outcome: 'comment', cardId: 'c_open' });
+    expect(dup.next).toMatch(/comment/);
+    expect(calls).toEqual([
+      { agentId: 'agent-card', title: args.title, priority: 'P3' },
+      { agentId: 'agent-card', title: 'dup of open' },
+    ]);
+  });
+
+  it('never above P2, and invalid input never reaches main', async () => {
+    const { calls, connectAs } = await withProposals();
+    const card = await connectAs('agent-card');
+    for (const bad of [{ ...args, priority: 'P1' }, { ...args, priority: 'P0' }, { title: 'x', why: 'w', evidence: 'e' }, { title: 'Slow suites', why: 'w' }]) {
+      const r = await card.callTool({ name: 'propose_card', arguments: bad });
+      expect(r.isError).toBe(true);
+    }
+    expect(calls).toEqual([]);
+  });
+
+  it('caps proposals per agent', async () => {
+    const { calls, connectAs } = await withProposals();
+    const card = await connectAs('agent-card');
+    for (let i = 0; i < PROPOSE_CARD_LIMITS.perAgent; i++) expect((await card.callTool({ name: 'propose_card', arguments: { ...args, title: `problem ${i}` } })).isError).toBeFalsy();
+    const over = await card.callTool({ name: 'propose_card', arguments: { ...args, title: 'one more' } });
+    expect(over.isError).toBe(true);
+    expect(textOf(over)).toMatch(/the most one agent may/);
+    expect(calls).toHaveLength(PROPOSE_CARD_LIMITS.perAgent);
+  });
+
+  it('a reviewer stays read-only (ADR 0034): not listed and refused, even when main names a card', async () => {
+    const { calls, connectAs } = await withProposals({ reviewer: true });
+    const rev = await connectAs('agent-rev');
+    expect((await rev.listTools()).tools.map((t) => t.name).sort()).toEqual(['permission_prompt', 'review_diff', 'submit_verdict']);
+    expect((await rev.callTool({ name: 'propose_card', arguments: args })).isError).toBe(true);
+    expect(calls).toEqual([]);
   });
 });
