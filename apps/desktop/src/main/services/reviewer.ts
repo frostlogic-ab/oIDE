@@ -1,4 +1,4 @@
-import { agyContract, agyWorkspaceExecFiles } from '@oide/agent-core';
+import { agyContract, agyWorkspaceExecFiles, codexContract, codexWorkspaceExecFiles, REVIEWER_CODEX_READ } from '@oide/agent-core';
 import {
   AGENT_PROVIDER_LABELS,
   acceptanceCriteria,
@@ -7,6 +7,7 @@ import {
   criteriaAnswersProblem,
   normalizeVerdict,
   providerOf,
+  reviewerCandidates,
   type AgentProvider,
   type AgentSpec,
   type AgentSpecInput,
@@ -29,9 +30,10 @@ import { IpcError } from '../ipc/router.js';
 
 /**
  * Independent reviewer agents (ADR 0034). A reviewer is an ordinary oIDE agent (the user's own
- * `claude` or `agy` CLI, queued under Max running on its own CLI's account, on the Wall) marked with
- * `spec.reviewOf`. Settings › Reviewer picks its CLI (cross-vendor review: by default the other vendor's
- * CLI reviews), falling back to the builder's own CLI when that one cannot run, and the verdict says why. It works read-only in a throwaway worktree of the builder's branch, reads the change
+ * `claude`, `agy` or `codex` CLI, queued under Max running on its own CLI's account, on the Wall) marked with
+ * `spec.reviewOf`. Settings › Reviewer picks its CLI (cross-vendor review: by default another vendor's CLI
+ * reviews, the first in the preference order that can run), falling back to the builder's own CLI when none
+ * can, and the verdict says why. It works read-only in a throwaway worktree of the builder's branch, reads the change
  * with `mcp__oide__review_diff` and hands one verdict over with `mcp__oide__submit_verdict`. Main records
  * the verdict on the builder (`AgentSummary.reviewVerdict`), turns findings into review comments, then
  * archives the reviewer and deletes its worktree and branch. A verdict never merges anything by itself.
@@ -87,6 +89,8 @@ export interface ReviewerOptions {
   reviewerAgyModel?: () => string | undefined;
   /** Settings › agents.verification.reviewerCli (default `other`). */
   reviewerCli?: () => ReviewerCli | undefined;
+  /** Settings › agents.verification.reviewerOrder: the order `other` tries the other vendors' CLIs in. */
+  reviewerOrder?: () => readonly AgentProvider[] | undefined;
   /**
    * Why this CLI cannot run a reviewer now ("Antigravity is not signed in"), or undefined when it can: found,
    * not known to be signed out, not out of quota.
@@ -94,6 +98,8 @@ export interface ReviewerOptions {
   cliProblem?: (provider: AgentProvider) => Promise<string | undefined>;
   /** The agy workspace hooks and MCP config files in a folder (agyWorkspaceExecFiles; a fake in tests). */
   agyWorkspaceFiles?: (dir: string) => string[];
+  /** The Codex project config folder in a folder (codexWorkspaceExecFiles: `.codex`; a fake in tests). */
+  codexWorkspaceFiles?: (dir: string) => string[];
   notify?: (level: 'info' | 'warning' | 'error', message: string, agentId?: string) => void;
   track?: <K extends TelemetryEventName>(name: K, props: TelemetryEventProps<K>) => void;
   log?: { warn: (...a: unknown[]) => void };
@@ -142,18 +148,9 @@ export const NUDGE =
 /** The product names of the CLIs, as the verdict and messages name them. */
 export const CLI_NAME: Record<AgentProvider, string> = AGENT_PROVIDER_LABELS;
 
-/** The CLI Settings › Reviewer asks for, for a builder on `builder`. */
-export function wantedReviewerCli(setting: ReviewerCli | undefined, builder: AgentProvider): AgentProvider {
-  switch (setting ?? 'other') {
-    case 'same':
-      return builder;
-    case 'claude':
-      return 'claude';
-    case 'antigravity':
-      return 'antigravity';
-    default:
-      return builder === 'claude' ? 'antigravity' : 'claude';
-  }
+/** The CLI Settings › Reviewer asks for first, for a builder on `builder` (`other`: the first in the preference order). */
+export function wantedReviewerCli(setting: ReviewerCli | undefined, builder: AgentProvider, order?: readonly AgentProvider[]): AgentProvider {
+  return reviewerCandidates(setting, builder, order)[0] ?? builder;
 }
 
 /**
@@ -167,13 +164,17 @@ export function reviewerCliProblem(provider: AgentProvider, info: CliInfo, accou
   if (info.signedIn === 'no' || (provider === 'claude' && account?.signedIn === 'no')) return `${name} is not signed in`;
   const until = provider === 'claude' ? account?.rateLimitedUntil : info.rateLimitedUntil;
   if (until !== undefined && until > now) return `${name} is out of quota`;
+  // Codex reports its usage windows: one used up, and not reset yet, is out of quota too.
+  if (provider !== 'claude' && (info.usage ?? []).some((u) => u.usedPercent >= 100 && (u.resetsAt === undefined || u.resetsAt > now))) return `${name} is out of quota`;
   return undefined;
 }
 
 /** Text oIDE writes to a reviewer, with oIDE's tools and the read tools named as its CLI names them. */
 export function forReviewerCli(text: string, provider: AgentProvider): string {
-  if (provider !== 'antigravity') return text;
-  return agyContract(text).replace(/with Read, Grep and Glob/g, 'with your own read-only file tools');
+  if (provider === 'antigravity') return agyContract(text).replace(/with Read, Grep and Glob/g, 'with your own read-only file tools');
+  // Codex names oIDE's tools as Claude Code does, and reads files with shell commands in its read-only sandbox.
+  if (provider === 'codex') return codexContract(text).replace(/with Read, Grep and Glob/g, `with ${REVIEWER_CODEX_READ}`);
+  return text;
 }
 
 /**
@@ -187,6 +188,12 @@ export function reviewCriteria(goal: string | undefined, card: { body: string } 
   if (!fromGoal.length) return { criteria: fromCard, changed: false };
   const changed = card !== undefined && (fromCard.length !== fromGoal.length || fromCard.some((c, i) => c !== fromGoal[i]));
   return { criteria: fromGoal, changed };
+}
+
+/** Why the chosen CLIs could not review, as the verdict says it (`ReviewVerdict.fallbackReason`, at most 300 characters). */
+function reasonText(reasons: readonly string[]): string {
+  const t = reasons.join('; ');
+  return t.length > 300 ? `${t.slice(0, 299)}…` : t;
 }
 
 /** Longest block of agent, card or repo text the reviewer's first message quotes. */
@@ -428,7 +435,8 @@ export class ReviewerService {
       const cli = await this.reviewerCli(builder, spec, forced);
       choice = cli;
       const { strategy } = await this.o.agents.defaults(builder.projectId, cli.provider);
-      const chosen = (cli.provider === 'antigravity' ? this.o.reviewerAgyModel?.() : this.o.reviewerModel?.())?.trim();
+      // A Codex reviewer uses Settings › Codex › Model (the project's default for Codex).
+      const chosen = (cli.provider === 'antigravity' ? this.o.reviewerAgyModel?.() : cli.provider === 'claude' ? this.o.reviewerModel?.() : undefined)?.trim();
       const lead = chosen ? { model: chosen } : strategy.lead;
       const [reviewer] = await this.o.agents.spawn({
         projectId: builder.projectId,
@@ -476,6 +484,7 @@ export class ReviewerService {
         unmet: countBucket(0),
         reviewer: choice && choice.provider !== choice.builderProvider ? 'cross' : 'same',
         fallback: (choice?.fallbackReason ?? forced?.fallbackReason) !== undefined,
+        ...(choice ? { provider: choice.provider } : {}),
       });
       throw err;
     } finally {
@@ -484,30 +493,55 @@ export class ReviewerService {
   }
 
   /**
-   * The CLI that reviews this builder: the one Settings › Reviewer asks for when it can run, else the builder's
-   * own, with the reason (a review never fails because the other CLI is missing). `forced`: a fallback review.
+   * The CLI that reviews this builder: the first Settings › Reviewer asks for that can run (`other`: the other vendors'
+   * CLIs in the preference order), else the builder's own, with the reasons (a review never fails because another CLI
+   * is missing). `forced`: a fallback review.
    */
   private async reviewerCli(builder: AgentSummary, spec: AgentSpec | undefined, forced?: { provider: AgentProvider; fallbackReason: string }): Promise<{ provider: AgentProvider; builderProvider: AgentProvider; fallbackReason?: string }> {
     const builderProvider = providerOf(spec ?? builder);
     if (forced) return { provider: forced.provider, builderProvider, fallbackReason: forced.fallbackReason };
-    const wanted = wantedReviewerCli(this.o.reviewerCli?.(), builderProvider);
-    // Codex agents do not review yet (ADR 0040): Claude Code reviews a Codex builder, and the verdict says why when
-    // Settings asked for the builder's own CLI.
-    if (wanted === 'codex') return { provider: 'claude', builderProvider, fallbackReason: 'Codex cannot review yet' };
-    // agy runs a workspace's hooks and MCP config on its own: a branch that ships them is reviewed by Claude Code,
-    // which never loads the repo's configuration for a reviewer (the launch refuses an Antigravity reviewer there too).
-    // Also when Antigravity built it: Settings asked for Antigravity, so the verdict says why it did not review.
-    const shipped = wanted === 'antigravity' && builder.worktreePath ? (this.o.agyWorkspaceFiles ?? agyWorkspaceExecFiles)(builder.worktreePath).map((f) => f.replace(/\\/g, '/')) : [];
-    if (shipped.length) return { provider: 'claude', builderProvider, fallbackReason: `the branch contains ${shipped.join(' and ')}, which Antigravity would run on its own` };
-    if (wanted === builderProvider) return { provider: wanted, builderProvider };
-    const problem = this.o.cliProblem
-      ? await this.o.cliProblem(wanted).catch((err) => {
-          this.o.log?.warn('could not check the reviewer CLI', err);
-          return `${CLI_NAME[wanted]} could not be checked`;
-        })
-      : undefined;
-    if (!problem) return { provider: wanted, builderProvider };
-    return { provider: builderProvider, builderProvider, fallbackReason: problem };
+    const reasons: string[] = [];
+    const pick = (provider: AgentProvider) => ({ provider, builderProvider, ...(reasons.length ? { fallbackReason: reasonText(reasons) } : {}) });
+    for (const wanted of reviewerCandidates(this.o.reviewerCli?.(), builderProvider, this.o.reviewerOrder?.())) {
+      const shipped = this.repoConfig(wanted, builder);
+      if (shipped) {
+        reasons.push(shipped);
+        continue;
+      }
+      if (wanted === builderProvider) return pick(wanted);
+      const problem = this.o.cliProblem
+        ? await this.o.cliProblem(wanted).catch((err) => {
+            this.o.log?.warn('could not check the reviewer CLI', err);
+            return `${CLI_NAME[wanted]} could not be checked`;
+          })
+        : undefined;
+      if (!problem) return pick(wanted);
+      reasons.push(problem);
+    }
+    return pick(this.fallbackCli(builderProvider, builder, reasons));
+  }
+
+  /**
+   * The builder's own CLI, for a review the chosen CLI cannot run; Claude Code when the branch ships configuration the
+   * builder's CLI would run in a reviewer's session (it never loads the repo's configuration for a reviewer).
+   */
+  private fallbackCli(builderProvider: AgentProvider, builder: AgentSummary | undefined, reasons: string[]): AgentProvider {
+    const own = builderProvider === 'claude' ? undefined : this.repoConfig(builderProvider, builder);
+    if (!own) return builderProvider;
+    if (!reasons.includes(own)) reasons.push(own);
+    return 'claude';
+  }
+
+  /**
+   * Why `provider` cannot review this branch because of what it ships, or undefined. agy runs a workspace's hooks and
+   * MCP config on its own, and Codex a `.codex/` folder's: such a branch is reviewed by another CLI (the launch refuses
+   * a reviewer there too). Claude Code never loads the repo's configuration for a reviewer.
+   */
+  private repoConfig(provider: AgentProvider, builder: AgentSummary | undefined): string | undefined {
+    if (provider === 'claude' || !builder?.worktreePath) return undefined;
+    const files = (provider === 'antigravity' ? (this.o.agyWorkspaceFiles ?? agyWorkspaceExecFiles) : (this.o.codexWorkspaceFiles ?? codexWorkspaceExecFiles))(builder.worktreePath).map((f) => f.replace(/\\/g, '/'));
+    if (!files.length) return undefined;
+    return `the branch contains ${files.map((f) => (provider === 'codex' ? `${f}/` : f)).join(' and ')}, which ${CLI_NAME[provider]} would run on its own`;
   }
 
   /** `review_diff`: the builder's diff, only for its own live reviewer. */
@@ -650,11 +684,13 @@ export class ReviewerService {
       }
       this.fallingBack.delete(review.builderId);
       try {
-        await this.start(review.builderId, review.trigger, { provider: review.builderProvider, fallbackReason: reason });
+        const reasons = [reason];
+        const target = this.fallbackCli(review.builderProvider, builder, reasons);
+        await this.start(review.builderId, review.trigger, { provider: target, fallbackReason: reasonText(reasons) });
       } catch (err) {
         this.o.log?.warn('could not start the fallback review', err);
         const title = this.o.agents.get(review.builderId)?.title ?? 'the agent';
-        this.o.notify?.('error', `The review of ${title} could not run: ${reason}. ${CLI_NAME[review.builderProvider]} could not start it either: ${(err as Error).message}`, review.builderId);
+        this.o.notify?.('error', `The review of ${title} could not run: ${reason}. ${CLI_NAME[this.fallbackCli(review.builderProvider, builder, [])]} could not start it either: ${(err as Error).message}`, review.builderId);
         this.emitEnded(review, 'error');
       }
     } finally {
@@ -685,6 +721,7 @@ export class ReviewerService {
       unmet: countBucket((review.verdict?.criteria ?? []).filter((c) => !c.met).length),
       reviewer: review.provider === review.builderProvider ? 'same' : 'cross',
       fallback: review.fallbackReason !== undefined,
+      provider: review.provider,
       evidence: countBucket(review.evidence),
     });
     const builder = this.o.agents.get(review.builderId);

@@ -314,7 +314,6 @@ export class Supervisor {
       if (spec.accountId) throw new LaunchError(`${name} agents run on the ${name} sign-in, not on a Claude Code account.`);
       if (spec.strategy.kind !== 'single') throw new LaunchError(`${name} agents use one model (no subagent or routed strategies).`);
       if (spec.workIn === 'project-folder') throw new LaunchError(`${name} agents work in a worktree, never in the project folder.`);
-      if (provider === 'codex' && spec.reviewOf !== undefined) throw new LaunchError('Codex agents cannot review yet. Pick Claude Code or Antigravity as the reviewer.');
     }
     if (spec.mode === 'bypassPermissions') {
       if (!bypassSetting(settings, spec)) throw new LaunchError('Bypass mode is off in Settings');
@@ -1056,8 +1055,9 @@ export class Supervisor {
   private async applyMode(rec: AgentRecord, mode: PermissionMode): Promise<void> {
     const settings = await this.deps.settings.get();
     if (rec.spec.reviewOf !== undefined && mode !== 'default') throw new LaunchError('A reviewer agent runs in the manual permission mode only.');
-    // An Antigravity reviewer runs in Plan, where agy refuses edits itself: Manual (agy's Default) would let it write.
-    if (rec.spec.reviewOf !== undefined && providerOf(rec.spec) === 'antigravity') throw new LaunchError('An Antigravity reviewer stays in Plan mode.');
+    // An Antigravity or Codex reviewer runs in Plan (agy refuses edits itself; Codex gets its read-only sandbox and oIDE
+    // declines its file changes): Manual would let it write.
+    if (rec.spec.reviewOf !== undefined && providerOf(rec.spec) !== 'claude') throw new LaunchError(`This ${AGENT_PROVIDER_LABELS[providerOf(rec.spec)]} reviewer stays in Plan mode.`);
     if (mode === 'bypassPermissions' && (!bypassSetting(settings, rec.spec) || rec.spec.workIn === 'project-folder')) {
       throw new LaunchError('Bypass mode is not allowed for this agent');
     }

@@ -7,7 +7,7 @@ import { toStreamJson, type StreamJsonUserMessage } from '../messages.js';
 import { JsonRpcClosedError, JsonRpcPeer, JsonRpcRequestError, type IncomingRequest } from '../acp/jsonrpc.js';
 import { codexMcpConfig, codexOideTool, type CodexLaunch } from './launch.js';
 import { codexRuleMatches } from './rules.js';
-import { CodexCommandApproval, CodexElicitation, CodexItem, CodexErrorNotification, CodexFileChangeApproval, CodexThreadResult, CodexTurnStartResult } from './schemas.js';
+import { CodexCommandApproval, CodexElicitation, CodexItem, CodexErrorNotification, CodexFileChangeApproval, CodexMcpServerList, CodexThreadResult, CodexTurnStartResult } from './schemas.js';
 import { codexCommandForms, codexCommandText, codexFileChangeTool, codexMcpToolName, codexModeSettings, codexPlanType, codexSandboxPolicy, CodexTranslator, turnFailure, type CodexModeSettings } from './translate.js';
 
 /**
@@ -74,6 +74,8 @@ class CodexAgentHandle implements AgentHandle {
   private readonly otherFileChanges = new Map<string, { name: string; input: unknown }>();
   private readonly booted: Promise<void>;
   private bootSettled!: () => void;
+  /** A reviewer: `mcp_servers.<name>.enabled = false` for every MCP server Codex would load besides the launch's. */
+  private serversOff: Record<string, unknown> = {};
 
   constructor(
     private readonly opts: DriverStartOptions,
@@ -289,7 +291,7 @@ class CodexAgentHandle implements AgentHandle {
       approvalPolicy: mode.approvalPolicy,
       sandbox: mode.sandbox,
       developerInstructions: this.launch.developerInstructions,
-      config: codexMcpConfig(this.launch.mcpServers),
+      config: { ...this.serversOff, ...(this.launch.config ?? {}), ...codexMcpConfig(this.launch.mcpServers) },
       ...(model ? { model } : {}),
     };
   }
@@ -325,7 +327,31 @@ class CodexAgentHandle implements AgentHandle {
     await Promise.race([this.booted, this.exited, new Promise((r) => setTimeout(r, THREAD_TIMEOUT_MS).unref())]);
   }
 
+  /**
+   * A reviewer (ADR 0034, layer 6): the MCP servers of the user's own Codex config are switched off for its thread, so
+   * oIDE's server is its only one (as `--strict-mcp-config` does for Claude Code). Codex names them in
+   * `mcpServerStatus/list` before any thread starts (checked on 0.172.0); a name that cannot be a config key, or no
+   * answer, stops the reviewer rather than letting it start with servers it should not have.
+   */
+  private async otherServersOff(): Promise<Record<string, unknown>> {
+    const ours = new Set(this.launch.mcpServers.map((s) => s.name));
+    const off: Record<string, unknown> = {};
+    let cursor: string | undefined;
+    for (let page = 0; page < 50; page++) {
+      const r = CodexMcpServerList.parse(await this.peer.request('mcpServerStatus/list', { detail: 'toolsAndAuthOnly', ...(cursor ? { cursor } : {}) }, THREAD_TIMEOUT_MS));
+      for (const { name } of r.data) {
+        if (ours.has(name)) continue;
+        if (!/^[A-Za-z0-9_-]{1,128}$/.test(name)) throw new Error('Codex lists an MCP server oIDE cannot switch off for a reviewer');
+        off[`mcp_servers.${name}.enabled`] = false;
+      }
+      cursor = r.nextCursor ?? undefined;
+      if (!cursor) return off;
+    }
+    throw new Error('Codex lists too many MCP servers to switch off for a reviewer');
+  }
+
   private async openThread(): Promise<CodexThreadResult> {
+    if (this.launch.reviewer) this.serversOff = await this.otherServersOff();
     const resumeId = this.launch.resumeThreadId;
     if (resumeId) {
       try {

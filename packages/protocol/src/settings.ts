@@ -213,10 +213,36 @@ export type AutoMergeProject = z.infer<typeof AutoMergeProject>;
 
 /**
  * Which agent CLI reviews a builder's work (Settings › Agents › Verify work before review › Reviewer).
- * `other`: the other vendor's CLI (cross-vendor review); `same`: the builder's own; or always one CLI.
+ * `other`: another vendor's CLI (cross-vendor review), the first in `reviewerOrder` that can run; `same`: the
+ * builder's own; or always one CLI.
  */
-export const ReviewerCli = z.enum(['other', 'same', 'claude', 'antigravity']);
+export const ReviewerCli = z.enum(['other', 'same', 'claude', 'antigravity', 'codex']);
 export type ReviewerCli = z.infer<typeof ReviewerCli>;
+
+/**
+ * The order `other` tries the other vendors' CLIs in (the builder's own CLI is skipped). The default keeps the
+ * two-vendor behaviour: Antigravity reviews a Claude Code builder, Claude Code an Antigravity or a Codex one.
+ */
+export const DEFAULT_REVIEWER_ORDER: readonly AgentProvider[] = ['claude', 'antigravity', 'codex'];
+
+/** A saved preference order made whole: each CLI once, in the saved order, the ones it leaves out after it. */
+export function reviewerOrder(saved?: readonly AgentProvider[]): AgentProvider[] {
+  const out: AgentProvider[] = [];
+  for (const p of [...(saved ?? []), ...DEFAULT_REVIEWER_ORDER]) if (!out.includes(p)) out.push(p);
+  return out;
+}
+
+/**
+ * The CLIs that may review a builder on `builder`, best first, as Settings › Reviewer asks: `other` is every
+ * other vendor's CLI in the preference order, `same` the builder's own, a named CLI only that one. When none of
+ * them can run, the builder's own CLI reviews and the verdict says why.
+ */
+export function reviewerCandidates(setting: ReviewerCli | undefined, builder: AgentProvider, saved?: readonly AgentProvider[]): AgentProvider[] {
+  const s = setting ?? 'other';
+  if (s === 'same') return [builder];
+  if (s !== 'other') return [s];
+  return reviewerOrder(saved).filter((p) => p !== builder);
+}
 
 export const Settings = z.object({
   claude: z.object({
@@ -319,10 +345,13 @@ export const Settings = z.object({
      * the plan; off by default). `maxRounds`: send-backs in a row before the gate hands the work over
      * (ADR 0036). Local settings only: nothing in a repository can switch the gate off. `reviewerCli`:
      * which agent CLI reviews (cross-vendor review): `other` (the default) has Antigravity review a Claude
-     * Code builder and Claude Code an Antigravity one; `same` the builder's own CLI; `claude` /
+     * Code builder and Claude Code an Antigravity or Codex one; `same` the builder's own CLI; `claude` /
      * `antigravity` always that CLI. When the chosen CLI is not found, signed out or out of quota, the
-     * builder's own CLI reviews and the verdict says why. `reviewerAgyModel`: the model an Antigravity
-     * reviewer uses (an `agy models` slug); unset or empty = Settings › Antigravity › Model.
+     * builder's own CLI reviews and the verdict says why. `codex` always Codex. `reviewerOrder`: the order
+     * `other` tries the other vendors' CLIs in, the first that is found, not signed out and not out of quota
+     * reviewing (unset = DEFAULT_REVIEWER_ORDER). `reviewerAgyModel`: the model an Antigravity reviewer uses
+     * (an `agy models` slug); unset or empty = Settings › Antigravity › Model. A Codex reviewer uses
+     * Settings › Codex › Model.
      * `rerunFailedChecks`: in a gate run, the checks that failed or timed out run once more on the same
      * worktree before anything goes back to the builder; one that passes then is `flaky` and counts as passed.
      */
@@ -333,6 +362,7 @@ export const Settings = z.object({
         maxRounds: z.number().int().min(1).max(5).default(3),
         reviewerModel: z.string().max(200).optional(),
         reviewerCli: ReviewerCli.default('other'),
+        reviewerOrder: z.array(AgentProvider).max(AgentProvider.options.length).optional(),
         reviewerAgyModel: z.string().max(200).optional(),
         rerunFailedChecks: z.boolean().default(true),
       })

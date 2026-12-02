@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { CODEX_DEFAULT_MODEL, type AgentSpec } from '@oide/protocol';
-import { allowListEnv, artifactContract, cliCommand, LaunchError, oideContract, shellSplit, type ExtensionToolRef, type LaunchContext, type LaunchPlan } from '../args.js';
+import { allowListEnv, artifactContract, cliCommand, LaunchError, oideContract, reviewerContract, shellSplit, type ExtensionToolRef, type LaunchContext, type LaunchPlan } from '../args.js';
 import { claudeOideTool, describeContext, textMessage, type OideToolName } from '../messages.js';
 import type { AcpMcpServer } from '../ports.js';
 import { askRuleCovers } from '../args.js';
@@ -40,10 +40,32 @@ export interface CodexLaunch {
   /** Deny rules of the project and of Settings › Permissions, checked before `autoAllow` (`codexRuleMatches`). */
   denyRules: string[];
   bypass: boolean;
+  /**
+   * A reviewer (ADR 0034): the driver switches off every MCP server Codex would load besides `mcpServers`
+   * (`mcp_servers.<name>.enabled = false`, from `mcpServerStatus/list`), so oIDE's is its only one.
+   */
+  reviewer?: boolean;
+  /** More `config` overrides of `thread/start` (a reviewer: web search off). */
+  config?: Record<string, unknown>;
 }
 
 /** oIDE's own tools as Codex names them: `mcp__oide__<tool>`, as the Claude Code CLI does. */
 export const codexOideTool: OideToolName = claudeOideTool;
+
+/**
+ * A reviewer on Codex (ADR 0034, amendment 2026-12-02): oIDE's two reviewer tools run without a prompt; every other
+ * request Codex makes (a file change, a command it does not know to be read-only, another MCP tool) is denied by the
+ * supervisor without asking anyone.
+ */
+export const CODEX_REVIEWER_ALLOW = [codexMcpToolName('oide', 'review_diff'), codexMcpToolName('oide', 'submit_verdict')] as const;
+/**
+ * Codex features a reviewer runs without (`--disable <feature>`, checked on 0.172.0 with `codex features list`): ChatGPT
+ * apps and plugins (more tools and servers), hooks (programs Codex runs on its own), subagents, the browser,
+ * computer use and image generation.
+ */
+export const CODEX_REVIEWER_DISABLED_FEATURES = ['apps', 'plugins', 'hooks', 'multi_agent', 'browser_use', 'computer_use', 'image_generation'] as const;
+/** `thread/start` config a reviewer gets on top of its MCP server: no web search. */
+export const CODEX_REVIEWER_CONFIG: Readonly<Record<string, unknown>> = { web_search: 'disabled' };
 
 /** oIDE's own tools that never need a prompt (the same set the Claude Code CLI gets in --allowedTools). */
 const OIDE_AUTO_ALLOW = ['submit_for_review', 'set_title', 'artifacts_list', 'artifacts_read', 'board_read', 'agents_list', 'agents_start'].map((t) => codexMcpToolName('oide', t));
@@ -175,29 +197,43 @@ export function buildCodexLaunch(spec: AgentSpec, ctx: LaunchContext & { acpServ
   // Codex applies file changes with its own tool; in Auto and Bypass it does not ask first (recorded on 0.172.0), so
   // oIDE could not keep it from changing the project's .oide/ or .claude/ files: it works in a worktree.
   if (spec.workIn === 'project-folder') throw new LaunchError('Codex agents work in a worktree, never in the project folder.');
-  if (spec.reviewOf !== undefined) throw new LaunchError('Codex agents cannot review yet. Pick Claude Code or Antigravity as the reviewer.');
-  const bypass = spec.mode === 'bypassPermissions';
+  // A reviewer (ADR 0034) runs read-only: Codex's read-only sandbox, and oIDE declines every file change (Plan). Its
+  // spec says `default`; the launch reports Plan, which the supervisor may keep in the spec for a relaunch.
+  const reviewer = spec.reviewOf !== undefined;
+  if (reviewer && spec.mode !== 'default' && spec.mode !== 'plan') throw new LaunchError('A reviewer agent runs in the manual permission mode only.');
+  const bypass = !reviewer && spec.mode === 'bypassPermissions';
   if (bypass && !cx.allowBypass) throw new LaunchError('Bypass mode is off in Settings › Codex › Allow Bypass permissions');
+  // A reviewer never loads the repo's own configuration, in any project (ADR 0034, layer 6): the branch it reviews may
+  // ship a .codex/ folder, whose MCP servers, hooks and command rules Codex would use in the reviewer's session.
+  if (reviewer) {
+    const found = codexWorkspaceExecFiles(ctx.cwd);
+    if (found.length) throw new LaunchError(`The branch under review contains ${found.join(' and ')}/, whose configuration, hooks and rules Codex would use on its own. A Codex agent cannot review it.`);
+  }
   if (ctx.trusted === false) {
     const found = codexWorkspaceExecFiles(ctx.cwd);
     if (found.length) throw new LaunchError(`This project is not trusted and contains ${found.join(' and ')}/, whose configuration, hooks and rules Codex would use on its own. Trust the project in Settings › Projects, or remove the folder.`);
   }
 
   const base = cliCommand(cli.path ?? 'codex');
-  const args = [...base.args, 'app-server', ...filterCodexFlags(cx.extraFlags ?? '', warnings)];
+  const extra = filterCodexFlags(cx.extraFlags ?? '', warnings);
+  const args = [...base.args, 'app-server', ...(reviewer ? reviewerFlags(extra, warnings) : extra)];
 
-  const picked = (ctx.techniques ?? []).filter((t) => spec.techniques.includes(t.id));
+  // A reviewer gets no techniques: its contract is the whole of its instructions.
+  const picked = reviewer ? [] : (ctx.techniques ?? []).filter((t) => spec.techniques.includes(t.id));
   const agentName = ctx.agentName ?? spec.title;
   const startAgents = ctx.startAgents ?? (settings.agents.agentsCanStartAgents !== false && !spec.startedBy && !spec.autopilot);
-  const contract = spec.artifactId
+  const contract = reviewer
+    ? reviewerContract({ agentName, agentId: ctx.agentId, cwd: ctx.cwd, ...(ctx.branch ? { branch: ctx.branch } : {}), builderId: spec.reviewOf!, cli: 'codex' })
+    : spec.artifactId
     ? artifactContract({ agentName, agentId: ctx.agentId, cwd: ctx.cwd, artifactId: spec.artifactId, routed: false, startAgents, ...(ctx.resolveArtifact?.(spec.artifactId)?.kind ? { kind: ctx.resolveArtifact(spec.artifactId)!.kind! } : {}) })
     : oideContract({ agentName, agentId: ctx.agentId, cwd: ctx.cwd, ...(ctx.branch ? { branch: ctx.branch } : {}), ...(ctx.baseRef ? { baseRef: ctx.baseRef } : {}), routed: false, startAgents, ...(spec.autoTitle ? { autoTitle: true } : {}) });
   const developerInstructions = [codexContract(contract), ...picked.filter((t) => t.placement === 'system-prompt').map((t) => t.text.trim())].filter(Boolean).join('\n\n');
 
-  const ext = ctx.extensionTools ?? [];
+  const ext = reviewer ? [] : (ctx.extensionTools ?? []);
   const toolName = (t: ExtensionToolRef) => codexMcpToolName(t.server, t.tool);
-  const askRules = [...ext.filter((t) => t.risk === 'ask').map(toolName), ...(ctx.projectRules?.ask ?? [])];
-  const autoAllow = [...OIDE_AUTO_ALLOW, ...ext.filter((t) => t.enabled && t.risk === 'read').map(toolName)].filter((t) => !askRules.some((r) => askRuleCovers(r, t, {})));
+  // A reviewer: only its own allow list, whatever the project's rules say (no project allow or ask rule applies to it).
+  const askRules = reviewer ? [] : [...ext.filter((t) => t.risk === 'ask').map(toolName), ...(ctx.projectRules?.ask ?? [])];
+  const autoAllow = reviewer ? [...CODEX_REVIEWER_ALLOW] : [...OIDE_AUTO_ALLOW, ...ext.filter((t) => t.enabled && t.risk === 'read').map(toolName)].filter((t) => !askRules.some((r) => askRuleCovers(r, t, {})));
   const autoDeny = ext.filter((t) => !t.enabled).map(toolName);
   const denyRules = [...(ctx.projectRules?.deny ?? []), ...settings.permissions.alwaysDenied];
   if ((denyRules.length || autoDeny.length) && (bypass || spec.mode === 'auto')) {
@@ -236,6 +272,7 @@ export function buildCodexLaunch(spec: AgentSpec, ctx: LaunchContext & { acpServ
   }
 
   const model = spec.strategy.lead.model;
+  const mode = reviewer ? 'plan' : spec.mode;
   return {
     command: base.command,
     args,
@@ -243,23 +280,47 @@ export function buildCodexLaunch(spec: AgentSpec, ctx: LaunchContext & { acpServ
     firstMessage,
     appendSystemPrompt: developerInstructions,
     model,
-    mode: spec.mode,
+    mode,
     askRules,
     warnings,
     codex: {
       ...(ctx.resume ? { resumeThreadId: ctx.sessionId } : {}),
       mcpServers: servers,
       ...(model && model !== CODEX_DEFAULT_MODEL ? { model } : {}),
-      mode: codexModeSettings(spec.mode),
-      acceptEdits: spec.mode === 'acceptEdits',
-      planMode: spec.mode === 'plan',
+      mode: codexModeSettings(mode),
+      acceptEdits: mode === 'acceptEdits',
+      planMode: mode === 'plan',
       developerInstructions,
       autoAllow,
       autoDeny,
       denyRules,
       bypass,
+      ...(reviewer ? { reviewer: true, config: { ...CODEX_REVIEWER_CONFIG } } : {}),
     },
   };
+}
+
+/**
+ * A reviewer's `codex app-server` flags: the user's Extra flags without any `--enable` of a feature a reviewer runs
+ * without, then `--disable` for each of those features.
+ */
+function reviewerFlags(extra: string[], warnings: string[]): string[] {
+  const off: ReadonlySet<string> = new Set(CODEX_REVIEWER_DISABLED_FEATURES);
+  const out: string[] = [];
+  for (let i = 0; i < extra.length; i++) {
+    const w = extra[i]!;
+    const spaced = w === '--enable';
+    const feature = spaced ? extra[i + 1] : w.startsWith('--enable=') ? w.slice('--enable='.length) : undefined;
+    if (spaced) i++;
+    if (feature !== undefined && off.has(feature)) {
+      warnings.push(`Ignored extra Codex flag --enable ${feature}: a reviewer runs without it`);
+      continue;
+    }
+    out.push(w);
+    if (spaced && feature !== undefined) out.push(feature);
+  }
+  for (const f of CODEX_REVIEWER_DISABLED_FEATURES) out.push('--disable', f);
+  return out;
 }
 
 /**
