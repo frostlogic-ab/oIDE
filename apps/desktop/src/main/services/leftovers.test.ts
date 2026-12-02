@@ -64,8 +64,10 @@ function truth(repo: string, wm: WorktreeManager) {
   return { branches, folders };
 }
 
-// Real git repos: slow under a loaded parallel test run.
-const SLOW = { timeout: 90_000 };
+// Genuinely slow (wiki testing.md, "Load and flakes"): each case lists or deletes across a dozen real
+// worktrees, and a list starts a git process per branch and folder (status, rev-list, log); a few
+// seconds on an idle machine and 3-4 times that while other agents and a second test run share it.
+const SLOW = { timeout: 60_000 };
 
 describe('LeftoversService', SLOW, () => {
   let s: ReturnType<typeof setup>;
@@ -112,7 +114,7 @@ describe('LeftoversService', SLOW, () => {
     mkdirSync(stray);
     writeFileSync(join(stray, 'left.txt'), 'x'.repeat(100));
     wt.stray = stray;
-  }, 120_000);
+  }, 60_000);
 
   it('lists exactly the oide/* branches and the worktrees folder', async () => {
     const out = await s.svc.list('p1');
