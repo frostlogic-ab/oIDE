@@ -1,7 +1,7 @@
 import { existsSync, realpathSync, statSync } from 'node:fs';
 import { rmdir } from 'node:fs/promises';
 import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { AGY_DEFAULT_MODEL, type AgentDriver, type detectAntigravity } from '@oide/agent-core';
+import { AGY_DEFAULT_MODEL, CODEX_DEFAULT_MODEL, type AgentDriver, type detectAntigravity, type detectCodex } from '@oide/agent-core';
 import { Git, WorktreeManager, commit as gitCommit, isInside, resolveTool, samePath, setRepoTrustResolver, status as gitStatus, worktreeFingerprint, type GhCli } from '@oide/git';
 import { OideMcpServer, type ArtifactsBackend as McpArtifactsBackend } from '@oide/mcp-server';
 import { BOARD_OIDE_AUTHOR, BOARD_OIDE_AUTHOR_NAME, boardOpsArea, countBucket, DEFAULT_ACCOUNT, parseBoard, PERMISSION_MODE_LABELS, providerOf, resolveModel, serializeBoard, type AgentArtifactFileInput, type ArtifactMeta, type BoardOp, type AgentProvider, type ModelStrategy, type PermissionMode } from '@oide/protocol';
@@ -17,7 +17,7 @@ import { AutopilotService } from './autopilot.js';
 import { BoardFollowService } from './board-follow.js';
 import { ArtifactAgentService } from './artifact-agent.js';
 import { agentFileBytes, ArtifactRetrievalService } from './artifact-retrieval.js';
-import { AgyCliService, CliService } from './cli.js';
+import { AgyCliService, CliService, CodexCliService } from './cli.js';
 import { AccountsService } from './accounts.js';
 import { ExtensionsService } from './extensions.js';
 import { LanguageServerService, lspLanguageBucket, type LanguageServerDef } from './lsp/language-servers.js';
@@ -49,6 +49,8 @@ export interface Services {
   cli: CliService;
   /** The Antigravity CLI, `agy` (ADR 0030). */
   agy: AgyCliService;
+  /** The Codex CLI, `codex` (ADR 0040). */
+  codex: CodexCliService;
   /** Claude Code accounts: one CLAUDE_CONFIG_DIR each, plan usage per account (ADR 0021). */
   accounts: AccountsService;
   projects: ProjectsService;
@@ -119,6 +121,10 @@ export interface CoreOptions {
   agyDriver?: AgentDriver;
   /** Antigravity CLI detection override (tests: no `agy models` call). */
   detectAgy?: typeof detectAntigravity;
+  /** Codex driver override (tests). */
+  codexDriver?: AgentDriver;
+  /** Codex CLI detection override (tests: no `codex debug models` call). */
+  detectCodex?: typeof detectCodex;
   watch?: WatchFn;
   gh?: GhCli;
   /** Test seam: the holder scan (default: the real one in the app, none in plain Node). */
@@ -363,6 +369,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
 
   const cli = new CliService({ settings, emit: ctx.emit, override: platform.cliPathOverride });
   const agy = new AgyCliService({ settings, emit: ctx.emit, override: platform.agyPathOverride, ...(opts.detectAgy ? { detect: opts.detectAgy } : {}) });
+  const codex = new CodexCliService({ settings, emit: ctx.emit, override: platform.codexPathOverride, ...(opts.detectCodex ? { detect: opts.detectCodex } : {}) });
   const picked = new Set<string>();
   const pickedCli = new Set<string>();
   // gh: GitService (below) owns the GitHub CLI; read lazily.
@@ -379,7 +386,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   });
   // The holder scan spawns PowerShell / lsof: only in the app (not in plain-Node tests), unless injected.
   const findHolders = opts.findHolders ?? (platform.background ? findFolderHolders : undefined);
-  const agents = new AgentsService({ ctx, store, settings, secrets, worktrees, mcp, projects, cli, agy, accounts, platform, cleanup, ...(findHolders ? { findHolders } : {}), picked, mcpReady: () => mcpPort !== undefined, ...(opts.driver ? { driver: opts.driver } : {}), ...(opts.agyDriver ? { agyDriver: opts.agyDriver } : {}) });
+  const agents = new AgentsService({ ctx, store, settings, secrets, worktrees, mcp, projects, cli, agy, codex, accounts, platform, cleanup, ...(findHolders ? { findHolders } : {}), picked, mcpReady: () => mcpPort !== undefined, ...(opts.driver ? { driver: opts.driver } : {}), ...(opts.agyDriver ? { agyDriver: opts.agyDriver } : {}), ...(opts.codexDriver ? { codexDriver: opts.codexDriver } : {}) });
   const cleanupScheduler = new CleanupScheduler({
     queue: cleanup,
     afterRemove: async (e) => {
@@ -515,6 +522,14 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       const agMode = wanted === 'bypassPermissions' && !ag.allowBypass ? 'auto' : wanted;
       return { mode: agMode, strategy: { kind: 'single', lead: { model: ag.defaultModel ?? AGY_DEFAULT_MODEL } } };
     }
+    if (provider === 'codex') {
+      // Settings › Codex (ADR 0040): its own default mode and model (`default` = Codex's own choice).
+      const cx = eff.settings.codex;
+      const wanted = (p.trusted ? eff.config.defaultMode : undefined) ?? cx.defaultMode;
+      // Without Allow Bypass, Edit automatically: Auto would let Codex skip oIDE's checks (ADR 0040).
+      const cxMode = wanted === 'bypassPermissions' && !cx.allowBypass ? 'acceptEdits' : wanted;
+      return { mode: cxMode, strategy: { kind: 'single', lead: { model: cx.defaultModel ?? CODEX_DEFAULT_MODEL } } };
+    }
     const mode = eff.settings.claude.defaultMode === 'bypassPermissions' && !eff.settings.claude.allowBypass ? 'auto' : eff.settings.claude.defaultMode;
     // Bare family aliases follow Settings › Models › Model versions, as Spawn's applyVersions does.
     const versions = eff.settings.models.versions;
@@ -557,6 +572,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     hasProject: (id) => !!projects.get(id),
     defaults: agentDefaults,
     agyModels: () => agy.current().models?.map((m) => m.id),
+    codexModels: () => codex.current().models?.map((m) => m.id),
     pinModel: async (projectId, model) => {
       const p = projects.require(projectId);
       return resolveModel(model, (await settings.forProject(p.path, { trusted: p.trusted })).settings.models.versions);
@@ -638,8 +654,9 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     spec: (id) => agents.supervisor.spec(id),
     runningCount: (account) => agents.supervisor.runningCount(account),
     accounts: () => accounts.snapshot(),
-    rateLimitedUntil: (account) => (account === 'antigravity' ? agy.current().rateLimitedUntil : accounts.rateLimitedUntil(account)),
+    rateLimitedUntil: (account) => (account === 'antigravity' ? agy.current().rateLimitedUntil : account === 'codex' ? codex.current().rateLimitedUntil : accounts.rateLimitedUntil(account)),
     agyFound: () => agy.current().found,
+    codexFound: () => codex.current().found && codex.current().signedIn !== 'no',
     defaults: agentDefaults,
     defaultTechniques: async (projectId) => {
       const p = projects.require(projectId);
@@ -970,8 +987,10 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   // Restored agents on a card: followed from where they are (agents from an older build are baselined).
   boardFollow.afterRestore();
   // agy's used-up quota outlives a restart on the agents that wait for it (ADR 0030); the next turn that goes through clears it.
-  const agyResets = agents.list().flatMap((a) => (providerOf(a) === 'antigravity' && a.status === 'rate-limited' && a.rateLimitResetAt && a.rateLimitResetAt > Date.now() ? [a.rateLimitResetAt] : []));
-  if (agyResets.length) agy.noteRateLimit(Math.max(...agyResets));
+  for (const [provider, svc] of [['antigravity', agy], ['codex', codex]] as const) {
+    const resets = agents.list().flatMap((a) => (providerOf(a) === provider && a.status === 'rate-limited' && a.rateLimitResetAt && a.rateLimitResetAt > Date.now() ? [a.rateLimitResetAt] : []));
+    if (resets.length) svc.noteRateLimit(Math.max(...resets));
+  }
   // After restore: retrievals whose agent is gone or ended fail; the rest keep going.
   await retrieval.recover().catch((err) => ctx.log.warn('artifact retrieval recovery failed', err));
   // Reviewers left from the last run have no review any more: archived, worktrees deleted.
@@ -983,6 +1002,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   autopilot.start();
   void cli.ensure().catch((err) => ctx.log.warn('CLI detection failed', err));
   void agy.ensure().catch((err) => ctx.log.warn('Antigravity CLI detection failed', err));
+  void codex.ensure().catch((err) => ctx.log.warn('Codex CLI detection failed', err));
 
   let disposed = false;
   const services: Services = {
@@ -995,6 +1015,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     mcp,
     cli,
     agy,
+    codex,
     accounts,
     projects,
     agents,

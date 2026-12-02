@@ -12,6 +12,7 @@ import { useRouter } from '../../stores/router';
 import { useSettings } from '../../stores/settings';
 import { AgentsSection } from './AgentsSection';
 import { AntigravitySection } from './AntigravitySection';
+import { CodexSection } from './CodexSection';
 import { ClaudeCodeSection } from './ClaudeCodeSection';
 import { DiagnosticsSection } from './DiagnosticsSection';
 import { KeysSection } from './KeysSection';
@@ -23,7 +24,7 @@ import { ExtensionSettingsSection } from '../../extensions/ExtensionSettingsSect
 import { ResizableAside } from '../../components/ResizableAside';
 import { PANELS } from '../../lib/panels';
 
-export type SectionId = 'cli' | 'models' | 'antigravity' | 'agents' | 'tech' | 'perms' | 'projects' | 'artifacts' | 'ext' | 'keys' | 'look' | 'privacy' | 'updates' | 'diag';
+export type SectionId = 'cli' | 'models' | 'antigravity' | 'codex' | 'agents' | 'tech' | 'perms' | 'projects' | 'artifacts' | 'ext' | 'keys' | 'look' | 'privacy' | 'updates' | 'diag';
 export interface LoadError {
   projectId?: string;
   file: string;
@@ -32,7 +33,7 @@ export interface LoadError {
 
 /**
  * Nav groups (ADR 0030): each agent CLI has its own section under "Agent CLIs" (Claude Code, Antigravity,
- * later Codex and Cursor); what applies to every agent sits under "Work"; the app itself under "App".
+ * Codex, later Cursor); what applies to every agent sits under "Work"; the app itself under "App".
  */
 export const SECTION_GROUPS = [
   { id: 'clis', label: 'Agent CLIs' },
@@ -49,6 +50,7 @@ export const SECTIONS: Array<{ id: SectionId; label: string; keywords: string; g
   { id: 'cli', label: 'Claude Code', group: 'clis', keywords: 'claude cli path version account accounts subscription sign in plan default mode bypass permissions extra flags' },
   { id: 'models', label: 'Claude Code › Models', group: 'clis', parent: 'cli', keywords: 'models default focus presets cheap balanced quality effort opus sonnet haiku fable versions latest pinned your models custom local bedrock vertex api key endpoint test connection' },
   { id: 'antigravity', label: 'Antigravity', group: 'clis', keywords: 'antigravity agy google gemini cli path version sign in subscription plan default model thinking level mode bypass permissions extra flags acp' },
+  { id: 'codex', label: 'Codex', group: 'clis', keywords: 'codex openai chatgpt gpt cli path version sign in login plan usage default model mode bypass permissions extra flags app-server' },
   { id: 'agents', label: 'Agents', group: 'work', keywords: 'max running queue worktree location clean up context amber compact notifications fetch remotes default agent cli checks verification submit verify reviewer independent review send back rounds cross-vendor other cli same cli antigravity claude code' },
   { id: 'tech', label: 'Techniques', group: 'work', keywords: 'techniques prompt adversarial review docs tests quality gates system prompt first message' },
   { id: 'perms', label: 'Permissions', group: 'work', keywords: 'permissions edit files shell commands network allowed denied rules' },
@@ -152,6 +154,8 @@ export default function SettingsScreen() {
             <ClaudeCodeSection settings={settings} tab={section} onTab={(t) => go(t)} builtIns={builtIns?.presets ?? null} />
           ) : section === 'antigravity' ? (
             <AntigravitySection settings={settings} />
+          ) : section === 'codex' ? (
+            <CodexSection settings={settings} />
           ) : section === 'agents' ? (
             <AgentsSection settings={settings} />
           ) : section === 'tech' ? (

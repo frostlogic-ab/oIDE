@@ -56,16 +56,23 @@ export function registerCliHandlers(router: IpcRouter, s: Services, ctx: MainCon
   // Any agent CLI (ADR 0030). `refresh` re-runs detection (Settings › Check again).
   // Without `refresh`: the current state, which includes the sign-in learned from agents since detection.
   router.register('providers.detect', async ({ provider, refresh }) => {
-    const svc = provider === 'antigravity' ? s.agy : s.cli;
-    // A refresh is the user checking again (after signing in, say): agy's "not signed in" is re-learned from agents.
-    if (refresh) return provider === 'antigravity' ? s.agy.recheck() : s.cli.detect();
+    const svc = provider === 'antigravity' ? s.agy : provider === 'codex' ? s.codex : s.cli;
+    // A refresh is the user checking again (after signing in, say): agy's "not signed in" is re-learned from agents,
+    // Codex's from `codex login status`.
+    if (refresh) return provider === 'antigravity' ? s.agy.recheck() : provider === 'codex' ? s.codex.recheck() : s.cli.detect();
     await svc.ensure();
     return svc.current();
   });
   // Sign-in only through the vendor's own flow: a terminal running the user's `agy` (Google sign-in on
-  // its first run) or `claude`. oIDE never signs in for a CLI and never reads its credentials.
+  // its first run), `codex login` (ChatGPT sign-in in the browser) or `claude`. oIDE never signs in for a CLI and
+  // never reads its credentials.
   router.register('providers.openSignIn', async ({ provider, cols, rows }) => {
-    const command = provider === 'antigravity' ? signInCommand(await s.agy.ensure(), ctx.platform, 'agy') : signInCommand(await s.cli.ensure(), ctx.platform);
+    const command =
+      provider === 'antigravity'
+        ? signInCommand(await s.agy.ensure(), ctx.platform, 'agy')
+        : provider === 'codex'
+          ? `${signInCommand(await s.codex.ensure(), ctx.platform, 'codex')} login`
+          : signInCommand(await s.cli.ensure(), ctx.platform);
     return s.platform.terminals.create({ cwd: ctx.userDataDir, command, cols, rows });
   });
 }

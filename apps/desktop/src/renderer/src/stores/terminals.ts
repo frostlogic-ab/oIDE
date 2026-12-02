@@ -36,7 +36,7 @@ export interface TermSession {
    * own sign-in (`cli.openSignIn`). Main starts the user's `claude`; oIDE keeps nothing it shows.
    */
   account?: AccountKey;
-  /** For `kind: 'signin'`: another agent CLI's own sign-in (`providers.openSignIn`: the user's `agy`). */
+  /** For `kind: 'signin'`: another agent CLI's own sign-in (`providers.openSignIn`: the user's `agy` or `codex login`). */
   provider?: Exclude<AgentProvider, 'claude'>;
   terminalId?: string;
   status: TermStatus;
@@ -129,7 +129,7 @@ export const useTerminals = create<TerminalsState>((set, get) => {
       add(group, () => ({ cwd: doc.root, kind: 'install', title, install: { root: doc.root, path: doc.path }, ...(opts?.context ? { context: opts.context } : {}) })),
     openSignIn: (account, title, provider) => {
       get().closeWhere((s) => s.group === SIGN_IN_GROUP);
-      return add(SIGN_IN_GROUP, () => ({ cwd: '', kind: 'signin', title: title ?? (provider === 'antigravity' ? 'Antigravity' : 'Claude Code'), ...(account && !provider ? { account } : {}), ...(provider ? { provider } : {}) }));
+      return add(SIGN_IN_GROUP, () => ({ cwd: '', kind: 'signin', title: title ?? (provider === 'antigravity' ? 'Antigravity' : provider === 'codex' ? 'Codex' : 'Claude Code'), ...(account && !provider ? { account } : {}), ...(provider ? { provider } : {}) }));
     },
     close: (key) => {
       const s = get().sessions[key];

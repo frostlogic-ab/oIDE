@@ -27,6 +27,7 @@ one file per entry (entries up to 2026-11-27 are in the frozen [log.md](log.md))
 - [pages/agent-supervisor.md](pages/agent-supervisor.md): AgentDriver, stream-json, supervisor, queue.
 - [pages/cli-integration.md](pages/cli-integration.md): verified CLI flags, event shapes and fallbacks.
 - [pages/claude-accounts.md](pages/claude-accounts.md): several Claude Code accounts (one `CLAUDE_CONFIG_DIR` each): Settings list, Spawn picker (only with 2+), per-account plan usage in the status bar, sign-in per account; the user picks, never automatic failover.
+- [pages/codex.md](pages/codex.md): Codex agents: the user's own `codex` over its own app-server protocol (ADR 0040): what was checked on codex 0.172.0, finding codex and its sign-in, launch and refusals, modes as approval policy and sandbox, notifications → events, permissions with Claude Code's tool names, feature parity, the real-recording fixtures, what is not verified.
 - [pages/antigravity.md](pages/antigravity.md): Antigravity agents: the user's own `agy` over the Agent Client Protocol (ADR 0030): finding agy and its models, sign-in through agy, launch and refusals, session/update → events, permissions through oIDE's prompts, feature parity, the real-recording fixtures, what is not verified.
 - [pages/subagents.md](pages/subagents.md): SubagentTracker and what each subagent view is built from.
 - [pages/mcp-server.md](pages/mcp-server.md): oIDE's MCP server (permission prompt, submit_for_review, artifacts).
@@ -56,7 +57,7 @@ one file per entry (entries up to 2026-11-27 are in the frozen [log.md](log.md))
 - [pages/screen-wall.md](pages/screen-wall.md): Mission Control wall (Main): tiles per status, inline permission / reply / review, subagent chips, compact confirm, J/K/N/Y/D keys; Archived agents, Interrupted, pull request lifecycle, reload rehydration.
 - [pages/screen-focus.md](pages/screen-focus.md): Focus: virtualized paged transcript, subagent views by parentToolUseId, pinned permission prompt, composer with / commands and artifacts, inspector (Plan, Subagents, Changes, Artifacts, Terminal).
 - [pages/new-project.md](pages/new-project.md): New project dialog: open a folder (git init a plain one), clone (URL, owner/repo, your GitHub repos via gh; progress, cancel), new repository; SEC-08 locations, clone URL rules, first commit.
-- [pages/screen-spawn.md](pages/screen-spawn.md): Spawn agent: fields → AgentSpec, Agent CLI picker (Claude Code / Antigravity), presets and model slots, Bypass rules, CLI feature gating.
+- [pages/screen-spawn.md](pages/screen-spawn.md): Spawn agent: fields → AgentSpec, Agent CLI picker (Claude Code / Antigravity / Codex), presets and model slots, Bypass rules, CLI feature gating.
 - [pages/screen-source-control.md](pages/screen-source-control.md): Source control: project cards (sync, Commit…, agent worktrees, PR state, recent commits), Ready to review, overlap heads-up, unpushed notice; shared git store.
 - [pages/autopilot.md](pages/autopilot.md): Autopilot dispatch (ADR 0039): the board starts agents for cards a person approved; eligibility, order, the start (approval spent first, goal of approved text only, never Bypass), the governor (slot, rate limit + margin, usage ceiling, pace, daily cap, review limit, Pause) and its hold reasons, the local switch, IPC, UI, telemetry.
 - [pages/human-paths.md](pages/human-paths.md): paths that always need a person (Autopilot gate): built-in, global and project patterns (add-only), the gitignore-style matcher, the `package.json` scripts trigger, `AgentSummary.needsPerson` and `needsPerson()`.
@@ -65,7 +66,7 @@ one file per entry (entries up to 2026-11-27 are in the frozen [log.md](log.md))
 - [pages/screen-artifacts.md](pages/screen-artifacts.md): Artifacts: grid by kind / scope / search, sandboxed previews, Open with editor, Give to an agent, history with view and restore, Import from claude.ai, New artifact.
 - [pages/screen-marketplace.md](pages/screen-marketplace.md): Extension marketplace: categories, list and detail, install consent, updates, Add custom (URL, import, command/JSON, folder/git).
 - [pages/screen-usage.md](pages/screen-usage.md): Usage (status bar › Tokens today): tokens and agent sessions per day/week over 7 days, 30 days or a year, by project and model, when sessions start, and facts about how you work; all measured locally.
-- [pages/screen-settings.md](pages/screen-settings.md): Settings, grouped Agent CLIs / Work / App: Claude Code (tabs CLI & accounts and Models: presets, versions, your models), Antigravity, Agents, Techniques, Permissions, Projects, shortcuts, accent, privacy; save-on-change rules and `.oide/` load errors.
+- [pages/screen-settings.md](pages/screen-settings.md): Settings, grouped Agent CLIs / Work / App: Claude Code (tabs CLI & accounts and Models: presets, versions, your models), Antigravity, Codex, Agents, Techniques, Permissions, Projects, shortcuts, accent, privacy; save-on-change rules and `.oide/` load errors.
 
 ## Reviews
 

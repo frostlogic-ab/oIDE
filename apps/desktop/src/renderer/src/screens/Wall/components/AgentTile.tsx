@@ -40,9 +40,10 @@ function TileView({ agent, projectName, focused, highlighted }: TileViewProps) {
   const now = useNow();
   const warnAt = useSetting((s) => s.agents.contextWarnAt, 0.65);
   const suggestAt = useSetting((s) => s.agents.contextSuggestCompactAt, 0.85);
-  // The mode badge hides the CLI's own default mode; an Antigravity agent compares with Antigravity's (ADR 0030).
+  // The mode badge hides the CLI's own default mode; an Antigravity or Codex agent compares with its CLI's (ADR 0030, 0040).
   const agy = agent.provider === 'antigravity';
-  const defaultMode = useSetting((s) => (agy ? s.antigravity.defaultMode : s.claude.defaultMode), 'auto');
+  const codex = agent.provider === 'codex';
+  const defaultMode = useSetting((s) => (agy ? s.antigravity.defaultMode : codex ? s.codex.defaultMode : s.claude.defaultMode), codex ? 'acceptEdits' : 'auto');
   const meta = agentStatusMeta(agent.status);
   // A failed verification gate is over to you (ADR 0036): the tile reads as Needs you, like the N key.
   const tone = isGateFailed(agent) ? 'needs' : meta.tone;
@@ -141,7 +142,7 @@ function TileView({ agent, projectName, focused, highlighted }: TileViewProps) {
       <h2 id={titleId} className="m-0 mx-3 mt-1 mb-2 min-w-0 text-[14px] font-semibold leading-[1.35] break-words">
         {agent.title}
       </h2>
-      {(badge || agy || agent.mergeConflict || agent.prFix || agent.reviewOf || agent.autopilot || verdict || gate || personFiles > 0) && (
+      {(badge || agy || codex || agent.mergeConflict || agent.prFix || agent.reviewOf || agent.autopilot || verdict || gate || personFiles > 0) && (
         <div className="flex flex-wrap items-center gap-1.5 mx-3 -mt-1 mb-2">
           {agent.reviewOf && (
             <Badge tone="review" icon="eye" title={`A read-only ${AGENT_PROVIDER_LABELS[providerOf(agent)]} reviewer for ${builderTitle}`}>
@@ -164,6 +165,11 @@ function TileView({ agent, projectName, focused, highlighted }: TileViewProps) {
           {agy && !agent.reviewOf && (
             <Badge tone="neutral" title="Runs on your Antigravity CLI (agy)">
               Antigravity
+            </Badge>
+          )}
+          {codex && (
+            <Badge tone="neutral" title="Runs on your Codex CLI (codex)">
+              Codex
             </Badge>
           )}
           {badge && (
