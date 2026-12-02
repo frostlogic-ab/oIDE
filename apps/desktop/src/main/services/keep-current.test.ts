@@ -252,6 +252,15 @@ describe('GitService keep branches current (ADR 0038)', { timeout: 60_000 }, () 
     t.update('a1', { verification: await verifiedOn(wt1) });
     t.update('a2', { verification: await verifiedOn(wt2) });
     const reviewerStart = vi.fn(async () => ({}));
+    // The gate's own git work (fingerprints, the merge check) runs in the background: waited for before
+    // the folders are removed, or a git still running in them locks them on Windows.
+    const gitWork = new Set<Promise<unknown>>();
+    const tracked = <T,>(p: Promise<T>): Promise<T> => {
+      gitWork.add(p);
+      const done = () => void gitWork.delete(p);
+      p.then(done, done);
+      return p;
+    };
     const checksRun = vi.fn(async (id: string) => {
       t.update(id, { checksRun: { state: 'done', trigger: 'submit', startedAt: 3, finishedAt: 4, checks: [{ id: 'test', name: 'pnpm test', status: 'passed', exitCode: 0 }] } });
     });
@@ -268,8 +277,14 @@ describe('GitService keep branches current (ADR 0038)', { timeout: 60_000 }, () 
       checks: { planned: async () => ({ run: true }), run: checksRun, idle: async () => {}, cancel: () => true, output: async () => ({ text: '' }) },
       reviewer: { whyNot: () => undefined, start: reviewerStart, cancel: async () => {}, onEnded: () => () => {} },
       sendFeedback: () => true,
-      fingerprint: async (id) => worktreeFingerprint(t.agents.get(id)!.worktreePath!),
-      mergedMainOnly: async (id, from, now) => onlyBaseMergedIn(t.agents.get(id)!.worktreePath!, { fromTree: from, currentTree: now, base: 'main' }),
+      fingerprint: async (id) => {
+        const wt = t.agents.get(id)?.worktreePath;
+        return wt ? tracked(worktreeFingerprint(wt)) : undefined;
+      },
+      mergedMainOnly: async (id, from, now) => {
+        const wt = t.agents.get(id)?.worktreePath;
+        return wt ? tracked(onlyBaseMergedIn(wt, { fromTree: from, currentTree: now, base: 'main' })) : false;
+      },
       reverifyDelayMs: 0,
       notifyReady: () => {},
       onVerified: (id) => void t.svc.pushKeptCurrent(id),
@@ -301,5 +316,6 @@ describe('GitService keep branches current (ADR 0038)', { timeout: 60_000 }, () 
     expect(reviewerStart).not.toHaveBeenCalled();
     verification.dispose();
     await t.svc.dispose();
+    while (gitWork.size) await Promise.allSettled([...gitWork]);
   });
 });
