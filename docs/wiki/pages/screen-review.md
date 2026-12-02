@@ -288,7 +288,7 @@ gate will check on its next submit:
   (off, running, pass, fail, no verdict, skipped), with the round ("Round 2 of 3").
 - While `fixing`: "oIDE sent the failed checks (or the review findings) back to the agent." The agent
   is working on it; nothing to do.
-- Under the verdict, once the gate ended: what produced it, in one line in JetBrains Mono, "oIDE 0.42.1 ·
+- Under the verdict, once the gate ended: what produced it, in one quiet line that wraps in the narrow panel, "oIDE 0.42.1 ·
   checks list a1b2c3 (accepted) · reviewer Codex 1.3" (`gateProducedByLine` on `verification.producedBy`;
   [verification](verification.md#what-produced-the-verdict-producedby)). Its tooltip has the whole hash,
   where the list was read from (the main checkout or the default branch's commit), whether it was accepted,

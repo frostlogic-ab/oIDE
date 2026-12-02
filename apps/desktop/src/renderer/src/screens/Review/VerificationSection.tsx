@@ -86,7 +86,7 @@ export function VerificationSection({ agent }: { agent: AgentSummary }) {
           )}
         </span>
         {v.producedBy && ENDED.has(v.state) && (
-          <span className="text-[11.5px] text-ink-3 font-mono truncate" title={producedByDetail(v.producedBy)} data-testid="verification-produced-by">
+          <span className="text-[11.5px] leading-[1.45] text-ink-3 break-words" title={producedByDetail(v.producedBy)} data-testid="verification-produced-by">
             {gateProducedByLine(v.producedBy)}
           </span>
         )}

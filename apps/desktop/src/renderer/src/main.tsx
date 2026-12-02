@@ -30,6 +30,16 @@ async function boot() {
       const projectId = q.get('project');
       useRouter.getState().replace('settings', { section, ...(anchor ? { anchor } : {}), ...(projectId ? { projectId } : {}) });
     }
+    // `?review=<agentId>` opens Review on that agent, `?usage=30d` the Usage screen (dev screenshots).
+    const reviewOf = q.get('review');
+    const usage = q.get('usage');
+    if (reviewOf || usage) {
+      const { useRouter } = await import('./stores/router');
+      if (reviewOf) useRouter.getState().replace('review', { agentId: reviewOf });
+      else if (usage === '7d' || usage === '30d' || usage === '1y') useRouter.getState().replace('usage', { range: usage });
+    }
+    // `&bottom` scrolls the Usage screen to its end (the Flow card) once it has loaded.
+    if (usage && q.has('bottom')) setTimeout(() => document.querySelector('[data-testid="usage-scroll"]')?.scrollTo({ top: 1e6 }), 800);
   }
   // Web mode: shortcuts follow the browser's OS (a Mac user on a Linux server keeps Cmd), not the server's.
   keymap.setPlatform(isWebMode() ? /Mac|iPhone|iPad/i.test(navigator.platform) : oide.platform === 'darwin');

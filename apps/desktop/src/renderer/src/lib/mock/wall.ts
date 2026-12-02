@@ -123,7 +123,7 @@ export const stateAgents: AgentSummary[] = [
     contextUsed: 88_000,
     diff: { files: 4, additions: 96, deletions: 12 },
     review: { agentId: 'a-gate-person', summary: 'Checks rerun only the failing test files.', checks: [], submittedAt: ago(2) },
-    verification: { state: 'failed', round: 0, maxRounds: 3, checks: 'failed', reviewer: 'off', reason: 'The checks were cancelled in Review before they finished.', startedAt: ago(2), finishedAt: ago(1) },
+    verification: { state: 'failed', round: 0, maxRounds: 3, checks: 'failed', reviewer: 'off', reason: 'The checks were cancelled in Review before they finished.', producedBy: { oide: '0.42.1', checksList: { hash: 'a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90', source: 'checkout', accepted: true } }, startedAt: ago(2), finishedAt: ago(1) },
     needsPerson: { count: 1, sample: [{ path: '.oide/checks.json', pattern: '.oide/**', source: 'built-in' }], submittedAt: ago(2) },
     createdAt: ago(25),
   },
