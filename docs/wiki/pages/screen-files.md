@@ -211,8 +211,9 @@ Like the VS Code explorer's git decorations, each shown checkout marks what it c
   longer holds what the tab last read or wrote (an agent, Replace, Source Control changed it, or it was
   renamed, moved or deleted under the tab), nothing is written and a toast says auto save stopped for
   it; Save overwrites. A failed or stopped auto save toasts once (until a write works again), keeps the
-  dot and brings the Save button back; the next edit tries again (never a retry loop). Discard changes
-  drops the pending write before reading the file again. Editing pins the tab's view (`setDiffView`),
+  dot and brings the Save button back; the next edit tries again (never a retry loop). A rename,
+  move, delete or Discard changes holds the auto saves of the files it touches until it is done
+  (`setPendingSavesHolder`), so none lands on an old path or undoes the discard. Editing pins the tab's view (`setDiffView`),
   so the save that makes a clean file "changed" does not swap the editor for its diff. Turning the
   setting on writes files already edited; turning it off drops pending writes.
 - Cut / Copy / Paste work from the keyboard and Monaco's context menu (Paste reads the system

@@ -103,6 +103,24 @@ export function setPendingSavesFlusher(fn: (ids: readonly string[]) => Promise<v
 }
 export const flushPendingSaves = (ids: readonly string[]): Promise<void> => flushSaves(ids);
 
+/**
+ * Holds the auto saves of open files at or under `paths` of `root` while a rename, move, delete or
+ * Discard changes runs (a write meanwhile would land on the old path, recreate a deleted file or
+ * undo the discard). Resolves, once their writes in flight are done, to the release.
+ */
+let holdSaves: (root: string, paths: readonly string[]) => Promise<() => void> = async () => () => {};
+export function setPendingSavesHolder(fn: (root: string, paths: readonly string[]) => Promise<() => void>): void {
+  holdSaves = fn;
+}
+async function withSavesHeld<T>(root: string, paths: readonly string[], run: () => Promise<T>): Promise<T> {
+  const release = await holdSaves(root, paths);
+  try {
+    return await run();
+  } finally {
+    release();
+  }
+}
+
 const RECENT_KEY = 'oide.files.recent';
 const RECENT_MAX = 50;
 
@@ -441,8 +459,10 @@ export const useFiles = create<FilesState>()((set, get) => ({
         const from = e.path;
         const to = joinRel(parentDir(from), name);
         if (to !== from) {
-          await oide.invoke('files.rename', { root: e.root, from, to });
-          moved(e.root, from, e.root, to, e.projectId);
+          await withSavesHeld(e.root, [from], async () => {
+            await oide.invoke('files.rename', { root: e.root, from, to });
+            moved(e.root, from, e.root, to, e.projectId);
+          });
           await refreshChain(e.root, parentDir(from), parentDir(to));
           get().revealPath(e.root, to);
         }
@@ -459,14 +479,15 @@ export const useFiles = create<FilesState>()((set, get) => ({
     const c = get().clipboard;
     if (!c) return {};
     try {
-      const { path } = await oide.invoke('files.copy', { fromRoot: c.root, from: c.path, toRoot: root, toDir: dir, move: c.cut });
-      if (c.cut) {
-        set({ clipboard: undefined });
-        if (c.root !== root || c.path !== path) {
-          moved(c.root, c.path, root, path, projectId);
-          await refreshChain(c.root, parentDir(c.path), parentDir(c.path));
+      const { path } = await withSavesHeld(c.cut ? c.root : '', c.cut ? [c.path] : [], async () => {
+        const r = await oide.invoke('files.copy', { fromRoot: c.root, from: c.path, toRoot: root, toDir: dir, move: c.cut });
+        if (c.cut) {
+          set({ clipboard: undefined });
+          if (c.root !== root || c.path !== r.path) moved(c.root, c.path, root, r.path, projectId);
         }
-      }
+        return r;
+      });
+      if (c.cut && (c.root !== root || c.path !== path)) await refreshChain(c.root, parentDir(c.path), parentDir(c.path));
       await refreshChain(root, dir, dir);
       get().revealPath(root, path);
       return { path };
@@ -476,11 +497,13 @@ export const useFiles = create<FilesState>()((set, get) => ({
   },
   deleteEntry: async (root, path) => {
     try {
-      await oide.invoke('files.delete', { root, path });
+      await withSavesHeld(root, [path], async () => {
+        await oide.invoke('files.delete', { root, path });
+        for (const t of get().tabs.filter((x) => x.root === root && isUnder(x.path, path))) get().closeTab(t.id);
+      });
     } catch (err) {
       return { error: ipcErrorMessage(err) };
     }
-    for (const t of get().tabs.filter((x) => x.root === root && isUnder(x.path, path))) get().closeTab(t.id);
     const c = get().clipboard;
     set({ ...dropUnder(root, path), clipboard: c && c.root === root && isUnder(c.path, path) ? undefined : c });
     await refreshChain(root, parentDir(path), parentDir(path));
@@ -488,19 +511,21 @@ export const useFiles = create<FilesState>()((set, get) => ({
   },
   discardChanges: async (root, changes) => {
     if (!changes.length) return {};
+    const all = new Set(changes.map((c) => c.path));
     try {
-      await oide.invoke('files.discardChanges', { root, paths: changes.map((c) => c.path) });
+      await withSavesHeld(root, [...all], async () => {
+        await oide.invoke('files.discardChanges', { root, paths: changes.map((c) => c.path) });
+        const gone = new Set(changes.filter((c) => c.status === 'added' || c.status === 'untracked').map((c) => c.path));
+        for (const t of get().tabs.filter((x) => x.root === root && gone.has(x.path))) get().closeTab(t.id);
+        const reload = get()
+          .tabs.filter((x) => x.root === root && all.has(x.path))
+          .map((t) => t.id);
+        if (reload.length) for (const fn of tabReloadListeners) fn(reload);
+      });
     } catch (err) {
       void useChanges.getState().load(root);
       return { error: ipcErrorMessage(err) };
     }
-    const all = new Set(changes.map((c) => c.path));
-    const gone = new Set(changes.filter((c) => c.status === 'added' || c.status === 'untracked').map((c) => c.path));
-    for (const t of get().tabs.filter((x) => x.root === root && gone.has(x.path))) get().closeTab(t.id);
-    const reload = get()
-      .tabs.filter((x) => x.root === root && all.has(x.path))
-      .map((t) => t.id);
-    if (reload.length) for (const fn of tabReloadListeners) fn(reload);
     // Folders that gained (restored) or lost (deleted) entries list again: the loaded ones, and
     // deleted folders that were open and are real again.
     const st = get();

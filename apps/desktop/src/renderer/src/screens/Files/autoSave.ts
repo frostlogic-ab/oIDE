@@ -40,6 +40,8 @@ export interface SaveState {
   autoSaveFailed?: boolean;
   /** Discard changes is reading the file again: nothing is auto-saved meanwhile. */
   reloading?: boolean;
+  /** A rename, move, delete or Discard changes of this file is running: nothing is auto-saved meanwhile. */
+  held?: boolean;
 }
 
 export const isDirty = (e: SaveState): boolean => e.model.getAlternativeVersionId() !== e.saved;
@@ -60,6 +62,8 @@ export interface Saver<E extends SaveState> {
   write(e: E, auto: boolean): Promise<boolean>;
   /** (Re)starts the entry's auto save timer after an edit, when the setting is on and there is something to write. */
   schedule(e: E): void;
+  /** Holds the auto saves of files at or under `paths` (see filesStore `setPendingSavesHolder`); resolves to the release. */
+  hold(root: string, paths: readonly string[]): Promise<() => void>;
   /** Tabs about to close: writes their pending auto saves now (and waits for writes in flight). */
   flush(ids: readonly string[]): Promise<void>;
   /** Called when a write starts or ends for a tab (the status bar's "Saving…"). */
@@ -80,17 +84,18 @@ export function createSaver<E extends SaveState>(entries: Map<string, E>): Saver
       const run = async (): Promise<boolean> => {
         const id = idOf(e);
         if (!id || e.model.isDisposed() || e.readOnly) return false;
-        if (auto && (e.reloading || !isDirty(e))) return !isDirty(e);
+        if (auto && (e.reloading || e.held || !isDirty(e))) return !isDirty(e);
         const at = id.indexOf('::');
         const root = id.slice(0, at);
         const path = id.slice(at + 2);
         saver.onWriteState(id);
         try {
           if (auto) {
-            const disk = await oide.invoke('files.read', { root, path });
-            if (idOf(e) !== id || e.model.isDisposed() || e.reloading) return false;
-            if (disk.binary || disk.content !== e.base) {
-              if (!e.autoSaveFailed) toast(`${path} changed on disk since you opened it, so auto save stopped for it. Save writes your version over it.`, 'warning');
+            const disk = await oide.invoke('files.read', { root, path }).catch(() => null);
+            if (idOf(e) !== id || e.model.isDisposed() || e.reloading || e.held) return false;
+            if (!disk || disk.binary || disk.content !== e.base) {
+              const why = disk ? 'changed on disk since you opened it' : 'is no longer on disk (renamed, moved or deleted)';
+              if (!e.autoSaveFailed) toast(`${path} ${why}, so auto save stopped for it. Save writes your version.`, 'warning');
               e.autoSaveFailed = true;
               return false;
             }
@@ -125,15 +130,30 @@ export function createSaver<E extends SaveState>(entries: Map<string, E>): Saver
     },
     schedule(e) {
       cancelAutoSave(e);
-      if (!autoSaveOn() || e.readOnly || e.reloading || e.model.isDisposed() || !isDirty(e)) return;
+      if (!autoSaveOn() || e.readOnly || e.reloading || e.held || e.model.isDisposed() || !isDirty(e)) return;
       e.timer = setTimeout(() => {
         e.timer = undefined;
         if (autoSaveOn()) void saver.write(e, true);
       }, AUTO_SAVE_DELAY_MS);
     },
+    async hold(root, paths) {
+      const under = (p: string) => paths.some((q) => p === q || p.startsWith(`${q}/`));
+      const list = [...entries].filter(([id]) => id.slice(0, id.indexOf('::')) === root && under(id.slice(id.indexOf('::') + 2))).map(([, e]) => e);
+      for (const e of list) {
+        cancelAutoSave(e);
+        e.held = true;
+      }
+      await Promise.all(list.map((e) => e.writing));
+      return () => {
+        for (const e of list) {
+          e.held = false;
+          saver.schedule(e);
+        }
+      };
+    },
     async flush(ids) {
       if (!autoSaveOn()) return;
-      const list = ids.map((id) => entries.get(id)).filter((e): e is E => e !== undefined && !e.readOnly && !e.reloading);
+      const list = ids.map((id) => entries.get(id)).filter((e): e is E => e !== undefined && !e.readOnly && !e.reloading && !e.held);
       await Promise.all(
         list.map((e) => {
           cancelAutoSave(e);

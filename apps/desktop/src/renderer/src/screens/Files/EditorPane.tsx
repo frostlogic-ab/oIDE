@@ -16,7 +16,7 @@ import type { LspDiagnostic } from '@oide/protocol';
 import { ipcErrorMessage, oide } from '../../lib/bridge';
 import { toast } from '../../stores/ui';
 import type { DiffLayout } from './diffView';
-import { autoSaveOn, onTabsMoved, onTabsReloaded, setPendingSavesFlusher, useFiles, type FileTab } from './filesStore';
+import { autoSaveOn, onTabsMoved, onTabsReloaded, setPendingSavesFlusher, setPendingSavesHolder, useFiles, type FileTab } from './filesStore';
 import { cancelAutoSave, createSaver, isDirty, type SaveState } from './autoSave';
 import { useSettings } from '../../stores/settings';
 import type { UpgradeRequest } from './dependencies';
@@ -66,6 +66,8 @@ const saver = createSaver(entries);
 
 // Tabs about to close: write their pending auto saves now instead of asking about unsaved changes.
 setPendingSavesFlusher((ids) => saver.flush(ids));
+// A rename, move, delete or Discard changes is about to run: no auto save until it is done.
+setPendingSavesHolder((root, paths) => saver.hold(root, paths));
 
 // Turning Auto save on writes the files already edited; turning it off drops the pending writes.
 let lastAutoSave = autoSaveOn();

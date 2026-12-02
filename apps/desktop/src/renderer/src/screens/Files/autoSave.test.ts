@@ -111,7 +111,7 @@ describe('auto save', () => {
     await vi.advanceTimersByTimeAsync(AUTO_SAVE_DELAY_MS);
     expect(writes()).toEqual([]);
     expect(e.autoSaveFailed).toBe(true);
-    expect(toasts()).toEqual(['src/a.ts changed on disk since you opened it, so auto save stopped for it. Save writes your version over it.']);
+    expect(toasts()).toEqual(['src/a.ts changed on disk since you opened it, so auto save stopped for it. Save writes your version.']);
 
     model.type('?');
     saver.schedule(e);
@@ -137,7 +137,7 @@ describe('auto save', () => {
     await vi.advanceTimersByTimeAsync(AUTO_SAVE_DELAY_MS);
     expect(writes()).toEqual([]);
     expect(e.autoSaveFailed).toBe(true);
-    expect(toasts()).toEqual([expect.stringMatching(/^Couldn't save src\/a\.ts: .*Not a file/)]);
+    expect(toasts()).toEqual(['src/a.ts is no longer on disk (renamed, moved or deleted), so auto save stopped for it. Save writes your version.']);
   });
 
   it('writes to the new path after a rename re-keys the tab', async () => {
@@ -212,6 +212,25 @@ describe('auto save', () => {
     await w;
     expect(isDirty(e)).toBe(false);
     expect(e.base).toBe('one');
+  });
+
+  it('holds auto saves under a path while a rename, move, delete or discard runs, then resumes them', async () => {
+    const { model, e, saver } = setup();
+    model.type('!');
+    saver.schedule(e);
+    const release = await saver.hold(ROOT, ['src']);
+    expect(e.timer).toBeUndefined();
+    model.type('?');
+    saver.schedule(e);
+    await vi.advanceTimersByTimeAsync(AUTO_SAVE_DELAY_MS * 3);
+    await saver.flush([ID]);
+    expect(writes()).toEqual([]);
+    // Another folder or checkout is not held.
+    expect(await saver.hold(ROOT, ['srcx'])).toBeTypeOf('function');
+    expect(await saver.hold('/code/other', ['src'])).toBeTypeOf('function');
+    release();
+    await vi.advanceTimersByTimeAsync(AUTO_SAVE_DELAY_MS);
+    expect(writes()).toEqual([{ root: ROOT, path: 'src/a.ts', content: 'one!?' }]);
   });
 
   it('skips an auto save while Discard changes reads the file again', async () => {
