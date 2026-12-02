@@ -90,7 +90,7 @@ function fromJunit(text: string): string[] | undefined {
 
 /** The failing files a report names, as written there; `undefined` when it is neither format. */
 export function parseFailingFiles(text: string): string[] | undefined {
-  const t = text.replace(/^﻿/, '').trimStart();
+  const t = text.replace(/^\uFEFF/, '').trimStart();
   if (t.startsWith('{')) return fromJson(t);
   if (t.startsWith('<')) return fromJunit(t);
   return undefined;
