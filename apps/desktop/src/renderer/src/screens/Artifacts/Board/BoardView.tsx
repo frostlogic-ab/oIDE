@@ -5,14 +5,14 @@
  * (`apply`), the same ones agents send with board_update.
  */
 import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type KeyboardEvent } from 'react';
-import { BOARD_COLORS, blockersOf, type AutopilotHoldReason, isBlocked, resolveRoles, type AgentSummary, type BoardCard, type BoardColumn, type BoardOp, type BoardOpResult, type KanbanBoard } from '@oide/protocol';
+import { BOARD_COLORS, acceptanceCriteria, blockersOf, type AutopilotHoldReason, isBlocked, resolveRoles, type AgentSummary, type BoardCard, type BoardColumn, type BoardOp, type BoardOpResult, type KanbanBoard } from '@oide/protocol';
 import { Button, Dialog, Icon, Menu, Select, StatusDot, Tooltip, cn, type MenuItem } from '@oide/ui';
 import { plural } from '../../../lib/format';
 import { isImeComposing } from '../../../lib/ime';
 import { cardChips, cardStyle, chipStyle, COLOR_LABEL, dropIndex, laneStyle, type CardApproval } from './boardModel';
 import { OnceTip } from '../../../components/OnceTip';
 import { TIP_TRIGGER, TipLines } from '../../../components/TipLines';
-import { APPROVAL_TIPS, BLOCKED_TIP, NEXT_CHIP_TIP, approvalTip, blockedTip, nextChipTip } from '../../../lib/badgeTips';
+import { APPROVAL_TIPS, BLOCKED_TIP, NEXT_CHIP_TIP, NO_CRITERIA_TIP, approvalTip, blockedTip, nextChipTip } from '../../../lib/badgeTips';
 
 const CARD_TYPE = 'application/x-oide-board-card';
 const COLUMN_TYPE = 'application/x-oide-board-column';
@@ -196,6 +196,7 @@ export function BoardView({ board, cards, searching, pendingIds, selectedCardId,
                       nextStarts={nextStarts}
                       nextHolding={nextHolding}
                       notApproved={!!approvals && col.id === queue && approvals[card.id]?.state !== 'approved' ? (approvals[card.id]?.state === 'changed' ? 'changed' : 'none') : null}
+                      noCriteria={col.id === queue && acceptanceCriteria(card.body).length === 0}
                       onOpen={() => onOpenCard(card.id)}
                       onKeyDown={(e) => onCardKey(e, card)}
                       onDragStart={(e) => {
@@ -340,6 +341,8 @@ interface CardTileProps {
   agents: Record<string, AgentSummary | undefined>;
   /** In the queue without a person's valid approval: never approved (`none`) or changed since. */
   notApproved: 'none' | 'changed' | null;
+  /** In the queue with no acceptance criteria in its description: the reviewer has nothing to judge against. */
+  noCriteria?: boolean;
   /** Autopilot starts this card first (ADR 0039). */
   next?: boolean;
   /** ...and nothing but a slot or the plan holds it (the "Starts next" tip is true then). */
@@ -353,7 +356,7 @@ interface CardTileProps {
   onDragEnd: () => void;
 }
 
-function CardTile({ board, card, column, selected, dragging, draggable, pending, agents, notApproved, next = false, nextStarts = false, nextHolding, menu, onOpen, onKeyDown, onDragStart, onDragEnd }: CardTileProps) {
+function CardTile({ board, card, column, selected, dragging, draggable, pending, agents, notApproved, noCriteria = false, next = false, nextStarts = false, nextHolding, menu, onOpen, onKeyDown, onDragStart, onDragEnd }: CardTileProps) {
   const chips = cardChips(board, card);
   const blocked = isBlocked(board, card);
   const done = new Set(resolveRoles(board).done);
@@ -421,7 +424,7 @@ function CardTile({ board, card, column, selected, dragging, draggable, pending,
             />
           </span>}
         </div>
-        {(blocked || notApproved || next) && (
+        {(blocked || notApproved || noCriteria || next) && (
           <ul aria-label="Status" className="list-none m-0 p-0 flex flex-wrap gap-1">
             {next && (
               <li ref={nextRef} className="flex max-w-full min-w-0">
@@ -453,6 +456,15 @@ function CardTile({ board, card, column, selected, dragging, draggable, pending,
                 <Tooltip content={<TipLines lines={approvalTip(notApproved)} />} placement="bottom-start" portal>
                   <span tabIndex={0} className={cn(TIP_TRIGGER, 'h-5 px-1.5 rounded-[4px] border border-warn-line bg-warn-bg text-warn text-[11px] leading-[18px] max-w-full truncate')}>
                     {notApproved === 'changed' ? 'Changed since approved' : 'Not approved'}
+                  </span>
+                </Tooltip>
+              </li>
+            )}
+            {noCriteria && (
+              <li className="flex max-w-full min-w-0">
+                <Tooltip content={<TipLines lines={[...NO_CRITERIA_TIP]} />} placement="bottom-start" portal>
+                  <span tabIndex={0} className={cn(TIP_TRIGGER, 'h-5 px-1.5 rounded-[4px] border border-line-3 text-ink-3 text-[11px] leading-[18px] max-w-full truncate')}>
+                    No criteria
                   </span>
                 </Tooltip>
               </li>
