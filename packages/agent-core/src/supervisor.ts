@@ -1261,6 +1261,28 @@ export class Supervisor {
     this.publishSummary(rec);
   }
 
+  /** Why oIDE stopped it: the person closed or deleted its card (main, `agents.stopForCard`). Cleared on resume or a message. */
+  setStoppedFor(agentId: string, info: AgentSummary['stoppedFor']): void {
+    const rec = this.agents.get(agentId);
+    if (!rec) return;
+    if (!info && !rec.reducer.summary.stoppedFor) return;
+    if (info) rec.reducer.summary.stoppedFor = info;
+    else delete rec.reducer.summary.stoppedFor;
+    this.publishSummary(rec);
+  }
+
+  /** Its card changed since it last received it (main's CardChangeService). Publishes only on a change. */
+  setCardChange(agentId: string, change: AgentSummary['cardChange']): void {
+    const rec = this.agents.get(agentId);
+    if (!rec) return;
+    const cur = rec.reducer.summary.cardChange;
+    if (!change && !cur) return;
+    if (change && cur && JSON.stringify(change) === JSON.stringify(cur)) return;
+    if (change) rec.reducer.summary.cardChange = change;
+    else delete rec.reducer.summary.cardChange;
+    this.publishSummary(rec);
+  }
+
   /** "Checks oIDE ran" (main's ChecksService sets it while it runs the project's checks, ADR 0033). */
   setChecksRun(agentId: string, run: AgentSummary['checksRun']): void {
     const rec = this.agents.get(agentId);

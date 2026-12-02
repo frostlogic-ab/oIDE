@@ -277,7 +277,7 @@ export function modeBadge(mode: PermissionMode, defaultMode: PermissionMode): Mo
 
 // ---------- tile body ----------
 
-export type TileBodyKind = 'permission' | 'interrupted' | 'interrupted-run' | 'question' | 'review' | 'artifact-review' | 'queued' | 'rate-limited' | 'error' | 'activity';
+export type TileBodyKind = 'permission' | 'interrupted' | 'interrupted-run' | 'stopped-for-card' | 'question' | 'review' | 'artifact-review' | 'queued' | 'rate-limited' | 'error' | 'activity';
 
 /** Statuses in which an agent waits for the user (nothing is running on its own). */
 const IDLE_FOR_USER = new Set<AgentSummary['status']>(['has-question', 'stopped', 'paused', 'done']);
@@ -288,6 +288,8 @@ export function tileBodyKind(a: AgentSummary): TileBodyKind {
   if (a.interruptedPermission && IDLE_FOR_USER.has(a.status)) return 'interrupted';
   // It was working when oIDE quit or crashed: "Interrupted" with Resume (`--resume`).
   if (a.interrupted && a.status === 'stopped') return 'interrupted-run';
+  // oIDE stopped it because the person closed or deleted its card.
+  if (a.stoppedFor && a.status === 'stopped') return 'stopped-for-card';
   if (a.status === 'has-question') return 'question';
   // An artifact agent's finished turn: its changes are versions of the artifact (no branch, diff or PR).
   // A reviewer (ADR 0034) has nothing to review, merge or open a pull request for: it reports to its builder.
@@ -336,6 +338,11 @@ export function interruptionText(reason: NonNullable<AgentSummary['interrupted']
     default:
       return 'Interrupted: oIDE quit while this agent was working.';
   }
+}
+
+/** Why oIDE stopped the agent, for the tile: "Card moved to Won't do" / "Card deleted". */
+export function stoppedForText(s: NonNullable<AgentSummary['stoppedFor']>): string {
+  return s.reason === 'card-deleted' ? 'Card deleted' : `Card moved to ${s.column ?? 'a done column'}`;
 }
 
 /** Text after the status label: "Running · 14m", "Paused by plan limit". */

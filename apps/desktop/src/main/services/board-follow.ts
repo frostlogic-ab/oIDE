@@ -59,6 +59,49 @@ export function followTargets(b: KanbanBoard): FollowTargets {
   return { ...(r.inProgress ? { inProgress: r.inProgress } : {}), ...(r.inReview ? { inReview: r.inReview } : {}), ...(done ? { done } : {}), doneSet: new Set([...r.done, ...(done ? [done] : [])]) };
 }
 
+/**
+ * A closed column: a done column that is not the one a merge moves cards to (Won't do, Cancelled). A card
+ * there was closed by a person, not shipped: its agent's work is never published (landing, auto-merge),
+ * and a person moving it there is asked whether to stop the agent.
+ */
+export function isClosedColumn(b: KanbanBoard, columnId: string): boolean {
+  const t = followTargets(b);
+  return t.doneSet.has(columnId) && columnId !== t.done;
+}
+
+/** A card a batch closed or deleted, with the agents linked to it. */
+export interface ClosedCard {
+  cardId: string;
+  cardTitle: string;
+  how: 'moved' | 'deleted';
+  /** The closed column's name (moved). */
+  column?: string;
+  agentIds: string[];
+}
+
+/**
+ * The cards a batch closed (moved from a column that is not closed into one that is) or deleted, that
+ * have agents linked. Moves inside closed columns, and cards that end the batch elsewhere, are left out.
+ */
+export function closedCards(before: KanbanBoard, after: KanbanBoard, moves: ReadonlyArray<{ cardId: string; from: string | null; to: string }>): ClosedCard[] {
+  const out: ClosedCard[] = [];
+  const seen = new Set<string>();
+  for (const m of moves) {
+    if (seen.has(m.cardId)) continue;
+    const card = after.cards.find((c) => c.id === m.cardId);
+    const was = before.cards.find((c) => c.id === m.cardId);
+    if (!card || !was || !card.agents.length || !isClosedColumn(after, card.column) || isClosedColumn(before, was.column)) continue;
+    seen.add(card.id);
+    out.push({ cardId: card.id, cardTitle: card.title, how: 'moved', column: after.columns.find((c) => c.id === card.column)?.name ?? '', agentIds: [...card.agents] });
+  }
+  const kept = new Set(after.cards.map((c) => c.id));
+  for (const was of before.cards) {
+    if (kept.has(was.id) || !was.agents.length || isClosedColumn(before, was.column)) continue;
+    out.push({ cardId: was.id, cardTitle: was.title, how: 'deleted', agentIds: [...was.agents] });
+  }
+  return out;
+}
+
 /** How far along a column is: 3 done, 2 in review, 1 in progress, 0 anything else. */
 function rank(t: FollowTargets, columnId: string): number {
   if (t.doneSet.has(columnId)) return 3;
@@ -489,9 +532,18 @@ export class BoardFollowService {
    * project-less boards.
    */
   private visible(projectId: string | undefined, m: ArtifactMeta): boolean {
-    if (m.projectId && m.projectId !== projectId) return false;
-    return !(m.location === 'repo' && m.projectId && !this.deps.trusted(m.projectId));
+    return boardVisibleTo(projectId, m, this.deps.trusted);
   }
+}
+
+/**
+ * The rules of `mcpArtifacts` (SEC-26) for main's own work on an agent's card: a board of another project
+ * is not the agent's, and a repo board of an untrusted project is never touched. An agent whose project
+ * is unknown reaches only project-less boards.
+ */
+export function boardVisibleTo(projectId: string | undefined, m: ArtifactMeta, trusted: (projectId: string) => boolean): boolean {
+  if (m.projectId && m.projectId !== projectId) return false;
+  return !(m.location === 'repo' && m.projectId && !trusted(m.projectId));
 }
 
 /** What a step's comment says: the agent's summary and the gate's outcome (review), the PR or merge commit (merged). */
