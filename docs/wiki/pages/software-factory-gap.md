@@ -163,7 +163,9 @@ What writing them settled (proposals until their ADRs are accepted):
   still cannot change the work.
 - **A verdict is evidence, not proof.** Nothing merges on a verdict alone; work that touches a path
   that always needs a person never ends Verified; oIDE never merges a pull request itself (it may
-  ask the forge to, opt-in per project).
+  ask the forge to, opt-in per project). The one local exception, also opt-in per project, is the merge
+  queue for repositories that land with Merge: it merges only work Verified again with main merged in
+  ([verification](verification.md#local-landing-a-merge-queue-for-verified-work)).
 - **Hard rule 6 is part of dispatch**, not an add-on: a free slot and nobody queued, no start while
   rate-limited, a plan-usage ceiling, a pace, a daily cap and a limit on work waiting for the person.
 

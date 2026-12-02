@@ -244,3 +244,49 @@ export async function predictMerge(mainCheckout: Repo, branch: string): Promise<
   const parsed = parseMergeTree(r.stdout);
   return { supported: true, conflicts: true, files: parsed.files, binary: parsed.binary, submodules: parsed.submodules, ...base };
 }
+
+/**
+ * Merge `ref` (a local branch or commit) into the branch checked out in `repo` (local landing, ADR 0038:
+ * main merged into an agent's worktree). Never a rebase; a fast-forward when the branch has nothing of its
+ * own. On conflicts the merge is aborted and the checkout is as before. `merged` is false when `ref` was
+ * already in the branch.
+ */
+export async function mergeRefInto(repo: Repo, ref: string, opts: { message: string; trailers?: string[] }): Promise<{ ok: boolean; conflicts: string[]; merged: boolean; error?: string }> {
+  const git = toGit(repo);
+  if (await git.test(['rev-parse', '--verify', '--quiet', 'MERGE_HEAD'])) return { ok: false, conflicts: [], merged: false, error: 'A merge is already in progress in this checkout.' };
+  if (!(await git.revParse(ref))) return { ok: false, conflicts: [], merged: false, error: `Unknown ref: ${ref}` };
+  const before = await git.revParse('HEAD');
+  const messages = [opts.message, ...(opts.trailers ?? []).map((t) => t.replace(/[\r\n]+/g, ' ').trim()).filter(Boolean)];
+  // --ff: a user's merge.ff=only must not turn a real divergence into a failure.
+  const r = await git.run(['merge', '--ff', '--no-edit', ...messages.flatMap((m) => ['-m', m]), '--end-of-options', ref], { okExitCodes: [0, 1, 2, 128] });
+  if (r.exitCode === 0) return { ok: true, conflicts: [], merged: (await git.revParse('HEAD')) !== before };
+  const conflicts = (await git.out(['diff', '--name-only', '--diff-filter=U', '-z']).catch(() => '')).split('\0').filter(Boolean);
+  if (await git.test(['rev-parse', '--verify', '--quiet', 'MERGE_HEAD'])) await git.run(['merge', '--abort'], { okExitCodes: [0, 1, 128] });
+  if (conflicts.length) return { ok: false, conflicts: conflicts.sort(), merged: false };
+  const detail = (r.stderr || r.stdout).trim().split(/\r?\n/).filter((l) => l && !/^hint:/.test(l)).slice(0, 4).join(' ');
+  return { ok: false, conflicts: [], merged: false, error: detail || `git merge exited with ${r.exitCode}` };
+}
+
+/**
+ * Undo a merge commit with a new commit (`git revert -m 1`, never a reset): the checkout's first parent
+ * line stays as it was before the merge. On a conflict the revert is aborted and nothing changes.
+ */
+export async function revertMerge(repo: Repo, sha: string, opts: { trailers?: string[] } = {}): Promise<{ ok: true; sha: string } | { ok: false; conflicts: string[]; error?: string }> {
+  const git = toGit(repo);
+  if (!/^[0-9a-f]{40,64}$/.test(sha)) return { ok: false, conflicts: [], error: 'Not a commit id.' };
+  const subject = (await git.out(['log', '-1', '--format=%s', '--end-of-options', sha]).catch(() => '')).trim();
+  const r = await git.run(['revert', '-m', '1', '--no-commit', '--end-of-options', sha], { okExitCodes: [0, 1, 128] });
+  if (r.exitCode === 0) {
+    const trailers = (opts.trailers ?? []).map((t) => t.replace(/[\r\n]+/g, ' ').trim()).filter(Boolean);
+    const message = [`Revert "${subject || sha.slice(0, 12)}"`, `This reverts commit ${sha}.`, ...(trailers.length ? [trailers.join('\n')] : [])];
+    const c = await git.run(['commit', ...message.flatMap((m) => ['-m', m])], { okExitCodes: [0, 1, 128] });
+    if (c.exitCode === 0) return { ok: true, sha: (await git.revParse('HEAD')) ?? '' };
+    await git.run(['revert', '--abort'], { okExitCodes: [0, 1, 128] });
+    const why = (c.stderr || c.stdout).trim().split(/\r?\n/).filter((l) => l && !/^hint:/.test(l)).slice(0, 4).join(' ');
+    return { ok: false, conflicts: [], error: why || `git commit exited with ${c.exitCode}` };
+  }
+  const conflicts = (await git.out(['diff', '--name-only', '--diff-filter=U', '-z']).catch(() => '')).split('\0').filter(Boolean);
+  if (await git.test(['rev-parse', '--verify', '--quiet', 'REVERT_HEAD'])) await git.run(['revert', '--abort'], { okExitCodes: [0, 1, 128] });
+  const detail = (r.stderr || r.stdout).trim().split(/\r?\n/).filter((l) => l && !/^hint:/.test(l)).slice(0, 4).join(' ');
+  return { ok: false, conflicts: conflicts.sort(), ...(conflicts.length ? {} : { error: detail || `git revert exited with ${r.exitCode}` }) };
+}

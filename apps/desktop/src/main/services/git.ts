@@ -23,6 +23,8 @@ import {
   withClosesLine,
   readPrConventions,
   mergeLocal as gitMergeLocal,
+  mergeRefInto,
+  revertMerge as gitRevertMerge,
   parseMergeTree,
   predictMerge as gitPredictMerge,
   pushState,
@@ -50,6 +52,7 @@ import {
   type AgentSummary,
   type CommitInfo,
   type FileDiff,
+  type LocalLandingHold,
   type MergeConflictsMessage,
   type MergePrediction,
   type OverlapWarning,
@@ -158,7 +161,7 @@ const LANDING_KEY = (agentId: string) => `landing:${agentId}`;
 const LANDING_HANDLED_MAX = 20;
 export type AutoOpenOutcome = 'opened' | 'pushed' | 'failed' | 'skipped';
 /** Landing: the worktree is no longer the verified one (or the agent went back to work) right before the commit. */
-class LandingChanged extends Error {
+export class LandingChanged extends Error {
   constructor() {
     super('The work changed since it was verified.');
     this.name = 'LandingChanged';
@@ -588,15 +591,39 @@ export class GitService {
     return `${head || 'none'}+${createHash('sha256').update(status).update('\0').update(diff).digest('hex').slice(0, 16)}`;
   }
 
-  /** Merge the agent's branch into the main checkout (`--no-ff`); cleanup follows Settings. */
-  async mergeLocal(agentId: string): Promise<{ ok: boolean; conflicts: string[]; autoStash?: { files: string[]; restored: boolean; note: string } }> {
+  /**
+   * Merge the agent's branch into the main checkout (`--no-ff`); cleanup follows Settings. Local landing
+   * (ADR 0038) passes `autoStash: false` and `beforeMerge`, asked right before the merge once leftovers are
+   * committed: false throws `LandingChanged` and nothing is merged. Then the check, the commit it approved
+   * and the merge happen in one serialised section, and the merge takes that exact commit (never the branch
+   * name, which could move after the check).
+   */
+  async mergeLocal(
+    agentId: string,
+    opts: { autoStash?: false; beforeMerge?: () => Promise<boolean> } = {},
+  ): Promise<{ ok: boolean; conflicts: string[]; sha?: string; autoStash?: { files: string[]; restored: boolean; note: string } }> {
     const a = this.agent(agentId);
     const p = this.project(a.projectId);
     if (!a.branch || !a.worktreePath || samePath(a.worktreePath, p.path)) throw new IpcError('This agent works in the project folder; there is no branch to merge.', 'conflict');
+    const branch = a.branch;
     // Review shows committed AND uncommitted changes, so Merge merges both: pending worktree
     // changes are committed first, on the agent's behalf (Oide-Agent trailer). Not under a working
     // agent: the commit would race its own git commands and catch half-written files.
     const worktree = a.worktreePath;
+    const beforeMerge = opts.beforeMerge;
+    if (beforeMerge) {
+      if (!existsSync(worktree)) throw new LandingChanged();
+      return this.serialPush(a.id, async () => {
+        await this.refuseWhileWorking(a, worktree, 'Merge');
+        await this.commitPending(a, worktree, 'uncommitted work', 'merging');
+        const wt = new Git({ cwd: worktree });
+        const pinned = await wt.revParse(branch);
+        if (!pinned || !(await beforeMerge())) throw new LandingChanged();
+        // Nothing moved while the check ran: the branch is the commit it approved, and nothing is left uncommitted.
+        if ((await wt.revParse(branch)) !== pinned || (await this.hasLocalChanges(worktree))) throw new LandingChanged();
+        return this.mergeIntoMainCheckout(a, p, pinned, { branch, worktree }, opts);
+      });
+    }
     if (existsSync(worktree)) {
       // After any Push to PR still committing or merging in the same worktree.
       await this.serialPush(a.id, async () => {
@@ -604,13 +631,25 @@ export class GitService {
         await this.commitPending(a, worktree, 'uncommitted work', 'merging');
       });
     }
-    const r = await gitMergeLocal(p.path, a.branch, { message: `Merge ${a.branch} (${a.title})` });
+    return this.mergeIntoMainCheckout(a, p, branch, { branch, worktree }, opts);
+  }
+
+  /** `git merge --no-ff <ref>` into the main checkout, then archive the agent when its branch is fully in. */
+  private async mergeIntoMainCheckout(
+    a: AgentSummary,
+    p: Project,
+    ref: string,
+    where: { branch: string; worktree: string },
+    opts: { autoStash?: false },
+  ): Promise<Awaited<ReturnType<GitService['mergeLocal']>>> {
+    const agentId = a.id;
+    const r = await gitMergeLocal(p.path, ref, { message: `Merge ${where.branch} (${a.title})`, ...(opts.autoStash === false ? { autoStash: false } : {}) });
     if (r.error && !r.conflicts.length) throw new IpcError(r.error, r.blockedBy ? 'conflict' : 'git_failed');
     // Remembered for "Ask <agent> to resolve" when the prediction could not see these conflicts.
     if (r.conflicts.length) this.mergeConflicts.set(agentId, r.conflicts);
     else this.mergeConflicts.delete(agentId);
     this.changed(p.id);
-    if (r.ok && (await this.fullyMerged(p.path, a.worktreePath, a.branch))) {
+    if (r.ok && (await this.fullyMerged(p.path, where.worktree, where.branch))) {
       // Merged agents move to the Archived view (row, summary and transcript stay); worktree cleanup follows Settings.
       const cleanup = this.o.settings.get().agents.cleanup;
       if (cleanup === 'after-7-days') this.o.store.ui.kv.set(MERGED_KEY(agentId), Date.now());
@@ -620,7 +659,7 @@ export class GitService {
     if (r.ok) void this.keepCurrent().catch((err: unknown) => this.o.ctx.log.warn('keeping branches current failed', (err as Error).message));
     // Uncommitted files in the main checkout that were in the way were stashed and put back (or kept in the stash).
     const autoStash = r.autoStash ? { files: r.autoStash.files, restored: r.autoStash.restored, note: autoStashNote(r.autoStash) } : undefined;
-    return { ok: r.ok, conflicts: r.conflicts, ...(autoStash ? { autoStash } : {}) };
+    return { ok: r.ok, conflicts: r.conflicts, ...(r.sha && r.ok ? { sha: r.sha } : {}), ...(autoStash ? { autoStash } : {}) };
   }
 
   // ---------------------------------------------------------------- merge conflicts
@@ -1597,6 +1636,102 @@ export class GitService {
       this.o.ctx.log.debug('landing failed; left to the Open PR button', { agent: a.id });
       return 'failed';
     }
+  }
+
+  // ---------------------------------------------------------------- local landing (ADR 0038, 2026-12-02)
+
+  /**
+   * Local landing: is the main checkout safe to merge Verified work into (and, with `push`, to push)? It
+   * must be on `base`, with no local changes (tracked or untracked) and no merge, revert or cherry-pick in
+   * progress. With push: an upstream, not behind it, and nothing unpushed (never a person's commits).
+   */
+  async localMainCheck(projectId: string, base: string, push: boolean): Promise<{ ok: true; head: string } | { ok: false; hold: LocalLandingHold }> {
+    const p = this.project(projectId);
+    const git = new Git({ cwd: p.path });
+    const env = { GIT_OPTIONAL_LOCKS: '0' };
+    for (const ref of ['MERGE_HEAD', 'REVERT_HEAD', 'CHERRY_PICK_HEAD']) {
+      if (await git.test(['rev-parse', '--verify', '--quiet', ref], { env })) return { ok: false, hold: 'main_dirty' };
+    }
+    const st = await syncState(p.path);
+    if (!st.branch || st.branch !== base) return { ok: false, hold: 'main_not_base' };
+    if (st.dirtyFiles.length) return { ok: false, hold: 'main_dirty' };
+    if (push) {
+      if (!st.upstream) return { ok: false, hold: 'no_upstream' };
+      if (st.behind > 0) return { ok: false, hold: 'main_behind' };
+      if (st.ahead > 0) return { ok: false, hold: 'main_ahead' };
+    }
+    const head = await git.revParse('HEAD');
+    return head ? { ok: true, head } : { ok: false, hold: 'main_not_base' };
+  }
+
+  /** Whether commit `sha` (main's HEAD) is already in the agent's branch. False when it cannot tell. */
+  async branchHas(agentId: string, sha: string): Promise<boolean> {
+    const a = this.o.agents.get(agentId);
+    if (!a?.worktreePath || !existsSync(a.worktreePath) || !/^[0-9a-f]{40,64}$/.test(sha)) return false;
+    return new Git({ cwd: a.worktreePath }).test(['merge-base', '--is-ancestor', '--end-of-options', sha, 'HEAD'], { env: { GIT_OPTIONAL_LOCKS: '0' } }).catch(() => false);
+  }
+
+  /**
+   * Local landing, "keep the branch current": merge main (`sha`, the main checkout's HEAD on `base`) into the
+   * agent's worktree. Never under a working agent; leftovers are committed first for the agent, as Merge
+   * does; never a rebase. A conflict aborts the merge and changes nothing. Serialised with Push to PR.
+   */
+  mergeMainIntoBranch(agentId: string, base: string, sha: string): Promise<{ ok: boolean; conflicts: string[]; merged: boolean; error?: string }> {
+    return this.serialPush(agentId, async () => {
+      const a = this.agent(agentId);
+      const p = this.project(a.projectId);
+      if (!a.branch || !a.worktreePath || samePath(a.worktreePath, p.path) || !existsSync(a.worktreePath)) throw new IpcError('This agent has no worktree of its own.', 'conflict');
+      const worktree = a.worktreePath;
+      await this.refuseWhileWorking(a, worktree, 'Merge main in');
+      await this.commitPending(a, worktree, 'uncommitted work', 'merging main in');
+      const r = await mergeRefInto(worktree, sha, { message: `Merge ${base} into ${a.branch.replace(/^refs\/heads\//, '')}`, trailers: [`Oide-Agent: ${a.title}`] });
+      if (r.merged) await this.settleDiff(a.id);
+      this.changed(a.projectId);
+      return r;
+    });
+  }
+
+  /** Local landing: push the main checkout's branch to its upstream (never forced), one at a time per project. */
+  pushMain(projectId: string): Promise<void> {
+    const p = this.project(projectId);
+    return this.serialPush(`main:${projectId}`, async () => {
+      try {
+        await gitPush(p.path);
+      } finally {
+        this.changed(projectId);
+      }
+    });
+  }
+
+  /**
+   * Revert this merge: a revert commit of `sha` (a merge the local queue made) in the main checkout, never a
+   * reset; pushed when `push`. Refused when the main checkout has local changes or `sha` is not in its branch.
+   */
+  revertLocalMerge(projectId: string, sha: string, push: boolean): Promise<{ sha: string; pushed: boolean }> {
+    const p = this.project(projectId);
+    return this.serialPush(`main:${projectId}`, async () => {
+      const git = new Git({ cwd: p.path });
+      const st = await syncState(p.path);
+      if (st.dirtyFiles.length) throw new IpcError(`${p.name} has uncommitted changes in the project folder. Commit or stash them, then revert again.`, 'conflict');
+      if (!(await git.test(['merge-base', '--is-ancestor', '--end-of-options', sha, 'HEAD']).catch(() => false))) {
+        throw new IpcError('That merge is no longer on the branch checked out in the project folder.', 'conflict');
+      }
+      const r = await gitRevertMerge(p.path, sha, { trailers: ['Oide-Agent: oIDE local landing'] });
+      this.changed(projectId);
+      if (!r.ok) {
+        const files = r.conflicts.slice(0, 5).join(', ');
+        throw new IpcError(r.conflicts.length ? `Reverting the merge conflicts with later commits (${files}). Nothing was changed.` : (r.error ?? 'git revert failed.'), r.conflicts.length ? 'conflict' : 'git_failed');
+      }
+      if (!push) return { sha: r.sha, pushed: false };
+      try {
+        await gitPush(p.path);
+        return { sha: r.sha, pushed: true };
+      } catch (err) {
+        throw new IpcError(`The merge was reverted in the project folder, but the push failed: ${(err as Error).message}`, 'git_failed');
+      } finally {
+        this.changed(projectId);
+      }
+    });
   }
 
   // ---------------------------------------------------------------- auto-merge through the forge (ADR 0038)

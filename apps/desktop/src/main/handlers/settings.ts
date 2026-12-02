@@ -218,6 +218,7 @@ export function registerSettingsHandlers(router: IpcRouter, s: Services, ctx: Ma
  */
 export async function confirmExecSettings(s: Services, ctx: MainContext, patch: Record<string, unknown>): Promise<() => void> {
   const confirmed = await confirmAutoMerge(s, ctx, patch.agents);
+  const confirmedLocal = await confirmLocalMerge(s, ctx, patch.agents);
   await confirmCustomModels(s, ctx, patch.models);
   await confirmMarketplaceIndex(s, ctx, patch.marketplace);
   const all = s.store.settings.get();
@@ -254,7 +255,63 @@ export async function confirmExecSettings(s: Services, ctx: MainContext, patch: 
   // Recorded only once the patch was saved: a refused or invalid save asks again next time.
   return () => {
     for (const id of confirmed) s.store.ui.kv.set(AUTOMERGE_CONFIRMED_KEY(id), Date.now());
+    for (const id of confirmedLocal) s.store.ui.kv.set(LOCALMERGE_CONFIRMED_KEY(id), Date.now());
   };
+}
+
+/** Set once a person confirmed turning local landing on for a project (main writes it, never the renderer). */
+export const LOCALMERGE_CONFIRMED_KEY = (projectId: string) => `localmerge-confirmed:${projectId}`;
+
+/**
+ * Settings › Projects › Merge Verified work into main on this machine (ADR 0038 amendment 2026-12-02).
+ * Turning anything on needs a trusted project. The first time the switch goes on for a project, and every
+ * time "and push" goes on, a native confirmation in main says exactly what will happen. Turning things
+ * off needs nothing.
+ */
+async function confirmLocalMerge(s: Services, ctx: MainContext, agents: unknown): Promise<string[]> {
+  const confirmed: string[] = [];
+  if (!isObj(agents) || !isObj(agents.landing) || agents.landing.localMerge === undefined || agents.landing.localMerge === null) return confirmed;
+  const patch = agents.landing.localMerge;
+  if (!isObj(patch)) throw new IpcError('Invalid settings: agents.landing.localMerge', 'invalid_input');
+  const current = s.store.settings.get().agents.landing.localMerge;
+  for (const [projectId, v] of Object.entries(patch)) {
+    if (!isObj(v)) continue;
+    const cur = current[projectId];
+    const turnsOn = v.on === true && !cur?.on;
+    const pushOn = v.push === true && !cur?.push;
+    if (!turnsOn && !pushOn) continue;
+    const p = s.projects.get(projectId);
+    if (!p?.trusted) throw new IpcError('Local landing can only be turned on for a trusted project.', 'forbidden');
+    const name = safeDialogText(p.name);
+    if (turnsOn && !s.store.ui.kv.get(LOCALMERGE_CONFIRMED_KEY(projectId))) {
+      const ok = await confirmNative(ctx, {
+        title: `Merge Verified work into main in ${name} on its own?`,
+        message: 'oIDE will merge an agent’s work into the branch checked out in the project folder, oldest first, one at a time, once all of these are true:',
+        detail: [
+          '• The work passed the verification gate, and oIDE merged main into it and ran the checks again on that merged tree.',
+          '• The work touches no path that always needs a person, and its card is not in Won’t do.',
+          '• The project folder is on the agents’ base branch and has no local changes.',
+          '',
+          'It never rebases or resets. Each merge’s notice offers Revert this merge (a revert commit). Pause it from the status bar at any time. On this computer only.',
+        ].join('\n'),
+        confirmLabel: 'Turn on',
+        danger: true,
+      });
+      if (!ok) throw new IpcError('Local landing was not turned on.', 'forbidden');
+      confirmed.push(projectId);
+    }
+    if (pushOn) {
+      const ok = await confirmNative(ctx, {
+        title: `Also push main in ${name} after each merge?`,
+        message: 'After each merge, oIDE pushes the project folder’s branch to its upstream with your own git sign-in.',
+        detail: 'Only when main is not behind its upstream and holds no commits that are not pushed yet, so oIDE never publishes your own unpushed commits. Never a force-push. A push that fails holds the queue until you push yourself.',
+        confirmLabel: 'Push after each merge',
+        danger: true,
+      });
+      if (!ok) throw new IpcError('“And push” was not turned on.', 'forbidden');
+    }
+  }
+  return confirmed;
 }
 
 /** Set once a person confirmed turning auto-merge on for a project (main writes it, never the renderer). */
