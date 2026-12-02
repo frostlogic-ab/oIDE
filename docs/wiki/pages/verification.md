@@ -66,8 +66,9 @@ through `needsPerson(summary)` ([ADR 0035](../../adr/0035-paths-that-always-need
   declared its checks still has main's checks run on it. A branch that changes `.oide/checks.json`
   itself is never read; it needs a person ([human-paths](human-paths.md), `.oide/**` is built in).
 - **Declared.** `checks.forProject` also says `declared`: a non-empty list, or a file that could not be
-  read. The [gate](#the-verification-gate) never skips declared checks: when none ran the result is
-  `checks-missing`, never Verified.
+  read (in the main checkout, or on the default branch: git failing while it reads the default branch of
+  a repository counts as unreadable, never as "no file"). The [gate](#the-verification-gate) never skips
+  declared checks: when none ran the result is `checks-missing`, never Verified.
 - **Accepted by a person, on this machine.** oIDE keeps a sha256 of the accepted list (canonical JSON
   of `id`, `name`, `command`, `timeoutSec`, and `rerunFiles.command` and `.report` when set, in order) per project in its database (`ui_state` key
   `checks:accepted:<projectId>`). Checks run only while the current list's hash equals it. A new or
@@ -641,18 +642,44 @@ checks on main minutes before, the branch was older than that, and a reviewer pa
 PR opened and merged. Now a project that declares checks (`checks.forProject` → `declared`) is never
 Verified without them:
 
-- **When.** The checks would not run (the list changed and nobody accepted it here: `missing:
-  'not-accepted'`; Settings › Agents turns checks off: `'off'`; the file on main cannot be read, or
-  `ChecksService.run` refused to start: `'not-run'`), or oIDE could not read the list at all (fails
-  closed). The gate ends at once: no reviewer turn is spent, since its verdict could not make the work
-  Verified anyway.
+- **When.** The checks would not run (`checksPlan` in `services/verification.ts`): the list changed
+  (on the default branch or in the main checkout) and nobody accepted it here: `missing: 'not-accepted'`,
+  reason "The checks list changed: accept it in Review › Project checks…"; the file cannot be read or
+  parsed, or git failed reading it, or oIDE could not read the list at all: `'unreadable'`, "Checks file
+  unreadable (…)"; Settings › Agents turns checks off: `'off'`; `ChecksService.run` refused to start:
+  `'not-run'` (a refusal asks the plan again, so a list that changed meanwhile says `not-accepted`). The
+  gate ends at once: no reviewer turn is spent, since its verdict could not make the work Verified anyway.
 - **State.** `checks-missing`, with `missing`, the reason (what happened and what fixes it), and the
   worktree fingerprint. Over to a person: it counts under Needs you (like `failed`), warns like a failed
   gate, and the card comment says "Checks did not run: <reason>". Autopilot counts it as waiting for a
   person.
 - **Refused downstream.** Landing ([below](#landing-open-the-pull-request-once-verified)), auto-merge, the
   local merge queue and PR fix pushes all need `verified`: they refuse `checks-missing`
-  (`prPush` hands over).
+  (`prPush` hands over). They also refuse a `verified` state whose checks did not pass
+  (`verifiedWithoutChecks`) while the project declares checks (`landing.verified` and
+  `landing.uncheckedDeclared` in core; a list oIDE cannot read counts as declared): records from before
+  this held, which once read "Verified · checks skipped". Auto-merge turns off a request it made for one.
+- **Old "Verified · checks skipped" records.** After a restart, and when a project's checks are accepted,
+  `VerificationService.recheckUnchecked` runs the checks on such work on its own (idle, settled, account not
+  rate-limited): passing checks keep the reviewer's pass on the same worktree ("Its checks had not run when
+  it was first Verified; they ran now, and the earlier review holds."), so no reviewer turn is spent; an
+  unaccepted list moves it to `checks-missing`. A project that declares no checks keeps it as it is.
+
+### A changed checks list
+
+Seen on 2026-12-02: a change to `.oide/checks.json` (it gained `rerunFiles`) was merged on main; its hash no
+longer matched the one accepted on this machine, and the oIDE build running then read "not accepted" as
+"no checks". Every gate after it read "Verified · checks skipped": five cards and four PRs, one merged. Now:
+
+- **Held, not skipped.** Gate runs end in `checks-missing` (`not-accepted`) with "The checks list
+  changed: accept it in Review".
+- **One notice for the project.** The first agent held since the last accept raises the warning ("The
+  project's checks list changed…", `GateEnd.held.raised`); the others raise none. Under Needs you the
+  held agents of a project count once (`heldForChecksList`, `firstOfLine` in `stores/agents.ts`), and the
+  Wall shows one banner per project above the tiles (`ChecksListHeldBanners`) naming the held agents with
+  the list and its **Accept** button.
+- **Accepting re-runs every held gate** (`checksAccepted`: `not-accepted` and `unreadable`, plus
+  `recheckUnchecked`), on the same worktree, with no new submit. The next change raises its notice again.
 - **Runs again on its own.** Like Verified work ([below](#re-verify-on-its-own-when-verified-work-changes)):
   when the worktree changes (main merged in by a person, or by **Keep waiting branches current**, which
   merges main into the waiting branch) the gate starts again from step 1 after 30 quiet seconds, once per
@@ -783,7 +810,7 @@ only:
 | `reviewer` | `off`, `pending`, `running`, `pass`, `fail`, `no_verdict`, `skipped` |
 | `fixing` | while `fixing`: `checks` or `review` |
 | `reason` | why a step was skipped or the gate failed; written by oIDE, no repository text |
-| `missing` | `checks-missing` only: `not-accepted`, `off` or `not-run` |
+| `missing` | `checks-missing` only: `not-accepted`, `unreadable`, `off` or `not-run` |
 | `fingerprint` | `verified` and `checks-missing` |
 | `mainRetry` | on `failed`, only when the failure was not the branch's: `cause` (`no-change`, `environment`, `line`, `base-failing`), the failed check ids, `mainSha` (the head it was last tried on) and `again` (a plan limit or a restart stopped the retry: try the same head again); on a retry's `checking` / `reviewing`, the failure it checks again ([comes back when main moves](#gate-failed-work-comes-back-when-main-moves)) |
 | `startedAt`, `finishedAt` | times |
@@ -857,7 +884,9 @@ PR #N. Over to you.").
 With the gate on, "ready for review" fires when the gate ends, not on the first submit:
 "<title> is ready for review · Verified", or a warning with the reason when it failed
 (`notifyReady`), or "<title>: its checks did not run, so it is not Verified. Over to you." for
-`checks-missing`. When the gate does not apply or has no evidence, it fires on the submit as before.
+`checks-missing`. A changed checks list that waits for acceptance says so once for the project, not once
+per agent ([above](#a-changed-checks-list)). When the gate does not apply or has no evidence, it fires on
+the submit as before.
 
 ### Board cards
 
@@ -880,9 +909,10 @@ user cancels (a message, Stop, Pause) leaves the card in progress until the next
 ### UI
 
 - Wall ([screen-wall](screen-wall.md#verification-gate)): badges Checking, In review, Fixing checks /
-  Fixing review findings, Verified, Gate failed, and "Checks did not run: merge main" (or ": accept
-  them", ": turned off", by `missing`); while checking or reviewing the tile counts under Running, a
-  failed gate and checks that did not run under Needs you.
+  Fixing review findings, Verified, Gate failed, and "Checks did not run: merge main" (or "Checks list
+  changed: accept it", "Checks file unreadable", "Checks did not run: turned off", by `missing`); while
+  checking or reviewing the tile counts under Running, a failed gate and checks that did not run under
+  Needs you (a project's changed list once, with its banner).
 - Review ([screen-review](screen-review.md#verification)): the Verification block with the steps, the
   round, "Verified · <time>" or the reason, and "Changed since verified".
 - Settings ([screen-settings](screen-settings.md)): "Verify work before review".

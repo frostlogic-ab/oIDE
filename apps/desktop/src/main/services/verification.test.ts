@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { CHECK_FAILURE_OUTPUT_MAX, type AgentSpec, type AgentStatus, type AgentSummary, type AgentVerification, type ChecksRun, type ChecksRunCheck, type ReviewVerdict, type Settings, type UserMessage } from '@oide/protocol';
-import { LIMIT_RETRY_NOTE, MAIN_RETRY_NOTE, REVIEW_KEPT_NOTE, REVERIFY_DELAY_MS, VerificationService, type ReviewEnded } from './verification.js';
+import { checksMissingReason, checksPlan, LIMIT_RETRY_NOTE, MAIN_RETRY_NOTE, REVERIFY_DELAY_MS, REVIEW_KEPT_NOTE, UNCHECKED_KEPT_NOTE, VerificationService, verifiedWithoutChecks, type ChecksPlan, type GateEnd, type ReviewEnded } from './verification.js';
 import type { ReviewOutcome } from './reviewer.js';
 
 /** Let queued microtasks and the gate's async steps run. */
@@ -40,7 +40,7 @@ interface Opts {
   trusted?: boolean;
   projectPath?: string;
   checks?: ChecksRunCheck[];
-  planned?: { run: true } | { run: false; reason: string; missing?: 'not-accepted' | 'off' | 'not-run' };
+  planned?: ChecksPlan;
   whyNot?: string;
   accountLimited?: boolean;
   /** Paths that always need a person (ADR 0035): the answer, or 'throw'. */
@@ -429,7 +429,7 @@ describe('VerificationService: checks (ADR 0036)', () => {
     expect(h.onVerified).not.toHaveBeenCalled();
     expect(h.svc.prPush('a1')).toBe('hand-over');
     expect(h.notifyReady).toHaveBeenCalledWith('a1', { outcome: 'checks-missing', message: 'Fix login: its checks did not run, so it is not Verified. Over to you.' });
-    expect(h.track).toHaveBeenCalledWith({ outcome: 'checks_missing', rounds: '0', checks: 'none', reviewer: 'off', trigger: 'submit', review_kept: false });
+    expect(h.track).toHaveBeenCalledWith({ outcome: 'checks_missing', rounds: '0', checks: 'none', reviewer: 'off', trigger: 'submit', review_kept: false, missing: 'not_run' });
     expect(h.onEnded).toHaveBeenCalledWith('a1', { outcome: 'failed', rounds: 0, trigger: 'submit' });
   });
 
@@ -922,8 +922,11 @@ describe('VerificationService: declared checks that did not run (checks-missing)
     expect(h.reviewer.start).not.toHaveBeenCalled();
     expect(h.history).toEqual(['checks-missing']);
     expect(h.ver()).toMatchObject({ state: 'checks-missing', missing: 'not-accepted', checks: 'skipped' });
-    expect(h.ver()!.reason).toContain('Accept them in Settings › Projects › Checks');
+    expect(h.ver()!.reason).toMatch(/^The checks list changed\b.*: accept it in Review › Project checks\./);
     expect(h.onVerified).not.toHaveBeenCalled();
+    // One notice for the project's list: the first agent held raises it.
+    expect(h.notifyReady).toHaveBeenCalledWith('a1', expect.objectContaining({ outcome: 'checks-missing', held: { raised: true } }));
+    expect(h.track).toHaveBeenCalledWith(expect.objectContaining({ outcome: 'checks_missing', missing: 'not_accepted' }));
   });
 
   it('checks off in Settings for a project that declares checks: checks-missing (off), never "Verified · checks skipped"', async () => {
@@ -935,12 +938,51 @@ describe('VerificationService: declared checks that did not run (checks-missing)
     expect(h.onVerified).not.toHaveBeenCalled();
   });
 
-  it('a list oIDE cannot read fails closed: checks-missing', async () => {
+  it('a list oIDE cannot read fails closed: checks-missing (unreadable)', async () => {
     const h = harness({ verification: { reviewer: true } });
     h.checks.planned.mockRejectedValueOnce(new Error('git failed'));
     await h.submit();
-    expect(h.ver()).toMatchObject({ state: 'checks-missing', missing: 'not-run' });
+    expect(h.ver()).toMatchObject({ state: 'checks-missing', missing: 'unreadable' });
+    expect(h.ver()!.reason).toMatch(/^Checks file unreadable/);
     expect(h.reviewer.start).not.toHaveBeenCalled();
+  });
+
+  it('a run refused at start because the list changed meanwhile says so (not-accepted), not "merge main"', async () => {
+    const h = harness();
+    h.checks.run.mockImplementationOnce(async () => {
+      h.setPlanned({ run: false, reason: '', missing: 'not-accepted' });
+      throw new Error("This project's checks changed. Accept them before they run.");
+    });
+    await h.submit();
+    expect(h.ver()).toMatchObject({ state: 'checks-missing', missing: 'not-accepted' });
+  });
+
+  it('a second agent held for the same changed list raises no notice of its own; accepting clears it', async () => {
+    const h = harness({ planned: { run: false, reason: '', missing: 'not-accepted' } });
+    await h.submit();
+    h.work();
+    await h.submit();
+    const held = h.notifyReady.mock.calls.map((c) => (c[1] as GateEnd).held);
+    expect(held).toEqual([{ raised: true }, { raised: false }]);
+    h.setPlanned({ run: true });
+    h.svc.checksAccepted('p1');
+    await flush();
+    expect(h.ver()).toMatchObject({ state: 'verified', checks: 'passed' });
+    // The list changes again: its own notice.
+    h.setPlanned({ run: false, reason: '', missing: 'not-accepted' });
+    h.work();
+    await h.submit();
+    expect((h.notifyReady.mock.calls.at(-1)![1] as GateEnd).held).toEqual({ raised: true });
+  });
+
+  it('an unreadable list fixed in Settings (saved, so accepted) runs the held gate again', async () => {
+    const h = harness({ planned: { run: false, reason: 'checks.json: invalid JSON', missing: 'unreadable' } });
+    await h.submit();
+    expect(h.ver()).toMatchObject({ state: 'checks-missing', missing: 'unreadable' });
+    h.setPlanned({ run: true });
+    h.svc.checksAccepted('p1');
+    await flush();
+    expect(h.ver()).toMatchObject({ state: 'verified', checks: 'passed' });
   });
 
   it('main merged in (by hand or by Keep waiting branches current): the checks run again on their own and pass: Verified', async () => {
@@ -999,6 +1041,68 @@ describe('VerificationService: declared checks that did not run (checks-missing)
     h.work();
     h.svc.noteSubmitted('a1');
     expect(h.ver()).toBeUndefined();
+  });
+});
+
+describe('VerificationService: Verified with checks skipped in a project that declares checks', () => {
+  const skipped = (reviewer: AgentVerification['reviewer'] = 'pass'): AgentVerification => ({ state: 'verified', round: 0, maxRounds: 3, checks: 'skipped', reviewer, fingerprint: 'fp-1', startedAt: 1, finishedAt: 2 });
+
+  it('verifiedWithoutChecks: only a Verified state whose checks did not pass', () => {
+    expect(verifiedWithoutChecks(skipped())).toBe(true);
+    expect(verifiedWithoutChecks({ ...skipped(), checks: 'passed' })).toBe(false);
+    expect(verifiedWithoutChecks({ ...skipped(), state: 'checks-missing' })).toBe(false);
+    expect(verifiedWithoutChecks(undefined)).toBe(false);
+  });
+
+  it('after a restart, its checks run on their own; the review on the same worktree holds (no reviewer turn)', async () => {
+    const h = harness({ verification: { reviewer: true }, agent: { verification: skipped() } });
+    h.svc.recover();
+    await flush();
+    expect(h.checks.run).toHaveBeenCalledTimes(1);
+    expect(h.reviewer.start).not.toHaveBeenCalled();
+    expect(h.ver()).toMatchObject({ state: 'verified', checks: 'passed', reviewer: 'pass', reason: UNCHECKED_KEPT_NOTE });
+  });
+
+  it('the list is not accepted: it moves to checks-missing (held), never stays Verified', async () => {
+    const h = harness({ verification: { reviewer: true }, agent: { verification: skipped() }, planned: { run: false, reason: '', missing: 'not-accepted' } });
+    await h.svc.recheckUnchecked();
+    await flush();
+    expect(h.ver()).toMatchObject({ state: 'checks-missing', missing: 'not-accepted' });
+    expect(h.onVerified).not.toHaveBeenCalled();
+  });
+
+  it('a project that declares no checks keeps it as it is', async () => {
+    const h = harness({ verification: { reviewer: true }, agent: { verification: skipped() }, planned: { run: false, reason: 'This project declares no checks (.oide/checks.json).' } });
+    await h.svc.recheckUnchecked();
+    await flush();
+    expect(h.checks.run).not.toHaveBeenCalled();
+    expect(h.ver()).toMatchObject({ state: 'verified', checks: 'skipped' });
+    expect(h.history).toEqual([]);
+  });
+
+  it('accepting the list checks it too; a changed worktree runs the reviewer again', async () => {
+    const h = harness({ verification: { reviewer: true }, agent: { verification: skipped() } });
+    h.setFingerprint('fp-2');
+    h.svc.checksAccepted('p1');
+    await flush();
+    expect(h.checks.run).toHaveBeenCalledTimes(1);
+    expect(h.reviewer.start).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('checksPlan and the checks-missing reasons', () => {
+  const list = { declared: true, checks: [{}], accepted: true, errors: [] as string[] };
+  it('"no checks" only when the project declares none', () => {
+    expect(checksPlan({ ...list, declared: false, checks: [] })).toEqual({ run: false, reason: 'This project declares no checks (.oide/checks.json).' });
+    expect(checksPlan(list)).toEqual({ run: true });
+    expect(checksPlan({ ...list, accepted: false, fromRef: 'origin/main' })).toEqual({ run: false, reason: 'as committed on origin/main', missing: 'not-accepted' });
+    expect(checksPlan({ ...list, checks: [], errors: ['checks.json: invalid JSON'] })).toEqual({ run: false, reason: 'checks.json: invalid JSON', missing: 'unreadable' });
+  });
+  it('each reason leads with what happened', () => {
+    expect(checksMissingReason('not-accepted', '')).toMatch(/^The checks list changed: accept it in Review/);
+    expect(checksMissingReason('unreadable', 'checks.json: invalid JSON')).toMatch(/^Checks file unreadable \(checks\.json: invalid JSON\)\./);
+    expect(checksMissingReason('off', '')).toMatch(/^Checks are off in Settings › Agents, but the project declares checks, so this work is not Verified/);
+    expect(checksMissingReason('not-run', 'spawn ENOENT')).toMatch(/^The project's checks did not run \(spawn ENOENT\), so this work is not Verified/);
   });
 });
 
