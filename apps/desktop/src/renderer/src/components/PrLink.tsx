@@ -27,38 +27,55 @@ export function PrStateBadge({ pr }: { pr: AgentPrInfo }) {
 
 type Checks = NonNullable<AgentPrInfo['checks']>;
 
+const NOT_RUN_WHY: Record<NonNullable<Checks['notRun']>[number]['reason'], string> = { 'no-runner': 'no runner', 'knock-on': 'cancelled because another job failed' };
+
+/** Every failed check produced no result about the code (no runner, cancelled by another job's failure): nobody was woken. */
+export function ciDidNotRun(c: Checks): boolean {
+  const n = c.notRun?.length ?? 0;
+  return c.state === 'failure' && n > 0 && c.failed <= n;
+}
+
+/** "CI did not run Unit tests (macos-latest): no runner" for each check that produced no result. */
+function notRunText(c: Checks): string {
+  return (c.notRun ?? []).map((n) => `CI did not run ${n.name}: ${NOT_RUN_WHY[n.reason]}`).join('; ');
+}
+
 /** "7 of 9 checks finished, 1 failed" (tooltip and accessible name of the CI indicator). */
 export function checksDescription(c: Checks): string {
   const failed = c.failed ? `, ${c.failed} failed` : '';
   if (c.state === 'pending') return `CI running: ${c.completed} of ${c.total} checks finished${failed}`;
-  if (c.state === 'failure') return `CI failed: ${c.failed} of ${c.total} checks failed`;
+  if (ciDidNotRun(c)) return notRunText(c);
+  if (c.state === 'failure') return `CI failed: ${c.failed} of ${c.total} checks failed${c.notRun?.length ? ` (${notRunText(c)})` : ''}`;
   return `CI passed: all ${c.total} checks passed`;
 }
 
 /**
  * CI on the PR's head commit: amber pulsing dot and "7/9" while checks run, a green check when
- * they all passed, red when one failed (already while others still run). Opens the PR's Checks tab.
+ * they all passed, red when one failed (already while others still run), amber "did not run" when every
+ * failed check never ran (no runner) or was cancelled by another job's failure. Opens the PR's Checks tab,
+ * where a person reruns the jobs.
  */
 export function PrChecks({ pr }: { pr: AgentPrInfo }) {
   const c = pr.checks;
   if (!c || (pr.state !== 'open' && pr.state !== 'draft')) return null;
-  const failing = c.failed > 0;
-  const tone = failing ? 'text-bad' : c.state === 'pending' ? 'text-warn' : 'text-ok';
+  const notRun = ciDidNotRun(c);
+  const failing = c.failed > 0 && !notRun;
+  const tone = failing ? 'text-bad' : c.state === 'pending' || notRun ? 'text-warn' : 'text-ok';
   const label = checksDescription(c);
   return (
     <button
       type="button"
       onClick={() => openPrPage(`${pr.url.replace(/\/+$/, '')}/checks`)}
-      title={`${label}. Open the checks on GitHub.`}
+      title={`${label}. Open the checks on GitHub${notRun ? ' to rerun them' : ''}.`}
       aria-label={`${label}. Open the checks of pull request #${pr.number}.`}
       className={cn('inline-flex items-center gap-1 h-5 px-1 rounded-[6px] text-[11px] font-mono whitespace-nowrap border-0 bg-transparent cursor-pointer hover:underline hover:bg-raised', tone)}
     >
       {c.state === 'pending' ? (
         <StatusDot color={failing ? 'var(--color-bad)' : 'var(--color-warn)'} size={7} className="motion-safe:animate-pulse" />
       ) : (
-        <Icon name={failing ? 'alert-circle' : 'check'} size={12} />
+        <Icon name={failing || notRun ? 'alert-circle' : 'check'} size={12} />
       )}
-      {c.state === 'failure' ? `${c.failed} failed` : `${c.completed}/${c.total}`}
+      {notRun ? 'did not run' : c.state === 'failure' ? `${c.failed} failed` : `${c.completed}/${c.total}`}
     </button>
   );
 }

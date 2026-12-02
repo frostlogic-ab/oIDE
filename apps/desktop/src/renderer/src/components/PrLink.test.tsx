@@ -35,6 +35,20 @@ describe('PrLink CI checks', () => {
     expect(screen.getByRole('button', { name: /^CI passed: all 9 checks passed\./ }).textContent).toBe('9/9');
   });
 
+  it('says "did not run" when every failed check had no runner or was cancelled by another failure, and lists them otherwise', () => {
+    const notRun = [{ name: 'Unit tests (macos-latest)', reason: 'no-runner' as const }];
+    render(<PrLink pr={pr({ state: 'failure', total: 9, completed: 9, failed: 1, notRun })} />);
+    const ci = screen.getByRole('button', { name: /^CI did not run Unit tests \(macos-latest\): no runner\./ });
+    expect(ci.textContent).toBe('did not run');
+    expect(ci.className).toContain('text-warn');
+    expect(ci.getAttribute('title')).toMatch(/Open the checks on GitHub to rerun them\.$/);
+    cleanup();
+    render(<PrLink pr={pr({ state: 'failure', total: 9, completed: 9, failed: 2, notRun: [{ name: 'mac', reason: 'knock-on' }] })} />);
+    const mixed = screen.getByRole('button', { name: /^CI failed: 2 of 9 checks failed \(CI did not run mac: cancelled because another job failed\)\./ });
+    expect(mixed.textContent).toBe('2 failed');
+    expect(mixed.className).toContain('text-bad');
+  });
+
   it('shows nothing without checks, or once the PR is merged or closed', () => {
     render(<PrLink pr={pr()} />);
     expect(screen.queryByRole('button', { name: /^CI / })).toBeNull();
