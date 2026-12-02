@@ -107,6 +107,12 @@ export class ProviderCliService {
       if (run !== this.runs) return this.detected ?? this.info;
       // Codex says itself whether it is signed in (`codex login status`); otherwise what agents reported stands.
       if (info.signedIn !== 'unknown') this.signedIn = info.signedIn;
+      // Signed out: the usage windows were that sign-in's (as in noteSignedIn).
+      if (this.signedIn === 'no' && this.learned.usage) {
+        const next = { ...this.learned };
+        delete next.usage;
+        this.learned = next;
+      }
       this.info = { ...info, provider: this.provider, signedIn: this.signedIn, ...this.learned };
       this.o.emit('providers.cliChanged', this.info);
       return this.info;

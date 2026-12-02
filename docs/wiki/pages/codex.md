@@ -35,7 +35,8 @@ PATH), `~/.local/bin/codex`, Homebrew and `/usr/local/bin` elsewhere (not verifi
 (tested range `TESTED_CODEX_RANGE`, 0.172.0 to 0.999.999), `codex debug models` (`parseCodexModels`) and
 `codex login status` (`parseCodexLoginStatus`: "Logged in" is yes, a failed run is no). `CodexCliService` in main
 (`ProviderCliService`, shared with Antigravity) detects at start and when the path changes, and learns the plan,
-usage windows and a used-up quota from agents. `OIDE_CODEX_PATH` overrides the path in tests and e2e; e2e points it
+usage windows and a used-up quota from agents (the usage windows are dropped when Codex is found signed out, by an
+agent or by `codex login status`, and when the plan type changes). `OIDE_CODEX_PATH` overrides the path in tests and e2e; e2e points it
 at a path that does not exist, so tests never run the machine's own Codex.
 
 ## Sign-in

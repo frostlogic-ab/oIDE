@@ -152,6 +152,17 @@ describe('CodexCliService (ADR 0040)', () => {
     expect(svc.current().usage).toBeUndefined();
   });
 
+  it('drops the usage windows when codex login status says signed out', async () => {
+    const st = settingsService();
+    let signedIn: CliInfo['signedIn'] = 'yes';
+    const svc = new CodexCliService({ settings: st.svc, emit: vi.fn(), detect: async () => ({ ...codexFound(), signedIn }) });
+    await svc.ensure();
+    svc.noteUsage('300m', 0.2, 5);
+    signedIn = 'no';
+    expect(await svc.recheck()).toMatchObject({ signedIn: 'no' });
+    expect(svc.current().usage).toBeUndefined();
+  });
+
   it('drops the usage windows of a plan the user left; the first plan seen keeps what was reported', async () => {
     const st = settingsService();
     const svc = new CodexCliService({ settings: st.svc, emit: vi.fn(), detect: async () => codexFound() });
