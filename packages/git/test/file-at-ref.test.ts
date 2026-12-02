@@ -74,4 +74,8 @@ describe('readFileOnDefaultBranch', () => {
   it('neither has it: undefined', async () => {
     expect(await readFileOnDefaultBranch(makeRepo(), '.oide/checks.json')).toBeUndefined();
   });
+
+  it('git that fails throws instead of answering "no file" (a declared list is never taken for none)', async () => {
+    await expect(readFileOnDefaultBranch(join(tempDir(), 'not-a-repo'), '.oide/checks.json')).rejects.toThrow();
+  });
 });

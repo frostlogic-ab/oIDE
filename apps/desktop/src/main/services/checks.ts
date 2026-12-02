@@ -122,7 +122,11 @@ export interface ProjectChecksInfo {
    * `.oide/checks.json`. Undefined: read from the main checkout (or nothing declared anywhere).
    */
   fromRef?: string;
-  /** The project declares checks: a non-empty list, or a file that could not be read (ADR 0036 › checks-missing). */
+  /**
+   * The project declares checks: a non-empty list, or a file that could not be read (in the main checkout,
+   * or on the default branch, git failing included). ADR 0036 › checks-missing: work in such a project is
+   * never Verified without a check run.
+   */
   declared: boolean;
 }
 
@@ -256,8 +260,15 @@ export class ChecksService {
     let errors = p.trusted ? eff.errors.filter((e) => e.startsWith('checks.json')) : [];
     let fromRef: string | undefined;
     if (p.trusted && !exists) {
-      const main = await (this.o.mainFile ?? readFileOnDefaultBranch)(p.path, '.oide/checks.json').catch(() => undefined);
-      if (main) {
+      // Git that fails is not "no file": in a repository the list may well be declared there, so it counts
+      // as declared and unreadable (the gate holds the work in checks-missing, never skips its checks).
+      const main = await (this.o.mainFile ?? readFileOnDefaultBranch)(p.path, '.oide/checks.json').catch((err: unknown) =>
+        existsSync(join(p.path, '.git')) ? ({ failed: err instanceof Error ? err.message : 'git failed' } as const) : undefined,
+      );
+      if (main && 'failed' in main) {
+        checks = [];
+        errors = [`checks.json could not be read from the default branch: ${main.failed}`.slice(0, 300)];
+      } else if (main) {
         const parsed = parseOideFile('checks', main.text);
         checks = parsed.value.checks;
         errors = parsed.errors.map((e) => `${e} (on ${main.ref})`);
