@@ -1267,6 +1267,16 @@ export class Supervisor {
     this.publishSummary(rec);
   }
 
+  /** "Resolved by oIDE: kept both sides" (ADR 0038, add/add conflicts): main sets it after such a merge; the next one replaces it. */
+  setKeptBoth(agentId: string, info: AgentSummary['keptBoth']): void {
+    const rec = this.agents.get(agentId);
+    if (!rec) return;
+    if (!info && !rec.reducer.summary.keptBoth) return;
+    if (info) rec.reducer.summary.keptBoth = info;
+    else delete rec.reducer.summary.keptBoth;
+    this.publishSummary(rec);
+  }
+
   /** Paths that always need a person (ADR 0035): main sets it for each submit_for_review. */
   setNeedsPerson(agentId: string, info: AgentSummary['needsPerson']): void {
     const rec = this.agents.get(agentId);

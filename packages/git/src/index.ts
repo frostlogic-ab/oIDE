@@ -23,3 +23,4 @@ export { findExecutable, resolveTool } from './bin.js';
 export * from './pr-draft.js';
 export * from './human-paths.js';
 export * from './file-at-ref.js';
+export * from './keep-both.js';

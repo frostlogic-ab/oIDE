@@ -61,6 +61,12 @@ export function mockUsageStats(range: UsageRange, now = Date.now(), oideVersion?
       return t > b.tokens ? { date: d.date, tokens: t } : b;
     }, { date: days[0]!.date, tokens: 0 }),
     flow: mockFlow(days.map((d) => d.date), Math.round(sessions * 0.55), rand, oideVersion),
+    conflictHotspots: [
+      { path: 'docs/wiki/index.md', projectId: 'oide', project: 'oide', count: 9, keptBoth: 8, lastAt: Date.now() - 2 * 3_600_000 },
+      { path: 'packages/protocol/src/telemetry.ts', projectId: 'oide', project: 'oide', count: 6, keptBoth: 5, lastAt: Date.now() - 26 * 3_600_000 },
+      { path: 'CHANGELOG.md', projectId: 'oide', project: 'oide', count: 4, keptBoth: 4, lastAt: Date.now() - 50 * 3_600_000 },
+      { path: 'apps/desktop/src/main/services/git.ts', projectId: 'oide', project: 'oide', count: 3, keptBoth: 0, lastAt: Date.now() - 80 * 3_600_000 },
+    ],
   };
 }
 

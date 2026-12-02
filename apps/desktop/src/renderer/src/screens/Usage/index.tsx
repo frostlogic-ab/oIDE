@@ -4,7 +4,7 @@
  * it is measured locally by oIDE (`usage.stats`); see docs/wiki/pages/screen-usage.md.
  */
 import { useEffect, useId, useMemo, useState } from 'react';
-import { CHECKS_HASH_SHOWN, tokenSum, type UsageFlow, type UsageRange, type UsageStats } from '@oide/protocol';
+import { CHECKS_HASH_SHOWN, tokenSum, type ConflictHotspot, type UsageFlow, type UsageRange, type UsageStats } from '@oide/protocol';
 import { Button, EmptyState, SegmentedControl, Spinner, cn } from '@oide/ui';
 import { ipcErrorMessage, oide } from '../../lib/bridge';
 import { formatTokens, plural } from '../../lib/format';
@@ -195,7 +195,12 @@ function Stats({ stats, stale, onVersion }: { stats: UsageStats; stale: boolean;
         </>
       )}
 
-      {stats.flow && <Flow flow={stats.flow} onVersion={onVersion} />}
+      {stats.flow && <Flow flow={stats.flow} hotspots={stats.conflictHotspots} onVersion={onVersion} />}
+      {!stats.flow && stats.conflictHotspots?.length ? (
+        <Card title="Conflict hotspots" aside="Last 30 days">
+          <ConflictHotspots hotspots={stats.conflictHotspots} />
+        </Card>
+      ) : null}
     </div>
   );
 }
@@ -204,7 +209,7 @@ function Stats({ stats, stale, onVersion }: { stats: UsageStats; stale: boolean;
  * Flow: what came out of the agents' work, from oIDE's local `flow_events` (lead time, waiting time,
  * first-pass yield, fix rounds, outcome, tokens per merged change). Only numbers with data show.
  */
-function Flow({ flow, onVersion }: { flow: UsageFlow; onVersion: (v: string | undefined) => void }) {
+function Flow({ flow, hotspots, onVersion }: { flow: UsageFlow; hotspots?: ConflictHotspot[] | undefined; onVersion: (v: string | undefined) => void }) {
   const tiles = flowTiles(flow);
   const versionId = useId();
   const versions = flow.versions ?? [];
@@ -214,7 +219,13 @@ function Flow({ flow, onVersion }: { flow: UsageFlow; onVersion: (v: string | un
   const passed = useMemo(() => yieldBars(flow.weeks), [flow]);
   const flaky = useMemo(() => (flow.flaky ? flakyBars(flow.weeks) : []), [flow]);
   const projects = flowProjects(flow);
-  if (!tiles.length && flow.gated === 0 && !flow.oideVersion) return null;
+  if (!tiles.length && flow.gated === 0 && !flow.oideVersion) {
+    return hotspots?.length ? (
+      <Card title="Conflict hotspots" aside="Last 30 days">
+        <ConflictHotspots hotspots={hotspots} />
+      </Card>
+    ) : null;
+  }
   return (
     <Card title="Flow" aside="From start or a card's approval to merge">
       {(recorded.length > 0 || flow.oideVersion) && (
@@ -343,6 +354,13 @@ function Flow({ flow, onVersion }: { flow: UsageFlow; onVersion: (v: string | un
           />
         </>
       )}
+
+      {hotspots?.length ? (
+        <>
+          <h3 className="mt-4 mb-2 text-[11px] font-semibold uppercase tracking-[0.04em] text-ink-3">Conflict hotspots · last 30 days</h3>
+          <ConflictHotspots hotspots={hotspots} />
+        </>
+      ) : null}
     </Card>
   );
 }
@@ -351,6 +369,30 @@ function Flow({ flow, onVersion }: { flow: UsageFlow; onVersion: (v: string | un
 function versionOptions(flow: UsageFlow): string[] {
   const list = (flow.versions ?? []).flatMap((v) => (v.version ? [v.version] : []));
   return flow.oideVersion && !list.includes(flow.oideVersion) ? [flow.oideVersion, ...list] : list;
+}
+
+/**
+ * The files that conflicted most often over the last 30 days when oIDE merged main into an agent's branch or
+ * a branch into main (ADR 0038 amendment 2026-12-02): a list a team can act on (split the table, sort the
+ * list, generate the registry). "Kept both" counts the ones oIDE resolved on its own.
+ */
+function ConflictHotspots({ hotspots }: { hotspots: ConflictHotspot[] }) {
+  const projects = new Set(hotspots.map((h) => h.projectId ?? '')).size;
+  return (
+    <div data-testid="conflict-hotspots">
+      <MeterList
+        caption="Files that conflicted most often over the last 30 days"
+        rows={hotspots.map((h) => ({
+          key: `${h.projectId ?? ''}:${h.path}`,
+          name: projects > 1 ? `${h.path} · ${h.project ?? 'Removed project'}` : h.path,
+          value: h.count,
+          cells: [plural(h.count, 'conflict'), h.keptBoth ? `${h.keptBoth} kept both` : '—'],
+        }))}
+        headers={['Conflicts', 'Resolved by oIDE']}
+        empty=""
+      />
+    </div>
+  );
 }
 
 function Tile({ label, value, detail }: { label: string; value: string; detail: string }) {
