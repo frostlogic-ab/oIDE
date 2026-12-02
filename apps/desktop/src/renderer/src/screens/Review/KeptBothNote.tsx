@@ -27,9 +27,9 @@ export function KeptBothNote({ agent }: { agent: Pick<AgentSummary, 'keptBoth'> 
         again.
       </span>
       <ul className="list-none m-0 p-0 flex flex-col gap-1">
-        {k.files.map((f) => (
+        {k.files.map((f, i) => (
           <li key={f.path} className="min-w-0">
-            <details className="group rounded-md border border-line bg-card">
+            <details className="group rounded-md border border-line bg-card" open={i === 0}>
               <summary className="cursor-pointer px-2 py-1 text-[12px] text-ink-2 flex items-center gap-2 min-w-0">
                 <span className="font-mono truncate flex-1 min-w-0" title={f.path}>
                   {f.path}

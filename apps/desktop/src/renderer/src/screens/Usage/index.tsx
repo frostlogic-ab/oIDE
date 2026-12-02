@@ -311,17 +311,19 @@ function Flow({ flow, hotspots }: { flow: UsageFlow; hotspots?: ConflictHotspot[
 function ConflictHotspots({ hotspots }: { hotspots: ConflictHotspot[] }) {
   const projects = new Set(hotspots.map((h) => h.projectId ?? '')).size;
   return (
-    <MeterList
-      caption="Files that conflicted most often over the last 30 days"
-      rows={hotspots.map((h) => ({
-        key: `${h.projectId ?? ''}:${h.path}`,
-        name: projects > 1 ? `${h.path} · ${h.project ?? 'Removed project'}` : h.path,
-        value: h.count,
-        cells: [plural(h.count, 'conflict'), h.keptBoth ? `${h.keptBoth} kept both` : '—'],
-      }))}
-      headers={['Conflicts', 'Resolved by oIDE']}
-      empty=""
-    />
+    <div data-testid="conflict-hotspots">
+      <MeterList
+        caption="Files that conflicted most often over the last 30 days"
+        rows={hotspots.map((h) => ({
+          key: `${h.projectId ?? ''}:${h.path}`,
+          name: projects > 1 ? `${h.path} · ${h.project ?? 'Removed project'}` : h.path,
+          value: h.count,
+          cells: [plural(h.count, 'conflict'), h.keptBoth ? `${h.keptBoth} kept both` : '—'],
+        }))}
+        headers={['Conflicts', 'Resolved by oIDE']}
+        empty=""
+      />
+    </div>
   );
 }
 
