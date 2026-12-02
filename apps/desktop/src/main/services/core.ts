@@ -1384,7 +1384,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     await worktrees.prune(p.path).catch(() => undefined);
     const known = store.agents.list({ projectId: p.id }).flatMap((a) => (a.worktreePath ? [a.worktreePath] : []));
     const orphans = await worktrees.orphans(p.path, p.id, known).catch(() => []);
-    if (orphans.length) notices.push({ level: 'info', message: `${p.name}: ${orphans.length} orphaned worktree${orphans.length === 1 ? '' : 's'} found. Remove them from Source control.` });
+    if (orphans.length) notices.push({ level: 'info', message: `${p.name}: ${orphans.length} orphaned worktree${orphans.length === 1 ? '' : 's'} found. Clean them up in Settings › Projects › Agent branches and worktrees.` });
   }
   try {
     store.events.compactOlderThan(30);

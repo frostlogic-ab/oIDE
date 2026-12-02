@@ -15,6 +15,7 @@ import { H1, Rd, Row, Sec, outlineBtn, savePatch } from './ui';
 import { ProjectChecksEditor } from './ProjectChecksEditor';
 import { ProjectAutoMerge } from './ProjectAutoMerge';
 import { ProjectLocalMerge } from './ProjectLocalMerge';
+import { ProjectLeftovers } from './ProjectLeftovers';
 
 /* ---------------------------------------------------------------- Projects */
 
@@ -73,6 +74,9 @@ export function ProjectsSection({ projects, errors, settings }: { projects: Proj
                 <ProjectLocalMerge project={p} settings={settings} />
               </div>
             )}
+            <div id={settingsAnchorId('leftovers', p.id)} tabIndex={-1} className="outline-none scroll-mt-4">
+              <ProjectLeftovers project={p} />
+            </div>
           </div>
         );
       })}

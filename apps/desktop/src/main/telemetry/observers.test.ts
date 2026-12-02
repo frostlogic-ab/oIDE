@@ -399,6 +399,31 @@ describe('archived agents and the PR lifecycle', () => {
     expect(events).toEqual([{ name: 'pr_opened', props: { existing: false, draft: 'template' } }]);
   });
 
+  it('leftovers_cleaned counts what was removed and says whether unmerged commits were confirmed, never branch names or paths', () => {
+    const { o, events } = make();
+    o.command(
+      'git.leftoverRemove',
+      { projectId: 'p1', action: 'row', items: [{ branch: 'oide/secret-plan', confirmSha: 'a'.repeat(40), discardUncommitted: true }] },
+      { results: [{ branch: 'oide/secret-plan', path: '/w/secret-plan', ok: true, removedFolder: true, deletedBranch: true }] },
+    );
+    o.command(
+      'git.leftoverRemove',
+      { projectId: 'p1', action: 'merged', items: [{ branch: 'oide/a' }, { branch: 'oide/b' }, { branch: 'oide/c' }] },
+      {
+        results: [
+          { branch: 'oide/a', ok: true, removedFolder: false, deletedBranch: true },
+          { branch: 'oide/b', ok: true, removedFolder: false, deletedBranch: true },
+          { branch: 'oide/c', ok: false, removedFolder: false, deletedBranch: false, error: 'The branch has an open pull request.' },
+        ],
+      },
+    );
+    expect(events).toEqual([
+      { name: 'leftovers_cleaned', props: { action: 'row', branches: '1', folders: '1', failed: '0', unmerged: true } },
+      { name: 'leftovers_cleaned', props: { action: 'merged', branches: '2-5', folders: '0', failed: '1', unmerged: false } },
+    ]);
+    expect(JSON.stringify(events)).not.toMatch(/secret|oide\/|p1/);
+  });
+
   it('changes_reverted buckets the reverted files and says whether all were picked, never the paths', () => {
     const { o, events } = make();
     o.command('git.discard', { projectId: 'p1' }, { reverted: 1 });

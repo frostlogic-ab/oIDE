@@ -12,7 +12,7 @@ import { MainCiStatus } from './main-ci.js';
 import { AgentEvent } from './events.js';
 import { CustomServer, ExtensionSettingField, ExtensionSettingValue, ExtensionUpdate, InstalledExtension, MarketplaceEntry } from './extensions.js';
 import { CloneProgress, CloneUrl, FolderName, GithubRepo } from './newProject.js';
-import { CommitInfo, FileChanges, FileDiff, FileNode, MergePrediction, OpenFileRequest, OverlapWarning, Project, ReviewComment, SyncState, WorktreeInfo } from './project.js';
+import { AgentLeftovers, CommitInfo, FileChanges, FileDiff, FileNode, MergePrediction, OpenFileRequest, OverlapWarning, Project, ReviewComment, SyncState, WorktreeInfo } from './project.js';
 import { CliInfo, CustomModel, FocusPreset, ProjectCheck, Settings, Technique } from './settings.js';
 import { HUMAN_PATHS_LIMITS, HumanPathPattern } from './human-paths.js';
 import { AccountId, AccountKey, AccountLabel, AccountUsage, ClaudeAccount } from './accounts.js';
@@ -371,6 +371,54 @@ export const Commands = {
   ),
   'git.reconcile': cmd(z.object({ projectId: Id, agentIds: z.tuple([Id, Id]) }), z.array(AgentSummary)),
   'git.pruneOrphans': cmd(z.object({ projectId: Id }), z.object({ removed: z.array(z.string()) })),
+  /**
+   * Settings › Projects › Agent branches and worktrees: every local `oide/*` branch and every folder in
+   * oIDE's worktree folders for the project, with its agent, last commit, merged or not, and why it
+   * cannot be deleted (live agent, open PR). Never changes anything.
+   */
+  'git.leftovers': cmd(z.object({ projectId: Id }), AgentLeftovers),
+  /** Bytes on disk of one row's worktree folder (walked without following links; `capped` = stopped early). Only folders the list shows. */
+  'git.leftoverSize': cmd(
+    z.object({ projectId: Id, path: z.string().min(1).max(4096) }),
+    z.object({ bytes: z.number().nonnegative(), files: z.number().int().nonnegative(), capped: z.boolean() }),
+  ),
+  /**
+   * Delete rows of `git.leftovers`, checked again in main. An item with `branch` deletes the branch
+   * (and its worktree folder, if any); an item with only `path` removes the folder and keeps any branch.
+   * Refused per item: a live agent, an open PR (or one oIDE could not check), an unmerged branch whose
+   * tip is not `confirmSha` (the commits the person was shown), a folder with uncommitted files without
+   * `discardUncommitted`. Never automatic: only a person's click sends this.
+   */
+  'git.leftoverRemove': cmd(
+    z.object({
+      projectId: Id,
+      items: z
+        .array(
+          z.object({
+            branch: z.string().min(1).max(255).optional(),
+            path: z.string().min(1).max(4096).optional(),
+            confirmSha: z.string().regex(/^[0-9a-f]{40,64}$/).optional(),
+            discardUncommitted: z.boolean().optional(),
+          }),
+        )
+        .min(1)
+        .max(500),
+      /** What the person clicked (telemetry only). */
+      action: z.enum(['row', 'merged', 'orphan-folders']).optional(),
+    }),
+    z.object({
+      results: z.array(
+        z.object({
+          branch: z.string().optional(),
+          path: z.string().optional(),
+          ok: z.boolean(),
+          removedFolder: z.boolean().default(false),
+          deletedBranch: z.boolean().default(false),
+          error: z.string().optional(),
+        }),
+      ),
+    }),
+  ),
   /** Whether PRs can be opened for this project (gh installed and signed in). Source control hides PR state and Review disables Open pull request when false. */
   /** Without `projectId`: only whether `gh` is installed and signed in (Settings › Agents › landing). */
   'git.prAvailable': cmd(z.object({ projectId: Id.optional() }), z.object({ available: z.boolean(), reason: z.string().optional() })),
