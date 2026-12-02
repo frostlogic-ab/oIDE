@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { agents as fixtureAgents } from '../lib/mock/fixtures';
 import type { AgentVerification } from '@oide/protocol';
-import { agentsInScope, countAgents, isGateFailed, lineAlarms, isNeedsYou, isReview, isRunning, isVerifying, MAX_EVENTS_PER_AGENT, needsAPerson, nextNeedsYou, stepAgent, useAgents } from './agents';
+import { agentsInScope, countAgents, heldForChecksList, isGateFailed, lineAlarms, isNeedsYou, isReview, isRunning, isVerifying, MAX_EVENTS_PER_AGENT, needsAPerson, nextNeedsYou, stepAgent, useAgents } from './agents';
 
 describe('agent selectors (design fixtures)', () => {
   const byId = Object.fromEntries(fixtureAgents.map((a) => [a.id, a]));
@@ -91,6 +91,20 @@ describe('agent selectors (design fixtures)', () => {
       expect(alarms).toHaveLength(1);
       expect(alarms[0]).toMatchObject({ id: 'L1', count: 3, files: ['src/a.test.ts'] });
       expect(alarms[0]!.agents.map((a) => a.id).sort()).toEqual([...ids].sort());
+    });
+  });
+
+  describe('one notice for a changed checks list (verification.md › A changed checks list)', () => {
+    const missing = (m: AgentVerification['missing']): AgentVerification => ({ state: 'checks-missing', missing: m, round: 0, maxRounds: 3, checks: 'skipped', reviewer: 'off', startedAt: 1 });
+
+    it("agents of one project held for its unaccepted list count once under Needs you; other reasons count each", () => {
+      const ids = ['a-webhook', 'a-docs'];
+      const project = fixtureAgents.find((a) => a.id === ids[0])!.projectId;
+      const put = (m: AgentVerification['missing']) => fixtureAgents.map((a) => (ids.includes(a.id) ? { ...a, projectId: project, status: 'ready-for-review' as const, verification: missing(m) } : a));
+      const held = put('not-accepted');
+      expect(heldForChecksList(held.find((a) => a.id === ids[0])!)).toBe(project);
+      expect(countAgents(held).needsYou).toBe(countAgents(put('not-run')).needsYou - 1);
+      expect(heldForChecksList(put('unreadable').find((a) => a.id === ids[0])!)).toBeUndefined();
     });
   });
 
