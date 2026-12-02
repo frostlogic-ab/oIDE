@@ -28,7 +28,12 @@ afterEach(async () => {
     }
   }
 });
-/** Real git under load (other suites, parallel agents) is slow on Windows: generous, never a fixed sleep. */
+/**
+ * Genuinely slow (wiki testing.md, Load and flakes): each case builds an origin, a main checkout and two or
+ * three worktrees, merges, runs the gate and pushes to a local bare origin (git-receive-pack through MSYS
+ * sh.exe on Windows, 1-2 s a push even idle). 5-14 s a case idle, 3-4 times that when the machine is busy.
+ * The waits poll a state (never a fixed sleep) and return as soon as it holds.
+ */
 const WAIT = { timeout: 240_000, interval: 50 };
 
 const run = (cwd: string, ...a: string[]) => execFileSync('git', ['-c', 'core.autocrlf=false', ...a], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
