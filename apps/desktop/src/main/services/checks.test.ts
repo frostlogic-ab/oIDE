@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -44,9 +45,9 @@ interface Setup {
 }
 
 function setup(
-  opts: { trusted?: boolean; checks?: Array<Partial<ProjectCheck> & { id: string; command: string }>; runCommand?: RunCommand; maxConcurrent?: number; agents?: number; extra?: Partial<ChecksServiceOptions> } = {},
+  opts: { trusted?: boolean; checks?: Array<Partial<ProjectCheck> & { id: string; command: string }>; runCommand?: RunCommand; maxConcurrent?: number; agents?: number; projectPath?: string; mainFile?: ChecksServiceOptions['mainFile']; extra?: Partial<ChecksServiceOptions> } = {},
 ): Setup & { agentsList: AgentSummary[] } {
-  const projectPath = temp();
+  const projectPath = opts.projectPath ?? temp();
   const userData = temp();
   if (opts.checks) writeChecks(projectPath, opts.checks);
   const project: Project = { id: 'p1', name: 'demo', path: projectPath, trusted: opts.trusted ?? true, createdAt: 0 };
@@ -90,6 +91,8 @@ function setup(
     fingerprint: async (cwd) => `fp:${existsSync(join(cwd, 'changed.txt')) ? 'changed' : 'clean'}`,
     ...(opts.runCommand ? { runCommand: opts.runCommand } : {}),
     ...(opts.maxConcurrent ? { maxConcurrent: opts.maxConcurrent } : {}),
+    // The default branch's committed file: none, unless a test says otherwise (a real repo passes `undefined`).
+    ...('mainFile' in opts ? (opts.mainFile ? { mainFile: opts.mainFile } : {}) : { mainFile: async () => undefined }),
     ...opts.extra,
   };
   // The fake supervisor above publishes to `svc` like AgentsService.onSummary does.
@@ -238,6 +241,79 @@ describe('ChecksService: lists and acceptance', () => {
     const info = await s.svc.forProject('p1');
     expect(info).toMatchObject({ exists: true, accepted: true, hash, checks: [{ id: 'lint', command: 'pnpm lint', timeoutSec: 600 }] });
     expect(JSON.parse(readFileSync(join(s.project.path, '.oide', 'checks.json'), 'utf8'))).toMatchObject({ version: 1 });
+  });
+});
+
+/** `git` in `cwd` with a fixed identity and no global config (tests never depend on the developer's git). */
+function git(cwd: string, ...args: string[]): string {
+  return execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'core.autocrlf=false', '-c', 'commit.gpgsign=false', ...args], {
+    cwd,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+    env: { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: join(cwd, '.no-global-gitconfig') },
+  });
+}
+
+describe('ChecksService: the list from main when the main checkout has none (ADR 0036 › checks-missing)', () => {
+  it('the default branch’s committed list is the list, and says where it came from', async () => {
+    const list = JSON.stringify({ version: 1, checks: [{ id: 'main', name: 'Main', command: node('process.exit(0)') }] });
+    const s = setup({ mainFile: async () => ({ text: list, ref: 'origin/main' }) });
+    const info = await s.svc.forProject('p1');
+    expect(info).toMatchObject({ exists: false, fromRef: 'origin/main', declared: true, accepted: false, checks: [{ id: 'main' }] });
+    await s.accept();
+    await s.svc.run('a1', 'manual');
+    await s.svc.idle('a1');
+    expect(s.agent.checksRun).toMatchObject({ state: 'done', checks: [{ id: 'main', status: 'passed' }] });
+  });
+
+  it('the main checkout’s own file wins; a project with neither declares nothing', async () => {
+    const other = JSON.stringify({ version: 1, checks: [{ id: 'other', name: 'Other', command: 'x' }] });
+    const s = setup({ checks: [{ id: 'local', command: 'y' }], mainFile: async () => ({ text: other, ref: 'main' }) });
+    expect(await s.svc.forProject('p1')).toMatchObject({ exists: true, declared: true, checks: [{ id: 'local' }] });
+    expect((await s.svc.forProject('p1')).fromRef).toBeUndefined();
+    const none = setup();
+    expect(await none.svc.forProject('p1')).toMatchObject({ exists: false, declared: false, checks: [], accepted: true });
+  });
+
+  it('a broken file on main counts as declared (the gate never skips it), with its error', async () => {
+    const s = setup({ mainFile: async () => ({ text: '{ not json', ref: 'main' }) });
+    const info = await s.svc.forProject('p1');
+    expect(info).toMatchObject({ declared: true, checks: [] });
+    expect(info.errors[0]).toMatch(/^checks\.json: invalid JSON.*\(on main\)$/);
+  });
+
+  it('an untrusted project never reads main’s list either', async () => {
+    const mainFile = vi.fn(async () => ({ text: '{"version":1,"checks":[{"id":"x","name":"x","command":"x"}]}', ref: 'main' }));
+    const s = setup({ trusted: false, mainFile });
+    expect(await s.svc.forProject('p1')).toMatchObject({ checks: [], declared: false });
+    expect(mainFile).not.toHaveBeenCalled();
+  });
+
+  it('a real repo: a branch made before checks.json landed on main still has main’s checks run on it', async () => {
+    const repo = temp();
+    git(repo, 'init', '-q', '-b', 'main');
+    writeFileSync(join(repo, 'README.md'), '# demo\n');
+    git(repo, 'add', '-A');
+    git(repo, 'commit', '-q', '-m', 'init');
+    // The agent's branch is older than the checks file.
+    const wt = join(temp(), 'wt');
+    git(repo, 'worktree', 'add', '-q', '-b', 'old-feature', wt, 'main');
+    writeChecks(repo, [{ id: 'from-main', command: node("require('fs').writeFileSync('ran-main-check','x')") }]);
+    git(repo, 'add', '-A');
+    git(repo, 'commit', '-q', '-m', 'Declare checks');
+    // The main checkout is on another branch without the file (or main was merged on the host, not pulled).
+    git(repo, 'checkout', '-q', '-b', 'elsewhere', 'HEAD~1');
+    expect(existsSync(join(repo, '.oide', 'checks.json'))).toBe(false);
+    expect(existsSync(join(wt, '.oide', 'checks.json'))).toBe(false);
+    const s = setup({ projectPath: repo, mainFile: undefined });
+    s.agent.worktreePath = wt;
+    const info = await s.svc.forProject('p1');
+    expect(info).toMatchObject({ declared: true, fromRef: 'main', checks: [{ id: 'from-main' }] });
+    await s.accept();
+    await s.svc.run('a1', 'submit');
+    await s.svc.idle('a1');
+    expect(s.agent.checksRun).toMatchObject({ state: 'done', checks: [{ id: 'from-main', status: 'passed' }] });
+    expect(existsSync(join(wt, 'ran-main-check'))).toBe(true);
   });
 });
 

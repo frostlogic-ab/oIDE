@@ -201,11 +201,13 @@ describe('VerificationService: overloaded machine (retries that are not a round)
     expect(h.ends).toEqual([{ id: 'a1', end: expect.objectContaining({ outcome: 'failed' }) }]);
   });
 
-  it('a run refused at start (checks changed and not accepted) is handed over with that reason, not retried as the machine', async () => {
+  it('a run refused at start (checks changed and not accepted) means its checks did not run: checks-missing, not retried as the machine', async () => {
     const h = harness();
     h.results('a1', { state: 'cancelled', end: { why: 'refused', message: "This project's checks changed. Accept them before they run." } });
     await h.submit('a1');
-    expect(h.ver()).toMatchObject({ state: 'failed', reason: "The checks could not start: This project's checks changed. Accept them before they run." });
+    expect(h.ver()).toMatchObject({ state: 'checks-missing', missing: 'not-run' });
+    expect(h.ver()?.reason).toContain('none');
+    expect(h.ver()?.retry).toBeUndefined();
     await waitRetry();
     expect(h.checks.run).toHaveBeenCalledTimes(1);
   });

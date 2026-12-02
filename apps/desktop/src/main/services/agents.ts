@@ -660,9 +660,10 @@ export class AgentsService {
    * The verification gate ended on this agent (ADR 0036): the "ready for review" notice its submit held
    * back. Verified says so; a failed gate is a warning with the reason (over to you). `again`: the gate
    * re-verified changed Verified work on its own: Verified again (or nothing to report) is quiet, the
-   * person already heard this work was ready; a failure still warns.
+   * person already heard this work was ready; a failure still warns. Declared checks that did not run
+   * (`checks-missing`) warn like a failure: the work is not Verified and waits for a person.
    */
-  notifyGateEnded(agentId: string, end: { outcome: 'verified' | 'failed' | 'skipped' | 'needs-person'; message?: string; again?: boolean; line?: { agents: number; raised: boolean } }): void {
+  notifyGateEnded(agentId: string, end: { outcome: 'verified' | 'failed' | 'skipped' | 'needs-person' | 'checks-missing'; message?: string; again?: boolean; line?: { agents: number; raised: boolean } }): void {
     const s = this.supervisor.get(agentId);
     if (!s) return;
     // A failed gate counts on the app icon badge (its status did not change).
@@ -730,7 +731,7 @@ export class AgentsService {
     const waits = (a: AgentSummary) =>
       AgentsService.WAITS_ON_USER.has(a.status) ||
       (a.status === 'ready-for-review' && needsPerson(a) && !verifying(a)) ||
-      (a.verification?.state === 'failed' && (a.status === 'ready-for-review' || a.status === 'done'));
+      ((a.verification?.state === 'failed' || a.verification?.state === 'checks-missing') && (a.status === 'ready-for-review' || a.status === 'done'));
     // Agents held for one line alarm count once.
     const lines = new Set<string>();
     const once = (a: AgentSummary) => {

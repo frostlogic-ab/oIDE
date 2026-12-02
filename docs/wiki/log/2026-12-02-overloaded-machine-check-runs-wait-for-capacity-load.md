@@ -18,8 +18,8 @@ the same load. The gate now treats load as the machine's problem, not the builde
 - Telemetry: `checks_run` gains `outcome: environment` and `waited_ms`
   ([telemetry](../pages/telemetry.md)). Testing notes: [testing](../pages/testing.md#load-and-flakes).
 
-Review round 1: a person's Cancel in Review and a run refused at start (checks not accepted, worktree
-gone) are handed over as before, not retried as the machine (`ChecksService.endReason`). An agent's
+Review round 1: a person's Cancel in Review is handed over and a run refused at start (checks not
+accepted, worktree gone) ends `checks-missing`, neither retried as the machine (`ChecksService.endReason`). An agent's
 line-alarm record is cleared when it submits again or passes, and "the same files" now means the shared
 files are at least half of each run's. `slow` needs 30 s over the typical time too, and the CPU sampler
 starts a fresh window after 15 s instead of averaging a quiet spell.

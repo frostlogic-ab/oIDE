@@ -40,7 +40,7 @@ interface Opts {
   trusted?: boolean;
   projectPath?: string;
   checks?: ChecksRunCheck[];
-  planned?: { run: true } | { run: false; reason: string };
+  planned?: { run: true } | { run: false; reason: string; missing?: 'not-accepted' | 'off' | 'not-run' };
   whyNot?: string;
   accountLimited?: boolean;
   /** Paths that always need a person (ADR 0035): the answer, or 'throw'. */
@@ -67,7 +67,7 @@ function harness(opts: Opts = {}) {
   let checkResults = opts.checks ?? PASSED;
   let runState: ChecksRun['state'] = 'done';
   let idle: Promise<void> | undefined;
-  let planned = opts.planned ?? ({ run: true } as const);
+  let planned: NonNullable<Opts['planned']> = opts.planned ?? { run: true };
   let whyNot = opts.whyNot;
   let limited = opts.accountLimited ?? false;
   let mainOnly = opts.mergedMainOnly ?? false;
@@ -361,10 +361,10 @@ describe('VerificationService: checks (ADR 0036)', () => {
     expect(h.svc.prPush('a1')).toBe('push');
   });
 
-  it('checks off in Settings and a reviewer that cannot start: skipped as well', async () => {
-    const h = harness({ verification: { checks: false, reviewer: true }, whyNot: 'Antigravity agents cannot be reviewed yet.' });
+  it('checks off in Settings, no checks declared, and a reviewer that cannot start: skipped as well', async () => {
+    const h = harness({ verification: { checks: false, reviewer: true }, whyNot: 'Antigravity agents cannot be reviewed yet.', planned: { run: false, reason: 'This project declares no checks (.oide/checks.json).' } });
     await h.submit();
-    expect(h.checks.planned).not.toHaveBeenCalled();
+    expect(h.checks.run).not.toHaveBeenCalled();
     expect(h.reviewer.start).not.toHaveBeenCalled();
     expect(h.ver()).toBeUndefined();
     expect(h.notifyReady).toHaveBeenCalledWith('a1', { outcome: 'skipped' });
@@ -382,16 +382,21 @@ describe('VerificationService: checks (ADR 0036)', () => {
     h.svc.dispose();
   });
 
-  it('checks that could not run count as skipped (with the reason) and the reviewer still runs', async () => {
+  it('declared checks that could not run: checks-missing, never Verified, and no reviewer turn is spent', async () => {
     const h = harness({ verification: { reviewer: true } });
     h.checks.run.mockRejectedValueOnce(new Error('spawn ENOENT'));
     await h.submit();
-    expect(h.reviewer.start).toHaveBeenCalledWith('a1', 'gate');
-    expect(h.ver()).toMatchObject({ state: 'reviewing', checks: 'skipped', reviewer: 'running', reason: 'Checks skipped: spawn ENOENT' });
-    h.endReview('pass', verdict('pass'));
-    await flush();
-    expect(h.ver()).toMatchObject({ state: 'verified', checks: 'skipped', reviewer: 'pass', reason: 'Checks skipped: spawn ENOENT' });
-    expect(h.track).toHaveBeenCalledWith({ outcome: 'verified', rounds: '0', checks: 'none', reviewer: 'pass', trigger: 'submit', review_kept: false });
+    expect(h.reviewer.start).not.toHaveBeenCalled();
+    expect(h.history).toEqual(['checking', 'checks-missing']);
+    expect(h.ver()).toMatchObject({ state: 'checks-missing', missing: 'not-run', checks: 'skipped', reviewer: 'skipped', fingerprint: 'fp-1', finishedAt: 1000 });
+    expect(h.ver()!.reason).toContain('spawn ENOENT');
+    expect(h.ver()!.reason).toContain('Merge main into the branch');
+    expect(await h.svc.isVerified('a1')).toBe(false);
+    expect(h.onVerified).not.toHaveBeenCalled();
+    expect(h.svc.prPush('a1')).toBe('hand-over');
+    expect(h.notifyReady).toHaveBeenCalledWith('a1', { outcome: 'checks-missing', message: 'Fix login: its checks did not run, so it is not Verified. Over to you.' });
+    expect(h.track).toHaveBeenCalledWith({ outcome: 'checks_missing', rounds: '0', checks: 'none', reviewer: 'off', trigger: 'submit', review_kept: false });
+    expect(h.onEnded).toHaveBeenCalledWith('a1', { outcome: 'failed', rounds: 0, trigger: 'submit' });
   });
 
   it('a send that fails hands the work over', async () => {
@@ -830,6 +835,94 @@ describe('VerificationService: PR auto-fix, restart, lifecycle', () => {
     await flush();
     expect(d.sendFeedback).not.toHaveBeenCalled();
     expect(d.svc.noteSubmitted('a1')).toBe(false);
+  });
+});
+
+describe('VerificationService: declared checks that did not run (checks-missing)', () => {
+  it('a declared list nobody accepted here: checks-missing (accept them), even with a reviewer on', async () => {
+    const h = harness({ verification: { reviewer: true }, planned: { run: false, reason: "the project's checks changed and nobody accepted them on this machine yet", missing: 'not-accepted' } });
+    await h.submit();
+    expect(h.checks.run).not.toHaveBeenCalled();
+    expect(h.reviewer.start).not.toHaveBeenCalled();
+    expect(h.history).toEqual(['checks-missing']);
+    expect(h.ver()).toMatchObject({ state: 'checks-missing', missing: 'not-accepted', checks: 'skipped' });
+    expect(h.ver()!.reason).toContain('Accept them in Settings › Projects › Checks');
+    expect(h.onVerified).not.toHaveBeenCalled();
+  });
+
+  it('checks off in Settings for a project that declares checks: checks-missing (off), never "Verified · checks skipped"', async () => {
+    const h = harness({ verification: { checks: false, reviewer: true } });
+    await h.submit();
+    expect(h.checks.run).not.toHaveBeenCalled();
+    expect(h.reviewer.start).not.toHaveBeenCalled();
+    expect(h.ver()).toMatchObject({ state: 'checks-missing', missing: 'off' });
+    expect(h.onVerified).not.toHaveBeenCalled();
+  });
+
+  it('a list oIDE cannot read fails closed: checks-missing', async () => {
+    const h = harness({ verification: { reviewer: true } });
+    h.checks.planned.mockRejectedValueOnce(new Error('git failed'));
+    await h.submit();
+    expect(h.ver()).toMatchObject({ state: 'checks-missing', missing: 'not-run' });
+    expect(h.reviewer.start).not.toHaveBeenCalled();
+  });
+
+  it('main merged in (by hand or by Keep waiting branches current): the checks run again on their own and pass: Verified', async () => {
+    const h = harness();
+    h.checks.run.mockRejectedValueOnce(new Error('spawn ENOENT'));
+    await h.submit();
+    expect(h.ver()?.state).toBe('checks-missing');
+    // Unchanged worktree: nothing runs again.
+    await h.svc.recheck('a1');
+    await flush();
+    expect(h.checks.run).toHaveBeenCalledTimes(1);
+    const release = h.holdIdle();
+    h.setFingerprint('fp-2');
+    await h.svc.recheck('a1');
+    await flush();
+    expect(h.ver()).toMatchObject({ state: 'checking', reason: 'Its checks did not run before; oIDE runs them now.' });
+    release();
+    await flush();
+    expect(h.checks.run).toHaveBeenCalledTimes(2);
+    expect(h.ver()).toMatchObject({ state: 'verified', checks: 'passed', fingerprint: 'fp-2' });
+    expect(h.onVerified).toHaveBeenCalledTimes(1);
+  });
+
+  it('the checkout watcher schedules a look at checks-missing work like Verified work', async () => {
+    vi.useFakeTimers();
+    try {
+      const missing: AgentVerification = { state: 'checks-missing', missing: 'not-run', round: 0, maxRounds: 3, checks: 'skipped', reviewer: 'off', fingerprint: 'fp-1', startedAt: 1, finishedAt: 2 };
+      const h = harness({ agent: { verification: missing } });
+      h.setFingerprint('fp-2');
+      h.svc.noteWorkChanged('a1');
+      await vi.advanceTimersByTimeAsync(REVERIFY_DELAY_MS + 10);
+      expect(h.checks.run).toHaveBeenCalledTimes(1);
+      expect(h.ver()?.state).toBe('verified');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('accepting the checks runs them on work that waited for that, on the same worktree', async () => {
+    const h = harness({ planned: { run: false, reason: 'not accepted', missing: 'not-accepted' } });
+    await h.submit();
+    expect(h.ver()?.state).toBe('checks-missing');
+    h.svc.checksAccepted('p2');
+    await flush();
+    expect(h.checks.run).not.toHaveBeenCalled();
+    h.setPlanned({ run: true });
+    h.svc.checksAccepted('p1');
+    await flush();
+    expect(h.checks.run).toHaveBeenCalledTimes(1);
+    expect(h.ver()).toMatchObject({ state: 'verified', fingerprint: 'fp-1' });
+  });
+
+  it('a new submit clears checks-missing', async () => {
+    const h = harness({ planned: { run: false, reason: 'not accepted', missing: 'not-accepted' } });
+    await h.submit();
+    h.work();
+    h.svc.noteSubmitted('a1');
+    expect(h.ver()).toBeUndefined();
   });
 });
 
