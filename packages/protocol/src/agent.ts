@@ -663,6 +663,15 @@ export const AgentPrChecks = z.object({
     .array(z.object({ name: z.string().min(1).max(200), url: z.string().url().max(2000).optional() }))
     .max(20)
     .optional(),
+  /**
+   * The failed checks (names from `failing`) that produced no result about the code, sorted by the PR
+   * watcher from the GitHub Actions jobs behind them: `no-runner` (never picked up by a runner, no steps
+   * ran) or `knock-on` (cancelled because another job failed). They never wake the agent.
+   */
+  notRun: z
+    .array(z.object({ name: z.string().min(1).max(200), reason: z.enum(['no-runner', 'knock-on']) }))
+    .max(20)
+    .optional(),
 });
 export type AgentPrChecks = z.infer<typeof AgentPrChecks>;
 
