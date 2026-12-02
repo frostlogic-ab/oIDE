@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AgentSpec, Settings, type AgentEvent, type AgentSpecInput, type CliInfo } from '@oide/protocol';
 import type { AgentHandle } from '../driver.js';
 import { CodexDriver, toCodexInput } from './driver.js';
@@ -148,7 +148,9 @@ describe('CodexDriver (replayed real Codex sessions)', () => {
     const msgs = sent(r.log);
     const interrupt = msgs.find((m) => m.method === 'turn/interrupt')!;
     expect(interrupt.params).toMatchObject({ turnId: expect.any(String), threadId: expect.any(String) });
-    expect(msgs.filter((m) => m.result !== undefined)).toEqual([{ jsonrpc: '2.0', id: 0, result: { decision: 'cancel' } }]);
+    // The cancel answer is a separate write from turn/interrupt, and the recording does not wait for it (Codex ends
+    // the turn on the interrupt alone), so the replayer may log it just after turn/completed reaches the driver.
+    await vi.waitFor(() => expect(sent(r.log).filter((m) => m.result !== undefined)).toEqual([{ jsonrpc: '2.0', id: 0, result: { decision: 'cancel' } }]), { timeout: 5000 });
   });
 
   it('a model Codex does not offer ends the turn with model_not_found', async () => {
