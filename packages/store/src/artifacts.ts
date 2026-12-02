@@ -1,5 +1,5 @@
 import { constants, existsSync } from 'node:fs';
-import { copyFile, lstat, mkdir, open, readdir, readFile, rename, rm, rmdir, stat, writeFile } from 'node:fs/promises';
+import { copyFile, lstat, mkdir, open, readdir, readFile, rm, rmdir, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, extname, join } from 'node:path';
 import {
   applyBoardOps,
@@ -40,7 +40,7 @@ import {
 import { z } from 'zod';
 import { ArtifactPathError, foldPath, isTextBytes, isTextFile, kindOfEntry, pickEntry, resolveInside, walkFolder, type WalkedFile } from './artifact-files.js';
 import { fromJson, type Database } from './db.js';
-import { newId, num, pathKey, type Row } from './util.js';
+import { newId, num, pathKey, renameReplacing, type Row } from './util.js';
 import type { BoardApprovalRecord, BoardApprovals, BoardApprovalState } from './board-approvals.js';
 
 /**
@@ -322,7 +322,7 @@ function checkImportContent(kind: ArtifactKind, content: string): void {
 async function writeAtomic(path: string, content: string | Buffer): Promise<void> {
   const tmp = `${path}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2)}.tmp`;
   await writeFile(tmp, content, { flag: 'wx', ...(typeof content === 'string' ? { encoding: 'utf8' as const } : {}) });
-  await rename(tmp, path);
+  await renameReplacing(tmp, path);
 }
 
 /** A small file of oIDE's own (artifact.json, versions.json), refused when it is a link or not a regular file. */
@@ -336,7 +336,7 @@ async function readRegular(path: string): Promise<string> {
 async function copyAtomic(from: string, to: string): Promise<void> {
   const tmp = `${to}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2)}.tmp`;
   await copyFile(from, tmp, constants.COPYFILE_FICLONE | constants.COPYFILE_EXCL);
-  await rename(tmp, to);
+  await renameReplacing(tmp, to);
 }
 
 /** versions.json as stored: each version also records its entry (not part of the IPC `ArtifactVersion`). */
@@ -1045,7 +1045,7 @@ export class ArtifactStore {
         if (f.bytes) await writeFile(dest, f.bytes, { flag: 'wx' });
         else await copyFile(f.from!, dest, constants.COPYFILE_FICLONE | constants.COPYFILE_EXCL);
       }
-      await rename(tmp, final);
+      await renameReplacing(tmp, final);
     } catch (e) {
       await rm(tmp, { recursive: true, force: true }).catch(() => undefined);
       throw e;
