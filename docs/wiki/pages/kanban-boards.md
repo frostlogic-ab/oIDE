@@ -352,6 +352,8 @@ relying on the agent:
 | starts working for the first time (running, asking, …) | to the in-progress column |
 | reaches `ready-for-review` (each new `submit_for_review`), gate off or not applicable | to the in-review column, with a comment "Ready for review. The agent's summary:" and the start of its review summary (500 characters at most) |
 | its verification gate ends (`verified`, `failed`, `needs-person`), gate on | to the in-review column, once, with the same comment led by the gate's outcome ("Verified · checks 4/4 · reviewer pass", "Gate failed after 3 rounds: <reason>", "Needs a person: touches <paths>") |
+| … ends Verified again and the only change since it was last Verified is main merged in | to the in-review column, with one line instead of the summary: "Main merged in (9f5b307), 2 conflicts in docs resolved · Verified again · checks 4/4" |
+| the gate re-verifies on its own (no submit) and ends | no move; one line: the same "Main merged in …", or "Checked again after the work changed · <outcome>" |
 | is archived with reason `merged` (Merge in oIDE, or its PR merged on the forge) | to the first done column, with a comment "Merged (pull request #N)" or "Merged (<short commit>)" |
 | is archived as `discarded`, or removed | no move; a comment "The agent was discarded" |
 | ends in `error` | nothing (the Wall already calls the user) |
@@ -364,6 +366,20 @@ relying on the agent:
   this submit counts (`finishedAt >= review.submittedAt`), so a Verified state from an earlier submit
   never labels a later one. A gate that steps aside (no checks declared, reviewer off) publishes no
   new state: `notifyReady` (`gateEnded`) moves the card as on any submit.
+- **One line per re-verify after a main merge**: agents merge main and submit again before review,
+  and Keep branches current merges main into waiting branches; each such pass used to post the agent's
+  whole summary again (and a "ready for review" notice), burying what was built, what failed and what
+  changed in review. Now a gate that ends Verified on work whose only change since it was last Verified
+  is main merged in (`AgentVerification.mergedIn`, [verification](verification.md#merge-only-re-verify-one-line-no-notice))
+  gets one line (`mergedInLine`): the latest merge commit, how many conflicts were resolved and the top
+  folder they share, then the outcome. No Ready notice either. Full summaries stay for submits that
+  change the feature, review rounds (a send-back is never merge-only) and gate failures. A re-verify the
+  gate runs on its own (no submit) leaves one line whatever its outcome (`reverifiedLine`; once per gate
+  run, by its `finishedAt` in the follow record); one that found nothing to check says nothing.
+- **Latest gate state, pinned**: the card panel shows the newest gate line oIDE wrote above the comments
+  ("Latest gate state", `latestGateComment` in `@oide/protocol`: the newest comment by `oide` whose first
+  line leads with a gate outcome), once the card has more than one comment, so the current answer needs
+  no scrolling. Only main writes as `oide`, so an agent's comment never takes the pin.
 - **Columns**: `followTargets`. In progress and in review from the roles, else the name patterns of
   `resolveRoles`. The done column for a merge: among `roles.done` (board order) the first named like
   Shipped, Done, Merged or Released, else the first; without `roles.done`, the first column named
@@ -390,7 +406,7 @@ relying on the agent:
   project (or project-less ones), never a repo board of an untrusted project. Moving a card runs no
   code, so every project is followed.
 - **Once each**: what main did per agent (its project, `started`, the `submittedAt` of the last
-  review it followed, `merged`, `discarded`) is decided in memory at once and written to `ui_state`
+  review it followed, the `finishedAt` of the last re-verify it commented on, `merged`, `discarded`) is decided in memory at once and written to `ui_state`
   (`boardfollow:<agent id>`) once the step is applied (only what that step did), so a restart repeats
   nothing; a start or review lost to a crash is done again when the live agent is followed next (a
   merge or discard lost to a crash is not: the agent is archived or gone). At quit, queued steps

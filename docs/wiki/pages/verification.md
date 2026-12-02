@@ -697,6 +697,30 @@ again by itself instead of waiting for a click or a new submit:
   'conflicts'`, "Resolving conflicts with main", round 1 of `maxRounds`); with the gate off they are
   offered in Review (Ask to resolve).
 
+### Merge-only re-verify: one line, no notice
+
+Agents are told to merge main before they submit, and Keep branches current merges it for them, so most
+passes after the first Verified only say "merged main, resolved two table rows, still Verified". The gate
+tells those apart:
+
+- **What counts.** A gate (a submit, a conflict round, or a re-verify on its own) that ends Verified on
+  work that was Verified before it (`Gate.since`, the earlier fingerprint) and whose only change since is
+  main merged in (`mergedInOnly` in `packages/git/src/base-merge.ts`): walking HEAD's first parents back
+  to a commit with the earlier tree, every commit on the way is a merge whose second parent is on the
+  agent's base branch (or `origin/<base>`); nothing is uncommitted; and the branch's own changes against
+  the base are the same before and after (`changedLinesKey`: each file's added and removed lines, context,
+  positions and blob ids aside). Conflicts resolved by keeping both sides keep them the same; a conflict
+  resolved by rewriting the branch's lines, or any edit made in a merge, does not. Looser than
+  `onlyBaseMergedIn` (which keeps a reviewer's pass, so it allows no conflict): this one only decides how
+  much oIDE says. The conflicted files come from `git merge-tree --write-tree --name-only` per merge.
+- **Never after a send-back.** A gate that sent checks or review findings back to the agent
+  (`Gate.sentBack`) is never merge-only: the fix changed the work. A first submit has nothing to compare.
+- **What it does.** The Verified state carries `mergedIn` (`commit`, `merges`, `conflicts`). The gate's
+  `notifyReady` says `mergeOnly`, and `AgentsService.notifyGateEnded` stays quiet (`quietGateEnd`), as it
+  already did for a re-verify on its own; failures always speak. The card gets one line ([board cards](#board-cards)).
+  The checks and the reviewer run as before: this changes what is said, not what is checked.
+- Telemetry: `verification_gate.merge_only`.
+
 ### State
 
 `AgentSummary.verification` (`AgentVerification`), set through `Supervisor.setVerification` by main
@@ -796,6 +820,12 @@ failed after 3 rounds: <reason>", "Needs a person: touches .github/workflows/ci.
 run: <reason>". "Verified · checks skipped" only appears for a project that declares no checks. A gate that
 steps aside (nothing to verify) or does not apply: the card moves on the submit, as before. A gate the
 user cancels (a message, Stop, Pause) leaves the card in progress until the next submit.
+
+A gate that ends Verified with only main merged in since the work was last Verified
+([merge-only](#merge-only-re-verify-one-line-no-notice)) posts one line instead of the agent's summary:
+"Main merged in (9f5b307), 2 conflicts in docs resolved · Verified again · checks 4/4". A re-verify on
+its own posts one line too: that, or "Checked again after the work changed · <outcome>". The card panel
+pins the latest of these gate lines above the comments.
 
 ### UI
 
