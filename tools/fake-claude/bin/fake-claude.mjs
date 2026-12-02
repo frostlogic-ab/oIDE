@@ -16,7 +16,7 @@
 //   verification gate sends, which carries "[Sent by oIDE] An independent reviewer found problems")
 //   reviewer-until-fixed (a reviewer: fails the work with a blocker until review-fixed.txt is in its worktree, then passes)
 //   capture-evidence (captures each http://localhost|127.0.0.1:<port> URL in the message with mcp__oide__capture_page,
-//   then submits for review with the captures that worked as `evidence`; ADR 0040)
+//   then submits for review with the captures that worked as `evidence`; ADR 0041)
 // A user message containing `[fake-scenario:<name>]` runs that scenario for its turn (overrides the list).
 // Image content blocks (`{type:'image',source:{type:'base64',media_type,data}}`) are accepted as the real CLI
 // does (2.1.325); `basic` names them in its reply ("[1 image: image/png, 178 bytes]"). A malformed image
@@ -800,7 +800,7 @@ const SCENARIOS = {
 
   // M5 gate: load and call an MCP tool. `[fake-tool:mcp__srv__tool]` and `[fake-args:{…}]` in the
   // message pick it; otherwise the first tool of the first stdio server in --mcp-config.
-  // Evidence in the gate (ADR 0040): capture every loopback URL in the message with mcp__oide__capture_page,
+  // Evidence in the gate (ADR 0041): capture every loopback URL in the message with mcp__oide__capture_page,
   // then submit for review with the captures that worked as evidence (the caption is the URL's path).
   async 'capture-evidence'(userText) {
     const urls = [...new Set(String(userText ?? '').match(/http:\/\/(?:localhost|127\.0\.0\.1|\[::1\]):\d+[^\s)\]]*/g) ?? [])];

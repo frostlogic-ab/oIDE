@@ -4,7 +4,7 @@
  * is a board operation, saved at once (text fields when they lose focus or on Enter).
  */
 import { useEffect, useId, useRef, useState } from 'react';
-import { BOARD_LIMITS, blockersOf, cardsBlockedBy, goalForCard, hasAcceptanceCriteriaHeading, resolveRoles, type AgentSummary, type ArtifactMeta, type BoardCard, type BoardOp, type BoardOpResult, type BoardProperty, type BoardValueInput, type KanbanBoard } from '@oide/protocol';
+import { BOARD_LIMITS, blockersOf, cardIssueUrl, cardsBlockedBy, goalForCard, hasAcceptanceCriteriaHeading, resolveRoles, type AgentSummary, type ArtifactMeta, type BoardCard, type BoardOp, type BoardOpResult, type BoardProperty, type BoardValueInput, type KanbanBoard } from '@oide/protocol';
 import { agentStatusMeta, Button, Checkbox, Dialog, Icon, IconButton, Select, StatusDot, Tooltip, cn } from '@oide/ui';
 import { OnceTip } from '../../../components/OnceTip';
 import { ResizableAside } from '../../../components/ResizableAside';
@@ -14,6 +14,9 @@ import { isImeComposing } from '../../../lib/ime';
 import { useRouter } from '../../../stores/router';
 import { MarkdownView } from '../Preview';
 import { relativeTime } from '../model';
+import { ipcErrorMessage, oide } from '../../../lib/bridge';
+import { toast } from '../../../stores/ui';
+import { issueLabel } from './issueSync';
 import { CriteriaChecklist } from '../../Review/CriteriaChecklist';
 import { approvalText, blockerCandidates, chipStyle, commentAuthorLabel, withAcceptanceCriteria, type CardApproval } from './boardModel';
 
@@ -36,9 +39,15 @@ export interface CardPanelProps {
   /** Whether the panel holds typed text not saved yet (the description being edited, a comment). */
   onDirtyChange: (dirty: boolean) => void;
   onEditProperties: () => void;
+  /** oIDE made this card from a GitHub issue (kanban-boards.md › Sources): Refresh from issue. */
+  issueImported?: boolean;
+  /** The issue changed on GitHub since the card's body was taken. */
+  issueChanged?: boolean;
+  /** Refresh from issue: the body becomes the issue's text (main reads it with the user's gh). */
+  onRefreshIssue?: () => Promise<boolean>;
 }
 
-export function CardPanel({ meta, board, card, agents, approval, onApprove, onOpenCard, apply, announce, onClose, guard, onDirtyChange, onEditProperties }: CardPanelProps) {
+export function CardPanel({ meta, board, card, agents, approval, onApprove, onOpenCard, apply, announce, onClose, guard, onDirtyChange, onEditProperties, issueImported = false, issueChanged = false, onRefreshIssue }: CardPanelProps) {
   const roles = resolveRoles(board);
   const inQueue = roles.queue === card.column;
   const queueColumn = board.columns.find((c) => c.id === roles.queue);
@@ -104,6 +113,8 @@ export function CardPanel({ meta, board, card, agents, approval, onApprove, onOp
             Edit properties
           </Button>
         </div>
+
+        <IssueRow board={board} card={card} imported={issueImported} changed={issueChanged} onRefresh={onRefreshIssue} announce={announce} guard={guard} />
 
         {inQueue && approval !== undefined && <ApprovalRow card={card} approval={approval} onApprove={onApprove} announce={announce} />}
         {showOutsideQueue && <OutsideQueueRow queueName={queueColumn!.name} />}
@@ -206,6 +217,51 @@ const approvedDate = (ts: number) => new Date(ts).toLocaleString(undefined, { da
  * A card in the queue column: whether a person approved it (ADR 0037). Approvals live in oIDE's
  * database, never in the board file; an edit of the title, body or blockers after it needs a new one.
  */
+/**
+ * The card's GitHub issue (kanban-boards.md › Sources): the link (opened in the browser), and for a card
+ * oIDE imported, Refresh from issue. The body changes only on that click, never on a sync.
+ */
+function IssueRow({ board, card, imported, changed, onRefresh, announce, guard }: { board: KanbanBoard; card: BoardCard; imported: boolean; changed: boolean; onRefresh?: (() => Promise<boolean>) | undefined; announce: (m: string) => void; guard: (action: () => void) => void }) {
+  const [busy, setBusy] = useState(false);
+  const url = cardIssueUrl(board, card);
+  if (!url) return null;
+  const refresh = () =>
+    guard(() => {
+      if (!onRefresh) return;
+      setBusy(true);
+      void onRefresh()
+        .then((ok) => ok && announce(`Refreshed ${card.title} from its issue.`))
+        .finally(() => setBusy(false));
+    });
+  return (
+    <section aria-label="GitHub issue" className={cn('flex flex-col gap-2 rounded-lg border p-3', changed ? 'border-warn-line bg-warn-bg' : 'border-line-2 bg-card')}>
+      <div className="flex items-center gap-2 min-w-0 text-[12.5px]">
+        <Icon name="link" size={14} />
+        <span className="text-ink-3 shrink-0">{imported ? 'Imported from' : 'Issue'}</span>
+        <a
+          href={url}
+          className="min-w-0 truncate text-link hover:text-link-hover font-mono text-[12px]"
+          title={url}
+          onClick={(e) => {
+            e.preventDefault();
+            void oide.invoke('shell.openExternal', { url }).catch((err: unknown) => toast(`Could not open the issue: ${ipcErrorMessage(err)}`, 'error'));
+          }}
+        >
+          {issueLabel(url)}
+        </a>
+      </div>
+      {changed && <p className="m-0 text-[12px] text-warn">The issue changed on GitHub since this card was written from it.</p>}
+      {imported && onRefresh && (
+        <div>
+          <Button size={28} variant={changed ? 'primary' : 'ghost'} icon="refresh" onClick={refresh} disabled={busy} title="Replace the description with the issue's text as it is on GitHub now">
+            {busy ? 'Refreshing…' : 'Refresh from issue'}
+          </Button>
+        </div>
+      )}
+    </section>
+  );
+}
+
 function ApprovalRow({ card, approval, onApprove, announce }: { card: BoardCard; approval: CardApproval | null; onApprove?: (cardId: string) => Promise<boolean>; announce: (m: string) => void }) {
   const [busy, setBusy] = useState(false);
   const ok = approval?.state === 'approved';

@@ -860,7 +860,7 @@ describe('reviewer tools (ADR 0034)', () => {
   });
 });
 
-describe('capture_page and evidence (ADR 0040)', () => {
+describe('capture_page and evidence (ADR 0041)', () => {
   /** A capture backend that records calls and knows the ids it made for each agent. */
   function fakeCapture() {
     const calls: Array<{ agentId: string; url: string; width?: number; height?: number; fullPage?: boolean }> = [];

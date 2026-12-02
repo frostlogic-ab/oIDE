@@ -575,3 +575,72 @@ describe('kanban boards: blocked by', () => {
     expect(cardApprovalContent({ title: 'A', body: '' })).toBe(cardApprovalContent({ title: 'A', body: '', blockedBy: [] }));
   });
 });
+
+describe('kanban boards: sources (GitHub issues)', () => {
+  it('set_sources sets the whole list by column name or id; [] removes them', () => {
+    const { board, run } = setup();
+    let b = run(board, [{ op: 'set_sources', sources: [{ kind: 'github-issues', label: 'oide' }, { kind: 'github-issues', label: 'bug', column: 'proposed' }] }]).board;
+    expect(b.sources).toEqual([{ kind: 'github-issues', label: 'oide' }, { kind: 'github-issues', label: 'bug', column: col(b, 'Proposed').id }]);
+    b = run(b, [{ op: 'set_sources', sources: [] }]).board;
+    expect(b.sources).toBeUndefined();
+  });
+
+  it('only the user sets sources: agents and oIDE itself are refused', () => {
+    const { board, run } = setup();
+    const ops: BoardOp[] = [{ op: 'set_sources', sources: [{ kind: 'github-issues', label: 'oide' }] }];
+    expect(() => run(board, ops, { author: 'agent:a1' })).toThrow(/Only the user sets the sources/);
+    expect(() => run(board, ops, { author: BOARD_OIDE_AUTHOR })).toThrow(/Only the user/);
+  });
+
+  it('a source never imports into the queue, needs a label, and names a label once', () => {
+    const { board, run } = setup();
+    expect(() => run(board, [{ op: 'set_sources', sources: [{ kind: 'github-issues', label: 'oide', column: 'Approved' }] }])).toThrow(/never land in the queue/);
+    expect(() => run(board, [{ op: 'set_sources', sources: [{ kind: 'github-issues', label: 'oide' }, { kind: 'github-issues', label: 'OIDE' }] }])).toThrow(/already a source/);
+    const parse = (label: string) => BoardOps.safeParse([{ op: 'set_sources', sources: [{ kind: 'github-issues', label }] }]).success;
+    expect(parse('')).toBe(false);
+    expect(parse('  ')).toBe(false);
+    expect(parse('a,b')).toBe(false);
+    expect(parse('needs"triage')).toBe(false);
+    expect(parse('bad\nlabel')).toBe(false);
+    expect(parse('x'.repeat(51))).toBe(false);
+    expect(parse('good first issue')).toBe(true);
+    // At most five.
+    expect(BoardOps.safeParse([{ op: 'set_sources', sources: Array.from({ length: 6 }, (_, i) => ({ kind: 'github-issues', label: `l${i}` })) }]).success).toBe(false);
+  });
+
+  it('deleting the column of a source falls back to the default; a file naming an unknown column is mended', () => {
+    const { board, run } = setup();
+    let b = run(board, [{ op: 'set_sources', sources: [{ kind: 'github-issues', label: 'oide', column: 'Proposed' }] }]).board;
+    b = run(b, [{ op: 'delete_column', column: 'Proposed' }]).board;
+    expect(b.sources).toEqual([{ kind: 'github-issues', label: 'oide' }]);
+    const raw = { ...defaultBoard(ids()), sources: [{ kind: 'github-issues', label: 'oide', column: 'col_gone' }] };
+    expect(parseBoard(JSON.stringify(raw)).sources).toEqual([{ kind: 'github-issues', label: 'oide' }]);
+    expect(() => checkBoard(raw as KanbanBoard)).toThrow(/unknown column col_gone/);
+  });
+
+  it('a board file with sources that do not fit still opens: bad entries dropped, at most five kept', () => {
+    const b = defaultBoard(ids());
+    const ok = (label: string) => ({ kind: 'github-issues', label });
+    const raw = { ...b, sources: [ok('a'), { kind: 'linear', team: 'x' }, ok('bad,label'), ok('b'), ok('c'), ok('d'), ok('e'), ok('f')] };
+    expect(parseBoard(JSON.stringify(raw)).sources?.map((s) => s.label)).toEqual(['a', 'b', 'c', 'd', 'e']);
+    expect(parseBoard(JSON.stringify({ ...b, sources: 'nope' })).sources).toEqual([]);
+    expect(parseBoard(JSON.stringify(b)).sources).toBeUndefined();
+  });
+
+  it('a column that becomes the queue is no longer a source column', () => {
+    const { board, run } = setup();
+    let b = run(board, [{ op: 'set_sources', sources: [{ kind: 'github-issues', label: 'oide', column: 'Proposed' }, { kind: 'github-issues', label: 'bug', column: 'In review' }] }]).board;
+    b = run(b, [{ op: 'set_roles', queue: 'Proposed' }]).board;
+    expect(b.sources).toEqual([{ kind: 'github-issues', label: 'oide' }, { kind: 'github-issues', label: 'bug', column: col(b, 'In review').id }]);
+    // The list can still be edited as a whole.
+    expect(run(b, [{ op: 'set_sources', sources: b.sources!.slice(1) }]).board.sources).toHaveLength(1);
+  });
+
+  it('set_sources is its own telemetry area and says so in the history', () => {
+    const { board, run } = setup();
+    const ops: BoardOp[] = [{ op: 'set_sources', sources: [{ kind: 'github-issues', label: 'oide' }] }];
+    const r = run(board, ops);
+    expect(boardOpsArea(ops)).toBe('sources');
+    expect(describeBoardOps(board, r.board, ops, r.results)).toBe('Changed the sources');
+  });
+});

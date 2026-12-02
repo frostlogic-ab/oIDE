@@ -1,4 +1,4 @@
-import type { AgentSummary } from '@oide/protocol';
+import { providerOf, type AgentSummary } from '@oide/protocol';
 import { Tooltip } from '@oide/ui';
 import { formatResetTime, formatResetWhen } from '../../lib/format';
 import { windowLabel } from '../../lib/planWindows';
@@ -7,10 +7,13 @@ export { windowLabel };
 
 export type PlanUsage = NonNullable<AgentSummary['planUsage']>;
 
-/** Newest plan usage reported by any agent (the CLI's `rate_limit_event`, once per turn). */
+/**
+ * Newest Claude Code plan usage reported by any agent (the CLI's `rate_limit_event`, once per turn). A Codex agent's
+ * usage windows are its own plan's (Settings › Codex, the Codex chip), never Claude Code's meter.
+ */
 export function latestPlanUsage(agents: readonly AgentSummary[]): PlanUsage | undefined {
   let best: AgentSummary | undefined;
-  for (const a of agents) if (a.planUsage && (!best || a.updatedAt > best.updatedAt)) best = a;
+  for (const a of agents) if (a.planUsage && providerOf(a) === 'claude' && (!best || a.updatedAt > best.updatedAt)) best = a;
   return best?.planUsage;
 }
 

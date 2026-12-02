@@ -29,17 +29,26 @@ export const PERMISSION_MODE_LABELS: Record<PermissionMode, string> = {
 
 /**
  * The agent CLI an agent runs on (ADR 0030, wiki agent-providers.md): the user's own `claude`
- * (stream-json) or the user's own Antigravity `agy` (Agent Client Protocol). Codex and Cursor can
- * join through ACP later.
+ * (stream-json), the user's own Antigravity `agy` (Agent Client Protocol) or the user's own OpenAI
+ * `codex` (its app-server protocol, ADR 0040). Cursor can join later.
  */
-export const AgentProvider = z.enum(['claude', 'antigravity']);
+export const AgentProvider = z.enum(['claude', 'antigravity', 'codex']);
 export type AgentProvider = z.infer<typeof AgentProvider>;
 export const AGENT_PROVIDERS: readonly AgentProvider[] = AgentProvider.options;
 
 export const AGENT_PROVIDER_LABELS: Record<AgentProvider, string> = {
   claude: 'Claude Code',
   antigravity: 'Antigravity',
+  codex: 'Codex',
 };
+
+/**
+ * The CLIs other than Claude Code (ADR 0030, ADR 0040): driven over JSON-RPC, their session id is their own
+ * (known once the session started), they ask oIDE before tool calls, and oIDE applies the permission rules.
+ */
+export function isRpcProvider(p: AgentProvider): p is Exclude<AgentProvider, 'claude'> {
+  return p !== 'claude';
+}
 
 /** The provider of a spec or summary; agents saved before providers existed are Claude Code agents. */
 export function providerOf(x: { provider?: AgentProvider | undefined } | undefined): AgentProvider {
@@ -552,7 +561,7 @@ export const ReviewSubmission = z.object({
   summary: z.string(),
   checks: z.array(CheckResult).default([]),
   pr: PrDraft.optional(),
-  /** Screenshots the agent captured with `capture_page` (ids and captions; the images stay on disk, ADR 0040). */
+  /** Screenshots the agent captured with `capture_page` (ids and captions; the images stay on disk, ADR 0041). */
   evidence: z.array(ReviewEvidence).max(EVIDENCE_LIMITS.perReview).optional(),
   submittedAt: z.number(),
 });

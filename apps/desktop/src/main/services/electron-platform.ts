@@ -256,10 +256,11 @@ export function electronPlatform(ctx: MainContext, terminals: TerminalService): 
     bundledIndexPath: app.isPackaged ? join(process.resourcesPath, 'marketplace', 'index.json') : join(repoRoot, 'tools', 'marketplace-index', 'bundled', 'index.json'),
     ...(process.env.OIDE_CLAUDE_PATH ? { cliPathOverride: process.env.OIDE_CLAUDE_PATH } : {}),
     ...(process.env.OIDE_AGY_PATH ? { agyPathOverride: process.env.OIDE_AGY_PATH } : {}),
+    ...(process.env.OIDE_CODEX_PATH ? { codexPathOverride: process.env.OIDE_CODEX_PATH } : {}),
     ...(openable ? { openablePaths: openable } : {}),
     terminals,
     snapshotPage: snapshotArtifactPage,
-    // Screenshots of the agent's dev server (ADR 0040): desktop only.
+    // Screenshots of the agent's dev server (ADR 0041): desktop only.
     capturePage: captureLoopbackPage,
     background: true,
   };

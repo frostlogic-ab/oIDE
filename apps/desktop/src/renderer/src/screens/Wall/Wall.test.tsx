@@ -115,7 +115,7 @@ describe('Wall tiles', () => {
     expect(within(t).queryByText('Open PR')).toBeNull();
   });
 
-  it('a review tile says how many screenshots the agent handed over (ADR 0040)', () => {
+  it('a review tile says how many screenshots the agent handed over (ADR 0041)', () => {
     const a = useAgents.getState().byId['a-webhook']!;
     const evidence = [1, 2, 3].map((n) => ({ id: `ev-00000000000000000000000${n}`, caption: `Screen ${n}` }));
     useAgents.setState((s) => ({ byId: { ...s.byId, [a.id]: { ...a, review: { ...a.review!, evidence } } } }));

@@ -141,7 +141,7 @@ describe('Review screen for an agent that is not on the Wall', () => {
   });
 });
 
-describe('Review screen evidence (ADR 0040)', () => {
+describe('Review screen evidence (ADR 0041)', () => {
   const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
 
   it('shows the screenshots under the checks with their captions, fetched from main, and opens one large', async () => {

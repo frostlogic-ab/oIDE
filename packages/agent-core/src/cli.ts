@@ -2,9 +2,10 @@ import { execFile } from 'node:child_process';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, extname, isAbsolute, posix, resolve, win32 } from 'node:path';
-import { TESTED_AGY_RANGE, TESTED_CLI_RANGE, type CliInfo, type CliModel } from '@oide/protocol';
+import { TESTED_AGY_RANGE, TESTED_CLI_RANGE, TESTED_CODEX_RANGE, type CliInfo, type CliModel } from '@oide/protocol';
 import { allowListEnv, cliCommand, findOnPath, nodeBinary } from './args.js';
 import { AGY_ENV_ALLOW_LIST } from './acp/launch.js';
+import { CODEX_ENV_ALLOW_LIST } from './codex/launch.js';
 
 export { findOnPath } from './args.js';
 
@@ -269,4 +270,93 @@ export async function detectAntigravity(pathOverride?: string, opts: DetectAgyOp
     if (parsed.length) models = parsed;
   }
   return { ...none, found: true, path, version, inTestedRange: inTestedAgyRange(version), ...(models ? { models } : {}) };
+}
+// ---------------------------------------------------------------- Codex (ADR 0040)
+
+/**
+ * Where OpenAI's installers put `codex`, tried after PATH. Windows: the standalone installer's folder
+ * (`%LOCALAPPDATA%\Programs\OpenAI\Codex\bin\codex.exe`, verified with codex 0.172.0; it is not on PATH). macOS and
+ * Linux (not verified): `~/.local/bin/codex`, then Homebrew and `/usr/local/bin`. npm's global `codex` is on PATH.
+ */
+export function knownCodexPaths(env: Record<string, string | undefined> = process.env, platform: NodeJS.Platform = process.platform): string[] {
+  if (platform === 'win32') {
+    const local = env.LOCALAPPDATA || win32.join(env.USERPROFILE || homedir(), 'AppData', 'Local');
+    return win32.isAbsolute(local) ? [win32.join(local, 'Programs', 'OpenAI', 'Codex', 'bin', 'codex.exe')] : [];
+  }
+  const home = env.HOME || homedir();
+  return [...(posix.isAbsolute(home) ? [posix.join(home, '.local', 'bin', 'codex')] : []), '/opt/homebrew/bin/codex', '/usr/local/bin/codex'];
+}
+
+export function inTestedCodexRange(version: string): boolean {
+  return compareVersions(version, TESTED_CODEX_RANGE.min) >= 0 && compareVersions(version, TESTED_CODEX_RANGE.max) <= 0;
+}
+
+/**
+ * `codex debug models` output: `{models: [{slug, display_name, visibility}]}` (recorded on codex 0.172.0). Models
+ * Codex hides from its own picker (`visibility: hide`) are left out.
+ */
+export function parseCodexModels(stdout: string): CliModel[] {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(stdout);
+  } catch {
+    return [];
+  }
+  const list = (parsed as { models?: unknown } | null)?.models;
+  if (!Array.isArray(list)) return [];
+  const out: CliModel[] = [];
+  for (const m of list) {
+    const slug = (m as { slug?: unknown })?.slug;
+    const label = (m as { display_name?: unknown })?.display_name;
+    if ((m as { visibility?: unknown })?.visibility === 'hide') continue;
+    if (typeof slug !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/.test(slug) || out.some((x) => x.id === slug)) continue;
+    out.push({ id: slug, label: typeof label === 'string' && label.trim() ? label.trim().slice(0, 200) : slug });
+  }
+  return out;
+}
+
+/**
+ * `codex login status`: Codex says "Logged in using ChatGPT" (on stderr, exit 0; recorded on codex 0.172.0) when it
+ * has a sign-in. oIDE reads only that sentence, never the sign-in itself. A failed run counts as signed out.
+ */
+export function parseCodexLoginStatus(out: { stdout: string; stderr: string; code: number | null }): CliInfo['signedIn'] {
+  const text = `${out.stdout}\n${out.stderr}`;
+  if (out.code === 0 && /^\s*Logged in\b/im.test(text)) return 'yes';
+  if (out.code !== null && out.code !== 0) return 'no';
+  if (/\bnot logged in\b/i.test(text)) return 'no';
+  return 'unknown';
+}
+
+export interface DetectCodexOptions extends DetectOptions {
+  /** Also run `codex debug models` and `codex login status` (skipped in tests that only need the binary). Default true. */
+  models?: boolean;
+}
+
+/**
+ * Find the user's `codex` (Settings path, else PATH, else the installer's folder) and read its version, its models
+ * and whether it is signed in. No model call and no credentials touched: these commands use Codex's own sign-in.
+ */
+export async function detectCodex(pathOverride?: string, opts: DetectCodexOptions = {}): Promise<CliInfo> {
+  const timeoutMs = opts.timeoutMs ?? 15_000;
+  const none: CliInfo = { provider: 'codex', found: false, inTestedRange: false, signedIn: 'unknown', features: {} };
+  let path = pathOverride;
+  if (path && !isAbsolute(path) && !extname(path)) path = findOnPath(path, opts.env) ?? path;
+  if (!path) path = findOnPath('codex', opts.env) ?? firstExecutable(opts.knownPaths ?? knownCodexPaths(opts.env));
+  if (!path || (isAbsolute(path) && !existsSync(path))) return none;
+  const cmd = cliCommand(path);
+  const ver = await run(cmd.command, [...cmd.args, '--version'], timeoutMs);
+  const version = /(\d+\.\d+\.\d+)/.exec(ver.stdout)?.[1];
+  if (ver.code !== 0 || !version) return { ...none, path };
+  let models: CliModel[] | undefined;
+  let signedIn: CliInfo['signedIn'] = 'unknown';
+  if (opts.models !== false) {
+    const [list, login] = await Promise.all([
+      run(cmd.command, [...cmd.args, 'debug', 'models'], Math.max(timeoutMs, 30_000), CODEX_ENV_ALLOW_LIST),
+      run(cmd.command, [...cmd.args, 'login', 'status'], timeoutMs, CODEX_ENV_ALLOW_LIST),
+    ]);
+    const parsed = list.code === 0 ? parseCodexModels(list.stdout) : [];
+    if (parsed.length) models = parsed;
+    signedIn = parseCodexLoginStatus(login);
+  }
+  return { ...none, found: true, path, version, inTestedRange: inTestedCodexRange(version), signedIn, ...(models ? { models } : {}) };
 }

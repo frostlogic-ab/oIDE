@@ -4,6 +4,7 @@ import { ArtifactFile, ArtifactFileContent, ArtifactHost, ArtifactHostScope, Art
 import { BOARD_LIMITS, BoardOps, KanbanBoard } from './board.js';
 import { EvidenceId, EvidenceImage } from './evidence.js';
 import { AutopilotStatus } from './autopilot.js';
+import { IssueSyncStatus } from './issue-sync.js';
 import { AgentEvent } from './events.js';
 import { CustomServer, ExtensionSettingField, ExtensionSettingValue, ExtensionUpdate, InstalledExtension, MarketplaceEntry } from './extensions.js';
 import { CloneProgress, CloneUrl, FolderName, GithubRepo } from './newProject.js';
@@ -413,7 +414,7 @@ export const Commands = {
   'review.sendFeedback': cmd(z.object({ agentId: Id, note: z.string().optional() }), Ok),
   'review.setViewed': cmd(z.object({ agentId: Id, path: z.string(), viewed: z.boolean() }), Ok),
   'review.viewed': cmd(z.object({ agentId: Id }), z.array(z.string())),
-  /** One screenshot of an agent's review (ADR 0040): only from that agent's own evidence folder, checked as PNG. */
+  /** One screenshot of an agent's review (ADR 0041): only from that agent's own evidence folder, checked as PNG. */
   'review.evidence': cmd(z.object({ agentId: Id, id: EvidenceId }), EvidenceImage),
   /**
    * Request a review (ADR 0034): main commits the agent's pending files and starts a read-only
@@ -752,6 +753,18 @@ export const Commands = {
   'autopilot.setEnabled': cmd(z.object({ boardId: Id, enabled: z.boolean() }), AutopilotStatus),
   /** Pause (or resume) every Autopilot start, at once. */
   'autopilot.pause': cmd(z.object({ paused: z.boolean() }), AutopilotStatus),
+  /**
+   * GitHub issues as cards (kanban-boards.md › Sources): whether a board syncs its issues (and why not),
+   * its last sync, and the cards whose issue changed since. Kept on this machine, never in board.json.
+   */
+  'issues.status': cmd(z.object({ boardId: Id }), IssueSyncStatus),
+  /** Sync now: read the sources' issues with the user's gh and add or note them (at most every 2 minutes). */
+  'issues.sync': cmd(z.object({ boardId: Id }), IssueSyncStatus),
+  /**
+   * Refresh from issue (the user's path only): replace the card's body with the issue's text as it is on
+   * GitHub now. Only cards oIDE imported from an issue. A card approved for the queue loses its approval.
+   */
+  'issues.refreshCard': cmd(z.object({ boardId: Id, cardId: z.string().min(1).max(64) }), IssueSyncStatus),
   'artifacts.previewUrl': cmd(z.object({ id: Id }), z.object({ url: z.string() })),
   /**
    * The user answered a preview's "Allow this site?" bar (ADR 0032): let the artifact load assets
@@ -942,6 +955,8 @@ export const Events = {
   'accounts.usage': z.array(AccountUsage),
   /** Autopilot's state changed (a board switched, a start, a new hold reason, Pause). */
   'autopilot.changed': AutopilotStatus,
+  /** A board's issue sync changed (a sync ran, a card was refreshed): its status, for the board's header. */
+  'issues.changed': IssueSyncStatus,
   'terminal.data': z.object({ terminalId: Id, data: z.string() }),
   'terminal.exit': z.object({ terminalId: Id, code: z.number().nullable() }),
   'extensions.changed': z.array(InstalledExtension),

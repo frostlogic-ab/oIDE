@@ -41,7 +41,7 @@ rules in [constraints](constraints.md). Where things live: [desktop-shell](deskt
 
 ## Capture window (screenshots of the running app)
 
-[ADR 0040](../../adr/0040-evidence-screenshots-of-the-running-app.md). `capture_page` renders a page of the project's dev server, which may be code the agent just
+[ADR 0041](../../adr/0041-evidence-screenshots-of-the-running-app.md). `capture_page` renders a page of the project's dev server, which may be code the agent just
 wrote, in a hidden window (`services/page-capture-window.ts`), treated as hostile:
 
 - Loopback only (`http://localhost|127.0.0.1|[::1]:<port>`), checked in the MCP server and in main. A
@@ -64,6 +64,23 @@ wrote, in a hidden window (`services/page-capture-window.ts`), treated as hostil
   the worktree; it goes with the agent. `submit_for_review` refuses evidence ids the agent did not
   capture; `review.evidence` serves only an id on that agent's own review. Nothing is uploaded; URLs,
   captions and images never reach telemetry or logs. Test: `test/security/capture-window.test.ts`.
+
+## Board sources (GitHub issues)
+
+Issues reach cards through the user's own `gh` (no token, no call to GitHub's API from oIDE;
+[kanban-boards](kanban-boards.md#sources-github-issues)). Their text is written by strangers and treated as untrusted:
+
+- Only the user sets a source (`set_sources`: refused by `applyBoardOps` for any other author, by
+  `mcpArtifacts.updateBoard` for agents, and dropped from boards agents create). A label is required: only people
+  with triage rights can label an issue on a public repository.
+- Imported cards never land in the queue column; an agent starts on one only after a person acts (Start an agent,
+  or approving that exact text into the queue, ADR 0037). Refreshing an approved card's body voids the approval.
+- gh runs only in trusted projects, never offline, with `--label=<label>` (a label is never read as a flag) and the
+  issue URL checked before `gh issue view`. Bodies render as Markdown with no HTML trusted.
+- `Closes #<n>` goes into a pull request only for the card oIDE made for the issue (bound by card id on this
+  machine) and only when `gh repo view` names the same repository as the issue: an agent editing an Issue link
+  cannot choose which issue that line names. A closing keyword an agent writes into its own PR draft stays as
+  written (the person reviews the PR before merging it).
 
 ## Web mode
 

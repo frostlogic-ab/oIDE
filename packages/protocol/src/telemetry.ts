@@ -108,14 +108,18 @@ export function appVersionValue(v: string | undefined | null): string {
 
 // ------------------------------------------------------------------------------- enum helpers
 
-export const MODEL_FAMILY_VALUES = ['opus', 'sonnet', 'haiku', 'fable', 'gemini', 'custom', 'other'] as const;
+export const MODEL_FAMILY_VALUES = ['opus', 'sonnet', 'haiku', 'fable', 'gemini', 'gpt', 'custom', 'other'] as const;
 export const ModelFamilyValue = z.enum(MODEL_FAMILY_VALUES);
 export type ModelFamilyValue = z.infer<typeof ModelFamilyValue>;
-/** `opus`, `claude-opus-5-5`, `claude-opus-5-5[1m]` → `opus`; Antigravity's `gemini-…` slugs → `gemini`. Never the raw id of a custom model. */
+/**
+ * `opus`, `claude-opus-5-5`, `claude-opus-5-5[1m]` → `opus`; Antigravity's `gemini-…` slugs → `gemini`; Codex's
+ * `gpt-…` slugs → `gpt` (recorded on codex 0.172.0: `gpt-6-luna`). Never the raw id of a custom model.
+ */
 export function modelFamilyOf(model: string | undefined, custom = false): ModelFamilyValue {
   if (custom) return 'custom';
   const m = /(opus|sonnet|haiku|fable|gemini)/i.exec(model ?? '');
-  return m ? (m[1]!.toLowerCase() as ModelFamilyValue) : 'other';
+  if (m) return m[1]!.toLowerCase() as ModelFamilyValue;
+  return /^gpt-/i.test(model ?? '') ? 'gpt' : 'other';
 }
 
 /** Tool categories for permission answers. MCP tools are only ever `mcp` (never the server or tool name). */
@@ -236,6 +240,11 @@ export const TELEMETRY_SETTING_KEYS = [
   'antigravity.allowBypass',
   'antigravity.extraFlags',
   'antigravity.defaultModel',
+  'codex.cliPath',
+  'codex.defaultMode',
+  'codex.allowBypass',
+  'codex.extraFlags',
+  'codex.defaultModel',
   'spawn.defaultProvider',
   'models.defaultPresetId',
   'models.defaultEffort',
@@ -304,6 +313,7 @@ export const SETTINGS_SECTION_IDS = [
   'cli',
   'models',
   'antigravity',
+  'codex',
   'agents',
   'tech',
   'perms',
@@ -377,6 +387,9 @@ export const TELEMETRY_EVENTS = {
       /** The Antigravity CLI (`agy`) was found, and its version (ADR 0030). */
       agy_found: z.boolean().optional(),
       agy_version: CliVersionBucket.optional(),
+      /** The Codex CLI (`codex`) was found, and its version (ADR 0040). */
+      codex_found: z.boolean().optional(),
+      codex_version: CliVersionBucket.optional(),
       projects: CountBucket,
       agents: CountBucket,
     }),
@@ -825,6 +838,12 @@ export const TELEMETRY_EVENTS = {
       files: CountBucket,
     }),
   }),
+  issues_synced: def({
+    from: 'main',
+    question:
+      'Do boards bring GitHub issues in as cards (kanban-boards.md › Sources): how often a sync runs, how often it fails or cannot run (gh missing, offline, untrusted project), and how many cards one adds?',
+    props: z.object({ outcome: z.enum(['ok', 'error', 'unavailable']), added: CountBucket }),
+  }),
   autopilot_toggled: def({
     from: 'main',
     question: 'Do people switch Autopilot (ADR 0039) on for their boards, and do they switch it off again?',
@@ -866,14 +885,14 @@ export const TELEMETRY_EVENTS = {
       reviewer: z.enum(['same', 'cross']),
       /** Settings asked for another CLI than the one that reviewed (it was not found, signed out or out of quota). */
       fallback: z.boolean(),
-      /** Screenshots of the running app the reviewer was shown (ADR 0040; never an image, caption or URL). */
+      /** Screenshots of the running app the reviewer was shown (ADR 0041; never an image, caption or URL). */
       evidence: CountBucket.optional(),
     }),
   }),
   page_captured: def({
     from: 'main',
     question:
-      'Do agents capture screenshots of the pages they build (capture_page, ADR 0040), and how often is a capture refused (not loopback, a redirect to another site, the per-turn limit), timed out or failed?',
+      'Do agents capture screenshots of the pages they build (capture_page, ADR 0041), and how often is a capture refused (not loopback, a redirect to another site, the per-turn limit), timed out or failed?',
     props: z.object({ outcome: z.enum(['ok', 'refused', 'timeout', 'error']) }),
   }),
   artifact_thumbnail_rendered: def({
@@ -893,7 +912,7 @@ export const TELEMETRY_EVENTS = {
       'Do people and agents work kanban boards together: who changes a board (the user or an agent), what they change (cards, comments, columns, properties, agents started from a card) and how many changes go at once?',
     props: z.object({
       by: z.enum(['user', 'agent']),
-      area: z.enum(['cards', 'comments', 'columns', 'properties', 'agent_link', 'roles', 'blockers', 'mixed']),
+      area: z.enum(['cards', 'comments', 'columns', 'properties', 'agent_link', 'roles', 'blockers', 'sources', 'mixed']),
       ops: CountBucket,
     }),
   }),

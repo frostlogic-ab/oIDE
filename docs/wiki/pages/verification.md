@@ -458,7 +458,7 @@ With the gate on, "ready for review" fires when the gate ends, not on the first 
 
 ### Evidence: screenshots of the running app
 
-[ADR 0040](../../adr/0040-evidence-screenshots-of-the-running-app.md). For work on a user interface the gate carries pictures, not only a verdict. An agent with a
+[ADR 0041](../../adr/0041-evidence-screenshots-of-the-running-app.md). For work on a user interface the gate carries pictures, not only a verdict. An agent with a
 local dev server running calls `mcp__oide__capture_page { url, width?, height?, fullPage?, caption? }`
 (loopback only; oIDE renders it in a hidden, sandboxed window with its own session; desktop only),
 looks at the image it gets back, and passes the screens that show its change to `submit_for_review` as

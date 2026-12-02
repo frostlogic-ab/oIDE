@@ -126,7 +126,7 @@ describe('buildLaunch', () => {
     expect(design.appendSystemPrompt).not.toMatch(/boardId/);
   });
 
-  it('asks for screenshots as evidence only where capture_page is offered, and never pre-allows a capture (ADR 0040)', () => {
+  it('asks for screenshots as evidence only where capture_page is offered, and never pre-allows a capture (ADR 0041)', () => {
     const desktop = buildLaunch(spec(), ctx({ capturePages: true }));
     expect(desktop.appendSystemPrompt).toMatch(/When the task changes what a user sees and a local dev server can run, .*mcp__oide__capture_page.*`evidence` to submit_for_review/);
     // In the modes that ask, a capture goes through the normal permission prompt.

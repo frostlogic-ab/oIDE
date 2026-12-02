@@ -58,7 +58,7 @@ export interface LaunchContext {
    * knows retrieval agents. Default: Settings › Agents › "Agents can start agents", no `startedBy` and no `autopilot` (ADR 0039).
    */
   startAgents?: boolean;
-  /** `mcp__oide__capture_page` is offered (desktop only, ADR 0040): the contract asks for screenshots as evidence. */
+  /** `mcp__oide__capture_page` is offered (desktop only, ADR 0041): the contract asks for screenshots as evidence. */
   capturePages?: boolean;
   /** Attachments for the first message (files already copied into the agent's folder). Default: `spec.attachments`. */
   firstAttachments?: readonly MessageAttachment[];
@@ -86,6 +86,8 @@ export interface LaunchPlan {
   warnings: string[];
   /** ACP agents (Antigravity, ADR 0030): what the driver sends over stdin to start the session. */
   acp?: import('./acp/launch.js').AcpLaunch;
+  /** Codex agents (ADR 0040): what the driver sends in `thread/start` and how it answers Codex's requests. */
+  codex?: import('./codex/launch.js').CodexLaunch;
 }
 
 export class LaunchError extends Error {
@@ -512,7 +514,7 @@ export function startAgentsContract(opts: { boardId?: string } = {}): string[] {
   ];
 }
 
-/** ADR 0040: screenshots of the running app as evidence on the review (only where `capture_page` is offered). */
+/** ADR 0041: screenshots of the running app as evidence on the review (only where `capture_page` is offered). */
 export const CAPTURE_CONTRACT =
   '- When the task changes what a user sees and a local dev server can run, start it, capture the changed screens with mcp__oide__capture_page (http://localhost with its port), look at them, and pass their ids with a short caption as `evidence` to submit_for_review.';
 
@@ -721,7 +723,11 @@ export const EDIT_TOOLS: ReadonlySet<string> = new Set(['Edit', 'Write', 'MultiE
 export function editPaths(toolName: string, input: unknown): string[] | undefined {
   if (!EDIT_TOOLS.has(toolName)) return undefined;
   const rec = input && typeof input === 'object' ? (input as Record<string, unknown>) : {};
-  return [rec.file_path, rec.notebook_path, rec.path, rec.Path].filter((v): v is string => typeof v === 'string');
+  // A Codex file change may touch several files (`files: [{path}]`, codex/translate.ts): every one is checked.
+  const files = Array.isArray(rec.files) ? rec.files.map((f) => (f && typeof f === 'object' ? (f as { path?: unknown }).path : undefined)) : [];
+  // An entry with no path cannot be checked: '' fails every check (outside the root, never auto-allowed).
+  const filePaths = files.map((p) => (typeof p === 'string' ? p : ''));
+  return [rec.file_path, rec.notebook_path, rec.path, rec.Path, ...filePaths].filter((v): v is string => typeof v === 'string');
 }
 
 /**
@@ -734,8 +740,9 @@ function pathMayBeProtected(p: string): boolean {
   const parts = p.split(/[\\/]+/).filter((c) => c !== '' && c !== '.' && c !== '..');
   if (parts.some((c) => /[. ]$/.test(c))) return true;
   const lower = parts.map((c) => c.toLowerCase());
-  // `.agents/` and `.gemini/` configure Antigravity (hooks, MCP servers, settings) the way `.claude/` configures Claude Code.
-  return lower.some((c) => c === '.oide' || c === '.claude' || c === '.agents' || c === '.gemini') || lower[lower.length - 1] === '.mcp.json';
+  // `.agents/` and `.gemini/` configure Antigravity (hooks, MCP servers, settings) the way `.claude/` configures Claude Code;
+  // `.codex/` configures Codex (config, hooks, rules that approve commands).
+  return lower.some((c) => c === '.oide' || c === '.claude' || c === '.agents' || c === '.gemini' || c === '.codex') || lower[lower.length - 1] === '.mcp.json';
 }
 
 /**

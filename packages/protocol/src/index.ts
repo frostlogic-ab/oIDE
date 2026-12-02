@@ -9,6 +9,7 @@ export * from './human-paths.js';
 export * from './extensions.js';
 export * from './artifacts.js';
 export * from './board.js';
+export * from './issue-sync.js';
 export * from './autopilot.js';
 export * from './sha256.js';
 export * from './updates.js';

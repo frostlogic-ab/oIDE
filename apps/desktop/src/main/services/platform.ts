@@ -57,13 +57,15 @@ export interface Platform {
   cliPathOverride?: string;
   /** Path override for the Antigravity CLI (`OIDE_AGY_PATH`, tests); wins over Settings. */
   agyPathOverride?: string;
+  /** Path override for the Codex CLI (`OIDE_CODEX_PATH`, tests); wins over Settings. */
+  codexPathOverride?: string;
   /** Terminal service (node-pty), for the sign-in terminal. */
   terminals: Pick<TerminalService, 'create'>;
   /** Renders an artifact page in a hidden window for its grid thumbnail; none in plain Node (cards keep their placeholder). */
   snapshotPage?: SnapshotPage;
   /**
    * Renders a loopback page of the agent's dev server in a hidden, sandboxed window with its own
-   * session, for `capture_page` (ADR 0040). None in web mode and plain Node: the tool is not offered.
+   * session, for `capture_page` (ADR 0041). None in web mode and plain Node: the tool is not offered.
    */
   capturePage?: CapturePageFn;
   /** Start background work (watchers, periodic fetch). Off in most unit tests. */

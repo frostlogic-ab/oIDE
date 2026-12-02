@@ -65,13 +65,13 @@ const SubmitInput = z.object({
     .object({ title: z.string().trim().min(1).max(300), body: z.string().max(60_000).default('') })
     .optional()
     .catch(undefined),
-  /** Screenshots made with capture_page (ADR 0040): main refuses an id this agent did not capture. */
+  /** Screenshots made with capture_page (ADR 0041): main refuses an id this agent did not capture. */
   evidence: z
     .array(z.object({ id: z.string().min(1).max(100), caption: z.string().max(EVIDENCE_LIMITS.caption).optional() }))
     .max(EVIDENCE_LIMITS.perReview, `At most ${EVIDENCE_LIMITS.perReview} screenshots per review`)
     .optional(),
 });
-/** `capture_page` (ADR 0040). The URL rule (loopback only) is checked after parsing, with a reason the agent can act on. */
+/** `capture_page` (ADR 0041). The URL rule (loopback only) is checked after parsing, with a reason the agent can act on. */
 const CaptureToolInput = z.object({
   url: z.string().min(1).max(EVIDENCE_LIMITS.url),
   width: z.number().int().min(EVIDENCE_LIMITS.minWidth).max(EVIDENCE_LIMITS.maxWidth).optional(),
@@ -454,7 +454,7 @@ const TOOLS = {
   },
 } as const;
 
-/** `submit_for_review` where oIDE cannot capture pages (web mode, ADR 0040): no `evidence` property. */
+/** `submit_for_review` where oIDE cannot capture pages (web mode, ADR 0041): no `evidence` property. */
 const SUBMIT_WITHOUT_EVIDENCE = (() => {
   const { evidence: _evidence, ...properties } = TOOLS.submit_for_review.inputSchema.properties;
   return { ...TOOLS.submit_for_review, inputSchema: { ...TOOLS.submit_for_review.inputSchema, properties } };
@@ -865,7 +865,7 @@ export class OideMcpServer {
             ...(backend?.readBoard && backend.updateBoard ? [TOOLS.board_read, TOOLS.board_update] : []),
             ...(backend?.retrievalAddFiles && backend.isRetrievalAgent?.(agent.agentId) ? [TOOLS.artifact_retrieval_add_files, TOOLS.artifact_retrieval_finish] : []),
             ...(this.agentToolsFor(agent) ? [TOOLS.agents_start, TOOLS.agents_list] : []),
-            // Desktop only (ADR 0040): web mode has no capture backend, so the tool is not offered.
+            // Desktop only (ADR 0041): web mode has no capture backend, so the tool is not offered.
             ...(this.opts.capture ? [TOOLS.capture_page] : []),
           ],
     }));
@@ -1110,7 +1110,7 @@ export class OideMcpServer {
   }
 
   /**
-   * `capture_page` (ADR 0040): the URL must be a loopback page (checked here and again in main),
+   * `capture_page` (ADR 0041): the URL must be a loopback page (checked here and again in main),
    * then main renders and stores it. The agent gets the evidence id and the image itself.
    */
   private async capturePage(agent: AgentEntry, args: unknown, signal?: AbortSignal): Promise<ToolResult> {

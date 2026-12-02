@@ -134,7 +134,7 @@ export function registerReviewHandlers(router: IpcRouter, s: Services, _ctx: Mai
     return OK;
   });
   router.register('review.viewed', ({ agentId }) => r.viewed(agentId));
-  // A screenshot of the agent's review (ADR 0040): only an id on that agent's own review, read from
+  // A screenshot of the agent's review (ADR 0041): only an id on that agent's own review, read from
   // its own evidence folder and checked as a PNG.
   router.register('review.evidence', async ({ agentId, id }) => {
     const agent = s.agents.require(agentId);
