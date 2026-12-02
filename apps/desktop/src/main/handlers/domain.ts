@@ -5,6 +5,7 @@ import { registerAgentHandlers } from './agents.js';
 import { registerAppHandlers } from './app.js';
 import { registerArtifactHandlers } from './artifacts.js';
 import { registerAutopilotHandlers } from './autopilot.js';
+import { registerLandingHandlers } from './landing.js';
 import { registerScheduleHandlers } from './schedules.js';
 import { registerIssueHandlers } from './issues.js';
 import { registerChecksHandlers } from './checks.js';
@@ -39,6 +40,7 @@ export function registerDomainHandlers(router: IpcRouter, services: Services, ct
   registerExtensionHandlers(router, services, ctx);
   registerArtifactHandlers(router, services, ctx);
   registerAutopilotHandlers(router, services, ctx);
+  registerLandingHandlers(router, services, ctx);
   registerScheduleHandlers(router, services, ctx);
   registerIssueHandlers(router, services, ctx);
   registerUpdateHandlers(router, services, ctx);

@@ -86,6 +86,13 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
       })),
     };
   };
+  let landingPaused = false;
+  const landingStatus = () => ({
+    paused: landingPaused,
+    projects: Object.entries(settings.agents.landing.localMerge)
+      .filter(([, c]) => c.on)
+      .map(([projectId, c]) => ({ projectId, push: c.push, queued: [] as string[], ...(landingPaused ? { holding: 'paused' as const } : {}) })),
+  });
   // Schedules (ADR 0039, Schedules): saved and listed only; the mock never starts agents on its own.
   let schedules: ScheduleView[] = [];
   const emitSchedules = () => emit('schedules.changed', schedules);
@@ -281,6 +288,15 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
       emit('autopilot.changed', st);
       return st;
     },
+    // Local landing (ADR 0038): an idle queue for every project switched on; the mock never merges.
+    'landing.status': () => landingStatus(),
+    'landing.pause': ({ paused }) => {
+      landingPaused = paused;
+      const st = landingStatus();
+      emit('landing.changed', st);
+      return st;
+    },
+    'landing.revert': () => ({ sha: '0'.repeat(40), pushed: false }),
     'schedules.list': () => schedules,
     'schedules.save': (input) => {
       const now = Date.now();

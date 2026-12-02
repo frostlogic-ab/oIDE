@@ -4,6 +4,7 @@ import { ArtifactFile, ArtifactFileContent, ArtifactHost, ArtifactHostScope, Art
 import { BOARD_LIMITS, BoardOps, KanbanBoard } from './board.js';
 import { EvidenceId, EvidenceImage } from './evidence.js';
 import { AutopilotStatus } from './autopilot.js';
+import { LocalLandingStatus, LocalMergeId } from './local-landing.js';
 import { ScheduleSaveInput, ScheduleView } from './schedules.js';
 import { IssueSyncStatus } from './issue-sync.js';
 import { AgentEvent } from './events.js';
@@ -789,6 +790,19 @@ export const Commands = {
   /** Pause (or resume) every Autopilot start, at once. */
   'autopilot.pause': cmd(z.object({ paused: z.boolean() }), AutopilotStatus),
   /**
+   * Local landing (ADR 0038 amendment 2026-12-02): per project with "Merge Verified work into main on this
+   * machine" on, what the merge queue works on, who waits, and why it holds; and the global Pause.
+   */
+  'landing.status': cmd(Void, LocalLandingStatus),
+  /** Pause (or resume) the local merge queue of every project, at once. A step already running finishes. */
+  'landing.pause': cmd(z.object({ paused: z.boolean() }), LocalLandingStatus),
+  /**
+   * The toast's Revert this merge: a revert commit (`git revert -m 1`, never a reset) of a merge the queue
+   * made, named by the id main gave it (only the last 20 are known). Pushed when that merge was pushed.
+   * Refused when the main checkout has local changes (`conflict`) or the revert conflicts.
+   */
+  'landing.revert': cmd(z.object({ mergeId: LocalMergeId }), z.object({ sha: z.string(), pushed: z.boolean() })),
+  /**
    * Schedules (ADR 0039, Schedules): saved Spawns that start at set times while oIDE is open. Local to
    * this machine, the user's path only: no MCP tool, extension or repository file reaches them.
    */
@@ -1008,6 +1022,8 @@ export const Events = {
   'accounts.usage': z.array(AccountUsage),
   /** Autopilot's state changed (a board switched, a start, a new hold reason, Pause). */
   'autopilot.changed': AutopilotStatus,
+  /** The local merge queue changed (a step, a hold, a switch, Pause). */
+  'landing.changed': LocalLandingStatus,
   /** A schedule was saved, switched, deleted, ran or was skipped (the whole list). */
   'schedules.changed': z.array(ScheduleView),
   /** A board's issue sync changed (a sync ran, a card was refreshed): its status, for the board's header. */
@@ -1038,6 +1054,8 @@ export const Events = {
     requestId: z.string().optional(),
     /** A pull request page the notice is about: the toast offers View (opened in the system browser). */
     url: z.string().url().max(2000).regex(/^https:\/\//).optional(),
+    /** A merge the local merge queue made: the toast offers Revert this merge (`landing.revert`). */
+    revert: z.object({ mergeId: LocalMergeId }).optional(),
   }),
   'command.invoke': z.object({ commandId: z.string() }),
   /** A macOS menu bar item was chosen; sent to the window the user used last (main/app-menu.ts). */

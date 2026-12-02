@@ -26,7 +26,8 @@ import { AccountsService } from './accounts.js';
 import { ExtensionsService } from './extensions.js';
 import { LanguageServerService, lspLanguageBucket, type LanguageServerDef } from './lsp/language-servers.js';
 import { ChecksService } from './checks.js';
-import { GitService, parcelWatch, type WatchFn } from './git.js';
+import { GitService, LandingChanged, parcelWatch, type WatchFn } from './git.js';
+import { LocalLandingService } from './local-landing.js';
 import { bundledInitializationOptions, bundledServerScript } from '@oide/language-servers';
 import { ArtifactNetwork } from './artifact-network.js';
 import { ArtifactThumbnails } from './artifact-thumbnails.js';
@@ -80,6 +81,8 @@ export interface Services {
   cardChanges: CardChangeService;
   /** Autopilot: the board starts agents for cards a person approved (ADR 0039). */
   autopilot: AutopilotService;
+  /** Local landing: the merge queue for Verified work (ADR 0038 amendment 2026-12-02). */
+  localLanding: LocalLandingService;
   /** Schedules: saved Spawns that start at set times while oIDE is open (ADR 0039, Schedules). */
   schedules: ScheduleService;
   /** GitHub issues as board cards, through the user's gh (kanban-boards.md › Sources). */
@@ -325,7 +328,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   settings.onChange((s) => ctx.emit('settings.changed', s));
 
   // Set below: the artifact store and the MCP server are created before the services they call into.
-  const late: { agents?: AgentsService; retrieval?: ArtifactRetrievalService; starter?: AgentStarterService; reviewer?: ReviewerService; boardFollow?: BoardFollowService; cardChanges?: CardChangeService; verification?: VerificationService; autopilot?: AutopilotService; schedules?: ScheduleService; issueSync?: IssueSyncService } = {};
+  const late: { localLanding?: LocalLandingService; agents?: AgentsService; retrieval?: ArtifactRetrievalService; starter?: AgentStarterService; reviewer?: ReviewerService; boardFollow?: BoardFollowService; cardChanges?: CardChangeService; verification?: VerificationService; autopilot?: AutopilotService; schedules?: ScheduleService; issueSync?: IssueSyncService } = {};
   const worktrees = new WorktreeManager({ appDataDir: ctx.userDataDir, location: settings.get().agents.worktreeLocation });
   const artifacts = new ArtifactStore({
     db: store.database,
@@ -998,7 +1001,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     mergedMainOnly: async (id, from, now) => {
       const s = agents.supervisor.get(id);
       if (!s?.worktreePath || !s.baseRef || !existsSync(s.worktreePath)) return false;
-      return onlyBaseMergedIn(s.worktreePath, { fromTree: from, currentTree: now, base: s.baseRef });
+      // The local branch too: local landing merges main as it is on this machine (ahead of origin without push).
+      return onlyBaseMergedIn(s.worktreePath, { fromTree: from, currentTree: now, base: s.baseRef.replace(/^origin\//, '') });
     },
     accountLimited: (id) => {
       const spec = agents.supervisor.spec(id);
@@ -1019,9 +1023,15 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       if (s?.prFix) git.noteSummary(s);
     },
     // Landing (ADR 0038): Settings › Agents › Open pull requests on their own. GitService checks the rest.
+    // A project that lands locally (the merge queue) does not also open pull requests: one landing path.
     onVerified: (id) => {
       const s = agents.supervisor.get(id);
-      if (s) void git.autoOpenPr(s).catch((err: unknown) => ctx.log.warn('landing failed', (err as Error).message));
+      if (!s) return;
+      if (settings.get().agents.landing.localMerge[s.projectId]?.on) {
+        late.localLanding?.poke();
+        return;
+      }
+      void git.autoOpenPr(s).catch((err: unknown) => ctx.log.warn('landing failed', (err as Error).message));
     },
     track: (props) => ctx.telemetry?.service.track('verification_gate', props),
     // Flow (Usage › Flow): local only, never in the telemetry event above. A re-verify of changed work is
@@ -1080,6 +1090,55 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       }
     },
   };
+  // Local landing (ADR 0038 amendment 2026-12-02): Settings › Projects › Merge Verified work into main on this machine.
+  const localLanding = new LocalLandingService({
+    settings: () => settings.get(),
+    kv: store.ui.kv,
+    project: (id) => projects.get(id),
+    agents: () => agents.supervisor.list(),
+    agent: (id) => agents.supervisor.get(id),
+    verified: (id) => git.landing!.verified(id),
+    needsPerson: (id) => git.landing!.needsPerson(id),
+    cardClosed: (id) => git.landing!.cardClosed!(id),
+    git: {
+      mainCheck: (projectId, base, push) => git.localMainCheck(projectId, base, push),
+      branchHas: (id, sha) => git.branchHas(id, sha),
+      mergeMainIn: (id, base, sha) => git.mergeMainIntoBranch(id, base, sha),
+      mergeIntoMain: (id, beforeMerge) => git.mergeLocal(id, { autoStash: false, beforeMerge }),
+      push: (projectId) => git.pushMain(projectId),
+      revert: (projectId, sha, push) => git.revertLocalMerge(projectId, sha, push),
+    },
+    reverify: async (id) => {
+      await verification.recheck(id);
+      return verification.active(id);
+    },
+    gateActive: (id) => verification.active(id),
+    isChanged: (err) => err instanceof LandingChanged,
+    emit: (status) => void ctx.emit('landing.changed', status),
+    notify: (n) => void ctx.emit('notify', n),
+    track: (outcome) => void ctx.telemetry?.service.track('local_landing', { outcome }),
+    log: ctx.log,
+  });
+  late.localLanding = localLanding;
+  // The queue moves on when an agent's status or gate state changes, a setting or a project's trust changes,
+  // or the project folder changes (a person committed or stashed what held it back).
+  const landingSeen = new Map<string, string>();
+  agents.supervisor.on('summary', (s) => {
+    const key = `${s.status}|${s.verification?.state ?? ''}|${s.verification?.fingerprint ?? ''}`;
+    if (landingSeen.get(s.id) === key) return;
+    landingSeen.set(s.id, key);
+    localLanding.poke();
+  });
+  agents.supervisor.on('archived', (s) => {
+    landingSeen.delete(s.id);
+    localLanding.poke();
+  });
+  agents.supervisor.on('removed', (id) => landingSeen.delete(id));
+  settings.onChange(() => localLanding.poke());
+  projects.onTrustChanged(() => localLanding.poke());
+  git.onCheckoutChange((path) => {
+    if (projects.list().some((p) => samePath(p.path, path))) localLanding.poke();
+  });
   const thumbnails = new ArtifactThumbnails({
     artifacts,
     dir: join(ctx.userDataDir, 'artifact-thumbnails'),
@@ -1213,6 +1272,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   await git.sweepMerged().catch(() => undefined);
   // After restore: agents that were running count, and cards they hold are not started again.
   autopilot.start();
+  localLanding.start();
   // Times that passed while oIDE was closed are missed (never caught up).
   void schedules.start();
   void cli.ensure().catch((err) => ctx.log.warn('CLI detection failed', err));
@@ -1245,6 +1305,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     boardFollow,
     cardChanges,
     autopilot,
+    localLanding,
     schedules,
     issueSync,
     reviewer,
@@ -1295,6 +1356,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       // First: nothing starts while oIDE shuts down.
       autopilot.dispose();
       schedules.dispose();
+      await localLanding.dispose();
       powerOff?.();
       // Before agents stop: a running retrieval must not fail on the stop at quit (it resumes next start).
       retrieval.dispose();
