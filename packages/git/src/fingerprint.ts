@@ -1,4 +1,4 @@
-import { copyFile, mkdtemp, rm } from 'node:fs/promises';
+import { copyFile, mkdtemp, rm, stat, utimes } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
 import { toGit, type Repo } from './git.js';
@@ -10,8 +10,9 @@ import { toGit, type Repo } from './git.js';
  * committed. Used by the verification gate ("Changed since these checks ran", ADR 0033).
  *
  * Neither the real index nor any file is touched: `git add -A` and `git write-tree` run against a
- * temporary index file (`GIT_INDEX_FILE`) that starts as a copy of the real one (so stat data is
- * reused and unchanged files are not re-hashed), in a temp folder that is removed afterwards.
+ * temporary index file (`GIT_INDEX_FILE`) that starts as a copy of the real one, mtime included (so
+ * stat data is reused and unchanged files are not re-hashed, see `copyIndex`), in a temp folder that
+ * is removed afterwards.
  * `write-tree` only adds objects to the object store, which git does for any status call anyway.
  */
 export async function worktreeFingerprint(repo: Repo, opts: { timeoutMs?: number } = {}): Promise<string> {
@@ -22,10 +23,7 @@ export async function worktreeFingerprint(repo: Repo, opts: { timeoutMs?: number
   const tmp = await mkdtemp(join(tmpdir(), 'oide-fp-'));
   const index = join(tmp, 'index');
   try {
-    await copyFile(realIndex, index).catch((e: NodeJS.ErrnoException) => {
-      // A fresh repo without an index yet: start from an empty one.
-      if (e.code !== 'ENOENT') throw e;
-    });
+    await copyIndex(realIndex, index);
     const env = { GIT_INDEX_FILE: index, GIT_OPTIONAL_LOCKS: '0' };
     const timeoutMs = opts.timeoutMs ?? 120_000;
     await git.run(['add', '-A', '--ignore-errors'], { env, timeoutMs, okExitCodes: [0, 1] });
@@ -35,4 +33,26 @@ export async function worktreeFingerprint(repo: Repo, opts: { timeoutMs?: number
   } finally {
     await rm(tmp, { recursive: true, force: true }).catch(() => undefined);
   }
+}
+
+/**
+ * Copies the index and gives the copy the real index's mtime, rounded down to the second. Git reads
+ * an index's own mtime to spot "racy" entries: a file changed in the same second the index was
+ * written can still match the cached stat (same size, same mtime second), so git re-hashes every
+ * entry that is not older than the index. A copy with a fresh mtime (Linux and macOS copies get
+ * one; Windows CopyFile keeps it) would make those entries look safely old, and a same-size edit
+ * made right after a commit would be missed. Reading the mtime before copying, and rounding it
+ * down, can only make more entries racy (a few more re-hashes), never fewer.
+ */
+async function copyIndex(realIndex: string, index: string): Promise<void> {
+  let mtimeSec: number;
+  try {
+    mtimeSec = Math.floor((await stat(realIndex)).mtimeMs / 1000);
+    await copyFile(realIndex, index);
+  } catch (e) {
+    // A fresh repo without an index yet: start from an empty one.
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return;
+    throw e;
+  }
+  await utimes(index, mtimeSec, mtimeSec);
 }

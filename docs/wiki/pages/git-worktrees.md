@@ -278,6 +278,12 @@ the files are never touched. The hash changes on uncommitted edits and on new un
 not ignored, and stays the same after committing identical content (a commit does not change the
 tree). Ignored build output never counts.
 
+The copy keeps the real index's mtime (rounded down to the second). Git re-hashes "racy" entries, files
+not older than the index itself, because a same-size edit in the same second as the index write still
+matches the cached stat. A copy with a fresh mtime (what Linux and macOS give; Windows keeps it) made
+those entries look safe, so an edit right after a commit could be missed and changed work looked
+unchanged. A regression test pins the file and the index to the same second.
+
 Measured checks ([verification](verification.md)) record it after a run and Review compares it again (`checks.changed`) to
 show "Changed since these checks ran". It is taken after the run so files the checks write do not
 count as a change. Later gate cards reuse the helper.
