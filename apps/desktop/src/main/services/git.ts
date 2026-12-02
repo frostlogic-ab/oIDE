@@ -572,7 +572,9 @@ export class GitService {
   /**
    * Merge the agent's branch into the main checkout (`--no-ff`); cleanup follows Settings. Local landing
    * (ADR 0038) passes `autoStash: false` and `beforeMerge`, asked right before the merge once leftovers are
-   * committed: false throws `LandingChanged` and nothing is merged.
+   * committed: false throws `LandingChanged` and nothing is merged. Then the check, the commit it approved
+   * and the merge happen in one serialised section, and the merge takes that exact commit (never the branch
+   * name, which could move after the check).
    */
   async mergeLocal(
     agentId: string,
@@ -581,27 +583,51 @@ export class GitService {
     const a = this.agent(agentId);
     const p = this.project(a.projectId);
     if (!a.branch || !a.worktreePath || samePath(a.worktreePath, p.path)) throw new IpcError('This agent works in the project folder; there is no branch to merge.', 'conflict');
+    const branch = a.branch;
     // Review shows committed AND uncommitted changes, so Merge merges both: pending worktree
     // changes are committed first, on the agent's behalf (Oide-Agent trailer). Not under a working
     // agent: the commit would race its own git commands and catch half-written files.
     const worktree = a.worktreePath;
+    const beforeMerge = opts.beforeMerge;
+    if (beforeMerge) {
+      if (!existsSync(worktree)) throw new LandingChanged();
+      return this.serialPush(a.id, async () => {
+        await this.refuseWhileWorking(a, worktree, 'Merge');
+        await this.commitPending(a, worktree, 'uncommitted work', 'merging');
+        const wt = new Git({ cwd: worktree });
+        const pinned = await wt.revParse(branch);
+        if (!pinned || !(await beforeMerge())) throw new LandingChanged();
+        // Nothing moved while the check ran: the branch is the commit it approved, and nothing is left uncommitted.
+        if ((await wt.revParse(branch)) !== pinned || (await this.hasLocalChanges(worktree))) throw new LandingChanged();
+        return this.mergeIntoMainCheckout(a, p, pinned, { branch, worktree }, opts);
+      });
+    }
     if (existsSync(worktree)) {
       // After any Push to PR still committing or merging in the same worktree.
       await this.serialPush(a.id, async () => {
         await this.refuseWhileWorking(a, worktree, 'Merge');
         await this.commitPending(a, worktree, 'uncommitted work', 'merging');
-        if (opts.beforeMerge && !(await opts.beforeMerge())) throw new LandingChanged();
       });
-    } else if (opts.beforeMerge) {
-      throw new LandingChanged();
     }
-    const r = await gitMergeLocal(p.path, a.branch, { message: `Merge ${a.branch} (${a.title})`, ...(opts.autoStash === false ? { autoStash: false } : {}) });
+    return this.mergeIntoMainCheckout(a, p, branch, { branch, worktree }, opts);
+  }
+
+  /** `git merge --no-ff <ref>` into the main checkout, then archive the agent when its branch is fully in. */
+  private async mergeIntoMainCheckout(
+    a: AgentSummary,
+    p: Project,
+    ref: string,
+    where: { branch: string; worktree: string },
+    opts: { autoStash?: false },
+  ): Promise<Awaited<ReturnType<GitService['mergeLocal']>>> {
+    const agentId = a.id;
+    const r = await gitMergeLocal(p.path, ref, { message: `Merge ${where.branch} (${a.title})`, ...(opts.autoStash === false ? { autoStash: false } : {}) });
     if (r.error && !r.conflicts.length) throw new IpcError(r.error, r.blockedBy ? 'conflict' : 'git_failed');
     // Remembered for "Ask <agent> to resolve" when the prediction could not see these conflicts.
     if (r.conflicts.length) this.mergeConflicts.set(agentId, r.conflicts);
     else this.mergeConflicts.delete(agentId);
     this.changed(p.id);
-    if (r.ok && (await this.fullyMerged(p.path, a.worktreePath, a.branch))) {
+    if (r.ok && (await this.fullyMerged(p.path, where.worktree, where.branch))) {
       // Merged agents move to the Archived view (row, summary and transcript stay); worktree cleanup follows Settings.
       const cleanup = this.o.settings.get().agents.cleanup;
       if (cleanup === 'after-7-days') this.o.store.ui.kv.set(MERGED_KEY(agentId), Date.now());

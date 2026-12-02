@@ -110,6 +110,25 @@ holders ([reliability](reliability.md#windows)).
   checkout and nothing lost. If the second merge fails (conflicts), it was aborted, so the stash goes
   back onto the unchanged checkout. `autoStash: false` keeps the old refusal (`blockedBy` + an error
   that says to commit or stash). `autoStashNote()` words the outcome for the UI.
+- `mergeRefInto(repo, ref, { message, trailers? })` → `{ ok, conflicts, merged, error? }` (2026-12-02,
+  local landing): merge a local ref into the branch checked out in `repo` (`git merge --ff --no-edit`,
+  never a rebase; a fast-forward when the branch has nothing of its own). Conflicts abort the merge, so
+  the checkout is as before; `merged: false` when the ref was already in. Used by
+  `GitService.mergeMainIntoBranch` to bring main into an agent's worktree before its checks run again.
+- `revertMerge(repo, sha, { trailers? })` → `{ ok: true, sha } | { ok: false, conflicts, error? }`: undo a
+  merge commit with a new commit (`git revert -m 1 --no-commit`, then a commit `Revert "<subject>"` with the
+  trailers), never a reset; a conflict runs `revert --abort` and changes nothing. Local landing's Revert
+  this merge.
+- **Local landing in `GitService`** ([ADR 0038](../../adr/0038-landing-policy.md#local-landing-a-merge-queue-for-verified-work)):
+  `localMainCheck(projectId, base, push)` says whether the main checkout may take a merge (on `base`, no
+  local changes tracked or untracked, no merge/revert/cherry-pick in progress; with push an upstream, not
+  behind, nothing unpushed) or names the hold; `branchHas(agentId, sha)`; `mergeMainIntoBranch` (under the
+  agent's `serialPush`, leftovers committed first, `mergeRefInto`); `mergeLocal(agentId, { autoStash: false,
+  beforeMerge })`: with `beforeMerge` the commit of leftovers, the check, and the merge run in one
+  serialised section, and the merge takes the branch commit pinned before the check (a branch that moved
+  meanwhile, or anything left uncommitted, throws `LandingChanged`); `pushMain` (plain `git push`, never
+  forced, one at a time per project) and `revertLocalMerge` (refused with local changes or when the merge is
+  not in the checked-out branch; pushes the revert when the merge was pushed).
 - `predictMerge(mainCheckout, branch)` → `MergeForecast { supported, conflicts, files, binary,
   submodules, target: { branch?, sha }, branchSha, behind, ahead, error? }`: `git merge-tree
   --write-tree -z <HEAD> <branch>` without `--name-only`, parsed by `parseMergeTree` (stage entries

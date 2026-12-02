@@ -180,8 +180,9 @@ one agent at a time:
    Failed checks are a normal gate round: the failures go back to the agent (`check-failure`), the queue moves on to
    the next agent, and the agent comes back to the queue once it is Verified again.
 5. **Merge.** Only when the gate is Verified on the merged tree, main's HEAD is in the branch and the worktree is
-   still that fingerprint (checked again right before the merge): the Merge button's path (`GitService.mergeLocal`,
-   `--no-ff`, `Merge <branch> (<title>)`), without its auto-stash. The agent is archived as merged, as by the button.
+   still that fingerprint (checked again right before the merge, in the same serialised section, and the merge
+   takes the branch commit pinned before that check, never the branch name): the Merge button's path
+   (`GitService.mergeLocal`, `--no-ff`, `Merge <branch> (<title>)`), without its auto-stash. The agent is archived as merged, as by the button.
 6. **Push.** With push on, `git push` of the main checkout's branch, one at a time per project (`serialPush`).
    Never `--force`; a rejected push leaves main ahead of its upstream, so the queue holds (point 2) until a person
    pulls and pushes.
