@@ -821,22 +821,6 @@ export const VerificationReviewerStep = z.enum(['off', 'pending', 'running', 'pa
 export type VerificationReviewerStep = z.infer<typeof VerificationReviewerStep>;
 
 /**
- * The verification gate (ADR 0036, wiki verification.md): when an agent submits for review, oIDE runs
- * the project's checks, then (when on) an independent reviewer, sends failures back to the agent and
- * repeats, at most `maxRounds` send-backs in a row. Set by main's VerificationService only.
- *
- * - `checking`, `reviewing`: a step runs (the tile says Verifying; the agent counts under Running).
- * - `fixing`: oIDE sent the failures back (`fixing` says which); the next submit starts a new round.
- * - `verified`: every step that ran passed, on the worktree whose `fingerprint` this is. A change to the
- *   worktree after that ("Changed since verified") means the work is no longer verified.
- * - `failed`: the bound was reached, or a step could not give an answer (`reason`); over to the user.
- * - `needs-person`: every step that ran passed, but the work touches paths that always need a person
- *   (`needsPerson`, ADR 0035): it is never Verified; a person reads it.
- * - `checks-missing`: the project declares checks (on main) but none ran on this work (`missing` says
- *   why): never Verified, whatever the reviewer said. Over to a person; a change to the worktree (main
- *   merged in, by hand or by Keep waiting branches current) runs the gate again on its own.
- */
-/**
  * What produced a gate's verdict (wiki verification.md › What produced the verdict): the oIDE version that
  * ran the gate, the checks list it used (its hash, where it was read from, and whether a person had accepted
  * it on this machine), and the reviewer CLI with its version. Written by main only; no repository text.
@@ -885,6 +869,48 @@ export function gateProducedByLine(p: GateProducedBy): string {
   return parts.join(' · ');
 }
 
+/**
+ * Why a failed gate was not the branch's fault, so it comes back on its own when main moves:
+ * - `no-change`: every check-failure round was answered with no change to the worktree (the builder
+ *   found nothing of its own to fix);
+ * - `base-failing`: the same checks fail on the base too;
+ * - `environment`: the run failed for reasons of the machine (cancelled, timeouts under load) every
+ *   time it was retried;
+ * - `line`: held for the line alarm (the same test files failed in two or more agents' runs).
+ * A branch whose own checks or review failed carries none: it stays Gate failed.
+ */
+export const GateRetryCause = z.enum(['no-change', 'base-failing', 'environment', 'line']);
+export type GateRetryCause = z.infer<typeof GateRetryCause>;
+export const GateMainRetry = z.object({
+  cause: GateRetryCause,
+  /** The ids of the checks that failed (a retry that sees only these fail again sends nothing back). */
+  checks: z.array(z.string().max(100)).max(20).default([]),
+  /** The head of the branch it lands on that the gate last tried it on: never twice for the same head. */
+  mainSha: z.string().max(64).optional(),
+  /**
+   * A retry that a plan limit or a restart stopped before it could answer: try again on the head the
+   * branch already has (once the limit has reset), not only on a new one.
+   */
+  again: z.boolean().optional(),
+});
+export type GateMainRetry = z.infer<typeof GateMainRetry>;
+
+/**
+ * The verification gate (ADR 0036, wiki verification.md): when an agent submits for review, oIDE runs
+ * the project's checks, then (when on) an independent reviewer, sends failures back to the agent and
+ * repeats, at most `maxRounds` send-backs in a row. Set by main's VerificationService only.
+ *
+ * - `checking`, `reviewing`: a step runs (the tile says Verifying; the agent counts under Running).
+ * - `fixing`: oIDE sent the failures back (`fixing` says which); the next submit starts a new round.
+ * - `verified`: every step that ran passed, on the worktree whose `fingerprint` this is. A change to the
+ *   worktree after that ("Changed since verified") means the work is no longer verified.
+ * - `failed`: the bound was reached, or a step could not give an answer (`reason`); over to the user.
+ * - `needs-person`: every step that ran passed, but the work touches paths that always need a person
+ *   (`needsPerson`, ADR 0035): it is never Verified; a person reads it.
+ * - `checks-missing`: the project declares checks (on main) but none ran on this work (`missing` says
+ *   why): never Verified, whatever the reviewer said. Over to a person; a change to the worktree (main
+ *   merged in, by hand or by Keep waiting branches current) runs the gate again on its own.
+ */
 export const AgentVerification = z.object({
   state: z.enum(['checking', 'reviewing', 'fixing', 'verified', 'failed', 'needs-person', 'checks-missing']),
   /** Send-backs in a row so far (0 on the first pass). */
@@ -907,6 +933,12 @@ export const AgentVerification = z.object({
   missing: z.enum(['not-accepted', 'unreadable', 'off', 'not-run']).optional(),
   /** `verified` and `checks-missing`: the worktree fingerprint it was reached on (`worktreeFingerprint`). */
   fingerprint: z.string().max(100).optional(),
+  /**
+   * On `failed`, only when the failure was not the branch's fault: the gate tries again on its own when
+   * main moves (verification.md › Gate failed work comes back when main moves). On `checking` and
+   * `reviewing`, the failure such a retry is checking again, so a restart carries it on.
+   */
+  mainRetry: GateMainRetry.optional(),
   /**
    * While `checking`: the last check run failed because of the machine (cancelled, timed out, far slower
    * than usual, or only load errors), so the gate runs the checks again at `at` (`attempt` of 3). Not a

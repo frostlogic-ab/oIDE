@@ -954,8 +954,11 @@ export const TELEMETRY_EVENTS = {
       rounds: CountBucket,
       checks: z.enum(['none', 'passed', 'failed']),
       reviewer: z.enum(['off', 'pass', 'fail', 'no_verdict']),
-      /** What started the gate: a submit, a change to Verified work, or a restart during its checks. */
-      trigger: z.enum(['submit', 'changed', 'restart']).optional(),
+      /**
+       * What started the gate: a submit, a change to Verified work, a restart during its checks, or main
+       * moving after a gate that failed for reasons not of the branch's making (`main_moved`).
+       */
+      trigger: z.enum(['submit', 'changed', 'restart', 'main_moved']).optional(),
       /** Only main was merged in cleanly: the checks ran again and the reviewer's earlier pass was kept. */
       review_kept: z.boolean().optional(),
       /** `checks_missing` only: why the declared checks did not run (a changed list not accepted, an unreadable file...). */
