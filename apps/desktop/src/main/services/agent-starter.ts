@@ -109,7 +109,8 @@ export class AgentStarterService implements AgentsBackend {
 
   canStart(agentId: string): boolean {
     const spec = this.d.spec(agentId);
-    return this.d.settings().agents.agentsCanStartAgents !== false && !spec?.startedBy && !spec?.autopilot && !spec?.schedule && !this.d.isRetrievalAgent?.(agentId);
+    // A board's planning agent plans; people approve and other agents build (kanban-boards.md › Plan with an agent).
+    return this.d.settings().agents.agentsCanStartAgents !== false && !spec?.startedBy && !spec?.autopilot && !spec?.schedule && !spec?.boardPlan && !this.d.isRetrievalAgent?.(agentId);
   }
 
   list(ctx: ArtifactContext): StartedAgentInfo[] {

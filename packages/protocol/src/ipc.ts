@@ -1,7 +1,8 @@
 import { z } from 'zod';
-import { AGENT_GOAL_MAX, AgentProvider, AgentSpec, AgentStatus, AgentSummary, Effort, GitRef, Id, MessageAttachments, ModelSlot, PermissionAnswer, PermissionMode, UserMessage } from './agent.js';
+import { AGENT_GOAL_MAX, AgentProvider, AgentSpec, AgentStatus, AgentSummary, ContextChip, Effort, GitRef, Id, MessageAttachments, ModelSlot, PermissionAnswer, PermissionMode, UserMessage } from './agent.js';
 import { ArtifactFile, ArtifactFileContent, ArtifactHost, ArtifactHostScope, ArtifactKind, ArtifactMeta, ArtifactPath, ArtifactRepoState, ArtifactUse, ArtifactVersion, ARTIFACT_LIMITS, IMPORT_NEEDS_CONTENT } from './artifacts.js';
 import { BOARD_LIMITS, BoardOps, KanbanBoard } from './board.js';
+import { BOARD_PLAN_LIMITS } from './board-plan.js';
 import { EvidenceId, EvidenceImage } from './evidence.js';
 import { AutopilotStatus } from './autopilot.js';
 import { LocalLandingStatus, LocalMergeId } from './local-landing.js';
@@ -900,6 +901,29 @@ export const Commands = {
       model: ModelSlot.optional(),
       /** The agent CLI it runs on (ADR 0030); unset = Claude Code. */
       provider: AgentProvider.optional(),
+    }),
+    AgentSummary,
+  ),
+  /**
+   * Plan with an agent (kanban-boards.md › Plan with an agent): start the board's artifact agent in
+   * planning mode with a brief main builds from `goal` and the board. It reads the project read-only
+   * and may only add cards to the board's first column without a role and set what they wait for
+   * (main checks every board_update it makes). `context`: files of the project (relative paths, checked
+   * inside the project) and artifacts. Claude Code only. Refused with `busy` while the board already
+   * has a live agent, `needs_project` without a project, `conflict` when the board has no column for
+   * proposed cards.
+   */
+  'artifacts.planBoard': cmd(
+    z.object({
+      id: Id,
+      projectId: Id.optional(),
+      goal: z.string().trim().min(1).max(BOARD_PLAN_LIMITS.goal),
+      context: z
+        .array(ContextChip.refine((c) => c.kind !== 'url', 'Give files of the project or artifacts: the planning agent does not browse.'))
+        .max(BOARD_PLAN_LIMITS.context)
+        .default([]),
+      mode: PermissionMode.optional(),
+      model: ModelSlot.optional(),
     }),
     AgentSummary,
   ),
