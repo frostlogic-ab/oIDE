@@ -23,7 +23,8 @@ import { useChanges, useCheckoutChanges } from './changesStore';
 import { upgradeGoal, type UpgradeRequest } from './dependencies';
 import { effectiveDiffView, type DiffView } from './diffView';
 import type { EditorActions, EditorPaneProps, EditorStatus, SelectionInfo } from './EditorPane';
-import { joinPath, openFileDialog, tabId, useFiles, type FileTab } from './filesStore';
+import { autoSaveOn, flushPendingSaves, joinPath, openFileDialog, tabId, useFiles, type FileTab } from './filesStore';
+import { useSetting } from '../../stores/settings';
 import { ensureInstallPrompts, installLanguageServer } from './lspInstall';
 import { LspStatusControl } from './LspStatus';
 import { docKey, ensureLspEvents, useLsp } from './lspStore';
@@ -205,6 +206,8 @@ export default function FilesScreen() {
   const [status, setStatus] = useState<EditorStatus>();
   // In the store, not local state: the screen unmounts when you leave Files, the editor models don't.
   const dirty = files.dirty;
+  // Settings › Editor › Auto save (on by default): no Save button while it keeps the file written.
+  const autoSave = useSetting((s) => s.editor.autoSave, true);
   const saveRef = useRef<(() => Promise<void>) | null>(null);
   const actionsRef = useRef<EditorActions | null>(null);
   const info = useFileInfo(active);
@@ -341,12 +344,19 @@ export default function FilesScreen() {
     files.openFile(active.projectId, root, active.path);
   };
 
-  // Close one or more tabs, asking once when any of them has unsaved changes.
+  // Close one or more tabs. With Auto save on, their pending saves are written first; asks once when
+  // any of them still has unsaved changes (Auto save off, or the write failed).
   const closeTabs = (list: FileTab[]) => {
-    const unsaved = list.filter((t) => dirty[t.id]);
-    if (unsaved.length === 1 && !window.confirm(`${unsaved[0]!.path} has unsaved changes. Close it anyway?`)) return;
-    if (unsaved.length > 1 && !window.confirm(`${unsaved.length} files have unsaved changes. Close them anyway?`)) return;
-    files.closeTabs(list.map((t) => t.id));
+    const ids = list.map((t) => t.id);
+    const close = () => {
+      const now = useFiles.getState().dirty;
+      const unsaved = list.filter((t) => now[t.id]);
+      if (unsaved.length === 1 && !window.confirm(`${unsaved[0]!.path} has unsaved changes. Close it anyway?`)) return;
+      if (unsaved.length > 1 && !window.confirm(`${unsaved.length} files have unsaved changes. Close them anyway?`)) return;
+      files.closeTabs(ids);
+    };
+    if (autoSaveOn() && list.some((t) => dirty[t.id])) void flushPendingSaves(ids).then(close, close);
+    else close();
   };
   const closeTab = (t: FileTab) => closeTabs([t]);
 
@@ -573,7 +583,8 @@ export default function FilesScreen() {
                     {status.against === 'head' ? 'vs last commit' : 'vs base branch'}
                   </span>
                 )}
-                {dirty[active.id] && (
+                {autoSave && !status.autoSaveFailed && status.saving && <span role="status">Saving…</span>}
+                {dirty[active.id] && (!autoSave || status.autoSaveFailed) && (
                   <button
                     type="button"
                     className="h-6 px-2 rounded-sm border border-line-3 bg-transparent text-ink text-[11.5px] cursor-pointer hover:bg-raised disabled:opacity-50"

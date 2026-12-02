@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import type { FileChange, FileNode, OpenFileRequest } from '@oide/protocol';
 import { ipcErrorMessage, oide } from '../../lib/bridge';
 import { navigate } from '../../stores/router';
+import { useSettings } from '../../stores/settings';
 import { toast } from '../../stores/ui';
 import { useChanges } from './changesStore';
 import { loadDiffLayout, saveDiffLayout, type DiffLayout, type DiffView } from './diffView';
@@ -85,6 +86,22 @@ export function onTabsReloaded(fn: TabReloadListener): () => void {
   tabReloadListeners.add(fn);
   return () => tabReloadListeners.delete(fn);
 }
+
+/**
+ * Settings › Editor › Auto save (on by default; settings not loaded yet count as the default).
+ * The editor writes an edited file a moment after the last keystroke, and before its tab closes.
+ */
+export const autoSaveOn = (): boolean => useSettings.getState().settings?.editor.autoSave !== false;
+
+/**
+ * Writes the pending auto-saves of these tabs now (a tab about to close). Set by the editor chunk
+ * (Monaco loads lazily): until it loads there is no edited model, so nothing to write.
+ */
+let flushSaves: (ids: readonly string[]) => Promise<void> = async () => {};
+export function setPendingSavesFlusher(fn: (ids: readonly string[]) => Promise<void>): void {
+  flushSaves = fn;
+}
+export const flushPendingSaves = (ids: readonly string[]): Promise<void> => flushSaves(ids);
 
 const RECENT_KEY = 'oide.files.recent';
 const RECENT_MAX = 50;

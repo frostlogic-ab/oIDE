@@ -16,7 +16,7 @@ import { CodexSection } from './CodexSection';
 import { ClaudeCodeSection } from './ClaudeCodeSection';
 import { DiagnosticsSection } from './DiagnosticsSection';
 import { KeysSection } from './KeysSection';
-import { AppearanceSection, ArtifactsSection, PrivacySection, ProjectsSection } from './OtherSections';
+import { AppearanceSection, ArtifactsSection, EditorSection, PrivacySection, ProjectsSection } from './OtherSections';
 import { PermissionsSection } from './PermissionsSection';
 import { TechniquesSection } from './TechniquesSection';
 import { UpdatesSection } from './UpdatesSection';
@@ -24,7 +24,7 @@ import { ExtensionSettingsSection } from '../../extensions/ExtensionSettingsSect
 import { ResizableAside } from '../../components/ResizableAside';
 import { PANELS } from '../../lib/panels';
 
-export type SectionId = 'cli' | 'models' | 'antigravity' | 'codex' | 'agents' | 'tech' | 'perms' | 'projects' | 'artifacts' | 'ext' | 'keys' | 'look' | 'privacy' | 'updates' | 'diag';
+export type SectionId = 'cli' | 'models' | 'antigravity' | 'codex' | 'agents' | 'tech' | 'perms' | 'projects' | 'artifacts' | 'ext' | 'keys' | 'look' | 'editor' | 'privacy' | 'updates' | 'diag';
 export interface LoadError {
   projectId?: string;
   file: string;
@@ -59,6 +59,7 @@ export const SECTIONS: Array<{ id: SectionId; label: string; keywords: string; g
   { id: 'ext', label: 'Extensions', group: 'app', keywords: 'extensions extension settings secret token keychain browser preview default url marketplace index url' },
   { id: 'keys', label: 'Keyboard shortcuts', group: 'app', keywords: 'keyboard shortcuts keys bindings' },
   { id: 'look', label: 'Appearance', group: 'app', keywords: 'appearance accent colour color theme sidebar width resize teaching tips show tips again hints onboarding' },
+  { id: 'editor', label: 'Editor', group: 'app', keywords: 'editor files auto save autosave save automatically ctrl+s cmd+s unsaved changes' },
   { id: 'privacy', label: 'Privacy', group: 'app', keywords: 'privacy telemetry analytics usage statistics crash error reports send share npm registry package versions dependencies' },
   { id: 'updates', label: 'Updates', group: 'app', keywords: 'updates version upgrade channel stable beta check now release download install' },
   { id: 'diag', label: 'Diagnostics', group: 'app', keywords: 'diagnostics logs log folder git version gh node keychain database mcp port report troubleshooting' },
@@ -200,6 +201,8 @@ export default function SettingsScreen() {
             <KeysSection />
           ) : section === 'look' ? (
             <AppearanceSection settings={settings} />
+          ) : section === 'editor' ? (
+            <EditorSection settings={settings} />
           ) : section === 'updates' ? (
             <UpdatesSection settings={settings} />
           ) : section === 'diag' ? (
