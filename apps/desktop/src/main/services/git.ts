@@ -42,6 +42,7 @@ import {
   type WorktreeManager,
 } from '@oide/git';
 import {
+  budgetHeld,
   countBucket,
   parseIssueUrl,
   sameRepo,
@@ -86,9 +87,10 @@ export interface AgentLookup {
   /** Back to the Wall (resumable when its session and worktree exist). */
   unarchive?(agentId: string): Promise<AgentSummary>;
   /** Deliver a message; a stopped agent is resumed with `--resume` (queued under Max running). */
-  send?(agentId: string, msg: UserMessage): void | Promise<void>;
+  /** `byPerson`: the person asked for it (Ask to resolve), so it may continue an agent over its budget per card. */
+  send?(agentId: string, msg: UserMessage, opts?: { byPerson?: boolean }): void | Promise<void>;
   /** Resume a paused agent so a held message is delivered. */
-  resume?(agentId: string): Promise<void>;
+  resume?(agentId: string, opts?: { byPerson?: boolean }): Promise<void>;
 }
 
 const LIVE: ReadonlySet<AgentStatus> = new Set(['starting', 'running', 'needs-permission']);
@@ -250,8 +252,9 @@ export class GitService {
   /**
    * The verification gate (set by core, ADR 0036): a submitted PR fix is pushed only once the gate
    * reached Verified (`push`), or when it does not apply; `wait` while it works; `hand-over` when it failed.
+   * With `kind: 'conflicts'` a fix whose checks passed is pushed while the reviewer is still to come.
    */
-  prGate: ((agentId: string) => 'push' | 'wait' | 'hand-over') | undefined;
+  prGate: ((agentId: string, kind?: AutoFixKind) => 'push' | 'wait' | 'hand-over') | undefined;
   /** A pull request oIDE created (by the button or by landing; not one already open): a flow moment (Usage › Flow). Set by core. */
   onPrOpened: ((agentId: string) => void) | undefined;
   /**
@@ -745,8 +748,12 @@ export class GitService {
    * first; a stopped one is resumed with `--resume` (queued under Max running). Never merges: the
    * agent submits for review again and the user clicks Merge.
    */
-  async askToResolve(agentId: string, source: 'prediction' | 'merge' | 'keep-current' = 'prediction'): Promise<{ status: AgentStatus; files: number; unarchived: boolean; resumed: boolean }> {
-    if (source === 'keep-current') return this.askToResolveBase(agentId);
+  async askToResolve(
+    agentId: string,
+    source: 'prediction' | 'merge' | 'keep-current' = 'prediction',
+    opts: { byPerson?: boolean } = {},
+  ): Promise<{ status: AgentStatus; files: number; unarchived: boolean; resumed: boolean }> {
+    if (source === 'keep-current') return this.askToResolveBase(agentId, opts);
     const { a, archived } = this.mergeSubject(agentId);
     const pred = await this.predictMerge(agentId, { refresh: true });
     if (pred.status === 'unavailable') throw new IpcError(pred.reason ?? PROJECT_FOLDER, 'conflict');
@@ -777,8 +784,8 @@ export class GitService {
       binary: pred.binary.filter((f) => files.includes(f)),
       submodules: pred.submodules.filter((f) => files.includes(f)),
     };
-    await send(agentId, msg);
-    if (before.status === 'paused') await this.o.agents.resume?.(agentId);
+    await send(agentId, msg, opts);
+    if (before.status === 'paused') await this.o.agents.resume?.(agentId, opts);
     this.o.agents.setMergeConflict?.(agentId, { target: ref, targetSha: target.sha, files, sentAt: Date.now() });
     this.mergeConflicts.delete(agentId);
     const after = this.o.agents.get(agentId) ?? before;
@@ -792,7 +799,7 @@ export class GitService {
    * agent lands on into its own branch, predicted again now, go to the agent as a message from oIDE. Never
    * merges; the agent merges in its worktree, resolves, commits and submits again.
    */
-  private async askToResolveBase(agentId: string): Promise<{ status: AgentStatus; files: number; unarchived: boolean; resumed: boolean }> {
+  private async askToResolveBase(agentId: string, opts: { byPerson?: boolean } = {}): Promise<{ status: AgentStatus; files: number; unarchived: boolean; resumed: boolean }> {
     const a = this.agent(agentId);
     const bc = a.baseConflict;
     if (!bc) throw new IpcError('Its branch does not conflict with main, so there is nothing to resolve.', 'conflict');
@@ -821,8 +828,8 @@ export class GitService {
       submodules: f.submodules,
       keepCurrent: true,
     };
-    await send(agentId, msg);
-    if (a.status === 'paused') await this.o.agents.resume?.(agentId);
+    await send(agentId, msg, opts);
+    if (a.status === 'paused') await this.o.agents.resume?.(agentId, opts);
     this.o.agents.setMergeConflict?.(agentId, { target: bc.target, targetSha, files: msg.files, sentAt: Date.now() });
     this.o.agents.setBaseConflict?.(agentId, undefined);
     // The resolved branch goes to its open PR once Verified again (pushKeptCurrent).
@@ -1358,6 +1365,8 @@ export class GitService {
       if (!kind || !pr.headSha) return;
       const now = this.o.agents.get(a.id) ?? cur;
       if (now.prFix || this.autoFixBusy.has(a.id) || !AUTOFIX_FROM.has(now.status) || now.mergeConflict) return;
+      // Over its budget per card (ADR 0039): it waits for the person; oIDE sends it nothing.
+      if (budgetHeld(now)) return;
       // Never in the middle of the verification gate: its checks and reviewer run on this work.
       if (this.prGate?.(a.id) === 'wait') return;
       const p = this.o.projects.get(now.projectId);
@@ -1449,8 +1458,9 @@ export class GitService {
     }
     if (!FIX_OVER.has(s.status) || this.autoFixBusy.has(s.id)) return;
     if (fix.submitted) {
-      // The verification gate checks the fix first; a failed gate leaves the push to the user.
-      const gate = this.prGate?.(s.id) ?? 'push';
+      // The verification gate checks the fix first; a failed gate leaves the push to the user. A conflict
+      // fix goes up once its checks passed, without waiting for the reviewer (VerificationService.prPush).
+      const gate = this.prGate?.(s.id, fix.kind) ?? 'push';
       if (gate === 'wait') return;
       if (gate === 'hand-over') {
         this.fixWorking.delete(s.id);
@@ -1483,7 +1493,16 @@ export class GitService {
     this.autoFixBusy.add(agentId);
     this.fixWorking.delete(agentId);
     const what = fix.kind === 'ci' ? 'CI fix' : 'conflict fix';
+    // Before the gate's Verified (a conflict fix ahead of its reviewer, or no gate at all), nothing
+    // stood between the fix and paths that always need a person (ADR 0035): never pushed on its own.
+    const verified = a.verification?.state === 'verified';
     try {
+      if (!verified && this.landing && (await this.landing.needsPerson(agentId).catch(() => true))) {
+        this.o.agents.setPrFix?.(agentId, undefined);
+        this.o.ctx.emit('notify', { level: 'warning', message: `${a.title}'s ${what} changes paths that always need a person, so oIDE did not push it to PR #${fix.pr}. Over to you.`, agentId });
+        this.o.ctx.telemetry?.service.track('pr_autofix', { kind: fix.kind, outcome: 'gave_up', attempt: countBucket(fix.attempt) });
+        return;
+      }
       const r = await this.pushToPr(agentId);
       this.o.agents.setPrFix?.(agentId, undefined);
       this.o.ctx.emit('notify', {
@@ -1491,7 +1510,7 @@ export class GitService {
         message: r.pushed || r.committed ? `Pushed ${a.title}'s ${what} to PR #${r.number}` : `${a.title} found nothing to change for PR #${r.number}`,
         agentId,
       });
-      this.o.ctx.telemetry?.service.track('pr_autofix', { kind: fix.kind, outcome: 'pushed', attempt: countBucket(fix.attempt) });
+      this.o.ctx.telemetry?.service.track('pr_autofix', { kind: fix.kind, outcome: 'pushed', attempt: countBucket(fix.attempt), verified });
     } catch (err) {
       this.o.agents.setPrFix?.(agentId, undefined);
       this.o.ctx.emit('notify', { level: 'warning', message: `Could not push ${a.title}'s ${what} to PR #${fix.pr}: ${(err as Error).message}`, agentId });

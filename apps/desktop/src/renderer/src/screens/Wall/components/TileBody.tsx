@@ -1,5 +1,5 @@
 import { useId, useRef, useState, type FormEvent, type MouseEvent, type ReactNode } from 'react';
-import { ASK_USER_QUESTION_TOOL, screenshotsLabel, type AgentSummary, type AgentVerification, type ChecksRun } from '@oide/protocol';
+import { ASK_USER_QUESTION_TOOL, budgetLimitText, overBudgetText, screenshotsLabel, type AgentSummary, type AgentVerification, type ChecksRun } from '@oide/protocol';
 import { Button, DiffStat, IconButton, LinkButton, Tooltip } from '@oide/ui';
 import { formatResetTime } from '../../../lib/format';
 import { useShortcutLabel } from '../../../lib/useKeymap';
@@ -17,6 +17,7 @@ import { isPlanApproval } from '../../Focus/model/focus';
 import { checksRunLine, type ChecksTone } from '../../Review/checks';
 import { verificationSteps, type StepTone } from '../../Review/verification';
 import { OnceTip } from '../../../components/OnceTip';
+import { budgetGateLine } from '../../../components/BudgetNote';
 import { allowedFromTile, canArchive, interruptionText, parseActivity, stoppedForText, permissionView, tileBodyKind } from '../logic';
 
 /**
@@ -81,6 +82,17 @@ export function TileBody({ agent }: { agent: AgentSummary }) {
           <span className="text-ink-2">{stoppedForText(s)}</span>
           <span className="text-ink-3 line-clamp-2" title={s.cardTitle}>
             {s.cardTitle ? `"${s.cardTitle}" · ` : ''}oIDE stopped this agent. Its worktree is kept.
+          </span>
+        </div>
+      );
+    }
+    case 'over-budget': {
+      const b = agent.budget!;
+      return (
+        <div className={`${BOX} p-2.5 flex flex-col gap-1.5 text-[12px] leading-normal`} role="note" aria-label="Over its budget">
+          <span className="text-warn">{overBudgetText(b)}</span>
+          <span className="text-ink-3 line-clamp-2">
+            Paused after its turn, past its {b.over!.kind === 'tokens' ? 'token cap' : 'working time'} ({budgetLimitText(b)}). {budgetGateLine(b)}
           </span>
         </div>
       );
@@ -323,6 +335,17 @@ export function TileFooter({ agent, projectName, focused }: { agent: AgentSummar
           </div>
         </div>
       );
+    case 'over-budget':
+      return (
+        <div className={`${FOOTER} gap-2.5 text-ink-3 text-[12px]`}>
+          {agent.diff ? <Diff agent={agent} /> : <span>No changes yet</span>}
+          <div className={TRAILING}>
+            <ArchiveButton agent={agent} />
+            <ResumeButton agent={agent} label="Continue" />
+            {open('warn')}
+          </div>
+        </div>
+      );
     case 'interrupted-run':
     case 'stopped-for-card':
       return (
@@ -393,7 +416,7 @@ function ArchiveButton({ agent }: { agent: AgentSummary }) {
   );
 }
 
-function ResumeButton({ agent }: { agent: AgentSummary }) {
+function ResumeButton({ agent, label = 'Resume' }: { agent: AgentSummary; label?: string }) {
   const [busy, setBusy] = useState(false);
   const ref = useRef<HTMLButtonElement>(null);
   // Its worktree is gone (or it never had a session): Resume cannot work, so say why instead.
@@ -415,7 +438,7 @@ function ResumeButton({ agent }: { agent: AgentSummary }) {
           setBusy(false);
         }}
       >
-        Resume
+        {label}
       </Button>
       <OnceTip id="wall.resume" anchorRef={ref} placement="bottom" title="Pick up where it stopped">
         Resume continues this agent's own session in its worktree, with everything it did and knew so far. It does not

@@ -44,6 +44,7 @@ empty tiles); a week without data reads "No data" in its chart and its table, ne
 | **Fix rounds** | Every gate end by its send-backs: none, 1, 2, 3 or more (a hand-over after the bound counts its rounds). The "No send-back" row also holds hand-overs and needs-person ends at round 0, so it can be larger than the yield's numerator. | `gate_*` value |
 | **Outcome** | Of the agents started in the range: merged, discarded, archived without a merge (done, or by hand), still open. (The "How you work" Merged fact counts agent rows; this counts agents with a flow trail.) | `started`, `merged`, `discarded`, `archived` |
 | **Flaky checks** | Checks that failed, then passed when the verification gate ran them once more ([flaky checks](verification.md#flaky-checks-one-rerun-before-a-send-back)), in the range. Shown per week and per project, so a project sees its suite getting worse. Absent when there were none. | `checks_flaky` value |
+| **Hit their budget** | Cards (agents) that went over their [budget per card](autopilot.md#budget-per-card) in the range and were paused, each counted once. Shown only when there is one. | `budget_hit` |
 | **Tokens per merged change** | Median tokens of each merged agent, subagents included, as `usage_samples` had them at the merge (stored on the `merged` event, so the 90-day sample retention does not lose it). | `merged` value |
 
 Charts: **Lead time per week** (median of that week's merges), **First-pass yield per week** and, when

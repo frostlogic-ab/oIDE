@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { isPackageJson, scriptsChanged, type ChangedPath } from '@oide/protocol';
+import { isPackageJson, normalizeRepoPath, type ChangedPath, type PackageJsonChange, type PackageJsonContext } from '@oide/protocol';
 import { mergeBase } from './diff.js';
 import { toGit, type Repo } from './git.js';
 import { plainFsPromises } from './plain-fs.js';
@@ -7,20 +7,34 @@ import { plainFsPromises } from './plain-fs.js';
 // Not node:fs: in Electron it treats `*.asar` files as folders (plain-fs.ts).
 const { lstat, open } = plainFsPromises;
 
-/** A `package.json` larger than this is not parsed: its scripts count as changed. */
+/** A `package.json` larger than this is not parsed: it needs a person. */
 const MAX_PACKAGE_JSON_BYTES = 1024 * 1024;
+/** How much of the rest of the repo the package.json rule reads; past it, the reach is unknown. */
+export const PACKAGE_JSON_CONTEXT_LIMITS = { files: 2000, bytes: 32 * 1024 * 1024 } as const;
 
 const FLAGS = ['--no-color', '--no-ext-diff', '--no-textconv', '-M'];
+
+export interface HumanPathChanges {
+  files: ChangedPath[];
+  /** Every changed `package.json`, with its text before (merge-base) and after (worktree). */
+  packageJsons: PackageJsonChange[];
+  /**
+   * The rest of the repo the package.json rule follows scripts through (unchanged `package.json`
+   * and every `turbo.json`), read only when a `package.json` changed. Undefined when it could not
+   * all be read: then every changed script counts.
+   */
+  context: PackageJsonContext | undefined;
+}
 
 /**
  * What "Paths that always need a person" looks at in an agent worktree (ADR 0035): every changed
  * path between the merge-base with `base` and the working tree (committed, uncommitted and untracked,
- * with no cap), renames with their old path, and the `package.json` files whose `scripts` changed.
+ * with no cap), renames with their old path, and what the package.json rule needs.
  *
  * Paths come from `-z` output, never from quoted diff headers, so an unusual name cannot hide the
  * folder it sits in. Anything that cannot be read counts as changed (it fails towards a person).
  */
-export async function humanPathChanges(repo: Repo, base: string): Promise<{ files: ChangedPath[]; scripts: string[] }> {
+export async function humanPathChanges(repo: Repo, base: string): Promise<HumanPathChanges> {
   const git = toGit(repo);
   const mb = await mergeBase(git, base);
   const env = { GIT_OPTIONAL_LOCKS: '0' };
@@ -28,14 +42,57 @@ export async function humanPathChanges(repo: Repo, base: string): Promise<{ file
   const untracked = (await git.out(['ls-files', '--others', '--exclude-standard', '-z'], { env })).split('\0').filter(Boolean);
   for (const p of untracked) files.push({ path: p });
 
-  const scripts: string[] = [];
+  const packageJsons: PackageJsonChange[] = [];
   for (const f of files) {
     if (!isPackageJson(f.path) && !(f.oldPath && isPackageJson(f.oldPath))) continue;
     const before = await blobAt(git, mb, f.oldPath ?? f.path);
     const after = isPackageJson(f.path) ? await worktreeText(git.cwd, f.path) : { text: undefined };
-    if (before.unreadable || after.unreadable || scriptsChanged(before.text, after.text)) scripts.push(f.path);
+    packageJsons.push({ path: f.path, base: before.text, head: after.text, ...(before.unreadable || after.unreadable ? { unreadable: true } : {}) });
   }
-  return { files, scripts };
+  const context = packageJsons.length ? await repoManifests(git, mb, files, env) : undefined;
+  return { files, packageJsons, context };
+}
+
+/** True for `package.json`, `turbo.json` or `turbo.jsonc` outside `node_modules`. */
+function manifestKind(path: string): 'package' | 'turbo' | undefined {
+  const segs = normalizeRepoPath(path);
+  if (!segs || segs.includes('node_modules')) return undefined;
+  const name = segs.at(-1);
+  if (name === 'package.json') return 'package';
+  if (name === 'turbo.json' || name === 'turbo.jsonc') return 'turbo';
+  return undefined;
+}
+
+/**
+ * Every `package.json` the branch did not change and every `turbo.json` (changed ones from the
+ * worktree; a changed `turbo.json` needs a person on its own). An unchanged file is read from the
+ * worktree: the diff proves it equals the merge-base. Undefined past the limits or on any read error.
+ */
+async function repoManifests(git: ReturnType<typeof toGit>, mb: string, files: readonly ChangedPath[], env: Record<string, string>): Promise<PackageJsonContext | undefined> {
+  try {
+    const changed = new Set(files.map((f) => f.path));
+    const tracked = (await git.out(['ls-tree', '-r', '-z', '--name-only', '--full-tree', mb], { env })).split('\0').filter(Boolean);
+    const paths = new Set<string>();
+    for (const p of [...tracked, ...files.map((f) => f.path)]) if (manifestKind(p)) paths.add(p);
+    if (paths.size > PACKAGE_JSON_CONTEXT_LIMITS.files) return undefined;
+    const manifests: string[] = [];
+    const turbo: string[] = [];
+    let bytes = 0;
+    for (const p of paths) {
+      const kind = manifestKind(p);
+      if (kind === 'package' && changed.has(p)) continue;
+      const t = await worktreeText(git.cwd, p);
+      // Deleted: nothing left to run.
+      if (t.text === undefined && !t.unreadable) continue;
+      if (t.unreadable || t.text === undefined) return undefined;
+      bytes += t.text.length;
+      if (bytes > PACKAGE_JSON_CONTEXT_LIMITS.bytes) return undefined;
+      (kind === 'turbo' ? turbo : manifests).push(t.text);
+    }
+    return { manifests, turbo };
+  } catch {
+    return undefined;
+  }
 }
 
 /** `git diff --name-status -z`: `X\0path\0`, renames and copies `R100\0old\0new\0`. */

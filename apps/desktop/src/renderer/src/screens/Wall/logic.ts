@@ -1,7 +1,7 @@
 /**
  * Pure helpers for the Wall (docs/wiki/pages/screen-wall.md). No React, no stores: easy to test.
  */
-import { ASK_USER_QUESTION_TOOL, askedQuestions, EXIT_PLAN_TOOL, type AgentSummary, type PermissionMode, type PermissionRequest, type SubagentInfo } from '@oide/protocol';
+import { ASK_USER_QUESTION_TOOL, askedQuestions, EXIT_PLAN_TOOL, isOverBudget, type AgentSummary, type PermissionMode, type PermissionRequest, type SubagentInfo } from '@oide/protocol';
 import { modelFamily } from '@oide/ui';
 import { formatDuration } from '../../lib/format';
 import { firstOfLine, isNeedsYou, isReview, isRunning, isVerifying } from '../../stores/agents';
@@ -279,7 +279,7 @@ export function modeBadge(mode: PermissionMode, defaultMode: PermissionMode): Mo
 
 // ---------- tile body ----------
 
-export type TileBodyKind = 'permission' | 'interrupted' | 'interrupted-run' | 'stopped-for-card' | 'question' | 'review' | 'artifact-review' | 'queued' | 'rate-limited' | 'error' | 'activity';
+export type TileBodyKind = 'permission' | 'interrupted' | 'interrupted-run' | 'stopped-for-card' | 'over-budget' | 'question' | 'review' | 'artifact-review' | 'queued' | 'rate-limited' | 'error' | 'activity';
 
 /** Statuses in which an agent waits for the user (nothing is running on its own). */
 const IDLE_FOR_USER = new Set<AgentSummary['status']>(['has-question', 'stopped', 'paused', 'done']);
@@ -292,6 +292,8 @@ export function tileBodyKind(a: AgentSummary): TileBodyKind {
   if (a.interrupted && a.status === 'stopped') return 'interrupted-run';
   // oIDE stopped it because the person closed or deleted its card.
   if (a.stoppedFor && a.status === 'stopped') return 'stopped-for-card';
+  // Unattended work over its budget per card (ADR 0039): paused after its turn, Continue gives one more.
+  if (isOverBudget(a)) return 'over-budget';
   if (a.status === 'has-question') return 'question';
   // An artifact agent's finished turn: its changes are versions of the artifact (no branch, diff or PR).
   // A reviewer (ADR 0034) has nothing to review, merge or open a pull request for: it reports to its builder.

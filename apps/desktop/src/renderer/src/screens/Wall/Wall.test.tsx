@@ -23,7 +23,7 @@ vi.mock('../../lib/telemetry', async (orig) => ({ ...(await orig<typeof import('
 /** What `artifacts.repoState` answers (the artifact agent tile's Commit). */
 let repoChanges = 2;
 const invoke = vi.fn(async (command: string, _input?: unknown): Promise<unknown> => {
-  if (command === 'agents.answerPermission' || command === 'agents.send' || command === 'agents.compact') return { ok: true };
+  if (command === 'agents.answerPermission' || command === 'agents.send' || command === 'agents.compact' || command === 'agents.resume') return { ok: true };
   if (command === 'artifacts.repoState') return { committable: true, changes: repoChanges, folder: '.oide/artifacts/site', branch: 'main' };
   if (command === 'artifacts.commit') {
     repoChanges = 0;
@@ -761,6 +761,36 @@ describe('Autopilot tip on the Wall (ADR 0039)', () => {
     await new Promise((r) => setTimeout(r, 900));
     expect(screen.queryByText('Started by Autopilot')).toBeNull();
     expect(screen.queryByRole('dialog', { name: 'Started for a card you approved' })).toBeNull();
+  });
+});
+
+describe('Budget per card on the Wall (ADR 0039)', () => {
+  const budget = { tokens: 2_140_000, workingMs: 2.4 * 3_600_000, maxTokens: 2_000_000, maxMs: 3 * 3_600_000, budgets: 1 };
+  function setAgent(patch: Partial<(typeof agents)[number]>) {
+    const a = useAgents.getState().byId['a-webhook']!;
+    useAgents.setState({ byId: { ...useAgents.getState().byId, 'a-webhook': { ...a, ...patch } } });
+  }
+
+  it('a card paused over its budget says why on its tile, counts under Needs you, and Continue resumes it', async () => {
+    setAgent({ status: 'paused', autopilot: { boardId: 'art-b', cardId: 'c_1', cardTitle: 'Fix login' }, budget: { ...budget, over: { kind: 'tokens', at: 1 } } });
+    render(<WallScreen />);
+    const t = within(tile('a-webhook'));
+    expect(t.getByRole('note', { name: 'Over its budget' }).textContent).toContain('Over its budget: 2.1M tokens / 2.4 h');
+    expect(t.getByRole('note', { name: 'Over its budget' }).textContent).toContain('past its token cap (2M tokens · 3 h)');
+    fireEvent.click(screen.getByRole('button', { name: /Needs you/ }));
+    expect(tile('a-webhook')).toBeTruthy();
+    fireEvent.click(within(tile('a-webhook')).getByRole('button', { name: 'Continue' }));
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('agents.resume', { agentId: 'a-webhook' }));
+  });
+
+  it('a hand-started agent with a budget shows its spend in a Budget badge; without a budget there is none', async () => {
+    render(<WallScreen />);
+    expect(screen.queryByTestId('budget-badge')).toBeNull();
+    cleanup();
+    setAgent({ budget });
+    render(<WallScreen />);
+    fireEvent.focus(screen.getByTestId('budget-badge'));
+    expect((await screen.findByText(/Spent so far: 2.1M of 2M tokens/)).textContent).toContain('2.4 h of 3 h');
   });
 });
 

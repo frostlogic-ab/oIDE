@@ -314,6 +314,19 @@ describe('GitService PR auto-fix', () => {
     }
   });
 
+  it('leaves an agent held over its budget per card alone (ADR 0039): nothing sent, nothing logged, every lookup', async () => {
+    for (const status of ['stopped', 'paused', 'ready-for-review'] as const) {
+      const budget = { tokens: 2_100_000, workingMs: 0, maxTokens: 2_000_000, maxMs: 10_800_000, budgets: 1, over: { kind: 'tokens' as const, at: 1 } };
+      const t = fixer({ status, agent: { budget } });
+      await t.svc.autoFixPr(t.agent, prOf());
+      await t.svc.autoFixPr(t.agent, prOf());
+      expect(t.sent).toEqual([]);
+      expect(t.setPrFix).not.toHaveBeenCalled();
+      expect(t.notes).toEqual([]);
+      await t.svc.dispose();
+    }
+  });
+
   it('sends a problem once per PR head commit (dedupe persisted under prfix:<agent>)', async () => {
     const t = fixer();
     await t.svc.autoFixPr(t.agent, prOf());
@@ -604,6 +617,51 @@ describe('GitService PR auto-fix', () => {
     await new Promise((r) => setTimeout(r, 10));
     expect(push).not.toHaveBeenCalled();
     expect(t.notes.filter((n) => n.level === 'warning')).toHaveLength(1);
+    await t.svc.dispose();
+  });
+
+  it('the gate is asked about the fix kind (a conflict fix may go up before the reviewer)', async () => {
+    const t = fixer({ agent: { prFix: { ...submittedFix, kind: 'conflicts' } } });
+    const push = vi.spyOn(t.svc, 'pushToPr').mockResolvedValue(pushed);
+    const gate = vi.fn((_id: string, kind?: string) => (kind === 'conflicts' ? ('push' as const) : ('wait' as const)));
+    t.svc.prGate = gate;
+    t.svc.noteSummary({ ...t.agent, status: 'ready-for-review' });
+    expect(gate).toHaveBeenCalledWith('a1', 'conflicts');
+    await vi.waitFor(() => expect(t.setPrFix).toHaveBeenLastCalledWith('a1', undefined));
+    expect(push).toHaveBeenCalledTimes(1);
+    expect(t.notes.at(-1)).toMatchObject({ level: 'info', message: expect.stringMatching(/^Pushed Agent a1's conflict fix to PR #12/) });
+    await t.svc.dispose();
+  });
+
+  it('a fix that is not Verified and touches paths that always need a person is handed over, never pushed', async () => {
+    const t = fixer({ agent: { prFix: { ...submittedFix, kind: 'conflicts' } } });
+    const push = vi.spyOn(t.svc, 'pushToPr').mockResolvedValue(pushed);
+    const needsPerson = vi.fn(async () => true);
+    t.svc.landing = { verified: async () => undefined, needsPerson };
+    t.svc.noteSummary({ ...t.agent, status: 'ready-for-review' });
+    await vi.waitFor(() => expect(t.setPrFix).toHaveBeenLastCalledWith('a1', undefined));
+    expect(needsPerson).toHaveBeenCalledWith('a1');
+    expect(push).not.toHaveBeenCalled();
+    expect(t.notes.at(-1)).toEqual(expect.objectContaining({ level: 'warning', message: "Agent a1's conflict fix changes paths that always need a person, so oIDE did not push it to PR #12. Over to you." }));
+    // A check that cannot answer counts as touching them.
+    const u = fixer({ agent: { prFix: { ...submittedFix, kind: 'conflicts' } } });
+    const uPush = vi.spyOn(u.svc, 'pushToPr').mockResolvedValue(pushed);
+    u.svc.landing = { verified: async () => undefined, needsPerson: async () => Promise.reject(new Error('git failed')) };
+    u.svc.noteSummary({ ...u.agent, status: 'ready-for-review' });
+    await vi.waitFor(() => expect(u.setPrFix).toHaveBeenLastCalledWith('a1', undefined));
+    expect(uPush).not.toHaveBeenCalled();
+    await Promise.all([t.svc.dispose(), u.svc.dispose()]);
+  });
+
+  it('a Verified fix is pushed without asking about paths again (the gate already did)', async () => {
+    const v = { state: 'verified', round: 0, maxRounds: 3, checks: 'passed', reviewer: 'pass', startedAt: 1, fingerprint: 'fp' } as const;
+    const t = fixer({ agent: { prFix: submittedFix, verification: v } });
+    const push = vi.spyOn(t.svc, 'pushToPr').mockResolvedValue(pushed);
+    const needsPerson = vi.fn(async () => true);
+    t.svc.landing = { verified: async () => 'fp', needsPerson };
+    t.svc.noteSummary({ ...t.agent, status: 'ready-for-review' });
+    await vi.waitFor(() => expect(push).toHaveBeenCalledTimes(1));
+    expect(needsPerson).not.toHaveBeenCalled();
     await t.svc.dispose();
   });
 

@@ -10,7 +10,7 @@ import { useWall } from '../wallState';
 import { TileBody, TileFooter } from './TileBody';
 import { OnceTip } from '../../../components/OnceTip';
 import { verificationBadge } from '../../Review/verification';
-import { GATE_TIPS, STARTED_BY_AUTOPILOT_TIP, gateTip, needsPersonTip, reviewerTip, startedByAutopilotTip, verdictTip } from '../../../lib/badgeTips';
+import { GATE_TIPS, STARTED_BY_AUTOPILOT_TIP, gateTip, needsPersonTip, reviewerTip, handBudgetTip, startedByAutopilotTip, startedByScheduleTip, verdictTip } from '../../../lib/badgeTips';
 import { TIP_TRIGGER, TipLines } from '../../../components/TipLines';
 import { useShortcutLabel } from '../../../lib/useKeymap';
 
@@ -56,6 +56,9 @@ function TileView({ agent, projectName, focused, highlighted }: TileViewProps) {
   // Work that touches paths that always need a person (ADR 0035): never Verified, never merged on its own.
   // Shown once the gate is done with it, like the Needs you count: while it checks, nobody is needed yet.
   const personFiles = needsAPerson(agent) ? agent.needsPerson!.count : 0;
+  // A hand-started agent with a budget per card (Settings: budget hand-started agents) has no Autopilot or
+  // schedule badge to carry its spend: a Budget badge does.
+  const handBudget = !!agent.budget && !agent.autopilot && !agent.schedule;
   const ringRef = useRef<HTMLSpanElement>(null);
   // A reviewer names the builder it reviews; the builder's tile carries the verdict.
   const builderTitle = useAgents((s) => (agent.reviewOf ? (s.byId[agent.reviewOf]?.title ?? agent.reviewOf) : undefined));
@@ -145,7 +148,7 @@ function TileView({ agent, projectName, focused, highlighted }: TileViewProps) {
       <h2 id={titleId} className="m-0 mx-3 mt-1 mb-2 min-w-0 text-[14px] font-semibold leading-[1.35] break-words">
         {agent.title}
       </h2>
-      {(badge || agy || codex || agent.mergeConflict || agent.baseConflict || agent.prFix || agent.reviewOf || agent.autopilot || agent.schedule || verdict || gate || personFiles > 0) && (
+      {(badge || agy || codex || agent.mergeConflict || agent.baseConflict || agent.prFix || agent.reviewOf || agent.autopilot || agent.schedule || handBudget || verdict || gate || personFiles > 0) && (
         <div className="flex flex-wrap items-center gap-1.5 mx-3 -mt-1 mb-2">
           {agent.reviewOf && (
             <Tooltip content={<TipLines lines={reviewerTip(providerOf(agent), builderTitle)} />} placement="bottom-start" portal>
@@ -157,17 +160,26 @@ function TileView({ agent, projectName, focused, highlighted }: TileViewProps) {
           {agent.reviewOf && <span className="text-[11.5px] text-ink-3 min-w-0 truncate">Reviewing {builderTitle}</span>}
           {agent.autopilot && (
             <span ref={autopilotRef} className="inline-flex">
-              <Tooltip content={<TipLines lines={startedByAutopilotTip(agent.autopilot.cardTitle ?? agent.autopilot.cardId)} />} placement="bottom-start" portal>
+              <Tooltip content={<TipLines lines={startedByAutopilotTip(agent.autopilot.cardTitle ?? agent.autopilot.cardId, agent.budget)} />} placement="bottom-start" portal>
                 <Badge tone="neutral" tabIndex={0} className={TIP_TRIGGER} data-testid="autopilot-badge">
                   Started by Autopilot
                 </Badge>
               </Tooltip>
             </span>
           )}
+          {handBudget && (
+            <Tooltip content={<TipLines lines={handBudgetTip(agent.budget)} />} placement="bottom-start" portal>
+              <Badge tone="neutral" tabIndex={0} className={TIP_TRIGGER} data-testid="budget-badge">
+                Budget
+              </Badge>
+            </Tooltip>
+          )}
           {agent.schedule && (
-            <Badge tone="neutral" title="Started by one of your schedules (Settings › Agents › Schedules), with nobody watching">
-              Started by schedule
-            </Badge>
+            <Tooltip content={<TipLines lines={startedByScheduleTip(agent.budget)} />} placement="bottom-start" portal>
+              <Badge tone="neutral" tabIndex={0} className={TIP_TRIGGER} data-testid="schedule-badge">
+                Started by schedule
+              </Badge>
+            </Tooltip>
           )}
           {verdict && (
             <Tooltip content={<TipLines lines={verdictTip(verdict)} />} placement="bottom-start" portal>

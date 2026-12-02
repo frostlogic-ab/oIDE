@@ -18,7 +18,8 @@ export function registerAgentHandlers(router: IpcRouter, s: Services, ctx: MainC
     // A message from the user takes over from the verification gate (ADR 0036): before the send, so
     // the gate never reads the agent starting to work as its own send-back.
     s.verification.noteUserAction(agentId);
-    await a.send(agentId, message);
+    // From the window: the person's own message (it may continue an agent over its budget per card).
+    await a.send(agentId, message, { byPerson: true });
     return OK;
   });
   // Accepted only for the exact pending request id of this agent (else not_found).
@@ -83,7 +84,7 @@ export function registerAgentHandlers(router: IpcRouter, s: Services, ctx: MainC
     return OK;
   });
   router.register('agents.resume', async ({ agentId }) => {
-    await a.resume(agentId);
+    await a.resume(agentId, { byPerson: true });
     return OK;
   });
   router.register('agents.compact', ({ agentId }) => {

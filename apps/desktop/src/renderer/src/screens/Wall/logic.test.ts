@@ -158,6 +158,11 @@ describe('tile helpers', () => {
     expect(tileBodyKind({ ...base, status: 'stopped', stoppedFor: closed })).toBe('stopped-for-card');
     expect(tileBodyKind({ ...base, status: 'running', stoppedFor: closed })).toBe('activity');
     expect(stoppedForText(closed)).toBe("Card moved to Won't do");
+    // Over its budget per card: paused after its turn, Continue on the tile.
+    const budget = { tokens: 2_100_000, workingMs: 3 * 3_600_000, maxTokens: 2_000_000, maxMs: 3 * 3_600_000, budgets: 1, over: { kind: 'tokens' as const, at: 1 } };
+    expect(tileBodyKind({ ...base, status: 'paused', budget })).toBe('over-budget');
+    expect(tileBodyKind({ ...base, status: 'stopped', budget })).toBe('over-budget');
+    expect(tileBodyKind({ ...base, status: 'running', budget })).toBe('activity');
     expect(stoppedForText({ reason: 'card-deleted', cardTitle: 'Fix login', at: 1 })).toBe('Card deleted');
     // An artifact agent's finished turn: open the artifact or commit it, no diff or PR.
     expect(tileBodyKind({ ...base, status: 'ready-for-review', artifactId: 'art-1' })).toBe('artifact-review');

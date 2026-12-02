@@ -315,8 +315,10 @@ ready. The tile reads `AgentSummary.verification`:
   warning toast says "<title> still fails its checks after 3 rounds. Over to you." (or "still has
   review findings after 3 rounds").
 - PR auto-fix (above): a builder with an open PR that submits a CI or conflict fix is pushed only once
-  the gate is `verified` or when the gate does not apply. A `failed` gate leaves the push to the user
-  (warning toast), and auto-fix sends no new PR problem while the gate works.
+  the gate is `verified` or when the gate does not apply. A conflict fix goes up earlier, once its
+  checks passed and only the reviewer is left ([verification](verification.md#pr-auto-fix-interplay)).
+  A `failed` gate leaves the push to the user (warning toast), and auto-fix sends no new PR problem
+  while the gate works.
 
 The gate does not apply to agents in the project folder, artifact agents, reviewers or untrusted
 projects; their tiles are unchanged.

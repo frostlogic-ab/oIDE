@@ -17,6 +17,11 @@ describe('flow', () => {
 
   it('makes a tile only for numbers with data', () => {
     expect(flowTiles(none)).toEqual([]);
+    // Budget per card: the cards that hit their budget in the range.
+    const hit = flowTiles({ ...none, budgetHits: 2 }).find((t) => t.id === 'budget');
+    expect(hit).toMatchObject({ label: 'Hit their budget', value: '2' });
+    expect(hit?.detail).toContain('2 cards');
+    expect(flowTiles({ ...none, budgetHits: 1 }).find((t) => t.id === 'budget')?.detail).toContain('1 card ');
     expect(flowTiles({ ...none, gated: 4, firstPass: 3 }).map((t) => [t.id, t.value])).toEqual([['yield', '75%']]);
     const all = flowTiles({
       ...none,
