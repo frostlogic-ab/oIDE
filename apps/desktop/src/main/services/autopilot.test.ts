@@ -82,7 +82,7 @@ function harness(o: Opts = {}) {
   const confirms: string[] = [];
   const project = { trusted: o.trusted ?? true };
   const settings = {
-    agents: { maxRunning: o.maxRunning ?? 3, autopilot: { usageCeiling: 0.8, startsPerDay: 20, reviewWip: 5 } },
+    agents: { maxRunning: o.maxRunning ?? 3, autopilot: { usageCeiling: 0.8, startsPerDay: 20, reviewWip: 5, maxTokens: 2_000_000, maxHours: 3, budgetHandStarted: false } },
     accounts: { defaultLabel: 'Default', list: [{ id: 'acc-second', label: 'Second' }], spawnDefault: 'acc-second' },
     spawn: { lastExtensions: {}, defaultProvider: o.provider ?? 'claude' },
   };

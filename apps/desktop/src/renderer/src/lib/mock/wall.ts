@@ -81,6 +81,22 @@ export const stateAgents: AgentSummary[] = [
     createdAt: ago(3),
   },
   {
+    // Budget per card (ADR 0039): an Autopilot card paused after the turn that took it over its tokens.
+    id: 'a-over-budget',
+    projectId: 'oide',
+    title: 'Retry flaky e2e tests on CI',
+    status: 'paused',
+    mode: 'auto',
+    model: 'sonnet',
+    branch: 'oide/flaky-e2e',
+    activity: ['Bash pnpm e2e --repeat-each 5', '⎿ 2 failed'],
+    contextUsed: 120_000,
+    diff: { files: 4, additions: 52, deletions: 18 },
+    autopilot: { boardId: 'board-1', cardId: 'c-flaky', cardTitle: 'Retry flaky e2e tests on CI' },
+    budget: { tokens: 2_140_000, workingMs: 2.4 * 60 * MIN, maxTokens: 2_000_000, maxMs: 3 * 60 * MIN, budgets: 1, over: { kind: 'tokens', at: ago(4) } },
+    createdAt: ago(170),
+  },
+  {
     id: 'a-paused',
     projectId: 'billing-api',
     title: 'Speed up the CI pipeline',

@@ -104,6 +104,47 @@ acts on. A conflict becomes a gated round for an Autopilot agent (Ask to resolve
 count under back pressure (`review_wip`) while they wait, and stop counting once Verified. A merge and a
 check run use no plan; no agent turn starts on a rate-limited account.
 
+## Budget per card
+
+The governor limits starts; the budget limits what one started card uses ([ADR 0039, amendment
+2026-12-02](../../adr/0039-autopilot-dispatch.md#amendment-2026-12-02-budget-per-card-a-timebox-and-a-token-cap)).
+Code: `apps/desktop/src/main/services/card-budget.ts` (`CardBudgetService`, created in `services/core.ts`),
+`UsageRepo.cardTokens`, `AgentSummary.budget` (`AgentBudget`, `isOverBudget`, `overBudgetText` in
+`@oide/protocol`), `components/BudgetNote.tsx`.
+
+- **Who has one**: agents started by Autopilot or a [schedule](schedules.md); agents started by hand
+  only with **Budget agents you start by hand too** on (`agents.autopilot.budgetHandStarted`, off).
+  Reviewers count towards their builder; artifact agents and agents started by agents have none.
+- **Limits** (Settings › Agents › Autopilot › Per card): **Tokens per card** (`maxTokens`, default 2M:
+  the builder's and every reviewer's input, output and cache writes from `usage_samples`; cache reads not
+  counted) and **Working time per card** (`maxHours`, default 3: time the builder or a reviewer is
+  `starting` or `running`; prompts, questions, review and the queue do not count).
+- **When**: at each turn end (`result`) of the builder or one of its reviewers, main reads the card's
+  tokens and writes the spend to the builder's summary. Over either limit: the gate stops
+  (`VerificationService.noteUserAction`, as Pause), the turn in progress finishes (never cut, hard rule 6),
+  then the builder is paused. A permission prompt is part of its turn: the pause waits for it.
+- **Handed over**: it counts under **Needs you** (`isNeedsYou`; also `waitsForPerson`, so the review limit
+  holds starts), the tile says "Over its budget: 2.1M tokens / 3 h" with **Continue**, Focus and Review
+  show the same note, a warning toast and a desktop notification say so, and the flow records
+  `budget_hit`. After a restart it is stopped and still over.
+- **The hold** is `budget.over` (`budgetHeld`), whatever the status: a turn that goes over and ends in an
+  error is held too (it is not paused, nothing runs; Focus and Review show the note with Continue). A turn
+  that ends while it holds (something went around it) pauses the agent again, with no new hit.
+- **Continue**: Continue, Resume, a message, review feedback, Send the changes or Ask to resolve from the
+  window (`byPerson`) gives it one more whole budget from its spend at the hit: limits = Settings ×
+  `budgets` + `carryTokens` / `carryMs` (how far past them it was). oIDE's own senders (PR fixes,
+  keep-current, extensions, the gate) are refused while it holds (`AgentsService.send` / `resume` without
+  `byPerson`), and PR auto-fix skips it.
+- **The gate after Continue**: a hit that stopped the gate on submitted work sets `regate`; a plain
+  Continue (Resume) runs the gate again on that work once the agent is back at Ready for review
+  (`restartGate`: `noteSubmitted` + `noteTurnEnded`). A message is new work: it takes over from the gate,
+  and the work is gated at its next submit. The note says which.
+- **Spend so far**: the Wall tile's "Started by Autopilot" and "Started by schedule" tooltips ("Spent so
+  far: 1.2M of 2M tokens · 40 min of 3 h."), a **Budget** badge with the same tooltip for an agent started
+  by hand with the option on, the Focus header's tooltip, and Review's **Budget per card**.
+- **Flow**: Usage › Flow's **Hit their budget** tile counts the cards that went over in the range
+  (`FlowNumbers.budgetHits`).
+
 ## On or off is local
 
 Per board, on this machine, off by default: `ui_state` key `autopilot:state` (`boards`, `confirmed`,
@@ -154,8 +195,11 @@ No MCP tool, extension API or file reaches these ([security](security.md#autopil
 - **Status bar** (`StatusBar.tsx` › `AutopilotStatus`): "Autopilot · 2 running · 4 waiting" (Autopilot
   agents working; eligible cards) with Pause / Resume, only while a board has it on.
 - **Wall tile**: a "Started by Autopilot" badge (tooltip: the card it was started for); **Focus header**: "Started by Autopilot · <card title>".
-- **Settings › Agents › Autopilot**: the usage ceiling (%), starts per board per day, the review limit
+- **Settings › Agents › Autopilot**: the usage ceiling (%), starts per board per day, the review limit,
+  and the [budget per card](#budget-per-card) (tokens, working time, hand-started agents)
   ([screen-settings](screen-settings.md)).
+- **Over its budget**: the tile's body "Over its budget: 2.1M tokens / 3 h" with Continue; `BudgetNote`
+  in Focus and Review ([Budget per card](#budget-per-card)).
 - **Teaching tips** (`OnceTip`, once each; the board and status-bar ones only with Autopilot on;
   [design-system](design-system.md#current-tips)): `board.autopilot-next` on the "Next" chip (not while
   paused, untrusted or signed out), `board.autopilot-holding` on the state line when it gives a
@@ -260,7 +304,7 @@ agents nobody watches main's CI, so oIDE does (`MainCiWatcher`, `apps/desktop/sr
 ## Telemetry
 
 `autopilot_toggled { enabled }`, `autopilot_start { outcome: started | held, reason? }` (a hold once
-per change of reason per board), `main_ci_watch { outcome: red | green }` (once per change, per
+per change of reason per board), `autopilot_budget_hit { kind: tokens | time }` (once per hit), `main_ci_watch { outcome: red | green }` (once per change, per
 workflow), setting keys `agents.autopilot.*`; from the renderer
 `autopilot_readiness_opened { from, ready }` and `autopilot_readiness_action { station }` ([telemetry](telemetry.md)).
 
@@ -326,3 +370,12 @@ card an agent moved or edited, a blocked card, restart), `test/integration/autop
 whole line, [above](#the-line-end-to-end)), `test/security/autopilot.test.ts` (no agent,
 extension or file reaches the switch; untrusted projects; Spawn cannot forge the mark),
 `Board.test.tsx`, `StatusBar.test.tsx`, `Wall.test.tsx` (each tip's moment, none with Autopilot off), `Settings.test.tsx`.
+Budget per card: `services/card-budget.test.ts` (fake clock: pause after the turn, never in it; reviewer
+tokens; working time; who has a budget; Continue), `test/integration/card-budget.test.ts` (fake-claude:
+an Autopilot card over its token cap is paused after its turn and continues only on the person's Resume;
+a reviewer's tokens count; a hand-started agent only with the option on), `packages/store/test/flow.test.ts`
+(migration 9) and `repos.test.ts` (`cardTokens`), `usage-flow.test.ts` (a card with two hits in the range
+counts once, a hit before it not at all) and `flow-model.test.ts` (the tile), `git.test.ts` (PR auto-fix
+skips a held card), `Settings.test.tsx` (Per card controls), `Wall.test.tsx` (the over-budget tile and
+Continue, the Budget badge's spend) and `BudgetNote.test.tsx`. The service tests also cover a hit at a
+turn that ends in an error (held, re-paused, Continue from the spend), and the gate after Continue.
