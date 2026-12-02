@@ -16,7 +16,8 @@ const tool = adrTool as {
 
 const tmp: string[] = [];
 afterEach(() => {
-  for (const d of tmp.splice(0)) rmSync(d, { recursive: true, force: true });
+  // On Windows a folder git just used can refuse deletion (EPERM) for a moment: retry, as testing.md asks.
+  for (const d of tmp.splice(0)) rmSync(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   vi.restoreAllMocks();
 });
 
