@@ -167,7 +167,7 @@ const WORKING = new Set(['queued', 'starting', 'running']);
 export function waitsForPerson(a: AgentSummary): boolean {
   const v = a.verification?.state;
   if (a.status === 'needs-permission' || a.status === 'has-question' || a.status === 'error') return true;
-  if (v === 'failed' || v === 'needs-person') return true;
+  if (v === 'failed' || v === 'needs-person' || v === 'checks-missing') return true;
   if (v === 'base-failing') return false;
   return a.status === 'ready-for-review' && v !== 'verified' && !(v && GATE_BUSY.has(v));
 }

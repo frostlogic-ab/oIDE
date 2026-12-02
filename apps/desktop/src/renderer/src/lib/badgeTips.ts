@@ -50,6 +50,10 @@ export const GATE_TIPS: Record<GateState, TipText> = {
     title: 'Not caused by this branch',
     body: 'The checks that failed here fail on main too, so oIDE sent nothing back and used no round. It checks again when main is merged in.',
   },
+  'checks-missing': {
+    title: 'Checks did not run',
+    body: "The project declares checks, but none ran on this work, so it isn't Verified. Merge main into the branch (Keep waiting branches current does it for you) and oIDE runs them again.",
+  },
 };
 
 /** The gate badge's tooltip: the round and the reason when there is one, then what the state means. */

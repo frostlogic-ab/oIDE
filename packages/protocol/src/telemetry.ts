@@ -920,9 +920,9 @@ export const TELEMETRY_EVENTS = {
   verification_gate: def({
     from: 'main',
     question:
-      'Does the verification gate (ADR 0036) get agents to Verified on their own: how often does it end verified, failed or cancelled, after how many send-backs, and what did the checks and the reviewer say?',
+      'Does the verification gate (ADR 0036) get agents to Verified on their own: how often does it end verified, failed or cancelled, after how many send-backs, what did the checks and the reviewer say, and how often did declared checks not run at all (checks_missing)?',
     props: z.object({
-      outcome: z.enum(['verified', 'failed', 'cancelled', 'needs_person', 'base_failing']),
+      outcome: z.enum(['verified', 'failed', 'cancelled', 'needs_person', 'base_failing', 'checks_missing']),
       rounds: CountBucket,
       checks: z.enum(['none', 'passed', 'failed']),
       reviewer: z.enum(['off', 'pass', 'fail', 'no_verdict']),

@@ -132,6 +132,12 @@ export function ProjectChecksEditor({ project }: { project: Project }) {
         Commands oIDE runs in an agent's worktree when it submits for review, or when you click Run checks in Review. Saved in <span className="font-mono">.oide/checks.json</span>. Each runs from
         the worktree's root and is stopped after its timeout.
       </Rd>
+      {info.fromRef && (
+        <Rd>
+          The project folder has no <span className="font-mono">.oide/checks.json</span>, so oIDE uses the one committed on <span className="font-mono">{info.fromRef}</span>. Saving here writes it into
+          the project folder.
+        </Rd>
+      )}
       {info.errors.length > 0 && (
         <ul className="list-none m-0 p-0 flex flex-col gap-0.5 text-[12px] text-warn">
           {info.errors.map((e, i) => (

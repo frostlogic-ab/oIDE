@@ -807,9 +807,12 @@ export type VerificationReviewerStep = z.infer<typeof VerificationReviewerStep>;
  * - `base-failing`: the checks that failed on the branch fail on its base (the merge-base with main) too
  *   (`base`): not the branch's failures. Nothing went to the agent and no round was spent; it waits as
  *   "Main fails this check too" and the gate runs again on its own when its worktree changes (main merged in).
+ * - `checks-missing`: the project declares checks (on main) but none ran on this work (`missing` says
+ *   why): never Verified, whatever the reviewer said. Over to a person; a change to the worktree (main
+ *   merged in, by hand or by Keep waiting branches current) runs the gate again on its own.
  */
 export const AgentVerification = z.object({
-  state: z.enum(['checking', 'reviewing', 'fixing', 'verified', 'failed', 'needs-person', 'base-failing']),
+  state: z.enum(['checking', 'reviewing', 'fixing', 'verified', 'failed', 'needs-person', 'base-failing', 'checks-missing']),
   /** Send-backs in a row so far (0 on the first pass). */
   round: z.number().int().nonnegative().max(100),
   /** The bound in force when the gate started (Settings › Agents › Verify work before review). */
@@ -820,7 +823,13 @@ export const AgentVerification = z.object({
   fixing: z.enum(['checks', 'review', 'conflicts']).optional(),
   /** Why a step was skipped, or why the gate failed (written by oIDE, no repository text). */
   reason: z.string().max(500).optional(),
-  /** `verified` and `base-failing`: the worktree fingerprint it was reached on (`worktreeFingerprint`). */
+  /**
+   * `checks-missing` only: why the declared checks did not run. `not-accepted`: the list changed and
+   * nobody accepted it on this machine; `off`: checks are off in Settings › Agents; `not-run`: they could
+   * not start (merging main usually fixes it).
+   */
+  missing: z.enum(['not-accepted', 'off', 'not-run']).optional(),
+  /** `verified`, `base-failing` and `checks-missing`: the worktree fingerprint it was reached on (`worktreeFingerprint`). */
   fingerprint: z.string().max(100).optional(),
   /**
    * The base comparison (`base-failing`, or a send-back where some checks failed on main too): the

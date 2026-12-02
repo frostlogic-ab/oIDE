@@ -421,6 +421,10 @@ export const Commands = {
       exists: z.boolean(),
       /** Problems reading the file (it then counts as empty). */
       errors: z.array(z.string()).default([]),
+      /** The main checkout has no file: the list is the one committed on this ref (the default branch). */
+      fromRef: z.string().max(300).optional(),
+      /** The project declares checks (a list, or a file that could not be read): the gate never skips them. */
+      declared: z.boolean().optional(),
     }),
   ),
   /** Accept the list whose hash is `hash` (refused when the file changed since it was shown). */

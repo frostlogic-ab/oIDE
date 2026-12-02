@@ -468,5 +468,9 @@ describe('gateLine', () => {
     expect(gateLine({ verification: { ...v, state: 'failed', reason: 'The reviewer ended without a verdict.' } })).toBe('Gate failed: The reviewer ended without a verdict.');
     expect(gateLine({ verification: { ...v, state: 'failed', round: 1, reason: 'x'.repeat(600) } })!.length).toBeLessThan(330);
     expect(gateLine({ verification: { ...v, state: 'needs-person' } })).toBe('Needs a person: it touches paths that always need one.');
+    // Declared checks that did not run: never "Verified · checks skipped".
+    const missing = gateLine({ verification: { ...v, state: 'checks-missing', checks: 'skipped', reviewer: 'pass', missing: 'not-run', reason: 'The project declares checks, but none ran on this work, so it is not Verified.' } })!;
+    expect(missing).toBe('Checks did not run: The project declares checks, but none ran on this work, so it is not Verified.');
+    expect(missing).not.toContain('Verified ·');
   });
 });
