@@ -259,7 +259,8 @@ that merged in:
   where both sides only added lines on (`agents.landing.keepBoth[projectId] !== false`, the default), the
   merge is tried with `mergeKeepingBothSides` (below). Resolved: committed, `baseConflict` cleared,
   `AgentSummary.keptBoth` set (`Supervisor.setKeptBoth`), `onKeptCurrent` → re-verify on its own (checks
-  in full and the reviewer; a failing check is a normal round). Otherwise the conflict path as above.
+  in full, and a [resolution review](verification.md) of the kept hunks when the last verdict passed; a
+  failing check is a normal round). Otherwise the conflict path as above.
 - Tests: `apps/desktop/src/main/services/keep-current.test.ts` (real repos, including two Verified
   agents where one is merged and the other is kept current and re-verified with no click).
 

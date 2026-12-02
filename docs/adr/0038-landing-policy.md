@@ -286,8 +286,9 @@ the builder's answer was almost always "kept both sides".
 - **Every hunk add/add.** Each is resolved by keeping both sides, the base branch's lines first, then the
   branch's; the blobs are written with `hash-object`, `update-index --cacheinfo` and `checkout-index`
   (smudge and line endings as git does), and the merge is committed with the `Oide-Agent` trailer. Then
-  the gate runs as for any change of Verified work: the checks in full, and the reviewer too (a resolved
-  conflict is not "only main came in"). A failing check goes back to the builder as a normal round.
+  the gate runs as for any change of Verified work: the checks in full, and the reviewer a resolution
+  review of the kept hunks (ADR 0036 amendment, `resolvedBaseMerge`) when its last verdict passed, else a
+  full review. A failing check goes back to the builder as a normal round.
 - **Any other hunk** (or a file added on both sides, deleted, renamed, binary, a submodule, a hook that
   refuses the commit): `git merge --abort`, nothing is resolved, and Ask to resolve (or the gated
   conflicts round) runs as before.

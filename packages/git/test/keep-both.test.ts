@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { attrRefusals, hasMarkerLike, keepBothSides, KEEP_BOTH_MARKER_SIZE, mergeKeepingBothSides, parseUnmerged } from '../src/index.js';
+import { attrRefusals, hasMarkerLike, keepBothSides, KEEP_BOTH_MARKER_SIZE, mergeKeepingBothSides, parseUnmerged, resolvedBaseMerge } from '../src/index.js';
 import { cleanup, commitAll, makeRepo, sh, write } from './helpers.js';
 
 afterAll(cleanup);
@@ -80,6 +80,16 @@ describe('mergeKeepingBothSides', () => {
     expect(sh(wt, 'rev-list', '--parents', '-n', '1', 'HEAD').trim().split(' ')).toEqual([r.sha, head, sh(wt, 'rev-parse', 'main').trim()]);
     expect(sh(wt, 'log', '-1', '--format=%B')).toContain('Oide-Agent: Table work');
     expect(sh(wt, 'status', '--porcelain')).toBe('');
+  });
+
+  it('the merge oIDE resolved is a resolution of conflicted hunks only, so the gate reviewer gets a resolution review', async () => {
+    const branchRow = '| 2 | from the branch |\n';
+    const mainRow = '| 3 | from main |\n';
+    const { wt, head } = setup({ 'docs/table.md': TABLE }, { 'docs/table.md': TABLE + branchRow }, { 'docs/table.md': TABLE + mainRow });
+    const r = await mergeKeepingBothSides(wt, 'main', { message: 'Merge main' });
+    expect(r.outcome).toBe('resolved');
+    const res = await resolvedBaseMerge(wt, { reviewed: head, current: sh(wt, 'rev-parse', 'HEAD').trim(), base: 'main' });
+    expect(res?.files).toEqual([{ path: 'docs/table.md', hunks: [{ line: 4, ours: branchRow, ancestor: '', theirs: mainRow, result: mainRow + branchRow }] }]);
   });
 
   it('a list where both sides added entries in two files, next to clean changes: all resolved', async () => {

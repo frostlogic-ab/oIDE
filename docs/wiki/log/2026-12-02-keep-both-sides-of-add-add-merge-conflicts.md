@@ -5,7 +5,7 @@ an import, a changelog line), and each cost a builder turn through Ask to resolv
 both sides". Now, when keeping a branch current or local landing merges main in and it conflicts, oIDE
 sorts every conflicted hunk with `git merge-file --diff3`: when every hunk's merge-base part is empty
 (add/add), each keeps both sides, main's lines first, the merge is committed with the `Oide-Agent`
-trailer and the gate runs (checks in full, the reviewer too; a failing check is a normal round). Any
+trailer and the gate runs (checks in full, and a resolution review of the kept hunks; a failing check is a normal round). Any
 other conflict changes nothing and Ask to resolve runs as before. Per project, local, on by default
 (`agents.landing.keepBoth`). Review shows "Resolved by oIDE: kept both sides in N files" with the hunks;
 Usage › Flow lists conflict hotspots over the last 30 days. Telemetry `merge_conflict_auto`.
