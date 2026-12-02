@@ -20,6 +20,7 @@
     "e2e": "pnpm --filter @oide/desktop e2e",
     "wiki:lint": "node tools/wiki-lint.mjs",
     "wiki:log": "node tools/wiki-log.mjs",
+    "adr:new": "node tools/adr.mjs new",
     "docs:dev": "vitepress dev docs/site",
     "docs:build": "vitepress build docs/site",
     "docs:preview": "vitepress preview docs/site",
