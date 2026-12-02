@@ -233,6 +233,37 @@ Alternatives considered: push a conflict fix right after the submit, before its 
 would reach the PR); let the reviewer jump the Max running queue (breaks hard rule 6); skip the reviewer
 for conflict fixes (the merge can change behaviour, and Verified must keep meaning the same thing).
 
+## Amendment (2026-12-02): a changed checks list holds the gate, never skips it
+
+**Cause.** At 16:07 a change to oIDE's own `.oide/checks.json` was merged on main: each check gained
+`rerunFiles`, part of the list's accepted hash. Nobody had accepted the new list on this machine, and the
+oIDE build running then (before the amendment above shipped) treated a list that was not accepted as no
+list at all. From about 16:34 every gate result read "Verified · checks skipped": five cards and four PRs,
+one of them merged (the fix meant to prevent this). Holes the amendment above left open: git failing while
+it reads the default branch's list read as "no file"; records already Verified with their checks skipped
+were still opened as PRs, auto-merged and landed; every held agent raised its own notice.
+
+- **Fail closed on reading.** `readFileOnDefaultBranch` throws when git fails; `ChecksService.forProject`
+  then counts the list as declared and unreadable in a repository. `missing` gains `unreadable` ("Checks
+  file unreadable (…)"), and the reasons lead with what happened ("The checks list changed: accept it in
+  Review", `checksPlan`, `checksMissingReason`). A run refused at start asks the plan again for its reason.
+- **One notice per project.** A changed list that waits for acceptance warns once for the project
+  (`GateEnd.held`), counts once under Needs you, and shows one Wall banner with the list and Accept.
+  Accepting it (or saving a fixed list) re-runs every gate held on it.
+- **Downstream refuses "checks skipped" where checks are declared.** Opening a PR (landing), local landing
+  and auto-merge refuse a `verified` state whose checks did not pass while the project declares checks
+  (`verifiedWithoutChecks`, `landing.uncheckedDeclared`; unreadable counts as declared). Such records are
+  checked again after a restart and on accept: their checks run, and the reviewer's pass on the same
+  worktree holds.
+- **Telemetry.** `verification_gate` gains `missing` (`not_accepted`, `unreadable`, `off`, `not_run`) on
+  `checks_missing`.
+
+Alternatives considered: run the last accepted list while the new one waits (it is not the list the
+project declares now, and a list that drops a check would keep running a stale command with the user's
+rights); accept a changed list on its own when only fields such as `rerunFiles` changed (the rerun command
+is a command too: a person reads every command that runs unattended); clear old "Verified · checks
+skipped" records without running anything (work that passes would wait for a person for no reason).
+
 ## Amendment (2026-12-02): after a merge with resolved conflicts, review the resolution
 
 "Re-verify on its own" keeps the reviewer's pass when main merged in cleanly, but any conflict, even one wiki

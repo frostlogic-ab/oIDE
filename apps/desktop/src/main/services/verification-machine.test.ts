@@ -209,7 +209,7 @@ describe('VerificationService: overloaded machine (retries that are not a round)
     h.results('a1', { state: 'cancelled', end: { why: 'refused', message: "This project's checks changed. Accept them before they run." } });
     await h.submit('a1');
     expect(h.ver()).toMatchObject({ state: 'checks-missing', missing: 'not-run' });
-    expect(h.ver()?.reason).toContain('none');
+    expect(h.ver()?.reason).toContain('did not run');
     expect(h.ver()?.retry).toBeUndefined();
     await waitRetry();
     expect(h.checks.run).toHaveBeenCalledTimes(1);

@@ -961,6 +961,8 @@ export const TELEMETRY_EVENTS = {
       review_kept: z.boolean().optional(),
       /** A check that failed on the branch failed on its base (main) too, in the gate's last pass. */
       base_failing: z.boolean().optional(),
+      /** `checks_missing` only: why the declared checks did not run (a changed list not accepted, an unreadable file...). */
+      missing: z.enum(['not_accepted', 'unreadable', 'off', 'not_run']).optional(),
     }),
   }),
   review_agent_run: def({

@@ -282,6 +282,18 @@ describe('ChecksService: the list from main when the main checkout has none (ADR
     expect(info.errors[0]).toMatch(/^checks\.json: invalid JSON.*\(on main\)$/);
   });
 
+  it('git failing on the default branch is never "no checks": declared and unreadable, in a repository', async () => {
+    const repo = temp();
+    mkdirSync(join(repo, '.git'));
+    const s = setup({ projectPath: repo, mainFile: async () => Promise.reject(new Error('git timed out')) });
+    const info = await s.svc.forProject('p1');
+    expect(info).toMatchObject({ declared: true, checks: [], exists: false });
+    expect(info.errors).toEqual(['checks.json could not be read from the default branch: git timed out']);
+    // A folder that is no repository has no default branch to declare anything on.
+    const plain = setup({ mainFile: async () => Promise.reject(new Error('not a git repository')) });
+    expect(await plain.svc.forProject('p1')).toMatchObject({ declared: false, checks: [], errors: [] });
+  });
+
   it('an untrusted project never reads main’s list either', async () => {
     const mainFile = vi.fn(async () => ({ text: '{"version":1,"checks":[{"id":"x","name":"x","command":"x"}]}', ref: 'main' }));
     const s = setup({ trusted: false, mainFile });

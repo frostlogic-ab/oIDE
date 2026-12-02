@@ -48,7 +48,9 @@ export function mainFailsLabel(v: Pick<AgentVerification, 'base'>): string {
 
 /** "Checks did not run: merge main" (or what else gets them to run): never Verified (ADR 0036). */
 export function checksMissingLabel(missing: AgentVerification['missing']): string {
-  return `Checks did not run: ${missing === 'not-accepted' ? 'accept them' : missing === 'off' ? 'turned off' : 'merge main'}`;
+  if (missing === 'not-accepted') return 'Checks list changed: accept it';
+  if (missing === 'unreadable') return 'Checks file unreadable';
+  return `Checks did not run: ${missing === 'off' ? 'turned off' : 'merge main'}`;
 }
 
 /** The gate is still at work (checking, reviewing, or waiting on the agent's fix): a user message stops it. */
