@@ -88,6 +88,13 @@ describe('merge-conflicts messages (Ask <agent> to resolve)', () => {
     expect(remote).toContain('run `git fetch` first, then run `git merge origin/main`');
   });
 
+  it('keep branches current: says oIDE keeps the branch current, not that the user is merging', () => {
+    const text = mergeConflictsText({ ...base, keepCurrent: true });
+    expect(text).toContain('oIDE keeps your branch current with `main` @ abc1234, the branch your work lands on');
+    expect(text).not.toMatch(/The user wants to merge/);
+    expect(UserMessage.safeParse({ ...base, keepCurrent: true }).success).toBe(true);
+  });
+
   it('is a valid UserMessage', () => {
     expect(UserMessage.safeParse(base).success).toBe(true);
     expect(UserMessage.safeParse({ ...base, targetSha: 'not a sha' }).success).toBe(false);

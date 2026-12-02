@@ -138,6 +138,25 @@ holders ([reliability](reliability.md#windows)).
   checkout and nothing lost. If the second merge fails (conflicts), it was aborted, so the stash goes
   back onto the unchanged checkout. `autoStash: false` keeps the old refusal (`blockedBy` + an error
   that says to commit or stash). `autoStashNote()` words the outcome for the UI.
+- `mergeRefInto(repo, ref, { message, trailers? })` → `{ ok, conflicts, merged, error? }` (2026-12-02,
+  local landing): merge a local ref into the branch checked out in `repo` (`git merge --ff --no-edit`,
+  never a rebase; a fast-forward when the branch has nothing of its own). Conflicts abort the merge, so
+  the checkout is as before; `merged: false` when the ref was already in. Used by
+  `GitService.mergeMainIntoBranch` to bring main into an agent's worktree before its checks run again.
+- `revertMerge(repo, sha, { trailers? })` → `{ ok: true, sha } | { ok: false, conflicts, error? }`: undo a
+  merge commit with a new commit (`git revert -m 1 --no-commit`, then a commit `Revert "<subject>"` with the
+  trailers), never a reset; a conflict runs `revert --abort` and changes nothing. Local landing's Revert
+  this merge.
+- **Local landing in `GitService`** ([ADR 0038](../../adr/0038-landing-policy.md#local-landing-a-merge-queue-for-verified-work)):
+  `localMainCheck(projectId, base, push)` says whether the main checkout may take a merge (on `base`, no
+  local changes tracked or untracked, no merge/revert/cherry-pick in progress; with push an upstream, not
+  behind, nothing unpushed) or names the hold; `branchHas(agentId, sha)`; `mergeMainIntoBranch` (under the
+  agent's `serialPush`, leftovers committed first, `mergeRefInto`); `mergeLocal(agentId, { autoStash: false,
+  beforeMerge })`: with `beforeMerge` the commit of leftovers, the check, and the merge run in one
+  serialised section, and the merge takes the branch commit pinned before the check (a branch that moved
+  meanwhile, or anything left uncommitted, throws `LandingChanged`); `pushMain` (plain `git push`, never
+  forced, one at a time per project) and `revertLocalMerge` (refused with local changes or when the merge is
+  not in the checked-out branch; pushes the revert when the merge was pushed).
 - `predictMerge(mainCheckout, branch)` → `MergeForecast { supported, conflicts, files, binary,
   submodules, target: { branch?, sha }, branchSha, behind, ahead, error? }`: `git merge-tree
   --write-tree -z <HEAD> <branch>` without `--name-only`, parsed by `parseMergeTree` (stage entries
@@ -214,6 +233,30 @@ holders ([reliability](reliability.md#windows)).
 - `commit(repo, { message, files?, agent?, trailers? })` → `CommitInfo`. With `files`: `add -A` +
   `commit --only` for exactly those paths (deletions included, literal pathspecs). `agent` adds the
   `Oide-Agent:` trailer. Hooks and signing follow the user's config.
+
+## Keep waiting branches current (`GitService.keepCurrent`)
+
+Settings › Agents › Keep waiting branches current with main (`agents.landing.keepCurrent`, off by
+default; [ADR 0038 amendment](../../adr/0038-landing-policy.md#amendment-2026-12-02-keep-waiting-branches-current-with-main)).
+After each background fetch round (after the PR poll, before the issue sync) and after a local Merge,
+every waiting branch agent (`ready-for-review` or `done`, trusted project, own worktree, no conflicts or
+PR fix in progress, gate not running, nothing uncommitted) whose branch is behind what it lands on gets
+that merged in:
+
+- **Target.** `origin/<base>` for a branch that goes through a pull request (open PR, or landing's Open
+  pull requests on their own on), else the local `<base>`; whichever exists when only one does.
+- **Clean merge.** `git merge-tree --write-tree` first; then `mergeLocal(worktree, <target sha>,
+  { autoStash: false })` (the same `git merge --no-ff` as Merge, aborted on any conflict) in the agent's
+  push queue, message `Merge <target> into <branch>` plus the `Oide-Agent` trailer. Never a rebase or a
+  push. Then `onKeptCurrent` → [re-verify on its own](verification.md#re-verify-on-its-own-when-verified-work-changes)
+  (checks only, the reviewer's pass is kept), and `pushKeptCurrent` pushes a PR branch once Verified again.
+- **Conflict.** Nothing merged. `AgentSummary.baseConflict { target, targetSha, files, binary,
+  submodules, at }` (`Supervisor.setBaseConflict`; cleared once current again, or on submit) shows
+  "Conflicts with main" on the tile and a note with **Ask to resolve** in Review
+  (`git.askToResolve { source: 'keep-current' }`). With the gate on, `onBaseConflict` →
+  `VerificationService.conflictRound` sends it as a gated round instead. Once per target commit.
+- Tests: `apps/desktop/src/main/services/keep-current.test.ts` (real repos, including two Verified
+  agents where one is merged and the other is kept current and re-verified with no click).
 
 ## Worktree fingerprint
 

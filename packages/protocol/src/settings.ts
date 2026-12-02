@@ -212,6 +212,17 @@ export const AutoMergeProject = z.object({
 export type AutoMergeProject = z.infer<typeof AutoMergeProject>;
 
 /**
+ * One project's "Merge Verified work into main on this machine" (ADR 0038, local landing). `on`: a queue
+ * merges Verified work into the main checkout, oldest first, after checking it again with main merged in.
+ * `push`: then pushes the main checkout's branch. Both off by default.
+ */
+export const LocalMergeProject = z.object({
+  on: z.boolean().default(false),
+  push: z.boolean().default(false),
+});
+export type LocalMergeProject = z.infer<typeof LocalMergeProject>;
+
+/**
  * Which agent CLI reviews a builder's work (Settings › Agents › Verify work before review › Reviewer).
  * `other`: the other vendor's CLI (cross-vendor review); `same`: the builder's own; or always one CLI.
  */
@@ -351,8 +362,20 @@ export const Settings = z.object({
          * Off for every project not listed. Local settings only: never read from `.oide/` or a board.
          */
         autoMerge: z.record(Id, AutoMergeProject).default({}),
+        /**
+         * Keep waiting branches current with main (ADR 0038 amendment 2026-12-02): after each background
+         * fetch round, an idle branch agent whose branch is behind the branch it lands on gets that branch
+         * merged into its worktree when the merge is clean; a conflict changes nothing and offers Ask to
+         * resolve. Never a rebase or force-push. Local settings only.
+         */
+        keepCurrent: z.boolean().default(false),
+        /**
+         * Settings › Projects › Merge Verified work into main on this machine, per project id (ADR 0038,
+         * local landing). Off for every project not listed. Local settings only.
+         */
+        localMerge: z.record(Id, LocalMergeProject).default({}),
       })
-      .default({ openPr: 'never', autoMerge: {} }),
+      .default({ openPr: 'never', autoMerge: {}, keepCurrent: false, localMerge: {} }),
     /**
      * Autopilot's limits (ADR 0039): no start while the account's tightest plan window is at or above
      * `usageCeiling` (0..1), at most `startsPerDay` starts per board per local day, and none while

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { DEFAULT_ACCOUNT, providerOf } from '@oide/protocol';
+import { DEFAULT_ACCOUNT, localLandingHoldText, providerOf, type LocalLandingStep } from '@oide/protocol';
 import { StatusDot, Tooltip } from '@oide/ui';
 import { cliHealth, useCli } from '../../stores/cli';
 import { countAgents, useAgents } from '../../stores/agents';
@@ -14,6 +14,7 @@ import { NotificationsMenu } from './NotificationsMenu';
 import { SpawnDockTab } from './SpawnDockTab';
 import { useAccounts } from '../../stores/accounts';
 import { enabledBoards, useAutopilot } from '../../stores/autopilot';
+import { useLanding } from '../../stores/landing';
 import { useTerminals } from '../../stores/terminals';
 import { useAgy } from '../../stores/agy';
 import { useCodex } from '../../stores/codex';
@@ -89,6 +90,7 @@ export function StatusBar() {
       </span>
       <div className="flex-1" />
       <AutopilotStatus />
+      <LandingStatus />
       <div role="group" aria-label="Usage" className="h-[22px] flex items-center gap-1 shrink-0">
         {/* Plan meter only from the CLI's own rate_limit_event utilization (never a guessed %). */}
         <span ref={meterRef} className="h-[22px] flex items-center gap-1 empty:hidden">
@@ -170,6 +172,53 @@ export function AutopilotStatus() {
       <OnceTip id="status.autopilot" anchorRef={pauseRef} when={!paused} placement="top" title="Stop Autopilot any time">
         Pause stops every Autopilot start at once. Agents already running keep going.
       </OnceTip>
+    </div>
+  );
+}
+
+const LANDING_STEP: Record<LocalLandingStep, (title: string) => string> = {
+  updating: (t) => `merging main into ${t}`,
+  checking: (t) => `checking ${t} with main`,
+  merging: (t) => `merging ${t}`,
+  pushing: (t) => `pushing ${t}`,
+};
+
+/**
+ * "Landing · merging <title> · 2 waiting" with Pause / Resume (ADR 0038 amendment 2026-12-02), shown only
+ * while a project has "Merge Verified work into main on this machine" on. Pause stops the queue's next step
+ * at once; a merge or push already running finishes.
+ */
+export function LandingStatus() {
+  const status = useLanding((s) => s.status);
+  const byId = useAgents((s) => s.byId);
+  if (!status.projects.length) return null;
+  const paused = status.paused;
+  const cur = status.projects.find((p) => p.current)?.current;
+  const waiting = status.projects.reduce((n, p) => n + p.queued.length, 0);
+  const hold = status.projects.find((p) => p.holding && p.holding !== 'paused')?.holding;
+  const title = cur ? (byId[cur.agentId]?.title ?? 'an agent') : '';
+  const parts = [paused ? 'Landing paused' : 'Landing', ...(cur ? [LANDING_STEP[cur.step](title)] : []), `${waiting} waiting`];
+  const tip = [
+    `Merges Verified work into main on this machine for ${plural(status.projects.length, 'project')}, oldest first, after checking it again with main merged in.`,
+    ...(hold && !paused ? [`Holding: ${localLandingHoldText(hold)}.`] : []),
+  ].join(' ');
+  const toggle = () => void useLanding.getState().setPaused(!paused).catch(() => undefined);
+  return (
+    <div role="group" aria-label="Landing" className="h-[22px] flex items-center gap-1 shrink-0 min-w-0">
+      <Tooltip content={tip} placement="top-end" portal>
+        <span tabIndex={0} className={`truncate max-w-[340px] ${paused || hold ? 'text-warn' : 'text-ink-2'}`} data-testid="landing-status">
+          {parts.join(' · ')}
+          {hold && !paused ? ` · ${localLandingHoldText(hold)}` : ''}
+        </span>
+      </Tooltip>
+      <button
+        type="button"
+        onClick={toggle}
+        className="h-[22px] px-2 border-0 rounded-[5px] bg-transparent text-ink-3 text-[11.5px] hover:bg-selected hover:text-ink focus-visible:bg-selected"
+        aria-label={paused ? 'Resume landing' : 'Pause landing'}
+      >
+        {paused ? 'Resume' : 'Pause'}
+      </button>
     </div>
   );
 }

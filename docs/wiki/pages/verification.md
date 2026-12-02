@@ -451,6 +451,12 @@ again by itself instead of waiting for a click or a new submit:
   in 5 minutes); a re-verify never starts a reviewer turn under a limit (it hands over instead), and a
   send-back follows the ordinary plan-limit rule below. A check run uses no plan.
 - A re-verify does not count as a submission in the Flow numbers (no `gate_*` flow event).
+- **Keep branches current** ([git-worktrees](git-worktrees.md#keep-waiting-branches-current-gitservicekeepcurrent),
+  ADR 0038 amendment) is the usual source of "main merged in cleanly": with the setting on, oIDE merges
+  main into waiting branches itself, this re-verify keeps them Verified, and a PR branch is pushed once
+  Verified again. When main conflicts, the gate sends the conflicts as a round of its own (`fixing:
+  'conflicts'`, "Resolving conflicts with main", round 1 of `maxRounds`); with the gate off they are
+  offered in Review (Ask to resolve).
 
 ### State
 
@@ -635,3 +641,54 @@ to an open PR with CI running, with no click.
 - **Tests.** `services/git.test.ts` (describe "GitService PR auto-open", real repositories and the gh
   fakes), `services/verification.test.ts` (landing), `settings.test.ts`, `Settings.test.tsx`,
   `Review.test.tsx`, `PrLink.test.tsx`, `stores/ui.test.tsx`, `supervisor.test.ts` (`openedBy` kept).
+
+## Local landing: a merge queue for Verified work
+
+[ADR 0038](../../adr/0038-landing-policy.md#local-landing-a-merge-queue-for-verified-work) amendment
+(2026-12-02, approved by the project's owner: merge and push). For repositories that land work with oIDE's
+own **Merge** and a push instead of a forge (oIDE's own: main is a row of `Merge oide/… (…)` commits).
+
+- **Setting.** Settings › Projects › "Merge Verified work into main on this machine", per project:
+  `agents.landing.localMerge[projectId] = { on, push }`, both off; "And push main" is the second switch. Local
+  only, trusted projects only. Main asks in a native dialog the first time it goes on for a project
+  (`localmerge-confirmed:<projectId>` in `ui_state`) and every time push goes on. While it is on, landing does
+  not also open pull requests for that project (`onVerified` in core pokes the queue instead of `autoOpenPr`).
+- **Service.** `LocalLandingService` (`apps/desktop/src/main/services/local-landing.ts`), event-driven (agent
+  summaries whose status, gate state or fingerprint moved, `onVerified`, settings, trust, a change in the
+  project folder) with a 60 s safety tick. Per project, oldest Verified first (first seen Verified), one agent at
+  a time:
+  1. who may enter: a branch agent in its own worktree, ready for review or done, no conflicts or PR fix,
+     verification `verified` and the worktree still that fingerprint, no path that always needs a person, its
+     card not in a closed column (Won't do), a base that is a branch (`baseBranchOf`);
+  2. the main checkout must pass `GitService.localMainCheck`, else the project's queue holds
+     (`main_dirty`, `main_not_base`, `no_upstream`, `main_behind`, `main_ahead`; `paused` for Pause);
+  3. main's HEAD not in the branch: `mergeMainIntoBranch`, then the gate's `recheck` at once on the merged
+     tree (only main merged in cleanly keeps the reviewer's pass, so only the checks run; `mergedMainOnly` now
+     also accepts the local base branch, which may be ahead of `origin`). The queue waits for the gate;
+  4. Verified again on the merged tree: `mergeLocal` without auto-stash and with `beforeMerge` (still the
+     verified fingerprint, main's HEAD unchanged and in the branch, main still clean), then `pushMain` with push on.
+- **When it does not merge.** Failed checks on the merged tree are a normal gate round: the `check-failure` goes
+  to the agent (state `fixing`), one info toast says so, and the queue moves on; the agent comes back once it is
+  Verified again. A conflict merging main in aborts that merge, toasts once and skips the agent until its
+  verified fingerprint changes. A gate that does not run again, or a merge git refuses, is one warning toast.
+- **After a merge.** The agent is archived as merged (as by the button). An info toast "Merged <title> into
+  main (and pushed it) (verified)." offers **Revert this merge** (`landing.revert { mergeId }`): main keeps the
+  last 20 merges it made (`local-landing:merges`), so the renderer names one of those, never a commit. A push
+  that fails is a warning toast; main is then ahead of its upstream, so the queue holds (`main_ahead`) until a
+  person pushes.
+- **UI.** Status bar, next to Autopilot: "Landing · checking <title> with main · 2 waiting" (or merging main
+  into, merging, pushing), the hold in words, Pause / Resume (`landing.pause`, kept in `ui_state`). IPC:
+  `landing.status`, `landing.pause`, `landing.revert`; event `landing.changed`.
+- **Telemetry.** `local_landing { outcome: merged | pushed | push_failed | checks_failed | conflicts | failed |
+  reverted }` and the setting key `agents.landing.localMerge` ([telemetry](telemetry.md)).
+- **Relation to "Keep waiting branches current with main"** (`agents.landing.keepCurrent`). That setting keeps
+  every waiting branch current after each fetch round and after each local merge, the queue's included. The queue
+  does not depend on it: it merges main into the one agent at its head itself (`mergeMainIntoBranch`), right before
+  checking it, so the tree it merges is checked on main as it is then. Both take the agent's push queue
+  (`serialPush`), so they never merge into one worktree at once; a branch keep-current already brought up to date is
+  simply re-verified and then merged by the queue without a second merge of main.
+- **Tests.** `services/local-landing.test.ts` (real repositories, the real GitService and verification gate,
+  checks that read the worktree: two agents land in order with the second checked on a tree holding the first; a
+  failing check is a gate round and the queue moves on; nothing for the switch off, needs-person, Won't do or
+  changed work; holds; a pinned commit; Revert), `settings.test.ts`, `StatusBar.test.tsx`, `stores/ui.test.tsx`,
+  `ProjectLocalMerge.test.tsx`.

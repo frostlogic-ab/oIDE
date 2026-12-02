@@ -1,6 +1,8 @@
+import { mkdtempSync, realpathSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import type { AgentSummary, ArtifactMeta } from '@oide/protocol';
+import { defaultBoard, type AgentSpecInput, type AgentSummary, type ArtifactMeta, type KanbanBoard } from '@oide/protocol';
 import { ArtifactAgentService, artifactCommitMessage, type ArtifactAgentDeps } from './artifact-agent.js';
 
 const PROJECT = join('/work', 'site');
@@ -106,5 +108,54 @@ describe('ArtifactAgentService repo state and commit', () => {
     expect(await code(svc.commit({ id: 'art-1' }))).toBe('git_failed');
     expect(changed).toHaveBeenCalledWith('p1');
     expect(track).not.toHaveBeenCalled();
+  });
+});
+
+describe('ArtifactAgentService.plan (Plan with an agent)', () => {
+  const boardMeta = meta({ id: 'board-1', title: 'Backlog', kind: 'board', location: 'app-data', entry: 'board.json' });
+  function planner(opts: { agents?: AgentSummary[]; board?: KanbanBoard; mode?: 'default' | 'bypassPermissions' } = {}) {
+    const project = mkdtempSync(join(tmpdir(), 'oide-plan-svc-'));
+    const spawn = vi.fn(async (spec: AgentSpecInput) => [agent({ id: 'planner', title: spec.title, artifactId: 'board-1', boardPlan: true })]);
+    const track = vi.fn();
+    const svc = new ArtifactAgentService({
+      metaOf: (id) => (id === 'doc-1' ? meta({ id: 'doc-1', title: 'SSO notes', kind: 'doc' }) : boardMeta),
+      agents: () => opts.agents ?? [],
+      spawn,
+      hasProject: (id) => id === 'p1',
+      defaults: async () => ({ mode: opts.mode ?? 'default', strategy: { kind: 'single', lead: { model: 'sonnet' } } }),
+      track,
+      plan: { readBoard: async () => ({ board: opts.board ?? defaultBoard() }), projectPath: () => project },
+    });
+    return { svc, spawn, track, project };
+  }
+
+  it('starts the board agent in planning mode with the brief, the context inside the project, never in Bypass', async () => {
+    const { svc, spawn, track, project } = planner({ mode: 'bypassPermissions' });
+    await svc.plan({ id: 'board-1', goal: 'Add SSO', context: [{ kind: 'file', path: 'src/auth.ts' }, { kind: 'artifact', id: 'doc-1', title: 'x' }] });
+    const spec = spawn.mock.calls[0]![0];
+    expect(spec).toMatchObject({ projectId: 'p1', title: 'Plan: Add SSO', workIn: 'artifact-folder', artifactId: 'board-1', boardPlan: true, mode: 'auto' });
+    expect(spec.goal).toMatch(/Plan this goal into cards on the oIDE kanban board "Backlog" \(board id board-1\)/);
+    expect(spec.goal).toMatch(/## The goal\n\nAdd SSO/);
+    expect(spec.goal).toMatch(/into "Proposed"/);
+    expect(spec.goal).toMatch(/never into "Approved"/);
+    expect(spec.goal).toContain('## Acceptance criteria');
+    expect(spec.goal).toMatch(/Priority \(P0, P1, P2, P3\) and Effort \(S, M, L\)/);
+    expect(spec.context).toEqual([
+      { kind: 'file', path: join(realpathSync(project), 'src', 'auth.ts'), title: 'src/auth.ts' },
+      { kind: 'artifact', id: 'doc-1', title: 'SSO notes' },
+    ]);
+    expect(track).toHaveBeenCalledWith('board_plan_started', { context: '2-5' });
+  });
+
+  it('refuses files outside the project, a busy board, a board with no plan column and other kinds', async () => {
+    const outside = planner();
+    await expect(code(outside.svc.plan({ id: 'board-1', goal: 'x', context: [{ kind: 'file', path: '../secrets.txt' }] }))).resolves.toBe('invalid_input');
+    await expect(code(outside.svc.plan({ id: 'board-1', goal: 'x', context: [{ kind: 'file', path: join(outside.project, 'a.ts') }] }))).resolves.toBe('invalid_input');
+    expect(outside.spawn).not.toHaveBeenCalled();
+    await expect(code(planner({ agents: [agent({ artifactId: 'board-1', title: 'Edit Backlog' })] }).svc.plan({ id: 'board-1', goal: 'x' }))).resolves.toBe('busy');
+    const b = defaultBoard();
+    const allRoles = { ...b, columns: b.columns.filter((c) => c.name === 'Approved' || c.name === 'Shipped') };
+    allRoles.roles = { queue: allRoles.columns[0]!.id, done: [allRoles.columns[1]!.id] };
+    await expect(code(planner({ board: allRoles }).svc.plan({ id: 'board-1', goal: 'x' }))).resolves.toBe('conflict');
   });
 });
