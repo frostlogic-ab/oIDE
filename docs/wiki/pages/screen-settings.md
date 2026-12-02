@@ -52,7 +52,8 @@ block once it is drawn, then drops the anchor (Autopilot readiness' actions, [au
 ## Agent branches and worktrees
 
 Settings › Projects, per project, collapsed until **Show** (the list asks git, and gh for pull requests, so
-it is not read for every project when the section opens). One row per local `oide/*` branch and per folder
+it is not read for every project when the section opens); opening Settings on the `leftovers` anchor for the
+project shows it at once. In the dev mock, `?settings=projects&anchor=leftovers&project=oide` opens it. One row per local `oide/*` branch and per folder
 in oIDE's worktree folders for the project (app-data and sibling roots); a worktree with its branch checked
 out is one row. Columns: branch or folder (and "Worktree", "No folder", "Folder missing", "Folder git no
 longer knows", or "N uncommitted files" in amber), agent ("On the Wall", "Archived", or "No agent"), last

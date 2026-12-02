@@ -3,6 +3,7 @@ import type { AgentLeftover, AgentLeftovers, CommandInput, Project } from '@oide
 import { Button, Dialog, cn } from '@oide/ui';
 import { ipcErrorMessage, oide } from '../../lib/bridge';
 import { openPrPage } from '../../components/PrLink';
+import { useRouter } from '../../stores/router';
 import { toast } from '../../stores/ui';
 import { timeAgo } from '../SourceControl/model';
 import { LoadFailed, Rd, Row, outlineBtn } from './ui';
@@ -34,8 +35,10 @@ interface Pending {
 }
 
 const LIST_MAX = 12;
-const smallBtn = 'inline-flex items-center h-[26px] px-2.5 rounded-[6px] border border-line-3 bg-transparent text-[12px] text-ink hover:bg-raised disabled:opacity-50 whitespace-nowrap';
-const dangerBtn = cn(smallBtn, 'border-bad-line text-bad');
+const btnBase = 'inline-flex items-center justify-center h-[26px] px-2.5 rounded-[6px] border bg-transparent text-[12px] hover:bg-raised disabled:opacity-50 whitespace-nowrap';
+const smallBtn = cn(btnBase, 'border-line-3 text-ink');
+/** Unmerged branch: deleting it loses commits. Not `cn(smallBtn, …)`: `cn` does not merge, `text-ink` would win. */
+const dangerBtn = cn(btnBase, 'border-bad-line text-bad');
 
 /**
  * Settings › Projects › Agent branches and worktrees: every `oide/*` branch and worktree folder of the
@@ -44,7 +47,11 @@ const dangerBtn = cn(smallBtn, 'border-bad-line text-bad');
  * item again (live agents and open PRs are refused there too).
  */
 export function ProjectLeftovers({ project }: { project: Project }) {
-  const [open, setOpen] = useState(false);
+  // Opened on this block (`settings { anchor: 'leftovers', projectId }`, e.g. from the orphaned-worktrees notice): show it at once.
+  const [open, setOpen] = useState(() => {
+    const r = useRouter.getState().route;
+    return r.screen === 'settings' && r.params.anchor === 'leftovers' && r.params.projectId === project.id;
+  });
   const [data, setData] = useState<AgentLeftovers | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -236,7 +243,7 @@ export function ProjectLeftovers({ project }: { project: Project }) {
                 <div className="overflow-x-auto">
                   <table className="w-full border-collapse text-[12.5px]">
                     <thead>
-                      <tr className="text-left text-[11px] uppercase tracking-[0.06em] text-ink-3">
+                      <tr className="text-left text-[11px] uppercase tracking-[0.06em] text-ink-3 whitespace-nowrap">
                         <th className="font-semibold py-1.5 pr-3">Branch / folder</th>
                         <th className="font-semibold py-1.5 pr-3">Agent</th>
                         <th className="font-semibold py-1.5 pr-3">Last commit</th>
@@ -301,16 +308,17 @@ function LeftoverRow({
   const name = rowName(row);
   return (
     <tr className="border-t border-line-6 align-top">
-      <td className="py-2 pr-3 min-w-[180px]">
-        <div className="font-mono text-[12px] text-ink break-all" title={row.path}>
-          {name}
+      <td className="py-2 pr-3 min-w-[160px]">
+        <div className="font-mono text-[12px] text-ink [overflow-wrap:anywhere]" title={row.path}>
+          {/* Break after "/" and "-" rather than mid-word. */}
+          {name.split(/(?<=[-/])/).flatMap((part, i) => (i > 0 ? [<wbr key={i} />, part] : [part]))}
         </div>
         <div className={cn('text-[11.5px]', row.folderExists && row.uncommitted ? 'text-warn' : 'text-ink-3')}>{folderLabel(row)}</div>
       </td>
       <td className="py-2 pr-3">
         {row.agent ? (
           <>
-            <div className="text-ink-2 truncate max-w-[220px]" title={row.agent.title}>
+            <div className="text-ink-2 truncate max-w-[160px]" title={row.agent.title}>
               {row.agent.title}
             </div>
             <div className="text-[11.5px] text-ink-3">{row.agent.state === 'live' ? 'On the Wall' : 'Archived'}</div>
@@ -346,7 +354,7 @@ function LeftoverRow({
             <span className="sr-only">: {blockReason(row)}</span>
           </span>
         ) : (
-          <div className="flex gap-1.5 justify-end flex-wrap">
+          <div className="flex flex-col items-stretch gap-1.5 w-[112px] ml-auto">
             {row.branch && hasFolder(row) && (
               <button type="button" className={smallBtn} disabled={busy} aria-label={`Remove the folder of ${name}, keep the branch`} onClick={() => onDelete(row, 'folder')}>
                 Remove folder
