@@ -4,7 +4,7 @@ import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { AGY_DEFAULT_MODEL, CODEX_DEFAULT_MODEL, type AgentDriver, type detectAntigravity, type detectCodex } from '@oide/agent-core';
 import { Git, WorktreeManager, commit as gitCommit, isInside, onlyBaseMergedIn, resolveTool, samePath, setRepoTrustResolver, status as gitStatus, worktreeFingerprint, type GhCli } from '@oide/git';
 import { OideMcpServer, type ArtifactsBackend as McpArtifactsBackend } from '@oide/mcp-server';
-import { BOARD_OIDE_AUTHOR, BOARD_OIDE_AUTHOR_NAME, BoardPlanError, boardOpsArea, checkPlanningOps, type BoardPlanRefusal, countBucket, DEFAULT_ACCOUNT, parseBoard, PERMISSION_MODE_LABELS, providerOf, resolveModel, serializeBoard, type AgentArtifactFileInput, type ArtifactMeta, type BoardOp, type AgentProvider, type ModelStrategy, type PermissionMode } from '@oide/protocol';
+import { BOARD_OIDE_AUTHOR, BOARD_OIDE_AUTHOR_NAME, BoardPlanError, boardOpsArea, checkPlanningOps, type BoardPlanRefusal, countBucket, DEFAULT_ACCOUNT, reachCommands, parseBoard, PERMISSION_MODE_LABELS, providerOf, resolveModel, serializeBoard, type AgentArtifactFileInput, type ArtifactMeta, type BoardOp, type AgentProvider, type ModelStrategy, type PermissionMode } from '@oide/protocol';
 import { ArtifactStore, SqliteSecretStore, openStore, readOideFile, type Store } from '@oide/store';
 import type { MainContext } from '../context.js';
 import { CleanupQueue, CleanupScheduler, folderName } from '../reliability/cleanup-queue.js';
@@ -1142,7 +1142,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   git.onCheckoutChange((path) => {
     for (const a of agents.supervisor.list()) if (a.verification && RECHECKED_STATES.has(a.verification.state) && a.worktreePath && (samePath(a.worktreePath, path) || isInside(path, a.worktreePath))) verification.noteWorkChanged(a.id);
   });
-  git.prGate = (id) => verification.prPush(id);
+  git.prGate = (id, kind) => verification.prPush(id, kind);
   // Keep branches current (ADR 0038): with the gate on, conflicts with main are a gated round; a clean
   // merge is looked at by re-verify on its own (the checkout watcher sees it too).
   git.onBaseConflict = (id) => verification.conflictRound(id, () => git.askToResolve(id, 'keep-current'));
@@ -1272,6 +1272,15 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       const f = await readOideFile(path, 'config');
       if (f.errors.length) throw new Error(f.errors.join('; '));
       return f.value.humanPaths;
+    },
+    // The package.json rule follows the scripts the ACCEPTED checks and the setup line run (ADR 0035
+    // amendment 2026-12-02), both read from the main checkout.
+    checkCommands: async (projectId) => {
+      const list = await checks.forProject(projectId);
+      if (!list.trusted || !list.accepted || list.errors.length) return undefined;
+      const p = store.projects.get(projectId);
+      const eff = p ? await settings.forProject(p.path, { trusted: p.trusted }) : undefined;
+      return reachCommands(list.checks, eff?.setup);
     },
     set: (id, info) => agents.supervisor.setNeedsPerson(id, info),
     track: (name, props) => void ctx.telemetry?.service.track(name, props),

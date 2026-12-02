@@ -436,6 +436,33 @@ describe('VerificationService: the reviewer step', () => {
     expect(h.track).toHaveBeenCalledWith({ outcome: 'verified', rounds: '0', checks: 'passed', reviewer: 'pass', trigger: 'submit', review_kept: false });
   });
 
+  it('a PR conflict fix is pushed once its checks passed, without waiting for the reviewer; a CI fix still waits', async () => {
+    const h = harness({ verification: { reviewer: true } });
+    h.svc.noteSubmitted('a1');
+    // Submitted, its checks not run yet: everything waits.
+    expect(h.svc.prPush('a1', 'conflicts')).toBe('wait');
+    await h.submit();
+    expect(h.ver()).toMatchObject({ state: 'reviewing', checks: 'passed', reviewer: 'running' });
+    expect(h.svc.prPush('a1', 'conflicts')).toBe('push');
+    expect(h.svc.prPush('a1', 'ci')).toBe('wait');
+    expect(h.svc.prPush('a1')).toBe('wait');
+    // The reviewer still decides Verified.
+    h.endReview('pass', verdict('pass'));
+    await flush();
+    expect(h.ver()).toMatchObject({ state: 'verified', reviewer: 'pass' });
+  });
+
+  it('a PR conflict fix in a project that declares no checks goes up while the reviewer runs; failed checks hold it back', async () => {
+    const none = harness({ verification: { reviewer: true }, planned: { run: false, reason: 'This project declares no checks (.oide/checks.json).' } });
+    await none.submit();
+    expect(none.ver()).toMatchObject({ state: 'reviewing', checks: 'skipped' });
+    expect(none.svc.prPush('a1', 'conflicts')).toBe('push');
+    const failed = harness({ verification: { reviewer: true }, checks: FAILED });
+    await failed.submit();
+    expect(failed.ver()).toMatchObject({ state: 'fixing', fixing: 'checks' });
+    expect(failed.svc.prPush('a1', 'conflicts')).toBe('wait');
+  });
+
   it('a fail verdict goes back as review feedback with the reviewer summary as data; state fixing review, round 1', async () => {
     const h = harness({ verification: { reviewer: true } });
     await h.submit();

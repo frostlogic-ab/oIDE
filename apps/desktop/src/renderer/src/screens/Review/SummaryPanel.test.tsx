@@ -7,7 +7,7 @@ import { setupMockApp } from '../SourceControl/testing';
 import { useAgents } from '../../stores/agents';
 import { useRouter } from '../../stores/router';
 import { useUi } from '../../stores/ui';
-import { SummaryPanel } from './SummaryPanel';
+import { SummaryPanel, packageJsonReasonText } from './SummaryPanel';
 
 afterEach(cleanup);
 
@@ -65,13 +65,14 @@ describe('SummaryPanel: Needs a person', () => {
 
   it('lists each file with the pattern and where it comes from, scripts and "and N more"', async () => {
     const onJump = await panel({
-      count: 9,
+      count: 10,
       submittedAt: 1,
       sample: [
         { path: '.github/workflows/ci.yml', pattern: '.github/workflows/**', source: 'built-in' },
         { path: 'src/auth/login.ts', pattern: 'src/auth/**', source: 'global' },
         { path: 'db/migrations/001.sql', pattern: 'db/migrations/**', source: 'project' },
         { path: 'package.json', pattern: 'package.json "scripts"', source: 'scripts' },
+        { path: 'web/package.json', pattern: 'package.json "test:check"', source: 'package-json', why: { kind: 'check-script', name: 'test:check', check: 'Test' } },
       ],
     });
     const block = screen.getByRole('region', { name: 'Needs a person' });
@@ -80,10 +81,21 @@ describe('SummaryPanel: Needs a person', () => {
     expect(within(block).getByText('matches src/auth/** (your settings)')).toBeTruthy();
     expect(within(block).getByText("matches db/migrations/** (this project's .oide/config.json)")).toBeTruthy();
     expect(within(block).getByText('changes the scripts of package.json (the checks run them)')).toBeTruthy();
+    expect(within(block).getByText('changes the test:check script used by the Test check')).toBeTruthy();
     expect(within(block).getByText('and 5 more')).toBeTruthy();
     expect(block.textContent).toMatch(/never marked Verified and is never opened or merged on its own/);
     fireEvent.click(within(block).getByRole('button', { name: 'src/auth/login.ts' }));
     expect(onJump).toHaveBeenCalledWith('src/auth/login.ts');
+  });
+
+  it('says which part of a package.json needs a person (ADR 0035 amendment 2026-12-02)', () => {
+    expect(packageJsonReasonText({ kind: 'check-script', name: 'test', check: 'Test' })).toBe('changes the test script used by the Test check');
+    expect(packageJsonReasonText({ kind: 'lifecycle', name: 'postinstall' })).toBe('changes the postinstall script, which npm or pnpm runs on its own');
+    expect(packageJsonReasonText({ kind: 'dependencies', name: 'devDependencies' })).toBe('changes devDependencies (installing runs package code)');
+    expect(packageJsonReasonText({ kind: 'package-manager', name: 'overrides' })).toMatch(/^changes overrides \(/);
+    expect(packageJsonReasonText({ kind: 'unknown-checks', name: 'x', check: 'Lint' })).toBe("changes the x script, and the Lint check's command cannot be followed to the scripts it runs");
+    expect(packageJsonReasonText({ kind: 'unknown-checks', name: 'x' })).toBe('changes the x script, and oIDE could not work out which scripts the checks run');
+    expect(packageJsonReasonText({ kind: 'unreadable' })).toBe('it could not be read as JSON');
   });
 
   it('says the changes could not be checked when the check itself failed', async () => {

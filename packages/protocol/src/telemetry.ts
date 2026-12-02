@@ -540,13 +540,16 @@ export const TELEMETRY_EVENTS = {
   }),
   needs_person_flagged: def({
     from: 'main',
-    question: 'How often does submitted work touch paths that always need a person, and which kind of rule catches it (built-in, global, project, package.json scripts)? Never a path or a pattern.',
+    question: 'How often does submitted work touch paths that always need a person, and which kind of rule catches it (built-in, global, project, package.json scripts, package.json dependencies)? Never a path, a pattern or a name.',
     props: z.object({
       files: CountBucket,
       built_in: z.boolean(),
       global: z.boolean(),
       project: z.boolean(),
+      /** package.json: a script a check reaches, a lifecycle script, or any script when the reach is unknown. */
       scripts: z.boolean(),
+      /** package.json: a dependency or package-manager field. */
+      dependencies: z.boolean(),
       unreadable: z.boolean(),
     }),
   }),
@@ -630,6 +633,8 @@ export const TELEMETRY_EVENTS = {
       kind: z.enum(['conflicts', 'ci']),
       outcome: z.enum(['sent', 'pushed', 'push_failed', 'gave_up']),
       attempt: CountBucket,
+      /** On `pushed`: the fix was Verified first (false: a conflict fix pushed before its reviewer, or no gate). */
+      verified: z.boolean().optional(),
     }),
   }),
   branch_kept_current: def({

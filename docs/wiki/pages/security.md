@@ -315,9 +315,11 @@ in the app's document and never reach IPC directly.
 ## Paths that always need a person
 
 [ADR 0035](../../adr/0035-paths-that-always-need-a-person.md), [human-paths](human-paths.md). Work whose
-diff touches `.oide/**`, `.claude/**`, `.mcp.json`, `.agents/**`, `.github/workflows/**`, a global or
-project pattern, or the `scripts` of a `package.json` sets `AgentSummary.needsPerson`: never Verified,
-never opened or merged on its own.
+diff touches `.oide/**`, `.claude/**`, `.mcp.json`, `.agents/**`, `.github/workflows/**`, a lockfile or
+package-manager file (`.npmrc`, `pnpm-workspace.yaml`, `turbo.json`, ...), a global or project pattern,
+or a `package.json` in a way that can run code or weaken the checks (a dependency or package-manager
+field, a lifecycle script, a script the accepted checks reach) sets `AgentSummary.needsPerson`: never
+Verified, never opened or merged on its own.
 
 - Built-ins are constants, never stored; lists are add-only (`!` and `#` refused by Settings and IPC,
   skipped in repo files). The project's list is read from the main checkout, so an agent that empties
@@ -325,7 +327,9 @@ never opened or merged on its own.
 - Every doubt fails towards a person: paths are folded the way Windows and macOS fold names (case,
   `\`, `..`, trailing dots and spaces, `:stream`); a path outside the repo, absolute or with an 8.3
   short name matches on its own; a diff or config that cannot be read sets the flag; a `package.json`
-  that is not JSON, a link or over 1 MB counts as changed scripts. Paths come from `git diff -z`, never
+  that is not JSON, a link or over 1 MB needs a person; a script change whose reach cannot be followed
+  (no accepted check list, names built at run time, another task runner, too many manifests) counts.
+  The reach splits commands into words, so it can over-match but not miss a plainly written name. Paths come from `git diff -z`, never
   quoted diff headers.
 - The matcher uses no regex (O(n·m) wildcard walk), so a repo's pattern cannot make it slow.
 - Test: `test/security/human-paths-builtins.test.ts`.

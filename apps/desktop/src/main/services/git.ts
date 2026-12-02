@@ -250,8 +250,9 @@ export class GitService {
   /**
    * The verification gate (set by core, ADR 0036): a submitted PR fix is pushed only once the gate
    * reached Verified (`push`), or when it does not apply; `wait` while it works; `hand-over` when it failed.
+   * With `kind: 'conflicts'` a fix whose checks passed is pushed while the reviewer is still to come.
    */
-  prGate: ((agentId: string) => 'push' | 'wait' | 'hand-over') | undefined;
+  prGate: ((agentId: string, kind?: AutoFixKind) => 'push' | 'wait' | 'hand-over') | undefined;
   /** A pull request oIDE created (by the button or by landing; not one already open): a flow moment (Usage › Flow). Set by core. */
   onPrOpened: ((agentId: string) => void) | undefined;
   /**
@@ -1531,8 +1532,9 @@ export class GitService {
     }
     if (!FIX_OVER.has(s.status) || this.autoFixBusy.has(s.id)) return;
     if (fix.submitted) {
-      // The verification gate checks the fix first; a failed gate leaves the push to the user.
-      const gate = this.prGate?.(s.id) ?? 'push';
+      // The verification gate checks the fix first; a failed gate leaves the push to the user. A conflict
+      // fix goes up once its checks passed, without waiting for the reviewer (VerificationService.prPush).
+      const gate = this.prGate?.(s.id, fix.kind) ?? 'push';
       if (gate === 'wait') return;
       if (gate === 'hand-over') {
         this.fixWorking.delete(s.id);
@@ -1565,7 +1567,16 @@ export class GitService {
     this.autoFixBusy.add(agentId);
     this.fixWorking.delete(agentId);
     const what = fix.kind === 'ci' ? 'CI fix' : 'conflict fix';
+    // Before the gate's Verified (a conflict fix ahead of its reviewer, or no gate at all), nothing
+    // stood between the fix and paths that always need a person (ADR 0035): never pushed on its own.
+    const verified = a.verification?.state === 'verified';
     try {
+      if (!verified && this.landing && (await this.landing.needsPerson(agentId).catch(() => true))) {
+        this.o.agents.setPrFix?.(agentId, undefined);
+        this.o.ctx.emit('notify', { level: 'warning', message: `${a.title}'s ${what} changes paths that always need a person, so oIDE did not push it to PR #${fix.pr}. Over to you.`, agentId });
+        this.o.ctx.telemetry?.service.track('pr_autofix', { kind: fix.kind, outcome: 'gave_up', attempt: countBucket(fix.attempt) });
+        return;
+      }
       const r = await this.pushToPr(agentId);
       this.o.agents.setPrFix?.(agentId, undefined);
       this.o.ctx.emit('notify', {
@@ -1573,7 +1584,7 @@ export class GitService {
         message: r.pushed || r.committed ? `Pushed ${a.title}'s ${what} to PR #${r.number}` : `${a.title} found nothing to change for PR #${r.number}`,
         agentId,
       });
-      this.o.ctx.telemetry?.service.track('pr_autofix', { kind: fix.kind, outcome: 'pushed', attempt: countBucket(fix.attempt) });
+      this.o.ctx.telemetry?.service.track('pr_autofix', { kind: fix.kind, outcome: 'pushed', attempt: countBucket(fix.attempt), verified });
     } catch (err) {
       this.o.agents.setPrFix?.(agentId, undefined);
       this.o.ctx.emit('notify', { level: 'warning', message: `Could not push ${a.title}'s ${what} to PR #${fix.pr}: ${(err as Error).message}`, agentId });

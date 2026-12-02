@@ -607,6 +607,51 @@ describe('GitService PR auto-fix', () => {
     await t.svc.dispose();
   });
 
+  it('the gate is asked about the fix kind (a conflict fix may go up before the reviewer)', async () => {
+    const t = fixer({ agent: { prFix: { ...submittedFix, kind: 'conflicts' } } });
+    const push = vi.spyOn(t.svc, 'pushToPr').mockResolvedValue(pushed);
+    const gate = vi.fn((_id: string, kind?: string) => (kind === 'conflicts' ? ('push' as const) : ('wait' as const)));
+    t.svc.prGate = gate;
+    t.svc.noteSummary({ ...t.agent, status: 'ready-for-review' });
+    expect(gate).toHaveBeenCalledWith('a1', 'conflicts');
+    await vi.waitFor(() => expect(t.setPrFix).toHaveBeenLastCalledWith('a1', undefined));
+    expect(push).toHaveBeenCalledTimes(1);
+    expect(t.notes.at(-1)).toMatchObject({ level: 'info', message: expect.stringMatching(/^Pushed Agent a1's conflict fix to PR #12/) });
+    await t.svc.dispose();
+  });
+
+  it('a fix that is not Verified and touches paths that always need a person is handed over, never pushed', async () => {
+    const t = fixer({ agent: { prFix: { ...submittedFix, kind: 'conflicts' } } });
+    const push = vi.spyOn(t.svc, 'pushToPr').mockResolvedValue(pushed);
+    const needsPerson = vi.fn(async () => true);
+    t.svc.landing = { verified: async () => undefined, needsPerson };
+    t.svc.noteSummary({ ...t.agent, status: 'ready-for-review' });
+    await vi.waitFor(() => expect(t.setPrFix).toHaveBeenLastCalledWith('a1', undefined));
+    expect(needsPerson).toHaveBeenCalledWith('a1');
+    expect(push).not.toHaveBeenCalled();
+    expect(t.notes.at(-1)).toEqual(expect.objectContaining({ level: 'warning', message: "Agent a1's conflict fix changes paths that always need a person, so oIDE did not push it to PR #12. Over to you." }));
+    // A check that cannot answer counts as touching them.
+    const u = fixer({ agent: { prFix: { ...submittedFix, kind: 'conflicts' } } });
+    const uPush = vi.spyOn(u.svc, 'pushToPr').mockResolvedValue(pushed);
+    u.svc.landing = { verified: async () => undefined, needsPerson: async () => Promise.reject(new Error('git failed')) };
+    u.svc.noteSummary({ ...u.agent, status: 'ready-for-review' });
+    await vi.waitFor(() => expect(u.setPrFix).toHaveBeenLastCalledWith('a1', undefined));
+    expect(uPush).not.toHaveBeenCalled();
+    await Promise.all([t.svc.dispose(), u.svc.dispose()]);
+  });
+
+  it('a Verified fix is pushed without asking about paths again (the gate already did)', async () => {
+    const v = { state: 'verified', round: 0, maxRounds: 3, checks: 'passed', reviewer: 'pass', startedAt: 1, fingerprint: 'fp' } as const;
+    const t = fixer({ agent: { prFix: submittedFix, verification: v } });
+    const push = vi.spyOn(t.svc, 'pushToPr').mockResolvedValue(pushed);
+    const needsPerson = vi.fn(async () => true);
+    t.svc.landing = { verified: async () => 'fp', needsPerson };
+    t.svc.noteSummary({ ...t.agent, status: 'ready-for-review' });
+    await vi.waitFor(() => expect(push).toHaveBeenCalledTimes(1));
+    expect(needsPerson).not.toHaveBeenCalled();
+    await t.svc.dispose();
+  });
+
   it('no new fix is sent while the gate is working on the agent', async () => {
     const t = fixer();
     t.svc.prGate = () => 'wait';
