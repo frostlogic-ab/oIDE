@@ -775,6 +775,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     runningCount: (account) => agents.supervisor.runningCount(account),
     accounts: () => accounts.snapshot(),
     rateLimitedUntil: (account) => (account === 'antigravity' ? agy.current().rateLimitedUntil : account === 'codex' ? codex.current().rateLimitedUntil : accounts.rateLimitedUntil(account)),
+    // Codex reports its sign-in and plan usage windows (ADR 0040); Antigravity reports neither here.
+    providerCli: (provider) => (provider === 'codex' ? codex.current() : undefined),
   });
   // Autopilot (ADR 0039): started agents are built like a started agent above (Spawn's defaults).
   const autopilot = new AutopilotService({
@@ -1054,9 +1056,10 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     reviewerModel: () => settings.get().agents.verification.reviewerModel,
     reviewerAgyModel: () => settings.get().agents.verification.reviewerAgyModel,
     reviewerCli: () => settings.get().agents.verification.reviewerCli,
+    reviewerOrder: () => settings.get().agents.verification.reviewerOrder,
     // Cross-vendor review: the CLI must be found, not known to be signed out, and not out of quota (its default
     // account for Claude Code, where a Claude Code reviewer of an Antigravity builder runs).
-    cliProblem: async (provider) => reviewerCliProblem(provider, provider === 'antigravity' ? await agy.ensure() : await cli.ensure(), accounts.snapshot().find((a) => a.accountId === DEFAULT_ACCOUNT)),
+    cliProblem: async (provider) => reviewerCliProblem(provider, provider === 'antigravity' ? await agy.ensure() : provider === 'codex' ? await codex.ensure() : await cli.ensure(), accounts.snapshot().find((a) => a.accountId === DEFAULT_ACCOUNT)),
     // The builder's screenshots (ADR 0041), as images on the reviewer's first message.
     evidence: (builderId, evidence, limits) => capture.attachments(builderId, evidence, limits),
     notify: (level, message, agentId) => ctx.emit('notify', { level, message, ...(agentId ? { agentId } : {}) }),

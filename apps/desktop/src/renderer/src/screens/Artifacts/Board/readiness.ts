@@ -7,7 +7,7 @@
  * Optional stations (the reviewer, landing, merge) that are off read "off: you … by hand" and count as
  * ready: off is a choice, not a fault.
  */
-import { AGENT_PROVIDER_LABELS, BUILTIN_HUMAN_PATHS, MAIN_CI_REASON_TEXT, acceptanceCriteria, resolveRoles, type AgentProvider, type CommandOutput, type KanbanBoard, type ReviewerCli, type Settings } from '@oide/protocol';
+import { AGENT_PROVIDER_LABELS, BUILTIN_HUMAN_PATHS, MAIN_CI_REASON_TEXT, acceptanceCriteria, resolveRoles, reviewerCandidates, type AgentProvider, type CommandOutput, type KanbanBoard, type ReviewerCli, type Settings } from '@oide/protocol';
 import { plural } from '../../../lib/format';
 
 export type StationId = 'project' | 'board' | 'cards' | 'checks' | 'gate' | 'human-paths' | 'landing' | 'merge' | 'main-ci' | 'limits';
@@ -64,19 +64,12 @@ export interface ReadinessInput {
   mainCi: MainCiInfo | null | undefined;
 }
 
-/** The CLI that would review an Autopilot agent's work (it starts on Spawn's default CLI). Mirrors main's `wantedReviewerCli`. */
-export function reviewingCli(setting: ReviewerCli | undefined, builder: AgentProvider): AgentProvider {
-  switch (setting ?? 'other') {
-    case 'same':
-      // Codex cannot review yet: Claude Code reviews Codex work.
-      return builder === 'codex' ? 'claude' : builder;
-    case 'claude':
-      return 'claude';
-    case 'antigravity':
-      return 'antigravity';
-    default:
-      return builder === 'claude' ? 'antigravity' : 'claude';
-  }
+/**
+ * The CLI that would review an Autopilot agent's work (it starts on Spawn's default CLI), if it can run. Mirrors main's
+ * `wantedReviewerCli`: `other` is the first other CLI in the preference order.
+ */
+export function reviewingCli(setting: ReviewerCli | undefined, builder: AgentProvider, order?: readonly AgentProvider[]): AgentProvider {
+  return reviewerCandidates(setting, builder, order)[0] ?? builder;
 }
 
 const loading = (id: StationId, name: string): Station => ({ id, name, state: 'loading', text: 'Reading…' });
@@ -139,7 +132,7 @@ export function readinessStations(input: ReadinessInput): Station[] {
   if (!settings || !v) out.push(loading('gate', 'Gate'));
   else {
     const builder = settings.spawn.defaultProvider;
-    const detail = v.reviewer ? `Reviewer: ${AGENT_PROVIDER_LABELS[reviewingCli(v.reviewerCli, builder)]}` : 'Reviewer off: you review the work yourself';
+    const detail = v.reviewer ? `Reviewer: ${AGENT_PROVIDER_LABELS[reviewingCli(v.reviewerCli, builder, v.reviewerOrder)]}` : 'Reviewer off: you review the work yourself';
     out.push(
       v.checks
         ? { id: 'gate', name: 'Gate', state: 'ready', text: 'Checks run when an agent submits', detail, action: { label: 'Open Verify work before review', do: { kind: 'gate' } } }

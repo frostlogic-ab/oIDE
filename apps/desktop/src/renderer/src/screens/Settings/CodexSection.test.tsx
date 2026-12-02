@@ -110,7 +110,7 @@ describe('Settings › Codex', () => {
   it('explains how Codex agents differ', () => {
     open();
     expect(screen.getByText('How Codex agents differ')).toBeTruthy();
-    expect(screen.getByText(/Codex agents cannot review other agents/)).toBeTruthy();
+    expect(screen.getByText(/A Codex reviewer .* runs in Codex.s read-only sandbox/)).toBeTruthy();
   });
 });
 

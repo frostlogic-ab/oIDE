@@ -16,6 +16,7 @@
     "lint": "eslint .",
     "format": "prettier --write .",
     "test": "vitest run",
+    "test:check": "vitest run --reporter=default --reporter=json --outputFile.json=test-results/oide-check-test.json",
     "test:watch": "vitest",
     "test:stress": "node tools/test-stress.mjs",
     "e2e": "pnpm --filter @oide/desktop e2e",

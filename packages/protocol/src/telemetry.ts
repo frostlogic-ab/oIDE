@@ -266,6 +266,7 @@ export const TELEMETRY_SETTING_KEYS = [
   'agents.autopilot.reviewWip',
   'agents.autopilot.holdWhileMainFails',
   'agents.verification.reviewerCli',
+  'agents.verification.reviewerOrder',
   'agents.verification.rerunFailedChecks',
   'agents.landing.openPr',
   'agents.landing.autoMerge',
@@ -671,13 +672,15 @@ export const TELEMETRY_EVENTS = {
   checks_run: def({
     from: 'main',
     question:
-      "How often does oIDE run a project's own checks on an agent's work (on submit or by hand), how many checks do projects declare, how often do they pass, fail, time out or get cancelled, and how many only passed on a rerun (flaky)?",
+      "How often does oIDE run a project's own checks on an agent's work (on submit or by hand), how many checks do projects declare, how often do they pass, fail, time out or get cancelled, how many only passed on a rerun (flaky), and how many reruns ran only the failing test files instead of the whole check?",
     props: z.object({
       trigger: z.enum(['submit', 'manual']),
       outcome: z.enum(['passed', 'failed', 'timed_out', 'cancelled']),
       checks: CountBucket,
       /** Checks that failed, then passed when the gate ran them once more (0 for manual runs). */
       flaky: CountBucket,
+      /** Checks the gate reran by their failing test files only (`rerunFiles`), not as a whole. */
+      file_reruns: CountBucket,
     }),
   }),
   pr_checks_opened: def({
@@ -943,8 +946,10 @@ export const TELEMETRY_EVENTS = {
       criteria: CountBucket,
       /** Criteria the reviewer found unmet (0 without a verdict). */
       unmet: CountBucket,
-      /** The reviewer ran on the builder's own CLI (`same`) or on the other vendor's (`cross`). */
+      /** The reviewer ran on the builder's own CLI (`same`) or on another vendor's (`cross`). */
       reviewer: z.enum(['same', 'cross']),
+      /** The CLI the reviewer ran on (unset when it could not be chosen). */
+      provider: AgentProvider.optional(),
       /** Settings asked for another CLI than the one that reviewed (it was not found, signed out or out of quota). */
       fallback: z.boolean(),
       /** Screenshots of the running app the reviewer was shown (ADR 0041; never an image, caption or URL). */
