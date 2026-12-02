@@ -124,4 +124,9 @@ for summaries recorded before this change. Telemetry `needs_person_flagged` gain
 - The reach reads every `package.json` and `turbo.json` of the repo: unchanged ones from the
   worktree (the diff proves they equal the base), changed ones on both sides.
 - Word splitting rather than a shell parser: it cannot miss a name written plainly, only over-match.
+  Scripts a command runs *without* naming them are known by list (`IMPLICIT_SCRIPTS`): `t`, `tst`,
+  `it`, `install-test`, `cit`, `sit`, `clean-install-test`, `install-ci-test` give `test`; `restart`
+  gives `restart`, `stop` and `start`. Install-time and `pre*`/`post*` scripts are lifecycle scripts,
+  caught whatever runs them. A package-manager command that runs a script implicitly and is not on
+  this list is a gap: add it to the list (and its test) rather than relying on the splitter.
   Script names are compared without case.

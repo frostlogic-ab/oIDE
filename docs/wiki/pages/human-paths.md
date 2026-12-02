@@ -50,7 +50,9 @@ Anything else passes: a new script no check reaches (`test:stress`, `adr:new`), 
 **The reach.** Main takes the commands of the project's **accepted** `.oide/checks.json` (main
 checkout; each check's `command` and `rerunFiles.command`, plus the `setup` line of `.oide/config.json`,
 which runs in every new worktree once the branch lands: Review calls it the Setup check) and splits them into words (blanks, quotes,
-shell operators, `=` and `,`; `npm:lint` also gives `lint`; `t`/`tst` give `test`; lower case). A script
+shell operators, `=` and `,`; `npm:lint` also gives `lint`; lower case). Commands that run a script without naming it give that
+script (`IMPLICIT_SCRIPTS`): `t`, `tst`, `it`, `install-test`, `cit`, `sit`, `clean-install-test` and
+`install-ci-test` give `test`, `restart` gives `restart`, `stop` and `start`. A script
 whose name is one of the words is reached; so is every script a reached script's body names, in any
 `package.json` of the repo, before or after the change (`checkReach`). `*` in a word is a wildcard
 (`run-s lint:*`). A command that runs `turbo` also reaches each named task's `dependsOn`/`with` closure

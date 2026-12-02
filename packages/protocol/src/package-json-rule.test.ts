@@ -178,6 +178,24 @@ describe('reach helpers', () => {
     expect(commandWords('npm tst')).toContain('test');
   });
 
+  it('gives the scripts npm and pnpm run without naming them', () => {
+    for (const cmd of ['npm t', 'npm tst', 'npm it', 'pnpm it', 'npm install-test', 'pnpm install-test', 'npm cit', 'npm sit', 'npm clean-install-test', 'npm install-ci-test']) {
+      expect(commandWords(cmd), cmd).toContain('test');
+    }
+    expect(commandWords('npm restart')).toEqual(expect.arrayContaining(['restart', 'stop', 'start']));
+    // Not inherited object keys.
+    expect(commandWords('npm constructor toString')).toEqual(['npm', 'constructor', 'tostring']);
+  });
+
+  it('a check that runs test or start implicitly still reaches it', () => {
+    for (const command of ['npm cit', 'npm it', 'pnpm install-test', 'npm install-ci-test', 'npm clean-install-test', 'npm sit']) {
+      expect(root({ ...ROOT, scripts: { ...ROOT.scripts, test: 'true' } }, [{ check: 'Test', command }])[0]?.why, command).toEqual({ kind: 'check-script', name: 'test', check: 'Test' });
+    }
+    for (const name of ['restart', 'stop', 'start']) {
+      expect(root({ ...ROOT, scripts: { ...ROOT.scripts, [name]: 'true' } }, [{ check: 'Smoke', command: 'npm restart' }])[0]?.why, name).toEqual({ kind: 'check-script', name, check: 'Smoke' });
+    }
+  });
+
   it('follows wildcards and compares without case', () => {
     const bodies = new Map([
       ['lint:ts', ['eslint']],

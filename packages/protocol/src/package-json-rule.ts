@@ -50,8 +50,25 @@ const LIFECYCLE = new Set([
 /** Task runners whose task graph oIDE does not read: a check that runs one reaches every script. */
 const OPAQUE_RUNNERS = new Set(['nx', 'moon', 'rush', 'lage', 'ultra', 'wireit']);
 
-/** npm's short names for `test`. */
-const ALIASES: Record<string, string> = { t: 'test', tst: 'test' };
+/**
+ * npm and pnpm commands that run a script without naming it (the `pre*`/`post*` and install-time
+ * ones are lifecycle scripts, caught on their own). Exported so the docs and tests list the same set.
+ */
+export const IMPLICIT_SCRIPTS: Readonly<Record<string, readonly string[]>> = Object.freeze({
+  // `npm test`'s short names.
+  t: ['test'],
+  tst: ['test'],
+  // npm install-test / pnpm install-test: install, then `test`.
+  it: ['test'],
+  'install-test': ['test'],
+  // npm install-ci-test: clean install, then `test`.
+  cit: ['test'],
+  sit: ['test'],
+  'clean-install-test': ['test'],
+  'install-ci-test': ['test'],
+  // npm restart: `restart`, or `stop` then `start` when there is none.
+  restart: ['restart', 'stop', 'start'],
+});
 
 /** Bounds: a repo file is untrusted input. Past one, the reach is unknown (never cut short). */
 export const PACKAGE_JSON_LIMITS = { name: 200, words: 20_000, scripts: 20_000 } as const;
@@ -193,7 +210,8 @@ function isDynamic(line: string): boolean {
 /**
  * The words of a shell line that could name a script, lower case. Splits on blanks, quotes and shell
  * operators (and `=` and `,`, so `--filter=web` and `run-p a,b` give their parts); `npm:lint` (the
- * `concurrently` form) gives `lint` too; `t` and `tst` give `test`. Throws past
+ * `concurrently` form) gives `lint` too; a command that runs a script without naming it gives that
+ * script (`IMPLICIT_SCRIPTS`: `npm cit` gives `test`, `npm restart` gives `restart`, `stop`, `start`). Throws past
  * `PACKAGE_JSON_LIMITS.words` (callers treat that as a reach they cannot follow).
  */
 export function commandWords(line: string): string[] {
@@ -204,7 +222,7 @@ export function commandWords(line: string): string[] {
     out.add(w);
     const colon = /^(npm|pnpm|yarn|bun):(.+)$/.exec(w);
     if (colon) out.add(colon[2]!);
-    if (ALIASES[w]) out.add(ALIASES[w]);
+    for (const n of Object.prototype.hasOwnProperty.call(IMPLICIT_SCRIPTS, w) ? IMPLICIT_SCRIPTS[w]! : []) out.add(n);
     if (out.size > PACKAGE_JSON_LIMITS.words) throw new ReachTooLarge();
   }
   return [...out];
