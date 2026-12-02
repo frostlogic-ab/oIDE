@@ -850,10 +850,12 @@ export const AgentVerification = z.object({
   reason: z.string().max(500).optional(),
   /**
    * `checks-missing` only: why the declared checks did not run. `not-accepted`: the list changed and
-   * nobody accepted it on this machine; `off`: checks are off in Settings › Agents; `not-run`: they could
-   * not start (merging main usually fixes it).
+   * nobody accepted it on this machine (one notice per project; accepting it runs the held work's gates
+   * again); `unreadable`: `.oide/checks.json` could not be read or parsed (in the main checkout or on the
+   * default branch); `off`: checks are off in Settings › Agents; `not-run`: they could not start
+   * (merging main usually fixes it).
    */
-  missing: z.enum(['not-accepted', 'off', 'not-run']).optional(),
+  missing: z.enum(['not-accepted', 'unreadable', 'off', 'not-run']).optional(),
   /** `verified` and `checks-missing`: the worktree fingerprint it was reached on (`worktreeFingerprint`). */
   fingerprint: z.string().max(100).optional(),
   /**

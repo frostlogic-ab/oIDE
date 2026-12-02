@@ -41,7 +41,7 @@ import { HumanPathsService } from './human-paths.js';
 import { ProjectsService } from './projects.js';
 import { ReviewerService, reviewerCliProblem } from './reviewer.js';
 import { sendReviewFeedback } from './review-feedback.js';
-import { RECHECKED_STATES, VerificationService } from './verification.js';
+import { checksPlan, RECHECKED_STATES, VerificationService, verifiedWithoutChecks } from './verification.js';
 import { CardBudgetService } from './card-budget.js';
 import type { TerminalService } from './terminals.js';
 import type { UpdaterService } from './updater.js';
@@ -1083,11 +1083,9 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
         const a = agents.supervisor.get(id);
         if (!a) return { run: false, reason: 'The agent is gone.' };
         // The list from main (the main checkout, else the default branch's commit), never the agent's copy.
+        // Fail closed: a list oIDE could not read counts as declared (checks-missing), never as none.
         const list = await checks.forProject(a.projectId);
-        if (!list.declared) return { run: false, reason: 'This project declares no checks (.oide/checks.json).' };
-        if (!list.checks.length) return { run: false, reason: `its checks.json could not be read: ${list.errors[0] ?? 'unknown error'}`.slice(0, 300), missing: 'not-run' };
-        if (!list.accepted) return { run: false, reason: "the project's checks changed and nobody accepted them on this machine yet", missing: 'not-accepted' };
-        return { run: true };
+        return checksPlan(list);
       },
       run: (id, trigger, opts) => checks.run(id, trigger, opts),
       idle: (id) => checks.idle(id),
@@ -1194,6 +1192,15 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   git.onKeptCurrent = (id) => verification.noteWorkChanged(id);
   // Flow (Usage › Flow): every pull request oIDE creates, by the button or by landing (ADR 0038).
   git.onPrOpened = (id) => agents.noteFlow(id, 'pr_opened');
+  // Verified with no check run while the project declares checks (a record from before the gate held such
+  // work, ADR 0036 amendment 2026-12-02): never opened as a PR, auto-merged or landed. A list oIDE cannot
+  // read counts as declared.
+  const uncheckedDeclared = async (id: string): Promise<boolean> => {
+    const s = agents.supervisor.get(id);
+    if (!s) return true;
+    if (!verifiedWithoutChecks(s.verification)) return false;
+    return checks.forProject(s.projectId).then((l) => l.declared, () => true);
+  };
   git.landing = {
     // The fingerprint it was Verified on, while the worktree still matches it exactly. A fingerprint that
     // cannot be computed (git failed, timed out) counts as changed: landing fails closed.
@@ -1201,10 +1208,12 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       const s = agents.supervisor.get(id);
       const v = s?.verification;
       if (v?.state !== 'verified' || !v.fingerprint || !s?.worktreePath || !existsSync(s.worktreePath)) return undefined;
+      if (await uncheckedDeclared(id)) return undefined;
       const now = await worktreeFingerprint(s.worktreePath).catch(() => undefined);
       const after = agents.supervisor.get(id)?.verification;
-      return now !== undefined && now.slice(0, 100) === v.fingerprint && after?.state === 'verified' && after.fingerprint === v.fingerprint ? v.fingerprint : undefined;
+      return now !== undefined && now.slice(0, 100) === v.fingerprint && after?.state === 'verified' && after.fingerprint === v.fingerprint && after.checks === v.checks ? v.fingerprint : undefined;
     },
+    uncheckedDeclared,
     needsPerson: async (id) => {
       const s = agents.supervisor.get(id);
       return s ? humanPaths.verdictFor(s) : true;

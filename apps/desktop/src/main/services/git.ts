@@ -270,6 +270,11 @@ export class GitService {
     | {
         verified(agentId: string): Promise<string | undefined>;
         needsPerson(agentId: string): Promise<boolean>;
+        /**
+         * Verified with no check run while the project declares checks (ADR 0036 amendment 2026-12-02):
+         * never published, auto-merged or landed. Throwing counts as true (fail closed).
+         */
+        uncheckedDeclared?(agentId: string): Promise<boolean>;
         commentOnCard?(a: AgentSummary, text: string): Promise<void>;
         /**
          * The agent's card sits in a closed column (a done column that is not the merged one, e.g. Won't
@@ -1857,6 +1862,8 @@ export class GitService {
       return 'unknown';
     }
     if (person) return 'stale';
+    // Verified without its declared checks: not the verified work auto-merge may ask for.
+    if (this.landing.uncheckedDeclared && (await this.landing.uncheckedDeclared(a.id).catch(() => true))) return 'stale';
     if (await this.cardClosed(a.id)) return 'closed';
     // Still the same agent state after the awaits.
     const now = this.o.agents.get(a.id);
