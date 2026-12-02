@@ -23,3 +23,8 @@ Review round: a retry no longer starts while the agent's account is rate-limited
 round after the limit resets), and a limit that starts during a retry keeps the failure coming back
 (`mainRetry.again`: the same head is tried again). A running retry carries `mainRetry` on its `checking` /
 `reviewing` state, so a restart goes on as a retry and never sends the same failing checks to the builder.
+
+Second review round: with Keep branches current on, the keep-current merge could bring a head into a Gate
+failed branch while its retry waited on a plan limit, and the retry then never ran for that head. Keep
+branches current now leaves an agent whose failed state carries `mainRetry` to its retry, which merges and
+checks together (real-repo test with the setting on and a limited account).

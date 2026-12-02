@@ -921,8 +921,15 @@ export class GitService {
     if (this.closed || !this.keepCurrentOn()) return 'skipped';
     const sub = await this.landingSubject(agentId);
     if (!sub) return 'skipped';
+    // Gate failed work that comes back when main moves is merged up only by its retry (`retryGateFailed`),
+    // which merges and checks together: merged here while the retry waits (a plan limit), the head would be
+    // in the branch and never checked.
+    if (this.gateRetry && sub.a.verification?.state === 'failed' && sub.a.verification.mainRetry) return 'skipped';
     return this.mergeLandsOn(sub, {
-      still: () => this.keepCurrentOn(),
+      still: () => {
+        const v = this.o.agents.get(agentId)?.verification;
+        return this.keepCurrentOn() && !(this.gateRetry && v?.state === 'failed' && v.mainRetry);
+      },
       onConflicts: async (a, isPr) => {
         // With the gate on, the conflicts go to the agent as a gated round (within its bound); else they wait for a person.
         const gated = this.onBaseConflict ? await this.onBaseConflict(a.id).catch(() => false) : false;

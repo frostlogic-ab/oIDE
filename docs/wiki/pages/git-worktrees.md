@@ -234,7 +234,9 @@ that merged in:
   the same code (`mergeLandsOn`: merge-tree, then `git merge --no-ff` in the push queue) and the gate runs
   again (`gateRetry.start`). A conflict sets `baseConflict` for Ask to resolve and notes the head as tried;
   under Autopilot (or with the setting on) `onBaseConflict` makes it a gated round. A branch that already
-  contains the head is left alone.
+  contains the head is left alone. `keepBranchCurrent` skips an agent whose failed state carries
+  `mainRetry`: only its retry merges it up, together with the check run, so a merge made while the retry
+  waits on a plan limit cannot put the head in the branch unchecked.
 - Tests: `apps/desktop/src/main/services/keep-current.test.ts` (real repos, including two Verified
   agents where one is merged and the other is kept current and re-verified with no click, and a Gate
   failed agent merged up and Verified with the setting off, once per head).

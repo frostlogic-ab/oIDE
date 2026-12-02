@@ -605,7 +605,9 @@ comes back on its own ([ADR 0036 amendment](../../adr/0036-verification-gate.md#
   sends the conflicts itself as a round (`conflictRound`, within `maxRounds`).
 - **Hard rule 6.** No agent turn on a rate-limited account. While the agent's account is limited the
   retry waits (`wantsMainRetry` says no, so the head is neither merged nor used up) and goes ahead at the
-  first round after the limit resets. A limit that starts during the retry refuses the reviewer turn or the
+  first round after the limit resets. Keep branches current leaves such an agent to its retry (it never
+  merges a branch whose failed state carries `mainRetry`), so the head is not merged in unchecked while the
+  retry waits. A limit that starts during the retry refuses the reviewer turn or the
   send-back as usual (`runPass`, `mayAsk`), but the failure is still not the branch's: it ends failed with
   `mainRetry { again: true }` and no `mainSha` ("… oIDE checks it again on its own once the limit has
   reset."), and the next round starts the gate again on the head the branch already has, with no new merge.
