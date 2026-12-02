@@ -418,6 +418,8 @@ export default function SpawnScreen() {
   const projectFolder = form.workIn === 'project-folder';
   const showAccount = !other && (settings?.accounts.list.length ?? 0) > 0 && !form.slots.lead.model.startsWith(CUSTOM_PREFIX);
   const noProjects = projects.length === 0;
+  // The footer note: which CLI process the agent runs as.
+  const runs = antigravity ? { cmd: 'agy acp', rest: 'in a worktree' } : codexAgent ? { cmd: 'codex app-server', rest: 'in a worktree' } : { cmd: 'claude', rest: 'CLI in its own terminal' };
 
   return (
     <>
@@ -442,27 +444,15 @@ export default function SpawnScreen() {
         }
         className="max-h-[calc(100vh-80px)]!"
         footer={
-          <div className="-mx-5 -my-4 px-5 py-3.5 flex-1 flex items-center gap-2.5 flex-wrap bg-panel">
-            <span className="text-[12px] text-ink-3 flex items-center gap-1.5">
-              {antigravity ? (
-                <>
-                  Runs <span className="font-mono text-ink-2">agy acp</span> in its own worktree
-                </>
-              ) : codexAgent ? (
-                <>
-                  Runs <span className="font-mono text-ink-2">codex app-server</span> in its own worktree
-                </>
-              ) : (
-                <>
-                  Runs <span className="font-mono text-ink-2">claude</span> CLI in its own terminal
-                </>
-              )}
+          // One row: the note gives way (truncates, full text on hover) so the buttons never wrap.
+          <div className="-mx-5 -my-4 px-5 py-3.5 flex-1 min-w-0 flex items-center gap-2.5 bg-panel">
+            <span className="flex-1 min-w-0 truncate text-[12px] text-ink-3" title={`Runs ${runs.cmd} ${runs.rest}`}>
+              Runs <span className="font-mono text-ink-2">{runs.cmd}</span> {runs.rest}
             </span>
-            <div className="flex-1" />
-            <Button size={36} className="h-[34px]!" onClick={() => leave(cancel)} disabled={busy} title={busy ? 'The agent is being spawned' : undefined}>
+            <Button size={36} className="h-[34px]! shrink-0" onClick={() => leave(cancel)} disabled={busy} title={busy ? 'The agent is being spawned' : undefined}>
               Cancel
             </Button>
-            <Button size={36} className="h-[34px]!" onClick={saveAsSchedule} disabled={busy || atts.busy || noProjects} title="Start this agent at set times instead, while oIDE is open">
+            <Button size={36} className="h-[34px]! shrink-0" onClick={saveAsSchedule} disabled={busy || atts.busy || noProjects} title="Start this agent at set times instead, while oIDE is open">
               Save as schedule…
             </Button>
             <button
@@ -470,7 +460,7 @@ export default function SpawnScreen() {
               onClick={() => void submit()}
               disabled={busy || atts.busy || noProjects}
               aria-keyshortcuts={isMac() ? 'Meta+Enter' : 'Control+Enter'}
-              className="h-[34px] px-4 rounded-md border-0 bg-accent text-on-accent font-semibold text-[13px] flex items-center gap-2 hover:brightness-110 disabled:opacity-50"
+              className="h-[34px] shrink-0 whitespace-nowrap px-4 rounded-md border-0 bg-accent text-on-accent font-semibold text-[13px] flex items-center gap-2 hover:brightness-110 disabled:opacity-50"
             >
               {busy ? 'Spawning…' : atts.busy ? 'Attaching…' : spawnLabel}
               <Kbd className="text-on-accent! border-[rgba(11,13,16,0.35)]!">{isMac() ? '⌘ ↵' : 'Ctrl ↵'}</Kbd>

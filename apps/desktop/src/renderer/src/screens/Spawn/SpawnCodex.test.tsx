@@ -77,7 +77,11 @@ describe('Spawn › Agent CLI › Codex', () => {
     expect(screen.queryByText('Advanced model settings')).toBeNull();
     fireEvent.change(screen.getByLabelText('Codex model'), { target: { value: 'gpt-5.6-terra' } });
     fireEvent.change(screen.getByLabelText('Goal'), { target: { value: 'Fix the login test.' } });
-    expect(screen.getByText('codex app-server')).toBeTruthy();
+    // The footer note is one line that gives way (truncates, full text on hover) so its buttons never wrap.
+    const note = screen.getByText('codex app-server').parentElement!;
+    expect(note.textContent).toBe('Runs codex app-server in a worktree');
+    expect(note.getAttribute('title')).toBe('Runs codex app-server in a worktree');
+    expect(note.className).toContain('truncate');
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: /Spawn agent/ }));
     });

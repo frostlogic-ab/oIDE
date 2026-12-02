@@ -35,7 +35,8 @@ PATH), `~/.local/bin/codex`, Homebrew and `/usr/local/bin` elsewhere (not verifi
 (tested range `TESTED_CODEX_RANGE`, 0.172.0 to 0.999.999), `codex debug models` (`parseCodexModels`) and
 `codex login status` (`parseCodexLoginStatus`: "Logged in" is yes, a failed run is no). `CodexCliService` in main
 (`ProviderCliService`, shared with Antigravity) detects at start and when the path changes, and learns the plan,
-usage windows and a used-up quota from agents. `OIDE_CODEX_PATH` overrides the path in tests and e2e; e2e points it
+usage windows and a used-up quota from agents (the usage windows are dropped when Codex is found signed out, by an
+agent or by `codex login status`, and when the plan type changes). `OIDE_CODEX_PATH` overrides the path in tests and e2e; e2e points it
 at a path that does not exist, so tests never run the machine's own Codex.
 
 ## Sign-in
@@ -108,7 +109,7 @@ started cannot go back to it (the supervisor refuses, as for Antigravity).
 | `contextCompaction`, `thread/compacted` | `compact` started / done |
 | `turn/plan/updated` | `todos` (from the schema; not seen in a recording) |
 | `thread/tokenUsage/updated` | `context-usage` (last request's tokens of `modelContextWindow`); per-turn `usage` (`totalsOnly`, cached input apart) |
-| `account/rateLimits/updated` | `plan-usage` per window (`43200m` = 30 days on a free plan) → Settings › Codex and the status-bar chip |
+| `account/rateLimits/updated` | `plan-usage` per window (`43200m` = 30 days on a free plan) → Settings › Codex and the status-bar Codex meter |
 | `turn/completed` | `result`: success, `error_during_execution` (interrupted), or failed with Codex's `codexErrorInfo` |
 | `warning`, `configWarning`, a failed MCP server | `stderr` note |
 
@@ -151,7 +152,7 @@ Autopilot starts Codex agents only while Codex is found and not signed out.
 | Artifact agents, Autopilot starts | yes (Agent CLI picker; Settings › Agents › Agent CLI for new agents) |
 | Stop / resume / restart restore | yes (`turn/interrupt`, `thread/resume`) |
 | Context ring, `/compact` | yes |
-| Plan usage | the plan type and its usage windows (Settings › Codex, status bar); Autopilot's usage ceiling does not read them yet |
+| Plan usage | the plan type and its usage windows (Settings › Codex, the status bar's Codex meter); Autopilot's usage ceiling does not read them yet |
 | Reviewer agents | no: Claude Code reviews Codex work |
 | Work in the project folder, focus presets, routed / subagent strategies, effort control, custom models, Claude Code accounts | no |
 

@@ -8,6 +8,7 @@ import { navigate } from '../../stores/router';
 import { formatResetIn, formatResetTime, formatTokens, plural } from '../../lib/format';
 import { meterWindows } from '../../lib/planWindows';
 import { PlanUsageMeter, latestPlanUsage } from './PlanUsage';
+import { CodexUsageMeter } from './CodexUsage';
 import { AccountChip, AccountsUsage } from './AccountsUsage';
 import { NotificationsMenu } from './NotificationsMenu';
 import { SpawnDockTab } from './SpawnDockTab';
@@ -26,8 +27,8 @@ import { OnceTip } from '../OnceTip';
  * (PlanUsage.tsx). Status-bar tooltips are portalled: the bar clips its overflow.
  * Also shows what oIDE measures: tokens today (opens the Usage screen) and the reset time of the last
  * rate-limit event. With two or more Claude Code accounts (ADR 0021), the plan meter and the
- * rate-limit notice are per account instead (AccountsUsage.tsx). A minimized Spawn dialog docks here
- * as a tab (SpawnDockTab.tsx).
+ * rate-limit notice are per account instead (AccountsUsage.tsx). Codex's own plan has its meter beside
+ * them (CodexUsage.tsx). A minimized Spawn dialog docks here as a tab (SpawnDockTab.tsx).
  */
 export function StatusBar() {
   const info = useCli((s) => s.info);
@@ -36,6 +37,7 @@ export function StatusBar() {
   const byId = useAgents((s) => s.byId);
   const projects = useProjects((s) => s.list);
   const extraAccounts = useSettings((s) => s.settings?.accounts.list.length ?? 0);
+  const codexInfo = useCodex((s) => s.info);
   const accountUsage = useAccounts((s) => s.usage);
   // One account: exactly the single meter as before. More: per account, once main sent the usage.
   const perAccount = extraAccounts > 0 && accountUsage.length > 1;
@@ -98,6 +100,7 @@ export function StatusBar() {
             derived.planUsage && <PlanUsageMeter usage={derived.planUsage} />
           )}
         </span>
+        <CodexUsageMeter info={codexInfo} now={now} />
         {usage && (
           <Tooltip content="Tokens used by oIDE agents today (cache included). Open Usage for charts and stats." placement="top-end" portal>
             <button ref={tokensRef} type="button" onClick={() => navigate('usage', {})} className="h-[22px] flex items-center gap-1.5 px-2 border-0 rounded-[5px] bg-transparent text-ink-3 text-[11.5px] hover:bg-selected hover:text-ink focus-visible:bg-selected">
@@ -260,7 +263,7 @@ function AgyStatus({ now }: { now: number }) {
   );
 }
 /**
- * Codex's `codex` (ADR 0040), only once it is installed: connected (with its tightest usage window), a sign-in link
+ * Codex's `codex` (ADR 0040), only once it is installed: connected (its usage meter sits with the others), a sign-in link
  * when Codex says it is signed out (`codex login status`, or an agent's auth error), or a reached usage limit with
  * its reset time. Opens Settings › Codex.
  */
@@ -287,7 +290,6 @@ function CodexStatus({ now }: { now: number }) {
       </button>
     );
   }
-  const top = (info.usage ?? []).reduce<{ usedPercent: number } | undefined>((a, u) => (!a || u.usedPercent > a.usedPercent ? u : a), undefined);
   return (
     <button
       type="button"
@@ -297,7 +299,6 @@ function CodexStatus({ now }: { now: number }) {
     >
       <StatusDot color={info.inTestedRange ? 'var(--color-ok)' : 'var(--color-warn)'} size={6} />
       {info.inTestedRange ? 'Codex CLI connected' : `Codex CLI ${info.version ?? ''} (untested version)`}
-      {top ? ` · ${Math.round(top.usedPercent)}% used` : ''}
     </button>
   );
 }

@@ -12,6 +12,7 @@ import { useCli } from '../../stores/cli';
 import { useProjects } from '../../stores/projects';
 import { useRouter } from '../../stores/router';
 import { useAgy } from '../../stores/agy';
+import { useCodex } from '../../stores/codex';
 import { resetTips } from '../../stores/tips';
 import { trackTipClosed } from '../../lib/telemetry';
 import { StatusBar } from './StatusBar';
@@ -331,5 +332,39 @@ describe('StatusBar: Antigravity (ADR 0030)', () => {
     useAgy.setState({ info: agyInfo(), detected: true });
     render(<StatusBar />);
     expect(screen.getByRole('button', { name: 'Antigravity CLI connected' })).toBeTruthy();
+  });
+});
+
+describe('StatusBar: Codex (ADR 0040)', () => {
+  const codexInfo = (over: Partial<CliInfo> = {}): CliInfo => ({ provider: 'codex', found: true, version: '0.172.0', inTestedRange: true, signedIn: 'yes', features: {}, ...over });
+  afterEach(() => useCodex.setState({ info: null, detected: false }));
+  const tip = (el: HTMLElement) => document.getElementById(el.getAttribute('aria-describedby')!)!.textContent;
+
+  it('shows a meter for the Codex window closest to its limit, with every window and its reset on hover', () => {
+    const resets = Date.now() + 3 * HOUR;
+    useCodex.setState({ info: codexInfo({ planName: 'plus', usage: [{ usedPercent: 6.4, windowMinutes: 300, resetsAt: resets }, { usedPercent: 71, windowMinutes: 10080 }] }), detected: true });
+    render(<StatusBar />);
+    expect(screen.getByRole('button', { name: 'Codex CLI connected' })).toBeTruthy();
+    const meter = screen.getByRole('button', { name: 'Codex plan usage: 7 days 71%' });
+    expect(meter.textContent).toBe('Codex7d71%');
+    expect(within(screen.getByRole('group', { name: 'Usage' })).getByRole('button', { name: /^Codex plan usage/ })).toBe(meter);
+    expect(tip(meter)).toMatch(/^Codex plan: plus5 hours: 6% used · resets .+\(in 3 h\)7 days: 71% used/);
+    fireEvent.click(meter);
+    expect(useRouter.getState().route).toMatchObject({ screen: 'settings', params: { section: 'codex' } });
+  });
+
+  it('shows no meter before Codex reported usage, once every window reset, or when signed out', () => {
+    useCodex.setState({ info: codexInfo(), detected: true });
+    const { unmount } = render(<StatusBar />);
+    expect(screen.queryByRole('button', { name: /^Codex plan usage/ })).toBeNull();
+    unmount();
+    useCodex.setState({ info: codexInfo({ usage: [{ usedPercent: 40, windowMinutes: 300, resetsAt: Date.now() - 1000 }] }), detected: true });
+    const second = render(<StatusBar />);
+    expect(screen.queryByRole('button', { name: /^Codex plan usage/ })).toBeNull();
+    second.unmount();
+    useCodex.setState({ info: codexInfo({ signedIn: 'no', usage: [{ usedPercent: 40, windowMinutes: 300 }] }), detected: true });
+    render(<StatusBar />);
+    expect(screen.getByRole('button', { name: 'Sign in to Codex' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /^Codex plan usage/ })).toBeNull();
   });
 });
