@@ -190,6 +190,22 @@ describe('main services (plain Node, fake-claude)', () => {
     expect(second.worktreePath).not.toBe(first.worktreePath);
   });
 
+  it('raising Max running in Settings starts queued agents at once', async () => {
+    const repo = makeRepo();
+    dirs.push(repo);
+    const h = await harness();
+    await h.call('settings.update', { patch: { claude: { extraFlags: '--fake-scenario permission' }, agents: { maxRunning: 1 } } });
+    h.allowOpen(repo);
+    const project = (await h.call('projects.open', { path: repo }))!;
+    const [a, b] = await h.call('agents.spawn', { projectId: project.id, title: 'Q', goal: 'Run tests', mode: 'default', attempts: 2, strategy });
+    await status(h, a!.id, 'needs-permission');
+    expect((await agent(h, b!.id))?.status).toBe('queued');
+    // a still waits on its prompt: b starts because the limit went up, not because a finished.
+    await h.call('settings.update', { patch: { agents: { maxRunning: 2 } } });
+    await status(h, b!.id, 'needs-permission');
+    expect((await agent(h, a!.id))?.status).toBe('needs-permission');
+  });
+
   it('resumes a working agent with --resume after a restart', async () => {
     const repo = makeRepo();
     dirs.push(repo);

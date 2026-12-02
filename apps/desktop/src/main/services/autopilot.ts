@@ -394,7 +394,7 @@ export class AutopilotService {
    * The account lines of the governor (the same for every board: Autopilot starts on the account
    * Spawn preselects). Undefined when a start may go ahead.
    */
-  private accountHold(): AutopilotHoldReason | undefined {
+  private accountHold(): { reason: AutopilotHoldReason; usage?: number } | undefined {
     const s = this.d.settings();
     const now = this.now;
     const { provider, account } = this.accountKey();
@@ -405,24 +405,26 @@ export class AutopilotService {
     const seen = this.seenLimit.get(account);
     if (seen !== undefined && now < seen + AUTOPILOT_RATE_LIMIT_MARGIN_MS) {
       this.wakeAt(seen + AUTOPILOT_RATE_LIMIT_MARGIN_MS);
-      return 'rate_limited';
+      return { reason: 'rate_limited' };
     }
-    if (live.some((a) => a.status === 'rate-limited' && accountKeyOf(this.d.spec(a.id) ?? a) === account)) return 'rate_limited';
+    if (live.some((a) => a.status === 'rate-limited' && accountKeyOf(this.d.spec(a.id) ?? a) === account)) return { reason: 'rate_limited' };
     // Usage ceiling: Claude Code accounts report plan windows; Antigravity reports none.
     if (provider === 'claude') {
       const usage = this.d.accounts().find((u) => u.accountId === account);
       // Signed out (an agent on it hit an auth error): every start would fail; the person signs in first.
-      if (usage?.signedIn === 'no') return 'signed_out';
+      if (usage?.signedIn === 'no') return { reason: 'signed_out' };
       const w = usage ? tightestWindow(usage.windows, now) : undefined;
-      if (w?.utilization !== undefined && w.utilization >= s.agents.autopilot.usageCeiling) return 'usage_ceiling';
+      // The usage in whole percents, so a small drift does not re-send the status on every evaluation.
+      if (w?.utilization !== undefined && w.utilization >= s.agents.autopilot.usageCeiling)
+        return { reason: 'usage_ceiling', usage: Math.round(Math.min(1, Math.max(0, w.utilization)) * 100) / 100 };
     }
     // A free slot, nobody queued on the account, and the pace.
-    if (this.d.runningCount(account) >= s.agents.maxRunning) return 'no_slot';
-    if (live.some((a) => a.status === 'queued' && accountKeyOf(this.d.spec(a.id) ?? a) === account)) return 'no_slot';
+    if (this.d.runningCount(account) >= s.agents.maxRunning) return { reason: 'no_slot' };
+    if (live.some((a) => a.status === 'queued' && accountKeyOf(this.d.spec(a.id) ?? a) === account)) return { reason: 'no_slot' };
     const last = this.state.lastStart[account];
     if (last !== undefined && now - last < AUTOPILOT_PACE_MS && now >= last) {
       this.wakeAt(last + AUTOPILOT_PACE_MS);
-      return 'no_slot';
+      return { reason: 'no_slot' };
     }
     return undefined;
   }
@@ -526,7 +528,10 @@ export class AutopilotService {
       if (global) ev.status.holding = global;
       else if (ev.status.holding) continue; // nothing eligible
       else if (ev.status.startsToday >= cap) ev.status.holding = 'daily_cap';
-      else if (account) ev.status.holding = account;
+      else if (account) {
+        ev.status.holding = account.reason;
+        if (account.usage !== undefined) ev.status.usage = account.usage;
+      }
     }
     // One start per evaluation: the board with the fewest starts today goes first (then the switch order).
     const ready = evals.filter((ev) => !ev.status.holding && ev.eligible.length).sort((a, b) => a.status.startsToday - b.status.startsToday);

@@ -1,0 +1,70 @@
+import { describe, expect, it } from 'vitest';
+import { AUTOPILOT_HOLD_REASONS, AgentVerification } from '@oide/protocol';
+import { APPROVAL_TIPS, AUTOPILOT_HOLD_TIPS, GATE_TIPS, NEXT_CHIP_HELD_TIP, NEXT_CHIP_TIP, nextChipTip, approvalTip, blockedTip, gateTip, needsPersonTip, reviewerTip, startedByAutopilotTip, verdictTip, type ApprovalState } from './badgeTips';
+
+/** Every line is real text: no blanks, no "undefined" or "NaN" from a missing number. */
+function expectWords(lines: string[]) {
+  expect(lines.length).toBeGreaterThan(0);
+  for (const l of lines) {
+    expect(l.trim().length).toBeGreaterThan(0);
+    expect(l).not.toMatch(/undefined|NaN|null/);
+  }
+}
+
+describe('badge tooltips: one source of wording', () => {
+  it('every verification gate state has its tip and tooltip text (a new state cannot ship without it)', () => {
+    const states = AgentVerification.shape.state.options;
+    expect(Object.keys(GATE_TIPS).sort()).toEqual([...states].sort());
+    for (const state of states) {
+      expect(GATE_TIPS[state].title).toBeTruthy();
+      const lines = gateTip({ state, round: 1, maxRounds: 3 });
+      expectWords(lines);
+      expect(lines).toEqual(['Round 1 of 3.', GATE_TIPS[state].body]);
+    }
+  });
+
+  it('the gate tooltip keeps the round and the reason', () => {
+    expect(gateTip({ state: 'checking', round: 0, maxRounds: 3 })[0]).toBe('First pass.');
+    expect(gateTip({ state: 'failed', round: 3, maxRounds: 3, reason: 'The checks still fail after 3 rounds of fixes.' })[0]).toBe('Round 3 of 3. The checks still fail after 3 rounds of fixes.');
+    expect(gateTip({ state: 'failed', round: 3, maxRounds: 3, reason: 'No verdict' })[0]).toBe('Round 3 of 3. No verdict.');
+  });
+
+  it('every approval state maps to tooltip text', () => {
+    const states: ApprovalState[] = ['approved', 'changed', 'none'];
+    expect(Object.keys(APPROVAL_TIPS).sort()).toEqual([...states].sort());
+    for (const s of states) {
+      expect(APPROVAL_TIPS[s].title).toBeTruthy();
+      expectWords(approvalTip(s));
+    }
+    expect(approvalTip('changed')[0]).toBe('Changed since you approved it.');
+  });
+
+  it('every Autopilot hold reason maps to tooltip text, with its number when there is one', () => {
+    expect(Object.keys(AUTOPILOT_HOLD_TIPS).sort()).toEqual([...AUTOPILOT_HOLD_REASONS].sort());
+    for (const reason of AUTOPILOT_HOLD_REASONS) {
+      expectWords(AUTOPILOT_HOLD_TIPS[reason]({}));
+      expectWords(AUTOPILOT_HOLD_TIPS[reason]({ usage: 0.84, usageCeiling: 0.8, startsToday: 20, startsPerDay: 20, reviewWip: 5, maxRunning: 3 }));
+    }
+    expect(AUTOPILOT_HOLD_TIPS.usage_ceiling({ usage: 0.84, usageCeiling: 0.8 })[0]).toBe('Plan usage 84%, ceiling 80%.');
+    expect(AUTOPILOT_HOLD_TIPS.usage_ceiling({})[0]).toBe('Plan usage is at or above the ceiling of 80%.');
+    expect(AUTOPILOT_HOLD_TIPS.daily_cap({ startsToday: 20, startsPerDay: 20 })[0]).toBe('20 of 20 starts used today.');
+    expect(AUTOPILOT_HOLD_TIPS.review_wip({ reviewWip: 5 })[0]).toBe('5 or more Autopilot agents wait for you.');
+    expect(AUTOPILOT_HOLD_TIPS.no_slot({ maxRunning: 3 })[0]).toContain('Max running 3');
+  });
+
+  it('the Next chip promises a start only while a slot or the plan holds it', () => {
+    for (const reason of [undefined, 'no_slot', 'rate_limited', 'usage_ceiling'] as const) expect(nextChipTip(reason)).toBe(NEXT_CHIP_TIP.body);
+    for (const reason of ['paused', 'untrusted', 'signed_out', 'daily_cap', 'review_wip', 'nothing_eligible'] as const) expect(nextChipTip(reason)).toBe(NEXT_CHIP_HELD_TIP);
+  });
+
+  it('keeps the specifics: file count, reviewer and builder, verdict summary, card title, blockers by title and column', () => {
+    expect(needsPersonTip(1)[0]).toBe("1 changed file always needs a person's review.");
+    expect(needsPersonTip(2)[0]).toBe("2 changed files always need a person's review.");
+    expect(needsPersonTip(2)[1]).toBe(GATE_TIPS['needs-person'].body);
+    expect(reviewerTip('antigravity', 'Fix login')[0]).toBe('A read-only Antigravity reviewer for Fix login.');
+    expect(verdictTip({ result: 'fail', summary: 'Two tests are missing.', provider: 'claude' })).toEqual(['Reviewed by Claude Code.', 'Two tests are missing.', 'Open Review to read each finding.']);
+    expect(verdictTip({ result: 'pass', summary: '   ', provider: 'claude' })).toHaveLength(2);
+    expect(startedByAutopilotTip('Dark mode')[0]).toBe('Started by Autopilot for the card Dark mode, which you approved.');
+    expect(blockedTip([{ title: 'Schema', column: 'Proposed' }, { title: 'API' }])[0]).toBe('Waiting for Schema (Proposed), API.');
+  });
+});

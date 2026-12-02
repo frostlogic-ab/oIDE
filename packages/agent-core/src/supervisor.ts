@@ -1355,6 +1355,14 @@ export class Supervisor {
     return rec.reducer.summary;
   }
 
+  /**
+   * Settings › Agents › Max running changed: start queued agents up to the new limit at once instead
+   * of waiting for a running one to finish. A lower limit stops nothing; it only holds back new starts.
+   */
+  limitsChanged(): void {
+    void this.pump();
+  }
+
   private dropFromQueue(agentId: string): void {
     for (let i = this.queue.length - 1; i >= 0; i--) if (this.queue[i]!.id === agentId) this.queue.splice(i, 1);
   }
