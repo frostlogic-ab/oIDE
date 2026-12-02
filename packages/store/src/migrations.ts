@@ -310,11 +310,22 @@ CREATE INDEX flow_events_board ON flow_events(board_id) WHERE board_id IS NOT NU
   },
   {
     version: 10,
+    name: 'flow events: what produced a gate verdict',
+    // Gate ends record the oIDE version that ran the gate and the short hash of the checks list it used,
+    // so Usage › Flow can split first-pass yield by oIDE version and by checks list. Versions and hashes
+    // only; local, never sent. Older rows have neither (NULL).
+    up: `
+ALTER TABLE flow_events ADD COLUMN oide_version TEXT;
+ALTER TABLE flow_events ADD COLUMN checks_list TEXT;
+`,
+  },
+  {
+    version: 11,
     name: 'flow events: rounds not caused by the branch',
     // `not_branch` (a round on check failures that main has too, or a no-change answer to one). The table is
-    // rebuilt with its rows and indexes, as in versions 8 and 9.
+    // rebuilt with its rows, columns (version 10's included) and indexes, as in versions 8 and 9.
     up: `
-CREATE TABLE flow_events_v10 (
+CREATE TABLE flow_events_v11 (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
   project_id TEXT NOT NULL,
@@ -322,12 +333,14 @@ CREATE TABLE flow_events_v10 (
   at INTEGER NOT NULL,
   value INTEGER,
   board_id TEXT,
-  card_id TEXT
+  card_id TEXT,
+  oide_version TEXT,
+  checks_list TEXT
 );
-INSERT INTO flow_events_v10 (id, agent_id, project_id, kind, at, value, board_id, card_id)
-  SELECT id, agent_id, project_id, kind, at, value, board_id, card_id FROM flow_events;
+INSERT INTO flow_events_v11 (id, agent_id, project_id, kind, at, value, board_id, card_id, oide_version, checks_list)
+  SELECT id, agent_id, project_id, kind, at, value, board_id, card_id, oide_version, checks_list FROM flow_events;
 DROP TABLE flow_events;
-ALTER TABLE flow_events_v10 RENAME TO flow_events;
+ALTER TABLE flow_events_v11 RENAME TO flow_events;
 CREATE INDEX flow_events_agent ON flow_events(agent_id, at);
 CREATE INDEX flow_events_at ON flow_events(at);
 CREATE INDEX flow_events_board ON flow_events(board_id) WHERE board_id IS NOT NULL;

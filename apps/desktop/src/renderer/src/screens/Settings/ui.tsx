@@ -2,7 +2,7 @@
  * Settings building blocks, copied from Settings.dc.html: `.row`, `.rl`, `.rt`, `.rd`, `.sec`, `.inp`.
  */
 import { useId, type ReactNode } from 'react';
-import { cn } from '@oide/ui';
+import { Icon, Tooltip, cn } from '@oide/ui';
 import type { Settings } from '@oide/protocol';
 import { ipcErrorMessage } from '../../lib/bridge';
 import { useSettings } from '../../stores/settings';
@@ -55,31 +55,74 @@ export function Sec({ children, className, id }: { children: ReactNode; classNam
   );
 }
 
+/** A group heading inside a Settings › Projects panel (Checks, Landing): small caps, like `Sec` one size down. */
+export function GroupHeading({ children, id, info, infoLabel }: { children: ReactNode; id?: string; info?: ReactNode; infoLabel?: string }) {
+  return (
+    <h4 className="m-0 mt-3.5 mb-0.5 flex items-center gap-1.5 text-[11px] font-semibold tracking-[0.08em] uppercase text-ink-3">
+      <span id={id}>{children}</span>
+      {info && <InfoTip label={infoLabel ?? 'About this group'}>{info}</InfoTip>}
+    </h4>
+  );
+}
+
+/**
+ * An info button (stroke "i") whose shared tooltip holds the full explanation of a setting whose
+ * description is cut to one line. Keyboard-reachable: Tab focuses it and the tooltip shows on focus.
+ */
+export function InfoTip({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <Tooltip content={children} placement="bottom-start" portal className="whitespace-normal! w-max max-w-[340px] text-left leading-[1.45]">
+      <button
+        type="button"
+        aria-label={label}
+        className="inline-flex items-center justify-center w-5 h-5 -my-0.5 rounded-full border-0 bg-transparent text-ink-3 hover:text-ink focus-visible:text-ink"
+      >
+        <Icon name="info" size={14} />
+      </button>
+    </Tooltip>
+  );
+}
+
 /**
  * One settings row: title + description on the left, the control on the right. `control` receives
- * the ids to wire `aria-labelledby` / `aria-describedby`.
+ * the ids to wire `aria-labelledby` / `aria-describedby`. `info`: the full explanation, behind an
+ * info tooltip next to the title, when `desc` is the one-line version.
  */
 export function Row({
   title,
   desc,
+  info,
   children,
   error,
+  className,
 }: {
   title: ReactNode;
   desc?: ReactNode;
+  info?: ReactNode;
   error?: ReactNode;
+  className?: string;
   children: (ids: { titleId: string; descId?: string; errorId?: string }) => ReactNode;
 }) {
   const base = useId();
   const titleId = `${base}-t`;
   const descId = desc ? `${base}-d` : undefined;
   const errorId = error ? `${base}-e` : undefined;
+  const titleEl = (
+    <span id={titleId} className="font-semibold">
+      {title}
+    </span>
+  );
   return (
-    <div className="flex items-center gap-4 py-3.5 border-b border-line-6 flex-wrap">
+    <div className={cn('flex items-center gap-4 py-3.5 border-b border-line-6 flex-wrap', className)}>
       <div className="flex-1 min-w-[260px] flex flex-col gap-[3px]">
-        <span id={titleId} className="font-semibold">
-          {title}
-        </span>
+        {info ? (
+          <span className="flex items-center gap-1.5">
+            {titleEl}
+            <InfoTip label={`About ${typeof title === 'string' ? title : 'this setting'}`}>{info}</InfoTip>
+          </span>
+        ) : (
+          titleEl
+        )}
         {desc && <Rd id={descId}>{desc}</Rd>}
         {error && (
           <span id={errorId} role="alert" className="text-[12px] text-bad">

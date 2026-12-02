@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { FlowEventKind } from '@oide/protocol';
+import { FlowChecksList, FlowEventKind, FlowOideVersion } from '@oide/protocol';
 import { cachedStatement, type Database } from '../db.js';
 import { num, opt, type Row } from '../util.js';
 
@@ -19,6 +19,9 @@ export const FlowEvent = z.object({
   value: z.number().int().nonnegative().optional(),
   boardId: RefId.optional(),
   cardId: RefId.optional(),
+  /** Gate ends (migration 10): the oIDE version that ran the gate, and the short hash of the checks list it used. */
+  oideVersion: FlowOideVersion.optional(),
+  checksList: FlowChecksList.optional(),
 });
 export type FlowEvent = z.infer<typeof FlowEvent>;
 
@@ -31,11 +34,13 @@ function toEvent(r: Row): FlowEvent | undefined {
     value: opt(num(r.value)),
     boardId: opt(r.board_id as string | null),
     cardId: opt(r.card_id as string | null),
+    oideVersion: opt(r.oide_version as string | null),
+    checksList: opt(r.checks_list as string | null),
   });
   return parsed.success ? parsed.data : undefined;
 }
 
-const COLUMNS = 'agent_id, project_id, kind, at, value, board_id, card_id';
+const COLUMNS = 'agent_id, project_id, kind, at, value, board_id, card_id, oide_version, checks_list';
 
 export class FlowRepo {
   constructor(private readonly d: Database) {}
@@ -47,9 +52,9 @@ export class FlowRepo {
    */
   add(input: z.input<typeof FlowEvent>, opts: { once?: boolean } = {}): boolean {
     const e = FlowEvent.parse(input);
-    const args = [e.agentId, e.projectId, e.kind, e.at, e.value ?? null, e.boardId ?? null, e.cardId ?? null, e.agentId];
+    const args = [e.agentId, e.projectId, e.kind, e.at, e.value ?? null, e.boardId ?? null, e.cardId ?? null, e.oideVersion ?? null, e.checksList ?? null, e.agentId];
     const once = opts.once ? ' AND NOT EXISTS (SELECT 1 FROM flow_events WHERE agent_id = ? AND kind = ? AND COALESCE(card_id, \'\') = ?)' : '';
-    const sql = `INSERT INTO flow_events (${COLUMNS}) SELECT ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM agents WHERE id = ?)${once}`;
+    const sql = `INSERT INTO flow_events (${COLUMNS}) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM agents WHERE id = ?)${once}`;
     const run = cachedStatement(this.d.db, sql);
     const res = opts.once ? run.run(...args, e.agentId, e.kind, e.cardId ?? '') : run.run(...args);
     return Number(res.changes) > 0;

@@ -14,6 +14,6 @@ the base's itself ([verification](../pages/verification.md#not-caused-by-this-br
 - Autopilot holds starts while main fails a declared check (`main_failing`, Settings › Agents ›
   Autopilot, on by default); the status bar says "Autopilot holding: main fails Test"
   ([autopilot](../pages/autopilot.md#the-governor-hard-rule-6)).
-- Flow: `not_branch` events (store migration 10), shown per week on Usage › Flow. Telemetry:
+- Flow: `not_branch` events (store migration 11), shown per week on Usage › Flow. Telemetry:
   `verification_gate` gains `base_failing` (outcome and boolean), `autopilot_start` the reason
   `main_failing` ([telemetry](../pages/telemetry.md)).

@@ -55,6 +55,15 @@ weeks starting Monday (the first one on the range's first day), drawn when the r
 weeks and one has data. **By project** lists merges, median lead time and yield per project (and flaky
 checks and rounds not the branch's, when the range had any) when more than one project has flow; a removed project folds into one row.
 
+**What produced the gates.** Gate ends record the oIDE version that ran them and the checks list they used
+([verification](verification.md#what-produced-the-verdict-producedby)). **By oIDE version** lists gated
+submissions and first-pass yield per version, newest first ("Not recorded" for gate ends from before);
+**By checks list** does the same per list ("Checks list a1b2c3"). An **oIDE version** select at the top of
+the card (shown once a version is recorded) filters the whole Flow card to one version:
+`usage.stats { range, oideVersion }` counts only the gate ends that version ran, and only the agents it
+gated (their merges, waits and lead times), and says so under the select. The filter is not part of the
+route; the version list always offers every version in the range.
+
 **Conflict hotspots · last 30 days** lists the files that conflicted most often when oIDE merged main
 into an agent's branch (keep branches current, local landing) or a branch into main (at most 10, most
 conflicts first), with how many of those oIDE resolved by keeping both sides
@@ -81,8 +90,9 @@ Main writes `flow_events` ([storage](storage.md)) where it already reacts; only 
   An agent spawned before this run of oIDE (one already in flight when the build that records flow
   arrived, or resumed after a restart without a `started`) gets its spawn time instead.
 - `submitted`: each `review-submitted` event (`AgentsService.onEvent`).
-- `gate_verified` / `gate_needs_person` / `gate_failed` with the rounds: when the [verification gate](verification.md)
-  ends (`VerificationOptions.onEnded`; a cancelled gate records nothing).
+- `gate_verified` / `gate_needs_person` / `gate_failed` with the rounds, the oIDE version and the short
+  checks-list hash (migration 10): when the [verification gate](verification.md) ends
+  (`VerificationOptions.onEnded`; a cancelled gate records nothing).
 - `feedback_sent`: the `review.sendFeedback` handler (the user's feedback; the gate's own send-back is not one).
 - `pr_opened`: `GitService` created a pull request (Open PR, or landing on its own, ADR 0038; not one already open).
 - `merged` (with the agent's tokens) / `discarded` / `archived` (any other reason): the supervisor's `archived` event.

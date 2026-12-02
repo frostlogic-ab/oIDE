@@ -310,3 +310,71 @@ describe('flaky checks in the flow', () => {
     expect(usageStats(s, '7d', at).flow?.flaky).toBe(2);
   });
 });
+
+describe('flow numbers by oIDE version and by checks list', () => {
+  /** A gate end with what produced it. */
+  const gate = (agentId: string, at: number, kind: 'gate_verified' | 'gate_failed', rounds: number, oideVersion?: string, checksList?: string): FlowEvent => ({
+    agentId,
+    projectId: 'p1',
+    kind,
+    at,
+    value: rounds,
+    ...(oideVersion ? { oideVersion } : {}),
+    ...(checksList ? { checksList } : {}),
+  });
+  const base = now - 2 * DAY;
+  const events: FlowEvent[] = [
+    // Before oIDE recorded the version: one first-pass gate.
+    ...trail('a0', 'p1', base, [['started', 0]]),
+    gate('a0', base + 1 * H, 'gate_verified', 0),
+    // 0.41.0 on list aaaaaa: one first pass, one handed over.
+    ...trail('a1', 'p1', base, [['started', 0], ['merged', 5]]),
+    gate('a1', base + 2 * H, 'gate_verified', 0, '0.41.0', 'aaaaaaaaaaaa'),
+    ...trail('a2', 'p1', base, [['started', 0]]),
+    gate('a2', base + 3 * H, 'gate_failed', 3, '0.41.0', 'aaaaaaaaaaaa'),
+    // 0.42.1 on list bbbbbb: two first passes; a1's later gate too.
+    ...trail('a3', 'p1', base, [['started', 0]]),
+    gate('a3', base + 4 * H, 'gate_verified', 0, '0.42.1', 'bbbbbbbbbbbb'),
+    gate('a1', base + 4.5 * H, 'gate_verified', 1, '0.42.1', 'bbbbbbbbbbbb'),
+    ...trail('a4', 'p1', base, [['started', 0]]),
+    gate('a4', base + 5 * H, 'gate_verified', 0, '0.42.10', 'bbbbbbbbbbbb'),
+  ];
+
+  it('splits gate ends by the oIDE version that ran them, newest first, and by checks list', () => {
+    const f = flow(events)!;
+    expect(f.gated).toBe(6);
+    expect(f.versions).toEqual([
+      { version: '0.42.10', gated: 1, firstPass: 1 },
+      { version: '0.42.1', gated: 2, firstPass: 1 },
+      { version: '0.41.0', gated: 2, firstPass: 1 },
+      { gated: 1, firstPass: 1 },
+    ]);
+    expect(f.checksLists).toEqual([
+      { list: 'bbbbbbbbbbbb', gated: 3, firstPass: 2 },
+      { list: 'aaaaaaaaaaaa', gated: 2, firstPass: 1 },
+      { gated: 1, firstPass: 1 },
+    ]);
+    expect(f.oideVersion).toBeUndefined();
+  });
+
+  it('filtered by an oIDE version: only its gate ends, and only the agents it gated', () => {
+    const { sinceDay, today } = rangeStart('7d', now, offsetMs);
+    const f = buildUsageFlow({ events, sinceDay, today, offsetMs, now, projects, oideVersion: '0.41.0' })!;
+    expect(f.oideVersion).toBe('0.41.0');
+    expect(f.gated).toBe(2);
+    expect(f.firstPass).toBe(1);
+    expect(f.rounds).toEqual([1, 0, 0, 1]);
+    // a1 and a2 only; a1's merge is that version's work.
+    expect(f.outcome).toEqual({ merged: 1, discarded: 0, closed: 0, open: 1 });
+    expect(f.checksLists).toEqual([{ list: 'aaaaaaaaaaaa', gated: 2, firstPass: 1 }]);
+    // Every version stays on offer.
+    expect(f.versions?.map((v) => v.version)).toEqual(['0.42.10', '0.42.1', '0.41.0', undefined]);
+  });
+
+  it('a version with no gate ends in the range still answers, with zeros', () => {
+    const { sinceDay, today } = rangeStart('7d', now, offsetMs);
+    const f = buildUsageFlow({ events, sinceDay, today, offsetMs, now, projects, oideVersion: '0.1.0' })!;
+    expect(f).toMatchObject({ oideVersion: '0.1.0', gated: 0, shipped: 0, outcome: { merged: 0, discarded: 0, closed: 0, open: 0 } });
+    expect(f.checksLists).toBeUndefined();
+  });
+});

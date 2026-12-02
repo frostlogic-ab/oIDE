@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { applyBoardOps, BOARD_LIMITS, defaultBoard, type AgentSummary, type ArtifactMeta, type BoardOp, type BoardOpContext, type KanbanBoard } from '@oide/protocol';
-import { BoardFollowService, DISCARDED_TEXT, FOLLOW_SUMMARY_MAX, followOps, followTargets, gateLine, mergedComment, REVIEW_PREFIX, reviewComment, type BoardFollowDeps } from './board-follow.js';
+import { BoardFollowService, DISCARDED_TEXT, FOLLOW_SUMMARY_MAX, followOps, followTargets, gateLine, gateProducedBy, mergedComment, REVIEW_PREFIX, reviewComment, type BoardFollowDeps } from './board-follow.js';
 
 /** A review comment as oIDE writes it: the fixed line, then the agent's summary. */
 const q = (summary: string) => `${REVIEW_PREFIX}\n\n${summary}`;
@@ -410,6 +410,21 @@ describe('BoardFollowService', () => {
     ]);
   });
 
+  it('the gate comment ends with what produced the verdict: oIDE version, checks list and its acceptance, reviewer', async () => {
+    const t = setup({ link: ['a1'] });
+    await t.svc.start();
+    await t.emit(summary('a1', { status: 'running', createdAt: 900 }));
+    const review = { agentId: 'a1', summary: 'Fixed the login loop.', checks: [], submittedAt: 1000 };
+    const producedBy = { oide: '0.42.1', checksList: { hash: 'a1b2c3'.padEnd(64, 'f'), source: 'checkout' as const, accepted: true }, reviewer: { cli: 'codex' as const, version: '1.3' } };
+    const verified = summary('a1', { status: 'ready-for-review', createdAt: 900, review, verification: { state: 'verified', round: 0, maxRounds: 3, checks: 'passed', reviewer: 'pass', fingerprint: 'f', producedBy, startedAt: 1000, finishedAt: 1500 } });
+    await t.emit(verified);
+    t.svc.gateEnded('a1');
+    await t.svc.idle();
+    const text = t.card().comments.at(-1)!.text;
+    expect(text.startsWith('Verified · checks passed · reviewer pass')).toBe(true);
+    expect(text.endsWith('\n\nVerdict by oIDE 0.42.1 · checks list a1b2c3 (accepted) · reviewer Codex 1.3.')).toBe(true);
+  });
+
   it('gate on and the card not started yet: the submit moves it to In progress, not In review', async () => {
     const t = setup({ link: ['a1'] });
     await t.svc.start();
@@ -465,6 +480,21 @@ describe('BoardFollowService', () => {
     const old = { state: 'verified' as const, round: 0, maxRounds: 3, checks: 'passed' as const, reviewer: 'off' as const, startedAt: 1000, finishedAt: 1500 };
     await t.emit(summary('a1', { status: 'ready-for-review', createdAt: 900, review: { ...review, summary: 'Again.', submittedAt: 2000 }, verification: old }));
     expect(t.card().comments.at(-1)!.text).toBe(q('Again.'));
+  });
+});
+
+describe('reviewComment and gateProducedBy', () => {
+  const producedBy = { oide: '0.42.1', checksList: { hash: 'a1b2c3'.padEnd(64, '0'), source: 'default-branch' as const, accepted: false } };
+  it('ends the comment with what produced the verdict, after the quoted summary', () => {
+    expect(reviewComment('Done.', 'Gate failed: x', 'oIDE 0.42.1 · no checks list read · no reviewer')).toBe(`Gate failed: x\n\n${q('Done.')}\n\nVerdict by oIDE 0.42.1 · no checks list read · no reviewer.`);
+    expect(reviewComment('Done.')).toBe(q('Done.'));
+  });
+  it('only once the gate ended, and only when it was recorded', () => {
+    const v = { round: 0, maxRounds: 3, checks: 'skipped' as const, reviewer: 'off' as const, startedAt: 1, producedBy };
+    expect(gateProducedBy({ verification: { ...v, state: 'checks-missing' } })).toBe('oIDE 0.42.1 · checks list a1b2c3 (not accepted, from the default branch) · no reviewer');
+    expect(gateProducedBy({ verification: { ...v, state: 'checking' } })).toBeUndefined();
+    const { producedBy: _p, ...old } = v;
+    expect(gateProducedBy({ verification: { ...old, state: 'verified' } })).toBeUndefined();
   });
 });
 
