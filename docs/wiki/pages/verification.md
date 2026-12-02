@@ -106,11 +106,36 @@ Then:
 - On submit: with `agents.verification.checks` on (default; Settings › Agents), a run (trigger
   `submit`) starts as soon as the agent stops working on the turn where it called `submit_for_review`.
 
+### Flaky checks: one rerun before a send-back
+
+A run the [verification gate](#the-verification-gate) starts (`ChecksService.run(id, 'submit',
+{ rerunFailed })`, with `agents.verification.rerunFailedChecks` on, the default) runs the checks that
+ended `failed` or `timed-out` **once more**, right away, before the run ends:
+
+- Only those checks, one after another, in the same slot (still one run per agent, at most 2 in the app).
+- Only on the same work: the worktree fingerprint is taken before the run and after it, and the rerun
+  happens only when they match. When the fingerprint after the rerun differs, a pass on the rerun does
+  not count: the check keeps its first failure.
+- Pass on the rerun: the check ends `flaky`, which counts as passed (the run's outcome, the gate's
+  `checks: passed`, "checks 2/2 (1 flaky)" on the board card). Nothing goes to the builder; the gate
+  goes on to the reviewer.
+- Fail again: the check ends with the rerun's result and goes back as a `check-failure`, as before.
+- `ChecksRunCheck.firstTry = { status: failed|timed-out, exitCode?, durationMs? }` keeps how the first
+  try ended; `status`, `exitCode` and `durationMs` are the rerun's. The first try's output moves to
+  `check-<id>.first.log`, and `checks.output` returns it as `first`, so Review shows both.
+- Manual Run checks / Run again and the run on submit outside the gate never rerun.
+- Each finished run with flaky checks writes a `checks_flaky` flow event (`value`: how many), so
+  [Usage › Flow](screen-usage.md) shows flaky checks per week and per project; `checks_run` carries
+  `flaky` (count bucket).
+
+Why: one timeout under load used to cost a whole fix round (an agent turn that learns "not caused by
+this branch") and could end the work as "Gate failed".
+
 ### Result and fingerprint
 
 - `AgentSummary.checksRun = { state: queued|running|done|cancelled, trigger: submit|manual,
   fingerprint?, startedAt, finishedAt?, checks: [{ id, name, status: pending|running|passed|failed|
-  timed-out|cancelled, exitCode?, durationMs? }] }`, set through `Supervisor.setChecksRun`.
+  timed-out|cancelled|flaky, exitCode?, durationMs?, firstTry? }] }`, set through `Supervisor.setChecksRun`.
 - `fingerprint` is `worktreeFingerprint` ([git-worktrees](git-worktrees.md#worktree-fingerprint)),
   taken **after** the run so files the checks write do not count. Review shows "Changed since these
   checks ran" when the current fingerprint differs (`checks.changed { agentId }` → `{ changed }`).
@@ -363,9 +388,10 @@ failures back to the agent. Code: `apps/desktop/src/main/services/verification.t
 
 ### Flow
 
-1. **Checks.** `ChecksService.run(agentId, 'submit')` on the accepted `.oide/checks.json`. Skipped
+1. **Checks.** `ChecksService.run(agentId, 'submit', { rerunFailed })` on the accepted `.oide/checks.json`. Skipped
    (`checks: skipped`, with the reason) when none are declared, the list is not accepted, or
-   Settings › Agents turns checks off.
+   Settings › Agents turns checks off. A check that failed or timed out runs once more first
+   ([flaky checks](#flaky-checks-one-rerun-before-a-send-back)); one that passes then is `flaky` and counts as passed.
 2. **Checks failed** → a `check-failure` message to the agent ("[Sent by oIDE] Checks failed on your
    work..."; main only, `agents.send` refuses it; the transcript marks it "Sent by oIDE"). It names each
    failed check with its exit code or "timed out" and quotes the end of its output (8000 characters,
@@ -480,7 +506,8 @@ agents, or both Settings switches off (`applies()`). Those behave exactly as bef
 ### Settings
 
 Settings › Agents › "Verify work before review": `agents.verification = { checks (default true),
-reviewer (default false: it uses the plan), maxRounds (1 to 5, default 3), reviewerModel? }`. Local
+reviewer (default false: it uses the plan), maxRounds (1 to 5, default 3), reviewerModel?,
+rerunFailedChecks (default true: "Rerun a failed check once", disabled while checks are off) }`. Local
 settings only: nothing in a repository (`.oide/config.json`, `.oide/checks.json`) can switch the gate
 off or change its bound. The screen notes beside the reviewer switch that the "Adversarial review"
 technique does a similar job inside the builder's own session (not independent, see ADR 0034).
@@ -556,7 +583,8 @@ user sees and a local dev server can run (only where the tool is offered).
 reviewer: off | pass | fail | no_verdict, trigger: submit | changed | restart, review_kept }` once per
 gate that ends (`trigger`: what started it; `review_kept`: only main was merged in cleanly and the
 reviewer's earlier pass was kept), and the setting keys
-`agents.verification.reviewer` and `agents.verification.maxRounds` ([telemetry](telemetry.md)). Never
+`agents.verification.reviewer`, `agents.verification.maxRounds` and `agents.verification.rerunFailedChecks`
+([telemetry](telemetry.md)). `checks_run.flaky` counts the checks that passed only on the rerun. Never
 titles, check names, commands, output, findings or paths. `page_captured { outcome }` per capture and
 `review_agent_run.evidence` (how many screenshots the reviewer was shown); never a URL, caption or image.
 
@@ -565,7 +593,8 @@ titles, check names, commands, output, findings or paths. `page_captured { outco
 Every gate that ends Verified, needs-person or handed over also writes a local `gate_verified` /
 `gate_needs_person` / `gate_failed` flow event with its exact round count (`VerificationOptions.onEnded`); a cancelled gate
 writes none, nor does a re-verify of changed Verified work (`trigger: changed`, not a submission). The Usage screen's Flow section turns them into first-pass yield and fix rounds
-([screen-usage](screen-usage.md#flow)). Never sent.
+([screen-usage](screen-usage.md#flow)). A checks run with flaky checks writes `checks_flaky` (`value`: how
+many; `ChecksServiceOptions.onFlaky`), shown as flaky checks per week. Never sent.
 
 ## Landing: open the pull request once Verified
 
