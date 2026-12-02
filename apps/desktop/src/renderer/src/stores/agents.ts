@@ -198,8 +198,11 @@ export function isGateFailed(a: Pick<AgentSummary, 'status' | 'verification'>): 
   return a.verification?.state === 'failed' && settled(a);
 }
 
-/** Work ready for review that touches paths that always need a person (ADR 0035), the gate not verifying it. */
-function needsAPerson(a: AgentSummary): boolean {
+/**
+ * Work ready for review that touches paths that always need a person (ADR 0035), the gate not verifying
+ * it: while the gate still checks or reviews, nothing waits on the person yet (the tile says Verifying).
+ */
+export function needsAPerson(a: AgentSummary): boolean {
   return a.status === 'ready-for-review' && needsPerson(a) && !isVerifying(a);
 }
 
