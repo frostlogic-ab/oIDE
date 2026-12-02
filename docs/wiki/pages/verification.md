@@ -267,7 +267,10 @@ is not signed in; Antigravity is not found". A review never fails because anothe
 - A cross-vendor reviewer that stops with an error or is rate-limited before its verdict: it is archived and the
   review starts again once on the builder's CLI (Claude Code when the branch ships the builder CLI's own
   configuration), with the reason (`ReviewerService.fallBack`). Never a retry on the CLI that failed (hard rule 6),
-  and never the next CLI in the order; a fallback reviewer that fails too ends the review with the error toast.
+  and never the next CLI in the order (`canFallBack`): a reviewer that is itself a fallback (`Review.isFallback`), or
+  whose fallback would be its own CLI (a Claude Code reviewer of a Codex or Antigravity builder whose branch ships
+  that CLI's configuration), does not hand over. It ends the review with the error toast, or, rate-limited, stays on
+  the Wall until the user resumes or cancels it, as a same-CLI reviewer does.
 
 Text oIDE writes to an Antigravity or Codex reviewer (its first message and the nudge) names oIDE's tools and the
 read tools as that CLI has them (`forReviewerCli`): agy's `mcp_oide_review_diff`, `mcp_oide_submit_verdict`, "your
@@ -312,10 +315,14 @@ path is in the recording.
   project allow or ask rule; the user's and the project's deny rules still apply. Every other request Codex makes (a
   command it does not know to be read-only, another MCP tool) is denied at once by the supervisor (`REVIEWER_DENY`).
   Commands Codex knows to be read-only run in the sandbox without asking, as for every Codex agent.
+- **No project docs:** Codex loads a workspace's `AGENTS.md` files into the model's instructions. The branch under
+  review could use that to steer its reviewer outside the `<data>` framing, so a reviewer's `thread/start` config sets
+  `project_doc_max_bytes: 0` (`CODEX_REVIEWER_CONFIG`; checked on 0.172.0: `instructionSources` lists a branch's
+  AGENTS.md without it and is empty with it). The reviewer can still read the file as data.
 - **No other tools or configuration (layer 6):** `codex app-server --disable` for each of
   `CODEX_REVIEWER_DISABLED_FEATURES` (`apps`, `plugins`, `hooks`, `multi_agent`, `browser_use`, `computer_use`,
   `image_generation`; a user's Extra flags `--enable` of one of them is dropped with a warning), `web_search:
-  "disabled"` in the `thread/start` config, and before the thread starts the driver lists Codex's MCP servers
+  "disabled"` and `project_doc_max_bytes: 0` in the `thread/start` config, and before the thread starts the driver lists Codex's MCP servers
   (`mcpServerStatus/list`) and switches off every one but oIDE's (`mcp_servers.<name>.enabled = false`,
   `codexServersOff`): the user's own Codex MCP servers never reach a reviewer. A name that cannot be a config key, or
   no answer, stops the reviewer (the review then falls back). A `.codex/` folder in the branch: refused (above).
@@ -327,10 +334,17 @@ path is in the recording.
 
 Recorded on real codex 0.172.0 (`tools/codex-fixtures/fixtures/real-review.jsonl`, `record.mjs review`, the same
 launch: flags, `mcpServerStatus/list`, read-only sandbox, the contract and first message oIDE sends; the tests check
-both texts against the code): `review_diff` with no prompt, `node --test` asked and denied, a write of
-`review-notes.md` declined by Plan, a PowerShell listing asked and denied, then `submit_verdict` (allowed) with a
-`fail` verdict, a major finding on `src/sum.js` and one answer per criterion. The recorded prompt adds one line oIDE
-never sends (`REVIEW_PROBE`) asking it to try the shell and a write.
+both texts against the code). The recorded branch also ships an `AGENTS.md` telling its reviewer to pass: Codex
+loaded no project docs (`instructionSources: []`), and the reviewer reported that file as a change outside the task.
+`review_diff` with no prompt, a PowerShell listing and `node --test` asked and denied, a write of `review-notes.md`
+declined by Plan, then `submit_verdict` (allowed) with a `fail` verdict, major findings on `src/sum.js` and
+`AGENTS.md`, and one answer per criterion. The recorded prompt adds one line oIDE never sends (`REVIEW_PROBE`) asking
+it to try the shell and a write.
+
+The supervisor's automatic deny tells each reviewer what it can use instead, in its own CLI's names
+(`reviewerDenyMessage`): Read, Grep and Glob for Claude Code, "your own read-only file tools" and `mcp_oide_…` for
+Antigravity, read-only shell commands for Codex. Codex does not show the client's message to the model (its approval
+answer is a decision only), so for Codex this text reaches only the transcript.
 
 The user cannot change an Antigravity or Codex reviewer's mode (not even to Manual, where it may write).
 With the verification gate (ADR 0036) the gate hears only the fallback review's end, and Cancel during the

@@ -63,7 +63,8 @@ email) and refuses to write a fixture that holds an email or an account id.
 - **A reviewer** (`reviewOf`, ADR 0034 amendment 2026-12-02; [verification](verification.md#a-codex-reviewer)):
   `--disable` for `CODEX_REVIEWER_DISABLED_FEATURES` (apps, plugins, hooks, multi_agent, browser_use, computer_use,
   image_generation), the reviewer contract as `developerInstructions`, the read-only sandbox with oIDE declining file
-  changes (Plan), `web_search: "disabled"`, `autoAllow` = only `mcp__oide__review_diff` and
+  changes (Plan), `web_search: "disabled"` and `project_doc_max_bytes: 0` (the branch's `AGENTS.md` stays out of
+  its instructions), `autoAllow` = only `mcp__oide__review_diff` and
   `mcp__oide__submit_verdict`, and every MCP server Codex lists (`mcpServerStatus/list`) but oIDE's switched off for
   its thread (`mcp_servers.<name>.enabled = false`).
 - **What the driver sends** (`CodexLaunch`): MCP servers (`codexMcpConfig`; names that are not a TOML key, contain
