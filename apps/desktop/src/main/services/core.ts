@@ -155,6 +155,11 @@ export interface CoreOptions {
   schedulesNow?: () => number;
   /** Test seam: how the MCP server starts (default `mcp.start()`), e.g. to simulate a failed bind. */
   startMcp?: (mcp: OideMcpServer) => Promise<{ port: number }>;
+  /**
+   * Test seam: the CPU load the checks' capacity check reads (0..1; default `cpuLoadSampler()`), so
+   * integration tests do not wait on the load of the machine running them.
+   */
+  cpuLoad?: () => number;
 }
 
 /**
@@ -536,7 +541,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     onFlaky: (id, count) => agents.noteFlow(id, 'checks_flaky', { value: count }),
     // Overloaded machine: gate runs wait for the CPU, and one run at a time while agents are busy.
     machine: {
-      cpuLoad: cpuLoadSampler(),
+      cpuLoad: opts.cpuLoad ?? cpuLoadSampler(),
       workingAgents: () => agents.supervisor.list().filter((a) => a.status === 'running' || a.status === 'starting').length,
     },
     log: ctx.log,
