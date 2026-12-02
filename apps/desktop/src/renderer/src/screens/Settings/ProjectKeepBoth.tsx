@@ -18,7 +18,8 @@ export function ProjectKeepBoth({ project, settings }: { project: Project; setti
   return (
     <Row
       title="Resolve conflicts where both sides only added lines"
-      desc="When oIDE merges main into a waiting agent's branch (Keep branches current, or merging Verified work on this machine) and every conflict is two sets of added lines at the same spot, like a row at the end of a table, an import or a changelog line, oIDE keeps both: main's lines first, then the branch's. It commits the merge and runs the checks again; Review shows what it kept. Any other conflict goes to Ask to resolve as before. On this computer only."
+      desc="When both sides only added lines at the same spot, oIDE keeps both and runs the checks again."
+      info="When oIDE merges main into a waiting agent's branch (Keep branches current, or merging Verified work on this machine) and every conflict is two sets of added lines at the same spot, like a row at the end of a table, an import or a changelog line, oIDE keeps both: main's lines first, then the branch's. It commits the merge and runs the checks again; Review shows what it kept. Any other conflict goes to Ask to resolve as before. On this computer only."
     >
       {({ titleId, descId }) => <Toggle aria-labelledby={titleId} aria-describedby={descId} disabled={busy} checked={on} onChange={(v) => void save(v)} />}
     </Row>
