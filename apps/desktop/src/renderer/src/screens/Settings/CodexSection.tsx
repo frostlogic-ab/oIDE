@@ -205,7 +205,7 @@ export function CodexSection({ settings }: { settings: Settings }) {
         <li>One Codex sign-in: Codex keeps it in its own folder, and oIDE never reads it. Max running applies to it on its own.</li>
         <li>They always work in a worktree. In Auto and Bypass Codex changes files without asking oIDE first, so every change is reviewed before it is merged.</li>
         <li>They ask before commands, file changes and MCP tools through oIDE&apos;s usual permission prompts, and your permission rules apply to them.</li>
-        <li>Codex agents cannot review other agents&apos; work yet; Claude Code reviews their work.</li>
+        <li>A Codex reviewer (Settings › Agents › Reviewer) runs in Codex&apos;s read-only sandbox, with its apps, plugins, hooks, web search and your own Codex MCP servers switched off; oIDE declines its file changes and every command Codex does not know to be read-only.</li>
         <li>Focus presets, routed subagents, your custom models and Claude Code accounts are Claude Code features.</li>
       </ul>
     </>

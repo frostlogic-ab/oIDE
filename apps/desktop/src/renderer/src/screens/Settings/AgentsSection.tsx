@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { AGENT_PROVIDER_LABELS, AGENT_START_LIMITS, type AgentProvider, type ReviewerCli, type Settings } from '@oide/protocol';
-import { Button, Toggle, cn } from '@oide/ui';
+import { AGENT_PROVIDER_LABELS, AGENT_START_LIMITS, reviewerOrder, type AgentProvider, type ReviewerCli, type Settings } from '@oide/protocol';
+import { Button, IconButton, Toggle, cn } from '@oide/ui';
 import { useAgy } from '../../stores/agy';
 import { useCodex } from '../../stores/codex';
 import { useCli } from '../../stores/cli';
@@ -72,15 +72,16 @@ function NumberSetting({
 }
 
 /**
- * Settings › Agents › Reviewer (cross-vendor review): the four choices with one line each. A CLI that is not found
+ * Settings › Agents › Reviewer (cross-vendor review): the five choices with one line each. A CLI that is not found
  * cannot be pinned (its option is disabled with the reason); `other` and `same` always work, falling back.
  */
-export function reviewerCliOptions(found: { claudeFound: boolean; agyFound: boolean }): Array<{ value: ReviewerCli; label: string; desc: string; disabled: boolean; why?: string }> {
+export function reviewerCliOptions(found: { claudeFound: boolean; agyFound: boolean; codexFound?: boolean }): Array<{ value: ReviewerCli; label: string; desc: string; disabled: boolean; why?: string }> {
   const missing = (name: string) => `${name} is not found on this computer. Install it, or set its path in Settings › ${name}.`;
+  const codexFound = found.codexFound ?? true;
   return [
-    { value: 'other', label: 'The other CLI', desc: 'Antigravity reviews Claude Code work, and Claude Code reviews Antigravity and Codex work: a second model with other blind spots.', disabled: false },
-    { value: 'same', label: 'The same CLI', desc: 'The CLI that did the work reviews it, in a new, independent session. Codex cannot review yet: Claude Code reviews Codex work.', disabled: false },
-    { value: 'claude', label: AGENT_PROVIDER_LABELS.claude, desc: 'Claude Code reviews all work, on your default Claude Code account for Antigravity work.', disabled: !found.claudeFound, ...(found.claudeFound ? {} : { why: missing(AGENT_PROVIDER_LABELS.claude) }) },
+    { value: 'other', label: 'Another CLI', desc: "The first CLI in the order below that is not the one that did the work, and is signed in and not out of quota: a second model with other blind spots.", disabled: false },
+    { value: 'same', label: 'The same CLI', desc: 'The CLI that did the work reviews it, in a new, independent session.', disabled: false },
+    { value: 'claude', label: AGENT_PROVIDER_LABELS.claude, desc: 'Claude Code reviews all work, on your default Claude Code account for Antigravity and Codex work.', disabled: !found.claudeFound, ...(found.claudeFound ? {} : { why: missing(AGENT_PROVIDER_LABELS.claude) }) },
     {
       value: 'antigravity',
       label: AGENT_PROVIDER_LABELS.antigravity,
@@ -88,7 +89,56 @@ export function reviewerCliOptions(found: { claudeFound: boolean; agyFound: bool
       disabled: !found.agyFound,
       ...(found.agyFound ? {} : { why: missing(AGENT_PROVIDER_LABELS.antigravity) }),
     },
+    {
+      value: 'codex',
+      label: AGENT_PROVIDER_LABELS.codex,
+      desc: 'Codex reviews all work, in its read-only sandbox, with oIDE declining every file change. It reviews in a throwaway worktree that is deleted afterwards.',
+      disabled: !codexFound,
+      ...(codexFound ? {} : { why: missing(AGENT_PROVIDER_LABELS.codex) }),
+    },
   ];
+}
+
+/** The preference order with `provider` moved one place up (`-1`) or down (`1`). */
+export function movedReviewerOrder(order: readonly AgentProvider[] | undefined, provider: AgentProvider, by: -1 | 1): AgentProvider[] {
+  const list = reviewerOrder(order);
+  const i = list.indexOf(provider);
+  const j = i + by;
+  if (i < 0 || j < 0 || j >= list.length) return list;
+  [list[i], list[j]] = [list[j]!, list[i]!];
+  return list;
+}
+
+/** Settings › Agents › Reviewer order: the order "Another CLI" tries the CLIs in (the builder's own is skipped). */
+function ReviewerOrderSetting({ settings, found }: { settings: Settings; found: Record<AgentProvider, boolean> }) {
+  const v = settings.agents.verification;
+  const order = reviewerOrder(v.reviewerOrder);
+  const off = v.reviewerCli !== 'other';
+  return (
+    <Row
+      title="Order to try"
+      desc="For Another CLI: oIDE skips the CLI that did the work and asks the first one here that is found, signed in and not out of quota. When none can, the CLI that did the work reviews it, and the verdict says why."
+    >
+      {({ titleId, descId }) => (
+        <ol className={cn('flex flex-col gap-1 m-0 p-0 list-none min-w-[220px]', off && 'opacity-60')} aria-labelledby={titleId} aria-describedby={descId}>
+          {order.map((p, i) => {
+            const name = AGENT_PROVIDER_LABELS[p];
+            return (
+              <li key={p} className="flex items-center gap-2 rounded-[6px] border border-line bg-card px-2 py-1">
+                <span className="text-[12px] text-ink-3 font-mono w-4 text-right">{i + 1}</span>
+                <span className="text-[13px] text-ink flex-1">
+                  {name}
+                  {!found[p] && <span className="text-ink-3"> (not found)</span>}
+                </span>
+                <IconButton icon="arrow-up" aria-label={`Move ${name} up`} title="Move up" disabled={i === 0} onClick={() => void savePatch({ agents: { verification: { reviewerOrder: movedReviewerOrder(order, p, -1) } } })} />
+                <IconButton icon="arrow-down" aria-label={`Move ${name} down`} title="Move down" disabled={i === order.length - 1} onClick={() => void savePatch({ agents: { verification: { reviewerOrder: movedReviewerOrder(order, p, 1) } } })} />
+              </li>
+            );
+          })}
+        </ol>
+      )}
+    </Row>
+  );
 }
 
 /**
@@ -159,12 +209,14 @@ export function AgentsSection({ settings }: { settings: Settings }) {
   const agyFound = useAgy((s) => Boolean(s.info?.found));
   const agyDetected = useAgy((s) => s.detected);
   const codexFound = useCodex((s) => Boolean(s.info?.found));
+  const codexDetected = useCodex((s) => s.detected);
   const claudeInfo = useCli((s) => s.info);
   const claudeDetected = useCli((s) => s.detected);
   // The gate runs in trusted projects only: with none open, the checks and reviewer switches apply nowhere yet.
   const noTrusted = useProjects((s) => s.loaded && !s.list.some((p) => p.trusted));
   const noProjects = useProjects((s) => s.loaded && s.list.length === 0);
-  const reviewerOptions = reviewerCliOptions({ claudeFound: !claudeDetected || Boolean(claudeInfo?.found), agyFound: !agyDetected || agyFound });
+  const found = { claude: !claudeDetected || Boolean(claudeInfo?.found), antigravity: !agyDetected || agyFound, codex: !codexDetected || codexFound };
+  const reviewerOptions = reviewerCliOptions({ claudeFound: found.claude, agyFound: found.antigravity, codexFound: found.codex });
   const providers: Array<{ value: AgentProvider; label: string }> = [
     { value: 'claude', label: AGENT_PROVIDER_LABELS.claude },
     { value: 'antigravity', label: agyFound ? AGENT_PROVIDER_LABELS.antigravity : `${AGENT_PROVIDER_LABELS.antigravity} (not found)` },
@@ -327,7 +379,7 @@ export function AgentsSection({ settings }: { settings: Settings }) {
       </Row>
       <Row
         title="Reviewer"
-        desc="Which agent CLI gives the independent review (Review › Request a review, and the reviewer above). When the chosen CLI is not found, signed out or out of quota, the CLI that did the work reviews it, and the verdict says why."
+        desc="Which agent CLI gives the independent review (Review › Request a review, and the reviewer above). When the chosen CLI is not found, signed out or out of quota, the CLI that did the work reviews it, and the verdict says why. A reviewer reads your code with that CLI's vendor."
       >
         {({ titleId, descId }) => (
           <fieldset className="flex flex-col gap-2 m-0 p-0 border-0" aria-labelledby={titleId} aria-describedby={descId}>
@@ -354,6 +406,7 @@ export function AgentsSection({ settings }: { settings: Settings }) {
           </fieldset>
         )}
       </Row>
+      <ReviewerOrderSetting settings={settings} found={found} />
       <Row title="Send back at most" desc="How many times in a row oIDE sends failures back to the agent. Then the work is handed to you.">
         {({ titleId, descId }) => (
           <span className="flex items-center gap-2">
@@ -382,7 +435,7 @@ export function AgentsSection({ settings }: { settings: Settings }) {
       </Rd>
       <NumberSetting
         title="Hold starts at plan usage"
-        desc="No Autopilot start while your Claude Code plan's tightest window is at or above this. Antigravity reports no plan usage; Codex's usage is shown in Settings › Codex but not checked here yet."
+        desc="No Autopilot or scheduled start while the plan's tightest usage window is at or above this: your Claude Code plan, or Codex's when agents start on Codex. Antigravity reports no plan usage, so only the other limits apply to it."
         value={Math.round((a.autopilot?.usageCeiling ?? 0.8) * 100)}
         min={10}
         max={100}

@@ -75,12 +75,12 @@ At most one start per evaluation, only when every line holds; otherwise each boa
 | --- | --- | --- |
 | Pause | `paused` | the status bar's Pause (global, local state) |
 | Back pressure | `review_wip` | fewer than `agents.autopilot.reviewWip` (5) Autopilot agents wait for the person: ready for review and not Verified (and not in the gate), gate failed or needs a person, has a question, needs permission, or an error (as "Needs you" counts it, so a broken setup cannot use up the queue) (`waitsForPerson`) |
-| Signed in | `signed_out` | the Claude Code account is not known to be signed out (an agent on it hit an auth error); opening its sign-in terminal clears that (`AccountsService.signInStarted`) |
+| Signed in | `signed_out` | the Claude Code account is not known to be signed out (an agent on it hit an auth error); opening its sign-in terminal clears that (`AccountsService.signInStarted`). Codex: not known to be signed out (`codex login status`, or an agent's auth error) |
 | Trust | `untrusted` | the board's project is open and trusted |
 | Something to start | `nothing_eligible` | an eligible card |
 | Daily cap | `daily_cap` | fewer than `agents.autopilot.startsPerDay` (20) starts from this board today (local day) |
 | Rate limit | `rate_limited` | no `rateLimitedUntil` ahead for the account, nor less than 2 minutes after it (`AUTOPILOT_RATE_LIMIT_MARGIN_MS`), and no agent on it `rate-limited` |
-| Usage ceiling | `usage_ceiling` | the account's `tightestWindow` below `agents.autopilot.usageCeiling` (0.8); Antigravity has no windows |
+| Usage ceiling | `usage_ceiling` | the account's `tightestWindow` below `agents.autopilot.usageCeiling` (0.8); Codex: the highest percent used of the usage windows it reported that have not reset (`codexUtilization`); Antigravity has no windows, so only the other lines apply |
 | Slot | `no_slot` | `supervisor.runningCount(account) < maxRunning`, no agent queued on the account, and one start per account per minute (`AUTOPILOT_PACE_MS`) |
 
 The account is the one Spawn would preselect (Claude Code: `spawnDefaultAccount`; Antigravity: its one

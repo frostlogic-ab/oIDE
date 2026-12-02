@@ -265,6 +265,7 @@ export const TELEMETRY_SETTING_KEYS = [
   'agents.autopilot.startsPerDay',
   'agents.autopilot.reviewWip',
   'agents.verification.reviewerCli',
+  'agents.verification.reviewerOrder',
   'agents.verification.rerunFailedChecks',
   'agents.landing.openPr',
   'agents.landing.autoMerge',
@@ -940,8 +941,10 @@ export const TELEMETRY_EVENTS = {
       criteria: CountBucket,
       /** Criteria the reviewer found unmet (0 without a verdict). */
       unmet: CountBucket,
-      /** The reviewer ran on the builder's own CLI (`same`) or on the other vendor's (`cross`). */
+      /** The reviewer ran on the builder's own CLI (`same`) or on another vendor's (`cross`). */
       reviewer: z.enum(['same', 'cross']),
+      /** The CLI the reviewer ran on (unset when it could not be chosen). */
+      provider: AgentProvider.optional(),
       /** Settings asked for another CLI than the one that reviewed (it was not found, signed out or out of quota). */
       fallback: z.boolean(),
       /** Screenshots of the running app the reviewer was shown (ADR 0041; never an image, caption or URL). */

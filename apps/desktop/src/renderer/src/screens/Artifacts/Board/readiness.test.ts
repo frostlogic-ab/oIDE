@@ -154,8 +154,14 @@ describe('reviewingCli', () => {
   it('mirrors the Reviewer setting', () => {
     expect(reviewingCli('other', 'claude')).toBe('antigravity');
     expect(reviewingCli('other', 'codex')).toBe('claude');
-    expect(reviewingCli('same', 'codex')).toBe('claude');
+    expect(reviewingCli('same', 'codex')).toBe('codex');
     expect(reviewingCli('same', 'antigravity')).toBe('antigravity');
     expect(reviewingCli('claude', 'antigravity')).toBe('claude');
+    expect(reviewingCli('codex', 'claude')).toBe('codex');
+  });
+
+  it('follows the preference order for Another CLI, skipping the builder', () => {
+    expect(reviewingCli('other', 'claude', ['codex', 'claude', 'antigravity'])).toBe('codex');
+    expect(reviewingCli('other', 'codex', ['codex', 'antigravity'])).toBe('antigravity');
   });
 });
