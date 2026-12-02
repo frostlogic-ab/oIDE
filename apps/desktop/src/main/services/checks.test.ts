@@ -43,7 +43,9 @@ interface Setup {
   settings: Settings;
 }
 
-function setup(opts: { trusted?: boolean; checks?: Array<Partial<ProjectCheck> & { id: string; command: string }>; runCommand?: RunCommand; maxConcurrent?: number; agents?: number } = {}): Setup & { agentsList: AgentSummary[] } {
+function setup(
+  opts: { trusted?: boolean; checks?: Array<Partial<ProjectCheck> & { id: string; command: string }>; runCommand?: RunCommand; maxConcurrent?: number; agents?: number; extra?: Partial<ChecksServiceOptions> } = {},
+): Setup & { agentsList: AgentSummary[] } {
   const projectPath = temp();
   const userData = temp();
   if (opts.checks) writeChecks(projectPath, opts.checks);
@@ -88,6 +90,7 @@ function setup(opts: { trusted?: boolean; checks?: Array<Partial<ProjectCheck> &
     fingerprint: async (cwd) => `fp:${existsSync(join(cwd, 'changed.txt')) ? 'changed' : 'clean'}`,
     ...(opts.runCommand ? { runCommand: opts.runCommand } : {}),
     ...(opts.maxConcurrent ? { maxConcurrent: opts.maxConcurrent } : {}),
+    ...opts.extra,
   };
   // The fake supervisor above publishes to `svc` like AgentsService.onSummary does.
   const svc: ChecksService = new ChecksService(o);
@@ -284,7 +287,7 @@ describe('ChecksService: real commands', () => {
     expect(out.text).not.toContain('\x1b');
     expect(out.truncated).toBe(false);
     expect((await s.svc.output('a1', 'pass')).text).toContain('fine');
-    expect(s.track).toHaveBeenCalledWith({ trigger: 'manual', outcome: 'failed', checks: '2-5', flaky: '0', file_reruns: '0' });
+    expect(s.track).toHaveBeenCalledWith({ trigger: 'manual', outcome: 'failed', checks: '2-5', flaky: '0', file_reruns: '0', waited_ms: expect.any(Number) });
     // The run went queued → running → done, publishing each check as it went.
     expect(s.runs.map((r) => r.state)).toContain('running');
   });
@@ -312,7 +315,7 @@ describe('ChecksService: real commands', () => {
     expect((await s.svc.output('a1', 'slow')).text).toContain('timeout');
     await new Promise((r) => setTimeout(r, 4500));
     expect(existsSync(join(s.worktree, marker))).toBe(false);
-    expect(s.track).toHaveBeenCalledWith(expect.objectContaining({ outcome: 'timed_out' }));
+    expect(s.track).toHaveBeenCalledWith(expect.objectContaining({ outcome: 'environment' }));
   }, 20_000);
 
   it('says "changed" after an edit in the worktree since the run', async () => {
@@ -448,7 +451,7 @@ describe('ChecksService: run on submit', () => {
     f.release('A');
     await s.svc.idle('a1');
     expect(s.agent.checksRun?.state).toBe('done');
-    expect(s.track).toHaveBeenCalledWith({ trigger: 'submit', outcome: 'passed', checks: '1', flaky: '0', file_reruns: '0' });
+    expect(s.track).toHaveBeenCalledWith({ trigger: 'submit', outcome: 'passed', checks: '1', flaky: '0', file_reruns: '0', waited_ms: expect.any(Number) });
   });
 
   it('drops the run on submit when the agent stops before its turn ends', async () => {
@@ -498,7 +501,7 @@ describe('ChecksService: flaky checks (a gate run runs a failed check once more)
     expect(out.text).toContain('second try ok');
     expect(out.first?.text).toContain('first try boom');
     expect((await s.svc.output('a1', 'ok')).first).toBeUndefined();
-    expect(s.track).toHaveBeenCalledWith({ trigger: 'submit', outcome: 'passed', checks: '2-5', flaky: '1', file_reruns: '0' });
+    expect(s.track).toHaveBeenCalledWith({ trigger: 'submit', outcome: 'passed', checks: '2-5', flaky: '1', file_reruns: '0', waited_ms: expect.any(Number) });
     expect(s.onFlaky).toHaveBeenCalledWith('a1', 1);
   });
 
@@ -509,7 +512,7 @@ describe('ChecksService: flaky checks (a gate run runs a failed check once more)
     await s.svc.idle('a1');
     expect(s.agent.checksRun!.checks[0]).toMatchObject({ status: 'failed', exitCode: 2, firstTry: { status: 'failed', exitCode: 2 } });
     expect((await s.svc.output('a1', 'bad')).first?.text).toContain('boom');
-    expect(s.track).toHaveBeenCalledWith({ trigger: 'submit', outcome: 'failed', checks: '1', flaky: '0', file_reruns: '0' });
+    expect(s.track).toHaveBeenCalledWith({ trigger: 'submit', outcome: 'failed', checks: '1', flaky: '0', file_reruns: '0', waited_ms: expect.any(Number) });
     expect(s.onFlaky).not.toHaveBeenCalled();
   });
 
@@ -638,7 +641,7 @@ describe('ChecksService: rerunning only the failing test files (rerunFiles)', ()
     const out = await s.svc.output('a1', 'test');
     for (const [n, f] of FAILED.entries()) expect(out.text).toContain(`[oIDE] Running failing file ${n + 1} of 3 again on its own: ${f}`);
     expect(out.first).toBeDefined();
-    expect(s.track).toHaveBeenCalledWith({ trigger: 'submit', outcome: 'passed', checks: '2-5', flaky: '1', file_reruns: '1' });
+    expect(s.track).toHaveBeenCalledWith({ trigger: 'submit', outcome: 'passed', checks: '2-5', flaky: '1', file_reruns: '1', waited_ms: expect.any(Number) });
     expect(s.onFlaky).toHaveBeenCalledWith('a1', 1);
   });
 
@@ -676,7 +679,7 @@ describe('ChecksService: rerunning only the failing test files (rerunFiles)', ()
     await s.svc.idle('a1');
     expect(s.agent.checksRun!.checks[0]).toMatchObject({ status: 'flaky', firstTry: { status: 'failed' } });
     expect(s.agent.checksRun!.checks[0]!.rerunFiles).toBeUndefined();
-    expect(s.track).toHaveBeenCalledWith({ trigger: 'submit', outcome: 'passed', checks: '1', flaky: '1', file_reruns: '0' });
+    expect(s.track).toHaveBeenCalledWith({ trigger: 'submit', outcome: 'passed', checks: '1', flaky: '1', file_reruns: '0', waited_ms: expect.any(Number) });
     return s;
   }
 
@@ -729,5 +732,141 @@ describe('ChecksService: rerunning only the failing test files (rerunFiles)', ()
     await s.svc.idle('a1');
     expect(r.started).toEqual(['test']);
     expect(existsSync(join(s.worktree, REPORT))).toBe(true);
+  });
+});
+
+describe('ChecksService: overloaded machine (capacity before a run)', () => {
+  function machine(cpu: number, working = 0) {
+    const m = { cpu, working, cpuLoad: () => m.cpu, workingAgents: () => m.working };
+    return m;
+  }
+
+  it('a gate run waits while the CPU is busy ("waiting for the machine"); a manual run still starts; the gate run starts once the CPU drops', async () => {
+    const f = fakeRunner();
+    const m = machine(0.95);
+    const s = setup({ checks: [{ id: 'a', command: 'A' }], runCommand: f.run, agents: 2, extra: { machine: m, machinePollMs: 10 } });
+    await s.accept();
+    await s.svc.run('a1', 'submit');
+    await new Promise((r) => setTimeout(r, 40));
+    expect(f.started).toEqual([]);
+    expect(s.agent.checksRun).toMatchObject({ state: 'queued', waiting: 'machine' });
+    // A person's click is not held by the CPU, only by the slots.
+    await s.svc.run('a2', 'manual');
+    await f.until(1);
+    expect(s.agentsList[1]!.checksRun?.state).toBe('running');
+    m.cpu = 0.2;
+    await f.until(2);
+    expect(s.agent.checksRun?.state).toBe('running');
+    expect(s.agent.checksRun?.waiting).toBeUndefined();
+    expect(s.agent.checksRun?.waitedMs).toBeGreaterThanOrEqual(30);
+    f.releaseAll();
+    await s.svc.idle();
+    expect(s.track).toHaveBeenCalledWith(expect.objectContaining({ trigger: 'submit', outcome: 'passed', waited_ms: expect.any(Number) }));
+    const call = s.track.mock.calls.find((c) => (c[0] as { trigger: string }).trigger === 'submit')![0] as { waited_ms: number };
+    expect(call.waited_ms).toBeGreaterThanOrEqual(30);
+  });
+
+  it('while agents are busy only one run goes at a time; the second waits for the machine', async () => {
+    const f = fakeRunner();
+    const m = machine(0.1, 2);
+    const s = setup({ checks: [{ id: 'a', command: 'A' }], runCommand: f.run, agents: 2, extra: { machine: m, machinePollMs: 10 } });
+    await s.accept();
+    await s.svc.run('a1', 'submit');
+    await s.svc.run('a2', 'manual');
+    await f.until(1);
+    await new Promise((r) => setTimeout(r, 40));
+    expect(f.started).toHaveLength(1);
+    expect(s.agentsList[1]!.checksRun).toMatchObject({ state: 'queued', waiting: 'machine' });
+    // The agents went quiet: the usual limit of two holds again.
+    m.working = 0;
+    await f.until(2);
+    f.releaseAll();
+    await vi.waitFor(() => expect(s.agentsList.map((a) => a.checksRun?.state)).toEqual(['done', 'done']));
+  });
+
+  it('starts two gate runs at least one look apart, so the second sees the load the first added', async () => {
+    const f = fakeRunner();
+    const s = setup({ checks: [{ id: 'a', command: 'A' }], runCommand: f.run, agents: 2, extra: { machine: machine(0.1), machinePollMs: 400 } });
+    await s.accept();
+    await s.svc.run('a1', 'submit');
+    await s.svc.run('a2', 'submit');
+    await f.until(1);
+    expect(f.started).toHaveLength(1);
+    expect(s.agentsList[1]!.checksRun).toMatchObject({ state: 'queued', waiting: 'machine' });
+    await f.until(2);
+    f.releaseAll();
+    await s.svc.idle();
+  });
+
+  it('a gate run waits for the CPU at most maxMachineWaitMs, then only the slot limit holds it', async () => {
+    const f = fakeRunner();
+    const s = setup({ checks: [{ id: 'a', command: 'A' }], runCommand: f.run, extra: { machine: machine(0.99), machinePollMs: 10, maxMachineWaitMs: 50 } });
+    await s.accept();
+    await s.svc.run('a1', 'submit');
+    await f.until(1);
+    f.releaseAll();
+    await s.svc.idle();
+    expect(s.agent.checksRun?.state).toBe('done');
+  });
+
+  it('cancelling a run that waits for the machine finishes it without running anything', async () => {
+    const f = fakeRunner();
+    const s = setup({ checks: [{ id: 'a', command: 'A' }], runCommand: f.run, extra: { machine: machine(0.99), machinePollMs: 10 } });
+    await s.accept();
+    await s.svc.run('a1', 'submit');
+    await new Promise((r) => setTimeout(r, 20));
+    expect(s.svc.cancel('a1')).toBe(true);
+    await s.svc.idle();
+    expect(f.started).toEqual([]);
+    expect(s.agent.checksRun?.state).toBe('cancelled');
+    expect(s.agent.checksRun?.waiting).toBeUndefined();
+  });
+});
+
+describe('ChecksService: overloaded machine (classifying a failure)', () => {
+  const printAndFail = (text: string, sleepMs = 0) => node(`setTimeout(()=>{console.log(${JSON.stringify(text).replace(/"/g, "'")}); process.exit(1)}, ${sleepMs})`);
+
+  it('a run where only timeouts and EPERM failed, taking 3× the usual time, is environment', async () => {
+    const s = setup({ checks: [{ id: 'test', command: printAndFail('FAIL src/a.test.ts > logs in: Error: Test timed out in 5000ms. Error: EPERM, operation not permitted', 600) }] });
+    await s.accept();
+    s.kv.set('checks:typical:p1', { test: [200, 200, 200] });
+    await s.svc.run('a1', 'submit');
+    await s.svc.idle();
+    expect(s.agent.checksRun).toMatchObject({ state: 'done', environment: expect.stringMatching(/^(slow|load-errors)$/) });
+    expect(s.agent.checksRun?.checks[0]!.durationMs).toBeGreaterThan(2 * 200);
+    expect(s.track).toHaveBeenCalledWith(expect.objectContaining({ outcome: 'environment' }));
+    expect(s.svc.failingFiles('a1')).toEqual(['src/a.test.ts']);
+  });
+
+  it('a real assertion failure is not environment, even when the run is slow and shows load errors', async () => {
+    const s = setup({ checks: [{ id: 'test', command: printAndFail('FAIL src/a.test.ts > adds: AssertionError: expected 2 to be 3. Error: EPERM', 600) }] });
+    await s.accept();
+    s.kv.set('checks:typical:p1', { test: [100, 100, 100] });
+    await s.svc.run('a1', 'submit');
+    await s.svc.idle();
+    expect(s.agent.checksRun?.state).toBe('done');
+    expect(s.agent.checksRun?.environment).toBeUndefined();
+    expect(s.track).toHaveBeenCalledWith(expect.objectContaining({ outcome: 'failed' }));
+  });
+
+  it('a plain failure without load symptoms on a check of usual speed is the code', async () => {
+    const s = setup({ checks: [{ id: 'lint', command: printAndFail('src/a.ts  1:1  no-unused-vars') }] });
+    await s.accept();
+    await s.svc.run('a1', 'manual');
+    await s.svc.idle();
+    expect(s.agent.checksRun?.environment).toBeUndefined();
+    expect(s.svc.failingFiles('a1')).toEqual([]);
+  });
+
+  it('keeps the typical duration of each check per project from its passes (the last 5)', async () => {
+    const s = setup({ checks: [{ id: 'ok', command: node('process.exit(0)') }, { id: 'bad', command: node('process.exit(1)') }] });
+    await s.accept();
+    for (let i = 0; i < 6; i++) {
+      await s.svc.run('a1', 'manual');
+      await s.svc.idle();
+    }
+    const typical = s.kv.get('checks:typical:p1') as Record<string, number[]>;
+    expect(Object.keys(typical)).toEqual(['ok']);
+    expect(typical.ok).toHaveLength(5);
   });
 });

@@ -192,6 +192,11 @@ describe('telemetry helpers', () => {
     expect(validateTelemetryEvent('checks_run', { ...ok, flaky: 1 })).toBeNull();
     expect(validateTelemetryEvent('checks_run', { ...ok, file_reruns: 1 })).toBeNull();
     expect(validateTelemetryEvent('checks_run', ok, 'renderer')).toBeNull();
+    // Overloaded machine: a failure that looks like the machine, and how long the run waited for room.
+    const env = { ...ok, outcome: 'environment', waited_ms: 42_000 };
+    expect(validateTelemetryEvent('checks_run', env)).toEqual({ name: 'checks_run', props: env });
+    expect(validateTelemetryEvent('checks_run', { ...ok, waited_ms: -1 })).toBeNull();
+    expect(validateTelemetryEvent('checks_run', { ...ok, waited_ms: 1.5 })).toBeNull();
   });
 
   it('builds synthetic screen paths only', () => {

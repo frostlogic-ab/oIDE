@@ -225,11 +225,57 @@ export function isReview(a: AgentSummary): boolean {
   return a.status === 'ready-for-review' && !isVerifying(a) && !isGateFailed(a) && !needsAPerson(a);
 }
 
+/** The line alarm a failed gate holds this agent for, if any (its agents count once under Needs you). */
+export function lineOf(a: Pick<AgentSummary, 'status' | 'verification'>): string | undefined {
+  return isGateFailed(a) ? a.verification?.line?.id : undefined;
+}
+
+/**
+ * Counts each line alarm once: true for an agent that is not held for one, and for the first agent of
+ * each alarm `seen` has not met yet.
+ */
+export function firstOfLine(a: Pick<AgentSummary, 'status' | 'verification'>, seen: Set<string>): boolean {
+  const id = lineOf(a);
+  if (!id) return true;
+  if (seen.has(id)) return false;
+  seen.add(id);
+  return true;
+}
+
+/**
+ * Line alarms (wiki verification.md › Overloaded machine): agents the gate held because two or more of
+ * them failed in the same test files within an hour. One entry per alarm, its agents in `agents` order.
+ */
+export interface LineAlarmView {
+  id: string;
+  agents: AgentSummary[];
+  /** The count main gave (agents that failed in these files, some maybe already sent back). */
+  count: number;
+  files: string[];
+}
+
+export function lineAlarms(agents: readonly AgentSummary[]): LineAlarmView[] {
+  const byId = new Map<string, LineAlarmView>();
+  for (const a of agents) {
+    if (!isGateFailed(a)) continue;
+    const line = a.verification?.line;
+    if (!line) continue;
+    const cur = byId.get(line.id);
+    if (cur) {
+      cur.agents.push(a);
+      cur.count = Math.max(cur.count, line.agents);
+      for (const f of line.files) if (!cur.files.includes(f)) cur.files.push(f);
+    } else byId.set(line.id, { id: line.id, agents: [a], count: line.agents, files: [...line.files] });
+  }
+  return [...byId.values()];
+}
+
 export function countAgents(agents: AgentSummary[]): AgentCounts {
   const c: AgentCounts = { total: agents.length, running: 0, needsYou: 0, review: 0, subagentsActive: 0 };
+  const lines = new Set<string>();
   for (const a of agents) {
     if (isRunning(a)) c.running++;
-    if (isNeedsYou(a)) c.needsYou++;
+    if (isNeedsYou(a) && firstOfLine(a, lines)) c.needsYou++;
     if (isReview(a)) c.review++;
     c.subagentsActive += a.subagents.filter((s) => s.status === 'running' || s.status === 'needs-permission').length;
   }

@@ -6,6 +6,7 @@ import { runShellCommand, samePath, worktreeFingerprint } from '@oide/git';
 import { countBucket, type AgentStatus, type AgentSummary, type ChecksRun, type ChecksRunCheck, type Project, type ProjectCheck, type Settings } from '@oide/protocol';
 import { oideFilePath, writeOideFile } from '@oide/store';
 import { IpcError } from '../ipc/router.js';
+import { addSample, classifyFailure, failingTestFiles, typicalMs, type FailedCheck } from './check-failures.js';
 import { filesToRerun, rerunCommand } from './check-report.js';
 
 /**
@@ -23,6 +24,12 @@ import { filesToRerun, rerunCommand } from './check-report.js';
  *   run. One that passes then ends `flaky` (counts as passed); both outputs are kept. Manual runs never rerun.
  *   A check with `rerunFiles` whose first try wrote a usable report reruns only its failing test files,
  *   one at a time (`check-report.ts`); without one, the whole check runs again.
+ * - Overloaded machine: a run on submit (the gate's) starts only while the machine has room: the CPU
+ *   under `cpuThreshold`, and one run at a time (not `maxConcurrent`) while `busyAgents` or more agents
+ *   work on a turn. Otherwise it waits (`waiting: 'machine'`), looked at again every few seconds, at most
+ *   `maxMachineWaitMs` for the CPU (then only the slot limit holds it). A failed run that looks like the
+ *   machine, not the code (`check-failures.ts`), is marked `environment`; the gate retries it later.
+ * - A check's typical duration (the median of its last passing runs) is kept per project in local state.
  * - A run is cancelled when the agent starts working again, is stopped, archived or removed, and on
  *   quit. Output (the last 64 KB, ANSI codes stripped) is kept in files, read on demand; it is
  *   untrusted text and never goes to telemetry or logs.
@@ -34,6 +41,16 @@ const WORKING: ReadonlySet<AgentStatus> = new Set(['starting', 'running', 'needs
 const NOT_AFTER: ReadonlySet<AgentStatus> = new Set(['stopped', 'error']);
 export const CHECK_OUTPUT_MAX_BYTES = 64 * 1024;
 const ACCEPTED_KEY = (projectId: string) => `checks:accepted:${projectId}`;
+/** Per project: the last passing durations of each check (`check-failures.ts` › typicalMs). */
+const TYPICAL_KEY = (projectId: string) => `checks:typical:${projectId}`;
+/** A gate run waits while the CPU is busier than this (0..1, all cores). */
+export const CPU_THRESHOLD = 0.85;
+/** This many agents working on a turn make the machine busy: one run at a time. */
+export const BUSY_AGENTS = 2;
+/** How often a run waiting for the machine looks again. */
+export const MACHINE_POLL_MS = 5_000;
+/** A gate run waits for the CPU at most this long; then only the slot limit holds it. */
+export const MAX_MACHINE_WAIT_MS = 15 * 60_000;
 /**
  * Set on every check command, so a project's test runner can tell it runs beside working agents (and
  * maybe a second run): oIDE's own vitest.config.ts uses fewer workers then (wiki testing.md).
@@ -62,7 +79,8 @@ export interface ChecksServiceOptions {
   };
   track?: (props: {
     trigger: ChecksRun['trigger'];
-    outcome: 'passed' | 'failed' | 'timed_out' | 'cancelled';
+    outcome: 'passed' | 'failed' | 'timed_out' | 'cancelled' | 'environment';
+    waited_ms?: number;
     checks: ReturnType<typeof countBucket>;
     flaky: ReturnType<typeof countBucket>;
     file_reruns: ReturnType<typeof countBucket>;
@@ -75,6 +93,16 @@ export interface ChecksServiceOptions {
   fingerprint?: (cwd: string) => Promise<string>;
   /** Runs at once in the app (default 2). */
   maxConcurrent?: number;
+  /**
+   * The machine's load, for the capacity check: CPU use (0..1) and the agents working on a turn now.
+   * Unset (tests): the machine always has room.
+   */
+  machine?: { cpuLoad(): number; workingAgents(): number };
+  cpuThreshold?: number;
+  busyAgents?: number;
+  machinePollMs?: number;
+  maxMachineWaitMs?: number;
+  now?: () => number;
 }
 
 export interface ProjectChecksInfo {
@@ -86,7 +114,10 @@ export interface ProjectChecksInfo {
   errors: string[];
 }
 
-type RunResult = { status: ChecksRunCheck['status']; exitCode?: number; durationMs: number; output: string; truncated: boolean };
+/** What a run runs: the worktree, the project's checks, and the project (typical durations). */
+type Plan = { cwd: string; checks: ProjectCheck[]; projectId: string };
+
+type RunResult ={ status: ChecksRunCheck['status']; exitCode?: number; durationMs: number; output: string; truncated: boolean };
 
 interface Entry {
   agentId: string;
@@ -94,6 +125,9 @@ interface Entry {
   run: ChecksRun;
   /** Run the failed and timed-out checks once more before the run ends (gate runs only). */
   rerunFailed: boolean;
+  /** When it joined the queue (`waited_ms`, and the longest wait for the CPU). */
+  queuedAt: number;
+  waitedMs?: number;
   done: Promise<void>;
   resolveDone: () => void;
 }
@@ -165,6 +199,11 @@ export class ChecksService {
   private readonly preparing = new Set<string>();
   private readonly lastStatus = new Map<string, AgentStatus>();
   private disposed = false;
+  /** Per agent: the failing test files of its last finished run (the gate's line alarm). */
+  private readonly lastFailingFiles = new Map<string, string[]>();
+  private machineTimer: ReturnType<typeof setTimeout> | undefined;
+  /** When the last run held by the CPU check started: the next one waits a look, to see the load it added. */
+  private lastGatedStart = -Infinity;
   private readonly maxConcurrent: number;
   private readonly runCommand: typeof runShellCommand;
   private readonly fingerprintOf: (cwd: string) => Promise<string>;
@@ -230,7 +269,7 @@ export class ChecksService {
    * Why `agentId` cannot run checks now (throws an IpcError), or the worktree and the checks to run.
    * Same idea as GitService.refuseWhileWorking: never while the agent works on a turn.
    */
-  private async prepare(agentId: string): Promise<{ cwd: string; checks: ProjectCheck[] }> {
+  private async prepare(agentId: string): Promise<Plan> {
     const a = this.o.agents.get(agentId);
     if (!a) throw new IpcError('Unknown agent', 'not_found');
     if (a.workIn === 'artifact-folder' || a.workIn === 'project-folder' || !a.worktreePath) {
@@ -244,7 +283,7 @@ export class ChecksService {
     const list = await this.forProject(p.id);
     if (!list.checks.length) throw new IpcError('This project declares no checks (.oide/checks.json).', 'conflict');
     if (!list.accepted) throw new IpcError("This project's checks changed. Accept them before they run.", 'forbidden');
-    return { cwd: a.worktreePath, checks: list.checks };
+    return { cwd: a.worktreePath, checks: list.checks, projectId: p.id };
   }
 
   /**
@@ -267,8 +306,9 @@ export class ChecksService {
     const entry: Entry = {
       agentId,
       ctrl: new AbortController(),
-      run: { state: 'queued', trigger, startedAt: Date.now(), checks: checks.map((c) => ({ id: c.id, name: c.name, status: 'pending' })) },
+      run: { state: 'queued', trigger, startedAt: this.now(), checks: checks.map((c) => ({ id: c.id, name: c.name, status: 'pending' })) },
       rerunFailed: opts.rerunFailed === true,
+      queuedAt: this.now(),
       done,
       resolveDone,
     };
@@ -311,24 +351,106 @@ export class ChecksService {
     await Promise.all(list.map((e) => e.done));
   }
 
+  private now(): number {
+    return (this.o.now ?? Date.now)();
+  }
+
+  /** Runs that may go at once now: one while agents are busy, else `maxConcurrent`. */
+  private limit(): number {
+    const m = this.o.machine;
+    if (!m) return this.maxConcurrent;
+    let working = 0;
+    try {
+      working = m.workingAgents();
+    } catch {}
+    return working >= (this.o.busyAgents ?? BUSY_AGENTS) ? 1 : this.maxConcurrent;
+  }
+
+  /**
+   * Start what the machine has room for, in queue order. Every run needs a free slot; a run on submit
+   * (the gate's) also needs the CPU under the threshold, and two of those start at least one look
+   * (`machinePollMs`) apart, so the second sees the load the first added. Runs held by the machine say
+   * so and are looked at again soon.
+   */
   private pump(): void {
-    while (!this.disposed && this.running < this.maxConcurrent && this.queue.length) {
-      const id = this.queue.shift()!;
+    if (this.disposed) return;
+    const limit = this.limit();
+    let cpu: number | undefined;
+    let machineWait = false;
+    const poll = this.o.machinePollMs ?? MACHINE_POLL_MS;
+    for (let qi = 0; qi < this.queue.length; ) {
+      const id = this.queue[qi]!;
       const e = this.entries.get(id);
-      if (!e) continue;
-      this.running++;
-      void this.execute(e)
-        .catch((err) => this.o.log?.warn('checks run failed', err instanceof Error ? err.name : 'error'))
-        .finally(() => {
-          this.running--;
-          this.pump();
-        });
+      if (!e) {
+        this.queue.splice(qi, 1);
+        continue;
+      }
+      if (this.running >= limit) {
+        // Held by the busy limit (the usual one would let it go): it waits for the machine.
+        const machine = this.running < this.maxConcurrent;
+        machineWait ||= machine;
+        this.markWaiting(e, machine);
+        qi++;
+        continue;
+      }
+      if (e.run.trigger === 'submit' && this.o.machine && this.now() - e.queuedAt < (this.o.maxMachineWaitMs ?? MAX_MACHINE_WAIT_MS)) {
+        if (cpu === undefined) {
+          try {
+            cpu = this.o.machine.cpuLoad();
+          } catch {
+            cpu = 0;
+          }
+        }
+        if (this.now() - this.lastGatedStart < poll || cpu >= (this.o.cpuThreshold ?? CPU_THRESHOLD)) {
+          machineWait = true;
+          this.markWaiting(e, true);
+          qi++;
+          continue;
+        }
+        this.lastGatedStart = this.now();
+      }
+      this.queue.splice(qi, 1);
+      this.start(e);
     }
+    if (machineWait) this.lookAgainSoon();
+  }
+
+  private start(e: Entry): void {
+    this.running++;
+    e.waitedMs = Math.max(0, this.now() - e.queuedAt);
+    void this.execute(e)
+      .catch((err) => this.o.log?.warn('checks run failed', err instanceof Error ? err.name : 'error'))
+      .finally(() => {
+        this.running--;
+        this.pump();
+      });
+  }
+
+  /** A queued run waits for the machine (`waiting: 'machine'`) or just for a slot. Published on change. */
+  private markWaiting(e: Entry, machine: boolean): void {
+    if ((e.run.waiting === 'machine') === machine) return;
+    const { waiting: _waiting, ...rest } = e.run;
+    e.run = machine ? { ...rest, waiting: 'machine' } : rest;
+    this.publish(e);
+  }
+
+  private lookAgainSoon(): void {
+    if (this.machineTimer || this.disposed) return;
+    this.machineTimer = setTimeout(() => {
+      this.machineTimer = undefined;
+      this.pump();
+    }, this.o.machinePollMs ?? MACHINE_POLL_MS);
+    (this.machineTimer as { unref?: () => void }).unref?.();
+  }
+
+  /** The failing test files of the agent's last finished run (empty when it named none). */
+  failingFiles(agentId: string): string[] {
+    return this.lastFailingFiles.get(agentId) ?? [];
   }
 
   private async execute(e: Entry): Promise<void> {
     const { agentId, ctrl } = e;
-    let plan: { cwd: string; checks: ProjectCheck[] };
+    let plan: Plan;
     try {
       // Again at start: the list, trust or the agent may have changed while it waited its turn.
       plan = await this.prepare(agentId);
@@ -337,7 +459,9 @@ export class ChecksService {
       return this.finish(e, true);
     }
     if (ctrl.signal.aborted) return this.finish(e, true);
-    e.run = { ...e.run, state: 'running', startedAt: Date.now(), checks: plan.checks.map((c) => ({ id: c.id, name: c.name, status: 'pending' })) };
+    const { waiting: _waiting, ...queued } = e.run;
+    e.run = { ...queued, state: 'running', startedAt: this.now(), ...(e.waitedMs !== undefined ? { waitedMs: e.waitedMs } : {}), checks: plan.checks.map((c) => ({ id: c.id, name: c.name, status: 'pending' })) };
+    this.lastFailingFiles.delete(agentId);
     this.publish(e);
     const dir = this.outputDir(agentId);
     await rm(dir, { recursive: true, force: true }).catch(() => undefined);
@@ -375,7 +499,48 @@ export class ChecksService {
       else this.o.log?.debug('failed checks not run again: the worktree changed during the run', agentId);
     }
     if (fp !== undefined) e.run = { ...e.run, fingerprint: fp };
+    if (!ctrl.signal.aborted) await this.judge(e, plan, files);
     this.finish(e, ctrl.signal.aborted);
+  }
+
+  /**
+   * After a finished run: whether its failures look like the machine (`environment`), its failing test
+   * files (the gate's line alarm), and the typical durations of the checks that passed (local state).
+   */
+  private async judge(e: Entry, plan: Plan, reportFiles: ReadonlyMap<number, string[]>): Promise<void> {
+    const key = TYPICAL_KEY(plan.projectId);
+    let typical: Record<string, number[]> = {};
+    try {
+      const stored = this.o.kv.get<Record<string, number[]>>(key);
+      if (stored && typeof stored === 'object') typical = stored;
+    } catch {}
+    const samplesOf = (id: string) => (Array.isArray(typical[id]) ? typical[id] : undefined);
+    const failed: FailedCheck[] = [];
+    const files = new Set<string>();
+    for (const [i, c] of e.run.checks.entries()) {
+      if (c.status !== 'failed' && c.status !== 'timed-out') continue;
+      const output = (await this.readOutput(e.agentId, c.id))?.text ?? '';
+      const t = typicalMs(samplesOf(c.id));
+      failed.push({ check: c, output, ...(t !== undefined ? { typicalMs: t } : {}), ...(c.firstTry?.durationMs !== undefined ? { firstTryMs: c.firstTry.durationMs } : {}) });
+      for (const f of reportFiles.get(i) ?? []) files.add(f);
+      for (const f of failingTestFiles(output)) files.add(f);
+    }
+    const environment = classifyFailure(failed);
+    if (environment) e.run = { ...e.run, environment };
+    if (files.size) this.lastFailingFiles.set(e.agentId, [...files].sort().slice(0, 20));
+    // Whole-check passes only: a flaky pass or a rerun by files says nothing about the usual time.
+    const ids = new Set(plan.checks.map((c) => c.id));
+    let changed = false;
+    for (const c of e.run.checks) {
+      if (c.status !== 'passed' || c.durationMs === undefined || !ids.has(c.id)) continue;
+      typical = { ...typical, [c.id]: addSample(samplesOf(c.id), c.durationMs) };
+      changed = true;
+    }
+    if (!changed) return;
+    try {
+      // Checks no longer in the list are dropped.
+      this.o.kv.set(key, Object.fromEntries(Object.entries(typical).filter(([id]) => ids.has(id))));
+    } catch {}
   }
 
   /**
@@ -519,14 +684,32 @@ export class ChecksService {
 
   private finish(e: Entry, cancelled: boolean): void {
     const checks = e.run.checks.map((c) => (c.status === 'pending' || c.status === 'running' ? { ...c, status: 'cancelled' as const } : c));
-    e.run = { ...e.run, state: cancelled ? 'cancelled' : 'done', finishedAt: Date.now(), checks };
+    const { waiting: _waiting, ...rest } = e.run;
+    e.run = { ...rest, state: cancelled ? 'cancelled' : 'done', finishedAt: this.now(), checks };
     this.entries.delete(e.agentId);
     this.publish(e);
-    const outcome = cancelled ? 'cancelled' : checks.some((c) => c.status === 'failed') ? 'failed' : checks.some((c) => c.status === 'timed-out') ? 'timed_out' : checks.some((c) => c.status === 'cancelled') ? 'cancelled' : 'passed';
+    const outcome = cancelled
+      ? 'cancelled'
+      : e.run.environment
+        ? 'environment'
+        : checks.some((c) => c.status === 'failed')
+          ? 'failed'
+          : checks.some((c) => c.status === 'timed-out')
+            ? 'timed_out'
+            : checks.some((c) => c.status === 'cancelled')
+              ? 'cancelled'
+              : 'passed';
     const flaky = cancelled ? 0 : checks.filter((c) => c.status === 'flaky').length;
     const fileReruns = checks.filter((c) => c.rerunFiles).length;
     try {
-      this.o.track?.({ trigger: e.run.trigger, outcome, checks: countBucket(checks.length), flaky: countBucket(flaky), file_reruns: countBucket(fileReruns) });
+      this.o.track?.({
+        trigger: e.run.trigger,
+        outcome,
+        ...(e.waitedMs !== undefined ? { waited_ms: Math.min(86_400_000, Math.round(e.waitedMs)) } : {}),
+        checks: countBucket(checks.length),
+        flaky: countBucket(flaky),
+        file_reruns: countBucket(fileReruns),
+      });
     } catch {}
     if (flaky) {
       try {
@@ -609,6 +792,7 @@ export class ChecksService {
     const e = this.entries.get(agentId);
     this.cancel(agentId);
     this.lastStatus.delete(agentId);
+    this.lastFailingFiles.delete(agentId);
     if (e) await e.done;
     await rm(this.outputDir(agentId), { recursive: true, force: true }).catch(() => undefined);
   }
@@ -617,6 +801,8 @@ export class ChecksService {
   async dispose(): Promise<void> {
     this.disposed = true;
     this.pendingSubmit.clear();
+    if (this.machineTimer) clearTimeout(this.machineTimer);
+    this.machineTimer = undefined;
     const all = [...this.entries.values()];
     for (const e of all) this.cancel(e.agentId);
     await Promise.race([Promise.all(all.map((e) => e.done)), new Promise((r) => setTimeout(r, 15_000).unref?.())]);

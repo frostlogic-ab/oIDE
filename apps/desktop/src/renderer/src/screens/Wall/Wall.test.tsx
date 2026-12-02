@@ -163,6 +163,39 @@ describe('Wall tiles', () => {
     expect(within(tile('a-webhook')).queryByText(/oIDE checks/)).toBeNull();
   });
 
+  it('one banner for the line: agents held for the same failures show once, with their names and files', () => {
+    const line = (agents: number): AgentVerification => ({ state: 'failed', round: 0, maxRounds: 3, checks: 'failed', reviewer: 'off', startedAt: 1, reason: 'The line has a problem.', line: { id: 'L1', agents, files: ['src/a.test.ts'] } });
+    render(<WallScreen />);
+    expect(screen.queryByTestId('line-alarm')).toBeNull();
+    const ids = ['a-webhook', 'a-docs'];
+    act(() => {
+      for (const [i, id] of ids.entries()) useAgents.getState().applySummary({ ...useAgents.getState().byId[id]!, status: 'ready-for-review', verification: line(i + 2) });
+    });
+    const banners = screen.getAllByTestId('line-alarm');
+    expect(banners).toHaveLength(1);
+    expect(within(banners[0]!).getByText('The line has a problem: same failures in 3 agents.')).toBeTruthy();
+    expect(within(banners[0]!).getByText('src/a.test.ts')).toBeTruthy();
+    for (const id of ids) {
+      const title = useAgents.getState().byId[id]!.title;
+      expect(within(banners[0]!).getByRole('button', { name: title })).toBeTruthy();
+      expect(within(tile(id)).getByText('Line problem')).toBeTruthy();
+    }
+  });
+
+  it('a gate run waiting for room says "waiting for the machine"', () => {
+    const a = useAgents.getState().byId['a-webhook']!;
+    render(<WallScreen />);
+    act(() =>
+      useAgents.getState().applySummary({
+        ...a,
+        status: 'ready-for-review',
+        verification: { state: 'checking', round: 0, maxRounds: 3, checks: 'running', reviewer: 'off', startedAt: 1 },
+        checksRun: { ...a.checksRun!, state: 'queued', waiting: 'machine' },
+      }),
+    );
+    expect(within(tile('a-webhook')).getByText('waiting for the machine')).toBeTruthy();
+  });
+
   it('shows rate-limited and error states', () => {
     const a = structuredClone(agents[0]!);
     useAgents.getState().applySummary({ ...a, id: 'a-rl', status: 'rate-limited', rateLimitResetAt: Date.now() + 3_600_000, createdAt: a.createdAt + 1 });
