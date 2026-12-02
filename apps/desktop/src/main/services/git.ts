@@ -24,6 +24,8 @@ import {
   readPrConventions,
   mergeLocal as gitMergeLocal,
   mergeRefInto,
+  mergeKeepingBothSides,
+  type KeepBothResult,
   revertMerge as gitRevertMerge,
   parseMergeTree,
   predictMerge as gitPredictMerge,
@@ -37,6 +39,7 @@ import {
   type DivergedStrategy,
   type BranchRules,
   type LiveWorktree,
+  type CiNotRun,
   type MergeForecast,
   type PrInfo,
   type WorktreeManager,
@@ -69,6 +72,7 @@ import { isAllowedExternalUrl } from '../security/external.js';
 import type { ProjectsService } from './projects.js';
 import { CHECKS_POLL_MS, PrWatcher, toAgentPr } from './pr-watch.js';
 import { LeftoversService } from './leftovers.js';
+import { noteConflictFiles } from './conflict-hotspots.js';
 
 /** Minimal view of the agents the git service needs (avoids a cycle with AgentsService). */
 export interface AgentLookup {
@@ -81,6 +85,8 @@ export interface AgentLookup {
   setMergeConflict?(agentId: string, info: AgentSummary['mergeConflict']): void;
   /** "Conflicts with main" on the tile (keep branches current): set and cleared by the keep-current round. */
   setBaseConflict?(agentId: string, info: AgentSummary['baseConflict']): void;
+  /** "Resolved by oIDE: kept both sides" (Review): set after a merge of main whose add/add conflicts oIDE resolved. */
+  setKeptBoth?(agentId: string, info: AgentSummary['keptBoth']): void;
   /** "Fixing CI" / "Fixing PR conflicts" on the tile (PR auto-fix). */
   setPrFix?(agentId: string, fix: AgentSummary['prFix']): void;
   /** An archived agent's summary (Archived view), or undefined. */
@@ -140,6 +146,30 @@ const MERGED_KEY = (agentId: string) => `merged:${agentId}`;
 /** `prCache` key: the project and the branch (branch names repeat across projects). */
 const prKey = (projectId: string, branch: string) => `${projectId}\0${branch}`;
 const AUTOFIX_KEY = (agentId: string) => `prfix:${agentId}`;
+
+/** Every failed check of the PR is one that produced no result about the code (`checks.notRun`). */
+export function ciOnlyNotRun(checks: AgentPrInfo['checks']): boolean {
+  const n = checks?.notRun?.length ?? 0;
+  return !!checks && n > 0 && checks.failed <= n;
+}
+
+const NOT_RUN_WHY: Record<CiNotRun['reason'], string> = { 'no-runner': 'no runner', 'knock-on': 'cancelled because another job failed' };
+
+/** The PR comment for CI that did not run: "CI did not run `Unit tests (macos-latest)`: no runner". */
+export function ciNotRunComment(notRun: readonly CiNotRun[], headSha: string | undefined): string {
+  // Check names come from the repository: one line, no backticks, in code spans (no mentions or links).
+  const name = (s: string) => `\`${s.replace(/[`\r\n]/g, ' ').trim().slice(0, 200)}\``;
+  const lines = notRun.slice(0, 20).map((n) => `- CI did not run ${name(n.name)}: ${NOT_RUN_WHY[n.reason]}`);
+  const head = headSha ? ` on ${headSha.slice(0, 7)}` : '';
+  return [
+    `oIDE: these checks${head} produced no result about the code, so no agent was asked to fix them.`,
+    '',
+    ...lines,
+    '',
+    'Rerun the failed jobs from the Checks tab once GitHub has a runner for them.',
+  ].join('\n');
+}
+
 /** Fixes of one kind oIDE sends in a row for one PR before it leaves the PR to the user. */
 export const MAX_AUTO_FIXES = 3;
 const AUTOFIX_HANDLED_MAX = 50;
@@ -252,6 +282,8 @@ export class GitService {
   /** PR auto-fix: agents with a send or push in flight, and agents seen working on their fix. */
   private readonly autoFixBusy = new Set<string>();
   private readonly fixWorking = new Set<string>();
+  /** Failed CI checks sorted per agent (`sortCi`), kept while the PR head and its failed checks stay the same. */
+  private readonly ciSorted = new Map<string, { key: string; notRun: CiNotRun[] }>();
   /**
    * The verification gate (set by core, ADR 0036): a submitted PR fix is pushed only once the gate
    * reached Verified (`push`), or when it does not apply; `wait` while it works; `hand-over` when it failed.
@@ -390,6 +422,7 @@ export class GitService {
       intervalMinutes: () => this.o.settings.get().agents.fetchIntervalMinutes,
       ...(o.isOnline ? { isOnline: o.isOnline } : {}),
       onMerged: (a, pr) => this.archiveForMergedPr(a, pr),
+      sortCi: (a, pr) => this.sortCi(a, pr),
       // PR auto-fix, then auto-merge through the forge (it sees a fix just sent, and turns auto-merge off).
       onPr: async (a, pr) => {
         await this.autoFixPr(a, pr).catch((err: unknown) => this.o.ctx.log.warn('PR auto-fix failed', a.id, (err as Error).message));
@@ -690,8 +723,10 @@ export class GitService {
     const r = await gitMergeLocal(p.path, ref, { message: `Merge ${where.branch} (${a.title})`, ...(opts.autoStash === false ? { autoStash: false } : {}) });
     if (r.error && !r.conflicts.length) throw new IpcError(r.error, r.blockedBy ? 'conflict' : 'git_failed');
     // Remembered for "Ask <agent> to resolve" when the prediction could not see these conflicts.
-    if (r.conflicts.length) this.mergeConflicts.set(agentId, r.conflicts);
-    else this.mergeConflicts.delete(agentId);
+    if (r.conflicts.length) {
+      this.mergeConflicts.set(agentId, r.conflicts);
+      this.noteConflicts(p.id, r.conflicts, false);
+    } else this.mergeConflicts.delete(agentId);
     this.changed(p.id);
     if (r.ok && (await this.fullyMerged(p.path, where.worktree, where.branch))) {
       // Merged agents move to the Archived view (row, summary and transcript stay); worktree cleanup follows Settings.
@@ -1052,8 +1087,19 @@ export class GitService {
     if (f.conflicts) {
       const known = a.baseConflict;
       const fresh = !known || known.targetSha !== target.sha || known.target !== target.ref;
+      // Every conflicted hunk only added lines on both sides: keep both and let the gate check it, no agent turn.
+      if (fresh && this.keepBothOn(p.id)) {
+        if (f.binary.length || f.submodules.length) this.trackKeepBoth('needs_agent', 0);
+        else {
+          const auto = await this.keepBothInBranch(a, worktree, head, target, hooks);
+          if (auto !== 'needs_agent') return auto;
+        }
+      }
       this.o.agents.setBaseConflict?.(a.id, { target: target.ref, targetSha: target.sha, files: f.files.slice(0, 1000), binary: f.binary, submodules: f.submodules, at: Date.now() });
-      if (fresh) await hooks.onConflicts(a, isPr);
+      if (fresh) {
+        this.noteConflicts(p.id, f.files, false);
+        await hooks.onConflicts(a, isPr);
+      }
       return 'conflicts';
     }
     return this.serialPush(a.id, async (): Promise<KeepCurrentOutcome> => {
@@ -1075,6 +1121,76 @@ export class GitService {
       hooks.onMerged?.(isPr);
       this.o.ctx.log.debug('keep current: merged what the branch lands on', { agent: a.id });
       this.changed(p.id);
+      void this.settleDiff(a.id).catch(() => undefined);
+      try {
+        this.onKeptCurrent?.(a.id);
+      } catch {}
+      return 'merged';
+    });
+  }
+
+  /** Settings › Projects › Resolve conflicts where both sides only added lines (on unless turned off for the project). */
+  private keepBothOn(projectId: string): boolean {
+    return this.o.settings.get().agents.landing?.keepBoth?.[projectId] !== false;
+  }
+
+  private trackKeepBoth(outcome: 'resolved' | 'needs_agent', hunks: number): void {
+    this.o.ctx.telemetry?.service.track('merge_conflict_auto', { outcome, hunks: countBucket(hunks) });
+  }
+
+  /** Conflict hotspots (Usage › Flow): the files of one conflict, kept locally for 30 days. */
+  private noteConflicts(projectId: string, files: readonly string[], keptBoth: boolean): void {
+    try {
+      noteConflictFiles(this.o.store.ui.kv, projectId, files, keptBoth, Date.now());
+    } catch (err) {
+      this.o.ctx.log.debug('could not note conflicted files', { error: (err as Error).message });
+    }
+  }
+
+  /**
+   * Merge `sha` (what the branch lands on, `label`) into the agent's worktree, resolving conflicts where both
+   * sides only added lines by keeping both (ADR 0038 amendment 2026-12-02). Resolved: the merge is committed
+   * with the agent trailer, Review gets "Resolved by oIDE: kept both sides" (`keptBoth`) and it is counted.
+   * Anything else: the merge is aborted and the worktree is as before (`needs_agent`). The caller holds the
+   * agent's push queue and made sure nothing is uncommitted.
+   */
+  private async mergeKeepingBoth(a: AgentSummary, worktree: string, sha: string, label: string): Promise<KeepBothResult> {
+    const title = a.title.replace(/[\r\n]+/g, ' ').trim().slice(0, 200);
+    const branch = (a.branch ?? '').replace(/^refs\/heads\//, '');
+    const r = await mergeKeepingBothSides(worktree, sha, { message: `Merge ${label} into ${branch}`, trailers: title ? [`${AGENT_TRAILER}: ${title}`] : [] });
+    if (r.outcome === 'resolved') {
+      this.o.agents.setKeptBoth?.(a.id, { target: label, targetSha: sha, sha: r.sha, files: r.files.slice(0, 100).map((f) => ({ path: f.path, hunks: f.hunks, shown: f.shown })), at: Date.now() });
+      this.noteConflicts(a.projectId, r.files.map((f) => f.path), true);
+      this.trackKeepBoth('resolved', r.hunks);
+      this.o.ctx.log.debug('kept both sides of conflicts that only added lines', { agent: a.id, files: r.files.length, hunks: r.hunks });
+    } else if (r.outcome === 'needs_agent') {
+      this.trackKeepBoth('needs_agent', r.hunks);
+      this.o.ctx.log.debug('conflicts need the agent', { agent: a.id, reason: r.reason, files: r.conflicts.length, error: r.error });
+    }
+    return r;
+  }
+
+  /**
+   * Keep branches current, conflicts found: in the agent's push queue, after checking again that nothing
+   * moved, try keeping both sides. Resolved (or git merged it cleanly after all): `merged`, and re-verify on
+   * its own runs the gate on the merged tree (checks in full; a failing check is a normal round).
+   */
+  private keepBothInBranch(
+    a: AgentSummary,
+    worktree: string,
+    head: string,
+    target: { ref: string; sha: string },
+    hooks: { still(): boolean },
+  ): Promise<KeepCurrentOutcome | 'needs_agent'> {
+    return this.serialPush(a.id, async (): Promise<KeepCurrentOutcome | 'needs_agent'> => {
+      const now = this.o.agents.get(a.id);
+      if (this.closed || !now || !this.waitingToLand(now) || !hooks.still() || !this.keepBothOn(now.projectId)) return 'skipped';
+      if ((await new Git({ cwd: worktree }).revParse('HEAD')) !== head || (await this.hasLocalChanges(worktree))) return 'skipped';
+      const r = await this.mergeKeepingBoth(now, worktree, target.sha, target.ref);
+      if (r.outcome === 'needs_agent') return 'needs_agent';
+      this.o.agents.setBaseConflict?.(a.id, undefined);
+      this.keptCurrent.add(a.id);
+      this.changed(now.projectId);
       void this.settleDiff(a.id).catch(() => undefined);
       try {
         this.onKeptCurrent?.(a.id);
@@ -1469,6 +1585,12 @@ export class GitService {
       const want = this.o.settings.get().agents.autoFixPrs;
       const kind: AutoFixKind | undefined = pr.mergeable === 'conflicting' && want.conflicts ? 'conflicts' : pr.checks?.state === 'failure' && want.ci ? 'ci' : undefined;
       if (!kind || !pr.headSha) return;
+      // CI failed only on jobs that produced no result about the code (no runner, cancelled by another
+      // job's failure): no agent turn, one comment on the PR per head; a person reruns from the checks.
+      if (kind === 'ci' && ciOnlyNotRun(pr.checks)) {
+        if (await this.noteCiNotRun(a.id, cur, pr, st)) dirty = true;
+        return;
+      }
       const now = this.o.agents.get(a.id) ?? cur;
       if (now.prFix || this.autoFixBusy.has(a.id) || !AUTOFIX_FROM.has(now.status) || now.mergeConflict) return;
       // Over its budget per card (ADR 0039): it waits for the person; oIDE sends it nothing.
@@ -1511,9 +1633,55 @@ export class GitService {
     }
   }
 
+  /** Only the code failures: checks that never ran or were cancelled by another job's failure are left out. */
   private ciFailureMessage(pr: NonNullable<AgentSummary['pr']>): CiFailureMessage | undefined {
     if (!pr.headSha) return undefined;
-    return { kind: 'ci-failure', pr: pr.number, url: pr.url, headSha: pr.headSha, failed: (pr.checks?.failing ?? []).slice(0, 20), failedCount: pr.checks?.failed ?? 0 };
+    const notRun = new Set((pr.checks?.notRun ?? []).map((n) => n.name));
+    const failed = (pr.checks?.failing ?? []).filter((f) => !notRun.has(f.name)).slice(0, 20);
+    return { kind: 'ci-failure', pr: pr.number, url: pr.url, headSha: pr.headSha, failed, failedCount: Math.max(failed.length, (pr.checks?.failed ?? 0) - notRun.size) };
+  }
+
+  /**
+   * The PR watcher's sorter (before the PR is stored): which failed checks produced no result about the
+   * code, from the GitHub Actions jobs behind them (`GhCli.ciNotRun`). Read once per PR head and set of
+   * failed checks; trusted projects only (the watcher polls nothing else).
+   */
+  private async sortCi(a: AgentSummary, pr: AgentPrInfo): Promise<AgentPrInfo> {
+    const c = pr.checks;
+    const p = this.o.projects.get(a.projectId);
+    if (!c || c.state !== 'failure' || !c.failing?.length || !pr.headSha || !p?.trusted || !a.worktreePath || !existsSync(a.worktreePath)) return pr;
+    const key = `${pr.number}:${pr.headSha}:${c.failed}:${c.failing.map((f) => f.url ?? f.name).join('|')}`;
+    let hit = this.ciSorted.get(a.id);
+    if (hit?.key !== key) {
+      hit = { key, notRun: await this.gh.ciNotRun(a.worktreePath, c) };
+      this.ciSorted.set(a.id, hit);
+      if (hit.notRun.length) this.o.ctx.log.debug('PR CI failures that produced no result', { agent: a.id, notRun: hit.notRun.length, failed: c.failed });
+    }
+    return hit.notRun.length ? { ...pr, checks: { ...c, notRun: hit.notRun.map((n) => ({ ...n })) } } : pr;
+  }
+
+  /**
+   * CI failed only on jobs that never ran or were cancelled by another job's failure: no agent turn. Once
+   * per PR head: one comment on the PR ("CI did not run …") and a notification. True when `st` changed.
+   */
+  private async noteCiNotRun(agentId: string, a: AgentSummary, pr: NonNullable<AgentSummary['pr']>, st: AutoFixState): Promise<boolean> {
+    const key = `ci-not-run:${pr.headSha}`;
+    if (st.handled.includes(key)) return false;
+    const p = this.o.projects.get(a.projectId);
+    if (!p?.trusted || !a.worktreePath || !existsSync(a.worktreePath)) return false;
+    st.handled.push(key);
+    const notRun = pr.checks?.notRun ?? [];
+    await this.gh
+      .prComment(a.worktreePath, pr.number, ciNotRunComment(notRun, pr.headSha))
+      .catch((err: unknown) => this.o.ctx.log.warn('could not comment on the PR that its CI did not run', agentId, (err as Error).message));
+    const noRunner = notRun.some((n) => n.reason === 'no-runner');
+    this.o.ctx.emit('notify', {
+      level: 'warning',
+      message: `PR #${pr.number}: CI did not run${noRunner ? ' (no runner)' : ''}. Nothing for ${a.title} to fix; rerun the jobs from the PR's checks.`,
+      agentId,
+    });
+    this.o.ctx.telemetry?.service.track('pr_autofix', { kind: 'ci', outcome: 'not_run', attempt: countBucket(0) });
+    return true;
   }
 
   /** The PR's conflicts with `origin/<base>`, predicted with `git merge-tree` in the worktree (files may be empty). */
@@ -1822,6 +1990,15 @@ export class GitService {
       await this.refuseWhileWorking(a, worktree, 'Merge main in');
       await this.commitPending(a, worktree, 'uncommitted work', 'merging main in');
       const r = await mergeRefInto(worktree, sha, { message: `Merge ${base} into ${a.branch.replace(/^refs\/heads\//, '')}`, trailers: [`Oide-Agent: ${a.title}`] });
+      if (!r.ok && r.conflicts.length) {
+        // Conflicts where both sides only added lines: keep both; the queue then runs the gate on the merged tree.
+        if (this.keepBothOn(p.id) && (await this.mergeKeepingBoth(a, worktree, sha, base)).outcome !== 'needs_agent') {
+          await this.settleDiff(a.id);
+          this.changed(a.projectId);
+          return { ok: true, conflicts: [], merged: true };
+        }
+        this.noteConflicts(p.id, r.conflicts, false);
+      }
       if (r.merged) await this.settleDiff(a.id);
       this.changed(a.projectId);
       return r;

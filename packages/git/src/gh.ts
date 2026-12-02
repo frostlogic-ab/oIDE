@@ -304,6 +304,41 @@ export class GhCli {
     return true;
   }
 
+  /** Comment on a pull request (`gh pr comment <n> --body <text>`). False when gh is unavailable; throws with gh's message. */
+  async prComment(cwd: string, number: number, body: string): Promise<boolean> {
+    if (!Number.isInteger(number) || number <= 0) throw new Error('gh pr comment: not a pull request number');
+    if (!body.trim()) throw new Error('gh pr comment: empty comment');
+    if (!(await this.available())) return false;
+    const r = await this.run(['pr', 'comment', String(number), '--body', body.slice(0, 4000)], cwd);
+    if (r.code !== 0) throw new Error(`gh pr comment failed: ${(r.stderr || r.stdout).trim().slice(0, 500)}`);
+    return true;
+  }
+
+  /** Every job of one workflow run (`gh run view <id> --json jobs`), with its conclusion and how many steps it has. */
+  async runJobs(cwd: string, runId: number): Promise<{ jobs?: RunJob[]; error?: string; unavailable?: boolean }> {
+    if (!Number.isSafeInteger(runId) || runId <= 0) return { error: 'not a run id' };
+    if (!(await this.available())) return { unavailable: true };
+    const r = await this.run(['run', 'view', String(runId), '--json', 'jobs'], cwd);
+    if (r.code !== 0) return { error: (r.stderr || r.stdout).trim().slice(0, 300) || `gh exited with ${r.code}` };
+    const jobs = parseRunJobs(r.stdout);
+    return jobs ? { jobs } : { error: 'gh run view returned something oIDE could not read' };
+  }
+
+  /**
+   * The PR's failed checks that produced no result about the code (`sortCiFailures`): the GitHub Actions
+   * runs behind them are read with `runJobs`, at most CI_SORT_MAX_RUNS of them. A run gh cannot read
+   * leaves its checks as code failures (the builder is woken, as before).
+   */
+  async ciNotRun(cwd: string, checks: Pick<PrChecks, 'failed' | 'failing'>): Promise<CiNotRun[]> {
+    const runs = new Map<number, RunJob[] | undefined>();
+    for (const f of checks.failing ?? []) {
+      const ids = actionsJobIds(f.url);
+      if (!ids || runs.has(ids.run) || runs.size >= CI_SORT_MAX_RUNS) continue;
+      runs.set(ids.run, (await this.runJobs(cwd, ids.run).catch(() => ({ jobs: undefined }))).jobs);
+    }
+    return sortCiFailures(checks, runs);
+  }
+
   /**
    * Turn GitHub's auto-merge off for the PR: `gh pr merge <n|url> --disable-auto`. With the PR's URL gh
    * needs no repository, so `cwd` can be a neutral folder (an untrusted checkout is never touched).
@@ -535,6 +570,93 @@ export function parseFailedJobs(json: string): Array<{ name: string; url?: strin
     const name = typeof j.name === 'string' ? oneLine(j.name, 200) : '';
     if (!name) continue;
     out.push({ name, ...(typeof j.url === 'string' && /^https:\/\/\S{1,1990}$/.test(j.url) ? { url: j.url } : {}) });
+  }
+  return out;
+}
+
+/** One job of a workflow run (`gh run view --json jobs`). `conclusion` lower-cased (empty while it runs). */
+export interface RunJob {
+  id?: number;
+  name: string;
+  conclusion: string;
+  /** How many steps the job has: none means no runner ever picked it up. */
+  steps: number;
+}
+
+/**
+ * Why a failed check produced no result about the code: `no-runner` (the job never started on a runner:
+ * "not acquired by Runner", no steps ran) or `knock-on` (cancelled because another job failed, e.g. a
+ * matrix's fail-fast).
+ */
+export type CiNotRunReason = 'no-runner' | 'knock-on';
+export interface CiNotRun {
+  /** The failed check's name, as in `PrChecks.failing`. */
+  name: string;
+  reason: CiNotRunReason;
+}
+
+/** How many workflow runs one PR lookup reads to sort its failed checks. */
+export const CI_SORT_MAX_RUNS = 5;
+
+/** `gh run view <id> --json jobs` → every job, or undefined when unreadable. */
+export function parseRunJobs(json: string): RunJob[] | undefined {
+  let v: unknown;
+  try {
+    v = JSON.parse(json);
+  } catch {
+    return undefined;
+  }
+  const jobs = v && typeof v === 'object' ? (v as { jobs?: unknown }).jobs : undefined;
+  if (!Array.isArray(jobs)) return undefined;
+  const out: RunJob[] = [];
+  for (const raw of jobs.slice(0, 1000)) {
+    if (!raw || typeof raw !== 'object') continue;
+    const j = raw as { databaseId?: unknown; name?: unknown; conclusion?: unknown; url?: unknown; steps?: unknown };
+    const name = typeof j.name === 'string' ? oneLine(j.name, 200) : '';
+    // The job id: `databaseId`, else the end of its page (`…/actions/runs/<run>/job/<id>`).
+    const id = typeof j.databaseId === 'number' && Number.isSafeInteger(j.databaseId) ? j.databaseId : actionsJobIds(typeof j.url === 'string' ? j.url : undefined)?.job;
+    out.push({
+      ...(id ? { id } : {}),
+      name,
+      conclusion: typeof j.conclusion === 'string' ? j.conclusion.toLowerCase() : '',
+      steps: Array.isArray(j.steps) ? j.steps.length : 0,
+    });
+  }
+  return out;
+}
+
+/** A GitHub Actions job page (`https://<host>/<o>/<r>/actions/runs/<run>/job/<job>`) → its run and job ids. */
+export function actionsJobIds(url: string | undefined): { run: number; job: number } | undefined {
+  const m = url ? /^https:\/\/[^\s/]+\/[^\s/]+\/[^\s/]+\/actions\/runs\/(\d{1,15})\/job\/(\d{1,15})(?:[/?#]|$)/.exec(url) : null;
+  if (!m) return undefined;
+  const run = Number(m[1]);
+  const job = Number(m[2]);
+  return run > 0 && job > 0 ? { run, job } : undefined;
+}
+
+/**
+ * Sort a PR's failed checks before anyone is woken. Infrastructure (no result about the code): a job
+ * cancelled while another check failed (`knock-on`), or a job with no steps (`no-runner`: never picked
+ * up by a runner). Everything else is a code failure and is not returned: commit statuses, checks that
+ * are not GitHub Actions jobs, jobs whose run could not be read (`runs` has no jobs for it), a job that
+ * ran and failed or timed out, and a job cancelled on its own (a timeout, a person).
+ * `runs`: the jobs of each run behind the failed checks, by run id.
+ */
+export function sortCiFailures(checks: Pick<PrChecks, 'failed' | 'failing'>, runs: ReadonlyMap<number, readonly RunJob[] | undefined>): CiNotRun[] {
+  const failing = checks.failing ?? [];
+  const job = (url: string | undefined): RunJob | undefined => {
+    const ids = actionsJobIds(url);
+    return ids ? runs.get(ids.run)?.find((j) => j.id === ids.job) : undefined;
+  };
+  const found = failing.map((f) => ({ f, j: job(f.url) }));
+  // Failed checks that were not cancelled, named or only counted (beyond MAX_FAILING): any of them makes a cancel a knock-on.
+  const cancelled = found.filter((x) => x.j?.conclusion === 'cancelled').length;
+  const otherFailed = checks.failed - cancelled > 0;
+  const out: CiNotRun[] = [];
+  for (const { f, j } of found) {
+    if (!j) continue;
+    if (j.conclusion === 'cancelled' && otherFailed) out.push({ name: f.name, reason: 'knock-on' });
+    else if (j.steps === 0 && j.conclusion !== 'success') out.push({ name: f.name, reason: 'no-runner' });
   }
   return out;
 }

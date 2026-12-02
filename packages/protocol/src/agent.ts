@@ -663,6 +663,15 @@ export const AgentPrChecks = z.object({
     .array(z.object({ name: z.string().min(1).max(200), url: z.string().url().max(2000).optional() }))
     .max(20)
     .optional(),
+  /**
+   * The failed checks (names from `failing`) that produced no result about the code, sorted by the PR
+   * watcher from the GitHub Actions jobs behind them: `no-runner` (never picked up by a runner, no steps
+   * ran) or `knock-on` (cancelled because another job failed). They never wake the agent.
+   */
+  notRun: z
+    .array(z.object({ name: z.string().min(1).max(200), reason: z.enum(['no-runner', 'knock-on']) }))
+    .max(20)
+    .optional(),
 });
 export type AgentPrChecks = z.infer<typeof AgentPrChecks>;
 
@@ -748,6 +757,35 @@ export const AgentBaseConflict = z.object({
   at: z.number(),
 });
 export type AgentBaseConflict = z.infer<typeof AgentBaseConflict>;
+
+/** One hunk oIDE resolved by keeping both sides: the lines the base branch added (kept first), then the branch's. */
+export const KeptBothHunk = z.object({
+  base: z.array(z.string().max(300)).max(40),
+  branch: z.array(z.string().max(300)).max(40),
+  /** Lines of that side left out here (at most 40 per side are kept). */
+  moreBase: z.number().int().nonnegative().optional(),
+  moreBranch: z.number().int().nonnegative().optional(),
+});
+export type KeptBothHunk = z.infer<typeof KeptBothHunk>;
+
+/**
+ * A merge of the branch it lands on that oIDE resolved on its own (ADR 0038 amendment 2026-12-02, "Keep
+ * both sides"): every conflicted hunk only added lines on both sides, so each kept both, the base branch's
+ * lines first. Review shows "Resolved by oIDE: kept both sides in N files" with the hunks.
+ */
+export const AgentKeptBoth = z.object({
+  /** What was merged in (`main`, `origin/main`). */
+  target: z.string().min(1).max(255),
+  targetSha: z.string().regex(/^[0-9a-f]{7,64}$/),
+  /** The merge commit oIDE made. */
+  sha: z.string().regex(/^[0-9a-f]{7,64}$/),
+  /** Every resolved file with its hunk count; `shown` holds the hunks for Review (at most 50 over all files). */
+  files: z
+    .array(z.object({ path: z.string().max(4096), hunks: z.number().int().positive(), shown: z.array(KeptBothHunk).max(50).default([]) }))
+    .max(100),
+  at: z.number(),
+});
+export type AgentKeptBoth = z.infer<typeof AgentKeptBoth>;
 
 /**
  * One measured check: `pending` (waiting its turn in the run), `running`, then a result. `flaky`: in a
@@ -1085,6 +1123,8 @@ export const AgentSummary = z.object({
   mergeConflict: AgentMergeConflict.optional(),
   /** Its branch is behind the branch it lands on and merging that in conflicts (tile "Conflicts with main"). */
   baseConflict: AgentBaseConflict.optional(),
+  /** oIDE last merged the branch it lands on into this branch by keeping both sides of add/add conflicts (Review). */
+  keptBoth: AgentKeptBoth.optional(),
   /**
    * Its submitted diff touches paths that always need a person (ADR 0035): never Verified, never opened
    * or merged on its own. Main sets it at each submit_for_review; read it through `needsPerson(summary)`.

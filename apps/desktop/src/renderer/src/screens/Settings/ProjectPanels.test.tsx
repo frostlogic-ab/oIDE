@@ -142,7 +142,7 @@ describe('Settings › Projects: one panel per project', () => {
     expect(header('docs-site').getAttribute('aria-expanded')).toBe('true');
   });
 
-  it('an untrusted project shows only its header and a line to trust it', async () => {
+  it('an untrusted project shows a line to trust it and no checks or landing controls', async () => {
     await setupMockApp();
     await useSettings.getState().load();
     const [a, b] = useProjects.getState().list;
@@ -151,7 +151,17 @@ describe('Settings › Projects: one panel per project', () => {
     expect(within(untrusted).getByText('Trust this project to set checks and landing.')).toBeTruthy();
     expect(within(untrusted).queryByRole('button', { name: /checks?$/ })).toBeNull();
     fireEvent.click(header('billing-api'));
-    expect(within(untrusted).queryByRole('switch')).toBeNull();
+    // Only the switch main applies without trust (keep both sides of add/add conflicts), with the agent branches.
+    expect(
+      within(untrusted)
+        .getAllByRole('switch')
+        .map(
+          (x) =>
+            x.getAttribute('aria-labelledby') &&
+            document.getElementById(x.getAttribute('aria-labelledby')!)?.textContent,
+        ),
+    ).toEqual(['Resolve conflicts where both sides only added lines']);
+    expect(within(untrusted).queryByRole('heading', { name: 'Landing' })).toBeNull();
     expect(within(untrusted).queryByRole('button', { name: 'Save checks' })).toBeNull();
   });
 
@@ -187,7 +197,13 @@ describe('Settings › Projects: one panel per project', () => {
   });
 
   it('names the landing mode from the switches there are', () => {
-    const landing = { openPr: 'never' as const, autoMerge: {}, localMerge: {}, keepCurrent: false };
+    const landing = {
+      openPr: 'never' as const,
+      autoMerge: {},
+      localMerge: {},
+      keepBoth: {},
+      keepCurrent: false,
+    };
     expect(landingLabel(landing, 'a')).toBe('Manual');
     expect(landingLabel({ ...landing, openPr: 'verified' }, 'a')).toBe('Pull request');
     expect(landingLabel({ ...landing, autoMerge: { a: { on: true } } } as never, 'a')).toBe('Auto-merge on');

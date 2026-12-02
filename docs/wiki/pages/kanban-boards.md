@@ -14,11 +14,12 @@ board diffs well:
 - `properties`: `{ id, name, type, options?, showOnCard }`. Types: `select`, `multi_select`, `text`,
   `number`, `date` (`YYYY-MM-DD`), `checkbox`, `url`. Options `{ id, name, color }` (up to 100).
 - `cards` (up to 2000), in display order: `{ id, title, column, props, body, comments, agents,
-  createdAt, updatedAt, createdBy, blockedBy? }`. `props` maps property id → value (an option id, option ids, text,
+  createdAt, updatedAt, createdBy, blockedBy?, foundOn? }`. `props` maps property id → value (an option id, option ids, text,
   number, `true`); no value is no key. `body` is Markdown (50 000 characters). `comments`:
   `{ id, author ('user' | 'agent:<id>'), authorName?, ts, text }`. `agents`: agent ids started from
   the card (newest last). `blockedBy`: the ids of the cards this one waits for (at most 20; see
-  [Blocked by](#blocked-by)).
+  [Blocked by](#blocked-by)). `foundOn`: the card whose agent filed this one with `propose_card` (a link
+  only: it never blocks, approves or moves anything; see [Found on the way](#found-on-the-way)).
 - `roles?`: what some columns mean, as column ids: `{ queue?, inProgress?, inReview?, done?: [] }`
   (see [Column roles](#column-roles)).
 - Colours: gray, brown, orange, yellow, green, blue, purple, pink, red (`BOARD_COLORS`); the renderer
@@ -340,6 +341,44 @@ criteria, and [Autopilot](autopilot.md) orders by Priority and Blocked by.
   asks, a board's artifact agent calls `agents_start { goal, card: { boardId, cardId } }`; main checks
   the card is on its own board, starts an ordinary worktree agent of the project and links it to the
   card (author `agent:<id>`). Rules: [agent-supervisor](agent-supervisor.md#agents-started-by-agents).
+
+## Found on the way
+
+Builders find real problems outside their card (a flaky test also red on main, a product bug in another
+package, a slow suite, a runner that is not acquired). Fixed in the wrong branch they make the pull
+request harder to review and are lost when it waits or is dropped; written only into a review summary,
+a person has to read every summary to turn them into cards. So an agent started for a card files them
+itself:
+
+- **Tool** `propose_card { title, why, evidence, priority? }` ([mcp-server.md](mcp-server.md)), listed
+  only for an agent linked to a card (main's board-follow index: Start an agent, Autopilot, or an
+  `agents_start` with a card) on a board it may see. Reviewers stay read-only
+  ([ADR 0034](../../adr/0034-reviewer-agents.md)): never listed for them, refused if called. Pre-allowed
+  (no prompt; Claude Code `--allowedTools`, Antigravity and Codex auto-allow), so an unattended Autopilot
+  builder is never held at a prompt for it.
+- **What main does** (`planProposal` in `packages/protocol/src/board-propose.ts`, run under the board's
+  lock by `mcpArtifacts.proposeCard` in `services/core.ts`): only the text is the agent's; main picks the
+  board and the source card (the agent's own) and the column: the first column without a role
+  (`boardPlanColumn`: Proposed on a new board), **never the queue** (so never approved, ADR 0037). One
+  `add_card`, `createdBy: agent:<id>`, `foundOn: <source card>`, body "Why / Evidence / Found on the way
+  while working on …". No other card changes.
+- **Near-duplicates**: a title close to an open card's title (outside the done columns;
+  `titleSimilarity` ≥ 0.8, the larger of word overlap and letter-pair overlap, after dropping case,
+  punctuation, stop words and a plural `s`) becomes one `add_comment` on that card instead, signed by the
+  agent, **only while that card is still a proposal** (a column without a role). A close card in the
+  queue, in progress or in review is `existing`: nothing is written (an agent's unasked text never lands
+  where approved or running work reads it: card goals carry the last comments, and running agents get
+  card changes) and the tool names the card. The tool says which card got it, or which one tracks it.
+- **Priority**: none unless asked; `P2` or `P3` only (the schema refuses P0 and P1), and only when the
+  board has a Priority select with that option (no option is added). A person raises it when approving.
+- **Cap**: 10 proposals per agent (cards and comments together, `PROPOSE_CARD_LIMITS.perAgent`).
+- **The brief**: `goalForCard` ends with `FOUND_ON_THE_WAY_LINE`: a problem this card did not cause goes
+  into `propose_card`, not into this branch, unless the card cannot pass without it; then fix it and
+  propose the card as well. Autopilot's `approvedOnly` goal has it too.
+- **UI**: the card panel's *Found on the way* section shows "Found while working on <card>" on a
+  proposed card and the cards its agents found on the source card, each opening that card.
+  `board_read` shows `foundOn { id, title }` and `foundOnTheWay [{ id, title }]` for one card.
+- Telemetry: `card_proposed { by, outcome: card | comment | existing }` ([telemetry](telemetry.md)).
 
 ## Cards follow their agents
 

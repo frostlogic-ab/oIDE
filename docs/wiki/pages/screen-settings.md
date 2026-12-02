@@ -45,7 +45,7 @@ shows as an amber banner at the top of every section, and per project under Proj
 
 **Opening on a block.** The route `settings { section, anchor?, projectId? }` scrolls to and focuses one
 block once it is drawn, then drops the anchor (Autopilot readiness' actions, [autopilot › Setup](autopilot.md#setup-readiness)):
-`project-<id>`, `checks-<id>`, `auto-merge-<id>`, `local-merge-<id>`, `leftovers-<id>` (Projects), `verify`, `landing`, `autopilot` (Agents),
+`project-<id>`, `checks-<id>`, `auto-merge-<id>`, `local-merge-<id>`, `keep-both-<id>`, `leftovers-<id>` (Projects, each opens its project's panel), `verify`, `landing`, `autopilot` (Agents),
 `human-paths` (Permissions, with `projectId` picking the project in "Rules for"). `settingsAnchorId` in
 `stores/router.ts` makes the DOM ids.
 
@@ -66,13 +66,15 @@ setting looks like it belongs to the neighbouring project.
   focuses its block. With unsaved check edits the header shows **Unsaved changes** and the panel will not
   close (a toast says to save or discard first); Collapse all leaves it open too.
 - **Body**, collapsed by default: groups **Checks**, **Landing** (forge auto-merge, Merge Verified work into
-  main on this machine) and **Branches and worktrees**. Long descriptions are one line, with the full text
+  main on this machine, Resolve conflicts where both sides only added lines: `agents.landing.keepBoth[projectId]`,
+  on by default, [git-worktrees](git-worktrees.md)) and **Branches and worktrees** (an untrusted project keeps
+  the keep-both switch here, since main does not gate it on trust). Long descriptions are one line, with the full text
   behind an info button (`InfoTip` in `ui.tsx`, the shared `Tooltip`, keyboard-reachable). Settings that
   depend on a switch (Merge method, Merge even without required checks, Hold while main is red, And push
   main) are indented under it and hidden while it is off. The body stays mounted while hidden, so collapsing
   never drops the editor's drafts and the chips stay current.
 - **Opens expanded** when it is the only project, or when Settings is opened on one of its blocks
-  (`project`, `checks`, `auto-merge`, `local-merge`, `leftovers` anchors: the readiness checklist, Review's
+  (`project`, `checks`, `auto-merge`, `local-merge`, `keep-both`, `leftovers` anchors: the readiness checklist, Review's
   "Declare checks"); Settings waits for the panel to open before it scrolls (it skips blocks inside `[hidden]`).
 - **Remembered**: which panels a person opened or closed is local UI state in localStorage
   (`oide.settings.projectPanels`, `{ [projectId]: boolean }`), not a setting; it survives reopening Settings
@@ -176,7 +178,7 @@ other action, Esc cancels, Tab is not recorded (Shift+Tab is), Esc on Save still
 to `settings.saveCustomModel`, then "Key stored" shows and the key is nowhere in the DOM; an empty form
 does not save.
 
-`ProjectLeftovers.test.tsx` (jsdom, mock bridge): nothing is read until Show; rows show agent, last commit, merged state and size; live-agent and open-PR rows have no buttons; an unmerged delete names its commits and sends the tip it showed; a merged clean branch goes on the click; bulk actions confirm and skip blocked and dirty rows.
+`ProjectLeftovers.test.tsx` (jsdom, mock bridge): nothing is read until Show; rows show agent, last commit, merged state and size; live-agent and open-PR rows have no buttons; an unmerged delete names its commits and sends the tip it showed; a merged clean branch goes on the click; bulk actions confirm and skip blocked and dirty rows; unmounting stops the size loop (an in-flight load or delete sets no state once the block is gone, so no `window is not defined` after jsdom teardown).
 
 `UpdatesSection.test.tsx` (jsdom): channel saves `{ updates: { channel: 'beta' } }`; Check now → Download →
 progress → Restart to update only calls `updates.install({ consent: true, from: 'settings' })` after the inline confirm;

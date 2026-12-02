@@ -734,7 +734,12 @@ function uniq(xs: string[]): string[] {
   return [...new Set(xs.filter((x) => x.trim().length > 0))];
 }
 
-const OIDE_READ_TOOLS = ['mcp__oide__submit_for_review', 'mcp__oide__set_title', 'mcp__oide__artifacts_list', 'mcp__oide__artifacts_read', 'mcp__oide__board_read', 'mcp__oide__agents_list'];
+/**
+ * oIDE tools an agent uses without a prompt. `propose_card` (kanban-boards.md › Found on the way) writes
+ * one card into the board's Proposed column, never the queue, capped per agent: it must never hold an
+ * unattended Autopilot builder at a prompt, or the problem goes back into the branch or the summary.
+ */
+const OIDE_READ_TOOLS = ['mcp__oide__submit_for_review', 'mcp__oide__set_title', 'mcp__oide__artifacts_list', 'mcp__oide__artifacts_read', 'mcp__oide__board_read', 'mcp__oide__agents_list', 'mcp__oide__propose_card'];
 /**
  * oIDE tools that ask the user themselves, in every mode (ADR 0027: oIDE prompts before each agent it
  * starts). The CLI must not ask too, or skip asking in Auto and Bypass, so it is pre-allowed.

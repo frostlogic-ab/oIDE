@@ -1,6 +1,7 @@
-import { USAGE_RANGE_DAYS, tokenSum, type TokenUsage, type UsageRange, type UsageStats } from '@oide/protocol';
+import { USAGE_RANGE_DAYS, tokenSum, type ConflictHotspot, type TokenUsage, type UsageRange, type UsageStats } from '@oide/protocol';
 import { localOffsetMs, type AgentSessionRow, type FlowEvent, type Store, type UsageDay } from '@oide/store';
 import { buildBoardFlow, buildUsageFlow } from './usage-flow.js';
+import { storedHotspots } from './conflict-hotspots.js';
 
 /**
  * The Usage screen's numbers (`usage.stats`), from oIDE's own store: token samples (and their daily
@@ -35,6 +36,8 @@ export interface UsageStatsInput {
   projects: Array<{ id: string; name: string }>;
   /** Whole flow trails of the agents with a flow event in the range (`FlowRepo.trailsSince`). */
   flow?: readonly FlowEvent[];
+  /** The files that conflicted most often over the last 30 days (`conflict-hotspots.ts`). */
+  conflictHotspots?: ConflictHotspot[];
 }
 
 /** The first local day of `range` ending today, and the epoch ms it starts at. */
@@ -155,6 +158,7 @@ export function buildUsageStats(input: UsageStatsInput): UsageStats {
     currentStreak,
     ...(busiestDay ? { busiestDay } : {}),
     ...(flow ? { flow } : {}),
+    ...(input.conflictHotspots?.length ? { conflictHotspots: input.conflictHotspots.slice(0, 10) } : {}),
   };
 }
 
@@ -162,6 +166,7 @@ export function buildUsageStats(input: UsageStatsInput): UsageStats {
 export function usageStats(store: Store, range: UsageRange, now = Date.now()): UsageStats {
   const offsetMs = localOffsetMs(now);
   const { sinceDay, sinceTs } = rangeStart(range, now, offsetMs);
+  const projects = store.projects.list().map((p) => ({ id: p.id, name: p.name }));
   return buildUsageStats({
     range,
     now,
@@ -169,8 +174,9 @@ export function usageStats(store: Store, range: UsageRange, now = Date.now()): U
     usage: store.usage.daily({ sinceDay: sinceDay - USAGE_RANGE_DAYS[range], offsetMs }),
     sessions: store.agents.sessionsSince(sinceTs),
     subagents: store.subagents.countSince(sinceTs),
-    projects: store.projects.list().map((p) => ({ id: p.id, name: p.name })),
+    projects,
     flow: store.flow.trailsSince(sinceTs),
+    conflictHotspots: storedHotspots(store.ui.kv, now, projects),
   });
 }
 

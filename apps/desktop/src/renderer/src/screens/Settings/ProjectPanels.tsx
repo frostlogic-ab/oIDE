@@ -17,6 +17,7 @@ import { useProjectChecks } from '../Review/ProjectChecks';
 import type { LoadError } from './index';
 import { ProjectAutoMerge } from './ProjectAutoMerge';
 import { ProjectChecksEditor } from './ProjectChecksEditor';
+import { ProjectKeepBoth } from './ProjectKeepBoth';
 import { ProjectLeftovers } from './ProjectLeftovers';
 import { ProjectLocalMerge } from './ProjectLocalMerge';
 import { GroupHeading, Rd, inp, outlineBtn } from './ui';
@@ -66,6 +67,7 @@ const PROJECT_ANCHORS: ReadonlySet<SettingsAnchor> = new Set([
   'checks',
   'auto-merge',
   'local-merge',
+  'keep-both',
   'leftovers',
 ]);
 
@@ -407,12 +409,25 @@ function ProjectPanel({
                 >
                   <ProjectLocalMerge project={p} settings={settings} />
                 </div>
+                <div
+                  id={settingsAnchorId('keep-both', p.id)}
+                  tabIndex={-1}
+                  className="outline-none scroll-mt-4"
+                >
+                  <ProjectKeepBoth project={p} settings={settings} />
+                </div>
               </section>
             )}
           </>
         )}
         <section aria-labelledby={branchesId}>
           <GroupHeading id={branchesId}>Branches and worktrees</GroupHeading>
+          {/* Not gated on trust in main: an untrusted project keeps the switch here, with its agent branches. */}
+          {!p.trusted && settings && (
+            <div id={settingsAnchorId('keep-both', p.id)} tabIndex={-1} className="outline-none scroll-mt-4">
+              <ProjectKeepBoth project={p} settings={settings} />
+            </div>
+          )}
           <div id={settingsAnchorId('leftovers', p.id)} tabIndex={-1} className="outline-none scroll-mt-4">
             <ProjectLeftovers project={p} />
           </div>
