@@ -14,7 +14,14 @@ const temp = (prefix: string) => {
 };
 const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, stdio: 'ignore' });
 afterAll(() => {
-  for (const d of dirs) rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  for (const d of dirs) {
+    try {
+      rmSync(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    } catch {
+      // Windows under load: a git that searched the folder may hold it a moment after it exited
+      // (EPERM on the folder itself). A temp folder left behind fails nothing; the OS clears it.
+    }
+  }
 });
 
 let repo: string;

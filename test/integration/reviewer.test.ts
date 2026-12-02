@@ -45,7 +45,10 @@ async function builder(h: Harness, projectId: string, reviewer: string) {
   return until(h, b!.id, (s) => s.status === 'ready-for-review', 'builder ready for review');
 }
 
-describe('reviewer agents (main services, fake-claude)', () => {
+// Genuinely slow (wiki testing.md, "Load and flakes"): each test runs every main service and two or
+// three fake CLIs (builder and reviewer), each with its own git worktree; 5-7 s on an idle machine and
+// 3-4 times that while other agents and a second test run share it.
+describe('reviewer agents (main services, fake-claude)', { timeout: 60_000 }, () => {
   it('Request a review: a read-only reviewer on its own worktree ends with a verdict, comments and a clean-up', async () => {
     const { h, repo, project } = await setup();
     const b = await builder(h, project.id, 'reviewer-fail');
