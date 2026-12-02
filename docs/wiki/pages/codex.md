@@ -56,9 +56,16 @@ email) and refuses to write a fixture that holds an email or an account id.
   `--dangerously-bypass-hook-trust` and any other `-c` key are dropped with a warning.
 - **Env.** The shared allow-list, Codex's home and OpenAI's key variables, `OIDE_AGENT_ID`. No `CLAUDE_*`,
   `ANTHROPIC_*` or `extraEnv` (MCP secrets reach Codex over stdin).
-- **Refused launches.** A custom model, a Claude Code account, a routed or subagent strategy, the project folder, a
-  reviewer (Codex agents do not review yet), Bypass unless Settings › Codex › Allow Bypass is on, and in an untrusted
-  project a worktree with a `.codex/` folder (project config, hooks, approval `rules/`, MCP servers).
+- **Refused launches.** A custom model, a Claude Code account, a routed or subagent strategy, the project folder,
+  Bypass unless Settings › Codex › Allow Bypass is on, and in an untrusted project a worktree with a `.codex/` folder
+  (project config, hooks, approval `rules/`, MCP servers). A reviewer in any mode but Manual or Plan, or in a worktree
+  with a `.codex/` folder in any project.
+- **A reviewer** (`reviewOf`, ADR 0034 amendment 2026-12-02; [verification](verification.md#a-codex-reviewer)):
+  `--disable` for `CODEX_REVIEWER_DISABLED_FEATURES` (apps, plugins, hooks, multi_agent, browser_use, computer_use,
+  image_generation), the reviewer contract as `developerInstructions`, the read-only sandbox with oIDE declining file
+  changes (Plan), `web_search: "disabled"`, `autoAllow` = only `mcp__oide__review_diff` and
+  `mcp__oide__submit_verdict`, and every MCP server Codex lists (`mcpServerStatus/list`) but oIDE's switched off for
+  its thread (`mcp_servers.<name>.enabled = false`).
 - **What the driver sends** (`CodexLaunch`): MCP servers (`codexMcpConfig`; names that are not a TOML key, contain
   `__` or start with `oide_` are left out), the model (none for `default`), the mode's approval policy and sandbox,
   `developerInstructions` (the contract with Claude Code's tool names, without the ToolSearch hint, plus
@@ -138,7 +145,10 @@ extra-permission requests, user-input questions, sign-in token refreshes and dyn
 of another Codex thread (a subagent) is named by its own `item/started`, so its prompt shows its files.
 
 An agent started by a Codex agent (`agents_start`) is a Codex agent; a model Codex does not list is refused.
-Autopilot starts Codex agents only while Codex is found and not signed out.
+Autopilot starts Codex agents only while Codex is found and not signed out. The governor (Autopilot and Schedules)
+holds a Codex start at Settings › Agents › Autopilot's usage ceiling: the highest percent used of the usage windows
+Codex reported that have not reset (`codexUtilization`, from `account/rateLimits/updated`), and while Codex is known
+to be signed out (`signed_out`).
 
 ## Feature parity
 
@@ -152,8 +162,8 @@ Autopilot starts Codex agents only while Codex is found and not signed out.
 | Artifact agents, Autopilot starts | yes (Agent CLI picker; Settings › Agents › Agent CLI for new agents) |
 | Stop / resume / restart restore | yes (`turn/interrupt`, `thread/resume`) |
 | Context ring, `/compact` | yes |
-| Plan usage | the plan type and its usage windows (Settings › Codex, the status bar's Codex meter); Autopilot's usage ceiling does not read them yet |
-| Reviewer agents | no: Claude Code reviews Codex work |
+| Plan usage | the plan type and its usage windows (Settings › Codex, the status bar's Codex meter); the governor's usage ceiling reads them for Autopilot and scheduled Codex starts |
+| Reviewer agents | yes: Codex reviews other agents' work read-only (Settings › Agents › Reviewer `codex`, or first in the order for Another CLI); Claude Code reviews Codex work by default |
 | Work in the project folder, focus presets, routed / subagent strategies, effort control, custom models, Claude Code accounts | no |
 
 ## Tests
@@ -167,6 +177,9 @@ Autopilot starts Codex agents only while Codex is found and not signed out.
   runs Codex agents through main's services (prompt answered, Stop, restart and resume, Max running per CLI);
   `test/conformance/real-codex.test.ts` runs the same flows against the real Codex (`OIDE_REAL_CODEX=1`; passed on
   codex 0.172.0 on 2026-12-01).
+- `real-review.jsonl` (`record.mjs review`, 2026-12-02): a Codex reviewer launched as oIDE launches one; replayed in
+  `codex/driver.test.ts` and `test/integration/reviewer-cross-vendor.test.ts`. `launch.test.ts` and
+  `reviewer.test.ts` check that the recorder's contract and first message are the ones oIDE sends.
 
 ## Not verified
 

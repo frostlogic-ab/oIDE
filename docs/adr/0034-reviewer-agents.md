@@ -177,5 +177,58 @@ one supervisor (ADR 0030), so the other one can review: a check no single vendor
   installed and signed in has Claude Code work read by Antigravity (Google's model) and the other way round,
   through their own CLIs and plans. That is the point of the feature, and it changes who reads the code for users
   who only used one CLI before: the release note (the pull request title) says so, and `same` keeps each vendor's work with that vendor.
-- Out of scope: more than one reviewer per review; Codex, Cursor and other CLIs (they can join once they are
-  providers).
+- Out of scope: more than one reviewer per review; Cursor and other CLIs (they can join once they are providers).
+  Codex joined on 2026-12-02 (below).
+
+## Amendment (2026-12-02): Codex in the gate
+
+oIDE drives a third vendor's CLI, OpenAI's Codex (ADR 0040). With three, "the other CLI" is ambiguous, Codex could not
+review, and the governor did not read Codex's plan limits.
+
+- **Which CLI reviews.** `agents.verification.reviewerCli` gains `codex` (always Codex). `other` ("Another CLI") tries
+  the CLIs in a preference order the user sets, `agents.verification.reviewerOrder` (Settings › Agents › Order to try),
+  skipping the builder's own, and takes the first that is found, not known to be signed out and not out of quota
+  (`reviewerCandidates`, `reviewerCliProblem`; a Codex usage window at 100% that has not reset counts as out of
+  quota). The default order, Claude Code, Antigravity, Codex, keeps the two-vendor behaviour: Antigravity reviews a
+  Claude Code builder, Claude Code reviews an Antigravity or a Codex builder. Users choose to put Codex first.
+- **Fallback, as before, with every reason.** Each CLI skipped says why, in order, in `ReviewVerdict.fallbackReason`
+  ("Reviewed by Antigravity instead: Codex is not signed in"). When none can review, the builder's own CLI does
+  ("Reviewed by the same CLI (Claude Code): Codex is not signed in; Antigravity is not found"). A reviewer that errors
+  or is rate-limited hands the review to the builder's CLI once, as before: never to the next CLI in the order, never
+  a retry on the one that failed.
+- **A Codex reviewer's launch** (`buildCodexLaunch` with `reviewOf`, `CodexDriver`), each layer verified on codex
+  0.172.0:
+  1. *Tools that exist:* `codex app-server --disable` for apps, plugins, hooks, multi_agent, browser_use, computer_use
+     and image_generation (a user's `--enable` of one of them is dropped), `web_search: "disabled"`, and every MCP server
+     Codex lists before the thread (`mcpServerStatus/list`) but oIDE's switched off for the thread
+     (`mcp_servers.<name>.enabled = false`; checked live: a server so configured reports `disabled`). A name that cannot
+     be a config key, or no answer, stops the reviewer.
+  2. *Allow list:* only `mcp__oide__review_diff` and `mcp__oide__submit_verdict`; no project allow or ask rule.
+  3. *Deny:* the user's and the project's deny rules still apply; oIDE declines every file change itself (Plan).
+  4. *Automatic deny:* every other request (a command Codex does not know to be read-only, another MCP tool) is denied
+     by the supervisor with no prompt (`REVIEWER_DENY`). The mode is Plan (Codex's `read-only` sandbox, approval policy
+     `untrusted`); the user cannot change it.
+  5. *A throwaway worktree*, as for every reviewer.
+  6. *No repo configuration:* a branch that ships `.codex/` (project config, hooks, command rules, MCP servers) is never
+     reviewed by Codex; the launch refuses it in any project, and a Codex builder there is reviewed by Claude Code.
+- **What Codex cannot enforce, and what covers it.** Codex runs commands it judges read-only without asking, inside
+  its read-only sandbox; its sandbox alone does not stop a file change the client accepts (ADR 0040), which is why
+  oIDE declines them. Anything that still lands on disk stays in the reviewer's throwaway worktree, deleted with its
+  branch when the review ends, as for Antigravity. On Windows, Codex asked before a compound PowerShell listing, which
+  the supervisor denied: a Codex reviewer may read less there, and leans on `review_diff`.
+- **Tests replay a real recording.** `tools/codex-fixtures/record.mjs review` records a reviewer from the user's own
+  signed-in Codex with oIDE's launch (flags, `mcpServerStatus/list`, sandbox, contract, first message: the tests
+  compare the recorder's texts with the code) and its permission answers, plus `REVIEW_PROBE` (one line oIDE never
+  sends, asking it to try the shell and a write). `real-review.jsonl` (codex 0.172.0): `review_diff` without a prompt,
+  `node --test` and a PowerShell listing asked and denied, a write declined, then `submit_verdict` with a fail verdict
+  and one answer per criterion. Replayed in `codex/driver.test.ts` and `test/integration/reviewer-cross-vendor.test.ts`.
+- **Models and accounts.** A Codex reviewer uses Settings › Codex › Model and the Codex sign-in, and takes a Max running
+  slot on Codex only (ADR 0024). A Claude Code reviewer of a Codex builder runs on the default Claude Code account.
+- **Autopilot and Schedules.** Autopilot already starts on Codex when it is Spawn's default CLI (ADR 0039). The
+  governor's usage-ceiling line now reads Codex's usage windows (`account/rateLimits/updated`: the highest percent
+  used of the windows that have not reset), and its `signed_out` line Codex's sign-in. Antigravity reports no windows,
+  so only the other lines apply to it.
+- **Telemetry.** `review_agent_run` gains `provider` (claude, antigravity, codex: the reviewer's CLI);
+  `agents.verification.reviewerOrder` is an allow-listed setting key (never its value).
+- **Consequence.** With Codex first in the order, Claude Code and Antigravity work is read by OpenAI's model through
+  the user's own Codex and plan. The default order does not do that; the user chooses it.
