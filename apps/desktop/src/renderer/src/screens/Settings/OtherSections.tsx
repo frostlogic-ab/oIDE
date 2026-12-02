@@ -231,6 +231,37 @@ function TeachingTipsRow({ settings }: { settings: Settings }) {
   );
 }
 
+/* ------------------------------------------------------------------------ Editor */
+
+export function EditorSection({ settings }: { settings: Settings }) {
+  const [busy, setBusy] = useState(false);
+  const save = async (patch: Record<string, unknown>) => {
+    setBusy(true);
+    await savePatch(patch);
+    setBusy(false);
+  };
+  return (
+    <>
+      <H1>Editor</H1>
+      <Rd>How files you edit in Files are written to disk.</Rd>
+      <Row
+        title="Auto save"
+        desc="Write an edited file a moment after you stop typing, and before its tab closes, so there is no need to press Ctrl+S (Cmd+S on a Mac). Off: a file is written only when you press Ctrl+S or Save."
+      >
+        {({ titleId, descId }) => (
+          <Toggle
+            aria-labelledby={titleId}
+            aria-describedby={descId}
+            disabled={busy}
+            checked={settings.editor.autoSave}
+            onChange={(on) => void save({ editor: { autoSave: on } })}
+          />
+        )}
+      </Row>
+    </>
+  );
+}
+
 /* ----------------------------------------------------------------------- Privacy */
 
 /**

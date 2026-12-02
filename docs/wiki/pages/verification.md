@@ -54,6 +54,34 @@ through `needsPerson(summary)` ([ADR 0035](../../adr/0035-paths-that-always-need
   confirms in a native dialog in main that lists the commands (skipped when saving an unchanged
   or empty list).
 
+### oIDE's own checks (this repository)
+
+oIDE gates its own agents. The repository declares four checks in `.oide/checks.json`:
+
+| Check | Command | Timeout | Measured (2026-12-02, 32-thread Windows machine) |
+|---|---|---|---|
+| Typecheck | `pnpm typecheck` | 600 s | 3 s with the turbo cache, 44 s cold |
+| Lint | `pnpm lint` | 600 s | 31 s alone, up to about 120 s next to two test runs |
+| Test | `pnpm test` | 1200 s | 230 to 270 s with two runs and four other agents going |
+| Wiki lint | `pnpm wiki:lint` | 120 s | 5 s |
+
+- Timeouts are about four times the slowest time measured under load. The slowest check (Test) took
+  about 270 s with two suites running at once (the most `ChecksService` allows) and four other agents
+  at work, well under its 1200 s.
+- A new worktree has no `node_modules`, so `.oide/config.json` sets `setup` to
+  `pnpm install --frozen-lockfile --prefer-offline` (about 50 s from a warm pnpm store). Without it
+  every check would fail at once.
+- `test/oide-own-checks.test.ts` keeps both files valid and in step with the root `package.json`
+  scripts: a bad file reads as "no checks" and would quietly turn the gate off.
+- **Accept once per machine.** The list runs only after a person accepts it: Review (or Settings ›
+  Projects › Checks) shows "This project's checks changed" with **Accept**. Do this again whenever
+  the file changes on `main`.
+- `.oide/**` is a built-in [path that always needs a person](human-paths.md), so a change to these
+  files (including the one that added them) ends `needs-person` instead of landing by itself.
+- Under load the suite still has timing-sensitive integration tests that pass alone but time out with
+  other agents running. Until they are fixed (board card "Flaky tests under load"), the gate may send
+  work back for a flake.
+
 ### The runner (`ChecksService`, `apps/desktop/src/main/services/checks.ts`)
 
 `run(agentId, 'submit' | 'manual')` refuses unless:

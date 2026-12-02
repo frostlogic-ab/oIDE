@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { files as mockFiles, mockHash } from '../../lib/mock/scm';
 import { keymap } from '../../lib/keymap';
@@ -8,9 +8,10 @@ import { useUi } from '../../stores/ui';
 import { useRouter } from '../../stores/router';
 import { useSettings } from '../../stores/settings';
 import { setupMockApp } from '../SourceControl/testing';
-import { ancestorDirs, tabId, useFiles, visibleRows } from './filesStore';
+import { ancestorDirs, setPendingSavesFlusher, tabId, useFiles, visibleRows } from './filesStore';
 import FilesScreen from './index';
 import { useSearch } from './searchStore';
+import { useChanges } from './changesStore';
 import type { EditorPaneProps } from './EditorPane';
 
 // Monaco does not run in jsdom: a stand-in pane that can "type" into the active tab.
@@ -25,6 +26,12 @@ vi.mock('./EditorPane', () => ({
       </button>
       <button type="button" onClick={() => onStatus({ line: 3, column: 7, language: 'Markdown', dirty: true, saving: false, readOnly: false })}>
         Report status
+      </button>
+      <button type="button" onClick={() => onStatus({ line: 3, column: 7, language: 'Markdown', dirty: true, saving: true, readOnly: false })}>
+        Report saving
+      </button>
+      <button type="button" onClick={() => onStatus({ line: 3, column: 7, language: 'Markdown', dirty: true, saving: false, readOnly: false, autoSaveFailed: true })}>
+        Report a failed auto save
       </button>
       <output aria-label="Changes shown">{diff?.layout ?? 'off'}</output>
       <button type="button" onClick={() => onDirty(active.id, true)}>
@@ -45,6 +52,16 @@ beforeEach(() => {
 });
 
 const OIDE = '/Users/you/code/oide';
+
+/** Settings › Editor › Auto save, for this test only (the settings store outlives a test). */
+function autoSave(on: boolean): void {
+  const s = useSettings.getState().settings!;
+  useSettings.setState({ settings: { ...s, editor: { ...s.editor, autoSave: on } } });
+  onTestFinished(() => {
+    const now = useSettings.getState().settings;
+    if (now) useSettings.setState({ settings: { ...now, editor: { ...now.editor, autoSave: true } } });
+  });
+}
 
 describe('Files opened from outside the app', () => {
   it('opens a loose file alone (no history, agents or links) and a project file in its project', async () => {
@@ -320,13 +337,14 @@ describe('Files editor tabs', () => {
 
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
     try {
+      // Auto save is on, but nothing could write the edit (no editor here): it asks.
       fireEvent.click(screen.getByRole('button', { name: 'Close invoice.ts' }));
-      expect(confirm).toHaveBeenCalledWith('src/invoices/invoice.ts has unsaved changes. Close it anyway?');
+      await waitFor(() => expect(confirm).toHaveBeenCalledWith('src/invoices/invoice.ts has unsaved changes. Close it anyway?'));
       expect(useFiles.getState().tabs).toHaveLength(1);
 
       confirm.mockReturnValue(true);
       fireEvent.click(screen.getByRole('button', { name: 'Close invoice.ts' }));
-      expect(useFiles.getState().tabs).toHaveLength(0);
+      await waitFor(() => expect(useFiles.getState().tabs).toHaveLength(0));
       expect(useFiles.getState().dirty).toEqual({});
     } finally {
       confirm.mockRestore();
@@ -369,11 +387,11 @@ describe('Files editor tabs', () => {
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
     try {
       fireEvent.click(within(await menuFor(/a\.ts/)).getByRole('menuitem', { name: 'Close all' }));
-      expect(confirm).toHaveBeenCalledWith('2 files have unsaved changes. Close them anyway?');
+      await waitFor(() => expect(confirm).toHaveBeenCalledWith('2 files have unsaved changes. Close them anyway?'));
       expect(names()).toEqual(['a.ts', 'c.ts']);
       confirm.mockReturnValue(true);
       fireEvent.click(within(await menuFor(/a\.ts/)).getByRole('menuitem', { name: 'Close all' }));
-      expect(names()).toEqual([]);
+      await waitFor(() => expect(names()).toEqual([]));
       expect(useFiles.getState().dirty).toEqual({});
     } finally {
       confirm.mockRestore();
@@ -384,6 +402,8 @@ describe('Files editor tabs', () => {
 describe('Files tab bar', () => {
   it('holds only the open files; views, position and Save sit in the file status bar', async () => {
     await setupMockApp({ screen: 'files', params: {} });
+    await useSettings.getState().load();
+    autoSave(false);
     useFiles.getState().openFile('billing-api', '/Users/you/code/billing-api', 'README.md');
     render(<FilesScreen />);
     const tablist = await screen.findByRole('tablist', { name: 'Open files' });
@@ -401,6 +421,64 @@ describe('Files tab bar', () => {
     expect(within(status).getByRole('button', { name: 'Save' })).toBeTruthy();
     fireEvent.click(within(status).getByRole('button', { name: 'Edit' }));
     expect(status.textContent).toContain('Ln 3, Col 7 · Markdown');
+  });
+});
+
+describe('Files auto save', () => {
+  it('shows no Save button while Auto save keeps the file written, "Saving…" while it writes, and Save again when it failed', async () => {
+    await setupMockApp({ screen: 'files', params: {} });
+    await useSettings.getState().load();
+    useFiles.getState().openFile('billing-api', '/Users/you/code/billing-api', 'README.md');
+    render(<FilesScreen />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Type in README.md' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Report status' }));
+    const status = screen.getByRole('contentinfo', { name: 'File status' });
+    expect(within(screen.getByRole('tab', { name: /README\.md/ })).getByLabelText('unsaved changes')).toBeTruthy();
+    expect(within(status).queryByRole('button', { name: 'Save' })).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Report saving' }));
+    expect(within(status).getByRole('status').textContent).toBe('Saving…');
+    fireEvent.click(screen.getByRole('button', { name: 'Report a failed auto save' }));
+    expect(within(status).getByRole('button', { name: 'Save' })).toBeTruthy();
+
+    // Settings › Editor › Auto save off: the Save button is back.
+    fireEvent.click(screen.getByRole('button', { name: 'Report status' }));
+    expect(within(status).queryByRole('button', { name: 'Save' })).toBeNull();
+    autoSave(false);
+    expect(await within(status).findByRole('button', { name: 'Save' })).toBeTruthy();
+  });
+
+  it('writes the pending saves of closing tabs first, so it does not ask', async () => {
+    await setupMockApp({ screen: 'files', params: {} });
+    await useSettings.getState().load();
+    const root = '/Users/you/code/billing-api';
+    useFiles.getState().openFile('billing-api', root, 'a.ts');
+    render(<FilesScreen />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Type in a.ts' }));
+    const flushed: string[][] = [];
+    setPendingSavesFlusher(async (ids) => {
+      flushed.push([...ids]);
+      for (const id of ids) useFiles.getState().setDirty(id, false);
+    });
+    onTestFinished(() => setPendingSavesFlusher(async () => {}));
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    try {
+      fireEvent.click(screen.getByRole('button', { name: 'Close a.ts' }));
+      await waitFor(() => expect(useFiles.getState().tabs).toEqual([]));
+      expect(flushed).toEqual([[tabId(root, 'a.ts')]]);
+      expect(confirm).not.toHaveBeenCalled();
+
+      // Auto save off: nothing is written for you, closing asks.
+      autoSave(false);
+      useFiles.getState().openFile('billing-api', root, 'a.ts');
+      fireEvent.click(await screen.findByRole('button', { name: 'Type in a.ts' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Close a.ts' }));
+      expect(confirm).toHaveBeenCalledWith('a.ts has unsaved changes. Close it anyway?');
+      expect(flushed).toHaveLength(1);
+      expect(useFiles.getState().tabs).toHaveLength(1);
+    } finally {
+      confirm.mockRestore();
+    }
   });
 });
 
@@ -515,6 +593,25 @@ describe('Files changes view', () => {
     useFiles.getState().openFile('billing-api', BILLING, 'package.json');
     await waitFor(() => expect(screen.queryByRole('group', { name: 'Changes view' })).toBeNull());
     expect(shown()).toBe('off');
+  });
+
+  it('a file being edited stays in the editor when its save makes it changed (no jump to its diff)', async () => {
+    await setupMockApp({ screen: 'files', params: {} });
+    useFiles.getState().openFile('billing-api', BILLING, 'package.json');
+    render(<FilesScreen />);
+    const id = tabId(BILLING, 'package.json');
+    await waitFor(() => expect(useChanges.getState().byRoot[BILLING]).toBeTruthy());
+    expect(shown()).toBe('off');
+    fireEvent.click(screen.getByRole('button', { name: 'Type in package.json' }));
+    await waitFor(() => expect(useFiles.getState().diffView[id]).toBe('off'));
+
+    // Auto save wrote it: the checkout now reports it modified.
+    const tree = mockFiles.get(BILLING)!;
+    tree.set('package.json', `${tree.get('package.json')} `);
+    await act(() => useChanges.getState().load(BILLING));
+    expect(useChanges.getState().byRoot[BILLING]?.byPath.get('package.json')?.status).toBe('modified');
+    expect(shown()).toBe('off');
+    expect(pressed('File')).toBe('true');
   });
 
   it('a changed Markdown file opens on its changes; Preview and Edit leave them', async () => {
