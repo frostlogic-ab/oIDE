@@ -8,6 +8,7 @@ import {
   matchHumanPath,
   needsPerson,
   needsPersonFrom,
+  needsPersonPathsText,
   normalizeRepoPath,
 } from './human-paths.js';
 import { ProjectConfig, Settings } from './settings.js';
@@ -163,5 +164,14 @@ describe('summary field and helper', () => {
     expect(Settings.shape.permissions.parse({}).humanPaths).toEqual([]);
     // A repo file with odd entries keeps the good ones instead of failing the whole config.
     expect(ProjectConfig.parse({ humanPaths: ['src/billing/**', 3, null, '  db/** '] }).humanPaths).toEqual(['src/billing/**', 'db/**']);
+  });
+});
+
+describe('needsPersonPathsText', () => {
+  it('lists the sample, then how many more; a check that could not read the diff says so', () => {
+    const m = (path: string) => ({ path, pattern: '.oide/**', source: 'built-in' as const });
+    expect(needsPersonPathsText({ count: 1, sample: [m('.oide/checks.json')], submittedAt: 1 })).toBe('.oide/checks.json');
+    expect(needsPersonPathsText({ count: 4, sample: [m('a'), m('b')], submittedAt: 1 })).toBe('a, b and 2 more');
+    expect(needsPersonPathsText({ count: 1, sample: [{ path: '', pattern: UNREADABLE_PATH, source: 'unreadable' }], submittedAt: 1 })).toBe('paths oIDE could not check');
   });
 });
