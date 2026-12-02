@@ -1,8 +1,9 @@
 import { constants as fsConstants, existsSync } from 'node:fs';
-import { lstat, mkdir, open, rename, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, open, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { z } from 'zod';
 import { ProjectChecks, ProjectConfig, ProjectExtensions, ProjectPermissions, ProjectTechniques } from '@oide/protocol';
+import { renameReplacing } from './util.js';
 
 /**
  * `<repo>/.oide/{config,permissions,techniques,extensions,checks}.json`: project settings a team shares
@@ -133,7 +134,7 @@ export async function writeOideFile<K extends OideFileKind>(repo: string, kind: 
   const body = typeof schemaRef === 'string' ? { $schema: schemaRef, ...(parsed as object) } : parsed;
   const tmp = `${p}.${process.pid}.${Date.now()}.tmp`;
   await writeFile(tmp, JSON.stringify(body, null, 2) + '\n', 'utf8');
-  await rename(tmp, p);
+  await renameReplacing(tmp, p);
   return parsed;
 }
 

@@ -27,7 +27,10 @@ async function diverged(theirs: Record<string, string>, ours: Record<string, str
   return b;
 }
 
-describe('pullDiverged', () => {
+// Genuinely slow (wiki testing.md, "Load and flakes"): each test clones, fetches and pulls through a
+// local remote (git-upload-pack, through MSYS sh.exe on Windows); 2-7 s on an idle machine and 3-4 times
+// that while other agents and a second test run share it.
+describe('pullDiverged', { timeout: 60_000 }, () => {
   it('fast-forward-only pull refuses a diverged branch', async () => {
     const b = await diverged({ 'theirs.txt': 't\n' }, { 'ours.txt': 'o\n' });
     expect(await syncState(b)).toMatchObject({ ahead: 1, behind: 1 });

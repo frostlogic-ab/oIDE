@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { appendFileSync, existsSync, readFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { AgentEvent, AgentStatus, AgentSummary } from '../../packages/protocol/src/index.js';
 import { BUILTIN_PRESETS } from '../../packages/store/src/index.js';
 import { makeRepo, tempDir, waitFor } from '../integration/harness.js';
@@ -331,8 +331,10 @@ describe('M2 gate: six agents, three projects, a compressed working day', () => 
       expect(maxLive).toBeGreaterThan(0);
       expect(maxLive).toBeLessThanOrEqual(6);
       expect(stale).toBe(0);
+      // A resume shows its idle status as soon as the CLI is spawned (nothing to send), before the
+      // process has started and recorded its argv: under load the last cycle's line comes later.
+      await vi.waitFor(() => expect(readLaunches(record).filter((l) => l.resume).length).toBeGreaterThanOrEqual(counts['rate-limit']), { timeout: 30_000, interval: 50 });
       const launches = readLaunches(record);
-      expect(launches.filter((l) => l.resume).length).toBeGreaterThanOrEqual(counts['rate-limit']);
       // Every agent kept one session all day (resumes reuse it).
       expect(new Set(launches.map((l) => l.session)).size).toBe(6);
       expect(duplicates).toEqual([]);

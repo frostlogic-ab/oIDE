@@ -260,7 +260,10 @@ describe('merge', () => {
   });
 });
 
-describe('remote', () => {
+// Genuinely slow (wiki testing.md, "Load and flakes"): every push, fetch and clone to a local remote
+// starts git-receive-pack or git-upload-pack, through MSYS sh.exe on Windows; these tests take 3-7 s on
+// an idle machine and 3-4 times that while other agents and a second test run share it.
+describe('remote', { timeout: 60_000 }, () => {
   it('pulls fast-forward only and pushes with upstream', async () => {
     const bare = join(tempDir(), 'origin.git');
     sh(tempDir(), 'init', '-q', '--bare', '-b', 'main', bare);
