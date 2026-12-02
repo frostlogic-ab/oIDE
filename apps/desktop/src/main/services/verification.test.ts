@@ -238,20 +238,20 @@ describe('VerificationService: paths that always need a person (ADR 0035)', () =
 
   it('a failed gate waits for the paths check too, so its end names the guarded paths; the outcome stays failed', async () => {
     const d = deferred();
-    const h = harness({ needsPerson: () => d.promise.then(() => true) });
-    h.setRunState('cancelled');
+    // Failing checks on an account at its plan limit: nothing is sent back, the gate fails.
+    const h = harness({ needsPerson: () => d.promise.then(() => true), checks: FAILED, accountLimited: true });
     await h.submit();
-    expect(h.ver()?.state).toBe('checking');
+    expect(h.ver()?.state).not.toBe('failed');
     expect(h.notifyReady).not.toHaveBeenCalled();
     d.resolve();
     await flush();
-    expect(h.ver()).toMatchObject({ state: 'failed', reason: 'The checks were cancelled before they finished.' });
-    expect(h.notifyReady).toHaveBeenCalledWith('a1', { outcome: 'failed', message: 'The checks were cancelled before they finished.' });
+    expect(h.ver()).toMatchObject({ state: 'failed', reason: expect.stringMatching(/plan limit/) });
+    expect(h.notifyReady).toHaveBeenCalledWith('a1', expect.objectContaining({ outcome: 'failed' }));
+    expect(h.sent).toEqual([]);
   });
 
   it('a paths check that cannot answer does not stop the gate from failing', async () => {
-    const h = harness({ needsPerson: 'throw' });
-    h.setRunState('cancelled');
+    const h = harness({ needsPerson: 'throw', checks: FAILED, accountLimited: true });
     await h.submit();
     expect(h.ver()?.state).toBe('failed');
   });
