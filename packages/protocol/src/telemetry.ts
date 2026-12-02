@@ -973,7 +973,7 @@ export const TELEMETRY_EVENTS = {
   review_agent_run: def({
     from: 'main',
     question:
-      'Do independent reviewer agents (ADR 0034) end with a verdict: how often do reviews pass, fail, end without a verdict, get cancelled or fail to run, what starts them, how many findings do they report, how many acceptance criteria do they judge and find unmet, how often does the other vendor’s CLI review (cross-vendor review), and how often does it fall back to the builder’s own CLI?',
+      'Do independent reviewer agents (ADR 0034) end with a verdict: how often do reviews pass, fail, end without a verdict, get cancelled or fail to run, what starts them, how many findings do they report, how many acceptance criteria do they judge and find unmet, how often does the other vendor’s CLI review (cross-vendor review), how often does it fall back to the builder’s own CLI, and how often does a merge of main with resolved conflicts get a resolution review instead of a full one?',
     props: z.object({
       trigger: z.enum(['manual', 'gate']),
       outcome: z.enum(['pass', 'fail', 'no_verdict', 'cancelled', 'error']),
@@ -990,6 +990,8 @@ export const TELEMETRY_EVENTS = {
       fallback: z.boolean(),
       /** Screenshots of the running app the reviewer was shown (ADR 0041; never an image, caption or URL). */
       evidence: CountBucket.optional(),
+      /** The whole change (`full`), or only how a merge of main with conflicts was resolved (`resolution`, ADR 0036). */
+      scope: z.enum(['full', 'resolution']).optional(),
     }),
   }),
   page_captured: def({

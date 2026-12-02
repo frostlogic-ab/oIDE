@@ -2,7 +2,7 @@ import { existsSync, realpathSync, statSync } from 'node:fs';
 import { rmdir } from 'node:fs/promises';
 import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { AGY_DEFAULT_MODEL, CODEX_DEFAULT_MODEL, type AgentDriver, type detectAntigravity, type detectCodex } from '@oide/agent-core';
-import { Git, WorktreeManager, commit as gitCommit, isInside, onlyBaseMergedIn, resolveTool, samePath, setRepoTrustResolver, status as gitStatus, worktreeFingerprint, type GhCli } from '@oide/git';
+import { Git, WorktreeManager, commit as gitCommit, isInside, onlyBaseMergedIn, resolvedBaseMerge, resolveTool, samePath, setRepoTrustResolver, status as gitStatus, worktreeFingerprint, type GhCli } from '@oide/git';
 import { OideMcpServer, type ArtifactsBackend as McpArtifactsBackend } from '@oide/mcp-server';
 import { BOARD_OIDE_AUTHOR, BOARD_OIDE_AUTHOR_NAME, BoardPlanError, boardOpsArea, checkPlanningOps, type BoardPlanRefusal, countBucket, DEFAULT_ACCOUNT, reachCommands, parseBoard, PERMISSION_MODE_LABELS, providerOf, resolveModel, serializeBoard, type AgentArtifactFileInput, type ArtifactMeta, type BoardOp, type AgentProvider, type ModelStrategy, type PermissionMode } from '@oide/protocol';
 import { ArtifactStore, SqliteSecretStore, openStore, readOideFile, type Store } from '@oide/store';
@@ -1036,6 +1036,12 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       commitForReview: (id) => git.commitForReview(id),
       diff: (id) => git.diff(id),
       fingerprint: (id) => git.workFingerprint(id),
+      // Resolution review (ADR 0036): only main merged in since the last pass, conflicts resolved, nothing else.
+      resolution: async (id, reviewed, current) => {
+        const s = agents.supervisor.get(id);
+        if (!s?.worktreePath || !s.baseRef || !existsSync(s.worktreePath)) return undefined;
+        return resolvedBaseMerge(s.worktreePath, { reviewed, current, base: s.baseRef.replace(/^origin\//, '') });
+      },
     },
     addComments: (builderId, findings) => store.review.addReviewerComments(builderId, findings),
     onCommentsChanged: (agentId) => ctx.emit('review.commentsChanged', { agentId }),
