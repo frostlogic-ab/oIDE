@@ -32,7 +32,7 @@ describe('Settings › agents.autoFixPrs (Fix pull requests on their own)', () =
 
 describe('Settings › agents.landing (Open pull requests on their own, ADR 0038)', () => {
   it('is off by default, also for settings saved before it existed', () => {
-    expect(Settings.parse(base).agents.landing).toEqual({ openPr: 'never', autoMerge: {} });
+    expect(Settings.parse(base).agents.landing).toEqual({ openPr: 'never', autoMerge: {}, keepCurrent: false });
     expect(Settings.parse({ ...base, agents: { notifications: {}, landing: { openPr: 'verified' } } }).agents.landing.autoMerge).toEqual({});
   });
 

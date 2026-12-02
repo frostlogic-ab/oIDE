@@ -55,6 +55,40 @@ function AutoMergeNote({ agent }: { agent: AgentSummary }) {
   );
 }
 
+/**
+ * Keep branches current (ADR 0038): merging what the branch lands on into it conflicts, so oIDE merged
+ * nothing. Ask to resolve sends the agent the conflicts (the same flow as the Merge dialog's).
+ */
+export function BaseConflictNote({ agent }: { agent: AgentSummary }) {
+  const [busy, setBusy] = useState(false);
+  const bc = agent.baseConflict;
+  if (!bc || agent.mergeConflict) return null;
+  const n = bc.files.length;
+  const ask = async () => {
+    setBusy(true);
+    try {
+      const r = await oide.invoke('git.askToResolve', { agentId: agent.id, source: 'keep-current' });
+      const when = r.status === 'queued' ? ' It is queued until a slot is free (Settings › Agents › Max running).' : '';
+      toast(`Sent the conflicts with ${bc.target} to ${agent.title}.${when}`, 'success');
+    } catch (err) {
+      toast(`Couldn't send the conflicts: ${ipcErrorMessage(err)}`, 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <span className="flex items-center gap-2 text-[11.5px] text-warn leading-[1.45]" data-testid="base-conflict-note">
+      <span className="flex-1 min-w-0">
+        Conflicts with {bc.target}
+        {n ? ` in ${n} ${n === 1 ? 'file' : 'files'}` : ''}. oIDE did not merge it into this branch.
+      </span>
+      <Button variant="ghost" size={28} className="rounded-md text-[12px]! shrink-0" loading={busy} onClick={() => void ask()} aria-label={`Ask ${agent.title} to resolve the conflicts with ${bc.target}`}>
+        Ask to resolve
+      </Button>
+    </span>
+  );
+}
+
 const SECTION_LABEL = 'text-[11px] font-semibold tracking-[0.08em] uppercase text-ink-3';
 
 export interface SummaryPanelProps {
@@ -331,6 +365,7 @@ export function SummaryPanel({ agent, worktree, comments, prAvailable, prReason,
             )}
             {agent.pr?.openedBy === 'oide' && <span className="text-[11.5px] text-ink-3 leading-[1.45]">{OPENED_BY_OIDE}</span>}
             <AutoMergeNote agent={agent} />
+            <BaseConflictNote agent={agent} />
             <MergeStatus agent={agent} prediction={prediction} />
             <Button ref={mergeRef} variant="ghost" size={32} className="rounded-md text-[12.5px]!" onClick={openMerge}>
               Merge worktree into {target} locally

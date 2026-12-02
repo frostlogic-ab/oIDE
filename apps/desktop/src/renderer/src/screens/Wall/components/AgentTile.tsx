@@ -145,7 +145,7 @@ function TileView({ agent, projectName, focused, highlighted }: TileViewProps) {
       <h2 id={titleId} className="m-0 mx-3 mt-1 mb-2 min-w-0 text-[14px] font-semibold leading-[1.35] break-words">
         {agent.title}
       </h2>
-      {(badge || agy || codex || agent.mergeConflict || agent.prFix || agent.reviewOf || agent.autopilot || agent.schedule || verdict || gate || personFiles > 0) && (
+      {(badge || agy || codex || agent.mergeConflict || agent.baseConflict || agent.prFix || agent.reviewOf || agent.autopilot || agent.schedule || verdict || gate || personFiles > 0) && (
         <div className="flex flex-wrap items-center gap-1.5 mx-3 -mt-1 mb-2">
           {agent.reviewOf && (
             <Tooltip content={<TipLines lines={reviewerTip(providerOf(agent), builderTitle)} />} placement="bottom-start" portal>
@@ -203,6 +203,11 @@ function TileView({ agent, projectName, focused, highlighted }: TileViewProps) {
           {agent.mergeConflict && (
             <Badge tone="warn" icon="branch" title={`Resolving the merge conflicts with ${agent.mergeConflict.target} that oIDE sent it`}>
               Resolving merge conflicts
+            </Badge>
+          )}
+          {agent.baseConflict && !agent.mergeConflict && (
+            <Badge tone="warn" icon="branch" title={`Merging ${agent.baseConflict.target} into this branch conflicts, so oIDE merged nothing. Open Review to ask the agent to resolve it.`}>
+              Conflicts with {agent.baseConflict.target.replace(/^origin\//, '')}
             </Badge>
           )}
           {agent.prFix && (
