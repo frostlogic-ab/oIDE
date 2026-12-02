@@ -1,4 +1,4 @@
-import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -123,11 +123,12 @@ describe('How work lands is local, Manual by default, and guarded in main', () =
   it('nothing that reads repository files knows the setting', () => {
     const offenders: string[] = [];
     const walk = (dir: string) => {
-      for (const name of readdirSync(dir)) {
-        const p = join(dir, name);
-        if (statSync(p).isDirectory()) {
-          if (!['node_modules', 'dist', 'out'].includes(name)) walk(p);
-        } else if (/\.ts$/.test(name) && !/\.test\.ts$/.test(name) && /landingMode|landing\.mode|merge_main/.test(readFileSync(p, 'utf8'))) offenders.push(relative(ROOT, p).split(sep).join('/'));
+      // Directory entries carry their type, so no stat precedes the read (no check-then-use race).
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const p = join(dir, entry.name);
+        if (entry.isDirectory()) {
+          if (!['node_modules', 'dist', 'out'].includes(entry.name)) walk(p);
+        } else if (entry.isFile() && /\.ts$/.test(entry.name) && !/\.test\.ts$/.test(entry.name) && /landingMode|landing\.mode|merge_main/.test(readFileSync(p, 'utf8'))) offenders.push(relative(ROOT, p).split(sep).join('/'));
       }
     };
     walk(join(ROOT, 'packages/store/src'));
