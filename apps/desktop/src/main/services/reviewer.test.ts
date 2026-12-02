@@ -3,7 +3,7 @@ import { CliInfo, reviewedByLine, type AgentProvider, type AgentSpec, type Agent
 // The recorder's reviewer goal must be the one oIDE sends (checked below).
 // @ts-expect-error: a plain .mjs script without types
 import { REVIEW_GOAL } from '../../../../../tools/codex-fixtures/record.mjs';
-import { dataBlock, forReviewerCli, NUDGE, patchLines, placeFindings, reviewCriteria, reviewerCliProblem, reviewerGoal, ReviewerService, wantedReviewerCli, type ReviewerAgents, type ReviewerOptions } from './reviewer.js';
+import { dataBlock, forReviewerCli, NUDGE, patchLines, RESOLUTION_MAX_CHARS, placeFindings, reviewCriteria, reviewerCliProblem, reviewerGoal, ReviewerService, wantedReviewerCli, type ReviewerAgents, type ReviewerOptions } from './reviewer.js';
 
 const summary = (patch: Partial<AgentSummary> & { id: string }): AgentSummary => ({
   projectId: 'p1',
@@ -26,7 +26,7 @@ const summary = (patch: Partial<AgentSummary> & { id: string }): AgentSummary =>
 const DIFF: FileDiff[] = [{ path: 'src/login.ts', status: 'modified', additions: 2, deletions: 1, binary: false, patch: '@@ -10,3 +10,4 @@\n ctx\n-old\n+new1\n+new2\n ctx2\n' }];
 
 /** A fake agent service: agents are summaries whose status the test drives. */
-function harness(opts: { trusted?: boolean; builder?: Partial<AgentSummary>; spec?: Partial<AgentSpec>; card?: { title: string; body: string }; reviewerCli?: ReviewerCli; order?: AgentProvider[]; problems?: Partial<Record<AgentProvider, string>>; agyModel?: string; agyFiles?: string[]; codexFiles?: string[]; evidence?: ReviewerOptions['evidence'] } = {}) {
+function harness(opts: { trusted?: boolean; builder?: Partial<AgentSummary>; spec?: Partial<AgentSpec>; card?: { title: string; body: string }; reviewerCli?: ReviewerCli; order?: AgentProvider[]; problems?: Partial<Record<AgentProvider, string>>; agyModel?: string; agyFiles?: string[]; codexFiles?: string[]; evidence?: ReviewerOptions['evidence']; resolution?: ReviewerOptions['git']['resolution'] } = {}) {
   const agents = new Map<string, AgentSummary>();
   const specs = new Map<string, AgentSpec>();
   const spawned: AgentSpecInput[] = [];
@@ -88,6 +88,7 @@ function harness(opts: { trusted?: boolean; builder?: Partial<AgentSummary>; spe
       commitForReview: async () => (committed++, true),
       diff: async () => DIFF,
       fingerprint: async () => fingerprint,
+      ...(opts.resolution ? { resolution: opts.resolution } : {}),
     },
     addComments: (builderId, findings) =>
       findings.map((f, i) => {
@@ -242,7 +243,7 @@ describe('ReviewerService (ADR 0034)', () => {
     h.setStatus(r.id, 'has-question');
     await tick();
     expect(h.cleaned).toEqual([r.id]);
-    expect(h.tracked).toEqual([{ name: 'review_agent_run', trigger: 'manual', outcome: 'fail', findings: '2-5', criteria: '0', unmet: '0', reviewer: 'same', fallback: false, provider: 'claude', evidence: '0' }]);
+    expect(h.tracked).toEqual([{ name: 'review_agent_run', trigger: 'manual', outcome: 'fail', findings: '2-5', criteria: '0', unmet: '0', reviewer: 'same', fallback: false, provider: 'claude', evidence: '0', scope: 'full' }]);
     expect(h.sent).toEqual([]);
     expect(await h.svc.state('agt-b')).toMatchObject({ canStart: true, changedSinceReview: false });
     h.setFingerprint('sha2');
@@ -279,7 +280,7 @@ describe('ReviewerService (ADR 0034)', () => {
     expect(v.criteriaChanged).toBeUndefined();
     h.setStatus(r.id, 'done');
     await tick();
-    expect(h.tracked).toEqual([{ name: 'review_agent_run', trigger: 'manual', outcome: 'fail', findings: '0', criteria: '2-5', unmet: '1', reviewer: 'same', fallback: false, provider: 'claude', evidence: '0' }]);
+    expect(h.tracked).toEqual([{ name: 'review_agent_run', trigger: 'manual', outcome: 'fail', findings: '0', criteria: '2-5', unmet: '1', reviewer: 'same', fallback: false, provider: 'claude', evidence: '0', scope: 'full' }]);
   });
 
   it('acceptance criteria come from the goal the builder received; a card changed since says so', async () => {
@@ -301,6 +302,91 @@ describe('ReviewerService (ADR 0034)', () => {
     h.setStatus(r.id, 'running');
     expect((await h.svc.submitVerdict(r.id, { verdict: 'pass', summary: 'Good.', findings: [], criteria: [{ index: 1, met: false }] })).result).toBe('pass');
     expect(h.verdicts.get('agt-b')!.criteria).toBeUndefined();
+  });
+
+  describe('resolution review after a merge of main with conflicts (ADR 0036)', () => {
+    const DOCS = {
+      head: 'b'.repeat(40),
+      reviewedCommit: 'a'.repeat(40),
+      files: [{ path: 'docs/wiki/index.md', hunks: [{ line: 12, ours: '| b | from the branch |\n', ancestor: '', theirs: '| c | from main |\n', result: '| b | from the branch |\n| c | from main |\n' }] }],
+    };
+    const passed = (patch: Partial<ReviewVerdict> = {}): ReviewVerdict => ({
+      result: 'pass',
+      summary: 'Good.',
+      findings: 0,
+      severities: { blocker: 0, major: 0, minor: 0 },
+      reviewerId: 'agt-old',
+      provider: 'claude',
+      fingerprint: 'a'.repeat(40),
+      trigger: 'gate',
+      at: 1,
+      criteria: [{ text: 'Login works', met: true }],
+      ...patch,
+    });
+
+    it('a gate review of passed work with only a resolved docs row since: the resolution, both sides, no criteria asked', async () => {
+      const asked: Array<[string, string]> = [];
+      const h = harness({
+        builder: { reviewVerdict: passed() },
+        spec: { goal: 'Fix the login bug\n\n## Acceptance criteria\n\n- [ ] Login works' },
+        resolution: async (_id, reviewed, current) => (asked.push([reviewed, current]), DOCS),
+      });
+      h.setFingerprint('b'.repeat(40));
+      await h.svc.recover();
+      const r = await h.svc.start('agt-b', 'gate');
+      expect(asked).toEqual([['a'.repeat(40), 'b'.repeat(40)]]);
+      const goal = h.spawned[0]!.goal;
+      expect(goal).toContain("Check that the resolution keeps both sides' intent; the feature was reviewed before.");
+      expect(goal).toContain('passed an independent review at commit aaaaaaaaaaaa');
+      expect(goal).toContain('<data label="Conflicted file: docs/wiki/index.md">');
+      expect(goal).toContain("This branch's side:\n| b | from the branch |");
+      expect(goal).toContain("Main's side:\n| c | from main |");
+      expect(goal).toContain('Resolution in the merge commit:\n| b | from the branch |\n| c | from main |');
+      expect(goal).not.toContain('The task has 1 acceptance criterion');
+      expect(goal).not.toContain('Does the change do what was asked?');
+      h.setStatus(r.id, 'running');
+      expect((await h.svc.submitVerdict(r.id, { verdict: 'pass', summary: 'Both rows kept.', findings: [] })).result).toBe('pass');
+      const v = h.verdicts.get('agt-b')!;
+      expect(v.resolution).toEqual({ files: ['docs/wiki/index.md'], featureReviewedAt: 'a'.repeat(40) });
+      // The feature's criteria answers are carried over.
+      expect(v.criteria).toEqual([{ text: 'Login works', met: true }]);
+      h.setStatus(r.id, 'has-question');
+      await tick();
+      expect(h.tracked).toEqual([{ name: 'review_agent_run', trigger: 'gate', outcome: 'pass', findings: '0', criteria: '0', unmet: '0', reviewer: 'same', fallback: false, provider: 'claude', evidence: '0', scope: 'resolution' }]);
+    });
+
+    it('a chain of merges keeps the commit the feature itself was reviewed at', async () => {
+      const h = harness({ builder: { reviewVerdict: passed({ fingerprint: 'c'.repeat(40), resolution: { files: ['x.md'], featureReviewedAt: 'f'.repeat(40) } }) }, resolution: async () => ({ ...DOCS, reviewedCommit: 'c'.repeat(40) }) });
+      h.setFingerprint('d'.repeat(40));
+      await h.svc.recover();
+      const r = await h.svc.start('agt-b', 'gate');
+      expect(h.spawned[0]!.goal).toContain('at commit ffffffffffff');
+      h.setStatus(r.id, 'running');
+      await h.svc.submitVerdict(r.id, { verdict: 'pass', summary: 'Fine.', findings: [] });
+      expect(h.verdicts.get('agt-b')!.resolution?.featureReviewedAt).toBe('f'.repeat(40));
+    });
+
+    it('a full review when git finds any other change, the last verdict failed, a person asked, or the resolution is too large', async () => {
+      const cases: Array<{ name: string; verdict: ReviewVerdict; trigger: 'gate' | 'manual'; merge: typeof DOCS | undefined }> = [
+        { name: 'other change', verdict: passed(), trigger: 'gate', merge: undefined },
+        { name: 'failed before', verdict: passed({ result: 'fail' }), trigger: 'gate', merge: DOCS },
+        { name: 'manual', verdict: passed(), trigger: 'manual', merge: DOCS },
+        { name: 'too large', verdict: passed(), trigger: 'gate', merge: { ...DOCS, files: [{ path: 'big.txt', hunks: [{ line: 1, ours: 'x'.repeat(RESOLUTION_MAX_CHARS), theirs: 'y\n', result: 'y\n' }] }] } },
+      ];
+      for (const c of cases) {
+        const h = harness({ builder: { reviewVerdict: c.verdict }, resolution: async () => c.merge });
+        h.setFingerprint('b'.repeat(40));
+        await h.svc.recover();
+        const r = await h.svc.start('agt-b', c.trigger);
+        expect(h.spawned[0]!.goal, c.name).toContain('Does the change do what was asked?');
+        h.setStatus(r.id, 'running');
+        await h.svc.submitVerdict(r.id, { verdict: 'pass', summary: 'Fine.', findings: [], criteria: [{ index: 1, met: true }] });
+        expect(h.verdicts.get('agt-b')!.resolution, c.name).toBeUndefined();
+        h.setStatus(r.id, 'has-question');
+        await tick();
+        expect(h.tracked, c.name).toMatchObject([{ scope: 'full' }]);
+      }
+    });
   });
 
   it('a pass with only minor findings stays pass', async () => {
@@ -325,7 +411,7 @@ describe('ReviewerService (ADR 0034)', () => {
     expect(h.cleaned).toEqual([r.id]);
     expect(h.verdicts.has('agt-b')).toBe(false);
     expect(h.notes[0]).toMatch(/ended without a verdict/);
-    expect(h.tracked).toEqual([{ name: 'review_agent_run', trigger: 'manual', outcome: 'no_verdict', findings: '0', criteria: '0', unmet: '0', reviewer: 'same', fallback: false, provider: 'claude', evidence: '0' }]);
+    expect(h.tracked).toEqual([{ name: 'review_agent_run', trigger: 'manual', outcome: 'no_verdict', findings: '0', criteria: '0', unmet: '0', reviewer: 'same', fallback: false, provider: 'claude', evidence: '0', scope: 'full' }]);
   });
 
   it('a message to the builder (it works again) cancels the review; so does Stop on the reviewer', async () => {
@@ -335,7 +421,7 @@ describe('ReviewerService (ADR 0034)', () => {
     h.setStatus('agt-b', 'queued');
     await tick();
     expect(h.cleaned).toEqual([r.id]);
-    expect(h.tracked).toEqual([{ name: 'review_agent_run', trigger: 'manual', outcome: 'cancelled', findings: '0', criteria: '0', unmet: '0', reviewer: 'same', fallback: false, provider: 'claude', evidence: '0' }]);
+    expect(h.tracked).toEqual([{ name: 'review_agent_run', trigger: 'manual', outcome: 'cancelled', findings: '0', criteria: '0', unmet: '0', reviewer: 'same', fallback: false, provider: 'claude', evidence: '0', scope: 'full' }]);
 
     const h2 = harness();
     await h2.svc.recover();
@@ -494,7 +580,7 @@ describe('Cross-vendor review: which CLI reviews', () => {
     await tick();
     expect(h.verdicts.get('agt-b')).toMatchObject({ provider: 'antigravity', builderProvider: 'claude', result: 'pass' });
     expect(h.verdicts.get('agt-b')?.fallbackReason).toBeUndefined();
-    expect(h.tracked).toEqual([{ name: 'review_agent_run', trigger: 'manual', outcome: 'pass', findings: '0', criteria: '0', unmet: '0', reviewer: 'cross', fallback: false, provider: 'antigravity', evidence: '0' }]);
+    expect(h.tracked).toEqual([{ name: 'review_agent_run', trigger: 'manual', outcome: 'pass', findings: '0', criteria: '0', unmet: '0', reviewer: 'cross', fallback: false, provider: 'antigravity', evidence: '0', scope: 'full' }]);
   });
 
   it('without an Antigravity model of its own the reviewer takes Settings › Antigravity › Model', async () => {

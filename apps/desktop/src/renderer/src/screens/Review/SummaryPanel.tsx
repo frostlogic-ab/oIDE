@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { Button, Icon, agentStatusMeta } from '@oide/ui';
-import { needsPerson, reviewedByLine, unmetCriteria, type AgentSummary, type CheckResult, type CommandOutput, type HumanPathMatch, type ReviewComment, type WorktreeInfo } from '@oide/protocol';
+import { needsPerson, resolutionLine, reviewedByLine, unmetCriteria, type AgentSummary, type CheckResult, type CommandOutput, type HumanPathMatch, type ReviewComment, type WorktreeInfo } from '@oide/protocol';
 import { ipcErrorMessage, oide } from '../../lib/bridge';
 import { targetName, useMergePrediction, useMergePredictions } from '../../stores/mergePrediction';
 import { navigate, useRouter } from '../../stores/router';
@@ -536,6 +536,11 @@ function ReviewerSection({ agent }: { agent: AgentSummary }) {
           <span className="text-[12px] text-ink-3" data-testid="review-verdict-cli">
             {reviewedByLine(verdict)}
           </span>
+          {verdict.resolution && (
+            <span className="text-[12px] text-ink-3" data-testid="review-verdict-scope">
+              {resolutionLine(verdict)}: {verdict.resolution.files.join(', ')}
+            </span>
+          )}
           <span className="text-[12px] text-ink-3">{severityLine(verdict.severities)}</span>
           {verdict.criteria?.length ? (
             <div ref={criteriaRef}>
