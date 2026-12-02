@@ -212,6 +212,7 @@ export interface VerificationOptions {
     reviewer: 'off' | 'pass' | 'fail' | 'no_verdict';
     trigger: GateTrigger;
     review_kept: boolean;
+    missing?: 'not_accepted' | 'unreadable' | 'off' | 'not_run';
   }): void;
   log?: { debug(...a: unknown[]): void; warn(...a: unknown[]): void };
   now?: () => number;
@@ -894,7 +895,7 @@ export class VerificationService {
     g.reviewer = this.settings.reviewer ? 'skipped' : 'off';
     g.reason = checksMissingReason(missing, why);
     this.publish(g, 'checks-missing', { missing, ...(fingerprint ? { fingerprint: fingerprint.slice(0, 100) } : {}), finishedAt: this.now });
-    this.trackEnd(g, 'checks_missing');
+    this.trackEnd(g, 'checks_missing', missing);
     this.o.log?.debug('verification gate: declared checks did not run', { agent: g.agentId, missing });
     const a = this.o.agents.get(g.agentId);
     const title = a?.title ?? 'This agent';
@@ -1092,7 +1093,7 @@ export class VerificationService {
     }
   }
 
-  private trackEnd(g: Gate, outcome: 'verified' | 'failed' | 'cancelled' | 'needs_person' | 'checks_missing'): void {
+  private trackEnd(g: Gate, outcome: 'verified' | 'failed' | 'cancelled' | 'needs_person' | 'checks_missing', missing?: ChecksMissing): void {
     const trigger: GateTrigger = g.auto ?? 'submit';
     if (outcome !== 'cancelled') {
       try {
@@ -1106,7 +1107,8 @@ export class VerificationService {
         checks: g.checks === 'passed' ? 'passed' : g.checks === 'failed' ? 'failed' : 'none',
         reviewer: g.reviewer === 'pass' ? 'pass' : g.reviewer === 'fail' ? 'fail' : g.reviewer === 'no_verdict' ? 'no_verdict' : 'off',
         trigger,
-        review_kept: g.reason === REVIEW_KEPT_NOTE,
+        review_kept: g.reason === REVIEW_KEPT_NOTE || (!!g.keepNote && g.reason === g.keepNote),
+        ...(missing ? { missing: missing.replace('-', '_') as 'not_accepted' | 'unreadable' | 'off' | 'not_run' } : {}),
       });
     } catch {}
   }

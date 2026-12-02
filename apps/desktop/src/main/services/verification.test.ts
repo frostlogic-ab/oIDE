@@ -877,6 +877,7 @@ describe('VerificationService: declared checks that did not run (checks-missing)
     expect(h.onVerified).not.toHaveBeenCalled();
     // One notice for the project's list: the first agent held raises it.
     expect(h.notifyReady).toHaveBeenCalledWith('a1', expect.objectContaining({ outcome: 'checks-missing', held: { raised: true } }));
+    expect(h.track).toHaveBeenCalledWith(expect.objectContaining({ outcome: 'checks_missing', missing: 'not_accepted' }));
   });
 
   it('checks off in Settings for a project that declares checks: checks-missing (off), never "Verified · checks skipped"', async () => {
