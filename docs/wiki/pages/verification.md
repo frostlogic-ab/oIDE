@@ -451,6 +451,12 @@ again by itself instead of waiting for a click or a new submit:
   in 5 minutes); a re-verify never starts a reviewer turn under a limit (it hands over instead), and a
   send-back follows the ordinary plan-limit rule below. A check run uses no plan.
 - A re-verify does not count as a submission in the Flow numbers (no `gate_*` flow event).
+- **Keep branches current** ([git-worktrees](git-worktrees.md#keep-waiting-branches-current-gitservicekeepcurrent),
+  ADR 0038 amendment) is the usual source of "main merged in cleanly": with the setting on, oIDE merges
+  main into waiting branches itself, this re-verify keeps them Verified, and a PR branch is pushed once
+  Verified again. When main conflicts, the gate sends the conflicts as a round of its own (`fixing:
+  'conflicts'`, "Resolving conflicts with main", round 1 of `maxRounds`); with the gate off they are
+  offered in Review (Ask to resolve).
 
 ### State
 
@@ -675,8 +681,12 @@ own **Merge** and a push instead of a forge (oIDE's own: main is a row of `Merge
   `landing.status`, `landing.pause`, `landing.revert`; event `landing.changed`.
 - **Telemetry.** `local_landing { outcome: merged | pushed | push_failed | checks_failed | conflicts | failed |
   reverted }` and the setting key `agents.landing.localMerge` ([telemetry](telemetry.md)).
-- **Relation to "Keep waiting branches current with main".** That card keeps every waiting branch current; the
-  queue merges main into the one agent at its head itself (`mergeMainIntoBranch`), so it does not depend on it.
+- **Relation to "Keep waiting branches current with main"** (`agents.landing.keepCurrent`). That setting keeps
+  every waiting branch current after each fetch round and after each local merge, the queue's included. The queue
+  does not depend on it: it merges main into the one agent at its head itself (`mergeMainIntoBranch`), right before
+  checking it, so the tree it merges is checked on main as it is then. Both take the agent's push queue
+  (`serialPush`), so they never merge into one worktree at once; a branch keep-current already brought up to date is
+  simply re-verified and then merged by the queue without a second merge of main.
 - **Tests.** `services/local-landing.test.ts` (real repositories, the real GitService and verification gate,
   checks that read the worktree: two agents land in order with the second checked on a tree holding the first; a
   failing check is a gate round and the queue moves on; nothing for the switch off, needs-person, Won't do or

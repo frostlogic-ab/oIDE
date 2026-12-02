@@ -28,6 +28,7 @@ import {
   parseMergeTree,
   predictMerge as gitPredictMerge,
   pushState,
+  AGENT_TRAILER,
   isSafeRef,
   isInside,
   samePath,
@@ -76,6 +77,8 @@ export interface AgentLookup {
   setPr?(agentId: string, pr: AgentSummary['pr']): void;
   /** "Resolving merge conflicts" on the tile (set after the conflicts were sent). */
   setMergeConflict?(agentId: string, info: AgentSummary['mergeConflict']): void;
+  /** "Conflicts with main" on the tile (keep branches current): set and cleared by the keep-current round. */
+  setBaseConflict?(agentId: string, info: AgentSummary['baseConflict']): void;
   /** "Fixing CI" / "Fixing PR conflicts" on the tile (PR auto-fix). */
   setPrFix?(agentId: string, fix: AgentSummary['prFix']): void;
   /** An archived agent's summary (Archived view), or undefined. */
@@ -196,6 +199,12 @@ export interface BaseRules {
   error?: string;
   checkedAt: number;
 }
+/**
+ * Keep branches current (ADR 0038): statuses at which an agent's branch may get main merged in. Its turn
+ * is over and nothing waits on it; never while it works, is paused, asked something or was stopped.
+ */
+const KEEP_CURRENT_FROM: ReadonlySet<AgentStatus> = new Set(['ready-for-review', 'done']);
+export type KeepCurrentOutcome = 'merged' | 'conflicts' | 'current' | 'skipped';
 const REMOTE_TTL_MS = 10 * 60_000;
 /** A project fetched this recently has a fresh `origin/<base>`: the PR-conflict fix does not fetch it again. */
 const BASE_FRESH_MS = 2 * 60_000;
@@ -270,6 +279,19 @@ export class GitService {
   issueLink: ((a: AgentSummary) => Promise<string | undefined>) | undefined;
   /** After each background fetch round and its PR poll (set by core: the boards' issue sync). */
   afterFetch: (() => Promise<void>) | undefined;
+  /**
+   * Keep branches current (set by core): merging main into the agent's branch conflicts. With the
+   * verification gate on, the gate sends the conflicts to the agent as a round (true); else (false) the
+   * tile says "Conflicts with main" and Review offers Ask to resolve.
+   */
+  onBaseConflict: ((agentId: string) => Promise<boolean>) | undefined;
+  /** Keep branches current (set by core): main was merged into the agent's worktree (re-verify on its own looks at it). */
+  onKeptCurrent: ((agentId: string) => void) | undefined;
+  /** Keep branches current: one round at a time, and whether another was asked for meanwhile. */
+  private keepRound: Promise<void> | undefined;
+  private keepAgain = false;
+  /** Agents whose branch got main merged in (or its conflicts sent): pushed to their open PR once Verified again. */
+  private readonly keptCurrent = new Set<string>();
   /** Agents with an auto-open in flight (one at a time per agent), and those Verified again meanwhile. */
   private readonly landingBusy = new Set<string>();
   private readonly landingAgain = new Set<string>();
@@ -633,6 +655,8 @@ export class GitService {
       if (cleanup === 'after-7-days') this.o.store.ui.kv.set(MERGED_KEY(agentId), Date.now());
       await this.o.archiveMerged(agentId, { ...(r.sha ? { mergeCommit: r.sha } : {}), deleteWorktree: cleanup === 'right-away' });
     }
+    // Main moved: the other waiting branches can be brought up to date now, not at the next fetch round.
+    if (r.ok) void this.keepCurrent().catch((err: unknown) => this.o.ctx.log.warn('keeping branches current failed', (err as Error).message));
     // Uncommitted files in the main checkout that were in the way were stashed and put back (or kept in the stash).
     const autoStash = r.autoStash ? { files: r.autoStash.files, restored: r.autoStash.restored, note: autoStashNote(r.autoStash) } : undefined;
     return { ok: r.ok, conflicts: r.conflicts, ...(r.sha && r.ok ? { sha: r.sha } : {}), ...(autoStash ? { autoStash } : {}) };
@@ -709,7 +733,8 @@ export class GitService {
    * first; a stopped one is resumed with `--resume` (queued under Max running). Never merges: the
    * agent submits for review again and the user clicks Merge.
    */
-  async askToResolve(agentId: string, source: 'prediction' | 'merge' = 'prediction'): Promise<{ status: AgentStatus; files: number; unarchived: boolean; resumed: boolean }> {
+  async askToResolve(agentId: string, source: 'prediction' | 'merge' | 'keep-current' = 'prediction'): Promise<{ status: AgentStatus; files: number; unarchived: boolean; resumed: boolean }> {
+    if (source === 'keep-current') return this.askToResolveBase(agentId);
     const { a, archived } = this.mergeSubject(agentId);
     const pred = await this.predictMerge(agentId, { refresh: true });
     if (pred.status === 'unavailable') throw new IpcError(pred.reason ?? PROJECT_FOLDER, 'conflict');
@@ -748,6 +773,228 @@ export class GitService {
     this.o.ctx.log.debug('merge conflicts sent to the agent', { agent: agentId, source, files: files.length });
     // Delivered to a live process: running now. Otherwise it waits in the queue for a --resume launch.
     return { status: after.status, files: files.length, unarchived, resumed: unarchived || after.status === 'queued' || after.status === 'starting' };
+  }
+
+  /**
+   * Ask to resolve "Conflicts with main" (keep branches current): the conflicts of merging the branch the
+   * agent lands on into its own branch, predicted again now, go to the agent as a message from oIDE. Never
+   * merges; the agent merges in its worktree, resolves, commits and submits again.
+   */
+  private async askToResolveBase(agentId: string): Promise<{ status: AgentStatus; files: number; unarchived: boolean; resumed: boolean }> {
+    const a = this.agent(agentId);
+    const bc = a.baseConflict;
+    if (!bc) throw new IpcError('Its branch does not conflict with main, so there is nothing to resolve.', 'conflict');
+    const p = this.project(a.projectId);
+    if (!a.worktreePath || samePath(a.worktreePath, p.path)) throw new IpcError(PROJECT_FOLDER, 'conflict');
+    if (!existsSync(a.worktreePath)) throw new IpcError(WORKTREE_DELETED, 'conflict');
+    if (a.resumeBlocked && !LIVE.has(a.status)) throw new IpcError(a.resumeBlocked, 'conflict');
+    const send = this.o.agents.send;
+    if (!send) throw new IpcError('Agents cannot be messaged right now.', 'unavailable');
+    const git = new Git({ cwd: a.worktreePath });
+    const [head, targetSha] = await Promise.all([git.revParse('HEAD'), git.revParse(bc.target)]);
+    if (!head || !targetSha) throw new IpcError(`oIDE could not find ${bc.target} any more. Merge it by hand.`, 'conflict');
+    const f = await this.mergeTree(git, head, targetSha);
+    if (!f?.conflicts) {
+      if (f) this.o.agents.setBaseConflict?.(agentId, undefined);
+      throw new IpcError(f ? `Merging ${bc.target} into this branch would not conflict any more, so there is nothing to resolve.` : 'oIDE could not predict the conflicts (git 2.38 or newer is needed).', 'conflict');
+    }
+    const msg: MergeConflictsMessage = {
+      kind: 'merge-conflicts',
+      target: bc.target,
+      targetSha,
+      mergeRef: bc.target,
+      fetchFirst: false,
+      files: f.files.slice(0, 1000),
+      binary: f.binary,
+      submodules: f.submodules,
+      keepCurrent: true,
+    };
+    await send(agentId, msg);
+    if (a.status === 'paused') await this.o.agents.resume?.(agentId);
+    this.o.agents.setMergeConflict?.(agentId, { target: bc.target, targetSha, files: msg.files, sentAt: Date.now() });
+    this.o.agents.setBaseConflict?.(agentId, undefined);
+    // The resolved branch goes to its open PR once Verified again (pushKeptCurrent).
+    this.keptCurrent.add(agentId);
+    const after = this.o.agents.get(agentId) ?? a;
+    this.o.ctx.log.debug('conflicts with main sent to the agent', { agent: agentId, files: msg.files.length });
+    return { status: after.status, files: msg.files.length, unarchived: false, resumed: after.status === 'queued' || after.status === 'starting' };
+  }
+
+  /** `git merge-tree --write-tree` of two commits (no checkout touched); undefined when git cannot (older than 2.38). */
+  private async mergeTree(git: Git, ours: string, theirs: string): Promise<{ conflicts: boolean; files: string[]; binary: string[]; submodules: string[] } | undefined> {
+    try {
+      const r = await git.run(['merge-tree', '--write-tree', '-z', '--end-of-options', ours, theirs], { okExitCodes: [0, 1], env: { GIT_OPTIONAL_LOCKS: '0' } });
+      if (r.exitCode === 0) return { conflicts: false, files: [], binary: [], submodules: [] };
+      const parsed = parseMergeTree(r.stdout);
+      return { conflicts: true, files: parsed.files, binary: parsed.binary, submodules: parsed.submodules };
+    } catch {
+      return undefined;
+    }
+  }
+
+  // ---------------------------------------------------------------- keep branches current
+
+  /**
+   * Keep waiting branches current (Settings › Agents › Keep branches current with main, ADR 0038): after
+   * each background fetch round (and after a local merge), every idle branch agent whose branch is behind
+   * the branch it lands on gets that merged into its worktree when the merge is clean. One round at a
+   * time; a round asked for meanwhile runs once this one is over.
+   */
+  keepCurrent(): Promise<void> {
+    if (this.closed || !this.keepCurrentOn()) return Promise.resolve();
+    if (this.keepRound) {
+      this.keepAgain = true;
+      return this.keepRound;
+    }
+    this.keepRound = this.track(async () => {
+      do {
+        this.keepAgain = false;
+        for (const a of this.o.agents.list()) {
+          if (this.closed) return;
+          await this.keepBranchCurrent(a.id).catch((err: unknown) => this.o.ctx.log.debug('could not keep a branch current', { agent: a.id, error: (err as Error).message }));
+        }
+      } while (this.keepAgain && !this.closed);
+    }).finally(() => (this.keepRound = undefined));
+    return this.keepRound;
+  }
+
+  /** Settings › Agents › Keep waiting branches current with main (a settings object without it counts as off). */
+  private keepCurrentOn(): boolean {
+    return this.o.settings.get().agents.landing?.keepCurrent === true;
+  }
+
+  /** The agent waits on a person or on landing: its turn is over, and nothing of oIDE's works on its branch. */
+  private waitingToLand(a: AgentSummary): boolean {
+    if (a.archived || !KEEP_CURRENT_FROM.has(a.status)) return false;
+    if (a.mergeConflict || a.prFix || this.autoFixBusy.has(a.id) || this.landingBusy.has(a.id) || this.autoMergeBusy.has(a.id)) return false;
+    const v = a.verification?.state;
+    if (v === 'checking' || v === 'reviewing' || v === 'fixing') return false;
+    return !(a.pr && (a.pr.state === 'merged' || a.pr.state === 'closed'));
+  }
+
+  /**
+   * What the branch lands on: `origin/<base>` when it goes through a pull request (one is open, or
+   * landing opens one on Verified), else the local `<base>` the main checkout merges into. Falls back to
+   * whichever of the two exists.
+   */
+  private async landsOn(a: AgentSummary, p: Project): Promise<{ ref: string; sha: string; label: string } | undefined> {
+    const label = (a.baseRef ?? '').replace(/^origin\//, '');
+    if (!label || label === 'HEAD' || !isSafeRef(label)) return undefined;
+    const git = new Git({ cwd: p.path });
+    const [local, remote] = await Promise.all([git.revParse(`refs/heads/${label}`), git.revParse(`refs/remotes/origin/${label}`)]);
+    const viaPr = (a.pr && (a.pr.state === 'open' || a.pr.state === 'draft')) || this.o.settings.get().agents.landing.openPr === 'verified';
+    if (remote && (viaPr || !local)) return { ref: `origin/${label}`, sha: remote, label };
+    if (local) return { ref: label, sha: local, label };
+    return undefined;
+  }
+
+  /**
+   * One agent of the keep-current round. In order: the setting is on; the project is trusted; the agent
+   * is a branch agent in a worktree of its own that exists, waiting (`waitingToLand`), with nothing
+   * uncommitted; its branch is behind what it lands on. Then `git merge-tree` predicts the merge: a
+   * conflict merges nothing and sets "Conflicts with main" (with the gate on, the gate sends it as a
+   * round); a clean one is merged with `git merge --no-ff` in the worktree, inside the agent's push queue,
+   * after checking again that nothing moved. Never a rebase, never a push here.
+   */
+  async keepBranchCurrent(agentId: string): Promise<KeepCurrentOutcome> {
+    if (this.closed || !this.keepCurrentOn()) return 'skipped';
+    const a = this.o.agents.get(agentId);
+    if (!a?.branch || !a.worktreePath || !a.baseRef) return 'skipped';
+    const p = this.o.projects.get(a.projectId);
+    // SEC-03: nothing runs on its own in a project the user has not trusted.
+    if (!p?.trusted || samePath(a.worktreePath, p.path) || !existsSync(a.worktreePath)) return 'skipped';
+    if (!this.waitingToLand(a)) return 'skipped';
+    const target = await this.landsOn(a, p);
+    if (!target) return 'skipped';
+    const worktree = a.worktreePath;
+    const git = new Git({ cwd: worktree });
+    const env = { GIT_OPTIONAL_LOCKS: '0' };
+    const head = await git.revParse('HEAD');
+    if (!head) return 'skipped';
+    if (await git.test(['merge-base', '--is-ancestor', '--end-of-options', target.sha, head], { env })) {
+      this.o.agents.setBaseConflict?.(a.id, undefined);
+      return 'current';
+    }
+    // Uncommitted work (the agent's or a person's) is never merged over.
+    if (await this.hasLocalChanges(worktree)) return 'skipped';
+    const f = await this.mergeTree(git, head, target.sha);
+    if (!f) return 'skipped';
+    const isPr = !!a.pr && (a.pr.state === 'open' || a.pr.state === 'draft');
+    if (f.conflicts) {
+      const known = a.baseConflict;
+      const fresh = !known || known.targetSha !== target.sha || known.target !== target.ref;
+      this.o.agents.setBaseConflict?.(a.id, { target: target.ref, targetSha: target.sha, files: f.files.slice(0, 1000), binary: f.binary, submodules: f.submodules, at: Date.now() });
+      if (!fresh) return 'conflicts';
+      // With the gate on, the conflicts go to the agent as a gated round (within its bound); else they wait for a person.
+      const gated = this.onBaseConflict ? await this.onBaseConflict(a.id).catch(() => false) : false;
+      this.o.ctx.telemetry?.service.track('branch_kept_current', { outcome: 'conflicts', pr: isPr, gated });
+      this.o.ctx.log.debug('keep current: the branch conflicts with what it lands on', { agent: a.id, files: f.files.length, gated });
+      return 'conflicts';
+    }
+    return this.serialPush(a.id, async (): Promise<KeepCurrentOutcome> => {
+      // Still the same waiting agent on the same commit, with nothing uncommitted, right before the merge.
+      const now = this.o.agents.get(a.id);
+      if (this.closed || !now || !this.waitingToLand(now) || !this.keepCurrentOn()) return 'skipped';
+      if ((await git.revParse('HEAD')) !== head || (await this.hasLocalChanges(worktree))) return 'skipped';
+      const title = now.title.replace(/[\r\n]+/g, ' ').trim().slice(0, 200);
+      const message = `Merge ${target.ref} into ${now.branch ?? a.branch}${title ? `\n\n${AGENT_TRAILER}: ${title}` : ''}`;
+      const r = await gitMergeLocal(worktree, target.sha, { message, autoStash: false });
+      if (!r.ok) {
+        // git found a conflict merge-tree did not (or something was in the way): the merge was aborted.
+        if (r.conflicts.length) this.o.agents.setBaseConflict?.(a.id, { target: target.ref, targetSha: target.sha, files: r.conflicts.slice(0, 1000), binary: [], submodules: [], at: Date.now() });
+        this.o.ctx.log.debug('keep current: merge not done', { agent: a.id, conflicts: r.conflicts.length, error: r.error });
+        return r.conflicts.length ? 'conflicts' : 'skipped';
+      }
+      this.o.agents.setBaseConflict?.(a.id, undefined);
+      this.keptCurrent.add(a.id);
+      this.o.ctx.telemetry?.service.track('branch_kept_current', { outcome: 'merged', pr: isPr, gated: false });
+      this.o.ctx.log.debug('keep current: merged what the branch lands on', { agent: a.id });
+      this.changed(p.id);
+      void this.settleDiff(a.id).catch(() => undefined);
+      try {
+        this.onKeptCurrent?.(a.id);
+      } catch {}
+      return 'merged';
+    });
+  }
+
+  /**
+   * The verification gate reached Verified again (core's onVerified): a branch that got main merged in
+   * (or its conflicts with main sent) is pushed to its open pull request, on the verified worktree only.
+   * With landing's Open pull requests on their own on, landing pushes it instead (`autoOpenPr`).
+   */
+  pushKeptCurrent(agentId: string): Promise<'pushed' | 'skipped' | 'failed'> {
+    if (this.closed || !this.keptCurrent.has(agentId)) return Promise.resolve('skipped');
+    return this.track(() => this.pushKeptCurrentNow(agentId));
+  }
+
+  private async pushKeptCurrentNow(agentId: string): Promise<'pushed' | 'skipped' | 'failed'> {
+    if (this.o.settings.get().agents.landing.openPr === 'verified') {
+      this.keptCurrent.delete(agentId);
+      return 'skipped';
+    }
+    const a = this.o.agents.get(agentId);
+    if (!a || !this.landing) return 'skipped';
+    const pr = a.pr;
+    if (!pr || (pr.state !== 'open' && pr.state !== 'draft')) {
+      this.keptCurrent.delete(agentId);
+      return 'skipped';
+    }
+    if (a.verification?.state !== 'verified') return 'skipped';
+    if (await this.landing.needsPerson(agentId).catch(() => true)) return 'skipped';
+    if (await this.cardClosed(agentId)) return 'skipped';
+    const fp = await this.landing.verified(agentId).catch(() => undefined);
+    if (!fp) return 'skipped';
+    this.keptCurrent.delete(agentId);
+    try {
+      const r = await this.serialPush(agentId, () => this.pushToPrNow(agentId, () => this.stillVerified(agentId, fp)));
+      this.o.ctx.log.debug('keep current: pushed the verified branch to its PR', { agent: agentId, pushed: r.pushed });
+      return r.pushed || r.committed ? 'pushed' : 'skipped';
+    } catch (err) {
+      if (err instanceof LandingChanged) return 'skipped';
+      this.o.ctx.emit('notify', { level: 'warning', message: `oIDE could not push ${a.title}'s branch, now current with ${a.baseRef ?? 'main'}, to PR #${pr.number}: ${(err as Error).message}`, agentId });
+      return 'failed';
+    }
   }
 
   /**
@@ -2035,6 +2282,8 @@ export class GitService {
     await this.fetchRoundNow();
     // Then the PR states (open/draft PRs only; backs off on gh errors).
     if (!this.closed) await this.track(() => this.prs.poll('timer'));
+    // Then keep waiting branches current with what they land on (Settings › Agents, off by default).
+    if (!this.closed) await this.keepCurrent().catch((err: unknown) => this.o.ctx.log.warn('keeping branches current failed', (err as Error).message));
     // Then the boards' GitHub issues (kanban-boards.md › Sources; the same rules as the PR states).
     if (!this.closed && this.afterFetch) await this.track(() => this.afterFetch!()).catch((err: unknown) => this.o.ctx.log.warn('issue sync failed', (err as Error).message));
   }

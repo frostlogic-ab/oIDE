@@ -461,6 +461,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       setPr: (id, pr) => agents.supervisor.setPr(id, pr),
       // Merge conflicts handed back to the agent (git.askToResolve).
       setMergeConflict: (id, m) => agents.supervisor.setMergeConflict(id, m),
+      // Keep branches current: "Conflicts with main".
+      setBaseConflict: (id, c) => agents.supervisor.setBaseConflict(id, c),
       // PR auto-fix: "Fixing CI" / "Fixing PR conflicts".
       setPrFix: (id, f) => agents.supervisor.setPrFix(id, f),
       archived: (id) => {
@@ -1028,6 +1030,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     // A project that lands locally (the merge queue) does not also open pull requests: one landing path.
     onVerified: (id) => {
       const s = agents.supervisor.get(id);
+      // Keep branches current: a PR branch that got main merged in is pushed only now, Verified again.
+      void git.pushKeptCurrent(id).catch((err: unknown) => ctx.log.warn('pushing a branch kept current failed', (err as Error).message));
       if (!s) return;
       if (settings.get().agents.landing.localMerge[s.projectId]?.on) {
         late.localLanding?.poke();
@@ -1050,6 +1054,10 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     for (const a of agents.supervisor.list()) if (a.verification?.state === 'verified' && a.worktreePath && (samePath(a.worktreePath, path) || isInside(path, a.worktreePath))) verification.noteWorkChanged(a.id);
   });
   git.prGate = (id) => verification.prPush(id);
+  // Keep branches current (ADR 0038): with the gate on, conflicts with main are a gated round; a clean
+  // merge is looked at by re-verify on its own (the checkout watcher sees it too).
+  git.onBaseConflict = (id) => verification.conflictRound(id, () => git.askToResolve(id, 'keep-current'));
+  git.onKeptCurrent = (id) => verification.noteWorkChanged(id);
   // Flow (Usage › Flow): every pull request oIDE creates, by the button or by landing (ADR 0038).
   git.onPrOpened = (id) => agents.noteFlow(id, 'pr_opened');
   git.landing = {

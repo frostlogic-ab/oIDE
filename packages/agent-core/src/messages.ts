@@ -282,9 +282,11 @@ export function mergeConflictsText(msg: MergeConflictsMessage, tool: OideToolNam
     : `\`${target}\` @ ${short}`;
   const parts = [MERGE_CONFLICTS_HEADER];
   parts.push(
-    msg.pr
-      ? `Your pull request #${msg.pr} conflicts with its base branch on GitHub (${where}), so it cannot be merged. oIDE did not merge anything.`
-      : `The user wants to merge your branch into ${where}, and that merge conflicts. oIDE did not merge anything.`,
+    msg.keepCurrent
+      ? `oIDE keeps your branch current with ${where}, the branch your work lands on, and merging it into your branch conflicts. oIDE did not merge anything.`
+      : msg.pr
+        ? `Your pull request #${msg.pr} conflicts with its base branch on GitHub (${where}), so it cannot be merged. oIDE did not merge anything.`
+        : `The user wants to merge your branch into ${where}, and that merge conflicts. oIDE did not merge anything.`,
   );
   if (msg.files.length) {
     const special = new Set([...msg.binary, ...msg.submodules]);

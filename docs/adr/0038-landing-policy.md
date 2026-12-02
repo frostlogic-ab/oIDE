@@ -175,6 +175,9 @@ one agent at a time:
 3. **Keep the branch current.** When main's HEAD is not in the branch, main is merged into the agent's
    worktree (`git merge --no-edit <base>`, never a rebase; leftovers committed first for the agent, as Merge does).
    A conflict aborts that merge, changes nothing, says so in one toast and skips the agent until its work changes.
+   This does not depend on "Keep waiting branches current" being on: the queue brings main into the agent it is
+   about to land, right before checking it. When that setting is on too, both use the agent's push queue, so
+   they never merge into one worktree at once.
 4. **Check the merged tree.** The verification gate runs again at once on the merged worktree (its re-verify,
    ADR 0036: only main merged in cleanly keeps the reviewer's pass, so only the checks run). The queue waits for it.
    Failed checks are a normal gate round: the failures go back to the agent (`check-failure`), the queue moves on to
@@ -217,3 +220,47 @@ setting key `agents.landing.localMerge`; never repository, branch or agent names
   Verified means; landing only acts on it. Weak checks mean weak landings.
 - Telemetry: `pr_auto_opened { outcome: opened | pushed | failed }` and the setting key
   `agents.landing.openPr`.
+
+## Amendment (2026-12-02): keep waiting branches current with main
+
+### Context
+With several agents in parallel, every merge makes the other waiting branches stale. Agents merged
+`main` into their branch by hand two or three times before they could land; stale branches meant late
+conflicts, PRs branch protection would not merge ("branch is out of date"), and Verified work that no
+longer matched what would land.
+
+### Decision
+Settings › Agents › **Keep waiting branches current with main** (`agents.landing.keepCurrent`, off by
+default, local settings only). After each background fetch round (after its PR poll), and right after a
+local Merge, `GitService.keepCurrent()` looks at every live agent once (one round at a time):
+
+- **Who.** A branch agent in a worktree of its own that exists, in a trusted project, waiting: status
+  `ready-for-review` or `done` (Ready for review, Verified, or PR open), never working, paused, asking,
+  stopped or rate-limited; not resolving conflicts; no PR fix, landing or auto-merge call in flight; its
+  gate not checking, reviewing or fixing; its PR not merged or closed; and **nothing uncommitted** in the
+  worktree.
+- **Against what.** What the branch lands on: `origin/<base>` when it goes through a pull request (one is
+  open, or Open pull requests on their own is on), else the local `<base>` the main checkout merges into
+  (whichever exists when only one does). Nothing when the branch already contains it.
+- **Clean.** `git merge-tree --write-tree` predicts no conflict: `git merge --no-ff` in the worktree
+  (message `Merge <target> into <branch>` with the `Oide-Agent` trailer), inside the agent's push queue,
+  after checking again that the agent is still waiting, HEAD did not move and nothing is uncommitted.
+  Never a rebase, never a push here. Re-verify on its own (ADR 0036 amendment) then runs the checks; the
+  reviewer's pass is kept, since only main came in.
+- **Pushed only once Verified again.** A branch with an open PR that got main merged in is pushed to it
+  when the gate reaches Verified again (`pushKeptCurrent`, with landing's guard: still the verified
+  worktree, nothing that needs a person, card not closed). With Open pull requests on their own on,
+  landing pushes it. Without the gate, nothing is pushed on its own.
+- **Conflict.** Nothing is merged. `AgentSummary.baseConflict` makes the tile say "Conflicts with main"
+  and Review offer **Ask to resolve** (`git.askToResolve { source: 'keep-current' }`: the conflicts,
+  predicted again, as a `merge-conflicts` message with `keepCurrent: true`). With the verification gate
+  on, the gate sends them itself as a gated round (`VerificationService.conflictRound`: state `fixing`
+  with `fixing: 'conflicts'`, round 1 of `maxRounds`; the next submit carries the round count on; ending
+  the turn without one hands the work over). Not while the account is rate-limited (hard rule 6): then
+  it is only offered. The same conflict (same target commit) is offered or sent once.
+
+### Consequences
+- Waiting branches stay mergeable without a click; a PR stays "up to date" for branch protection.
+- A person's or the agent's uncommitted work is never merged over; such a branch stays behind.
+- Telemetry: `branch_kept_current { outcome: merged | conflicts, pr, gated }` and the setting key
+  `agents.landing.keepCurrent`, never branch names or files.
