@@ -261,7 +261,7 @@ function GateTips({ agent, anchorRef }: { agent: AgentSummary; anchorRef: RefObj
       <OnceTip id="wall.verified" anchorRef={anchorRef} when={state === 'verified'} placement="bottom" title={GATE_TIPS.verified.title}>
         {GATE_TIPS.verified.body}
       </OnceTip>
-      <OnceTip id="wall.gate-failed" anchorRef={anchorRef} when={isGateFailed(agent)} placement="bottom" title={GATE_TIPS.failed.title}>
+      <OnceTip id="wall.gate-failed" anchorRef={anchorRef} when={isGateFailed(agent) && state === 'failed'} placement="bottom" title={GATE_TIPS.failed.title}>
         {GATE_TIPS.failed.body} Press {needsKey} to jump to the next one.
       </OnceTip>
       <OnceTip id="wall.needs-person" anchorRef={anchorRef} when={state === 'needs-person'} placement="bottom" title={GATE_TIPS['needs-person'].title}>

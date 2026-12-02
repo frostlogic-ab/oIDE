@@ -292,11 +292,13 @@ ready. The tile reads `AgentSummary.verification`:
 
 - Badges: "Checking" (the project's checks run), "In review" (an independent reviewer reads it),
   "Fixing checks" or "Fixing review findings" (oIDE sent the failures back and the agent works on
-  them), "Verified" (green), "Gate failed" (amber). The tooltip gives the round ("Round 2 of 3"),
-  the reason when there is one, and what the state means.
+  them), "Verified" (green), "Gate failed" (amber), "Checks did not run: merge main" (amber; the
+  project declares checks but none ran, so it is not Verified; ": accept them" or ": turned off" when
+  that is why, [checks-missing](verification.md#checks-did-not-run-checks-missing)). The tooltip gives
+  the round ("Round 2 of 3"), the reason when there is one, and what the state means.
 - While checking or reviewing, the tile says "Verifying" and lists the steps (checks, review) with
-  their state. It counts under Running, not Review, and the filter chips follow. A `failed` gate counts
-  under Needs you (the `N` key goes to it). A `verified` agent counts under Review as before.
+  their state. It counts under Running, not Review, and the filter chips follow. A `failed` gate and
+  `checks-missing` count under Needs you (the `N` key goes to it). A `verified` agent counts under Review as before.
 - While `fixing`, the agent is working on the fix turn like any agent; the badge tells why.
 - The gate waits while the agent is working, paused, rate-limited or resolving merge conflicts. A user
   message, Stop, Pause, Send feedback or Ask to resolve conflicts takes over: the badge goes away and

@@ -800,6 +800,8 @@ describe('GitService PR auto-open (landing, ADR 0038)', { timeout: 60_000 }, () 
     const cases = [
       lander({ agent: { verification: { state: 'failed', round: 3, maxRounds: 3, checks: 'failed', reviewer: 'off', startedAt: 1 } } }),
       lander({ agent: { verification: { state: 'needs-person', round: 0, maxRounds: 3, checks: 'passed', reviewer: 'off', startedAt: 1 } } }),
+      // Declared checks that did not run (ADR 0036): never landed, whatever the reviewer said.
+      lander({ agent: { verification: { state: 'checks-missing', missing: 'not-run', round: 0, maxRounds: 3, checks: 'skipped', reviewer: 'skipped', startedAt: 1 } } }),
       lander({ needsPerson: true }),
       lander({ verified: undefined }), // "Changed since verified"
       lander({ status: 'running' }),
@@ -1224,6 +1226,7 @@ describe('GitService auto-merge through the forge (ADR 0038)', () => {
       merger({ opened: false }),
       merger({ agent: { verification: { ...VERIFIED(), state: 'failed' } } }),
       merger({ agent: { verification: { ...VERIFIED(), state: 'needs-person' } } }),
+      merger({ agent: { verification: { ...VERIFIED(), state: 'checks-missing', missing: 'not-run', checks: 'skipped' } } }),
       merger({ agent: { verification: VERIFIED(9) } }), // the PR head is not the verified tree
       merger({ needsPerson: true }),
       merger({ agent: { status: 'running' } }),

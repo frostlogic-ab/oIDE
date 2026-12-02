@@ -2,9 +2,9 @@ import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { isAbsolute, join, relative, resolve } from 'node:path';
-import { runShellCommand, samePath, worktreeFingerprint } from '@oide/git';
+import { readFileOnDefaultBranch, runShellCommand, samePath, worktreeFingerprint } from '@oide/git';
 import { countBucket, type AgentStatus, type AgentSummary, type ChecksRun, type ChecksRunCheck, type Project, type ProjectCheck, type Settings } from '@oide/protocol';
-import { oideFilePath, writeOideFile } from '@oide/store';
+import { oideFilePath, parseOideFile, writeOideFile } from '@oide/store';
 import { IpcError } from '../ipc/router.js';
 import { filesToRerun, rerunCommand } from './check-report.js';
 
@@ -14,7 +14,10 @@ import { filesToRerun, rerunCommand } from './check-report.js';
  * report.
  *
  * - Commands come from the project's main checkout (never the agent's copy, which it can edit), and
- *   only for trusted projects.
+ *   only for trusted projects. When the main checkout has no `.oide/checks.json` (main was merged on the
+ *   host and not pulled, or the checkout is on another branch), the copy committed on the default branch
+ *   is the list (`readFileOnDefaultBranch`): a branch made before the file landed on main still has
+ *   main's checks run on it. The agent's own copy is never read; changing it needs a person (ADR 0035).
  * - They run unattended with the user's rights, so they run only while the list's hash equals the
  *   one a person accepted on this machine (kept in oIDE's local state, never in the repo).
  * - One run per agent, at most `maxConcurrent` in the app; the rest wait (`queued`).
@@ -70,8 +73,9 @@ export interface ChecksServiceOptions {
   /** A finished run had `count` flaky checks (Usage › Flow counts them per week). */
   onFlaky?: (agentId: string, count: number) => void;
   log?: { debug(...a: unknown[]): void; warn(...a: unknown[]): void };
-  /** Tests: the command runner and the fingerprint. */
+  /** Tests: the command runner, the fingerprint and the default branch's committed file. */
   runCommand?: typeof runShellCommand;
+  mainFile?: typeof readFileOnDefaultBranch;
   fingerprint?: (cwd: string) => Promise<string>;
   /** Runs at once in the app (default 2). */
   maxConcurrent?: number;
@@ -84,6 +88,13 @@ export interface ProjectChecksInfo {
   hash: string;
   exists: boolean;
   errors: string[];
+  /**
+   * The list was read from this ref (the default branch's commit) because the main checkout has no
+   * `.oide/checks.json`. Undefined: read from the main checkout (or nothing declared anywhere).
+   */
+  fromRef?: string;
+  /** The project declares checks: a non-empty list, or a file that could not be read (ADR 0036 › checks-missing). */
+  declared: boolean;
 }
 
 type RunResult = { status: ChecksRunCheck['status']; exitCode?: number; durationMs: number; output: string; truncated: boolean };
@@ -183,11 +194,26 @@ export class ChecksService {
     return p;
   }
 
-  /** The list in the project's main checkout (empty when untrusted), and whether it is accepted here. */
+  /**
+   * The list in the project's main checkout, or else the one committed on its default branch (empty when
+   * untrusted), and whether it is accepted here.
+   */
   async forProject(projectId: string): Promise<ProjectChecksInfo> {
     const p = this.project(projectId);
     const eff = await this.o.settings.forProject(p.path, { trusted: p.trusted });
-    const checks = p.trusted ? eff.checks : [];
+    const exists = existsSync(oideFilePath(p.path, 'checks'));
+    let checks = p.trusted ? eff.checks : [];
+    let errors = p.trusted ? eff.errors.filter((e) => e.startsWith('checks.json')) : [];
+    let fromRef: string | undefined;
+    if (p.trusted && !exists) {
+      const main = await (this.o.mainFile ?? readFileOnDefaultBranch)(p.path, '.oide/checks.json').catch(() => undefined);
+      if (main) {
+        const parsed = parseOideFile('checks', main.text);
+        checks = parsed.value.checks;
+        errors = parsed.errors.map((e) => `${e} (on ${main.ref})`);
+        fromRef = main.ref;
+      }
+    }
     const hash = checksHash(checks);
     const stored = this.o.kv.get<string>(ACCEPTED_KEY(p.id));
     return {
@@ -195,8 +221,10 @@ export class ChecksService {
       trusted: p.trusted,
       accepted: checks.length === 0 || stored === hash,
       hash,
-      exists: existsSync(oideFilePath(p.path, 'checks')),
-      errors: p.trusted ? eff.errors.filter((e) => e.startsWith('checks.json')) : [],
+      exists,
+      errors,
+      ...(fromRef ? { fromRef } : {}),
+      declared: checks.length > 0 || errors.length > 0,
     };
   }
 

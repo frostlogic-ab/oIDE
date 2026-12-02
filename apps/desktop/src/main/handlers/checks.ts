@@ -39,6 +39,8 @@ export function registerChecksHandlers(router: IpcRouter, s: Services, ctx: Main
     if (!cur.checks.length) return OK;
     await confirmChecks(ctx, p.name, cur.checks);
     await c.accept(projectId, hash);
+    // Work that ended "checks did not run" because they were not accepted is checked now.
+    s.verification.checksAccepted(projectId);
     return OK;
   });
   router.register('checks.save', async ({ projectId, checks }) => {
@@ -46,7 +48,9 @@ export function registerChecksHandlers(router: IpcRouter, s: Services, ctx: Main
     if (!p.trusted) throw new IpcError('Checks run only in trusted projects. Trust the project first.', 'forbidden');
     // Unchanged from what is accepted (or emptied): nothing new will run, so no question.
     if (checks.length && checksHash(checks) !== c.acceptedHash(projectId)) await confirmChecks(ctx, p.name, checks);
-    return c.save(projectId, checks);
+    const r = await c.save(projectId, checks);
+    s.verification.checksAccepted(projectId);
+    return r;
   });
   router.register('checks.run', async ({ agentId }) => {
     await c.run(agentId, 'manual');
