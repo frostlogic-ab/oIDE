@@ -269,6 +269,7 @@ export const TELEMETRY_SETTING_KEYS = [
   'agents.verification.rerunFailedChecks',
   'agents.landing.openPr',
   'agents.landing.autoMerge',
+  'agents.landing.keepCurrent',
   'permissions.defaults',
   'ui.accent',
   'ui.crashReports',
@@ -628,6 +629,18 @@ export const TELEMETRY_EVENTS = {
       kind: z.enum(['conflicts', 'ci']),
       outcome: z.enum(['sent', 'pushed', 'push_failed', 'gave_up']),
       attempt: CountBucket,
+    }),
+  }),
+  branch_kept_current: def({
+    from: 'main',
+    question:
+      'With Settings › Agents › Keep branches current with main on, how often does oIDE merge main into a waiting branch cleanly, and how often does it find conflicts (offered to a person, or sent back as a gated round)?',
+    props: z.object({
+      outcome: z.enum(['merged', 'conflicts']),
+      /** The branch has an open pull request (merged with `origin/<base>`). */
+      pr: z.boolean(),
+      /** Conflicts only: the verification gate sent them to the agent as a round (else Ask to resolve is offered). */
+      gated: z.boolean(),
     }),
   }),
   pr_auto_opened: def({

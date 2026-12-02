@@ -333,7 +333,7 @@ export const Commands = {
    * to do) as a message from oIDE, unarchiving or resuming it first (queued under Max running). Never merges.
    */
   'git.askToResolve': cmd(
-    z.object({ agentId: Id, source: z.enum(['prediction', 'merge']).default('prediction') }),
+    z.object({ agentId: Id, source: z.enum(['prediction', 'merge', 'keep-current']).default('prediction') }),
     z.object({ status: AgentStatus, files: z.number().int().nonnegative(), unarchived: z.boolean(), resumed: z.boolean() }),
   ),
   /** Idempotent: when the branch already has a pull request, it is returned instead of opening another one (`existing: true`). */
