@@ -1145,10 +1145,15 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       void git.autoOpenPr(s).catch((err: unknown) => ctx.log.warn('landing failed', (err as Error).message));
     },
     track: (props) => ctx.telemetry?.service.track('verification_gate', props),
-    // Flow (Usage › Flow): local only, never in the telemetry event above. A re-verify of changed work is
-    // not a submission: it does not count towards first-pass yield.
+    // Gate failed work comes back when main moves: one oIDE comment on the agent's card.
+    onMainRetry: (id, sha) => {
+      const s = agents.supervisor.get(id);
+      if (s && git.landing?.commentOnCard) void git.landing.commentOnCard(s, `Main moved (${sha.slice(0, 7)}): checking again`).catch((err: unknown) => ctx.log.warn('could not comment on the board card', (err as Error).message));
+    },
+    // Flow (Usage › Flow): local only, never in the telemetry event above. A re-verify of changed work, or
+    // gate failed work brought back when main moved, is not a submission: neither counts towards first-pass yield.
     onEnded: (id, end) => {
-      if (end.trigger !== 'changed') agents.noteFlow(id, end.outcome === 'failed' ? 'gate_failed' : end.outcome === 'needs_person' ? 'gate_needs_person' : 'gate_verified', { value: end.rounds });
+      if (end.trigger !== 'changed' && end.trigger !== 'main_moved') agents.noteFlow(id, end.outcome === 'failed' ? 'gate_failed' : end.outcome === 'needs_person' ? 'gate_needs_person' : 'gate_verified', { value: end.rounds });
     },
     log: ctx.log,
   });
@@ -1190,6 +1195,12 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   // merge is looked at by re-verify on its own (the checkout watcher sees it too).
   git.onBaseConflict = (id) => verification.conflictRound(id, () => git.askToResolve(id, 'keep-current'));
   git.onKeptCurrent = (id) => verification.noteWorkChanged(id);
+  // Gate failed work comes back when main moves (verification.md): the keep-current round asks the gate.
+  git.gateRetry = {
+    wants: (id, sha) => verification.wantsMainRetry(id, sha),
+    start: (id, sha) => verification.retryOnMainMoved(id, sha),
+    tried: (id, sha) => verification.noteMainTried(id, sha),
+  };
   // Flow (Usage › Flow): every pull request oIDE creates, by the button or by landing (ADR 0038).
   git.onPrOpened = (id) => agents.noteFlow(id, 'pr_opened');
   // Verified with no check run while the project declares checks (a record from before the gate held such
