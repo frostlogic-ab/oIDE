@@ -30,6 +30,25 @@ async function boot() {
       const projectId = q.get('project');
       useRouter.getState().replace('settings', { section, ...(anchor ? { anchor } : {}), ...(projectId ? { projectId } : {}) });
     }
+    // `?review=<agentId>` and `?usage=<range>` open Review or Usage (dev screenshots).
+    const review = q.get('review');
+    const usage = q.get('usage');
+    if (review || usage) {
+      const { useRouter } = await import('./stores/router');
+      if (review) useRouter.getState().replace('review', { agentId: review });
+      else useRouter.getState().replace('usage', { range: usage as import('@oide/protocol').UsageRange });
+    }
+    // `&scroll=<data-testid>` scrolls that block into view once it renders (dev screenshots).
+    const scroll = q.get('scroll');
+    if (scroll) {
+      const started = Date.now();
+      const tick = () => {
+        const el = document.querySelector(`[data-testid="${CSS.escape(scroll)}"]`);
+        if (el) el.scrollIntoView({ block: 'center' });
+        else if (Date.now() - started < 5000) setTimeout(tick, 100);
+      };
+      setTimeout(tick, 100);
+    }
   }
   // Web mode: shortcuts follow the browser's OS (a Mac user on a Linux server keeps Cmd), not the server's.
   keymap.setPlatform(isWebMode() ? /Mac|iPhone|iPad/i.test(navigator.platform) : oide.platform === 'darwin');

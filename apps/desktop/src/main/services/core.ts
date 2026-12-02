@@ -569,6 +569,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       setMergeConflict: (id, m) => agents.supervisor.setMergeConflict(id, m),
       // Keep branches current: "Conflicts with main".
       setBaseConflict: (id, c) => agents.supervisor.setBaseConflict(id, c),
+      // Add/add conflicts oIDE resolved by keeping both sides (Review).
+      setKeptBoth: (id, k) => agents.supervisor.setKeptBoth(id, k),
       // PR auto-fix: "Fixing CI" / "Fixing PR conflicts".
       setPrFix: (id, f) => agents.supervisor.setPrFix(id, f),
       archived: (id) => {

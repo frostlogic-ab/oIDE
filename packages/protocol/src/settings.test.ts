@@ -32,9 +32,16 @@ describe('Settings › agents.autoFixPrs (Fix pull requests on their own)', () =
 
 describe('Settings › agents.landing (Open pull requests on their own, ADR 0038)', () => {
   it('is off by default, also for settings saved before it existed', () => {
-    expect(Settings.parse(base).agents.landing).toEqual({ mode: {}, openPr: 'never', autoMerge: {}, keepCurrent: false, localMerge: {} });
+    expect(Settings.parse(base).agents.landing).toEqual({ mode: {}, openPr: 'never', autoMerge: {}, keepCurrent: false, localMerge: {}, keepBoth: {} });
     expect(Settings.parse({ ...base, agents: { notifications: {}, landing: { openPr: 'verified' } } }).agents.landing.autoMerge).toEqual({});
     expect(Settings.parse({ ...base, agents: { notifications: {}, landing: { openPr: 'verified' } } }).agents.landing.localMerge).toEqual({});
+  });
+
+  it('keeping both sides of add/add conflicts: on for every project not listed, false turns it off', () => {
+    const s = Settings.parse({ ...base, agents: { notifications: {}, landing: { keepBoth: { p1: false } } } });
+    expect(s.agents.landing.keepBoth).toEqual({ p1: false });
+    expect(Settings.parse({ ...base, agents: { notifications: {}, landing: { openPr: 'verified' } } }).agents.landing.keepBoth).toEqual({});
+    expect(Settings.safeParse({ ...base, agents: { notifications: {}, landing: { keepBoth: { p1: 'off' } } } }).success).toBe(false);
   });
 
   it('local landing: per project, merge and push both off by default', () => {

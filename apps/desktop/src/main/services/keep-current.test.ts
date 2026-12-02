@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -82,6 +82,7 @@ function repo(opts: { keepCurrent?: boolean; trusted?: boolean; openPr?: 'never'
       setPr: (id, pr) => update(id, { pr }),
       setMergeConflict: (id, m) => update(id, { mergeConflict: m }),
       setBaseConflict: (id, c) => update(id, { baseConflict: c }),
+      setKeptBoth: (id, k) => update(id, { keptBoth: k }),
       send: async (id, msg) => void sent.push({ id, msg }),
     },
     archiveMerged: async (id) => void agents.delete(id),
@@ -175,11 +176,16 @@ describe('GitService keep branches current (ADR 0038)', { timeout: 60_000 }, () 
     expect(run(wt, 'status', '--porcelain')).toBe('');
     expect(t.agents.get('a1')?.baseConflict).toMatchObject({ target: 'main', targetSha: mainSha, files: ['shared.txt'] });
     expect(onConflict).toHaveBeenCalledTimes(1);
-    expect(t.tracked).toEqual([['branch_kept_current', { outcome: 'conflicts', pr: false, gated: false }]]);
+    // A changed line is not add/add: oIDE kept nothing, and it is counted once.
+    expect(t.tracked).toEqual([
+      ['merge_conflict_auto', { outcome: 'needs_agent', hunks: '1' }],
+      ['branch_kept_current', { outcome: 'conflicts', pr: false, gated: false }],
+    ]);
+    expect(t.agents.get('a1')?.keptBoth).toBeUndefined();
     // The next round sees the same conflict: nothing new is offered or counted.
     expect(await t.svc.keepBranchCurrent('a1')).toBe('conflicts');
     expect(onConflict).toHaveBeenCalledTimes(1);
-    expect(t.tracked).toHaveLength(1);
+    expect(t.tracked).toHaveLength(2);
 
     const r = await t.svc.askToResolve('a1', 'keep-current');
     expect(r.files).toBe(1);
@@ -190,6 +196,117 @@ describe('GitService keep branches current (ADR 0038)', { timeout: 60_000 }, () 
     // Resolving: the agent is no longer waiting, so the round leaves it alone.
     expect(await t.svc.keepBranchCurrent('a1')).toBe('skipped');
     await t.svc.dispose();
+  });
+
+  it('both sides only added a row at the end of the same table: kept both with no agent turn, Review is told, the gate looks again', async () => {
+    const t = repo();
+    const onConflict = vi.fn(async () => true);
+    const kept = vi.fn();
+    t.svc.onBaseConflict = onConflict;
+    t.svc.onKeptCurrent = kept;
+    const wt = t.agent('a1', 'shared.txt', 'line 1\nline 2\nrow from the agent\n');
+    const head = run(wt, 'rev-parse', 'HEAD');
+    const mainSha = t.landOnMain('shared.txt', 'line 1\nline 2\nrow from main\n');
+    expect(await t.svc.keepBranchCurrent('a1')).toBe('merged');
+    // main's row first, then the branch's; a real merge commit with the trailer; nothing sent to the agent.
+    expect(readFileSync(join(wt, 'shared.txt'), 'utf8')).toBe('line 1\nline 2\nrow from main\nrow from the agent\n');
+    expect(t.parents(wt)).toEqual([head, mainSha]);
+    expect(run(wt, 'log', '-1', '--format=%B')).toContain('Oide-Agent: Agent a1');
+    expect(run(wt, 'status', '--porcelain')).toBe('');
+    expect(t.sent).toEqual([]);
+    expect(onConflict).not.toHaveBeenCalled();
+    expect(kept).toHaveBeenCalledWith('a1');
+    const a = t.agents.get('a1')!;
+    expect(a.baseConflict).toBeUndefined();
+    expect(a.keptBoth).toMatchObject({ target: 'main', targetSha: mainSha, sha: run(wt, 'rev-parse', 'HEAD'), files: [{ path: 'shared.txt', hunks: 1, shown: [{ base: ['row from main'], branch: ['row from the agent'] }] }] });
+    expect(t.tracked).toEqual([['merge_conflict_auto', { outcome: 'resolved', hunks: '1' }]]);
+    expect(await t.svc.keepBranchCurrent('a1')).toBe('current');
+    await t.svc.dispose();
+  });
+
+  it('with Resolve conflicts where both sides only added lines off for the project, the same conflict goes to Ask to resolve', async () => {
+    const t = repo();
+    (t.landing as Record<string, unknown>).keepBoth = { p1: false };
+    const wt = t.agent('a1', 'shared.txt', 'line 1\nline 2\nrow from the agent\n');
+    const head = run(wt, 'rev-parse', 'HEAD');
+    t.landOnMain('shared.txt', 'line 1\nline 2\nrow from main\n');
+    expect(await t.svc.keepBranchCurrent('a1')).toBe('conflicts');
+    expect(run(wt, 'rev-parse', 'HEAD')).toBe(head);
+    expect(t.agents.get('a1')?.baseConflict).toMatchObject({ files: ['shared.txt'] });
+    expect(t.tracked).toEqual([['branch_kept_current', { outcome: 'conflicts', pr: false, gated: false }]]);
+    await t.svc.dispose();
+  });
+
+  it('acceptance: two agents add a row to the same table; after one is merged the other is kept current with no agent turn, and a failing check goes back to it as a normal round', async () => {
+    const t = repo();
+    const wt1 = t.agent('a1', 'shared.txt', 'line 1\nline 2\nrow one\n');
+    const wt2 = t.agent('a2', 'shared.txt', 'line 1\nline 2\nrow two\n');
+    const verifiedOn = async (wt: string): Promise<AgentVerification> => ({
+      state: 'verified',
+      round: 0,
+      maxRounds: 3,
+      checks: 'passed',
+      reviewer: 'off',
+      startedAt: 1,
+      finishedAt: 2,
+      fingerprint: (await worktreeFingerprint(wt)).slice(0, 100),
+    });
+    t.update('a1', { verification: await verifiedOn(wt1) });
+    t.update('a2', { verification: await verifiedOn(wt2) });
+    const gitWork = new Set<Promise<unknown>>();
+    const tracked = <T,>(p: Promise<T>): Promise<T> => {
+      gitWork.add(p);
+      const done = () => void gitWork.delete(p);
+      p.then(done, done);
+      return p;
+    };
+    const sentToAgent: Array<{ id: string; msg: UserMessage }> = [];
+    const checksRun = vi.fn(async (id: string) => {
+      t.update(id, { checksRun: { state: 'done', trigger: 'submit', startedAt: 3, finishedAt: 4, checks: [{ id: 'test', name: 'pnpm test', status: 'failed', exitCode: 1 }] } });
+    });
+    const verification = new VerificationService({
+      settings: { get: () => t.settings },
+      agents: {
+        get: (id) => t.agents.get(id),
+        spec: () => undefined,
+        list: () => [...t.agents.values()],
+        send: async (id, msg) => void sentToAgent.push({ id, msg }),
+        setVerification: (id, v) => t.update(id, { verification: v }),
+      },
+      projects: { get: () => t.project },
+      checks: { planned: async () => ({ run: true }), run: checksRun, idle: async () => {}, cancel: () => true, output: async () => ({ text: 'expected 2 rows' }) },
+      reviewer: { whyNot: () => undefined, start: async () => ({}), cancel: async () => {}, onEnded: () => () => {} },
+      sendFeedback: () => true,
+      fingerprint: async (id) => {
+        const wt = t.agents.get(id)?.worktreePath;
+        return wt ? tracked(worktreeFingerprint(wt)) : undefined;
+      },
+      mergedMainOnly: async (id, from, now) => {
+        const wt = t.agents.get(id)?.worktreePath;
+        return wt ? tracked(onlyBaseMergedIn(wt, { fromTree: from, currentTree: now, base: 'main' })) : false;
+      },
+      reverifyDelayMs: 0,
+      notifyReady: () => {},
+    });
+    t.onSummary((a) => verification.noteSummary(a));
+    t.svc.onKeptCurrent = (id) => verification.noteWorkChanged(id);
+    const onConflict = vi.fn(async () => false);
+    t.svc.onBaseConflict = onConflict;
+
+    expect((await t.svc.mergeLocal('a1')).ok).toBe(true);
+    await t.svc.keepCurrent();
+    expect(readFileSync(join(wt2, 'shared.txt'), 'utf8')).toBe('line 1\nline 2\nrow one\nrow two\n');
+    expect(onConflict).not.toHaveBeenCalled();
+    expect(t.sent).toEqual([]);
+
+    // The gate runs the checks in full on the merged tree; the failure is a normal round for the builder.
+    await vi.waitFor(() => expect(sentToAgent).toHaveLength(1), { timeout: 10_000, interval: 20 });
+    expect(checksRun).toHaveBeenCalledTimes(1);
+    expect(sentToAgent[0]).toMatchObject({ id: 'a2', msg: { kind: 'check-failure', round: 1, maxRounds: 3 } });
+    expect(t.agents.get('a2')?.verification).toMatchObject({ state: 'fixing', round: 1 });
+    verification.dispose();
+    await t.svc.dispose();
+    while (gitWork.size) await Promise.allSettled([...gitWork]);
   });
 
   it('never while the agent works or is paused, never with uncommitted work, never in an untrusted project', async () => {

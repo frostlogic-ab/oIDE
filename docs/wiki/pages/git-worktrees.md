@@ -261,6 +261,13 @@ that merged in:
   "Conflicts with main" on the tile and a note with **Ask to resolve** in Review
   (`git.askToResolve { source: 'keep-current' }`). With the gate on, `onBaseConflict` →
   `VerificationService.conflictRound` sends it as a gated round instead. Once per target commit.
+- **Both sides only added lines.** In `mergeLandsOn` (so for keep-current and the gate-failed retry
+  below), before the conflict path, with Settings › Projects › Resolve conflicts
+  where both sides only added lines on (`agents.landing.keepBoth[projectId] !== false`, the default), the
+  merge is tried with `mergeKeepingBothSides` (below). Resolved: committed, `baseConflict` cleared,
+  `AgentSummary.keptBoth` set (`Supervisor.setKeptBoth`), `onKeptCurrent` → re-verify on its own (checks
+  in full, and a [resolution review](verification.md) of the kept hunks when the last verdict passed; a
+  failing check is a normal round). Otherwise the conflict path as above.
 - **Gate failed work comes back** ([verification](verification.md#gate-failed-work-comes-back-when-main-moves)).
   The same round runs `retryGateFailed` for each agent first, whatever the setting: a waiting agent whose
   gate failed for reasons that were not its branch's (`AgentVerification.mainRetry`), on a head of the
@@ -274,6 +281,28 @@ that merged in:
 - Tests: `apps/desktop/src/main/services/keep-current.test.ts` (real repos, including two Verified
   agents where one is merged and the other is kept current and re-verified with no click, and a Gate
   failed agent merged up and Verified with the setting off, once per head).
+
+### Keep both sides of add/add conflicts (`keep-both.ts`)
+
+[ADR 0038 amendment](../../adr/0038-landing-policy.md#amendment-2026-12-02-conflicts-where-both-sides-only-added-lines).
+`mergeKeepingBothSides(repo, ref, { message, trailers })` merges `ref` into the checked-out branch with
+`git merge --no-ff --no-commit`. Every conflicted file must have all three stages (`git ls-files -u`),
+regular files in one mode, no `merge=` driver or `-text` attribute, and be UTF-8 text under 1 MiB that
+ends in a newline (at most 100 files). For each, `git merge-file -p --diff3 --marker-size=47` on the three
+blobs (temp files) is classified by `keepBothSides`: a hunk whose base part is empty is **add/add**;
+any other hunk means `needs_agent`. All add/add: each hunk becomes `ref`'s lines then the branch's,
+written with `hash-object -w --no-filters`, `update-index --cacheinfo` and `checkout-index -f`, and
+committed (`git commit -m`, hooks run as for any commit). Anything else, or any failure: `git merge
+--abort`, the checkout as before. Returns `resolved` (merge commit, files with hunk counts and up to 50
+hunks for Review), `clean` (git merged it without a conflict after all) or `needs_agent` (`reason`:
+`changed`, `not_text`, `unsupported`, `too_many`, `git_failed`).
+
+Used by keep-current and the gate-failed retry (`mergeLandsOn`, above) and local landing's `mergeMainIntoBranch` (after `mergeRefInto` found
+conflicts). Conflicted files of every merge oIDE makes (also a local Merge's) are noted locally for
+Usage › Flow's conflict hotspots (`apps/desktop/src/main/services/conflict-hotspots.ts`, kv
+`merge.conflictFiles`, 30 days, never sent). Tests: `packages/git/test/keep-both.test.ts`,
+`keep-current.test.ts` (rows added to the same table merge with no agent turn; a failing check after it
+is a normal round), `conflict-hotspots.test.ts`.
 
 ## Worktree fingerprint
 

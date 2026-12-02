@@ -427,8 +427,15 @@ export const Settings = z.object({
          * "Merge into main"'s "and push", per project id (ADR 0038, local landing). Local settings only.
          */
         localMerge: z.record(Id, LocalMergeProject).default({}),
+        /**
+         * Settings › Projects › Resolve conflicts where both sides only added lines, per project id (ADR 0038
+         * amendment 2026-12-02): when keeping a branch current or local landing merges main in and every
+         * conflicted hunk is add/add, oIDE keeps both sides and runs the gate, with no agent turn. On for every
+         * project not listed (`false` turns it off). Local settings only.
+         */
+        keepBoth: z.record(Id, z.boolean()).default({}),
       })
-      .default({ mode: {}, openPr: 'never', autoMerge: {}, keepCurrent: false, localMerge: {} }),
+      .default({ mode: {}, openPr: 'never', autoMerge: {}, keepCurrent: false, localMerge: {}, keepBoth: {} }),
     /**
      * Autopilot's limits (ADR 0039): no start while the account's tightest plan window is at or above
      * `usageCeiling` (0..1), at most `startsPerDay` starts per board per local day, and none while
