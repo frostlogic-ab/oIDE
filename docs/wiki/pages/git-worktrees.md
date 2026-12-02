@@ -147,7 +147,8 @@ holders ([reliability](reliability.md#windows)).
   merge commit with a new commit (`git revert -m 1 --no-commit`, then a commit `Revert "<subject>"` with the
   trailers), never a reset; a conflict runs `revert --abort` and changes nothing. Local landing's Revert
   this merge.
-- **Local landing in `GitService`** ([ADR 0038](../../adr/0038-landing-policy.md#local-landing-a-merge-queue-for-verified-work)):
+- **Local landing in `GitService`** ([ADR 0038](../../adr/0038-landing-policy.md#local-landing-a-merge-queue-for-verified-work);
+  used by the merge queue for projects whose How work lands is "Merge into main", [verification](verification.md#how-work-lands-one-choice-per-project)):
   `localMainCheck(projectId, base, push)` says whether the main checkout may take a merge (on `base`, no
   local changes tracked or untracked, no merge/revert/cherry-pick in progress; with push an upstream, not
   behind, nothing unpushed) or names the hold; `branchHas(agentId, sha)`; `mergeMainIntoBranch` (under the
@@ -155,8 +156,13 @@ holders ([reliability](reliability.md#windows)).
   beforeMerge })`: with `beforeMerge` the commit of leftovers, the check, and the merge run in one
   serialised section, and the merge takes the branch commit pinned before the check (a branch that moved
   meanwhile, or anything left uncommitted, throws `LandingChanged`); `pushMain` (plain `git push`, never
-  forced, one at a time per project) and `revertLocalMerge` (refused with local changes or when the merge is
-  not in the checked-out branch; pushes the revert when the merge was pushed).
+  forced, one at a time per project; a refusal stops that project's queue with git's reason, `push_refused`) and
+  `revertLocalMerge` (refused with local changes or when the merge is not in the checked-out branch; pushes the
+  revert when the merge was pushed).
+- **Which landing path** (`landingModeOf`, per project): `autoOpenPr` acts only for "Pull request", the merge
+  queue only for "Merge into main", and `autoMergePr` asks the forge only while `forgeAutoMergeOn` (its switch
+  on and the project not on "Merge into main"). The code paths are the same as before the landing mode; only the
+  setting that drives them changed.
 - `predictMerge(mainCheckout, branch)` → `MergeForecast { supported, conflicts, files, binary,
   submodules, target: { branch?, sha }, branchSha, behind, ahead, error? }`: `git merge-tree
   --write-tree -z <HEAD> <branch>` without `--name-only`, parsed by `parseMergeTree` (stage entries
@@ -243,8 +249,8 @@ every waiting branch agent (`ready-for-review` or `done`, trusted project, own w
 PR fix in progress, gate not running, nothing uncommitted) whose branch is behind what it lands on gets
 that merged in:
 
-- **Target.** `origin/<base>` for a branch that goes through a pull request (open PR, or landing's Open
-  pull requests on their own on), else the local `<base>`; whichever exists when only one does.
+- **Target.** `origin/<base>` for a branch that goes through a pull request (open PR, or the project's How
+  work lands is Pull request), else the local `<base>`; whichever exists when only one does.
 - **Clean merge.** `git merge-tree --write-tree` first; then `mergeLocal(worktree, <target sha>,
   { autoStash: false })` (the same `git merge --no-ff` as Merge, aborted on any conflict) in the agent's
   push queue, message `Merge <target> into <branch>` plus the `Oide-Agent` trailer. Never a rebase or a

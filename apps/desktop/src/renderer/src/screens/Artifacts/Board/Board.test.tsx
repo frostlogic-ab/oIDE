@@ -917,7 +917,7 @@ describe('Autopilot readiness (autopilot.md › Setup)', () => {
     const panel = await screen.findByTestId('readiness-panel');
     expect(within(panel).getAllByRole('listitem').map((li) => li.getAttribute('data-station'))).toEqual(['project', 'board', 'cards', 'checks', 'gate', 'human-paths', 'landing', 'merge', 'main-ci', 'limits']);
     expect(station('cards').getAttribute('data-state')).toBe('missing');
-    expect(station('landing').textContent).toContain('Off: you open pull requests by hand');
+    expect(station('landing').textContent).toContain('Manual: you open pull requests or merge by hand');
     expect(station('human-paths').textContent).toContain('2 built in · 0 for every project · 1 in this project');
 
     // Accept: main is asked (it confirms natively), and the panel reads the checks again without reopening.
