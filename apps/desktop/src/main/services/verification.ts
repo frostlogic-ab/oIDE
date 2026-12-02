@@ -45,7 +45,8 @@ import type { ReviewOutcome, ReviewTrigger } from './reviewer.js';
  * the builder's fault. It is run again later (`ENV_RETRY_DELAYS_MS`: 2, 5, then 15 min), never sent to
  * the builder and never a round; after the last retry the work is handed over. When two or more agents'
  * gate runs fail in the same test files within an hour (`LineAlarms`), the work is held for one "The line
- * has a problem" under Needs you instead of a send-back to each builder.
+ * has a problem" under Needs you instead of a send-back to each builder. A person's Cancel in Review, or
+ * a run refused at start, is not the machine: handed over as before.
  */
 
 /** The agent works on a turn (or waits for a slot to): no step starts. */
@@ -138,6 +139,11 @@ export interface VerificationOptions {
     output(agentId: string, checkId: string): Promise<{ text: string }>;
     /** The failing test files of the agent's last run (the line alarm); empty when none were named. */
     failingFiles?(agentId: string): string[];
+    /**
+     * Why the agent's last run was cancelled, when it was not the machine: a person cancelled it (Review ›
+     * Cancel) or it was refused at start (with oIDE's message). Undefined: retry it later.
+     */
+    endReason?(agentId: string): { why: 'person' } | { why: 'refused'; message: string } | undefined;
   };
   reviewer: {
     whyNot(builderId: string): string | undefined;
@@ -316,6 +322,8 @@ export class VerificationService {
     delete g.auto;
     delete g.keepReview;
     this.clearRetry(g);
+    // New work: its earlier failure no longer counts towards a line alarm (its next run says again).
+    this.line.forget(agentId);
     this.unschedule(agentId);
     // A Verified or failed state from an earlier submit no longer describes this work.
     const cur = this.o.agents.get(agentId)?.verification;
@@ -616,8 +624,17 @@ export class VerificationService {
         if (token !== g.token) return;
         if (g.checks === 'running') {
           const run = this.o.agents.get(id)?.checksRun;
-          // Cancelled while the gate still holds it (not by the person, who clears the gate): the machine.
-          if (!run || run.state !== 'done') return this.retryLater(g, 'cancelled');
+          if (!run || run.state !== 'done') {
+            // A person's cancel, or a run refused at start (checks not accepted, worktree gone): over to the
+            // person, as before. Any other cancel while the gate still holds it is the machine: retry later.
+            let end: ReturnType<NonNullable<VerificationOptions['checks']['endReason']>>;
+            try {
+              end = this.o.checks.endReason?.(id);
+            } catch {}
+            if (end?.why === 'person') return this.fail(g, 'The checks were cancelled in Review before they finished.', 'checks cancelled by a person');
+            if (end?.why === 'refused') return this.fail(g, `The checks could not start: ${end.message}`.slice(0, 500), 'checks refused at start');
+            return this.retryLater(g, 'cancelled');
+          }
           const failed = run.checks.filter((c) => c.status === 'failed' || c.status === 'timed-out');
           if (failed.length && run.environment) return this.retryLater(g, run.environment);
           g.envRetries = 0;
@@ -628,6 +645,8 @@ export class VerificationService {
             return this.sendBackChecks(g, token, failed);
           }
           g.checks = 'passed';
+          // Passing now: an earlier failure of this agent no longer counts towards a line alarm.
+          this.line.forget(id);
         }
       }
     } else {

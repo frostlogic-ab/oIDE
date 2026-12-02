@@ -11,7 +11,7 @@ const failed = (output: string, extra: { status?: 'failed' | 'timed-out'; durati
 describe('classifyFailure', () => {
   it('only timeouts and EPERM, at 3x the usual time: environment', () => {
     const out = ' FAIL  src/a.test.ts > logs in\nError: Test timed out in 5000ms.\n FAIL  src/b.test.ts\nError: EPERM: operation not permitted, rename';
-    expect(classifyFailure([failed(out, { durationMs: 30_000, typicalMs: 10_000 })])).toBe('slow');
+    expect(classifyFailure([failed(out, { durationMs: 180_000, typicalMs: 60_000 })])).toBe('slow');
     expect(classifyFailure([failed(out)])).toBe('load-errors');
   });
 
@@ -20,7 +20,14 @@ describe('classifyFailure', () => {
   });
 
   it('a slow first try counts too (the rerun by files is short)', () => {
-    expect(classifyFailure([failed('boom', { durationMs: 1000, firstTryMs: 25_000, typicalMs: 10_000 })])).toBe('slow');
+    expect(classifyFailure([failed('boom', { durationMs: 1000, firstTryMs: 90_000, typicalMs: 40_000 })])).toBe('slow');
+  });
+
+  it('a short check over twice its time by ordinary jitter is not slow: the excess must be 30 s or more', () => {
+    // A wiki:lint-style check: 0.7 s usually, 1.5 s with agents running, failing on a broken link.
+    expect(classifyFailure([failed('docs/wiki/pages/a.md: broken link ../b.md', { durationMs: 1500, typicalMs: 700 })])).toBeUndefined();
+    expect(classifyFailure([failed('boom', { durationMs: 45_000, typicalMs: 20_000 })])).toBeUndefined();
+    expect(classifyFailure([failed('boom', { durationMs: 50_000, typicalMs: 20_000 })])).toBe('slow');
   });
 
   it('a worker that failed to start, or a locked file: environment', () => {

@@ -8,13 +8,19 @@ import type { ChecksRun, ChecksRunCheck } from '@oide/protocol';
  * A run is `environment` (retried later by the gate, never sent to the builder) when no failed check
  * shows a code failure (an assertion, a type error, lint problems) and one of these holds:
  * - `timeout`: a check hit its own timeout;
- * - `slow`: a failed check took more than `SLOW_FACTOR` times its typical duration on this project;
+ * - `slow`: a failed check took more than `SLOW_FACTOR` times its typical duration on this project, and
+ *   at least `SLOW_MIN_EXCESS_MS` more;
  * - `load-errors`: every failed check's output has a load symptom (a test or hook timeout, EPERM/EBUSY,
  *   a worker that failed to start).
  */
 
 /** A failed check that took more than this many times its typical duration failed because of the machine. */
 export const SLOW_FACTOR = 2;
+/**
+ * ...and at least this much longer than typical: a 0.7 s check that takes 1.5 s is ordinary jitter, not
+ * load, so the rule holds for long checks (test suites) only.
+ */
+export const SLOW_MIN_EXCESS_MS = 30_000;
 /** Passing durations kept per check to tell its typical duration (the median). */
 export const TYPICAL_SAMPLES = 5;
 /** Below this many passing runs a check has no typical duration yet. */
@@ -81,7 +87,11 @@ export function classifyFailure(failed: readonly FailedCheck[]): ChecksRun['envi
   // A real assertion failure goes back to the builder, even on a busy machine.
   if (failed.some((f) => hasCodeFailure(f.output))) return undefined;
   if (failed.some((f) => f.check.status === 'timed-out')) return 'timeout';
-  const slow = (f: FailedCheck) => f.typicalMs !== undefined && f.typicalMs > 0 && [f.check.durationMs, f.firstTryMs].some((d) => d !== undefined && d > SLOW_FACTOR * f.typicalMs!);
+  const slow = (f: FailedCheck) => {
+    const t = f.typicalMs;
+    if (t === undefined || t <= 0) return false;
+    return [f.check.durationMs, f.firstTryMs].some((d) => d !== undefined && d > SLOW_FACTOR * t && d - t >= SLOW_MIN_EXCESS_MS);
+  };
   if (failed.some(slow)) return 'slow';
   if (failed.every((f) => hasLoadSymptom(f.output))) return 'load-errors';
   return undefined;

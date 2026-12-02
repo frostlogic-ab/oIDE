@@ -94,10 +94,11 @@ export interface ChecksServiceOptions {
   /** Runs at once in the app (default 2). */
   maxConcurrent?: number;
   /**
-   * The machine's load, for the capacity check: CPU use (0..1) and the agents working on a turn now.
+   * The machine's load, for the capacity check: CPU use (0..1; undefined while not known, e.g. on a fresh
+   * window after a long quiet spell: the run waits a look) and the agents working on a turn now.
    * Unset (tests): the machine always has room.
    */
-  machine?: { cpuLoad(): number; workingAgents(): number };
+  machine?: { cpuLoad(): number | undefined; workingAgents(): number };
   cpuThreshold?: number;
   busyAgents?: number;
   machinePollMs?: number;
@@ -114,6 +115,12 @@ export interface ProjectChecksInfo {
   errors: string[];
 }
 
+/**
+ * Why the agent's last run ended without finishing, when the gate must not retry it: a person cancelled
+ * it, or it was refused at start (the list changed and is not accepted, the worktree is gone...).
+ */
+export type EndReason = { why: 'person' } | { why: 'refused'; message: string };
+
 /** What a run runs: the worktree, the project's checks, and the project (typical durations). */
 type Plan = { cwd: string; checks: ProjectCheck[]; projectId: string };
 
@@ -125,6 +132,8 @@ interface Entry {
   run: ChecksRun;
   /** Run the failed and timed-out checks once more before the run ends (gate runs only). */
   rerunFailed: boolean;
+  /** Why it ended without finishing, when that was not the machine or the agent: see `endReason`. */
+  ended?: EndReason;
   /** When it joined the queue (`waited_ms`, and the longest wait for the CPU). */
   queuedAt: number;
   waitedMs?: number;
@@ -201,6 +210,8 @@ export class ChecksService {
   private disposed = false;
   /** Per agent: the failing test files of its last finished run (the gate's line alarm). */
   private readonly lastFailingFiles = new Map<string, string[]>();
+  /** Per agent: why its last run ended without finishing (a person's cancel, a refusal at start). */
+  private readonly lastEnd = new Map<string, EndReason>();
   private machineTimer: ReturnType<typeof setTimeout> | undefined;
   /** When the last run held by the CPU check started: the next one waits a look, to see the load it added. */
   private lastGatedStart = -Infinity;
@@ -313,16 +324,21 @@ export class ChecksService {
       resolveDone,
     };
     this.entries.set(agentId, entry);
+    this.lastEnd.delete(agentId);
     this.publish(entry);
     this.queue.push(agentId);
     this.pump();
   }
 
-  /** Cancel the agent's run (queued or running). True when there was one. */
-  cancel(agentId: string): boolean {
+  /**
+   * Cancel the agent's run (queued or running). True when there was one. `person`: a person asked for
+   * it (Review › Cancel); the gate then hands the work over instead of retrying it (`endReason`).
+   */
+  cancel(agentId: string, by?: 'person'): boolean {
     const e = this.entries.get(agentId);
     this.pendingSubmit.delete(agentId);
     if (!e) return false;
+    if (by === 'person') e.ended ??= { why: 'person' };
     const qi = this.queue.indexOf(agentId);
     if (qi >= 0) {
       // Never started: finish it here.
@@ -376,6 +392,7 @@ export class ChecksService {
     if (this.disposed) return;
     const limit = this.limit();
     let cpu: number | undefined;
+    let cpuRead = false;
     let machineWait = false;
     const poll = this.o.machinePollMs ?? MACHINE_POLL_MS;
     for (let qi = 0; qi < this.queue.length; ) {
@@ -394,14 +411,16 @@ export class ChecksService {
         continue;
       }
       if (e.run.trigger === 'submit' && this.o.machine && this.now() - e.queuedAt < (this.o.maxMachineWaitMs ?? MAX_MACHINE_WAIT_MS)) {
-        if (cpu === undefined) {
+        if (!cpuRead) {
+          cpuRead = true;
           try {
             cpu = this.o.machine.cpuLoad();
           } catch {
             cpu = 0;
           }
         }
-        if (this.now() - this.lastGatedStart < poll || cpu >= (this.o.cpuThreshold ?? CPU_THRESHOLD)) {
+        // Not known yet (a fresh window): wait one look rather than start on a stale reading.
+        if (this.now() - this.lastGatedStart < poll || cpu === undefined || cpu >= (this.o.cpuThreshold ?? CPU_THRESHOLD)) {
           machineWait = true;
           this.markWaiting(e, true);
           qi++;
@@ -443,6 +462,11 @@ export class ChecksService {
     (this.machineTimer as { unref?: () => void }).unref?.();
   }
 
+  /** Why the agent's last run was cancelled, when a person did it or it was refused at start; else undefined. */
+  endReason(agentId: string): EndReason | undefined {
+    return this.lastEnd.get(agentId);
+  }
+
   /** The failing test files of the agent's last finished run (empty when it named none). */
   failingFiles(agentId: string): string[] {
     return this.lastFailingFiles.get(agentId) ?? [];
@@ -456,6 +480,8 @@ export class ChecksService {
       plan = await this.prepare(agentId);
     } catch (err) {
       this.o.log?.debug('checks run not started', agentId, (err as { code?: string }).code ?? 'error');
+      // Written by oIDE (IpcError messages), never repository text.
+      e.ended ??= { why: 'refused', message: err instanceof IpcError ? err.message.slice(0, 300) : 'The checks could not start.' };
       return this.finish(e, true);
     }
     if (ctrl.signal.aborted) return this.finish(e, true);
@@ -687,6 +713,7 @@ export class ChecksService {
     const { waiting: _waiting, ...rest } = e.run;
     e.run = { ...rest, state: cancelled ? 'cancelled' : 'done', finishedAt: this.now(), checks };
     this.entries.delete(e.agentId);
+    if (cancelled && e.ended) this.lastEnd.set(e.agentId, e.ended);
     this.publish(e);
     const outcome = cancelled
       ? 'cancelled'
@@ -793,6 +820,7 @@ export class ChecksService {
     this.cancel(agentId);
     this.lastStatus.delete(agentId);
     this.lastFailingFiles.delete(agentId);
+    this.lastEnd.delete(agentId);
     if (e) await e.done;
     await rm(this.outputDir(agentId), { recursive: true, force: true }).catch(() => undefined);
   }

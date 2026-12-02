@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { LINE_WINDOW_MS, LineAlarms } from './line-alarm.js';
+import { LINE_WINDOW_MS, LineAlarms, sameFailures } from './line-alarm.js';
 
 describe('LineAlarms', () => {
   it('raises one alarm when a second agent of the project fails in a file the first failed in', () => {
@@ -19,6 +19,16 @@ describe('LineAlarms', () => {
     expect(l.note('a3', 'p1', ['q.test.ts'], 2)).toBeUndefined();
     expect(l.note('a4', 'p1', [], 3)).toBeUndefined();
     expect(l.note('a5', 'p1', ['x.test.ts'], LINE_WINDOW_MS + 1)).toBeUndefined();
+  });
+
+  it('"the same failures": the shared files are at least half of each failing set, not one file among many', () => {
+    expect(sameFailures(['a'], ['a'])).toBe(true);
+    expect(sameFailures(['a', 'b'], ['b', 'c'])).toBe(true);
+    expect(sameFailures(['a'], ['a', 'b', 'c', 'd', 'e'])).toBe(false);
+    expect(sameFailures(['a', 'b', 'c'], ['x'])).toBe(false);
+    const l = new LineAlarms();
+    l.note('a1', 'p1', ['shared.test.ts', 'b.test.ts', 'c.test.ts', 'd.test.ts'], 0);
+    expect(l.note('a2', 'p1', ['shared.test.ts', 'x.test.ts', 'y.test.ts', 'z.test.ts'], 1)).toBeUndefined();
   });
 
   it('the same agent failing again does not count twice, and a forgotten agent no longer counts', () => {

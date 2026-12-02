@@ -10,6 +10,15 @@ export const LINE_WINDOW_MS = 60 * 60_000;
 /** Failing files kept per failure and per alarm. */
 const FILES_MAX = 20;
 
+/**
+ * "The same failures": the files two runs share are at least half of each run's failing files. One
+ * shared file among many is not enough: in a large shared suite that happens by chance.
+ */
+export function sameFailures(a: readonly string[], b: readonly string[]): boolean {
+  const shared = a.filter((x) => b.includes(x)).length;
+  return shared > 0 && shared * 2 >= a.length && shared * 2 >= b.length;
+}
+
 interface Failure {
   agentId: string;
   projectId: string;
@@ -36,15 +45,15 @@ export class LineAlarms {
 
   /**
    * A gate run of `agentId` failed in `files` (test files, relative to its worktree). Returns the alarm
-   * it is part of when another agent of the same project failed in at least one of the same files within
-   * the window; undefined otherwise (send it to the builder as usual).
+   * it is part of when another agent of the same project failed in the same files (`sameFailures`) within
+   * the window and has not passed or submitted new work since; undefined otherwise (send it back as usual).
    */
   note(agentId: string, projectId: string, files: readonly string[], now: number): LineAlarm | undefined {
     this.prune(now);
     this.failures = this.failures.filter((f) => f.agentId !== agentId);
     if (!files.length) return undefined;
     const mine = [...new Set(files)].slice(0, FILES_MAX);
-    const others = this.failures.filter((f) => f.projectId === projectId && f.files.some((x) => mine.includes(x)));
+    const others = this.failures.filter((f) => f.projectId === projectId && sameFailures(mine, f.files));
     this.failures.push({ agentId, projectId, files: mine, at: now });
     if (!others.length) return undefined;
     const shared = mine.filter((x) => others.some((f) => f.files.includes(x)));
@@ -57,7 +66,10 @@ export class LineAlarms {
     return { id, agents: all, files: shared, raised: existing === undefined };
   }
 
-  /** The agent's work changed or it left (a new submit, archived, removed): it no longer counts. */
+  /**
+   * The agent no longer fails this way: it submitted new work, its checks passed, or it was archived or
+   * removed. Its earlier failure no longer counts.
+   */
   forget(agentId: string): void {
     this.failures = this.failures.filter((f) => f.agentId !== agentId);
     this.alarmOf.delete(agentId);

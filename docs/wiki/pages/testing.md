@@ -50,7 +50,7 @@ through the gate, so the suite must pass under load.
 
 - **The gate waits for the machine and does not blame the builder for load.** A gate run starts only
   while the CPU is under 85 %, one at a time while two or more agents work; a run that was cancelled, hit
-  its timeout, took more than twice its usual time, or failed only with timeouts, `EPERM`/`EBUSY` or a
+  its timeout, took more than twice its usual time (and 30 s more), or failed only with timeouts, `EPERM`/`EBUSY` or a
   worker that could not start (and no assertion failure) is retried after 2, 5, then 15 minutes instead
   of going back to the builder. Two agents failing the same test files within an hour raise one "The
   line has a problem" alarm ([verification](verification.md#overloaded-machine-capacity-before-a-run-retries-and-the-line-alarm)).

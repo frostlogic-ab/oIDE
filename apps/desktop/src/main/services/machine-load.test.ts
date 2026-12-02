@@ -19,4 +19,17 @@ describe('cpuLoadSampler', () => {
     now = 2000;
     expect(load()).toBe(0);
   });
+
+  it('after a long quiet spell it does not average it in: unknown, then the fresh window', () => {
+    let now = 0;
+    let times = [cpu(0, 0)];
+    const load = cpuLoadSampler({ cpus: () => times, now: () => now, maxWindowMs: 15_000 });
+    // An idle hour, then 30 s at full load: over the whole hour that would read about 0.01.
+    times = [cpu(30_000, 3_570_000)];
+    now = 3_600_000;
+    expect(load()).toBeUndefined();
+    times = [cpu(35_000, 3_570_000)];
+    now = 3_605_000;
+    expect(load()).toBe(1);
+  });
 });

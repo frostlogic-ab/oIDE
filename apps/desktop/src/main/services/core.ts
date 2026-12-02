@@ -159,7 +159,7 @@ export interface CoreOptions {
    * Test seam: the CPU load the checks' capacity check reads (0..1; default `cpuLoadSampler()`), so
    * integration tests do not wait on the load of the machine running them.
    */
-  cpuLoad?: () => number;
+  cpuLoad?: () => number | undefined;
 }
 
 /**
@@ -1081,6 +1081,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       cancel: (id) => checks.cancel(id),
       output: (id, checkId) => checks.output(id, checkId),
       failingFiles: (id) => checks.failingFiles(id),
+      endReason: (id) => checks.endReason(id),
     },
     reviewer: {
       whyNot: (id) => reviewer.whyNot(id),

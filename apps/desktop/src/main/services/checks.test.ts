@@ -823,6 +823,54 @@ describe('ChecksService: overloaded machine (capacity before a run)', () => {
   });
 });
 
+describe('ChecksService: why a run ended without finishing (endReason)', () => {
+  it("a person's cancel is recorded; a cancel because the agent works again is not", async () => {
+    const f = fakeRunner();
+    const s = setup({ checks: [{ id: 'a', command: 'A' }], runCommand: f.run });
+    await s.accept();
+    await s.svc.run('a1', 'submit');
+    await f.until(1);
+    s.svc.cancel('a1', 'person');
+    await s.svc.idle();
+    expect(s.svc.endReason('a1')).toEqual({ why: 'person' });
+    // A new run forgets it; this one is cancelled because the agent works again (the machine's case for the gate).
+    await s.svc.run('a1', 'submit');
+    expect(s.svc.endReason('a1')).toBeUndefined();
+    await f.until(2);
+    s.setStatus('running');
+    await s.svc.idle();
+    expect(s.agent.checksRun?.state).toBe('cancelled');
+    expect(s.svc.endReason('a1')).toBeUndefined();
+  });
+
+  it('a run refused at start (the list changed while it waited for the machine) says why', async () => {
+    const f = fakeRunner();
+    const m = { cpu: 0.99, cpuLoad: () => m.cpu, workingAgents: () => 0 };
+    const s = setup({ checks: [{ id: 'a', command: 'A' }], runCommand: f.run, extra: { machine: m, machinePollMs: 10 } });
+    await s.accept();
+    await s.svc.run('a1', 'submit');
+    writeChecks(s.project.path, [{ id: 'a', command: 'B' }]);
+    m.cpu = 0.1;
+    await vi.waitFor(() => expect(s.agent.checksRun?.state).toBe('cancelled'));
+    expect(f.started).toEqual([]);
+    expect(s.svc.endReason('a1')).toEqual({ why: 'refused', message: "This project's checks changed. Accept them before they run." });
+  });
+
+  it('an unknown CPU load (a fresh window after a quiet spell) waits a look instead of starting', async () => {
+    const f = fakeRunner();
+    let reads = 0;
+    const m = { cpuLoad: () => (reads++ === 0 ? undefined : 0.1), workingAgents: () => 0 };
+    const s = setup({ checks: [{ id: 'a', command: 'A' }], runCommand: f.run, extra: { machine: m, machinePollMs: 20 } });
+    await s.accept();
+    await s.svc.run('a1', 'submit');
+    expect(s.agent.checksRun).toMatchObject({ state: 'queued', waiting: 'machine' });
+    await f.until(1);
+    expect(reads).toBeGreaterThanOrEqual(2);
+    f.releaseAll();
+    await s.svc.idle();
+  });
+});
+
 describe('ChecksService: overloaded machine (classifying a failure)', () => {
   const printAndFail = (text: string, sleepMs = 0) => node(`setTimeout(()=>{console.log(${JSON.stringify(text).replace(/"/g, "'")}); process.exit(1)}, ${sleepMs})`);
 

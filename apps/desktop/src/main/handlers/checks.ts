@@ -54,7 +54,8 @@ export function registerChecksHandlers(router: IpcRouter, s: Services, ctx: Main
   });
   router.register('checks.cancel', ({ agentId }) => {
     s.agents.require(agentId);
-    c.cancel(agentId);
+    // A person's cancel: the verification gate hands the work over instead of running the checks again.
+    c.cancel(agentId, 'person');
     return OK;
   });
   router.register('checks.output', ({ agentId, checkId }) => c.output(agentId, checkId));

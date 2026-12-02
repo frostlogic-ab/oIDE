@@ -24,6 +24,8 @@ interface Result {
   checks?: ChecksRunCheck[];
   environment?: ChecksRun['environment'];
   files?: string[];
+  /** Why a cancelled run ended (ChecksService.endReason): a person's cancel or a refusal at start. */
+  end?: { why: 'person' } | { why: 'refused'; message: string };
 }
 
 function harness(opts: { agents?: number; delays?: number[]; projects?: string[] } = {}) {
@@ -37,6 +39,7 @@ function harness(opts: { agents?: number; delays?: number[]; projects?: string[]
   /** Per agent: the results of its next check runs, in order (the last one repeats). */
   const results = new Map<string, Result[]>();
   const lastFiles = new Map<string, string[]>();
+  const lastEnd = new Map<string, NonNullable<Result['end']>>();
   const sent: Array<{ id: string; msg: UserMessage }> = [];
   const ends: Array<{ id: string; end: GateEnd }> = [];
   let now = 1000;
@@ -61,12 +64,15 @@ function harness(opts: { agents?: number; delays?: number[]; projects?: string[]
       const list = results.get(id) ?? [{}];
       const r = list.length > 1 ? list.shift()! : list[0]!;
       lastFiles.set(id, r.files ?? []);
+      if (r.end) lastEnd.set(id, r.end);
+      else lastEnd.delete(id);
       publish(id, { checksRun: { state: r.state ?? 'done', trigger: 'submit', startedAt: 1, finishedAt: 2, checks: r.checks ?? PASSED, ...(r.environment ? { environment: r.environment } : {}) } });
     }),
     idle: vi.fn(async () => undefined),
     cancel: vi.fn(() => true),
     output: vi.fn(async () => ({ text: 'FAIL src/a.test.ts' })),
     failingFiles: vi.fn((id: string) => lastFiles.get(id) ?? []),
+    endReason: vi.fn((id: string) => lastEnd.get(id)),
   };
   const svc: VerificationService = new VerificationService({
     settings: { get: () => settings },
@@ -183,6 +189,27 @@ describe('VerificationService: overloaded machine (retries that are not a round)
     expect(h.ver()).toBeUndefined();
   });
 
+  it("a person's Cancel in Review hands the work over as before: no retry, nothing sent", async () => {
+    const h = harness();
+    h.results('a1', { state: 'cancelled', end: { why: 'person' } }, { checks: PASSED });
+    await h.submit('a1');
+    expect(h.ver()).toMatchObject({ state: 'failed', round: 0, reason: 'The checks were cancelled in Review before they finished.' });
+    expect(h.ver()?.retry).toBeUndefined();
+    await waitRetry();
+    expect(h.checks.run).toHaveBeenCalledTimes(1);
+    expect(h.sent).toEqual([]);
+    expect(h.ends).toEqual([{ id: 'a1', end: expect.objectContaining({ outcome: 'failed' }) }]);
+  });
+
+  it('a run refused at start (checks changed and not accepted) is handed over with that reason, not retried as the machine', async () => {
+    const h = harness();
+    h.results('a1', { state: 'cancelled', end: { why: 'refused', message: "This project's checks changed. Accept them before they run." } });
+    await h.submit('a1');
+    expect(h.ver()).toMatchObject({ state: 'failed', reason: "The checks could not start: This project's checks changed. Accept them before they run." });
+    await waitRetry();
+    expect(h.checks.run).toHaveBeenCalledTimes(1);
+  });
+
   it('an agent stopped during the wait drops the gate', async () => {
     const h = harness();
     h.results('a1', { state: 'cancelled' });
@@ -230,6 +257,35 @@ describe('VerificationService: one alarm for the line', () => {
     await h.submit('a4');
     expect(h.sent.map((s) => s.id)).toEqual(['a1', 'a2', 'a3', 'a4']);
     for (const id of ['a1', 'a2', 'a3', 'a4']) expect(h.ver(id)?.line).toBeUndefined();
+  });
+
+  it('an agent that failed, then fixed it and passed, no longer counts: a real failure of another is sent back', async () => {
+    const h = harness({ agents: 2 });
+    h.results('a1', { checks: FAILED, files: ['src/a.test.ts'] }, { checks: PASSED });
+    h.results('a2', { checks: FAILED, files: ['src/a.test.ts'] });
+    await h.submit('a1');
+    expect(h.sent.map((s) => s.id)).toEqual(['a1']);
+    // a1 fixes it: its new submit passes.
+    await h.submit('a1');
+    expect(h.ver('a1')).toMatchObject({ state: 'verified' });
+    h.advance(10 * 60_000);
+    await h.submit('a2');
+    expect(h.sent.map((s) => s.id)).toEqual(['a1', 'a2']);
+    expect(h.ver('a2')).toMatchObject({ state: 'fixing', round: 1 });
+    expect(h.ver('a2')?.line).toBeUndefined();
+  });
+
+  it('a new submit clears the earlier failure too, before its run says again', async () => {
+    const h = harness({ agents: 2 });
+    h.results('a1', { checks: FAILED, files: ['src/a.test.ts'] }, { state: 'cancelled' });
+    h.results('a2', { checks: FAILED, files: ['src/a.test.ts'] });
+    await h.submit('a1');
+    // a1 submits its fix; its run is held (retry later), so it has said nothing new yet.
+    await h.submit('a1');
+    expect(h.ver('a1')).toMatchObject({ state: 'checking', retry: { attempt: 1 } });
+    await h.submit('a2');
+    expect(h.sent.map((s) => s.id)).toEqual(['a1', 'a2']);
+    h.svc.dispose();
   });
 
   it('failures without test files (lint, typecheck) never raise one', async () => {

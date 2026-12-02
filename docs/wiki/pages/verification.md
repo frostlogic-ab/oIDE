@@ -192,7 +192,9 @@ not the builder's fault, so the gate no longer treats it as one.
 - A run on submit (the gate's, and the run on submit outside it) starts only while the CPU is under
   85 % (`CPU_THRESHOLD`; `cpuLoadSampler` in `machine-load.ts` compares `os.cpus()` time counters,
   since `os.loadavg()` is always 0 on Windows), and two such runs start at least one look (5 s) apart,
-  so the second sees the load the first added.
+  so the second sees the load the first added. A sample window longer than 15 s would average a quiet
+  spell with the last busy seconds, so the sampler starts a fresh window instead and the run waits one
+  more look.
 - While 2 or more agents work on a turn (`BUSY_AGENTS`: status running or starting), only **one** run
   goes at a time instead of 2.
 - A run held by either waits in `queued` with `ChecksRun.waiting: 'machine'`; the Wall tile says
@@ -208,7 +210,8 @@ not the builder's fault, so the gate no longer treats it as one.
 `SyntaxError`, `ReferenceError`, a `TypeError`) and one of these holds:
 
 - `timeout`: a check hit its own `timeoutSec`;
-- `slow`: a failed check (or its first try) took more than **2×** its typical duration. The typical
+- `slow`: a failed check (or its first try) took more than **2×** its typical duration **and** at least
+  30 s more (`SLOW_MIN_EXCESS_MS`: a 0.7 s check that takes 1.5 s is jitter, not load). The typical
   duration is the median of the check's last 5 whole passes (at least 3), kept per project in local
   state (`checks:typical:<projectId>`); a flaky pass or a rerun by files does not count;
 - `load-errors`: every failed check's output shows a load symptom: a test or hook timeout, `EPERM`,
@@ -218,8 +221,7 @@ A real assertion failure is never `environment`, however busy the machine: it go
 `checks_run.outcome` is `environment` for such a run.
 
 **Retry later, never a round** (`VerificationService`). A gate run that was cancelled while the gate
-still held it (a person's message or Stop clears the gate first, so this is the machine: a quit, a
-slot that went away) or that is `environment` is run again **later**: after 2, then 5, then 15 min
+still held it (the agent started working again, a quit) or that is `environment` is run again **later**: after 2, then 5, then 15 min
 (`ENV_RETRY_DELAYS_MS`, at most 3 times). Meanwhile the verification stays `checking` with
 `retry: { attempt, at }` and a reason ("The checks hit their timeout, which looks like the machine, not
 the code. oIDE runs them again in 2 min; nothing was sent to the agent."); the Wall badge says "Checks
@@ -228,10 +230,18 @@ A retry that fails in the code goes back as usual; a 4th failure that looks like
 over (`failed`, "… 4 times in a row, which looks like the machine, not the code"), still without a
 send-back. A new submit, a message from the person, Stop, or a question clears the wait.
 
+Not the machine, so handed over at once as before (`ChecksService.endReason`): a person's **Cancel** in
+Review (`checks.cancel` → `cancel(id, 'person')`; "The checks were cancelled in Review before they
+finished.") and a run **refused at start** (the list changed and is not accepted, the worktree is gone:
+"The checks could not start: <oIDE's reason>"). A message from the person or Stop clears the gate before
+the run ends.
+
 **One alarm for the line** (`line-alarm.ts`). The failing test files of each gate run come from the
 check's report (when `rerunFiles` is set) and from Vitest/Jest lines in its output (` FAIL  file`,
 `× file`, ` ❯ file (N tests | M failed)`). When an agent's gate run fails in code and another agent of
-the same project failed in at least one of the same files within the last hour, the gate does not send
+the same project failed in **the same files** within the last hour (`sameFailures`: the shared files are
+at least half of each run's failing files; one file in common among many is chance in a large suite),
+and that agent has not submitted new work or passed since (both clear its record), the gate does not send
 the failures back: it hands the work over with `verification.line = { id, agents: N, files }` and the
 reason "The line has a problem: same failures in N agents (files). oIDE did not send them back to the
 agent; look at main or the machine first." Agents that join later get the same `id`, and the count goes
