@@ -62,6 +62,7 @@ describe('badge tooltips: one source of wording', () => {
     expect(needsPersonTip(1)[0]).toBe("1 changed file always needs a person's review.");
     expect(needsPersonTip(2)[0]).toBe("2 changed files always need a person's review.");
     expect(needsPersonTip(2)[1]).toBe(GATE_TIPS['needs-person'].body);
+    expect(needsPersonTip(1, '.oide/checks.json')).toEqual(["1 changed file always needs a person's review.", 'Paths: .oide/checks.json.', GATE_TIPS['needs-person'].body]);
     expect(reviewerTip('antigravity', 'Fix login')[0]).toBe('A read-only Antigravity reviewer for Fix login.');
     expect(verdictTip({ result: 'fail', summary: 'Two tests are missing.', provider: 'claude' })).toEqual(['Reviewed by Claude Code.', 'Two tests are missing.', 'Open Review to read each finding.']);
     expect(verdictTip({ result: 'pass', summary: '   ', provider: 'claude' })).toHaveLength(2);

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { AgentSummary, AgentVerification } from '@oide/protocol';
+import { needsPerson, type AgentSummary, type AgentVerification } from '@oide/protocol';
 import { Button, EmptyState, Icon } from '@oide/ui';
 import { invokeOr } from '../../lib/bridge';
 import { OnceTip } from '../../components/OnceTip';
@@ -53,6 +53,9 @@ export function VerificationSection({ agent }: { agent: AgentSummary }) {
     return why ? <GateOff why={why} /> : null;
   }
   const head = headline(v);
+  // Gate failed or Checks did not run on work that touches paths that always need a person (ADR 0035):
+  // both states, together. The paths themselves are listed in the Needs a person block above.
+  const person = (v.state === 'failed' || v.state === 'checks-missing') && needsPerson(agent);
   const finished = v.state === 'verified' && v.finishedAt !== undefined ? v.finishedAt : undefined;
   return (
     <div className="flex flex-col gap-2" role="group" aria-label="Verification">
@@ -60,6 +63,7 @@ export function VerificationSection({ agent }: { agent: AgentSummary }) {
       <div className="flex flex-col gap-1.5 p-3 rounded-lg bg-card border border-line-2 leading-normal" data-testid="verification">
         <span className={`text-[12.5px] font-semibold ${head.className}`}>
           {head.text}
+          {person && ' · needs a person'}
           {finished !== undefined && (
             <span className="font-normal text-ink-3" title={new Date(finished).toLocaleString()}>
               {' '}

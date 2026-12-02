@@ -40,7 +40,7 @@ check), and whatever the project names (auth, billing, migrations, a public API)
   passes its checks and review but has `needsPerson` ends in **`needs-person`** instead of `verified`.
 - **Where it shows.** The tile says "Needs a person" (amber) and the agent counts under Needs you;
   Review lists the matched files and why; Settings › Permissions edits the global and project lists
-  and shows the built-ins read-only.
+  and shows the built-ins read-only. (Amended 2026-12-02, below: with every gate end, not only a pass.)
 - **Telemetry.** `needs_person_flagged` with a count bucket and which kinds of rule matched (booleans).
   Never a path or a pattern. When the gate's `verification_gate` event lands it gains the outcome
   `needs_person`.
@@ -130,3 +130,29 @@ for summaries recorded before this change. Telemetry `needs_person_flagged` gain
   caught whatever runs them. A package-manager command that runs a script implicitly and is not on
   this list is a gap: add it to the list (and its test) rather than relying on the splitter.
   Script names are compared without case.
+
+## Amendment 2026-12-02: shown with every gate end
+
+### Context
+"Rerun only the failing test files" changed `.oide/checks.json` (built in: `.oide/**`). Its gate ended
+"Gate failed: the checks were cancelled before they finished"; the card comment and the Wall said nothing
+about the guarded path, because the comment named the paths only on `needs-person` (a pass) and the Wall
+badge only on work in `ready-for-review`. It was merged by hand 30 s later and changed the checks list on
+main.
+
+### Decision
+- Every gate end (`failed`, `checks-missing`, not only a pass) waits for main's check of the paths
+  before it publishes, so the summary carries `needsPerson` when the outcome is shown. The answer still
+  only changes the outcome of a pass (`needs-person` instead of `verified`); a failed gate stays failed.
+- Both states show together: the card comment "Gate failed · needs a person: .oide/checks.json.
+  <reason>" ("Checks did not run · needs a person: …"); the Wall's "Gate failed" and "Needs a person"
+  badges side by side (also after a fix turn that ended without a submit), the badge's tip naming the
+  paths; Review's Verification headline "Gate failed · needs a person" above the list of paths.
+- Review's merge confirmation lists the paths whatever the gate said ("Needs a person: this work touches
+  a path that always needs one: .oide/checks.json. Read it before you merge.").
+- One phrase for the paths everywhere: `needsPersonPathsText` in `@oide/protocol`.
+
+### Consequences
+- A failed gate ends a git diff later than before (the check usually finished at the submit already).
+- No new telemetry: `needs_person_flagged` already counts every flagged submission whatever its gate
+  outcome; the paths themselves are never sent.
