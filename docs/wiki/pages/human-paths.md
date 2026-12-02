@@ -92,10 +92,20 @@ one `unreadable` entry (fails towards a person). A newer submission's check wins
 never opened or merged on its own (landing cards, auto-merge). When the verification gate lands, a
 run whose checks and review pass ends `needs-person` instead of `verified`.
 
-UI: the Wall tile shows an amber **Needs a person** badge and the agent counts under Needs you (once the
-verification gate stops checking or reviewing it; until then it is Verifying, not waiting on anyone)
-([screen-wall](screen-wall.md)); Review lists the matched files and why ([screen-review](screen-review.md));
-Settings › Permissions edits the lists ([screen-settings](screen-settings.md)).
+UI: the Wall tile shows an amber **Needs a person** badge, its tip naming the paths ("Paths:
+.oide/checks.json and 1 more."), and the agent counts under Needs you (once the verification gate stops
+checking or reviewing it; until then it is Verifying, not waiting on anyone) ([screen-wall](screen-wall.md));
+Review lists the matched files and why ([screen-review](screen-review.md)); Settings › Permissions edits the
+lists ([screen-settings](screen-settings.md)).
+
+**With every gate end, not only a pass.** A failed gate (Gate failed, also after a fix turn that ended
+without a submit) and declared checks that did not run never hide the flag: the Wall shows the "Gate
+failed" and "Needs a person" badges together (`needsAPerson` in `stores/agents.ts` also holds for
+`isGateFailed`), Review's Verification block reads "Gate failed · needs a person" above the list of
+paths, the card comment reads "Gate failed · needs a person: .oide/checks.json. <reason>"
+([verification](verification.md#board-cards)), and Review's merge confirmation ("Merge into main?")
+lists the paths whatever the gate said. `needsPersonPathsText` (`@oide/protocol`) is the one phrase all
+of them use.
 
 Telemetry: `needs_person_flagged` (count bucket, which kinds matched: `scripts` and `dependencies`
 for the package.json rule), never a path, a pattern or a script name

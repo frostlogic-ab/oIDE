@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { agents as fixtureAgents } from '../lib/mock/fixtures';
 import type { AgentVerification } from '@oide/protocol';
-import { agentsInScope, countAgents, isGateFailed, isNeedsYou, isReview, isRunning, isVerifying, MAX_EVENTS_PER_AGENT, nextNeedsYou, stepAgent, useAgents } from './agents';
+import { agentsInScope, countAgents, isGateFailed, isNeedsYou, isReview, isRunning, isVerifying, MAX_EVENTS_PER_AGENT, needsAPerson, nextNeedsYou, stepAgent, useAgents } from './agents';
 
 describe('agent selectors (design fixtures)', () => {
   const byId = Object.fromEntries(fixtureAgents.map((a) => [a.id, a]));
@@ -43,6 +43,19 @@ describe('agent selectors (design fixtures)', () => {
       // A stale gate state never makes a working agent "need you" or count twice.
       const working = { ...webhook, status: 'running' as const, verification: gate('failed') };
       expect([isRunning(working), isNeedsYou(working), isReview(working)]).toEqual([true, false, false]);
+    });
+
+    it('a failed gate does not hide Needs a person (ADR 0035): both show, also after a fix turn ended without a submit', () => {
+      const needsPerson = { count: 1, sample: [{ path: '.oide/checks.json', pattern: '.oide/**', source: 'built-in' as const }], submittedAt: 1 };
+      for (const status of ['ready-for-review', 'done'] as const) {
+        for (const state of ['failed', 'checks-missing'] as const) {
+          const a = { ...webhook, status, needsPerson, verification: gate(state) };
+          expect([isGateFailed(a), needsAPerson(a), isNeedsYou(a), isReview(a)]).toEqual([true, true, true, false]);
+        }
+      }
+      // While the gate checks, nobody is needed yet; a working agent neither.
+      expect(needsAPerson({ ...webhook, needsPerson, verification: gate('checking') })).toBe(false);
+      expect(needsAPerson({ ...webhook, status: 'running', needsPerson, verification: gate('failed') })).toBe(false);
     });
 
     it('over its budget per card (ADR 0039): paused or stopped with the note is Needs you; working again is not', () => {

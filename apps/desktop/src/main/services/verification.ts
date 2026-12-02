@@ -725,6 +725,7 @@ export class VerificationService {
    */
   private async finishMissing(g: Gate, token: number, missing: ChecksMissing, why: string): Promise<void> {
     const fingerprint = await this.o.fingerprint(g.agentId).catch(() => undefined);
+    await this.pathsChecked(g);
     if (token !== g.token || this.gates.get(g.agentId) !== g) return;
     this.gates.delete(g.agentId);
     g.token++;
@@ -741,6 +742,9 @@ export class VerificationService {
   /** Over to the user, with the reason. Nothing more is sent. */
   private async fail(g: Gate, reason: string, logReason: string, toast?: string): Promise<void> {
     if (this.gates.get(g.agentId) !== g) return;
+    const token = g.token;
+    await this.pathsChecked(g);
+    if (token !== g.token || this.gates.get(g.agentId) !== g) return;
     this.gates.delete(g.agentId);
     g.token++;
     g.reason = reason;
@@ -748,6 +752,15 @@ export class VerificationService {
     this.trackEnd(g, 'failed');
     this.o.log?.debug('verification gate handed over', { agent: g.agentId, why: logReason, round: g.round });
     this.o.notifyReady(g.agentId, { outcome: 'failed', message: toast ?? reason, ...this.again(g) });
+  }
+
+  /**
+   * Every gate end waits for main's check of the paths that always need a person (ADR 0035), not only a
+   * pass: Gate failed and Checks did not run name the guarded paths too (the card comment, the Wall,
+   * Review), so whoever merges such work by hand sees them. Its answer does not change the outcome.
+   */
+  private async pathsChecked(g: Gate): Promise<void> {
+    await this.o.needsPerson?.(g.agentId).catch(() => true);
   }
 
   /** A gate oIDE started on changed Verified work: no new submit, so no new "ready for review". */

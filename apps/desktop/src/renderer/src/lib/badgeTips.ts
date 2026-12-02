@@ -80,9 +80,12 @@ export function verdictTip(v: Pick<ReviewVerdict, 'result' | 'summary' | 'provid
 
 // ── Paths that always need a person (ADR 0035) ───────────────────────────────
 
-/** "3 changed files always need a person's review.", then the gate's needs-person sentence. */
-export function needsPersonTip(files: number): string[] {
-  return [`${files} changed ${files === 1 ? 'file always needs' : 'files always need'} a person's review.`, GATE_TIPS['needs-person'].body];
+/**
+ * "3 changed files always need a person's review.", the paths ("Paths: .oide/checks.json and 2 more")
+ * when known, then the gate's needs-person sentence.
+ */
+export function needsPersonTip(files: number, paths?: string): string[] {
+  return [`${files} changed ${files === 1 ? 'file always needs' : 'files always need'} a person's review.`, ...(paths ? [`Paths: ${paths}.`] : []), GATE_TIPS['needs-person'].body];
 }
 
 // ── Autopilot (ADR 0039) ─────────────────────────────────────────────────────
