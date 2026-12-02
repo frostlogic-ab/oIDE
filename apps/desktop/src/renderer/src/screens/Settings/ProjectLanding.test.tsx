@@ -1,0 +1,93 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, describe, expect, it } from 'vitest';
+import type { Settings } from '@oide/protocol';
+import { setupMockApp } from '../SourceControl/testing';
+import { useLanding } from '../../stores/landing';
+import { useProjects } from '../../stores/projects';
+import { useSettings } from '../../stores/settings';
+import { NO_CHECKS_FOR_MERGE_MAIN, ProjectLanding } from './ProjectLanding';
+
+afterEach(() => {
+  cleanup();
+  useLanding.setState({ status: { paused: false, projects: [] } });
+});
+
+const withMode = (s: Settings, projectId: string, mode: 'manual' | 'pull_request' | 'merge_main', extra: Partial<Settings['agents']['landing']> = {}): Settings => ({
+  ...s,
+  agents: { ...s.agents, landing: { ...s.agents.landing, ...extra, mode: { [projectId]: mode } } },
+});
+
+async function app() {
+  const mock = await setupMockApp();
+  await useSettings.getState().load();
+  const p = useProjects.getState().list.find((x) => x.id === 'oide') ?? useProjects.getState().list[0]!;
+  return { ...mock, p };
+}
+
+describe('Settings › Projects › How work lands', () => {
+  it('is Manual by default, with one line under each option; choosing saves only this project', async () => {
+    const { invoke, p } = await app();
+    render(<ProjectLanding project={p} settings={useSettings.getState().settings!} />);
+    const manual = screen.getByRole('radio', { name: /^Manual/ }) as HTMLInputElement;
+    expect(manual.checked).toBe(true);
+    expect(screen.getByText('Nothing lands without a click: you open the pull request or merge from Review.')).toBeTruthy();
+    expect(screen.getByText(/When work is Verified, oIDE opens its pull request/)).toBeTruthy();
+    expect(screen.getByText(/No pull request\. When work is Verified, oIDE merges main into it/)).toBeTruthy();
+    // No sub-settings under Manual.
+    expect(screen.queryByRole('switch')).toBeNull();
+    fireEvent.click(screen.getByRole('radio', { name: /^Pull request/ }));
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('settings.update', { patch: { agents: { landing: { mode: { [p.id]: 'pull_request' } } } } }));
+  });
+
+  it('"Merge into main" also turns on "and push"', async () => {
+    const { invoke, p } = await app();
+    render(<ProjectLanding project={p} settings={useSettings.getState().settings!} />);
+    const merge = screen.getByRole('radio', { name: /^Merge into main/ }) as HTMLInputElement;
+    await waitFor(() => expect(merge.disabled).toBe(false));
+    fireEvent.click(merge);
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith('settings.update', { patch: { agents: { landing: { mode: { [p.id]: 'merge_main' }, localMerge: { [p.id]: { push: true } } } } } }),
+    );
+  });
+
+  it('Pull request shows the forge switch under it; Merge into main shows "And push main" and why the queue holds', async () => {
+    const { p } = await app();
+    const s = useSettings.getState().settings!;
+    const view = render(<ProjectLanding project={p} settings={withMode(s, p.id, 'pull_request')} />);
+    expect(screen.getByRole('switch', { name: 'Ask the forge to merge verified pull requests' })).toBeTruthy();
+    expect(screen.queryByRole('switch', { name: 'And push main' })).toBeNull();
+    useLanding.setState({ status: { paused: false, projects: [{ projectId: p.id, push: true, queued: [], holding: 'push_refused' }] } });
+    view.rerender(<ProjectLanding project={p} settings={withMode(s, p.id, 'merge_main', { localMerge: { [p.id]: { on: false, push: true } } })} />);
+    expect(screen.queryByRole('switch', { name: 'Ask the forge to merge verified pull requests' })).toBeNull();
+    expect(screen.getByRole('switch', { name: 'And push main' }).getAttribute('aria-checked')).toBe('true');
+    await waitFor(() => expect(screen.getByText('The queue is holding: the remote refused the push: push main yourself, or choose Pull request.')).toBeTruthy());
+  });
+
+  it('a forge switch left on from before stays visible under Manual, so it can be turned off', async () => {
+    const { p } = await app();
+    const s = useSettings.getState().settings!;
+    render(<ProjectLanding project={p} settings={withMode(s, p.id, 'manual', { autoMerge: { [p.id]: { on: true, method: 'squash', withoutRequiredChecks: false, holdWhileMainRed: true } } })} />);
+    expect(screen.getByText(/Still on from before/)).toBeTruthy();
+    expect(screen.getByRole('switch', { name: 'Ask the forge to merge verified pull requests' }).getAttribute('aria-checked')).toBe('true');
+  });
+
+  it('"Merge into main" is disabled without declared checks, and says why', async () => {
+    const { invoke, real, p } = await app();
+    invoke.mockImplementation(async (command, input) =>
+      (command === 'checks.forProject' ? { checks: [], trusted: true, accepted: true, hash: 'h', exists: false, errors: [] } : real(command, input)) as never,
+    );
+    render(<ProjectLanding project={p} settings={useSettings.getState().settings!} />);
+    const merge = screen.getByRole('radio', { name: /^Merge into main/ }) as HTMLInputElement;
+    await waitFor(() => expect(merge.disabled).toBe(true));
+    expect(screen.getByText(NO_CHECKS_FOR_MERGE_MAIN)).toBeTruthy();
+    expect(merge.getAttribute('aria-describedby') && document.getElementById(merge.getAttribute('aria-describedby')!)?.textContent).toContain(NO_CHECKS_FOR_MERGE_MAIN);
+  });
+
+  it('is not offered for an untrusted project', async () => {
+    const { p } = await app();
+    render(<ProjectLanding project={{ ...p, trusted: false }} settings={useSettings.getState().settings!} />);
+    expect(screen.queryByRole('radio')).toBeNull();
+    expect(screen.getByText(/Trust this project to choose how its work lands/)).toBeTruthy();
+  });
+});

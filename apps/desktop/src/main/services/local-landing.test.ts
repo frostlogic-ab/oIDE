@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -52,6 +52,8 @@ interface Opts {
   failWhen?: { agent: string; file: string };
   needsPerson?: string[];
   cardClosed?: string[];
+  /** The project declares accepted checks (default true). */
+  hasChecks?: boolean;
 }
 
 async function setup(opts: Opts = {}) {
@@ -88,7 +90,7 @@ async function setup(opts: Opts = {}) {
       cleanup: 'after-7-days',
       autoFixPrs: { conflicts: true, ci: true },
       verification: { checks: true, reviewer: false, maxRounds: 3, reviewerCli: 'other' },
-      landing: { openPr: 'never', autoMerge: {}, localMerge: { p1: { on: opts.on ?? true, push: opts.push ?? false } } },
+      landing: { mode: (opts.on ?? true) ? { p1: 'merge_main' } : {}, autoMerge: {}, localMerge: { p1: { push: opts.push ?? false } } },
     },
   } as unknown as Settings;
   const project = { id: 'p1', name: 'P', path: main, trusted: true };
@@ -184,6 +186,7 @@ async function setup(opts: Opts = {}) {
     verified,
     needsPerson: async (id) => (opts.needsPerson ?? []).includes(id),
     cardClosed: async (id) => (opts.cardClosed ?? []).includes(id),
+    hasChecks: async () => opts.hasChecks ?? true,
     git: {
       mainCheck: (projectId, base, push) => git.localMainCheck(projectId, base, push),
       branchHas: (id, sha) => git.branchHas(id, sha),
@@ -319,6 +322,44 @@ describe('LocalLandingService (local landing, ADR 0038)', { timeout: 360_000 }, 
     expect(t.merged).toEqual([]);
     expect(t.landing.status().projects[0]?.holding).toBe('main_ahead');
     expect(t.onOrigin('mine.txt')).toBeUndefined();
+    await t.dispose();
+  });
+
+  it('a project without accepted checks holds: "checks pass" would mean nothing', async () => {
+    const t = await setup({ hasChecks: false });
+    const before = t.mainLog();
+    await t.landing.evaluate();
+    expect(t.mainLog()).toEqual(before);
+    expect(t.merged).toEqual([]);
+    expect(t.landing.status().projects[0]).toMatchObject({ holding: 'no_checks', queued: ['a1', 'a2'] });
+    await t.dispose();
+  });
+
+  it('a push the remote refuses stops the queue for the project, says so once with git’s reason, and suggests Pull request', async () => {
+    const t = await setup({ push: true });
+    // The remote refuses every push to main, as a protected branch would.
+    const hook = join(t.bare, 'hooks', 'pre-receive');
+    writeFileSync(hook, '#!/bin/sh\necho "main is protected" >&2\nexit 1\n');
+    chmodSync(hook, 0o755);
+    t.landing.start();
+    await vi.waitFor(() => expect(t.tracked).toEqual(['push_failed']), WAIT);
+    await t.landing.evaluate();
+    await t.landing.evaluate();
+    // a1 is merged locally (Revert this merge is offered); a2 waits: the queue stopped.
+    expect(t.merged).toEqual(['a1']);
+    expect(t.tracked).toEqual(['push_failed']);
+    expect(t.notices).toHaveLength(1);
+    expect(t.notices[0]).toMatchObject({ level: 'warning', revert: { mergeId: expect.any(String) } });
+    expect(t.notices[0]!.message).toMatch(/push was refused: .*main is protected/s);
+    expect(t.notices[0]!.message).toMatch(/choose Pull request/);
+    expect(t.landing.status().projects[0]).toMatchObject({ holding: 'push_refused', queued: ['a2'] });
+    expect(t.onOrigin('a1.txt')).toBeUndefined();
+    // A person pushes main themselves (the hook gone): the queue goes on.
+    rmSync(hook);
+    run(t.main, 'push', '-q');
+    t.landing.poke();
+    await vi.waitFor(() => expect(t.tracked).toEqual(['push_failed', 'pushed']), WAIT);
+    expect(t.merged).toEqual(['a1', 'a2']);
     await t.dispose();
   });
 

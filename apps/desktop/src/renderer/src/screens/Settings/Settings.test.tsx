@@ -196,27 +196,11 @@ describe('Settings screen', () => {
     expect(updates()).toEqual([]);
   });
 
-  it('Open pull requests on their own is off by default and saves { agents: { landing: { openPr } } }', async () => {
+  it('How work lands is chosen per project: Agents has no global switch, only a way to Projects', async () => {
     open('agents');
-    const sw = screen.getByRole('switch', { name: 'Open pull requests on their own' });
-    expect(sw.getAttribute('aria-checked')).toBe('false');
-    expect(screen.queryByText(/^Idle:/)).toBeNull();
-    fireEvent.click(sw);
-    await waitFor(() => expect(updates()).toContainEqual({ agents: { landing: { openPr: 'verified' } } }));
-  });
-
-  it('Open pull requests on their own says why it is idle: no gh, or the gate off', async () => {
-    ghAvailable = { available: false, reason: 'The GitHub CLI (gh) is not installed or not signed in.' };
-    current = Settings.parse({ ...current, agents: { ...current.agents, landing: { openPr: 'verified' } } });
-    useSettings.setState({ settings: current });
-    open('agents');
-    await waitFor(() => expect(screen.getByText('Idle: The GitHub CLI (gh) is not installed or not signed in.')).toBeTruthy());
-    expect(invoke.mock.calls).toContainEqual(['git.prAvailable', {}]);
-    cleanup();
-    current = Settings.parse({ ...current, agents: { ...current.agents, verification: { ...current.agents.verification, checks: false, reviewer: false } } });
-    useSettings.setState({ settings: current });
-    open('agents');
-    expect(screen.getByText('Idle: the verification gate is off (below), so no work reaches Verified.')).toBeTruthy();
+    expect(screen.queryByRole('switch', { name: 'Open pull requests on their own' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Open Projects' }));
+    expect(useRouter.getState().route).toMatchObject({ screen: 'settings', params: { section: 'projects' } });
   });
 
   it('Verify work before review says when its switches check nothing yet, and links to trusting a project', async () => {

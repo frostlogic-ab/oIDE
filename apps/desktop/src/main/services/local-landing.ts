@@ -8,15 +8,18 @@ import {
   type LocalLandingProjectStatus,
   type LocalLandingStatus,
   type LocalLandingStep,
+  landingModeOf,
   type Settings,
 } from '@oide/protocol';
 
 /**
  * Local landing: a merge queue for Verified work (ADR 0038 amendment 2026-12-02, wiki verification.md).
  *
- * Per project with Settings › Projects › "Merge Verified work into main on this machine" on, oldest
- * Verified first, one agent at a time:
+ * Per project whose Settings › Projects › How work lands is "Merge into main", oldest Verified first, one
+ * agent at a time:
  *
+ * 0. the project must declare checks, accepted on this computer ("checks pass" must mean something);
+ *    a push the remote refused holds the queue until main is no longer ahead of its upstream;
  * 1. the main checkout must be on the agent's base branch with no local changes (with "and push": an
  *    upstream, not behind it, nothing unpushed); else the project's queue holds;
  * 2. the agent must still be exactly the verified work, need no person and have no card in Won't do;
@@ -75,6 +78,8 @@ export interface LocalLandingOptions {
   needsPerson(agentId: string): Promise<boolean>;
   /** The agent's board card sits in a closed column (Won't do); throwing counts as closed. */
   cardClosed(agentId: string): Promise<boolean>;
+  /** The project declares checks and they are accepted on this computer; throwing counts as no. */
+  hasChecks(projectId: string): Promise<boolean>;
   git: {
     mainCheck(projectId: string, base: string, push: boolean): Promise<MainCheck>;
     branchHas(agentId: string, sha: string): Promise<boolean>;
@@ -115,6 +120,8 @@ export class LocalLandingService {
   /** Per project: the agent the queue works on, the step, and the fingerprint it was Verified on before main came in. */
   private readonly current = new Map<string, { agentId: string; step: LocalLandingStep; fromFp?: string }>();
   private readonly holds = new Map<string, LocalLandingHold>();
+  /** Projects whose last push the remote refused: the queue stops there until main is pushed (or push is off). */
+  private readonly pushRefused = new Set<string>();
   private readonly busy = new Set<string>();
   private readonly again = new Set<string>();
   /** When each agent was first seen Verified (the queue's order). */
@@ -167,6 +174,7 @@ export class LocalLandingService {
     const on = new Set(this.projectsOn());
     for (const id of [...this.current.keys()]) if (!on.has(id)) this.current.delete(id);
     for (const id of [...this.holds.keys()]) if (!on.has(id)) this.holds.delete(id);
+    for (const id of [...this.pushRefused]) if (!on.has(id)) this.pushRefused.delete(id);
     const live = new Set(this.o.agents().map((a) => a.id));
     for (const id of [...this.firstSeen.keys()]) if (!live.has(id)) this.firstSeen.delete(id);
     for (const id of [...this.skipped.keys()]) if (!live.has(id)) this.skipped.delete(id);
@@ -186,7 +194,7 @@ export class LocalLandingService {
         const holding = this.paused ? 'paused' : this.holds.get(projectId);
         return {
           projectId,
-          push: this.cfg(projectId)?.push === true,
+          push: this.cfg(projectId).push === true,
           ...(cur ? { current: { agentId: cur.agentId, step: cur.step } } : {}),
           queued,
           ...(holding ? { holding } : {}),
@@ -221,13 +229,16 @@ export class LocalLandingService {
 
   // ---------------------------------------------------------------- the queue
 
-  private cfg(projectId: string): { on: boolean; push: boolean } | undefined {
-    return this.o.settings().agents.landing.localMerge[projectId];
+  /** "Merge into main" is the project's landing mode, and "and push" as it is now. */
+  private cfg(projectId: string): { on: boolean; push: boolean } {
+    const s = this.o.settings();
+    return { on: landingModeOf(s, projectId) === 'merge_main', push: s.agents.landing.localMerge[projectId]?.push === true };
   }
 
   private projectsOn(): string[] {
-    return Object.entries(this.o.settings().agents.landing.localMerge)
-      .filter(([id, c]) => c.on && this.o.project(id)?.trusted === true)
+    const s = this.o.settings();
+    return Object.entries(s.agents.landing.mode ?? {})
+      .filter(([id, m]) => m === 'merge_main' && this.o.project(id)?.trusted === true)
       .map(([id]) => id);
   }
 
@@ -266,7 +277,7 @@ export class LocalLandingService {
   }
 
   private stillOn(projectId: string): boolean {
-    return !this.closed && !this.paused && this.cfg(projectId)?.on === true && this.o.project(projectId)?.trusted === true;
+    return !this.closed && !this.paused && this.cfg(projectId).on === true && this.o.project(projectId)?.trusted === true;
   }
 
   private async step(projectId: string): Promise<void> {
@@ -285,12 +296,19 @@ export class LocalLandingService {
         return;
       }
       const base = baseBranchOf(a)!;
-      const push = this.cfg(projectId)?.push === true;
-      const main = await this.o.git.mainCheck(projectId, base, push).catch((): MainCheck => ({ ok: false, hold: 'main_dirty' }));
-      if (!main.ok) {
-        this.holds.set(projectId, main.hold);
+      const push = this.cfg(projectId).push === true;
+      if (!(await this.o.hasChecks(projectId).catch(() => false))) {
+        this.holds.set(projectId, 'no_checks');
         return;
       }
+      if (!this.stillOn(projectId)) return;
+      const main = await this.o.git.mainCheck(projectId, base, push).catch((): MainCheck => ({ ok: false, hold: 'main_dirty' }));
+      if (!main.ok) {
+        this.holds.set(projectId, this.pushRefused.has(projectId) ? 'push_refused' : main.hold);
+        return;
+      }
+      // Main is safe again (a person pushed it, or turned "and push" off): the refused push is behind us.
+      this.pushRefused.delete(projectId);
       this.holds.delete(projectId);
       const done = await this.land(projectId, a, base, main.head, push, passed);
       if (done === 'wait') return;
@@ -403,7 +421,7 @@ export class LocalLandingService {
     try {
       res = await this.o.git.mergeIntoMain(a.id, async () => {
         // Right before the merge: still exactly the work the gate verified on main as it is now.
-        if (this.closed || this.cfg(projectId)?.on !== true) return false;
+        if (this.closed || this.cfg(projectId).on !== true) return false;
         if ((await this.o.verified(a.id).catch(() => undefined)) !== fp) return false;
         const now = await this.o.git.mainCheck(projectId, base, push).catch((): MainCheck => ({ ok: false, hold: 'main_dirty' }));
         if (!now.ok || now.head !== head) return false;
@@ -436,7 +454,7 @@ export class LocalLandingService {
     this.o.log?.debug('local landing: merged verified work', { agent: a.id });
     let pushError: string | undefined;
     // "And push" as it is now (a person may have turned it off meanwhile).
-    if (this.cfg(projectId)?.push === true) {
+    if (this.cfg(projectId).push === true) {
       this.current.set(projectId, { agentId: a.id, step: 'pushing' });
       this.emitIfChanged();
       try {
@@ -445,13 +463,18 @@ export class LocalLandingService {
         this.saveMerges(this.merges().map((m) => (m.id === rec.id ? rec : m)));
       } catch (err) {
         pushError = errText(err);
+        // A refused push (a protected branch, no rights) stops this project's queue: said once, here.
+        this.pushRefused.add(projectId);
+        this.holds.set(projectId, 'push_refused');
       }
     }
     this.current.delete(projectId);
     this.o.track(pushError ? 'push_failed' : rec.pushed ? 'pushed' : 'merged');
     this.o.notify({
       level: pushError ? 'warning' : 'info',
-      message: pushError ? `Merged ${a.title} into ${base}, but the push failed: ${pushError}` : `Merged ${a.title} into ${base}${rec.pushed ? ' and pushed it' : ''} (verified).`,
+      message: pushError
+        ? `Merged ${a.title} into ${base}, but the push was refused: ${pushError.replace(/[.\s]*$/, '.')} oIDE stopped merging into ${base} for this project until it is pushed. If ${base} is protected, choose Pull request in Settings › Projects › How work lands.`
+        : `Merged ${a.title} into ${base}${rec.pushed ? ' and pushed it' : ''} (verified).`,
       agentId: a.id,
       revert: { mergeId: rec.id },
     });
