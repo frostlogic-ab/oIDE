@@ -13,6 +13,7 @@ export * from './board-plan.js';
 export * from './issue-sync.js';
 export * from './main-ci.js';
 export * from './autopilot.js';
+export * from './local-landing.js';
 export * from './schedules.js';
 export * from './sha256.js';
 export * from './updates.js';

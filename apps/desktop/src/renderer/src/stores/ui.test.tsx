@@ -135,3 +135,26 @@ describe('notify with a pull request page (landing, ADR 0038)', () => {
     invoke.mockRestore();
   });
 });
+
+describe('notify after a local merge (local landing, ADR 0038)', () => {
+  it('offers Revert this merge, which asks main to revert that merge and says how it went', async () => {
+    const bridge = await import('../lib/bridge');
+    let handler: ((p: { level: 'info'; message: string; agentId?: string; revert?: { mergeId: string } }) => void) | undefined;
+    const on = vi.spyOn(bridge.oide, 'on').mockImplementation(((_e: string, fn: typeof handler) => {
+      handler = fn;
+      return () => {};
+    }) as never);
+    const invoke = vi.spyOn(bridge.oide, 'invoke').mockResolvedValue({ sha: 'f'.repeat(40), pushed: true } as never);
+    const { connectNotifications } = await import('./ui');
+    const off = connectNotifications();
+    handler!({ level: 'info', message: 'Merged Agent a1 into main and pushed it (verified).', agentId: 'a1', revert: { mergeId: 'merge-0001' } });
+    const t = useUi.getState().toasts.find((x) => x.message === 'Merged Agent a1 into main and pushed it (verified).');
+    expect(t?.action?.label).toBe('Revert this merge');
+    t!.action!.run();
+    expect(invoke).toHaveBeenCalledWith('landing.revert', { mergeId: 'merge-0001' });
+    await vi.waitFor(() => expect(useUi.getState().toasts.some((x) => x.message === 'Reverted the merge and pushed the revert.')).toBe(true));
+    off();
+    on.mockRestore();
+    invoke.mockRestore();
+  });
+});

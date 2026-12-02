@@ -483,6 +483,24 @@ Autopilot: a merge is not reversible in practice. What keeps it safe:
   a neutral folder (never inside the untrusted checkout); offline, a warning names each PR left on.
 - The first-time confirmation is recorded only after the settings patch was saved.
 
+## Local landing: the merge queue
+
+[ADR 0038](../../adr/0038-landing-policy.md#local-landing-a-merge-queue-for-verified-work) amendment (2026-12-02).
+The one place oIDE merges into main by itself, and with "And push main" publishes it. What keeps it safe:
+
+- Off by default, per project, in local settings only (`agents.landing.localMerge[projectId]`); nothing in a
+  repository or on a board turns it on. Trusted projects only. A native confirmation in main the first time
+  per project (`localmerge-confirmed:<projectId>`, written by main only) and every time push goes on.
+- Only work the gate Verified **on main merged in**, still exactly that fingerprint, with no path that always
+  needs a person and no card in Won't do. The merge takes the branch commit pinned before the last check, in
+  the same serialised section (a branch that moved, or anything uncommitted, means no merge).
+- Never into a main checkout with local changes, on another branch, or mid-merge; with push never when main is
+  behind its upstream or holds unpushed commits, so oIDE never publishes a person's own commits. No rebase,
+  reset or force-push anywhere; a failed push holds the queue.
+- Undo is a revert commit. `landing.revert` takes only an id main gave one of its last 20 merges, never a
+  commit from the renderer.
+- Pause in the status bar stops the next step at once.
+
 ## Verification gate
 
 [ADR 0036](../../adr/0036-verification-gate.md), [verification](verification.md#the-verification-gate). The
