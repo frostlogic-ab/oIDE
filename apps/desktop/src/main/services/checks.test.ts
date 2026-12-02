@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -157,6 +158,15 @@ describe('checksHash', () => {
     for (const patch of [{ id: 'u' }, { name: 'T' }, { command: 'pnpm test --all' }, { timeoutSec: 901 }]) expect(checksHash([{ ...base, ...patch }])).not.toBe(h);
     expect(checksHash([base, { ...base, id: 'l' }])).not.toBe(checksHash([{ ...base, id: 'l' }, base]));
   });
+
+  it('covers rerunFiles, and keeps the hash of a list without it as it was', () => {
+    const base: ProjectCheck = { id: 't', name: 'Test', command: 'pnpm test', timeoutSec: 900 };
+    expect(checksHash([base])).toBe(createHash('sha256').update(JSON.stringify([['t', 'Test', 'pnpm test', 900]])).digest('hex'));
+    const withFiles: ProjectCheck = { ...base, rerunFiles: { command: 'pnpm vitest run {files}', report: 'test-results/r.json' } };
+    expect(checksHash([withFiles])).not.toBe(checksHash([base]));
+    expect(checksHash([{ ...withFiles, rerunFiles: { command: 'pnpm vitest run {files}', report: 'test-results/s.json' } }])).not.toBe(checksHash([withFiles]));
+    expect(checksHash([{ ...withFiles, rerunFiles: { command: 'npx vitest run {files}', report: 'test-results/r.json' } }])).not.toBe(checksHash([withFiles]));
+  });
 });
 
 describe('output cleaning', () => {
@@ -274,7 +284,7 @@ describe('ChecksService: real commands', () => {
     expect(out.text).not.toContain('\x1b');
     expect(out.truncated).toBe(false);
     expect((await s.svc.output('a1', 'pass')).text).toContain('fine');
-    expect(s.track).toHaveBeenCalledWith({ trigger: 'manual', outcome: 'failed', checks: '2-5', flaky: '0' });
+    expect(s.track).toHaveBeenCalledWith({ trigger: 'manual', outcome: 'failed', checks: '2-5', flaky: '0', file_reruns: '0' });
     // The run went queued → running → done, publishing each check as it went.
     expect(s.runs.map((r) => r.state)).toContain('running');
   });
@@ -438,7 +448,7 @@ describe('ChecksService: run on submit', () => {
     f.release('A');
     await s.svc.idle('a1');
     expect(s.agent.checksRun?.state).toBe('done');
-    expect(s.track).toHaveBeenCalledWith({ trigger: 'submit', outcome: 'passed', checks: '1', flaky: '0' });
+    expect(s.track).toHaveBeenCalledWith({ trigger: 'submit', outcome: 'passed', checks: '1', flaky: '0', file_reruns: '0' });
   });
 
   it('drops the run on submit when the agent stops before its turn ends', async () => {
@@ -488,7 +498,7 @@ describe('ChecksService: flaky checks (a gate run runs a failed check once more)
     expect(out.text).toContain('second try ok');
     expect(out.first?.text).toContain('first try boom');
     expect((await s.svc.output('a1', 'ok')).first).toBeUndefined();
-    expect(s.track).toHaveBeenCalledWith({ trigger: 'submit', outcome: 'passed', checks: '2-5', flaky: '1' });
+    expect(s.track).toHaveBeenCalledWith({ trigger: 'submit', outcome: 'passed', checks: '2-5', flaky: '1', file_reruns: '0' });
     expect(s.onFlaky).toHaveBeenCalledWith('a1', 1);
   });
 
@@ -499,7 +509,7 @@ describe('ChecksService: flaky checks (a gate run runs a failed check once more)
     await s.svc.idle('a1');
     expect(s.agent.checksRun!.checks[0]).toMatchObject({ status: 'failed', exitCode: 2, firstTry: { status: 'failed', exitCode: 2 } });
     expect((await s.svc.output('a1', 'bad')).first?.text).toContain('boom');
-    expect(s.track).toHaveBeenCalledWith({ trigger: 'submit', outcome: 'failed', checks: '1', flaky: '0' });
+    expect(s.track).toHaveBeenCalledWith({ trigger: 'submit', outcome: 'failed', checks: '1', flaky: '0', file_reruns: '0' });
     expect(s.onFlaky).not.toHaveBeenCalled();
   });
 
@@ -583,5 +593,141 @@ describe('ChecksService: flaky checks (a gate run runs a failed check once more)
     expect(s.agent.checksRun).toMatchObject({ state: 'cancelled' });
     expect(s.agent.checksRun!.checks[0]).toMatchObject({ status: 'cancelled', firstTry: { status: 'failed' } });
     expect(s.onFlaky).not.toHaveBeenCalled();
+  });
+});
+
+describe('ChecksService: rerunning only the failing test files (rerunFiles)', () => {
+  const REPORT = 'test-results/report.json';
+  const rerunFiles = { command: 'rerun {files}', report: REPORT };
+  const testCheck = { id: 'test', name: 'Test', command: 'test', rerunFiles };
+  /** Test files in the worktree, and a Vitest JSON report naming `failed` (absolute paths, like Vitest). */
+  function writeReport(s: Setup, failed: string[], passed: string[] = []): void {
+    for (const f of [...failed, ...passed]) {
+      mkdirSync(join(s.worktree, f, '..'), { recursive: true });
+      writeFileSync(join(s.worktree, f), '');
+    }
+    mkdirSync(join(s.worktree, 'test-results'), { recursive: true });
+    const result = (f: string, status: string) => ({ name: join(s.worktree, f), status, assertionResults: [{ status }] });
+    writeFileSync(join(s.worktree, REPORT), JSON.stringify({ success: false, testResults: [...failed.map((f) => result(f, 'failed')), ...passed.map((f) => result(f, 'passed'))] }));
+  }
+  const FAILED = ['packages/a/src/a.test.ts', 'packages/b/test/b.test.ts', 'apps/desktop/src/c.test.tsx'];
+
+  it('a Test check failing in 3 files reruns only those 3 files, one at a time, and ends flaky when they pass', async () => {
+    const r = fakeRunner();
+    const s = setup({ checks: [{ id: 'lint', command: 'lint' }, testCheck], runCommand: r.run });
+    await s.accept();
+    await s.svc.run('a1', 'submit', { rerunFailed: true });
+    await r.until(1);
+    r.release('lint', 0);
+    await r.until(2);
+    writeReport(s, FAILED, ['packages/a/src/ok.test.ts']);
+    r.release('test', 1);
+    // One file at a time: the next starts only when the one before has ended.
+    for (const [n, f] of FAILED.entries()) {
+      await r.until(3 + n);
+      expect(r.started.slice(2)).toEqual(FAILED.slice(0, n + 1).map((x) => `rerun ${x}`));
+      if (n === 0) expect(s.agent.checksRun!.checks[1]).toMatchObject({ status: 'running', firstTry: { status: 'failed', exitCode: 1 }, rerunFiles: FAILED });
+      r.release(`rerun ${f}`, 0);
+    }
+    await s.svc.idle('a1');
+    expect(r.started).toEqual(['lint', 'test', ...FAILED.map((f) => `rerun ${f}`)]);
+    const run = s.agent.checksRun!;
+    expect(run.checks[0]).toMatchObject({ id: 'lint', status: 'passed' });
+    expect(run.checks[0]!.rerunFiles).toBeUndefined();
+    expect(run.checks[1]).toMatchObject({ id: 'test', status: 'flaky', exitCode: 0, firstTry: { status: 'failed', exitCode: 1 }, rerunFiles: FAILED });
+    const out = await s.svc.output('a1', 'test');
+    for (const [n, f] of FAILED.entries()) expect(out.text).toContain(`[oIDE] Running failing file ${n + 1} of 3 again on its own: ${f}`);
+    expect(out.first).toBeDefined();
+    expect(s.track).toHaveBeenCalledWith({ trigger: 'submit', outcome: 'passed', checks: '2-5', flaky: '1', file_reruns: '1' });
+    expect(s.onFlaky).toHaveBeenCalledWith('a1', 1);
+  });
+
+  it('a file that fails again fails the check and the files after it do not run', async () => {
+    const r = fakeRunner();
+    const s = setup({ checks: [testCheck], runCommand: r.run });
+    await s.accept();
+    await s.svc.run('a1', 'submit', { rerunFailed: true });
+    await r.until(1);
+    writeReport(s, FAILED);
+    r.release('test', 1);
+    await r.until(2);
+    r.release(`rerun ${FAILED[0]}`, 0);
+    await r.until(3);
+    r.release(`rerun ${FAILED[1]}`, 3);
+    await s.svc.idle('a1');
+    expect(r.started).toEqual(['test', `rerun ${FAILED[0]}`, `rerun ${FAILED[1]}`]);
+    expect(s.agent.checksRun!.checks[0]).toMatchObject({ status: 'failed', exitCode: 3, firstTry: { status: 'failed', exitCode: 1 }, rerunFiles: FAILED });
+    expect((await s.svc.output('a1', 'test')).text).toContain(`${FAILED[1]} failed again: the files after it did not run.`);
+    expect(s.onFlaky).not.toHaveBeenCalled();
+  });
+
+  /** Run `test` once (it fails), with `prepare` setting up the worktree first; expect a whole-check rerun. */
+  async function expectWholeRerun(prepare: (s: Setup) => void): Promise<Setup> {
+    const r = fakeRunner();
+    const s = setup({ checks: [testCheck], runCommand: r.run });
+    await s.accept();
+    await s.svc.run('a1', 'submit', { rerunFailed: true });
+    await r.until(1);
+    prepare(s);
+    r.release('test', 1);
+    await r.until(2);
+    expect(r.started).toEqual(['test', 'test']);
+    r.release('test', 0);
+    await s.svc.idle('a1');
+    expect(s.agent.checksRun!.checks[0]).toMatchObject({ status: 'flaky', firstTry: { status: 'failed' } });
+    expect(s.agent.checksRun!.checks[0]!.rerunFiles).toBeUndefined();
+    expect(s.track).toHaveBeenCalledWith({ trigger: 'submit', outcome: 'passed', checks: '1', flaky: '1', file_reruns: '0' });
+    return s;
+  }
+
+  it('a missing report falls back to the whole-check rerun', async () => {
+    await expectWholeRerun(() => undefined);
+  });
+
+  it('an unreadable report falls back to the whole-check rerun', async () => {
+    await expectWholeRerun((s) => {
+      mkdirSync(join(s.worktree, 'test-results'), { recursive: true });
+      writeFileSync(join(s.worktree, REPORT), '{"testResults": [ truncated');
+    });
+  });
+
+  it('a report that names no failing file, or one outside the worktree or with an unsafe name, falls back', async () => {
+    await expectWholeRerun((s) => writeReport(s, [], ['packages/a/src/a.test.ts']));
+    await expectWholeRerun((s) => {
+      writeReport(s, ['packages/a/src/a.test.ts']);
+      const outside = join(temp(), 'x.test.ts');
+      writeFileSync(outside, '');
+      writeFileSync(join(s.worktree, REPORT), JSON.stringify({ testResults: [{ name: outside, status: 'failed' }] }));
+    });
+    await expectWholeRerun((s) => writeReport(s, ['packages/a/src/a&calc.test.ts']));
+  });
+
+  it('a report left by an earlier run is removed before the check runs, so it never counts', async () => {
+    await expectWholeRerun(() => undefined);
+    const r = fakeRunner();
+    const s = setup({ checks: [testCheck], runCommand: r.run });
+    await s.accept();
+    writeReport(s, FAILED);
+    await s.svc.run('a1', 'submit', { rerunFailed: true });
+    await r.until(1);
+    expect(existsSync(join(s.worktree, REPORT))).toBe(false);
+    r.release('test', 1);
+    await r.until(2);
+    expect(r.started).toEqual(['test', 'test']);
+    r.releaseAll();
+    await s.svc.idle('a1');
+  });
+
+  it('a manual run neither removes nor reads the report', async () => {
+    const r = fakeRunner();
+    const s = setup({ checks: [testCheck], runCommand: r.run });
+    await s.accept();
+    writeReport(s, FAILED);
+    await s.svc.run('a1', 'manual');
+    await r.until(1);
+    r.release('test', 1);
+    await s.svc.idle('a1');
+    expect(r.started).toEqual(['test']);
+    expect(existsSync(join(s.worktree, REPORT))).toBe(true);
   });
 });

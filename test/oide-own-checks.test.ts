@@ -23,11 +23,22 @@ describe("oIDE's own checks", () => {
     expect(value.checks.map((c) => [c.id, c.name, c.command])).toEqual([
       ['typecheck', 'Typecheck', 'pnpm typecheck'],
       ['lint', 'Lint', 'pnpm lint'],
-      ['test', 'Test', 'pnpm test'],
+      ['test', 'Test', 'pnpm test:check'],
       ['wiki-lint', 'Wiki lint', 'pnpm wiki:lint'],
     ]);
     const scripts = (JSON.parse(read('package.json')) as { scripts: Record<string, string> }).scripts;
     for (const c of value.checks) expect(scripts[c.command.replace(/^pnpm /, '')], c.command).toBeTruthy();
+  });
+
+  it('reruns only the failing test files, from the report the Test check writes in a git-ignored folder', () => {
+    const { value } = parseOideFile('checks', read('.oide/checks.json'));
+    const test = value.checks.find((c) => c.id === 'test')!;
+    expect(test.rerunFiles).toEqual({ command: 'pnpm vitest run --maxWorkers=1 {files}', report: 'test-results/oide-check-test.json' });
+    const scripts = (JSON.parse(read('package.json')) as { scripts: Record<string, string> }).scripts;
+    expect(scripts['test:check']).toContain('--reporter=json --outputFile.json=' + test.rerunFiles!.report);
+    // Git-ignored, so the report does not change the worktree fingerprint (a change would skip the rerun).
+    expect(read('.gitignore').split(/\r?\n/)).toContain(test.rerunFiles!.report.split('/')[0] + '/');
+    for (const c of value.checks) if (c.id !== 'test') expect(c.rerunFiles).toBeUndefined();
   });
 
   it('sets explicit timeouts, the test suite the longest', () => {
