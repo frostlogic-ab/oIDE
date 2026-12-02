@@ -128,3 +128,43 @@ a card just now. The person's act is saving the schedule and switching it on.
 **Consequences.** Schedules run only while oIDE is open; for always-on, run oIDE in web mode on a
 server ([web mode](../wiki/pages/web-mode.md)). Telemetry: `schedule_saved { rule }`,
 `schedule_run { outcome, manual }`; never goals, projects or times.
+
+## Amendment (2026-12-02): Budget per card, a timebox and a token cap
+
+**Context.** The governor limits **starts** (slots, the usage ceiling, starts per day, the review limit).
+Nothing limited what one started card uses: a builder that keeps failing its checks, a long
+exploration, a reviewer per round and a cross-vendor reviewer all draw on the plan with no ceiling per
+card. On a plan shared with the person's own work, one runaway card can use the window everyone needs.
+
+**Decision.**
+- Settings › Agents › Autopilot › Per card: `agents.autopilot.maxTokens` (default 2,000,000) and
+  `agents.autopilot.maxHours` of working time (default 3). Global settings only, like the other limits;
+  never read from a repository or `.oide/`.
+- They apply to agents started by Autopilot (`spec.autopilot`) and by schedules (`spec.schedule`), and to
+  agents started by hand only with `agents.autopilot.budgetHandStarted` on (off by default). Never to
+  reviewers (their spend counts towards their builder), artifact agents, or agents started by agents.
+- **Tokens** are the card's: the builder's (its subagents included) plus every reviewer's
+  (`spec.reviewOf`, archived ones too), from `usage_samples` (`UsageRepo.cardTokens`). Input, output and
+  cache writes; **cache reads are not counted**: they are most of a Claude Code session's token count
+  (often over 90%) at a small part of the cost, so a cap that counted them would trip in minutes and
+  say little about what the card used of the plan.
+- **Working time** is time the builder or one of its reviewers spends `starting` or `running` a turn
+  (a permission prompt, a question, review and the queue do not count), kept on the summary so it
+  survives a restart.
+- Checked when a turn of the builder or one of its reviewers ends (`result`). Over either limit, the
+  current turn finishes (a request is never cut, hard rule 6), the verification gate stops (as a
+  person's Pause stops it), and the builder is **paused** once it is between turns. It waits under Needs
+  you with "Over its budget: 2.1M tokens / 3 h" (`AgentSummary.budget.over`), a warning toast and a
+  desktop notification, and counts towards Autopilot's review limit.
+- **Continue** (the tile's Continue, Resume, or a message or review feedback from the window) gives it
+  one more budget: the limits become Settings × budgets. oIDE's own senders (PR fixes, extensions, the
+  gate, `GitService`'s resume) are refused while it is over, so nothing automated spends past the cap.
+- Spend so far shows on the Wall tile's "Started by Autopilot" / "Started by schedule" tooltip, in the
+  Focus header's tooltip, and in Review (Budget per card). Usage › Flow gains "Hit their budget": the
+  cards that went over in the range (`budget_hit` flow event; migration 8 rebuilds `flow_events` for its
+  CHECK).
+
+**Consequences.** A runaway card costs at most about one budget before a person decides. The time cap is
+checked only at turn ends, so one very long turn can pass it before the pause; that is the price of
+never cutting a request. Telemetry: `autopilot_budget_hit { kind: tokens | time }`, setting keys
+`agents.autopilot.maxTokens`, `maxHours`, `budgetHandStarted`; never the card, its tokens or its time.

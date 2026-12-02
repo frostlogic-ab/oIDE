@@ -151,7 +151,7 @@ describe('reviewer agents (main services, fake-claude)', () => {
     // Send feedback: the unmet criterion and the reviewer's note are the first lines, sent once.
     const send = vi.spyOn(h.services.agents, 'send');
     await h.call('review.sendFeedback', { agentId: b.id });
-    expect(send).toHaveBeenCalledWith(b.id, { kind: 'review-feedback', criteria: [{ index: 4, text: 'A test covers it', note: 'No test covers it.' }], comments: [] });
+    expect(send).toHaveBeenCalledWith(b.id, { kind: 'review-feedback', criteria: [{ index: 4, text: 'A test covers it', note: 'No test covers it.' }], comments: [] }, { byPerson: true });
     expect(messageText(toStreamJson(send.mock.calls[0]![1]))).toMatch(/^Acceptance criteria not met \(from the review\):\n- Criterion 4: A test covers it\n {2}Reviewer: No test covers it\./);
     await waitFor(async () => {
       const ev = await h.call('agents.events', { agentId: b.id, limit: 500 });

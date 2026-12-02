@@ -42,6 +42,18 @@ describe('agent selectors (design fixtures)', () => {
       expect([isRunning(working), isNeedsYou(working), isReview(working)]).toEqual([true, false, false]);
     });
 
+    it('over its budget per card (ADR 0039): paused or stopped with the note is Needs you; working again is not', () => {
+      const budget = { tokens: 2_100_000, workingMs: 3_600_000, maxTokens: 2_000_000, maxMs: 10_800_000, budgets: 1, over: { kind: 'tokens' as const, at: 1 } };
+      for (const status of ['paused', 'stopped'] as const) {
+        const a = { ...webhook, status, budget };
+        expect([isNeedsYou(a), isRunning(a), isReview(a)]).toEqual([true, false, false]);
+      }
+      expect(isNeedsYou({ ...webhook, status: 'running', budget })).toBe(false);
+      // A plain pause, or spend under the cap, is not.
+      expect(isNeedsYou({ ...webhook, status: 'paused' })).toBe(false);
+      expect(isNeedsYou({ ...webhook, status: 'paused', budget: { ...budget, over: undefined } })).toBe(false);
+    });
+
     it('counts and N follow the gate', () => {
       const list = fixtureAgents.map((a) => (a.id === 'a-webhook' ? { ...a, verification: gate('failed') } : a));
       expect(countAgents(list)).toMatchObject({ running: 3, needsYou: 3, review: 0 });
