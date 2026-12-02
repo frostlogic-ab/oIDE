@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { GhWorkflowRun } from '@oide/git';
 import { applyBoardOps, BOARD_OIDE_AUTHOR, defaultBoard, resolveRoles, type ArtifactMeta, type BoardOp, type BoardOpContext, type KanbanBoard } from '@oide/protocol';
-import { commitLine, latestPerWorkflow, MAIN_CI_MAX_COMMITS, MainCiWatcher, pickBoard, type MainCiCommit, type MainCiDeps } from './main-ci.js';
+import { commitLine, latestPerWorkflow, MAIN_CI_MAX_COMMITS, MAIN_CI_STALE_MS, MainCiWatcher, pickBoard, type MainCiCommit, type MainCiDeps } from './main-ci.js';
 
 const sha = (n: number) => String(n).padStart(40, '0');
 let runSeq = 0;
@@ -33,6 +33,7 @@ function setup(opts: { trusted?: boolean; boards?: number; autopilotOn?: string;
   ];
   const commitCalls: string[] = [];
   let online = true;
+  let interval = 10;
   const deps: MainCiDeps = {
     projects: () => [{ id: 'p1', path: '/repo', trusted: opts.trusted ?? true }],
     hasRemote: async () => true,
@@ -67,7 +68,7 @@ function setup(opts: { trusted?: boolean; boards?: number; autopilotOn?: string;
     autopilotOn: (id) => id === opts.autopilotOn,
     holdOn: () => opts.hold ?? true,
     isOnline: () => online,
-    intervalMinutes: () => 10,
+    intervalMinutes: () => interval,
     kv: {
       get: (key, schema) => {
         const v = kv.get(key);
@@ -93,6 +94,7 @@ function setup(opts: { trusted?: boolean; boards?: number; autopilotOn?: string;
     setBoard: (id: string, b: KanbanBoard) => boards.set(id, b),
     setCommits: (c: MainCiCommit[] | undefined) => (commits = c),
     setOnline: (v: boolean) => (online = v),
+    setInterval: (m: number) => (interval = m),
     advance: (ms: number) => (t += ms),
   };
 }
@@ -294,5 +296,77 @@ describe('MainCiWatcher (main stays green)', () => {
     expect(s.writes).toEqual([]);
     expect(s.tracked).toEqual(['red']);
     expect(await s.w.status('p1')).toMatchObject({ state: 'red', holding: true });
+  });
+
+  it('a red workflow that leaves the run window (renamed, deleted, rarely run) is forgotten: no hold, not failing', async () => {
+    const s = setup();
+    s.gh.runs = [run({ id: 3, workflow: 'Release', conclusion: 'failure', n: 200 })];
+    await s.w.poll('p1');
+    expect(s.w.holding('p1', 'main')).toBe(true);
+    // Later looks only see CI (Release ran long ago, or its `name:` changed).
+    s.gh.runs = Array.from({ length: 30 }, (_, i) => run({ id: 100 + i, n: 1000 + i }));
+    const st = await s.w.poll('p1');
+    expect(st).toMatchObject({ state: 'green', holding: false, workflows: [{ name: 'CI', state: 'green' }] });
+    expect(s.w.isRed('p1')).toBe(false);
+    expect(s.w.holding('p1', 'main')).toBe(false);
+  });
+
+  it('with the background fetch off: says so, looks at nothing, and an old red never holds', async () => {
+    const s = setup();
+    s.gh.runs = [run({ id: 3, conclusion: 'failure', n: 200 })];
+    await s.w.poll('p1');
+    expect(s.w.holding('p1', 'main')).toBe(true);
+    s.setInterval(0);
+    s.gh.calls.length = 0;
+    expect(await s.w.poll('p1')).toMatchObject({ reason: 'fetch-off', holding: false });
+    expect(await s.w.status('p1')).toMatchObject({ reason: 'fetch-off' });
+    expect(s.gh.calls).toEqual([]);
+    expect(s.w.holding('p1', 'main')).toBe(false);
+  });
+
+  it('a look older than a day never holds (fail open on stale memory, not on a current red)', async () => {
+    const s = setup();
+    s.gh.runs = [run({ id: 3, conclusion: 'failure', n: 200 })];
+    await s.w.poll('p1');
+    s.advance(MAIN_CI_STALE_MS - 1);
+    expect(s.w.holding('p1', 'main')).toBe(true);
+    s.advance(2);
+    expect(s.w.holding('p1', 'main')).toBe(false);
+  });
+
+  it('one card per failure: two workflows broken together share one card; green again once both pass', async () => {
+    const s = setup();
+    s.gh.runs = [
+      run({ id: 11, workflow: 'Docs', conclusion: 'failure', n: 200 }),
+      run({ id: 10, conclusion: 'failure', n: 200 }),
+      run({ id: 2, n: 100 }),
+      run({ id: 1, workflow: 'Docs', n: 100 }),
+    ];
+    const st = await s.w.poll('p1');
+    expect(s.board().cards).toHaveLength(1);
+    const card = s.board().cards[0]!;
+    expect(card.title).toBe('main is failing: Docs');
+    expect(card.comments.map((c) => c.text)).toEqual(['CI is failing too: https://github.com/o/r/actions/runs/10']);
+    expect(st.workflows.map((w) => w.card?.cardId)).toEqual([card.id, card.id]);
+    expect(s.tracked).toEqual(['red', 'red']);
+    // CI passes, Docs still fails: no "green again" yet.
+    s.gh.runs = [run({ id: 12, n: 300 }), ...s.gh.runs];
+    await s.w.poll('p1');
+    expect(s.board().cards[0]!.comments).toHaveLength(1);
+    // Docs passes too: once.
+    s.gh.runs = [run({ id: 13, workflow: 'Docs', n: 300 }), ...s.gh.runs];
+    await s.w.poll('p1');
+    expect(s.board().cards[0]!.comments.map((c) => c.text).at(-1)).toBe('main is green again.');
+    expect(s.board().cards).toHaveLength(1);
+  });
+
+  it('a second workflow failing later while the card is open joins it', async () => {
+    const s = setup();
+    s.gh.runs = [run({ id: 10, conclusion: 'failure', n: 200 }), run({ id: 1, workflow: 'Docs', n: 100 })];
+    await s.w.poll('p1');
+    s.gh.runs = [run({ id: 11, workflow: 'Docs', conclusion: 'failure', n: 300 }), ...s.gh.runs];
+    await s.w.poll('p1');
+    expect(s.board().cards).toHaveLength(1);
+    expect(s.board().cards[0]!.comments.map((c) => c.text)).toEqual(['Docs is failing too: https://github.com/o/r/actions/runs/11']);
   });
 });

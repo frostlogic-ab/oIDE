@@ -835,10 +835,9 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     changed: (projectId) => git.changed(projectId),
     log: (m, d) => ctx.log.warn(m, d ?? ''),
   });
-  git.afterFetch = async () => {
-    await issueSync.syncAll();
-    await mainCi.pollAll();
-  };
+  git.afterFetch = () => issueSync.syncAll();
+  // Before the round's PR poll, so the auto-merge in it sees this round's main CI.
+  git.mainCiPoll = () => mainCi.pollAll();
   git.mainCiHold = (projectId, base) => mainCi.holding(projectId, base);
   // A pull request for an agent started from a card imported from a GitHub issue ends with "Closes #<n>".
   git.issueLink = async (a) => {

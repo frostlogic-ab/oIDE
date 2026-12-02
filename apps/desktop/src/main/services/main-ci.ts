@@ -4,6 +4,7 @@ import {
   BOARD_LIMITS,
   BOARD_OIDE_AUTHOR,
   BOARD_OIDE_AUTHOR_NAME,
+  mainCiAlsoFailingComment,
   mainCiCardTitle,
   mainCiGreenComment,
   resolveRoles,
@@ -23,12 +24,15 @@ import {
  * after errors.
  *
  * Per workflow, the latest finished run decides (a cancelled or skipped run says nothing; pull request
- * runs are not main's). When a workflow turns red, oIDE adds one card, author `oide`, to the project's
- * board with Autopilot on (else its first board), in the first column that is not the queue (a person
- * approves the fix like any other card): the run, the failing jobs and the commits since the last green
- * run. While that card is open, no other card is added for the workflow; once it is green again, the card
- * gets an oIDE comment. While main is red, `holding` tells the auto-merge (git.ts) to ask GitHub for
- * nothing new in that project, when the project's hold is on (Settings › Projects, on by default).
+ * runs are not main's); a workflow the latest look did not return is forgotten. When a workflow turns red,
+ * oIDE adds one card, author `oide`, to the project's board with Autopilot on (else its first board), in
+ * the first column that is not the queue (a person approves the fix like any other card): the run, the
+ * failing jobs and the commits since the last green run. While that card is open, no other card is added:
+ * another workflow that fails meanwhile joins it with a comment. Once none of its workflows is red, the
+ * card gets an oIDE comment. While main is red, `holding` tells the auto-merge (git.ts) to ask GitHub for
+ * nothing new in that project, when the project's hold is on (Settings › Projects, on by default). The
+ * watch runs from the background fetch round (before its PR poll); with the fetch off it says so and
+ * never holds.
  *
  * What oIDE remembers per project (this machine only, never in a repository): each workflow's last state,
  * the last green commit and the card it made.
@@ -41,6 +45,8 @@ const MIN_INTERVAL_MS = 60_000;
 export const MAIN_CI_MAX_COMMITS = 30;
 /** Workflows remembered per project at most. */
 const MAX_WORKFLOWS = 50;
+/** A look older than this never holds the auto-merge (well past the longest back-off, MAIN_CI_MAX_BACKOFF_MS). */
+export const MAIN_CI_STALE_MS = 24 * 60 * 60_000;
 
 const RED = new Set(['failure', 'timed_out', 'startup_failure']);
 const GREEN = new Set(['success']);
@@ -231,14 +237,23 @@ export class MainCiWatcher {
     return Object.values(m.workflows).some((w) => w.state === 'red');
   }
 
-  /** The auto-merge asks GitHub for nothing new in this project (into `base`) now: main is red and the hold is on. */
+  /**
+   * The auto-merge asks GitHub for nothing new in this project (into `base`) now: main is red and the hold is on.
+   * Only on a current look: with the background fetch off (nothing looks again) or a look older than
+   * MAIN_CI_STALE_MS, an old red never holds.
+   */
   holding(projectId: string, base?: string): boolean {
-    return this.d.holdOn(projectId) && this.isRed(projectId, base);
+    if (this.d.intervalMinutes() <= 0 || !this.d.holdOn(projectId)) return false;
+    const at = this.memory(projectId).checkedAt;
+    if (at === undefined || this.now() - at > MAIN_CI_STALE_MS) return false;
+    return this.isRed(projectId, base);
   }
 
   /** Why main's CI is not watched in this project now (none: it is). */
   private async reason(p: { id: string; trusted: boolean }): Promise<MainCiReason | undefined> {
     if (!p.trusted) return 'untrusted';
+    // The watch runs after each background fetch round: with the fetch off, nothing looks.
+    if (this.d.intervalMinutes() <= 0) return 'fetch-off';
     if (this.d.isOnline && !this.d.isOnline()) return 'offline';
     if (this.d.hasRemote && !(await this.d.hasRemote(p.id).catch(() => true))) return 'no-remote';
     if (!(await this.d.gh.available().catch(() => false))) return 'gh-missing';
@@ -320,15 +335,20 @@ export class MainCiWatcher {
     // Another default branch than last time: what was seen there says nothing about this one.
     if (m.branch !== undefined && m.branch !== branch) m = { workflows: {} };
     const before = JSON.stringify({ b: m.branch, w: Object.entries(m.workflows).map(([k, v]) => [k, v.state]) });
-    const workflows: Record<string, WorkflowMemory> = { ...m.workflows };
-    for (const [name, seen] of latestPerWorkflow(r.runs)) {
-      const prev = workflows[name];
+    // Only the workflows this look returned are kept: one that left the run window (renamed, deleted, or not run
+    // for a long time) says nothing about main now, so it can neither hold the auto-merge nor stay "failing".
+    const latest = latestPerWorkflow(r.runs);
+    const workflows: Record<string, WorkflowMemory> = {};
+    /** Cards whose workflow passed again in this look: each gets "green again" once none of its workflows is red. */
+    const greened = new Map<string, { boardId: string; cardId: string }>();
+    for (const [name, seen] of latest) {
+      const prev = m.workflows[name];
       const run = seen.run;
       const greenSha = seen.greenSha ?? prev?.greenSha;
       const base = { runId: run.id, headSha: run.headSha, ...(run.url ? { url: run.url } : {}), ...(greenSha ? { greenSha } : {}) };
       if (seen.state === 'green') {
         if (prev?.state === 'red') {
-          if (prev.card) await this.comment(prev.card.boardId, prev.card.cardId, mainCiGreenComment(branch));
+          if (prev.card) greened.set(prev.card.cardId, prev.card);
           this.d.track?.('green');
         }
         workflows[name] = { state: 'green', ...base };
@@ -348,14 +368,47 @@ export class MainCiWatcher {
         workflows[name] = { state: 'red', ...base };
         continue;
       }
+      // One card per failure of main: another workflow's card is still open for it, so this one joins that card.
+      const joined = await this.openRedCard(workflows, m.workflows, latest);
+      if (joined) {
+        await this.comment(joined.boardId, joined.cardId, mainCiAlsoFailingComment(line(name), run.url));
+        workflows[name] = { state: 'red', ...base, card: { ...joined, runId: run.id } };
+        continue;
+      }
       const made = await this.addCard(p, branch, name, run, greenSha);
       workflows[name] = { state: 'red', ...base, ...(made ? { card: { ...made, runId: run.id } } : {}) };
+    }
+    for (const card of greened.values()) {
+      const stillRed = Object.values(workflows).some((w) => w.state === 'red' && w.card?.cardId === card.cardId);
+      if (!stillRed) await this.comment(card.boardId, card.cardId, mainCiGreenComment(branch));
     }
     const next: ProjectMemory = { branch, workflows, checkedAt: this.now() };
     this.save(p.id, next);
     const after = JSON.stringify({ b: next.branch, w: Object.entries(next.workflows).map(([k, v]) => [k, v.state]) });
     if (after !== before) this.d.changed?.(p.id);
     return this.statusOf(p.id, undefined);
+  }
+
+  /**
+   * The open card of another workflow that is red now (made in this look, or before and still red), so a second
+   * workflow broken by the same change joins it instead of adding a card.
+   */
+  private async openRedCard(
+    now: Readonly<Record<string, WorkflowMemory>>,
+    before: Readonly<Record<string, WorkflowMemory>>,
+    latest: ReadonlyMap<string, { state: 'green' | 'red' }>,
+  ): Promise<{ boardId: string; cardId: string } | undefined> {
+    const seen = new Set<string>();
+    const candidates = [
+      ...Object.values(now).filter((w) => w.state === 'red'),
+      ...Object.entries(before).filter(([n, w]) => w.state === 'red' && latest.get(n)?.state === 'red').map(([, w]) => w),
+    ];
+    for (const w of candidates) {
+      if (!w.card || seen.has(w.card.cardId)) continue;
+      seen.add(w.card.cardId);
+      if (await this.cardOpen(w.card.boardId, w.card.cardId)) return { boardId: w.card.boardId, cardId: w.card.cardId };
+    }
+    return undefined;
   }
 
   private async cardOpen(boardId: string, cardId: string): Promise<boolean> {

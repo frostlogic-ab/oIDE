@@ -120,6 +120,7 @@ describe('readinessStations (autopilot.md › Setup)', () => {
     expect(ci({ reason: 'gh-missing' })).toMatchObject({ state: 'missing', text: 'Not watched: The GitHub CLI (gh) is not installed or not signed in.' });
     expect(ci({ reason: 'offline' })).toMatchObject({ state: 'missing', text: "Not watched: Offline: main's CI is read again once you are back online." });
     expect(ci({ reason: 'no-remote' }).state).toBe('off');
+    expect(ci({ reason: 'fetch-off' })).toMatchObject({ state: 'off', text: expect.stringMatching(/^Off: Background fetch is off/) });
     expect(ci({ branch: 'main' })).toMatchObject({ state: 'ready', text: 'Watching main: a failing run becomes a card' });
     expect(ci({ error: 'HTTP 502' })).toMatchObject({ state: 'missing', text: 'gh could not read the runs on main: HTTP 502' });
     expect(byId(readinessStations(input({ project: { trusted: false } })), 'main-ci').state).toBe('waiting');

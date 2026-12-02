@@ -1256,6 +1256,19 @@ describe('GitService auto-merge through the forge (ADR 0038)', () => {
     await t.svc.dispose();
   });
 
+  it("main stays green: a background round looks at main's CI before its PR poll, so the auto-merge sees this round's state", async () => {
+    const t = merger();
+    const order: string[] = [];
+    (t.svc as unknown as { fetchRoundNow: () => Promise<void> }).fetchRoundNow = async () => void order.push('fetch');
+    t.svc.mainCiPoll = async () => void order.push('main-ci');
+    t.svc.afterFetch = async () => void order.push('issues');
+    const poll = vi.spyOn(t.svc.prs, 'poll').mockImplementation(async () => (order.push('prs'), { checked: 0 }));
+    await t.svc.fetchAll();
+    expect(order).toEqual(['fetch', 'main-ci', 'prs', 'issues']);
+    poll.mockRestore();
+    await t.svc.dispose();
+  });
+
   it('a head commit oIDE does not have locally cannot be checked: not asked', async () => {
     const t = merger();
     expect(await t.look({ headSha: sha(5) })).toBe('skipped');

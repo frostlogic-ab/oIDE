@@ -203,7 +203,8 @@ function mainCiStation(board: KanbanBoard, ci: MainCiInfo | null | undefined, ho
   const base = { id: 'main-ci', name: 'Main CI' } as const;
   if (ci === undefined) return loading('main-ci', 'Main CI');
   if (ci === null) return { ...base, state: 'missing', text: "Couldn't read main's CI." };
-  if (ci.reason === 'no-remote') return { ...base, state: 'off', text: `Off: ${MAIN_CI_REASON_TEXT['no-remote']}` };
+  // Off, not missing: no remote, or the person turned the background fetch off (nothing looks, nothing is held).
+  if (ci.reason === 'no-remote' || ci.reason === 'fetch-off') return { ...base, state: 'off', text: `Off: ${MAIN_CI_REASON_TEXT[ci.reason]}` };
   if (ci.reason) return { ...base, state: 'missing', text: `Not watched: ${MAIN_CI_REASON_TEXT[ci.reason]}` };
   const branch = ci.branch ?? 'main';
   const holdText = holdOn ? 'Auto-merge waits while it is red.' : undefined;

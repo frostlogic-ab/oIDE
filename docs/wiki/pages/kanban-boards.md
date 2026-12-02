@@ -230,7 +230,8 @@ When the latest finished CI run of a workflow on a trusted project's default bra
 card (author `oide`) titled `<branch> is failing: <workflow>` to the project's board with Autopilot on,
 else its first board, in the first column that is not the queue: the run, the failing jobs, the commits
 since the last green run and acceptance criteria. Never into the queue, so a person approves the fix.
-While it is open no second card is added; once the workflow is green again it gets the oIDE comment
+While it is open no second card is added: another workflow that fails meanwhile joins it with the comment
+`<workflow> is failing too: <run link>`. Once none of its workflows is red, it gets the oIDE comment
 `<branch> is green again.` Details: [autopilot](autopilot.md#main-stays-green).
 
 ## Store and main

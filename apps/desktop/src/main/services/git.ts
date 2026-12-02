@@ -265,15 +265,20 @@ export class GitService {
    * a GitHub issue (set by core; kanban-boards.md › Sources). The PR then ends with `Closes #<n>`.
    */
   issueLink: ((a: AgentSummary) => Promise<string | undefined>) | undefined;
-  /** After each background fetch round and its PR poll (set by core: the boards' issue sync, main's CI). */
+  /** After each background fetch round and its PR poll (set by core: the boards' issue sync). */
   afterFetch: (() => Promise<void>) | undefined;
   /**
-   * Main stays green (set by core, autopilot.md): true while the latest CI run on the project's default
-   * branch fails and the project's hold is on. The auto-merge then asks GitHub for nothing new into `base`.
+   * Main stays green (set by core, autopilot.md): looks at the default branches' CI after each background
+   * fetch round and **before** its PR poll, so the auto-merge in that poll decides on this round's state.
+   */
+  mainCiPoll: (() => Promise<void>) | undefined;
+  /**
+   * Main stays green (set by core): true while the latest CI run on the project's default branch fails and
+   * the project's hold is on. The auto-merge then asks GitHub for nothing new into `base`.
    */
   mainCiHold: ((projectId: string, base: string) => boolean) | undefined;
-  /** PR heads already held because main is red (said and counted once each). */
-  private readonly heldMainRed = new Set<string>();
+  /** Per agent, the PR head last held because main is red (said and counted once); gone once it is not held. */
+  private readonly heldMainRed = new Map<string, string>();
   /** Agents with an auto-open in flight (one at a time per agent), and those Verified again meanwhile. */
   private readonly landingBusy = new Set<string>();
   private readonly landingAgain = new Set<string>();
@@ -1487,6 +1492,7 @@ export class GitService {
 
   private async autoMergePrNow(a: AgentSummary, pr: AgentPrInfo): Promise<AutoMergeOutcome> {
     if (pr.state === 'merged' || pr.state === 'closed') {
+      this.heldMainRed.delete(a.id);
       // After the merge: counted when oIDE had asked GitHub for it; the record goes either way.
       const raw = this.o.store.ui.kv.get<Partial<AutoMergeState>>(AUTOMERGE_KEY(a.id));
       if (raw && typeof raw === 'object' && raw.pr === pr.number) {
@@ -1562,15 +1568,16 @@ export class GitService {
       if (!base) return 'skipped';
       // Main stays green: while the base branch's CI is red, nothing new is merged into it on its own.
       if (this.mainCiHold?.(a.projectId, base)) {
-        const key = `${a.id}\0${pr.headSha}`;
-        if (!this.heldMainRed.has(key)) {
-          this.heldMainRed.add(key);
+        if (this.heldMainRed.get(a.id) !== pr.headSha) {
+          this.heldMainRed.set(a.id, pr.headSha);
           this.o.ctx.telemetry?.service.track('pr_auto_merge', { outcome: 'held_main_red' });
           this.o.ctx.emit('notify', { level: 'info', message: `${base} is failing CI, so oIDE waits to ask GitHub to merge PR #${pr.number} until it is green again.`, agentId: a.id, ...this.viewUrl(pr.url) });
           this.o.ctx.log.debug('auto-merge: held while the base branch is red', { agent: a.id });
         }
         return 'held_main_red';
       }
+      // Not held (main green again): a later red spell says it again.
+      this.heldMainRed.delete(a.id);
       const { rules, fresh } = await this.rulesFor(a.projectId, p.path, base);
       if (rules.state !== 'protected' && !cfg.withoutRequiredChecks) {
         if (fresh) {
@@ -1923,6 +1930,8 @@ export class GitService {
   async fetchAll(): Promise<void> {
     if (this.closed) return;
     await this.fetchRoundNow();
+    // Then main's CI (main stays green), before the PR poll: its auto-merge decides on this round's state.
+    if (!this.closed && this.mainCiPoll) await this.track(() => this.mainCiPoll!()).catch((err: unknown) => this.o.ctx.log.warn('main CI watch failed', (err as Error).message));
     // Then the PR states (open/draft PRs only; backs off on gh errors).
     if (!this.closed) await this.track(() => this.prs.poll('timer'));
     // Then the boards' GitHub issues (kanban-boards.md › Sources; the same rules as the PR states).

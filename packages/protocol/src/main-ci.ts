@@ -17,14 +17,20 @@ export function mainCiGreenComment(branch: string): string {
   return `${branch} is green again.`;
 }
 
+/** The oIDE comment on that card when another workflow fails on the same branch while it is open (one card per failure). */
+export function mainCiAlsoFailingComment(workflow: string, url: string | undefined): string {
+  return `${workflow} is failing too${url ? `: ${url}` : '.'}`;
+}
+
 /** Why oIDE does not watch a project's main CI. */
-export const MAIN_CI_REASONS = ['untrusted', 'offline', 'gh-missing', 'no-remote', 'no-branch'] as const;
+export const MAIN_CI_REASONS = ['untrusted', 'fetch-off', 'offline', 'gh-missing', 'no-remote', 'no-branch'] as const;
 export const MainCiReason = z.enum(MAIN_CI_REASONS);
 export type MainCiReason = z.infer<typeof MainCiReason>;
 
 /** What Readiness says when main's CI is not watched. */
 export const MAIN_CI_REASON_TEXT: Record<MainCiReason, string> = {
   untrusted: 'oIDE runs gh only in trusted projects.',
+  'fetch-off': "Background fetch is off (Settings › Agents › Fetch interval): oIDE looks at main's CI after each fetch.",
   offline: "Offline: main's CI is read again once you are back online.",
   'gh-missing': 'The GitHub CLI (gh) is not installed or not signed in.',
   'no-remote': 'The project has no git remote: there is no CI to watch.',
