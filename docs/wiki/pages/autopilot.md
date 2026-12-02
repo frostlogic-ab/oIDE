@@ -49,6 +49,19 @@ An Autopilot agent is an ordinary agent otherwise: it asks the person for permis
 (`agents_start` is not offered: `AgentStarterService.canStart` and the launch contract check
 `spec.autopilot`, as for `startedBy`).
 
+## When the person changes the card
+
+The card stays the person's: [Board changes reach the agent](kanban-boards.md#board-changes-reach-the-agent).
+
+- Moving an Autopilot agent's card to Won't do (a done column that is not the merged one), or deleting
+  it, asks "Stop the agent working on this card?" with **Stop** preselected. Stop keeps the worktree;
+  the agent waits on the Wall as stopped with the reason.
+- Work whose card is in Won't do is never published: landing does not open or push its pull request,
+  and auto-merge is not asked for (or is turned off).
+- Rewriting the card's title, description or criteria while the agent works shows "The card changed
+  since this agent started" in Focus and Review, with **Send the changes**; after a send the gate's
+  reviewer judges the new criteria. Autopilot never sends changes itself.
+
 ## The governor (hard rule 6)
 
 The account lines (rate limit, signed out, usage ceiling, slot) live in `services/governor.ts`

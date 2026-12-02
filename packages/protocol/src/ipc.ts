@@ -225,6 +225,19 @@ export const Commands = {
    */
   'agents.setModel': cmd(z.object({ agentId: Id, model: z.string().trim().min(1).max(200), effort: Effort.optional() }), Ok),
   'agents.stop': cmd(z.object({ agentId: Id }), Ok),
+  /**
+   * Stop on the board's "Stop the agent working on this card?" (kanban-boards.md › Board changes reach
+   * the agent). Main checks the card is closed (in a done column that is not the merged one, the agent
+   * still linked) or gone from the board, stops the agent and records why (`stoppedFor`). The worktree
+   * stays. `cardTitle` is used only for a deleted card (main reads the title of a closed one).
+   */
+  'agents.stopForCard': cmd(z.object({ agentId: Id, boardId: Id, cardId: z.string().min(1).max(64), cardTitle: z.string().max(500).optional() }), Ok),
+  /**
+   * Send the changes: main sends the agent a message with what changed on its card since it last
+   * received it (title, description, criteria). Refused (`conflict`) unless the card changed and
+   * every changed part was written by the person (`cardChange.canSend`).
+   */
+  'agents.sendCardChanges': cmd(z.object({ agentId: Id }), Ok),
   'agents.pause': cmd(z.object({ agentId: Id }), Ok),
   'agents.resume': cmd(z.object({ agentId: Id }), Ok),
   'agents.compact': cmd(z.object({ agentId: Id }), Ok),
@@ -727,6 +740,21 @@ export const Commands = {
       results: z.array(z.object({ op: z.string(), cardId: z.string().optional(), columnId: z.string().optional(), propertyId: z.string().optional(), optionId: z.string().optional(), commentId: z.string().optional() })),
       /** Cards this batch put into the queue column: the user approved them (ADR 0037). */
       approved: z.array(z.string()).optional(),
+      /**
+       * Cards this batch closed (moved into a done column that is not the merged one, e.g. Won't do) or
+       * deleted while a linked agent is live: the board asks "Stop the agent working on this card?".
+       */
+      closed: z
+        .array(
+          z.object({
+            cardId: z.string(),
+            cardTitle: z.string(),
+            how: z.enum(['moved', 'deleted']),
+            column: z.string().optional(),
+            agents: z.array(z.object({ id: Id, title: z.string(), autopilot: z.boolean() })),
+          }),
+        )
+        .optional(),
     }),
   ),
   /**

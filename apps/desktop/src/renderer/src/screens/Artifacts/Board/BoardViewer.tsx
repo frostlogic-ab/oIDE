@@ -26,6 +26,7 @@ import { BoardSettings } from './BoardSettings';
 import { BoardView } from './BoardView';
 import { CardPanel } from './CardPanel';
 import { issueSyncLine, syncNowTitle, useIssueSync, type IssueSync } from './issueSync';
+import { mergeClosed, StopAgentsDialog, type ClosedCard } from './StopAgentsDialog';
 
 type Detail = CommandOutput<'artifacts.get'>;
 
@@ -81,6 +82,8 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
   };
   const close = () => guard(onClose);
   const [settings, setSettings] = useState<false | 'properties' | 'columns' | 'sources'>(false);
+  /** Cards this person closed or deleted while an agent still works on them: "Stop the agent working on this card?". */
+  const [closedCards, setClosedCards] = useState<ClosedCard[]>([]);
   /** GitHub issues as cards (kanban-boards.md › Sources): the sync status, Sync now, Refresh from issue. */
   const issues = useIssueSync(meta.id, meta.version);
   const [message, setMessage] = useState('');
@@ -179,6 +182,7 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
         try {
           const out = await oide.invoke('artifacts.boardApply', { id: meta.id, ops, ...(Object.keys(seen).length ? { seen } : {}) });
           onSaved(out.meta, serializeBoard(out.board));
+          if (out.closed?.length) setClosedCards((list) => mergeClosed(list, out.closed!));
           return out.results as BoardOpResult[];
         } catch (err) {
           toast(`Couldn't change the board: ${ipcErrorMessage(err)}`, 'error');
@@ -366,6 +370,7 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
           }
         />
       )}
+      {closedCards.length > 0 && <StopAgentsDialog boardId={meta.id} items={closedCards} onClose={(done) => setClosedCards((list) => list.filter((c) => !done.some((d) => d.cardId === c.cardId)))} />}
       {settings && board && <BoardSettings board={board} apply={apply} onClose={() => setSettings(false)} initialTab={settings} issues={issues} />}
     </section>
   );

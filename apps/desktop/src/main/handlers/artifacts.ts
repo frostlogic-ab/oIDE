@@ -5,6 +5,8 @@ import { previewUrlOf } from '../services/artifact-preview.js';
 import type { Services } from '../services/index.js';
 import { wasPicked } from './extensions.js';
 import { boardFlow } from '../services/usage-stats.js';
+import { closedCards } from '../services/board-follow.js';
+import { liveOnCard } from '../services/card-changes.js';
 
 const OK = { ok: true as const };
 
@@ -70,11 +72,22 @@ export function registerArtifactHandlers(router: IpcRouter, s: Services, ctx: Ma
     const links = ops.flatMap((op) => (op.op === 'link_agent' ? [{ cardId: op.cardId, agentId: op.agentId }] : []));
     const approvals = links.length ? await a.boardApprovals(id).catch(() => ({}) as Awaited<ReturnType<typeof a.boardApprovals>>) : {};
     const out = await wrap(a.updateBoard(id, ops, { author: 'user' }, { approve: { seen: seen ?? {} } }));
+    // The person's own title and description edits: only those can be sent to a card's agent.
+    s.cardChanges.noteUserEdit(id, ops, out.board);
+    // A card the person closed (Won't do) or deleted while its agent works: the board offers to stop it.
+    const closed = closedCards(out.before, out.board, out.moves).flatMap((c) => {
+      const live = c.agentIds.flatMap((agentId) => {
+        const agent = s.agents.supervisor.get(agentId);
+        return liveOnCard(agent) ? [{ id: agent.id, title: agent.title, autopilot: !!agent.autopilot }] : [];
+      });
+      return live.length ? [{ cardId: c.cardId, cardTitle: c.cardTitle, how: c.how, ...(c.column !== undefined ? { column: c.column } : {}), agents: live }] : [];
+    });
+    for (const c of closed) for (const ag of c.agents) ctx.telemetry?.service.track('board_change_reached_agent', { kind: 'stop_offered', autopilot: ag.autopilot });
     for (const l of links) {
       const ap = approvals[l.cardId];
       s.agents.noteCardStarted(l.agentId, id, l.cardId, ap?.state === 'approved' ? ap.at : undefined);
     }
-    return { meta: out.meta, board: out.board, results: out.results, ...(out.approved.length ? { approved: out.approved } : {}) };
+    return { meta: out.meta, board: out.board, results: out.results, ...(out.approved.length ? { approved: out.approved } : {}), ...(closed.length ? { closed } : {}) };
   });
   router.register('artifacts.boardApprovals', async ({ id }) => {
     if (metaOf(id).kind !== 'board') throw new IpcError('Only kanban boards have card approvals.', 'invalid_input');
