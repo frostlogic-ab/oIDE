@@ -92,7 +92,8 @@ describe('budget per card (main services, fake-claude)', () => {
       const s = await live(h, started.id);
       return s && s.status !== 'paused' && s;
     }, 'resumed');
-    expect(after.budget).toMatchObject({ budgets: 2, maxTokens: 200_000 });
+    // One more whole budget from its spend at the hit: 100k more than it had used.
+    expect(after.budget).toMatchObject({ budgets: 2, maxTokens: paused.budget!.tokens + 100_000 });
     expect(after.budget?.over).toBeUndefined();
     expect(isOverBudget(after)).toBe(false);
     expect(h.emitErrors).toEqual([]);
