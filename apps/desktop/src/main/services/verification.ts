@@ -261,9 +261,17 @@ export class VerificationService {
   /**
    * PR auto-fix (GitService): push a submitted CI or conflict fix only once the gate reached
    * `verified`, or when the gate does not apply. A `failed` gate leaves the push to the user.
+   *
+   * A conflict fix (`kind: 'conflicts'`) does not wait for the reviewer: once the checks passed (or the
+   * project declares none) and the reviewer's turn is what is left, it is pushed. A conflicting PR blocks
+   * its merge and its CI, and the reviewer waits for a free slot under Max running, often behind
+   * Autopilot's own agents, while main moves on and the PR conflicts again. The reviewer still runs, and
+   * Verified (auto-merge, landing) still waits for it. Without `kind` the answer is the strict one.
    */
-  prPush(agentId: string): PrPushDecision {
-    if (this.gates.has(agentId)) return 'wait';
+  prPush(agentId: string, kind?: 'conflicts' | 'ci'): PrPushDecision {
+    const g = this.gates.get(agentId);
+    if (g && kind === 'conflicts' && g.phase === 'reviewing' && (g.checks === 'passed' || g.checks === 'skipped')) return 'push';
+    if (g) return 'wait';
     const v = this.o.agents.get(agentId)?.verification;
     // A person reads work that touches paths that always need one (ADR 0035): never pushed on its own.
     if (v?.state === 'failed' || v?.state === 'needs-person' || v?.state === 'checks-missing') return 'hand-over';

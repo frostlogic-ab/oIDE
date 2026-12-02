@@ -630,6 +630,8 @@ export const TELEMETRY_EVENTS = {
       kind: z.enum(['conflicts', 'ci']),
       outcome: z.enum(['sent', 'pushed', 'push_failed', 'gave_up']),
       attempt: CountBucket,
+      /** On `pushed`: the fix was Verified first (false: a conflict fix pushed before its reviewer, or no gate). */
+      verified: z.boolean().optional(),
     }),
   }),
   branch_kept_current: def({
