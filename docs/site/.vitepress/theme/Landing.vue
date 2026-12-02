@@ -215,7 +215,7 @@ const faq = [
   },
   {
     q: 'What does Autopilot do?',
-    a: "It turns a board into a line that starts agents by itself. Switch it on for a board and move a card into the queue to approve it. When your plan has room, oIDE starts an agent on that card. When the agent submits, the verification gate runs the project's checks and a reviewer agent until the work is Verified. If you turned them on, oIDE then opens the pull request and auto-merges it. Autopilot runs only while oIDE is open.",
+    a: "It turns a board into a line that starts agents by itself. Switch it on for a board and move a card into the queue to approve it. When your plan has room, oIDE starts an agent on that card. When the agent submits, the verification gate runs the project's checks, and a reviewer agent if you turned it on, until the work is Verified. If you turned them on, oIDE then opens the pull request and auto-merges it. Autopilot runs only while oIDE is open.",
   },
   {
     q: 'Can Autopilot ship code without me?',
@@ -264,12 +264,12 @@ const board = [
   { id: 150, title: 'Refunds fail for zero-amount invoices', from: 'From issue #212 · an agent is writing it up', st: '', status: 'Needs a spec' },
 ];
 
-// The Autopilot line: six stations on one rail. 05 and 06 are optional (a dashed rail).
+// The Autopilot line: six stations on one rail. 04, 05 and 06 are off by default (a dashed rail).
 const line = [
-  { by: '01 · You', you: true, name: 'Approve', text: 'Move a card into the queue. Only a person on this computer can, and editing the card afterwards takes the approval back.' },
+  { by: '01 · You', you: true, name: 'Approve', text: "Move a card into the queue. Only a person on this computer can, and an agent's edit to the card afterwards takes the approval back." },
   { by: '02 · Autopilot', name: 'Dispatch', text: 'When a slot is free, it starts an agent on the next card, in its own worktree, on the CLI and plan Spawn would pick.' },
   { by: '03 · oIDE', name: 'Checks', text: "oIDE runs the project's own typecheck, lint, test and build. A failure goes back to the agent to fix." },
-  { by: '04 · Reviewer agent', name: 'Review', text: "A second agent checks the diff and screenshots of the running app against the card's acceptance criteria." },
+  { by: '04 · Reviewer agent', opt: true, name: 'Review', text: "A second agent checks the diff and screenshots of the running app against the card's acceptance criteria." },
   { by: '05 · oIDE', opt: true, name: 'Pull request', text: 'Once Verified, oIDE pushes exactly the tree it verified and opens the pull request.' },
   { by: '06 · Your repo', opt: true, name: 'Merge', text: 'Auto-merge into a protected branch, or merge it yourself. The card moves to Shipped.' },
 ];
@@ -573,7 +573,7 @@ const img = (name: string) => withBase(`/shots/${name}`);
               <p>Describe the outcome and attach what the agent should read. Then choose Claude Code, Codex or Antigravity, how much freedom it gets and how much of your plan it may spend.</p>
               <ul class="ticks">
                 <li>Attach a design, a doc, a file or a URL as context.</li>
-                <li>Every Claude Code permission mode, from Manual to Bypass, with Auto as the default. Codex agents get its own approval policy and sandbox.</li>
+                <li>Every Claude Code permission mode, from Manual to Bypass, with Auto as the default. Codex agents get Codex's own approval policy and sandbox.</li>
                 <li>Cheap, Balanced or Quality decides which model leads and which ones do the subagent work.</li>
                 <li>Run the same goal as several parallel attempts and keep the best one.</li>
                 <li>Save the goal as a schedule: every weekday at 07:00, or every six hours. Each run is a normal agent in its own worktree.</li>
@@ -686,7 +686,7 @@ const img = (name: string) => withBase(`/shots/${name}`);
           <ol class="line" aria-label="The Autopilot line, in six stations">
             <li v-for="st in line" :key="st.by" :class="{ opt: st.opt }"><span class="rail" aria-hidden="true"><i></i></span><em class="by" :class="{ you: st.you }">{{ st.by }}</em><b>{{ st.name }}</b><span>{{ st.text }}</span></li>
           </ol>
-          <p class="line-note">Stations 05 and 06 stay off until you turn them on. Without them the line stops at Verified and waits for you in Review.</p>
+          <p class="line-note">Stations 04, 05 and 06 stay off until you turn them on. Without the reviewer agent the gate runs the checks alone, and without 05 and 06 the line stops at Verified and waits for you in Review.</p>
 
           <figure class="fig">
             <div class="shot mock kb" role="img" aria-label="Drawing of the billing-api board with Autopilot switched on. The header reads: Next, Add proration to plan changes, waiting for a free slot, and Ready 9 of 9. Five columns: Proposed with two cards, one imported from GitHub issue 212; Queue with two approved cards, the first marked Next and the second blocked; In progress with two cards started by Autopilot, one on Codex and one fixing failed checks on Claude Code; In review with a Verified card and its pull request 318; and Shipped with two merged cards. The status bar reads Autopilot, 2 running, 1 waiting, with a Pause button, and plan meters for Claude Max and Codex.">
@@ -712,7 +712,7 @@ const img = (name: string) => withBase(`/shots/${name}`);
               <p>When an agent submits, the gate takes over: check, review, send back, until the work is Verified or needs a person. It runs for agents you start by hand too.</p>
               <ul class="ticks">
                 <li>Checks come from the project's <span class="mono">.oide/checks.json</span> in your main checkout, accepted once per computer. An agent can't edit its way past them.</li>
-                <li>A reviewer agent reads the card's acceptance criteria, the diff and the screenshots the agent took of its running app.</li>
+                <li>Turn on the reviewer agent and it reads the card's acceptance criteria, the diff and the screenshots the agent took of its running app.</li>
                 <li>Work that touches <span class="mono">.github/workflows</span>, <span class="mono">.oide</span> or paths you add always waits for a person.</li>
                 <li>Change Verified work and the gate runs again on its own.</li>
               </ul>
@@ -736,9 +736,9 @@ const img = (name: string) => withBase(`/shots/${name}`);
             <div class="feat-copy">
               <span class="label hold"><i></i>Governor</span>
               <h3><span class="s">It spends your plan</span> <span class="s">the way you would</span></h3>
-              <p>Autopilot starts one agent at a time and holds whenever a limit says so. The board says what it is waiting for, and Pause in the status bar stops every board at once.</p>
+              <p>Autopilot starts one agent at a time and holds whenever a limit says so. The board says what it is waiting for, and Pause in the status bar holds every board at once.</p>
               <ul class="ticks">
-                <li>Holds at 80% of your plan's usage window, after 20 starts per board a day, and when 5 of its agents wait for you. All three are settings.</li>
+                <li>Holds at 80% of your Claude plan's usage window, after 20 starts per board a day, and when 5 of its agents wait for you. All three are settings.</li>
                 <li>Waits out rate limits, respects Max running, and starts at most one agent a minute per account.</li>
                 <li>The readiness panel lists the nine switches the line needs, each with the button that sets it.</li>
               </ul>
@@ -759,7 +759,7 @@ const img = (name: string) => withBase(`/shots/${name}`);
           </article>
 
           <ul class="facts">
-            <li><b>Only cards you approved</b><span>Agents can write up cards, but only a person on this computer can approve one into the queue. Change a card and its approval no longer holds.</span></li>
+            <li><b>Only cards you approved</b><span>Agents can write up cards, but only a person on this computer can approve one into the queue. If an agent or a pull changes a card, its approval no longer holds.</span></li>
             <li><b>Never Bypass, no answers on your behalf</b><span>Autopilot agents start in Auto at most, ask you for permissions and questions like any agent, and can't start agents of their own.</span></li>
             <li><b>Yours to switch on</b><span>Autopilot is off for every board until you turn it on, on this computer. No agent, extension or file can switch it, and it runs only while oIDE is open.</span></li>
           </ul>

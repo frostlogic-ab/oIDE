@@ -79,7 +79,7 @@
 .nav-gh .ic{width:17px;height:17px}
 .nav .btn{height:36px;font-size:13.5px;padding:0 14px}
 .nav .dl-caret{padding:0 9px}
-@media (max-width:960px){.nav-links{display:none}}
+@media (max-width:1000px){.nav-links{display:none}}
 @media (max-width:480px){.nav-gh span{display:none}.site a.brand{margin-right:0}}
 
 /* Hero */
@@ -276,7 +276,6 @@
 .rail::after{content:"";position:absolute;left:8px;right:-8px;top:7px;height:2px;background:linear-gradient(90deg,var(--accent),color-mix(in srgb,var(--accent) 35%,var(--line-strong)))}
 .line li:last-child .rail::after{display:none}
 .line li.opt .rail::after{background:repeating-linear-gradient(90deg,var(--line-strong) 0 6px,transparent 6px 11px)}
-.line li:nth-child(4) .rail::after{background:linear-gradient(90deg,var(--accent),var(--accent))}
 .rail i{position:absolute;left:0;top:0;z-index:1;width:16px;height:16px;border-radius:50%;background:var(--panel);border:2px solid var(--accent)}
 .line li:first-child .rail i{border-color:var(--go);background:var(--go)}
 .line li.opt .rail i{border-style:dashed;border-color:var(--fg-3)}

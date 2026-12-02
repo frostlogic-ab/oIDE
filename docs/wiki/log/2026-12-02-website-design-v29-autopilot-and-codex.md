@@ -17,8 +17,14 @@ software factory"). `Full.dc.html`, `site.css` and `canvas.json` are copied to
 
 Site-only change: the header now holds seven links, so link text no longer wraps, links have 9px
 side padding, and under 1180px GitHub and Discord show as icons (with `aria-label`s) and the
-Download button drops the system name; the nav links hide under 960px. Also fixed a bare
+Download button drops the system name; the nav links hide under 1000px. Also fixed a bare
 `localhost` URL in `guide/worktrees-and-review.md` that VitePress counted as a dead link and that
 failed `pnpm docs:build`.
+
+Copy corrected against the wiki where the design overstates: only an agent's or a pull's edit
+voids a card's approval ([kanban-boards](../pages/kanban-boards.md)); the reviewer agent (station
+04) is off by default like 05 and 06; the 80% usage ceiling reads Claude plans only
+([codex](../pages/codex.md)); Pause holds every board rather than stopping it. The design artifact
+still has the original wording.
 
 See [docs-site](../pages/docs-site.md).

@@ -59,7 +59,8 @@ itself). Keep new copy in that frame.
   in the nav, the footer and a fourth Cowork door, `.doors.four`) shows the six-station line with a
   card travelling along the rail (`line`, `.line`; the animation stops under reduced motion), a
   CSS drawing of a board on Autopilot (`kanban`, `.kb-cols`), the verification gate (`gate`) and
-  the readiness panel (`readiness`), following [autopilot](autopilot.md) and
+  the readiness panel (`readiness`). Stations 04 (the reviewer agent), 05 and 06 are drawn as
+  optional (dashed), since all three are off by default. The copy follows [autopilot](autopilot.md) and
   [verification](verification.md). Codex joins Claude Code and Antigravity wherever the copy names
   the CLIs (`codex`, "Anthropic, OpenAI or Google", Codex 0.172 or later in "You also need",
   OpenAI in the legal line); presets stay Claude Code only. Two compare rows (three CLIs side by
@@ -73,7 +74,7 @@ itself). Keep new copy in that frame.
 - **Header fit.** The nav holds seven links plus GitHub, Discord, the theme toggle and Download,
   more than the design's header (which has no theme toggle and a plain "Download"). Links never wrap
   (9px side padding); under 1180px GitHub and Discord show as icons, named by `aria-label`, and
-  Download drops the system name; under 960px the links hide.
+  Download drops the system name; under 1000px the links hide.
 - **Product Hunt badge is self-hosted** (`public/product-hunt-dark.svg`, `product-hunt-light.svg`).
   The design embeds Product Hunt's live badge image from `api.producthunt.com`, which would leak
   each visitor's IP to Product Hunt. The local copies are
@@ -122,7 +123,7 @@ itself). Keep new copy in that frame.
   `download` by `os`, or by `place` to see which button converts). Docs pages (the default VitePress
   layout) send page views only.
 - **Links**: `repo` in `Landing.vue` and `.vitepress/config.ts` is `https://github.com/frostlogic-ab/oIDE`;
-  every repository, issue, discussion and download link is built from it. Base path `/oIDE/`.
+  every repository, issue, discussion and download link is built from it. Base path `/`.
   Releases there are published by the [release pipeline](release-pipeline.md).
 - **Downloads** link straight to the newest installer file:
   `releases/latest/download/oIDE-<os>-<x64|arm64>.<ext>`. Release file names carry the version, so
