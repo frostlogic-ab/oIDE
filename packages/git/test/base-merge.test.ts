@@ -162,6 +162,28 @@ describe('mergedInOnly', () => {
     expect(await mergedInOnly(wt, { fromTree: verified, currentTree: await worktreeFingerprint(wt), base: 'main' })).toMatchObject({ merges: 1, conflicts: ['docs/table.md'] });
   });
 
+  it('a conflict resolved by moving the branch line into another function: the feature changed', async () => {
+    const code = (aBody: string, bBody: string, extra = '') => `function a() {\n  one();\n${aBody}}\n${extra}\nfunction b() {\n  two();\n${bBody}}\n`;
+    const repo = makeRepo({ 'code.js': code('', '') });
+    const wt = join(repo, '..', 'wt-fn');
+    sh(repo, 'worktree', 'add', '-q', '-b', 'fn', wt, 'main');
+    write(wt, 'code.js', code('  foo();\n', ''));
+    commitAll(wt, 'call foo in a');
+    const verified = await worktreeFingerprint(wt);
+    write(repo, 'code.js', code('  bar();\n', ''));
+    commitAll(repo, 'call bar in a');
+    try {
+      sh(wt, 'merge', '-q', '--no-edit', 'main');
+    } catch {
+      // conflict expected
+    }
+    // The resolution keeps main's call in a and moves the branch's call into b.
+    write(wt, 'code.js', code('  bar();\n', '  foo();\n'));
+    sh(wt, 'add', '-A');
+    sh(wt, 'commit', '-q', '--no-edit');
+    expect(await mergedInOnly(wt, { fromTree: verified, currentTree: await worktreeFingerprint(wt), base: 'main' })).toBeUndefined();
+  });
+
   it('a conflict resolved by rewriting the branch line: the feature changed', async () => {
     const { repo, wt, verified } = await setup();
     write(repo, 'a.txt', lines(40).replace('line 2\n', 'line 2 changed by main\n'));
@@ -221,10 +243,11 @@ describe('mergedInOnly', () => {
 });
 
 describe('changedLinesKey', () => {
-  it('ignores context, positions and blob ids, not the changed lines or files', () => {
+  it('ignores context, positions and blob ids, not the changed lines, files or the function they sit in', () => {
     const a = 'diff --git a/x b/x\nindex 111..222 100644\n--- a/x\n+++ b/x\n@@ -1,3 +1,3 @@ fn\n a\n-b\n+c\n';
-    const b = 'diff --git a/x b/x\nindex 333..444 100644\n--- a/x\n+++ b/x\n@@ -10,3 +10,3 @@ other\n z\n-b\n+c\n';
+    const b = 'diff --git a/x b/x\nindex 333..444 100644\n--- a/x\n+++ b/x\n@@ -10,3 +10,3 @@ fn\n z\n-b\n+c\n';
     expect(changedLinesKey(a)).toBe(changedLinesKey(b));
+    expect(changedLinesKey(a)).not.toBe(changedLinesKey(b.replace('@@ fn', '@@ other')));
     expect(changedLinesKey(a)).not.toBe(changedLinesKey(a.replace('+c', '+d')));
     expect(changedLinesKey(a)).not.toBe(changedLinesKey(a.replaceAll('/x', '/y')));
   });

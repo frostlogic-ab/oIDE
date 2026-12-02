@@ -53,8 +53,9 @@ const MERGED_IN_DEPTH = 20;
  * and changed lines, context and positions aside). A conflict resolved by keeping both sides keeps them
  * the same; one that rewrote the branch's lines, or any edit made in a merge, does not.
  *
- * Where the lines sit is not compared: a resolution that moves the branch's lines (its row after a
- * section main added) still counts. Looser than `onlyBaseMergedIn` (which keeps a reviewer's pass, so it
+ * Where the lines sit in a function or a document is not compared: a resolution that moves the branch's
+ * lines (its row after a section main added) still counts; one that moves them into another function
+ * (git's hunk funcname context) does not. Looser than `onlyBaseMergedIn` (which keeps a reviewer's pass, so it
  * allows no conflict and no moved context): this one only decides how much a card says about a
  * re-verify; the checks and the reviewer run either way. Undefined when it is not
  * merge-only or git cannot tell.
@@ -109,15 +110,18 @@ export async function mergedInOnly(repo: Repo, opts: { fromTree: string; current
 }
 
 /**
- * A key of a diff by what it changes: each file's header and its added and removed lines, in order.
- * Context, hunk positions and blob ids are dropped, so main moving lines around the branch's changes
- * (or a conflict resolved next to them) keeps the key.
+ * A key of a diff by what it changes: each file's header, the function each hunk sits in (the text git
+ * writes after a hunk header's `@@`, its funcname context), and the added and removed lines, in order.
+ * Context lines, hunk positions and blob ids are dropped, so main moving lines around the branch's
+ * changes (or a conflict resolved next to them) keeps the key; a branch line moved into another function
+ * does not.
  */
 export function changedLinesKey(diff: string): string {
   const h = createHash('sha256');
   for (const l of diff.split('\n')) {
-    if (l.startsWith('index ') || l.startsWith('@@') || l.startsWith(' ') || l.startsWith('\\') || l === '') continue;
-    h.update(l);
+    if (l.startsWith('index ') || l.startsWith(' ') || l.startsWith('\\') || l === '') continue;
+    // "@@ -1,3 +1,3 @@ function a() {": only the function it sits in counts, not where.
+    h.update(l.startsWith('@@') ? `@@${l.replace(/^@@ [^@]* @@ ?/, '')}` : l);
     h.update('\n');
   }
   return h.digest('hex');

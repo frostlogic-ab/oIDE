@@ -49,6 +49,8 @@ interface Opts {
   mergedMainOnly?: boolean;
   /** Card comments: only main was merged in (conflicts or not) since the work was Verified. */
   mergedIn?: AgentVerification['mergedIn'];
+  /** Where the last Verified fingerprint is kept across a restart (a Map stands in for ui_state). */
+  verifiedStore?: Map<string, string>;
 }
 
 /**
@@ -144,6 +146,7 @@ function harness(opts: Opts = {}) {
     accountLimited: () => limited,
     mergedMainOnly: vi.fn(async (_id: string, _from: string, _now: string) => mainOnly),
     mergedIn: mergedInFn,
+    ...(opts.verifiedStore ? { verifiedStore: { get: (id: string) => opts.verifiedStore!.get(id), set: (id: string, fp: string | undefined) => void (fp === undefined ? opts.verifiedStore!.delete(id) : opts.verifiedStore!.set(id, fp)) } } : {}),
     ...(opts.needsPerson !== undefined
       ? {
           needsPerson: async () => {
@@ -1061,6 +1064,65 @@ describe('VerificationService: merge-only re-verify (card comments)', () => {
     expect(h.ver()).toMatchObject({ state: 'verified', fingerprint: 'fp-2', mergedIn: merged });
     expect(h.notifyReady).toHaveBeenCalledWith('a1', { outcome: 'verified', mergeOnly: true });
     expect(h.track).toHaveBeenCalledWith({ outcome: 'verified', rounds: '0', checks: 'passed', reviewer: 'off', trigger: 'submit', review_kept: false, merge_only: true });
+  });
+
+  it('after a failed gate the merge-only submit is news: the ordinary notice, not mergeOnly', async () => {
+    const h = harness({ checks: FAILED, verification: { maxRounds: 1 }, agent: { verification: verified }, mergedIn: merged });
+    h.publish({});
+    // Main's broken tests: the merge-only submit fails, the bound is reached, the person hears it failed.
+    h.setFingerprint('fp-2');
+    await h.submit();
+    h.work();
+    await h.submit();
+    expect(h.ver()?.state).toBe('failed');
+    expect(h.notifyReady).toHaveBeenLastCalledWith('a1', expect.objectContaining({ outcome: 'failed' }));
+    // Main is fixed; the agent merges it again and submits with no edits of its own.
+    h.work();
+    h.setChecks(PASSED);
+    h.setFingerprint('fp-3');
+    await h.submit();
+    expect(h.ver()?.state).toBe('verified');
+    expect(h.ver()?.mergedIn).toBeUndefined();
+    expect(h.notifyReady).toHaveBeenLastCalledWith('a1', { outcome: 'verified' });
+  });
+
+  it('the last Verified fingerprint survives a restart: a merge-only submit after a person cleared Verified is still quiet', async () => {
+    const store = new Map<string, string>();
+    const before = harness({ agent: { verification: verified }, verifiedStore: store });
+    before.publish({});
+    expect(store.get('a1')).toBe('fp-1');
+    // The person sends "merge main and resubmit"; oIDE restarts before the agent submits.
+    before.svc.noteUserAction('a1');
+    before.svc.dispose();
+    const h = harness({ agent: { status: 'running' }, verifiedStore: store, mergedIn: merged });
+    h.setFingerprint('fp-2');
+    await h.submit();
+    expect(h.mergedIn).toHaveBeenCalledWith('a1', 'fp-1', 'fp-2');
+    expect(h.notifyReady).toHaveBeenLastCalledWith('a1', { outcome: 'verified', mergeOnly: true });
+    expect(store.get('a1')).toBe('fp-2');
+  });
+
+  it('a restart while a merge-only submit was checking: the checks run again and it is still merge-only', async () => {
+    const store = new Map([['a1', 'fp-1']]);
+    const h = harness({ agent: { verification: { round: 0, maxRounds: 3, checks: 'running', reviewer: 'off', startedAt: 1, state: 'checking' } }, verifiedStore: store, mergedIn: merged });
+    h.setFingerprint('fp-2');
+    h.svc.recover();
+    await flush();
+    expect(h.ver()).toMatchObject({ state: 'verified', mergedIn: merged });
+    expect(h.notifyReady).toHaveBeenLastCalledWith('a1', { outcome: 'verified', mergeOnly: true });
+    expect(h.svc.endTrigger('a1')).toBe('restart');
+  });
+
+  it('a failed end drops the remembered fingerprint, in memory and in the store', async () => {
+    const store = new Map([['a1', 'fp-1']]);
+    const h = harness({ checks: FAILED, verification: { maxRounds: 1 }, verifiedStore: store });
+    h.setFingerprint('fp-2');
+    await h.submit();
+    h.work();
+    await h.submit();
+    expect(h.ver()?.state).toBe('failed');
+    expect(store.has('a1')).toBe(false);
+    expect(h.svc.endTrigger('a1')).toBe('submit');
   });
 
   it('a person cleared Verified first (a message, Ask to resolve): the merge-only submit is still one line and quiet', async () => {

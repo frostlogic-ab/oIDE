@@ -4,7 +4,7 @@
  * is a board operation, saved at once (text fields when they lose focus or on Enter).
  */
 import { useEffect, useId, useRef, useState } from 'react';
-import { BOARD_LIMITS, blockersOf, cardIssueUrl, cardsBlockedBy, goalForCard, hasAcceptanceCriteriaHeading, latestGateComment, resolveRoles, type AgentSummary, type ArtifactMeta, type BoardCard, type BoardOp, type BoardOpResult, type BoardProperty, type BoardValueInput, type KanbanBoard } from '@oide/protocol';
+import { BOARD_LIMITS, blockersOf, cardIssueUrl, cardsBlockedBy, goalForCard, gateLineVerified, hasAcceptanceCriteriaHeading, latestGateComment, resolveRoles, type AgentSummary, type ArtifactMeta, type BoardCard, type BoardOp, type BoardOpResult, type BoardProperty, type BoardValueInput, type KanbanBoard } from '@oide/protocol';
 import { agentStatusMeta, Button, Checkbox, Dialog, Icon, IconButton, Select, StatusDot, Tooltip, cn } from '@oide/ui';
 import { OnceTip } from '../../../components/OnceTip';
 import { APPROVAL_TIPS } from '../../../lib/badgeTips';
@@ -809,7 +809,7 @@ function Comments({
   const who = (author: string, name: string | undefined) => commentAuthorLabel(author, name, (id) => agents[id]?.title);
   // The current answer first: the newest gate state oIDE wrote, pinned above the comments (once there are others).
   const gate = card.comments.length > 1 ? latestGateComment(card) : undefined;
-  const gateOk = !!gate && (gate.line.startsWith('Verified') || gate.line.includes('· Verified again'));
+  const gateOk = gateLineVerified(gate?.line);
   return (
     <section aria-label="Comments" className="flex flex-col gap-2">
       <h4 className="m-0 text-[11px] font-semibold text-ink-3 uppercase tracking-[0.04em]">Comments{card.comments.length ? ` (${card.comments.length})` : ''}</h4>

@@ -230,6 +230,8 @@ export interface VerificationOptions {
    * with the branch's own changes the same (`mergedInOnly`): what was merged. Undefined otherwise.
    */
   mergedIn?(agentId: string, from: string, now: string): Promise<AgentVerification['mergedIn'] | undefined>;
+  /** Where the fingerprint each agent was last Verified on is kept across a restart (`undefined` removes it). */
+  verifiedStore?: { get(agentId: string): string | undefined; set(agentId: string, fingerprint: string | undefined): void };
   /** Quiet time before changed Verified work is checked again (default REVERIFY_DELAY_MS). */
   reverifyDelayMs?: number;
   /**
@@ -365,11 +367,15 @@ export class VerificationService {
   /** Per Verified agent: what its last summary said about the work, to notice a change. */
   private readonly lastSeen = new Map<string, string>();
   /**
-   * Per agent: the fingerprint its work was last Verified on. Kept apart from the state, which a person's
-   * message, Ask to resolve, Pause or Stop clears (`noteUserAction`): the merge-only check of the next
-   * submit still compares with it. Cleared only when the agent is forgotten.
+   * Per agent: the fingerprint its work was last Verified on, while Verified is the last gate outcome the
+   * person heard. Kept apart from the state, which a person's message, Ask to resolve, Pause or Stop clears
+   * (`noteUserAction`): the merge-only check of the next submit still compares with it. Kept across a
+   * restart (`verifiedStore`). Dropped when a gate ends failed, needs a person or checks missing (the
+   * person last heard it was not ready, so Verified again must say so), and when the agent is forgotten.
    */
   private readonly lastVerified = new Map<string, string>();
+  /** Per agent: what started its last gate that ended (board cards: a re-verify on its own gets a line). */
+  private readonly lastTrigger = new Map<string, GateTrigger>();
   /** Per agent: the main heads a failed gate already came back on (never twice for one head). */
   private readonly mainTried = new Map<string, string[]>();
   /** Gate runs that failed in the same test files across agents (one alarm for the line). */
@@ -419,7 +425,32 @@ export class VerificationService {
    * remembered (a person's message or Ask to resolve cleared the state since).
    */
   private verifiedSince(agentId: string, v: AgentVerification | undefined): string | undefined {
-    return (v?.state === 'verified' ? v.fingerprint : undefined) ?? this.lastVerified.get(agentId);
+    return (v?.state === 'verified' ? v.fingerprint : undefined) ?? this.rememberedVerified(agentId);
+  }
+
+  private rememberedVerified(agentId: string): string | undefined {
+    const hit = this.lastVerified.get(agentId);
+    if (hit) return hit;
+    let stored: string | undefined;
+    try {
+      stored = this.o.verifiedStore?.get(agentId);
+    } catch {}
+    if (stored) this.lastVerified.set(agentId, stored);
+    return stored;
+  }
+
+  private rememberVerified(agentId: string, fingerprint: string | undefined): void {
+    if (fingerprint === undefined ? !this.lastVerified.has(agentId) && !this.o.verifiedStore : this.lastVerified.get(agentId) === fingerprint) return;
+    if (fingerprint === undefined) this.lastVerified.delete(agentId);
+    else this.lastVerified.set(agentId, fingerprint);
+    try {
+      this.o.verifiedStore?.set(agentId, fingerprint);
+    } catch {}
+  }
+
+  /** What started the agent's last gate that ended (`submit` when none has, or it started from a submit). */
+  endTrigger(agentId: string): GateTrigger | undefined {
+    return this.lastTrigger.get(agentId);
   }
 
   /** Hold back "ready for review" while the gate works: it fires when the gate ends. */
@@ -545,7 +576,8 @@ export class VerificationService {
     this.unschedule(agentId);
     this.reverified.delete(agentId);
     this.lastSeen.delete(agentId);
-    this.lastVerified.delete(agentId);
+    this.rememberVerified(agentId, undefined);
+    this.lastTrigger.delete(agentId);
     this.mainTried.delete(agentId);
     this.line.forget(agentId);
   }
@@ -565,7 +597,7 @@ export class VerificationService {
       const r = v.mainRetry;
       const retry = r && (v.state === 'checking' || v.state === 'reviewing') ? { earlier: { cause: r.cause, checks: r.checks } satisfies GateMainRetry, ...(r.mainSha ? { mainSha: r.mainSha } : {}) } : undefined;
       if (v.state === 'checking' && !this.gates.has(a.id) && SETTLED.has(a.status) && !a.mergeConflict && this.applies(a.id)) {
-        const g: Gate = { agentId: a.id, phase: 'turn-ended', round: v.round, maxRounds: this.settings.maxRounds, startedAt: v.startedAt, token: 0, sawWorking: false, checks: 'pending', reviewer: 'off', ...(retry ? { auto: 'main_moved', ...retry } : { auto: 'restart' }) };
+        const g: Gate = { agentId: a.id, phase: 'turn-ended', round: v.round, maxRounds: this.settings.maxRounds, startedAt: v.startedAt, token: 0, sawWorking: false, checks: 'pending', reviewer: 'off', ...(retry ? { auto: 'main_moved', ...retry } : { auto: 'restart', ...(this.verifiedSince(a.id, undefined) ? { since: this.verifiedSince(a.id, undefined)! } : {}) }) };
         this.gates.set(a.id, g);
         if (retry?.mainSha) this.noteMainTried(a.id, retry.mainSha);
         this.o.log?.debug('verification gate: checks run again after a restart', { agent: a.id, round: v.round, mainMoved: !!retry });
@@ -619,7 +651,7 @@ export class VerificationService {
    */
   private watchVerified(s: AgentSummary): void {
     const v = s.verification;
-    if (v?.state === 'verified' && v.fingerprint) this.lastVerified.set(s.id, v.fingerprint);
+    if (v?.state === 'verified' && v.fingerprint) this.rememberVerified(s.id, v.fingerprint);
     if (!v || !RECHECKED_STATES.has(v.state) || !v.fingerprint) {
       this.lastSeen.delete(s.id);
       return this.unschedule(s.id);
@@ -1040,10 +1072,10 @@ export class VerificationService {
       this.o.notifyReady(g.agentId, { outcome: 'needs-person', ...this.again(g) });
       return;
     }
-    if (now) this.lastVerified.set(g.agentId, now);
+    if (now) this.rememberVerified(g.agentId, now);
     this.publish(g, 'verified', { ...(now ? { fingerprint: now } : {}), ...(mergedIn ? { mergedIn } : {}), finishedAt: this.now });
     this.trackEnd(g, 'verified', undefined, !!mergedIn);
-    this.o.notifyReady(g.agentId, { outcome: 'verified', ...this.again(g), ...(mergedIn && !g.auto ? { mergeOnly: true } : {}) });
+    this.o.notifyReady(g.agentId, { outcome: 'verified', ...this.again(g), ...(mergedIn && g.auto !== 'changed' ? { mergeOnly: true } : {}) });
     try {
       this.o.onVerified?.(g.agentId);
     } catch (err) {
@@ -1328,6 +1360,9 @@ export class VerificationService {
 
   private trackEnd(g: Gate, outcome: 'verified' | 'failed' | 'cancelled' | 'needs_person' | 'checks_missing', missing?: ChecksMissing, mergeOnly = false): void {
     const trigger: GateTrigger = g.auto ?? 'submit';
+    if (outcome !== 'cancelled') this.lastTrigger.set(g.agentId, trigger);
+    // The person hears this work is not ready: a later Verified again is news, never merge-only.
+    if (outcome === 'failed' || outcome === 'needs_person' || outcome === 'checks_missing') this.rememberVerified(g.agentId, undefined);
     if (outcome !== 'cancelled') {
       try {
         this.o.onEnded?.(g.agentId, { outcome: outcome === 'checks_missing' ? 'failed' : outcome, rounds: g.round, trigger });

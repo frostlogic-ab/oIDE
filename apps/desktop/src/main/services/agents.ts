@@ -132,7 +132,6 @@ export interface AgentsServiceOptions {
   picked?: Set<string>;
 }
 
-/** Do not disturb is on (Settings › agents.notifications.snoozedUntil is in the future). */
 /**
  * A gate end that says nothing new to the person: a re-verify on its own that ended Verified (or found
  * nothing to check), or a submit Verified again whose only change since it was last Verified is main
@@ -143,6 +142,7 @@ export function quietGateEnd(end: { outcome: string; again?: boolean; mergeOnly?
   return !!end.mergeOnly && end.outcome === 'verified';
 }
 
+/** Do not disturb is on (Settings › agents.notifications.snoozedUntil is in the future). */
 export function notificationsSnoozed(n: { snoozedUntil?: number }, now = Date.now()): boolean {
   return (n.snoozedUntil ?? 0) > now;
 }
