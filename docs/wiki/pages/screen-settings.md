@@ -144,7 +144,7 @@ other action, Esc cancels, Tab is not recorded (Shift+Tab is), Esc on Save still
 to `settings.saveCustomModel`, then "Key stored" shows and the key is nowhere in the DOM; an empty form
 does not save.
 
-`ProjectLeftovers.test.tsx` (jsdom, mock bridge): nothing is read until Show; rows show agent, last commit, merged state and size; live-agent and open-PR rows have no buttons; an unmerged delete names its commits and sends the tip it showed; a merged clean branch goes on the click; bulk actions confirm and skip blocked and dirty rows.
+`ProjectLeftovers.test.tsx` (jsdom, mock bridge): nothing is read until Show; rows show agent, last commit, merged state and size; live-agent and open-PR rows have no buttons; an unmerged delete names its commits and sends the tip it showed; a merged clean branch goes on the click; bulk actions confirm and skip blocked and dirty rows; unmounting stops the size loop (an in-flight load or delete sets no state once the block is gone, so no `window is not defined` after jsdom teardown).
 
 `UpdatesSection.test.tsx` (jsdom): channel saves `{ updates: { channel: 'beta' } }`; Check now → Download →
 progress → Restart to update only calls `updates.install({ consent: true, from: 'settings' })` after the inline confirm;

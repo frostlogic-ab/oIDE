@@ -59,6 +59,17 @@ export function ProjectLeftovers({ project }: { project: Project }) {
   const [sizes, setSizes] = useState<Record<string, { bytes: number; capped: boolean } | 'failed'>>({});
   const [pending, setPending] = useState<Pending | null>(null);
   const gen = useRef(0);
+  // False once unmounted: work still in flight then (a load, its size loop, a delete) must not set state.
+  // In tests the jsdom window may already be gone by then, and React's setState reads `window.event`.
+  const alive = useRef(true);
+  useEffect(() => {
+    const g = gen; // the ref object, not its value: the cleanup must bump the live counter
+    alive.current = true;
+    return () => {
+      alive.current = false;
+      g.current++; // stops a running load, size loop included
+    };
+  }, []);
 
   const load = useCallback(async () => {
     const mine = ++gen.current;
@@ -107,9 +118,11 @@ export function ProjectLeftovers({ project }: { project: Project }) {
     } catch (err) {
       toast(`Could not clean up: ${ipcErrorMessage(err)}`, 'error');
     } finally {
-      setBusy(false);
-      setPending(null);
-      void load();
+      if (alive.current) {
+        setBusy(false);
+        setPending(null);
+        void load();
+      }
     }
   };
 
