@@ -104,6 +104,12 @@ export const BoardCard = z.object({
    * the done columns (`isBlocked`). Missing means none (boards from older builds have no field).
    */
   blockedBy: z.array(BoardId).max(BOARD_LIMITS.blockedBy).optional(),
+  /**
+   * The card whose agent found this problem on the way (`propose_card`, kanban-boards.md › Found on the
+   * way). A link only: it never blocks, approves or moves anything. Missing means none; a source card
+   * that is deleted takes the link with it.
+   */
+  foundOn: BoardId.optional(),
 });
 export type BoardCard = z.infer<typeof BoardCard>;
 
@@ -204,6 +210,8 @@ export const BoardOp = z.discriminatedUnion('op', [
     index: Index.optional(),
     props: PropsInput.optional(),
     body: z.string().max(BOARD_LIMITS.body).optional(),
+    /** The card it was found on the way of (an id on this board): see `BoardCard.foundOn`. */
+    foundOn: BoardId.optional(),
   }),
   z.object({
     op: z.literal('update_card'),
@@ -488,7 +496,8 @@ export function applyBoardOps(board: KanbanBoard, ops: readonly BoardOp[], ctx: 
       case 'add_card': {
         if (b.cards.length >= BOARD_LIMITS.cards) throw new BoardOpError(`A board holds at most ${BOARD_LIMITS.cards} cards.`);
         const column = op.column ? findColumn(b, op.column) : b.columns[0]!;
-        const card: BoardCard = { id: newId('c'), title: op.title, column: column.id, props: {}, body: op.body ?? '', comments: [], agents: [], createdAt: ts, updatedAt: ts, createdBy: ctx.author };
+        if (op.foundOn !== undefined) findCard(b, op.foundOn);
+        const card: BoardCard = { id: newId('c'), title: op.title, column: column.id, props: {}, body: op.body ?? '', comments: [], agents: [], createdAt: ts, updatedAt: ts, createdBy: ctx.author, ...(op.foundOn !== undefined ? { foundOn: op.foundOn } : {}) };
         if (op.props) setProps(b, card, op.props, newId);
         b.cards.push(card);
         place(b, card, op.index);
@@ -528,6 +537,8 @@ export function applyBoardOps(board: KanbanBoard, ops: readonly BoardOp[], ctx: 
             if (left.length) c.blockedBy = left;
             else delete c.blockedBy;
           }
+          // Nor was anything found on the way of it any more.
+          if (c.foundOn === card.id) delete c.foundOn;
         }
         results.push({ op: op.op, cardId: card.id });
         break;
@@ -801,6 +812,7 @@ export function checkBoard(b: KanbanBoard): void {
       if (!cardIds.has(id)) throw new BoardOpError(`Card ${card.id} is blocked by an unknown card ${id}.`);
     }
     if (new Set(blockers).size !== blockers.length) throw new BoardOpError(`Card ${card.id} names the same blocker twice.`);
+    if (card.foundOn !== undefined && (card.foundOn === card.id || !cardIds.has(card.foundOn))) throw new BoardOpError(`Card ${card.id} was found on the way of an unknown card ${card.foundOn}.`);
     if (!columns.has(card.column)) throw new BoardOpError(`Card ${card.id} is in an unknown column ${card.column}.`);
     for (const m of card.comments) unique(m.id, 'comment');
     for (const [pid, v] of Object.entries(card.props)) {
@@ -1059,6 +1071,7 @@ export function boardForAgent(b: KanbanBoard, opts: { cardId?: string; column?: 
       props: namedProps(b, card),
       ...blockers(card),
       ...(blocks.length ? { blocks: blocks.map((c) => ({ id: c.id, title: c.title })) } : {}),
+      ...foundOnView(b, card),
       body: card.body,
       comments: card.comments.map((m) => ({ id: m.id, author: commentAuthor(m), ts: new Date(m.ts).toISOString(), text: m.text })),
       agents: card.agents,
@@ -1091,6 +1104,13 @@ export function boardForAgent(b: KanbanBoard, opts: { cardId?: string; column?: 
         ...(c.agents.length ? { agents: c.agents } : {}),
       })),
   };
+}
+
+/** `foundOn` as `board_read` shows it: the source card by id and title, and the cards found on the way of this one. */
+function foundOnView(b: KanbanBoard, card: BoardCard) {
+  const from = card.foundOn ? b.cards.find((c) => c.id === card.foundOn) : undefined;
+  const found = b.cards.filter((c) => c.foundOn === card.id);
+  return { ...(from ? { foundOn: { id: from.id, title: from.title } } : {}), ...(found.length ? { foundOnTheWay: found.map((c) => ({ id: c.id, title: c.title })) } : {}) };
 }
 
 /** A comment's author as `board_read` shows it: `oIDE` for main's own comments, else the name and the author id. */
@@ -1256,6 +1276,13 @@ const MAX_CARD_GOAL = 60_000;
 export const CRITERIA_LINE = 'The acceptance criteria above are how this work will be judged.';
 
 /**
+ * The brief's rule for problems found on the way (kanban-boards.md › Found on the way): they go into
+ * `propose_card`, not into this branch, unless the card cannot pass without the fix.
+ */
+export const FOUND_ON_THE_WAY_LINE =
+  "If you find a problem this card did not cause (a flaky test, a bug elsewhere, a slow suite), do not fix it in this branch: file it with oIDE's propose_card tool (title, why, evidence) and carry on. Fix it here only when this card cannot pass without it, and then propose the card as well.";
+
+/**
  * Whether the board has column roles for agents' work (Board settings > Columns: In progress, In
  * review or Done). Then main moves a card after its agent and comments on it (kanban-boards.md › Cards
  * follow their agents), so `goalForCard` no longer asks the agent to.
@@ -1310,6 +1337,8 @@ export function goalForCard(board: KanbanBoard, card: BoardCard, ids: { boardId:
           doing ? `When you start, move the card to ${columnRef(doing)} with oIDE's board_update tool (op move_card).` : "When you start, move the card to the column that means work is in progress with oIDE's board_update tool (op move_card), if there is one.",
           `When you finish, add a comment on the card (op add_comment) with what you did${review ? `, and move it to ${columnRef(review)} when you submit for review` : ''}.`,
         ]),
+    // Found on the way (kanban-boards.md): problems this card did not cause become Proposed cards, not fixes in this branch.
+    FOUND_ON_THE_WAY_LINE,
   ];
   // The card's acceptance criteria (kanban-boards.md › Acceptance criteria) are what the reviewer will judge.
   const judged = acceptanceCriteria(card.body).length ? `\n\n${CRITERIA_LINE}` : '';
