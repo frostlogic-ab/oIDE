@@ -116,6 +116,8 @@ interface Review {
   builderProvider: AgentProvider;
   /** Settings asked for another CLI, which could not run (the verdict says why). */
   fallbackReason?: string;
+  /** This review is itself the fallback of a reviewer that could not run: it never falls back again. */
+  isFallback?: true;
   trigger: ReviewTrigger;
   startedAt: number;
   fingerprint: string;
@@ -462,6 +464,7 @@ export class ReviewerService {
         provider: cli.provider,
         builderProvider: cli.builderProvider,
         ...(cli.fallbackReason ? { fallbackReason: cli.fallbackReason } : {}),
+        ...(forced ? { isFallback: true as const } : {}),
         trigger,
         startedAt: this.now,
         fingerprint,
@@ -646,9 +649,10 @@ export class ReviewerService {
     } else if (s.status === 'stopped') void this.end(review, 'cancelled');
     else if (s.status === 'error' || s.status === 'rate-limited') {
       // A cross-vendor reviewer that could not run (signed out, quota used up, an error) hands the review to the
-      // builder's own CLI once; never a retry on the CLI that failed (hard rule 6). A same-CLI reviewer that is
-      // rate-limited stays on the Wall, as before, until the user resumes or cancels it.
-      if (review.provider !== review.builderProvider) void this.fallBack(review, s.status);
+      // builder's own CLI once; never a retry on the CLI that failed (hard rule 6), and never a second fallback. A
+      // reviewer that cannot hand over (a same-CLI one, a fallback, or one whose fallback would be its own CLI) ends
+      // with the error, or, rate-limited, stays on the Wall, as before, until the user resumes or cancels it.
+      if (this.canFallBack(review)) void this.fallBack(review, s.status);
       else if (s.status === 'error') void this.end(review, 'error');
     }
   }
@@ -657,6 +661,16 @@ export class ReviewerService {
     if (this.closed) return;
     const review = this.byReviewer.get(agentId) ?? this.byBuilder.get(agentId);
     if (review) void this.end(review, review.verdict?.result ?? 'cancelled');
+  }
+
+  /**
+   * Whether a reviewer that could not run hands the review over: only a cross-vendor reviewer that is not itself a
+   * fallback, and only to another CLI than its own (the builder's, or Claude Code when the branch ships the builder
+   * CLI's configuration). Never a retry on the CLI that failed (hard rule 6).
+   */
+  private canFallBack(review: Review): boolean {
+    if (review.isFallback || review.provider === review.builderProvider) return false;
+    return this.fallbackCli(review.builderProvider, this.o.agents.get(review.builderId), []) !== review.provider;
   }
 
   /**
@@ -683,14 +697,20 @@ export class ReviewerService {
         return;
       }
       this.fallingBack.delete(review.builderId);
+      const reasons = [reason];
+      const target = this.fallbackCli(review.builderProvider, builder, reasons);
+      // The branch changed meanwhile so that the fallback would be the CLI that just failed: the review ends instead.
+      if (target === review.provider) {
+        this.o.notify?.('error', `The review of ${builder.title} could not run: ${reason}.`, review.builderId);
+        this.emitEnded(review, 'error');
+        return;
+      }
       try {
-        const reasons = [reason];
-        const target = this.fallbackCli(review.builderProvider, builder, reasons);
         await this.start(review.builderId, review.trigger, { provider: target, fallbackReason: reasonText(reasons) });
       } catch (err) {
         this.o.log?.warn('could not start the fallback review', err);
         const title = this.o.agents.get(review.builderId)?.title ?? 'the agent';
-        this.o.notify?.('error', `The review of ${title} could not run: ${reason}. ${CLI_NAME[this.fallbackCli(review.builderProvider, builder, [])]} could not start it either: ${(err as Error).message}`, review.builderId);
+        this.o.notify?.('error', `The review of ${title} could not run: ${reason}. ${CLI_NAME[target]} could not start it either: ${(err as Error).message}`, review.builderId);
         this.emitEnded(review, 'error');
       }
     } finally {

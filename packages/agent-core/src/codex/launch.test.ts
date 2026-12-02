@@ -135,7 +135,7 @@ describe('buildCodexLaunch for a reviewer (cross-vendor review, ADR 0034)', () =
     });
     expect(plan.mode).toBe('plan');
     expect(plan.codex.mode).toEqual({ approvalPolicy: 'untrusted', sandbox: 'read-only' });
-    expect(plan.codex).toMatchObject({ planMode: true, acceptEdits: false, bypass: false, reviewer: true, config: { web_search: 'disabled' } });
+    expect(plan.codex).toMatchObject({ planMode: true, acceptEdits: false, bypass: false, reviewer: true, config: { web_search: 'disabled', project_doc_max_bytes: 0 } });
     expect(plan.codex.autoAllow).toEqual([...CODEX_REVIEWER_ALLOW]);
     expect(plan.codex.autoAllow).toEqual(['mcp__oide__review_diff', 'mcp__oide__submit_verdict']);
     expect(plan.askRules).toEqual([]);

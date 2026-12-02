@@ -45,7 +45,7 @@ export interface CodexLaunch {
    * (`mcp_servers.<name>.enabled = false`, from `mcpServerStatus/list`), so oIDE's is its only one.
    */
   reviewer?: boolean;
-  /** More `config` overrides of `thread/start` (a reviewer: web search off). */
+  /** More `config` overrides of `thread/start` (a reviewer: web search and project docs off). */
   config?: Record<string, unknown>;
 }
 
@@ -64,8 +64,13 @@ export const CODEX_REVIEWER_ALLOW = [codexMcpToolName('oide', 'review_diff'), co
  * computer use and image generation.
  */
 export const CODEX_REVIEWER_DISABLED_FEATURES = ['apps', 'plugins', 'hooks', 'multi_agent', 'browser_use', 'computer_use', 'image_generation'] as const;
-/** `thread/start` config a reviewer gets on top of its MCP server: no web search. */
-export const CODEX_REVIEWER_CONFIG: Readonly<Record<string, unknown>> = { web_search: 'disabled' };
+/**
+ * `thread/start` config a reviewer gets on top of its MCP server: no web search, and no project docs. Codex loads a
+ * workspace's `AGENTS.md` files into the model's instructions; the branch under review could use that to steer its
+ * reviewer, so `project_doc_max_bytes: 0` keeps them out (checked on 0.172.0: `instructionSources` lists a branch's
+ * AGENTS.md without it, and is empty with it). The reviewer can still read the file, as data.
+ */
+export const CODEX_REVIEWER_CONFIG: Readonly<Record<string, unknown>> = { web_search: 'disabled', project_doc_max_bytes: 0 };
 
 /** oIDE's own tools that never need a prompt (the same set the Claude Code CLI gets in --allowedTools). */
 const OIDE_AUTO_ALLOW = ['submit_for_review', 'set_title', 'artifacts_list', 'artifacts_read', 'board_read', 'agents_list', 'agents_start'].map((t) => codexMcpToolName('oide', t));

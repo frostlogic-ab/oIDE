@@ -26,11 +26,11 @@ import {
   type PlanImplementMode,
   type UserMessage,
 } from '@oide/protocol';
-import { askRuleCovers, buildLaunch, cliPermissionMode, editStaysInside, requestTargetsProtectedPath, subagentTiers, LaunchError } from './args.js';
+import { askRuleCovers, buildLaunch, cliPermissionMode, editStaysInside, requestTargetsProtectedPath, REVIEWER_CODEX_READ, subagentTiers, LaunchError } from './args.js';
 import { ClaudeCliDriver, rawJsonOf, type AgentDriver, type AgentHandle } from './driver.js';
 import { AcpDriver } from './acp/driver.js';
 import { agyAskRuleCovers, agyRuleMatches } from './acp/rules.js';
-import { agyOideTool, buildAntigravityLaunch } from './acp/launch.js';
+import { agyContract, agyOideTool, buildAntigravityLaunch } from './acp/launch.js';
 import { CodexDriver } from './codex/driver.js';
 import { buildCodexLaunch, codexOideTool } from './codex/launch.js';
 import { codexRuleMatches } from './codex/rules.js';
@@ -191,8 +191,15 @@ function specFromSaved(spec: AgentSpec, s: AgentSummary): AgentSpec {
   return parsed;
 }
 
-/** Why a reviewer's tool call was refused (it never reaches a person). */
+/** Why a reviewer's tool call was refused (it never reaches a person), as a Claude Code reviewer reads it. */
 export const REVIEWER_DENY = 'You are a read-only reviewer: oIDE refuses this tool without asking anyone. Review with Read, Grep, Glob and mcp__oide__review_diff, then call mcp__oide__submit_verdict.';
+
+/** REVIEWER_DENY with the read tools and oIDE's tools as the reviewer's CLI names them (as `forReviewerCli` does for its goal). */
+export function reviewerDenyMessage(provider: AgentProvider): string {
+  if (provider === 'antigravity') return agyContract(REVIEWER_DENY).replace('with Read, Grep, Glob and', 'with your own read-only file tools and');
+  if (provider === 'codex') return REVIEWER_DENY.replace('with Read, Grep, Glob and', `with ${REVIEWER_CODEX_READ} and`);
+  return REVIEWER_DENY;
+}
 
 /** Writes that only touch an artifact agent's own artifact, from the artifact tools (and the board tool, ADR 0022). */
 const ARTIFACT_WRITE_TOOLS: ReadonlySet<string> = new Set(['mcp__oide__artifacts_write', 'mcp__oide__board_update', 'mcp_oide_artifacts_write', 'mcp_oide_board_update']);
@@ -820,7 +827,7 @@ export class Supervisor {
     // A reviewer (ADR 0034) is read-only and never waits for a person: whatever reaches a prompt is
     // refused at once (its launch pre-allows only the read tools and its two oIDE tools).
     if (rec.spec.reviewOf !== undefined) {
-      this.deps.broker.answer(req.requestId, { requestId: req.requestId, behavior: 'deny', message: REVIEWER_DENY });
+      this.deps.broker.answer(req.requestId, { requestId: req.requestId, behavior: 'deny', message: reviewerDenyMessage(providerOf(rec.spec)) });
       this.emitDraft(rec, { type: 'stderr', text: `[oide] Refused ${request.toolName}: a reviewer is read-only.` });
       return;
     }

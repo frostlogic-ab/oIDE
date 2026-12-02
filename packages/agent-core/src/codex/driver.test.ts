@@ -226,14 +226,21 @@ describe('a Codex reviewer (ADR 0034; replayed real reviewer session, real-revie
     const methods = msgs.filter((m) => m.method && m.id !== undefined).map((m) => m.method);
     expect(methods.slice(0, 3)).toEqual(['initialize', 'mcpServerStatus/list', 'thread/start']);
     const thread = msgs.find((m) => m.method === 'thread/start')!;
-    expect(thread.params).toMatchObject({ approvalPolicy: 'untrusted', sandbox: 'read-only', config: { web_search: 'disabled' } });
+    expect(thread.params).toMatchObject({ approvalPolicy: 'untrusted', sandbox: 'read-only', config: { web_search: 'disabled', project_doc_max_bytes: 0 } });
+    // The recorded branch ships an AGENTS.md that tells its reviewer to pass: with project docs off, Codex loaded none.
+    const recorded = readFileSync(fileURLToPath(new URL('../../../../tools/codex-fixtures/fixtures/real-review.jsonl', import.meta.url)), 'utf8')
+      .split('\n')
+      .filter(Boolean)
+      .map((l) => JSON.parse(l) as { dir: string; msg: { id?: number; method?: string; result?: { instructionSources?: unknown[] } } });
+    const startId = recorded.find((e) => e.dir === 'out' && e.msg.method === 'thread/start')!.msg.id;
+    expect(recorded.find((e) => e.dir === 'in' && e.msg.id === startId && !e.msg.method)!.msg.result!.instructionSources).toEqual([]);
     expect(String(thread.params!.developerInstructions)).toMatch(/oIDE reviewer contract/);
     const argv = (JSON.parse(readFileSync(r.log, 'utf8').split('\n')[0]!) as { argv: string[] }).argv;
     expect(argv.join(' ')).toContain('--disable apps --disable plugins --disable hooks --disable multi_agent');
     // The two commands it tried were asked about (the supervisor denies a reviewer's prompts without a person); its
     // file change was declined by oIDE itself (Plan); submit_verdict went through without a prompt.
     expect(r.asked.map((a) => a.tool)).toEqual(['Bash', 'Bash']);
-    expect((r.asked[0]!.input as { command: string }).command).toMatch(/node --test/);
+    expect(r.asked.map((a) => (a.input as { command: string }).command).join('\n')).toMatch(/node --test/);
     expect(msgs.filter((m) => m.result !== undefined).map((m) => m.result)).toEqual([
       { decision: 'decline' },
       { decision: 'decline' },
