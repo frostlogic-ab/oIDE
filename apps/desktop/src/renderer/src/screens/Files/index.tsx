@@ -249,6 +249,15 @@ export default function FilesScreen() {
   const raster = Boolean(active && isRasterImagePath(active.path));
   const diffView: DiffView = active && !raster ? effectiveDiffView(files.diffView[active.id], files.diffLayout, change) : 'off';
   const canDiff = Boolean(active && !raster && effectiveDiffView(undefined, files.diffLayout, change) !== 'off');
+  // Editing keeps the tab on the view it shows: the save (auto save, a second after the first edit)
+  // makes a clean file "changed", which must not swap the editor you type in for its diff.
+  const activeDirty = Boolean(active && dirty[active.id]);
+  const changesKnown = Boolean(active?.external || activeChanges);
+  useEffect(() => {
+    if (!active || !activeDirty || !changesKnown || raster) return;
+    if (useFiles.getState().diffView[active.id] === undefined) files.setDiffView(active.id, diffView);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active?.id, activeDirty, changesKnown]);
   const pickDiffView = (view: DiffView) => {
     if (!active || view === diffView) return;
     files.setDiffView(active.id, view);

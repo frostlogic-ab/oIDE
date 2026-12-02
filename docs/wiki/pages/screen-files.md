@@ -203,14 +203,18 @@ Like the VS Code explorer's git decorations, each shown checkout marks what it c
 - At most one live editor; one model per tab with saved view state; models of closed tabs are disposed.
 - Ctrl/Cmd+S or Save → `files.write`. Files over 5 MB open read only; binary files other than
   images show a notice.
-- Auto save (Settings › Editor › Auto save, `editor.autoSave`, on by default): an edited file is written
-  `AUTO_SAVE_DELAY_MS` (1 s) after the last edit, with no toast, so Ctrl/Cmd+S is never needed (it
-  still saves at once, with its "Saved" toast). The timer follows the model, not the editor, so a
-  pending write still lands after leaving Files, and a renamed tab writes to its new path. Writes of one
-  file run one after another. A failed auto save toasts once (until a write works again), keeps the
+- Auto save (Settings › Editor › Auto save, `editor.autoSave`, on by default; `autoSave.ts`): an
+  edited file is written `AUTO_SAVE_DELAY_MS` (1 s) after the last edit, with no toast, so Ctrl/Cmd+S
+  is never needed (it still saves at once, with its "Saved" toast). The timer follows the model, not
+  the editor, so a pending write still lands after leaving Files, and a renamed tab writes to its new
+  path. Writes of one file run one after another. Before each auto save the file is read: if it no
+  longer holds what the tab last read or wrote (an agent, Replace, Source Control changed it, or it was
+  renamed, moved or deleted under the tab), nothing is written and a toast says auto save stopped for
+  it; Save overwrites. A failed or stopped auto save toasts once (until a write works again), keeps the
   dot and brings the Save button back; the next edit tries again (never a retry loop). Discard changes
-  drops the pending write before reading the file again, and a deleted file's tab closes without one.
-  Turning the setting on writes files already edited; turning it off drops pending writes.
+  drops the pending write before reading the file again. Editing pins the tab's view (`setDiffView`),
+  so the save that makes a clean file "changed" does not swap the editor for its diff. Turning the
+  setting on writes files already edited; turning it off drops pending writes.
 - Cut / Copy / Paste work from the keyboard and Monaco's context menu (Paste reads the system
   clipboard, which main allows for the app page only; see [security](security.md)).
 - The context menu is an opaque card (`menu.*` colours in `oide-dark`: `#15181D` card, `#343A44`

@@ -17,6 +17,7 @@ import { ipcErrorMessage, oide } from '../../lib/bridge';
 import { toast } from '../../stores/ui';
 import type { DiffLayout } from './diffView';
 import { autoSaveOn, onTabsMoved, onTabsReloaded, setPendingSavesFlusher, useFiles, type FileTab } from './filesStore';
+import { cancelAutoSave, createSaver, isDirty, type SaveState } from './autoSave';
 import { useSettings } from '../../stores/settings';
 import type { UpgradeRequest } from './dependencies';
 import { RasterImage, ImageView } from './ImageViewer';
@@ -50,21 +51,9 @@ export interface EditorStatus {
   autoSaveFailed?: boolean;
 }
 
-interface Entry {
+interface Entry extends SaveState {
   model: monaco.editor.ITextModel;
-  saved: number;
   view?: monaco.editor.ICodeEditorViewState | null;
-  readOnly: boolean;
-  /** Auto save: the pending write, a moment after the last edit. */
-  timer?: ReturnType<typeof setTimeout>;
-  /** The writes queued or in flight, one after the other (a later write never lands before an earlier one). */
-  writing?: Promise<boolean>;
-  /** How many writes are queued or in flight (the status bar shows "Saving…"). */
-  pending?: number;
-  /** The last auto save failed (toasted once, until a write works again). */
-  autoSaveFailed?: boolean;
-  /** Discard changes is reading the file again: nothing is auto-saved meanwhile. */
-  reloading?: boolean;
 }
 
 /**
@@ -72,81 +61,11 @@ interface Entry {
  * there when you come back. Entries are dropped only when their tab closes.
  */
 const entries = new Map<string, Entry>();
-const isDirty = (e: Entry) => e.model.getAlternativeVersionId() !== e.saved;
-
-/** Auto save writes this long after the last edit. */
-export const AUTO_SAVE_DELAY_MS = 1000;
-
-/** The tab an entry belongs to now (a rename or a move re-keys it). */
-function idOf(e: Entry): string | undefined {
-  for (const [id, x] of entries) if (x === e) return id;
-  return undefined;
-}
-
-/** Tells the mounted pane a write started or ended (the status bar's "Saving…"). */
-let onWriteState: (tabId: string) => void = () => {};
-
-/**
- * Writes an entry's model to its file, after any write already queued for it. `auto`: an auto save,
- * silent unless it fails (then toasted once, until a write works again) and skipped when there is
- * nothing to write by the time it runs. Resolves whether the file now holds what the model held.
- */
-function writeEntry(e: Entry, auto: boolean): Promise<boolean> {
-  e.pending = (e.pending ?? 0) + 1;
-  const run = async (): Promise<boolean> => {
-    const id = idOf(e);
-    if (!id || e.model.isDisposed() || e.readOnly) return false;
-    if (auto && (e.reloading || !isDirty(e))) return !isDirty(e);
-    const at = id.indexOf('::');
-    const path = id.slice(at + 2);
-    const version = e.model.getAlternativeVersionId();
-    onWriteState(id);
-    try {
-      await oide.invoke('files.write', { root: id.slice(0, at), path, content: e.model.getValue() });
-      if (e.model.isDisposed()) return true;
-      e.saved = version;
-      e.autoSaveFailed = false;
-      const now = idOf(e);
-      if (now) useFiles.getState().setDirty(now, isDirty(e));
-      return true;
-    } catch (err) {
-      if (!auto || !e.autoSaveFailed) toast(`Couldn't save ${path}: ${ipcErrorMessage(err)}`, 'error');
-      if (auto) e.autoSaveFailed = true;
-      return false;
-    }
-  };
-  const next = (e.writing ?? Promise.resolve(true)).then(run, run).finally(() => {
-    e.pending = Math.max(0, (e.pending ?? 1) - 1);
-    const now = idOf(e);
-    if (now) onWriteState(now);
-  });
-  e.writing = next;
-  return next;
-}
-
-/** Auto save: (re)start the entry's timer after an edit, when the setting is on and there is something to write. */
-function scheduleAutoSave(e: Entry): void {
-  clearTimeout(e.timer);
-  e.timer = undefined;
-  if (!autoSaveOn() || e.readOnly || e.reloading || e.model.isDisposed() || !isDirty(e)) return;
-  e.timer = setTimeout(() => {
-    e.timer = undefined;
-    if (autoSaveOn()) void writeEntry(e, true);
-  }, AUTO_SAVE_DELAY_MS);
-}
+/** Ctrl/Cmd+S, Save and Auto save (autoSave.ts). */
+const saver = createSaver(entries);
 
 // Tabs about to close: write their pending auto saves now instead of asking about unsaved changes.
-setPendingSavesFlusher(async (ids) => {
-  if (!autoSaveOn()) return;
-  const list = ids.map((id) => entries.get(id)).filter((e): e is Entry => e !== undefined && !e.readOnly && !e.reloading);
-  await Promise.all(
-    list.map((e) => {
-      clearTimeout(e.timer);
-      e.timer = undefined;
-      return isDirty(e) ? writeEntry(e, true) : (e.writing ?? Promise.resolve(true));
-    }),
-  );
-});
+setPendingSavesFlusher((ids) => saver.flush(ids));
 
 // Turning Auto save on writes the files already edited; turning it off drops the pending writes.
 let lastAutoSave = autoSaveOn();
@@ -154,7 +73,7 @@ useSettings.subscribe(() => {
   const now = autoSaveOn();
   if (now === lastAutoSave) return;
   lastAutoSave = now;
-  for (const e of entries.values()) scheduleAutoSave(e);
+  for (const e of entries.values()) saver.schedule(e);
 });
 
 // A renamed or moved file keeps its model (and unsaved edits) under its tab's new id; saving then
@@ -165,6 +84,8 @@ onTabsMoved((moves) => {
   for (const [m, e] of taken) {
     if (!e) continue;
     entries.set(m.to, e);
+    // An auto save that ran into the move skipped the old path: write to the new one.
+    saver.schedule(e);
     const at = m.to.indexOf('::');
     const lang = languageFor(m.to.slice(at + 2));
     if (lang !== e.model.getLanguageId()) monaco.editor.setModelLanguage(e.model, lang);
@@ -181,8 +102,7 @@ onTabsReloaded((ids) => {
     const e = entries.get(id);
     if (!e) continue;
     // A pending auto save would write the discarded edits back over the file.
-    clearTimeout(e.timer);
-    e.timer = undefined;
+    cancelAutoSave(e);
     e.reloading = true;
     const at = id.indexOf('::');
     oide
@@ -191,6 +111,7 @@ onTabsReloaded((ids) => {
         if (binary || entries.get(id) !== e || e.model.isDisposed()) return;
         if (e.model.getValue() !== content) e.model.setValue(content);
         e.saved = e.model.getAlternativeVersionId();
+        e.base = content;
         e.autoSaveFailed = false;
         useFiles.getState().setDirty(id, false);
       })
@@ -210,8 +131,7 @@ function disposeClosed(open: Set<string>): void {
   for (const [id, e] of entries) {
     if (!open.has(id)) {
       // Closed (its pending auto save was written first) or deleted: nothing more to write.
-      clearTimeout(e.timer);
-      e.timer = undefined;
+      cancelAutoSave(e);
       lspDetach(e.model);
       releaseDiff(e.model);
       e.model.dispose();
@@ -334,9 +254,8 @@ export default function EditorPane({ tabs, active, reveal, onStatus, onDirty, on
     const tab = activeRef.current;
     const e = entries.get(tab.id);
     if (!e || e.readOnly) return;
-    clearTimeout(e.timer);
-    e.timer = undefined;
-    if (await writeEntry(e, false)) toast(`Saved ${tab.path}`, 'success', { duration: 2500 });
+    cancelAutoSave(e);
+    if (await saver.write(e, false)) toast(`Saved ${tab.path}`, 'success', { duration: 2500 });
   };
   if (saveRef) saveRef.current = save;
   const statusRef = useRef(status);
@@ -405,7 +324,7 @@ export default function EditorPane({ tabs, active, reveal, onStatus, onDirty, on
         }
       }),
     ];
-    onWriteState = (tabId) => {
+    saver.onWriteState = (tabId) => {
       if (tabId === activeRef.current.id) statusRef.current();
     };
     releaseDiff = (model) => {
@@ -416,7 +335,7 @@ export default function EditorPane({ tabs, active, reveal, onStatus, onDirty, on
       clearTimeout(revTimer.current);
       subs.forEach((d) => d.dispose());
       releaseDiff = () => {};
-      onWriteState = () => {};
+      saver.onWriteState = () => {};
       diffSubs.current.forEach((d) => d.dispose());
       diffSubs.current = [];
       diffRef.current?.dispose();
@@ -483,10 +402,10 @@ export default function EditorPane({ tabs, active, reveal, onStatus, onDirty, on
         // A model a references peek created for this file becomes the tab's, with the content on disk.
         if (existing && !owned) adoptPeekModel(existing, content);
         const model = (!owned && existing) || monaco.editor.createModel(content, languageFor(active.path), uri);
-        const e: Entry = { model, saved: model.getAlternativeVersionId(), readOnly: content.length > 5_000_000 };
+        const e: Entry = { model, saved: model.getAlternativeVersionId(), base: content, readOnly: content.length > 5_000_000 };
         entries.set(active.id, e);
         // Auto save follows the model, not the editor: a pending write still lands after you leave Files.
-        model.onDidChangeContent(() => scheduleAutoSave(e));
+        model.onDidChangeContent(() => saver.schedule(e));
         // A file outside every project has no workspace for a language server (they run for trusted projects).
         if (!active.external) lspAttach(model, active.root, active.path, e.readOnly);
         if (isSvgPath(active.path)) seenImage(active.id, active.path);

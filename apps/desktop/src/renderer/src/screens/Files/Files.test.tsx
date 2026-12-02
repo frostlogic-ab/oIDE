@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { files as mockFiles, mockHash } from '../../lib/mock/scm';
 import { keymap } from '../../lib/keymap';
@@ -11,6 +11,7 @@ import { setupMockApp } from '../SourceControl/testing';
 import { ancestorDirs, setPendingSavesFlusher, tabId, useFiles, visibleRows } from './filesStore';
 import FilesScreen from './index';
 import { useSearch } from './searchStore';
+import { useChanges } from './changesStore';
 import type { EditorPaneProps } from './EditorPane';
 
 // Monaco does not run in jsdom: a stand-in pane that can "type" into the active tab.
@@ -592,6 +593,25 @@ describe('Files changes view', () => {
     useFiles.getState().openFile('billing-api', BILLING, 'package.json');
     await waitFor(() => expect(screen.queryByRole('group', { name: 'Changes view' })).toBeNull());
     expect(shown()).toBe('off');
+  });
+
+  it('a file being edited stays in the editor when its save makes it changed (no jump to its diff)', async () => {
+    await setupMockApp({ screen: 'files', params: {} });
+    useFiles.getState().openFile('billing-api', BILLING, 'package.json');
+    render(<FilesScreen />);
+    const id = tabId(BILLING, 'package.json');
+    await waitFor(() => expect(useChanges.getState().byRoot[BILLING]).toBeTruthy());
+    expect(shown()).toBe('off');
+    fireEvent.click(screen.getByRole('button', { name: 'Type in package.json' }));
+    await waitFor(() => expect(useFiles.getState().diffView[id]).toBe('off'));
+
+    // Auto save wrote it: the checkout now reports it modified.
+    const tree = mockFiles.get(BILLING)!;
+    tree.set('package.json', `${tree.get('package.json')} `);
+    await act(() => useChanges.getState().load(BILLING));
+    expect(useChanges.getState().byRoot[BILLING]?.byPath.get('package.json')?.status).toBe('modified');
+    expect(shown()).toBe('off');
+    expect(pressed('File')).toBe('true');
   });
 
   it('a changed Markdown file opens on its changes; Preview and Edit leave them', async () => {
