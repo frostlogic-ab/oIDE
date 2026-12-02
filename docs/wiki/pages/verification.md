@@ -111,9 +111,9 @@ oIDE gates its own agents. The repository declares four checks in `.oide/checks.
   a dependency or package-manager field, or a lockfile; Review names the rule ("changes the
   test:check script used by the Test check"). A new script no check reaches (`test:stress`,
   `adr:new`) goes through the gate as normal.
-- Under load the suite still has timing-sensitive integration tests that pass alone but time out with
-  other agents running. Until they are fixed (board card "Flaky tests under load"), the gate may send
-  work back for a flake.
+- Under load the suite can still fail in ways that are not the branch's fault. The gate waits for the
+  machine before a run and retries failures that look like load instead of sending them back
+  ([overloaded machine](#overloaded-machine-capacity-before-a-run-retries-and-the-line-alarm)).
 
 ### The runner (`ChecksService`, `apps/desktop/src/main/services/checks.ts`)
 
@@ -136,7 +136,9 @@ Then:
 - Output goes to `<userData>/check-output/<agentId>/<checkId>.log`, read on demand
   (`checks.output { agentId, checkId }` → `{ text, truncated }`), rendered as plain text only, deleted
   when the agent is removed. Never in telemetry or logs.
-- One run per agent, at most 2 runs at once in the app; the rest wait in state `queued`.
+- One run per agent, at most 2 runs at once in the app (1 while agents are busy); the rest wait in
+  state `queued`. A run on submit also waits for the CPU
+  ([overloaded machine](#overloaded-machine-capacity-before-a-run-retries-and-the-line-alarm)).
 - A run is cancelled when the agent starts working again (gets a message), is stopped, archived or
   removed, and on quit.
 - On submit: with `agents.verification.checks` on (default; Settings › Agents), a run (trigger
@@ -196,11 +198,90 @@ alone"); the gate now does the same (`apps/desktop/src/main/services/check-repor
   and the first try's output is kept as before.
 - `checks_run.file_reruns` counts the checks rerun this way (count bucket).
 
+### Overloaded machine: capacity before a run, retries, and the line alarm
+
+As more agents submitted, the gate's own check runs overloaded the machine: failures grew from round
+to round (17, 55, then 75 on one card), Vitest worker startup rose from 2.4 s to 6.4 s, a suite that
+passes took 398 s, and a cancelled run counted as a failed round. The one rerun of
+[flaky checks](#flaky-checks-one-rerun-before-a-send-back) ran right away under the same load. Load is
+not the builder's fault, so the gate no longer treats it as one.
+
+**Capacity before a run** (`ChecksService`, `apps/desktop/src/main/services/checks.ts`):
+
+- A run on submit (the gate's, and the run on submit outside it) starts only while the CPU is under
+  85 % (`CPU_THRESHOLD`; `cpuLoadSampler` in `machine-load.ts` compares `os.cpus()` time counters,
+  since `os.loadavg()` is always 0 on Windows), and two such runs start at least one look (5 s) apart,
+  so the second sees the load the first added. A sample window longer than 15 s would average a quiet
+  spell with the last busy seconds, so the sampler starts a fresh window instead and the run waits one
+  more look.
+- While 2 or more agents work on a turn (`BUSY_AGENTS`: status running or starting), only **one** run
+  goes at a time instead of 2.
+- A run held by either waits in `queued` with `ChecksRun.waiting: 'machine'`; the Wall tile says
+  "Checks waiting for the machine" (or "Checks: waiting for the machine" in the gate's steps). It is
+  looked at again every 5 s and waits for the CPU at most 15 min (`MAX_MACHINE_WAIT_MS`); then only the
+  slot limit holds it, so a machine that never quiets down cannot starve the gate.
+- Manual runs (a person's click) wait for a slot, not for the CPU.
+- `ChecksRun.waitedMs` and `checks_run.waited_ms` say how long the run waited.
+
+**Classify the failure** (`check-failures.ts`, after every finished run). A failed run is
+`ChecksRun.environment` when no failed check's output shows a code failure (an `AssertionError`,
+`expected … to be …`, `expect(received)`, a TypeScript `error TS…`, ESLint "N problems (N errors",
+`SyntaxError`, `ReferenceError`, a `TypeError`) and one of these holds:
+
+- `timeout`: a check hit its own `timeoutSec`;
+- `slow`: a failed check (or its first try) took more than **2×** its typical duration **and** at least
+  30 s more (`SLOW_MIN_EXCESS_MS`: a 0.7 s check that takes 1.5 s is jitter, not load). The typical
+  duration is the median of the check's last 5 whole passes (at least 3), kept per project in local
+  state (`checks:typical:<projectId>`); a flaky pass or a rerun by files does not count;
+- `load-errors`: every failed check's output shows a load symptom: a test or hook timeout, `EPERM`,
+  `EBUSY`, `ETIMEDOUT`, or a test worker that failed to start.
+
+A real assertion failure is never `environment`, however busy the machine: it goes back as before.
+`checks_run.outcome` is `environment` for such a run.
+
+**Retry later, never a round** (`VerificationService`). A gate run that was cancelled while the gate
+still held it (the agent started working again, a quit) or that is `environment` is run again **later**: after 2, then 5, then 15 min
+(`ENV_RETRY_DELAYS_MS`, at most 3 times). Meanwhile the verification stays `checking` with
+`retry: { attempt, at }` and a reason ("The checks hit their timeout, which looks like the machine, not
+the code. oIDE runs them again in 2 min; nothing was sent to the agent."); the Wall badge says "Checks
+retry later" and the steps "retry in 2 min". Nothing goes to the builder and the round does not change.
+A retry that fails in the code goes back as usual; a 4th failure that looks like the machine is handed
+over (`failed`, "… 4 times in a row, which looks like the machine, not the code"), still without a
+send-back. A new submit, a message from the person, Stop, or a question clears the wait.
+
+Not the machine, so never retried (`ChecksService.endReason`): a person's **Cancel** in Review
+(`checks.cancel` → `cancel(id, 'person')`) is handed over at once ("The checks were cancelled in Review
+before they finished."), and a run **refused at start** (the list changed and is not accepted, the
+worktree is gone) ends [`checks-missing`](#checks-did-not-run-checks-missing) (`not-run`, with oIDE's
+reason), like a run that could not start. A message from the person or Stop clears the gate before the
+run ends.
+
+**One alarm for the line** (`line-alarm.ts`). The failing test files of each gate run come from the
+check's report (when `rerunFiles` is set) and from Vitest/Jest lines in its output (` FAIL  file`,
+`× file`, ` ❯ file (N tests | M failed)`). When an agent's gate run fails in code and another agent of
+the same project failed in **the same files** within the last hour (`sameFailures`: the shared files are
+at least half of each run's failing files; one file in common among many is chance in a large suite),
+and that agent has not submitted new work or passed since (both clear its record), the gate does not send
+the failures back: it hands the work over with `verification.line = { id, agents: N, files }` and the
+reason "The line has a problem: same failures in N agents (files). oIDE did not send them back to the
+agent; look at main or the machine first." Agents that join later get the same `id`, and the count goes
+up on all of them.
+
+- The Wall shows **one** banner per alarm above the tiles (All and Needs you): "The line has a problem:
+  same failures in N agents", the shared files, and each held agent (a button that focuses its tile).
+  Their tiles say "Line problem" instead of "Gate failed"; Needs you and the app icon badge count the
+  alarm once.
+- One in-app warning and one desktop notification when the alarm is raised, none per agent after that.
+- The first agent's failure, before anyone else failed the same way, was already sent back as usual.
+- Failures without test files (lint, typecheck) and `environment` failures never feed the alarm. In
+  memory only: a restart forgets it.
+
 ### Result and fingerprint
 
 - `AgentSummary.checksRun = { state: queued|running|done|cancelled, trigger: submit|manual,
-  fingerprint?, startedAt, finishedAt?, checks: [{ id, name, status: pending|running|passed|failed|
-  timed-out|cancelled|flaky, exitCode?, durationMs?, firstTry?, rerunFiles? }] }`, set through `Supervisor.setChecksRun`.
+  fingerprint?, startedAt, finishedAt?, waiting?: machine, waitedMs?, environment?: timeout|slow|load-errors,
+  checks: [{ id, name, status: pending|running|passed|failed|timed-out|cancelled|flaky, exitCode?,
+  durationMs?, firstTry?, rerunFiles? }] }`, set through `Supervisor.setChecksRun`.
 - `fingerprint` is `worktreeFingerprint` ([git-worktrees](git-worktrees.md#worktree-fingerprint)),
   taken **after** the run so files the checks write do not count. Review shows "Changed since these
   checks ran" when the current fingerprint differs (`checks.changed { agentId }` → `{ changed }`).
@@ -523,6 +604,10 @@ failures back to the agent. Code: `apps/desktop/src/main/services/verification.t
    declares checks and none ran, the gate ends at once in **`checks-missing`** (below), never Verified.
    A check that failed or timed out runs once more first
    ([flaky checks](#flaky-checks-one-rerun-before-a-send-back)); one that passes then is `flaky` and counts as passed.
+   The run waits for the machine first; a run cancelled under the gate, or a failure that looks like the
+   machine (`environment`), runs again later without a round, and two agents failing the same test files
+   raise one line alarm instead of a send-back
+   ([overloaded machine](#overloaded-machine-capacity-before-a-run-retries-and-the-line-alarm)).
 2. **Checks failed** → a `check-failure` message to the agent ("[Sent by oIDE] Checks failed on your
    work..."; main only, `agents.send` refuses it; the transcript marks it "Sent by oIDE"). It names each
    failed check with its exit code or "timed out" and quotes the end of its output (8000 characters,
@@ -602,6 +687,9 @@ Telling the branch's failures from the base's is the gate's job, not the builder
   (`maxRounds` is untouched), and the agent waits as "Main fails this check too" with an in-app note (no
   desktop notification: it waits for main, not for you). Its board card stays in progress. It counts
   neither under Needs you nor towards Autopilot's review limit, and a PR fix is left to the user.
+- **Order with the machine and the line alarm.** A run that failed because of the machine is retried first (no
+  base run). The base comparison comes next; failures that are the branch's own then go through the line
+  alarm (the same test files failing in other agents) before anything is sent back.
 - **Some fail on the base too** → only the branch's go back, as a normal round; the message names the
   others ("These checks fail there too, so they are not yours to fix") and the state carries `base`.
 - **A no-change answer.** When the builder answers a check-failure round and the worktree fingerprint is
