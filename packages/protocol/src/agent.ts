@@ -843,6 +843,32 @@ export type VerificationReviewerStep = z.infer<typeof VerificationReviewerStep>;
  *   why): never Verified, whatever the reviewer said. Over to a person; a change to the worktree (main
  *   merged in, by hand or by Keep waiting branches current) runs the gate again on its own.
  */
+/**
+ * Why a failed gate was not the branch's fault, so it comes back on its own when main moves:
+ * - `no-change`: every check-failure round was answered with no change to the worktree (the builder
+ *   found nothing of its own to fix);
+ * - `base-failing`: the same checks fail on the base too;
+ * - `environment`: the run failed for reasons of the machine (cancelled, timeouts under load) every
+ *   time it was retried;
+ * - `line`: held for the line alarm (the same test files failed in two or more agents' runs).
+ * A branch whose own checks or review failed carries none: it stays Gate failed.
+ */
+export const GateRetryCause = z.enum(['no-change', 'base-failing', 'environment', 'line']);
+export type GateRetryCause = z.infer<typeof GateRetryCause>;
+export const GateMainRetry = z.object({
+  cause: GateRetryCause,
+  /** The ids of the checks that failed (a retry that sees only these fail again sends nothing back). */
+  checks: z.array(z.string().max(100)).max(20).default([]),
+  /** The head of the branch it lands on that the gate last tried it on: never twice for the same head. */
+  mainSha: z.string().max(64).optional(),
+  /**
+   * A retry that a plan limit or a restart stopped before it could answer: try again on the head the
+   * branch already has (once the limit has reset), not only on a new one.
+   */
+  again: z.boolean().optional(),
+});
+export type GateMainRetry = z.infer<typeof GateMainRetry>;
+
 export const AgentVerification = z.object({
   state: z.enum(['checking', 'reviewing', 'fixing', 'verified', 'failed', 'needs-person', 'base-failing', 'checks-missing']),
   /** Send-backs in a row so far (0 on the first pass). */
@@ -885,6 +911,12 @@ export const AgentVerification = z.object({
       checks: z.array(z.object({ id: z.string().max(40), name: z.string().max(100) })).max(20),
     })
     .optional(),
+  /**
+   * On `failed`, only when the failure was not the branch's fault: the gate tries again on its own when
+   * main moves (verification.md › Gate failed work comes back when main moves). On `checking` and
+   * `reviewing`, the failure such a retry is checking again, so a restart carries it on.
+   */
+  mainRetry: GateMainRetry.optional(),
   /**
    * While `checking`: the last check run failed because of the machine (cancelled, timed out, far slower
    * than usual, or only load errors), so the gate runs the checks again at `at` (`attempt` of 3). Not a

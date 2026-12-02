@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentSummary, AgentVerification, ChecksRun, ChecksRunCheck, Settings, UserMessage } from '@oide/protocol';
-import { ENV_RETRY_DELAYS_MS, VerificationService, type GateEnd } from './verification.js';
+import { ENV_RETRY_DELAYS_MS, MAIN_MOVES_NOTE, VerificationService, type GateEnd } from './verification.js';
 
 /**
  * The gate on an overloaded machine (wiki verification.md › Overloaded machine): failures that look like
@@ -164,6 +164,17 @@ describe('VerificationService: overloaded machine (retries that are not a round)
     expect(h.ends).toEqual([{ id: 'a1', end: expect.objectContaining({ outcome: 'failed' }) }]);
   });
 
+  it('retries used up: not the branch\'s doing, so it comes back on its own when main moves', async () => {
+    const h = harness();
+    h.results('a1', { checks: FAILED, environment: 'load-errors' });
+    await h.submit('a1');
+    for (let i = 1; i <= 3; i++) await waitRetry();
+    expect(h.ver()).toMatchObject({ state: 'failed', mainRetry: { cause: 'environment' } });
+    expect(h.ver()!.mainRetry!.checks.length).toBeGreaterThan(0);
+    expect(h.ver()?.reason).toContain(MAIN_MOVES_NOTE);
+    expect(h.svc.wantsMainRetry('a1', 'sha-1')).toBe(true);
+  });
+
   it('the retry waits 2, 5 then 15 minutes by default, and the reason says when', async () => {
     expect(ENV_RETRY_DELAYS_MS).toEqual([2 * 60_000, 5 * 60_000, 15 * 60_000]);
     const h = harness({ delays: [...ENV_RETRY_DELAYS_MS] });
@@ -238,6 +249,9 @@ describe('VerificationService: one alarm for the line', () => {
     expect(h.sent.map((s) => s.id)).toEqual(['a1']);
     expect(h.ver('a2')).toMatchObject({ state: 'failed', round: 0, line: { agents: 2, files: ['src/b.test.ts'] } });
     expect(h.ver('a2')?.reason).toContain('The line has a problem: same failures in 2 agents');
+    // Held for the line, it comes back on its own when main moves (the agent that was sent back does not).
+    expect(h.ver('a2')).toMatchObject({ mainRetry: { cause: 'line' } });
+    expect(h.svc.wantsMainRetry('a2', 'sha-1')).toBe(true);
     const id = h.ver('a2')!.line!.id;
     expect(h.ends).toEqual([{ id: 'a2', end: expect.objectContaining({ outcome: 'failed', line: { agents: 2, raised: true } }) }]);
     // A third joins the same alarm: no second alarm, and the count goes up on the one already held.
