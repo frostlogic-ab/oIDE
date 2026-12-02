@@ -1,6 +1,8 @@
 import { execFile } from 'node:child_process';
 import { appendFileSync, existsSync, readFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
 import { describe, expect, it, vi } from 'vitest';
 import type { AgentEvent, AgentStatus, AgentSummary } from '../../packages/protocol/src/index.js';
 import { BUILTIN_PRESETS } from '../../packages/store/src/index.js';
@@ -87,6 +89,20 @@ const handleCounts = () => {
   for (const t of process.getActiveResourcesInfo()) out[t] = (out[t] ?? 0) + 1;
   return out;
 };
+/**
+ * V8's `gc()` without starting node with `--expose-gc`: set the flag, then read the function from a new
+ * context. Undefined if this Node does not allow it (the heap is then sampled as used, not retained).
+ */
+function exposeGc(): (() => void) | undefined {
+  try {
+    setFlagsFromString('--expose-gc');
+    const gc = runInNewContext('gc') as unknown;
+    return typeof gc === 'function' ? (gc as () => void) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 const processListeners = () => Object.fromEntries(PROCESS_EVENTS.map((e) => [e, process.listenerCount(e)]));
 
 interface Launch {
@@ -210,8 +226,14 @@ describe('M2 gate: six agents, three projects, a compressed working day', () => 
           await new Promise((r) => setTimeout(r, 1500));
         }
       })();
+      // Heap retained, not heap used: a full GC before each sample, so the check sees what stays alive
+      // and not when V8 happened to collect (raw heapUsed swung by 100+ MB on CI with no leak behind it).
       const heap: number[] = [];
-      const sampler = setInterval(() => heap.push(process.memoryUsage().heapUsed), 1000);
+      const gc = exposeGc();
+      const sampler = setInterval(() => {
+        gc?.();
+        heap.push(process.memoryUsage().heapUsed);
+      }, 1000);
 
       // ---------------------------------------------------------------- six agents, three projects
       const projects = [];
