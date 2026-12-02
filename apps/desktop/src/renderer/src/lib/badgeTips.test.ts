@@ -65,6 +65,8 @@ describe('badge tooltips: one source of wording', () => {
     expect(reviewerTip('antigravity', 'Fix login')[0]).toBe('A read-only Antigravity reviewer for Fix login.');
     expect(verdictTip({ result: 'fail', summary: 'Two tests are missing.', provider: 'claude' })).toEqual(['Reviewed by Claude Code.', 'Two tests are missing.', 'Open Review to read each finding.']);
     expect(verdictTip({ result: 'pass', summary: '   ', provider: 'claude' })).toHaveLength(2);
+    // A resolution review (ADR 0036) says what it covered.
+    expect(verdictTip({ result: 'pass', summary: 'Both rows kept.', provider: 'claude', resolution: { files: ['a.md'], featureReviewedAt: 'abcdef1234567890abcdef1234567890abcdef12' } })[1]).toBe('Resolution reviewed (1 file); feature reviewed at abcdef1.');
     expect(startedByAutopilotTip('Dark mode')[0]).toBe('Started by Autopilot for the card Dark mode, which you approved.');
     // Budget per card (ADR 0039): the spend so far, on the Autopilot and schedule badges.
     const budget = { tokens: 1_234_567, workingMs: 40 * 60_000, maxTokens: 2_000_000, maxMs: 3 * 3_600_000, budgets: 1 };

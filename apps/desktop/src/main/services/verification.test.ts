@@ -470,6 +470,16 @@ describe('VerificationService: the reviewer step', () => {
     expect(h.track).toHaveBeenCalledWith({ outcome: 'verified', rounds: '0', checks: 'passed', reviewer: 'pass', trigger: 'submit', review_kept: false, merge_only: false });
   });
 
+  it('a resolution review passes (ADR 0036): Verified, and the verdict says what was reviewed', async () => {
+    const h = harness({ verification: { reviewer: true } });
+    await h.submit();
+    // Checks ran in full before the reviewer.
+    expect(h.ver()).toMatchObject({ state: 'reviewing', checks: 'passed' });
+    h.endReview('pass', { ...verdict('pass'), resolution: { files: ['docs/a.md', 'docs/b.md'], featureReviewedAt: '1a2b3c4d'.repeat(5) } });
+    await flush();
+    expect(h.ver()).toMatchObject({ state: 'verified', checks: 'passed', reviewer: 'pass', reason: 'Resolution reviewed (2 files); feature reviewed at 1a2b3c4.' });
+  });
+
   it('a PR conflict fix is pushed once its checks passed, without waiting for the reviewer; a CI fix still waits', async () => {
     const h = harness({ verification: { reviewer: true } });
     h.svc.noteSubmitted('a1');

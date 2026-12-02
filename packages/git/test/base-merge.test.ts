@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { branchDiffKey, changedLinesKey, mergedInOnly, onlyBaseMergedIn, worktreeFingerprint } from '../src/index.js';
+import { branchDiffKey, changedLinesKey, matchResolution, mergedInOnly, onlyBaseMergedIn, parseConflicts, resolvedBaseMerge, worktreeFingerprint } from '../src/index.js';
 import { cleanup, commitAll, makeRepo, sh, write } from './helpers.js';
 
 afterAll(cleanup);
@@ -227,6 +227,132 @@ describe('changedLinesKey', () => {
     expect(changedLinesKey(a)).toBe(changedLinesKey(b));
     expect(changedLinesKey(a)).not.toBe(changedLinesKey(a.replace('+c', '+d')));
     expect(changedLinesKey(a)).not.toBe(changedLinesKey(a.replaceAll('/x', '/y')));
+  });
+});
+
+/** The verified worktree on `feature`, a docs table where both sides add a row, and main merged in with a conflict. */
+async function conflictedDocsMerge() {
+  const table = '# Pages\n\n| Page | What |\n| --- | --- |\n| a | first |\n\nMore text.\n';
+  const repo = makeRepo({ 'docs.md': table, 'a.txt': lines(40) });
+  const wt = join(repo, '..', 'wt');
+  sh(repo, 'worktree', 'add', '-q', '-b', 'feature', wt, 'main');
+  write(wt, 'docs.md', table.replace('| a | first |\n', '| a | first |\n| b | from the branch |\n'));
+  write(wt, 'a.txt', lines(40).replace('line 2\n', 'line 2 changed by the branch\n'));
+  const reviewed = commitAll(wt, 'branch work');
+  write(repo, 'docs.md', table.replace('| a | first |\n', '| a | first |\n| c | from main |\n'));
+  write(repo, 'a.txt', lines(40).replace('line 39\n', 'line 39 from main\n'));
+  commitAll(repo, 'main moves on');
+  try {
+    sh(wt, 'merge', '-q', '--no-edit', 'main');
+  } catch {
+    // conflict expected
+  }
+  return { repo, wt, reviewed, table };
+}
+
+/** Keep both rows, as a person would. */
+const bothRows = (table: string) => table.replace('| a | first |\n', '| a | first |\n| b | from the branch |\n| c | from main |\n');
+
+describe('resolvedBaseMerge', () => {
+  it('a main merge with one conflicted docs row, both sides kept: the resolution, with both sides', async () => {
+    const { wt, reviewed, table } = await conflictedDocsMerge();
+    write(wt, 'docs.md', bothRows(table));
+    sh(wt, 'add', '-A');
+    sh(wt, 'commit', '-q', '--no-edit');
+    const head = sh(wt, 'rev-parse', 'HEAD').trim();
+    const r = await resolvedBaseMerge(wt, { reviewed, current: head, base: 'main' });
+    expect(r).toBeDefined();
+    expect(r!.reviewedCommit).toBe(reviewed);
+    expect(r!.head).toBe(head);
+    expect(r!.files).toEqual([{ path: 'docs.md', hunks: [{ line: 6, ours: '| b | from the branch |\n', ancestor: '', theirs: '| c | from main |\n', result: '| b | from the branch |\n| c | from main |\n' }] }]);
+    // The worktree fingerprint (a tree) names the same work.
+    expect(await resolvedBaseMerge(wt, { reviewed, current: await worktreeFingerprint(wt), base: 'main' })).toEqual(r);
+  });
+
+  it('the builder also changed a line outside the conflict: undefined (a full review)', async () => {
+    const { wt, reviewed, table } = await conflictedDocsMerge();
+    write(wt, 'docs.md', bothRows(table).replace('More text.', 'More text, edited in the merge.'));
+    sh(wt, 'add', '-A');
+    sh(wt, 'commit', '-q', '--no-edit');
+    expect(await resolvedBaseMerge(wt, { reviewed, current: sh(wt, 'rev-parse', 'HEAD').trim(), base: 'main' })).toBeUndefined();
+  });
+
+  it('the builder also changed a file without a conflict: undefined', async () => {
+    const { wt, reviewed, table } = await conflictedDocsMerge();
+    write(wt, 'docs.md', bothRows(table));
+    write(wt, 'a.txt', lines(40).replace('line 2\n', 'line 2 changed by the branch\n').replace('line 20\n', 'line 20 sneaked in\n'));
+    sh(wt, 'add', '-A');
+    sh(wt, 'commit', '-q', '--no-edit');
+    expect(await resolvedBaseMerge(wt, { reviewed, current: sh(wt, 'rev-parse', 'HEAD').trim(), base: 'main' })).toBeUndefined();
+  });
+
+  it('a new file in the merge commit, uncommitted work, or work other than the reviewed one: undefined', async () => {
+    const added = await conflictedDocsMerge();
+    write(added.wt, 'docs.md', bothRows(added.table));
+    write(added.wt, 'new.txt', 'new\n');
+    sh(added.wt, 'add', '-A');
+    sh(added.wt, 'commit', '-q', '--no-edit');
+    expect(await resolvedBaseMerge(added.wt, { reviewed: added.reviewed, current: sh(added.wt, 'rev-parse', 'HEAD').trim(), base: 'main' })).toBeUndefined();
+
+    const dirty = await conflictedDocsMerge();
+    write(dirty.wt, 'docs.md', bothRows(dirty.table));
+    sh(dirty.wt, 'add', '-A');
+    sh(dirty.wt, 'commit', '-q', '--no-edit');
+    write(dirty.wt, 'a.txt', 'dirty\n');
+    expect(await resolvedBaseMerge(dirty.wt, { reviewed: dirty.reviewed, current: await worktreeFingerprint(dirty.wt), base: 'main' })).toBeUndefined();
+    // Reviewed at another commit (the first one): the merge's first parent is not the reviewed work.
+    const init = sh(dirty.wt, 'rev-list', '--max-parents=0', 'HEAD').trim();
+    expect(await resolvedBaseMerge(dirty.wt, { reviewed: init, current: sh(dirty.wt, 'rev-parse', 'HEAD').trim(), base: 'main' })).toBeUndefined();
+  });
+
+  it('a clean merge of main: undefined (onlyBaseMergedIn keeps that review)', async () => {
+    const { repo, wt } = await setup();
+    const reviewed = sh(wt, 'rev-parse', 'HEAD').trim();
+    write(repo, 'b.txt', 'b from main\n');
+    commitAll(repo, 'main moves on');
+    sh(wt, 'merge', '-q', '--no-edit', 'main');
+    expect(await resolvedBaseMerge(wt, { reviewed, current: sh(wt, 'rev-parse', 'HEAD').trim(), base: 'main' })).toBeUndefined();
+  });
+
+  it('refuses input it cannot trust', async () => {
+    const { wt, reviewed, table } = await conflictedDocsMerge();
+    write(wt, 'docs.md', bothRows(table));
+    sh(wt, 'add', '-A');
+    sh(wt, 'commit', '-q', '--no-edit');
+    const head = sh(wt, 'rev-parse', 'HEAD').trim();
+    expect(await resolvedBaseMerge(wt, { reviewed, current: head, base: '--output=x' })).toBeUndefined();
+    expect(await resolvedBaseMerge(wt, { reviewed: 'HEAD~1', current: head, base: 'main' })).toBeUndefined();
+  });
+});
+
+describe('matchResolution', () => {
+  const merged = 'a\n<<<<<<< ours\nb1\n||||||| base\nb\n=======\nb2\n>>>>>>> theirs\nc\nd\n<<<<<<< ours\ne1\n=======\ne2\n>>>>>>> theirs\nf\n';
+
+  it('finds each resolution between the lines git merged on its own', () => {
+    expect(matchResolution(merged, 'a\nb1\nb2\nc\nd\ne2\nf\n')).toEqual([
+      { line: 2, ours: 'b1\n', ancestor: 'b\n', theirs: 'b2\n', result: 'b1\nb2\n' },
+      { line: 6, ours: 'e1\n', theirs: 'e2\n', result: 'e2\n' },
+    ]);
+    // A resolution may drop both sides.
+    expect(matchResolution(merged, 'a\nc\nd\nf\n')?.map((h) => h.result)).toEqual(['', '']);
+  });
+
+  it('an edit to a line git merged on its own: undefined', () => {
+    expect(matchResolution(merged, 'a\nb1\nc\nD\ne1\nf\n')).toBeUndefined();
+    expect(matchResolution(merged, 'A\nb1\nc\nd\ne1\nf\n')).toBeUndefined();
+    expect(matchResolution(merged, 'a\nb1\nc\nd\ne1\nf\ng\n')).toBeUndefined();
+    expect(matchResolution(merged, 'a\nb1\nd\ne1\nf\n')).toBeUndefined();
+  });
+
+  it('no conflict markers, or markers that do not nest: undefined', () => {
+    expect(matchResolution('a\nb\n', 'a\nb\n')).toBeUndefined();
+    expect(matchResolution('a\n<<<<<<< ours\nb\n', 'a\nb\n')).toBeUndefined();
+    expect(parseConflicts('a\n=======\nb\n')).toBeUndefined();
+  });
+
+  it('keeps CRLF line endings', () => {
+    expect(matchResolution('a\r\n<<<<<<< ours\r\nb1\r\n=======\r\nb2\r\n>>>>>>> theirs\r\nc\r\n', 'a\r\nb1\r\nb2\r\nc\r\n')).toEqual([{ line: 2, ours: 'b1\r\n', theirs: 'b2\r\n', result: 'b1\r\nb2\r\n' }]);
+    expect(matchResolution('a\r\n<<<<<<< ours\r\nb1\r\n=======\r\nb2\r\n>>>>>>> theirs\r\nc\r\n', 'a\nb1\nc\n')).toBeUndefined();
   });
 });
 

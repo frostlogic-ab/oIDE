@@ -486,6 +486,12 @@ export const ReviewVerdict = z.object({
   criteriaChanged: z.boolean().optional(),
   /** The unmet criteria went to the builder with Send feedback (they go once, first). */
   criteriaSent: z.boolean().optional(),
+  /**
+   * A resolution review (ADR 0036): the work was reviewed before and only main was merged in since, with
+   * conflicts resolved and nothing else changed. The reviewer judged the resolution, not the whole branch:
+   * the conflicted files, and the commit the feature itself was reviewed at.
+   */
+  resolution: z.object({ files: z.array(z.string().min(1).max(4096)).max(500), featureReviewedAt: z.string().min(1).max(200) }).optional(),
 });
 export type ReviewVerdict = z.infer<typeof ReviewVerdict>;
 
@@ -499,6 +505,17 @@ export function reviewedByLine(v: Pick<ReviewVerdict, 'provider' | 'builderProvi
   if (!v.fallbackReason) return `Reviewed by ${name}`;
   const same = (v.builderProvider ?? v.provider) === v.provider;
   return same ? `Reviewed by the same CLI (${name}): ${v.fallbackReason}` : `Reviewed by ${name} instead: ${v.fallbackReason}`;
+}
+
+/**
+ * What a resolution review covered, as the gate and Review say it: "Resolution reviewed (2 files); feature
+ * reviewed at 1a2b3c4". Undefined for a review of the whole change.
+ */
+export function resolutionLine(v: Pick<ReviewVerdict, 'resolution'> | undefined): string | undefined {
+  const r = v?.resolution;
+  if (!r) return undefined;
+  const at = /^[0-9a-f]{40,64}$/.test(r.featureReviewedAt) ? r.featureReviewedAt.slice(0, 7) : r.featureReviewedAt;
+  return `Resolution reviewed (${r.files.length} file${r.files.length === 1 ? '' : 's'}); feature reviewed at ${at}`;
 }
 
 /** The unmet criteria of a verdict, numbered as the reviewer saw them (1-based). */
