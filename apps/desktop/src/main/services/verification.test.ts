@@ -1003,6 +1003,26 @@ describe('VerificationService: merge-only re-verify (card comments)', () => {
     expect(h.track).toHaveBeenCalledWith({ outcome: 'verified', rounds: '0', checks: 'passed', reviewer: 'off', trigger: 'submit', review_kept: false, merge_only: true });
   });
 
+  it('a person cleared Verified first (a message, Ask to resolve): the merge-only submit is still one line and quiet', async () => {
+    const h = harness({ agent: { verification: verified }, mergedIn: merged });
+    // Every summary reaches the gate; the person then sends "merge main and resubmit" (or clicks Ask to resolve).
+    h.publish({});
+    h.svc.noteUserAction('a1');
+    expect(h.ver()).toBeUndefined();
+    h.work();
+    h.setFingerprint('fp-2');
+    await h.submit();
+    expect(h.mergedIn).toHaveBeenCalledWith('a1', 'fp-1', 'fp-2');
+    expect(h.ver()).toMatchObject({ state: 'verified', fingerprint: 'fp-2', mergedIn: merged });
+    expect(h.notifyReady).toHaveBeenLastCalledWith('a1', { outcome: 'verified', mergeOnly: true });
+    // The next merge-only submit compares with fp-2, the latest Verified.
+    h.svc.noteUserAction('a1');
+    h.work();
+    h.setFingerprint('fp-3');
+    await h.submit();
+    expect(h.mergedIn).toHaveBeenLastCalledWith('a1', 'fp-2', 'fp-3');
+  });
+
   it('a feature change after Verified: no mergedIn, the ordinary notice', async () => {
     const h = harness({ agent: { verification: verified } });
     h.setFingerprint('fp-2');

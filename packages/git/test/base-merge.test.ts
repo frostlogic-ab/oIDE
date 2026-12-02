@@ -141,6 +141,27 @@ describe('mergedInOnly', () => {
     expect(await mergedInOnly(wt, { fromTree: verified, currentTree: await worktreeFingerprint(wt), base: 'main' })).toEqual({ commit: head(wt), merges: 1, conflicts: ['docs/table.md'] });
   });
 
+  it('a conflict resolved by moving the branch row after main\'s: still merge-only (only the wording changes; checks and reviewer still run)', async () => {
+    const repo = makeRepo({ 'docs/table.md': '| a |\n| b |\n' });
+    const wt = join(repo, '..', 'wt-moved');
+    sh(repo, 'worktree', 'add', '-q', '-b', 'moved', wt, 'main');
+    write(wt, 'docs/table.md', '| a |\n| b |\n| branch row |\n');
+    commitAll(wt, 'a row');
+    const verified = await worktreeFingerprint(wt);
+    write(repo, 'docs/table.md', '| a |\n| b |\n## Main section\n| main row |\n');
+    commitAll(repo, 'a section on main');
+    try {
+      sh(wt, 'merge', '-q', '--no-edit', 'main');
+    } catch {
+      // conflict expected
+    }
+    // The branch's row now sits after main's section: changedLinesKey ignores where the lines sit.
+    write(wt, 'docs/table.md', '| a |\n| b |\n## Main section\n| main row |\n| branch row |\n');
+    sh(wt, 'add', '-A');
+    sh(wt, 'commit', '-q', '--no-edit');
+    expect(await mergedInOnly(wt, { fromTree: verified, currentTree: await worktreeFingerprint(wt), base: 'main' })).toMatchObject({ merges: 1, conflicts: ['docs/table.md'] });
+  });
+
   it('a conflict resolved by rewriting the branch line: the feature changed', async () => {
     const { repo, wt, verified } = await setup();
     write(repo, 'a.txt', lines(40).replace('line 2\n', 'line 2 changed by main\n'));

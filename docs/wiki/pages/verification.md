@@ -704,13 +704,17 @@ passes after the first Verified only say "merged main, resolved two table rows, 
 tells those apart:
 
 - **What counts.** A gate (a submit, a conflict round, or a re-verify on its own) that ends Verified on
-  work that was Verified before it (`Gate.since`, the earlier fingerprint) and whose only change since is
+  work that was Verified before it (`Gate.since`: the earlier fingerprint, from the state or, when a
+  person's message, Ask to resolve, Pause or Stop cleared the state since, from `lastVerified`, kept per
+  agent until it is forgotten) and whose only change since is
   main merged in (`mergedInOnly` in `packages/git/src/base-merge.ts`): walking HEAD's first parents back
   to a commit with the earlier tree, every commit on the way is a merge whose second parent is on the
   agent's base branch (or `origin/<base>`); nothing is uncommitted; and the branch's own changes against
   the base are the same before and after (`changedLinesKey`: each file's added and removed lines, context,
   positions and blob ids aside). Conflicts resolved by keeping both sides keep them the same; a conflict
-  resolved by rewriting the branch's lines, or any edit made in a merge, does not. Looser than
+  resolved by rewriting the branch's lines, or any edit made in a merge, does not. A resolution that only
+  moves the branch's lines elsewhere in the file (its row after a section main added) still counts:
+  accepted, because only the wording changes, the checks and the reviewer still run. Looser than
   `onlyBaseMergedIn` (which keeps a reviewer's pass, so it allows no conflict): this one only decides how
   much oIDE says. The conflicted files come from `git merge-tree --write-tree --name-only` per merge.
 - **Never after a send-back.** A gate that sent checks or review findings back to the agent
@@ -830,7 +834,8 @@ user cancels (a message, Stop, Pause) leaves the card in progress until the next
 A gate that ends Verified with only main merged in since the work was last Verified
 ([merge-only](#merge-only-re-verify-one-line-no-notice)) posts one line instead of the agent's summary:
 "Main merged in (9f5b307), 2 conflicts in docs resolved · Verified again · checks 4/4". A re-verify on
-its own posts one line too: that, or "Checked again after the work changed · <outcome>". The card panel
+its own posts one line when main was merged in ("Main merged in …") or when it did not end Verified
+("Checked again after the work changed · <outcome>"); Verified again after a person's edit adds nothing. The card panel
 pins the latest of these gate lines above the comments.
 
 ### UI

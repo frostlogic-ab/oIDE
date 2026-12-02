@@ -526,6 +526,9 @@ describe('BoardFollowService: re-verifies after a main merge', () => {
     t.svc.gateEnded('a1', { outcome: 'failed', again: true });
     // A re-verify that found nothing to check says nothing.
     t.svc.gateEnded('a1', { outcome: 'skipped', again: true });
+    // Verified again after a person's edit (no main merge): nothing either, the card already says Verified.
+    t.live.set('a1', summary('a1', { status: 'ready-for-review', createdAt: 900, review, checksRun, verification: { ...verified, fingerprint: 'f3', finishedAt: 5000 } }));
+    t.svc.gateEnded('a1', { outcome: 'verified', again: true });
     await t.svc.idle();
     expect(t.card().comments.map((m) => m.text).slice(1)).toEqual(['Main merged in (9f5b307) · Verified again · checks 4/4', 'Checked again after the work changed · Gate failed: The checks still fail.']);
     expect(t.column()).toBe('In review');
@@ -549,7 +552,9 @@ describe('mergedInLine and reverifiedLine', () => {
     expect(mergedInLine({ verification: { ...v, mergedIn: { commit: 'abcdef0123', merges: 1, conflicts: ['docs/a.md', 'src/b.ts'] } } })).toBe('Main merged in (abcdef0), 2 conflicts resolved · Verified again · checks passed · reviewer pass');
     // Not Verified: no merge-only line.
     expect(mergedInLine({ verification: { ...v, state: 'failed', reason: 'x', mergedIn: { commit: 'abcdef0123', merges: 1, conflicts: [] } } })).toBeUndefined();
-    expect(reverifiedLine({ verification: v })).toBe('Checked again after the work changed · Verified again · checks passed · reviewer pass');
+    // Verified again after a change that is not a main merge (a person's edit): nothing to add.
+    expect(reverifiedLine({ verification: v })).toBeUndefined();
+    expect(reverifiedLine({ verification: { ...v, state: 'needs-person' } })).toBe('Checked again after the work changed · Needs a person: it touches paths that always need one.');
     expect(reverifiedLine({ verification: { ...v, state: 'checking' } })).toBeUndefined();
   });
 

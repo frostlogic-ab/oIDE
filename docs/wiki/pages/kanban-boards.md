@@ -353,7 +353,7 @@ relying on the agent:
 | reaches `ready-for-review` (each new `submit_for_review`), gate off or not applicable | to the in-review column, with a comment "Ready for review. The agent's summary:" and the start of its review summary (500 characters at most) |
 | its verification gate ends (`verified`, `failed`, `needs-person`), gate on | to the in-review column, once, with the same comment led by the gate's outcome ("Verified · checks 4/4 · reviewer pass", "Gate failed after 3 rounds: <reason>", "Needs a person: touches <paths>") |
 | … ends Verified again and the only change since it was last Verified is main merged in | to the in-review column, with one line instead of the summary: "Main merged in (9f5b307), 2 conflicts in docs resolved · Verified again · checks 4/4" |
-| the gate re-verifies on its own (no submit) and ends | no move; one line: the same "Main merged in …", or "Checked again after the work changed · <outcome>" |
+| the gate re-verifies on its own (no submit) and ends | no move; Verified again after a main merge: the same "Main merged in …" line; not Verified: "Checked again after the work changed · <outcome>"; Verified again after any other change: nothing |
 | is archived with reason `merged` (Merge in oIDE, or its PR merged on the forge) | to the first done column, with a comment "Merged (pull request #N)" or "Merged (<short commit>)" |
 | is archived as `discarded`, or removed | no move; a comment "The agent was discarded" |
 | ends in `error` | nothing (the Wall already calls the user) |
@@ -374,8 +374,9 @@ relying on the agent:
   gets one line (`mergedInLine`): the latest merge commit, how many conflicts were resolved and the top
   folder they share, then the outcome. No Ready notice either. Full summaries stay for submits that
   change the feature, review rounds (a send-back is never merge-only) and gate failures. A re-verify the
-  gate runs on its own (no submit) leaves one line whatever its outcome (`reverifiedLine`; once per gate
-  run, by its `finishedAt` in the follow record); one that found nothing to check says nothing.
+  gate runs on its own (no submit) leaves one line when main was merged in or when it did not end
+  Verified (`reverifiedLine`; once per gate run, by its `finishedAt` in the follow record); Verified again
+  after a person's edit, or nothing to check, says nothing: the card already says Verified.
 - **Latest gate state, pinned**: the card panel shows the newest gate line oIDE wrote above the comments
   ("Latest gate state", `latestGateComment` in `@oide/protocol`: the newest comment by `oide` whose first
   line leads with a gate outcome), once the card has more than one comment, so the current answer needs

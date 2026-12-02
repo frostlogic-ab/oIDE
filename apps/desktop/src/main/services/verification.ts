@@ -286,6 +286,12 @@ export class VerificationService {
   private readonly reverified = new Map<string, string[]>();
   /** Per Verified agent: what its last summary said about the work, to notice a change. */
   private readonly lastSeen = new Map<string, string>();
+  /**
+   * Per agent: the fingerprint its work was last Verified on. Kept apart from the state, which a person's
+   * message, Ask to resolve, Pause or Stop clears (`noteUserAction`): the merge-only check of the next
+   * submit still compares with it. Cleared only when the agent is forgotten.
+   */
+  private readonly lastVerified = new Map<string, string>();
   /** Gate runs that failed in the same test files across agents (one alarm for the line). */
   private readonly line = new LineAlarms();
   private closed = false;
@@ -324,6 +330,14 @@ export class VerificationService {
   /** The gate is working on this agent (a step runs, waits to start, or the agent is fixing). */
   active(agentId: string): boolean {
     return this.gates.has(agentId);
+  }
+
+  /**
+   * The fingerprint the work was last Verified on: the current state's while it is Verified, else the one
+   * remembered (a person's message or Ask to resolve cleared the state since).
+   */
+  private verifiedSince(agentId: string, v: AgentVerification | undefined): string | undefined {
+    return (v?.state === 'verified' ? v.fingerprint : undefined) ?? this.lastVerified.get(agentId);
   }
 
   /** Hold back "ready for review" while the gate works: it fires when the gate ends. */
@@ -372,7 +386,7 @@ export class VerificationService {
       // A send-back from before a restart: the round carries on.
       const prev = this.o.agents.get(agentId)?.verification;
       const round = prev?.state === 'fixing' ? prev.round : 0;
-      const since = prev?.state === 'verified' ? prev.fingerprint : undefined;
+      const since = this.verifiedSince(agentId, prev);
       g = { agentId, phase: 'submitted', round, maxRounds: this.settings.maxRounds, startedAt: this.now, token: 0, sawWorking: false, checks: 'pending', reviewer: 'off', ...(since ? { since } : {}) };
       this.gates.set(agentId, g);
     }
@@ -448,6 +462,7 @@ export class VerificationService {
     this.unschedule(agentId);
     this.reverified.delete(agentId);
     this.lastSeen.delete(agentId);
+    this.lastVerified.delete(agentId);
     this.line.forget(agentId);
   }
 
@@ -508,6 +523,7 @@ export class VerificationService {
    */
   private watchVerified(s: AgentSummary): void {
     const v = s.verification;
+    if (v?.state === 'verified' && v.fingerprint) this.lastVerified.set(s.id, v.fingerprint);
     if (!v || !RECHECKED_STATES.has(v.state) || !v.fingerprint) {
       this.lastSeen.delete(s.id);
       return this.unschedule(s.id);
@@ -587,7 +603,8 @@ export class VerificationService {
     if (this.o.accountLimited?.(agentId)) return false;
     const s = this.settings;
     const prev = a.verification;
-    const g: Gate = { agentId, phase: 'fixing', round: 1, maxRounds: s.maxRounds, startedAt: this.now, token: 0, sawWorking: false, checks: 'pending', reviewer: s.reviewer ? 'pending' : 'off', fixing: 'conflicts', reason: CONFLICTS_NOTE, ...(prev?.state === 'verified' && prev.fingerprint ? { since: prev.fingerprint } : {}) };
+    const since = this.verifiedSince(agentId, prev);
+    const g: Gate = { agentId, phase: 'fixing', round: 1, maxRounds: s.maxRounds, startedAt: this.now, token: 0, sawWorking: false, checks: 'pending', reviewer: s.reviewer ? 'pending' : 'off', fixing: 'conflicts', reason: CONFLICTS_NOTE, ...(since ? { since } : {}) };
     this.gates.set(agentId, g);
     this.unschedule(agentId);
     this.publish(g, 'fixing');
@@ -816,6 +833,7 @@ export class VerificationService {
       this.o.notifyReady(g.agentId, { outcome: 'needs-person', ...this.again(g) });
       return;
     }
+    if (now) this.lastVerified.set(g.agentId, now);
     this.publish(g, 'verified', { ...(now ? { fingerprint: now } : {}), ...(mergedIn ? { mergedIn } : {}), finishedAt: this.now });
     this.trackEnd(g, 'verified', !!mergedIn);
     this.o.notifyReady(g.agentId, { outcome: 'verified', ...this.again(g), ...(mergedIn && !g.auto ? { mergeOnly: true } : {}) });

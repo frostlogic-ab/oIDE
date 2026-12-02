@@ -66,8 +66,10 @@ const MERGED_IN_DEPTH = 20;
  * and changed lines, context and positions aside). A conflict resolved by keeping both sides keeps them
  * the same; one that rewrote the branch's lines, or any edit made in a merge, does not.
  *
- * Looser than `onlyBaseMergedIn` (which keeps a reviewer's pass, so it allows no conflict and no moved
- * context): this one only decides how much a card says about a re-verify. Undefined when it is not
+ * Where the lines sit is not compared: a resolution that moves the branch's lines (its row after a
+ * section main added) still counts. Looser than `onlyBaseMergedIn` (which keeps a reviewer's pass, so it
+ * allows no conflict and no moved context): this one only decides how much a card says about a
+ * re-verify; the checks and the reviewer run either way. Undefined when it is not
  * merge-only or git cannot tell.
  */
 export async function mergedInOnly(repo: Repo, opts: { fromTree: string; currentTree: string; base: string }): Promise<BaseMergedIn | undefined> {

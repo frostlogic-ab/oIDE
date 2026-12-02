@@ -11,7 +11,7 @@ import { BOARD_CHANGED_LEAD as CHANGED_LEAD, BOARD_LIMITS, BOARD_MERGED_IN_LEAD 
  * | reaches `ready-for-review` (each submit) | to the in-review column, comment quoting the start of its summary |
  * | its verification gate ends (gate on)     | to the in-review column, the same comment led by the gate's outcome |
  * | … Verified again, only main merged in    | to the in-review column, one line: "Main merged in (9f5b307), 2 conflicts in docs resolved · Verified again · checks 4/4" |
- * | the gate re-verified on its own          | no move, one line: the same, or "Checked again after the work changed · <outcome>" |
+ * | the gate re-verified on its own          | no move; after a main merge the same line; not Verified: "Checked again after the work changed · <outcome>"; else nothing |
  * | archived with reason `merged`            | to the first done column, comment "Merged" (PR # or commit)    |
  * | archived as `discarded`, or removed      | no move, comment "The agent was discarded"                    |
  * | ends in `error`                          | nothing (the Wall already calls the user)                     |
@@ -191,12 +191,17 @@ export function mergedInLine(s: Pick<AgentSummary, 'verification' | 'checksRun' 
   return `${MERGED_IN_LEAD}${times} (${m.commit.slice(0, 7)})${conflicts} · ${outcome.replace(/^Verified/, 'Verified again')}`;
 }
 
-/** The one line for a gate oIDE ran on its own on changed work, once it ended. */
+/**
+ * The one line for a gate oIDE ran on its own on changed work, once it ended: Verified again after main
+ * was merged in, or an outcome that is not Verified (the card's answer changed). Verified again after
+ * any other change (a person's edit) says nothing: the card already says Verified.
+ */
 export function reverifiedLine(s: Pick<AgentSummary, 'verification' | 'checksRun' | 'needsPerson'>): string | undefined {
   const merged = mergedInLine(s);
   if (merged) return merged;
+  if (s.verification?.state === 'verified') return undefined;
   const outcome = gateLine(s);
-  return outcome ? `${CHANGED_LEAD} · ${outcome.replace(/^Verified/, 'Verified again')}` : undefined;
+  return outcome ? `${CHANGED_LEAD} · ${outcome}` : undefined;
 }
 
 /** "Merged", with the pull request number or the short merge commit when there is one. */
