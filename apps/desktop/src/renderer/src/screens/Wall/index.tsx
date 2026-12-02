@@ -27,6 +27,7 @@ import { AgentTile, tileDomId } from './components/AgentTile';
 import { ArchivedList } from './components/ArchivedList';
 import { ArtifactsAside } from './components/ArtifactsAside';
 import { CompactDialog } from './components/CompactDialog';
+import { ChecksListHeldBanners } from './components/ChecksListHeld';
 import { LineAlarmBanners } from './components/LineAlarms';
 import { ProjectSidebar, openProject } from './components/ProjectSidebar';
 import { openNewProject } from '../../stores/newProject';
@@ -318,6 +319,8 @@ export default function WallScreen() {
 
         {/* One alarm for the line: agents held because they failed in the same test files (verification.md). */}
         {!archived && (filter === 'all' || filter === 'needs') && <LineAlarmBanners scope={scope} />}
+        {/* One notice per project whose checks list changed: its held agents count once (verification.md). */}
+        {!archived && (filter === 'all' || filter === 'needs') && <ChecksListHeldBanners scope={scope} />}
 
         {archived ? (
           <ArchivedList scope={scope} />

@@ -7,7 +7,7 @@
  * A tooltip is a list of lines: first the specifics of this badge (round, reason, file count, blockers,
  * a number), then the fixed sentence. Pure: no React, no stores.
  */
-import { AGENT_PROVIDER_LABELS, budgetSpendText, reviewedByLine, type AgentBudget, type AgentProvider, type AgentVerification, type AutopilotHoldReason, type ReviewVerdict } from '@oide/protocol';
+import { AGENT_PROVIDER_LABELS, budgetSpendText, resolutionLine, reviewedByLine, type AgentBudget, type AgentProvider, type AgentVerification, type AutopilotHoldReason, type ReviewVerdict } from '@oide/protocol';
 import { roundText } from '../screens/Review/verification';
 
 /** A one-time tip's title and the fixed sentence it shares with the badge's tooltip. */
@@ -48,7 +48,7 @@ export const GATE_TIPS: Record<GateState, TipText> = {
   },
   'checks-missing': {
     title: 'Checks did not run',
-    body: "The project declares checks, but none ran on this work, so it isn't Verified. Merge main into the branch (Keep waiting branches current does it for you) and oIDE runs them again.",
+    body: "The project declares checks, but none ran on this work, so it isn't Verified, and it is never opened as a pull request or landed. The reason says what gets them to run: accept a changed list in Review, fix an unreadable checks file, or merge main into the branch.",
   },
 };
 
@@ -73,9 +73,10 @@ export const VERDICT_TIPS: Record<ReviewVerdict['result'], string> = {
 };
 
 /** A builder tile's verdict badge: who reviewed it and its summary, then what the verdict means. */
-export function verdictTip(v: Pick<ReviewVerdict, 'result' | 'summary' | 'provider' | 'builderProvider' | 'fallbackReason'>): string[] {
+export function verdictTip(v: Pick<ReviewVerdict, 'result' | 'summary' | 'provider' | 'builderProvider' | 'fallbackReason' | 'resolution'>): string[] {
   const summary = v.summary.trim().slice(0, 200);
-  return [`${reviewedByLine(v)}.`, ...(summary ? [summary] : []), VERDICT_TIPS[v.result]];
+  const scoped = resolutionLine(v);
+  return [`${reviewedByLine(v)}.`, ...(scoped ? [`${scoped}.`] : []), ...(summary ? [summary] : []), VERDICT_TIPS[v.result]];
 }
 
 // ── Paths that always need a person (ADR 0035) ───────────────────────────────
