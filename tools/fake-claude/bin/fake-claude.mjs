@@ -898,7 +898,10 @@ const SCENARIOS = {
   async slow() {
     const id = messageId();
     let text = '';
-    for (let i = 1; i <= 400; i++) {
+    // About 10 s of streaming, by the clock: 400 timers of 25 ms took 20 s and more on a loaded
+    // machine, so tests waiting for the turn to end failed on timer drift alone.
+    const until = Date.now() + 10_000;
+    for (let i = 1; i <= 400 && Date.now() < until; i++) {
       text += `${i}\n`;
       await emit({ type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: `${i}\n` } }, session_id: sessionId, parent_tool_use_id: null, uuid: uuid(), api_message_id: id }, 25);
     }
