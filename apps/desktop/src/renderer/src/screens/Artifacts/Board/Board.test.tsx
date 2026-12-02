@@ -14,6 +14,7 @@ import { useRouter } from '../../../stores/router';
 import { BoardViewer } from './BoardViewer';
 import { APPROVAL_TIPS, BLOCKED_TIP, NEXT_CHIP_HELD_TIP, NEXT_CHIP_TIP } from '../../../lib/badgeTips';
 import { autopilotLine } from './AutopilotBar';
+import { useReadinessPanel } from './ReadinessPanel';
 
 type Detail = CommandOutput<'artifacts.get'>;
 const now = Date.now();
@@ -34,6 +35,9 @@ const seenCalls: Array<Record<string, string>> = [];
 /** Main's issue sync of this board (kanban-boards.md › Sources), as `issues.status` returns it; null: not answered. */
 let issueStatus: CommandOutput<'issues.status'> | null;
 const issueCalls: Array<[string, unknown]> = [];
+/** The board project's checks (`checks.forProject`); null: not answered. */
+let checksInfo: CommandOutput<'checks.forProject'> | null;
+const acceptCalls: unknown[] = [];
 
 const meta = () => ArtifactMeta.parse({ id: 'art-b', slug: 'backlog', title: 'Product Backlog', kind: 'board', projectId: 'oide', location: 'repo', version, entry: 'board.json', createdAt: now, updatedAt: now });
 const detailNow = (): Detail => ({ meta: meta(), content: serializeBoard(board), uses: [], versions: [{ version, ts: now, author: 'user' }] });
@@ -60,6 +64,16 @@ const invoke = vi.fn(async (command: string, input: unknown): Promise<unknown> =
     return issueStatus;
   }
   if (command === 'usage.boardFlow') return boardFlow;
+  if (command === 'checks.forProject') {
+    if (!checksInfo) throw new Error(`[not_implemented] ${command}`);
+    return checksInfo;
+  }
+  if (command === 'checks.accept') {
+    acceptCalls.push(input);
+    if (checksInfo) checksInfo = { ...checksInfo, accepted: true };
+    return { ok: true };
+  }
+  if (command === 'settings.humanPaths') return { builtIn: ['.oide/**', '.claude/**'], global: [], project: ['infra/**'], projectTrusted: true };
   if (command === 'autopilot.status') return { paused: false, boards: [{ boardId: 'art-b', ...autopilot }] };
   if (command === 'autopilot.setEnabled') {
     autopilotCalls.push(input);
@@ -109,6 +123,9 @@ beforeEach(() => {
   refuse = null;
   issueStatus = null;
   issueCalls.length = 0;
+  checksInfo = null;
+  acceptCalls.length = 0;
+  useReadinessPanel.setState({ boardId: null });
   invoke.mockClear();
   useAgents.setState({ byId: {} });
   useSettings.setState({ settings: null });
@@ -812,5 +829,81 @@ describe('GitHub issues as cards (kanban-boards.md › Sources)', () => {
     expect(within(section).getByText(/changed on GitHub/)).toBeTruthy();
     fireEvent.click(within(section).getByRole('button', { name: 'Refresh from issue' }));
     await waitFor(() => expect(issueCalls).toContainEqual(['issues.refreshCard', { boardId: 'art-b', cardId }]));
+  });
+});
+
+describe('Autopilot readiness (autopilot.md › Setup)', () => {
+  const trusted = () => useProjects.setState({ list: [{ id: 'oide', name: 'oide', path: '/p/oide', trusted: true, createdAt: 1 }], loaded: true });
+  const station = (id: string) => document.querySelector(`[data-station="${id}"]`) as HTMLElement;
+
+  it('a trusted project with a default board: "Ready: n of 9" opens the panel, which names what is missing', async () => {
+    useSettings.setState({ settings: Settings.parse(fxSettings) });
+    trusted();
+    checksInfo = { checks: [{ id: 'test', name: 'Tests', command: 'pnpm test', timeoutSec: 600 }], trusted: true, accepted: false, hash: 'a'.repeat(64), exists: true, errors: [] };
+    render(<Harness />);
+    // Missing: the two queued cards have no acceptance criteria, and the checks are not accepted.
+    const link = await screen.findByTestId('readiness-link');
+    await waitFor(() => expect(link.textContent).toBe('Ready: 7 of 9'));
+    fireEvent.click(link);
+    const panel = await screen.findByTestId('readiness-panel');
+    expect(within(panel).getAllByRole('listitem').map((li) => li.getAttribute('data-station'))).toEqual(['project', 'board', 'cards', 'checks', 'gate', 'human-paths', 'landing', 'merge', 'limits']);
+    expect(station('cards').getAttribute('data-state')).toBe('missing');
+    expect(station('landing').textContent).toContain('Off: you open pull requests by hand');
+    expect(station('human-paths').textContent).toContain('2 built in · 0 for every project · 1 in this project');
+
+    // Accept: main is asked (it confirms natively), and the panel reads the checks again without reopening.
+    fireEvent.click(within(station('checks')).getByRole('button', { name: 'Accept' }));
+    await waitFor(() => expect(station('checks').getAttribute('data-state')).toBe('ready'));
+    expect(acceptCalls).toEqual([{ projectId: 'oide', hash: 'a'.repeat(64) }]);
+    expect(within(panel).getByRole('status').textContent).toContain('Ready: 8 of 9');
+
+    // A setting changed elsewhere shows at once.
+    const s = Settings.parse(fxSettings);
+    s.agents.verification.checks = false;
+    act(() => useSettings.setState({ settings: s }));
+    expect(station('gate').getAttribute('data-state')).toBe('missing');
+    expect(screen.getByTestId('readiness-link').textContent).toBe('Ready: 7 of 9');
+
+    // Open the first one: the first queued card without criteria opens next to the panel.
+    fireEvent.click(within(station('cards')).getByRole('button', { name: 'Open the first one' }));
+    expect(await screen.findByRole('textbox', { name: 'Title' })).toBeTruthy();
+    expect((screen.getByRole('textbox', { name: 'Title' }) as HTMLInputElement).value).toBe('Fix login');
+    expect(screen.getByTestId('readiness-panel')).toBeTruthy();
+  });
+
+  it('actions open the right place: Settings on the block (Back reopens the board), or Columns and properties', async () => {
+    useSettings.setState({ settings: Settings.parse(fxSettings) });
+    useProjects.setState({ list: [{ id: 'oide', name: 'oide', path: '/p/oide', trusted: false, createdAt: 1 }], loaded: true });
+    act(() => useReadinessPanel.getState().open('art-b'));
+    render(<Harness />);
+    fireEvent.click(within(station('project')).getByRole('button', { name: 'Trust this project…' }));
+    expect(useRouter.getState().route).toEqual({ screen: 'settings', params: { section: 'projects', anchor: 'project', projectId: 'oide' } });
+    expect(useRouter.getState().back.at(-1)).toEqual({ screen: 'artifacts', params: { artifactId: 'art-b', open: true } });
+    expect(useReadinessPanel.getState().boardId).toBe('art-b');
+
+    fireEvent.click(within(station('limits')).getByRole('button', { name: 'Edit…' }));
+    expect(useRouter.getState().route).toEqual({ screen: 'settings', params: { section: 'agents', anchor: 'autopilot' } });
+
+    // Trusting the project (in Settings) shows here at once.
+    act(() => trusted());
+    expect(station('project').getAttribute('data-state')).toBe('ready');
+
+    const noRoles = { ...board, roles: { done: [] } } as KanbanBoard;
+    board = noRoles;
+    cleanup();
+    render(<Harness />);
+    fireEvent.click(within(station('board')).getByRole('button', { name: 'Set roles…' }));
+    expect(await screen.findByRole('dialog', { name: 'Columns and properties' })).toBeTruthy();
+    expect(screen.getByRole('tab', { name: 'Columns' }).getAttribute('aria-selected')).toBe('true');
+  });
+
+  it('Columns and properties opens the panel too', async () => {
+    useSettings.setState({ settings: Settings.parse(fxSettings) });
+    trusted();
+    render(<Harness />);
+    fireEvent.click(screen.getByRole('button', { name: 'Columns and properties' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Autopilot readiness…' }));
+    expect(await screen.findByTestId('readiness-panel')).toBeTruthy();
+    expect(screen.queryByRole('dialog', { name: 'Columns and properties' })).toBeNull();
   });
 });

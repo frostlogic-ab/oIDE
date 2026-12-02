@@ -26,6 +26,9 @@ import { BoardSettings } from './BoardSettings';
 import { BoardView } from './BoardView';
 import { CardPanel } from './CardPanel';
 import { issueSyncLine, syncNowTitle, useIssueSync, type IssueSync } from './issueSync';
+import { ReadinessPanel, useReadiness, useReadinessPanel } from './ReadinessPanel';
+import { readyCount } from './readiness';
+import { trackReadinessOpened } from '../../../lib/telemetry';
 
 type Detail = CommandOutput<'artifacts.get'>;
 
@@ -79,10 +82,27 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
   const goTo = (to: string | null) => {
     if (to !== openCard) guard(() => setOpenCard(to));
   };
-  const close = () => guard(onClose);
+  const close = () =>
+    guard(() => {
+      // Leaving the board closes its readiness panel; a trip to Settings (not a close) keeps it open.
+      if (useReadinessPanel.getState().boardId === meta.id) useReadinessPanel.getState().close();
+      onClose();
+    });
   const [settings, setSettings] = useState<false | 'properties' | 'columns' | 'sources'>(false);
   /** GitHub issues as cards (kanban-boards.md › Sources): the sync status, Sync now, Refresh from issue. */
   const issues = useIssueSync(meta.id, meta.version);
+  /** Autopilot readiness (ReadinessPanel.tsx): open for this board, and its stations (also the header's "Ready: 7 of 9"). */
+  const readinessOpen = useReadinessPanel((s) => s.boardId === meta.id);
+  const readiness = useReadiness(meta, 'board' in saved ? saved.board : null);
+  const readyNow = useRef(0);
+  readyNow.current = readyCount(readiness.stations).ready;
+  const openReadiness = useCallback(
+    (from: 'header' | 'switch' | 'board_settings' | 'menu') => {
+      if (useReadinessPanel.getState().boardId !== meta.id) trackReadinessOpened(from, readyNow.current);
+      useReadinessPanel.getState().open(meta.id);
+    },
+    [meta.id],
+  );
   const [message, setMessage] = useState('');
   const announce = useCallback((m: string) => setMessage(m), []);
 
@@ -252,7 +272,7 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
           )}
         </div>
         <div className="flex-1" />
-        <AutopilotBar meta={meta} board={'board' in saved ? saved.board : null} onOpenSettings={() => setSettings('columns')} />
+        <AutopilotBar meta={meta} board={'board' in saved ? saved.board : null} onOpenSettings={() => setSettings('columns')} readiness={readiness.stations} onOpenReadiness={openReadiness} />
         <IssueSyncBar issues={issues} />
         <label className="flex items-center gap-1.5 h-8 px-2.5 rounded-md border border-line-3 bg-card text-ink-3 focus-within:border-accent">
           <Icon name="search" size={14} />
@@ -278,6 +298,7 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
           triggerClassName="h-8 w-8 rounded-md border border-line-3 text-ink-2 hover:bg-raised"
           items={[
             { id: 'sources', label: 'Sources (GitHub issues)', onSelect: () => setSettings('sources') },
+            ...(meta.projectId ? [{ id: 'readiness', label: 'Autopilot readiness', onSelect: () => openReadiness('menu') }] : []),
             { id: 'rename', label: 'Rename', onSelect: onRename },
             { id: 'delete', label: 'Delete', danger: true, icon: 'trash', onSelect: onDelete },
           ]}
@@ -316,6 +337,16 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
             </div>
           )}
         </main>
+        {board && readinessOpen && (
+          <ReadinessPanel
+            meta={meta}
+            stations={readiness.stations}
+            onRefresh={readiness.refresh}
+            onClose={() => useReadinessPanel.getState().close()}
+            onOpenRoles={() => setSettings('columns')}
+            onOpenCard={goTo}
+          />
+        )}
         {board && card && (
           <CardPanel
             key={card.id}
@@ -366,7 +397,21 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
           }
         />
       )}
-      {settings && board && <BoardSettings board={board} apply={apply} onClose={() => setSettings(false)} initialTab={settings} issues={issues} />}
+      {settings && board && <BoardSettings
+          board={board}
+          apply={apply}
+          onClose={() => setSettings(false)}
+          initialTab={settings}
+          issues={issues}
+          {...(meta.projectId
+            ? {
+                onOpenReadiness: () => {
+                  setSettings(false);
+                  openReadiness('board_settings');
+                },
+              }
+            : {})}
+        />}
     </section>
   );
 }

@@ -22,9 +22,9 @@ export function toRule(input: string): string {
   return `Bash(${v.replace(/\s\*$/, ':*')})`;
 }
 
-export function PermissionsSection({ settings, projects }: { settings: Settings; projects: Project[] }) {
+export function PermissionsSection({ settings, projects, initialProjectId }: { settings: Settings; projects: Project[]; initialProjectId?: string }) {
   const d = settings.permissions.defaults;
-  const [projectId, setProjectId] = useState(projects[0]?.id ?? '');
+  const [projectId, setProjectId] = useState((initialProjectId && projects.some((p) => p.id === initialProjectId) ? initialProjectId : undefined) ?? projects[0]?.id ?? '');
   const [rules, setRules] = useState<Rules | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   /** Bumped by Try again to reload the rules. */

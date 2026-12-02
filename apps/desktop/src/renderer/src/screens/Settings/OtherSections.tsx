@@ -5,7 +5,7 @@ import { invokeOr, ipcErrorMessage, oide } from '../../lib/bridge';
 import { INCLUDED, NEVER_SENT } from '../../components/TelemetryConsent';
 import { useProjects } from '../../stores/projects';
 import { useSettings } from '../../stores/settings';
-import { navigate } from '../../stores/router';
+import { navigate, settingsAnchorId } from '../../stores/router';
 import { toast } from '../../stores/ui';
 import { trackTipsReset } from '../../lib/telemetry';
 import type { LoadError } from './index';
@@ -38,7 +38,7 @@ export function ProjectsSection({ projects, errors, settings }: { projects: Proj
       {projects.map((p) => {
         const errs = errors.filter((e) => e.projectId === p.id);
         return (
-          <div key={p.id} className="pb-3.5 border-b border-line-6">
+          <div key={p.id} id={settingsAnchorId('project', p.id)} tabIndex={-1} className="pb-3.5 border-b border-line-6 outline-none scroll-mt-4">
             <Row
               title={p.name}
               desc={
@@ -59,8 +59,14 @@ export function ProjectsSection({ projects, errors, settings }: { projects: Proj
                 </label>
               )}
             </Row>
-            <ProjectChecksEditor project={p} />
-            {settings && <ProjectAutoMerge project={p} settings={settings} />}
+            <div id={settingsAnchorId('checks', p.id)} tabIndex={-1} className="outline-none scroll-mt-4">
+              <ProjectChecksEditor project={p} />
+            </div>
+            {settings && (
+              <div id={settingsAnchorId('auto-merge', p.id)} tabIndex={-1} className="outline-none scroll-mt-4">
+                <ProjectAutoMerge project={p} settings={settings} />
+              </div>
+            )}
           </div>
         );
       })}

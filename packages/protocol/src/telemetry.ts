@@ -858,6 +858,17 @@ export const TELEMETRY_EVENTS = {
       reason: z.enum(AUTOPILOT_HOLD_REASONS).optional(),
     }),
   }),
+  autopilot_readiness_opened: def({
+    from: 'renderer',
+    question:
+      'Do people open Autopilot readiness (autopilot.md › Setup), from where (the header link, the switch when a station is missing, Columns and properties, the board menu), and how many of its nine stations are ready when they do?',
+    props: z.object({ from: z.enum(['header', 'switch', 'board_settings', 'menu']), ready: z.number().int().min(0).max(9) }),
+  }),
+  autopilot_readiness_action: def({
+    from: 'renderer',
+    question: 'Which station of Autopilot readiness do people fix from the panel (its action: trust, roles, a card, checks, the gate, human paths, landing, merge, limits)?',
+    props: z.object({ station: z.enum(['project', 'board', 'cards', 'checks', 'gate', 'human-paths', 'landing', 'merge', 'limits']) }),
+  }),
   schedule_saved: def({
     from: 'main',
     question: 'Do people save schedules (ADR 0039, Schedules), and which kind of time rule do they use: daily, chosen weekdays or every N hours? Never the goal, the project or the times.',

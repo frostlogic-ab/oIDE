@@ -8,7 +8,7 @@ import type { FocusPreset, Technique } from '@oide/protocol';
 import { Spinner, cn } from '@oide/ui';
 import { invokeOr } from '../../lib/bridge';
 import { useProjects } from '../../stores/projects';
-import { useRouter } from '../../stores/router';
+import { settingsAnchorId, useRouter } from '../../stores/router';
 import { useSettings } from '../../stores/settings';
 import { AgentsSection } from './AgentsSection';
 import { AntigravitySection } from './AntigravitySection';
@@ -70,6 +70,8 @@ export default function SettingsScreen() {
   const param = route.screen === 'settings' ? route.params.section : undefined;
   const section: SectionId = isSection(param) ? param : 'cli';
   const go = (id: SectionId) => useRouter.getState().replace('settings', { section: id });
+  const anchor = route.screen === 'settings' ? route.params.anchor : undefined;
+  const anchorProject = route.screen === 'settings' ? route.params.projectId : undefined;
 
   const settings = useSettings((s) => s.settings);
   const projects = useProjects((s) => s.list);
@@ -85,6 +87,32 @@ export default function SettingsScreen() {
   useEffect(() => {
     if (!settings) void useSettings.getState().load().catch(() => undefined);
   }, [settings]);
+
+  // Opened on a block (the Autopilot readiness panel's actions): scroll to it and focus it once the
+  // section has drawn it (a block can wait for a load, so a few frames), then drop the anchor from the
+  // route so a later visit starts at the top.
+  useEffect(() => {
+    if (!anchor || !settings) return;
+    const id = settingsAnchorId(anchor, anchorProject);
+    let frames = 0;
+    let frame = 0;
+    const look = () => {
+      const el = document.getElementById(id);
+      if (!el && ++frames < 60) {
+        frame = requestAnimationFrame(look);
+        return;
+      }
+      if (el) {
+        el.scrollIntoView({ block: 'start' });
+        el.focus({ preventScroll: true });
+      }
+      useRouter.getState().replace('settings', { section });
+    };
+    frame = requestAnimationFrame(look);
+    return () => cancelAnimationFrame(frame);
+    // `settings` only gates the first look: a settings change must not look again.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [anchor, anchorProject, !settings, section]);
 
   // Without a query the nav lists top-level sections; a search also finds tabs (Claude Code › Models).
   const visible = useMemo(() => {
@@ -161,7 +189,7 @@ export default function SettingsScreen() {
           ) : section === 'tech' ? (
             <TechniquesSection projects={projects} builtIns={builtIns?.techniques ?? null} />
           ) : section === 'perms' ? (
-            <PermissionsSection settings={settings} projects={projects} />
+            <PermissionsSection settings={settings} projects={projects} {...(anchorProject ? { initialProjectId: anchorProject } : {})} />
           ) : section === 'projects' ? (
             <ProjectsSection projects={projects} errors={loadErrors} settings={settings} />
           ) : section === 'artifacts' ? (

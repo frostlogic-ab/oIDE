@@ -21,7 +21,11 @@ export interface ScreenParams {
   /** `open`: open the artifact's Viewer at once (Open artifact), not only select its card. Consumed on arrival. */
   artifacts: { artifactId?: string; open?: boolean };
   marketplace: { extension?: string };
-  settings: { section?: string };
+  /**
+   * `anchor`: a block of the section to scroll to and focus (`settingsAnchorId`), with `projectId` for a
+   * project's own block (Settings › Projects, Permissions' project picker). Consumed on arrival.
+   */
+  settings: { section?: string; anchor?: SettingsAnchor; projectId?: string };
   /** Usage stats (status bar › Tokens today); `range` defaults to 7 days. */
   usage: { range?: UsageRange };
   /** A full-screen extension panel (`contributes.panels` with `location: "screen"`). */
@@ -29,6 +33,17 @@ export interface ScreenParams {
 }
 
 export type ScreenId = keyof ScreenParams;
+
+/** Blocks of Settings another screen can open on (the Autopilot readiness panel's actions). */
+export type SettingsAnchor = 'project' | 'checks' | 'auto-merge' | 'verify' | 'landing' | 'autopilot' | 'human-paths';
+
+/** Blocks Settings shows once per project (Settings › Projects); the others are once per screen. */
+const PER_PROJECT_ANCHORS: ReadonlySet<SettingsAnchor> = new Set(['project', 'checks', 'auto-merge']);
+
+/** The DOM id of a Settings block: `settings-checks-<projectId>` for a project's own block, else `settings-verify`. */
+export function settingsAnchorId(anchor: SettingsAnchor, projectId?: string): string {
+  return projectId && PER_PROJECT_ANCHORS.has(anchor) ? `settings-${anchor}-${projectId}` : `settings-${anchor}`;
+}
 
 export type Route = { [K in ScreenId]: { screen: K; params: ScreenParams[K] } }[ScreenId];
 

@@ -136,10 +136,51 @@ No MCP tool, extension API or file reaches these ([security](security.md#autopil
   holding reason (`autopilotHolding`), `status.autopilot` on the status bar's Pause (pressing it closes
   the tip, `acted`, and pauses), `wall.started-by-autopilot` on a tile's badge.
 
+## Setup: readiness
+
+The line works only when about ten switches in six places are set. The **Autopilot readiness** panel
+(`Board/ReadinessPanel.tsx`, stations in `Board/readiness.ts` › `readinessStations`) lists them per board,
+in order, each with its state and the one action that fixes it:
+
+| Station | Ready when | Action (opens) |
+| --- | --- | --- |
+| Project | open and trusted | Trust this project… (Settings › Projects, on the project) |
+| Board | `resolveRoles`: a queue and at least one done column | Set roles… (Columns and properties › Columns) |
+| Cards | every card in the queue has `acceptanceCriteria(body)` (count of those without) | Open the first one (the card, beside the panel) |
+| Checks | `checks.forProject`: declared and accepted on this computer | Declare checks… (Settings › Projects › checks) / Accept (`checks.accept`, main confirms natively) |
+| Gate | `agents.verification.checks`; a second line names the reviewer (`reviewingCli`, mirrors main's `wantedReviewerCli` for Spawn's default CLI) or "Reviewer off" | Open Verify work before review (Settings › Agents) |
+| Human paths | always: built-ins, global and project counts (`settings.humanPaths`) | Edit… (Settings › Permissions, the board's project picked) |
+| Landing | `agents.landing.openPr` `verified`, the gate not all off, `git.prAvailable` (gh and a remote) | Turn on… (Settings › Agents › Open pull requests on their own) |
+| Merge | `agents.landing.autoMerge[project].on`, Landing on, `git.autoMergeGuard` reports every base protected (or the person allowed merging without required checks) | Turn on… (Settings › Projects › auto-merge) |
+| Limits | always: ceiling, starts per day, review limit | Edit… (Settings › Agents › Autopilot) |
+
+States: `ready`, `off` (an optional station the person left off: the reviewer, Landing, Merge; "Off: you
+merge by hand", counted as ready, never an error), `missing`, `waiting` (after an earlier station: an
+untrusted project's checks, cards without a queue) and `loading`. `readyCount` gives the header's
+**"Ready: 7 of 9"** link (`AutopilotBar`, boards of a project, Autopilot on or off). A new trusted
+project with a default board misses only its checks (and queued cards without criteria).
+
+Opened from: the header link; the switch, when it is switched on while a station is missing (after main's
+first-time dialog, whatever the answer; that dialog's text points at "Ready"); Columns and properties
+(footer, "Autopilot readiness…"); the board's More actions menu. Open or closed is per screen
+(`useReadinessPanel`, a renderer store), so a trip to Settings keeps it.
+
+**Reads only.** No new IPC, no new switch: settings, trust and the board are live stores; checks, human
+paths, `git.prAvailable` and `git.autoMergeGuard` (only while auto-merge is on, as Settings reads it) are
+read again when those change and on window focus. Nothing in the panel comes from an agent or a repository
+file other than what main already vets (the checks list is shown as accepted only after the person accepted
+its hash); every action is a person's click that opens the place they already change it.
+
+**Settings anchors.** The Settings route takes `anchor` and `projectId` (`settingsAnchorId`): Settings
+waits up to 60 frames for the block, scrolls to it, focuses it, then drops the anchor. Before leaving, the
+board's route is replaced with `open: true`, so Back reopens the board's viewer with the panel. Anchors:
+`project`, `checks`, `auto-merge` (per project), `verify`, `landing`, `autopilot`, `human-paths`.
+
 ## Telemetry
 
 `autopilot_toggled { enabled }`, `autopilot_start { outcome: started | held, reason? }` (a hold once
-per change of reason per board), setting keys `agents.autopilot.*` ([telemetry](telemetry.md)).
+per change of reason per board), setting keys `agents.autopilot.*`; from the renderer
+`autopilot_readiness_opened { from, ready }` and `autopilot_readiness_action { station }` ([telemetry](telemetry.md)).
 
 ## Flow numbers
 

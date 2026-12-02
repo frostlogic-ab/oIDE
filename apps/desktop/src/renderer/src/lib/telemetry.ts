@@ -115,6 +115,18 @@ export function trackArtifactHostAnswered(decision: 'once' | 'always' | 'deny'):
   send({ type: 'event', name: 'artifact_host_answered', props: { decision } });
 }
 
+/** Autopilot readiness opened on a board: from where, and how many of its stations were ready. Never the board. */
+export function trackReadinessOpened(from: 'header' | 'switch' | 'board_settings' | 'menu', ready: number): void {
+  if (!usageOn()) return;
+  send({ type: 'event', name: 'autopilot_readiness_opened', props: { from, ready: Math.max(0, Math.min(9, Math.round(ready))) } });
+}
+
+/** A station's action in Autopilot readiness: which station only. */
+export function trackReadinessAction(station: 'project' | 'board' | 'cards' | 'checks' | 'gate' | 'human-paths' | 'landing' | 'merge' | 'limits'): void {
+  if (!usageOn()) return;
+  send({ type: 'event', name: 'autopilot_readiness_action', props: { station } });
+}
+
 /** A Markdown or SVG tab in Files switched between its preview and editing beside it. Never the file. */
 export function trackMarkdownView(view: 'preview' | 'edit', via: 'button' | 'shortcut', file: 'markdown' | 'svg' = 'markdown'): void {
   if (!usageOn()) return;
