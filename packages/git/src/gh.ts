@@ -223,6 +223,31 @@ export class GhCli {
     return issues ? { issues } : { error: 'gh issue list returned something oIDE could not read' };
   }
 
+  /**
+   * The latest workflow runs on `branch` of the repository of `cwd` (`gh run list --branch <b> --limit <n>
+   * --json …`), newest first. Rows gh returns in a shape oIDE does not know are left out. `unavailable` when
+   * gh is missing or signed out; `error` with gh's message.
+   */
+  async runList(cwd: string, branch: string, limit = RUN_LIST_LIMIT): Promise<RunListResult> {
+    if (!isBranchName(branch)) return { error: 'not a branch name' };
+    if (!(await this.available())) return { unavailable: true };
+    const n = Math.max(1, Math.min(100, Math.floor(limit)));
+    const r = await this.run(['run', 'list', `--branch=${branch}`, '--limit', String(n), '--json', RUN_FIELDS], cwd);
+    if (r.code !== 0) return { error: (r.stderr || r.stdout).trim().slice(0, 300) || `gh exited with ${r.code}` };
+    const runs = parseRunList(r.stdout);
+    return runs ? { runs } : { error: 'gh run list returned something oIDE could not read' };
+  }
+
+  /** The jobs of one workflow run that failed (`gh run view <id> --json jobs`), at most MAX_FAILING. */
+  async runFailedJobs(cwd: string, runId: number): Promise<{ jobs?: Array<{ name: string; url?: string }>; error?: string; unavailable?: boolean }> {
+    if (!Number.isSafeInteger(runId) || runId <= 0) return { error: 'not a run id' };
+    if (!(await this.available())) return { unavailable: true };
+    const r = await this.run(['run', 'view', String(runId), '--json', 'jobs'], cwd);
+    if (r.code !== 0) return { error: (r.stderr || r.stdout).trim().slice(0, 300) || `gh exited with ${r.code}` };
+    const jobs = parseFailedJobs(r.stdout);
+    return jobs ? { jobs } : { error: 'gh run view returned something oIDE could not read' };
+  }
+
   /** One issue by its URL (Refresh from issue); `cwd` is where gh runs. */
   async issueView(cwd: string, url: string): Promise<{ issue?: GhIssue; error?: string; unavailable?: boolean }> {
     if (!parseIssueUrl(url)) return { error: 'Not a GitHub issue link' };
@@ -410,6 +435,106 @@ export function parseIssueList(json: string): GhIssue[] | undefined {
     const login = v.author?.login && /^(?:app\/)?[A-Za-z0-9][A-Za-z0-9-]{0,99}(?:\[bot\])?$/.test(v.author.login) ? v.author.login : undefined;
     const state = v.state?.toUpperCase() === 'OPEN' ? 'open' : v.state?.toUpperCase() === 'CLOSED' ? 'closed' : undefined;
     out.push({ number: v.number, title: v.title, body: v.body ?? '', url: v.url, ...(login ? { author: login } : {}), updatedAt: v.updatedAt, ...(state ? { state } : {}) });
+  }
+  return out;
+}
+
+/** How many runs one `gh run list` asks for by default (enough to find every workflow's latest run). */
+export const RUN_LIST_LIMIT = 30;
+const RUN_FIELDS = 'databaseId,workflowName,status,conclusion,url,headSha,event,createdAt';
+
+/** A workflow run as `gh run list --json databaseId,workflowName,status,conclusion,url,headSha,event,createdAt` gives it. */
+export interface GhWorkflowRun {
+  id: number;
+  workflow: string;
+  /** `queued`, `in_progress`, `completed`, … (lower-cased). */
+  status: string;
+  /** Once completed: `success`, `failure`, `cancelled`, `skipped`, `timed_out`, … (lower-cased); else empty. */
+  conclusion: string;
+  url?: string;
+  headSha: string;
+  event: string;
+  createdAt: string;
+}
+
+export interface RunListResult {
+  runs?: GhWorkflowRun[];
+  error?: string;
+  /** gh is missing or signed out. */
+  unavailable?: boolean;
+}
+
+/** One line of text from gh: control characters become spaces, trimmed and cut. */
+function oneLine(s: string, max: number): string {
+  return [...s]
+    .map((ch) => (ch.charCodeAt(0) < 32 || ch.charCodeAt(0) === 127 ? ' ' : ch))
+    .join('')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, max);
+}
+
+const GhRunRow = z.object({
+  databaseId: z.number().int().positive(),
+  workflowName: z.string().max(10_000),
+  status: z.string().max(40),
+  conclusion: z.string().max(40).nullish(),
+  url: z.string().max(2000).nullish(),
+  headSha: z.string().regex(/^[0-9a-fA-F]{7,64}$/),
+  event: z.string().max(60).nullish(),
+  createdAt: z.string().max(64).nullish(),
+});
+
+/** `gh run list --json …` → runs; rows that do not fit are skipped. Undefined when it is not a JSON list. */
+export function parseRunList(json: string): GhWorkflowRun[] | undefined {
+  let rows: unknown;
+  try {
+    rows = JSON.parse(json);
+  } catch {
+    return undefined;
+  }
+  if (!Array.isArray(rows)) return undefined;
+  const out: GhWorkflowRun[] = [];
+  for (const raw of rows) {
+    const r = GhRunRow.safeParse(raw);
+    if (!r.success) continue;
+    const v = r.data;
+    const workflow = oneLine(v.workflowName, 200);
+    if (!workflow) continue;
+    out.push({
+      id: v.databaseId,
+      workflow,
+      status: v.status.toLowerCase(),
+      conclusion: (v.conclusion ?? '').toLowerCase(),
+      ...(v.url && /^https:\/\/\S{1,1990}$/.test(v.url) ? { url: v.url } : {}),
+      headSha: v.headSha.toLowerCase(),
+      event: (v.event ?? '').toLowerCase(),
+      createdAt: v.createdAt ?? '',
+    });
+  }
+  return out;
+}
+
+/** `gh run view <id> --json jobs` → the jobs that failed (name and page), at most MAX_FAILING. Undefined when unreadable. */
+export function parseFailedJobs(json: string): Array<{ name: string; url?: string }> | undefined {
+  let v: unknown;
+  try {
+    v = JSON.parse(json);
+  } catch {
+    return undefined;
+  }
+  const jobs = v && typeof v === 'object' ? (v as { jobs?: unknown }).jobs : undefined;
+  if (!Array.isArray(jobs)) return undefined;
+  const out: Array<{ name: string; url?: string }> = [];
+  for (const raw of jobs) {
+    if (out.length >= MAX_FAILING) break;
+    if (!raw || typeof raw !== 'object') continue;
+    const j = raw as { name?: unknown; conclusion?: unknown; url?: unknown };
+    const conclusion = typeof j.conclusion === 'string' ? j.conclusion.toUpperCase() : '';
+    if (!FAILED.has(conclusion) || conclusion === 'CANCELLED') continue;
+    const name = typeof j.name === 'string' ? oneLine(j.name, 200) : '';
+    if (!name) continue;
+    out.push({ name, ...(typeof j.url === 'string' && /^https:\/\/\S{1,1990}$/.test(j.url) ? { url: j.url } : {}) });
   }
   return out;
 }

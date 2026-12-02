@@ -35,6 +35,11 @@ export function registerGitHandlers(router: IpcRouter, s: Services, _ctx: MainCo
     s.projects.require(projectId);
     return g.prAvailable(projectId);
   });
+  // Main stays green (autopilot.md): main's CI as last seen, or why it is not watched (Readiness).
+  router.register('git.mainCi', ({ projectId }) => {
+    s.projects.require(projectId);
+    return s.mainCi.status(projectId);
+  });
   router.register('git.pruneOrphans', ({ projectId }) => g.pruneOrphans(projectId));
   // Settings › Projects › Agent branches and worktrees: read-only list; deletes only what a person picked.
   router.register('git.leftovers', ({ projectId }) => g.leftovers.list(projectId));
