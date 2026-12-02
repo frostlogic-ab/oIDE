@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AgentSpec, Settings, type AgentEvent, type AgentSpecInput, type CliInfo } from '@oide/protocol';
 import { toStreamJson } from '../messages.js';
 import { AcpDriver, agyAskRuleCovers, agyIgnoredRules, agyRuleMatches, classifyAcpError, toAcpPrompt } from './driver.js';
@@ -145,7 +145,10 @@ describe('AcpDriver (replayed real agy sessions)', () => {
   it('holds the first prompt when interrupted before the session is ready, until the next message', async () => {
     const r = await start('basic');
     await r.handle.interrupt();
-    await new Promise((res) => setTimeout(res, 400));
+    // Wait for the session to be ready (init), not for a fixed time: a replayer slow to start under
+    // load had not even written its log after 400 ms. A held prompt would go out right after init.
+    await vi.waitFor(() => expect(r.events.some((e) => e.type === 'init')).toBe(true), { timeout: 15_000, interval: 10 });
+    await new Promise((res) => setTimeout(res, 100));
     expect(sent(r.log).some((m) => m.method === 'session/prompt')).toBe(false);
     expect(r.handle.hasHeld?.()).toBe(true);
     r.handle.send({ kind: 'text', text: 'Go on.' });

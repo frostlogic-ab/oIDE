@@ -708,9 +708,13 @@ export class AgentsService {
     const { o } = this;
     if (!o.platform.setAttention) return;
     const n = o.settings.get().agents.notifications;
-    // A failed verification gate (ADR 0036) and a review that needs a person (ADR 0035) are over to the user too.
+    // A failed verification gate (ADR 0036) and a review that needs a person (ADR 0035) are over to the user too;
+    // the latter only once the gate stops checking or reviewing it (the renderer's Needs you count agrees).
+    const verifying = (a: AgentSummary) => a.verification?.state === 'checking' || a.verification?.state === 'reviewing';
     const waits = (a: AgentSummary) =>
-      AgentsService.WAITS_ON_USER.has(a.status) || (a.status === 'ready-for-review' && needsPerson(a)) || (a.verification?.state === 'failed' && (a.status === 'ready-for-review' || a.status === 'done'));
+      AgentsService.WAITS_ON_USER.has(a.status) ||
+      (a.status === 'ready-for-review' && needsPerson(a) && !verifying(a)) ||
+      (a.verification?.state === 'failed' && (a.status === 'ready-for-review' || a.status === 'done'));
     const count = n.badge ? this.supervisor.list().filter(waits).length : 0;
     const flash = changed !== undefined && AgentsService.WAITS_ON_USER.has(changed) && !notificationsSnoozed(n);
     if (count === this.attentionCount && !flash) return;

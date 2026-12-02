@@ -260,6 +260,17 @@ describe('Wall tile: paths that always need a person', () => {
     expect(screen.getByRole('button', { name: 'Needs you · 2' })).toBeTruthy();
   });
 
+  it.each(['checking', 'reviewing'] as const)('shows no badge and does not count while the gate is %s; it does once the gate ends', (state) => {
+    const v = { round: 0, maxRounds: 3, checks: state === 'checking' ? 'running' : 'passed', reviewer: state === 'reviewing' ? 'running' : 'off', startedAt: 1 } as const;
+    flag('a-webhook', { verification: { ...v, state } });
+    render(<WallScreen />);
+    expect(within(tile('a-webhook')).queryByText('Needs a person')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Needs you · 2' })).toBeTruthy();
+    act(() => flag('a-webhook', { verification: { ...v, checks: 'passed', state: 'needs-person', finishedAt: 2 } }));
+    expect(within(tile('a-webhook')).getByText('Needs a person')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Needs you · 3' })).toBeTruthy();
+  });
+
   it('uses the singular tooltip for one file', () => {
     flag('a-webhook', { needsPerson: { count: 1, sample: [{ path: '', pattern: 'unusual path', source: 'unreadable' }], submittedAt: 1 } });
     render(<WallScreen />);

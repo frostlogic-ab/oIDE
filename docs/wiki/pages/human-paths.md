@@ -54,7 +54,8 @@ one `unreadable` entry (fails towards a person). A newer submission's check wins
 never opened or merged on its own (landing cards, auto-merge). When the verification gate lands, a
 run whose checks and review pass ends `needs-person` instead of `verified`.
 
-UI: the Wall tile shows an amber **Needs a person** badge and the agent counts under Needs you
+UI: the Wall tile shows an amber **Needs a person** badge and the agent counts under Needs you (once the
+verification gate stops checking or reviewing it; until then it is Verifying, not waiting on anyone)
 ([screen-wall](screen-wall.md)); Review lists the matched files and why ([screen-review](screen-review.md));
 Settings › Permissions edits the lists ([screen-settings](screen-settings.md)).
 
