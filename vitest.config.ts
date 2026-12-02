@@ -1,4 +1,14 @@
+import { availableParallelism } from 'node:os';
 import { defineConfig } from 'vitest/config';
+
+// Worker limits (wiki testing.md, "Load and flakes"). Vitest's default is one worker per CPU but one,
+// and many tests start processes (git, fake-claude, node): a run that fills every core starves its
+// own children, and timeouts follow. Half the CPUs by default; a quarter when oIDE runs the suite as
+// a measured check (ChecksService sets OIDE_CHECK_RUN=1), where up to two runs share the machine with
+// working agents. `--maxWorkers` on the command line still wins.
+const cpus = availableParallelism();
+const checkRun = process.env.OIDE_CHECK_RUN === '1';
+const maxWorkers = Math.max(2, Math.floor(cpus / (checkRun ? 4 : 2)));
 
 export default defineConfig({
   test: {
@@ -7,5 +17,6 @@ export default defineConfig({
     environment: 'node',
     setupFiles: ['./test/setup/env.ts'],
     testTimeout: 20000,
+    maxWorkers,
   },
 });

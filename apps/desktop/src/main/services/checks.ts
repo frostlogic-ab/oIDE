@@ -28,6 +28,11 @@ const WORKING: ReadonlySet<AgentStatus> = new Set(['starting', 'running', 'needs
 const NOT_AFTER: ReadonlySet<AgentStatus> = new Set(['stopped', 'error']);
 export const CHECK_OUTPUT_MAX_BYTES = 64 * 1024;
 const ACCEPTED_KEY = (projectId: string) => `checks:accepted:${projectId}`;
+/**
+ * Set on every check command, so a project's test runner can tell it runs beside working agents (and
+ * maybe a second run): oIDE's own vitest.config.ts uses fewer workers then (wiki testing.md).
+ */
+export const CHECK_RUN_ENV = { OIDE_CHECK_RUN: '1' } as const;
 
 export interface ChecksKv {
   get<T = unknown>(key: string): T | undefined;
@@ -349,7 +354,7 @@ export class ChecksService {
     let status: ChecksRunCheck['status'];
     let exitCode: number | undefined;
     try {
-      const r = await this.runCommand(cwd, c.command, { signal: local.signal, onOutput: (chunk) => tail.push(chunk) });
+      const r = await this.runCommand(cwd, c.command, { signal: local.signal, env: CHECK_RUN_ENV, onOutput: (chunk) => tail.push(chunk) });
       if (timedOut) status = 'timed-out';
       else if (outer.aborted) status = 'cancelled';
       else {
