@@ -4,9 +4,10 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { Settings, reviewedByLine, type CliInfo, type OideBridge } from '@oide/protocol';
 import { installFallbackBridge } from '../../lib/bridge';
 import { useAgy } from '../../stores/agy';
+import { useCodex } from '../../stores/codex';
 import { useCli } from '../../stores/cli';
 import { useSettings } from '../../stores/settings';
-import { AgentsSection, reviewerCliOptions } from './AgentsSection';
+import { AgentsSection, movedReviewerOrder, reviewerCliOptions } from './AgentsSection';
 
 /** Settings › Agents › Verify work before review › Reviewer (cross-vendor review). */
 
@@ -29,18 +30,20 @@ beforeEach(() => {
   useSettings.setState({ settings: current });
   useCli.setState({ info: cli({}), detected: true });
   useAgy.setState({ info: cli({ provider: 'antigravity' }), detected: true });
+  useCodex.setState({ info: cli({ provider: 'codex' }), detected: true });
 });
 afterEach(() => cleanup());
 
 describe('Settings › Agents › Reviewer', () => {
-  it('offers the four choices with a line each, the other CLI by default', () => {
+  it('offers the five choices with a line each, another CLI by default', () => {
     render(<AgentsSection settings={current} />);
     const group = screen.getByRole('group', { name: 'Reviewer' });
     const radios = within(group).getAllByRole('radio') as HTMLInputElement[];
-    expect(radios.map((r) => r.value)).toEqual(['other', 'same', 'claude', 'antigravity']);
+    expect(radios.map((r) => r.value)).toEqual(['other', 'same', 'claude', 'antigravity', 'codex']);
     expect(radios.find((r) => r.checked)?.value).toBe('other');
     expect(radios.every((r) => !r.disabled)).toBe(true);
-    expect(within(group).getByText(/Antigravity reviews Claude Code work, and Claude Code reviews Antigravity and Codex work/)).toBeTruthy();
+    expect(within(group).getByText(/The first CLI in the order below that is not the one that did the work/)).toBeTruthy();
+    expect(within(group).getByText(/Codex reviews all work, in its read-only sandbox/)).toBeTruthy();
     expect(screen.getByText('Verify work before review')).toBeTruthy();
   });
 
@@ -61,11 +64,38 @@ describe('Settings › Agents › Reviewer', () => {
     expect(agy.disabled).toBe(true);
     expect(document.getElementById(agy.getAttribute('aria-describedby')!)?.textContent).toMatch(/Antigravity is not found on this computer/);
     // The other CLI still works: it falls back to the builder's own.
-    expect((within(group).getByRole('radio', { name: /The other CLI/ }) as HTMLInputElement).disabled).toBe(false);
+    expect((within(group).getByRole('radio', { name: /Another CLI/ }) as HTMLInputElement).disabled).toBe(false);
+  });
+
+  it('disables Codex when it is not found', () => {
+    useCodex.setState({ info: cli({ provider: 'codex', found: false }), detected: true });
+    render(<AgentsSection settings={current} />);
+    const codex = within(screen.getByRole('group', { name: 'Reviewer' })).getByRole('radio', { name: /^Codex/ }) as HTMLInputElement;
+    expect(codex.disabled).toBe(true);
+    expect(document.getElementById(codex.getAttribute('aria-describedby')!)?.textContent).toMatch(/Codex is not found on this computer/);
+  });
+
+  it('shows the order Another CLI tries, and saves a CLI moved up', async () => {
+    render(<AgentsSection settings={current} />);
+    const list = screen.getByRole('list', { name: 'Order to try' });
+    expect(within(list).getAllByRole('listitem').map((li) => li.textContent?.replace(/\d/g, ''))).toEqual(['Claude Code', 'Antigravity', 'Codex']);
+    expect((within(list).getByRole('button', { name: 'Move Claude Code up' }) as HTMLButtonElement).disabled).toBe(true);
+    await act(async () => {
+      fireEvent.click(within(list).getByRole('button', { name: 'Move Codex up' }));
+    });
+    expect(invoke).toHaveBeenCalledWith('settings.update', { patch: { agents: { verification: { reviewerOrder: ['claude', 'codex', 'antigravity'] } } } });
+    expect(current.agents.verification.reviewerOrder).toEqual(['claude', 'codex', 'antigravity']);
+  });
+
+  it('movedReviewerOrder: one place up or down, never past either end; a partial saved order is made whole', () => {
+    expect(movedReviewerOrder(undefined, 'codex', -1)).toEqual(['claude', 'codex', 'antigravity']);
+    expect(movedReviewerOrder(undefined, 'claude', -1)).toEqual(['claude', 'antigravity', 'codex']);
+    expect(movedReviewerOrder(['codex'], 'codex', 1)).toEqual(['claude', 'codex', 'antigravity']);
   });
 
   it('reviewerCliOptions: nothing disabled before detection answers', () => {
     expect(reviewerCliOptions({ claudeFound: true, agyFound: true }).every((o) => !o.disabled)).toBe(true);
+    expect(reviewerCliOptions({ claudeFound: true, agyFound: true, codexFound: false }).find((o) => o.value === 'codex')).toMatchObject({ disabled: true, why: expect.stringMatching(/Codex is not found/) });
     expect(reviewerCliOptions({ claudeFound: false, agyFound: true }).find((o) => o.value === 'claude')).toMatchObject({ disabled: true, why: expect.stringMatching(/Claude Code is not found/) });
   });
 });

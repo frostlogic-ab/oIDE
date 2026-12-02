@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { CliInfo, type AgentProvider, type AgentSpec, type AgentSpecInput, type AgentStatus, type AgentSummary, type FileDiff, type ReviewComment, type ReviewerCli, type ReviewVerdict } from '@oide/protocol';
+import { CliInfo, reviewedByLine, type AgentProvider, type AgentSpec, type AgentSpecInput, type AgentStatus, type AgentSummary, type FileDiff, type ReviewComment, type ReviewerCli, type ReviewVerdict } from '@oide/protocol';
+// The recorder's reviewer goal must be the one oIDE sends (checked below).
+// @ts-expect-error: a plain .mjs script without types
+import { REVIEW_GOAL } from '../../../../../tools/codex-fixtures/record.mjs';
 import { dataBlock, forReviewerCli, NUDGE, patchLines, placeFindings, reviewCriteria, reviewerCliProblem, reviewerGoal, ReviewerService, wantedReviewerCli, type ReviewerAgents, type ReviewerOptions } from './reviewer.js';
 
 const summary = (patch: Partial<AgentSummary> & { id: string }): AgentSummary => ({
@@ -23,7 +26,7 @@ const summary = (patch: Partial<AgentSummary> & { id: string }): AgentSummary =>
 const DIFF: FileDiff[] = [{ path: 'src/login.ts', status: 'modified', additions: 2, deletions: 1, binary: false, patch: '@@ -10,3 +10,4 @@\n ctx\n-old\n+new1\n+new2\n ctx2\n' }];
 
 /** A fake agent service: agents are summaries whose status the test drives. */
-function harness(opts: { trusted?: boolean; builder?: Partial<AgentSummary>; spec?: Partial<AgentSpec>; card?: { title: string; body: string }; reviewerCli?: ReviewerCli; problems?: Partial<Record<AgentProvider, string>>; agyModel?: string; agyFiles?: string[]; evidence?: ReviewerOptions['evidence'] } = {}) {
+function harness(opts: { trusted?: boolean; builder?: Partial<AgentSummary>; spec?: Partial<AgentSpec>; card?: { title: string; body: string }; reviewerCli?: ReviewerCli; order?: AgentProvider[]; problems?: Partial<Record<AgentProvider, string>>; agyModel?: string; agyFiles?: string[]; codexFiles?: string[]; evidence?: ReviewerOptions['evidence'] } = {}) {
   const agents = new Map<string, AgentSummary>();
   const specs = new Map<string, AgentSpec>();
   const spawned: AgentSpecInput[] = [];
@@ -71,9 +74,12 @@ function harness(opts: { trusted?: boolean; builder?: Partial<AgentSummary>; spe
     defaults: async (_p, provider) =>
       provider === 'antigravity'
         ? { strategy: { kind: 'single', lead: { model: 'gemini-3.8-flash-low' } } }
-        : { strategy: { kind: 'routed', lead: { model: 'sonnet', effort: 'high' }, simple: { model: 'haiku' }, standard: { model: 'sonnet' }, complex: { model: 'opus' } } },
+        : provider === 'codex'
+          ? { strategy: { kind: 'single', lead: { model: 'gpt-6-luna' } } }
+          : { strategy: { kind: 'routed', lead: { model: 'sonnet', effort: 'high' }, simple: { model: 'haiku' }, standard: { model: 'sonnet' }, complex: { model: 'opus' } } },
   };
-  const problems: Partial<Record<AgentProvider, string>> = { ...opts.problems };
+  // Codex is not installed unless a test says otherwise: the tests that predate it keep their two-vendor meaning.
+  const problems: Partial<Record<AgentProvider, string>> = { codex: 'Codex is not found', ...opts.problems };
   let model: string | undefined;
   const svc = new ReviewerService({
     agents: port,
@@ -95,8 +101,10 @@ function harness(opts: { trusted?: boolean; builder?: Partial<AgentSummary>; spe
     reviewerAgyModel: () => opts.agyModel,
     // The tests that predate cross-vendor review run with the builder's own CLI.
     reviewerCli: () => opts.reviewerCli ?? 'same',
+    reviewerOrder: () => opts.order,
     cliProblem: async (provider) => problems[provider],
     agyWorkspaceFiles: () => opts.agyFiles ?? [],
+    codexWorkspaceFiles: () => opts.codexFiles ?? [],
     notify: (_l, m) => void notes.push(m),
     track: (name, props) => void tracked.push({ name, ...props }),
     cleanupAfterMs: 60_000,
@@ -234,7 +242,7 @@ describe('ReviewerService (ADR 0034)', () => {
     h.setStatus(r.id, 'has-question');
     await tick();
     expect(h.cleaned).toEqual([r.id]);
-    expect(h.tracked).toEqual([{ name: 'review_agent_run', trigger: 'manual', outcome: 'fail', findings: '2-5', criteria: '0', unmet: '0', reviewer: 'same', fallback: false, evidence: '0' }]);
+    expect(h.tracked).toEqual([{ name: 'review_agent_run', trigger: 'manual', outcome: 'fail', findings: '2-5', criteria: '0', unmet: '0', reviewer: 'same', fallback: false, provider: 'claude', evidence: '0' }]);
     expect(h.sent).toEqual([]);
     expect(await h.svc.state('agt-b')).toMatchObject({ canStart: true, changedSinceReview: false });
     h.setFingerprint('sha2');
@@ -271,7 +279,7 @@ describe('ReviewerService (ADR 0034)', () => {
     expect(v.criteriaChanged).toBeUndefined();
     h.setStatus(r.id, 'done');
     await tick();
-    expect(h.tracked).toEqual([{ name: 'review_agent_run', trigger: 'manual', outcome: 'fail', findings: '0', criteria: '2-5', unmet: '1', reviewer: 'same', fallback: false, evidence: '0' }]);
+    expect(h.tracked).toEqual([{ name: 'review_agent_run', trigger: 'manual', outcome: 'fail', findings: '0', criteria: '2-5', unmet: '1', reviewer: 'same', fallback: false, provider: 'claude', evidence: '0' }]);
   });
 
   it('acceptance criteria come from the goal the builder received; a card changed since says so', async () => {
@@ -317,7 +325,7 @@ describe('ReviewerService (ADR 0034)', () => {
     expect(h.cleaned).toEqual([r.id]);
     expect(h.verdicts.has('agt-b')).toBe(false);
     expect(h.notes[0]).toMatch(/ended without a verdict/);
-    expect(h.tracked).toEqual([{ name: 'review_agent_run', trigger: 'manual', outcome: 'no_verdict', findings: '0', criteria: '0', unmet: '0', reviewer: 'same', fallback: false, evidence: '0' }]);
+    expect(h.tracked).toEqual([{ name: 'review_agent_run', trigger: 'manual', outcome: 'no_verdict', findings: '0', criteria: '0', unmet: '0', reviewer: 'same', fallback: false, provider: 'claude', evidence: '0' }]);
   });
 
   it('a message to the builder (it works again) cancels the review; so does Stop on the reviewer', async () => {
@@ -327,7 +335,7 @@ describe('ReviewerService (ADR 0034)', () => {
     h.setStatus('agt-b', 'queued');
     await tick();
     expect(h.cleaned).toEqual([r.id]);
-    expect(h.tracked).toEqual([{ name: 'review_agent_run', trigger: 'manual', outcome: 'cancelled', findings: '0', criteria: '0', unmet: '0', reviewer: 'same', fallback: false, evidence: '0' }]);
+    expect(h.tracked).toEqual([{ name: 'review_agent_run', trigger: 'manual', outcome: 'cancelled', findings: '0', criteria: '0', unmet: '0', reviewer: 'same', fallback: false, provider: 'claude', evidence: '0' }]);
 
     const h2 = harness();
     await h2.svc.recover();
@@ -431,13 +439,19 @@ describe('reviewer helpers', () => {
 });
 
 describe('Cross-vendor review: which CLI reviews', () => {
-  it('wantedReviewerCli: other, same, or always one CLI', () => {
+  it('wantedReviewerCli: other (the first other CLI in the order), same, or always one CLI', () => {
     expect(wantedReviewerCli('other', 'claude')).toBe('antigravity');
     expect(wantedReviewerCli('other', 'antigravity')).toBe('claude');
+    expect(wantedReviewerCli('other', 'codex')).toBe('claude');
     expect(wantedReviewerCli(undefined, 'claude')).toBe('antigravity');
     expect(wantedReviewerCli('same', 'antigravity')).toBe('antigravity');
+    expect(wantedReviewerCli('same', 'codex')).toBe('codex');
     expect(wantedReviewerCli('claude', 'antigravity')).toBe('claude');
     expect(wantedReviewerCli('antigravity', 'claude')).toBe('antigravity');
+    expect(wantedReviewerCli('codex', 'claude')).toBe('codex');
+    // A saved order: the builder's own CLI is skipped; CLIs it leaves out come after it.
+    expect(wantedReviewerCli('other', 'claude', ['codex', 'antigravity', 'claude'])).toBe('codex');
+    expect(wantedReviewerCli('other', 'codex', ['codex'])).toBe('claude');
   });
 
   it('reviewerCliProblem: not found, signed out, out of quota; an unknown sign-in counts as signed in', () => {
@@ -451,6 +465,12 @@ describe('Cross-vendor review: which CLI reviews', () => {
     expect(reviewerCliProblem('claude', claude, { signedIn: 'no' })).toBe('Claude Code is not signed in');
     expect(reviewerCliProblem('claude', claude, { signedIn: 'yes', rateLimitedUntil: 2_000 }, 1_000)).toBe('Claude Code is out of quota');
     expect(reviewerCliProblem('claude', claude, { signedIn: 'yes' })).toBeUndefined();
+    // Codex reports its usage windows: one used up and not reset yet is out of quota.
+    const codex = (p: Partial<CliInfo>) => CliInfo.parse({ provider: 'codex', found: true, ...p });
+    expect(reviewerCliProblem('codex', codex({ signedIn: 'no' }))).toBe('Codex is not signed in');
+    expect(reviewerCliProblem('codex', codex({ usage: [{ usedPercent: 100, windowMinutes: 300, resetsAt: 2_000 }] }), undefined, 1_000)).toBe('Codex is out of quota');
+    expect(reviewerCliProblem('codex', codex({ usage: [{ usedPercent: 100, windowMinutes: 300, resetsAt: 500 }] }), undefined, 1_000)).toBeUndefined();
+    expect(reviewerCliProblem('codex', codex({ usage: [{ usedPercent: 99, windowMinutes: 300 }] }))).toBeUndefined();
   });
 
   it('by default an Antigravity agent reviews a Claude Code builder, with agy tool names and its own model', async () => {
@@ -474,7 +494,7 @@ describe('Cross-vendor review: which CLI reviews', () => {
     await tick();
     expect(h.verdicts.get('agt-b')).toMatchObject({ provider: 'antigravity', builderProvider: 'claude', result: 'pass' });
     expect(h.verdicts.get('agt-b')?.fallbackReason).toBeUndefined();
-    expect(h.tracked).toEqual([{ name: 'review_agent_run', trigger: 'manual', outcome: 'pass', findings: '0', criteria: '0', unmet: '0', reviewer: 'cross', fallback: false, evidence: '0' }]);
+    expect(h.tracked).toEqual([{ name: 'review_agent_run', trigger: 'manual', outcome: 'pass', findings: '0', criteria: '0', unmet: '0', reviewer: 'cross', fallback: false, provider: 'antigravity', evidence: '0' }]);
   });
 
   it('without an Antigravity model of its own the reviewer takes Settings › Antigravity › Model', async () => {
@@ -505,8 +525,9 @@ describe('Cross-vendor review: which CLI reviews', () => {
     await h.svc.submitVerdict(r.id, { verdict: 'pass', summary: 'Good.', findings: [] });
     h.setStatus(r.id, 'ready-for-review');
     await tick();
-    expect(h.verdicts.get('agt-b')).toMatchObject({ provider: 'claude', builderProvider: 'claude', fallbackReason: 'Antigravity is not signed in' });
-    expect(h.tracked).toEqual([expect.objectContaining({ outcome: 'pass', reviewer: 'same', fallback: true })]);
+    // Every CLI Another CLI tried, in order, says why it did not review.
+    expect(h.verdicts.get('agt-b')).toMatchObject({ provider: 'claude', builderProvider: 'claude', fallbackReason: 'Antigravity is not signed in; Codex is not found' });
+    expect(h.tracked).toEqual([expect.objectContaining({ outcome: 'pass', reviewer: 'same', fallback: true, provider: 'claude' })]);
   });
 
   it('a cross-vendor reviewer that cannot run hands the review to the builder CLI once, never a retry on its own', async () => {
@@ -562,7 +583,7 @@ describe('Cross-vendor review: which CLI reviews', () => {
     const r = await h.svc.start('agt-b', 'manual');
     expect(h.spawned[0]!.provider).toBeUndefined();
     await h.svc.submitVerdict(r.id, { verdict: 'pass', summary: 'Good.', findings: [] });
-    expect(h.verdicts.get('agt-b')?.fallbackReason).toBe('the branch contains .agents/hooks.json, which Antigravity would run on its own');
+    expect(h.verdicts.get('agt-b')?.fallbackReason).toBe('the branch contains .agents/hooks.json, which Antigravity would run on its own; Codex is not found');
   });
 
   it('an Antigravity builder whose branch ships agy config is reviewed by Claude Code, even with Reviewer set to same', async () => {
@@ -622,6 +643,163 @@ describe('Cross-vendor review: which CLI reviews', () => {
     await tick();
     expect(h.spawned).toHaveLength(1);
     expect(h.notes).toEqual([]);
+  });
+
+  it('Codex reviews a Claude Code builder: its tool names, its read commands, Settings › Codex › Model, no Claude Code account', async () => {
+    const h = await started({ reviewerCli: 'codex', problems: { codex: undefined } });
+    h.setModel('opus');
+    const r = await h.svc.start('agt-b', 'manual');
+    const spec = h.spawned[0]!;
+    expect(spec).toMatchObject({ provider: 'codex', mode: 'default', reviewOf: 'agt-b', strategy: { kind: 'single', lead: { model: 'gpt-6-luna' } } });
+    expect(spec.accountId).toBeUndefined();
+    expect(spec.goal).toContain('mcp__oide__review_diff');
+    expect(spec.goal).toContain('read-only shell commands (cat, sed -n, rg, ls, git show, git log)');
+    expect(spec.goal).not.toMatch(/Read, Grep and Glob|mcp_oide_/);
+    h.setStatus(r.id, 'running');
+    h.setStatus(r.id, 'has-question');
+    expect(h.sent).toEqual([[r.id, forReviewerCli(NUDGE, 'codex')]]);
+    await h.svc.submitVerdict(r.id, { verdict: 'pass', summary: 'Good.', findings: [] });
+    h.setStatus(r.id, 'ready-for-review');
+    await tick();
+    const v = h.verdicts.get('agt-b')!;
+    expect(v).toMatchObject({ provider: 'codex', builderProvider: 'claude', result: 'pass' });
+    expect(reviewedByLine(v)).toBe('Reviewed by Codex');
+    expect(h.tracked).toEqual([expect.objectContaining({ outcome: 'pass', reviewer: 'cross', fallback: false, provider: 'codex' })]);
+  });
+
+  it('Claude Code reviews a Codex builder by default, on the default Claude Code account', async () => {
+    const h = await started({ reviewerCli: 'other', problems: { codex: undefined }, builder: { provider: 'codex' }, spec: { provider: 'codex', accountId: undefined } });
+    const r = await h.svc.start('agt-b', 'manual');
+    expect(h.spawned[0]!.provider).toBeUndefined();
+    expect(h.spawned[0]!.accountId).toBeUndefined();
+    await h.svc.submitVerdict(r.id, { verdict: 'pass', summary: 'Good.', findings: [] });
+    const v = h.verdicts.get('agt-b')!;
+    expect(v).toMatchObject({ provider: 'claude', builderProvider: 'codex' });
+    expect(v.fallbackReason).toBeUndefined();
+    expect(reviewedByLine(v)).toBe('Reviewed by Claude Code');
+  });
+
+  it('Another CLI with Codex first: Codex signed out, the next CLI in the order reviews, and the verdict says why', async () => {
+    const h = await started({ reviewerCli: 'other', order: ['codex', 'antigravity', 'claude'], problems: { codex: 'Codex is not signed in' } });
+    const r = await h.svc.start('agt-b', 'manual');
+    expect(h.spawned[0]!.provider).toBe('antigravity');
+    await h.svc.submitVerdict(r.id, { verdict: 'pass', summary: 'Good.', findings: [] });
+    const v = h.verdicts.get('agt-b')!;
+    expect(v).toMatchObject({ provider: 'antigravity', builderProvider: 'claude', fallbackReason: 'Codex is not signed in' });
+    expect(reviewedByLine(v)).toBe('Reviewed by Antigravity instead: Codex is not signed in');
+  });
+
+  it('Codex signed out and Antigravity missing: the builder CLI reviews, as before, and the verdict names both', async () => {
+    const h = await started({ reviewerCli: 'other', order: ['codex', 'antigravity'], problems: { codex: 'Codex is not signed in', antigravity: 'Antigravity is not found' } });
+    const r = await h.svc.start('agt-b', 'manual');
+    expect(h.spawned[0]!.provider).toBeUndefined();
+    expect(h.spawned[0]!.accountId).toBe('acc-2');
+    await h.svc.submitVerdict(r.id, { verdict: 'pass', summary: 'Good.', findings: [] });
+    const v = h.verdicts.get('agt-b')!;
+    expect(v).toMatchObject({ provider: 'claude', builderProvider: 'claude', fallbackReason: 'Codex is not signed in; Antigravity is not found' });
+    expect(reviewedByLine(v)).toBe('Reviewed by the same CLI (Claude Code): Codex is not signed in; Antigravity is not found');
+  });
+
+  it('Reviewer set to Codex while Codex is signed out: the builder CLI reviews and says why', async () => {
+    const h = await started({ reviewerCli: 'codex', problems: { codex: 'Codex is not signed in' } });
+    const r = await h.svc.start('agt-b', 'manual');
+    expect(h.spawned[0]!.provider).toBeUndefined();
+    await h.svc.submitVerdict(r.id, { verdict: 'pass', summary: 'Good.', findings: [] });
+    expect(h.verdicts.get('agt-b')).toMatchObject({ provider: 'claude', fallbackReason: 'Codex is not signed in' });
+  });
+
+  it('a branch that ships .codex/ is never reviewed by Codex: Claude Code reviews a Codex builder there, even with Reviewer set to same', async () => {
+    const h = await started({ reviewerCli: 'same', problems: { codex: undefined }, builder: { provider: 'codex' }, spec: { provider: 'codex', accountId: undefined }, codexFiles: ['.codex'] });
+    const r = await h.svc.start('agt-b', 'manual');
+    expect(h.spawned[0]!.provider).toBeUndefined();
+    await h.svc.submitVerdict(r.id, { verdict: 'pass', summary: 'Good.', findings: [] });
+    expect(h.verdicts.get('agt-b')).toMatchObject({ provider: 'claude', builderProvider: 'codex', fallbackReason: 'the branch contains .codex/, which Codex would run on its own' });
+  });
+
+  it('a Codex reviewer of a Claude Code builder that errors hands the review to Claude Code once', async () => {
+    const h = await started({ reviewerCli: 'codex', problems: { codex: undefined } });
+    const first = await h.svc.start('agt-b', 'manual');
+    expect(h.spawned[0]!.provider).toBe('codex');
+    h.setStatus(first.id, 'error');
+    await waitUntil(() => h.spawned.length === 2);
+    expect(h.spawned[1]!.provider).toBeUndefined();
+    const second = h.svc.reviewerOf('agt-b')!;
+    await h.svc.submitVerdict(second, { verdict: 'pass', summary: 'Good.', findings: [] });
+    expect(h.verdicts.get('agt-b')).toMatchObject({ provider: 'claude', fallbackReason: 'the Codex reviewer stopped with an error' });
+  });
+
+  it('a Claude Code reviewer of a Codex builder whose branch ships .codex/ that errors ends the review: never a second Claude Code reviewer', async () => {
+    const h = await started({ reviewerCli: 'other', problems: { codex: undefined }, builder: { provider: 'codex' }, spec: { provider: 'codex', accountId: undefined }, codexFiles: ['.codex'] });
+    const ended: string[] = [];
+    h.svc.onEnded((e) => void ended.push(e.outcome));
+    const first = await h.svc.start('agt-b', 'gate');
+    expect(h.spawned[0]!.provider).toBeUndefined();
+    h.setStatus(first.id, 'error');
+    await waitUntil(() => ended.length === 1);
+    expect(ended).toEqual(['error']);
+    expect(h.spawned).toHaveLength(1);
+    expect(h.notes.join(' ')).toMatch(/stopped with an error/);
+    // Rate-limited instead: it stays on the Wall until the user resumes or cancels it, and nothing new starts.
+    const again = await started({ reviewerCli: 'other', problems: { codex: undefined }, builder: { provider: 'codex' }, spec: { provider: 'codex', accountId: undefined }, codexFiles: ['.codex'] });
+    const r = await again.svc.start('agt-b', 'manual');
+    again.setStatus(r.id, 'rate-limited');
+    await tick();
+    await tick();
+    expect(again.spawned).toHaveLength(1);
+    expect(again.svc.reviewerOf('agt-b')).toBe(r.id);
+  });
+
+  it('an Antigravity builder with agy config: its Claude Code reviewer that errors ends the review, as before', async () => {
+    const h = await started({ reviewerCli: 'other', builder: { provider: 'antigravity' }, spec: { provider: 'antigravity', accountId: undefined }, agyFiles: ['.agents/hooks.json'] });
+    const first = await h.svc.start('agt-b', 'manual');
+    expect(h.spawned[0]!.provider).toBeUndefined();
+    h.setStatus(first.id, 'error');
+    await tick();
+    await tick();
+    expect(h.spawned).toHaveLength(1);
+    expect(h.svc.reviewerOf('agt-b')).toBeUndefined();
+  });
+
+  it('a fallback reviewer never falls back again: an Antigravity reviewer fails, its Claude Code fallback fails, nothing more starts', async () => {
+    // A Codex builder whose branch ships .codex/: Reviewer pins Antigravity; its fallback cannot be Codex, so it is Claude Code.
+    const h = await started({ reviewerCli: 'antigravity', problems: { codex: undefined }, builder: { provider: 'codex' }, spec: { provider: 'codex', accountId: undefined }, codexFiles: ['.codex'] });
+    const first = await h.svc.start('agt-b', 'manual');
+    expect(h.spawned[0]!.provider).toBe('antigravity');
+    h.setStatus(first.id, 'error');
+    await waitUntil(() => h.spawned.length === 2);
+    expect(h.spawned[1]!.provider).toBeUndefined();
+    const second = h.svc.reviewerOf('agt-b')!;
+    h.setStatus(second, 'error');
+    await tick();
+    await tick();
+    expect(h.spawned).toHaveLength(2);
+    expect(h.svc.reviewerOf('agt-b')).toBeUndefined();
+  });
+
+  it('a failing reviewer is never followed by a fallback on its own CLI, for any builder and branch', async () => {
+    for (const builder of ['claude', 'antigravity', 'codex'] as const) {
+      for (const files of [{}, { agyFiles: ['.agents/hooks.json'] }, { codexFiles: ['.codex'] }]) {
+        for (const reviewerCli of ['other', 'same', 'claude', 'antigravity', 'codex'] as const) {
+          const h = await started({ reviewerCli, problems: { codex: undefined }, builder: { provider: builder }, spec: { provider: builder, accountId: undefined }, ...files });
+          const first = await h.svc.start('agt-b', 'manual');
+          const failed = h.spawned[0]!.provider ?? 'claude';
+          h.setStatus(first.id, 'error');
+          await tick();
+          await tick();
+          await tick();
+          const next = h.spawned[1];
+          if (next) expect(next.provider ?? 'claude', `${builder} ${JSON.stringify(files)} ${reviewerCli}`).not.toBe(failed);
+          expect(h.spawned.length).toBeLessThanOrEqual(2);
+        }
+      }
+    }
+  });
+
+  it('the recorded reviewer goal (tools/codex-fixtures record.mjs) is the one oIDE sends a Codex reviewer', () => {
+    const builder = summary({ id: 'agt-builder1', title: 'Add a sum helper', branch: 'oide/add-a-sum-helper', review: { agentId: 'agt-builder1', summary: 'Added sum() in src/sum.js with a test.', checks: [{ name: 'node --test', status: 'passed' }], submittedAt: 1 } });
+    const goal = 'Add a function sum(numbers) in src/sum.js that returns the sum of an array of numbers (0 for an empty array).\n\n## Acceptance criteria\n\n- [ ] sum([]) returns 0\n- [ ] sum([1, 2, 3]) returns 6';
+    const { criteria } = reviewCriteria(goal, undefined);
+    expect(forReviewerCli(reviewerGoal({ builder, spec: { goal } as AgentSpec, criteria }), 'codex')).toBe(REVIEW_GOAL);
   });
 
   it('Settings › Reviewer: same keeps the builder CLI; claude and antigravity pin one', async () => {

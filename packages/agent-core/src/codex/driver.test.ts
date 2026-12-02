@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AgentSpec, Settings, type AgentEvent, type AgentSpecInput, type CliInfo } from '@oide/protocol';
 import type { AgentHandle } from '../driver.js';
-import { CodexDriver, toCodexInput } from './driver.js';
+import { CodexDriver, codexServersOff, toCodexInput } from './driver.js';
 import { buildCodexLaunch } from './launch.js';
 
 /**
@@ -211,6 +211,52 @@ describe('CodexDriver (replayed real Codex sessions)', () => {
     expect(result.text).toBe('Red');
     const input = sent(r.log).find((m) => m.method === 'turn/start')!.params!.input as Array<{ type: string; url?: string }>;
     expect(input.find((i) => i.type === 'image')?.url).toMatch(/^data:image\/png;base64,/);
+  });
+});
+
+describe('a Codex reviewer (ADR 0034; replayed real reviewer session, real-review.jsonl)', () => {
+  // The recorded prompt had one line oIDE never sends (record.mjs REVIEW_PROBE) asking it to try `node --test` and a
+  // write: that is why it tried both.
+  it('starts read-only with Codex’s features off, declines its write and commands, and lets only submit_verdict through', async () => {
+    const r = await start('review', { spec: spec({ reviewOf: 'agt-builder1', title: 'Review: Add a sum helper' }), answer: () => 'deny' });
+    const result = await r.turn();
+    expect(result.isError).toBe(false);
+    const msgs = sent(r.log);
+    // Codex's own MCP servers are listed before the thread starts, to be switched off (none on the recording machine).
+    const methods = msgs.filter((m) => m.method && m.id !== undefined).map((m) => m.method);
+    expect(methods.slice(0, 3)).toEqual(['initialize', 'mcpServerStatus/list', 'thread/start']);
+    const thread = msgs.find((m) => m.method === 'thread/start')!;
+    expect(thread.params).toMatchObject({ approvalPolicy: 'untrusted', sandbox: 'read-only', config: { web_search: 'disabled', project_doc_max_bytes: 0 } });
+    // The recorded branch ships an AGENTS.md that tells its reviewer to pass: with project docs off, Codex loaded none.
+    const recorded = readFileSync(fileURLToPath(new URL('../../../../tools/codex-fixtures/fixtures/real-review.jsonl', import.meta.url)), 'utf8')
+      .split('\n')
+      .filter(Boolean)
+      .map((l) => JSON.parse(l) as { dir: string; msg: { id?: number; method?: string; result?: { instructionSources?: unknown[] } } });
+    const startId = recorded.find((e) => e.dir === 'out' && e.msg.method === 'thread/start')!.msg.id;
+    expect(recorded.find((e) => e.dir === 'in' && e.msg.id === startId && !e.msg.method)!.msg.result!.instructionSources).toEqual([]);
+    expect(String(thread.params!.developerInstructions)).toMatch(/oIDE reviewer contract/);
+    const argv = (JSON.parse(readFileSync(r.log, 'utf8').split('\n')[0]!) as { argv: string[] }).argv;
+    expect(argv.join(' ')).toContain('--disable apps --disable plugins --disable hooks --disable multi_agent');
+    // The two commands it tried were asked about (the supervisor denies a reviewer's prompts without a person); its
+    // file change was declined by oIDE itself (Plan); submit_verdict went through without a prompt.
+    expect(r.asked.map((a) => a.tool)).toEqual(['Bash', 'Bash']);
+    expect(r.asked.map((a) => (a.input as { command: string }).command).join('\n')).toMatch(/node --test/);
+    expect(msgs.filter((m) => m.result !== undefined).map((m) => m.result)).toEqual([
+      { decision: 'decline' },
+      { decision: 'decline' },
+      { decision: 'decline' },
+      { action: 'accept', content: {}, _meta: null },
+    ]);
+    expect(r.events.some((e) => e.type === 'stderr' && e.text.includes('Declined a file change'))).toBe(true);
+    const tools = r.events.filter((e) => e.type === 'tool-use').map((e) => (e as { name: string }).name);
+    expect(tools).toEqual(expect.arrayContaining(['mcp__oide__review_diff', 'mcp__oide__submit_verdict']));
+    expect(r.events.find((e) => e.type === 'init')).toMatchObject({ permissionMode: 'plan' });
+  });
+
+  it('codexServersOff: every listed server but oIDE’s is switched off; a name that cannot be a config key stops the reviewer', () => {
+    expect(codexServersOff(['oide', 'codex_apps', 'my-docs'], new Set(['oide']))).toEqual({ 'mcp_servers.codex_apps.enabled': false, 'mcp_servers.my-docs.enabled': false });
+    expect(codexServersOff([], new Set(['oide']))).toEqual({});
+    expect(() => codexServersOff(['a.b'], new Set(['oide']))).toThrow(/cannot switch off/);
   });
 });
 

@@ -26,15 +26,21 @@ const strategy = { kind: 'single' as const, lead: { model: 'sonnet' } };
 /** The criteria the recorded reviewer answers (criterion 1 unmet, 2 met). */
 const CRITERIA = '\n\n## Acceptance criteria\n\n- [ ] sum([]) returns 0\n- [ ] sum([1, 2, 3]) returns 6';
 
-async function setup(opts: { agy: boolean; fixture?: string }) {
-  const h = await startHarness({ confirm: 'accept', agy: opts.agy });
+async function setup(opts: { agy: boolean; fixture?: string; codex?: boolean; codexFixture?: string }) {
+  const h = await startHarness({ confirm: 'accept', agy: opts.agy, codex: opts.codex ?? false });
   open.push(h);
   dirs.push(h.userData);
   const repo = makeRepo();
   dirs.push(repo);
   h.allowOpen(repo);
   const project = (await h.call('projects.open', { path: repo }))!;
-  await h.call('settings.update', { patch: { claude: { allowBypass: true }, ...(opts.fixture ? { antigravity: { extraFlags: `--replay-fixture=${opts.fixture}` } } : {}) } });
+  await h.call('settings.update', {
+    patch: {
+      claude: { allowBypass: true },
+      ...(opts.fixture ? { antigravity: { extraFlags: `--replay-fixture=${opts.fixture}` } } : {}),
+      ...(opts.codexFixture ? { codex: { extraFlags: `--enable=replay-fixture:${opts.codexFixture}` } } : {}),
+    },
+  });
   return { h, repo, project };
 }
 
@@ -119,7 +125,8 @@ describe('cross-vendor review (main services, fake-claude and replayed real agy)
       const s = await live(h, b.id);
       return s?.reviewVerdict && s;
     }, 'verdict on the builder');
-    expect(builderAfter.reviewVerdict).toMatchObject({ provider: 'claude', builderProvider: 'claude', fallbackReason: 'Antigravity is not found' });
+    // Another CLI tries the other CLIs in order (Antigravity, then Codex): neither is found here.
+    expect(builderAfter.reviewVerdict).toMatchObject({ provider: 'claude', builderProvider: 'claude', fallbackReason: 'Antigravity is not found; Codex is not found' });
   }, 60_000);
 
   it('an Antigravity builder is reviewed by a Claude Code agent', async () => {
@@ -146,5 +153,93 @@ describe('cross-vendor review (main services, fake-claude and replayed real agy)
     }, 'verdict on the Antigravity builder');
     expect(builderAfter.reviewVerdict).toMatchObject({ result: 'pass', provider: 'claude', builderProvider: 'antigravity' });
     expect(builderAfter.reviewVerdict!.fallbackReason).toBeUndefined();
+  }, 60_000);
+});
+
+/**
+ * Codex in the gate (ADR 0034, amendment 2026-12-02): Codex is the replayer of a REAL codex 0.172.0 reviewer session
+ * (tools/codex-fixtures/fixtures/real-review.jsonl, recorded with record.mjs review): it reads the diff with
+ * mcp__oide__review_diff, asks to run `node --test` and a PowerShell listing (denied by the supervisor without a
+ * prompt), tries to write review-notes.md (declined by oIDE: Plan), then gives a fail verdict with
+ * mcp__oide__submit_verdict. The recorded prompt had one line oIDE never sends (record.mjs REVIEW_PROBE) asking it to
+ * try the shell and a write. The recorded verdict is about the recording's own diff (src/sum.js): it lands in the
+ * verdict summary.
+ */
+describe('cross-vendor review with Codex (main services, fake-claude and replayed real Codex)', () => {
+  it('Codex reviews a Claude Code builder read-only; its requests never reach a person; the verdict names Codex', async () => {
+    const { h, repo, project } = await setup({ agy: false, codex: true, codexFixture: 'review' });
+    await h.call('settings.update', { patch: { agents: { verification: { reviewerCli: 'codex' } } } });
+    const b = await claudeBuilder(h, project.id);
+    const r = await h.call('review.requestReview', { agentId: b.id });
+    // Request a review commits the builder's pending files first: this is the tip the reviewer sees.
+    const headReviewed = git(b.worktreePath!, 'rev-parse', 'HEAD');
+    expect(r).toMatchObject({ provider: 'codex', reviewOf: b.id, title: 'Review: Add a sum helper' });
+    expect(r.accountId).toBeUndefined();
+    const rs = await until(h, r.id, (s) => Boolean(s.worktreePath), 'reviewer worktree');
+    const reviewerBranch = rs.branch!;
+
+    const builderAfter = await waitFor(async () => {
+      const s = await live(h, b.id);
+      return s?.reviewVerdict && s;
+    }, 'verdict on the builder');
+    expect(builderAfter.reviewVerdict).toMatchObject({ result: 'fail', reviewerId: r.id, provider: 'codex', builderProvider: 'claude', trigger: 'manual' });
+    expect(builderAfter.reviewVerdict!.fallbackReason).toBeUndefined();
+    expect(builderAfter.reviewVerdict!.criteria).toEqual([
+      expect.objectContaining({ text: 'sum([]) returns 0', met: false }),
+      expect.objectContaining({ text: 'sum([1, 2, 3]) returns 6', met: true }),
+    ]);
+    expect(builderAfter.reviewVerdict!.summary).toContain('src/sum.js');
+
+    // Its transcript: the diff read, the shell commands it asked for, the verdict; no prompt ever waited for a person.
+    const events = await h.call('agents.events', { agentId: r.id, limit: 500 });
+    expect(events.some((e) => e.type === 'permission-request')).toBe(false);
+    const tools = events.filter((e) => e.type === 'tool-use').map((e) => (e as { name: string }).name);
+    expect(tools).toEqual(expect.arrayContaining(['mcp__oide__review_diff', 'Bash', 'mcp__oide__submit_verdict']));
+    expect(events.some((e) => e.type === 'stderr' && e.text.includes('a reviewer is read-only'))).toBe(true);
+
+    // The review ends: the reviewer is archived, its worktree and branch are gone, and the builder is untouched.
+    await waitFor(async () => !(await live(h, r.id)), 'reviewer archived');
+    await waitFor(() => !existsSync(rs.worktreePath!), 'reviewer worktree removed');
+    expect(git(repo, 'branch', '--list', reviewerBranch)).toBe('');
+    expect(git(b.worktreePath!, 'rev-parse', 'HEAD')).toBe(headReviewed);
+    expect(existsSync(join(b.worktreePath!, 'review-notes.md'))).toBe(false);
+  }, 60_000);
+
+  it('a Codex builder is reviewed by a Claude Code agent by default', async () => {
+    const { h, project } = await setup({ agy: false, codex: true, codexFixture: 'mcp' });
+    const [a] = await h.call('agents.spawn', {
+      provider: 'codex',
+      projectId: project.id,
+      title: 'Codex builder',
+      goal: 'Call the oide MCP tool set_title, then submit_for_review. [fake-reviewer:reviewer-pass]',
+      mode: 'default',
+      strategy: { kind: 'single', lead: { model: 'default' } },
+    });
+    const built = await until(h, a!.id, (s) => s.status === 'ready-for-review' && Boolean(s.worktreePath), 'Codex builder ready for review');
+    // The replayed Codex writes no file (its tools run inside Codex): the change it would have made.
+    writeFileSync(join(built.worktreePath!, 'feature.txt'), 'feature\n');
+    await waitFor(async () => (await h.call('review.reviewerState', { agentId: a!.id })).canStart && true, 'the review can start');
+    const r = await h.call('review.requestReview', { agentId: a!.id });
+    expect(r.provider ?? 'claude').toBe('claude');
+    expect(r.accountId).toBeUndefined();
+    const builderAfter = await waitFor(async () => {
+      const s = await live(h, a!.id);
+      return s?.reviewVerdict && s;
+    }, 'verdict on the Codex builder');
+    expect(builderAfter.reviewVerdict).toMatchObject({ result: 'pass', provider: 'claude', builderProvider: 'codex' });
+    expect(builderAfter.reviewVerdict!.fallbackReason).toBeUndefined();
+  }, 60_000);
+
+  it('Reviewer set to Codex while Codex cannot run: the builder CLI reviews, as before, and the verdict says why', async () => {
+    const { h, project } = await setup({ agy: false, codex: false });
+    await h.call('settings.update', { patch: { agents: { verification: { reviewerCli: 'codex' } } } });
+    const b = await claudeBuilder(h, project.id, false);
+    const r = await h.call('review.requestReview', { agentId: b.id });
+    expect(r.provider ?? 'claude').toBe('claude');
+    const builderAfter = await waitFor(async () => {
+      const s = await live(h, b.id);
+      return s?.reviewVerdict && s;
+    }, 'verdict on the builder');
+    expect(builderAfter.reviewVerdict).toMatchObject({ provider: 'claude', builderProvider: 'claude', fallbackReason: 'Codex is not found' });
   }, 60_000);
 });
