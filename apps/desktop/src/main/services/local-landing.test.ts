@@ -344,8 +344,7 @@ describe('LocalLandingService (local landing, ADR 0038)', { timeout: 180_000 }, 
       autoStash: false,
       beforeMerge: async () => {
         // A commit lands on the branch while the check runs.
-        writeFileSync(join(wt, 'late.txt'), 'not verified
-');
+        writeFileSync(join(wt, 'late.txt'), 'not verified\n');
         run(wt, 'add', '-A');
         run(wt, 'commit', '-q', '-m', 'late');
         return true;
