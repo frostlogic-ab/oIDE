@@ -23,6 +23,7 @@ describe('Settings › Projects › Merge Verified work into main on this machin
     expect(screen.queryByRole('switch', { name: 'And push main' })).toBeNull();
     fireEvent.click(toggle);
     await waitFor(() => expect(invoke).toHaveBeenCalledWith('settings.update', { patch: { agents: { landing: { localMerge: { [p.id]: { on: true } } } } } }));
+    await waitFor(() => expect(useSettings.getState().settings!.agents.landing.localMerge[p.id]?.on).toBe(true));
     view.rerender(<ProjectLocalMerge project={p} settings={useSettings.getState().settings!} />);
     const push = screen.getByRole('switch', { name: 'And push main' });
     expect(push.getAttribute('aria-checked')).toBe('false');

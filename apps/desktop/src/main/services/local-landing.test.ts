@@ -29,7 +29,7 @@ afterEach(async () => {
   }
 });
 /** Real git under load (other suites, parallel agents) is slow on Windows: generous, never a fixed sleep. */
-const WAIT = { timeout: 90_000, interval: 50 };
+const WAIT = { timeout: 240_000, interval: 50 };
 
 const run = (cwd: string, ...a: string[]) => execFileSync('git', ['-c', 'core.autocrlf=false', ...a], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
 const configure = (cwd: string) => {
@@ -220,7 +220,7 @@ async function setup(opts: Opts = {}) {
   return { root, main, bare, git, live, merged, settings, landing, verification, notices, tracked, sent, checkedTrees, statuses, mainLog, onOrigin, dispose };
 }
 
-describe('LocalLandingService (local landing, ADR 0038)', { timeout: 180_000 }, () => {
+describe('LocalLandingService (local landing, ADR 0038)', { timeout: 360_000 }, () => {
   it('two Verified agents land one after the other; the second’s checks run on a tree that contains the first', async () => {
     const t = await setup({ push: true });
     t.landing.start();

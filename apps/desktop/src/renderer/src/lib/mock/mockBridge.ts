@@ -95,7 +95,7 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
       .filter(([, c]) => c.on)
       .map(([projectId, c]) => ({
         projectId,
-        push: c.push,
+        push: c.push === true,
         // Ready-for-review agents of the project stand in for Verified work waiting its turn.
         queued: [...agents.values()].filter((a) => a.projectId === projectId && a.status === 'ready-for-review').map((a) => a.id),
         ...(landingPaused ? { holding: 'paused' as const } : {}),
