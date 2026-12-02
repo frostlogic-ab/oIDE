@@ -725,6 +725,7 @@ export function createScmHandlers({ agents, emit, fallbackDiffs = {}, artifacts 
     'git.prAvailable': () => ({ available: true }),
     'git.autoMergeGuard': () => ({ bases: [{ base: 'main', state: 'protected' as const, requiredChecks: 2, requiredReviews: 1, checkedAt: Date.now() }] }),
     'git.autoMergeOff': () => ({ ok: true as const }),
+    'git.mainCi': ({ projectId }) => ({ projectId, branch: 'main', state: 'green' as const, workflows: [{ name: 'CI', state: 'green' as const }], checkedAt: Date.now(), holding: false }),
     'git.diff': ({ agentId }) => diffsByAgent[agentId] ?? fallbackDiffs[agentId] ?? [],
     'git.mergeLocal': ({ agentId }) => {
       const w = need(worktreeOf(agentId), `No worktree for ${agentId}`);
