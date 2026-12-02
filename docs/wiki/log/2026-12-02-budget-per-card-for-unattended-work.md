@@ -7,7 +7,7 @@ unattended card (Autopilot, schedules; agents started by hand only with an optio
 the turn finishes, the gate stops, the builder is paused and handed over under Needs you with "Over its
 budget: 2.1M tokens / 3 h"; Continue (from the window only) gives one more budget. Spend shows on the Wall
 tile tooltips, Focus and Review; Usage › Flow gains "Hit their budget" (flow event `budget_hit`, migration
-8); telemetry `autopilot_budget_hit { kind }`.
+9); telemetry `autopilot_budget_hit { kind }`.
 
 ADR: amendment 2026-12-02 of [ADR 0039](../../adr/0039-autopilot-dispatch.md). Pages:
 [autopilot](../pages/autopilot.md#budget-per-card), [constraints](../pages/constraints.md) (rule 6),

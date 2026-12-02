@@ -708,8 +708,12 @@ export const AgentMergeConflict = z.object({
 });
 export type AgentMergeConflict = z.infer<typeof AgentMergeConflict>;
 
-/** One measured check: `pending` (waiting its turn in the run), `running`, then a result. */
-export const ChecksRunCheckStatus = z.enum(['pending', 'running', 'passed', 'failed', 'timed-out', 'cancelled']);
+/**
+ * One measured check: `pending` (waiting its turn in the run), `running`, then a result. `flaky`: in a
+ * run the verification gate started, it failed (or timed out), then passed when oIDE ran it once more
+ * on the same worktree; it counts as passed.
+ */
+export const ChecksRunCheckStatus = z.enum(['pending', 'running', 'passed', 'failed', 'timed-out', 'cancelled', 'flaky']);
 export type ChecksRunCheckStatus = z.infer<typeof ChecksRunCheckStatus>;
 
 export const ChecksRunCheck = z.object({
@@ -718,6 +722,17 @@ export const ChecksRunCheck = z.object({
   status: ChecksRunCheckStatus,
   exitCode: z.number().int().optional(),
   durationMs: z.number().int().nonnegative().optional(),
+  /**
+   * Set when oIDE ran the check a second time (a gate run, Settings › Agents › Rerun a failed check
+   * once): how the first try ended. `status`, `exitCode` and `durationMs` above are the rerun's.
+   */
+  firstTry: z
+    .object({
+      status: z.enum(['failed', 'timed-out']),
+      exitCode: z.number().int().optional(),
+      durationMs: z.number().int().nonnegative().optional(),
+    })
+    .optional(),
 });
 export type ChecksRunCheck = z.infer<typeof ChecksRunCheck>;
 

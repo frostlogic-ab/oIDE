@@ -282,6 +282,20 @@ export function AgentsSection({ settings }: { settings: Settings }) {
         )}
       </Row>
       <Row
+        title="Rerun a failed check once"
+        desc="Before oIDE sends failed checks back to the agent, it runs those checks once more on the same work. One that passes then is marked Flaky, counts as passed, and nothing is sent. Checks you run from Review never rerun."
+      >
+        {({ titleId, descId }) => (
+          <Toggle
+            aria-labelledby={titleId}
+            aria-describedby={descId}
+            checked={a.verification.rerunFailedChecks}
+            disabled={!a.verification.checks}
+            onChange={(on) => void savePatch({ agents: { verification: { rerunFailedChecks: on } } })}
+          />
+        )}
+      </Row>
+      <Row
         title="Ask an independent reviewer"
         desc="After the checks, a read-only reviewer agent reads the work and gives a verdict. It uses your plan. The Adversarial review technique does a similar job inside the builder's own session."
       >

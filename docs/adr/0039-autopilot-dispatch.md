@@ -161,7 +161,7 @@ card. On a plan shared with the person's own work, one runaway card can use the 
   gate, `GitService`'s resume) are refused while it is over, so nothing automated spends past the cap.
 - Spend so far shows on the Wall tile's "Started by Autopilot" / "Started by schedule" tooltip, in the
   Focus header's tooltip, and in Review (Budget per card). Usage › Flow gains "Hit their budget": the
-  cards that went over in the range (`budget_hit` flow event; migration 8 rebuilds `flow_events` for its
+  cards that went over in the range (`budget_hit` flow event; migration 9 rebuilds `flow_events` for its
   CHECK).
 
 **Consequences.** A runaway card costs at most about one budget before a person decides. The time cap is

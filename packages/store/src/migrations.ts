@@ -259,24 +259,50 @@ CREATE INDEX IF NOT EXISTS schedules_next ON schedules(next_run_at) WHERE enable
   },
   {
     version: 8,
-    name: 'flow budget hits',
-    // Budget per card (ADR 0039): a `budget_hit` flow moment when an unattended agent goes over its
-    // budget and oIDE pauses it. SQLite cannot change a CHECK in place: the table is rebuilt, rows kept.
+    name: 'flow events: flaky checks',
+    // `checks_flaky` (a gate's checks that failed, then passed on the rerun; `value` = how many). SQLite
+    // cannot change a CHECK constraint in place: the table is rebuilt with its rows and indexes.
     up: `
-CREATE TABLE flow_events_v8 (
+CREATE TABLE flow_events_new (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
   project_id TEXT NOT NULL,
-  kind TEXT NOT NULL CHECK (kind IN ('started', 'submitted', 'gate_verified', 'gate_needs_person', 'gate_failed', 'feedback_sent', 'pr_opened', 'merged', 'discarded', 'archived', 'card_approved', 'card_started', 'budget_hit')),
+  kind TEXT NOT NULL CHECK (kind IN ('started', 'submitted', 'gate_verified', 'gate_needs_person', 'gate_failed', 'feedback_sent', 'pr_opened', 'merged', 'discarded', 'archived', 'card_approved', 'card_started', 'checks_flaky')),
   at INTEGER NOT NULL,
   value INTEGER,
   board_id TEXT,
   card_id TEXT
 );
-INSERT INTO flow_events_v8 (id, agent_id, project_id, kind, at, value, board_id, card_id)
+INSERT INTO flow_events_new (id, agent_id, project_id, kind, at, value, board_id, card_id)
   SELECT id, agent_id, project_id, kind, at, value, board_id, card_id FROM flow_events;
 DROP TABLE flow_events;
-ALTER TABLE flow_events_v8 RENAME TO flow_events;
+ALTER TABLE flow_events_new RENAME TO flow_events;
+CREATE INDEX flow_events_agent ON flow_events(agent_id, at);
+CREATE INDEX flow_events_at ON flow_events(at);
+CREATE INDEX flow_events_board ON flow_events(board_id) WHERE board_id IS NOT NULL;
+`,
+  },
+  {
+    version: 9,
+    name: 'flow events: budget hits',
+    // Budget per card (ADR 0039): a `budget_hit` flow moment when an unattended agent goes over its
+    // budget and oIDE pauses it. SQLite cannot change a CHECK constraint in place: the table is rebuilt
+    // with its rows and indexes.
+    up: `
+CREATE TABLE flow_events_v9 (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+  project_id TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('started', 'submitted', 'gate_verified', 'gate_needs_person', 'gate_failed', 'feedback_sent', 'pr_opened', 'merged', 'discarded', 'archived', 'card_approved', 'card_started', 'checks_flaky', 'budget_hit')),
+  at INTEGER NOT NULL,
+  value INTEGER,
+  board_id TEXT,
+  card_id TEXT
+);
+INSERT INTO flow_events_v9 (id, agent_id, project_id, kind, at, value, board_id, card_id)
+  SELECT id, agent_id, project_id, kind, at, value, board_id, card_id FROM flow_events;
+DROP TABLE flow_events;
+ALTER TABLE flow_events_v9 RENAME TO flow_events;
 CREATE INDEX flow_events_agent ON flow_events(agent_id, at);
 CREATE INDEX flow_events_at ON flow_events(at);
 CREATE INDEX flow_events_board ON flow_events(board_id) WHERE board_id IS NOT NULL;

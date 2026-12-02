@@ -268,6 +268,7 @@ export const TELEMETRY_SETTING_KEYS = [
   'agents.autopilot.maxHours',
   'agents.autopilot.budgetHandStarted',
   'agents.verification.reviewerCli',
+  'agents.verification.rerunFailedChecks',
   'agents.landing.openPr',
   'agents.landing.autoMerge',
   'permissions.defaults',
@@ -650,11 +651,13 @@ export const TELEMETRY_EVENTS = {
   checks_run: def({
     from: 'main',
     question:
-      "How often does oIDE run a project's own checks on an agent's work (on submit or by hand), how many checks do projects declare, and how often do they pass, fail, time out or get cancelled?",
+      "How often does oIDE run a project's own checks on an agent's work (on submit or by hand), how many checks do projects declare, how often do they pass, fail, time out or get cancelled, and how many only passed on a rerun (flaky)?",
     props: z.object({
       trigger: z.enum(['submit', 'manual']),
       outcome: z.enum(['passed', 'failed', 'timed_out', 'cancelled']),
       checks: CountBucket,
+      /** Checks that failed, then passed when the gate ran them once more (0 for manual runs). */
+      flaky: CountBucket,
     }),
   }),
   pr_checks_opened: def({

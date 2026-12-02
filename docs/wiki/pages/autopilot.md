@@ -292,4 +292,4 @@ Budget per card: `services/card-budget.test.ts` (fake clock: pause after the tur
 tokens; working time; who has a budget; Continue), `test/integration/card-budget.test.ts` (fake-claude:
 an Autopilot card over its token cap is paused after its turn and continues only on the person's Resume;
 a reviewer's tokens count; a hand-started agent only with the option on), `packages/store/test/flow.test.ts`
-(migration 8) and `repos.test.ts` (`cardTokens`).
+(migration 9) and `repos.test.ts` (`cardTokens`).

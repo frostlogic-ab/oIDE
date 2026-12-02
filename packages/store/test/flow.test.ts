@@ -43,17 +43,17 @@ describe('migration 6: flow_events', () => {
   });
 });
 
-describe('migration 8: budget_hit', () => {
+describe('migration 9: budget_hit', () => {
   it('rebuilds flow_events with budget_hit allowed, keeping rows, ids, indexes and the agent foreign key', () => {
     const file = join(tempDir(), 'oide.db');
-    const old = openDatabase(file, { migrations: MIGRATIONS.filter((m) => m.version <= 7) });
+    const old = openDatabase(file, { migrations: MIGRATIONS.filter((m) => m.version <= 8) });
     old.db.prepare("INSERT INTO projects (id, path, path_key, name, created_at, last_opened_at) VALUES ('p1', '/code/x', '/code/x', 'x', 1, 1)").run();
     old.db.prepare("INSERT INTO agents (id, project_id, title, spec, status, created_at, updated_at) VALUES ('a1', 'p1', 't', '{}', 'running', 1, 1)").run();
     old.db.prepare("INSERT INTO flow_events (id, agent_id, project_id, kind, at, value, board_id, card_id) VALUES (7, 'a1', 'p1', 'card_started', 5, NULL, 'b1', 'c1')").run();
     expect(() => old.db.prepare("INSERT INTO flow_events (agent_id, project_id, kind, at) VALUES ('a1', 'p1', 'budget_hit', 6)").run()).toThrow(/CHECK/);
     old.close();
     const d = openDatabase(file);
-    expect(d.version).toBeGreaterThanOrEqual(8);
+    expect(d.version).toBeGreaterThanOrEqual(9);
     expect(d.db.prepare('SELECT id, kind, board_id AS b, card_id AS c FROM flow_events').all()).toEqual([{ id: 7, kind: 'card_started', b: 'b1', c: 'c1' }]);
     d.db.prepare("INSERT INTO flow_events (agent_id, project_id, kind, at, value) VALUES ('a1', 'p1', 'budget_hit', 6, 0)").run();
     const idx = (d.db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'flow_events' ORDER BY name").all() as Array<{ name: string }>).map((r) => r.name);

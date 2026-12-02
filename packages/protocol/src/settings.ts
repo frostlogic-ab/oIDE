@@ -323,6 +323,8 @@ export const Settings = z.object({
      * `antigravity` always that CLI. When the chosen CLI is not found, signed out or out of quota, the
      * builder's own CLI reviews and the verdict says why. `reviewerAgyModel`: the model an Antigravity
      * reviewer uses (an `agy models` slug); unset or empty = Settings › Antigravity › Model.
+     * `rerunFailedChecks`: in a gate run, the checks that failed or timed out run once more on the same
+     * worktree before anything goes back to the builder; one that passes then is `flaky` and counts as passed.
      */
     verification: z
       .object({
@@ -332,8 +334,9 @@ export const Settings = z.object({
         reviewerModel: z.string().max(200).optional(),
         reviewerCli: ReviewerCli.default('other'),
         reviewerAgyModel: z.string().max(200).optional(),
+        rerunFailedChecks: z.boolean().default(true),
       })
-      .default({ checks: true, reviewer: false, maxRounds: 3, reviewerCli: 'other' }),
+      .default({ checks: true, reviewer: false, maxRounds: 3, reviewerCli: 'other', rerunFailedChecks: true }),
     /**
      * Landing (ADR 0038, wiki verification.md): what oIDE publishes on its own. `openPr`: `verified` opens
      * (or pushes to) the agent's pull request once the verification gate reaches Verified, on the
