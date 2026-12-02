@@ -8,6 +8,7 @@ import { useProjects } from '../../stores/projects';
 import { useRouter } from '../../stores/router';
 import { invokeOr } from '../../lib/bridge';
 import { H1, Pills, Rd, Row, Sec, describedBy, inp, inpInvalid, savePatch } from './ui';
+import { SchedulesBlock } from './SchedulesBlock';
 
 /**
  * A number field that saves on every valid change and shows why an invalid value is not saved.
@@ -375,6 +376,8 @@ export function AgentsSection({ settings }: { settings: Settings }) {
         validate={(n) => (n < 1 || n > 50 ? 'Choose between 1 and 50' : undefined)}
         onSave={(n) => void savePatch({ agents: { autopilot: { reviewWip: n } } })}
       />
+
+      <SchedulesBlock />
 
       <Sec>Context</Sec>
       <NumberSetting

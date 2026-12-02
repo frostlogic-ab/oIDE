@@ -10,7 +10,7 @@
  * survives until the tab restores it (or opening Spawn again does).
  */
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import { AGENT_PROVIDER_LABELS, AGY_DEFAULT_MODEL as AGY_DEFAULT, CODEX_DEFAULT_MODEL, MODEL_FAMILIES, KNOWN_MODEL_VERSIONS, type AgentProvider, type InstalledExtension, type ModelFamily, type PermissionMode, type Technique } from '@oide/protocol';
+import { AGENT_PROVIDER_LABELS, AGY_DEFAULT_MODEL as AGY_DEFAULT, CODEX_DEFAULT_MODEL, MODEL_FAMILIES, KNOWN_MODEL_VERSIONS, type AgentProvider, type InstalledExtension, type ModelFamily, type PermissionMode, type ScheduleSpecInput, type Technique } from '@oide/protocol';
 import { Badge, Button, Checkbox, Dialog, Icon, IconButton, Kbd, SegmentedControl, Select, TextArea, cn } from '@oide/ui';
 import { invokeOr, ipcErrorMessage, isMac, oide } from '../../lib/bridge';
 import { useKeymapScope } from '../../lib/useKeymap';
@@ -32,6 +32,8 @@ import { CardRadioGroup } from './components/CardRadioGroup';
 import { useAttachments } from '../../components/Attachments';
 import { ContextChips } from './components/ContextChips';
 import { OnceTip } from '../../components/OnceTip';
+import { ScheduleDialog } from '../../components/ScheduleDialog';
+import { useSchedules } from '../../stores/schedules';
 import {
   CUSTOM_PREFIX,
   EFFORTS,
@@ -310,8 +312,12 @@ export default function SpawnScreen() {
     else action();
   };
 
+  /** Save as schedule…: the spec Spawn would start, checked first; the rule comes from the dialog. */
+  const [scheduleSpec, setScheduleSpec] = useState<ScheduleSpecInput | null>(null);
+
   const submit = async () => {
-    if (busy || atts.busy || pendingLeave) return;
+    // Ctrl+Enter while the schedule dialog is open must not start an agent now.
+    if (busy || atts.busy || pendingLeave || scheduleSpec) return;
     const res = buildSpec(form, { allowBypass, agyAllowBypass, codexAllowBypass, customModels, ...(settings ? { accounts: settings.accounts } : {}), techniqueOrder: techniques.map((t) => t.id) });
     if (!res.ok) {
       setErrors(res.errors);
@@ -345,6 +351,32 @@ export default function SpawnScreen() {
       setErrors({ form: `Could not spawn: ${ipcErrorMessage(err)}` });
       setBusy(false);
     }
+  };
+
+  /** Save as schedule…: checks the form as Spawn would, then opens the rule dialog. */
+  const saveAsSchedule = () => {
+    if (busy || atts.busy || pendingLeave) return;
+    const res = buildSpec(form, { allowBypass, agyAllowBypass, codexAllowBypass, customModels, ...(settings ? { accounts: settings.accounts } : {}), techniqueOrder: techniques.map((t) => t.id) });
+    if (!res.ok) {
+      setErrors(res.errors);
+      if (res.errors.goal) goalRef.current?.focus();
+      return;
+    }
+    if (res.spec.mode === 'bypassPermissions') {
+      setErrors({ mode: 'A schedule never runs in Bypass: it runs with nobody watching. Pick another mode.' });
+      return;
+    }
+    if (atts.attachments.length) {
+      setErrors({ form: 'Attachments are not saved with a schedule. Remove them, or put what the agent needs in the goal.' });
+      return;
+    }
+    if (res.spec.workIn !== 'worktree-from-main' || (res.spec.attempts ?? 1) > 1 || res.spec.baseRef) {
+      setErrors({ form: 'Each scheduled run is one agent in a new worktree from main. Set Work in to a new worktree from main and Parallel attempts to 1.' });
+      return;
+    }
+    const { provider, projectId, title, autoTitle, goal, context, mode, strategy, customModel, accountId, techniques: tech, extensions: ext } = res.spec;
+    setErrors({});
+    setScheduleSpec({ ...(provider ? { provider } : {}), projectId, title, ...(autoTitle ? { autoTitle } : {}), goal, context, mode, strategy, ...(customModel ? { customModel } : {}), ...(accountId ? { accountId } : {}), techniques: tech, extensions: ext });
   };
 
   useKeymapScope('spawn', { 'composer.send': () => void submit() }, { modal: true, enabled: visible || pendingLeave !== null });
@@ -429,6 +461,9 @@ export default function SpawnScreen() {
             <div className="flex-1" />
             <Button size={36} className="h-[34px]!" onClick={() => leave(cancel)} disabled={busy} title={busy ? 'The agent is being spawned' : undefined}>
               Cancel
+            </Button>
+            <Button size={36} className="h-[34px]!" onClick={saveAsSchedule} disabled={busy || atts.busy || noProjects} title="Start this agent at set times instead, while oIDE is open">
+              Save as schedule…
             </Button>
             <button
               type="button"
@@ -810,6 +845,18 @@ export default function SpawnScreen() {
           {errors.strategy && <Notice tone="bad">{errors.strategy}</Notice>}
         </form>
       </Dialog>
+      <ScheduleDialog
+        open={scheduleSpec !== null}
+        onClose={() => setScheduleSpec(null)}
+        title="Save as schedule"
+        onSave={async (rule) => {
+          if (!scheduleSpec) return;
+          await useSchedules.getState().save({ spec: scheduleSpec, rule, enabled: true });
+          toast('Schedule saved. Find it in Settings › Agents › Schedules.', 'info');
+          setScheduleSpec(null);
+          closeToWall();
+        }}
+      />
       <Dialog
         open={pendingLeave !== null}
         onClose={() => setPendingLeave(null)}

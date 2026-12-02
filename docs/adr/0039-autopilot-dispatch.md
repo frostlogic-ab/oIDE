@@ -85,3 +85,46 @@ extension API or file can switch it on, pause or resume it, approve a card or ra
   count against the slots, and cards linked to them never start again.
 - Telemetry: `autopilot_toggled { enabled }`, `autopilot_start { outcome, reason? }` (a hold once per
   change of reason per board); never titles, ids or goals.
+
+## Amendment (2026-12-01): Schedules, unattended starts by time
+
+**Context.** Some work has no card because it comes back on its own: bump dependencies every Monday,
+fix one lint rule a night, run the wiki lint weekly. This is a second departure from the brief (only
+the user starts agents): an agent starts because a time came, not because someone clicked or approved
+a card just now. The person's act is saving the schedule and switching it on.
+
+**Decision.**
+- A schedule is a saved Spawn (project, goal, CLI, account, model strategy, techniques, extensions,
+  context, mode) plus a rule: daily at HH:MM, on chosen weekdays at HH:MM, or every N hours (N ≥ 1,
+  counted from when it was saved or switched on). Local time. Stored in oIDE's database (`schedules`
+  table, migration 7), never read from a repository or `.oide/`. Trusted projects only. **Never
+  Bypass**: refused by the schema when saved, and again when run.
+- `ScheduleService` (main) keeps one timer for the soonest due schedule, re-armed at least every minute.
+  **Missed times are skipped, never caught up**: a time that passed while oIDE was closed, the computer
+  asleep (Electron `powerMonitor`), or the wall clock jumped (it moved unlike the monotonic clock) is
+  recorded as "Missed" and the schedule waits for its next time. Nothing ever starts at launch for a
+  time before the launch.
+- **One live run per schedule**: while the previous run's agent is on the Wall and not done or stopped
+  (working, or waiting for the person, including Ready for review), the run is skipped with that reason.
+- **The same governor as Autopilot**: Autopilot's account lines moved to `services/governor.ts`
+  (`AccountGovernor`), one instance shared by both: a free slot and nobody queued on the account, not
+  rate-limited (plus the two minute margin), not signed out, under `agents.autopilot.usageCeiling`. A
+  due run the governor holds is looked at again on events and at most once a minute; 30 minutes after
+  its time it is skipped with the reason. A skipped run stays skipped. Autopilot's pace, daily cap and
+  review limit stay Autopilot's own.
+- **One time, one start**: the next time is written before the agent is spawned, so a crash or a quit
+  never starts the same time twice. A clock set back recomputes the next time from the last run's
+  time, never before it.
+- The start goes through `AgentsService.spawn` with `AgentSpec.schedule` (the schedule id), set by
+  main only and refused from Spawn, agents and anywhere but `ScheduleService`; that path refuses
+  untrusted projects, Bypass, attempts, attachments, artifact folders and the project folder. Such an
+  agent cannot call `agents_start`. It still asks the person for permissions and questions.
+- The user's IPC path only: `schedules.list`, `schedules.save`, `schedules.delete`,
+  `schedules.setEnabled`, `schedules.runNow`, event `schedules.changed`. No MCP tool, extension API or
+  file creates, changes or runs a schedule. The first schedule switched on, on a machine, asks in a
+  native dialog (it uses the plan, it runs unattended in the chosen mode, it runs only while oIDE is
+  open). Run now passes the same checks; it does not move the next time.
+
+**Consequences.** Schedules run only while oIDE is open; for always-on, run oIDE in web mode on a
+server ([web mode](../wiki/pages/web-mode.md)). Telemetry: `schedule_saved { rule }`,
+`schedule_run { outcome, manual }`; never goals, projects or times.

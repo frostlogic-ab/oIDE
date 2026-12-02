@@ -1,16 +1,13 @@
 import { z } from 'zod';
 import {
   AUTOPILOT_PACE_MS,
-  AUTOPILOT_RATE_LIMIT_MARGIN_MS,
   AUTOPILOT_TICK_MS,
   cardContentHash,
   DEFAULT_ACCOUNT,
   goalForCard,
   isBlocked,
-  providerOf,
   resolveRoles,
   spawnDefaultAccount,
-  tightestWindow,
   type AccountUsage,
   type AgentProvider,
   type AgentSpec,
@@ -29,6 +26,7 @@ import {
   type TelemetryEventName,
   type TelemetryEventProps,
 } from '@oide/protocol';
+import { AccountGovernor } from './governor.js';
 
 /**
  * Autopilot dispatch (ADR 0039): the board is the queue. With Autopilot on for a board (on this
@@ -122,6 +120,8 @@ export interface AutopilotDeps {
   now?(): number;
   /** Timers (tests use fake ones). Default: Node's, unref'd. */
   timers?: AutopilotTimers;
+  /** The account lines of the governor, shared with Schedules (main passes one instance). Default: its own. */
+  governor?: AccountGovernor;
 }
 
 export interface AutopilotTimers {
@@ -163,12 +163,6 @@ export function waitsForPerson(a: AgentSummary): boolean {
   if (a.status === 'needs-permission' || a.status === 'has-question' || a.status === 'error') return true;
   if (v === 'failed' || v === 'needs-person') return true;
   return a.status === 'ready-for-review' && v !== 'verified' && !(v && GATE_BUSY.has(v));
-}
-
-/** The account key whose Max running slots an agent uses (as the supervisor counts them). */
-function accountKeyOf(spec: Pick<AgentSpec, 'accountId' | 'provider'> | undefined): string {
-  const p = providerOf(spec);
-  return p === 'claude' ? (spec?.accountId ?? DEFAULT_ACCOUNT) : p;
 }
 
 /** The start of the local day of `now`. */
@@ -221,14 +215,13 @@ export class AutopilotService {
   private last: AutopilotStatus = { paused: false, boards: [] };
   /** The hold reason last sent to telemetry, per board (a hold is sent once per change). */
   private trackedHold = new Map<string, AutopilotHoldReason | undefined>();
-  /** Highest rate-limit reset seen per account (the margin applies after it, even once it passed). */
-  private seenLimit = new Map<string, number>();
-
   private readonly timers: AutopilotTimers;
+  private readonly governor: AccountGovernor;
 
   constructor(private readonly d: AutopilotDeps) {
     this.state = d.kv.get(AUTOPILOT_KV_KEY, Persisted) ?? Persisted.parse({});
     this.timers = d.timers ?? NODE_TIMERS;
+    this.governor = d.governor ?? new AccountGovernor(d);
   }
 
   private get now(): number {
@@ -395,32 +388,13 @@ export class AutopilotService {
    * Spawn preselects). Undefined when a start may go ahead.
    */
   private accountHold(): { reason: AutopilotHoldReason; usage?: number } | undefined {
-    const s = this.d.settings();
     const now = this.now;
     const { provider, account } = this.accountKey();
-    const live = this.d.agents();
-    // Rate limit: the CLI's reset (and two minutes after it), and any agent on the account still waiting for one.
-    const until = this.d.rateLimitedUntil(account);
-    if (until !== undefined) this.seenLimit.set(account, Math.max(until, this.seenLimit.get(account) ?? 0));
-    const seen = this.seenLimit.get(account);
-    if (seen !== undefined && now < seen + AUTOPILOT_RATE_LIMIT_MARGIN_MS) {
-      this.wakeAt(seen + AUTOPILOT_RATE_LIMIT_MARGIN_MS);
-      return { reason: 'rate_limited' };
-    }
-    if (live.some((a) => a.status === 'rate-limited' && accountKeyOf(this.d.spec(a.id) ?? a) === account)) return { reason: 'rate_limited' };
-    // Usage ceiling: Claude Code accounts report plan windows; Antigravity reports none.
-    if (provider === 'claude') {
-      const usage = this.d.accounts().find((u) => u.accountId === account);
-      // Signed out (an agent on it hit an auth error): every start would fail; the person signs in first.
-      if (usage?.signedIn === 'no') return { reason: 'signed_out' };
-      const w = usage ? tightestWindow(usage.windows, now) : undefined;
-      // The usage in whole percents, so a small drift does not re-send the status on every evaluation.
-      if (w?.utilization !== undefined && w.utilization >= s.agents.autopilot.usageCeiling)
-        return { reason: 'usage_ceiling', usage: Math.round(Math.min(1, Math.max(0, w.utilization)) * 100) / 100 };
-    }
-    // A free slot, nobody queued on the account, and the pace.
-    if (this.d.runningCount(account) >= s.agents.maxRunning) return { reason: 'no_slot' };
-    if (live.some((a) => a.status === 'queued' && accountKeyOf(this.d.spec(a.id) ?? a) === account)) return { reason: 'no_slot' };
+    // The shared lines (governor.ts): rate limit, signed out, usage ceiling, a free slot and nobody queued.
+    const v = this.governor.check(account, provider, now);
+    if (v.retryAt !== undefined) this.wakeAt(v.retryAt);
+    if (v.hold) return { reason: v.hold, ...(v.usage !== undefined ? { usage: v.usage } : {}) };
+    // Autopilot's own: the pace.
     const last = this.state.lastStart[account];
     if (last !== undefined && now - last < AUTOPILOT_PACE_MS && now >= last) {
       this.wakeAt(last + AUTOPILOT_PACE_MS);

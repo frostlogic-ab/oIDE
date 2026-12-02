@@ -238,4 +238,23 @@ CREATE INDEX flow_events_at ON flow_events(at);
 CREATE INDEX flow_events_board ON flow_events(board_id) WHERE board_id IS NOT NULL;
 `,
   },
+  {
+    version: 7,
+    name: 'schedules',
+    // Saved Spawns that start at set times while oIDE is open (ADR 0039, Schedules). Local to this
+    // machine, never read from a repository. `data` is the whole Schedule (spec, rule, last run);
+    // a removed project takes its schedules with it.
+    up: `
+CREATE TABLE IF NOT EXISTS schedules (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  next_run_at INTEGER,
+  data TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS schedules_next ON schedules(next_run_at) WHERE enabled = 1;
+`,
+  },
 ];

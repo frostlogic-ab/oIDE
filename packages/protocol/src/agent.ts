@@ -207,6 +207,11 @@ export const AgentSpec = z.object({
    */
   autopilot: AutopilotMark.optional(),
   /**
+   * Started by this schedule (ADR 0039, Schedules) at one of its times, or by its Run now. Set by main
+   * only (refused from Spawn and from agents). Such an agent cannot start agents (one level, ADR 0027).
+   */
+  schedule: Id.optional(),
+  /**
    * A reviewer (ADR 0034): it reviews this builder agent's work, read-only, in a throwaway worktree
    * from the builder's branch, and ends with `mcp__oide__submit_verdict`. Set by main only
    * (`ReviewerService`); refused from Spawn.
@@ -790,6 +795,8 @@ export const AgentSummary = z.object({
   startedBy: Id.optional(),
   /** Started by Autopilot for a board card (from its spec, ADR 0039). */
   autopilot: AutopilotMark.optional(),
+  /** Started by a schedule: its id (from its spec, ADR 0039 Schedules). */
+  schedule: Id.optional(),
   /** A reviewer: the builder agent whose work it reviews (from its spec, ADR 0034). */
   reviewOf: Id.optional(),
   /** The lead's effort (from its spec), when one was picked; else the CLI's default applies. */

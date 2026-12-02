@@ -253,6 +253,14 @@ export function LeadHeader({ agent, project, now, warnAt, dangerAt, modeShortcut
               </span>
             </span>
           )}
+          {agent.schedule && (
+            <span className="contents @max-[700px]:hidden">
+              {SEP}
+              <span className="truncate min-w-[3ch]" title="Started by one of your schedules (Settings › Agents › Schedules), with nobody watching">
+                Started by schedule
+              </span>
+            </span>
+          )}
           {SEP}
           <ModeMenu current={agent.mode} modes={modes} shortcut={modeShortcut} onSetMode={onSetMode} />
           {/* Antigravity and Codex agents (ADR 0030, 0040): the CLI and a menu of its models (from the next turn), at every width. */}

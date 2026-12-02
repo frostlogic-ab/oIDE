@@ -144,7 +144,7 @@ function TileView({ agent, projectName, focused, highlighted }: TileViewProps) {
       <h2 id={titleId} className="m-0 mx-3 mt-1 mb-2 min-w-0 text-[14px] font-semibold leading-[1.35] break-words">
         {agent.title}
       </h2>
-      {(badge || agy || codex || agent.mergeConflict || agent.prFix || agent.reviewOf || agent.autopilot || verdict || gate || personFiles > 0) && (
+      {(badge || agy || codex || agent.mergeConflict || agent.prFix || agent.reviewOf || agent.autopilot || agent.schedule || verdict || gate || personFiles > 0) && (
         <div className="flex flex-wrap items-center gap-1.5 mx-3 -mt-1 mb-2">
           {agent.reviewOf && (
             <Tooltip content={<TipLines lines={reviewerTip(providerOf(agent), builderTitle)} />} placement="bottom-start" portal>
@@ -162,6 +162,11 @@ function TileView({ agent, projectName, focused, highlighted }: TileViewProps) {
                 </Badge>
               </Tooltip>
             </span>
+          )}
+          {agent.schedule && (
+            <Badge tone="neutral" title="Started by one of your schedules (Settings › Agents › Schedules), with nobody watching">
+              Started by schedule
+            </Badge>
           )}
           {verdict && (
             <Tooltip content={<TipLines lines={verdictTip(verdict)} />} placement="bottom-start" portal>

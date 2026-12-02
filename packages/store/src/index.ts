@@ -5,6 +5,7 @@ export * from './repos/projects.js';
 export * from './repos/agents.js';
 export * from './repos/events.js';
 export * from './repos/misc.js';
+export * from './repos/schedules.js';
 export * from './repos/flow.js';
 export * from './settings.js';
 export * from './oide-files.js';

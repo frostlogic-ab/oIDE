@@ -49,6 +49,10 @@ An Autopilot agent is an ordinary agent otherwise: it asks the person for permis
 
 ## The governor (hard rule 6)
 
+The account lines (rate limit, signed out, usage ceiling, slot) live in `services/governor.ts`
+(`AccountGovernor`), one instance shared with [schedules](schedules.md#the-governor); the pace, the
+daily cap, the review limit and Pause are Autopilot's own.
+
 At most one start per evaluation, only when every line holds; otherwise each board records one reason
 (`AutopilotHoldReason`):
 

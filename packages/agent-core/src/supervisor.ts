@@ -347,6 +347,7 @@ export class Supervisor {
         ...(s.artifactId ? { artifactId: s.artifactId } : {}),
         ...(s.startedBy ? { startedBy: s.startedBy } : {}),
         ...(s.autopilot ? { autopilot: s.autopilot } : {}),
+        ...(s.schedule ? { schedule: s.schedule } : {}),
         ...(s.reviewOf ? { reviewOf: s.reviewOf } : {}),
         ...(s.strategy.lead.effort ? { effort: s.strategy.lead.effort } : {}),
       });

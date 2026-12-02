@@ -18,7 +18,10 @@ import {
   type CommandOutput,
   type EventName,
   type EventPayload,
+  nextRunAfter,
   type OideBridge,
+  ScheduleRule,
+  ScheduleView,
   type Scope,
 } from '@oide/protocol';
 import { checksHandlers } from './checks';
@@ -83,6 +86,9 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
       })),
     };
   };
+  // Schedules (ADR 0039, Schedules): saved and listed only; the mock never starts agents on its own.
+  let schedules: ScheduleView[] = [];
+  const emitSchedules = () => emit('schedules.changed', schedules);
   const saveAccounts = (accounts: typeof settings.accounts) => {
     settings = { ...settings, accounts };
     emit('settings.changed', settings);
@@ -257,6 +263,46 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
       const st = autopilotStatus();
       emit('autopilot.changed', st);
       return st;
+    },
+    'schedules.list': () => schedules,
+    'schedules.save': (input) => {
+      const now = Date.now();
+      const old = schedules.find((x) => x.id === input.id);
+      const rule = ScheduleRule.parse(input.rule);
+      const enabled = input.enabled ?? true;
+      const anchorAt = old?.anchorAt ?? now;
+      const saved: ScheduleView = ScheduleView.parse({
+        id: old?.id ?? `sch-${Math.random().toString(36).slice(2, 10)}`,
+        spec: input.spec,
+        rule,
+        enabled,
+        anchorAt,
+        ...(enabled ? { nextRunAt: nextRunAfter(rule, now, anchorAt) } : {}),
+        ...(old?.lastRun ? { lastRun: old.lastRun } : {}),
+        createdAt: old?.createdAt ?? now,
+        updatedAt: now,
+      });
+      schedules = old ? schedules.map((x) => (x.id === saved.id ? saved : x)) : [...schedules, saved];
+      emitSchedules();
+      return saved;
+    },
+    'schedules.delete': ({ id }) => {
+      schedules = schedules.filter((x) => x.id !== id);
+      emitSchedules();
+      return { ok: true as const };
+    },
+    'schedules.setEnabled': ({ id, enabled }) => {
+      const cur = schedules.find((x) => x.id === id);
+      if (!cur) throw new Error('[not_found] That schedule no longer exists.');
+      const now = Date.now();
+      const { nextRunAt: _drop, ...rest } = cur;
+      const next: ScheduleView = enabled ? { ...rest, enabled, anchorAt: now, nextRunAt: nextRunAfter(cur.rule, now, now) } : { ...rest, enabled };
+      schedules = schedules.map((x) => (x.id === id ? next : x));
+      emitSchedules();
+      return next;
+    },
+    'schedules.runNow': () => {
+      throw new Error('[conflict] Not started: the demo does not start agents from schedules.');
     },
     'accounts.add': ({ label }) => {
       const account = { id: `acc-${Math.random().toString(36).slice(2, 10).padEnd(6, '0')}`, label: label.trim() };

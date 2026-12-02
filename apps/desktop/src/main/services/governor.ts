@@ -1,0 +1,82 @@
+import {
+  AUTOPILOT_RATE_LIMIT_MARGIN_MS,
+  DEFAULT_ACCOUNT,
+  providerOf,
+  tightestWindow,
+  type AccountUsage,
+  type AgentProvider,
+  type AgentSpec,
+  type AgentSummary,
+  type GovernorHold,
+  type Settings,
+} from '@oide/protocol';
+
+/**
+ * The governor (hard rule 6): the account lines every unattended start must pass, shared by Autopilot
+ * (ADR 0039) and Schedules. One instance in main, so a rate limit one of them saw holds the other too.
+ *
+ * - `rate_limited`: the CLI reported a reset for the account (held until two minutes after it, even
+ *   once it passed), or an agent on the account still waits for one;
+ * - `signed_out`: the account's CLI said it is not signed in (every start would fail);
+ * - `usage_ceiling`: the tightest plan window is at or above Settings › Agents › Autopilot's ceiling;
+ * - `no_slot`: the account has no free running slot (Max running), or an agent on it is queued.
+ *
+ * Autopilot adds its own pace, daily cap and review limit on top; Schedules add their 30 minute window.
+ */
+export interface GovernorDeps {
+  settings(): Pick<Settings, 'agents'>;
+  /** Live agents (the Wall). */
+  agents(): AgentSummary[];
+  spec(id: string): AgentSpec | undefined;
+  /** Agents holding a running slot on this account key (supervisor.runningCount). */
+  runningCount(account: string): number;
+  /** Claude Code accounts' plan usage (AccountsService.snapshot()). */
+  accounts(): AccountUsage[];
+  /** The last rate-limit reset seen for an account key, even when it has passed. */
+  rateLimitedUntil(account: string): number | undefined;
+}
+
+export interface GovernorVerdict {
+  /** The line that holds a start back; unset when a start may go ahead. */
+  hold?: GovernorHold;
+  /** When the hold is known to end (the end of a rate-limit margin): look again then. */
+  retryAt?: number;
+  /** `usage_ceiling`: the tightest window's usage, in whole percents (0-1), so a small drift is not a change. */
+  usage?: number;
+}
+
+/** The account key whose Max running slots an agent uses (as the supervisor counts them). */
+export function accountKeyOf(spec: Pick<AgentSpec, 'accountId' | 'provider'> | undefined): string {
+  const p = providerOf(spec);
+  return p === 'claude' ? (spec?.accountId ?? DEFAULT_ACCOUNT) : p;
+}
+
+export class AccountGovernor {
+  /** Highest rate-limit reset seen per account (the margin applies after it, even once it passed). */
+  private readonly seenLimit = new Map<string, number>();
+
+  constructor(private readonly d: GovernorDeps) {}
+
+  /** Whether a start on `account` (an account key: `default`, `acc-…` or `antigravity`) may go ahead at `now`. */
+  check(account: string, provider: AgentProvider, now: number): GovernorVerdict {
+    const s = this.d.settings();
+    const live = this.d.agents();
+    const onAccount = (a: AgentSummary) => accountKeyOf(this.d.spec(a.id) ?? a) === account;
+    const until = this.d.rateLimitedUntil(account);
+    if (until !== undefined) this.seenLimit.set(account, Math.max(until, this.seenLimit.get(account) ?? 0));
+    const seen = this.seenLimit.get(account);
+    if (seen !== undefined && now < seen + AUTOPILOT_RATE_LIMIT_MARGIN_MS) return { hold: 'rate_limited', retryAt: seen + AUTOPILOT_RATE_LIMIT_MARGIN_MS };
+    if (live.some((a) => a.status === 'rate-limited' && onAccount(a))) return { hold: 'rate_limited' };
+    // Claude Code accounts report plan windows; Antigravity and Codex report none here.
+    if (provider === 'claude') {
+      const usage = this.d.accounts().find((u) => u.accountId === account);
+      if (usage?.signedIn === 'no') return { hold: 'signed_out' };
+      const w = usage ? tightestWindow(usage.windows, now) : undefined;
+      if (w?.utilization !== undefined && w.utilization >= s.agents.autopilot.usageCeiling)
+        return { hold: 'usage_ceiling', usage: Math.round(Math.min(1, Math.max(0, w.utilization)) * 100) / 100 };
+    }
+    if (this.d.runningCount(account) >= s.agents.maxRunning) return { hold: 'no_slot' };
+    if (live.some((a) => a.status === 'queued' && onAccount(a))) return { hold: 'no_slot' };
+    return {};
+  }
+}

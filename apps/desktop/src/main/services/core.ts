@@ -14,6 +14,8 @@ import { confirmNative, safeDialogText } from '../security/confirm.js';
 import { AgentsService } from './agents.js';
 import { AgentStarterService } from './agent-starter.js';
 import { AutopilotService } from './autopilot.js';
+import { AccountGovernor } from './governor.js';
+import { ScheduleService } from './schedules.js';
 import { IssueSyncService } from './issue-sync.js';
 import { BoardFollowService } from './board-follow.js';
 import { ArtifactAgentService } from './artifact-agent.js';
@@ -75,6 +77,8 @@ export interface Services {
   boardFollow: BoardFollowService;
   /** Autopilot: the board starts agents for cards a person approved (ADR 0039). */
   autopilot: AutopilotService;
+  /** Schedules: saved Spawns that start at set times while oIDE is open (ADR 0039, Schedules). */
+  schedules: ScheduleService;
   /** GitHub issues as board cards, through the user's gh (kanban-boards.md › Sources). */
   issueSync: IssueSyncService;
   /** Independent read-only reviewer agents (Review › Request a review, ADR 0034). */
@@ -137,6 +141,8 @@ export interface CoreOptions {
   findHolders?: (dir: string, opts?: FindHoldersOptions) => Promise<HolderResult>;
   /** Test seam: Autopilot's clock (its pace, daily cap and rate-limit margin), default `Date.now`. */
   autopilotNow?: () => number;
+  /** Test seam: the Schedules clock, default `Date.now`. */
+  schedulesNow?: () => number;
   /** Test seam: how the MCP server starts (default `mcp.start()`), e.g. to simulate a failed bind. */
   startMcp?: (mcp: OideMcpServer) => Promise<{ port: number }>;
 }
@@ -316,7 +322,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   settings.onChange((s) => ctx.emit('settings.changed', s));
 
   // Set below: the artifact store and the MCP server are created before the services they call into.
-  const late: { agents?: AgentsService; retrieval?: ArtifactRetrievalService; starter?: AgentStarterService; reviewer?: ReviewerService; boardFollow?: BoardFollowService; autopilot?: AutopilotService; issueSync?: IssueSyncService } = {};
+  const late: { agents?: AgentsService; retrieval?: ArtifactRetrievalService; starter?: AgentStarterService; reviewer?: ReviewerService; boardFollow?: BoardFollowService; autopilot?: AutopilotService; schedules?: ScheduleService; issueSync?: IssueSyncService } = {};
   const worktrees = new WorktreeManager({ appDataDir: ctx.userDataDir, location: settings.get().agents.worktreeLocation });
   const artifacts = new ArtifactStore({
     db: store.database,
@@ -412,7 +418,10 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     emit: ctx.emit,
     userDataDir: ctx.userDataDir,
     agentsOn: (id): number => late.agents?.supervisor.list().filter((a) => late.agents?.supervisor.spec(a.id)?.accountId === id).length ?? 0,
-    onChange: () => late.autopilot?.poke(),
+    onChange: () => {
+      late.autopilot?.poke();
+      late.schedules?.poke();
+    },
   });
   // The holder scan spawns PowerShell / lsof: only in the app (not in plain-Node tests), unless injected.
   const findHolders = opts.findHolders ?? (platform.background ? findFolderHolders : undefined);
@@ -669,8 +678,18 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   agents.supervisor.on('summary', (s) => boardFollow.observe(s));
   agents.supervisor.on('archived', (s) => boardFollow.archived(s));
   agents.supervisor.on('removed', (id) => boardFollow.removed(id));
+  // The governor's account lines (hard rule 6), one instance for Autopilot and Schedules.
+  const governor = new AccountGovernor({
+    settings: () => settings.get(),
+    agents: () => agents.supervisor.list(),
+    spec: (id) => agents.supervisor.spec(id),
+    runningCount: (account) => agents.supervisor.runningCount(account),
+    accounts: () => accounts.snapshot(),
+    rateLimitedUntil: (account) => (account === 'antigravity' ? agy.current().rateLimitedUntil : account === 'codex' ? codex.current().rateLimitedUntil : accounts.rateLimitedUntil(account)),
+  });
   // Autopilot (ADR 0039): started agents are built like a started agent above (Spawn's defaults).
   const autopilot = new AutopilotService({
+    governor,
     settings: () => settings.get(),
     kv: store.ui.kv,
     boards: () => artifacts.list({ kind: 'board' }),
@@ -779,6 +798,54 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   });
   settings.onChange(() => autopilot.poke());
   projects.onTrustChanged(() => autopilot.poke());
+  // Schedules (ADR 0039, Schedules): the same governor; started through Spawn's own path with a main-only mark.
+  const schedules = new ScheduleService({
+    repo: store.schedules,
+    kv: store.ui.kv,
+    project: (id) => {
+      const p = projects.get(id);
+      return p ? { trusted: p.trusted } : undefined;
+    },
+    agents: () => agents.supervisor.list(),
+    governor,
+    spawn: (spec) => agents.spawn(spec, { schedule: true }),
+    confirmFirst: (info) =>
+      confirmNative(ctx, {
+        title: 'Switch this schedule on?',
+        message: `oIDE will start an agent for "${safeDialogText(info.label, { max: 80 })}" ${safeDialogText(info.rule.toLowerCase(), { max: 60 })}, on its own, using your plan.`,
+        detail: [
+          `• Agents start in ${PERMISSION_MODE_LABELS[info.mode]} mode (never Bypass), in their own worktree, with nobody watching. They still ask you for permissions and questions.`,
+          '• The same limits as Autopilot: a free slot (Max running), not rate-limited, under the usage ceiling. A run that cannot start within 30 minutes is skipped, and one is skipped while the previous run is still on the Wall.',
+          '• Schedules run only while oIDE is open. A time missed while oIDE was closed or the computer asleep is skipped, not caught up. For always-on, run oIDE in web mode on a server.',
+        ].join('\n'),
+        confirmLabel: 'Switch on',
+      }),
+    emit: (list) => void ctx.emit('schedules.changed', list),
+    notify: (level, message, agentId) => void ctx.emit('notify', { level, message, ...(agentId ? { agentId } : {}) }),
+    track: (name, props) => void ctx.telemetry?.service.track(name, props),
+    log: (m, d) => ctx.log.warn(m, d ?? ''),
+    // A test clock stands in for both clocks (a test moves time as if awake, not a jump).
+    ...(opts.schedulesNow ? { now: opts.schedulesNow, mono: opts.schedulesNow } : {}),
+  });
+  late.schedules = schedules;
+  const scheduleSeen = new Map<string, string>();
+  agents.supervisor.on('summary', (s) => {
+    if (!schedules.watches(s)) return;
+    if (scheduleSeen.get(s.id) === s.status) return;
+    scheduleSeen.set(s.id, s.status);
+    schedules.poke();
+  });
+  agents.supervisor.on('archived', (s) => {
+    scheduleSeen.delete(s.id);
+    if (s.schedule) schedules.poke();
+  });
+  agents.supervisor.on('removed', (id) => {
+    scheduleSeen.delete(id);
+    schedules.poke();
+  });
+  projects.onTrustChanged(() => schedules.poke());
+  projects.onRemoved(() => schedules.refresh());
+  const powerOff = platform.onPower?.({ suspend: () => schedules.suspend(), resume: () => schedules.resume() });
   const retrieval = new ArtifactRetrievalService({
     artifacts,
     stagingRoot: join(ctx.userDataDir, 'artifact-staging'),
@@ -1080,6 +1147,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   await git.sweepMerged().catch(() => undefined);
   // After restore: agents that were running count, and cards they hold are not started again.
   autopilot.start();
+  // Times that passed while oIDE was closed are missed (never caught up).
+  void schedules.start();
   void cli.ensure().catch((err) => ctx.log.warn('CLI detection failed', err));
   void agy.ensure().catch((err) => ctx.log.warn('Antigravity CLI detection failed', err));
   void codex.ensure().catch((err) => ctx.log.warn('Codex CLI detection failed', err));
@@ -1109,6 +1178,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     agentStarter,
     boardFollow,
     autopilot,
+    schedules,
     issueSync,
     reviewer,
     verification,
@@ -1157,6 +1227,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       cleanupScheduler.stop();
       // First: nothing starts while oIDE shuts down.
       autopilot.dispose();
+      schedules.dispose();
+      powerOff?.();
       // Before agents stop: a running retrieval must not fail on the stop at quit (it resumes next start).
       retrieval.dispose();
       reviewer.dispose();

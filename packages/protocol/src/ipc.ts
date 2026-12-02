@@ -4,6 +4,7 @@ import { ArtifactFile, ArtifactFileContent, ArtifactHost, ArtifactHostScope, Art
 import { BOARD_LIMITS, BoardOps, KanbanBoard } from './board.js';
 import { EvidenceId, EvidenceImage } from './evidence.js';
 import { AutopilotStatus } from './autopilot.js';
+import { ScheduleSaveInput, ScheduleView } from './schedules.js';
 import { IssueSyncStatus } from './issue-sync.js';
 import { AgentEvent } from './events.js';
 import { CustomServer, ExtensionSettingField, ExtensionSettingValue, ExtensionUpdate, InstalledExtension, MarketplaceEntry } from './extensions.js';
@@ -754,6 +755,24 @@ export const Commands = {
   /** Pause (or resume) every Autopilot start, at once. */
   'autopilot.pause': cmd(z.object({ paused: z.boolean() }), AutopilotStatus),
   /**
+   * Schedules (ADR 0039, Schedules): saved Spawns that start at set times while oIDE is open. Local to
+   * this machine, the user's path only: no MCP tool, extension or repository file reaches them.
+   */
+  'schedules.list': cmd(Void, z.array(ScheduleView)),
+  /**
+   * Create (no id) or update a schedule. Refused for an untrusted project (`forbidden`) or a closed one,
+   * and for Bypass (the input schema refuses it: `invalid_input`). Saving it on asks the person in a native dialog the first time any schedule is on.
+   */
+  'schedules.save': cmd(ScheduleSaveInput, ScheduleView),
+  'schedules.delete': cmd(z.object({ id: Id }), z.object({ ok: z.literal(true) })),
+  /** Switch a schedule on (its next time counts from now) or off. On asks the first time, as save does. */
+  'schedules.setEnabled': cmd(z.object({ id: Id, enabled: z.boolean() }), ScheduleView),
+  /**
+   * Start the schedule's agent now, through the same checks as a timed run (trusted, never Bypass, no
+   * live previous run, the governor). Its next time does not change. `conflict` with the reason when held.
+   */
+  'schedules.runNow': cmd(z.object({ id: Id }), z.object({ agentId: Id })),
+  /**
    * GitHub issues as cards (kanban-boards.md › Sources): whether a board syncs its issues (and why not),
    * its last sync, and the cards whose issue changed since. Kept on this machine, never in board.json.
    */
@@ -955,6 +974,8 @@ export const Events = {
   'accounts.usage': z.array(AccountUsage),
   /** Autopilot's state changed (a board switched, a start, a new hold reason, Pause). */
   'autopilot.changed': AutopilotStatus,
+  /** A schedule was saved, switched, deleted, ran or was skipped (the whole list). */
+  'schedules.changed': z.array(ScheduleView),
   /** A board's issue sync changed (a sync ran, a card was refreshed): its status, for the board's header. */
   'issues.changed': IssueSyncStatus,
   'terminal.data': z.object({ terminalId: Id, data: z.string() }),

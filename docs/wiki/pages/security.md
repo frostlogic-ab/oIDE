@@ -376,6 +376,12 @@ the user's plan without a click, so:
 - **Never Bypass**, always its own worktree; `AgentSpec.autopilot` is set by main only (refused from
   Spawn and from agents). An Autopilot agent cannot start agents, and Autopilot answers no permission
   prompt or question.
+- **Schedules** ([schedules](schedules.md)) follow the same rules: saved and switched only through the
+  user's IPC path (`schedules.*`; the first switch-on asks in a native dialog), stored in oIDE's database
+  and never read from a repository or `.oide/`, trusted projects only, never Bypass (refused when saved
+  and when run), `AgentSpec.schedule` set by main only, and a scheduled agent cannot start agents. The
+  governor is the same instance as Autopilot's. `test/security/schedules.test.ts` scans the MCP server and
+  extension packages and checks a repository file that claims schedules.
 
 ## Workspace trust
 

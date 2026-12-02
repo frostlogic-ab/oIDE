@@ -858,6 +858,17 @@ export const TELEMETRY_EVENTS = {
       reason: z.enum(AUTOPILOT_HOLD_REASONS).optional(),
     }),
   }),
+  schedule_saved: def({
+    from: 'main',
+    question: 'Do people save schedules (ADR 0039, Schedules), and which kind of time rule do they use: daily, chosen weekdays or every N hours? Never the goal, the project or the times.',
+    props: z.object({ rule: z.enum(['daily', 'weekdays', 'hours']) }),
+  }),
+  schedule_run: def({
+    from: 'main',
+    question:
+      'When a schedule comes due, does its agent start, or is the run skipped because oIDE was closed or asleep (missed), the previous run was still on the Wall (live), the governor held it for 30 minutes (limits), or the start was refused (failed)?',
+    props: z.object({ outcome: z.enum(['started', 'skipped_missed', 'skipped_live', 'skipped_limits', 'failed']), manual: z.boolean() }),
+  }),
   verification_gate: def({
     from: 'main',
     question:

@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { delimiter, dirname, join, resolve } from 'node:path';
-import { app, BrowserWindow, dialog, net, Notification, protocol, safeStorage, shell, utilityProcess } from 'electron';
+import { app, BrowserWindow, dialog, net, Notification, powerMonitor, protocol, safeStorage, shell, utilityProcess } from 'electron';
 import { utilityProcessFork } from '@oide/extension-host';
 import type { ArtifactStore } from '@oide/store';
 import type { MainContext } from '../context.js';
@@ -189,6 +189,14 @@ export function electronPlatform(ctx: MainContext, terminals: TerminalService): 
   const openable = !app.isPackaged && process.env.OIDE_E2E_OPEN_PATHS ? process.env.OIDE_E2E_OPEN_PATHS.split(delimiter).filter(Boolean) : undefined;
   return {
     isOnline: () => net.isOnline(),
+    onPower: ({ suspend, resume }) => {
+      powerMonitor.on('suspend', suspend);
+      powerMonitor.on('resume', resume);
+      return () => {
+        powerMonitor.off('suspend', suspend);
+        powerMonitor.off('resume', resume);
+      };
+    },
     cipher: {
       encrypt: (s) => safeStorage.encryptString(s),
       decrypt: (b) => safeStorage.decryptString(Buffer.from(b)),

@@ -31,6 +31,18 @@ Spawn: button, or Ctrl/Cmd+Enter anywhere in the dialog (keymap `composer.send`,
 summaries go into the agents store at once, Settings `models.lastUsedStrategy` is saved, and the
 router returns to the Wall (back if it came from there, else replace) with `highlightTiles(ids)`.
 
+## Save as schedule
+
+**Save as schedule…** (a secondary button next to Spawn) checks the form as Spawn would (`buildSpec`),
+refuses Bypass ("A schedule never runs in Bypass"), attachments, parallel attempts and any Work in but a
+new worktree from main, then opens the rule dialog
+(`components/ScheduleDialog.tsx`: Daily / On chosen days / Every N hours, the time or N, the rule in words with
+the next time, and that it runs only while oIDE is open). Saving calls `schedules.save` with the spec's
+project, goal, context, CLI, account, model strategy, techniques, extensions and mode (never Work in,
+attempts or attachments: every run is one agent in a new worktree from main), toasts where to find it, and
+closes Spawn. Ctrl+Enter while the rule dialog is open does not spawn. Main refuses untrusted projects; the first schedule switched on asks in a native dialog. See
+[schedules](schedules.md).
+
 ## Rules
 
 - **Antigravity** ([ADR 0030](../../adr/0030-agent-cli-providers-and-antigravity-over-acp.md)): never the project
