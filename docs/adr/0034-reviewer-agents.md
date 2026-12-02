@@ -237,3 +237,30 @@ review, and the governor did not read Codex's plan limits.
   `agents.verification.reviewerOrder` is an allow-listed setting key (never its value).
 - **Consequence.** With Codex first in the order, Claude Code and Antigravity work is read by OpenAI's model through
   the user's own Codex and plan. The default order does not do that; the user chooses it.
+
+## Amendment (2026-12-02): reviewers may propose a card
+
+A reviewer that finds a problem outside the change it reviews (a test that was already flaky, a bug next to the diff)
+could only write it into its verdict summary, where a person has to find it and turn it into a card. Builders file
+such problems with `propose_card` ([kanban-boards › Found on the way](../wiki/pages/kanban-boards.md#found-on-the-way)).
+
+- **What changes.** A reviewer may call `propose_card` against the card of the builder it reviews. That is a board
+  write, never a write to the repo, a file, an artifact or another card's content: one card in the board's first
+  column without a role (Proposed on a new board), never the queue, `createdBy: agent:<reviewer>`, `foundOn: <builder's
+  card>`, body "Found on the way while reviewing the work on …"; or, for a close title, one comment on a card that is
+  still a proposal; or nothing when a close card is approved or in work. Same schema, same 10-per-agent cap, same
+  near-duplicate rule as for builders.
+- **Main picks the card.** `proposalCardOf` resolves the reviewer's `spec.reviewOf` to the builder's card (the
+  board-follow index) and reports `by: 'reviewer'`; the agent gives only the text. A reviewer of a builder that was
+  started for no card (or on a board it may not see) is not offered the tool, and is refused if it calls it.
+- **Layers.** Layer 2 (allow list) adds `mcp__oide__propose_card` for Claude Code (`REVIEWER_OIDE_TOOLS`),
+  `mcp_oide_propose_card` for Antigravity (`AGY_REVIEWER_ALLOW`) and `mcp__oide__propose_card` for Codex
+  (`CODEX_REVIEWER_ALLOW`). oIDE's MCP server lists it to a reviewer only when `proposalCardOf` names a card, and
+  `propose_card` joins the tools a reviewer may call (`REVIEWER_TOOLS` in the server); every other oIDE tool is still
+  refused on the call. Layers 1 and 3 to 6 are unchanged: no file tool, no `board_update`, no `artifacts_write`.
+- **Contract.** `reviewerContract` gains one line: file such a problem with `propose_card` when it is offered, and do
+  not count it against the change.
+- **Telemetry.** `card_proposed { by: 'reviewer' }`, already in the catalogue.
+- **Consequence.** A reviewer is no longer strictly write-free: it can add proposals a person reads before approving.
+  It still cannot change what it reviews, approve anything or reach the queue, so its verdict and the gate are
+  unaffected.

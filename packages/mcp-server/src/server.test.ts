@@ -743,7 +743,7 @@ describe('reviewer tools (ADR 0034)', () => {
   async function withReviews(criteria = 0) {
     const verdicts: Array<{ agentId: string; input: ReviewVerdictInput }> = [];
     const reviews: ReviewsBackend = {
-      isReviewer: (id) => id === 'agent-rev',
+      isReviewer: (id) => id === 'agent-rev' || id === 'agent-rev-free',
       diff: async (ctx) => {
         if (ctx.agentId !== 'agent-rev') throw new Error('not a reviewer');
         return [
@@ -1008,15 +1008,17 @@ describe('propose_card (found on the way)', () => {
     const appDataDir = mkdtempSync(join(tmpdir(), 'oide-mcp-'));
     const artifacts: ArtifactsBackend = {
       ...memoryArtifacts(),
-      // Main links agent-card (and, wrongly, the reviewer) to a card; agent-free is on no card.
-      proposalCardOf: (ctx) => (ctx.agentId === 'agent-card' || ctx.agentId === 'agent-rev' ? { boardId: 'art-b', cardId: 'c_1', by: 'builder' } : undefined),
+      // Main links agent-card to its card and agent-rev to the card of the builder it reviews; agent-free and
+      // agent-rev-free (a reviewer of a builder on no card) are on no card.
+      proposalCardOf: (ctx) =>
+        ctx.agentId === 'agent-card' ? { boardId: 'art-b', cardId: 'c_1', by: 'builder' } : ctx.agentId === 'agent-rev' ? { boardId: 'art-b', cardId: 'c_1', by: 'reviewer' } : undefined,
       proposeCard: async (ctx, input) => {
         calls.push({ agentId: ctx.agentId, title: input.title, ...(input.priority ? { priority: input.priority } : {}) });
         if (input.title.startsWith('tracked')) return { outcome: 'existing', boardId: 'art-b', cardId: 'c_work', title: 'In work', column: 'In progress' };
         return input.title.startsWith('dup') ? { outcome: 'comment', boardId: 'art-b', cardId: 'c_open', title: 'Open card' } : { outcome: 'card', boardId: 'art-b', cardId: `c_${calls.length + 1}`, title: input.title, column: 'Proposed' };
       },
     };
-    const reviews: ReviewsBackend | undefined = opts.reviewer ? { isReviewer: (id) => id === 'agent-rev', diff: async () => [], submitVerdict: async () => ({ result: 'pass', findings: 0, comments: 0, inSummary: 0 }) } : undefined;
+    const reviews: ReviewsBackend | undefined = opts.reviewer ? { isReviewer: (id) => id === 'agent-rev' || id === 'agent-rev-free', diff: async () => [], submitVerdict: async () => ({ result: 'pass', findings: 0, comments: 0, inSummary: 0 }) } : undefined;
     const server = new OideMcpServer({ appDataDir, artifacts, ...(reviews ? { reviews } : {}) });
     servers.push(server);
     await server.start();
@@ -1079,11 +1081,22 @@ describe('propose_card (found on the way)', () => {
     expect(calls).toHaveLength(PROPOSE_CARD_LIMITS.perAgent);
   });
 
-  it('a reviewer stays read-only (ADR 0034): not listed and refused, even when main names a card', async () => {
+  it("a reviewer gets it only when main names the builder's card (ADR 0034, amendment 2026-12-02), and nothing else that writes", async () => {
     const { calls, connectAs } = await withProposals({ reviewer: true });
     const rev = await connectAs('agent-rev');
-    expect((await rev.listTools()).tools.map((t) => t.name).sort()).toEqual(['permission_prompt', 'review_diff', 'submit_verdict']);
-    expect((await rev.callTool({ name: 'propose_card', arguments: args })).isError).toBe(true);
-    expect(calls).toEqual([]);
+    expect((await rev.listTools()).tools.map((t) => t.name).sort()).toEqual(['permission_prompt', 'propose_card', 'review_diff', 'submit_verdict']);
+    const added = JSON.parse(textOf(await rev.callTool({ name: 'propose_card', arguments: args })));
+    expect(added).toMatchObject({ ok: true, outcome: 'card', boardId: 'art-b' });
+    expect(added.next).toMatch(/linked to the card of the work you review.*Carry on with your review/);
+    for (const name of ['board_update', 'artifacts_write', 'artifacts_create', 'submit_for_review', 'agents_start']) {
+      const r = await rev.callTool({ name, arguments: {} });
+      expect(r.isError, name).toBe(true);
+      expect(textOf(r), name).toMatch(/not available to a reviewer/);
+    }
+    // A reviewer of a builder on no card: not listed, and refused.
+    const free = await connectAs('agent-rev-free');
+    expect((await free.listTools()).tools.map((t) => t.name).sort()).toEqual(['permission_prompt', 'review_diff', 'submit_verdict']);
+    expect((await free.callTool({ name: 'propose_card', arguments: args })).isError).toBe(true);
+    expect(calls).toEqual([{ agentId: 'agent-rev', title: args.title }]);
   });
 });

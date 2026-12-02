@@ -426,7 +426,7 @@ log)" (`REVIEWER_CODEX_READ`).
 
 - `reviewerContract({ antigravity: true })` through `agyContract` as the whole system-prompt append; no techniques,
   no extension tools, no `agents_start`.
-- `AcpLaunch.autoAllow` = `AGY_REVIEWER_ALLOW` (`mcp_oide_review_diff`, `mcp_oide_submit_verdict`, `read_file`);
+- `AcpLaunch.autoAllow` = `AGY_REVIEWER_ALLOW` (`mcp_oide_review_diff`, `mcp_oide_submit_verdict`, `mcp_oide_propose_card`, `read_file`);
   `autoDeny` = `AGY_REVIEWER_DENY` (`write_file`, `edit_file`, `run_command`), before any project allow rule; the
   user's deny rules still apply. Anything else that asks is denied at once by the supervisor (`REVIEWER_DENY`).
 - Mode: Plan, falling back to Default when agy does not offer Plan (`AcpLaunch.modeFallbacks`), never Bypass, Auto
@@ -454,7 +454,7 @@ path is in the recording.
 - **Read-only by construction:** Codex's `read-only` sandbox with approval policy `untrusted` (`codexModeSettings('plan')`),
   and oIDE declines every file change itself (`planMode`), because Codex's sandbox does not stop a change the client
   accepts (recorded, ADR 0040). The launch reports Plan; the user cannot change a Codex reviewer's mode.
-- `CodexLaunch.autoAllow` = `CODEX_REVIEWER_ALLOW` (`mcp__oide__review_diff`, `mcp__oide__submit_verdict`); no
+- `CodexLaunch.autoAllow` = `CODEX_REVIEWER_ALLOW` (`mcp__oide__review_diff`, `mcp__oide__submit_verdict`, `mcp__oide__propose_card`); no
   project allow or ask rule; the user's and the project's deny rules still apply. Every other request Codex makes (a
   command it does not know to be read-only, another MCP tool) is denied at once by the supervisor (`REVIEWER_DENY`).
   Commands Codex knows to be read-only run in the sandbox without asking, as for every Codex agent.

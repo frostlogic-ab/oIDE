@@ -352,16 +352,18 @@ itself:
 
 - **Tool** `propose_card { title, why, evidence, priority? }` ([mcp-server.md](mcp-server.md)), listed
   only for an agent linked to a card (main's board-follow index: Start an agent, Autopilot, or an
-  `agents_start` with a card) on a board it may see. Reviewers stay read-only
-  ([ADR 0034](../../adr/0034-reviewer-agents.md)): never listed for them, refused if called. Pre-allowed
-  (no prompt; Claude Code `--allowedTools`, Antigravity and Codex auto-allow), so an unattended Autopilot
-  builder is never held at a prompt for it.
+  `agents_start` with a card) on a board it may see. A **reviewer** gets it too, against the card of the
+  builder it reviews ([ADR 0034](../../adr/0034-reviewer-agents.md), amendment 2026-12-02: a board write,
+  never a repo write): main resolves its `reviewOf` to the builder's card, and the tool is listed only when
+  that builder has one; every other writing tool stays refused for it. Pre-allowed (no prompt; Claude Code
+  `--allowedTools`, Antigravity and Codex auto-allow, the reviewer allow lists too), so an unattended
+  Autopilot builder or reviewer is never held at a prompt for it.
 - **What main does** (`planProposal` in `packages/protocol/src/board-propose.ts`, run under the board's
   lock by `mcpArtifacts.proposeCard` in `services/core.ts`): only the text is the agent's; main picks the
-  board and the source card (the agent's own) and the column: the first column without a role
+  board and the source card (the agent's own; a reviewer's is its builder's) and the column: the first column without a role
   (`boardPlanColumn`: Proposed on a new board), **never the queue** (so never approved, ADR 0037). One
   `add_card`, `createdBy: agent:<id>`, `foundOn: <source card>`, body "Why / Evidence / Found on the way
-  while working on …". No other card changes.
+  while working on …" (a reviewer's: "while reviewing the work on …"). No other card changes.
 - **Near-duplicates**: a title close to an open card's title (outside the done columns;
   `titleSimilarity` ≥ 0.8, the larger of word overlap and letter-pair overlap, after dropping case,
   punctuation, stop words and a plural `s`) becomes one `add_comment` on that card instead, signed by the
