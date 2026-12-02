@@ -161,6 +161,22 @@ describe('usage, review, ui state', () => {
     ]);
   });
 
+  it("sums a card's tokens: the builder's and its reviewers', cache reads not counted (budget per card)", () => {
+    const { s, p } = setup();
+    s.agents.insert({ id: 'b1', projectId: p.id, spec: spec(p.id), status: 'running' });
+    s.agents.insert({ id: 'r1', projectId: p.id, spec: { ...spec(p.id), reviewOf: 'b1' }, status: 'running' });
+    s.agents.insert({ id: 'r2', projectId: p.id, spec: { ...spec(p.id), reviewOf: 'b1' }, status: 'running' });
+    s.agents.insert({ id: 'o1', projectId: p.id, spec: spec(p.id), status: 'running' });
+    s.usage.add({ agentId: 'b1', ts: 10, usage: { input: 100, output: 10, cacheRead: 5_000, cacheCreation: 40 } });
+    s.usage.add({ agentId: 'b1', subagentId: 't1', ts: 11, usage: { input: 50 } });
+    s.usage.add({ agentId: 'r1', ts: 12, usage: { input: 30, output: 3 } });
+    s.usage.add({ agentId: 'r2', ts: 13, usage: { input: 7 } });
+    s.usage.add({ agentId: 'o1', ts: 14, usage: { input: 999 } });
+    expect(s.usage.cardTokens('b1')).toBe(100 + 10 + 40 + 50 + 33 + 7);
+    expect(s.usage.cardTokens('o1')).toBe(999);
+    expect(s.usage.cardTokens('nobody')).toBe(0);
+  });
+
   it('sums usage per Claude Code account (spec.accountId, default otherwise)', () => {
     const { s, p } = setup();
     s.agents.insert({ id: 'a1', projectId: p.id, spec: spec(p.id), status: 'running' });

@@ -53,6 +53,20 @@ export class UsageRepo {
     return new Map(rows.map((r) => [String(r.acc), num(r.t) ?? 0]));
   }
 
+  /**
+   * Tokens one card has used (budget per card, ADR 0039): the builder's own (its subagents included)
+   * and those of its reviewers (agents whose `spec.reviewOf` is the builder, ADR 0034), archived ones
+   * too. Input, output and cache writes; cache reads are not counted.
+   */
+  cardTokens(builderId: string): number {
+    const r = cachedStatement(
+      this.d.db,
+      `SELECT COALESCE(SUM(input + output + cache_creation), 0) AS t FROM usage_samples
+       WHERE agent_id = ? OR agent_id IN (SELECT id FROM agents WHERE json_extract(spec, '$.reviewOf') = ?)`,
+    ).get(builderId, builderId) as Row;
+    return num(r.t) ?? 0;
+  }
+
   /** Per-subagent token share of one agent (Subagents tab). */
   bySubagent(agentId: string): Array<{ subagentId: string | undefined; total: number }> {
     return (this.d.db

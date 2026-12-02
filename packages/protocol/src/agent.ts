@@ -857,6 +857,78 @@ export const AgentCardChange = z.object({
 });
 export type AgentCardChange = z.infer<typeof AgentCardChange>;
 
+/**
+ * The budget per card of unattended work (ADR 0039, Budget per card): what an agent started by Autopilot
+ * or a schedule (or by hand, when Settings turns that on) spent so far, and its limits. Set by main's
+ * CardBudgetService at each turn end of the agent or its reviewers; persisted with the summary.
+ *
+ * - `tokens`: the builder's and its reviewers' tokens from `usage_samples` (input, output and cache
+ *   writes; cache reads are not counted, see the ADR).
+ * - `workingMs`: time the builder and its reviewers spent starting or running a turn.
+ * - `maxTokens`, `maxMs`: the limits in force (Settings × `budgets`).
+ * - `budgets`: budgets granted, 1 at the start; each Continue after a hit adds one.
+ * - `carryTokens`, `carryMs`: how far past the limits the card was at its hits (a turn is never cut, so it
+ *   can end well past them). Added to the limits, so each Continue gives a whole budget from the spend
+ *   at the hit: limits = Settings × budgets + carry.
+ * - `over`: the card went over and oIDE paused it after its turn: held until a person continues it,
+ *   whatever its status (`budgetHeld`).
+ */
+export const AgentBudget = z.object({
+  tokens: z.number().int().nonnegative(),
+  workingMs: z.number().nonnegative(),
+  maxTokens: z.number().int().positive(),
+  maxMs: z.number().positive(),
+  budgets: z.number().int().min(1).max(1000),
+  carryTokens: z.number().int().nonnegative().optional(),
+  carryMs: z.number().nonnegative().optional(),
+  /** The hit stopped the gate on work submitted for review: it runs again once the person continues. */
+  regate: z.boolean().optional(),
+  over: z.object({ kind: z.enum(['tokens', 'time']), at: z.number() }).optional(),
+});
+export type AgentBudget = z.infer<typeof AgentBudget>;
+
+/**
+ * Held over its budget: only a person's Continue (Resume, or a message from the window) runs it again,
+ * and that gives it one more budget. Whatever its status: a card can go over at a turn that ended in an
+ * error. oIDE's own senders are refused while this holds.
+ */
+export function budgetHeld(a: Pick<AgentSummary, 'budget'>): boolean {
+  return !!a.budget?.over;
+}
+
+/** Over its budget and waiting for the person on the Wall: held, and paused (or stopped by a restart since). */
+export function isOverBudget(a: Pick<AgentSummary, 'status' | 'budget'>): boolean {
+  return budgetHeld(a) && (a.status === 'paused' || a.status === 'stopped');
+}
+
+/** "2.1M", "640k", "900": a token count for the budget lines. */
+export function budgetTokens(n: number): string {
+  if (n >= 1_000_000) return `${(Math.round(n / 100_000) / 10).toString()}M`;
+  if (n >= 1000) return `${Math.round(n / 1000)}k`;
+  return String(Math.round(n));
+}
+
+/** "3 h", "1.5 h", "40 min": working time for the budget lines. */
+export function budgetHours(ms: number): string {
+  if (ms < 3_600_000) return `${Math.max(0, Math.round(ms / 60_000))} min`;
+  return `${(Math.round(ms / 360_000) / 10).toString()} h`;
+}
+
+/** The hand-over line: "Over its budget: 2.1M tokens / 3 h". */
+export function overBudgetText(b: Pick<AgentBudget, 'tokens' | 'workingMs'>): string {
+  return `Over its budget: ${budgetTokens(b.tokens)} tokens / ${budgetHours(b.workingMs)}`;
+}
+
+/** The limits in force: "2M tokens · 3 h". */
+export function budgetLimitText(b: Pick<AgentBudget, 'maxTokens' | 'maxMs'>): string {
+  return `${budgetTokens(b.maxTokens)} tokens · ${budgetHours(b.maxMs)}`;
+}
+
+/** Spend so far: "1.2M of 2M tokens · 40 min of 3 h". */
+export function budgetSpendText(b: Pick<AgentBudget, 'tokens' | 'workingMs' | 'maxTokens' | 'maxMs'>): string {
+  return `${budgetTokens(b.tokens)} of ${budgetTokens(b.maxTokens)} tokens · ${budgetHours(b.workingMs)} of ${budgetHours(b.maxMs)}`;
+}
+
 /** Compact per-agent state the Wall renders. Reduced from the event stream in main. */
 export const AgentSummary = z.object({
   id: Id,
@@ -945,6 +1017,8 @@ export const AgentSummary = z.object({
   stoppedFor: AgentStoppedFor.optional(),
   /** Its card changed since it last received it: Focus and Review offer Send the changes. */
   cardChange: AgentCardChange.optional(),
+  /** Its budget per card (Autopilot and schedule agents; by hand when Settings says so): spend, limits, over. */
+  budget: AgentBudget.optional(),
   /** Cost the CLI reported (`total_cost_usd`), summed over the agent's processes. */
   costUsd: z.number().nonnegative().optional(),
   /** Latest plan usage window from the CLI's `rate_limit_event` (utilization is 0..1 when reported). */

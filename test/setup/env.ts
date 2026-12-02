@@ -22,3 +22,25 @@ writeFileSync(join(gitHome, 'gitconfig'), '');
 process.env.GIT_CONFIG_GLOBAL = join(gitHome, 'gitconfig');
 process.env.GIT_CONFIG_NOSYSTEM = '1';
 delete process.env.GIT_CONFIG_SYSTEM;
+
+/**
+ * 3. No background git. After a commit, fetch, merge or rebase, git starts a detached
+ *    `git maintenance run --auto` (and may `gc --auto`). In tests that is a stray process per step: it
+ *    competes with the next test for CPU and can still hold a repository open when the test deletes its
+ *    temp folder (EPERM on Windows). Off through `GIT_CONFIG_*`, so it holds whichever global config
+ *    file a test picks; oIDE's git runner appends its own pairs after these.
+ */
+const gitPairs: Array<[string, string]> = [
+  ['maintenance.auto', 'false'],
+  ['gc.auto', '0'],
+];
+let gitCount = Math.max(0, parseInt(process.env.GIT_CONFIG_COUNT ?? '0', 10) || 0);
+const gitSet = new Set(Array.from({ length: gitCount }, (_, i) => process.env[`GIT_CONFIG_KEY_${i}`]));
+for (const [k, v] of gitPairs) {
+  // A worker that runs this setup again keeps one pair per key.
+  if (gitSet.has(k)) continue;
+  process.env[`GIT_CONFIG_KEY_${gitCount}`] = k;
+  process.env[`GIT_CONFIG_VALUE_${gitCount}`] = v;
+  gitCount++;
+}
+process.env.GIT_CONFIG_COUNT = String(gitCount);

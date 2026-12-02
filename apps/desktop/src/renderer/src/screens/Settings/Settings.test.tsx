@@ -176,6 +176,26 @@ describe('Settings screen', () => {
     expect(updates()).toEqual([]);
   });
 
+  it('Budget per card: tokens in thousands, whole hours, and the hand-started switch save under agents.autopilot; out of range is refused', async () => {
+    open('agents');
+    const tokens = screen.getByRole('spinbutton', { name: 'Tokens per card' });
+    expect((tokens as HTMLInputElement).value).toBe('2000');
+    fireEvent.change(tokens, { target: { value: '1500' } });
+    await waitFor(() => expect(updates()).toContainEqual({ agents: { autopilot: { maxTokens: 1_500_000 } } }));
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Working time per card' }), { target: { value: '5' } });
+    await waitFor(() => expect(updates()).toContainEqual({ agents: { autopilot: { maxHours: 5 } } }));
+    const sw = screen.getByRole('switch', { name: 'Budget agents you start by hand too' });
+    expect(sw.getAttribute('aria-checked')).toBe('false');
+    fireEvent.click(sw);
+    await waitFor(() => expect(updates()).toContainEqual({ agents: { autopilot: { budgetHandStarted: true } } }));
+    invoke.mockClear();
+    fireEvent.change(tokens, { target: { value: '50' } });
+    expect(screen.getByText('Choose between 100 and 1,000,000')).toBeTruthy();
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Working time per card' }), { target: { value: '0' } });
+    expect(screen.getByText('Choose between 1 and 72')).toBeTruthy();
+    expect(updates()).toEqual([]);
+  });
+
   it('Open pull requests on their own is off by default and saves { agents: { landing: { openPr } } }', async () => {
     open('agents');
     const sw = screen.getByRole('switch', { name: 'Open pull requests on their own' });
