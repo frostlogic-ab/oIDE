@@ -859,21 +859,61 @@ export const VerificationReviewerStep = z.enum(['off', 'pending', 'running', 'pa
 export type VerificationReviewerStep = z.infer<typeof VerificationReviewerStep>;
 
 /**
- * The verification gate (ADR 0036, wiki verification.md): when an agent submits for review, oIDE runs
- * the project's checks, then (when on) an independent reviewer, sends failures back to the agent and
- * repeats, at most `maxRounds` send-backs in a row. Set by main's VerificationService only.
+ * What produced a gate's verdict (wiki verification.md › What produced the verdict): the oIDE version that
+ * ran the gate, the checks list it used (its hash, where it was read from, and whether a person had accepted
+ * it on this machine), and the reviewer CLI with its version. Written by main only; no repository text.
  *
- * - `checking`, `reviewing`: a step runs (the tile says Verifying; the agent counts under Running).
- * - `fixing`: oIDE sent the failures back (`fixing` says which); the next submit starts a new round.
- * - `verified`: every step that ran passed, on the worktree whose `fingerprint` this is. A change to the
- *   worktree after that ("Changed since verified") means the work is no longer verified.
- * - `failed`: the bound was reached, or a step could not give an answer (`reason`); over to the user.
- * - `needs-person`: every step that ran passed, but the work touches paths that always need a person
- *   (`needsPerson`, ADR 0035): it is never Verified; a person reads it.
- * - `checks-missing`: the project declares checks (on main) but none ran on this work (`missing` says
- *   why): never Verified, whatever the reviewer said. Over to a person; a change to the worktree (main
- *   merged in, by hand or by Keep waiting branches current) runs the gate again on its own.
+ * - `checksList` is absent when the project declares no checks.
+ *   `source`: `checkout` (the project's main checkout, its working tree) or `default-branch` (the default
+ *   branch's commit, when the checkout has no `.oide/checks.json`).
+ * - `reviewer` is absent when no reviewer gave this pass a verdict (off, skipped, no verdict, an error).
+ *   `version`: the version oIDE detected for that CLI (`--version`), when known. `kept`: the reviewer's
+ *   earlier pass was kept (main merged in cleanly, or checks run on work verified without them); `cli` is
+ *   absent when that earlier verdict is from before oIDE recorded it.
  */
+export const GateProducedBy = z.object({
+  oide: z.string().min(1).max(40),
+  checksList: z
+    .object({
+      hash: z.string().regex(/^[0-9a-f]{6,64}$/),
+      source: z.enum(['checkout', 'default-branch']),
+      accepted: z.boolean(),
+    })
+    .optional(),
+  reviewer: z.object({ cli: AgentProvider.optional(), version: z.string().max(40).optional(), kept: z.literal(true).optional() }).optional(),
+});
+export type GateProducedBy = z.infer<typeof GateProducedBy>;
+
+/** Characters of a checks-list hash shown to a person ("a1b2c3"). */
+export const CHECKS_HASH_SHOWN = 6;
+
+/** `2.1.3` out of `2.1.3 (Claude Code)` or `codex-cli 0.46.0`; undefined when there is none. */
+export function shortCliVersion(v: string | undefined | null): string | undefined {
+  return /\d{1,4}\.\d{1,4}(?:\.\d{1,6})?(?:-[0-9A-Za-z.]{1,20})?/.exec(v ?? '')?.[0];
+}
+
+/**
+ * The one line under a verdict (Review) and at the end of the card's gate comment:
+ * "oIDE 0.42.1 · checks list a1b2c3 (accepted) · reviewer Codex 1.3". A list read from the default
+ * branch says so ("accepted, from the default branch"); no list read (none declared, or unreadable): "no checks list read"; no reviewer: "no reviewer".
+ * A kept review says so: "reviewer Codex 1.3 (earlier pass kept)", or "reviewer not recorded (earlier pass
+ * kept)" when that pass is from before oIDE recorded its reviewer.
+ */
+export function gateProducedByLine(p: GateProducedBy): string {
+  const parts = [`oIDE ${p.oide}`];
+  const l = p.checksList;
+  if (l) {
+    const state = l.accepted ? 'accepted' : 'not accepted';
+    parts.push(`checks list ${l.hash.slice(0, CHECKS_HASH_SHOWN)} (${l.source === 'default-branch' ? `${state}, from the default branch` : state})`);
+  } else parts.push('no checks list read');
+  const r = p.reviewer;
+  if (r) {
+    const who = r.cli ? `reviewer ${AGENT_PROVIDER_LABELS[r.cli]}${r.version ? ` ${r.version}` : ''}` : 'reviewer not recorded';
+    parts.push(r.kept ? `${who} (earlier pass kept)` : who);
+  } else parts.push('no reviewer');
+  return parts.join(' · ');
+}
+
 /**
  * Why a failed gate was not the branch's fault, so it comes back on its own when main moves:
  * - `no-change`: every check-failure round was answered with no change to the worktree (the builder
@@ -900,6 +940,22 @@ export const GateMainRetry = z.object({
 });
 export type GateMainRetry = z.infer<typeof GateMainRetry>;
 
+/**
+ * The verification gate (ADR 0036, wiki verification.md): when an agent submits for review, oIDE runs
+ * the project's checks, then (when on) an independent reviewer, sends failures back to the agent and
+ * repeats, at most `maxRounds` send-backs in a row. Set by main's VerificationService only.
+ *
+ * - `checking`, `reviewing`: a step runs (the tile says Verifying; the agent counts under Running).
+ * - `fixing`: oIDE sent the failures back (`fixing` says which); the next submit starts a new round.
+ * - `verified`: every step that ran passed, on the worktree whose `fingerprint` this is. A change to the
+ *   worktree after that ("Changed since verified") means the work is no longer verified.
+ * - `failed`: the bound was reached, or a step could not give an answer (`reason`); over to the user.
+ * - `needs-person`: every step that ran passed, but the work touches paths that always need a person
+ *   (`needsPerson`, ADR 0035): it is never Verified; a person reads it.
+ * - `checks-missing`: the project declares checks (on main) but none ran on this work (`missing` says
+ *   why): never Verified, whatever the reviewer said. Over to a person; a change to the worktree (main
+ *   merged in, by hand or by Keep waiting branches current) runs the gate again on its own.
+ */
 export const AgentVerification = z.object({
   state: z.enum(['checking', 'reviewing', 'fixing', 'verified', 'failed', 'needs-person', 'checks-missing']),
   /** Send-backs in a row so far (0 on the first pass). */
@@ -947,6 +1003,8 @@ export const AgentVerification = z.object({
       files: z.array(z.string().max(300)).max(20),
     })
     .optional(),
+  /** What produced this verdict: oIDE version, checks list, reviewer CLI (`GateProducedBy`). Set once the gate read its checks list. */
+  producedBy: GateProducedBy.optional(),
   startedAt: z.number(),
   finishedAt: z.number().optional(),
 });

@@ -38,7 +38,7 @@ import {
 } from './lsp.js';
 import { DependencyVersions, DependencyVersionsInput } from './dependencies.js';
 import { TelemetryConsentInput, TelemetryStatus, TelemetryTrackInput } from './telemetry.js';
-import { BoardFlow, UsageRange, UsageStats } from './usage.js';
+import { BoardFlow, FlowOideVersion, UsageRange, UsageStats } from './usage.js';
 import { WindowOpenTrigger } from './windows.js';
 import { AppMenuWindowItem } from './menu.js';
 import { WebBrowseResult, WebDialogAnswer, WebDialogRequest } from './web.js';
@@ -689,7 +689,8 @@ export const Commands = {
     rateLimitResetAt: z.number().optional(),
   })),
   /** The Usage screen (status bar › Tokens today): tokens, sessions and habits over the last 7 days, 30 days or year. */
-  'usage.stats': cmd(z.object({ range: UsageRange }), UsageStats),
+  /** `oideVersion`: Flow counts only the gates that oIDE version ran (and the agents they ran on). */
+  'usage.stats': cmd(z.object({ range: UsageRange, oideVersion: FlowOideVersion.optional() }), UsageStats),
   /**
    * The board header's flow line: the board's cards merged in the last 30 days and their median lead
    * time (from `flow_events`, local only; never sent).
