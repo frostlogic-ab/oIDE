@@ -4,6 +4,7 @@
  * `goalForCard`, lives in @oide/protocol: main builds the same text for Autopilot.)
  */
 import { applyBoardOps, BOARD_OIDE_AUTHOR, BOARD_OIDE_AUTHOR_NAME, displayValue, hasAcceptanceCriteriaHeading, resolveRoles, type BoardCard, type BoardCardMove, type BoardOp, type BoardPropertyType, type BoardColor, type BoardProperty, type BoardRole, type KanbanBoard } from '@oide/protocol';
+import { APPROVAL_TIPS } from '../../../lib/badgeTips';
 
 /**
  * Base hues on the oIDE palette: gray, yellow, green, blue, purple and red are design tokens (ink-3,
@@ -189,8 +190,8 @@ export function blockerCandidates(board: KanbanBoard, card: BoardCard, query: st
 
 /** What a card's approval reads like, for a card in the queue column. */
 export function approvalText(a: CardApproval | undefined, date: (ts: number) => string): string {
-  if (!a) return 'Not approved by a person';
-  return a.state === 'approved' ? `Approved by you · ${date(a.at)}` : 'Changed since you approved it';
+  if (!a) return APPROVAL_TIPS.none.chip;
+  return a.state === 'approved' ? `Approved by you · ${date(a.at)}` : APPROVAL_TIPS.changed.chip;
 }
 
 /**

@@ -88,8 +88,9 @@ start, that it runs only while oIDE is open. Declined: `forbidden`, still off.
 ## IPC
 
 - `autopilot.status { boardId? }` → `{ paused, boards: AutopilotBoardStatus[] }`: every board with it
-  on, plus `boardId` when given. Per board `{ boardId, enabled, next?, holding?, eligible, waiting,
-  unapproved, running, startsToday }`.
+  on, plus `boardId` when given. Per board `{ boardId, enabled, next?, holding?, usage?, eligible, waiting,
+  unapproved, running, startsToday }`. `usage` (0..1) is the account's tightest plan window, set only
+  with `holding: 'usage_ceiling'`, so the board can say "Plan usage 84%, ceiling 80%".
 - `autopilot.setEnabled { boardId, enabled }`, `autopilot.pause { paused }` → the same status.
 - Event `autopilot.changed` (the status, whenever it differs from the last one sent).
 
@@ -105,16 +106,24 @@ No MCP tool, extension API or file reaches these ([security](security.md#autopil
   Autopilot is on but holds on `untrusted`), "Set a Queue column in Columns and properties." + **Set
   a Queue column…** (opens the board's Columns and properties), or "Open this board's project…" /
   "Autopilot needs a board of a project…" / "This board can't be read…" (no action).
+- **State line tooltip**: the line is a tab stop; while Autopilot holds, its `Tooltip`
+  (`autopilotLineTip`, also its accessible description) says why, with its number ("Plan usage 84%,
+  ceiling 80%.", "20 of 20 starts used today.", "Max running 3") from `AUTOPILOT_HOLD_TIPS` in
+  `lib/badgeTips.ts`. Otherwise it keeps a plain `title` that shows a line cut short in full. The
+  one-time tips `board.autopilot-next`, `board.autopilot-holding` and `wall.started-by-autopilot` take
+  their words from the same module.
 - **Nothing eligible** (`nothingEligibleText`): the line names the reason with a count, from the
   status counts `unapproved`, `blocked` (approved, waiting for a blocker) and `busy` (approved,
   unblocked, a live agent already): "2 cards are not approved by a person", "1 card waits for its
   blockers", "3 cards have an agent already", several at once as "Nothing to start: 1 not approved ·
   2 blocked · 1 has an agent", an empty queue as "Nothing to start: approve cards into <Queue>".
-- **Queue column**: a "Next" chip on the card that starts first (`BoardView`, `nextCardId`); empty,
-  it says "Move a card here to approve it for an agent."
+- **Queue column**: a "Next" chip on the card that starts first (`BoardView`, `nextCardId`), with a
+  keyboard-reachable tooltip (`nextChipTip`): it promises a start only while nothing, a slot or the plan
+  holds the card; paused, untrusted, signed out, the day's starts or the review limit point at the
+  state line instead. Empty, the queue says "Move a card here to approve it for an agent."
 - **Status bar** (`StatusBar.tsx` › `AutopilotStatus`): "Autopilot · 2 running · 4 waiting" (Autopilot
   agents working; eligible cards) with Pause / Resume, only while a board has it on.
-- **Wall tile**: a "Started by Autopilot" badge; **Focus header**: "Started by Autopilot · <card title>".
+- **Wall tile**: a "Started by Autopilot" badge (tooltip: the card it was started for); **Focus header**: "Started by Autopilot · <card title>".
 - **Settings › Agents › Autopilot**: the usage ceiling (%), starts per board per day, the review limit
   ([screen-settings](screen-settings.md)).
 - **Teaching tips** (`OnceTip`, once each; the board and status-bar ones only with Autopilot on;
