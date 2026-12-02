@@ -364,6 +364,37 @@ failures back to the agent. Code: `apps/desktop/src/main/services/verification.t
 **No evidence, no Verified.** If nothing produced evidence (checks skipped and the reviewer off or
 unable to start), the gate clears its state and the ordinary "ready for review" notice fires.
 
+### Re-verify on its own when Verified work changes
+
+Work changes after Verified all the time: main merged into the branch, a conflict resolved, a person's
+small edit. Landing and auto-merge rightly refuse "Changed since verified" work, so the gate checks it
+again by itself instead of waiting for a click or a new submit:
+
+- **Trigger.** A Verified agent that is idle (`ready-for-review` or `done`; not paused, rate-limited,
+  resolving conflicts or with a PR fix on its way) whose worktree fingerprint no longer matches the
+  verified one. oIDE looks once the worktree has been quiet for 30 seconds (`REVERIFY_DELAY_MS`): every
+  change the checkout watcher sees (`GitService.onCheckoutChange` → `noteWorkChanged`) restarts the wait;
+  a summary whose status or diff moved, and every Verified agent after a restart, schedule a look too.
+- **Once per fingerprint.** The gate remembers the fingerprints it started on by itself (per agent, in
+  memory) and never starts on the same one twice, so checks that touch the worktree cannot loop.
+- **Same gate, from step 1.** Checks, then the reviewer when it is on. A failure goes back to the
+  builder as a normal round (round 1 of `maxRounds`); its fix is submitted and gated as usual.
+- **Main merged in cleanly keeps the review.** When the only change is a merge of main with no conflict
+  and the branch's own diff against the merge base unchanged (`onlyBaseMergedIn` in
+  `packages/git/src/base-merge.ts`: HEAD is a merge whose first parent is the verified tree and whose
+  second is on the agent's base branch; `git merge-tree --write-tree` reproduces HEAD's tree with no
+  conflict; nothing uncommitted; the diff against the merge base is the same, line numbers and blob ids
+  aside), passing checks are enough: the reviewer does not run, its earlier pass is kept, and the state
+  says "Reviewed before main was merged in." Without a reviewer pass to keep, or when the checks did not
+  run, the reviewer runs as usual.
+- **Quiet when it passes.** No new submit, so Verified again fires no new "ready for review" notice;
+  landing (below) may open or update the PR as on any Verified. A failure warns as usual. While it runs
+  the state's `reason` says "The work changed after it was verified, so oIDE checks it again."
+- **Hard rule 6.** Nothing starts while the agent's Claude Code account is rate-limited (it looks again
+  in 5 minutes); a re-verify never starts a reviewer turn under a limit (it hands over instead), and a
+  send-back follows the ordinary plan-limit rule below. A check run uses no plan.
+- A re-verify does not count as a submission in the Flow numbers (no `gate_*` flow event).
+
 ### State
 
 `AgentSummary.verification` (`AgentVerification`), set through `Supervisor.setVerification` by main
@@ -381,7 +412,7 @@ only:
 | `startedAt`, `finishedAt` | times |
 
 IPC: `verification.changed { agentId }` → `{ changed }` ("Changed since verified": the worktree's
-fingerprint differs from the one recorded). **`VerificationService.isVerified()` (state `verified` and
+fingerprint differs from the one recorded; the gate then [checks it again on its own](#re-verify-on-its-own-when-verified-work)). **`VerificationService.isVerified()` (state `verified` and
 unchanged worktree) is what any other feature must use** to ask whether work is verified; never read
 `state` alone.
 
@@ -392,8 +423,12 @@ unchanged worktree) is what any other feature must use** to ask whether work is 
   the reviewer "still has review findings after 3 rounds") and nothing more is sent.
 - The count resets when the user sends the agent a message.
 - A fix turn that ends without a new submit → `failed` ("ended its turn without submitting again").
-  A question from the agent clears the gate. oIDE quitting during a step: on restart `recover()` sets
-  `failed` with a reason (a send-back the agent was still fixing carries on when it submits).
+  A question from the agent clears the gate. oIDE quitting during a step: on restart `recover()` runs
+  the checks again for a gate that was `checking` (a check run is not an agent turn; the pass starts over
+  at the round it was in, and the held "ready for review" fires when it ends). A step that needs an agent
+  turn (`reviewing`, or a PR fix the agent had already submitted again), or a gate whose agent is not idle
+  after the restart, is set `failed` with a reason (a send-back the agent was still fixing carries on
+  when it submits).
 
 ### The user takes over
 
@@ -489,8 +524,10 @@ user sees and a local dev server can run (only where the tool is offered).
 
 ### Telemetry
 
-`verification_gate { outcome: verified | failed | cancelled, rounds, checks: none | passed | failed,
-reviewer: off | pass | fail | no_verdict }` once per gate that ends, and the setting keys
+`verification_gate { outcome: verified | failed | cancelled | needs_person, rounds, checks: none | passed | failed,
+reviewer: off | pass | fail | no_verdict, trigger: submit | changed | restart, review_kept }` once per
+gate that ends (`trigger`: what started it; `review_kept`: only main was merged in cleanly and the
+reviewer's earlier pass was kept), and the setting keys
 `agents.verification.reviewer` and `agents.verification.maxRounds` ([telemetry](telemetry.md)). Never
 titles, check names, commands, output, findings or paths. `page_captured { outcome }` per capture and
 `review_agent_run.evidence` (how many screenshots the reviewer was shown); never a URL, caption or image.
@@ -499,7 +536,7 @@ titles, check names, commands, output, findings or paths. `page_captured { outco
 
 Every gate that ends Verified, needs-person or handed over also writes a local `gate_verified` /
 `gate_needs_person` / `gate_failed` flow event with its exact round count (`VerificationOptions.onEnded`); a cancelled gate
-writes none. The Usage screen's Flow section turns them into first-pass yield and fix rounds
+writes none, nor does a re-verify of changed Verified work (`trigger: changed`, not a submission). The Usage screen's Flow section turns them into first-pass yield and fix rounds
 ([screen-usage](screen-usage.md#flow)). Never sent.
 
 ## Landing: open the pull request once Verified

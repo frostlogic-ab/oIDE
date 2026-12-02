@@ -878,6 +878,10 @@ export const TELEMETRY_EVENTS = {
       rounds: CountBucket,
       checks: z.enum(['none', 'passed', 'failed']),
       reviewer: z.enum(['off', 'pass', 'fail', 'no_verdict']),
+      /** What started the gate: a submit, a change to Verified work, or a restart during its checks. */
+      trigger: z.enum(['submit', 'changed', 'restart']).optional(),
+      /** Only main was merged in cleanly: the checks ran again and the reviewer's earlier pass was kept. */
+      review_kept: z.boolean().optional(),
     }),
   }),
   review_agent_run: def({

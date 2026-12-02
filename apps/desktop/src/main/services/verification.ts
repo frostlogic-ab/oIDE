@@ -29,6 +29,12 @@ import type { ReviewOutcome, ReviewTrigger } from './reviewer.js';
  * user, Stop or Pause cancels the running step and clears the gate. A round is a new turn the gate
  * asks for (queued under Max running like any message), never a retry of a rate-limited request: the
  * gate sends nothing while the agent or its account is rate-limited. Modelled on GitService.autoFixPr.
+ *
+ * Re-verify on its own: when a Verified agent is idle and its worktree no longer matches the verified
+ * fingerprint (main merged in, a conflict resolved, a person's edit), the gate starts again at 1 after
+ * the work has been quiet for `reverifyDelayMs` (30 s), at most once per fingerprint. Only main merged in
+ * cleanly (`mergedMainOnly`) keeps the reviewer's verdict: the checks run, the reviewer does not. After a
+ * restart, a gate that was checking runs its checks again; a step that needs an agent turn is handed over.
  */
 
 /** The agent works on a turn (or waits for a slot to): no step starts. */
@@ -39,6 +45,18 @@ const SETTLED: ReadonlySet<AgentStatus> = new Set(['ready-for-review', 'done']);
 const HOLD: ReadonlySet<AgentStatus> = new Set(['paused', 'rate-limited']);
 
 type Phase = 'submitted' | 'turn-ended' | 'checking' | 'reviewing' | 'fixing';
+
+/** What started a gate: a submit, a change to Verified work, or a restart in the middle of checks. */
+export type GateTrigger = 'submit' | 'changed' | 'restart';
+
+/** Quiet time after the last change to Verified work before it is checked again. */
+export const REVERIFY_DELAY_MS = 30_000;
+/** While the agent's account is rate-limited, the next look at changed Verified work. */
+const REVERIFY_LIMITED_RETRY_MS = 5 * 60_000;
+/** Fingerprints remembered per agent so the same one is never verified again on its own. */
+const REVERIFIED_MAX = 50;
+/** The note on a Verified state whose reviewer verdict is from before main was merged in. */
+export const REVIEW_KEPT_NOTE = 'Reviewed before main was merged in.';
 
 interface Gate {
   agentId: string;
@@ -56,6 +74,10 @@ interface Gate {
   reviewer: AgentVerification['reviewer'];
   fixing?: 'checks' | 'review';
   reason?: string;
+  /** Started by the gate itself (not by a submit): `changed` Verified work, or a `restart` during checks. */
+  auto?: Exclude<GateTrigger, 'submit'>;
+  /** Only main was merged in cleanly: passing checks keep the reviewer's earlier pass. */
+  keepReview?: boolean;
 }
 
 export type PrPushDecision = 'push' | 'wait' | 'hand-over';
@@ -102,26 +124,49 @@ export interface VerificationOptions {
   /** The agent's Claude Code (or agy) account is rate-limited now. */
   accountLimited?(agentId: string): boolean;
   /**
+   * The only change since the work was Verified on `from` is main merged in cleanly, with the branch's
+   * own diff against the merge base unchanged (`onlyBaseMergedIn`). False when it cannot tell.
+   */
+  mergedMainOnly?(agentId: string, from: string, now: string): Promise<boolean>;
+  /** Quiet time before changed Verified work is checked again (default REVERIFY_DELAY_MS). */
+  reverifyDelayMs?: number;
+  /**
    * Whether this submission touches paths that always need a person (ADR 0035), once main's check of
    * it finished (HumanPathsService). Such work is never Verified.
    */
   needsPerson?(agentId: string): Promise<boolean>;
-  /** The gate ended (or did not apply): the "ready for review" notice the submit held back. */
-  notifyReady(agentId: string, end: { outcome: 'verified' | 'failed' | 'skipped' | 'needs-person'; message?: string }): void;
+  /**
+   * The gate ended (or did not apply): the "ready for review" notice the submit held back. `again`: a
+   * gate oIDE started itself on changed Verified work (no new submit, so no new "ready" notice).
+   */
+  notifyReady(agentId: string, end: { outcome: 'verified' | 'failed' | 'skipped' | 'needs-person'; message?: string; again?: boolean }): void;
   /**
    * The gate ended Verified (or passed but needs a person) or was handed over, after `rounds` send-backs:
    * a flow moment (Usage › Flow, first-pass yield and fix rounds). Not called when it was cancelled.
    */
-  onEnded?(agentId: string, end: { outcome: 'verified' | 'failed' | 'needs_person'; rounds: number }): void;
+  onEnded?(agentId: string, end: { outcome: 'verified' | 'failed' | 'needs_person'; rounds: number; trigger: GateTrigger }): void;
   /**
    * The agent reached `verified` (only then): landing (ADR 0038) may open its pull request
    * (GitService.autoOpenPr), which checks the setting and everything else itself.
    */
   onVerified?(agentId: string): void;
-  track?(props: { outcome: 'verified' | 'failed' | 'cancelled' | 'needs_person'; rounds: ReturnType<typeof countBucket>; checks: 'none' | 'passed' | 'failed'; reviewer: 'off' | 'pass' | 'fail' | 'no_verdict' }): void;
+  track?(props: {
+    outcome: 'verified' | 'failed' | 'cancelled' | 'needs_person';
+    rounds: ReturnType<typeof countBucket>;
+    checks: 'none' | 'passed' | 'failed';
+    reviewer: 'off' | 'pass' | 'fail' | 'no_verdict';
+    trigger: GateTrigger;
+    review_kept: boolean;
+  }): void;
   log?: { debug(...a: unknown[]): void; warn(...a: unknown[]): void };
   now?: () => number;
 }
+
+/** The reason a gate oIDE started itself shows while its step runs. */
+const AUTO_NOTE: Record<NonNullable<Gate['auto']>, string> = {
+  changed: 'The work changed after it was verified, so oIDE checks it again.',
+  restart: 'oIDE quit while it was checking this work, so it runs the checks again.',
+};
 
 /** Characters of the reviewer's summary that go to the builder as the note of its feedback. */
 const NOTE_MAX = 6000;
@@ -129,6 +174,12 @@ const NOTE_MAX = 6000;
 export class VerificationService {
   private readonly gates = new Map<string, Gate>();
   private readonly unsubscribe: Array<() => void> = [];
+  /** Verified agents to look at again once their worktree is quiet (re-verify on its own). */
+  private readonly reverifyTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  /** Per agent: the fingerprints the gate already started on by itself (never twice). */
+  private readonly reverified = new Map<string, string[]>();
+  /** Per Verified agent: what its last summary said about the work, to notice a change. */
+  private readonly lastSeen = new Map<string, string>();
   private closed = false;
 
   constructor(private readonly o: VerificationOptions) {
@@ -210,6 +261,9 @@ export class VerificationService {
     }
     g.token++;
     g.phase = 'submitted';
+    delete g.auto;
+    delete g.keepReview;
+    this.unschedule(agentId);
     // A Verified or failed state from an earlier submit no longer describes this work.
     const cur = this.o.agents.get(agentId)?.verification;
     if (cur && (cur.state === 'verified' || cur.state === 'failed' || cur.state === 'needs-person')) this.o.agents.setVerification(agentId, undefined);
@@ -231,7 +285,7 @@ export class VerificationService {
   noteSummary(s: AgentSummary): void {
     if (this.closed) return;
     const g = this.gates.get(s.id);
-    if (!g) return;
+    if (!g) return this.watchVerified(s);
     if (g.phase === 'turn-ended') return this.maybeStart(s);
     if (g.phase === 'submitted' && (s.status === 'stopped' || s.status === 'error')) return this.drop(g, 'cancelled');
     if (g.phase !== 'fixing') return;
@@ -265,18 +319,34 @@ export class VerificationService {
     const g = this.gates.get(agentId);
     if (g) g.token++;
     this.gates.delete(agentId);
+    this.unschedule(agentId);
+    this.reverified.delete(agentId);
+    this.lastSeen.delete(agentId);
   }
 
   /**
-   * After a restart: a step that was running has nobody to finish it. The work is handed over with the
-   * reason (a send-back the agent was fixing carries on when it submits).
+   * After a restart. A gate that was running the checks runs them again (a check run is not an agent
+   * turn, and the agent's turn had ended): the pass starts over at the round it was in. A step that
+   * needs an agent turn (the reviewer, a fix the agent had already submitted again) has nobody to finish
+   * it: handed over with the reason (a send-back the agent was fixing carries on when it submits).
+   * Verified work is looked at once more: it may have changed while oIDE was closed.
    */
   recover(): void {
     for (const a of this.o.agents.list()) {
       const v = a.verification;
+      if (!v) continue;
+      if (v.state === 'checking' && !this.gates.has(a.id) && SETTLED.has(a.status) && !a.mergeConflict && this.applies(a.id)) {
+        const g: Gate = { agentId: a.id, phase: 'turn-ended', round: v.round, maxRounds: this.settings.maxRounds, startedAt: v.startedAt, token: 0, sawWorking: false, checks: 'pending', reviewer: 'off', auto: 'restart' };
+        this.gates.set(a.id, g);
+        this.o.log?.debug('verification gate: checks run again after a restart', { agent: a.id, round: v.round });
+        this.maybeStart(a);
+        continue;
+      }
       // A fix it had already submitted again (PR auto-fix marks that) lost its round with the restart too.
-      if (v && (v.state === 'checking' || v.state === 'reviewing' || (v.state === 'fixing' && a.prFix?.submitted))) {
+      if (v.state === 'checking' || v.state === 'reviewing' || (v.state === 'fixing' && a.prFix?.submitted)) {
         this.o.agents.setVerification(a.id, { ...v, state: 'failed', reason: 'oIDE quit while it was verifying this work. Submit again, or review it yourself.', finishedAt: this.now });
+      } else if (v.state === 'verified') {
+        this.schedule(a.id, false);
       }
     }
   }
@@ -286,6 +356,87 @@ export class VerificationService {
     for (const u of this.unsubscribe.splice(0)) u();
     for (const g of this.gates.values()) g.token++;
     this.gates.clear();
+    for (const t of this.reverifyTimers.values()) clearTimeout(t);
+    this.reverifyTimers.clear();
+  }
+
+  // ------------------------------------------------------------ re-verify on its own
+
+  /**
+   * A file changed in this agent's worktree (the checkout watcher). Verified work is looked at again
+   * once the worktree has been quiet for the debounce: every change restarts the wait.
+   */
+  noteWorkChanged(agentId: string): void {
+    if (this.closed || this.gates.has(agentId)) return;
+    if (this.o.agents.get(agentId)?.verification?.state === 'verified') this.schedule(agentId, true);
+  }
+
+  /**
+   * A summary of an agent the gate is not working on. Verified work whose status or diff moved is
+   * looked at again after the debounce (a look that is already waiting keeps its time).
+   */
+  private watchVerified(s: AgentSummary): void {
+    const v = s.verification;
+    if (v?.state !== 'verified' || !v.fingerprint) {
+      this.lastSeen.delete(s.id);
+      return this.unschedule(s.id);
+    }
+    const seen = `${v.fingerprint}|${v.finishedAt ?? ''}|${s.status}|${s.mergeConflict ? 1 : 0}|${s.diff ? `${s.diff.files}:${s.diff.additions}:${s.diff.deletions}` : ''}`;
+    if (this.lastSeen.get(s.id) === seen) return;
+    this.lastSeen.set(s.id, seen);
+    this.schedule(s.id, false);
+  }
+
+  private schedule(agentId: string, reset: boolean, delayMs = this.o.reverifyDelayMs ?? REVERIFY_DELAY_MS): void {
+    if (this.closed) return;
+    const t = this.reverifyTimers.get(agentId);
+    if (t) {
+      if (!reset) return;
+      clearTimeout(t);
+    }
+    const timer = setTimeout(() => {
+      this.reverifyTimers.delete(agentId);
+      void this.recheck(agentId).catch((err) => this.o.log?.warn('re-verify check failed', err instanceof Error ? err.name : 'error'));
+    }, delayMs);
+    (timer as { unref?: () => void }).unref?.();
+    this.reverifyTimers.set(agentId, timer);
+  }
+
+  private unschedule(agentId: string): void {
+    const t = this.reverifyTimers.get(agentId);
+    if (t) clearTimeout(t);
+    this.reverifyTimers.delete(agentId);
+  }
+
+  /**
+   * Verified work that changed: when the agent is idle and its worktree is no longer the verified one,
+   * the gate starts again at step 1, at most once per fingerprint. Main merged in cleanly keeps the
+   * reviewer's pass (only the checks run). Hard rule 6: nothing starts while the agent's account is
+   * rate-limited; it is looked at again later. Called by the debounce; public for tests.
+   */
+  async recheck(agentId: string): Promise<void> {
+    if (this.closed || this.gates.has(agentId)) return;
+    const a = this.o.agents.get(agentId);
+    const v = a?.verification;
+    if (!a || a.archived || v?.state !== 'verified' || !v.fingerprint) return;
+    // Working, paused, rate-limited, asked a question, resolving conflicts, a PR fix on its way: the
+    // summary that ends it looks again.
+    if (!SETTLED.has(a.status) || a.mergeConflict || a.prFix || !this.applies(agentId)) return;
+    if (this.o.accountLimited?.(agentId)) return this.schedule(agentId, true, REVERIFY_LIMITED_RETRY_MS);
+    const now = (await this.o.fingerprint(agentId).catch(() => undefined))?.slice(0, 100);
+    if (!now || now === v.fingerprint || (this.reverified.get(agentId) ?? []).includes(now)) return;
+    const s = this.settings;
+    const keepReview = v.reviewer === 'pass' && s.reviewer && s.checks && this.o.mergedMainOnly ? await this.o.mergedMainOnly(agentId, v.fingerprint, now).catch(() => false) : false;
+    // Still the same idle, Verified agent after the awaits.
+    const cur = this.o.agents.get(agentId);
+    const cv = cur?.verification;
+    if (this.closed || this.gates.has(agentId) || !cur || cv?.state !== 'verified' || cv.fingerprint !== v.fingerprint || cv.finishedAt !== v.finishedAt) return;
+    if (!SETTLED.has(cur.status) || cur.mergeConflict || cur.prFix) return;
+    this.reverified.set(agentId, [...(this.reverified.get(agentId) ?? []), now].slice(-REVERIFIED_MAX));
+    const g: Gate = { agentId, phase: 'turn-ended', round: 0, maxRounds: s.maxRounds, startedAt: this.now, token: 0, sawWorking: false, checks: 'pending', reviewer: 'off', auto: 'changed', ...(keepReview ? { keepReview } : {}) };
+    this.gates.set(agentId, g);
+    this.o.log?.debug('verified work changed: verifying it again', { agent: agentId, keepReview });
+    this.maybeStart(cur);
   }
 
   /** Whether the worktree changed since the agent was Verified ("Changed since verified"). */
@@ -313,7 +464,7 @@ export class VerificationService {
       checks: g.checks,
       reviewer: g.reviewer,
       ...(g.fixing && state === 'fixing' ? { fixing: g.fixing } : {}),
-      ...(g.reason ? { reason: g.reason } : {}),
+      ...(g.reason ? { reason: g.reason } : g.auto && (state === 'checking' || state === 'reviewing') ? { reason: AUTO_NOTE[g.auto] } : {}),
       startedAt: g.startedAt,
       ...extra,
     };
@@ -384,11 +535,21 @@ export class VerificationService {
     }
     if (skippedWhy) g.reason = `Checks skipped: ${skippedWhy}`;
     if (!v.reviewer) return this.finishPass(g, token);
+    // Only main was merged in cleanly and the checks passed on the result: the reviewer's pass holds.
+    if (g.keepReview && g.checks === 'passed') {
+      g.reviewer = 'pass';
+      g.reason = REVIEW_KEPT_NOTE;
+      return this.finishPass(g, token);
+    }
     const why = this.o.reviewer.whyNot(id);
     if (why) {
       g.reviewer = 'skipped';
       g.reason = [g.reason, `Review skipped: ${why}`].filter(Boolean).join(' ');
       return this.finishPass(g, token);
+    }
+    // Hard rule 6: a gate oIDE started itself never starts a reviewer turn while the account is limited.
+    if (g.auto && (this.o.accountLimited?.(id) || this.o.agents.get(id)?.status === 'rate-limited')) {
+      return this.fail(g, 'Its account hit its plan limit, so oIDE did not start the reviewer. Request a review yourself once the limit resets.', 'rate-limited');
     }
     g.phase = 'reviewing';
     g.reviewer = 'running';
@@ -431,7 +592,7 @@ export class VerificationService {
       // No evidence at all (no checks declared or accepted, reviewer off or unable): not "Verified".
       this.drop(g, undefined);
       this.o.agents.setVerification(g.agentId, undefined);
-      this.o.notifyReady(g.agentId, { outcome: 'skipped' });
+      this.o.notifyReady(g.agentId, { outcome: 'skipped', ...this.again(g) });
       return;
     }
     // Paths that always need a person (ADR 0035): passing work that touches them is never Verified. A
@@ -445,12 +606,12 @@ export class VerificationService {
       g.reason = 'Its checks and review passed, but it changes paths that always need a person.';
       this.publish(g, 'needs-person', { finishedAt: this.now });
       this.trackEnd(g, 'needs_person');
-      this.o.notifyReady(g.agentId, { outcome: 'needs-person' });
+      this.o.notifyReady(g.agentId, { outcome: 'needs-person', ...this.again(g) });
       return;
     }
     this.publish(g, 'verified', { ...(fingerprint ? { fingerprint: fingerprint.slice(0, 100) } : {}), finishedAt: this.now });
     this.trackEnd(g, 'verified');
-    this.o.notifyReady(g.agentId, { outcome: 'verified' });
+    this.o.notifyReady(g.agentId, { outcome: 'verified', ...this.again(g) });
     try {
       this.o.onVerified?.(g.agentId);
     } catch (err) {
@@ -467,7 +628,12 @@ export class VerificationService {
     this.publish(g, 'failed', { finishedAt: this.now });
     this.trackEnd(g, 'failed');
     this.o.log?.debug('verification gate handed over', { agent: g.agentId, why: logReason, round: g.round });
-    this.o.notifyReady(g.agentId, { outcome: 'failed', message: toast ?? reason });
+    this.o.notifyReady(g.agentId, { outcome: 'failed', message: toast ?? reason, ...this.again(g) });
+  }
+
+  /** A gate oIDE started on changed Verified work: no new submit, so no new "ready for review". */
+  private again(g: Gate): { again?: true } {
+    return g.auto === 'changed' ? { again: true } : {};
   }
 
   /** Clear the gate (state included when `outcome` is set: cancelled). */
@@ -549,9 +715,10 @@ export class VerificationService {
   }
 
   private trackEnd(g: Gate, outcome: 'verified' | 'failed' | 'cancelled' | 'needs_person'): void {
+    const trigger: GateTrigger = g.auto ?? 'submit';
     if (outcome !== 'cancelled') {
       try {
-        this.o.onEnded?.(g.agentId, { outcome, rounds: g.round });
+        this.o.onEnded?.(g.agentId, { outcome, rounds: g.round, trigger });
       } catch {}
     }
     try {
@@ -560,6 +727,8 @@ export class VerificationService {
         rounds: countBucket(g.round),
         checks: g.checks === 'passed' ? 'passed' : g.checks === 'failed' ? 'failed' : 'none',
         reviewer: g.reviewer === 'pass' ? 'pass' : g.reviewer === 'fail' ? 'fail' : g.reviewer === 'no_verdict' ? 'no_verdict' : 'off',
+        trigger,
+        review_kept: g.reason === REVIEW_KEPT_NOTE,
       });
     } catch {}
   }
