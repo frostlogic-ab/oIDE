@@ -56,6 +56,18 @@ through `needsPerson(summary)` ([ADR 0035](../../adr/0035-paths-that-always-need
 - From the project's **main checkout** (`SettingsService.forProject(projectPath, { trusted })` →
   `checks`), never the copy in the agent's worktree, which the agent can edit. Same as `.oide/setup`.
   Untrusted projects have no checks.
+- **Else from the default branch's commit.** When the main checkout has no `.oide/checks.json` (main was
+  merged on the host and not pulled yet, or the checkout is on another branch), the list is the one
+  committed on the default branch: the local branch first, then `origin/<branch>`
+  (`readFileOnDefaultBranch` in `packages/git/src/file-at-ref.ts`, by fully qualified ref so a tag or a
+  branch an agent creates with the same name is never read; `git ls-tree` + `git cat-file`, a
+  regular file of at most 1 MB, no checkout touched). `checks.forProject` then says `fromRef`, and
+  Settings › Projects › Checks says where the list came from. So a branch made before the project
+  declared its checks still has main's checks run on it. A branch that changes `.oide/checks.json`
+  itself is never read; it needs a person ([human-paths](human-paths.md), `.oide/**` is built in).
+- **Declared.** `checks.forProject` also says `declared`: a non-empty list, or a file that could not be
+  read. The [gate](#the-verification-gate) never skips declared checks: when none ran the result is
+  `checks-missing`, never Verified.
 - **Accepted by a person, on this machine.** oIDE keeps a sha256 of the accepted list (canonical JSON
   of `id`, `name`, `command`, `timeoutSec`, and `rerunFiles.command` and `.report` when set, in order) per project in its database (`ui_state` key
   `checks:accepted:<projectId>`). Checks run only while the current list's hash equals it. A new or
@@ -505,9 +517,11 @@ failures back to the agent. Code: `apps/desktop/src/main/services/verification.t
 
 ### Flow
 
-1. **Checks.** `ChecksService.run(agentId, 'submit', { rerunFailed })` on the accepted `.oide/checks.json`. Skipped
-   (`checks: skipped`, with the reason) when none are declared, the list is not accepted, or
-   Settings › Agents turns checks off. A check that failed or timed out runs once more first
+1. **Checks.** `ChecksService.run(agentId, 'submit', { rerunFailed })` on the accepted `.oide/checks.json`
+   from main ([where commands come from](#where-commands-come-from-and-who-accepts-them)). Skipped
+   (`checks: skipped`, with the reason) **only when the project declares no checks at all**. When it
+   declares checks and none ran, the gate ends at once in **`checks-missing`** (below), never Verified.
+   A check that failed or timed out runs once more first
    ([flaky checks](#flaky-checks-one-rerun-before-a-send-back)); one that passes then is `flaky` and counts as passed.
 2. **Checks failed** → a `check-failure` message to the agent ("[Sent by oIDE] Checks failed on your
    work..."; main only, `agents.send` refuses it; the transcript marks it "Sent by oIDE"). It names each
@@ -532,8 +546,34 @@ failures back to the agent. Code: `apps/desktop/src/main/services/verification.t
 6. Every new submit starts again at step 1. A submit that follows a send-back carries on the round
    count; any other submit starts at 0.
 
-**No evidence, no Verified.** If nothing produced evidence (checks skipped and the reviewer off or
+**No evidence, no Verified.** If nothing produced evidence (no checks declared, and the reviewer off or
 unable to start), the gate clears its state and the ordinary "ready for review" notice fires.
+
+### Checks did not run (`checks-missing`)
+
+"Verified · checks skipped" once let a branch through with no checks run: the project had declared its
+checks on main minutes before, the branch was older than that, and a reviewer pass made it Verified; a
+PR opened and merged. Now a project that declares checks (`checks.forProject` → `declared`) is never
+Verified without them:
+
+- **When.** The checks would not run (the list changed and nobody accepted it here: `missing:
+  'not-accepted'`; Settings › Agents turns checks off: `'off'`; the file on main cannot be read, or
+  `ChecksService.run` refused to start: `'not-run'`), or oIDE could not read the list at all (fails
+  closed). The gate ends at once: no reviewer turn is spent, since its verdict could not make the work
+  Verified anyway.
+- **State.** `checks-missing`, with `missing`, the reason (what happened and what fixes it), and the
+  worktree fingerprint. Over to a person: it counts under Needs you (like `failed`), warns like a failed
+  gate, and the card comment says "Checks did not run: <reason>". Autopilot counts it as waiting for a
+  person.
+- **Refused downstream.** Landing ([below](#landing-open-the-pull-request-once-verified)), auto-merge, the
+  local merge queue and PR fix pushes all need `verified`: they refuse `checks-missing`
+  (`prPush` hands over).
+- **Runs again on its own.** Like Verified work ([below](#re-verify-on-its-own-when-verified-work-changes)):
+  when the worktree changes (main merged in by a person, or by **Keep waiting branches current**, which
+  merges main into the waiting branch) the gate starts again from step 1 after 30 quiet seconds, once per
+  fingerprint ("Its checks did not run before; oIDE runs them now."). Accepting the project's checks in
+  Settings or Review (`checks.accept`, `checks.save`) runs them at once on work that waited for that
+  (`VerificationService.checksAccepted`).
 
 ### Re-verify on its own when Verified work changes
 
@@ -579,13 +619,14 @@ only:
 
 | Field | Meaning |
 | --- | --- |
-| `state` | `checking`, `reviewing`, `fixing` (failures sent back, waiting for the next submit), `verified`, `failed` (over to the user), `needs-person` (every step passed, but the work touches [paths that always need a person](human-paths.md): never Verified) |
+| `state` | `checking`, `reviewing`, `fixing` (failures sent back, waiting for the next submit), `verified`, `failed` (over to the user), `needs-person` (every step passed, but the work touches [paths that always need a person](human-paths.md): never Verified), `checks-missing` (the project declares checks but none ran: never Verified, [above](#checks-did-not-run-checks-missing)) |
 | `round`, `maxRounds` | send-backs in a row so far (0 on the first pass), and the bound in force |
 | `checks` | `pending`, `running`, `passed`, `failed`, `skipped` |
 | `reviewer` | `off`, `pending`, `running`, `pass`, `fail`, `no_verdict`, `skipped` |
 | `fixing` | while `fixing`: `checks` or `review` |
 | `reason` | why a step was skipped or the gate failed; written by oIDE, no repository text |
-| `fingerprint` | `verified` only |
+| `missing` | `checks-missing` only: `not-accepted`, `off` or `not-run` |
+| `fingerprint` | `verified` and `checks-missing` |
 | `startedAt`, `finishedAt` | times |
 
 IPC: `verification.changed { agentId }` → `{ changed }` ("Changed since verified": the worktree's
@@ -646,24 +687,27 @@ problem to the agent. See [screen-wall](screen-wall.md#verification-gate).
 
 With the gate on, "ready for review" fires when the gate ends, not on the first submit:
 "<title> is ready for review · Verified", or a warning with the reason when it failed
-(`notifyReady`). When the gate does not apply or has no evidence, it fires on the submit as before.
+(`notifyReady`), or "<title>: its checks did not run, so it is not Verified. Over to you." for
+`checks-missing`. When the gate does not apply or has no evidence, it fires on the submit as before.
 
 ### Board cards
 
 A board card linked to the agent follows the gate, not the submit
 ([kanban-boards](kanban-boards.md#cards-follow-their-agents)): it stays in progress while the gate is
 `checking`, `reviewing` or `fixing` (and while a submit waits for the gate to start), and moves to in
-review once, when the gate ends `verified`, `failed` or `needs-person`. The oIDE comment leads with the
+review once, when the gate ends `verified`, `failed`, `needs-person` or `checks-missing`. The oIDE comment leads with the
 outcome (`gateLine` in `services/board-follow.ts`): "Verified · checks 4/4 · reviewer pass", "Gate
-failed after 3 rounds: <reason>", "Needs a person: touches .github/workflows/ci.yml". A gate that
+failed after 3 rounds: <reason>", "Needs a person: touches .github/workflows/ci.yml", "Checks did not
+run: <reason>". "Verified · checks skipped" only appears for a project that declares no checks. A gate that
 steps aside (nothing to verify) or does not apply: the card moves on the submit, as before. A gate the
 user cancels (a message, Stop, Pause) leaves the card in progress until the next submit.
 
 ### UI
 
 - Wall ([screen-wall](screen-wall.md#verification-gate)): badges Checking, In review, Fixing checks /
-  Fixing review findings, Verified, Gate failed; while checking or reviewing the tile counts under
-  Running, a failed gate under Needs you.
+  Fixing review findings, Verified, Gate failed, and "Checks did not run: merge main" (or ": accept
+  them", ": turned off", by `missing`); while checking or reviewing the tile counts under Running, a
+  failed gate and checks that did not run under Needs you.
 - Review ([screen-review](screen-review.md#verification)): the Verification block with the steps, the
   round, "Verified · <time>" or the reason, and "Changed since verified".
 - Settings ([screen-settings](screen-settings.md)): "Verify work before review".

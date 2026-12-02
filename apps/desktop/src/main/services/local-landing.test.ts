@@ -287,6 +287,9 @@ describe('LocalLandingService (local landing, ADR 0038)', { timeout: 360_000 }, 
     const a = t.live.get('a1')!;
     t.live.set('a1', { ...a, verification: { ...a.verification!, state: 'needs-person' } } as AgentSummary);
     expect(t.landing.status().projects[0]!.queued).not.toContain('a1');
+    // Nor does work whose declared checks did not run (checks-missing), on the same fingerprint.
+    t.live.set('a1', { ...a, verification: { ...a.verification!, state: 'checks-missing', missing: 'not-run' } } as AgentSummary);
+    expect(t.landing.status().projects[0]!.queued).not.toContain('a1');
     await t.dispose();
   });
 
