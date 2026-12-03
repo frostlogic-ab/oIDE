@@ -615,7 +615,9 @@ failures back to the agent. Code: `apps/desktop/src/main/services/verification.t
    `CHECK_FAILURE_OUTPUT_MAX`) as data in a fenced block, longer than any run of backticks inside. It
    says: fix the cause; never skip, disable or delete a test or check, never loosen a lint or type
    rule; if the failure is not caused by this branch change nothing and say so; commit; call
-   `submit_for_review` again. State `fixing` (`fixing: checks`), round + 1.
+   `submit_for_review` again. State `fixing` (`fixing: checks`), round + 1. Before anything is sent, the
+   failed checks run on the branch's base ([Not caused by this branch](#not-caused-by-this-branch-the-base-comparison)):
+   only the checks that pass there go back, and the message names the others as main's (`mainFails`).
 3. **Checks passed or skipped** → when Settings turns the reviewer on, an independent reviewer
    (`ReviewerService.start(id, 'gate')`, [above](#reviewer-agents)); it goes through the Max running
    queue like any agent. A reviewer that cannot start (`whyNot`) is `skipped`, with the reason.
@@ -686,6 +688,76 @@ longer matched the one accepted on this machine, and the oIDE build running then
   fingerprint ("Its checks did not run before; oIDE runs them now."). Accepting the project's checks in
   Settings or Review (`checks.accept`, `checks.save`) runs them at once on work that waited for that
   (`VerificationService.checksAccepted`).
+
+### Not caused by this branch: the base comparison
+
+On 2026-12-02, 8 cards ended "Gate failed after 3 rounds" in an hour on timeouts and EPERM in files none
+of them touched; main failed the same checks. In all 24 rounds the builder answered "I changed nothing,
+the failures are not caused by this branch", and the gate ran the same checks again on the same tree.
+Telling the branch's failures from the base's is the gate's job, not the builder's. Code:
+`apps/desktop/src/main/services/base-checks.ts` (`BaseChecksService`) and `verification.ts`.
+
+- **The base run.** When gate checks fail (after the [flaky rerun](#flaky-checks-one-rerun-before-a-send-back)),
+  the same checks run once on the branch's **base**: `git merge-base HEAD <baseRef>` in the agent's
+  worktree (the commit it starts from, or the main it last merged in). They run in a throwaway detached
+  worktree (`<userData>/base-checks/<project>/<sha>`, `git worktree add --detach`), after the project's
+  `.oide/setup`, and the folder is removed afterwards. Trusted projects and the accepted list only, from
+  the main checkout, like every check run. Each command waits while the CPU is busy, as a gate check run
+  does (`machine`, at most 15 minutes). While it runs the state stays `checking` with the reason
+  "Some checks failed. oIDE runs them on main too, to tell this branch's failures from main's."
+- **One base run at a time, cached.** At most one base run in the app; others wait their turn. Results are
+  kept in memory per base commit, check list hash and check (500 at most), and a request for a check that
+  another request is already running waits for that run: 8 agents on the same main cost one base run. A
+  check passes on the base when it exits 0 and fails there when it exits otherwise with no sign of load.
+  A timeout, output with only load symptoms (EPERM, a test timeout, a worker that could not start: the
+  same rules as [Overloaded machine](#overloaded-machine-capacity-before-a-run-retries-and-the-line-alarm)), or a base run that could not run at all (the
+  worktree, the setup) is "unknown": the failure counts as the branch's, as before. A tool or module that
+  is not installed in the base worktree (exit 127, "command not found", "Cannot find module", pnpm's
+  "node_modules missing") is "unknown" too. The base worktree gets dependencies only from the project's
+  `.oide/setup`; without one, only a recognisable code failure (an assertion, a type error, lint errors)
+  counts as main failing, so a project that installs nothing there never parks the branch's own failures.
+  "unknown" is never kept (the next request tries again), and "failing" only for 30 minutes
+  (`FAILING_TTL_MS`). Base worktrees a quit or a crash left behind are removed at startup
+  (`BaseChecksService.sweep`, then `git worktree prune`).
+- **Per check, not per test.** The comparison is per declared check. When main fails one test of `Test` and
+  the branch breaks another test of the same suite, the whole check fails on main, the work ends
+  `base-failing`, and the builder hears about its own regression only when main is fixed and the gate runs
+  again. Splitting a project's checks finer narrows this.
+- **Every failed check fails on the base too** → the gate ends `base-failing` (`checks: base-failing`,
+  `base: { sha, failing }` with the check names). Nothing goes to the builder, no round is used
+  (`maxRounds` is untouched), and the agent waits as "Main fails this check too" with an in-app note (no
+  desktop notification: it waits for main, not for you). Its board card stays in progress. It counts
+  neither under Needs you nor towards Autopilot's review limit, and a PR fix is left to the user.
+- **Order with the machine and the line alarm.** A run that failed because of the machine is retried first (no
+  base run). The base comparison comes next; failures that are the branch's own then go through the line
+  alarm (the same test files failing in other agents) before anything is sent back.
+- **Some fail on the base too** → only the branch's go back, as a normal round; the message names the
+  others ("These checks fail there too, so they are not yours to fix") and the state carries `base`.
+- **A no-change answer.** When the builder answers a check-failure round and the worktree fingerprint is
+  the one the failures were sent on (kept in the state as `sent`, so this holds across a restart), the gate does not run the same checks again and does not count the
+  round (round − 1). The base decides: all fail there → `base-failing`; otherwise the gate hands over
+  ("The agent changed nothing after the failed checks were sent back, and <checks> pass on main. Over to
+  you.", or "oIDE could not run <checks> on main" for those the base could not tell), never another
+  identical round.
+- **Coming back.** `base-failing` work is watched like Verified work ([below](#re-verify-on-its-own-when-verified-work-changes)):
+  when its worktree changes (main merged in by [keep current](git-worktrees.md#keep-waiting-branches-current-gitservicekeepcurrent),
+  or a person's merge), the gate runs again from the checks with the round count it had, at most once per
+  fingerprint. Verified then is news ("ready for review"); `base-failing` again stays quiet. It also carries
+  `mainRetry` (cause `base-failing`), so when main moves it is merged in and checked again like other
+  [Gate failed work that was not the branch's](#gate-failed-work-comes-back-when-main-moves), even with
+  Keep branches current off; that retry asks the new base again rather than taking "the same checks fail" as
+  an answer. When an agent's base is an older commit and main's tip already passes what failed there
+  (`onTipPasses`), that retry starts at once. A no-change answer that hands over comes back the same way
+  (cause `no-change`). A look at work already `base-failing` writes no new `not_branch` flow event: the
+  builder was not involved.
+- **What main fails.** `BaseChecksService` keeps, per project, the declared checks that fail on the tip of
+  the project's default branch. A failure on an agent's base is first run on that tip (the base may be an
+  old commit main has fixed since), and only the tip's answer is recorded; a base on another branch (a
+  release or stacked branch) records nothing. After each background fetch round, and (debounced, 3
+  seconds) when the project folder changes or Autopilot evaluates, it looks at the tip again: a new tip, or
+  a record older than 30 minutes, runs those checks once more; passing there clears the record. While it is set, Autopilot holds new starts for that project
+  ([autopilot](autopilot.md#the-governor-hard-rule-6), Settings › Agents › Autopilot › Hold starts while
+  main fails a check, on by default). Only ids, commits and check names are kept, never output.
 
 ### Re-verify on its own when Verified work changes
 
@@ -841,15 +913,16 @@ only:
 
 | Field | Meaning |
 | --- | --- |
-| `state` | `checking`, `reviewing`, `fixing` (failures sent back, waiting for the next submit), `verified`, `failed` (over to the user), `needs-person` (every step passed, but the work touches [paths that always need a person](human-paths.md): never Verified), `checks-missing` (the project declares checks but none ran: never Verified, [above](#checks-did-not-run-checks-missing)) |
+| `state` | `checking`, `reviewing`, `fixing` (failures sent back, waiting for the next submit), `verified`, `failed` (over to the user), `needs-person` (every step passed, but the work touches [paths that always need a person](human-paths.md): never Verified), `checks-missing` (the project declares checks but none ran: never Verified, [above](#checks-did-not-run-checks-missing)), `base-failing` (the failed checks fail on main too: [not caused by this branch](#not-caused-by-this-branch-the-base-comparison)) |
 | `round`, `maxRounds` | send-backs in a row so far (0 on the first pass), and the bound in force |
-| `checks` | `pending`, `running`, `passed`, `failed`, `skipped` |
+| `checks` | `pending`, `running`, `passed`, `failed`, `skipped`, `base-failing` |
 | `reviewer` | `off`, `pending`, `running`, `pass`, `fail`, `no_verdict`, `skipped` |
 | `fixing` | while `fixing`: `checks` or `review` |
 | `reason` | why a step was skipped or the gate failed; written by oIDE, no repository text |
 | `missing` | `checks-missing` only: `not-accepted`, `unreadable`, `off` or `not-run` |
-| `fingerprint` | `verified` and `checks-missing` |
-| `mainRetry` | on `failed`, only when the failure was not the branch's: `cause` (`no-change`, `environment`, `line`, `base-failing`), the failed check ids, `mainSha` (the head it was last tried on) and `again` (a plan limit or a restart stopped the retry: try the same head again); on a retry's `checking` / `reviewing`, the failure it checks again ([comes back when main moves](#gate-failed-work-comes-back-when-main-moves)) |
+| `fingerprint` | `verified`, `base-failing` and `checks-missing` |
+| `base` | `{ sha, failing }`: the merge-base the failed checks ran on and the names of those that fail there too (`base-failing`, or a send-back where some did) |
+| `mainRetry` | on `failed` (and `base-failing`), only when the failure was not the branch's: `cause` (`no-change`, `environment`, `line`, `base-failing`), the failed check ids, `mainSha` (the head it was last tried on) and `again` (a plan limit or a restart stopped the retry: try the same head again); on a retry's `checking` / `reviewing`, the failure it checks again ([comes back when main moves](#gate-failed-work-comes-back-when-main-moves)) |
 | `producedBy` | what produced the verdict: oIDE version, checks list, reviewer CLI ([below](#what-produced-the-verdict-producedby)) |
 | `startedAt`, `finishedAt` | times |
 
@@ -1032,10 +1105,10 @@ user sees and a local dev server can run (only where the tool is offered).
 
 ### Telemetry
 
-`verification_gate { outcome: verified | failed | cancelled | needs_person, rounds, checks: none | passed | failed,
-reviewer: off | pass | fail | no_verdict, trigger: submit | changed | restart | main_moved, review_kept }` once per
+`verification_gate { outcome: verified | failed | cancelled | needs_person | base_failing, rounds, checks: none | passed | failed,
+reviewer: off | pass | fail | no_verdict, trigger: submit | changed | restart | main_moved, review_kept, base_failing }` once per
 gate that ends (`trigger`: what started it, `main_moved` for gate failed work that came back; `review_kept`: only main was merged in cleanly and the
-reviewer's earlier pass was kept), and the setting keys
+reviewer's earlier pass was kept; `base_failing`: a failed check failed on main too), and the setting keys
 `agents.verification.reviewer`, `agents.verification.maxRounds` and `agents.verification.rerunFailedChecks`
 ([telemetry](telemetry.md)). `checks_run.flaky` counts the checks that passed only on the rerun; `checks_run.file_reruns` the checks
 rerun by their failing test files only. Never
@@ -1048,7 +1121,11 @@ Every gate that ends Verified, needs-person or handed over also writes a local `
 `gate_needs_person` / `gate_failed` flow event with its exact round count (`VerificationOptions.onEnded`); a cancelled gate
 writes none, nor does a re-verify of changed Verified work (`trigger: changed`, not a submission) or gate failed work brought back when main moved (`trigger: main_moved`). The Usage screen's Flow section turns them into first-pass yield and fix rounds
 ([screen-usage](screen-usage.md#flow)). A checks run with flaky checks writes `checks_flaky` (`value`: how
-many; `ChecksServiceOptions.onFlaky`), shown as flaky checks per week. Never sent.
+many; `ChecksServiceOptions.onFlaky`), shown as flaky checks per week. Each round on failures not caused
+by the branch writes `not_branch` (`VerificationOptions.onNotBranch`): a gate that ended `base-failing`
+(a round the old gate would have spent) and a check-failure round the builder answered with no change;
+the Usage screen shows them as "Rounds on failures not caused by the branch per week". A `base-failing`
+end writes no `gate_*` event; the gate that runs again once main is merged in does (`afterBase`). Never sent.
 
 Gate ends also keep what produced them (migration 10, `flow_events.oide_version` and `checks_list`: the
 oIDE version and the first 12 characters of the checks-list hash; never a path or a name). Usage › Flow

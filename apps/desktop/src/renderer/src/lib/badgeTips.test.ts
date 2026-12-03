@@ -50,6 +50,7 @@ describe('badge tooltips: one source of wording', () => {
     expect(AUTOPILOT_HOLD_TIPS.daily_cap({ startsToday: 20, startsPerDay: 20 })[0]).toBe('20 of 20 starts used today.');
     expect(AUTOPILOT_HOLD_TIPS.review_wip({ reviewWip: 5 })[0]).toBe('5 or more Autopilot agents wait for you.');
     expect(AUTOPILOT_HOLD_TIPS.no_slot({ maxRunning: 3 })[0]).toContain('Max running 3');
+    expect(AUTOPILOT_HOLD_TIPS.main_failing({ mainFailing: 'Test' })[0]).toBe("Main fails Test, one of the project's checks.");
   });
 
   it('the Next chip promises a start only while a slot or the plan holds it', () => {

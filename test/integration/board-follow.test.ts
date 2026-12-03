@@ -114,7 +114,7 @@ describe('cards follow their agents (main services, fake-claude)', () => {
     const repo = makeRepo();
     dirs.push(repo);
     mkdirSync(join(repo, '.oide'), { recursive: true });
-    const check = { id: 'fixed', name: 'fixed.txt exists', command: `node -e "process.exit(require('fs').existsSync('fixed.txt') ? 0 : 1)"`, timeoutSec: 60 };
+    const check = { id: 'fixed', name: 'fixed.txt exists', command: `node -e "const fs = require('fs'); process.exit(!fs.existsSync('feature.txt') || fs.existsSync('fixed.txt') ? 0 : 1)"`, timeoutSec: 60 };
     writeFileSync(join(repo, '.oide', 'checks.json'), JSON.stringify({ version: 1, checks: [check] }, null, 2));
     git(repo, 'add', '-A');
     git(repo, 'commit', '-q', '-m', 'checks');

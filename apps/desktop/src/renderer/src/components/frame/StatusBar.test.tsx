@@ -74,6 +74,19 @@ describe('StatusBar', () => {
     expect(screen.getByRole('group', { name: 'Autopilot' }).textContent).toContain('Autopilot paused');
   });
 
+  it('Autopilot holding: main fails Test (the gate found a declared check failing on main)', () => {
+    const board = { boardId: 'a', enabled: true, running: 1, eligible: 2, waiting: 0, unapproved: 0, startsToday: 0, holding: 'main_failing' as const, mainFailing: 'Test' };
+    useAutopilot.setState({ paused: false, boards: { a: board } });
+    render(<StatusBar />);
+    const group = screen.getByRole('group', { name: 'Autopilot' });
+    expect(group.textContent).toContain('Autopilot holding: main fails Test · 1 running · 2 waiting');
+    cleanup();
+    // Paused says paused.
+    useAutopilot.setState({ paused: true, boards: { a: board } });
+    render(<StatusBar />);
+    expect(screen.getByRole('group', { name: 'Autopilot' }).textContent).toContain('Autopilot paused · 1 running');
+  });
+
   it('Landing shows only while a project merges Verified work locally: the step, who waits, a hold, and Pause (ADR 0038)', async () => {
     render(<StatusBar />);
     expect(screen.queryByRole('group', { name: 'Landing' })).toBeNull();

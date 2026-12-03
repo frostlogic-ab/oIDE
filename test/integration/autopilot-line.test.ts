@@ -35,7 +35,7 @@ afterEach(async () => {
 const FIXED_CHECK = {
   id: 'fixed',
   name: 'fixed.txt exists',
-  command: `node -e "const ok = require('fs').existsSync('fixed.txt'); console.log(ok ? 'fixed.txt is there' : 'fixed.txt is missing'); process.exit(ok ? 0 : 1)"`,
+  command: `node -e "const fs = require('fs'); const ok = !fs.existsSync('feature.txt') || fs.existsSync('fixed.txt'); console.log(ok ? 'fixed.txt is there' : 'fixed.txt is missing'); process.exit(ok ? 0 : 1)"`,
   timeoutSec: 60,
 };
 const PASSING_CHECK = { id: 'ok', name: 'Passes', command: 'node -e "process.exit(0)"', timeoutSec: 60 };

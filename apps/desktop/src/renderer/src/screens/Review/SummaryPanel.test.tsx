@@ -329,6 +329,17 @@ describe('SummaryPanel verification (ADR 0036)', () => {
     expect(await within(block()).findByText('Changed since verified')).toBeTruthy();
   });
 
+  it('shows "Main fails this check too" with the reason when main fails the same check', async () => {
+    await setupMockApp();
+    const reason = 'Main fails Test too, so this failure is not this branch’s.';
+    render(panel({ ...useAgents.getState().byId['a-webhook']!, verification: gate('base-failing', { round: 0, checks: 'base-failing', reviewer: 'off', reason, base: { sha: 'b'.repeat(40), failing: ['Test'] }, finishedAt: Date.now() }) }));
+    const b = within(block());
+    expect(b.getByText('Main fails this check too')).toBeTruthy();
+    expect(b.getByText(reason)).toBeTruthy();
+    const steps = within(b.getByRole('list', { name: 'Verification steps' })).getAllByRole('listitem').map((li) => li.textContent);
+    expect(steps).toEqual(['ChecksFail on main too', 'ReviewOff']);
+  });
+
   it('shows Gate failed with the reason, and never asks whether it changed', async () => {
     const { invoke } = await setupMockApp();
     const reason = 'The checks still fail after 3 rounds of fixes.';

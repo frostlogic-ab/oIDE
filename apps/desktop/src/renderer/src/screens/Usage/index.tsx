@@ -9,7 +9,7 @@ import { Button, EmptyState, SegmentedControl, Spinner, cn } from '@oide/ui';
 import { ipcErrorMessage, oide } from '../../lib/bridge';
 import { formatTokens, plural } from '../../lib/format';
 import { navigate, useRouter } from '../../stores/router';
-import { RANGE_LABEL, ROUND_LABELS, changeText, chartable, dayBars, facts, flakyBars, flowDuration, flowProjects, flowTiles, hourBars, leadBars, niceMax, percent, weekdayBars, yieldBars, type Bar } from './model';
+import { RANGE_LABEL, ROUND_LABELS, changeText, chartable, dayBars, facts, flakyBars, notBranchBars, flowDuration, flowProjects, flowTiles, hourBars, leadBars, niceMax, percent, weekdayBars, yieldBars, type Bar } from './model';
 
 const RANGES: Array<{ value: UsageRange; label: string }> = [
   { value: '7d', label: '7 days' },
@@ -218,6 +218,7 @@ function Flow({ flow, hotspots, onVersion }: { flow: UsageFlow; hotspots?: Confl
   const lead = useMemo(() => leadBars(flow.weeks), [flow]);
   const passed = useMemo(() => yieldBars(flow.weeks), [flow]);
   const flaky = useMemo(() => (flow.flaky ? flakyBars(flow.weeks) : []), [flow]);
+  const notBranch = useMemo(() => (flow.notBranch ? notBranchBars(flow.weeks) : []), [flow]);
   const projects = flowProjects(flow);
   if (!tiles.length && flow.gated === 0 && !flow.oideVersion) {
     return hotspots?.length ? (
@@ -264,7 +265,7 @@ function Flow({ flow, hotspots, onVersion }: { flow: UsageFlow; hotspots?: Confl
         ))}
       </dl>
 
-      {(chartable(lead) || chartable(passed) || chartable(flaky)) && (
+      {(chartable(lead) || chartable(passed) || chartable(flaky) || chartable(notBranch)) && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 mt-4">
           {chartable(lead) && (
             <div className="min-w-0">
@@ -282,6 +283,12 @@ function Flow({ flow, hotspots, onVersion }: { flow: UsageFlow; hotspots?: Confl
             <div className="min-w-0">
               <h3 className="mt-0 mb-2 text-[11px] font-semibold uppercase tracking-[0.04em] text-ink-3">Flaky checks per week</h3>
               <BarChart bars={flaky} name="Flaky checks" format={String} height={110} />
+            </div>
+          )}
+          {chartable(notBranch) && (
+            <div className="min-w-0">
+              <h3 className="mt-0 mb-2 text-[11px] font-semibold uppercase tracking-[0.04em] text-ink-3">Rounds on failures not caused by the branch per week</h3>
+              <BarChart bars={notBranch} name="Rounds on failures not caused by the branch" format={String} height={110} />
             </div>
           )}
         </div>
@@ -347,9 +354,10 @@ function Flow({ flow, hotspots, onVersion }: { flow: UsageFlow; hotspots?: Confl
                 p.leadMs ? `${flowDuration(p.leadMs.median)} lead` : '—',
                 p.gated ? `${percent(p.firstPass, p.gated)} first pass` : '—',
                 ...(flow.flaky ? [p.flaky ? plural(p.flaky, 'flaky check') : '—'] : []),
+                ...(flow.notBranch ? [p.notBranch ? plural(p.notBranch, 'round') : '—'] : []),
               ],
             }))}
-            headers={['Merged', 'Median lead time', 'First-pass yield', ...(flow.flaky ? ['Flaky checks'] : [])]}
+            headers={['Merged', 'Median lead time', 'First-pass yield', ...(flow.flaky ? ['Flaky checks'] : []), ...(flow.notBranch ? ['Not the branch’s'] : [])]}
             empty=""
           />
         </>

@@ -62,7 +62,7 @@ export function autopilotLine(status: AutopilotBoardStatus, board: KanbanBoard, 
   if (!next || reason === 'nothing_eligible') return nothingEligibleText(status, board);
   if (!reason) return `Next: ${next.title} · starting`;
   if (reason === 'no_slot') return `Next: ${next.title} · ${autopilotHoldText('no_slot')}`;
-  return `Holding: ${autopilotHoldText(reason, opts)}`;
+  return `Holding: ${autopilotHoldText(reason, { ...opts, ...(status.mainFailing ? { mainFailing: status.mainFailing } : {}) })}`;
 }
 
 /** What keeps the switch from going on, and the action that fixes it. Undefined when it can go on. */
@@ -92,7 +92,7 @@ export function autopilotLineTip(
   const reason = opts.paused ? 'paused' : status.holding;
   if (!reason) return [];
   const { usageCeiling, startsPerDay, reviewWip, maxRunning } = opts;
-  return AUTOPILOT_HOLD_TIPS[reason]({ usageCeiling, startsPerDay, reviewWip, maxRunning, usage: status.usage, startsToday: status.startsToday });
+  return AUTOPILOT_HOLD_TIPS[reason]({ usageCeiling, startsPerDay, reviewWip, maxRunning, usage: status.usage, startsToday: status.startsToday, mainFailing: status.mainFailing });
 }
 
 /**

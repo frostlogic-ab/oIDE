@@ -50,6 +50,8 @@ interface Opts {
   agents?: string[];
   /** The project's checks: fail for this agent when its worktree holds this file. */
   failWhen?: { agent: string; file: string };
+  /** The gate's base comparison: every failed check fails on main too (`base-failing`). */
+  baseFails?: boolean;
   needsPerson?: string[];
   cardClosed?: string[];
   /** The project declares accepted checks (default true). */
@@ -167,6 +169,7 @@ async function setup(opts: Opts = {}) {
     },
     notifyReady: () => {},
     onVerified: () => landing.poke(),
+    ...(opts.baseFails ? { base: { compare: async (_id: string, ids: string[]) => ({ sha: 'b'.repeat(40), failing: ids }) } } : {}),
   });
 
   const verified = async (id: string) => {
@@ -293,6 +296,20 @@ describe('LocalLandingService (local landing, ADR 0038)', { timeout: 360_000 }, 
     // Nor does work whose declared checks did not run (checks-missing), on the same fingerprint.
     t.live.set('a1', { ...a, verification: { ...a.verification!, state: 'checks-missing', missing: 'not-run' } } as AgentSummary);
     expect(t.landing.status().projects[0]!.queued).not.toContain('a1');
+    await t.dispose();
+  });
+
+  it('main fails the same check (base-failing): not merged, nothing sent back, an info note, and the queue moves on', async () => {
+    const t = await setup({ agents: ['a1', 'a2', 'a3'], failWhen: { agent: 'a2', file: 'a1.txt' }, baseFails: true });
+    t.landing.start();
+    await vi.waitFor(() => expect(t.tracked).toEqual(['merged', 'checks_failed', 'merged']), WAIT);
+    expect(t.merged).toEqual(['a1', 'a3']);
+    expect(t.sent).toEqual([]);
+    expect(t.live.get('a2')?.verification).toMatchObject({ state: 'base-failing', base: { failing: ['pnpm test'] } });
+    expect(existsSync(join(t.main, 'a2.txt'))).toBe(false);
+    const note = t.notices.find((n) => n.agentId === 'a2');
+    expect(note).toMatchObject({ level: 'info' });
+    expect(note?.message).toMatch(/^Main fails pnpm test too, so oIDE did not merge .+\. It waits until main passes\.$/);
     await t.dispose();
   });
 

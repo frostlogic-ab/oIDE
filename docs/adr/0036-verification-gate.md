@@ -331,3 +331,53 @@ Alternatives considered: only with Keep branches current on (off by default, so 
 stop on every red main); retry every failed gate (a branch that failed its own tests would spend plan on
 every merge to main); send the failure back to the builder on each retry (up to `maxRounds` agent turns
 per main move while main stays red).
+
+## Amendment (2026-12-02): not caused by this branch, the gate checks main before sending work back
+
+On 2026-12-02, 8 cards ended "Gate failed after 3 rounds" within an hour. In all 24 rounds the builder
+answered "I changed nothing, the failures are not caused by this branch": timeouts and EPERM in files none
+of the branches touched, failing on main as well. Each builder spent a turn proving it, the gate ran the
+same checks again on the same tree, and every card ended up needing a person. Telling the branch's
+failures from the base's is the gate's job.
+
+- **Base comparison.** When gate checks fail (after the flaky rerun), the same checks run once on the
+  branch's base: the merge-base of its HEAD with the branch it lands on (`baseRef`), in a throwaway
+  detached worktree after the project's setup (`BaseChecksService`, `services/base-checks.ts`). Trusted
+  projects and the accepted list only. At most one base run at a time in the app; results are cached per
+  base commit, check list and check, and concurrent requests for the same check share one run, so eight
+  agents on the same main cost one base run.
+- **`base-failing`.** Every failed check fails on the base too: a new gate end state (and checks step).
+  Nothing is sent to the builder, no round is used, the agent waits as "Main fails this check too" (an
+  in-app note, no desktop notification; not under Needs you; its card stays in progress). The gate looks
+  again on its own when the worktree changes (main merged in), like re-verify, keeping the round count.
+- **Mixed.** Only the checks that pass on the base go back; the message names the others as main's
+  (`CheckFailureMessage.mainFails`).
+- **No-change answers.** A check-failure round answered with the same worktree fingerprint (kept in the
+  state, so across a restart too) is not counted
+  and its checks do not run again; the base decides (`base-failing`, or over to the person: never an
+  identical round).
+- **Unknown is not main failing.** Base commands wait for the machine like gate check runs; a timeout,
+  load-only output (EPERM, a test timeout) or a missing tool or module (the base worktree has dependencies
+  only through `.oide/setup`) is "unknown", never "main fails it", and is never cached, so the next request
+  tries again. Without a setup only a recognisable code failure counts. A failing answer is believed for 30
+  minutes. Leftover base worktrees are swept at startup.
+- **Per check.** The comparison is per declared check, as the card asks: a branch that breaks another test
+  inside a check main already fails ends `base-failing` too, and hears about it when main is fixed.
+- **Main's state and Autopilot.** Only the tip of the project's default branch is recorded: a failure on an
+  agent's older base is first run on the tip. It is looked at again after each fetch round, and when the
+  project folder changes or Autopilot evaluates (debounced); a record older than 30 minutes runs again. While it is set, Autopilot holds new starts (`main_failing`, setting on by
+  default); the status bar says "Autopilot holding: main fails Test".
+- **Hard rule 6.** A base run is a command run, never an agent turn: it uses no plan.
+- **Telemetry and flow.** `verification_gate` gains the outcome `base_failing` and `base_failing:
+  boolean`; `autopilot_start` gains the hold reason `main_failing`; a local `not_branch` flow event counts
+  rounds on failures not caused by the branch per week.
+
+Alternatives considered: ask the builder to prove it (the status quo: a turn per round, and the gate still
+reran the checks); run the base checks for every gate (doubles the cost when the branch passes); compare
+against main's CI (`gh run list`) instead of running locally (not every project has CI, CI runs on another
+machine and another commit, and the failures on 2026-12-02 were local: timeouts and EPERM under load);
+rebase or merge main in before comparing (changes the builder's branch without asking).
+- **With gate failed work coming back.** `base-failing` carries `mainRetry` (cause `base-failing`), so when main
+  moves it is merged in and checked again like other Gate failed work that was not the branch's; the base
+  comparison on the new base then says `base-failing` again or hands real failures back. A no-change answer
+  that hands over carries `mainRetry` (cause `no-change`) the same way.

@@ -46,6 +46,10 @@ export const GATE_TIPS: Record<GateState, TipText> = {
     title: 'Needs your review',
     body: "This change touches paths your project marks as always needing a person, so it can't be Verified on its own.",
   },
+  'base-failing': {
+    title: 'Not caused by this branch',
+    body: 'The checks that failed here fail on main too, so oIDE sent nothing back and used no round. It checks again when main is merged in.',
+  },
   'checks-missing': {
     title: 'Checks did not run',
     body: "The project declares checks, but none ran on this work, so it isn't Verified, and it is never opened as a pull request or landed. The reason says what gets them to run: accept a changed list in Review, fix an unreadable checks file, or merge main into the branch.",
@@ -153,6 +157,8 @@ export interface HoldNumbers {
   reviewWip?: number;
   /** Settings › Agents › Max running. */
   maxRunning?: number;
+  /** A check main fails (only with `main_failing`). */
+  mainFailing?: string;
 }
 
 const pct = (n: number) => `${Math.round(n * 100)}%`;
@@ -180,6 +186,10 @@ export const AUTOPILOT_HOLD_TIPS: Record<AutopilotHoldReason, (n: HoldNumbers) =
   nothing_eligible: () => ['No card in the queue is approved, unchanged, unblocked and without a live agent.'],
   untrusted: () => ["The board's project is not trusted, or not open, so nothing starts."],
   signed_out: () => ['The Claude Code CLI is not signed in, so every start would fail.', 'Sign in from Settings › Claude Code.'],
+  main_failing: (n) => [
+    n.mainFailing ? `Main fails ${n.mainFailing}, one of the project's checks.` : "Main fails one of the project's checks.",
+    'A new agent would start from a broken base. Autopilot starts again once main passes (Settings › Agents › Autopilot).',
+  ],
 };
 
 // ── Board approvals and blockers (ADR 0037) ──────────────────────────────────

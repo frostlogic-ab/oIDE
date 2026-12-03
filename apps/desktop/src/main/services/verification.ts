@@ -47,6 +47,14 @@ import type { ReviewOutcome, ReviewTrigger } from './reviewer.js';
  * cleanly (`mergedMainOnly`) keeps the reviewer's verdict: the checks run, the reviewer does not. After a
  * restart, a gate that was checking runs its checks again; a step that needs an agent turn is handed over.
  *
+ * Not caused by this branch (base comparison): before failed checks go back, the same checks run once on
+ * the branch's base (BaseChecksService, cached per base commit). Every one fails there too → `base-failing`:
+ * nothing is sent, no round is used, and the gate runs again on its own when the worktree changes (main
+ * merged in), like Verified work. Some fail only on the branch → those go back, naming the others as
+ * main's. A check-failure round the agent answers with no change (the same worktree fingerprint) is not
+ * counted and its checks do not run again: the base comparison decides (main's → `base-failing`, else over
+ * to the user).
+ *
  * Gate failed work comes back when main moves: a gate that failed for reasons that were not the branch's
  * (every check-failure round answered with no change, or a cause another step records: `base-failing`,
  * `environment`) keeps `mainRetry` on its failed state. When the head of the branch it lands on moves,
@@ -115,7 +123,7 @@ export const REVIEW_KEPT_NOTE = 'Reviewed before main was merged in.';
 /** The note on a Verified state reached by running the checks on work once Verified without them. */
 export const UNCHECKED_KEPT_NOTE = 'Its checks had not run when it was first Verified; they ran now, and the earlier review holds.';
 /** States whose work is looked at again on its own when the worktree changes (re-verify). */
-export const RECHECKED_STATES: ReadonlySet<AgentVerification['state']> = new Set(['verified', 'checks-missing']);
+export const RECHECKED_STATES: ReadonlySet<AgentVerification['state']> = new Set(['verified', 'checks-missing', 'base-failing']);
 /** Why declared checks did not run (`AgentVerification.missing`). */
 export type ChecksMissing = NonNullable<AgentVerification['missing']>;
 /** The reason on a gate that sent the agent its conflicts with main (keep branches current). */
@@ -141,6 +149,14 @@ interface Gate {
   auto?: Exclude<GateTrigger, 'submit'>;
   /** Only main was merged in cleanly: passing checks keep the reviewer's earlier pass. */
   keepReview?: boolean;
+  /** Started again on its own from `base-failing` (its submit never reached a person). */
+  afterBase?: boolean;
+  /** The last check-failure send-back: the worktree it was on and what failed (a no-change answer). */
+  lastSend?: { fingerprint: string; failed: FailedCheck[] };
+  /** The base comparison of this pass: the merge-base and the names of the checks that fail there too. */
+  base?: { sha: string; failing: string[] };
+  /** A failed check failed on the base too, in this gate (telemetry). */
+  baseFailing?: boolean;
   /** `main_moved`: the head of the branch it lands on this retry is for, and the failure it retries. */
   mainSha?: string;
   earlier?: GateMainRetry;
@@ -170,6 +186,16 @@ interface Gate {
   producedBy?: GateProducedBy;
   /** `keepReview`: the reviewer of the pass that is kept (its verdict stands, so it is still what judged). */
   keptReviewer?: GateProducedBy['reviewer'];
+}
+
+type FailedCheck = { id: string; name: string; status: string; exitCode?: number };
+
+/** The base comparison's answer: the merge-base, the check ids that fail there too, and those it could not tell. */
+export interface BaseCompare {
+  sha: string;
+  failing: string[];
+  /** Ids that could not run on the base (the machine, the setup): neither main's nor known to pass. */
+  unknown?: string[];
 }
 
 export type PrPushDecision = 'push' | 'wait' | 'hand-over';
@@ -229,6 +255,13 @@ export interface VerificationOptions {
   sendFeedback(builderId: string, note: string | undefined): boolean;
   /** The worktree as it is now (GitService.workFingerprint). */
   fingerprint(agentId: string): Promise<string | undefined>;
+  /**
+   * Run `checkIds` on the agent's base (the merge-base with what it lands on), once per base commit
+   * (BaseChecksService). `failing`: the ids that fail there too. Undefined when it cannot tell.
+   */
+  base?: { compare(agentId: string, checkIds: string[]): Promise<BaseCompare | undefined> };
+  /** A round on check failures not caused by the branch (Usage › Flow): main's, or a no-change answer. */
+  onNotBranch?(agentId: string): void;
   /** The agent's Claude Code (or agy) account is rate-limited now. */
   accountLimited?(agentId: string): boolean;
   /**
@@ -268,22 +301,24 @@ export interface VerificationOptions {
   onMainRetry?(agentId: string, sha: string): void;
   /**
    * The gate ended Verified (or passed but needs a person) or was handed over, after `rounds` send-backs:
-   * a flow moment (Usage › Flow, first-pass yield and fix rounds). Not called when it was cancelled.
+   * a flow moment (Usage › Flow, first-pass yield and fix rounds). Not called when it was cancelled or
+   * ended `base-failing` (the submit's gate goes on once main is merged in: `afterBase`).
    * Declared checks that did not run count as `failed` (not Verified on its own).
    */
-  onEnded?(agentId: string, end: { outcome: 'verified' | 'failed' | 'needs_person'; rounds: number; trigger: GateTrigger; producedBy?: GateProducedBy }): void;
+  onEnded?(agentId: string, end: { outcome: 'verified' | 'failed' | 'needs_person'; rounds: number; trigger: GateTrigger; afterBase?: boolean; producedBy?: GateProducedBy }): void;
   /**
    * The agent reached `verified` (only then): landing (ADR 0038) may open its pull request
    * (GitService.autoOpenPr), which checks the setting and everything else itself.
    */
   onVerified?(agentId: string): void;
   track?(props: {
-    outcome: 'verified' | 'failed' | 'cancelled' | 'needs_person' | 'checks_missing';
+    outcome: 'verified' | 'failed' | 'cancelled' | 'needs_person' | 'base_failing' | 'checks_missing';
     rounds: ReturnType<typeof countBucket>;
     checks: 'none' | 'passed' | 'failed';
     reviewer: 'off' | 'pass' | 'fail' | 'no_verdict';
     trigger: GateTrigger;
     review_kept: boolean;
+    base_failing: boolean;
     merge_only: boolean;
     missing?: 'not_accepted' | 'unreadable' | 'off' | 'not_run';
   }): void;
@@ -298,7 +333,7 @@ export interface VerificationOptions {
  * true for the failure that raised it (one notice for the line, none for each agent).
  */
 export interface GateEnd {
-  outcome: 'verified' | 'failed' | 'skipped' | 'needs-person' | 'checks-missing';
+  outcome: 'verified' | 'failed' | 'skipped' | 'needs-person' | 'base-failing' | 'checks-missing';
   message?: string;
   again?: boolean;
   /**
@@ -322,6 +357,17 @@ const AUTO_NOTE: Record<NonNullable<Gate['auto']>, string> = {
   restart: 'oIDE quit while it was checking this work, so it runs the checks again.',
   main_moved: 'Main moved, so oIDE checks this work again.',
 };
+/** The reason while a gate started from `base-failing` runs. */
+const AFTER_BASE_NOTE = 'The work changed while main failed its checks, so oIDE checks it again.';
+/** The reason while the failed checks run on the base. */
+export const COMPARING_NOTE = 'Some checks failed. oIDE runs them on main too, to tell this branch’s failures from main’s.';
+
+/** "Test", "Test and Lint", "Test, Lint and Build". */
+function names(list: readonly string[]): string {
+  if (list.length <= 1) return list[0] ?? 'a check';
+  return `${list.slice(0, -1).join(', ')} and ${list[list.length - 1]}`;
+}
+
 /** The reason while the gate runs again on work whose declared checks had not run. */
 const MISSING_AGAIN_NOTE = 'Its checks did not run before; oIDE runs them now.';
 
@@ -508,7 +554,8 @@ export class VerificationService {
     if (g) return 'wait';
     const v = this.o.agents.get(agentId)?.verification;
     // A person reads work that touches paths that always need one (ADR 0035): never pushed on its own.
-    if (v?.state === 'failed' || v?.state === 'needs-person' || v?.state === 'checks-missing') return 'hand-over';
+    // Main fails the same checks (`base-failing`): the gate waits for main, so the push is the user's.
+    if (v?.state === 'failed' || v?.state === 'needs-person' || v?.state === 'base-failing' || v?.state === 'checks-missing') return 'hand-over';
     if (v && v.state !== 'verified') return 'wait';
     return 'push';
   }
@@ -529,17 +576,22 @@ export class VerificationService {
       return false;
     }
     if (!g) {
-      // A send-back from before a restart: the round carries on.
+      // A send-back from before a restart: the round carries on, and so does what was sent (a no-change answer).
       const prev = this.o.agents.get(agentId)?.verification;
       const round = prev?.state === 'fixing' ? prev.round : 0;
       const since = this.verifiedSince(agentId, prev);
       g = { agentId, phase: 'submitted', round, maxRounds: this.settings.maxRounds, startedAt: this.now, token: 0, sawWorking: false, checks: 'pending', reviewer: 'off', ...(since ? { since } : {}) };
+      if (prev?.state === 'fixing' && prev.fixing === 'checks' && prev.sent) {
+        g.fixing = 'checks';
+        g.lastSend = { fingerprint: prev.sent.fingerprint, failed: prev.sent.checks.map((c) => ({ id: c.id, name: c.name, status: 'failed' })) };
+      }
       this.gates.set(agentId, g);
     }
     g.token++;
     g.phase = 'submitted';
     delete g.auto;
     delete g.keepReview;
+    delete g.afterBase;
     delete g.keepNote;
     this.clearRetry(g);
     // New work: its earlier failure no longer counts towards a line alarm (its next run says again).
@@ -548,7 +600,7 @@ export class VerificationService {
     this.unschedule(agentId);
     // A Verified or failed state from an earlier submit no longer describes this work.
     const cur = this.o.agents.get(agentId)?.verification;
-    if (cur && (cur.state === 'verified' || cur.state === 'failed' || cur.state === 'needs-person' || cur.state === 'checks-missing')) this.o.agents.setVerification(agentId, undefined);
+    if (cur && (cur.state === 'verified' || cur.state === 'failed' || cur.state === 'needs-person' || cur.state === 'base-failing' || cur.state === 'checks-missing')) this.o.agents.setVerification(agentId, undefined);
     return true;
   }
 
@@ -728,6 +780,7 @@ export class VerificationService {
     const a = this.o.agents.get(agentId);
     const v = a?.verification;
     if (!a || a.archived || !v || !RECHECKED_STATES.has(v.state) || !v.fingerprint) return;
+    const afterBase = v.state === 'base-failing';
     // Working, paused, rate-limited, asked a question, resolving conflicts, a PR fix on its way: the
     // summary that ends it looks again.
     if (!SETTLED.has(a.status) || a.mergeConflict || a.prFix || !this.applies(agentId)) return;
@@ -736,16 +789,33 @@ export class VerificationService {
     if (!now || now === v.fingerprint || (this.reverified.get(agentId) ?? []).includes(now)) return;
     const s = this.settings;
     const keepReview = v.state === 'verified' && v.reviewer === 'pass' && s.reviewer && s.checks && this.o.mergedMainOnly ? await this.o.mergedMainOnly(agentId, v.fingerprint, now).catch(() => false) : false;
-    // Still the same idle, Verified agent after the awaits.
+    // Still the same idle agent, in the same state, after the awaits.
     const cur = this.o.agents.get(agentId);
     const cv = cur?.verification;
     if (this.closed || this.gates.has(agentId) || !cur || cv?.state !== v.state || cv.fingerprint !== v.fingerprint || cv.finishedAt !== v.finishedAt) return;
     if (!SETTLED.has(cur.status) || cur.mergeConflict || cur.prFix) return;
     this.reverified.set(agentId, [...(this.reverified.get(agentId) ?? []), now].slice(-REVERIFIED_MAX));
     const afterMissing = v.state === 'checks-missing';
-    const g: Gate = { agentId, phase: 'turn-ended', round: 0, maxRounds: s.maxRounds, startedAt: this.now, token: 0, sawWorking: false, checks: 'pending', reviewer: 'off', auto: 'changed', ...(keepReview ? { keepReview, keptReviewer: keptReviewer(v) } : {}), ...(afterMissing ? { afterMissing } : { since: v.fingerprint }) };
+    // From `base-failing`, the round count carries on: no round was used while main failed.
+    const g: Gate = {
+      agentId,
+      phase: 'turn-ended',
+      round: afterBase ? v.round : 0,
+      maxRounds: s.maxRounds,
+      startedAt: this.now,
+      token: 0,
+      sawWorking: false,
+      checks: 'pending',
+      reviewer: 'off',
+      auto: 'changed',
+      ...(keepReview ? { keepReview, keptReviewer: keptReviewer(v) } : {}),
+      ...(afterBase ? { afterBase } : {}),
+      ...(afterMissing ? { afterMissing } : {}),
+      // Merge-only detection compares with the Verified worktree; work left `base-failing` was never Verified.
+      ...(afterMissing || afterBase ? {} : { since: v.fingerprint }),
+    };
     this.gates.set(agentId, g);
-    this.o.log?.debug(afterMissing ? 'work whose checks did not run changed: checking it again' : 'verified work changed: verifying it again', { agent: agentId, keepReview });
+    this.o.log?.debug(afterBase ? 'work that main failed changed: checking it again' : afterMissing ? 'work whose checks did not run changed: checking it again' : 'verified work changed: verifying it again', { agent: agentId, keepReview });
     this.maybeStart(cur);
   }
 
@@ -795,7 +865,8 @@ export class VerificationService {
     if (this.closed || this.gates.has(agentId) || !this.applies(agentId)) return false;
     const a = this.o.agents.get(agentId);
     const v = a?.verification;
-    if (!a || a.archived || v?.state !== 'failed' || !v.mainRetry) return false;
+    // Gate failed for reasons not the branch's, or checks that fail on main too (`base-failing`).
+    if (!a || a.archived || (v?.state !== 'failed' && v?.state !== 'base-failing') || !v.mainRetry) return false;
     if (!SETTLED.has(a.status) || a.mergeConflict || a.prFix) return false;
     // Over its card's budget: held for the person (Continue), whatever its status; nothing of oIDE's runs on it.
     if (budgetHeld(a)) return false;
@@ -822,6 +893,8 @@ export class VerificationService {
     const earlier: GateMainRetry = { cause, checks };
     this.noteMainTried(agentId, sha);
     const g: Gate = { agentId, phase: 'turn-ended', round: 0, maxRounds: this.settings.maxRounds, startedAt: this.now, token: 0, sawWorking: false, checks: 'pending', reviewer: 'off', auto: 'main_moved', mainSha: sha, earlier };
+    // From `base-failing`: the submit's own gate goes on (it never reached a person, nor counted).
+    if (a.verification!.state === 'base-failing') g.afterBase = true;
     this.gates.set(agentId, g);
     this.unschedule(agentId);
     this.o.log?.debug('main moved: checking gate failed work again', { agent: agentId, cause: earlier.cause });
@@ -914,7 +987,9 @@ export class VerificationService {
       checks: g.checks,
       reviewer: g.reviewer,
       ...(g.fixing && state === 'fixing' ? { fixing: g.fixing } : {}),
-      ...(g.reason ? { reason: g.reason } : g.auto && (state === 'checking' || state === 'reviewing') ? { reason: g.afterMissing ? MISSING_AGAIN_NOTE : AUTO_NOTE[g.auto] } : {}),
+      ...(g.reason ? { reason: g.reason } : g.auto && (state === 'checking' || state === 'reviewing') ? { reason: g.afterBase ? AFTER_BASE_NOTE : g.afterMissing ? MISSING_AGAIN_NOTE : AUTO_NOTE[g.auto] } : {}),
+      ...(g.base && g.base.failing.length && (state === 'fixing' || state === 'base-failing' || state === 'failed') ? { base: { sha: g.base.sha.slice(0, 64), failing: g.base.failing.slice(0, 20).map((n) => n.slice(0, 100)) } } : {}),
+      ...(state === 'fixing' && g.fixing === 'checks' && g.lastSend ? { sent: { fingerprint: g.lastSend.fingerprint.slice(0, 100), checks: g.lastSend.failed.slice(0, 20).map((c) => ({ id: c.id.slice(0, 40), name: c.name.slice(0, 100) })) } } : {}),
       ...(g.producedBy ? { producedBy: g.producedBy } : {}),
       // A retry after main moved carries the failure it checks again, so a restart does not lose it.
       ...(g.auto === 'main_moved' && g.earlier && (state === 'checking' || state === 'reviewing') ? { mainRetry: { cause: g.earlier.cause, checks: g.earlier.checks, ...(g.mainSha ? { mainSha: g.mainSha } : {}) } } : {}),
@@ -949,9 +1024,19 @@ export class VerificationService {
     g.maxRounds = v.maxRounds;
     g.checks = 'pending';
     g.reviewer = v.reviewer ? 'pending' : 'off';
+    const sentBackChecks = g.fixing === 'checks' ? g.lastSend : undefined;
     delete g.fixing;
     delete g.reason;
+    delete g.lastSend;
+    delete g.base;
     g.phase = 'checking';
+    // The agent answered a check-failure round with no change: the same checks on the same worktree would
+    // fail the same way. Not counted as a round; the base decides.
+    if (v.checks && sentBackChecks) {
+      const now = (await this.o.fingerprint(id).catch(() => undefined))?.slice(0, 100);
+      if (token !== g.token) return;
+      if (now !== undefined && now === sentBackChecks.fingerprint) return this.noChangeAnswer(g, token, sentBackChecks.failed);
+    }
     let skippedWhy: string | undefined;
     // A list oIDE cannot read may be a declared one: fail closed (checks-missing, never Verified).
     const plan = await this.o.checks.planned(id).catch((): ChecksPlan => ({ run: false, reason: 'oIDE could not read the project’s checks', missing: 'unreadable' }));
@@ -1011,15 +1096,14 @@ export class VerificationService {
         g.checks = 'failed';
         // Main moved, but only checks that failed before fail again: still not the branch's doing, so
         // nothing goes back to the builder; it waits for main to move again.
-        const e = g.auto === 'main_moved' ? g.earlier : undefined;
+        // Main's own failures (`base-failing`) are asked of the new base instead: base-failing again, or the branch's.
+        const e = g.auto === 'main_moved' && g.earlier?.cause !== 'base-failing' ? g.earlier : undefined;
         if (e && e.checks.length && failed.every((c) => e.checks.includes(c.id.slice(0, 100)))) {
           g.retryAs = { cause: e.cause, checks: e.checks, ...(g.mainSha ? { mainSha: g.mainSha } : {}) };
           const short = g.mainSha ? ` (${g.mainSha.slice(0, 7)})` : '';
           return this.fail(g, `Main moved${short}, but the same checks still fail. oIDE checks it again when main moves.`, 'same checks fail after main moved', undefined, { quiet: true });
         }
-        const alarm = this.noteLineFailure(g);
-        if (alarm) return this.holdForLine(g, alarm);
-        return this.sendBackChecks(g, token, failed);
+        return this.afterFailedChecks(g, token, failed, run.fingerprint);
       }
       g.checks = 'passed';
       // Passing now: an earlier failure of this agent no longer counts towards a line alarm.
@@ -1308,9 +1392,12 @@ export class VerificationService {
     await this.o.needsPerson?.(g.agentId).catch(() => true);
   }
 
-  /** A gate oIDE started on changed Verified work: no new submit, so no new "ready for review". */
+  /**
+   * A gate oIDE started on changed Verified work: no new submit, so no new "ready for review". From
+   * `base-failing` the submit never reached a person: its end is news.
+   */
   private again(g: Gate): { again?: true } {
-    return g.auto === 'changed' ? { again: true } : {};
+    return g.auto === 'changed' && !g.afterBase ? { again: true } : {};
   }
 
   /** Clear the gate (state included when `outcome` is set: cancelled). */
@@ -1349,7 +1436,114 @@ export class VerificationService {
     return true;
   }
 
-  private async sendBackChecks(g: Gate, token: number, failed: Array<{ id: string; name: string; status: string; exitCode?: number }>): Promise<void> {
+  // ------------------------------------------------------------ not caused by this branch
+
+  /**
+   * Run the failed checks on the base (BaseChecksService; at most one base run at a time, cached per base
+   * commit). The ids that fail there too, or undefined when it cannot tell (no base comparison, an error,
+   * the gate moved on).
+   */
+  private async compareBase(g: Gate, token: number, failed: readonly FailedCheck[]): Promise<BaseCompare | undefined> {
+    if (!this.o.base) return undefined;
+    g.reason = COMPARING_NOTE;
+    this.publish(g, 'checking');
+    const cmp = await this.o.base.compare(g.agentId, failed.map((c) => c.id)).catch((err) => {
+      this.o.log?.debug('base comparison failed', { agent: g.agentId, error: err instanceof Error ? err.name : 'error' });
+      return undefined;
+    });
+    if (token !== g.token) return undefined;
+    delete g.reason;
+    // Nothing ran on the base (the machine, the setup): it cannot tell.
+    if (cmp && failed.every((c) => cmp.unknown?.includes(c.id))) return undefined;
+    return cmp;
+  }
+
+  /** Failed checks: each goes back to the agent only when it passes on the base. */
+  private async afterFailedChecks(g: Gate, token: number, failed: FailedCheck[], fingerprint: string | undefined): Promise<void> {
+    const cmp = await this.compareBase(g, token, failed);
+    if (token !== g.token) return;
+    const onMain = cmp ? failed.filter((c) => cmp.failing.includes(c.id)) : [];
+    const own = failed.filter((c) => !onMain.includes(c));
+    if (cmp && onMain.length) {
+      g.base = { sha: cmp.sha, failing: onMain.map((c) => c.name.slice(0, 100) || c.id) };
+      g.baseFailing = true;
+    }
+    if (!own.length) return this.endBaseFailing(g, token, fingerprint);
+    // The branch's own failures, shared with other agents in the same test files: the line alarm holds them.
+    const alarm = this.noteLineFailure(g);
+    if (alarm) return this.holdForLine(g, alarm);
+    return this.sendBackChecks(g, token, own, fingerprint, onMain);
+  }
+
+  /**
+   * The agent answered a check-failure round with the worktree unchanged. That round is not counted (it
+   * was spent on something the agent could not change), the checks do not run again, and the base decides:
+   * main fails them too → `base-failing`; else over to the user (sending them again would loop).
+   */
+  private async noChangeAnswer(g: Gate, token: number, failed: FailedCheck[]): Promise<void> {
+    g.round = Math.max(0, g.round - 1);
+    g.checks = 'failed';
+    // The checks this answer is about (what a hand-over or `base-failing` comes back with when main moves).
+    g.failedChecks = failed.map((c) => c.id.slice(0, 100)).slice(0, 20);
+    this.notBranch(g.agentId);
+    this.o.log?.debug('verification gate: the agent changed nothing after a check-failure round', { agent: g.agentId, round: g.round });
+    const cmp = await this.compareBase(g, token, failed);
+    if (token !== g.token) return;
+    const onMain = cmp ? failed.filter((c) => cmp.failing.includes(c.id)) : [];
+    if (cmp && onMain.length) {
+      g.base = { sha: cmp.sha, failing: onMain.map((c) => c.name.slice(0, 100) || c.id) };
+      g.baseFailing = true;
+    }
+    if (cmp && onMain.length === failed.length) return this.endBaseFailing(g, token, undefined, false);
+    const a = this.o.agents.get(g.agentId);
+    const own = failed.filter((c) => !onMain.includes(c));
+    // Say only what oIDE knows: which checks passed on main, and which it could not run there.
+    const unknown = own.filter((c) => !cmp || cmp.unknown?.includes(c.id)).map((c) => c.name.slice(0, 100) || c.id);
+    const passing = own.filter((c) => cmp && !cmp.unknown?.includes(c.id)).map((c) => c.name.slice(0, 100) || c.id);
+    const why = [
+      passing.length ? `${names(passing)} ${passing.length === 1 ? 'passes' : 'pass'} on main` : '',
+      unknown.length ? `oIDE could not run ${names(unknown)} on main` : '',
+    ]
+      .filter(Boolean)
+      .join(', and ');
+    await this.fail(g, `The agent changed nothing after the failed checks were sent back, and ${why}. Over to you.`, 'no change', `${a?.title ?? 'The agent'} changed nothing after its failed checks were sent back. Over to you.`);
+  }
+
+  /**
+   * Every failed check fails on the base too: not the branch's. Nothing is sent and no round is used; the
+   * agent waits as "Main fails this check too" until its worktree changes (main merged in).
+   */
+  private async endBaseFailing(g: Gate, token: number, fingerprint: string | undefined, countRound = true): Promise<void> {
+    const fp = fingerprint ?? (await this.o.fingerprint(g.agentId).catch(() => undefined));
+    // Like every gate end: the guarded paths are known before it is shown (ADR 0035).
+    await this.pathsChecked(g);
+    if (token !== g.token || this.gates.get(g.agentId) !== g) return;
+    this.gates.delete(g.agentId);
+    g.token++;
+    g.checks = 'base-failing';
+    const list = g.base?.failing ?? [];
+    const what = names(list);
+    g.reason = `Main fails ${what} too, so ${list.length === 1 ? 'this failure is' : 'these failures are'} not this branch’s. Nothing went back to the agent and no round was used. oIDE checks again when the work changes, such as when main is merged in.`.slice(0, 500);
+    // It comes back when main moves too (merged in by GitService.retryGateFailed), like Gate failed work that was not the branch's.
+    const mainRetry: GateMainRetry = { cause: 'base-failing', checks: (g.failedChecks ?? []).slice(0, 20), ...(g.mainSha ? { mainSha: g.mainSha } : {}) };
+    this.publish(g, 'base-failing', { ...(fp ? { fingerprint: fp.slice(0, 100) } : {}), finishedAt: this.now, mainRetry });
+    this.trackEnd(g, 'base_failing');
+    // A round the old gate would have spent on main's failure (a no-change answer already counted its own). A
+    // look at work already `base-failing` (main merged in, or main moved) is not a round: the builder was not involved.
+    if (countRound && !g.afterBase) this.notBranch(g.agentId);
+    this.o.log?.debug('verification gate: main fails the same checks', { agent: g.agentId, checks: list.length });
+    const a = this.o.agents.get(g.agentId);
+    // Said once: a gate oIDE started itself that finds main still failing stays quiet.
+    this.o.notifyReady(g.agentId, { outcome: 'base-failing', message: `${a?.title ?? 'This work'}: main fails ${what} too, so nothing went back to the agent. It waits for main.`, ...(g.auto ? { again: true } : {}) });
+  }
+
+  private notBranch(agentId: string): void {
+    try {
+      this.o.onNotBranch?.(agentId);
+    } catch {}
+  }
+
+  private async sendBackChecks(g: Gate, token: number, failed: FailedCheck[], fingerprint?: string, onMain: readonly FailedCheck[] = []): Promise<void> {
     if (!(await this.mayAsk(g, 'checks')) || token !== g.token) return;
     const items: CheckFailureMessage['failed'] = [];
     for (const c of failed.slice(0, 20)) {
@@ -1359,7 +1553,15 @@ export class VerificationService {
     }
     if (token !== g.token) return;
     const round = g.round + 1;
-    await this.sendBack(g, 'checks', { kind: 'check-failure', round, maxRounds: g.maxRounds, failed: items });
+    // Remembered for the answer: the same worktree back means the agent changed nothing. A second try when git
+    // could not answer (a busy worktree), so a no-change answer is still known as one.
+    const fpNow = () => this.o.fingerprint(g.agentId).catch(() => undefined);
+    const fp = (fingerprint ?? (await fpNow()) ?? (await fpNow()))?.slice(0, 100);
+    if (token !== g.token) return;
+    const mainFails = onMain.slice(0, 20).map((c) => c.name.slice(0, 100) || c.id);
+    // Set before the send publishes `fixing`, so the state carries it across a restart (`sent`).
+    if (fp) g.lastSend = { fingerprint: fp, failed: failed.slice(0, 20) };
+    await this.sendBack(g, 'checks', { kind: 'check-failure', round, maxRounds: g.maxRounds, failed: items, ...(mainFails.length ? { mainFails } : {}) });
   }
 
   private async sendBackReview(g: Gate, token: number, verdict: ReviewVerdict | undefined): Promise<void> {
@@ -1400,24 +1602,25 @@ export class VerificationService {
     }
   }
 
-  private trackEnd(g: Gate, outcome: 'verified' | 'failed' | 'cancelled' | 'needs_person' | 'checks_missing', missing?: ChecksMissing, mergeOnly = false): void {
+  private trackEnd(g: Gate, outcome: 'verified' | 'failed' | 'cancelled' | 'needs_person' | 'base_failing' | 'checks_missing', missing?: ChecksMissing, mergeOnly = false): void {
     const trigger: GateTrigger = g.auto ?? 'submit';
     if (outcome !== 'cancelled') this.lastTrigger.set(g.agentId, trigger);
     // The person hears this work is not ready: a later Verified again is news, never merge-only.
-    if (outcome === 'failed' || outcome === 'needs_person' || outcome === 'checks_missing') this.rememberVerified(g.agentId, undefined);
-    if (outcome !== 'cancelled') {
+    if (outcome === 'failed' || outcome === 'needs_person' || outcome === 'checks_missing' || outcome === 'base_failing') this.rememberVerified(g.agentId, undefined);
+    if (outcome !== 'cancelled' && outcome !== 'base_failing') {
       try {
-        this.o.onEnded?.(g.agentId, { outcome: outcome === 'checks_missing' ? 'failed' : outcome, rounds: g.round, trigger, ...(g.producedBy ? { producedBy: g.producedBy } : {}) });
+        this.o.onEnded?.(g.agentId, { outcome: outcome === 'checks_missing' ? 'failed' : outcome, rounds: g.round, trigger, ...(g.afterBase ? { afterBase: true } : {}), ...(g.producedBy ? { producedBy: g.producedBy } : {}) });
       } catch {}
     }
     try {
       this.o.track?.({
         outcome,
         rounds: countBucket(g.round),
-        checks: g.checks === 'passed' ? 'passed' : g.checks === 'failed' ? 'failed' : 'none',
+        checks: g.checks === 'passed' ? 'passed' : g.checks === 'failed' || g.checks === 'base-failing' ? 'failed' : 'none',
         reviewer: g.reviewer === 'pass' ? 'pass' : g.reviewer === 'fail' ? 'fail' : g.reviewer === 'no_verdict' ? 'no_verdict' : 'off',
         trigger,
         review_kept: g.reason === REVIEW_KEPT_NOTE || (!!g.keepNote && g.reason === g.keepNote),
+        base_failing: g.baseFailing === true,
         merge_only: mergeOnly,
         ...(missing ? { missing: missing.replace('-', '_') as 'not_accepted' | 'unreadable' | 'off' | 'not_run' } : {}),
       });
