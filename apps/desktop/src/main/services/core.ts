@@ -2,8 +2,9 @@ import { existsSync, realpathSync, statSync } from 'node:fs';
 import { rmdir } from 'node:fs/promises';
 import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { AGY_DEFAULT_MODEL, CODEX_DEFAULT_MODEL, type AgentDriver, type detectAntigravity, type detectCodex } from '@oide/agent-core';
-import { Git, WorktreeManager, commit as gitCommit, isInside, onlyBaseMergedIn, resolvedBaseMerge, resolveTool, samePath, setRepoTrustResolver, status as gitStatus, worktreeFingerprint, type GhCli } from '@oide/git';
+import { Git, WorktreeManager, commit as gitCommit, isInside, mergedInOnly, onlyBaseMergedIn, resolvedBaseMerge, resolveTool, samePath, setRepoTrustResolver, status as gitStatus, worktreeFingerprint, type GhCli } from '@oide/git';
 import { OideMcpServer, type ArtifactsBackend as McpArtifactsBackend } from '@oide/mcp-server';
+import { z } from 'zod';
 import { forgeAutoMergeOn, landingModeOf, migrateLandingModes, appVersionValue, FLOW_CHECKS_HASH_LENGTH, shortCliVersion, BOARD_OIDE_AUTHOR, BOARD_OIDE_AUTHOR_NAME, BoardPlanError, boardOpsArea, checkPlanningOps, planProposal, type ProposalPlan, type ProposedBy, type BoardPlanRefusal, countBucket, DEFAULT_ACCOUNT, reachCommands, parseBoard, PERMISSION_MODE_LABELS, providerOf, resolveModel, serializeBoard, type AgentArtifactFileInput, type ArtifactMeta, type BoardOp, type AgentProvider, type ModelStrategy, type PermissionMode } from '@oide/protocol';
 import { ArtifactStore, SqliteSecretStore, openStore, readOideFile, type Store } from '@oide/store';
 import type { MainContext } from '../context.js';
@@ -47,6 +48,10 @@ import { CardBudgetService } from './card-budget.js';
 import type { TerminalService } from './terminals.js';
 import type { UpdaterService } from './updater.js';
 import { bundledChangelog, WhatsNewService } from './whats-new.js';
+
+/** ui_state key of the fingerprint an agent's work was last Verified on (VerificationService.verifiedStore). */
+const VERIFIED_KEY = 'gate:verified:';
+const VerifiedFingerprint = z.string().max(100);
 
 export interface Services {
   platform: Platform;
@@ -363,7 +368,7 @@ export function mcpArtifacts(store: ArtifactStore, trusted: (projectId: string) 
       const out = await store.updateBoardFrom(
         link.boardId,
         (board) => {
-          plan = planProposal(board, link.cardId, input);
+          plan = planProposal(board, link.cardId, input, link.by);
           return plan.ops;
         },
         { author: `agent:${ctx.agentId}`, ...(name ? { authorName: name } : {}) },
@@ -447,12 +452,13 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     onBoardChange: (ops) => ctx.telemetry?.service.track('board_changed', { by: 'agent', area: boardOpsArea(ops), ops: countBucket(ops.length) }),
     boardPlanOf: (agentId) => late.agents?.supervisor.spec(agentId)?.boardPlan === true,
     onBoardPlanRefused: (reason) => ctx.telemetry?.service.track('board_plan_refused', { reason }),
-    // The card the agent was started for (the board-follow index), newest link first. Reviewers stay
-    // read-only (ADR 0034): they are never linked to a card, and the MCP server never lists the tool for them.
+    // The card the agent was started for (the board-follow index), newest link first. A reviewer is never
+    // linked to a card itself: its proposals hang off the card of the builder it reviews (ADR 0034,
+    // amendment 2026-12-02: a board write, never a repo write).
     proposalCardOf: (agentId) => {
-      if (late.agents?.supervisor.spec(agentId)?.reviewOf !== undefined) return undefined;
-      const card = late.boardFollow?.cardsOf(agentId).at(-1);
-      return card ? { ...card, by: 'builder' } : undefined;
+      const reviewOf = late.agents?.supervisor.spec(agentId)?.reviewOf;
+      const card = late.boardFollow?.cardsOf(reviewOf ?? agentId).at(-1);
+      return card ? { ...card, by: reviewOf !== undefined ? 'reviewer' : 'builder' } : undefined;
     },
     onCardProposed: (by, outcome) => ctx.telemetry?.service.track('card_proposed', { by, outcome }),
   });
@@ -825,6 +831,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     agent: (id) => agents.supervisor.get(id),
     // Gate on, the card moves when the gate ends, not on the submit (set up further down).
     gateActive: (id) => late.verification?.active(id) ?? false,
+    // A re-verify the gate ran on its own (changed work, main moved) gets a line on the card.
+    gateTrigger: (id) => late.verification?.endTrigger(id),
     agentExists: (id) => !!agents.supervisor.get(id) || !!store.agents.get(id),
     hasProject: (id) => !!projects.get(id),
     trusted: (id) => projects.get(id)?.trusted === true,
@@ -1232,6 +1240,17 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       // The local branch too: local landing merges main as it is on this machine (ahead of origin without push).
       return onlyBaseMergedIn(s.worktreePath, { fromTree: from, currentTree: now, base: s.baseRef.replace(/^origin\//, '') });
     },
+    // Card comments: Verified again with only main merged in since (conflicts resolved or not) is one line.
+    // The fingerprint each agent was last Verified on, across a restart (merge-only needs it after a person's message).
+    verifiedStore: {
+      get: (id) => store.ui.kv.get(`${VERIFIED_KEY}${id}`, VerifiedFingerprint),
+      set: (id, fp) => void (fp === undefined ? store.ui.kv.delete(`${VERIFIED_KEY}${id}`) : store.ui.kv.set(`${VERIFIED_KEY}${id}`, fp)),
+    },
+    mergedIn: async (id, from, now) => {
+      const s = agents.supervisor.get(id);
+      if (!s?.worktreePath || !s.baseRef || !existsSync(s.worktreePath)) return undefined;
+      return mergedInOnly(s.worktreePath, { fromTree: from, currentTree: now, base: s.baseRef.replace(/^origin\//, '') });
+    },
     accountLimited: (id) => {
       const spec = agents.supervisor.spec(id);
       if (providerOf(spec) !== 'claude') return false;
@@ -1245,7 +1264,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     notifyReady: (id, end) => {
       agents.notifyGateEnded(id, end);
       // Cards follow the gate: a card linked to the agent moves to In review now, with the outcome.
-      boardFollow.gateEnded(id);
+      boardFollow.gateEnded(id, end);
       // A PR fix held for the gate: pushed now, or left to the user (GitService decides).
       const s = agents.supervisor.get(id);
       if (s?.prFix) git.noteSummary(s);

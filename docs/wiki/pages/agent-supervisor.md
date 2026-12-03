@@ -304,7 +304,9 @@ worktree from the builder's branch, a mode other than `default`, several attempt
 
 - `buildLaunch`: the system prompt is `reviewerContract` alone (no techniques, no oIDE contract);
   `--tools Read,Grep,Glob,ToolSearch` when the CLI has `--tools`; allowed = `REVIEWER_TOOLS` +
-  `REVIEWER_OIDE_TOOLS` and nothing from the project or Settings; disallowed `REVIEWER_DISALLOWED_TOOLS`
+  `REVIEWER_OIDE_TOOLS` (`review_diff`, `submit_verdict`, and `propose_card`, which oIDE's MCP server lists
+  only when the builder was started for a card, ADR 0034 amendment 2026-12-02) and nothing from the project
+  or Settings; disallowed `REVIEWER_DISALLOWED_TOOLS`
   + deny rules; `--setting-sources user --strict-mcp-config` always; the Bypass flag is never added; a
   mode other than `default` throws `LaunchError` (also in `setMode`).
 - The supervisor gives a reviewer oIDE's MCP server only (no extra servers, extension tools or env, no

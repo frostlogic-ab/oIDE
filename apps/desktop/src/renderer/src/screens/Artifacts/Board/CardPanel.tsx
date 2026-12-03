@@ -4,7 +4,7 @@
  * is a board operation, saved at once (text fields when they lose focus or on Enter).
  */
 import { useEffect, useId, useRef, useState } from 'react';
-import { BOARD_LIMITS, blockersOf, cardIssueUrl, cardsBlockedBy, goalForCard, hasAcceptanceCriteriaHeading, resolveRoles, type AgentSummary, type ArtifactMeta, type BoardCard, type BoardOp, type BoardOpResult, type BoardProperty, type BoardValueInput, type KanbanBoard } from '@oide/protocol';
+import { BOARD_LIMITS, blockersOf, cardIssueUrl, cardsBlockedBy, goalForCard, gateLineVerified, hasAcceptanceCriteriaHeading, latestGateComment, resolveRoles, type AgentSummary, type ArtifactMeta, type BoardCard, type BoardOp, type BoardOpResult, type BoardProperty, type BoardValueInput, type KanbanBoard } from '@oide/protocol';
 import { agentStatusMeta, Button, Checkbox, Dialog, Icon, IconButton, Select, StatusDot, Tooltip, cn } from '@oide/ui';
 import { OnceTip } from '../../../components/OnceTip';
 import { APPROVAL_TIPS } from '../../../lib/badgeTips';
@@ -807,9 +807,21 @@ function Comments({
     }
   };
   const who = (author: string, name: string | undefined) => commentAuthorLabel(author, name, (id) => agents[id]?.title);
+  // The current answer first: the newest gate state oIDE wrote, pinned above the comments (once there are others).
+  const gate = card.comments.length > 1 ? latestGateComment(card) : undefined;
+  const gateOk = gateLineVerified(gate?.line);
   return (
     <section aria-label="Comments" className="flex flex-col gap-2">
       <h4 className="m-0 text-[11px] font-semibold text-ink-3 uppercase tracking-[0.04em]">Comments{card.comments.length ? ` (${card.comments.length})` : ''}</h4>
+      {gate && (
+        <div role="note" aria-label="Latest gate state" className="flex items-start gap-2 rounded-lg border border-line-3 bg-panel px-3 py-2">
+          <Icon name={gateOk ? 'check' : 'warning'} size={14} className={cn('mt-0.5 shrink-0', gateOk ? 'text-ok' : 'text-warn')} />
+          <div className="flex-1 min-w-0 flex flex-col gap-0.5">
+            <span className="text-[11px] text-ink-3">Latest gate state · {relativeTime(gate.comment.ts)}</span>
+            <span className="text-[12.5px] text-ink-2 leading-[1.5] break-words">{gate.line}</span>
+          </div>
+        </div>
+      )}
       <ol className="list-none m-0 p-0 flex flex-col gap-2.5">
         {card.comments.map((m) => (
           <li key={m.id} className="group flex flex-col gap-1 rounded-lg border border-line-2 bg-card px-3 py-2">

@@ -145,7 +145,7 @@ describe('buildAntigravityLaunch for a reviewer (cross-vendor review, ADR 0034)'
       extensionTools: [{ server: 'db', tool: 'schema', risk: 'read', enabled: true }],
       projectRules: { allow: ['run_command(npm test)'], deny: ['run_command(rm:*)'], ask: [] },
     });
-    expect(plan.acp.autoAllow).toEqual(['mcp_oide_review_diff', 'mcp_oide_submit_verdict', 'read_file']);
+    expect(plan.acp.autoAllow).toEqual(['mcp_oide_review_diff', 'mcp_oide_submit_verdict', 'mcp_oide_propose_card', 'read_file']);
     expect(plan.acp.autoAllow).toEqual([...AGY_REVIEWER_ALLOW]);
     expect(plan.acp.autoDeny).toEqual(['write_file', 'edit_file', 'run_command']);
     expect(plan.acp.autoDeny).toEqual([...AGY_REVIEWER_DENY]);

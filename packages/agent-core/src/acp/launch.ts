@@ -122,11 +122,12 @@ export function agyMcpToolName(server: string, tool: string): string {
 export const agyOideTool: OideToolName = (tool) => agyMcpToolName('oide', tool);
 
 /**
- * A reviewer on Antigravity (ADR 0034, cross-vendor review): oIDE's two reviewer tools and agy's file reader run
- * without a prompt; agy's write, edit and shell tools are denied without one (names recorded on agy 1.5.20,
- * real-tools.jsonl and real-review.jsonl). Anything else that asks is denied by the supervisor.
+ * A reviewer on Antigravity (ADR 0034, cross-vendor review): oIDE's reviewer tools (with `propose_card`, a board
+ * write only, amendment 2026-12-02) and agy's file reader run without a prompt; agy's write, edit and shell tools
+ * are denied without one (names recorded on agy 1.5.20, real-tools.jsonl and real-review.jsonl). Anything else
+ * that asks is denied by the supervisor.
  */
-export const AGY_REVIEWER_ALLOW = [agyMcpToolName('oide', 'review_diff'), agyMcpToolName('oide', 'submit_verdict'), 'read_file'] as const;
+export const AGY_REVIEWER_ALLOW = [agyMcpToolName('oide', 'review_diff'), agyMcpToolName('oide', 'submit_verdict'), agyMcpToolName('oide', 'propose_card'), 'read_file'] as const;
 export const AGY_REVIEWER_DENY = ['write_file', 'edit_file', 'run_command'] as const;
 
 /** oIDE's own tools that never need a prompt (the same set the Claude Code CLI gets in --allowedTools). */

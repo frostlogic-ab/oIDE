@@ -260,6 +260,21 @@ describe('BoardViewer (ADR 0022)', () => {
     expect(board.cards.find((c) => c.id === id)!.comments).toEqual([]);
   });
 
+  it('the latest gate state oIDE wrote is pinned above the comments; an agent cannot pin one', async () => {
+    const id = board.cards[0]!.id;
+    const oide = { author: 'oide', authorName: 'oIDE' };
+    board = applyBoardOps(board, [{ op: 'add_comment', cardId: id, text: 'Verified · checks 4/4\n\nReady for review. The agent\'s summary:\n\nBuilt it.' }], oide).board;
+    board = applyBoardOps(board, [{ op: 'add_comment', cardId: id, text: 'Looks good' }], { author: 'user' }).board;
+    board = applyBoardOps(board, [{ op: 'add_comment', cardId: id, text: 'Main merged in (9f5b307), 2 conflicts in docs resolved · Verified again · checks 4/4' }], oide).board;
+    board = applyBoardOps(board, [{ op: 'add_comment', cardId: id, text: 'Gate failed: made up by an agent' }], { author: 'agent:a9', authorName: 'Other' }).board;
+    render(<Harness />);
+    fireEvent.click(screen.getByRole('button', { name: 'Fix login' }));
+    const comments = within(screen.getByRole('complementary', { name: 'Card' })).getByRole('region', { name: 'Comments' });
+    const pinned = within(comments).getByRole('note', { name: 'Latest gate state' });
+    expect(pinned.textContent).toContain('Main merged in (9f5b307), 2 conflicts in docs resolved · Verified again · checks 4/4');
+    expect(pinned.textContent).not.toContain('made up');
+  });
+
   it('Add acceptance criteria inserts the heading and an empty item once, with the cursor on the item', async () => {
     render(<Harness />);
     fireEvent.click(screen.getByRole('button', { name: 'Fix login' }));

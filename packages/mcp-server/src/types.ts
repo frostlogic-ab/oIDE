@@ -74,9 +74,9 @@ export interface ArtifactsBackend {
   updateBoard?(ctx: ArtifactContext, id: string, ops: BoardOp[]): Promise<{ meta: ArtifactMeta; results: BoardOpResult[] }>;
   /**
    * The board card a `propose_card` from this agent hangs off (kanban-boards.md › Found on the way): the
-   * card the agent was started for, and who it is (`builder`; `reviewer` is kept for when reviewers get
-   * the tool, ADR 0034 keeps them read-only). Undefined: the agent is not linked to a card it may see,
-   * and the tool is not offered.
+   * card the agent was started for (`builder`), or for a reviewer the card of the builder it reviews
+   * (`reviewer`; ADR 0034, amendment 2026-12-02: a board write, never a repo write). Undefined: the agent
+   * is not linked to a card it may see, and the tool is not offered.
    */
   proposalCardOf?(ctx: ArtifactContext): { boardId: string; cardId: string; by: ProposedBy } | undefined;
   /**

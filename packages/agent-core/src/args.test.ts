@@ -548,10 +548,10 @@ describe('buildLaunch for a reviewer (ADR 0034)', () => {
     expect(first).not.toContain('Write a failing test first.');
   });
 
-  it('allows only the read tools and its two oIDE tools, and disallows editing, running, browsing and subagents', () => {
+  it('allows only the read tools and its oIDE reviewer tools (propose_card a board write only), and disallows editing, running, browsing and subagents', () => {
     const p = buildLaunch(reviewer(), ctx({ cli: reviewerCli, projectRules: rules, settings: { ...testSettings(), permissions: { ...testSettings().permissions, alwaysAllowed: ['WebFetch'] } } }));
     expect(flagValue(p.args, '--tools')).toBe('Read,Grep,Glob,ToolSearch');
-    expect(flagValue(p.args, '--allowedTools')!.split(',').sort()).toEqual(['Glob', 'Grep', 'Read', 'ToolSearch', 'mcp__oide__review_diff', 'mcp__oide__submit_verdict'].sort());
+    expect(flagValue(p.args, '--allowedTools')!.split(',').sort()).toEqual(['Glob', 'Grep', 'Read', 'ToolSearch', 'mcp__oide__propose_card', 'mcp__oide__review_diff', 'mcp__oide__submit_verdict'].sort());
     const deny = flagValue(p.args, '--disallowedTools')!.split(',');
     for (const t of ['Edit', 'Write', 'NotebookEdit', 'Bash', 'WebFetch', 'WebSearch', 'Agent']) expect(deny).toContain(t);
     // The project's deny rules still apply on top.

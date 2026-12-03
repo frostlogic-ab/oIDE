@@ -53,11 +53,12 @@ export interface CodexLaunch {
 export const codexOideTool: OideToolName = claudeOideTool;
 
 /**
- * A reviewer on Codex (ADR 0034, amendment 2026-12-02): oIDE's two reviewer tools run without a prompt; every other
+ * A reviewer on Codex (ADR 0034, amendment 2026-12-02): oIDE's reviewer tools (with `propose_card`, a board write
+ * only) run without a prompt; every other
  * request Codex makes (a file change, a command it does not know to be read-only, another MCP tool) is denied by the
  * supervisor without asking anyone.
  */
-export const CODEX_REVIEWER_ALLOW = [codexMcpToolName('oide', 'review_diff'), codexMcpToolName('oide', 'submit_verdict')] as const;
+export const CODEX_REVIEWER_ALLOW = [codexMcpToolName('oide', 'review_diff'), codexMcpToolName('oide', 'submit_verdict'), codexMcpToolName('oide', 'propose_card')] as const;
 /**
  * Codex features a reviewer runs without (`--disable <feature>`, checked on 0.172.0 with `codex features list`): ChatGPT
  * apps and plugins (more tools and servers), hooks (programs Codex runs on its own), subagents, the browser,

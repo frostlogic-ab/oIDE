@@ -475,8 +475,12 @@ const SUBMIT_WITHOUT_EVIDENCE = (() => {
   return { ...TOOLS.submit_for_review, inputSchema: { ...TOOLS.submit_for_review.inputSchema, properties } };
 })();
 
-/** oIDE tools a reviewer agent may call (ADR 0034): nothing that writes, submits or starts anything. */
-const REVIEWER_TOOLS: ReadonlySet<string> = new Set(['permission_prompt', 'review_diff', 'submit_verdict']);
+/**
+ * oIDE tools a reviewer agent may call (ADR 0034): nothing that writes to the repo, submits or starts
+ * anything. `propose_card` is a board write (amendment 2026-12-02): one Proposed card hanging off the
+ * builder's card, and only when main names that card (`proposalCardOf`).
+ */
+const REVIEWER_TOOLS: ReadonlySet<string> = new Set(['permission_prompt', 'review_diff', 'submit_verdict', 'propose_card']);
 const NOT_FOR_REVIEWERS = 'This tool is not available to a reviewer agent. Review with Read, Grep, Glob and review_diff, then call submit_verdict once and end your turn.';
 const REVIEWERS_ONLY = 'Only a reviewer agent oIDE started can use this tool.';
 
@@ -871,9 +875,10 @@ export class OideMcpServer {
     const backend = this.opts.artifacts;
     const server = new Server({ name: 'oide', version: '0.1.0' }, { capabilities: { tools: {}, ...(backend ? { resources: {} } : {}) } });
     server.setRequestHandler(ListToolsRequestSchema, async () => ({
-      // A reviewer (ADR 0034) is offered its two tools and nothing that writes, submits or starts anything.
+      // A reviewer (ADR 0034) is offered its two tools and nothing that writes, submits or starts anything,
+      // plus propose_card when the builder it reviews was started for a board card (a board write only).
       tools: this.isReviewer(agent)
-        ? [TOOLS.permission_prompt, TOOLS.review_diff, TOOLS.submit_verdict]
+        ? [TOOLS.permission_prompt, TOOLS.review_diff, TOOLS.submit_verdict, ...(this.proposalCard(agent) ? [TOOLS.propose_card] : [])]
         : [
             TOOLS.permission_prompt,
             // Without capture_page (web mode) the schema does not offer evidence either.
@@ -1129,12 +1134,16 @@ export class OideMcpServer {
       throw err;
     }
     this.logUse(agent, out.boardId, 'write');
+    // A reviewer (ADR 0034, amendment 2026-12-02) files against the builder's card and goes back to its review.
+    const reviewer = this.isReviewer(agent);
+    const linked = reviewer ? 'linked to the card of the work you review' : 'linked to your card';
+    const carryOn = reviewer ? 'Carry on with your review; judge the change without this problem unless the change caused it.' : 'Carry on with your own card.';
     const next =
       out.outcome === 'card'
-        ? `Added "${out.title}" to ${out.column ? `"${out.column}"` : 'the board'} (card ${out.cardId}), linked to your card. A person decides whether it is worth doing. Carry on with your own card; do not fix this problem in your branch unless your card cannot pass without it.`
+        ? `Added "${out.title}" to ${out.column ? `"${out.column}"` : 'the board'} (card ${out.cardId}), ${linked}. A person decides whether it is worth doing. ${reviewer ? carryOn : 'Carry on with your own card; do not fix this problem in your branch unless your card cannot pass without it.'}`
         : out.outcome === 'comment'
-          ? `A proposed card already has a close title: "${out.title}" (card ${out.cardId}). Your text was added to it as a comment instead of a new card. Carry on with your own card.`
-          : `This is already tracked: "${out.title}" (card ${out.cardId}) is ${out.column ? `in "${out.column}"` : 'approved or in work'}. Nothing was added. Carry on with your own card.`;
+          ? `A proposed card already has a close title: "${out.title}" (card ${out.cardId}). Your text was added to it as a comment instead of a new card. ${carryOn}`
+          : `This is already tracked: "${out.title}" (card ${out.cardId}) is ${out.column ? `in "${out.column}"` : 'approved or in work'}. Nothing was added. ${carryOn}`;
     return text(JSON.stringify({ ok: true, outcome: out.outcome, boardId: out.boardId, cardId: out.cardId, next }));
   }
 

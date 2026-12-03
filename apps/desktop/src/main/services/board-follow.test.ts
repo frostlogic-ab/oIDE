@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { applyBoardOps, BOARD_LIMITS, defaultBoard, type AgentSummary, type ArtifactMeta, type BoardOp, type BoardOpContext, type KanbanBoard } from '@oide/protocol';
-import { BoardFollowService, DISCARDED_TEXT, FOLLOW_SUMMARY_MAX, followOps, followTargets, gateLine, gateProducedBy, mergedComment, REVIEW_PREFIX, reviewComment, type BoardFollowDeps } from './board-follow.js';
+import { applyBoardOps, BOARD_LIMITS, defaultBoard, latestGateComment, type AgentSummary, type ArtifactMeta, type BoardOp, type BoardOpContext, type KanbanBoard } from '@oide/protocol';
+import { BoardFollowService, DISCARDED_TEXT, FOLLOW_SUMMARY_MAX, followOps, followTargets, gateLine, gateProducedBy, mergedComment, mergedInLine, REVIEW_PREFIX, reverifiedLine, reviewComment, type BoardFollowDeps } from './board-follow.js';
 
 /** A review comment as oIDE writes it: the fixed line, then the agent's summary. */
 const q = (summary: string) => `${REVIEW_PREFIX}\n\n${summary}`;
@@ -143,6 +143,8 @@ function setup(opts: { boardMeta?: Partial<ArtifactMeta>; trusted?: boolean; pro
   const gone = new Set<string>();
   /** Agents the verification gate is working on (`VerificationService.active`). */
   const gating = new Set<string>();
+  /** What started each agent's last gate that ended (`VerificationService.endTrigger`). */
+  const triggers = new Map<string, string>();
   /** The stored records when each board write starts. */
   const kvAtWrite: Array<Record<string, unknown>> = [];
   const deps: BoardFollowDeps = {
@@ -161,6 +163,7 @@ function setup(opts: { boardMeta?: Partial<ArtifactMeta>; trusted?: boolean; pro
     },
     agent: (id) => live.get(id),
     gateActive: (id) => gating.has(id),
+    gateTrigger: (id) => triggers.get(id),
     agentExists: (id) => !gone.has(id),
     hasProject: (id) => (opts.projects ?? ['p1']).includes(id),
     trusted: () => opts.trusted ?? true,
@@ -180,7 +183,7 @@ function setup(opts: { boardMeta?: Partial<ArtifactMeta>; trusted?: boolean; pro
     await svc.idle();
   };
   const moveTo = (column: string) => (b = applyBoardOps(b, [{ op: 'move_card', cardId: b.cards[0]!.id, column }], { author: 'user' }).board);
-  return { svc, deps, kv, kvAtWrite, writes, tracked, live, gone, gating, link, emit, moveTo, card: () => b.cards[0]!, column: () => b.columns.find((c) => c.id === b.cards[0]!.column)!.name };
+  return { svc, deps, kv, kvAtWrite, writes, tracked, live, gone, gating, triggers, link, emit, moveTo, card: () => b.cards[0]!, column: () => b.columns.find((c) => c.id === b.cards[0]!.column)!.name };
 }
 
 describe('BoardFollowService', () => {
@@ -480,6 +483,194 @@ describe('BoardFollowService', () => {
     const old = { state: 'verified' as const, round: 0, maxRounds: 3, checks: 'passed' as const, reviewer: 'off' as const, startedAt: 1000, finishedAt: 1500 };
     await t.emit(summary('a1', { status: 'ready-for-review', createdAt: 900, review: { ...review, summary: 'Again.', submittedAt: 2000 }, verification: old }));
     expect(t.card().comments.at(-1)!.text).toBe(q('Again.'));
+  });
+});
+
+describe('BoardFollowService: re-verifies after a main merge', () => {
+  const checksRun = { state: 'done' as const, trigger: 'submit' as const, startedAt: 1, finishedAt: 2, checks: ['a', 'b', 'c', 'd'].map((id) => ({ id, name: id, status: 'passed' as const })) };
+  const verified = { state: 'verified' as const, round: 0, maxRounds: 3, checks: 'passed' as const, reviewer: 'off' as const, startedAt: 1000, fingerprint: 'f1', finishedAt: 1500 };
+  const mergedIn = { commit: '9f5b307aa1c2', merges: 1, conflicts: ['docs/wiki/pages/a.md', 'docs/adr/0001.md'] };
+
+  /** A card In review with the first, full summary on it. */
+  async function reviewed() {
+    const t = setup({ link: ['a1'] });
+    await t.svc.start();
+    const review = { agentId: 'a1', summary: 'Built the budget per card.', checks: [], submittedAt: 1000 };
+    await t.emit(summary('a1', { status: 'ready-for-review', createdAt: 900, review, checksRun, verification: verified }));
+    expect(t.card().comments.map((m) => m.text)).toEqual([`Verified · checks 4/4\n\n${q('Built the budget per card.')}`]);
+    return { t, review };
+  }
+
+  it('a submit Verified again with only main merged in: one short comment, not the summary', async () => {
+    const { t, review } = await reviewed();
+    t.gating.add('a1');
+    const again = { ...review, summary: 'Merged main, resolved two table rows, still Verified. '.repeat(10), submittedAt: 2000 };
+    await t.emit(summary('a1', { status: 'ready-for-review', createdAt: 900, review: again }));
+    t.gating.delete('a1');
+    await t.emit(summary('a1', { status: 'ready-for-review', createdAt: 900, review: again, checksRun, verification: { ...verified, fingerprint: 'f2', finishedAt: 2500, mergedIn } }));
+    expect(t.card().comments.map((m) => m.text)).toEqual([expect.stringContaining('Built the budget'), 'Main merged in (9f5b307), 2 conflicts in docs resolved · Verified again · checks 4/4']);
+    expect(t.tracked.at(-1)).toEqual({ step: 're_verified', moved: false });
+  });
+
+  it('a feature change after Verified: the full summary, as before', async () => {
+    const { t, review } = await reviewed();
+    t.gating.add('a1');
+    const again = { ...review, summary: 'Added the timebox.', submittedAt: 2000 };
+    await t.emit(summary('a1', { status: 'ready-for-review', createdAt: 900, review: again }));
+    t.gating.delete('a1');
+    await t.emit(summary('a1', { status: 'ready-for-review', createdAt: 900, review: again, checksRun, verification: { ...verified, fingerprint: 'f2', finishedAt: 2500 } }));
+    expect(t.card().comments.at(-1)!.text).toBe(`Verified · checks 4/4\n\n${q('Added the timebox.')}`);
+  });
+
+  it('a gate failure after a merge keeps the full summary', async () => {
+    const { t, review } = await reviewed();
+    const again = { ...review, summary: 'Merged main.', submittedAt: 2000 };
+    await t.emit(summary('a1', { status: 'ready-for-review', createdAt: 900, review: again, verification: { ...verified, state: 'failed', checks: 'failed', reason: 'The checks still fail.', finishedAt: 2500 } }));
+    expect(t.card().comments.at(-1)!.text).toBe(`Gate failed: The checks still fail.\n\n${q('Merged main.')}`);
+  });
+
+  it('a re-verify on its own: one line per gate run, no move, never twice', async () => {
+    const { t, review } = await reviewed();
+    const s = summary('a1', { status: 'ready-for-review', createdAt: 900, review, checksRun, verification: { ...verified, fingerprint: 'f2', finishedAt: 3000, mergedIn: { ...mergedIn, conflicts: [] } } });
+    t.live.set('a1', s);
+    t.svc.gateEnded('a1', { outcome: 'verified', again: true });
+    t.svc.gateEnded('a1', { outcome: 'verified', again: true });
+    await t.svc.idle();
+    expect(t.card().comments.at(-1)!.text).toBe('Main merged in (9f5b307) · Verified again · checks 4/4');
+    expect(t.card().comments).toHaveLength(2);
+    // The next one fails: said in one line too.
+    const failed = summary('a1', { status: 'ready-for-review', createdAt: 900, review, verification: { ...verified, state: 'failed', checks: 'failed', reason: 'The checks still fail.', finishedAt: 4000 } });
+    t.live.set('a1', failed);
+    t.svc.gateEnded('a1', { outcome: 'failed', again: true });
+    // A re-verify that found nothing to check says nothing.
+    t.svc.gateEnded('a1', { outcome: 'skipped', again: true });
+    // Verified again after a person's edit (no main merge): the pin says Gate failed, so the new answer is said.
+    t.live.set('a1', summary('a1', { status: 'ready-for-review', createdAt: 900, review, checksRun, verification: { ...verified, fingerprint: 'f3', finishedAt: 5000 } }));
+    t.svc.gateEnded('a1', { outcome: 'verified', again: true });
+    await t.svc.idle();
+    // And once more, the pin now Verified: nothing.
+    t.live.set('a1', summary('a1', { status: 'ready-for-review', createdAt: 900, review, checksRun, verification: { ...verified, fingerprint: 'f4', finishedAt: 6000 } }));
+    t.svc.gateEnded('a1', { outcome: 'verified', again: true });
+    await t.svc.idle();
+    expect(t.card().comments.map((m) => m.text).slice(1)).toEqual(['Main merged in (9f5b307) · Verified again · checks 4/4', 'Checked again after the work changed · Gate failed: The checks still fail.', 'Checked again after the work changed · Verified · checks 4/4']);
+    expect(t.column()).toBe('In review');
+  });
+
+  it('the card pins the latest of these lines (latestGateComment)', async () => {
+    const { t, review } = await reviewed();
+    t.live.set('a1', summary('a1', { status: 'ready-for-review', createdAt: 900, review, checksRun, verification: { ...verified, finishedAt: 3000, mergedIn } }));
+    t.svc.gateEnded('a1', { outcome: 'verified', again: true });
+    await t.svc.idle();
+    expect(latestGateComment(t.card())?.line).toBe('Main merged in (9f5b307), 2 conflicts in docs resolved · Verified again · checks 4/4');
+  });
+});
+
+describe('BoardFollowService: re-verify lines, round 2 of the review', () => {
+  const checksRun = { state: 'done' as const, trigger: 'submit' as const, startedAt: 1, finishedAt: 2, checks: ['a', 'b', 'c', 'd'].map((id) => ({ id, name: id, status: 'passed' as const })) };
+  const verified = { state: 'verified' as const, round: 0, maxRounds: 3, checks: 'passed' as const, reviewer: 'off' as const, startedAt: 1000, fingerprint: 'f1', finishedAt: 1500 };
+  const review = { agentId: 'a1', summary: 'Built it.', checks: [], submittedAt: 1000 };
+
+  async function onCard(v: AgentSummary['verification']) {
+    const t = setup({ link: ['a1'] });
+    await t.svc.start();
+    await t.emit(summary('a1', { status: 'ready-for-review', createdAt: 900, review, checksRun, verification: v }));
+    return t;
+  }
+  const end = async (t: Awaited<ReturnType<typeof onCard>>, v: AgentSummary['verification'], outcome: string, opts: { again?: boolean; trigger?: string } = {}) => {
+    t.live.set('a1', summary('a1', { status: 'ready-for-review', createdAt: 900, review, checksRun, verification: v }));
+    if (opts.trigger) t.triggers.set('a1', opts.trigger);
+    t.svc.gateEnded('a1', { outcome, ...(opts.again ? { again: true } : {}) });
+    await t.svc.idle();
+  };
+
+  it('a conflict round resolved merge-only: no "after 1 round of fixes" on the line', async () => {
+    const t = await onCard(verified);
+    t.gating.add('a1');
+    const again = { ...review, summary: 'Resolved the conflicts.', submittedAt: 2000 };
+    await t.emit(summary('a1', { status: 'ready-for-review', createdAt: 900, review: again }));
+    t.gating.delete('a1');
+    await t.emit(summary('a1', { status: 'ready-for-review', createdAt: 900, review: again, checksRun, verification: { ...verified, round: 1, finishedAt: 2500, mergedIn: { commit: 'abcdef0123', merges: 1, conflicts: ['docs/a.md'] } } }));
+    expect(t.card().comments.at(-1)!.text).toBe('Main merged in (abcdef0), 1 conflict in docs resolved · Verified again · checks 4/4');
+  });
+
+  it('merge lines one after another: the new one replaces the last, so the card does not fill up', async () => {
+    const t = await onCard(verified);
+    const merged = (commit: string, at: number) => ({ ...verified, finishedAt: at, mergedIn: { commit, merges: 1, conflicts: [] } });
+    await end(t, merged('1111111aaa', 2000), 'verified', { again: true });
+    await end(t, merged('2222222bbb', 3000), 'verified', { again: true });
+    await end(t, merged('3333333ccc', 4000), 'verified', { again: true });
+    expect(t.card().comments.map((m) => m.text)).toEqual([expect.stringContaining('Built it.'), 'Main merged in (3333333) · Verified again · checks 4/4']);
+    // A person's comment in between keeps the earlier line: only consecutive oIDE merge lines collapse.
+    const t2 = await onCard(verified);
+    await end(t2, merged('1111111aaa', 2000), 'verified', { again: true });
+    t2.deps.updateBoardFrom('art-b', (b) => [{ op: 'add_comment', cardId: b.cards[0]!.id, text: 'Looks good' }], { author: 'user' });
+    await end(t2, merged('2222222bbb', 3000), 'verified', { again: true });
+    expect(t2.card().comments.map((m) => m.text).slice(1)).toEqual(['Main merged in (1111111) · Verified again · checks 4/4', 'Looks good', 'Main merged in (2222222) · Verified again · checks 4/4']);
+  });
+
+  it('gate failed work Verified after main moved: a line, so the pin no longer says Gate failed', async () => {
+    const failed = { ...verified, state: 'failed' as const, checks: 'failed' as const, reason: 'The checks still fail.' };
+    const t = await onCard(failed);
+    expect(latestGateComment(t.card())?.line).toBe('Gate failed: The checks still fail.');
+    await end(t, { ...verified, finishedAt: 3000 }, 'verified', { trigger: 'main_moved' });
+    expect(t.card().comments.at(-1)!.text).toBe('Checked again after main moved · Verified · checks 4/4');
+    expect(latestGateComment(t.card())?.line).toBe('Checked again after main moved · Verified · checks 4/4');
+    // A retry after main moved that still fails says nothing new: the card already says Gate failed.
+    const n = t.card().comments.length;
+    await end(t, { ...failed, finishedAt: 4000 }, 'failed', { trigger: 'main_moved' });
+    expect(t.card().comments).toHaveLength(n);
+  });
+
+  it('checks-missing work Verified on its own: a line, so the pin no longer says Checks did not run', async () => {
+    const missing = { ...verified, state: 'checks-missing' as const, checks: 'skipped' as const, reason: 'The checks list changed: accept it in Review.' };
+    const t = await onCard(missing);
+    await end(t, { ...verified, finishedAt: 3000 }, 'verified', { again: true });
+    expect(t.card().comments.at(-1)!.text).toBe('Checked again after the work changed · Verified · checks 4/4');
+    // Verified again after a person's edit, the pin already Verified: nothing.
+    const n = t.card().comments.length;
+    await end(t, { ...verified, finishedAt: 4000 }, 'verified', { again: true });
+    expect(t.card().comments).toHaveLength(n);
+  });
+
+  it('a gate that started from a submit or a restart adds no re-verify line', async () => {
+    const t = await onCard(verified);
+    const n = t.card().comments.length;
+    await end(t, { ...verified, finishedAt: 3000 }, 'verified', { trigger: 'submit' });
+    await end(t, { ...verified, finishedAt: 4000 }, 'verified', { trigger: 'restart' });
+    expect(t.card().comments).toHaveLength(n);
+  });
+});
+
+describe('mergedInLine and reverifiedLine', () => {
+  const v = { state: 'verified' as const, round: 0, maxRounds: 3, checks: 'passed' as const, reviewer: 'pass' as const, startedAt: 1, finishedAt: 2 };
+  it('names the merge, the conflicts and where they were, then the outcome', () => {
+    expect(mergedInLine({ verification: v })).toBeUndefined();
+    expect(mergedInLine({ verification: { ...v, mergedIn: { commit: 'abcdef0123', merges: 1, conflicts: [] } } })).toBe('Main merged in (abcdef0) · Verified again · checks passed · reviewer pass');
+    expect(mergedInLine({ verification: { ...v, mergedIn: { commit: 'abcdef0123', merges: 2, conflicts: ['README.md'] } } })).toBe('Main merged in 2 times (abcdef0), 1 conflict in README.md resolved · Verified again · checks passed · reviewer pass');
+    expect(mergedInLine({ verification: { ...v, mergedIn: { commit: 'abcdef0123', merges: 1, conflicts: ['docs/a.md', 'src/b.ts'] } } })).toBe('Main merged in (abcdef0), 2 conflicts resolved · Verified again · checks passed · reviewer pass');
+    // Not Verified: no merge-only line.
+    expect(mergedInLine({ verification: { ...v, state: 'failed', reason: 'x', mergedIn: { commit: 'abcdef0123', merges: 1, conflicts: [] } } })).toBeUndefined();
+    // Verified again after a change that is not a main merge (a person's edit): nothing to add.
+    expect(reverifiedLine({ verification: v })).toBeUndefined();
+    expect(reverifiedLine({ verification: { ...v, state: 'needs-person' } })).toBe('Checked again after the work changed · Needs a person: it touches paths that always need one.');
+    expect(reverifiedLine({ verification: { ...v, state: 'checking' } })).toBeUndefined();
+  });
+
+  it('every gate outcome line is one the card can pin', () => {
+    const lines = [
+      gateLine({ verification: v })!,
+      gateLine({ verification: { ...v, state: 'failed', reason: 'x' } })!,
+      gateLine({ verification: { ...v, state: 'needs-person' } })!,
+      gateLine({ verification: { ...v, state: 'checks-missing', reason: 'x' } })!,
+      mergedInLine({ verification: { ...v, mergedIn: { commit: 'abcdef0123', merges: 1, conflicts: [] } } })!,
+      reverifiedLine({ verification: { ...v, state: 'failed', reason: 'x' } })!,
+    ];
+    for (const line of lines) {
+      const card = { comments: [{ id: 'm1', author: 'oide', ts: 1, text: `${line}\n\nmore` }, { id: 'm2', author: 'user', ts: 2, text: 'Verified by hand' }] };
+      expect(latestGateComment(card)?.comment.id).toBe('m1');
+    }
+    // Not oIDE's, or not a gate line: nothing pinned.
+    expect(latestGateComment({ comments: [{ id: 'm1', author: 'agent:a1', ts: 1, text: 'Verified · checks 4/4' }, { id: 'm2', author: 'oide', ts: 2, text: 'Merged (pull request #4)' }] })).toBeUndefined();
   });
 });
 
