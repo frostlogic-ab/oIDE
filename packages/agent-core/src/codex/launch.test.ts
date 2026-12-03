@@ -128,7 +128,7 @@ describe('buildCodexLaunch for a reviewer (cross-vendor review, ADR 0034)', () =
     expect(plan.codex.developerInstructions).not.toMatch(/ToolSearch/);
   });
 
-  it('runs in the read-only sandbox, declines file changes and allows only oIDE’s two reviewer tools', () => {
+  it('runs in the read-only sandbox, declines file changes and allows only oIDE’s reviewer tools', () => {
     const plan = buildCodexLaunch(reviewer(), {
       ...ctx({ projectRules: { allow: ['Bash(npm test)'], ask: ['mcp__x__y'], deny: ['Bash(rm:*)'] } }),
       extensionTools: [{ server: 'ext', tool: 'read', risk: 'read', enabled: true }],
@@ -137,7 +137,7 @@ describe('buildCodexLaunch for a reviewer (cross-vendor review, ADR 0034)', () =
     expect(plan.codex.mode).toEqual({ approvalPolicy: 'untrusted', sandbox: 'read-only' });
     expect(plan.codex).toMatchObject({ planMode: true, acceptEdits: false, bypass: false, reviewer: true, config: { web_search: 'disabled', project_doc_max_bytes: 0 } });
     expect(plan.codex.autoAllow).toEqual([...CODEX_REVIEWER_ALLOW]);
-    expect(plan.codex.autoAllow).toEqual(['mcp__oide__review_diff', 'mcp__oide__submit_verdict']);
+    expect(plan.codex.autoAllow).toEqual(['mcp__oide__review_diff', 'mcp__oide__submit_verdict', 'mcp__oide__propose_card']);
     expect(plan.askRules).toEqual([]);
     // The user's and the project's deny rules still apply.
     expect(plan.codex.denyRules).toContain('Bash(rm:*)');

@@ -562,7 +562,9 @@ read-only in layers, each assuming the one before failed:
   and `.mcp.json` are not loaded; the only MCP server is oIDE's, with no extension or custom server and no
   `agents_start`.
 - Only main can make one: `agents.spawn` and `agents_start` refuse `reviewOf`; untrusted projects never get
-  a reviewer. oIDE's MCP server lists a reviewer only its three tools, refuses the rest on the call, and
+  a reviewer. oIDE's MCP server lists a reviewer only its three tools (and `propose_card` when its builder
+  was started for a card: one Proposed card linked to the builder's card, a board write and never a repo
+  write, ADR 0034 amendment 2026-12-02), refuses the rest on the call, and
   refuses `review_diff` / `submit_verdict` to ordinary agents; main checks every reviewer tool call against
   `reviewOf` (only the reviewer started for that builder, while its review runs). One verdict is accepted.
 - Text from the diff, card and builder is wrapped in labelled `<data>` blocks and the contract says to

@@ -367,7 +367,7 @@ export function mcpArtifacts(store: ArtifactStore, trusted: (projectId: string) 
       const out = await store.updateBoardFrom(
         link.boardId,
         (board) => {
-          plan = planProposal(board, link.cardId, input);
+          plan = planProposal(board, link.cardId, input, link.by);
           return plan.ops;
         },
         { author: `agent:${ctx.agentId}`, ...(name ? { authorName: name } : {}) },
@@ -451,12 +451,13 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     onBoardChange: (ops) => ctx.telemetry?.service.track('board_changed', { by: 'agent', area: boardOpsArea(ops), ops: countBucket(ops.length) }),
     boardPlanOf: (agentId) => late.agents?.supervisor.spec(agentId)?.boardPlan === true,
     onBoardPlanRefused: (reason) => ctx.telemetry?.service.track('board_plan_refused', { reason }),
-    // The card the agent was started for (the board-follow index), newest link first. Reviewers stay
-    // read-only (ADR 0034): they are never linked to a card, and the MCP server never lists the tool for them.
+    // The card the agent was started for (the board-follow index), newest link first. A reviewer is never
+    // linked to a card itself: its proposals hang off the card of the builder it reviews (ADR 0034,
+    // amendment 2026-12-02: a board write, never a repo write).
     proposalCardOf: (agentId) => {
-      if (late.agents?.supervisor.spec(agentId)?.reviewOf !== undefined) return undefined;
-      const card = late.boardFollow?.cardsOf(agentId).at(-1);
-      return card ? { ...card, by: 'builder' } : undefined;
+      const reviewOf = late.agents?.supervisor.spec(agentId)?.reviewOf;
+      const card = late.boardFollow?.cardsOf(reviewOf ?? agentId).at(-1);
+      return card ? { ...card, by: reviewOf !== undefined ? 'reviewer' : 'builder' } : undefined;
     },
     onCardProposed: (by, outcome) => ctx.telemetry?.service.track('card_proposed', { by, outcome }),
   });

@@ -27,7 +27,11 @@ async function setup() {
     { author: 'user' },
   );
   const [source, queued, open] = seeded.results.map((r) => r.cardId!) as [string, string, string];
-  const links = new Map<string, { boardId: string; cardId: string; by: 'builder' }>([['builder', { boardId: b.id, cardId: source, by: 'builder' }]]);
+  // The reviewer's link is the builder's card (main resolves its `reviewOf`, ADR 0034 amendment 2026-12-02).
+  const links = new Map<string, { boardId: string; cardId: string; by: 'builder' | 'reviewer' }>([
+    ['builder', { boardId: b.id, cardId: source, by: 'builder' }],
+    ['reviewer', { boardId: b.id, cardId: source, by: 'reviewer' }],
+  ]);
   const proposed: Array<[string, string]> = [];
   const backend = mcpArtifacts(store, () => true, {
     agentTitle: (id) => (id === 'builder' ? 'Budget per card' : undefined),
@@ -55,6 +59,24 @@ describe('propose_card (found on the way)', () => {
     // No other card changed.
     for (const c of before.cards) expect(board.cards.find((x) => x.id === c.id)).toEqual(c);
     expect(proposed).toEqual([['builder', 'card']]);
+  });
+
+  it("a reviewer's proposal hangs off the builder's card and is reported as by: reviewer", async () => {
+    const { store, backend, b, p, source, open, proposed } = await setup();
+    const before = (await store.readBoard(b.id)).board;
+    const out = await backend.proposeCard!({ agentId: 'reviewer', projectId: p.id }, input);
+    expect(out).toMatchObject({ outcome: 'card', boardId: b.id, column: 'Proposed' });
+    const { board } = await store.readBoard(b.id);
+    expect(board.cards).toHaveLength(before.cards.length + 1);
+    const card = board.cards.find((c) => c.id === out.cardId)!;
+    expect(card).toMatchObject({ createdBy: 'agent:reviewer', foundOn: source, agents: [] });
+    expect(card.body).toContain(`while reviewing the work on "Budget per card for unattended work" (card ${source})`);
+    for (const c of before.cards) expect(board.cards.find((x) => x.id === c.id)).toEqual(c);
+    expect(await store.boardApprovals(b.id)).not.toHaveProperty(out.cardId);
+    // A near-duplicate becomes a comment, also by: reviewer.
+    expect(await backend.proposeCard!({ agentId: 'reviewer', projectId: p.id }, { ...input, title: 'The macOS runner is not being acquired' })).toMatchObject({ outcome: 'comment', cardId: open });
+    expect((await store.readBoard(b.id)).board.cards.find((c) => c.id === open)!.comments[0]!.text).toMatch(/^Found on the way again, while reviewing the work on/);
+    expect(proposed).toEqual([['reviewer', 'card'], ['reviewer', 'comment']]);
   });
 
   it('cannot reach the queue: the card is not approved and not in the queue column', async () => {

@@ -113,14 +113,17 @@ export type ProposalPlan =
 
 const cut = (s: string, max: number) => (s.length <= max ? s : `${s.slice(0, max - 12).trimEnd()}\n\n[…cut]`);
 
+/** How the proposer came across the problem: building the source card, or reviewing the work on it. */
+const doing = (by: ProposedBy) => (by === 'reviewer' ? 'reviewing the work on' : 'working on');
+
 /** The new card's body: why, the evidence, and where it was found. */
-export function proposalBody(input: Pick<ProposeCardInput, 'why' | 'evidence'>, source: Pick<BoardCard, 'id' | 'title'>): string {
-  return cut(`## Why\n\n${input.why}\n\n## Evidence\n\n${input.evidence}\n\n---\nFound on the way while working on "${source.title}" (card ${source.id}); that card did not cause it.`, BOARD_LIMITS.body);
+export function proposalBody(input: Pick<ProposeCardInput, 'why' | 'evidence'>, source: Pick<BoardCard, 'id' | 'title'>, by: ProposedBy = 'builder'): string {
+  return cut(`## Why\n\n${input.why}\n\n## Evidence\n\n${input.evidence}\n\n---\nFound on the way while ${doing(by)} "${source.title}" (card ${source.id}); that card did not cause it.`, BOARD_LIMITS.body);
 }
 
 /** The comment a near-duplicate gets instead of a new card. */
-export function proposalComment(input: ProposeCardInput, source: Pick<BoardCard, 'id' | 'title'>): string {
-  return cut(`Found on the way again, while working on "${source.title}" (card ${source.id}): ${input.title}\n\nWhy: ${input.why}\n\nEvidence: ${input.evidence}`, BOARD_LIMITS.comment);
+export function proposalComment(input: ProposeCardInput, source: Pick<BoardCard, 'id' | 'title'>, by: ProposedBy = 'builder'): string {
+  return cut(`Found on the way again, while ${doing(by)} "${source.title}" (card ${source.id}): ${input.title}\n\nWhy: ${input.why}\n\nEvidence: ${input.evidence}`, BOARD_LIMITS.comment);
 }
 
 /**
@@ -131,7 +134,7 @@ export function proposalComment(input: ProposeCardInput, source: Pick<BoardCard,
  * the source card, with Priority P2 or P3 only when asked and the board has that option. Throws a
  * `BoardOpError` the agent can act on when the source card is gone or no column can take the card.
  */
-export function planProposal(board: KanbanBoard, sourceCardId: string, input: ProposeCardInput): ProposalPlan {
+export function planProposal(board: KanbanBoard, sourceCardId: string, input: ProposeCardInput, by: ProposedBy = 'builder'): ProposalPlan {
   const source = board.cards.find((c) => c.id === sourceCardId);
   if (!source) throw new BoardOpError('The card you were started for is no longer on its board, so oIDE cannot link a proposal to it. Mention the problem in your summary instead.');
   const dup = nearDuplicate(board, input.title);
@@ -140,7 +143,7 @@ export function planProposal(board: KanbanBoard, sourceCardId: string, input: Pr
     if (dup.column === r.queue || dup.column === r.inProgress || dup.column === r.inReview) {
       return { kind: 'existing', cardId: dup.id, title: dup.title, column: board.columns.find((c) => c.id === dup.column)?.name ?? dup.column, ops: [] };
     }
-    return { kind: 'comment', cardId: dup.id, title: dup.title, ops: [{ op: 'add_comment', cardId: dup.id, text: proposalComment(input, source) }] };
+    return { kind: 'comment', cardId: dup.id, title: dup.title, ops: [{ op: 'add_comment', cardId: dup.id, text: proposalComment(input, source, by) }] };
   }
   const column = boardPlanColumn(board);
   const queue = resolveRoles(board).queue;
@@ -149,7 +152,7 @@ export function planProposal(board: KanbanBoard, sourceCardId: string, input: Pr
   return {
     kind: 'card',
     column: column.id,
-    ops: [{ op: 'add_card', title: input.title, column: column.id, body: proposalBody(input, source), foundOn: source.id, ...(priority ? { props: priority } : {}) }],
+    ops: [{ op: 'add_card', title: input.title, column: column.id, body: proposalBody(input, source, by), foundOn: source.id, ...(priority ? { props: priority } : {}) }],
   };
 }
 
