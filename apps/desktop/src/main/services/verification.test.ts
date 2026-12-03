@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { CHECK_FAILURE_OUTPUT_MAX, type AgentSpec, type AgentStatus, type AgentSummary, type AgentVerification, type ChecksRun, type ChecksRunCheck, type ReviewVerdict, type Settings, type UserMessage } from '@oide/protocol';
-import { checksMissingReason, checksPlan, LIMIT_RETRY_NOTE, MAIN_RETRY_NOTE, REVERIFY_DELAY_MS, REVIEW_KEPT_NOTE, UNCHECKED_KEPT_NOTE, VerificationService, verifiedWithoutChecks, type ChecksPlan, type GateEnd, type ReviewEnded } from './verification.js';
+import { CHECK_FAILURE_OUTPUT_MAX, type AgentProvider, type AgentSpec, type AgentStatus, type AgentSummary, type AgentVerification, type ChecksRun, type ChecksRunCheck, type ReviewVerdict, type Settings, type UserMessage } from '@oide/protocol';
+import { checksMissingReason, checksPlan, LIMIT_RETRY_NOTE, MAIN_RETRY_NOTE, REVERIFY_DELAY_MS, REVIEW_KEPT_NOTE, UNCHECKED_KEPT_NOTE, VerificationService, verifiedWithoutChecks, type ChecksPlan, type GateChecksList, type GateEnd, type ReviewEnded, type VerificationOptions } from './verification.js';
 import type { ReviewOutcome } from './reviewer.js';
 
 /** Let queued microtasks and the gate's async steps run. */
@@ -51,6 +51,10 @@ interface Opts {
   mergedIn?: AgentVerification['mergedIn'];
   /** Where the last Verified fingerprint is kept across a restart (a Map stands in for ui_state). */
   verifiedStore?: Map<string, string>;
+  /** What verdicts record: the oIDE version and the reviewer CLI's detected version. */
+  producedBy?: VerificationOptions['producedBy'];
+  /** The CLI the reviewer ran on (ReviewEnded.provider). */
+  reviewerCli?: AgentProvider;
 }
 
 /**
@@ -105,7 +109,7 @@ function harness(opts: Opts = {}) {
     output: vi.fn(async (_id: string, checkId: string) => ({ text: outputs.get(checkId) ?? '' })),
   };
   const endReview = (outcome: ReviewOutcome, ver?: ReviewVerdict, trigger: 'gate' | 'manual' = 'gate') => {
-    for (const fn of [...listeners]) fn({ builderId: 'a1', trigger, outcome, ...(ver ? { verdict: ver } : {}) });
+    for (const fn of [...listeners]) fn({ builderId: 'a1', trigger, outcome, ...(ver ? { verdict: ver } : {}), ...(opts.reviewerCli ? { provider: opts.reviewerCli } : {}) });
   };
   const reviewer = {
     whyNot: vi.fn((_id: string) => whyNot),
@@ -160,6 +164,7 @@ function harness(opts: Opts = {}) {
     onVerified,
     track,
     onEnded,
+    ...(opts.producedBy ? { producedBy: opts.producedBy } : {}),
     onMainRetry,
     now: () => 1000,
   });
@@ -359,7 +364,7 @@ describe('VerificationService: checks (ADR 0036)', () => {
     expect(h.track).toHaveBeenCalledWith({ outcome: 'verified', rounds: '1', checks: 'passed', reviewer: 'off', trigger: 'submit', review_kept: false, merge_only: false });
     // Flow (Usage › Flow): the exact round count, once, at the end.
     expect(h.onEnded).toHaveBeenCalledTimes(1);
-    expect(h.onEnded).toHaveBeenCalledWith('a1', { outcome: 'verified', rounds: 1, trigger: 'submit' });
+    expect(h.onEnded).toHaveBeenCalledWith('a1', { outcome: 'verified', rounds: 1, trigger: 'submit', producedBy: { oide: 'unknown' } });
     expect(h.svc.active('a1')).toBe(false);
     expect(h.svc.holdsReadyNotice('a1')).toBe(false);
     expect(h.svc.prPush('a1')).toBe('push');
@@ -378,7 +383,7 @@ describe('VerificationService: checks (ADR 0036)', () => {
     expect(h.history).toEqual(['checking', 'verified']);
     expect(h.ver()).toMatchObject({ state: 'verified', round: 0, fingerprint: 'fp-1' });
     expect(h.track).toHaveBeenCalledWith({ outcome: 'verified', rounds: '0', checks: 'passed', reviewer: 'off', trigger: 'submit', review_kept: false, merge_only: false });
-    expect(h.onEnded).toHaveBeenCalledWith('a1', { outcome: 'verified', rounds: 0, trigger: 'submit' });
+    expect(h.onEnded).toHaveBeenCalledWith('a1', { outcome: 'verified', rounds: 0, trigger: 'submit', producedBy: { oide: 'unknown' } });
   });
 
   it('a new submit clears the Verified of the work before', async () => {
@@ -438,7 +443,7 @@ describe('VerificationService: checks (ADR 0036)', () => {
     expect(h.svc.prPush('a1')).toBe('hand-over');
     expect(h.notifyReady).toHaveBeenCalledWith('a1', { outcome: 'checks-missing', message: 'Fix login: its checks did not run, so it is not Verified. Over to you.' });
     expect(h.track).toHaveBeenCalledWith({ outcome: 'checks_missing', rounds: '0', checks: 'none', reviewer: 'off', trigger: 'submit', review_kept: false, merge_only: false, missing: 'not_run' });
-    expect(h.onEnded).toHaveBeenCalledWith('a1', { outcome: 'failed', rounds: 0, trigger: 'submit' });
+    expect(h.onEnded).toHaveBeenCalledWith('a1', { outcome: 'failed', rounds: 0, trigger: 'submit', producedBy: { oide: 'unknown' } });
   });
 
   it('a send that fails hands the work over', async () => {
@@ -1275,7 +1280,7 @@ describe('VerificationService: re-verify on its own when Verified work changes',
     expect(h.notifyReady).toHaveBeenCalledWith('a1', { outcome: 'verified', again: true });
     expect(h.onVerified).toHaveBeenCalledWith('a1');
     expect(h.track).toHaveBeenCalledWith({ outcome: 'verified', rounds: '0', checks: 'passed', reviewer: 'off', trigger: 'changed', review_kept: false, merge_only: false });
-    expect(h.onEnded).toHaveBeenCalledWith('a1', { outcome: 'verified', rounds: 0, trigger: 'changed' });
+    expect(h.onEnded).toHaveBeenCalledWith('a1', { outcome: 'verified', rounds: 0, trigger: 'changed', producedBy: { oide: 'unknown' } });
   });
 
   it('says why it checks again while the checks run', async () => {
@@ -1558,6 +1563,116 @@ describe('VerificationService: conflicts with main as a gated round (keep branch
   });
 });
 
+describe('VerificationService: what produced the verdict', () => {
+  const LIST: GateChecksList = { hash: 'a1b2c3d4e5f6'.padEnd(64, '0'), source: 'checkout', accepted: true };
+  const producedBy: VerificationOptions['producedBy'] = { oideVersion: '0.42.1', cliVersion: (p) => (p === 'codex' ? '1.3.0' : undefined) };
+
+  it('a Verified verdict records the oIDE version, the checks list it used, and the reviewer CLI with its version', async () => {
+    const h = harness({ verification: { reviewer: true }, planned: { run: true, list: LIST }, producedBy, reviewerCli: 'codex' });
+    await h.submit();
+    // While the reviewer works, it is not yet part of what produced the verdict.
+    expect(h.ver()?.producedBy).toEqual({ oide: '0.42.1', checksList: LIST });
+    h.endReview('pass', verdict('pass'));
+    await flush();
+    expect(h.ver()).toMatchObject({ state: 'verified', producedBy: { oide: '0.42.1', checksList: LIST, reviewer: { cli: 'codex', version: '1.3.0' } } });
+    // Flow numbers get it too, so they can be split by oIDE version and by checks list.
+    expect(h.onEnded).toHaveBeenCalledWith('a1', { outcome: 'verified', rounds: 0, trigger: 'submit', producedBy: { oide: '0.42.1', checksList: LIST, reviewer: { cli: 'codex', version: '1.3.0' } } });
+  });
+
+  it('checksPlan names the list it planned from: hash, source and acceptance; none for a project without checks', () => {
+    const hash = LIST.hash;
+    expect(checksPlan({ declared: true, checks: [1], accepted: true, errors: [], hash })).toEqual({ run: true, list: LIST });
+    expect(checksPlan({ declared: true, checks: [1], accepted: false, errors: [], fromRef: 'origin/main', hash })).toMatchObject({ run: false, missing: 'not-accepted', list: { hash, source: 'default-branch', accepted: false } });
+    expect(checksPlan({ declared: false, checks: [], accepted: true, errors: [], hash })).toEqual({ run: false, reason: 'This project declares no checks (.oide/checks.json).' });
+  });
+
+  it('a declared list that could not be read names no list: never the empty list’s hash marked accepted', () => {
+    // What ChecksService.forProject returns for `.oide/checks.json` holding `{ not json`: no checks, the hash of
+    // an empty list, and `accepted` (an empty list needs no acceptance).
+    const emptyHash = '4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945';
+    const plan = checksPlan({ declared: true, checks: [], accepted: true, errors: ['checks.json: Unexpected token n in JSON'], hash: emptyHash });
+    expect(plan).toEqual({ run: false, reason: 'checks.json: Unexpected token n in JSON', missing: 'unreadable' });
+    expect(plan.list).toBeUndefined();
+  });
+
+  it('an unreadable list ends checks-missing with no checks list in what produced the verdict', async () => {
+    const h = harness({ planned: { run: false, reason: 'checks.json: Unexpected token', missing: 'unreadable' }, producedBy });
+    await h.submit();
+    expect(h.ver()).toMatchObject({ state: 'checks-missing', producedBy: { oide: '0.42.1' } });
+    expect(h.ver()?.producedBy?.checksList).toBeUndefined();
+  });
+
+  it('a reviewer that ended without a verdict, or with an error, did not judge the work: not recorded', async () => {
+    for (const outcome of ['no_verdict', 'error'] as const) {
+      const h = harness({ verification: { reviewer: true }, planned: { run: true, list: LIST }, producedBy, reviewerCli: 'codex' });
+      await h.submit();
+      h.endReview(outcome);
+      await flush();
+      expect(h.ver()).toMatchObject({ state: 'failed', reviewer: 'no_verdict', producedBy: { oide: '0.42.1', checksList: LIST } });
+      expect(h.ver()?.producedBy?.reviewer).toBeUndefined();
+    }
+  });
+
+  it('a reviewer that sent findings back did judge the work: recorded on the fixing state', async () => {
+    const h = harness({ verification: { reviewer: true }, planned: { run: true, list: LIST }, producedBy, reviewerCli: 'codex' });
+    await h.submit();
+    h.endReview('fail', verdict('fail'));
+    await flush();
+    expect(h.ver()).toMatchObject({ state: 'fixing', producedBy: { reviewer: { cli: 'codex', version: '1.3.0' } } });
+  });
+
+  it('declared checks nobody accepted: the verdict records the list as not accepted, with no reviewer', async () => {
+    const list: GateChecksList = { ...LIST, source: 'default-branch', accepted: false };
+    const h = harness({ verification: { reviewer: true }, planned: { run: false, reason: 'not accepted', missing: 'not-accepted', list }, producedBy });
+    await h.submit();
+    expect(h.ver()).toMatchObject({ state: 'checks-missing', producedBy: { oide: '0.42.1', checksList: list } });
+    expect(h.ver()?.producedBy?.reviewer).toBeUndefined();
+  });
+
+  it('a reviewer CLI whose version is unknown is still named; without the option the oIDE version reads unknown', async () => {
+    const h = harness({ verification: { checks: false, reviewer: true }, planned: { run: false, reason: 'This project declares no checks (.oide/checks.json).' }, reviewerCli: 'claude' });
+    await h.submit();
+    h.endReview('pass', verdict('pass'));
+    await flush();
+    expect(h.ver()).toMatchObject({ state: 'verified', producedBy: { oide: 'unknown', reviewer: { cli: 'claude' } } });
+    expect(h.ver()?.producedBy?.checksList).toBeUndefined();
+  });
+
+  it('main merged in cleanly keeps the earlier reviewer as what judged the work', async () => {
+    const earlier = { oide: '0.41.0', checksList: LIST, reviewer: { cli: 'codex' as const, version: '1.2.0' } };
+    const h = harness({
+      verification: { reviewer: true },
+      planned: { run: true, list: LIST },
+      producedBy,
+      mergedMainOnly: true,
+      agent: { verification: { state: 'verified', round: 0, maxRounds: 3, checks: 'passed', reviewer: 'pass', fingerprint: 'fp-1', producedBy: earlier, startedAt: 1, finishedAt: 2 } },
+    });
+    h.setFingerprint('fp-2');
+    await h.svc.recheck('a1');
+    await flush();
+    expect(h.reviewer.start).not.toHaveBeenCalled();
+    // This oIDE ran the checks; the reviewer that passed the work before main was merged in still judged it.
+    expect(h.ver()).toMatchObject({ state: 'verified', reviewer: 'pass', producedBy: { oide: '0.42.1', checksList: LIST, reviewer: { ...earlier.reviewer, kept: true } } });
+  });
+
+  it('a kept review from before oIDE recorded its reviewer says so, never "no reviewer"', async () => {
+    const h = harness({
+      verification: { reviewer: true },
+      planned: { run: true, list: LIST },
+      producedBy,
+      mergedMainOnly: true,
+      // Verified with a reviewer pass by a build from before `producedBy`.
+      agent: { verification: { state: 'verified', round: 0, maxRounds: 3, checks: 'passed', reviewer: 'pass', fingerprint: 'fp-1', startedAt: 1, finishedAt: 2 } },
+    });
+    h.setFingerprint('fp-2');
+    await h.svc.recheck('a1');
+    await flush();
+    expect(h.reviewer.start).not.toHaveBeenCalled();
+    expect(h.ver()).toMatchObject({ state: 'verified', reviewer: 'pass', reason: REVIEW_KEPT_NOTE });
+    expect(h.ver()!.producedBy).toEqual({ oide: '0.42.1', checksList: LIST, reviewer: { kept: true } });
+  });
+});
+
 describe('VerificationService: gate failed work comes back when main moves', () => {
   /** Three check-failure rounds the agent answers with no change (fingerprint fp-1 throughout), then failed. */
   async function failedNoChange(h: ReturnType<typeof harness>) {
@@ -1596,7 +1711,7 @@ describe('VerificationService: gate failed work comes back when main moves', () 
     expect(h.notifyReady).toHaveBeenCalledWith('a1', { outcome: 'verified' });
     expect(h.onVerified).toHaveBeenCalledWith('a1');
     expect(h.track).toHaveBeenCalledWith({ outcome: 'verified', rounds: '0', checks: 'passed', reviewer: 'off', trigger: 'main_moved', review_kept: false, merge_only: false });
-    expect(h.onEnded).toHaveBeenCalledWith('a1', { outcome: 'verified', rounds: 0, trigger: 'main_moved' });
+    expect(h.onEnded).toHaveBeenCalledWith('a1', { outcome: 'verified', rounds: 0, trigger: 'main_moved', producedBy: { oide: 'unknown' } });
   });
 
   it('says why it checks again while the checks run', async () => {

@@ -198,7 +198,7 @@ export function registerSettingsHandlers(router: IpcRouter, s: Services, ctx: Ma
       ...(resets.length ? { rateLimitResetAt: Math.min(...resets) } : {}),
     };
   });
-  router.register('usage.stats', ({ range }) => usageStats(s.store, range));
+  router.register('usage.stats', ({ range, oideVersion }) => usageStats(s.store, range, Date.now(), oideVersion ? { oideVersion } : {}));
 }
 
 /**

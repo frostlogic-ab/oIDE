@@ -308,4 +308,15 @@ CREATE INDEX flow_events_at ON flow_events(at);
 CREATE INDEX flow_events_board ON flow_events(board_id) WHERE board_id IS NOT NULL;
 `,
   },
+  {
+    version: 10,
+    name: 'flow events: what produced a gate verdict',
+    // Gate ends record the oIDE version that ran the gate and the short hash of the checks list it used,
+    // so Usage › Flow can split first-pass yield by oIDE version and by checks list. Versions and hashes
+    // only; local, never sent. Older rows have neither (NULL).
+    up: `
+ALTER TABLE flow_events ADD COLUMN oide_version TEXT;
+ALTER TABLE flow_events ADD COLUMN checks_list TEXT;
+`,
+  },
 ];

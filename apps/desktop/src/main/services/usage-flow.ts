@@ -26,7 +26,7 @@ interface Trail {
   /** Time work waited for a person: ready (submit or gate end) → feedback or merge. */
   waits: Array<{ end: number; ms: number }>;
   /** `verified` only for `gate_verified` (needs-person work is never Verified, ADR 0035). */
-  gateEnds: Array<{ at: number; verified: boolean; rounds: number }>;
+  gateEnds: Array<{ at: number; verified: boolean; rounds: number; version?: string; list?: string }>;
   /** Gate check runs that ended with flaky checks: when, and how many. */
   flaky: Array<{ at: number; count: number }>;
   /** Times it went over its budget per card (each Continue gives it one more). */
@@ -67,7 +67,7 @@ export function trails(events: readonly FlowEvent[]): Trail[] {
         case 'gate_needs_person':
         case 'gate_failed':
           readyAt = e.at;
-          t.gateEnds.push({ at: e.at, verified: e.kind === 'gate_verified', rounds: e.value ?? 0 });
+          t.gateEnds.push({ at: e.at, verified: e.kind === 'gate_verified', rounds: e.value ?? 0, ...(e.oideVersion ? { version: e.oideVersion } : {}), ...(e.checksList ? { list: e.checksList } : {}) });
           break;
         case 'feedback_sent':
         case 'merged':
@@ -197,6 +197,51 @@ export interface UsageFlowInput {
   offsetMs: number;
   now: number;
   projects: ReadonlyArray<{ id: string; name: string }>;
+  /** Count only the gate ends this oIDE version ran, and only the agents with one of them in the range. */
+  oideVersion?: string;
+}
+
+/** Newest version first (`0.42.10` after `0.42.9`); gate ends without a version last. */
+function byVersion(a: string | undefined, b: string | undefined): number {
+  if (a === b) return 0;
+  if (a === undefined) return 1;
+  if (b === undefined) return -1;
+  const pa = a.split(/[.-]/).map((x) => (/^\d+$/.test(x) ? Number(x) : -1));
+  const pb = b.split(/[.-]/).map((x) => (/^\d+$/.test(x) ? Number(x) : -1));
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const d = (pb[i] ?? -1) - (pa[i] ?? -1);
+    if (d) return d;
+  }
+  return b.localeCompare(a);
+}
+
+/** Gate ends in `[since, until]` split by `key` (oIDE version, or checks list). */
+function gateSplit(list: readonly Trail[], since: number, until: number, key: (g: Trail['gateEnds'][number]) => string | undefined): Map<string | undefined, { gated: number; firstPass: number }> {
+  const out = new Map<string | undefined, { gated: number; firstPass: number }>();
+  for (const t of list) {
+    for (const g of t.gateEnds) {
+      if (g.at < since || g.at > until) continue;
+      const k = key(g);
+      let n = out.get(k);
+      if (!n) out.set(k, (n = { gated: 0, firstPass: 0 }));
+      n.gated++;
+      if (g.verified && g.rounds === 0) n.firstPass++;
+    }
+  }
+  return out;
+}
+
+/**
+ * The trails as one oIDE version saw them: only the gate ends it ran, and only the agents that have one in
+ * `[since, until]` (their merges, waits and lead times then belong to that version's work).
+ */
+function onVersion(list: readonly Trail[], version: string, since: number, until: number): Trail[] {
+  const out: Trail[] = [];
+  for (const t of list) {
+    const gateEnds = t.gateEnds.filter((g) => g.version === version);
+    if (gateEnds.some((g) => g.at >= since && g.at <= until)) out.push({ ...t, gateEnds });
+  }
+  return out;
 }
 
 /**
@@ -247,9 +292,19 @@ function flowWeeks(list: readonly Trail[], input: UsageFlowInput): UsageFlowWeek
 /** The `flow` part of `usage.stats`: overall, per week and per project. Undefined when the range has no flow at all. */
 export function buildUsageFlow(input: UsageFlowInput): UsageFlow | undefined {
   const since = input.sinceDay * DAY_MS - input.offsetMs;
-  const list = trails(input.events);
+  const all = trails(input.events);
+  // Every version's gate ends, before the filter: the choices a person can filter by.
+  const versions = [...gateSplit(all, since, input.now, (g) => g.version)]
+    .sort(([a], [b]) => byVersion(a, b))
+    .map(([version, n]) => ({ ...(version ? { version } : {}), ...n }));
+  const filtered = input.oideVersion !== undefined;
+  const list = filtered ? onVersion(all, input.oideVersion!, since, input.now) : all;
   const overall = flowNumbers(list, since, input.now);
-  if (!hasFlow(overall)) return undefined;
+  // A filter that matches nothing still answers (with zeros), so the screen can keep its picker.
+  if (!hasFlow(overall) && !filtered) return undefined;
+  const checksLists = [...gateSplit(list, since, input.now, (g) => g.list)]
+    .sort(([a, x], [b, y]) => y.gated - x.gated || (a === undefined ? 1 : b === undefined ? -1 : a.localeCompare(b)))
+    .map(([l, n]) => ({ ...(l ? { list: l } : {}), ...n }));
   const names = new Map(input.projects.map((p) => [p.id, p.name]));
   const byProject = new Map<string | undefined, Trail[]>();
   for (const t of list) {
@@ -265,7 +320,14 @@ export function buildUsageFlow(input: UsageFlowInput): UsageFlow | undefined {
     projects.push(id === undefined ? { name: 'Removed or unknown project', ...n } : { projectId: id, name: names.get(id)!, ...n });
   }
   projects.sort((a, b) => b.shipped - a.shipped || b.gated - a.gated || a.name.localeCompare(b.name));
-  return { ...overall, weeks: flowWeeks(list, input), projects };
+  return {
+    ...overall,
+    weeks: flowWeeks(list, input),
+    projects,
+    ...(versions.length ? { versions } : {}),
+    ...(checksLists.length ? { checksLists } : {}),
+    ...(filtered ? { oideVersion: input.oideVersion } : {}),
+  };
 }
 
 /** The board header's line: the board's cards merged since `since`, and their median lead time. */

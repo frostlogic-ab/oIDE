@@ -188,6 +188,27 @@ describe('Flow section', () => {
     expect(within(flow).getByRole('table', { name: 'Flow per project' })).toBeTruthy();
   });
 
+  it('splits gate yield by oIDE version and by checks list, and filters the numbers to one version', async () => {
+    install(async (_c, input) => mockUsageStats(input.range, NOW, (input as { oideVersion?: string }).oideVersion));
+    render(<UsageScreen />);
+    const flow = await screen.findByRole('region', { name: 'Flow' });
+    const byVersion = within(flow).getByRole('table', { name: 'Gated submissions by the oIDE version that ran the gate' });
+    expect(within(byVersion).getByText('oIDE 0.42.1')).toBeTruthy();
+    expect(within(byVersion).getByText('oIDE 0.41.0')).toBeTruthy();
+    const byList = within(flow).getByRole('table', { name: 'Gated submissions by the checks list the gate used' });
+    expect(within(byList).getByText('Checks list a1b2c3')).toBeTruthy();
+
+    fireEvent.change(within(flow).getByLabelText('oIDE version'), { target: { value: '0.41.0' } });
+    await waitFor(() => expect(invoke).toHaveBeenLastCalledWith('usage.stats', { range: '7d', oideVersion: '0.41.0' }));
+    await screen.findByText('Only the gates oIDE 0.41.0 ran, and the agents they ran on.');
+    expect((screen.getByLabelText('oIDE version') as HTMLSelectElement).value).toBe('0.41.0');
+    // Filtered to one version: its split by version would be one row, so it goes.
+    expect(screen.queryByRole('table', { name: 'Gated submissions by the oIDE version that ran the gate' })).toBeNull();
+
+    fireEvent.change(screen.getByLabelText('oIDE version'), { target: { value: '' } });
+    await waitFor(() => expect(invoke).toHaveBeenLastCalledWith('usage.stats', { range: '7d' }));
+  });
+
   it('leaves out numbers without data: no empty tiles, no charts, no rounds', async () => {
     install(async (_c, { range }) => ({ ...stats(range), flow: { ...noFlow, outcome: { merged: 0, discarded: 0, closed: 0, open: 2 } } }));
     render(<UsageScreen />);

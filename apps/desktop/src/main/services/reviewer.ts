@@ -414,13 +414,13 @@ export class ReviewerService {
   /** Builders whose cross-vendor reviewer could not run and whose fallback review is being started: Cancel stops it. */
   private readonly fallingBack = new Map<string, { cancelled: boolean }>();
   private readonly unsubscribe: Array<() => void> = [];
-  private readonly endedListeners = new Set<(e: { builderId: string; trigger: ReviewTrigger; outcome: ReviewOutcome; verdict?: ReviewVerdict }) => void>();
+  private readonly endedListeners = new Set<(e: { builderId: string; trigger: ReviewTrigger; outcome: ReviewOutcome; verdict?: ReviewVerdict; provider: AgentProvider }) => void>();
   private closed = false;
 
   constructor(private readonly o: ReviewerOptions) {}
 
   /** A review ended (verdict, no verdict, cancelled or error): the verification gate listens (ADR 0036). */
-  onEnded(fn: (e: { builderId: string; trigger: ReviewTrigger; outcome: ReviewOutcome; verdict?: ReviewVerdict }) => void): () => void {
+  onEnded(fn: (e: { builderId: string; trigger: ReviewTrigger; outcome: ReviewOutcome; verdict?: ReviewVerdict; provider: AgentProvider }) => void): () => void {
     this.endedListeners.add(fn);
     return () => this.endedListeners.delete(fn);
   }
@@ -833,7 +833,7 @@ export class ReviewerService {
   private emitEnded(review: Review, outcome: ReviewOutcome): void {
     for (const fn of [...this.endedListeners]) {
       try {
-        fn({ builderId: review.builderId, trigger: review.trigger, outcome, ...(review.verdict ? { verdict: review.verdict } : {}) });
+        fn({ builderId: review.builderId, trigger: review.trigger, outcome, provider: review.provider, ...(review.verdict ? { verdict: review.verdict } : {}) });
       } catch (err) {
         this.o.log?.warn('a review listener failed', err);
       }
