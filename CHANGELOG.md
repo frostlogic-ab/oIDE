@@ -10,6 +10,13 @@ Conventional Commit titles of merged pull requests, in the release pull request 
 `main`. Do not add entries by hand; give your pull request a good title instead. The pipeline is
 described in [docs/wiki/pages/release-pipeline.md](docs/wiki/pages/release-pipeline.md).
 
+## [1.2.0](https://github.com/frostlogic-ab/oIDE/compare/v1.1.0...v1.2.0) (2026-12-03)
+
+
+### Added
+
+* **bypass:** Bypass may work in the project folder; built-in techniques off by default ([5662776](https://github.com/frostlogic-ab/oIDE/commit/56627760a125b73beea23d34028ca54d524fe04e))
+
 ## [1.1.0](https://github.com/frostlogic-ab/oIDE/compare/v1.0.0...v1.1.0) (2026-12-03)
 
 
