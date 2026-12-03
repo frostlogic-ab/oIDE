@@ -24,6 +24,8 @@ import {
   readPrConventions,
   mergeLocal as gitMergeLocal,
   mergeRefInto,
+  mergeKeepingBothSides,
+  type KeepBothResult,
   revertMerge as gitRevertMerge,
   parseMergeTree,
   predictMerge as gitPredictMerge,
@@ -45,6 +47,8 @@ import {
 import {
   budgetHeld,
   countBucket,
+  forgeAutoMergeOn,
+  landingModeOf,
   parseIssueUrl,
   sameRepo,
   sensitivePathReason,
@@ -70,6 +74,7 @@ import { isAllowedExternalUrl } from '../security/external.js';
 import type { ProjectsService } from './projects.js';
 import { CHECKS_POLL_MS, PrWatcher, toAgentPr } from './pr-watch.js';
 import { LeftoversService } from './leftovers.js';
+import { noteConflictFiles } from './conflict-hotspots.js';
 
 /** Minimal view of the agents the git service needs (avoids a cycle with AgentsService). */
 export interface AgentLookup {
@@ -82,6 +87,8 @@ export interface AgentLookup {
   setMergeConflict?(agentId: string, info: AgentSummary['mergeConflict']): void;
   /** "Conflicts with main" on the tile (keep branches current): set and cleared by the keep-current round. */
   setBaseConflict?(agentId: string, info: AgentSummary['baseConflict']): void;
+  /** "Resolved by oIDE: kept both sides" (Review): set after a merge of main whose add/add conflicts oIDE resolved. */
+  setKeptBoth?(agentId: string, info: AgentSummary['keptBoth']): void;
   /** "Fixing CI" / "Fixing PR conflicts" on the tile (PR auto-fix). */
   setPrFix?(agentId: string, fix: AgentSummary['prFix']): void;
   /** An archived agent's summary (Archived view), or undefined. */
@@ -718,8 +725,10 @@ export class GitService {
     const r = await gitMergeLocal(p.path, ref, { message: `Merge ${where.branch} (${a.title})`, ...(opts.autoStash === false ? { autoStash: false } : {}) });
     if (r.error && !r.conflicts.length) throw new IpcError(r.error, r.blockedBy ? 'conflict' : 'git_failed');
     // Remembered for "Ask <agent> to resolve" when the prediction could not see these conflicts.
-    if (r.conflicts.length) this.mergeConflicts.set(agentId, r.conflicts);
-    else this.mergeConflicts.delete(agentId);
+    if (r.conflicts.length) {
+      this.mergeConflicts.set(agentId, r.conflicts);
+      this.noteConflicts(p.id, r.conflicts, false);
+    } else this.mergeConflicts.delete(agentId);
     this.changed(p.id);
     if (r.ok && (await this.fullyMerged(p.path, where.worktree, where.branch))) {
       // Merged agents move to the Archived view (row, summary and transcript stay); worktree cleanup follows Settings.
@@ -962,7 +971,7 @@ export class GitService {
     if (!label || label === 'HEAD' || !isSafeRef(label)) return undefined;
     const git = new Git({ cwd: p.path });
     const [local, remote] = await Promise.all([git.revParse(`refs/heads/${label}`), git.revParse(`refs/remotes/origin/${label}`)]);
-    const viaPr = (a.pr && (a.pr.state === 'open' || a.pr.state === 'draft')) || this.o.settings.get().agents.landing.openPr === 'verified';
+    const viaPr = (a.pr && (a.pr.state === 'open' || a.pr.state === 'draft')) || landingModeOf(this.o.settings.get(), a.projectId) === 'pull_request';
     if (remote && (viaPr || !local)) return { ref: `origin/${label}`, sha: remote, label };
     if (local) return { ref: label, sha: local, label };
     return undefined;
@@ -1080,8 +1089,19 @@ export class GitService {
     if (f.conflicts) {
       const known = a.baseConflict;
       const fresh = !known || known.targetSha !== target.sha || known.target !== target.ref;
+      // Every conflicted hunk only added lines on both sides: keep both and let the gate check it, no agent turn.
+      if (fresh && this.keepBothOn(p.id)) {
+        if (f.binary.length || f.submodules.length) this.trackKeepBoth('needs_agent', 0);
+        else {
+          const auto = await this.keepBothInBranch(a, worktree, head, target, hooks);
+          if (auto !== 'needs_agent') return auto;
+        }
+      }
       this.o.agents.setBaseConflict?.(a.id, { target: target.ref, targetSha: target.sha, files: f.files.slice(0, 1000), binary: f.binary, submodules: f.submodules, at: Date.now() });
-      if (fresh) await hooks.onConflicts(a, isPr);
+      if (fresh) {
+        this.noteConflicts(p.id, f.files, false);
+        await hooks.onConflicts(a, isPr);
+      }
       return 'conflicts';
     }
     return this.serialPush(a.id, async (): Promise<KeepCurrentOutcome> => {
@@ -1111,10 +1131,80 @@ export class GitService {
     });
   }
 
+  /** Settings › Projects › Resolve conflicts where both sides only added lines (on unless turned off for the project). */
+  private keepBothOn(projectId: string): boolean {
+    return this.o.settings.get().agents.landing?.keepBoth?.[projectId] !== false;
+  }
+
+  private trackKeepBoth(outcome: 'resolved' | 'needs_agent', hunks: number): void {
+    this.o.ctx.telemetry?.service.track('merge_conflict_auto', { outcome, hunks: countBucket(hunks) });
+  }
+
+  /** Conflict hotspots (Usage › Flow): the files of one conflict, kept locally for 30 days. */
+  private noteConflicts(projectId: string, files: readonly string[], keptBoth: boolean): void {
+    try {
+      noteConflictFiles(this.o.store.ui.kv, projectId, files, keptBoth, Date.now());
+    } catch (err) {
+      this.o.ctx.log.debug('could not note conflicted files', { error: (err as Error).message });
+    }
+  }
+
+  /**
+   * Merge `sha` (what the branch lands on, `label`) into the agent's worktree, resolving conflicts where both
+   * sides only added lines by keeping both (ADR 0038 amendment 2026-12-02). Resolved: the merge is committed
+   * with the agent trailer, Review gets "Resolved by oIDE: kept both sides" (`keptBoth`) and it is counted.
+   * Anything else: the merge is aborted and the worktree is as before (`needs_agent`). The caller holds the
+   * agent's push queue and made sure nothing is uncommitted.
+   */
+  private async mergeKeepingBoth(a: AgentSummary, worktree: string, sha: string, label: string): Promise<KeepBothResult> {
+    const title = a.title.replace(/[\r\n]+/g, ' ').trim().slice(0, 200);
+    const branch = (a.branch ?? '').replace(/^refs\/heads\//, '');
+    const r = await mergeKeepingBothSides(worktree, sha, { message: `Merge ${label} into ${branch}`, trailers: title ? [`${AGENT_TRAILER}: ${title}`] : [] });
+    if (r.outcome === 'resolved') {
+      this.o.agents.setKeptBoth?.(a.id, { target: label, targetSha: sha, sha: r.sha, files: r.files.slice(0, 100).map((f) => ({ path: f.path, hunks: f.hunks, shown: f.shown })), at: Date.now() });
+      this.noteConflicts(a.projectId, r.files.map((f) => f.path), true);
+      this.trackKeepBoth('resolved', r.hunks);
+      this.o.ctx.log.debug('kept both sides of conflicts that only added lines', { agent: a.id, files: r.files.length, hunks: r.hunks });
+    } else if (r.outcome === 'needs_agent') {
+      this.trackKeepBoth('needs_agent', r.hunks);
+      this.o.ctx.log.debug('conflicts need the agent', { agent: a.id, reason: r.reason, files: r.conflicts.length, error: r.error });
+    }
+    return r;
+  }
+
+  /**
+   * Keep branches current, conflicts found: in the agent's push queue, after checking again that nothing
+   * moved, try keeping both sides. Resolved (or git merged it cleanly after all): `merged`, and re-verify on
+   * its own runs the gate on the merged tree (checks in full; a failing check is a normal round).
+   */
+  private keepBothInBranch(
+    a: AgentSummary,
+    worktree: string,
+    head: string,
+    target: { ref: string; sha: string },
+    hooks: { still(): boolean },
+  ): Promise<KeepCurrentOutcome | 'needs_agent'> {
+    return this.serialPush(a.id, async (): Promise<KeepCurrentOutcome | 'needs_agent'> => {
+      const now = this.o.agents.get(a.id);
+      if (this.closed || !now || !this.waitingToLand(now) || !hooks.still() || !this.keepBothOn(now.projectId)) return 'skipped';
+      if ((await new Git({ cwd: worktree }).revParse('HEAD')) !== head || (await this.hasLocalChanges(worktree))) return 'skipped';
+      const r = await this.mergeKeepingBoth(now, worktree, target.sha, target.ref);
+      if (r.outcome === 'needs_agent') return 'needs_agent';
+      this.o.agents.setBaseConflict?.(a.id, undefined);
+      this.keptCurrent.add(a.id);
+      this.changed(now.projectId);
+      void this.settleDiff(a.id).catch(() => undefined);
+      try {
+        this.onKeptCurrent?.(a.id);
+      } catch {}
+      return 'merged';
+    });
+  }
+
   /**
    * The verification gate reached Verified again (core's onVerified): a branch that got main merged in
    * (or its conflicts with main sent) is pushed to its open pull request, on the verified worktree only.
-   * With landing's Open pull requests on their own on, landing pushes it instead (`autoOpenPr`).
+   * When the project lands as a pull request (How work lands), landing pushes it instead (`autoOpenPr`).
    */
   pushKeptCurrent(agentId: string): Promise<'pushed' | 'skipped' | 'failed'> {
     if (this.closed || !this.keptCurrent.has(agentId)) return Promise.resolve('skipped');
@@ -1122,11 +1212,11 @@ export class GitService {
   }
 
   private async pushKeptCurrentNow(agentId: string): Promise<'pushed' | 'skipped' | 'failed'> {
-    if (this.o.settings.get().agents.landing.openPr === 'verified') {
+    const a = this.o.agents.get(agentId);
+    if (a && landingModeOf(this.o.settings.get(), a.projectId) === 'pull_request') {
       this.keptCurrent.delete(agentId);
       return 'skipped';
     }
-    const a = this.o.agents.get(agentId);
     if (!a || !this.landing) return 'skipped';
     const pr = a.pr;
     if (!pr || (pr.state !== 'open' && pr.state !== 'draft')) {
@@ -1724,8 +1814,8 @@ export class GitService {
   }
 
   /**
-   * Settings › Agents › Open pull requests on their own (`agents.landing.openPr: 'verified'`): called
-   * by the verification gate when an agent reaches Verified. In order: the setting is on; the project is
+   * Settings › Projects › How work lands › Pull request (`agents.landing.mode[projectId]: 'pull_request'`):
+   * called by the verification gate when an agent reaches Verified. In order: that is the project's mode; the project is
    * trusted; the agent is a branch agent with a worktree of its own that exists, not working, its
    * verification `verified`; its work needs no person; the worktree still matches what was verified;
    * `gh` and a remote are there (else nothing, silently); this fingerprint was not handled before. Then
@@ -1742,7 +1832,7 @@ export class GitService {
 
   private async autoOpenPrNow(a: AgentSummary): Promise<AutoOpenOutcome> {
     if (this.closed || !this.landing) return 'skipped';
-    if (this.o.settings.get().agents.landing.openPr !== 'verified') return 'skipped';
+    if (landingModeOf(this.o.settings.get(), a.projectId) !== 'pull_request') return 'skipped';
     const p = this.o.projects.get(a.projectId);
     if (!p?.trusted) return 'skipped';
     const cur = this.o.agents.get(a.id);
@@ -1902,6 +1992,15 @@ export class GitService {
       await this.refuseWhileWorking(a, worktree, 'Merge main in');
       await this.commitPending(a, worktree, 'uncommitted work', 'merging main in');
       const r = await mergeRefInto(worktree, sha, { message: `Merge ${base} into ${a.branch.replace(/^refs\/heads\//, '')}`, trailers: [`Oide-Agent: ${a.title}`] });
+      if (!r.ok && r.conflicts.length) {
+        // Conflicts where both sides only added lines: keep both; the queue then runs the gate on the merged tree.
+        if (this.keepBothOn(p.id) && (await this.mergeKeepingBoth(a, worktree, sha, base)).outcome !== 'needs_agent') {
+          await this.settleDiff(a.id);
+          this.changed(a.projectId);
+          return { ok: true, conflicts: [], merged: true };
+        }
+        this.noteConflicts(p.id, r.conflicts, false);
+      }
       if (r.merged) await this.settleDiff(a.id);
       this.changed(a.projectId);
       return r;
@@ -2095,10 +2194,11 @@ export class GitService {
     if (!p?.trusted) return 'skipped';
     if (this.o.isOnline && !this.o.isOnline()) return 'skipped';
     const cfg = this.o.settings.get().agents.landing?.autoMerge?.[a.projectId];
+    const cfgOn = forgeAutoMergeOn(this.o.settings.get(), a.projectId);
     const st = this.autoMergeState(a.id, pr.number);
     const ours = !!st.requestedHead && pr.autoMerge?.on === true;
     // Nothing to do (the switch is off and oIDE asked for nothing on this PR): no git, no gh.
-    if (!cfg?.on && !ours) return 'skipped';
+    if (!cfgOn && !ours) return 'skipped';
     if (this.autoMergeBusy.has(a.id)) return 'skipped';
     this.autoMergeBusy.add(a.id);
     try {
@@ -2139,7 +2239,7 @@ export class GitService {
         this.o.ctx.log.debug('auto-merge: turned off for unverified work', { agent: a.id });
         return 'turned_off';
       }
-      if (ready !== 'ok' || !cfg?.on || !pr.headSha || !/^[0-9a-f]{40,64}$/.test(pr.headSha)) return 'skipped';
+      if (ready !== 'ok' || !cfg?.on || !cfgOn || !pr.headSha || !/^[0-9a-f]{40,64}$/.test(pr.headSha)) return 'skipped';
       // Condition 5. gh too old to say whether auto-merge is on: it cannot be checked, so not asked.
       if (!pr.autoMerge) return 'skipped';
       if (pr.autoMerge.on) {
@@ -2177,7 +2277,7 @@ export class GitService {
       }
       // Everything again right before asking (the rules lookup took a while).
       const cfgNow = this.o.settings.get().agents.landing?.autoMerge?.[a.projectId];
-      if (this.closed || !cfgNow?.on || (rules.state !== 'protected' && !cfgNow.withoutRequiredChecks) || !this.o.projects.get(a.projectId)?.trusted) return 'skipped';
+      if (this.closed || !cfgNow?.on || !forgeAutoMergeOn(this.o.settings.get(), a.projectId) || (rules.state !== 'protected' && !cfgNow.withoutRequiredChecks) || !this.o.projects.get(a.projectId)?.trusted) return 'skipped';
       if (this.mainCiHold?.(a.projectId, base)) return 'held_main_red';
       if ((await this.mergeReady(a, pr)) !== 'ok') return 'skipped';
       const cur = this.o.agents.get(a.id);

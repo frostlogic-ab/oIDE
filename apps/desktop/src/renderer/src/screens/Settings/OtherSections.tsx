@@ -1,33 +1,21 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { TELEMETRY_EVENT_NAMES, TELEMETRY_EVENTS, TIP_IDS, type Project, type Settings, type TelemetryStatus } from '@oide/protocol';
 import { ACCENT_OPTIONS, Toggle, cn } from '@oide/ui';
-import { invokeOr, ipcErrorMessage, oide } from '../../lib/bridge';
+import { invokeOr } from '../../lib/bridge';
 import { INCLUDED, NEVER_SENT } from '../../components/TelemetryConsent';
-import { useProjects } from '../../stores/projects';
 import { useSettings } from '../../stores/settings';
-import { navigate, settingsAnchorId } from '../../stores/router';
+import { navigate } from '../../stores/router';
 import { toast } from '../../stores/ui';
 import { trackTipsReset } from '../../lib/telemetry';
 import type { LoadError } from './index';
 import { themeOptions } from '../../extensions/model';
 import { useExtensions } from '../../extensions/store';
 import { H1, Rd, Row, Sec, outlineBtn, savePatch } from './ui';
-import { ProjectChecksEditor } from './ProjectChecksEditor';
-import { ProjectAutoMerge } from './ProjectAutoMerge';
-import { ProjectLocalMerge } from './ProjectLocalMerge';
-import { ProjectLeftovers } from './ProjectLeftovers';
+import { ProjectPanels } from './ProjectPanels';
 
 /* ---------------------------------------------------------------- Projects */
 
 export function ProjectsSection({ projects, errors, settings }: { projects: Project[]; errors: LoadError[]; settings: Settings | null }) {
-  const setTrust = async (p: Project, trusted: boolean) => {
-    try {
-      const updated = await oide.invoke('projects.trust', { projectId: p.id, trusted });
-      useProjects.getState().set(useProjects.getState().list.map((x) => (x.id === p.id ? updated : x)));
-    } catch (err) {
-      toast(`Could not change trust for ${p.name}: ${ipcErrorMessage(err)}`, 'error');
-    }
-  };
   return (
     <>
       <H1>Projects</H1>
@@ -36,50 +24,7 @@ export function ProjectsSection({ projects, errors, settings }: { projects: Proj
         and project MCP servers. Checks (<span className="font-mono">.oide/checks.json</span>) run only in trusted projects, and only after you accept the list on this computer.
       </Rd>
       <Sec>Open projects</Sec>
-      {projects.length === 0 && <Rd className="mt-3">No projects open.</Rd>}
-      {projects.map((p) => {
-        const errs = errors.filter((e) => e.projectId === p.id);
-        return (
-          <div key={p.id} id={settingsAnchorId('project', p.id)} tabIndex={-1} className="pb-3.5 border-b border-line-6 outline-none scroll-mt-4">
-            <Row
-              title={p.name}
-              desc={
-                <>
-                  <span className="font-mono text-[11.5px]">{p.path}</span>
-                  {errs.map((e) => (
-                    <span key={e.file} className="block mt-1 text-warn">
-                      <span className="font-mono">{e.file}</span>: {e.message}
-                    </span>
-                  ))}
-                </>
-              }
-            >
-              {({ titleId }) => (
-                <label className="flex items-center gap-2 cursor-pointer">
-                  <input type="checkbox" className="accent-accent" aria-describedby={titleId} checked={p.trusted} onChange={(e) => void setTrust(p, e.target.checked)} />
-                  Trusted
-                </label>
-              )}
-            </Row>
-            <div id={settingsAnchorId('checks', p.id)} tabIndex={-1} className="outline-none scroll-mt-4">
-              <ProjectChecksEditor project={p} />
-            </div>
-            {settings && (
-              <div id={settingsAnchorId('auto-merge', p.id)} tabIndex={-1} className="outline-none scroll-mt-4">
-                <ProjectAutoMerge project={p} settings={settings} />
-              </div>
-            )}
-            {settings && (
-              <div id={settingsAnchorId('local-merge', p.id)} tabIndex={-1} className="outline-none scroll-mt-4">
-                <ProjectLocalMerge project={p} settings={settings} />
-              </div>
-            )}
-            <div id={settingsAnchorId('leftovers', p.id)} tabIndex={-1} className="outline-none scroll-mt-4">
-              <ProjectLeftovers project={p} />
-            </div>
-          </div>
-        );
-      })}
+      <ProjectPanels projects={projects} errors={errors} settings={settings} />
     </>
   );
 }

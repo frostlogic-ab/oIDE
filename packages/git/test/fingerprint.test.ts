@@ -1,4 +1,4 @@
-import { readFileSync, statSync } from 'node:fs';
+import { readFileSync, statSync, utimesSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { worktreeFingerprint } from '../src/index.js';
@@ -65,6 +65,28 @@ describe('worktreeFingerprint', () => {
     const after = await worktreeFingerprint(repo);
     expect(after).toBe(before);
     expect(after).toBe(sh(repo, 'rev-parse', 'HEAD^{tree}').trim());
+  });
+
+  it('sees a same-size edit made in the same second as the index was written (racy git)', async () => {
+    // Git trusts an entry's cached stat only when the file is older than the index; an entry as new
+    // as the index is "racy" and re-hashed. Pin the file and the index to the same whole second T
+    // so the outcome does not depend on how fast the test runs. ctime cannot be set, so it is
+    // switched off as a stat signal; mtime, size and inode then match the cached entry exactly.
+    const repo = makeRepo({ 'a.txt': 'one\n' });
+    sh(repo, 'config', 'core.trustctime', 'false');
+    const t = Math.floor(Date.now() / 1000) - 100;
+    utimesSync(join(repo, 'a.txt'), t, t);
+    sh(repo, 'update-index', '--refresh'); // the index now caches a.txt with mtime T
+    const clean = sh(repo, 'rev-parse', 'HEAD^{tree}').trim();
+    write(repo, 'a.txt', 'two\n'); // same size
+    utimesSync(join(repo, 'a.txt'), t, t);
+    // The index "was written" in that same second. No `git status` before the fingerprint: writing
+    // the index would smudge the racy entry (cached size 0) and hide the bug.
+    utimesSync(join(repo, '.git', 'index'), t, t);
+    const fp = await worktreeFingerprint(repo);
+    expect(fp).not.toBe(clean);
+    commitAll(repo, 'work');
+    expect(fp).toBe(sh(repo, 'rev-parse', 'HEAD^{tree}').trim());
   });
 
   it('leaves the real index, the staging area and the files alone', async () => {

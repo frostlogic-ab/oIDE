@@ -47,6 +47,13 @@ export const FLOW_EVENT_KINDS = ['started', 'submitted', 'gate_verified', 'gate_
 export const FlowEventKind = z.enum(FLOW_EVENT_KINDS);
 export type FlowEventKind = z.infer<typeof FlowEventKind>;
 
+/** A gate end's oIDE version (`0.42.1`, or `unknown` for a build whose version is not one). */
+export const FlowOideVersion = z.string().regex(/^(?:\d{1,4}\.\d{1,4}\.\d{1,6}(?:-[0-9A-Za-z.]{1,20})?|unknown)$/);
+/** Characters of a checks-list hash a gate end keeps (`GateProducedBy.checksList.hash`, shortened). */
+export const FLOW_CHECKS_HASH_LENGTH = 12;
+/** A gate end's checks list: the start of its sha256. */
+export const FlowChecksList = z.string().regex(/^[0-9a-f]{6,64}$/);
+
 const Ms = z.number().nonnegative();
 const Spread = z.object({ median: Ms, p90: Ms, n: Count });
 
@@ -89,10 +96,25 @@ export const UsageFlowWeek = z.object({
 });
 export type UsageFlowWeek = z.infer<typeof UsageFlowWeek>;
 
+/** Gate ends in the range under one oIDE version or one checks list: how many, and how many Verified with no send-back. */
+const GateSplit = z.object({ gated: Count, firstPass: Count });
+
 export const UsageFlow = FlowNumbers.extend({
   weeks: z.array(UsageFlowWeek),
   /** Per project with any flow in the range, most merges first. No `projectId`: removed or unknown. */
   projects: z.array(FlowNumbers.extend({ projectId: Id.optional(), name: z.string() })),
+  /**
+   * Gate ends in the range by the oIDE version that ran them, newest version first; no `version`: gate ends
+   * from before oIDE recorded it. Always over every version, so the filter can offer them all. Absent when no gate ended.
+   */
+  versions: z.array(GateSplit.extend({ version: FlowOideVersion.optional() })).optional(),
+  /** Gate ends in the range by the checks list they used (short hash), most first; no `list`: none recorded or no list. Follows the filter. Absent when no gate ended. */
+  checksLists: z.array(GateSplit.extend({ list: FlowChecksList.optional() })).optional(),
+  /**
+   * The oIDE version the numbers are filtered to (`usage.stats { oideVersion }`): only gate ends that version
+   * ran count, and only the agents with one of them.
+   */
+  oideVersion: FlowOideVersion.optional(),
 });
 export type UsageFlow = z.infer<typeof UsageFlow>;
 
@@ -104,6 +126,22 @@ export const BoardFlow = z.object({
   leadFrom: z.enum(['approval', 'start', 'mixed']).optional(),
 });
 export type BoardFlow = z.infer<typeof BoardFlow>;
+
+/**
+ * A file that conflicted often (Usage › Flow, "Conflict hotspots", ADR 0038 amendment 2026-12-02): how many
+ * times over the last 30 days merging main into an agent's branch, or a branch into main, conflicted in it,
+ * and how many of those oIDE resolved by keeping both sides. Local only; never sent.
+ */
+export const ConflictHotspot = z.object({
+  path: z.string(),
+  /** No `projectId`: a removed project. */
+  projectId: Id.optional(),
+  project: z.string().optional(),
+  count: Count,
+  keptBoth: Count,
+  lastAt: z.number(),
+});
+export type ConflictHotspot = z.infer<typeof ConflictHotspot>;
 
 export const UsageStats = z.object({
   range: UsageRange,
@@ -142,6 +180,8 @@ export const UsageStats = z.object({
   busiestDay: z.object({ date: z.string(), tokens: Count }).optional(),
   /** Flow numbers (lead time, first-pass yield, fix rounds, …): see `UsageFlow`. */
   flow: UsageFlow.optional(),
+  /** The files that conflicted most often over the last 30 days, whatever the range (at most 10, most first). Absent when none. */
+  conflictHotspots: z.array(ConflictHotspot).max(10).optional(),
 });
 export type UsageStats = z.infer<typeof UsageStats>;
 

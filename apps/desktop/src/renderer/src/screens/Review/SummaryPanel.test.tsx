@@ -7,7 +7,8 @@ import { setupMockApp } from '../SourceControl/testing';
 import { useAgents } from '../../stores/agents';
 import { useRouter } from '../../stores/router';
 import { useUi } from '../../stores/ui';
-import { SummaryPanel, packageJsonReasonText } from './SummaryPanel';
+import { SummaryPanel, landingNoteText, packageJsonReasonText } from './SummaryPanel';
+import { useSettings } from '../../stores/settings';
 
 afterEach(cleanup);
 
@@ -301,6 +302,26 @@ describe('SummaryPanel verification (ADR 0036)', () => {
     expect(b.queryByText('Changed since verified')).toBeNull();
   });
 
+  it('shows what produced the verdict in one line under it, with the details on hover', async () => {
+    await setupMockApp();
+    const producedBy = { oide: '0.42.1', checksList: { hash: 'a1b2c3'.padEnd(64, '9'), source: 'checkout' as const, accepted: true }, reviewer: { cli: 'codex' as const, version: '1.3' } };
+    render(panel({ ...useAgents.getState().byId['a-webhook']!, verification: gate('verified', { fingerprint: 'fp', finishedAt: Date.now(), producedBy }) }));
+    const line = within(block()).getByTestId('verification-produced-by');
+    expect(line.textContent).toBe('oIDE 0.42.1 · checks list a1b2c3 (accepted) · reviewer Codex 1.3');
+    expect(line.getAttribute('title')).toContain(`Checks list: ${'a1b2c3'.padEnd(64, '9')}`);
+    expect(line.getAttribute('title')).toContain("Read from: the project's main checkout");
+  });
+
+  it('no produced-by line while the gate works, or for a verdict from before oIDE recorded it', async () => {
+    await setupMockApp();
+    const producedBy = { oide: '0.42.1' };
+    render(panel({ ...useAgents.getState().byId['a-webhook']!, verification: gate('reviewing', { producedBy }) }));
+    expect(within(block()).queryByTestId('verification-produced-by')).toBeNull();
+    cleanup();
+    render(panel({ ...useAgents.getState().byId['a-webhook']!, verification: gate('verified', { fingerprint: 'fp', finishedAt: Date.now() }) }));
+    expect(within(block()).queryByTestId('verification-produced-by')).toBeNull();
+  });
+
   it('says "Changed since verified" when the worktree moved on', async () => {
     const { invoke, real } = await setupMockApp();
     invoke.mockImplementation(async (command, input) => (command === 'verification.changed' ? { changed: true } : real(command, input)) as never);
@@ -344,5 +365,28 @@ describe('SummaryPanel: the card changed', () => {
     rerender(<SummaryPanel agent={agent} comments={[]} onSendFeedback={async () => {}} onJump={() => {}} />);
     expect(screen.getByRole('note', { name: 'Card changed' }).textContent).toContain('The card changed since this agent started · criteria');
     expect(screen.getByRole('button', { name: 'Send the changes' })).toBeTruthy();
+  });
+});
+
+describe('SummaryPanel: how the work lands (Settings › Projects › How work lands)', () => {
+  const verified = { state: 'verified', round: 0, maxRounds: 3, checks: 'passed', reviewer: 'off', fingerprint: 'f', startedAt: 1 } as AgentVerification;
+
+  it('names the landing mode in one line; nothing under Manual; never for work that needs a person', () => {
+    const agent = { verification: verified } as AgentSummary;
+    expect(landingNoteText('manual', agent, 'main')).toBeUndefined();
+    expect(landingNoteText('pull_request', agent, 'main')).toBe('Will land as a pull request');
+    expect(landingNoteText('pull_request', {} as AgentSummary, 'main')).toBe('Will land as a pull request once Verified');
+    expect(landingNoteText('merge_main', agent, 'main')).toBe('Will merge into main once checks pass');
+    expect(landingNoteText('merge_main', { verification: { ...verified, state: 'needs-person' } } as AgentSummary, 'main')).toBe('Needs a person: oIDE will not land it on its own.');
+  });
+
+  it('shows it under the buttons for the agent’s project', async () => {
+    await setupMockApp();
+    await useSettings.getState().load();
+    const agent = useAgents.getState().byId['a-webhook']!;
+    const s = useSettings.getState().settings!;
+    act(() => useSettings.setState({ settings: { ...s, agents: { ...s.agents, landing: { ...s.agents.landing, mode: { [agent.projectId]: 'merge_main' } } } } }));
+    render(<SummaryPanel agent={agent} comments={[]} onSendFeedback={async () => {}} onJump={() => {}} />);
+    expect(screen.getByTestId('landing-note').textContent).toMatch(/^Will merge into .+ once checks pass$/);
   });
 });

@@ -40,6 +40,12 @@ describe('Settings › Projects › Ask the forge to merge verified pull request
     const r = { base: 'main', requiredChecks: 0, requiredReviews: 0, checkedAt: 1 };
     expect(rulesLine({ ...r, state: 'unprotected' }, false)).toBe('main has no required checks: GitHub would merge at once. oIDE does not ask.');
     expect(rulesLine({ ...r, state: 'unprotected' }, true)).toMatch(/oIDE asks anyway/);
-    expect(rulesLine({ ...r, state: 'unknown', error: 'HTTP 403' }, false)).toBe('oIDE could not read the rules of main (HTTP 403). oIDE does not ask.');
+    // Said plainly; gh's own message is a details line under it.
+    expect(rulesLine({ ...r, state: 'unknown', error: 'HTTP 403: Upgrade to GitHub Pro or make this repository public to enable this feature.' }, false)).toBe(
+      "GitHub doesn't let oIDE read main's rules on this plan, so oIDE won't ask it to merge.",
+    );
+    expect(rulesLine({ ...r, state: 'unknown', error: 'HTTP 403' }, false)).toMatch(/^GitHub doesn't let oIDE read main's rules on this plan/);
+    expect(rulesLine({ ...r, state: 'unknown', error: 'connection refused' }, false)).toBe("oIDE couldn't read main's rules, so oIDE won't ask it to merge.");
+    expect(rulesLine({ ...r, state: 'unknown' }, true)).toMatch(/oIDE asks it to merge anyway/);
   });
 });

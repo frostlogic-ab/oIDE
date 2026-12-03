@@ -126,22 +126,37 @@ How far it goes, and who stays in charge:
   after the gate finished.
 
 **Verified is evidence, not proof.** Checks only measure what your checks measure, and a reviewer can
-be wrong. oIDE never merges because of it; you still read the diff and decide. Two switches let it
-push on its own, both in **Settings > Agents**:
+be wrong. Unless you choose otherwise per project (below), oIDE never lands work because of it; you still
+read the diff and decide.
 
 - **Fix pull requests on their own** (on by default): an agent's CI or conflict fix for an open PR is
   pushed, and with the gate on that push waits until the work is Verified (or the gate does not
   apply). A failed gate leaves the push to you.
-- **Open pull requests on their own** (off by default): once the work is Verified, and the files have
-  not changed since, oIDE opens the pull request itself (the same as clicking Open PR), or pushes to
-  the one already open. Never for work that failed, needs a person or changed, never in an untrusted
-  project. The toast offers View, Review says "Opened by oIDE after verification", and if `gh` refuses
-  you get one warning and the Open PR button stays.
+
+### How work lands
+
+Each trusted project has one choice, in **Settings > Projects > How work lands** (on this computer only;
+nothing in the repository can change it):
+
+- **Manual** (default): nothing lands without a click.
+- **Pull request**: once the work is Verified, and the files have not changed since, oIDE opens the pull
+  request itself (the same as clicking Open PR), or pushes to the one already open. The toast offers View,
+  Review says "Opened by oIDE after verification", and if `gh` refuses you get one warning and the Open PR
+  button stays.
+- **Merge into main**: no pull request. One at a time, oldest first, oIDE merges main into the Verified
+  work, runs your project's checks on that merged tree, and merges it into main and pushes only if they pass
+  and the work is still exactly what was verified. It needs declared checks, never force-pushes or rebases,
+  and each merge's notice offers **Revert this merge** (a revert commit). If the remote refuses the push (a
+  protected branch), oIDE stops merging for that project, tells you why once, and suggests Pull request.
+
+In every mode: never for work that failed, needs a person or changed since it was verified, never for a
+card in Won't do, never in an untrusted project. Review's summary says which applies: "Will land as a pull
+request" or "Will merge into main once checks pass".
 
 ### Letting GitHub merge verified pull requests
 
 oIDE never merges a pull request itself. Per project, it can ask GitHub to merge one once GitHub's own
-rules pass: **Settings > Projects > Ask the forge to merge verified pull requests** (off by default, on
+rules pass: **Settings > Projects > How work lands > Pull request > Ask the forge to merge verified pull requests** (off by default, on
 this computer only, trusted projects only; the first time you turn it on, oIDE asks you to confirm).
 Pick the merge method (Squash by default, Merge commit or Rebase).
 

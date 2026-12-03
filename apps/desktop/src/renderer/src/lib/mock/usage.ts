@@ -2,7 +2,7 @@ import { USAGE_RANGE_DAYS, type UsageFlow, type UsageRange, type UsageStats } fr
 import { projects } from './fixtures';
 
 /** Plausible, deterministic `usage.stats` for the browser mock (`pnpm dev:web`). */
-export function mockUsageStats(range: UsageRange, now = Date.now()): UsageStats {
+export function mockUsageStats(range: UsageRange, now = Date.now(), oideVersion?: string): UsageStats {
   let seed = 7;
   const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
   const n = USAGE_RANGE_DAYS[range];
@@ -60,14 +60,20 @@ export function mockUsageStats(range: UsageRange, now = Date.now()): UsageStats 
       const t = d.tokens.input + d.tokens.output + d.tokens.cacheRead + d.tokens.cacheCreation;
       return t > b.tokens ? { date: d.date, tokens: t } : b;
     }, { date: days[0]!.date, tokens: 0 }),
-    flow: mockFlow(days.map((d) => d.date), Math.round(sessions * 0.55), rand),
+    flow: mockFlow(days.map((d) => d.date), Math.round(sessions * 0.55), rand, oideVersion),
+    conflictHotspots: [
+      { path: 'docs/wiki/index.md', projectId: 'oide', project: 'oide', count: 9, keptBoth: 8, lastAt: Date.now() - 2 * 3_600_000 },
+      { path: 'packages/protocol/src/telemetry.ts', projectId: 'oide', project: 'oide', count: 6, keptBoth: 5, lastAt: Date.now() - 26 * 3_600_000 },
+      { path: 'CHANGELOG.md', projectId: 'oide', project: 'oide', count: 4, keptBoth: 4, lastAt: Date.now() - 50 * 3_600_000 },
+      { path: 'apps/desktop/src/main/services/git.ts', projectId: 'oide', project: 'oide', count: 3, keptBoth: 0, lastAt: Date.now() - 80 * 3_600_000 },
+    ],
   };
 }
 
 const H = 3_600_000;
 
 /** Flow numbers for the mock: weeks from the days (Monday first), plausible lead times and yield. */
-function mockFlow(dates: string[], merged: number, rand: () => number): UsageFlow {
+function mockFlow(dates: string[], merged: number, rand: () => number, oideVersion?: string): UsageFlow {
   const weeks: UsageFlow['weeks'] = [];
   dates.forEach((date, i) => {
     const [y, m, d] = date.split('-').map(Number);
@@ -97,9 +103,23 @@ function mockFlow(dates: string[], merged: number, rand: () => number): UsageFlo
     tokensPerMerge: { median: 1_850_000, n: merged },
     ...(flaky ? { flaky } : {}),
   };
+  // Gate ends by the oIDE version that ran them: the newer one took most of the range.
+  const newer = Math.round(gated * 0.7);
+  const versions = [
+    { version: '0.42.1', gated: newer, firstPass: Math.round(firstPass * 0.8) },
+    { version: '0.41.0', gated: gated - newer, firstPass: firstPass - Math.round(firstPass * 0.8) },
+  ];
+  const share = oideVersion ? (versions.find((v) => v.version === oideVersion)?.gated ?? 0) / Math.max(1, gated) : 1;
+  const scaled = share === 1 ? numbers : { ...numbers, gated: Math.round(gated * share), firstPass: Math.round(firstPass * share), rounds: numbers.rounds.map((n) => Math.round(n * share)) };
   return {
-    ...numbers,
+    ...scaled,
     weeks,
-    projects: projects.slice(0, 2).map((p, i) => ({ ...numbers, projectId: p.id, name: p.name, shipped: Math.round(merged * (i ? 0.35 : 0.65)) })),
+    projects: projects.slice(0, 2).map((p, i) => ({ ...scaled, projectId: p.id, name: p.name, shipped: Math.round(merged * (i ? 0.35 : 0.65)) })),
+    versions,
+    checksLists: [
+      { list: 'a1b2c3d4e5f6', gated: Math.round(scaled.gated * 0.75), firstPass: Math.round(scaled.firstPass * 0.8) },
+      { list: '9f8e7d6c5b4a', gated: scaled.gated - Math.round(scaled.gated * 0.75), firstPass: scaled.firstPass - Math.round(scaled.firstPass * 0.8) },
+    ],
+    ...(oideVersion ? { oideVersion } : {}),
   };
 }

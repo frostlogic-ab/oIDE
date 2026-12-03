@@ -1,7 +1,7 @@
 import { resolve } from 'node:path';
 import { isAllowedModelEnvKey, isAllowedModelEnvEntry, MODEL_ENV_ALLOW_LIST } from '@oide/agent-core';
 import { pathKey, samePath } from '@oide/git';
-import { BUILTIN_HUMAN_PATHS, CustomModel, humanPathPatternProblem, marketplaceIndexUrlProblem, providerOf, type Settings, type Technique } from '@oide/protocol';
+import { BUILTIN_HUMAN_PATHS, CustomModel, humanPathPatternProblem, LandingMode, landingModeOf, marketplaceIndexUrlProblem, providerOf, type Settings, type Technique } from '@oide/protocol';
 import { BUILTIN_PRESETS, BUILTIN_TECHNIQUES, readOideFile } from '@oide/store';
 import { ZodError } from 'zod';
 import type { MainContext } from '../context.js';
@@ -198,7 +198,7 @@ export function registerSettingsHandlers(router: IpcRouter, s: Services, ctx: Ma
       ...(resets.length ? { rateLimitResetAt: Math.min(...resets) } : {}),
     };
   });
-  router.register('usage.stats', ({ range }) => usageStats(s.store, range));
+  router.register('usage.stats', ({ range, oideVersion }) => usageStats(s.store, range, Date.now(), oideVersion ? { oideVersion } : {}));
 }
 
 /**
@@ -218,7 +218,7 @@ export function registerSettingsHandlers(router: IpcRouter, s: Services, ctx: Ma
  */
 export async function confirmExecSettings(s: Services, ctx: MainContext, patch: Record<string, unknown>): Promise<() => void> {
   const confirmed = await confirmAutoMerge(s, ctx, patch.agents);
-  const confirmedLocal = await confirmLocalMerge(s, ctx, patch.agents);
+  const landing = await confirmLanding(s, ctx, patch.agents);
   await confirmCustomModels(s, ctx, patch.models);
   await confirmMarketplaceIndex(s, ctx, patch.marketplace);
   const all = s.store.settings.get();
@@ -255,63 +255,103 @@ export async function confirmExecSettings(s: Services, ctx: MainContext, patch: 
   // Recorded only once the patch was saved: a refused or invalid save asks again next time.
   return () => {
     for (const id of confirmed) s.store.ui.kv.set(AUTOMERGE_CONFIRMED_KEY(id), Date.now());
-    for (const id of confirmedLocal) s.store.ui.kv.set(LOCALMERGE_CONFIRMED_KEY(id), Date.now());
+    for (const id of landing.confirmed) s.store.ui.kv.set(LOCALMERGE_CONFIRMED_KEY(id), Date.now());
+    // Which mode people choose per project; never the project.
+    for (const mode of landing.changed) void ctx.telemetry?.service.track('landing_mode_changed', { mode });
   };
 }
 
-/** Set once a person confirmed turning local landing on for a project (main writes it, never the renderer). */
+/** Set once a person confirmed "Merge into main" for a project (main writes it, never the renderer). */
 export const LOCALMERGE_CONFIRMED_KEY = (projectId: string) => `localmerge-confirmed:${projectId}`;
 
+export const NO_CHECKS_FOR_MERGE_MAIN = 'Declare checks first: oIDE merges only after they pass.';
+
 /**
- * Settings › Projects › Merge Verified work into main on this machine (ADR 0038 amendment 2026-12-02).
- * Turning anything on needs a trusted project. The first time the switch goes on for a project, and every
- * time "and push" goes on, a native confirmation in main says exactly what will happen. Turning things
- * off needs nothing.
+ * Settings › Projects › How work lands (ADR 0038 amendment "One choice per project"). Only through
+ * `agents.landing.mode`: the switches from before (`openPr: 'verified'`, `localMerge.*.on: true`) are
+ * refused, so nothing turns a mode on around these rules. Any mode but Manual needs a trusted project;
+ * "Merge into main" also needs the project's declared checks, and the first time it is chosen for a
+ * project a native confirmation in main says that oIDE merges Verified work into main (and pushes it) with
+ * no pull request. "And push" turning on later asks every time. Manual, or turning push off, needs nothing.
+ * Returns the projects confirmed and the modes that change (for telemetry), both used once the patch is saved.
  */
-async function confirmLocalMerge(s: Services, ctx: MainContext, agents: unknown): Promise<string[]> {
-  const confirmed: string[] = [];
-  if (!isObj(agents) || !isObj(agents.landing) || agents.landing.localMerge === undefined || agents.landing.localMerge === null) return confirmed;
-  const patch = agents.landing.localMerge;
-  if (!isObj(patch)) throw new IpcError('Invalid settings: agents.landing.localMerge', 'invalid_input');
-  const current = s.store.settings.get().agents.landing.localMerge;
-  for (const [projectId, v] of Object.entries(patch)) {
-    if (!isObj(v)) continue;
-    const cur = current[projectId];
-    const turnsOn = v.on === true && !cur?.on;
-    const pushOn = v.push === true && !cur?.push;
-    if (!turnsOn && !pushOn) continue;
-    const p = s.projects.get(projectId);
-    if (!p?.trusted) throw new IpcError('Local landing can only be turned on for a trusted project.', 'forbidden');
-    const name = safeDialogText(p.name);
-    if (turnsOn && !s.store.ui.kv.get(LOCALMERGE_CONFIRMED_KEY(projectId))) {
-      const ok = await confirmNative(ctx, {
-        title: `Merge Verified work into main in ${name} on its own?`,
-        message: 'oIDE will merge an agent’s work into the branch checked out in the project folder, oldest first, one at a time, once all of these are true:',
-        detail: [
-          '• The work passed the verification gate, and oIDE merged main into it and ran the checks again on that merged tree.',
-          '• The work touches no path that always needs a person, and its card is not in Won’t do.',
-          '• The project folder is on the agents’ base branch and has no local changes.',
-          '',
-          'It never rebases or resets. Each merge’s notice offers Revert this merge (a revert commit). Pause it from the status bar at any time. On this computer only.',
-        ].join('\n'),
-        confirmLabel: 'Turn on',
-        danger: true,
-      });
-      if (!ok) throw new IpcError('Local landing was not turned on.', 'forbidden');
-      confirmed.push(projectId);
-    }
-    if (pushOn) {
-      const ok = await confirmNative(ctx, {
-        title: `Also push main in ${name} after each merge?`,
-        message: 'After each merge, oIDE pushes the project folder’s branch to its upstream with your own git sign-in.',
-        detail: 'Only when main is not behind its upstream and holds no commits that are not pushed yet, so oIDE never publishes your own unpushed commits. Never a force-push. A push that fails holds the queue until you push yourself.',
-        confirmLabel: 'Push after each merge',
-        danger: true,
-      });
-      if (!ok) throw new IpcError('“And push” was not turned on.', 'forbidden');
+async function confirmLanding(s: Services, ctx: MainContext, agents: unknown): Promise<{ confirmed: string[]; changed: LandingMode[] }> {
+  const out = { confirmed: [] as string[], changed: [] as LandingMode[] };
+  if (!isObj(agents) || !isObj(agents.landing)) return out;
+  const landing = agents.landing;
+  if (landing.openPr === 'verified') throw new IpcError('Choose Pull request under Settings › Projects › How work lands instead.', 'invalid_input');
+  if (landing.localMerge !== undefined && landing.localMerge !== null && !isObj(landing.localMerge)) throw new IpcError('Invalid settings: agents.landing.localMerge', 'invalid_input');
+  const pushPatch = isObj(landing.localMerge) ? landing.localMerge : {};
+  for (const v of Object.values(pushPatch)) {
+    if (isObj(v) && v.on === true) throw new IpcError('Choose Merge into main under Settings › Projects › How work lands instead.', 'invalid_input');
+  }
+  const modePatch = landing.mode;
+  if (modePatch !== undefined && modePatch !== null && !isObj(modePatch)) throw new IpcError('Invalid settings: agents.landing.mode', 'invalid_input');
+  const current = s.store.settings.get();
+  const nextModes: Record<string, LandingMode> = {};
+  if (modePatch === null) {
+    for (const id of Object.keys(current.agents.landing.mode)) nextModes[id] = 'manual';
+  } else if (isObj(modePatch)) {
+    for (const [projectId, v] of Object.entries(modePatch)) {
+      if (v === null) {
+        nextModes[projectId] = 'manual';
+        continue;
+      }
+      const parsed = LandingMode.safeParse(v);
+      if (!parsed.success) throw new IpcError('Invalid settings: agents.landing.mode', 'invalid_input');
+      nextModes[projectId] = parsed.data;
     }
   }
-  return confirmed;
+  const coveredPush = new Set<string>();
+  for (const [projectId, mode] of Object.entries(nextModes)) {
+    if (mode === landingModeOf(current, projectId)) continue;
+    out.changed.push(mode);
+    if (mode === 'manual') continue;
+    const p = s.projects.get(projectId);
+    if (!p?.trusted) throw new IpcError('How work lands can only be set for a trusted project.', 'forbidden');
+    if (mode !== 'merge_main') continue;
+    const checks = await s.checks.forProject(projectId).catch(() => undefined);
+    if (!checks?.checks.length) throw new IpcError(NO_CHECKS_FOR_MERGE_MAIN, 'forbidden');
+    const pv = pushPatch[projectId];
+    const push = isObj(pv) && typeof pv.push === 'boolean' ? pv.push : current.agents.landing.localMerge[projectId]?.push === true;
+    if (s.store.ui.kv.get(LOCALMERGE_CONFIRMED_KEY(projectId))) continue;
+    const name = safeDialogText(p.name);
+    const ok = await confirmNative(ctx, {
+      title: push ? `Merge Verified work into main in ${name} and push it?` : `Merge Verified work into main in ${name}?`,
+      message: push
+        ? 'oIDE will merge Verified work into main and push it, with no pull request: oldest first, one at a time, once all of these are true:'
+        : 'oIDE will merge Verified work into main, with no pull request: oldest first, one at a time, once all of these are true:',
+      detail: [
+        '• The work passed the verification gate, and oIDE merged main into it and ran the project’s checks again on that merged tree.',
+        '• The work touches no path that always needs a person, and its card is not in Won’t do.',
+        '• The project folder is on the agents’ base branch and has no local changes.',
+        ...(push ? ['• Main is not behind its upstream and holds no commits of yours that are not pushed yet. Never a force-push.'] : []),
+        '',
+        'It never rebases or resets. Each merge’s notice offers Revert this merge (a revert commit). Pause it from the status bar at any time. On this computer only.',
+      ].join('\n'),
+      confirmLabel: push ? 'Merge and push' : 'Merge into main',
+      danger: true,
+    });
+    if (!ok) throw new IpcError('How work lands was not changed.', 'forbidden');
+    out.confirmed.push(projectId);
+    if (push) coveredPush.add(projectId);
+  }
+  for (const [projectId, v] of Object.entries(pushPatch)) {
+    if (!isObj(v) || v.push !== true || current.agents.landing.localMerge[projectId]?.push === true || coveredPush.has(projectId)) continue;
+    // Only for a project that merges into main (now, or with this patch); elsewhere "and push" waits unused.
+    if ((nextModes[projectId] ?? landingModeOf(current, projectId)) !== 'merge_main') continue;
+    const p = s.projects.get(projectId);
+    if (!p?.trusted) throw new IpcError('How work lands can only be set for a trusted project.', 'forbidden');
+    const ok = await confirmNative(ctx, {
+      title: `Also push main in ${safeDialogText(p.name)} after each merge?`,
+      message: 'After each merge, oIDE pushes the project folder’s branch to its upstream with your own git sign-in.',
+      detail: 'Only when main is not behind its upstream and holds no commits that are not pushed yet, so oIDE never publishes your own unpushed commits. Never a force-push. A push the remote refuses stops the queue until you push yourself.',
+      confirmLabel: 'Push after each merge',
+      danger: true,
+    });
+    if (!ok) throw new IpcError('“And push” was not turned on.', 'forbidden');
+  }
+  return out;
 }
 
 /** Set once a person confirmed turning auto-merge on for a project (main writes it, never the renderer). */

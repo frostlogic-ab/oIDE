@@ -4,7 +4,7 @@
  * it is measured locally by oIDE (`usage.stats`); see docs/wiki/pages/screen-usage.md.
  */
 import { useEffect, useId, useMemo, useState } from 'react';
-import { tokenSum, type UsageFlow, type UsageRange, type UsageStats } from '@oide/protocol';
+import { CHECKS_HASH_SHOWN, tokenSum, type ConflictHotspot, type UsageFlow, type UsageRange, type UsageStats } from '@oide/protocol';
 import { Button, EmptyState, SegmentedControl, Spinner, cn } from '@oide/ui';
 import { ipcErrorMessage, oide } from '../../lib/bridge';
 import { formatTokens, plural } from '../../lib/format';
@@ -17,7 +17,7 @@ const RANGES: Array<{ value: UsageRange; label: string }> = [
   { value: '1y', label: '1 year' },
 ];
 
-function useUsageStats(range: UsageRange) {
+function useUsageStats(range: UsageRange, oideVersion: string | undefined) {
   const [state, setState] = useState<{ stats?: UsageStats; loading: boolean; error?: string }>({ loading: true });
   /** Bumped by Try again to rerun the load for the same range. */
   const [attempt, setAttempt] = useState(0);
@@ -25,13 +25,13 @@ function useUsageStats(range: UsageRange) {
     let live = true;
     setState((s) => ({ stats: s.stats, loading: true }));
     oide
-      .invoke('usage.stats', { range })
+      .invoke('usage.stats', { range, ...(oideVersion ? { oideVersion } : {}) })
       .then((stats) => live && setState({ stats, loading: false }))
       .catch((err: unknown) => live && setState((s) => ({ ...s, loading: false, error: ipcErrorMessage(err) })));
     return () => {
       live = false;
     };
-  }, [range, attempt]);
+  }, [range, oideVersion, attempt]);
   return { ...state, retry: () => setAttempt((n) => n + 1) };
 }
 
@@ -39,7 +39,9 @@ export default function UsageScreen() {
   // The range is a route param, so Back returns to it; switching replaces the route (no history).
   const range = useRouter((s) => (s.route.screen === 'usage' ? s.route.params.range : undefined)) ?? '7d';
   const setRange = (r: UsageRange) => useRouter.getState().replace('usage', { range: r });
-  const { stats, loading, error, retry } = useUsageStats(range);
+  // Flow › oIDE version: only the gates that version ran (and the agents they ran on). Not part of the route.
+  const [oideVersion, setOideVersion] = useState<string | undefined>(undefined);
+  const { stats, loading, error, retry } = useUsageStats(range, oideVersion);
   // After a failed switch the previous range's numbers stay on screen: keep them dimmed so they are
   // not read as the range the selector shows.
   const stale = loading || (!!stats && stats.range !== range);
@@ -87,13 +89,13 @@ export default function UsageScreen() {
           </div>
         )}
         {/* Refetch keeps the frame: the previous range stays, dimmed, until the new one arrives. */}
-        {stats && <Stats stats={stats} stale={stale} />}
+        {stats && <Stats stats={stats} stale={stale} onVersion={setOideVersion} />}
       </div>
     </div>
   );
 }
 
-function Stats({ stats, stale }: { stats: UsageStats; stale: boolean }) {
+function Stats({ stats, stale, onVersion }: { stats: UsageStats; stale: boolean; onVersion: (v: string | undefined) => void }) {
   const total = tokenSum(stats.totals);
   const tokenBars = useMemo(() => dayBars(stats.range, stats.days, (d) => tokenSum(d.tokens)), [stats]);
   const sessionBars = useMemo(() => dayBars(stats.range, stats.days, (d) => d.sessions), [stats]);
@@ -193,7 +195,12 @@ function Stats({ stats, stale }: { stats: UsageStats; stale: boolean }) {
         </>
       )}
 
-      {stats.flow && <Flow flow={stats.flow} />}
+      {stats.flow && <Flow flow={stats.flow} hotspots={stats.conflictHotspots} onVersion={onVersion} />}
+      {!stats.flow && stats.conflictHotspots?.length ? (
+        <Card title="Conflict hotspots" aside="Last 30 days">
+          <ConflictHotspots hotspots={stats.conflictHotspots} />
+        </Card>
+      ) : null}
     </div>
   );
 }
@@ -202,15 +209,47 @@ function Stats({ stats, stale }: { stats: UsageStats; stale: boolean }) {
  * Flow: what came out of the agents' work, from oIDE's local `flow_events` (lead time, waiting time,
  * first-pass yield, fix rounds, outcome, tokens per merged change). Only numbers with data show.
  */
-function Flow({ flow }: { flow: UsageFlow }) {
+function Flow({ flow, hotspots, onVersion }: { flow: UsageFlow; hotspots?: ConflictHotspot[] | undefined; onVersion: (v: string | undefined) => void }) {
   const tiles = flowTiles(flow);
+  const versionId = useId();
+  const versions = flow.versions ?? [];
+  const lists = flow.checksLists ?? [];
+  const recorded = versions.filter((v) => v.version !== undefined);
   const lead = useMemo(() => leadBars(flow.weeks), [flow]);
   const passed = useMemo(() => yieldBars(flow.weeks), [flow]);
   const flaky = useMemo(() => (flow.flaky ? flakyBars(flow.weeks) : []), [flow]);
   const projects = flowProjects(flow);
-  if (!tiles.length && flow.gated === 0) return null;
+  if (!tiles.length && flow.gated === 0 && !flow.oideVersion) {
+    return hotspots?.length ? (
+      <Card title="Conflict hotspots" aside="Last 30 days">
+        <ConflictHotspots hotspots={hotspots} />
+      </Card>
+    ) : null;
+  }
   return (
     <Card title="Flow" aside="From start or a card's approval to merge">
+      {(recorded.length > 0 || flow.oideVersion) && (
+        <div className="flex items-center gap-2 mb-3 flex-wrap">
+          <label htmlFor={versionId} className="text-[12px] text-ink-3">
+            oIDE version
+          </label>
+          <select
+            id={versionId}
+            className="h-[28px] px-2 rounded-md border border-line-3 bg-card text-ink text-[12.5px] outline-none focus:border-accent"
+            value={flow.oideVersion ?? ''}
+            onChange={(e) => onVersion(e.target.value || undefined)}
+            data-testid="flow-version"
+          >
+            <option value="">All versions</option>
+            {versionOptions(flow).map((v) => (
+              <option key={v} value={v}>
+                {v}
+              </option>
+            ))}
+          </select>
+          {flow.oideVersion && <span className="text-[11.5px] text-ink-3">Only the gates oIDE {flow.oideVersion} ran, and the agents they ran on.</span>}
+        </div>
+      )}
       <dl className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 m-0" data-testid="flow-tiles">
         {tiles.map((t) => (
           <div key={t.id} className="flex flex-col gap-0.5 px-3 py-2.5 rounded-[10px] bg-card border border-line min-w-0" data-testid={`flow-${t.id}`}>
@@ -260,6 +299,40 @@ function Flow({ flow }: { flow: UsageFlow }) {
         </>
       )}
 
+      {recorded.length > 0 && !flow.oideVersion && (
+        <>
+          <h3 className="mt-4 mb-2 text-[11px] font-semibold uppercase tracking-[0.04em] text-ink-3">By oIDE version</h3>
+          <MeterList
+            caption="Gated submissions by the oIDE version that ran the gate"
+            rows={versions.map((v) => ({
+              key: v.version ?? 'none',
+              name: v.version ? `oIDE ${v.version}` : 'Not recorded',
+              value: v.gated,
+              cells: [plural(v.gated, 'submission'), `${percent(v.firstPass, v.gated)} first pass`],
+            }))}
+            headers={['Gated', 'First-pass yield']}
+            empty=""
+          />
+        </>
+      )}
+
+      {lists.some((l) => l.list !== undefined) && (
+        <>
+          <h3 className="mt-4 mb-2 text-[11px] font-semibold uppercase tracking-[0.04em] text-ink-3">By checks list</h3>
+          <MeterList
+            caption="Gated submissions by the checks list the gate used"
+            rows={lists.map((l) => ({
+              key: l.list ?? 'none',
+              name: l.list ? `Checks list ${l.list.slice(0, CHECKS_HASH_SHOWN)}` : 'No list, or not recorded',
+              value: l.gated,
+              cells: [plural(l.gated, 'submission'), `${percent(l.firstPass, l.gated)} first pass`],
+            }))}
+            headers={['Gated', 'First-pass yield']}
+            empty=""
+          />
+        </>
+      )}
+
       {projects.length > 0 && (
         <>
           <h3 className="mt-4 mb-2 text-[11px] font-semibold uppercase tracking-[0.04em] text-ink-3">By project</h3>
@@ -281,7 +354,44 @@ function Flow({ flow }: { flow: UsageFlow }) {
           />
         </>
       )}
+
+      {hotspots?.length ? (
+        <>
+          <h3 className="mt-4 mb-2 text-[11px] font-semibold uppercase tracking-[0.04em] text-ink-3">Conflict hotspots · last 30 days</h3>
+          <ConflictHotspots hotspots={hotspots} />
+        </>
+      ) : null}
     </Card>
+  );
+}
+
+/** The versions the filter offers: every recorded one, and the chosen one even when the range has none of it. */
+function versionOptions(flow: UsageFlow): string[] {
+  const list = (flow.versions ?? []).flatMap((v) => (v.version ? [v.version] : []));
+  return flow.oideVersion && !list.includes(flow.oideVersion) ? [flow.oideVersion, ...list] : list;
+}
+
+/**
+ * The files that conflicted most often over the last 30 days when oIDE merged main into an agent's branch or
+ * a branch into main (ADR 0038 amendment 2026-12-02): a list a team can act on (split the table, sort the
+ * list, generate the registry). "Kept both" counts the ones oIDE resolved on its own.
+ */
+function ConflictHotspots({ hotspots }: { hotspots: ConflictHotspot[] }) {
+  const projects = new Set(hotspots.map((h) => h.projectId ?? '')).size;
+  return (
+    <div data-testid="conflict-hotspots">
+      <MeterList
+        caption="Files that conflicted most often over the last 30 days"
+        rows={hotspots.map((h) => ({
+          key: `${h.projectId ?? ''}:${h.path}`,
+          name: projects > 1 ? `${h.path} · ${h.project ?? 'Removed project'}` : h.path,
+          value: h.count,
+          cells: [plural(h.count, 'conflict'), h.keptBoth ? `${h.keptBoth} kept both` : '—'],
+        }))}
+        headers={['Conflicts', 'Resolved by oIDE']}
+        empty=""
+      />
+    </div>
   );
 }
 

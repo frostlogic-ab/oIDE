@@ -91,11 +91,11 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
   const landingDemo = typeof location !== 'undefined' && new URLSearchParams(location.search).get('landing') === 'demo';
   const landingStatus = () => ({
     paused: landingPaused,
-    projects: Object.entries(settings.agents.landing.localMerge)
-      .filter(([, c]) => c.on)
-      .map(([projectId, c]) => ({
+    projects: Object.entries(settings.agents.landing.mode)
+      .filter(([, m]) => m === 'merge_main')
+      .map(([projectId]) => ({
         projectId,
-        push: c.push === true,
+        push: settings.agents.landing.localMerge[projectId]?.push === true,
         // Ready-for-review agents of the project stand in for Verified work waiting its turn.
         queued: [...agents.values()].filter((a) => a.projectId === projectId && a.status === 'ready-for-review').map((a) => a.id),
         ...(landingPaused ? { holding: 'paused' as const } : {}),
@@ -125,7 +125,7 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
 
   let projectList = seedProjects(fx.projects, wallMode);
   const landingDemoProject = [...agents.values()].find((a) => a.status === 'ready-for-review')?.projectId ?? projectList[0]?.id;
-  if (landingDemo && landingDemoProject) settings = deepMerge(settings, { agents: { landing: { localMerge: { [landingDemoProject]: { on: true, push: true } } } } }) as typeof settings;
+  if (landingDemo && landingDemoProject) settings = deepMerge(settings, { agents: { landing: { mode: { [landingDemoProject]: 'merge_main' }, localMerge: { [landingDemoProject]: { push: true } } } } }) as typeof settings;
   const dropProject = (projectId: string) => {
     projectList = projectList.filter((p) => p.id !== projectId);
     for (const a of [...agents.values()]) {
@@ -284,7 +284,8 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
       settings = deepMerge(settings, patch) as typeof settings;
       emit('settings.changed', settings);
       // Local landing: a project switched on (or off) shows in (or leaves) the status bar.
-      if ((patch as { agents?: { landing?: { localMerge?: unknown } } }).agents?.landing?.localMerge) emit('landing.changed', landingStatus());
+      const landingPatch = (patch as { agents?: { landing?: { localMerge?: unknown; mode?: unknown } } }).agents?.landing;
+      if (landingPatch?.localMerge || landingPatch?.mode) emit('landing.changed', landingStatus());
       return settings;
     },
     'usage.summary': () => fx.usage,
@@ -370,7 +371,7 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
       return { ok: true as const };
     },
     'accounts.openSignIn': () => ({ terminalId: 'term-signin' }),
-    'usage.stats': ({ range }) => mockUsageStats(range),
+    'usage.stats': ({ range, oideVersion }) => mockUsageStats(range, Date.now(), oideVersion),
     'usage.boardFlow': () => ({ shipped: 14, medianLeadMs: 5 * 3_600_000, leadFrom: 'approval' as const }),
     'updates.status': () => ({ state: 'disabled', currentVersion: '0.1.0-mock', channel: settings.updates.channel, disabledReason: 'Updates are off in development builds.', canInstall: false }),
     'extensions.installed': () => [],

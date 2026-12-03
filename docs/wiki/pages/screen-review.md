@@ -288,6 +288,11 @@ gate will check on its next submit:
   (off, running, pass, fail, no verdict, skipped), with the round ("Round 2 of 3").
 - While `fixing`: "oIDE sent the failed checks (or the review findings) back to the agent." The agent
   is working on it; nothing to do.
+- Under the verdict, once the gate ended: what produced it, in one quiet line that wraps in the narrow panel, "oIDE 0.42.1 ·
+  checks list a1b2c3 (accepted) · reviewer Codex 1.3" (`gateProducedByLine` on `verification.producedBy`;
+  [verification](verification.md#what-produced-the-verdict-producedby)). Its tooltip has the whole hash,
+  where the list was read from (the main checkout or the default branch's commit), whether it was accepted,
+  and the reviewer CLI's version. No line while the gate works, nor for a verdict from before oIDE recorded it.
 - `verified`: "Verified · <time>", then "Changed since verified" when `verification.changed { agentId }`
   says the worktree differs from the one recorded (the files moved after the gate finished; it needs a
   new submit to be verified again).
@@ -295,14 +300,22 @@ gate will check on its next submit:
   rate-limited, the fix turn ended without a submit, oIDE quit mid-step). Nothing more is sent; the
   user reads the diff and decides, or sends feedback.
 - Verified is evidence, not proof: it never enables or disables Merge or Open pull request. Only with
-  Settings › Agents › "Open pull requests on their own" on does oIDE open the PR itself once Verified
-  ([ADR 0038](../../adr/0038-landing-policy.md)); the summary panel then says "Opened by oIDE after
-  verification" under the pull request buttons (`summary.pr.openedBy === 'oide'`).
+  the project's Settings › Projects › How work lands on "Pull request" does oIDE open the PR itself once
+  Verified ([ADR 0038](../../adr/0038-landing-policy.md)); the summary panel then says "Opened by oIDE after
+  verification" under the pull request buttons (`summary.pr.openedBy === 'oide'`). Under the buttons, one
+  quiet line names the project's landing mode (`landingNoteText`): "Will land as a pull request" (with "once
+  Verified" before it is), "Will merge into <base> once checks pass", or "Needs a person: oIDE will not land
+  it on its own."; nothing under Manual ([verification](verification.md#how-work-lands-one-choice-per-project)).
 - With Settings › Agents › "Keep waiting branches current with main" on, a branch that main no longer
   merges into cleanly (`summary.baseConflict`) gets an amber note under the pull request buttons,
   "Conflicts with main in N files. oIDE did not merge it into this branch.", with **Ask to resolve**
   (`git.askToResolve { source: 'keep-current' }`); the Wall tile shows a "Conflicts with main" badge
   ([git-worktrees](git-worktrees.md#keep-waiting-branches-current-gitservicekeepcurrent)).
+- When oIDE merged main into the branch and every conflict was two sets of added lines at the same spot
+  (`summary.keptBoth`), the summary panel has a **Merge of main** section: "Resolved by oIDE: kept both
+  sides in N files", each file a disclosure with its hunks (main's lines first, then the branch's)
+  (`Review/KeptBothNote.tsx`; [git-worktrees](git-worktrees.md#keep-both-sides-of-addadd-conflicts-keep-bothts)).
+  Settings › Projects › "Resolve conflicts where both sides only added lines" turns it off per project.
 - With Settings › Projects › "Ask the forge to merge verified pull requests" on, and once oIDE asked
   GitHub to auto-merge the PR (`summary.pr.autoMerge.byOide`), the summary panel says "oIDE asked GitHub
   to merge this when its checks pass." with **Turn off** (`git.autoMergeOff`: `gh pr merge --disable-auto`;

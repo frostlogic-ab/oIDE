@@ -147,7 +147,8 @@ holders ([reliability](reliability.md#windows)).
   merge commit with a new commit (`git revert -m 1 --no-commit`, then a commit `Revert "<subject>"` with the
   trailers), never a reset; a conflict runs `revert --abort` and changes nothing. Local landing's Revert
   this merge.
-- **Local landing in `GitService`** ([ADR 0038](../../adr/0038-landing-policy.md#local-landing-a-merge-queue-for-verified-work)):
+- **Local landing in `GitService`** ([ADR 0038](../../adr/0038-landing-policy.md#local-landing-a-merge-queue-for-verified-work);
+  used by the merge queue for projects whose How work lands is "Merge into main", [verification](verification.md#how-work-lands-one-choice-per-project)):
   `localMainCheck(projectId, base, push)` says whether the main checkout may take a merge (on `base`, no
   local changes tracked or untracked, no merge/revert/cherry-pick in progress; with push an upstream, not
   behind, nothing unpushed) or names the hold; `branchHas(agentId, sha)`; `mergeMainIntoBranch` (under the
@@ -155,8 +156,13 @@ holders ([reliability](reliability.md#windows)).
   beforeMerge })`: with `beforeMerge` the commit of leftovers, the check, and the merge run in one
   serialised section, and the merge takes the branch commit pinned before the check (a branch that moved
   meanwhile, or anything left uncommitted, throws `LandingChanged`); `pushMain` (plain `git push`, never
-  forced, one at a time per project) and `revertLocalMerge` (refused with local changes or when the merge is
-  not in the checked-out branch; pushes the revert when the merge was pushed).
+  forced, one at a time per project; a refusal stops that project's queue with git's reason, `push_refused`) and
+  `revertLocalMerge` (refused with local changes or when the merge is not in the checked-out branch; pushes the
+  revert when the merge was pushed).
+- **Which landing path** (`landingModeOf`, per project): `autoOpenPr` acts only for "Pull request", the merge
+  queue only for "Merge into main", and `autoMergePr` asks the forge only while `forgeAutoMergeOn` (its switch
+  on and the project not on "Merge into main"). The code paths are the same as before the landing mode; only the
+  setting that drives them changed.
 - `predictMerge(mainCheckout, branch)` → `MergeForecast { supported, conflicts, files, binary,
   submodules, target: { branch?, sha }, branchSha, behind, ahead, error? }`: `git merge-tree
   --write-tree -z <HEAD> <branch>` without `--name-only`, parsed by `parseMergeTree` (stage entries
@@ -243,8 +249,8 @@ every waiting branch agent (`ready-for-review` or `done`, trusted project, own w
 PR fix in progress, gate not running, nothing uncommitted) whose branch is behind what it lands on gets
 that merged in:
 
-- **Target.** `origin/<base>` for a branch that goes through a pull request (open PR, or landing's Open
-  pull requests on their own on), else the local `<base>`; whichever exists when only one does.
+- **Target.** `origin/<base>` for a branch that goes through a pull request (open PR, or the project's How
+  work lands is Pull request), else the local `<base>`; whichever exists when only one does.
 - **Clean merge.** `git merge-tree --write-tree` first; then `mergeLocal(worktree, <target sha>,
   { autoStash: false })` (the same `git merge --no-ff` as Merge, aborted on any conflict) in the agent's
   push queue, message `Merge <target> into <branch>` plus the `Oide-Agent` trailer. Never a rebase or a
@@ -255,6 +261,13 @@ that merged in:
   "Conflicts with main" on the tile and a note with **Ask to resolve** in Review
   (`git.askToResolve { source: 'keep-current' }`). With the gate on, `onBaseConflict` →
   `VerificationService.conflictRound` sends it as a gated round instead. Once per target commit.
+- **Both sides only added lines.** In `mergeLandsOn` (so for keep-current and the gate-failed retry
+  below), before the conflict path, with Settings › Projects › Resolve conflicts
+  where both sides only added lines on (`agents.landing.keepBoth[projectId] !== false`, the default), the
+  merge is tried with `mergeKeepingBothSides` (below). Resolved: committed, `baseConflict` cleared,
+  `AgentSummary.keptBoth` set (`Supervisor.setKeptBoth`), `onKeptCurrent` → re-verify on its own (checks
+  in full, and a [resolution review](verification.md) of the kept hunks when the last verdict passed; a
+  failing check is a normal round). Otherwise the conflict path as above.
 - **Gate failed work comes back** ([verification](verification.md#gate-failed-work-comes-back-when-main-moves)).
   The same round runs `retryGateFailed` for each agent first, whatever the setting: a waiting agent whose
   gate failed for reasons that were not its branch's (`AgentVerification.mainRetry`), on a head of the
@@ -269,6 +282,28 @@ that merged in:
   agents where one is merged and the other is kept current and re-verified with no click, and a Gate
   failed agent merged up and Verified with the setting off, once per head).
 
+### Keep both sides of add/add conflicts (`keep-both.ts`)
+
+[ADR 0038 amendment](../../adr/0038-landing-policy.md#amendment-2026-12-02-conflicts-where-both-sides-only-added-lines).
+`mergeKeepingBothSides(repo, ref, { message, trailers })` merges `ref` into the checked-out branch with
+`git merge --no-ff --no-commit`. Every conflicted file must have all three stages (`git ls-files -u`),
+regular files in one mode, no `merge=` driver or `-text` attribute, and be UTF-8 text under 1 MiB that
+ends in a newline (at most 100 files). For each, `git merge-file -p --diff3 --marker-size=47` on the three
+blobs (temp files) is classified by `keepBothSides`: a hunk whose base part is empty is **add/add**;
+any other hunk means `needs_agent`. All add/add: each hunk becomes `ref`'s lines then the branch's,
+written with `hash-object -w --no-filters`, `update-index --cacheinfo` and `checkout-index -f`, and
+committed (`git commit -m`, hooks run as for any commit). Anything else, or any failure: `git merge
+--abort`, the checkout as before. Returns `resolved` (merge commit, files with hunk counts and up to 50
+hunks for Review), `clean` (git merged it without a conflict after all) or `needs_agent` (`reason`:
+`changed`, `not_text`, `unsupported`, `too_many`, `git_failed`).
+
+Used by keep-current and the gate-failed retry (`mergeLandsOn`, above) and local landing's `mergeMainIntoBranch` (after `mergeRefInto` found
+conflicts). Conflicted files of every merge oIDE makes (also a local Merge's) are noted locally for
+Usage › Flow's conflict hotspots (`apps/desktop/src/main/services/conflict-hotspots.ts`, kv
+`merge.conflictFiles`, 30 days, never sent). Tests: `packages/git/test/keep-both.test.ts`,
+`keep-current.test.ts` (rows added to the same table merge with no agent turn; a failing check after it
+is a normal round), `conflict-hotspots.test.ts`.
+
 ## Worktree fingerprint
 
 `worktreeFingerprint(worktree)` (`packages/git/src/fingerprint.ts`) answers "is this the same work as
@@ -277,6 +312,12 @@ before?" with a git tree hash. It copies the real index to a temporary file, run
 the files are never touched. The hash changes on uncommitted edits and on new untracked files that are
 not ignored, and stays the same after committing identical content (a commit does not change the
 tree). Ignored build output never counts.
+
+The copy keeps the real index's mtime (rounded down to the second). Git re-hashes "racy" entries, files
+not older than the index itself, because a same-size edit in the same second as the index write still
+matches the cached stat. A copy with a fresh mtime (what Linux and macOS give; Windows keeps it) made
+those entries look safe, so an edit right after a commit could be missed and changed work looked
+unchanged. A regression test pins the file and the index to the same second.
 
 Measured checks ([verification](verification.md)) record it after a run and Review compares it again (`checks.changed`) to
 show "Changed since these checks ran". It is taken after the run so files the checks write do not

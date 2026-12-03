@@ -813,12 +813,47 @@ only:
 | `missing` | `checks-missing` only: `not-accepted`, `unreadable`, `off` or `not-run` |
 | `fingerprint` | `verified` and `checks-missing` |
 | `mainRetry` | on `failed`, only when the failure was not the branch's: `cause` (`no-change`, `environment`, `line`, `base-failing`), the failed check ids, `mainSha` (the head it was last tried on) and `again` (a plan limit or a restart stopped the retry: try the same head again); on a retry's `checking` / `reviewing`, the failure it checks again ([comes back when main moves](#gate-failed-work-comes-back-when-main-moves)) |
+| `producedBy` | what produced the verdict: oIDE version, checks list, reviewer CLI ([below](#what-produced-the-verdict-producedby)) |
 | `startedAt`, `finishedAt` | times |
 
 IPC: `verification.changed { agentId }` → `{ changed }` ("Changed since verified": the worktree's
 fingerprint differs from the one recorded; the gate then [checks it again on its own](#re-verify-on-its-own-when-verified-work)). **`VerificationService.isVerified()` (state `verified` and
 unchanged worktree) is what any other feature must use** to ask whether work is verified; never read
 `state` alone.
+
+### What produced the verdict (`producedBy`)
+
+When a verdict looks wrong ("Verified · checks skipped" where checks were expected), a person must be able
+to tell what produced it, and after an oIDE update or a change to the checks list, old and new verdicts
+must not look the same. So every gate pass records `AgentVerification.producedBy` (`GateProducedBy` in
+`packages/protocol/src/agent.ts`), written by main only:
+
+| Field | Meaning |
+| --- | --- |
+| `oide` | the oIDE version that ran the gate (`app.getVersion()`, `unknown` when it is not a version) |
+| `checksList.hash` | sha256 of the checks list the gate read (`checksHash`, the same hash a person accepts) |
+| `checksList.source` | `checkout` (the project's main checkout, its working tree) or `default-branch` (the default branch's commit, when the checkout has no `.oide/checks.json`; `checks.forProject` → `fromRef`) |
+| `checksList.accepted` | whether that list was accepted on this machine when the gate read it |
+| `reviewer.cli`, `reviewer.version` | the CLI the reviewer ran on (`ReviewEnded.provider`; a fallback review: the CLI that gave the verdict) and the version oIDE detected for it (`--version`, `shortCliVersion`), when known. `reviewer.kept`: the earlier pass was kept (no `cli` when that pass predates this field) |
+
+- Set at step 1 of each pass, from `checks.planned` (`checksPlan` returns the list it planned from).
+  `checksList` is absent when the project declares no checks, and when the declared list could not be read
+  (`missing: 'unreadable'`): then no list was read, and the empty list's hash, "accepted", would name a list
+  that never existed.
+- `reviewer` is set only when a reviewer gave the pass a verdict (pass, or findings sent back); off, skipped,
+  no verdict and an error leave it out.
+- A re-verify that keeps the review (main merged in cleanly, or checks run on work verified without them)
+  records the earlier reviewer with `kept: true`, with this oIDE's version and list. A kept pass from before
+  oIDE recorded its reviewer has no `cli`.
+- One line, `gateProducedByLine`: "oIDE 0.42.1 · checks list a1b2c3 (accepted) · reviewer Codex 1.3"; a list
+  read from the default branch says "(accepted, from the default branch)"; no list: "no checks list read";
+  no reviewer: "no reviewer"; a kept review: "reviewer Codex 1.3 (earlier pass kept)", or "reviewer not
+  recorded (earlier pass kept)". The hash shows its first 6 characters (`CHECKS_HASH_SHOWN`).
+- Shown under the verdict in [Review](screen-review.md#verification) (the whole hash, the source and the
+  reviewer on hover), and at the end of the [card's gate comment](#board-cards).
+- Gate-end flow events keep the version and the first 12 characters of the hash, so
+  [Usage › Flow](screen-usage.md#flow) splits yield by both and filters by version ([below](#flow-numbers)).
+- Verdicts from before this field have none, and show no line.
 
 ### The bound and the hand-over
 
@@ -896,7 +931,9 @@ A board card linked to the agent follows the gate, not the submit
 review once, when the gate ends `verified`, `failed`, `needs-person` or `checks-missing`. The oIDE comment leads with the
 outcome (`gateLine` in `services/board-follow.ts`): "Verified · checks 4/4 · reviewer pass", "Gate
 failed after 3 rounds: <reason>", "Needs a person: touches .github/workflows/ci.yml", "Checks did not
-run: <reason>". "Verified · checks skipped" only appears for a project that declares no checks. Work that
+run: <reason>". "Verified · checks skipped" only appears for a project that declares no checks. The comment
+ends with what produced the verdict (`gateProducedBy`, [above](#what-produced-the-verdict-producedby)),
+after the agent's quoted summary: "Verdict by oIDE 0.42.1 · checks list a1b2c3 (accepted) · reviewer Codex 1.3.". Work that
 touches [paths that always need a person](human-paths.md) names them with every outcome, not only a pass:
 "Gate failed · needs a person: .oide/checks.json. The checks were cancelled before they finished." (and
 "Checks did not run · needs a person: …"), so failed work merged by hand never lands a guarded path
@@ -969,18 +1006,60 @@ writes none, nor does a re-verify of changed Verified work (`trigger: changed`, 
 ([screen-usage](screen-usage.md#flow)). A checks run with flaky checks writes `checks_flaky` (`value`: how
 many; `ChecksServiceOptions.onFlaky`), shown as flaky checks per week. Never sent.
 
+Gate ends also keep what produced them (migration 10, `flow_events.oide_version` and `checks_list`: the
+oIDE version and the first 12 characters of the checks-list hash; never a path or a name). Usage › Flow
+then shows first-pass yield **by oIDE version** and **by checks list**, and an **oIDE version** filter
+(`usage.stats { range, oideVersion }`): only the gate ends that version ran count, and only the agents it
+gated, so a change in yield after an update or a list change is visible. Gate ends from before have
+neither and show as "Not recorded".
+
+## How work lands: one choice per project
+
+[ADR 0038 amendment "One choice per project"](../../adr/0038-landing-policy.md#amendment-2026-12-02-one-choice-per-project)
+(card "Choose how a project lands work"). Settings › Projects › **How work lands**, for each trusted project:
+
+| Mode | `agents.landing.mode[projectId]` | What oIDE does once work is Verified |
+| --- | --- | --- |
+| Manual (default) | `manual` (or absent) | Nothing: you open the pull request or merge from Review. |
+| Pull request | `pull_request` | Opens the pull request, or pushes to the open one ([below](#landing-open-the-pull-request-once-verified)). "Ask the forge to merge verified pull requests" (method, guard, hold while main is red) sits under it. |
+| Merge into main | `merge_main` | No pull request: the [local merge queue](#local-landing-a-merge-queue-for-verified-work) merges it into main once the project's checks pass on main merged in, and pushes ("And push main", under it). |
+
+- **Local only.** Kept in oIDE's settings by project id (`landingModeOf(settings, projectId)` in
+  `@oide/protocol`); never read from `.oide/`, a board or anything in the repository
+  (`test/security/landing-mode.test.ts`). One value per project, so the two landing paths are never both on.
+- **Main enforces it** (`confirmLanding` in `handlers/settings.ts`): any mode but Manual needs a trusted
+  project; "Merge into main" needs declared checks ("Declare checks first: oIDE merges only after they pass.";
+  the option is disabled in Settings too) and, the first time for a project, a native confirmation that oIDE
+  merges Verified work into main and pushes it, with no pull request (`localmerge-confirmed:<projectId>`).
+  "And push main" turning on later asks every time. The switches from before (`openPr: 'verified'`,
+  `localMerge.*.on: true`) are refused, so nothing gets around these rules.
+- **Migration.** Once, at startup (`migrateLandingModes`, core): a project with the local merge queue on starts on
+  Merge into main (its "and push" as it was); one without it, while the global "Open pull requests on their own"
+  was on, starts on Pull request; every other project on Manual. The old switches are then turned off, so a
+  project opened later starts on Manual and no project changes behaviour on upgrade. A forge auto-merge switch
+  left on under Manual keeps asking for the pull requests a person opens (as before) and stays visible there so it
+  can be turned off (`forgeAutoMergeOn`); under Merge into main it never applies.
+- **Shown in** the Autopilot readiness checklist (Landing station: "Manual: …", "Pull request: …", "Merge into
+  main: …"; [autopilot](autopilot.md)) and Review's summary panel, under the buttons ("Will land as a pull
+  request", "Will merge into main once checks pass"; nothing under Manual; "Needs a person: oIDE will not land it
+  on its own." for such work).
+- **Telemetry.** `landing_mode_changed { mode }` and the setting key `agents.landing.mode` ([telemetry](telemetry.md)).
+- **Tests.** `settings.test.ts` (mode, migration), `test/security/landing-mode.test.ts`,
+  `ProjectLanding.test.tsx`, `readiness.test.ts`, `SummaryPanel.test.tsx`, `local-landing.test.ts`.
+
 ## Landing: open the pull request once Verified
 
 [ADR 0038](../../adr/0038-landing-policy.md) (landing policy: what oIDE may publish on its own). The
 third Autopilot station ([software-factory-gap](software-factory-gap.md)): a card goes from approved
 to an open PR with CI running, with no click.
 
-- **Setting.** Settings › Agents › "Open pull requests on their own": `agents.landing.openPr =
-  'never' | 'verified'`, default `never`. Local only; no repository file can switch it on. When it is
-  on but idle (both gate steps off, or no `gh`), Settings says why in one line.
+- **Setting.** Settings › Projects › How work lands › **Pull request** (`agents.landing.mode[projectId] =
+  'pull_request'`; [above](#how-work-lands-one-choice-per-project)). Local only; no repository file can choose
+  it. When it is chosen but idle (both gate steps off, or no `gh`), Settings says why in one line.
 - **When.** `VerificationService.finishPass` calls `onVerified(agentId)` right after it publishes
   `verified` (never on `failed`, `needs-person`, a send-back or a gate that stepped aside). Core wires it
-  to `GitService.autoOpenPr(agent)`, which checks in order: the setting; a trusted project; a branch
+  to `GitService.autoOpenPr(agent)` (Merge into main pokes the merge queue instead), which checks in order: the
+  project's mode is Pull request; a trusted project; a branch
   agent with its own existing worktree, not working, paused or resolving conflicts, verification
   `verified`; no path that always needs a person (`HumanPathsService.verdictFor`); the worktree still
   matches the verified fingerprint (`VerificationService.isVerified`); `gh` and a remote
@@ -1006,7 +1085,7 @@ to an open PR with CI running, with no click.
   ([CI that did not run](autopilot.md#ci-that-did-not-run-no-runner-knock-on-cancels)). Auto-merge still
   waits: CI did not pass.
 - **Telemetry.** `pr_auto_opened { outcome: opened | pushed | failed }`, setting key
-  `agents.landing.openPr` ([telemetry](telemetry.md)).
+  `agents.landing.mode` ([telemetry](telemetry.md)).
 - **Tests.** `services/git.test.ts` (describe "GitService PR auto-open", real repositories and the gh
   fakes), `services/verification.test.ts` (landing), `settings.test.ts`, `Settings.test.tsx`,
   `Review.test.tsx`, `PrLink.test.tsx`, `stores/ui.test.tsx`, `supervisor.test.ts` (`openedBy` kept).
@@ -1017,20 +1096,25 @@ to an open PR with CI running, with no click.
 (2026-12-02, approved by the project's owner: merge and push). For repositories that land work with oIDE's
 own **Merge** and a push instead of a forge (oIDE's own: main is a row of `Merge oide/… (…)` commits).
 
-- **Setting.** Settings › Projects › "Merge Verified work into main on this machine", per project:
-  `agents.landing.localMerge[projectId] = { on, push }`, both off; "And push main" is the second switch. Local
-  only, trusted projects only. Main asks in a native dialog the first time it goes on for a project
-  (`localmerge-confirmed:<projectId>` in `ui_state`) and every time push goes on. While it is on, landing does
-  not also open pull requests for that project (`onVerified` in core pokes the queue instead of `autoOpenPr`).
+- **Setting.** Settings › Projects › How work lands › **Merge into main** (`agents.landing.mode[projectId] =
+  'merge_main'`; [above](#how-work-lands-one-choice-per-project)), with "And push main" under it
+  (`agents.landing.localMerge[projectId].push`, on when the mode is chosen). Local only, trusted projects with
+  declared checks only. Main asks in a native dialog the first time it is chosen for a project
+  (`localmerge-confirmed:<projectId>` in `ui_state`) and every time push goes on later. Landing does not also open
+  pull requests for that project (`onVerified` in core pokes the queue instead of `autoOpenPr`), and the forge's
+  auto-merge does not apply there.
 - **Service.** `LocalLandingService` (`apps/desktop/src/main/services/local-landing.ts`), event-driven (agent
   summaries whose status, gate state or fingerprint moved, `onVerified`, settings, trust, a change in the
   project folder) with a 60 s safety tick. Per project, oldest Verified first (first seen Verified), one agent at
   a time:
+  0. the project declares checks and they are accepted on this computer (`hasChecks`; else the queue holds,
+     `no_checks`): "checks pass" means the project's own checks pass on the merged tree, run by oIDE;
   1. who may enter: a branch agent in its own worktree, ready for review or done, no conflicts or PR fix,
      verification `verified` and the worktree still that fingerprint, no path that always needs a person, its
      card not in a closed column (Won't do), a base that is a branch (`baseBranchOf`);
   2. the main checkout must pass `GitService.localMainCheck`, else the project's queue holds
-     (`main_dirty`, `main_not_base`, `no_upstream`, `main_behind`, `main_ahead`; `paused` for Pause);
+     (`main_dirty`, `main_not_base`, `no_upstream`, `main_behind`, `main_ahead`; `paused` for Pause;
+     `push_refused` after a refused push);
   3. main's HEAD not in the branch: `mergeMainIntoBranch`, then the gate's `recheck` at once on the merged
      tree (only main merged in cleanly keeps the reviewer's pass, so only the checks run; `mergedMainOnly` now
      also accepts the local base branch, which may be ahead of `origin`). The queue waits for the gate;
@@ -1043,8 +1127,9 @@ own **Merge** and a push instead of a forge (oIDE's own: main is a row of `Merge
 - **After a merge.** The agent is archived as merged (as by the button). An info toast "Merged <title> into
   main (and pushed it) (verified)." offers **Revert this merge** (`landing.revert { mergeId }`): main keeps the
   last 20 merges it made (`local-landing:merges`), so the renderer names one of those, never a commit. A push
-  that fails is a warning toast; main is then ahead of its upstream, so the queue holds (`main_ahead`) until a
-  person pushes.
+  the remote refuses (a protected branch, no rights) stops the project's queue (`push_refused`): one warning
+  toast with git's reason, which suggests Pull request; it holds until main is no longer ahead of its upstream
+  (a person pushed) or "And push main" is off.
 - **UI.** Status bar, next to Autopilot: "Landing · checking <title> with main · 2 waiting" (or merging main
   into, merging, pushing), the hold in words, Pause / Resume (`landing.pause`, kept in `ui_state`). IPC:
   `landing.status`, `landing.pause`, `landing.revert`; event `landing.changed`.
@@ -1058,6 +1143,6 @@ own **Merge** and a push instead of a forge (oIDE's own: main is a row of `Merge
   simply re-verified and then merged by the queue without a second merge of main.
 - **Tests.** `services/local-landing.test.ts` (real repositories, the real GitService and verification gate,
   checks that read the worktree: two agents land in order with the second checked on a tree holding the first; a
-  failing check is a gate round and the queue moves on; nothing for the switch off, needs-person, Won't do or
-  changed work; holds; a pinned commit; Revert), `settings.test.ts`, `StatusBar.test.tsx`, `stores/ui.test.tsx`,
-  `ProjectLocalMerge.test.tsx`.
+  failing check is a gate round and the queue moves on; nothing for another mode, needs-person, Won't do or
+  changed work; holds, no checks; a refused push stops the queue; a pinned commit; Revert), `settings.test.ts`,
+  `StatusBar.test.tsx`, `stores/ui.test.tsx`, `ProjectLanding.test.tsx`.
