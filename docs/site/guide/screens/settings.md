@@ -35,9 +35,7 @@ for review, error) and how often to **fetch remotes** (0 turns it off).
 agent submits, and sends failures back to the agent, up to a number of rounds you choose (default 3).
 See [Worktrees and review](/guide/worktrees-and-review#the-verification-gate).
 
-**Open pull requests on their own** (off by default) lets oIDE open an agent's pull request, or push
-to the one already open, as soon as its work is Verified. It needs the GitHub CLI and a remote; when
-it is on but cannot act (the gate is off, no `gh`), a line under the switch says why.
+**How work lands** is chosen per project, under **Settings > Projects** (see below).
 
 ## Techniques
 
@@ -55,6 +53,17 @@ or block). **Rules for** a project: always allowed and always denied rules, save
 ## Projects
 
 Open projects with their path and a **Trusted** checkbox, plus problems in their `.oide/` files.
+
+For each trusted project, **How work lands** says what oIDE does once an agent's work is Verified:
+
+| Option | What oIDE does |
+| --- | --- |
+| **Manual** (default) | Nothing lands without a click: you open the pull request or merge from Review. |
+| **Pull request** | Opens the agent's pull request, or pushes to the one already open. Your forge's CI and your team's rules take over. Under it: **Ask the forge to merge verified pull requests**. Needs the GitHub CLI and a remote. |
+| **Merge into main** | No pull request. oIDE merges main into the work, runs your project's checks on that merged tree, and merges it into main and pushes only if they pass. Needs declared checks; the first time, oIDE asks you to confirm. |
+
+The choice is kept on this computer; nothing in the repository can change it. See
+[Worktrees and review](/guide/worktrees-and-review#how-work-lands).
 
 ## Updates
 

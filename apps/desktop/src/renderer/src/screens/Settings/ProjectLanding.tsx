@@ -1,0 +1,171 @@
+import { useEffect, useId, useState } from 'react';
+import { landingModeOf, localLandingHoldText, type LandingMode, type Project, type Settings } from '@oide/protocol';
+import { Toggle, cn } from '@oide/ui';
+import { invokeOr } from '../../lib/bridge';
+import { useLanding } from '../../stores/landing';
+import { useProjectChecks } from '../Review/ProjectChecks';
+import { ProjectAutoMerge } from './ProjectAutoMerge';
+import type { ProjectChecksState } from './ProjectChecksEditor';
+import { Rd, Row, savePatch } from './ui';
+
+/** Why "Merge into main" cannot be chosen for a project without declared checks (main refuses it too). */
+export const NO_CHECKS_FOR_MERGE_MAIN = 'Declare checks first: oIDE merges only after they pass.';
+
+/** One line under each option: exactly what oIDE will do. */
+export const LANDING_OPTIONS: ReadonlyArray<{ value: LandingMode; label: string; desc: string }> = [
+  {
+    value: 'manual',
+    label: 'Manual',
+    desc: 'Nothing lands without a click: you open the pull request or merge from Review.',
+  },
+  {
+    value: 'pull_request',
+    label: 'Pull request',
+    desc: "When work is Verified, oIDE opens its pull request, or pushes to the one already open. The forge's CI and your team's rules take over from there.",
+  },
+  {
+    value: 'merge_main',
+    label: 'Merge into main',
+    desc: "No pull request. When work is Verified, oIDE merges main into it, runs the project's checks on that merged tree, and merges it into main and pushes only if they pass and the work is unchanged. Oldest first, one at a time.",
+  },
+];
+
+/**
+ * Settings › Projects › How work lands (ADR 0038 amendment "One choice per project"). Per project, on this
+ * computer, Manual by default; trusted projects only. Main confirms "Merge into main" natively the first
+ * time and refuses it without declared checks; nothing in the repository can change the choice.
+ */
+export function ProjectLanding({
+  project,
+  settings,
+  checks: shared,
+  onRulesUnreadable,
+}: {
+  project: Project;
+  settings: Settings;
+  /** The project panel's checks state (one read for the panel); without it, this reads its own. */
+  checks?: ProjectChecksState;
+  /** The forge switch could not read the base branch rules (the panel's "Can't read branch rules" chip). */
+  onRulesUnreadable?: (unreadable: boolean) => void;
+}) {
+  const mode = landingModeOf(settings, project.id);
+  const push = settings.agents.landing.localMerge[project.id]?.push === true;
+  const forgeOn = settings.agents.landing.autoMerge[project.id]?.on === true;
+  const [busy, setBusy] = useState(false);
+  const own = useProjectChecks(project.trusted && !shared ? project.id : undefined, project.trusted);
+  const checks = (shared ?? own).info;
+  const showForge = mode === 'pull_request' || (mode === 'manual' && forgeOn);
+  // The forge block is not shown: nothing of it can be unreadable.
+  useEffect(() => {
+    if (!showForge) onRulesUnreadable?.(false);
+  }, [showForge, onRulesUnreadable]);
+  const hold = useLanding((s) => s.status.projects.find((p) => p.projectId === project.id)?.holding);
+  const groupId = useId();
+  const name = `landing-mode-${project.id}`;
+
+  const noChecks = checks !== null && checks.checks.length === 0;
+  const idle = usePullRequestIdle(mode === 'pull_request', settings);
+
+  const choose = async (next: LandingMode) => {
+    setBusy(true);
+    // "Merge into main" merges and pushes; "and push" can be turned off below it.
+    await savePatch({ agents: { landing: { mode: { [project.id]: next }, ...(next === 'merge_main' ? { localMerge: { [project.id]: { push: true } } } : {}) } } });
+    setBusy(false);
+  };
+  const savePush = async (v: boolean) => {
+    setBusy(true);
+    await savePatch({ agents: { landing: { localMerge: { [project.id]: { push: v } } } } });
+    setBusy(false);
+  };
+
+  if (!project.trusted) {
+    return <Rd className="block py-2 text-ink-4">Trust this project to choose how its work lands: oIDE opens no pull request and merges nothing in an untrusted project.</Rd>;
+  }
+  return (
+    <>
+      <div className="py-3.5 border-b border-line-6 flex flex-col gap-2.5">
+        <span id={`${groupId}-t`} className="font-semibold">
+          How work lands
+        </span>
+        <Rd id={`${groupId}-d`}>
+          What oIDE does once an agent's work is Verified (its checks and reviewer passed, nothing changed since). Never for work that needs a person, failed or changed, or whose card is in
+          Won't do. On this computer only: nothing in the repository can change it.
+        </Rd>
+        <fieldset className="flex flex-col gap-2 m-0 p-0 border-0" aria-labelledby={`${groupId}-t`} aria-describedby={`${groupId}-d`}>
+          {LANDING_OPTIONS.map((o) => {
+            const disabled = busy || (o.value === 'merge_main' && mode !== 'merge_main' && noChecks);
+            const why = o.value === 'merge_main' && noChecks ? NO_CHECKS_FOR_MERGE_MAIN : undefined;
+            return (
+              <label key={o.value} className={cn('flex gap-2 items-start', disabled && !busy ? 'cursor-not-allowed opacity-60' : 'cursor-pointer')}>
+                <input
+                  type="radio"
+                  name={name}
+                  className="accent-accent mt-[3px]"
+                  value={o.value}
+                  checked={mode === o.value}
+                  disabled={disabled}
+                  aria-describedby={`${groupId}-${o.value}`}
+                  onChange={() => void choose(o.value)}
+                />
+                <span className="flex flex-col">
+                  <span className="text-[13px] text-ink">{o.label}</span>
+                  <span id={`${groupId}-${o.value}`} className="text-[12px] text-ink-3 leading-[1.45]">
+                    {o.desc}
+                    {why && <span className="block text-warn">{why}</span>}
+                  </span>
+                </span>
+              </label>
+            );
+          })}
+        </fieldset>
+        {idle && (
+          <Rd className="text-warn" id={`${groupId}-idle`}>
+            {idle}
+          </Rd>
+        )}
+      </div>
+      {showForge && (
+        <div className="pl-6">
+          {mode === 'manual' && <Rd className="block pt-3">Still on from before: oIDE asks GitHub to merge the verified pull requests you open with the button.</Rd>}
+          <ProjectAutoMerge project={project} settings={settings} {...(onRulesUnreadable ? { onRulesUnreadable } : {})} />
+        </div>
+      )}
+      {mode === 'merge_main' && (
+        <div className="pl-6">
+          <Row
+            title="And push main"
+            desc="After each merge, push the project folder's branch to its upstream. Only when main is not behind it and holds no commits that are not pushed yet, so your own commits are never published. Never a force-push. A push the remote refuses stops the queue."
+          >
+            {({ titleId, descId }) => <Toggle aria-labelledby={titleId} aria-describedby={descId} disabled={busy} checked={push} onChange={(v) => void savePush(v)} />}
+          </Row>
+          {(hold || noChecks) && (
+            <div className="py-3 border-b border-line-6 flex flex-col gap-1" aria-live="polite">
+              {noChecks && <Rd className="text-warn">{NO_CHECKS_FOR_MERGE_MAIN} Until then nothing is merged.</Rd>}
+              {hold && !noChecks && <Rd className="text-warn">The queue is holding: {localLandingHoldText(hold)}.</Rd>}
+            </div>
+          )}
+        </div>
+      )}
+    </>
+  );
+}
+
+/** "Pull request" chosen but unable to act: the gate is off, or `gh` / a remote is missing. */
+function usePullRequestIdle(on: boolean, settings: Settings): string | undefined {
+  const gateOff = !settings.agents.verification.checks && !settings.agents.verification.reviewer;
+  const [gh, setGh] = useState<{ available: boolean; reason?: string }>();
+  useEffect(() => {
+    if (!on) return;
+    let live = true;
+    invokeOr('git.prAvailable', {}, { available: true })
+      .then((r) => live && setGh(r))
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [on]);
+  if (!on) return undefined;
+  if (gateOff) return 'Idle: the verification gate is off (Settings › Agents), so no work reaches Verified.';
+  if (gh && !gh.available) return `Idle: ${gh.reason ?? 'the GitHub CLI (gh) is not available.'}`;
+  return undefined;
+}

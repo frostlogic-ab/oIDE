@@ -176,7 +176,7 @@ async function line(opts: { checks?: unknown[]; reviewer?: boolean } = {}) {
       agents: {
         maxRunning: 1,
         verification: { checks: true, reviewer: opts.reviewer ?? false, maxRounds: 3 },
-        landing: { openPr: 'verified', autoMerge: { [project.id]: { on: true, method: 'squash', withoutRequiredChecks: false } } },
+        landing: { mode: { [project.id]: 'pull_request' }, autoMerge: { [project.id]: { on: true, method: 'squash', withoutRequiredChecks: false } } },
       },
     },
   });
