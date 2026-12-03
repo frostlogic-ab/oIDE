@@ -197,6 +197,21 @@ describe('auto-merge through the forge (gh pr merge --auto)', () => {
     expect(t.own()).toHaveLength(3);
   });
 
+  it('a gh too old for the CI fields still reports the head commit (it tells a reused branch name apart)', async () => {
+    const base = { state: 'MERGED', number: 4, url: 'https://github.com/o/r/pull/4', headRefOid: 'b'.repeat(40) };
+    const t = fake((args) => (/statusCheckRollup/.test(args.at(-1)!) ? { code: 1, stderr: 'Unknown JSON field: "statusCheckRollup"' } : { stdout: JSON.stringify(base) }));
+    expect((await t.gh.prLookup('/r', 'b')).pr).toMatchObject({ state: 'merged', headSha: 'b'.repeat(40) });
+    expect(t.own().at(-1)?.at(-1)).toBe('state,number,url,isDraft,mergeCommit,headRefOid');
+    // Older still: no headRefOid either, so the basics only (no head commit: finished PRs found by name are not trusted).
+    const old = fake((args) => (/statusCheckRollup|headRefOid/.test(args.at(-1)!) ? { code: 1, stderr: 'Unknown JSON field: "headRefOid"' } : { stdout: JSON.stringify({ ...base, headRefOid: undefined }) }));
+    const pr = (await old.gh.prLookup('/r', 'b')).pr;
+    expect(pr).toMatchObject({ state: 'merged' });
+    expect(pr?.headSha).toBeUndefined();
+    expect(old.own().at(-1)?.at(-1)).toBe('state,number,url,isDraft,mergeCommit');
+    await old.gh.prLookup('/r', 'b');
+    expect(old.own().at(-1)?.at(-1)).toBe('state,number,url,isDraft,mergeCommit');
+  });
+
   it('parseAutoMerge: unknown methods are dropped, anything but an object is off', () => {
     expect(parseAutoMerge({ mergeMethod: 'REBASE' })).toEqual({ on: true, method: 'rebase' });
     expect(parseAutoMerge({ mergeMethod: 'OCTOPUS' })).toEqual({ on: true });

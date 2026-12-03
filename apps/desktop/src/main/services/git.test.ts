@@ -1067,11 +1067,22 @@ describe('GitService PR auto-open (landing, ADR 0038)', { timeout: 60_000 }, () 
     const t = lander({ agent: { pr: { ...PR, state: 'closed' } } });
     expect(await t.svc.autoOpenPr(t.agent)).toBe('skipped');
     const u = lander();
-    u.gh.prLookup.mockResolvedValue({ pr: { state: 'closed', number: 7, url: PR.url } });
+    const head = run(u.wt, 'rev-parse', 'HEAD').trim();
+    u.gh.prLookup.mockResolvedValue({ pr: { state: 'closed', number: 7, url: PR.url, headSha: head } });
     expect(await u.svc.autoOpenPr(u.agent)).toBe('skipped');
     expect([...t.created, ...u.created]).toEqual([]);
     await t.svc.dispose();
     await u.svc.dispose();
+  });
+
+  it("an older agent's merged PR on a reused branch name does not stop the PR from opening", async () => {
+    const t = lander();
+    // The old PR's head: a commit the branch does not hold (made on main, which the branch started from).
+    const old = run(t.wt, 'rev-parse', 'HEAD~1').trim();
+    t.gh.prLookup.mockResolvedValueOnce({ pr: { state: 'merged', number: 3, url: 'https://github.com/o/r/pull/3', headSha: old } });
+    expect(await t.svc.autoOpenPr(t.agent)).toBe('opened');
+    expect(t.created).toEqual([expect.objectContaining({ head: 'oide/a1' })]);
+    await t.svc.dispose();
   });
 });
 

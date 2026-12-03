@@ -279,7 +279,10 @@ describe('M4 gate: .oide/ reproduces the agent setup on another machine', { time
     await c.h.call('projects.trust', { projectId: c.project.id, trusted: true });
     c.project = { ...c.project, trusted: true };
     const pc2 = await spawnWithDefaults(c);
-    expect(pc2.plan.argv).toEqual(argv);
+    // Only the branch differs: a branch name an earlier agent of the project had is never reused.
+    const sameBranch = (args: string[]) => args.map((x) => x.replaceAll('team-agent-2', 'team-agent'));
+    expect(pc2.plan.argv.join('\n')).toContain('oide/team-agent-2');
+    expect(sameBranch(pc2.plan.argv)).toEqual(argv);
     expect(pc2.plan.mcp).toEqual(pa.plan.mcp);
     expect(pc2.plan.firstMessage).toEqual(pa.plan.firstMessage);
   });

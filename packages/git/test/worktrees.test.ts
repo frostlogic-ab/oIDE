@@ -177,6 +177,14 @@ describe('WorktreeManager', () => {
     expect(made.map((w) => w.slug).sort()).toEqual(['map-the-routes-with-helpers', 'map-the-routes-with-helpers-2', 'map-the-routes-with-helpers-3']);
   });
 
+  it('never hands out a branch name an earlier agent used, even after its branch was deleted', async () => {
+    const repo = makeRepo({ 'a.txt': 'a\n' });
+    const wm = new WorktreeManager({ appDataDir: tempDir('oide-appdata-'), sleep: async () => {} });
+    const url = 'https://github.com/acme/demo/actions/runs/1 fails';
+    const wt = await wm.create({ projectPath: repo, projectId: 'p1', agentSlug: url, base: 'main', avoidBranches: ['oide/https-github-com-acme-demo-actions-runs-1-fails', 'oide/https-github-com-acme-demo-actions-runs-1-fails-2'] });
+    expect(wt.branch).toBe('oide/https-github-com-acme-demo-actions-runs-1-fails-3');
+  });
+
   it('runs a setup command with streamed output', async () => {
     const repo = makeRepo();
     const wm = new WorktreeManager({ appDataDir: tempDir() });

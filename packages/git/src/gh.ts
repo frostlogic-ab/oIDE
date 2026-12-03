@@ -75,6 +75,12 @@ export interface PrLookup {
 const PR_FIELDS = 'state,number,url,isDraft,mergeCommit';
 /** Asked for alongside the basics; a gh that rejects one of them gets the basics only. */
 const EXTRA_FIELDS = 'statusCheckRollup,mergeable,headRefOid,baseRefName';
+/**
+ * Asked for with the basics when EXTRA_FIELDS were rejected: without the PR's head commit, a merged or
+ * closed PR found by branch name cannot be told apart from an older agent's on a reused name
+ * (`prHoldsBranch`), so it is never trusted. A gh that rejects this too gets the basics only.
+ */
+const HEAD_FIELD = 'headRefOid';
 /** Asked for on top of EXTRA_FIELDS; a gh that rejects it still gets the others (auto-merge then stays unknown). */
 const AUTO_MERGE_FIELD = 'autoMergeRequest';
 /** gh's message for a branch without classic protection (`gh api …/protection`). */
@@ -100,6 +106,8 @@ export class GhCli {
   private noRollup = false;
   /** gh rejected `autoMergeRequest` (older gh): PR lookups say nothing about auto-merge. */
   private noAutoMerge = false;
+  /** gh rejected `headRefOid` too: PR lookups go with the basics only (no head commit). */
+  private noHead = false;
   private readonly runner: ((args: string[], cwd?: string) => Promise<Run>) | undefined;
 
   /** Arguments put before every command (tests: `node fake-gh.mjs`). */
@@ -169,7 +177,8 @@ export class GhCli {
   /** PR for a branch, telling "none" apart from a failure (for backoff). */
   async prLookup(cwd: string, branch: string): Promise<PrLookup> {
     if (!(await this.available())) return { unavailable: true };
-    const fields = () => (this.noRollup ? PR_FIELDS : this.noAutoMerge ? `${PR_FIELDS},${EXTRA_FIELDS}` : `${PR_FIELDS},${EXTRA_FIELDS},${AUTO_MERGE_FIELD}`);
+    const basics = () => (this.noHead ? PR_FIELDS : `${PR_FIELDS},${HEAD_FIELD}`);
+    const fields = () => (this.noRollup ? basics() : this.noAutoMerge ? `${PR_FIELDS},${EXTRA_FIELDS}` : `${PR_FIELDS},${EXTRA_FIELDS},${AUTO_MERGE_FIELD}`);
     let r = await this.run(['pr', 'view', branch, '--json', fields()], cwd);
     if (r.code !== 0 && !this.noRollup && !this.noAutoMerge && UNKNOWN_FIELD.test(r.stderr || r.stdout)) {
       // A gh too old for `autoMergeRequest`: ask without it from now on (auto-merge stays unknown, never asked for).
@@ -179,6 +188,11 @@ export class GhCli {
     if (r.code !== 0 && !this.noRollup && UNKNOWN_FIELD.test(r.stderr || r.stdout)) {
       // A gh too old for these fields: ask without them from now on (no CI indicator, no auto-fix).
       this.noRollup = true;
+      r = await this.run(['pr', 'view', branch, '--json', basics()], cwd);
+    }
+    if (r.code !== 0 && this.noRollup && !this.noHead && UNKNOWN_FIELD.test(r.stderr || r.stdout)) {
+      // Not even the head commit: finished PRs found by branch name are then never trusted.
+      this.noHead = true;
       r = await this.run(['pr', 'view', branch, '--json', PR_FIELDS], cwd);
     }
     if (r.code === 0) {

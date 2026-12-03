@@ -209,7 +209,7 @@ describe('archived agents (main services, fake-claude)', () => {
     expect((await h.call('agents.list', undefined)).map((x) => x.id)).toEqual([a!.id]);
   }, 60_000);
   it('a pull request merged on the forge archives its agent (reason merged, merge commit) and toasts; closed only shows', async () => {
-    const prs = new Map<string, { state: string; number: number; url: string; mergeCommit?: string }>();
+    const prs = new Map<string, { state: string; number: number; url: string; mergeCommit?: string; headSha?: string }>();
     const gh = {
       available: async () => true,
       prLookup: async (_cwd: string, branch: string) => (prs.has(branch) ? { pr: prs.get(branch)! } : {}),
@@ -227,7 +227,9 @@ describe('archived agents (main services, fake-claude)', () => {
     const idleB = await status(h, b!.id, 'has-question');
     // A PR opened outside oIDE is found by the first lookup.
     prs.set(idle.branch!, { state: 'OPEN'.toLowerCase(), number: 7, url: 'https://github.com/o/r/pull/7' });
-    prs.set(idleB.branch!, { state: 'closed', number: 8, url: 'https://github.com/o/r/pull/8' });
+    // A finished PR found by branch name counts only when it holds the branch (branch names get reused).
+    const headB = git(idleB.worktreePath!, 'rev-parse', 'HEAD').trim();
+    prs.set(idleB.branch!, { state: 'closed', number: 8, url: 'https://github.com/o/r/pull/8', headSha: headB });
     await h.services.git.prs.poll('manual');
     expect((await agent(h, a!.id))?.pr).toMatchObject({ number: 7, state: 'open' });
     expect((await agent(h, b!.id))?.pr).toMatchObject({ number: 8, state: 'closed' });
@@ -241,5 +243,33 @@ describe('archived agents (main services, fake-claude)', () => {
     expect(h.eventsOf('notify').some((n) => n.message === 'PR #7 merged · Ship it archived')).toBe(true);
     // Closed without merging: stays on the Wall with its badge; the user archives it if they want.
     expect((await agent(h, b!.id))?.pr?.state).toBe('closed');
+  }, 60_000);
+
+  it("the worktrees list never puts an older agent's closed PR (reused branch name) on a new agent", async () => {
+    const prs = new Map<string, { state: string; number: number; url: string; headSha?: string }>();
+    const gh = {
+      available: async () => true,
+      prLookup: async (_cwd: string, branch: string) => (prs.has(branch) ? { pr: prs.get(branch)! } : {}),
+      prView: async (_cwd: string, branch: string) => prs.get(branch),
+      prCreate: async () => undefined,
+      refresh: () => {},
+    };
+    const h = await harness({ gh: gh as never });
+    const { repo, project: p } = await project(h, '--fake-scenario basic');
+    git(repo, 'remote', 'add', 'origin', 'https://github.com/o/r.git');
+    const [a] = await h.call('agents.spawn', { projectId: p.id, title: 'New work', goal: 'hi', mode: 'acceptEdits', strategy });
+    const [b] = await h.call('agents.spawn', { projectId: p.id, title: 'Own PR', goal: 'hi', mode: 'acceptEdits', strategy });
+    const idle = await status(h, a!.id, 'has-question');
+    const idleB = await status(h, b!.id, 'has-question');
+    // The older agent's PR head: a commit the new agent's branch is not part of.
+    const old = git(repo, 'commit-tree', 'HEAD^{tree}', '-m', 'older agent').trim();
+    prs.set(idle.branch!, { state: 'closed', number: 50, url: 'https://github.com/o/r/pull/50', headSha: old });
+    prs.set(idleB.branch!, { state: 'closed', number: 51, url: 'https://github.com/o/r/pull/51', headSha: git(idleB.worktreePath!, 'rev-parse', 'HEAD').trim() });
+    const wts = await h.call('git.worktrees', { projectId: p.id });
+    expect(wts.find((w) => w.path === idle.worktreePath)?.pr).toBeUndefined();
+    expect((await agent(h, a!.id))?.pr).toBeUndefined();
+    // Its own closed PR still shows.
+    expect(wts.find((w) => w.path === idleB.worktreePath)?.pr).toMatchObject({ number: 51, state: 'closed' });
+    expect((await agent(h, b!.id))?.pr).toMatchObject({ number: 51, state: 'closed' });
   }, 60_000);
 });

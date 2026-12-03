@@ -41,6 +41,11 @@ export interface CreateWorktreeOptions {
   /** `main` = the default branch, `current` = the main checkout's current branch, or any ref. */
   base: WorktreeBase;
   location?: 'app-data' | 'sibling';
+  /**
+   * Branch names used before (earlier agents' branches, deleted since): never handed out again. A
+   * forge keeps a deleted branch's pull requests, and `gh pr view <branch>` finds them for a new one.
+   */
+  avoidBranches?: readonly string[];
 }
 
 export interface CreatedWorktree {
@@ -200,11 +205,12 @@ export class WorktreeManager {
 
     const root = this.root(opts.projectId, opts.projectPath, opts.location);
     const registered = (await this.list(opts.projectPath)).map((w) => pathKey(w.path));
+    const used = new Set(opts.avoidBranches ?? []);
     const base = slugify(opts.agentSlug);
     let slug = base;
     for (let n = 2; ; n++) {
       const path = join(root, slug);
-      const taken = (await git.branchExists(BRANCH_PREFIX + slug)) || existsSync(path) || registered.includes(pathKey(path));
+      const taken = used.has(BRANCH_PREFIX + slug) || (await git.branchExists(BRANCH_PREFIX + slug)) || existsSync(path) || registered.includes(pathKey(path));
       if (!taken) break;
       slug = `${base}-${n}`;
       if (n > 999) throw new Error('Could not find a free worktree name.');
