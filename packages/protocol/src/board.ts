@@ -304,6 +304,37 @@ export const BOARD_OIDE_AUTHOR = 'oide';
 /** How a comment by `BOARD_OIDE_AUTHOR` is labelled (the board UI and `board_read`). */
 export const BOARD_OIDE_AUTHOR_NAME = 'oIDE';
 
+/** How oIDE's one line for a Verified again with only main merged in starts ("Main merged in (9f5b307) · …"). */
+export const BOARD_MERGED_IN_LEAD = 'Main merged in';
+/** How oIDE's one line for any other re-verify on its own starts. */
+export const BOARD_CHANGED_LEAD = 'Checked again after the work changed';
+/** How oIDE's one line starts when gate failed work came back on its own after main moved. */
+export const BOARD_MAIN_MOVED_LEAD = 'Checked again after main moved';
+/**
+ * The first line of an oIDE comment that states the verification gate's outcome (main's `gateLine`, and
+ * the re-verify lines above). The card pins the newest one above its comments.
+ */
+const GATE_LEAD = new RegExp(`^(?:Verified|Gate failed|Needs a person|Checks did not run|${BOARD_MERGED_IN_LEAD}|${BOARD_CHANGED_LEAD}|${BOARD_MAIN_MOVED_LEAD})(?:$|[\\s·:,(])`);
+
+/** Whether a gate line says the work is Verified ("Verified · …", "… · Verified again · …"). */
+export function gateLineVerified(line: string | undefined): boolean {
+  return !!line && line.split(' · ').some((part) => part === 'Verified' || part === 'Verified again');
+}
+
+/**
+ * The card's latest gate state: the newest comment by oIDE that leads with the gate's outcome, and that
+ * first line. Only main writes comments as `BOARD_OIDE_AUTHOR`, so an agent cannot pin one.
+ */
+export function latestGateComment(card: Pick<BoardCard, 'comments'>): { comment: BoardComment; line: string } | undefined {
+  for (let i = card.comments.length - 1; i >= 0; i--) {
+    const m = card.comments[i]!;
+    if (m.author !== BOARD_OIDE_AUTHOR) continue;
+    const line = m.text.split('\n', 1)[0]!.trim();
+    if (GATE_LEAD.test(line)) return { comment: m, line };
+  }
+  return undefined;
+}
+
 export interface BoardOpContext {
   /**
    * `user`, `agent:<agent id>`, or `oide` (`BOARD_OIDE_AUTHOR`: main moving a card after its agent;

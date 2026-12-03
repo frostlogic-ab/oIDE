@@ -190,9 +190,12 @@ test('an approved card goes board → Wall → Review → board with Autopilot o
   await shipped.click();
   const comments = page.getByRole('region', { name: 'Comments' });
   // It went to In review once, when the gate ended (oIDE's comment leads with the outcome), then Merged.
-  await expect(comments.getByText(/Verified · checks 1\/1 · after 1 round of fixes/)).toHaveCount(1);
-  await expect(comments.getByText(/Ready for review\./)).toHaveCount(1);
-  await expect(comments.getByText(`Merged (${head.slice(0, 7)})`, { exact: true })).toBeVisible();
+  const list = comments.getByRole('list');
+  await expect(list.getByText(/Verified · checks 1\/1 · after 1 round of fixes/)).toHaveCount(1);
+  await expect(list.getByText(/Ready for review\./)).toHaveCount(1);
+  await expect(list.getByText(`Merged (${head.slice(0, 7)})`, { exact: true })).toBeVisible();
+  // The latest gate state is pinned above the comments.
+  await expect(comments.getByRole('note', { name: 'Latest gate state' })).toContainText('Verified · checks 1/1 · after 1 round of fixes');
   // The board says Autopilot is still on and has nothing left to start.
   await expect(again.getByRole('switch', { name: 'Autopilot' })).toHaveAttribute('aria-checked', 'true');
   await expect(again.getByTestId('autopilot-line')).toHaveText('Nothing to start: approve cards into Approved');

@@ -1003,6 +1003,19 @@ export const AgentVerification = z.object({
       files: z.array(z.string().max(300)).max(20),
     })
     .optional(),
+  /**
+   * `verified` only: the only change since the work was last Verified is main merged in (`merges` times,
+   * the latest `commit`), with the files whose conflicts were resolved; the branch's own changes are the
+   * same (`mergedInOnly`, `@oide/git`). Such a re-verify is quiet: no "ready for review" notice, and its
+   * card gets one line instead of the agent's summary (kanban-boards.md › Cards follow their agents).
+   */
+  mergedIn: z
+    .object({
+      commit: z.string().regex(/^[0-9a-f]{7,64}$/),
+      merges: z.number().int().min(1).max(100),
+      conflicts: z.array(z.string().max(300)).max(50),
+    })
+    .optional(),
   /** What produced this verdict: oIDE version, checks list, reviewer CLI (`GateProducedBy`). Set once the gate read its checks list. */
   producedBy: GateProducedBy.optional(),
   startedAt: z.number(),
