@@ -20,6 +20,16 @@ export const Technique = z.object({
 });
 export type Technique = z.infer<typeof Technique>;
 
+/**
+ * The built-in "Quality gates must pass" technique: its id and shipped text. Kept here so agent-core can
+ * tell the shipped text from an edited one: when oIDE's verification gate runs the project's checks after
+ * a submit, the shipped text is replaced by one that leaves those checks to the gate (agent-core
+ * `gateAwareTechniques`).
+ */
+export const GATES_TECHNIQUE_ID = 'gates';
+export const GATES_TECHNIQUE_TEXT =
+  'You are not done until the build, the full test suite, lint, type checks and every other quality gate in this project pass. Run them, fix any failures, and report the results.';
+
 export const FocusPreset = z.object({
   id: Id,
   name: z.string(),

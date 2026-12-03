@@ -241,6 +241,11 @@ export interface VerificationOptions {
      * Cancel) or it was refused at start (with oIDE's message). Undefined: retry it later.
      */
     endReason?(agentId: string): { why: 'person' } | { why: 'refused'; message: string } | undefined;
+    /**
+     * The checks the gate runs on this agent's next submit (ChecksService.gateChecks): a send-back names
+     * them, so the agent reruns only what failed and leaves the full list to the gate.
+     */
+    gateChecks?(agentId: string): Promise<ReadonlyArray<{ name: string; command: string }>>;
   };
   reviewer: {
     whyNot(builderId: string): string | undefined;
@@ -1559,9 +1564,13 @@ export class VerificationService {
     const fp = (fingerprint ?? (await fpNow()) ?? (await fpNow()))?.slice(0, 100);
     if (token !== g.token) return;
     const mainFails = onMain.slice(0, 20).map((c) => c.name.slice(0, 100) || c.id);
+    // The list as it is now (it may have changed since the agent started): what the gate runs after the fix.
+    const all = (await this.o.checks.gateChecks?.(g.agentId).catch(() => []))?.slice(0, 20) ?? [];
+    if (token !== g.token) return;
+    const gateChecks = all.filter((c) => c.name.trim() && c.command.trim()).map((c) => ({ name: c.name.slice(0, 100), command: c.command.slice(0, 1000) }));
     // Set before the send publishes `fixing`, so the state carries it across a restart (`sent`).
     if (fp) g.lastSend = { fingerprint: fp, failed: failed.slice(0, 20) };
-    await this.sendBack(g, 'checks', { kind: 'check-failure', round, maxRounds: g.maxRounds, failed: items, ...(mainFails.length ? { mainFails } : {}) });
+    await this.sendBack(g, 'checks', { kind: 'check-failure', round, maxRounds: g.maxRounds, failed: items, ...(mainFails.length ? { mainFails } : {}), ...(gateChecks.length ? { gateChecks } : {}) });
   }
 
   private async sendBackReview(g: Gate, token: number, verdict: ReviewVerdict | undefined): Promise<void> {

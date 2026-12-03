@@ -1203,6 +1203,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       output: (id, checkId) => checks.output(id, checkId),
       failingFiles: (id) => checks.failingFiles(id),
       endReason: (id) => checks.endReason(id),
+      gateChecks: (id) => checks.gateChecks(id),
     },
     reviewer: {
       whyNot: (id) => reviewer.whyNot(id),

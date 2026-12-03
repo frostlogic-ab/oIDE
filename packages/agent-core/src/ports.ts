@@ -13,7 +13,7 @@ import type {
   Settings,
   Technique,
 } from '@oide/protocol';
-import type { ExtensionToolRef } from './args.js';
+import type { ExtensionToolRef, GateCheck } from './args.js';
 import type { ArtifactResolver } from './messages.js';
 
 /**
@@ -98,6 +98,12 @@ export interface SettingsProvider {
   startAgents?(spec: AgentSpec, agentId: string): boolean;
   /** `mcp__oide__capture_page` is offered (desktop only, ADR 0041): the contract then asks for screenshots as evidence. */
   capturePages?(): boolean;
+  /**
+   * The checks oIDE's verification gate will run on this agent's work after it submits (main's
+   * ChecksService.gateChecksFor), read at every launch. Empty when the gate will not run checks for it:
+   * the prompt then says nothing about them. `cwd`: the agent's folder (its worktree, or the project).
+   */
+  gateChecks?(spec: AgentSpec, agentId: string, cwd: string): readonly GateCheck[] | Promise<readonly GateCheck[]>;
 }
 
 /**

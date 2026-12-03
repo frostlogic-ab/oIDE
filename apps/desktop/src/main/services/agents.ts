@@ -555,6 +555,8 @@ export class AgentsService {
       },
       startAgents: (_spec, agentId) => this.canStartAgents?.(agentId) ?? false,
       capturePages: () => this.capturePages?.() ?? false,
+      // What the verification gate will run on this agent's submit: its prompt leaves those to the gate.
+      gateChecks: async (spec, _agentId, cwd) => (this.checks ? this.checks.gateChecksFor({ projectId: spec.projectId, cwd, workIn: spec.workIn }) : []),
       resolveArtifact: (id) => {
         const r = o.store.database.db.prepare('SELECT title, kind, dir, meta FROM artifacts WHERE id = ?').get(id) as { title: string; kind: string; dir: string; meta: string } | undefined;
         if (!r) return undefined;

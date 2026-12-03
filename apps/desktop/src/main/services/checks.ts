@@ -156,6 +156,9 @@ interface Entry {
   resolveDone: () => void;
 }
 
+/** One check the verification gate will run after a submit (what the agent's prompt lists). */
+export type GateCheck = Pick<ProjectCheck, 'id' | 'name' | 'command'>;
+
 /** The identity of a list a person accepts: every field that changes what runs, in order. */
 export function checksHash(checks: readonly ProjectCheck[]): string {
   // `rerunFiles` only when set, so a list without it keeps the hash a person accepted before it existed.
@@ -499,6 +502,34 @@ export class ChecksService {
       this.pump();
     }, this.o.machinePollMs ?? MACHINE_POLL_MS);
     (this.machineTimer as { unref?: () => void }).unref?.();
+  }
+
+  /**
+   * The checks the verification gate will run on a submit by this agent, or [] when it will not run any:
+   * gate checks on (Settings › Agents › verification), a trusted project, a non-empty `.oide/checks.json`
+   * list accepted on this machine (from the main checkout or the default branch, never the agent's copy),
+   * and the agent in its own worktree (`cwd` is not the project folder). Asked when the agent starts (its
+   * prompt then lists them and leaves the full run to the gate) and at each send-back. Never throws.
+   */
+  async gateChecksFor(agent: { projectId: string; cwd: string | undefined; workIn?: AgentSummary['workIn'] }): Promise<GateCheck[]> {
+    try {
+      if (this.disposed || !this.o.settings.get().agents.verification.checks) return [];
+      if (agent.workIn === 'artifact-folder' || agent.workIn === 'project-folder' || !agent.cwd) return [];
+      const p = this.o.projects.get(agent.projectId);
+      if (!p?.trusted || samePath(p.path, agent.cwd) || !existsSync(agent.cwd)) return [];
+      const list = await this.forProject(p.id);
+      if (!list.checks.length || !list.accepted) return [];
+      return list.checks.map((c) => ({ id: c.id, name: c.name, command: c.command }));
+    } catch {
+      return [];
+    }
+  }
+
+  /** `gateChecksFor` an agent oIDE knows (the gate's send-back). */
+  async gateChecks(agentId: string): Promise<GateCheck[]> {
+    const a = this.o.agents.get(agentId);
+    if (!a) return [];
+    return this.gateChecksFor({ projectId: a.projectId, cwd: a.worktreePath, workIn: a.workIn });
   }
 
   /** Why the agent's last run was cancelled, when a person did it or it was refused at start; else undefined. */

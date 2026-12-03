@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { AGY_DEFAULT_MODEL, type AgentSpec } from '@oide/protocol';
-import { allowListEnv, artifactContract, cliCommand, LaunchError, oideContract, reviewerContract, shellSplit, type ExtensionToolRef, type LaunchContext, type LaunchPlan } from '../args.js';
+import { allowListEnv, artifactContract, cliCommand, gateAwareTechniques, LaunchError, oideContract, reviewerContract, shellSplit, type ExtensionToolRef, type LaunchContext, type LaunchPlan } from '../args.js';
 import { describeContext, textMessage, type OideToolName } from '../messages.js';
 import type { AcpMcpServer } from '../ports.js';
 import { agyAskRuleCovers, agyIgnoredRules } from './rules.js';
@@ -196,14 +196,15 @@ export function buildAntigravityLaunch(spec: AgentSpec, ctx: LaunchContext & { a
   args.push(...filterAgyFlags(ag.extraFlags ?? '', warnings));
 
   // The contract and system-prompt techniques (agy's systemPrompt.append extension). A reviewer gets no techniques.
-  const picked = reviewer ? [] : (ctx.techniques ?? []).filter((t) => spec.techniques.includes(t.id));
+  const gateChecks = reviewer || spec.artifactId ? undefined : ctx.gateChecks;
+  const picked = reviewer ? [] : gateAwareTechniques((ctx.techniques ?? []).filter((t) => spec.techniques.includes(t.id)), gateChecks);
   const agentName = ctx.agentName ?? spec.title;
   const startAgents = ctx.startAgents ?? (settings.agents.agentsCanStartAgents !== false && !spec.startedBy && !spec.autopilot && !spec.schedule);
   const contract = reviewer
     ? reviewerContract({ agentName, agentId: ctx.agentId, cwd: ctx.cwd, ...(ctx.branch ? { branch: ctx.branch } : {}), builderId: spec.reviewOf!, cli: 'antigravity' })
     : spec.artifactId
     ? artifactContract({ agentName, agentId: ctx.agentId, cwd: ctx.cwd, artifactId: spec.artifactId, routed: false, startAgents, ...(ctx.resolveArtifact?.(spec.artifactId)?.kind ? { kind: ctx.resolveArtifact(spec.artifactId)!.kind! } : {}) })
-    : oideContract({ agentName, agentId: ctx.agentId, cwd: ctx.cwd, ...(ctx.branch ? { branch: ctx.branch } : {}), ...(ctx.baseRef ? { baseRef: ctx.baseRef } : {}), routed: false, startAgents, ...(spec.autoTitle ? { autoTitle: true } : {}), ...(ctx.capturePages ? { capturePages: true } : {}) });
+    : oideContract({ agentName, agentId: ctx.agentId, cwd: ctx.cwd, ...(ctx.branch ? { branch: ctx.branch } : {}), ...(ctx.baseRef ? { baseRef: ctx.baseRef } : {}), routed: false, startAgents, ...(spec.autoTitle ? { autoTitle: true } : {}), ...(ctx.capturePages ? { capturePages: true } : {}), ...(gateChecks?.length ? { gateChecks } : {}) });
   const systemPromptAppend = [agyContract(contract), ...picked.filter((t) => t.placement === 'system-prompt').map((t) => t.text.trim())].filter(Boolean).join('\n\n');
 
   // Tools answered without a prompt. Project and Settings "Always" rules are matched by the supervisor.

@@ -1,4 +1,4 @@
-import { FocusPreset, Settings, Technique, type ModelStrategy, type ProjectCheck, type ProjectConfig, type ProjectExtensions, type ProjectPermissions } from '@oide/protocol';
+import { FocusPreset, GATES_TECHNIQUE_ID, GATES_TECHNIQUE_TEXT, Settings, Technique, type ModelStrategy, type ProjectCheck, type ProjectConfig, type ProjectExtensions, type ProjectPermissions } from '@oide/protocol';
 import type { Database } from './db.js';
 import { readAllOideFiles, readOideFile, writeOideFile } from './oide-files.js';
 import { KvRepo } from './repos/misc.js';
@@ -59,10 +59,11 @@ export const BUILTIN_TECHNIQUES: Technique[] = [
     scope: 'global',
   },
   {
-    id: 'gates',
+    id: GATES_TECHNIQUE_ID,
     name: 'Quality gates must pass',
     description: 'Build, tests, lint and type checks all pass before the agent says it is done.',
-    text: 'You are not done until the build, the full test suite, lint, type checks and every other quality gate in this project pass. Run them, fix any failures, and report the results.',
+    // When oIDE's gate runs the project's checks after a submit, agent-core says so instead (gateAwareTechniques).
+    text: GATES_TECHNIQUE_TEXT,
     placement: 'first-message',
     builtIn: true,
     enabledByDefault: true,

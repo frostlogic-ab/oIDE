@@ -26,7 +26,7 @@ import {
   type PlanImplementMode,
   type UserMessage,
 } from '@oide/protocol';
-import { askRuleCovers, buildLaunch, cliPermissionMode, editStaysInside, requestTargetsProtectedPath, REVIEWER_CODEX_READ, subagentTiers, LaunchError } from './args.js';
+import { askRuleCovers, buildLaunch, cliPermissionMode, editStaysInside, requestTargetsProtectedPath, REVIEWER_CODEX_READ, subagentTiers, LaunchError, type GateCheck } from './args.js';
 import { ClaudeCliDriver, rawJsonOf, type AgentDriver, type AgentHandle } from './driver.js';
 import { AcpDriver } from './acp/driver.js';
 import { agyAskRuleCovers, agyRuleMatches } from './acp/rules.js';
@@ -565,6 +565,9 @@ export class Supervisor {
         throw new LaunchError('Its Claude Code account was removed in Settings > Claude Code. Spawn a new agent on another account.');
       }
       const customModelSecret = customModel?.hasKey ? await this.deps.secrets?.customModelKey(customModel.id) : undefined;
+      // Asked at every launch (a resume too): the contract says what the gate runs now. A failure says nothing.
+      const agentCwd = rec.worktree.path;
+      const gateChecks = reviewer || planner || rec.spec.artifactId ? [] : await (async () => (await this.deps.settings.gateChecks?.(rec.spec, rec.id, agentCwd)) ?? [])().catch((): readonly GateCheck[] => []);
       let firstAttachments: MessageAttachment[] | undefined;
       // ACP agents resend their goal (with its files) until agy reported a session, whatever the queue said.
       const sendsGoal = isRpcProvider(providerOf(rec.spec)) ? !rec.started : !(resume || rec.started);
@@ -603,6 +606,7 @@ export class Supervisor {
         ...(firstAttachments ? { firstAttachments } : {}),
         ...(!reviewer && !planner && this.deps.settings.capturePages?.() ? { capturePages: true } : {}),
         ...(planner && project?.path ? { projectPath: project.path } : {}),
+        ...(gateChecks.length ? { gateChecks } : {}),
       };
       const plan =
         provider === 'antigravity'
