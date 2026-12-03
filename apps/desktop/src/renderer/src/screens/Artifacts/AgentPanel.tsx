@@ -67,22 +67,16 @@ function useNow(intervalMs = 30_000): number {
 }
 
 /** Bypass is allowed where main accepts it: an artifact agent works in its own folder, never a repo. */
-function inWorktreeOf(agent: AgentSummary | undefined): boolean {
-  if (!agent) return true;
-  return agent.workIn ? agent.workIn !== 'project-folder' : !!agent.worktreePath;
-}
-
 /** The modes the agent can use (Focus's `modeChoices`) and the options Shift+Tab cycles with, for its CLI (ADR 0030). */
 function useModeChoices(agent: AgentSummary | undefined, provider: AgentProvider = agent?.provider ?? 'claude'): { modes: readonly ModeChoice[]; opts: ModeOptions } {
   const other = provider !== 'claude';
   const allowBypass = useSettings((s) => (provider === 'claude' ? s.settings?.claude.allowBypass : s.settings?.[provider].allowBypass) ?? false);
   const claudeAuto = useCli((s) => s.info?.features['mode:auto']);
   const hasAuto = other ? true : claudeAuto !== false;
-  const inWorktree = inWorktreeOf(agent);
   return useMemo(() => {
-    const opts = { allowBypass, inWorktree, hasAuto, cliLabel: AGENT_PROVIDER_LABELS[provider] };
+    const opts = { allowBypass, hasAuto, cliLabel: AGENT_PROVIDER_LABELS[provider] };
     return { modes: modeChoices(opts), opts };
-  }, [allowBypass, inWorktree, hasAuto, provider]);
+  }, [allowBypass, hasAuto, provider]);
 }
 
 const fail = (err: unknown) => toast(ipcErrorMessage(err), 'error');

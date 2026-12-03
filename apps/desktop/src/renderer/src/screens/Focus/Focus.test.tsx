@@ -475,14 +475,14 @@ describe('FocusScreen', () => {
     await waitFor(() => expect(calls('agents.setMode')[1]).toEqual({ agentId: 'a-bridge', mode: 'bypassPermissions' }));
   });
 
-  it('does not offer Bypass to an agent working in the project folder', () => {
+  it('offers Bypass to an agent working in the project folder when Settings allow it (ADR 0043)', () => {
     act(() => useSettings.setState((st) => ({ settings: { ...st.settings!, claude: { ...st.settings!.claude, allowBypass: true } } })));
     act(() => useAgents.getState().applySummary({ ...bridge, workIn: 'project-folder' }));
     render(<FocusScreen />);
     fireEvent.click(screen.getByRole('button', { name: /^Permission mode:/ }));
     const bypass = screen.getByRole('menuitemradio', { name: /Bypass mode/ }) as HTMLButtonElement;
-    expect(bypass.disabled).toBe(true);
-    expect(bypass.textContent).toContain('Worktree only');
+    expect(bypass.disabled).toBe(false);
+    expect(bypass.textContent).not.toContain('Worktree only');
   });
 
   it('suggests Review diff and Open PR above the composer once the work waits for review', async () => {

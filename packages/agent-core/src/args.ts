@@ -407,9 +407,9 @@ export function hasFeature(cli: CliInfo, feature: string): boolean {
   return Object.keys(f).length === 0;
 }
 
-/** Bypass is allowed only when Settings › Allow Bypass is on and the agent works in a worktree. */
-export function bypassAllowed(spec: Pick<AgentSpec, 'workIn'>, settings: Pick<Settings, 'claude'>): boolean {
-  return settings.claude.allowBypass && spec.workIn !== 'project-folder';
+/** Bypass is allowed only when Settings › Allow Bypass is on (in a worktree or the project folder, ADR 0043). */
+export function bypassAllowed(settings: Pick<Settings, 'claude'>): boolean {
+  return settings.claude.allowBypass;
 }
 
 export function cliPermissionMode(mode: PermissionMode, cli: CliInfo, warnings: string[]): string {
@@ -975,16 +975,13 @@ export function buildLaunch(spec: AgentSpec, ctx: LaunchContext): LaunchPlan {
   const planner = spec.boardPlan === true && !!spec.artifactId;
   if (planner && spec.mode === 'bypassPermissions') throw new LaunchError('A planning agent never runs in Bypass.');
   // Permission mode
-  if (spec.mode === 'bypassPermissions') {
-    if (!settings.claude.allowBypass) throw new LaunchError('Bypass mode is off in Settings › Allow Bypass permissions');
-    if (spec.workIn === 'project-folder') throw new LaunchError('Bypass agents must run in a worktree, never in the project folder');
-  }
+  if (spec.mode === 'bypassPermissions' && !settings.claude.allowBypass) throw new LaunchError('Bypass mode is off in Settings › Allow Bypass permissions');
   const mode = cliPermissionMode(spec.mode, cli, warnings);
   args.push('--permission-mode', mode);
   // The CLI refuses a live switch to bypass (`set_permission_mode`) unless the session was launched
   // with bypass or this flag (verified on 2.1.332: error_code `bypass_not_launched`). Only where
   // bypass is allowed anyway, so the Focus mode menu can switch without restarting the turn.
-  if (!reviewer && !planner && mode !== 'bypassPermissions' && bypassAllowed(spec, settings) && hasFeature(cli, 'allow-dangerously-skip-permissions')) {
+  if (!reviewer && !planner && mode !== 'bypassPermissions' && bypassAllowed(settings) && hasFeature(cli, 'allow-dangerously-skip-permissions')) {
     args.push('--allow-dangerously-skip-permissions');
   }
 

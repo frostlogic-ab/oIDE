@@ -575,8 +575,10 @@ read-only in layers, each assuming the one before failed:
 ## Bypass mode
 
 Refused at spawn and on mode change unless that CLI's Settings › Allow Bypass is on (Claude Code and
-Antigravity each have their own), and always refused for
-agents working in the project folder (supervisor, `buildLaunch` and the WorktreeProvider all check).
+Antigravity each have their own). With it on, a Claude Code agent may run in Bypass in the project folder
+as well as in a worktree, at spawn and on a mode change ([ADR 0043](../../adr/0043-bypass-may-work-in-the-project-folder.md)); before that ADR it was always
+refused there. Agents started by agents, Autopilot and scheduled agents, reviewers and board planners
+never run in Bypass, and Antigravity and Codex agents never work in the project folder.
 Claude Code's Allow Bypass is on by default and Antigravity's is off ([ADR 0031](../../adr/0031-allow-bypass-on-by-default.md)); the default
 mode stays Auto, so Bypass is only ever picked on purpose.
 Only one agent at a time may hold the project folder (`conflict`).

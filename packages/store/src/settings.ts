@@ -36,7 +36,7 @@ export const BUILTIN_PRESETS: FocusPreset[] = [
   },
 ];
 
-/** Built-in techniques from Settings > Techniques (Settings.dc.html), all appended to the first message. */
+/** Built-in techniques from Settings > Techniques (Settings.dc.html), all appended to the first message. All off by default on a new install: the user switches them on in Settings or per agent in Spawn. */
 export const BUILTIN_TECHNIQUES: Technique[] = [
   {
     id: 'review',
@@ -45,7 +45,7 @@ export const BUILTIN_TECHNIQUES: Technique[] = [
     text: 'When your changes are complete, start a separate reviewer subagent whose only job is to find bugs, regressions, security issues and missed requirements in your diff. Fix what it finds and repeat until it reports nothing significant.',
     placement: 'first-message',
     builtIn: true,
-    enabledByDefault: true,
+    enabledByDefault: false,
     scope: 'global',
   },
   {
@@ -66,7 +66,7 @@ export const BUILTIN_TECHNIQUES: Technique[] = [
     text: GATES_TECHNIQUE_TEXT,
     placement: 'first-message',
     builtIn: true,
-    enabledByDefault: true,
+    enabledByDefault: false,
     scope: 'global',
   },
 ];

@@ -131,7 +131,7 @@ Paths are relative to the repo root.
 | --- | --- | --- |
 | Create worktree `oide/<slug>` outside repo | done | `packages/git/src/worktrees.ts`; location setting |
 | `.oide/setup` as a tile step | done | Trusted projects only (`services/agents.ts`) |
-| Project folder: one agent, no Bypass | done | `services/agents.ts` `spawn` |
+| Project folder: one agent (Bypass allowed since [ADR 0043](../../adr/0043-bypass-may-work-in-the-project-folder.md)) | changed | `services/agents.ts` `spawn` |
 | Diff = merge-base…HEAD + uncommitted | done | `packages/git/src/diff.ts` |
 | Finish: Open PR | done | `gh` is called from main (`packages/git/src/gh.ts`), not "through the Git extension": [ADR 0006](../../adr/0006-pull-requests-through-gh-from-main.md). Disabled, with a reason, for a repo with no remote (m6, fixed). |
 | Finish: Merge locally | **wrong** | B1 |

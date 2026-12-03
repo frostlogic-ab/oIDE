@@ -66,7 +66,8 @@ describe('buildLaunch', () => {
     expect(() => buildLaunch(spec({ mode: 'bypassPermissions' }), ctx())).toThrow(LaunchError);
     const allowed = ctx({ settings: testSettings({ allowBypass: true }) });
     expect(flagValue(buildLaunch(spec({ mode: 'bypassPermissions' }), allowed).args, '--permission-mode')).toBe('bypassPermissions');
-    expect(() => buildLaunch(spec({ mode: 'bypassPermissions', workIn: 'project-folder' }), allowed)).toThrow(/worktree/);
+    // ADR 0043: Bypass may work in the project folder too.
+    expect(flagValue(buildLaunch(spec({ mode: 'bypassPermissions', workIn: 'project-folder' }), allowed).args, '--permission-mode')).toBe('bypassPermissions');
   });
 
   it('adds --allow-dangerously-skip-permissions only where bypass is allowed, so the mode can switch to bypass live', () => {
@@ -75,7 +76,7 @@ describe('buildLaunch', () => {
     expect(buildLaunch(spec({ mode: 'plan' }), ctx({ cli: withFlag })).args).not.toContain(FLAG);
     const allowed = ctx({ cli: withFlag, settings: testSettings({ allowBypass: true }) });
     expect(buildLaunch(spec({ mode: 'plan' }), allowed).args).toContain(FLAG);
-    expect(buildLaunch(spec({ mode: 'plan', workIn: 'project-folder' }), allowed).args).not.toContain(FLAG);
+    expect(buildLaunch(spec({ mode: 'plan', workIn: 'project-folder' }), allowed).args).toContain(FLAG);
     // Launched in bypass, the CLI can come back to bypass on its own.
     expect(buildLaunch(spec({ mode: 'bypassPermissions' }), allowed).args).not.toContain(FLAG);
     const noFlag = CliInfo.parse({ ...cli, features: { ...cli.features, 'allow-dangerously-skip-permissions': false } });

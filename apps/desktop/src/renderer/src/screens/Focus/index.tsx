@@ -107,10 +107,8 @@ export default function FocusScreen() {
   const go = useCallback((a: AgentSummary | undefined) => a && replace('focus', { agentId: a.id }), [replace]);
   const selectSub = useCallback((id: string | undefined) => agentId && replace('focus', id ? { agentId, subagentId: id } : { agentId }), [agentId, replace]);
 
-  // Bypass only where main accepts it: never in the project folder (older summaries lack workIn).
-  const inWorktree = agent ? (agent.workIn ? agent.workIn !== 'project-folder' : !!agent.worktreePath) : false;
   const autoOk = hasAuto !== false;
-  const modes = useMemo(() => modeChoices({ allowBypass, inWorktree, hasAuto: autoOk, cliLabel }), [allowBypass, inWorktree, autoOk, cliLabel]);
+  const modes = useMemo(() => modeChoices({ allowBypass, hasAuto: autoOk, cliLabel }), [allowBypass, autoOk, cliLabel]);
   const agentKey = agent?.id;
   const currentMode = agent?.mode;
   const setMode = useCallback(
@@ -121,8 +119,8 @@ export default function FocusScreen() {
     [agentKey],
   );
   const cycleMode = useCallback(() => {
-    if (currentMode) setMode(nextMode(currentMode, { allowBypass, inWorktree, hasAuto: autoOk, cliLabel }));
-  }, [currentMode, setMode, allowBypass, inWorktree, autoOk, cliLabel]);
+    if (currentMode) setMode(nextMode(currentMode, { allowBypass, hasAuto: autoOk, cliLabel }));
+  }, [currentMode, setMode, allowBypass, autoOk, cliLabel]);
 
   useKeymapScope('focus', {
     'agent.next': () => go(stepAgent(list, agentId, 1)),

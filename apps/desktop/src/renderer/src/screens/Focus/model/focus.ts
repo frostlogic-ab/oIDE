@@ -76,7 +76,6 @@ export const MODE_CYCLE: readonly PermissionMode[] = ['auto', 'default', 'accept
 
 export interface ModeOptions {
   allowBypass?: boolean;
-  inWorktree?: boolean;
   hasAuto?: boolean;
   /** The agent CLI's Settings section that holds Allow Bypass (`Claude Code` or `Antigravity`). */
   cliLabel?: string;
@@ -90,17 +89,16 @@ export interface ModeChoice {
 
 /**
  * Every mode an agent can switch to while it runs, in Shift+Tab order. Bypass is listed but
- * disabled (with the reason) unless Settings allow it and the agent works in a worktree.
+ * disabled (with the reason) unless Settings allow it (in a worktree or the project folder, ADR 0043).
  */
 export function modeChoices(opts: ModeOptions = {}): ModeChoice[] {
   const out: ModeChoice[] = MODE_CYCLE.filter((m) => m !== 'auto' || opts.hasAuto !== false).map((mode) => ({ mode }));
   if (!opts.allowBypass) out.push({ mode: 'bypassPermissions', disabled: { hint: 'Off in Settings', reason: `Turn on Settings › ${opts.cliLabel ?? 'Claude Code'} › Allow Bypass permissions to use Bypass mode.` } });
-  else if (!opts.inWorktree) out.push({ mode: 'bypassPermissions', disabled: { hint: 'Worktree only', reason: 'Bypass mode runs only in a worktree, never in the project folder.' } });
   else out.push({ mode: 'bypassPermissions' });
   return out;
 }
 
-/** Next mode for Shift+Tab. Bypass joins the cycle only when Settings allow it and the agent is in a worktree. */
+/** Next mode for Shift+Tab. Bypass joins the cycle only when Settings allow it. */
 export function nextMode(current: PermissionMode, opts: ModeOptions = {}): PermissionMode {
   const cycle = modeChoices(opts)
     .filter((c) => !c.disabled)

@@ -274,7 +274,6 @@ export class AgentsService {
           return { path };
         }
         if (spec.workIn === 'project-folder') {
-          if (spec.mode === 'bypassPermissions') throw new LaunchError('Bypass agents must run in a worktree, never in the project folder');
           const sha = await new Git({ cwd: p.path }).revParse('HEAD');
           return { path: p.path, ...(sha ? { baseRef: sha } : {}) };
         }
@@ -941,7 +940,6 @@ export class AgentsService {
       spec = { ...spec, customModel: { id }, strategy: { ...spec.strategy, lead: { ...spec.strategy.lead, model: m.model } } };
     }
     if (spec.workIn === 'project-folder') {
-      if (spec.mode === 'bypassPermissions') throw new IpcError('Bypass agents must run in a worktree, never in the project folder.', 'forbidden');
       if ((spec.attempts ?? 1) > 1) throw new IpcError('Parallel attempts need worktrees; only one agent may hold the project folder.', 'conflict');
       const holder = this.list().find((a) => a.projectId === p.id && a.worktreePath && samePath(a.worktreePath, p.path) && !['stopped', 'error', 'done'].includes(a.status));
       if (holder) throw new IpcError(`"${holder.title}" already works in the project folder. Use a worktree, or stop it first.`, 'conflict');

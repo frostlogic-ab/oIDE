@@ -89,8 +89,8 @@ Switching to bypass live needs a session launched in bypass or with `--allow-dan
 (verified on 2.1.332; without it `set_permission_mode {mode:"bypassPermissions"}` answers
 `{"subtype":"error","error":"Cannot set permission mode to bypassPermissions because the session was not launched with --dangerously-skip-permissions","error_code":"bypass_not_launched"}`).
 With the flag, plan → bypass → manual → auto all switch live, and `manual` is answered as `default`.
-oIDE adds the flag only where bypass is allowed anyway (Settings › Allow Bypass on, agent in a worktree;
-`bypassAllowed` in `args.ts`), so the Focus mode menu reaches Bypass without restarting the turn. An agent
+oIDE adds the flag only where bypass is allowed anyway (Settings › Allow Bypass on, in a worktree or the project folder,
+[ADR 0043](../../adr/0043-bypass-may-work-in-the-project-folder.md); `bypassAllowed` in `args.ts`), so the Focus mode menu reaches Bypass without restarting the turn. An agent
 launched before Allow Bypass was turned on still gets there through the `--resume` fallback.
 
 The init `capabilities` list (`interrupt_receipt_v1`, `msg_lifecycle_v1`, …) hints at more control

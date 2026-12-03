@@ -159,7 +159,7 @@ function ClaudeCliTab({ settings, goModels }: { settings: Settings; goModels: ()
         title="Allow Bypass permissions"
         desc={
           <>
-            Shows Bypass in the mode list. Agents in this mode never ask before running commands, so oIDE keeps them in a worktree.
+            Shows Bypass in the mode list. Agents in this mode never ask before running commands, in their own worktree or, if you pick it, in the project folder itself.
             {allowBypass && (
               <span className="block mt-1 text-warn">Bypass agents can run any command without asking. Only use it for work you would let run unattended.</span>
             )}

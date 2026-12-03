@@ -144,20 +144,20 @@ describe('Spawn', () => {
     expect(screen.getByText('Describe what the agent should do.')).toBeTruthy();
   });
 
-  it('never offers Bypass together with the project folder', () => {
+  it('offers Bypass together with the project folder, and warns that it edits the checkout (ADR 0043)', () => {
     render(<SpawnScreen />);
     const workIn = screen.getByLabelText('Work in') as HTMLSelectElement;
     fireEvent.click(screen.getByRole('radio', { name: /Bypass permissions/ }));
     expect(screen.getByRole('alert').textContent).toMatch(/will not ask/);
     const folder = [...workIn.options].find((o) => o.value === 'project-folder')!;
-    expect(folder.disabled).toBe(true);
+    expect(folder.disabled).toBe(false);
+    expect(folder.textContent).not.toMatch(/not with Bypass/);
 
-    fireEvent.click(screen.getByRole('radio', { name: /^Auto/ }));
     fireEvent.change(workIn, { target: { value: 'project-folder' } });
     const bypass = screen.getByRole('radio', { name: /Bypass permissions/ });
-    expect(bypass.getAttribute('aria-disabled')).toBe('true');
-    fireEvent.click(bypass);
-    expect(screen.getByRole('radio', { name: /^Auto/ }).getAttribute('aria-checked')).toBe('true');
+    expect(bypass.getAttribute('aria-disabled')).not.toBe('true');
+    expect(bypass.getAttribute('aria-checked')).toBe('true');
+    expect(screen.getByRole('alert').textContent).toMatch(/edits your checkout directly/);
   });
 
   it('Save as schedule… refuses Bypass, then saves the spec Spawn would start with the chosen rule', async () => {
