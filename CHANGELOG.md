@@ -10,6 +10,56 @@ Conventional Commit titles of merged pull requests, in the release pull request 
 `main`. Do not add entries by hand; give your pull request a good title instead. The pipeline is
 described in [docs/wiki/pages/release-pipeline.md](docs/wiki/pages/release-pipeline.md).
 
+## [1.1.0](https://github.com/frostlogic-ab/oIDE/compare/v1.0.0...v1.1.0) (2026-12-03)
+
+
+### Added
+
+* **autopilot:** a failing CI run on main becomes a card ([#156](https://github.com/frostlogic-ab/oIDE/issues/156)) ([1d85660](https://github.com/frostlogic-ab/oIDE/commit/1d85660c6486a85ed875473fa109b045d4330687))
+* **autopilot:** budget per card for unattended work (token cap and timebox) ([#154](https://github.com/frostlogic-ab/oIDE/issues/154)) ([5fe8f3d](https://github.com/frostlogic-ab/oIDE/commit/5fe8f3d4feb0fc4ebcd9040dfbf84cc5fbae5a0d))
+* **autopilot:** PR CI jobs that never ran do not wake the builder ([#173](https://github.com/frostlogic-ab/oIDE/issues/173)) ([2c6871e](https://github.com/frostlogic-ab/oIDE/commit/2c6871e44a1edbeff94f1b112c14fb59f4cd77fb))
+* **board:** builders file problems found on the way as Proposed cards (propose_card) ([#170](https://github.com/frostlogic-ab/oIDE/issues/170)) ([79cffbb](https://github.com/frostlogic-ab/oIDE/commit/79cffbb468d2a96ee61830491fb1bad747e9935d))
+* **board:** one line per re-verify after a main merge, latest gate state pinned on the card ([#175](https://github.com/frostlogic-ab/oIDE/issues/175)) ([58670cb](https://github.com/frostlogic-ab/oIDE/commit/58670cbe2e945e23ec35ef4b252bb4f1aa6ca98e))
+* **boards:** plan a goal into cards with criteria and blockers ([#157](https://github.com/frostlogic-ab/oIDE/issues/157)) ([f5af027](https://github.com/frostlogic-ab/oIDE/commit/f5af0272a5389b4ff05fd80a4fd400859b31ecb5))
+* **checks:** gate check runs wait for the machine; load failures retry without a round ([#166](https://github.com/frostlogic-ab/oIDE/issues/166)) ([4973072](https://github.com/frostlogic-ab/oIDE/commit/4973072c7dd6bea81e7810da5725e80811b973c3))
+* **checks:** rerun a failed check once before the gate sends work back ([#152](https://github.com/frostlogic-ab/oIDE/issues/152)) ([fb93581](https://github.com/frostlogic-ab/oIDE/commit/fb93581ae1b4bc718ef9941e4d2cd44531d04e47))
+* **checks:** rerun only the failing test files, one at a time ([aa95787](https://github.com/frostlogic-ab/oIDE/commit/aa95787bebe709dbfdf16ceeb7c5bc96ff083f6d))
+* **docs:** pnpm adr:new picks the next free ADR number; wiki:lint refuses duplicates ([a30655b](https://github.com/frostlogic-ab/oIDE/commit/a30655b3e03df8090579df47e83b8b20b7b8b996))
+* **files:** auto save edited files, with a setting to turn it off ([24d38fe](https://github.com/frostlogic-ab/oIDE/commit/24d38feed3af197a4a40c465df2317e92fe92ca3))
+* **gate:** after a merge with resolved conflicts, review the resolution, not the whole branch ([#171](https://github.com/frostlogic-ab/oIDE/issues/171)) ([56636c8](https://github.com/frostlogic-ab/oIDE/commit/56636c85c0c28eaecaff47b095b7bed8daee57b2))
+* **gate:** builders leave the gate's checks to the gate ([#183](https://github.com/frostlogic-ab/oIDE/issues/183)) ([62c6850](https://github.com/frostlogic-ab/oIDE/commit/62c6850c5a0bc068951209d6f9c84ef93e2d2377))
+* **gate:** every gate verdict records what produced it ([#176](https://github.com/frostlogic-ab/oIDE/issues/176)) ([d639f6e](https://github.com/frostlogic-ab/oIDE/commit/d639f6e767899f5aab877a740500959ed773ce32))
+* **gate:** gate failed work comes back on its own when main moves ([#164](https://github.com/frostlogic-ab/oIDE/issues/164)) ([4900fe5](https://github.com/frostlogic-ab/oIDE/commit/4900fe58434d9711b1f10c80a9447ee81f4d3326))
+* **gate:** not caused by this branch, the gate checks main before sending work back ([#163](https://github.com/frostlogic-ab/oIDE/issues/163)) ([2cfe1d3](https://github.com/frostlogic-ab/oIDE/commit/2cfe1d36afdc9e61c870b64dd7bd46a8246799b3))
+* **gate:** package.json needs a person only when it can run code or weaken checks ([#165](https://github.com/frostlogic-ab/oIDE/issues/165)) ([a004933](https://github.com/frostlogic-ab/oIDE/commit/a004933f20a995cbe1da56f3d50ac7e7cea7083c))
+* **landing:** choose how a project lands work: Pull request or Merge into main ([#180](https://github.com/frostlogic-ab/oIDE/issues/180)) ([4397598](https://github.com/frostlogic-ab/oIDE/commit/4397598e1576a982b688a6fd87b4a35091bf1bfd))
+* **landing:** keep waiting branches current with main ([#155](https://github.com/frostlogic-ab/oIDE/issues/155)) ([9f5b307](https://github.com/frostlogic-ab/oIDE/commit/9f5b307265846d1d504f04ddd9dd26dc4944e3ef))
+* **landing:** local merge queue for Verified work (ADR 0038 amendment) ([#160](https://github.com/frostlogic-ab/oIDE/issues/160)) ([c58fdab](https://github.com/frostlogic-ab/oIDE/commit/c58fdab9304cd6c014a8f8fe197da03a90357454))
+* **landing:** resolve merge conflicts where both sides only added lines without an agent turn ([#174](https://github.com/frostlogic-ab/oIDE/issues/174)) ([9b79619](https://github.com/frostlogic-ab/oIDE/commit/9b796198d1570c7b7d0b8d93dfa0a1c2c36e6e8b))
+* **review:** Codex in the gate: Codex as a reviewer, a reviewer preference order, Codex usage in the governor ([#158](https://github.com/frostlogic-ab/oIDE/issues/158)) ([5e0e6fc](https://github.com/frostlogic-ab/oIDE/commit/5e0e6fcd37c8f95dd61bdddb03f6453d986a1d37))
+* **review:** reviewers can propose problems they find on the way (propose_card) ([#177](https://github.com/frostlogic-ab/oIDE/issues/177)) ([1601e38](https://github.com/frostlogic-ab/oIDE/commit/1601e38e20f9ba13a8a80441e156c5ca92bb504a))
+* **settings:** list leftover agent branches and worktrees and let a person clean them up ([#161](https://github.com/frostlogic-ab/oIDE/issues/161)) ([8dfaf67](https://github.com/frostlogic-ab/oIDE/commit/8dfaf6771af5bccc1b8be366ba998b09b37e8770))
+* **settings:** one collapsible panel per project in Settings › Projects ([#181](https://github.com/frostlogic-ab/oIDE/issues/181)) ([6090d78](https://github.com/frostlogic-ab/oIDE/commit/6090d78fd4e3968fe5a64af321f5400194a7c865))
+
+
+### Fixed
+
+* **autofix:** push a PR conflict fix once its checks pass, not after the reviewer ([#167](https://github.com/frostlogic-ab/oIDE/issues/167)) ([13adc3f](https://github.com/frostlogic-ab/oIDE/commit/13adc3fdd22f79fabf7acc7bdb4c9760fecc35fd))
+* **files:** count overlapping save holds; Save waits out a hold; clearer read errors ([1056412](https://github.com/frostlogic-ab/oIDE/commit/10564121a71a589d02db192a5389e4e615cd0e82))
+* **files:** hold auto saves while a file is renamed, moved, deleted or discarded ([8372508](https://github.com/frostlogic-ab/oIDE/commit/83725081b02ab461af56b81b8104626f8ef17619))
+* **files:** never auto save over a file changed on disk; keep the editor view ([720bc23](https://github.com/frostlogic-ab/oIDE/commit/720bc23ace73f015e13374f981cd60eb4d71f041))
+* **gate:** a changed checks list holds the gate, never skips it ([#169](https://github.com/frostlogic-ab/oIDE/issues/169)) ([ad18f5c](https://github.com/frostlogic-ab/oIDE/commit/ad18f5c982a8c8bb9249310c54672d0fa0b7ce42))
+* **gate:** declared checks that did not run are never Verified ([#162](https://github.com/frostlogic-ab/oIDE/issues/162)) ([ed7abf4](https://github.com/frostlogic-ab/oIDE/commit/ed7abf4fa0b67ccab01e4b5c051302c605761f69))
+* **gate:** Gate failed no longer hides Needs a person; show both ([#168](https://github.com/frostlogic-ab/oIDE/issues/168)) ([3bc5cec](https://github.com/frostlogic-ab/oIDE/commit/3bc5cecea46b715792f046fa3195287506079f5c))
+* **git:** fingerprint keeps the index mtime so racy entries are re-hashed ([#179](https://github.com/frostlogic-ab/oIDE/issues/179)) ([4cfa29b](https://github.com/frostlogic-ab/oIDE/commit/4cfa29be79eebbe4173de230c464968d4ac1143b))
+* **pr-watch:** never archive an agent for an older agent's PR on a reused branch name ([#182](https://github.com/frostlogic-ab/oIDE/issues/182)) ([3092a34](https://github.com/frostlogic-ab/oIDE/commit/3092a3409df970b089ec0545cce6d46821c09c4c))
+* **settings:** stop ProjectLeftovers setting state after unmount ([#178](https://github.com/frostlogic-ab/oIDE/issues/178)) ([4a9d87f](https://github.com/frostlogic-ab/oIDE/commit/4a9d87f75ddd6639dc7e7b48320fbcf329b59e07))
+* **telemetry:** stop reporting benign ResizeObserver loop notices ([960fbc9](https://github.com/frostlogic-ab/oIDE/commit/960fbc9fc96b1e740cb8764a7e1107a5b16f753b))
+* **test:** a third of the CPUs, 60 s for the genuinely slow blocks ([33b070e](https://github.com/frostlogic-ab/oIDE/commit/33b070eb0cd0df68b347a1314d74cd51ee44996c))
+* **test:** make the suite reliable under parallel load ([a544779](https://github.com/frostlogic-ab/oIDE/commit/a5447792e18c9cc2459c2f5622e48b286128d1af))
+* **wall:** hide "Needs a person" while the gate is still checking ([#153](https://github.com/frostlogic-ab/oIDE/issues/153)) ([be87cf5](https://github.com/frostlogic-ab/oIDE/commit/be87cf520802100e65296f6eff06e2a53bce0d9f))
+* **wall:** keep View PR and its status inside the agent tile ([#159](https://github.com/frostlogic-ab/oIDE/issues/159)) ([b778e80](https://github.com/frostlogic-ab/oIDE/commit/b778e80b7c1ef451856a80476d4455285f4f626b))
+
 ## [1.0.0](https://github.com/frostlogic-ab/oIDE/compare/v0.12.0...v1.0.0) (2026-12-02)
 
 
