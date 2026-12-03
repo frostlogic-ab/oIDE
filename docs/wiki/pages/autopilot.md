@@ -53,6 +53,12 @@ An Autopilot agent is an ordinary agent otherwise: it asks the person for permis
 (`agents_start` is not offered: `AgentStarterService.canStart` and the launch contract check
 `spec.autopilot`, as for `startedBy`).
 
+When the gate will run the project's checks on its submit (gate checks on, a trusted project, an
+accepted non-empty `.oide/checks.json`, its own worktree), its contract lists those commands and tells it
+not to run them as a final pass: the gate's run meets the card's criteria that name them, so each card
+pays for the full suite once ([verification](verification.md#what-the-builder-is-told-the-gate-runs-the-checks-not-the-builder)).
+Checks the gate does not run stay the builder's.
+
 ## When the person changes the card
 
 The card stays the person's: [Board changes reach the agent](kanban-boards.md#board-changes-reach-the-agent).
