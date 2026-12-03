@@ -38,9 +38,9 @@ describe('defaults', () => {
       complex: { model: 'opus', effort: 'high' },
     });
     expect(s.techniques.map((t) => [t.id, t.name, t.enabledByDefault, t.placement])).toEqual([
-      ['review', 'Adversarial review', true, 'first-message'],
+      ['review', 'Adversarial review', false, 'first-message'],
       ['docs', 'Full docs and tests', false, 'first-message'],
-      ['gates', 'Quality gates must pass', true, 'first-message'],
+      ['gates', 'Quality gates must pass', false, 'first-message'],
     ]);
     expect(s.agents).toMatchObject({ maxRunning: 3, worktreeLocation: 'app-data', cleanup: 'after-7-days', fetchIntervalMinutes: 10 });
     expect(s.claude).toMatchObject({ defaultMode: 'auto', allowBypass: true });

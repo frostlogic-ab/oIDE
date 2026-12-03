@@ -36,7 +36,8 @@ never invented CLI behaviour.
   renderer are resolved and checked to sit inside a known project, worktree or artifact folder.
 - Permission answers are accepted only for the exact pending request id; pending prompts deny on quit.
 - Untrusted projects ignore `.oide/setup`, `.oide/permissions.json` allow rules and project MCP servers.
-- Bypass mode only when Settings > Allow Bypass is on, always in a worktree, never in the project folder.
+- Bypass mode only when Settings > Allow Bypass is on (Claude Code agents, in a worktree or the project folder: ADR 0043);
+  never for agents started by agents, Autopilot, schedules, reviewers or board planners.
 - Extensions: no install scripts, tarball integrity checked, UI in sandboxed iframes, host code in a
   separate utility process, secrets scoped per extension.
 

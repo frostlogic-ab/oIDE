@@ -49,10 +49,9 @@ describe('mode cycling (Shift+Tab)', () => {
     expect(nextMode('acceptEdits')).toBe('plan');
     expect(nextMode('plan')).toBe('auto');
   });
-  it('adds Bypass only when allowed and in a worktree', () => {
-    expect(nextMode('plan', { allowBypass: true, inWorktree: false })).toBe('auto');
-    expect(nextMode('plan', { allowBypass: true, inWorktree: true })).toBe('bypassPermissions');
-    expect(nextMode('bypassPermissions', { allowBypass: true, inWorktree: true })).toBe('auto');
+  it('adds Bypass only when allowed, in a worktree or the project folder (ADR 0043)', () => {
+    expect(nextMode('plan', { allowBypass: true })).toBe('bypassPermissions');
+    expect(nextMode('bypassPermissions', { allowBypass: true })).toBe('auto');
   });
   it('skips Auto when the CLI lacks it', () => {
     expect(nextMode('plan', { hasAuto: false })).toBe('default');
@@ -61,13 +60,12 @@ describe('mode cycling (Shift+Tab)', () => {
 });
 
 describe('mode menu (modeChoices)', () => {
-  it('lists every mode in cycle order; Bypass is disabled with the reason unless allowed in a worktree', () => {
+  it('lists every mode in cycle order; Bypass is disabled with the reason unless allowed', () => {
     const off = modeChoices();
     expect(off.map((c) => c.mode)).toEqual(['auto', 'default', 'acceptEdits', 'plan', 'bypassPermissions']);
     expect(off.filter((c) => c.disabled).map((c) => c.mode)).toEqual(['bypassPermissions']);
     expect(off[4]!.disabled!.reason).toMatch(/Allow Bypass/);
-    expect(modeChoices({ allowBypass: true, inWorktree: false })[4]!.disabled!.hint).toBe('Worktree only');
-    expect(modeChoices({ allowBypass: true, inWorktree: true }).every((c) => !c.disabled)).toBe(true);
+    expect(modeChoices({ allowBypass: true }).every((c) => !c.disabled)).toBe(true);
   });
   it('drops Auto when the CLI lacks it', () => {
     expect(modeChoices({ hasAuto: false }).map((c) => c.mode)).not.toContain('auto');

@@ -22,7 +22,7 @@ A 720px dialog over the Wall (`overlay: true` in `screens/registry.tsx`). Design
 | Codex: Model (a select of `codex debug models` plus "Codex's default") | `strategy: { kind: 'single', lead: { model: <slug> \| 'default' } }` | replaces the presets for Codex agents; default: Settings › Codex › Model |
 | Models: Cheap / Balanced / Quality / Custom | `strategy` | presets from `settings.models.presets` (built-in fallback); default: the project's `presetId` (`settings.forProject`), else Settings' default preset; hints from the canvas for built-ins |
 | Advanced model settings | `strategy` | How agents pick models (one / separate subagent model / routed), a row per slot (model pills, effort), Model versions (Latest alias or a pinned version per family) |
-| Advanced techniques | `techniques[]` (Settings order) | `settings.forProject({projectId})` (global + `.oide/techniques.json` + extensions; `settings.techniques` without a project); default on = `enabledByDefault`; placement badge (First message / System prompt) and the text when on |
+| Advanced techniques | `techniques[]` (Settings order) | `settings.forProject({projectId})` (global + `.oide/techniques.json` + extensions; `settings.techniques` without a project); default on = `enabledByDefault` (every built-in is off on a new install); placement badge (First message / System prompt) and the text when on |
 | Parallel attempts 1–6 | `attempts`, `attemptGroup` | group id generated when > 1 |
 | Tools from extensions | `extensions[]` | `extensions.installed` with tools; checked as in the last spawn (`settings.spawn.lastExtensions`, saved on spawn), else when enabled for the project; "asks first" / "read only" labels |
 
@@ -54,10 +54,9 @@ closes Spawn. Ctrl+Enter while the rule dialog is open does not spawn. Main refu
   (`modesFor` → `availableCodexModes`, Bypass with Settings › Codex › Allow Bypass); offered only while Codex is
   not known to be signed out (`codexOffered`). The footer says "Runs codex app-server in its own worktree".
 - **Bypass**: offered only when that CLI's Settings › Allow Bypass is on (on by default for Claude Code,
-  off for Antigravity and Codex); never with the project folder. When
-  Bypass is picked, "Project folder directly" is disabled in Work in; when the project folder is
-  picked, the Bypass card is disabled. `buildSpec` refuses both cases anyway. The red warning shows
-  while Bypass is selected.
+  off for Antigravity and Codex). A Claude Code agent may combine Bypass with "Project folder directly"
+  ([ADR 0043](../../adr/0043-bypass-may-work-in-the-project-folder.md); it used to be disabled). The red warning shows while Bypass is selected, and adds "It
+  edits your checkout directly, uncommitted work included." when the project folder is picked.
 - **Parallel attempts need worktrees**: more than one attempt in the project folder is refused.
 - **Focus**: the preset whose strategy matches the slots (model family + effort of the fields the
   strategy uses) is selected; any change that breaks the match shows Custom. Picking a preset resets
@@ -118,7 +117,7 @@ section without `mcp-config`.
 `screens/Spawn/spawnModel.test.ts` (defaults, route pre-fill, routed spec with attempts and group,
 Bypass refusals, required fields, custom model, preset matching, versions, summaries, CLI gating) and
 `screens/Spawn/Spawn.test.tsx` (jsdom: context chips from params, 3 routed attempts → `agents.spawn` →
-Wall with highlighted tiles, Ctrl+Enter, empty goal, Bypass vs project folder, Allow Bypass off,
+Wall with highlighted tiles, Ctrl+Enter, empty goal, Bypass with the project folder, Allow Bypass off,
 Custom focus on slot change).
 
 `SpawnAntigravity.test.tsx` (jsdom): no Agent CLI picker while only Claude Code is found; an Antigravity spawn

@@ -546,9 +546,7 @@ export default function SpawnScreen() {
                 options={WORK_IN_OPTIONS.map((o) =>
                   o.value === 'project-folder' && other
                     ? { ...o, label: `${o.label} (not with ${AGENT_PROVIDER_LABELS[form.provider]})`, disabled: true }
-                    : o.value === 'project-folder' && form.mode === 'bypassPermissions'
-                      ? { ...o, label: `${o.label} (not with Bypass)`, disabled: true }
-                      : o,
+                    : o,
                 )}
                 error={errors.workIn}
                 hint={projectFolder ? 'Only one agent at a time can work in the project folder.' : undefined}
@@ -596,16 +594,17 @@ export default function SpawnScreen() {
                 return {
                   value: m.mode,
                   label: m.label,
-                  desc: bypass && projectFolder ? 'Not in the project folder.' : m.desc,
+                  desc: m.desc,
                   danger: bypass,
-                  disabled: bypass && projectFolder,
                 };
               })}
             />
             {form.mode === 'bypassPermissions' && (
               <div role="alert" className="flex gap-2.5 items-start px-3 py-2.5 rounded-lg border border-[#6B3434] bg-[#241517] text-bad-bright text-[12.5px] leading-[1.45]">
                 <Icon name="warning" size={16} className="mt-px" />
-                <span>{other ? AGENT_PROVIDER_LABELS[form.provider] : 'Claude'} will not ask before running potentially dangerous commands. Keep this agent in its own worktree and avoid it on projects with production credentials.</span>
+                <span>{other ? AGENT_PROVIDER_LABELS[form.provider] : 'Claude'} will not ask before running potentially dangerous commands.{' '}
+                  {projectFolder ? 'It edits your checkout directly, uncommitted work included.' : 'It works in its own worktree.'} Avoid it on projects with production credentials.
+                </span>
               </div>
             )}
             {errors.mode && <FieldError>{errors.mode}</FieldError>}

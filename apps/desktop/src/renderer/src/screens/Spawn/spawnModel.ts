@@ -489,7 +489,6 @@ export function buildSpec(form: SpawnForm, ctx: BuildContext): BuildResult {
   if (form.mode === 'bypassPermissions') {
     const bypassOk = form.provider === 'antigravity' ? ctx.agyAllowBypass : form.provider === 'codex' ? ctx.codexAllowBypass : ctx.allowBypass;
     if (!bypassOk) errors.mode = `Bypass is off. Turn on Settings › ${name} › Allow Bypass to use it.`;
-    else if (form.workIn === 'project-folder') errors.mode = 'Bypass agents always run in their own worktree, never in the project folder.';
   }
   if (form.attempts > 1 && form.workIn === 'project-folder') errors.workIn = 'Parallel attempts need their own worktrees. Pick a new worktree, or run one attempt.';
   const account = other || form.account === DEFAULT_ACCOUNT || !ctx.accounts ? undefined : ctx.accounts.list.find((a) => a.id === form.account)?.id;

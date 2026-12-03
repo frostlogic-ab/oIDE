@@ -86,10 +86,10 @@ describe('buildSpec', () => {
     expect(res.ok && res.spec.attemptGroup).toBe(undefined);
   });
 
-  it('refuses Bypass in the project folder', () => {
+  it('accepts Bypass in the project folder when Settings allow Bypass (ADR 0043)', () => {
     const res = buildSpec(form({ mode: 'bypassPermissions', workIn: 'project-folder' }), { allowBypass: true });
-    expect(res.ok).toBe(false);
-    expect(!res.ok && res.errors.mode).toMatch(/never in the project folder/);
+    expect(res.ok && res.spec.workIn).toBe('project-folder');
+    expect(res.ok && res.spec.mode).toBe('bypassPermissions');
   });
 
   it('refuses Bypass when Settings › Allow Bypass is off', () => {

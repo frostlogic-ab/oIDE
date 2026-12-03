@@ -327,7 +327,6 @@ export class Supervisor {
     if (spec.boardPlan && (!spec.artifactId || spec.workIn !== 'artifact-folder')) throw new LaunchError("A planning agent is a board's artifact agent.");
     if (spec.mode === 'bypassPermissions') {
       if (!bypassSetting(settings, spec)) throw new LaunchError('Bypass mode is off in Settings');
-      if (spec.workIn === 'project-folder') throw new LaunchError('Bypass agents must run in a worktree');
     }
     // Refuse up front (no worktree or setup run) when the chosen custom model is gone.
     if (spec.customModel && this.deps.settings.customModel && !(await this.deps.settings.customModel(spec.customModel.id))) {
@@ -1077,7 +1076,7 @@ export class Supervisor {
     // declines its file changes): Manual would let it write.
     if (rec.spec.reviewOf !== undefined && providerOf(rec.spec) !== 'claude') throw new LaunchError(`This ${AGENT_PROVIDER_LABELS[providerOf(rec.spec)]} reviewer stays in Plan mode.`);
     if (rec.spec.boardPlan && mode === 'bypassPermissions') throw new LaunchError('A planning agent never runs in Bypass.');
-    if (mode === 'bypassPermissions' && (!bypassSetting(settings, rec.spec) || rec.spec.workIn === 'project-folder')) {
+    if (mode === 'bypassPermissions' && !bypassSetting(settings, rec.spec)) {
       throw new LaunchError('Bypass mode is not allowed for this agent');
     }
     rec.spec = { ...rec.spec, mode };

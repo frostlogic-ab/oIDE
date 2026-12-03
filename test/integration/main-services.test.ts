@@ -169,11 +169,15 @@ describe('main services (plain Node, fake-claude)', { timeout: 60_000 }, () => {
     const done2 = await status(h, b!.id, 'has-question');
     expect(existsSync(join(done2.worktreePath!, 'setup-ran.txt'))).toBe(true);
 
-    // Bypass: refused while Allow Bypass is off, and always refused in the project folder.
+    // Bypass: refused while Allow Bypass is off, in a worktree and in the project folder alike.
     await h.call('settings.update', { patch: { claude: { allowBypass: false } } });
     expect(await h.fails('agents.spawn', { projectId: project.id, title: 'B', goal: 'x', mode: 'bypassPermissions', strategy })).toBe('forbidden');
-    await h.call('settings.update', { patch: { claude: { allowBypass: true } } });
     expect(await h.fails('agents.spawn', { projectId: project.id, title: 'B', goal: 'x', mode: 'bypassPermissions', workIn: 'project-folder', strategy })).toBe('forbidden');
+    // With Allow Bypass on, a Bypass agent may work in the project folder (ADR 0043).
+    await h.call('settings.update', { patch: { claude: { allowBypass: true } } });
+    const [c] = await h.call('agents.spawn', { projectId: project.id, title: 'B', goal: 'x', mode: 'bypassPermissions', workIn: 'project-folder', strategy });
+    expect(c).toMatchObject({ mode: 'bypassPermissions', workIn: 'project-folder' });
+    await h.call('agents.stop', { agentId: c!.id });
   });
 
   it('queues agents beyond Max running', async () => {

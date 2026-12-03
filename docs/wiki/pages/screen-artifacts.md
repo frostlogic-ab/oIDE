@@ -182,8 +182,7 @@ Code: `apps/desktop/src/renderer/src/screens/Artifacts/`.
     Spawn offers; efforts gated by the CLI's `effort` / `effort:<level>` features; "Model and effort
     apply from the next message." as their description and tooltip, and a toast after the change;
     an agent on a custom model shows its model name instead), **Permission mode** (Focus's
-    `modeChoices`; an artifact agent counts as "in a worktree", so Bypass is offered when Settings
-    allow it), and **Stop** while it works. Then Focus's own pieces, unchanged: `Transcript`
+    `modeChoices`; Bypass is offered when Settings allow it), and **Stop** while it works. Then Focus's own pieces, unchanged: `Transcript`
     (`useTranscriptHistory` / `useFocusHistory`, `buildRows`), `Streaming`, `PermissionPrompt`
     pinned above the composer, and `Composer` (its `compact` prop shows Attach artifact as an icon;
     `/compact` asks first; Shift+Tab cycles the mode). The panel is a size container, so the
