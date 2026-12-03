@@ -202,9 +202,12 @@ lookup per finished agent per session), one at a time, after the background fetc
 for untrusted projects; a gh error stops the round and backs off (interval × 2^n, at most 2 h). A
 merged or closed PR the agent did not know yet must hold its branch (`prHoldsBranch` in `@oide/git`:
 the branch head is the PR head or an ancestor of it, fetching `refs/pull/<n>/head` once when the head is
-missing; undecidable counts as no): `gh pr view <branch>` also answers with an older agent's PR on a
-reused branch name, which is ignored (not stored, no archive, and landing opens a new PR instead of
-skipping). A merged PR archives the agent (reason `merged`, process stopped, cleanup as for an in-oIDE merge,
+missing; undecidable, or git itself failing, counts as no): `gh pr view <branch>` also answers with an
+older agent's PR on a reused branch name, which is ignored (not stored, no archive, and landing opens a
+new PR instead of skipping). The worktrees list (Source control) applies the same check before it shows
+or stores a finished PR. A gh too old for the CI fields is still asked for `headRefOid`; one that
+rejects that too gives no head commit, so finished PRs found by name are never trusted there (archive
+by hand). A merged PR archives the agent (reason `merged`, process stopped, cleanup as for an in-oIDE merge,
 including the 7-day sweep) and toasts "PR #12 merged · <title> archived". A closed PR only shows its
 badge; Archive stays on the tile.
 

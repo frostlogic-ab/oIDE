@@ -11,7 +11,11 @@ const SHA = /^[0-9a-f]{7,64}$/i;
  *
  * A PR head missing locally (pushed from elsewhere, its branch deleted on the forge) is fetched once
  * from `refs/pull/<n>/head` of `remote`. Undecidable (no PR head, fetch failed) counts as not held,
- * so nothing is archived on a guess. A branch that no longer exists holds nothing to lose: true.
+ * so nothing is archived on a guess. A branch that no longer exists holds nothing to lose: true; git
+ * itself failing (not a repo, a timeout) is a guess: false.
+ *
+ * A gh too old to report the PR's head commit (`headRefOid`) leaves `prHead` empty: every finished PR
+ * found by branch name then counts as not held (the agent is archived by hand, landing opens a new PR).
  */
 export async function prHoldsBranch(
   repo: string,
@@ -19,8 +23,12 @@ export async function prHoldsBranch(
 ): Promise<boolean> {
   if (!isSafeRef(opts.branch)) return false;
   const git = new Git({ cwd: repo });
-  const head = await git.revParse(`refs/heads/${opts.branch}`);
-  if (!head) return true;
+  // Exit 1: no such branch. git failing (not a repo, timeout, no git) throws: not a reason to archive.
+  const found = await git.run(['rev-parse', '--verify', '--quiet', '--end-of-options', `refs/heads/${opts.branch}^{commit}`], { okExitCodes: [0, 1] }).catch(() => undefined);
+  if (!found) return false;
+  if (found.exitCode === 1) return true;
+  const head = found.stdout.trim();
+  if (!SHA.test(head)) return false;
   const prHead = opts.prHead?.toLowerCase();
   if (!prHead || !SHA.test(prHead)) return false;
   if (head.toLowerCase().startsWith(prHead) || prHead.startsWith(head.toLowerCase())) return true;

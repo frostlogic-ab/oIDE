@@ -60,4 +60,11 @@ describe('prHoldsBranch', () => {
     expect(await prHoldsBranch(repo, { branch: 'oide/gone', prHead: 'a'.repeat(40), prNumber: 1 })).toBe(true);
     expect(await prHoldsBranch(repo, { branch: '--upload-pack=x', prHead: 'a'.repeat(40), prNumber: 1 })).toBe(false);
   });
+
+  it('git failing is not "the branch is gone": never archived on a guess', async () => {
+    // Not a repository (or a git that times out): rev-parse fails with 128, not 1.
+    const notRepo = tempDir('oide-not-a-repo-');
+    expect(await prHoldsBranch(notRepo, { branch: 'oide/x', prHead: 'a'.repeat(40), prNumber: 1 })).toBe(false);
+    expect(await prHoldsBranch(join(notRepo, 'missing'), { branch: 'oide/x', prHead: 'a'.repeat(40), prNumber: 1 })).toBe(false);
+  });
 });

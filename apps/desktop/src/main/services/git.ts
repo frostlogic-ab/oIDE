@@ -272,6 +272,8 @@ export class GitService {
   readonly prs: PrWatcher;
   private readonly lastFetchAt = new Map<string, number>();
   private readonly prCache = new Map<string, { at: number; pr: PrInfo | undefined }>();
+  /** `worktrees()`: whether a finished PR found by branch name holds the agent's branch (agent, PR, head → verdict), 5 minutes. */
+  private readonly prHeld = new Map<string, { at: number; holds: boolean }>();
   /** Whether each project has a git remote (`git remote`), refreshed on fetch or after REMOTE_TTL_MS. */
   private readonly remotes = new Map<string, { at: number; has: boolean }>();
   private readonly watchers = new Map<string, { projectId: string; sub: Promise<Subscription | undefined> }>();
@@ -591,7 +593,10 @@ export class GitService {
     const out = await Promise.all(
       agents.map(async (a) => {
         const info = await this.o.worktrees.info({ projectId, path: a.worktreePath, branch: a.branch, baseRef: a.baseRef, agentId: a.id });
-        const pr = prOk && !info.orphaned ? await this.prFor(projectId, a.worktreePath, a.branch) : undefined;
+        let pr = prOk && !info.orphaned ? await this.prFor(projectId, a.worktreePath, a.branch) : undefined;
+        // A finished PR found by branch name may be an older agent's on a reused name: shown (and stored,
+        // which stops landing and polling) only when it holds the agent's branch.
+        if (pr && (pr.state === 'merged' || pr.state === 'closed') && a.pr?.number !== pr.number && !(await this.prHeldCached(a, pr))) pr = undefined;
         // The same lookup puts the PR on the agent (tile "View PR #12"), also for PRs opened outside oIDE.
         const agentPr = toAgentPr(pr, Date.now());
         if (agentPr && agentPr.state !== 'merged') this.o.agents.setPr?.(a.id, agentPr);
@@ -1533,10 +1538,21 @@ export class GitService {
   }
 
   /** The PR (found by the agent's branch name) holds the agent's branch, rather than being an older agent's on a reused name. */
-  private async prHolds(a: AgentSummary, pr: AgentPrInfo): Promise<boolean> {
+  private async prHolds(a: AgentSummary, pr: { headSha?: string; number?: number }): Promise<boolean> {
     const p = this.o.projects.get(a.projectId);
     if (!p || !a.branch) return false;
-    return prHoldsBranch(p.path, { branch: a.branch, prHead: pr.headSha, prNumber: pr.number }).catch(() => false);
+    return prHoldsBranch(p.path, { branch: a.branch, prHead: pr.headSha, prNumber: pr.number ?? 0 }).catch(() => false);
+  }
+
+  /** `prHolds` for the worktrees list, which may run often: the verdict is kept 5 minutes (as the PR itself). */
+  private async prHeldCached(a: AgentSummary, pr: PrInfo): Promise<boolean> {
+    const key = `${a.id}\0${pr.number ?? ''}\0${pr.headSha ?? ''}`;
+    const hit = this.prHeld.get(key);
+    if (hit && Date.now() - hit.at < 5 * 60_000) return hit.holds;
+    const holds = await this.prHolds(a, pr);
+    if (this.prHeld.size > 500) this.prHeld.clear();
+    this.prHeld.set(key, { at: Date.now(), holds });
+    return holds;
   }
 
   /**
