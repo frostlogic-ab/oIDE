@@ -202,6 +202,17 @@ export function flakyBars(weeks: UsageFlowWeek[]): Bar[] {
   });
 }
 
+/**
+ * Rounds on check failures not caused by the branch per week: main failed them too, or the agent answered
+ * with no change. A week without gate ends or such rounds is "No data".
+ */
+export function notBranchBars(weeks: UsageFlowWeek[]): Bar[] {
+  return weeks.map((w, i) => {
+    const tick = weekTick(weeks, i);
+    return { key: w.start, label: weekLabel(w.start), ...(tick ? { tick } : {}), value: w.notBranch ?? 0, ...(w.gated === 0 && !w.notBranch ? { missing: true } : {}) };
+  });
+}
+
 /** A weekly chart is worth drawing with two or more weeks and data in at least one. */
 export function chartable(bars: Bar[]): boolean {
   return bars.length > 1 && bars.some((b) => !b.missing);

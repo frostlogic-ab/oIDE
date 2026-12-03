@@ -264,6 +264,7 @@ export const TELEMETRY_SETTING_KEYS = [
   'agents.autopilot.usageCeiling',
   'agents.autopilot.startsPerDay',
   'agents.autopilot.reviewWip',
+  'agents.autopilot.holdWhileMainFails',
   'agents.autopilot.maxTokens',
   'agents.autopilot.maxHours',
   'agents.autopilot.budgetHandStarted',
@@ -970,7 +971,7 @@ export const TELEMETRY_EVENTS = {
     question:
       'Does the verification gate (ADR 0036) get agents to Verified on their own: how often does it end verified, failed or cancelled, after how many send-backs, what did the checks and the reviewer say, and how often did declared checks not run at all (checks_missing)?',
     props: z.object({
-      outcome: z.enum(['verified', 'failed', 'cancelled', 'needs_person', 'checks_missing']),
+      outcome: z.enum(['verified', 'failed', 'cancelled', 'needs_person', 'base_failing', 'checks_missing']),
       rounds: CountBucket,
       checks: z.enum(['none', 'passed', 'failed']),
       reviewer: z.enum(['off', 'pass', 'fail', 'no_verdict']),
@@ -981,6 +982,8 @@ export const TELEMETRY_EVENTS = {
       trigger: z.enum(['submit', 'changed', 'restart', 'main_moved']).optional(),
       /** Only main was merged in cleanly: the checks ran again and the reviewer's earlier pass was kept. */
       review_kept: z.boolean().optional(),
+      /** A check that failed on the branch failed on its base (main) too, in the gate's last pass. */
+      base_failing: z.boolean().optional(),
       /** Verified, and the only change since it was last Verified is main merged in (its card got one line, no notice). */
       merge_only: z.boolean().optional(),
       /** `checks_missing` only: why the declared checks did not run (a changed list not accepted, an unreadable file...). */

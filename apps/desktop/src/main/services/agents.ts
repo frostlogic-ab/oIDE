@@ -683,7 +683,7 @@ export class AgentsService {
    * checks list that is not accepted (`held`) says so once for the project, not once per agent. `quiet`:
    * nothing new to tell (gate failed work that came back when main moved and still fails the same checks).
    */
-  notifyGateEnded(agentId: string, end: { outcome: 'verified' | 'failed' | 'skipped' | 'needs-person' | 'checks-missing'; message?: string; again?: boolean; mergeOnly?: boolean; quiet?: boolean; line?: { agents: number; raised: boolean }; held?: { raised: boolean } }): void {
+  notifyGateEnded(agentId: string, end: { outcome: 'verified' | 'failed' | 'skipped' | 'needs-person' | 'base-failing' | 'checks-missing'; message?: string; again?: boolean; mergeOnly?: boolean; quiet?: boolean; line?: { agents: number; raised: boolean }; held?: { raised: boolean } }): void {
     const s = this.supervisor.get(agentId);
     if (!s) return;
     // A failed gate counts on the app icon badge (its status did not change).
@@ -708,6 +708,12 @@ export class AgentsService {
     // Held for the project's changed checks list: its first agent raised the one notice.
     if (end.held && !end.held.raised) return;
     if (quietGateEnd(end)) return;
+    if (end.again && end.outcome === 'base-failing') return;
+    // Main fails the same checks: an in-app note only. It waits for main, not for the person.
+    if (end.outcome === 'base-failing') {
+      this.o.ctx.emit('notify', { level: 'info', message: end.message ?? `${s.title}: main fails these checks too. It waits for main.`, agentId });
+      return;
+    }
     if (end.outcome === 'skipped') {
       if (s.status === 'ready-for-review') this.notifyFor(s);
       return;

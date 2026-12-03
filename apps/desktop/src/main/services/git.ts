@@ -239,6 +239,14 @@ export interface BaseRules {
  * is over and nothing waits on it; never while it works, is paused, asked something or was stopped.
  */
 const KEEP_CURRENT_FROM: ReadonlySet<AgentStatus> = new Set(['ready-for-review', 'done']);
+/**
+ * Work the gate brings back when main moves (`mainRetry`): Gate failed for reasons that were not the branch's,
+ * or checks that fail on main too (`base-failing`).
+ */
+function comesBackOnMain(v: AgentSummary['verification']): boolean {
+  return (v?.state === 'failed' || v?.state === 'base-failing') && !!v.mainRetry;
+}
+
 export type KeepCurrentOutcome = 'merged' | 'conflicts' | 'current' | 'skipped';
 const REMOTE_TTL_MS = 10 * 60_000;
 /** A project fetched this recently has a fresh `origin/<base>`: the PR-conflict fix does not fetch it again. */
@@ -992,11 +1000,11 @@ export class GitService {
     // Gate failed work that comes back when main moves is merged up only by its retry (`retryGateFailed`),
     // which merges and checks together: merged here while the retry waits (a plan limit), the head would be
     // in the branch and never checked.
-    if (this.gateRetry && sub.a.verification?.state === 'failed' && sub.a.verification.mainRetry) return 'skipped';
+    if (this.gateRetry && comesBackOnMain(sub.a.verification)) return 'skipped';
     return this.mergeLandsOn(sub, {
       still: () => {
         const v = this.o.agents.get(agentId)?.verification;
-        return this.keepCurrentOn() && !(this.gateRetry && v?.state === 'failed' && v.mainRetry);
+        return this.keepCurrentOn() && !(this.gateRetry && comesBackOnMain(v));
       },
       onConflicts: async (a, isPr) => {
         // With the gate on, the conflicts go to the agent as a gated round (within its bound); else they wait for a person.
@@ -1020,7 +1028,7 @@ export class GitService {
     const r = this.gateRetry;
     if (this.closed || !r) return 'skipped';
     const pre = this.o.agents.get(agentId)?.verification;
-    if (pre?.state !== 'failed' || !pre.mainRetry) return 'skipped';
+    if (!comesBackOnMain(pre) || !pre?.mainRetry) return 'skipped';
     const sub = await this.landingSubject(agentId);
     if (!sub || !r.wants(agentId, sub.target.sha)) return 'skipped';
     const { a, target } = sub;

@@ -180,6 +180,16 @@ describe('check-failure messages (the verification gate, ADR 0036)', () => {
     expect(checkFailureText(msg([{ name: 'x', status: 'failed', exitCode: 2, output: '' }]))).toContain('one check did not pass (round 1 of 3)');
   });
 
+  it('names the checks that fail on main too as not the branch’s to fix', () => {
+    const m: CheckFailureMessage = { ...msg([{ name: 'lint', status: 'failed', exitCode: 1, output: '' }]), mainFails: ['test', 'e2e'] };
+    expect(UserMessage.safeParse(m).success).toBe(true);
+    const text = checkFailureText(m);
+    expect(text).toContain('These checks fail there too, so they are not yours to fix; leave them alone: "test", "e2e". The checks above fail only on your branch.');
+    expect(text).not.toContain('<failed-check name="test"');
+    expect(checkFailureText({ ...m, mainFails: ['test'] })).toContain('This check fails there too, so it is not yours to fix; leave it alone: "test".');
+    expect(checkFailureText(msg([{ name: 'x', status: 'failed', output: '' }]))).not.toContain('also ran the failed checks on main');
+  });
+
   it('uses the CLI’s own tool name (Antigravity)', () => {
     const text = checkFailureText(msg([{ name: 'x', status: 'failed', output: '' }]), (t) => `mcp_oide_${t}`);
     expect(text).toContain('Call mcp_oide_submit_for_review again');

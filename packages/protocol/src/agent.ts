@@ -851,8 +851,12 @@ export const ChecksRun = z.object({
 });
 export type ChecksRun = z.infer<typeof ChecksRun>;
 
-/** The checks step of a verification round: not yet, running, its result, or skipped (none declared, not accepted, setting off). */
-export const VerificationChecksStep = z.enum(['pending', 'running', 'passed', 'failed', 'skipped']);
+/**
+ * The checks step of a verification round: not yet, running, its result, or skipped (none declared, not
+ * accepted, setting off). `base-failing`: every check that failed on the branch failed on its base too
+ * (the merge-base with main), so the failure is not the branch's.
+ */
+export const VerificationChecksStep = z.enum(['pending', 'running', 'passed', 'failed', 'skipped', 'base-failing']);
 export type VerificationChecksStep = z.infer<typeof VerificationChecksStep>;
 /** The reviewer step: `off` in Settings, not yet, running, the verdict, no verdict, or skipped (it could not start). */
 export const VerificationReviewerStep = z.enum(['off', 'pending', 'running', 'pass', 'fail', 'no_verdict', 'skipped']);
@@ -952,12 +956,15 @@ export type GateMainRetry = z.infer<typeof GateMainRetry>;
  * - `failed`: the bound was reached, or a step could not give an answer (`reason`); over to the user.
  * - `needs-person`: every step that ran passed, but the work touches paths that always need a person
  *   (`needsPerson`, ADR 0035): it is never Verified; a person reads it.
+ * - `base-failing`: the checks that failed on the branch fail on its base (the merge-base with main) too
+ *   (`base`): not the branch's failures. Nothing went to the agent and no round was spent; it waits as
+ *   "Main fails this check too" and the gate runs again on its own when its worktree changes (main merged in).
  * - `checks-missing`: the project declares checks (on main) but none ran on this work (`missing` says
  *   why): never Verified, whatever the reviewer said. Over to a person; a change to the worktree (main
  *   merged in, by hand or by Keep waiting branches current) runs the gate again on its own.
  */
 export const AgentVerification = z.object({
-  state: z.enum(['checking', 'reviewing', 'fixing', 'verified', 'failed', 'needs-person', 'checks-missing']),
+  state: z.enum(['checking', 'reviewing', 'fixing', 'verified', 'failed', 'needs-person', 'base-failing', 'checks-missing']),
   /** Send-backs in a row so far (0 on the first pass). */
   round: z.number().int().nonnegative().max(100),
   /** The bound in force when the gate started (Settings › Agents › Verify work before review). */
@@ -976,8 +983,28 @@ export const AgentVerification = z.object({
    * (merging main usually fixes it).
    */
   missing: z.enum(['not-accepted', 'unreadable', 'off', 'not-run']).optional(),
-  /** `verified` and `checks-missing`: the worktree fingerprint it was reached on (`worktreeFingerprint`). */
+  /** `verified`, `base-failing` and `checks-missing`: the worktree fingerprint it was reached on (`worktreeFingerprint`). */
   fingerprint: z.string().max(100).optional(),
+  /**
+   * The base comparison (`base-failing`, or a send-back where some checks failed on main too): the
+   * merge-base commit the checks ran on, and the names of the checks that failed there as well.
+   */
+  base: z
+    .object({
+      sha: z.string().max(64),
+      failing: z.array(z.string().max(100)).max(20),
+    })
+    .optional(),
+  /**
+   * While `fixing` checks: the worktree fingerprint the failures were sent on and which checks they were,
+   * so an answer with no change is known as one after a restart too (the checks do not run again).
+   */
+  sent: z
+    .object({
+      fingerprint: z.string().max(100),
+      checks: z.array(z.object({ id: z.string().max(40), name: z.string().max(100) })).max(20),
+    })
+    .optional(),
   /**
    * On `failed`, only when the failure was not the branch's fault: the gate tries again on its own when
    * main moves (verification.md › Gate failed work comes back when main moves). On `checking` and
@@ -1367,6 +1394,11 @@ export const CheckFailureMessage = z.object({
     )
     .min(1)
     .max(20),
+  /**
+   * Checks that failed on the branch and on its base (main) too: not this branch's to fix, so they are
+   * named here and not in `failed`.
+   */
+  mainFails: z.array(z.string().min(1).max(100)).max(20).optional(),
 });
 export type CheckFailureMessage = z.infer<typeof CheckFailureMessage>;
 /** Characters of one check's output a check-failure message carries (its end). */

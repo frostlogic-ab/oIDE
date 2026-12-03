@@ -41,9 +41,12 @@ export type UsageStatsDay = z.infer<typeof UsageStatsDay>;
  *   (ADR 0037), recorded at link time with the approval's own time. Both carry the board and card ids.
  * - `checks_flaky`: a gate's checks run ended with checks that failed, then passed on the rerun;
  *   `value` is how many.
+ * - `not_branch`: a round on check failures not caused by the branch: the gate found them failing on
+ *   main too and kept them from the agent (`base-failing`), or the agent answered a check-failure round
+ *   with no change. `value` is 1.
  * - `budget_hit`: it went over its budget per card and oIDE paused it (`value`: 0 tokens, 1 working time).
  */
-export const FLOW_EVENT_KINDS = ['started', 'submitted', 'gate_verified', 'gate_needs_person', 'gate_failed', 'feedback_sent', 'pr_opened', 'merged', 'discarded', 'archived', 'card_approved', 'card_started', 'checks_flaky', 'budget_hit'] as const;
+export const FLOW_EVENT_KINDS = ['started', 'submitted', 'gate_verified', 'gate_needs_person', 'gate_failed', 'feedback_sent', 'pr_opened', 'merged', 'discarded', 'archived', 'card_approved', 'card_started', 'checks_flaky', 'budget_hit', 'not_branch'] as const;
 export const FlowEventKind = z.enum(FLOW_EVENT_KINDS);
 export type FlowEventKind = z.infer<typeof FlowEventKind>;
 
@@ -80,6 +83,8 @@ export const FlowNumbers = z.object({
   tokensPerMerge: z.object({ median: Count, n: Count }).optional(),
   /** Checks that failed, then passed when the gate ran them once more (`checks_flaky`), in the range. Absent when none. */
   flaky: Count.optional(),
+  /** Rounds on check failures not caused by the branch (`not_branch`), in the range. Absent when none. */
+  notBranch: Count.optional(),
 });
 export type FlowNumbers = z.infer<typeof FlowNumbers>;
 
@@ -93,6 +98,8 @@ export const UsageFlowWeek = z.object({
   firstPass: Count,
   /** Flaky checks that week (absent when none). */
   flaky: Count.optional(),
+  /** Rounds on failures not caused by the branch that week (absent when none). */
+  notBranch: Count.optional(),
 });
 export type UsageFlowWeek = z.infer<typeof UsageFlowWeek>;
 

@@ -74,6 +74,7 @@ function harness(opts: { agents?: number; delays?: number[]; projects?: string[]
     failingFiles: vi.fn((id: string) => lastFiles.get(id) ?? []),
     endReason: vi.fn((id: string) => lastEnd.get(id)),
   };
+  const submits = new Map<string, number>();
   const svc: VerificationService = new VerificationService({
     settings: { get: () => settings },
     agents: {
@@ -87,13 +88,15 @@ function harness(opts: { agents?: number; delays?: number[]; projects?: string[]
     checks,
     reviewer: { whyNot: () => undefined, start: vi.fn(async () => ({})), cancel: vi.fn(async () => undefined), onEnded: () => () => undefined },
     sendFeedback: () => true,
-    fingerprint: async () => 'fp-1',
+    // Each submit is new work (a fix changes the worktree): an unchanged one is a no-change answer.
+    fingerprint: async (id) => `fp-${id}-${submits.get(id) ?? 0}`,
     notifyReady: (id, end) => void ends.push({ id, end }),
     now: () => now,
     envRetryDelaysMs: opts.delays ?? [300, 300, 300],
   });
 
   const submit = async (id: string) => {
+    submits.set(id, (submits.get(id) ?? 0) + 1);
     svc.noteSubmitted(id);
     publish(id, { status: 'ready-for-review' });
     svc.noteTurnEnded(id);

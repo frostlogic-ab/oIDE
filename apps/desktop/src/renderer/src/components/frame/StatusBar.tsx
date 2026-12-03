@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { DEFAULT_ACCOUNT, localLandingHoldText, providerOf, type LocalLandingStep } from '@oide/protocol';
+import { DEFAULT_ACCOUNT, autopilotHoldText, localLandingHoldText, providerOf, type LocalLandingStep } from '@oide/protocol';
 import { StatusDot, Tooltip } from '@oide/ui';
 import { cliHealth, useCli } from '../../stores/cli';
 import { countAgents, useAgents } from '../../stores/agents';
@@ -20,6 +20,7 @@ import { useAgy } from '../../stores/agy';
 import { useCodex } from '../../stores/codex';
 import { useSettings } from '../../stores/settings';
 import { OnceTip } from '../OnceTip';
+import { AUTOPILOT_HOLD_TIPS } from '../../lib/badgeTips';
 
 /**
  * 26px status bar. The plan meters (Session and Week) show only the utilization the CLI reported in
@@ -153,11 +154,16 @@ export function AutopilotStatus() {
   if (!on.length) return null;
   const running = on.reduce((n, b) => n + b.running, 0);
   const waiting = on.reduce((n, b) => n + b.eligible, 0);
+  // Main fails a declared check (the gate's base comparison): "Autopilot holding: main fails Test".
+  const mainHold = paused ? undefined : on.find((b) => b.holding === 'main_failing');
   const toggle = () => void useAutopilot.getState().setPaused(!paused).catch(() => undefined);
   return (
     <div role="group" aria-label="Autopilot" className="h-[22px] flex items-center gap-1 shrink-0">
-      <span className={paused ? 'text-warn' : 'text-ink-2'} title={`Autopilot is on for ${plural(on.length, 'board')}${paused ? ' and paused' : ''}`}>
-        Autopilot{paused ? ' paused' : ''} · {running} running · {waiting} waiting
+      <span
+        className={paused || mainHold ? 'text-warn' : 'text-ink-2'}
+        title={mainHold ? AUTOPILOT_HOLD_TIPS.main_failing({ ...(mainHold.mainFailing ? { mainFailing: mainHold.mainFailing } : {}) }).join(' ') : `Autopilot is on for ${plural(on.length, 'board')}${paused ? ' and paused' : ''}`}
+      >
+        {mainHold ? `Autopilot holding: ${autopilotHoldText('main_failing', mainHold.mainFailing ? { mainFailing: mainHold.mainFailing } : {})}` : `Autopilot${paused ? ' paused' : ''}`} · {running} running · {waiting} waiting
       </span>
       <button
         ref={pauseRef}
