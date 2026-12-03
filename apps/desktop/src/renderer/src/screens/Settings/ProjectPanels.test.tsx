@@ -55,11 +55,9 @@ describe('Settings › Projects: one panel per project', () => {
     expect(document.activeElement).toBe(h);
     expect(await screen.findByRole('list', { name: 'Checks for billing-api' })).toBeTruthy();
     expect(within(panel('billing-api')).getByRole('heading', { name: 'Landing' })).toBeTruthy();
-    expect(
-      within(panel('billing-api')).getByRole('switch', {
-        name: 'Ask the forge to merge verified pull requests',
-      }),
-    ).toBeTruthy();
+    // How work lands, Manual by default; the forge switch sits under Pull request, so it is not shown yet.
+    expect((within(panel('billing-api')).getByRole('radio', { name: /^Manual/ }) as HTMLInputElement).checked).toBe(true);
+    expect(within(panel('billing-api')).queryByRole('switch', { name: 'Ask the forge to merge verified pull requests' })).toBeNull();
     fireEvent.click(h);
     expect(h.getAttribute('aria-expanded')).toBe('false');
     expect(document.activeElement).toBe(h);
@@ -76,8 +74,8 @@ describe('Settings › Projects: one panel per project', () => {
     section();
     fireEvent.click(await within(panel('oide')).findByRole('button', { name: 'Manual' }));
     expect(header('oide').getAttribute('aria-expanded')).toBe('true');
-    await waitFor(() => expect(scrolled).toEqual(['settings-auto-merge-oide']));
-    expect(document.activeElement?.id).toBe('settings-auto-merge-oide');
+    await waitFor(() => expect(scrolled).toEqual(['settings-landing-oide']));
+    expect(document.activeElement?.id).toBe('settings-landing-oide');
   });
 
   it('remembers which panels are open after Settings closes and opens again', async () => {
@@ -196,19 +194,22 @@ describe('Settings › Projects: one panel per project', () => {
     expect(screen.getByText('No project matches "nothing".')).toBeTruthy();
   });
 
-  it('names the landing mode from the switches there are', () => {
+  it('names the project landing mode (How work lands)', () => {
     const landing = {
+      mode: {},
       openPr: 'never' as const,
       autoMerge: {},
       localMerge: {},
       keepBoth: {},
       keepCurrent: false,
     };
+    const am = { a: { on: true, method: 'squash' as const, withoutRequiredChecks: false, holdWhileMainRed: true } };
     expect(landingLabel(landing, 'a')).toBe('Manual');
-    expect(landingLabel({ ...landing, openPr: 'verified' }, 'a')).toBe('Pull request');
-    expect(landingLabel({ ...landing, autoMerge: { a: { on: true } } } as never, 'a')).toBe('Auto-merge on');
-    expect(landingLabel({ ...landing, localMerge: { a: { on: true } } } as never, 'a')).toBe(
-      'Merge into main',
-    );
+    expect(landingLabel({ ...landing, mode: { a: 'pull_request' } }, 'a')).toBe('Pull request');
+    expect(landingLabel({ ...landing, mode: { a: 'pull_request' }, autoMerge: am }, 'a')).toBe('Pull request · auto-merge');
+    expect(landingLabel({ ...landing, autoMerge: am }, 'a')).toBe('Manual · auto-merge on');
+    expect(landingLabel({ ...landing, mode: { a: 'merge_main' }, autoMerge: am }, 'a')).toBe('Merge into main');
+    // The switches from before name nothing any more: the one-time migration made them a mode.
+    expect(landingLabel({ ...landing, openPr: 'verified', localMerge: { a: { on: true, push: false } } }, 'a')).toBe('Manual');
   });
 });

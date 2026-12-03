@@ -49,7 +49,7 @@ function repo(opts: { keepCurrent?: boolean; trusted?: boolean; openPr?: 'never'
   const tracked: Array<[string, unknown]> = [];
   const notes: Array<{ level: string; message: string }> = [];
   const kv = new Map<string, unknown>();
-  const landing = { openPr: opts.openPr ?? 'never', autoMerge: {}, keepCurrent: opts.keepCurrent ?? true };
+  const landing = { mode: opts.openPr === 'verified' ? { p1: 'pull_request' } : {}, autoMerge: {}, keepCurrent: opts.keepCurrent ?? true };
   const verification = { checks: true, reviewer: false, maxRounds: 3, reviewerCli: 'other' };
   const settings = { agents: { fetchIntervalMinutes: 10, cleanup: 'never', autoFixPrs: { conflicts: false, ci: false }, landing, verification } } as unknown as Settings;
   const project = { id: 'p1', name: 'P', path: main, trusted: opts.trusted ?? true };

@@ -217,15 +217,27 @@ export const AutoMergeProject = z.object({
 export type AutoMergeProject = z.infer<typeof AutoMergeProject>;
 
 /**
- * One project's "Merge Verified work into main on this machine" (ADR 0038, local landing). `on`: a queue
- * merges Verified work into the main checkout, oldest first, after checking it again with main merged in.
- * `push`: then pushes the main checkout's branch. Both off by default.
+ * One project's settings for "Merge into main" (ADR 0038, local landing). `push`: after each merge, push
+ * the main checkout's branch (on when a person picks "Merge into main"; kept from before for projects that
+ * merged without pushing). `on` is the switch from before the landing mode: read only by the one-time
+ * migration (`migrateLandingModes`), which turns it off; `landing.mode` decides now.
  */
 export const LocalMergeProject = z.object({
   on: z.boolean().default(false),
   push: z.boolean().default(false),
 });
 export type LocalMergeProject = z.infer<typeof LocalMergeProject>;
+
+/**
+ * How a project lands Verified work (Settings › Projects › How work lands; ADR 0038 amendment
+ * 2026-12-02 "One choice per project"). `manual`: nothing lands without a click (the default);
+ * `pull_request`: oIDE opens or updates the pull request (and, with its switch, asks the forge to
+ * merge it); `merge_main`: the local merge queue merges it into main after the checks pass on the
+ * merged tree, and pushes. One per project, so the two never both apply.
+ */
+export const LANDING_MODES = ['manual', 'pull_request', 'merge_main'] as const;
+export const LandingMode = z.enum(LANDING_MODES);
+export type LandingMode = z.infer<typeof LandingMode>;
 
 /**
  * Which agent CLI reviews a builder's work (Settings › Agents › Verify work before review › Reviewer).
@@ -384,13 +396,20 @@ export const Settings = z.object({
       })
       .default({ checks: true, reviewer: false, maxRounds: 3, reviewerCli: 'other', rerunFailedChecks: true }),
     /**
-     * Landing (ADR 0038, wiki verification.md): what oIDE publishes on its own. `openPr`: `verified` opens
-     * (or pushes to) the agent's pull request once the verification gate reaches Verified, on the
-     * worktree it verified; `never` leaves it to the Open PR button. Local settings only: nothing in a
-     * repository can switch it on.
+     * Landing (ADR 0038, wiki verification.md): what oIDE publishes on its own. Local settings only:
+     * nothing in a repository can switch any of it on.
      */
     landing: z
       .object({
+        /**
+         * Settings › Projects › How work lands, per project id (`landingModeOf`). `manual` for every
+         * project not listed. Never read from `.oide/` or a board.
+         */
+        mode: z.record(Id, LandingMode).default({}),
+        /**
+         * The global "Open pull requests on their own" from before the landing mode. Read only by the
+         * one-time migration (`migrateLandingModes`), which sets it back to `never`.
+         */
         openPr: z.enum(['never', 'verified']).default('never'),
         /**
          * Settings › Projects › Ask the forge to merge verified pull requests, per project id (ADR 0038).
@@ -405,8 +424,7 @@ export const Settings = z.object({
          */
         keepCurrent: z.boolean().default(false),
         /**
-         * Settings › Projects › Merge Verified work into main on this machine, per project id (ADR 0038,
-         * local landing). Off for every project not listed. Local settings only.
+         * "Merge into main"'s "and push", per project id (ADR 0038, local landing). Local settings only.
          */
         localMerge: z.record(Id, LocalMergeProject).default({}),
         /**
@@ -417,7 +435,7 @@ export const Settings = z.object({
          */
         keepBoth: z.record(Id, z.boolean()).default({}),
       })
-      .default({ openPr: 'never', autoMerge: {}, keepCurrent: false, localMerge: {}, keepBoth: {} }),
+      .default({ mode: {}, openPr: 'never', autoMerge: {}, keepCurrent: false, localMerge: {}, keepBoth: {} }),
     /**
      * Autopilot's limits (ADR 0039): no start while the account's tightest plan window is at or above
      * `usageCeiling` (0..1), at most `startsPerDay` starts per board per local day, and none while
@@ -796,4 +814,53 @@ export function isValidPermissionRule(rule: string): boolean {
 /** Characters allowed in an exact command we suggest for "Always in <project>". */
 export function isSafeSuggestedSpecifier(spec: string): boolean {
   return spec.length > 0 && spec.length <= 200 && !/[(),"'`*:\r\n]/.test(spec);
+}
+
+/* ---------------------------------------------------------- landing mode */
+
+/** The landing part of the settings, as loosely as tests and older documents may carry it. */
+type LandingSettings = { agents: { landing: { mode?: Record<string, LandingMode>; openPr?: 'never' | 'verified'; autoMerge?: Record<string, { on?: boolean } | undefined>; localMerge?: Record<string, { on?: boolean; push?: boolean } | undefined> } } };
+
+/** Settings › Projects › How work lands for one project: `manual` unless a person chose otherwise on this computer. */
+export function landingModeOf(s: LandingSettings, projectId: string): LandingMode {
+  return s.agents.landing.mode?.[projectId] ?? 'manual';
+}
+
+/**
+ * "Ask the forge to merge verified pull requests" applies: its switch is on and the project does not
+ * merge into main itself (one landing path per project). Under "Manual" a switch left on from before
+ * still asks for the pull requests a person opened, as it did before the landing mode.
+ */
+export function forgeAutoMergeOn(s: LandingSettings, projectId: string): boolean {
+  return s.agents.landing.autoMerge?.[projectId]?.on === true && landingModeOf(s, projectId) !== 'merge_main';
+}
+
+/**
+ * The one-time migration to the landing mode (ADR 0038 amendment "One choice per project"), for the
+ * projects open at upgrade. A project with the local merge queue on starts on `merge_main`; one without
+ * it, while the global "Open pull requests on their own" was on, starts on `pull_request`; every other
+ * project stays `manual`. The old switches are turned off in the same patch, so running it again (or for
+ * a project opened later) changes nothing. Undefined when there is nothing to migrate.
+ */
+export function migrateLandingModes(s: LandingSettings, projectIds: readonly string[]): { agents: { landing: Record<string, unknown> } } | undefined {
+  const landing = s.agents.landing;
+  const legacyOn = Object.entries(landing.localMerge ?? {}).filter(([, c]) => c?.on === true);
+  if (landing.openPr !== 'verified' && legacyOn.length === 0) return undefined;
+  const mode: Record<string, LandingMode> = {};
+  for (const id of projectIds) {
+    if (landing.mode?.[id]) continue;
+    if (landing.localMerge?.[id]?.on === true) mode[id] = 'merge_main';
+    else if (landing.openPr === 'verified') mode[id] = 'pull_request';
+  }
+  // Projects not open now keep their own entry: their old queue switch becomes the mode too.
+  for (const [id] of legacyOn) if (!landing.mode?.[id] && !mode[id]) mode[id] = 'merge_main';
+  return {
+    agents: {
+      landing: {
+        mode,
+        openPr: 'never',
+        localMerge: Object.fromEntries(legacyOn.map(([id]) => [id, { on: false }])),
+      },
+    },
+  };
 }

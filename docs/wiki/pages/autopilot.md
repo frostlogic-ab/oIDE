@@ -225,8 +225,8 @@ in order, each with its state and the one action that fixes it:
 | Checks | `checks.forProject`: declared and accepted on this computer | Declare checks… (Settings › Projects › checks) / Accept (`checks.accept`, main confirms natively) |
 | Gate | `agents.verification.checks`; a second line names the reviewer (`reviewingCli`, mirrors main's `wantedReviewerCli` for Spawn's default CLI) or "Reviewer off" | Open Verify work before review (Settings › Agents) |
 | Human paths | always: built-ins, global and project counts (`settings.humanPaths`) | Edit… (Settings › Permissions, the board's project picked) |
-| Landing | `agents.landing.openPr` `verified`, the gate not all off, `git.prAvailable` (gh and a remote) | Turn on… (Settings › Agents › Open pull requests on their own) |
-| Merge | `agents.landing.autoMerge[project].on`, Landing on, `git.autoMergeGuard` reports every base protected (or the person allowed merging without required checks) | Turn on… (Settings › Projects › auto-merge) |
+| Landing | the project's How work lands (`landingModeOf`): Manual is `off` ("Manual: you open pull requests or merge by hand"); Pull request needs the gate not all off and `git.prAvailable` (gh and a remote); Merge into main needs the gate and declared checks, and says whether it pushes | Choose… (Settings › Projects › How work lands, on the project) / Declare checks… |
+| Merge | Merge into main: ready ("oIDE merges itself, no pull request to merge"). Else `agents.landing.autoMerge[project].on`, How work lands on Pull request, `git.autoMergeGuard` reports every base protected (or the person allowed merging without required checks) | Turn on… / Choose Pull request… (Settings › Projects › How work lands) |
 | Main CI | `git.mainCi`: watched (trusted, background fetch on, online, gh signed in) and green, or no run seen yet; `missing` when not watched (says why) or red (names the workflows; a second line says whether auto-merge waits); `off` without a git remote or with the background fetch off | Open the card (the main-is-failing card, when it is on this board) |
 | Limits | always: ceiling, starts per day, review limit | Edit… (Settings › Agents › Autopilot) |
 
@@ -258,7 +258,7 @@ its hash); every action is a person's click that opens the place they already ch
 **Settings anchors.** The Settings route takes `anchor` and `projectId` (`settingsAnchorId`): Settings
 waits up to 60 frames for the block, scrolls to it, focuses it, then drops the anchor. Before leaving, the
 board's route is replaced with `open: true`, so Back reopens the board's viewer with the panel. Anchors:
-`project`, `checks`, `auto-merge` (per project), `verify`, `landing`, `autopilot`, `human-paths`.
+`project`, `checks`, `landing` (How work lands; per project), `verify`, `autopilot`, `human-paths`.
 
 ## Main stays green
 

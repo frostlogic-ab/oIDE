@@ -2,9 +2,9 @@ import { z } from 'zod';
 import { Id } from './agent.js';
 
 /**
- * Local landing (ADR 0038 amendment 2026-12-02): with Settings › Projects › "Merge Verified work into
- * main on this machine" on, a queue per project merges Verified work into the main checkout, oldest
- * first, one at a time, after checking it again with main merged in; "and push" pushes main after.
+ * Local landing (ADR 0038 amendment 2026-12-02): with Settings › Projects › How work lands on "Merge into
+ * main", a queue per project merges Verified work into the main checkout, oldest first, one at a time,
+ * after checking it again with main merged in; "and push" pushes main after.
  *
  * Why a project's queue holds:
  * - `paused`: Pause in the status bar;
@@ -13,8 +13,12 @@ import { Id } from './agent.js';
  * - `no_upstream`: push is on and main's branch has no upstream to push to;
  * - `main_behind`: push is on and main is behind its upstream (pull first);
  * - `main_ahead`: push is on and main has commits that are not pushed (a person's, or a push that failed).
+ * - `no_checks`: the project declares no checks, or they are not accepted on this computer: "checks pass"
+ *   would mean nothing, so nothing is merged;
+ * - `push_refused`: the remote refused the last push (a protected branch, no rights); held until main is
+ *   no longer ahead of its upstream (a person pushed) or the setting changes.
  */
-export const LOCAL_LANDING_HOLDS = ['paused', 'main_dirty', 'main_not_base', 'no_upstream', 'main_behind', 'main_ahead'] as const;
+export const LOCAL_LANDING_HOLDS = ['paused', 'main_dirty', 'main_not_base', 'no_upstream', 'main_behind', 'main_ahead', 'no_checks', 'push_refused'] as const;
 export const LocalLandingHold = z.enum(LOCAL_LANDING_HOLDS);
 export type LocalLandingHold = z.infer<typeof LocalLandingHold>;
 
@@ -38,7 +42,7 @@ export type LocalLandingProjectStatus = z.infer<typeof LocalLandingProjectStatus
 
 export const LocalLandingStatus = z.object({
   paused: z.boolean(),
-  /** Trusted, open projects with the switch on. */
+  /** Trusted, open projects whose landing mode is "Merge into main". */
   projects: z.array(LocalLandingProjectStatus),
 });
 export type LocalLandingStatus = z.infer<typeof LocalLandingStatus>;
@@ -61,5 +65,9 @@ export function localLandingHoldText(reason: LocalLandingHold): string {
       return 'main is behind its remote: pull first';
     case 'main_ahead':
       return 'main has commits that are not pushed';
+    case 'no_checks':
+      return 'the project has no accepted checks: oIDE merges only after they pass';
+    case 'push_refused':
+      return 'the remote refused the push: push main yourself, or choose Pull request';
   }
 }

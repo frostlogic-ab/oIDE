@@ -300,9 +300,12 @@ gate will check on its next submit:
   rate-limited, the fix turn ended without a submit, oIDE quit mid-step). Nothing more is sent; the
   user reads the diff and decides, or sends feedback.
 - Verified is evidence, not proof: it never enables or disables Merge or Open pull request. Only with
-  Settings › Agents › "Open pull requests on their own" on does oIDE open the PR itself once Verified
-  ([ADR 0038](../../adr/0038-landing-policy.md)); the summary panel then says "Opened by oIDE after
-  verification" under the pull request buttons (`summary.pr.openedBy === 'oide'`).
+  the project's Settings › Projects › How work lands on "Pull request" does oIDE open the PR itself once
+  Verified ([ADR 0038](../../adr/0038-landing-policy.md)); the summary panel then says "Opened by oIDE after
+  verification" under the pull request buttons (`summary.pr.openedBy === 'oide'`). Under the buttons, one
+  quiet line names the project's landing mode (`landingNoteText`): "Will land as a pull request" (with "once
+  Verified" before it is), "Will merge into <base> once checks pass", or "Needs a person: oIDE will not land
+  it on its own."; nothing under Manual ([verification](verification.md#how-work-lands-one-choice-per-project)).
 - With Settings › Agents › "Keep waiting branches current with main" on, a branch that main no longer
   merges into cleanly (`summary.baseConflict`) gets an amber note under the pull request buttons,
   "Conflicts with main in N files. oIDE did not merge it into this branch.", with **Ask to resolve**

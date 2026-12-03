@@ -7,7 +7,8 @@ import { setupMockApp } from '../SourceControl/testing';
 import { useAgents } from '../../stores/agents';
 import { useRouter } from '../../stores/router';
 import { useUi } from '../../stores/ui';
-import { SummaryPanel, packageJsonReasonText } from './SummaryPanel';
+import { SummaryPanel, landingNoteText, packageJsonReasonText } from './SummaryPanel';
+import { useSettings } from '../../stores/settings';
 
 afterEach(cleanup);
 
@@ -375,5 +376,28 @@ describe('SummaryPanel: the card changed', () => {
     rerender(<SummaryPanel agent={agent} comments={[]} onSendFeedback={async () => {}} onJump={() => {}} />);
     expect(screen.getByRole('note', { name: 'Card changed' }).textContent).toContain('The card changed since this agent started · criteria');
     expect(screen.getByRole('button', { name: 'Send the changes' })).toBeTruthy();
+  });
+});
+
+describe('SummaryPanel: how the work lands (Settings › Projects › How work lands)', () => {
+  const verified = { state: 'verified', round: 0, maxRounds: 3, checks: 'passed', reviewer: 'off', fingerprint: 'f', startedAt: 1 } as AgentVerification;
+
+  it('names the landing mode in one line; nothing under Manual; never for work that needs a person', () => {
+    const agent = { verification: verified } as AgentSummary;
+    expect(landingNoteText('manual', agent, 'main')).toBeUndefined();
+    expect(landingNoteText('pull_request', agent, 'main')).toBe('Will land as a pull request');
+    expect(landingNoteText('pull_request', {} as AgentSummary, 'main')).toBe('Will land as a pull request once Verified');
+    expect(landingNoteText('merge_main', agent, 'main')).toBe('Will merge into main once checks pass');
+    expect(landingNoteText('merge_main', { verification: { ...verified, state: 'needs-person' } } as AgentSummary, 'main')).toBe('Needs a person: oIDE will not land it on its own.');
+  });
+
+  it('shows it under the buttons for the agent’s project', async () => {
+    await setupMockApp();
+    await useSettings.getState().load();
+    const agent = useAgents.getState().byId['a-webhook']!;
+    const s = useSettings.getState().settings!;
+    act(() => useSettings.setState({ settings: { ...s, agents: { ...s.agents, landing: { ...s.agents.landing, mode: { [agent.projectId]: 'merge_main' } } } } }));
+    render(<SummaryPanel agent={agent} comments={[]} onSendFeedback={async () => {}} onJump={() => {}} />);
+    expect(screen.getByTestId('landing-note').textContent).toMatch(/^Will merge into .+ once checks pass$/);
   });
 });

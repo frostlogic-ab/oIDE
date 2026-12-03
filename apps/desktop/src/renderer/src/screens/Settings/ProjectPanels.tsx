@@ -6,7 +6,7 @@
  */
 import { useCallback, useId, useLayoutEffect, useMemo, useState } from 'react';
 import { create } from 'zustand';
-import type { Project, Settings } from '@oide/protocol';
+import { landingModeOf, type Project, type Settings } from '@oide/protocol';
 import { Icon, Tooltip, cn } from '@oide/ui';
 import { ipcErrorMessage, oide } from '../../lib/bridge';
 import { useLanding } from '../../stores/landing';
@@ -15,11 +15,10 @@ import { settingsAnchorId, useRouter, type SettingsAnchor } from '../../stores/r
 import { toast } from '../../stores/ui';
 import { useProjectChecks } from '../Review/ProjectChecks';
 import type { LoadError } from './index';
-import { ProjectAutoMerge } from './ProjectAutoMerge';
 import { ProjectChecksEditor } from './ProjectChecksEditor';
 import { ProjectKeepBoth } from './ProjectKeepBoth';
 import { ProjectLeftovers } from './ProjectLeftovers';
-import { ProjectLocalMerge } from './ProjectLocalMerge';
+import { ProjectLanding } from './ProjectLanding';
 import { GroupHeading, Rd, inp, outlineBtn } from './ui';
 
 /* ------------------------------------------------------------ expanded state */
@@ -65,8 +64,7 @@ export const useProjectPanels = create<{
 const PROJECT_ANCHORS: ReadonlySet<SettingsAnchor> = new Set([
   'project',
   'checks',
-  'auto-merge',
-  'local-merge',
+  'landing',
   'keep-both',
   'leftovers',
 ]);
@@ -79,14 +77,14 @@ export const FILTER_FROM = 6;
 type Landing = Settings['agents']['landing'];
 
 /**
- * How the project lands Verified work, for the header chip. Until the landing-mode choice exists
- * (board card "Choose how a project lands work"), it is read from the switches there are.
+ * How the project lands Verified work, for the header chip: its How work lands choice
+ * (`landingModeOf`). Under Manual, a forge auto-merge switch still on from before says so.
  */
 export function landingLabel(landing: Landing, projectId: string): string {
-  if (landing.localMerge[projectId]?.on) return 'Merge into main';
-  if (landing.autoMerge[projectId]?.on) return 'Auto-merge on';
-  if (landing.openPr === 'verified') return 'Pull request';
-  return 'Manual';
+  const mode = landingModeOf({ agents: { landing } }, projectId);
+  if (mode === 'merge_main') return 'Merge into main';
+  if (mode === 'pull_request') return landing.autoMerge[projectId]?.on ? 'Pull request · auto-merge' : 'Pull request';
+  return landing.autoMerge[projectId]?.on ? 'Manual · auto-merge on' : 'Manual';
 }
 
 interface Chip {
@@ -281,16 +279,16 @@ function ProjectPanel({
     if (settings)
       out.push({
         label: landingLabel(settings.agents.landing, p.id),
-        target: settingsAnchorId('auto-merge', p.id),
+        target: settingsAnchorId('landing', p.id),
       });
     if (rulesUnreadable)
       out.push({
         label: "Can't read branch rules",
-        target: settingsAnchorId('auto-merge', p.id),
+        target: settingsAnchorId('landing', p.id),
         warn: true,
       });
-    if (hold && settings?.agents.landing.localMerge[p.id]?.on)
-      out.push({ label: 'Landing on hold', target: settingsAnchorId('local-merge', p.id), warn: true });
+    if (hold && settings && landingModeOf(settings, p.id) === 'merge_main')
+      out.push({ label: 'Landing on hold', target: settingsAnchorId('landing', p.id), warn: true });
     return out;
   }, [errors.length, errorsId, p.trusted, p.id, info, error, settings, rulesUnreadable, hold]);
 
@@ -396,18 +394,11 @@ function ProjectPanel({
               <section aria-labelledby={landingId}>
                 <GroupHeading id={landingId}>Landing</GroupHeading>
                 <div
-                  id={settingsAnchorId('auto-merge', p.id)}
+                  id={settingsAnchorId('landing', p.id)}
                   tabIndex={-1}
                   className="outline-none scroll-mt-4"
                 >
-                  <ProjectAutoMerge project={p} settings={settings} onRulesUnreadable={setRulesUnreadable} />
-                </div>
-                <div
-                  id={settingsAnchorId('local-merge', p.id)}
-                  tabIndex={-1}
-                  className="outline-none scroll-mt-4"
-                >
-                  <ProjectLocalMerge project={p} settings={settings} />
+                  <ProjectLanding project={p} settings={settings} checks={checks} onRulesUnreadable={setRulesUnreadable} />
                 </div>
                 <div
                   id={settingsAnchorId('keep-both', p.id)}

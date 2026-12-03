@@ -4,7 +4,7 @@ import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { AGY_DEFAULT_MODEL, CODEX_DEFAULT_MODEL, type AgentDriver, type detectAntigravity, type detectCodex } from '@oide/agent-core';
 import { Git, WorktreeManager, commit as gitCommit, isInside, onlyBaseMergedIn, resolvedBaseMerge, resolveTool, samePath, setRepoTrustResolver, status as gitStatus, worktreeFingerprint, type GhCli } from '@oide/git';
 import { OideMcpServer, type ArtifactsBackend as McpArtifactsBackend } from '@oide/mcp-server';
-import { appVersionValue, FLOW_CHECKS_HASH_LENGTH, shortCliVersion, BOARD_OIDE_AUTHOR, BOARD_OIDE_AUTHOR_NAME, BoardPlanError, boardOpsArea, checkPlanningOps, planProposal, type ProposalPlan, type ProposedBy, type BoardPlanRefusal, countBucket, DEFAULT_ACCOUNT, reachCommands, parseBoard, PERMISSION_MODE_LABELS, providerOf, resolveModel, serializeBoard, type AgentArtifactFileInput, type ArtifactMeta, type BoardOp, type AgentProvider, type ModelStrategy, type PermissionMode } from '@oide/protocol';
+import { forgeAutoMergeOn, landingModeOf, migrateLandingModes, appVersionValue, FLOW_CHECKS_HASH_LENGTH, shortCliVersion, BOARD_OIDE_AUTHOR, BOARD_OIDE_AUTHOR_NAME, BoardPlanError, boardOpsArea, checkPlanningOps, planProposal, type ProposalPlan, type ProposedBy, type BoardPlanRefusal, countBucket, DEFAULT_ACCOUNT, reachCommands, parseBoard, PERMISSION_MODE_LABELS, providerOf, resolveModel, serializeBoard, type AgentArtifactFileInput, type ArtifactMeta, type BoardOp, type AgentProvider, type ModelStrategy, type PermissionMode } from '@oide/protocol';
 import { ArtifactStore, SqliteSecretStore, openStore, readOideFile, type Store } from '@oide/store';
 import type { MainContext } from '../context.js';
 import { CleanupQueue, CleanupScheduler, folderName } from '../reliability/cleanup-queue.js';
@@ -517,6 +517,14 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   const pickedCli = new Set<string>();
   // gh: GitService (below) owns the GitHub CLI; read lazily.
   const projects = new ProjectsService({ ctx, store, platform, picked, gh: (): GhCli | undefined => git.gh });
+  // How work lands (ADR 0038 amendment "One choice per project"): the switches from before become each open
+  // project's landing mode once, so no project changes behaviour on upgrade. Local settings only.
+  try {
+    const migration = migrateLandingModes(settings.get(), projects.list().map((p) => p.id));
+    if (migration) settings.update(migration);
+  } catch (err) {
+    ctx.log.warn('landing mode migration failed', (err as Error).message);
+  }
   const cleanup = new CleanupQueue(ctx.userDataDir);
   const accounts = new AccountsService({
     settings,
@@ -971,8 +979,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     updateBoardFrom: (id, make, c) => artifacts.updateBoardFrom(id, make, c),
     autopilotOn: (id) => autopilot.watches(id),
     holdOn: (projectId) => {
-      const cfg = settings.get().agents.landing.autoMerge[projectId];
-      return !!cfg?.on && cfg.holdWhileMainRed !== false;
+      const st = settings.get();
+      return forgeAutoMergeOn(st, projectId) && st.agents.landing.autoMerge[projectId]?.holdWhileMainRed !== false;
     },
     ...(platform.isOnline ? { isOnline: platform.isOnline } : {}),
     intervalMinutes: () => settings.get().agents.fetchIntervalMinutes,
@@ -1242,14 +1250,14 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       const s = agents.supervisor.get(id);
       if (s?.prFix) git.noteSummary(s);
     },
-    // Landing (ADR 0038): Settings › Agents › Open pull requests on their own. GitService checks the rest.
-    // A project that lands locally (the merge queue) does not also open pull requests: one landing path.
+    // Landing (ADR 0038): Settings › Projects › How work lands. "Merge into main" goes to the merge queue;
+    // "Pull request" opens it (GitService checks the mode and the rest). One landing path per project.
     onVerified: (id) => {
       const s = agents.supervisor.get(id);
       // Keep branches current: a PR branch that got main merged in is pushed only now, Verified again.
       void git.pushKeptCurrent(id).catch((err: unknown) => ctx.log.warn('pushing a branch kept current failed', (err as Error).message));
       if (!s) return;
-      if (settings.get().agents.landing.localMerge[s.projectId]?.on) {
+      if (landingModeOf(settings.get(), s.projectId) === 'merge_main') {
         late.localLanding?.poke();
         return;
       }
@@ -1373,7 +1381,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       }
     },
   };
-  // Local landing (ADR 0038 amendment 2026-12-02): Settings › Projects › Merge Verified work into main on this machine.
+  // Local landing (ADR 0038 amendment 2026-12-02): Settings › Projects › How work lands › Merge into main.
   const localLanding = new LocalLandingService({
     settings: () => settings.get(),
     kv: store.ui.kv,
@@ -1383,6 +1391,11 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     verified: (id) => git.landing!.verified(id),
     needsPerson: (id) => git.landing!.needsPerson(id),
     cardClosed: (id) => git.landing!.cardClosed!(id),
+    // "Checks pass" means the project's own checks, declared and accepted here, pass on the merged tree.
+    hasChecks: async (projectId) => {
+      const c = await checks.forProject(projectId);
+      return c.trusted && c.checks.length > 0 && c.accepted && c.errors.length === 0;
+    },
     git: {
       mainCheck: (projectId, base, push) => git.localMainCheck(projectId, base, push),
       branchHas: (id, sha) => git.branchHas(id, sha),
