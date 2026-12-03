@@ -284,6 +284,7 @@ export class AgentsService {
           agentSlug: slug,
           base: spec.baseRef ?? (spec.workIn === 'worktree-from-current' ? 'current' : 'main'),
           location: o.settings.get().agents.worktreeLocation,
+          avoidBranches: o.store.agents.usedBranches(p.id),
         });
         o.ctx.roots.add(wt.path, 'worktree');
         return { path: wt.path, branch: wt.branch, baseRef: wt.baseRef };

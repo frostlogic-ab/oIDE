@@ -15,7 +15,8 @@ import type { AgentPrInfo, AgentSummary } from '@oide/protocol';
  *   oIDE asked GitHub to auto-merge is followed the same way until it merges or auto-merge is off.
  * - A gh error stops the round and backs off exponentially (interval × 2^n, capped at MAX_BACKOFF_MS).
  *
- * A PR seen merged hands the agent to `onMerged` (archive with reason `merged`), once. Every PR
+ * A PR seen merged hands the agent to `onMerged` (archive with reason `merged`), once. A merged or
+ * closed PR the agent did not know yet must hold its branch (`ownsPr`): branch names get reused. Every PR
  * looked at goes to `onPr` (PR auto-fix: conflicts with the base, failing CI; auto-merge through the
  * forge) after it was stored.
  */
@@ -46,6 +47,12 @@ export interface PrWatcherDeps {
   intervalMinutes(): number;
   isOnline?: () => boolean;
   onMerged(agent: AgentSummary, pr: AgentPrInfo): Promise<void>;
+  /**
+   * A merged or closed PR the agent did not know yet (found by branch name only): does it hold the
+   * agent's branch? `gh pr view <branch>` also answers with an older agent's PR on a reused branch
+   * name; such a PR is ignored (not stored, never archives). Absent: every PR found is trusted.
+   */
+  ownsPr?(agent: AgentSummary, pr: AgentPrInfo): Promise<boolean>;
   /**
    * A PR whose CI failed, before it is stored: sorts its failed checks (`checks.notRun`: jobs that never
    * ran or were cancelled by another job's failure). Errors keep the PR as gh reported it.
@@ -189,6 +196,10 @@ export class PrWatcher {
         this.discovered.add(a.id);
         let pr = toAgentPr(r.pr, this.now());
         if (!pr) continue;
+        if ((pr.state === 'merged' || pr.state === 'closed') && a.pr?.number !== pr.number && this.d.ownsPr && !(await this.d.ownsPr(a, pr).catch(() => false))) {
+          this.d.log?.warn("a finished PR on the agent's branch name does not hold its work (an older agent's branch name); ignored", { agent: a.id, pr: pr.number, state: pr.state });
+          continue;
+        }
         if (this.d.sortCi && pr.checks?.state === 'failure') {
           const gh = pr;
           pr = await this.d.sortCi(a, gh).catch((err: unknown) => {

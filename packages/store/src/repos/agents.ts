@@ -222,6 +222,15 @@ export class AgentsRepo {
     return rows.map((r) => String(r.worktree_path));
   }
 
+  /**
+   * Every branch name an agent of the project had, archived ones included. New worktrees never reuse
+   * one: a forge still knows the old name's pull request, and finds it for the new agent.
+   */
+  usedBranches(projectId: string): string[] {
+    const rows = this.d.db.prepare('SELECT DISTINCT branch FROM agents WHERE project_id = ? AND branch IS NOT NULL').all(projectId) as Row[];
+    return rows.map((r) => String(r.branch));
+  }
+
   /** Archived agents of a project that had a branch or a worktree (Settings › Projects › Agent branches and worktrees). */
   archivedCheckouts(projectId: string): Array<{ id: string; title: string; branch?: string; worktreePath?: string }> {
     const rows = this.d.db

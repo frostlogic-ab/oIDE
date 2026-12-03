@@ -84,6 +84,8 @@ describe('archived agents repository', () => {
     expect(s.agents.listArchived({ query: '100%_' }).records.map((r) => r.id)).toEqual(['a3']);
     expect(s.agents.listArchived({ query: '%' }).total).toBe(1);
     expect(s.agents.archivedWorktrees(q.id).sort()).toEqual(['/wt/a1', '/wt/a3', '/wt/a5']);
+    // Branch names past agents had stay taken (a forge still finds their PRs by name).
+    expect(s.agents.usedBranches(q.id).sort()).toEqual(['oide/a1', 'oide/a3', 'oide/a5']);
   });
 
   it('skips a row it cannot read and repairs a stale summary instead of failing the whole list', () => {

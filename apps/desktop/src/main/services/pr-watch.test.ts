@@ -123,6 +123,36 @@ describe('PrWatcher', () => {
     expect(t.merged).toHaveLength(1);
   });
 
+  it("ignores an older agent's merged PR on a reused branch name: not stored, never archived", async () => {
+    const gh = new FakeGh();
+    const merged: string[] = [];
+    const asked: Array<[string, number]> = [];
+    const agents = new Map([agent('new'), agent('known', { pr: { number: 14, url: 'https://github.com/o/r/pull/14', state: 'open' } })].map((a) => [a.id, a]));
+    const w = new PrWatcher({
+      gh,
+      agents: { list: () => [...agents.values()], setPr: (id, pr) => void (pr && agents.set(id, { ...agents.get(id)!, pr })) },
+      trusted: () => true,
+      intervalMinutes: () => 10,
+      onMerged: async (a) => void merged.push(a.id),
+      // Only the PR that holds the agent's branch is its own.
+      ownsPr: async (a, pr) => (asked.push([a.id, pr.number]), pr.headSha === 'beef012'),
+      log: { debug: () => {}, warn: () => {} },
+    });
+    gh.prs.set('oide/new', { state: 'merged', number: 2797, url: 'https://github.com/o/r/pull/2797', mergeCommit: 'f00eb6', headSha: '1d01cbe' });
+    gh.prs.set('oide/known', { state: 'merged', number: 14, url: 'https://github.com/o/r/pull/14', headSha: 'abcdef1' });
+    await w.poll('timer');
+    expect(agents.get('new')!.pr).toBeUndefined();
+    // The PR it already knew is not asked about: the same number merged is its own.
+    expect(asked).toEqual([['new', 2797]]);
+    expect(merged).toEqual(['known']);
+    // Its own PR, found later (next session's discovery), archives it.
+    const again = new PrWatcher({ gh, agents: { list: () => [agents.get('new')!], setPr: (id, pr) => void (pr && agents.set(id, { ...agents.get(id)!, pr })) }, trusted: () => true, intervalMinutes: () => 10, onMerged: async (a) => void merged.push(a.id), ownsPr: async (_a, pr) => pr.headSha === 'beef012' });
+    gh.prs.set('oide/new', { state: 'merged', number: 2900, url: 'https://github.com/o/r/pull/2900', headSha: 'beef012' });
+    await again.poll('timer');
+    expect(merged).toEqual(['known', 'new']);
+    expect(agents.get('new')!.pr).toMatchObject({ number: 2900, state: 'merged' });
+  });
+
   it('backs off exponentially on gh errors and resets after a good round', async () => {
     const t = watcher([agent('a', { pr: { number: 12, url: URL1, state: 'open' } })], { interval: 10 });
     t.gh.prs.set('oide/a', 'error');

@@ -30,6 +30,7 @@ import {
   parseMergeTree,
   predictMerge as gitPredictMerge,
   pushState,
+  prHoldsBranch,
   AGENT_TRAILER,
   isSafeRef,
   isInside,
@@ -424,6 +425,8 @@ export class GitService {
       intervalMinutes: () => this.o.settings.get().agents.fetchIntervalMinutes,
       ...(o.isOnline ? { isOnline: o.isOnline } : {}),
       onMerged: (a, pr) => this.archiveForMergedPr(a, pr),
+      // A reused branch name finds an older agent's merged PR: never archive (and delete) work it lacks.
+      ownsPr: (a, pr) => this.prHolds(a, pr),
       sortCi: (a, pr) => this.sortCi(a, pr),
       // PR auto-fix, then auto-merge through the forge (it sees a fix just sent, and turns auto-merge off).
       onPr: async (a, pr) => {
@@ -1521,6 +1524,13 @@ export class GitService {
     return { url: pr.url, number: pr.number, state: pr.state, existing };
   }
 
+  /** The PR (found by the agent's branch name) holds the agent's branch, rather than being an older agent's on a reused name. */
+  private async prHolds(a: AgentSummary, pr: AgentPrInfo): Promise<boolean> {
+    const p = this.o.projects.get(a.projectId);
+    if (!p || !a.branch) return false;
+    return prHoldsBranch(p.path, { branch: a.branch, prHead: pr.headSha, prNumber: pr.number }).catch(() => false);
+  }
+
   /**
    * The agent's PR was merged on the forge: archive it (reason `merged`, the PR's merge commit), as a
    * merge inside oIDE does. Worktree cleanup follows Settings, but never deletes uncommitted work.
@@ -1902,7 +1912,8 @@ export class GitService {
       open = a.pr && (a.pr.state === 'open' || a.pr.state === 'draft') ? a.pr : undefined;
       if (!open) {
         const found = toAgentPr((await this.gh.prLookup(cwd, branch)).pr, Date.now());
-        if (found && (found.state === 'closed' || found.state === 'merged')) return 'skipped';
+        // A finished PR of an older agent that used the same branch name does not count: open a new one.
+        if (found && (found.state === 'closed' || found.state === 'merged') && (await this.prHolds(a, found))) return 'skipped';
         if (found && (found.state === 'open' || found.state === 'draft')) open = found;
       }
       if (open) {
