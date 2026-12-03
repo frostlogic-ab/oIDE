@@ -1,6 +1,6 @@
 import { existsSync, lstatSync, realpathSync, statSync } from 'node:fs';
 import { delimiter, isAbsolute, posix, relative, resolve, win32 } from 'node:path';
-import { isValidPermissionRule } from '@oide/protocol';
+import { GATES_TECHNIQUE_ID, GATES_TECHNIQUE_TEXT, isValidPermissionRule } from '@oide/protocol';
 import type { AgentProvider, AgentSpec, CliInfo, CustomModel, Effort, MessageAttachment, ModelSlot, ModelStrategy, PermissionMode, Settings, SubagentTier, Technique } from '@oide/protocol';
 import { describeContext, textMessage, type ArtifactResolver, type StreamJsonUserMessage } from './messages.js';
 
@@ -64,6 +64,21 @@ export interface LaunchContext {
   firstAttachments?: readonly MessageAttachment[];
   /** The project folder: a board's planning agent (`spec.boardPlan`) reads it read-only (`--add-dir`). */
   projectPath?: string;
+  /**
+   * The checks oIDE's verification gate runs on this agent's work after it submits (main's
+   * `ChecksService.gateChecksFor`: gate checks on, trusted project, an accepted, non-empty list in the
+   * main checkout, the agent in its own worktree). Non-empty: the contract lists them and tells the agent
+   * not to run them itself as a final pass, and the "Quality gates must pass" technique leaves them to
+   * the gate. Empty or unset: the prompt is as without the gate.
+   */
+  gateChecks?: readonly GateCheck[];
+}
+
+/** One check the verification gate runs after a submit (from `.oide/checks.json`, as accepted). */
+export interface GateCheck {
+  id: string;
+  name: string;
+  command: string;
 }
 
 export interface LaunchPlan {
@@ -476,7 +491,7 @@ function syncableBase(baseRef: string | undefined): string | undefined {
  * Keep-in-sync rules: bring the base branch in before starting and again right before
  * submit_for_review, so the branch is ready to merge. Only for worktree agents with a named base.
  */
-export function syncContract(opts: { branch?: string; baseRef?: string }): string[] {
+export function syncContract(opts: { branch?: string; baseRef?: string; gateChecks?: readonly GateCheck[] }): string[] {
   const base = syncableBase(opts.baseRef);
   if (!opts.branch || !base) return [];
   // Worktrees fall back to `origin/<default>` when the default branch has no local copy.
@@ -484,9 +499,13 @@ export function syncContract(opts: { branch?: string; baseRef?: string }): strin
   const fetch = remote
     ? `run \`git fetch ${remote}\` (if it fails, for example offline, say so and carry on with what you have), then`
     : 'run';
+  // With the gate's checks, the merged branch is checked by oIDE after the submit: only the rest is the agent's.
+  const rerun = opts.gateChecks?.length
+    ? "re-run any check the task or the project asks for that oIDE does not run for you (oIDE runs its checks on the merged branch after you submit; see below)"
+    : "re-run the project's checks (typecheck, tests, lint)";
   return [
     `- Before you start on a new task, make sure your branch is up to date with \`${base}\`: ${fetch} \`git merge ${base}\` in your worktree. If there are conflicts, resolve them now, keeping both sides' intent, and commit the merge. Skip this when you are resuming work you already started.`,
-    `- Right before you call submit_for_review, check again: commit your work, ${remote ? `run \`git fetch ${remote}\`, then ` : ''}run \`git merge ${base}\`. If it brings in changes, resolve every conflict, commit the merge, and re-run the project's checks (typecheck, tests, lint) so the branch is ready to merge cleanly into \`${base}\`. Report this as a check named "Up to date with ${base}". Never rebase or force-push, and never modify \`${base}\` itself or the main checkout; only merge into your own branch.`,
+    `- Right before you call submit_for_review, check again: commit your work, ${remote ? `run \`git fetch ${remote}\`, then ` : ''}run \`git merge ${base}\`. If it brings in changes, resolve every conflict, commit the merge, and ${rerun} so the branch is ready to merge cleanly into \`${base}\`. Report this as a check named "Up to date with ${base}". Never rebase or force-push, and never modify \`${base}\` itself or the main checkout; only merge into your own branch.`,
   ];
 }
 
@@ -516,11 +535,67 @@ export function startAgentsContract(opts: { boardId?: string } = {}): string[] {
   ];
 }
 
+/** At most this many gate checks are listed in a prompt (`.oide/checks.json` is a short list). */
+const GATE_CHECKS_LISTED = 20;
+
+/** One line of text, as inline code whose fence no backtick inside can close (repository data). */
+function inlineCode(text: string, max: number): string {
+  const one = text.replace(/\s+/g, ' ').trim();
+  const t = one.length > max ? `${one.slice(0, max)}…` : one;
+  const longest = Math.max(0, ...[...t.matchAll(/`+/g)].map((m) => m[0].length));
+  const fence = '`'.repeat(longest + 1);
+  const pad = t.startsWith('`') || t.endsWith('`') ? ' ' : '';
+  return `${fence}${pad}${t}${pad}${fence}`;
+}
+
+/** The gate's checks as a Markdown list: `- Name: \`command\``. */
+export function gateChecksList(checks: readonly GateCheck[]): string {
+  return checks
+    .slice(0, GATE_CHECKS_LISTED)
+    .map((c) => {
+      const name = c.name.replace(/\s+/g, ' ').trim().slice(0, 100) || c.id;
+      return `  - ${name}: ${inlineCode(c.command, 300)}`;
+    })
+    .join('\n');
+}
+
+/**
+ * The verification gate will run these checks after the agent submits (main decided: see
+ * `LaunchContext.gateChecks`). The agent leaves the full run to the gate; it may run what it needs to make
+ * progress. Commands the gate does not run are not covered. Empty: no lines.
+ */
+export function gateChecksContract(checks: readonly GateCheck[] | undefined): string[] {
+  if (!checks?.length) return [];
+  return [
+    `- After you submit, oIDE runs these checks on your work and sends back any failure with its output (the commands come from the project's .oide/checks.json):\n${gateChecksList(checks)}\n  Do not run these commands yourself as a final pass before submitting, and do not run the whole test suite. While you work you may run what you need to make progress: a single test file you wrote or changed, a typecheck of one package. Acceptance criteria that name these commands are met by oIDE's run. A check the task or the project asks for that is not in this list is not covered: run that one yourself. In submit_for_review, list under \`checks\` only what you actually ran.`,
+  ];
+}
+
+/** What the "Quality gates must pass" technique says when the gate runs the project's checks (shipped text only). */
+export function gatesTechniqueText(checks: readonly GateCheck[]): string {
+  return `You are not done until the build, the test suite, lint, type checks and every other quality gate in this project pass. oIDE runs these after you submit and sends back any failure:\n${gateChecksList(checks)}\nLeave those to oIDE's run: do not run them yourself as a final pass. Run any other quality gate this project or the task asks for yourself, fix any failures, and report what you ran.`;
+}
+
+/**
+ * The techniques as the agent gets them. With gate checks, the "Quality gates must pass" technique must not
+ * tell the agent to run the gate's commands itself: its shipped text is replaced by `gatesTechniqueText`, and
+ * an edited text keeps the person's words with a note that the gate's commands are met by oIDE's run.
+ * Without gate checks, every technique is unchanged.
+ */
+export function gateAwareTechniques(picked: readonly Technique[], checks: readonly GateCheck[] | undefined): Technique[] {
+  if (!checks?.length) return [...picked];
+  return picked.map((t) => {
+    if (t.id !== GATES_TECHNIQUE_ID) return t;
+    if (t.text.trim() === GATES_TECHNIQUE_TEXT) return { ...t, text: gatesTechniqueText(checks) };
+    return { ...t, text: `${t.text.trim()}\n\noIDE runs these after you submit and sends back any failure; they are met by its run, so do not run them yourself as a final pass:\n${gateChecksList(checks)}` };
+  });
+}
+
 /** ADR 0041: screenshots of the running app as evidence on the review (only where `capture_page` is offered). */
 export const CAPTURE_CONTRACT =
   '- When the task changes what a user sees and a local dev server can run, start it, capture the changed screens with mcp__oide__capture_page (http://localhost with its port), look at them, and pass their ids with a short caption as `evidence` to submit_for_review.';
 
-export function oideContract(opts: { agentName: string; agentId: string; cwd: string; branch?: string; baseRef?: string; routed: boolean; autoTitle?: boolean; startAgents?: boolean; capturePages?: boolean }): string {
+export function oideContract(opts: { agentName: string; agentId: string; cwd: string; branch?: string; baseRef?: string; routed: boolean; autoTitle?: boolean; startAgents?: boolean; capturePages?: boolean; gateChecks?: readonly GateCheck[] }): string {
   const lines = [
     `You are running inside oIDE as the agent "${opts.agentName}" (oIDE agent id ${opts.agentId}).`,
     `You work in ${opts.branch ? `your own git worktree on branch ${opts.branch}` : 'this directory'} (${opts.cwd}). Other agents work in parallel in their own worktrees; stay inside yours.`,
@@ -531,6 +606,7 @@ export function oideContract(opts: { agentName: string; agentId: string; cwd: st
     `- Commit your work as you go with clear messages. End every commit message with this trailer line: Oide-Agent: ${opts.agentName}`,
     '- oIDE artifacts (designs, docs, whiteboards, kanban boards) are available through mcp__oide__artifacts_list, mcp__oide__artifacts_read, mcp__oide__artifacts_write and mcp__oide__artifacts_create. Read a kanban board with mcp__oide__board_read and change its cards, columns and properties with mcp__oide__board_update.',
     ...syncContract(opts),
+    ...gateChecksContract(opts.gateChecks),
     ...prContract(opts),
     ...(opts.startAgents ? startAgentsContract() : []),
     ...(opts.capturePages ? [CAPTURE_CONTRACT] : []),
@@ -935,7 +1011,9 @@ export function buildLaunch(spec: AgentSpec, ctx: LaunchContext): LaunchPlan {
 
   // System prompt: oIDE contract, then system-prompt techniques in Settings order
   // A reviewer gets no techniques: its contract is the whole of its instructions.
-  const picked = reviewer || planner ? [] : (ctx.techniques ?? []).filter((t) => spec.techniques.includes(t.id));
+  // Gate checks only for an ordinary agent (an artifact agent works in no worktree of its own).
+  const gateChecks = reviewer || planner || spec.artifactId ? undefined : ctx.gateChecks;
+  const picked = reviewer || planner ? [] : gateAwareTechniques((ctx.techniques ?? []).filter((t) => spec.techniques.includes(t.id)), gateChecks);
   const routed = spec.strategy.kind === 'routed';
   const agentName = ctx.agentName ?? spec.title;
   // ADR 0027: one level only (an agent started by an agent does not start agents).
@@ -947,7 +1025,7 @@ export function buildLaunch(spec: AgentSpec, ctx: LaunchContext): LaunchPlan {
       : [
     spec.artifactId
       ? artifactContract({ agentName, agentId: ctx.agentId, cwd: ctx.cwd, artifactId: spec.artifactId, routed, startAgents, ...(ctx.resolveArtifact?.(spec.artifactId)?.kind ? { kind: ctx.resolveArtifact(spec.artifactId)!.kind! } : {}) })
-      : oideContract({ agentName, agentId: ctx.agentId, cwd: ctx.cwd, ...(ctx.branch ? { branch: ctx.branch } : {}), ...(ctx.baseRef ? { baseRef: ctx.baseRef } : {}), routed, startAgents, ...(spec.autoTitle ? { autoTitle: true } : {}), ...(ctx.capturePages ? { capturePages: true } : {}) }),
+      : oideContract({ agentName, agentId: ctx.agentId, cwd: ctx.cwd, ...(ctx.branch ? { branch: ctx.branch } : {}), ...(ctx.baseRef ? { baseRef: ctx.baseRef } : {}), routed, startAgents, ...(spec.autoTitle ? { autoTitle: true } : {}), ...(ctx.capturePages ? { capturePages: true } : {}), ...(gateChecks?.length ? { gateChecks } : {}) }),
     ...picked.filter((t) => t.placement === 'system-prompt').map((t) => t.text.trim()),
   ];
   const appendSystemPrompt = systemParts.filter(Boolean).join('\n\n');

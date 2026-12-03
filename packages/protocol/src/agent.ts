@@ -1399,6 +1399,11 @@ export const CheckFailureMessage = z.object({
    * named here and not in `failed`.
    */
   mainFails: z.array(z.string().min(1).max(100)).max(20).optional(),
+  /**
+   * Every check the gate runs after the next submit (the accepted `.oide/checks.json` list as it is when the
+   * message is sent): the agent reruns only what failed and leaves the full list to the gate.
+   */
+  gateChecks: z.array(z.object({ name: z.string().min(1).max(100), command: z.string().min(1).max(1000) })).max(20).optional(),
 });
 export type CheckFailureMessage = z.infer<typeof CheckFailureMessage>;
 /** Characters of one check's output a check-failure message carries (its end). */

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { AgentSpec, CliInfo, Technique } from '@oide/protocol';
+import { AgentSpec, CliInfo, GATES_TECHNIQUE_TEXT, Technique } from '@oide/protocol';
 import { allowListEnv, askRuleCovers, buildLaunch, editStaysInside, requestTargetsProtectedPath, customModelEnv, disallowedModelEnvKeys, filterExtraFlags, isAllowedModelEnvEntry, isAllowedModelEnvKey, LaunchError, shellSplit, type LaunchContext } from './args.js';
 import { linkSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -477,6 +477,81 @@ describe('keep-in-sync contract', () => {
       expect(p).not.toContain('up to date with');
       expect(p).toContain('oIDE contract:');
     }
+  });
+});
+
+describe('gate checks (the verification gate runs them after the submit)', () => {
+  const GATE = [
+    { id: 'typecheck', name: 'Typecheck', command: 'pnpm typecheck' },
+    { id: 'test', name: 'Test', command: 'pnpm test:check' },
+  ];
+  const gates = Technique.parse({ id: 'gates', name: 'Quality gates must pass', text: GATES_TECHNIQUE_TEXT, placement: 'first-message', builtIn: true });
+  const launch = (s: Partial<AgentSpec> = {}, c: Partial<LaunchContext> = {}) => buildLaunch(spec({ techniques: ['gates'], ...s }), ctx({ baseRef: 'main', techniques: [...techniques, gates], ...c }));
+  const sys = (p: ReturnType<typeof buildLaunch>) => flagValue(p.args, '--append-system-prompt');
+  const first = (p: ReturnType<typeof buildLaunch>) => (p.firstMessage!.message.content as Array<{ type: string; text?: string }>).map((b) => b.text ?? '').join('');
+
+  it('lists the declared commands and leaves the final pass to oIDE', () => {
+    const p = sys(launch({}, { gateChecks: GATE }));
+    expect(p).toContain('After you submit, oIDE runs these checks on your work and sends back any failure with its output');
+    expect(p).toContain('  - Typecheck: `pnpm typecheck`');
+    expect(p).toContain('  - Test: `pnpm test:check`');
+    expect(p).toContain('Do not run these commands yourself as a final pass before submitting, and do not run the whole test suite.');
+    expect(p).toContain('a single test file you wrote or changed, a typecheck of one package');
+    expect(p).toContain("Acceptance criteria that name these commands are met by oIDE's run.");
+    expect(p).toContain('list under `checks` only what you actually ran');
+    // The merge before the submit no longer asks for the full checks: the gate runs them on the merged branch.
+    expect(p).not.toContain("re-run the project's checks (typecheck, tests, lint)");
+    expect(p).toContain('oIDE runs its checks on the merged branch after you submit');
+  });
+
+  it('says nothing about it without gate checks: the prompt is as before', () => {
+    for (const c of [{}, { gateChecks: [] }] as Partial<LaunchContext>[]) {
+      const p = launch({}, c);
+      expect(sys(p)).not.toContain('After you submit, oIDE runs these checks');
+      expect(sys(p)).toContain("re-run the project's checks (typecheck, tests, lint)");
+      expect(first(p)).toContain(GATES_TECHNIQUE_TEXT);
+    }
+  });
+
+  it('names only the declared commands as covered', () => {
+    const p = launch({}, { gateChecks: GATE });
+    expect(sys(p)).not.toContain('wiki:lint');
+    expect(first(p)).not.toContain('wiki:lint');
+    expect(sys(p)).toContain('A check the task or the project asks for that is not in this list is not covered: run that one yourself.');
+  });
+
+  it("'Quality gates must pass' leaves the gate's commands to the gate; unchanged without gate checks", () => {
+    const p = first(launch({}, { gateChecks: GATE }));
+    expect(p).not.toContain(GATES_TECHNIQUE_TEXT);
+    expect(p).not.toContain('Run them, fix any failures');
+    expect(p).toContain('oIDE runs these after you submit and sends back any failure:\n  - Typecheck: `pnpm typecheck`');
+    expect(p).toContain("Leave those to oIDE's run: do not run them yourself as a final pass.");
+    expect(p).toContain('Run any other quality gate this project or the task asks for yourself');
+  });
+
+  it("an edited 'Quality gates' text keeps the person's words, with the gate's commands noted as covered", () => {
+    const edited = Technique.parse({ ...gates, text: 'Run pnpm e2e before you finish.' });
+    const p = first(launch({}, { gateChecks: GATE, techniques: [edited] }));
+    expect(p).toContain('Run pnpm e2e before you finish.');
+    expect(p).toContain('they are met by its run, so do not run them yourself as a final pass:\n  - Typecheck: `pnpm typecheck`');
+  });
+
+  it('other techniques are untouched', () => {
+    const p = first(launch({ techniques: ['gates', 't-first'] }, { gateChecks: GATE }));
+    expect(p).toContain('Write a failing test first.');
+  });
+
+  it('a reviewer and an artifact agent never get it', () => {
+    const r = launch({ reviewOf: 'agt-builder', mode: 'default' }, { gateChecks: GATE });
+    expect(sys(r)).not.toContain('After you submit, oIDE runs these checks');
+    const a = launch({ workIn: 'artifact-folder', artifactId: 'art-1' }, { gateChecks: GATE, branch: undefined });
+    expect(sys(a)).not.toContain('After you submit, oIDE runs these checks');
+    expect(first(a)).toContain(GATES_TECHNIQUE_TEXT);
+  });
+
+  it('a command with backticks or newlines stays one line of inline code', () => {
+    const p = sys(launch({}, { gateChecks: [{ id: 'x', name: 'Odd\nname', command: 'echo `date`\nrm -rf /' }] }));
+    expect(p).toContain('  - Odd name: ``echo `date` rm -rf /``');
   });
 });
 

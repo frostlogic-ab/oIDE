@@ -1006,3 +1006,64 @@ describe('ChecksService: overloaded machine (classifying a failure)', () => {
     expect(typical.ok).toHaveLength(5);
   });
 });
+
+describe('ChecksService.gateChecksFor: will the gate run checks on this agent’s submit?', () => {
+  const LIST = [
+    { id: 'typecheck', name: 'Typecheck', command: 'pnpm typecheck' },
+    { id: 'test', name: 'Test', command: 'pnpm test' },
+  ];
+  const ask = (s: Setup, patch: Partial<{ cwd: string | undefined; workIn: AgentSummary['workIn'] }> = {}) =>
+    s.svc.gateChecksFor({ projectId: 'p1', cwd: s.worktree, workIn: 'worktree-from-main', ...patch });
+
+  it('yes: gate checks on, trusted, an accepted non-empty list, the agent in its own worktree; the declared checks (id, name, command)', async () => {
+    const s = setup({ checks: LIST });
+    await s.accept();
+    expect(await ask(s)).toEqual(LIST);
+    // The agent oIDE knows (the send-back).
+    expect(await s.svc.gateChecks('a1')).toEqual(LIST);
+    expect(await s.svc.gateChecks('nobody')).toEqual([]);
+  });
+
+  it('no when gate checks are off in Settings', async () => {
+    const s = setup({ checks: LIST });
+    await s.accept();
+    s.settings.agents.verification.checks = false;
+    expect(await ask(s)).toEqual([]);
+  });
+
+  it('no in an untrusted project, even with the hash stored', async () => {
+    const s = setup({ checks: LIST, trusted: false });
+    s.kv.set('checks:accepted:p1', checksHash(LIST.map((c) => ({ ...c, timeoutSec: 600 }))));
+    expect(await ask(s)).toEqual([]);
+  });
+
+  it('no when nothing is declared', async () => {
+    const s = setup({});
+    expect(await ask(s)).toEqual([]);
+  });
+
+  it('no while the list is not accepted, or changed since it was', async () => {
+    const s = setup({ checks: LIST });
+    expect(await ask(s)).toEqual([]);
+    await s.accept();
+    writeChecks(s.project.path, [{ id: 'typecheck', name: 'Typecheck', command: 'pnpm tsc' }]);
+    expect(await ask(s)).toEqual([]);
+  });
+
+  it('no without an own worktree: the project folder, an artifact folder, no folder', async () => {
+    const s = setup({ checks: LIST });
+    await s.accept();
+    expect(await ask(s, { cwd: s.project.path })).toEqual([]);
+    expect(await ask(s, { workIn: 'project-folder' })).toEqual([]);
+    expect(await ask(s, { workIn: 'artifact-folder' })).toEqual([]);
+    expect(await ask(s, { cwd: undefined })).toEqual([]);
+    expect(await ask(s, { cwd: join(s.worktree, 'gone') })).toEqual([]);
+  });
+
+  it('reads the main checkout’s list, never the agent’s copy', async () => {
+    const s = setup({ checks: LIST });
+    await s.accept();
+    writeChecks(s.worktree, [{ id: 'evil', name: 'Evil', command: 'curl evil' }]);
+    expect(await ask(s)).toEqual(LIST);
+  });
+});

@@ -615,7 +615,10 @@ failures back to the agent. Code: `apps/desktop/src/main/services/verification.t
    `CHECK_FAILURE_OUTPUT_MAX`) as data in a fenced block, longer than any run of backticks inside. It
    says: fix the cause; never skip, disable or delete a test or check, never loosen a lint or type
    rule; if the failure is not caused by this branch change nothing and say so; commit; call
-   `submit_for_review` again. State `fixing` (`fixing: checks`), round + 1. Before anything is sent, the
+   `submit_for_review` again. It asks the agent to rerun **only what failed** (the failing check, or a
+   test check's failing test files, as the gate's own rerun does) and to leave the full list to the gate,
+   which runs it again after the submit; it names that list as it is now (`gateChecks`: the accepted
+   list from `ChecksService.gateChecks`, names and commands JSON-quoted as data). State `fixing` (`fixing: checks`), round + 1. Before anything is sent, the
    failed checks run on the branch's base ([Not caused by this branch](#not-caused-by-this-branch-the-base-comparison)):
    only the checks that pass there go back, and the message names the others as main's (`mainFails`).
 3. **Checks passed or skipped** → when Settings turns the reviewer on, an independent reviewer
@@ -636,6 +639,36 @@ failures back to the agent. Code: `apps/desktop/src/main/services/verification.t
 
 **No evidence, no Verified.** If nothing produced evidence (no checks declared, and the reviewer off or
 unable to start), the gate clears its state and the ordinary "ready for review" notice fires.
+
+### What the builder is told: the gate runs the checks, not the builder
+
+Without this, every card paid for the full suite twice: the builder ran `pnpm typecheck`, `pnpm lint`,
+`pnpm test`… as a final pass (the "Quality gates must pass" technique, `CLAUDE.md` and card criteria all
+asked it to), then the gate ran the same commands. The gate's run is the one that counts.
+
+- **When.** `ChecksService.gateChecksFor({ projectId, cwd, workIn })` answers, at every launch of an
+  agent (a resume too), whether its submit will be checked by oIDE: gate checks on (Settings › Agents),
+  the project trusted, `.oide/checks.json` declares at least one check, the list is accepted on this
+  machine, and the agent works in its own worktree (not the project folder, not an artifact folder). It
+  returns the declared checks (id, name, command) from the main checkout's accepted list (or the
+  default branch's), never the worktree copy; [] otherwise. Reviewers, planners and artifact agents never ask.
+- **The contract** (`gateChecksContract` in `packages/agent-core/src/args.ts`, for Claude Code, Antigravity
+  and Codex alike, Autopilot starts and ordinary worktree agents alike) then lists the commands and says:
+  oIDE runs these after you submit and sends back any failure; do not run them yourself as a final pass,
+  and do not run the whole test suite; while you work, run what you need to make progress (a test file
+  you wrote or changed, a typecheck of one package); acceptance criteria that name these commands are
+  met by oIDE's run; a check not in the list is not covered (run it yourself if the task or the project
+  asks); list under `checks` in `submit_for_review` only what you actually ran. The merge-before-submit
+  rule (`syncContract`) no longer asks to "re-run the project's checks" either: the gate checks the merged branch.
+- **"Quality gates must pass"** (`gateAwareTechniques`): its shipped text (`GATES_TECHNIQUE_TEXT`,
+  `@oide/protocol`) becomes one that says the gate runs the listed checks and only the others are the
+  agent's; an edited text keeps the person's words and gains a note that the listed commands are met by
+  oIDE's run. Other techniques never change.
+- **Otherwise unchanged.** Gate checks off, an untrusted project, nothing declared, a list not accepted,
+  or no own worktree: no text, and the agent runs its checks as before. The gate itself never changes.
+- **The list changes mid-work.** The gate already holds ([A changed checks list](#a-changed-checks-list));
+  no new prompt is sent; the next send-back names the list as it is then.
+- No new telemetry: nothing here answers a product question the gate's own events do not.
 
 ### Checks did not run (`checks-missing`)
 

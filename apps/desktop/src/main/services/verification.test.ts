@@ -557,6 +557,29 @@ describe('VerificationService: landing (ADR 0038)', () => {
 });
 
 describe('VerificationService: checks (ADR 0036)', () => {
+  it('a send-back names the list the gate runs now (main checkout, accepted), so the agent leaves the full run to it', async () => {
+    const h = harness({ checks: FAILED });
+    const list = [
+      { id: 'lint', name: 'pnpm lint', command: 'pnpm lint' },
+      { id: 'test', name: 'pnpm test', command: 'pnpm test' },
+    ];
+    Object.assign(h.checks, { gateChecks: vi.fn(async (_id: string) => list) });
+    expect(await h.submit()).toBe(true);
+    const msg = h.sent[0]!;
+    if (msg.kind !== 'check-failure') throw new Error('not a check-failure');
+    expect(msg.gateChecks).toEqual([
+      { name: 'pnpm lint', command: 'pnpm lint' },
+      { name: 'pnpm test', command: 'pnpm test' },
+    ]);
+  });
+
+  it('a send-back without a list (it could not be read) names none', async () => {
+    const h = harness({ checks: FAILED });
+    Object.assign(h.checks, { gateChecks: vi.fn(async () => Promise.reject(new Error('gone'))) });
+    expect(await h.submit()).toBe(true);
+    expect(h.sent[0]).not.toHaveProperty('gateChecks');
+  });
+
   it('failed checks go back as a check-failure message: names, exit codes, the end of the output; state fixing, round 1', async () => {
     const h = harness({ checks: FAILED });
     h.outputs.set('lint', 'x'.repeat(CHECK_FAILURE_OUTPUT_MAX + 500) + 'END');
