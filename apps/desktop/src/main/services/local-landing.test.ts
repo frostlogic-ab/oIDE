@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -327,6 +327,39 @@ describe('LocalLandingService (local landing, ADR 0038)', { timeout: 360_000 }, 
     t.landing.setPaused(false);
     await vi.waitFor(() => expect(t.tracked).toEqual(['merged', 'merged']), WAIT);
     expect(t.merged).toEqual(['a1', 'a2']);
+    await t.dispose();
+  });
+
+  it('a board oIDE rewrites in the project folder (.oide/artifacts) does not hold the queue, and stays uncommitted', async () => {
+    const t = await setup({ push: true });
+    // The repo board, committed, then moved by Autopilot (a changed file) and a new repo artifact (untracked).
+    const board = join(t.main, '.oide', 'artifacts', 'backlog');
+    mkdirSync(board, { recursive: true });
+    writeFileSync(join(board, 'board.json'), '{"cards":[]}\n');
+    run(t.main, 'add', '-A');
+    run(t.main, 'commit', '-q', '-m', 'board');
+    run(t.main, 'push', '-q');
+    writeFileSync(join(board, 'board.json'), '{"cards":["moved"]}\n');
+    mkdirSync(join(t.main, '.oide', 'artifacts', 'notes'), { recursive: true });
+    writeFileSync(join(t.main, '.oide', 'artifacts', 'notes', 'index.md'), 'notes\n');
+    t.landing.start();
+    await vi.waitFor(() => expect(t.tracked).toEqual(['pushed', 'pushed']), WAIT);
+    expect(t.merged).toEqual(['a1', 'a2']);
+    expect(t.onOrigin('a2.txt')).toBe('a2 work\n');
+    // The board's own changes are the person's to commit: never merged, committed or pushed by the queue.
+    expect(run(t.main, 'status', '--porcelain', '--untracked-files=all').split('\n').filter(Boolean).sort()).toEqual([' M .oide/artifacts/backlog/board.json', '?? .oide/artifacts/notes/index.md']);
+    expect(t.onOrigin('.oide/artifacts/notes/index.md')).toBeUndefined();
+    await t.dispose();
+  });
+
+  it('a local change next to the board still holds the queue', async () => {
+    const t = await setup();
+    mkdirSync(join(t.main, '.oide', 'artifacts', 'backlog'), { recursive: true });
+    writeFileSync(join(t.main, '.oide', 'artifacts', 'backlog', 'board.json'), '{}\n');
+    writeFileSync(join(t.main, '.oide', 'checks.json'), '{}\n');
+    await t.landing.evaluate();
+    expect(t.merged).toEqual([]);
+    expect(t.landing.status().projects[0]).toMatchObject({ holding: 'main_dirty', queued: ['a1', 'a2'] });
     await t.dispose();
   });
 

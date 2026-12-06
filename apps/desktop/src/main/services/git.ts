@@ -35,7 +35,9 @@ import {
   isSafeRef,
   isInside,
   samePath,
+  status as gitStatus,
   syncState,
+  toSyncState,
   listBranches,
   switchBranch as gitSwitchBranch,
   type DivergedPullResult,
@@ -64,6 +66,7 @@ import {
   type CommitInfo,
   type FileDiff,
   type LocalLandingHold,
+  REPO_ARTIFACTS_FOLDER,
   type MergeConflictsMessage,
   type MergePrediction,
   type OverlapWarning,
@@ -2028,9 +2031,14 @@ export class GitService {
     for (const ref of ['MERGE_HEAD', 'REVERT_HEAD', 'CHERRY_PICK_HEAD']) {
       if (await git.test(['rev-parse', '--verify', '--quiet', ref], { env })) return { ok: false, hold: 'main_dirty' };
     }
-    const st = await syncState(p.path);
+    const raw = await gitStatus(p.path);
+    const st = toSyncState(raw);
     if (!st.branch || st.branch !== base) return { ok: false, hold: 'main_not_base' };
-    if (st.dirtyFiles.length) return { ok: false, hold: 'main_dirty' };
+    // oIDE's own repo artifacts (the board Autopilot moves cards on) are written here as it works: they do
+    // not hold the queue. A merge that would overwrite one is refused by git and fails closed.
+    const own = `${(await git.out(['rev-parse', '--show-prefix'], { env })).trim()}${REPO_ARTIFACTS_FOLDER}`;
+    const ownArtifact = (path: string | undefined) => path === undefined || path.startsWith(own);
+    if (raw.entries.some((e) => e.kind !== 'ignored' && (e.kind === 'unmerged' || !ownArtifact(e.path) || !ownArtifact(e.origPath)))) return { ok: false, hold: 'main_dirty' };
     if (push) {
       if (!st.upstream) return { ok: false, hold: 'no_upstream' };
       if (st.behind > 0) return { ok: false, hold: 'main_behind' };
