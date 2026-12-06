@@ -63,9 +63,10 @@ export interface RouterOptions {
   log?: Logger;
   /**
    * Called after each successful command with the parsed input and the output (telemetry observes
-   * commands here, main/telemetry/observers.ts). Must not throw; errors are swallowed.
+   * commands here, main/telemetry/observers.ts), and how long the handler took (ms). Must not throw;
+   * errors are swallowed.
    */
-  observe?: (command: CommandName, input: unknown, output: unknown) => void;
+  observe?: (command: CommandName, input: unknown, output: unknown, ms: number) => void;
   /**
    * Called after each failed command (invalid input or a handler error) with the error code and,
    * when the handler gave one, its `reason`, or the Zod issues for invalid input. Never the input.
@@ -123,10 +124,10 @@ export class IpcRouter {
     }
   }
 
-  private observed(command: CommandName, input: unknown, output: unknown): void {
+  private observed(command: CommandName, input: unknown, output: unknown, ms: number): void {
     if (!this.observe) return;
     try {
-      this.observe(command, input, output);
+      this.observe(command, input, output, ms);
     } catch (err) {
       this.log.debug(`[ipc] observer failed for ${command}`, (err as Error)?.message);
     }
@@ -172,6 +173,7 @@ export class IpcRouter {
     }
 
     let value: unknown;
+    const started = performance.now();
     try {
       value = await handler(parsed.data, meta);
     } catch (err) {
@@ -190,10 +192,10 @@ export class IpcRouter {
         this.log.error(`[ipc] ${command} returned output that does not match the contract: ${summarizeIssues(out.error)}`);
         return fail(`Handler for ${command} returned invalid output`, 'invalid_output');
       }
-      this.observed(command, parsed.data, out.data);
+      this.observed(command, parsed.data, out.data, performance.now() - started);
       return { ok: true, value: out.data };
     }
-    this.observed(command, parsed.data, value);
+    this.observed(command, parsed.data, value, performance.now() - started);
     return { ok: true, value };
   }
 }

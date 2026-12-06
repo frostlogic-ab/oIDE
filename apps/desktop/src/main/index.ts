@@ -351,7 +351,7 @@ async function start(): Promise<void> {
   const router = new IpcRouter({
     log,
     validateOutput: true,
-    observe: (c, i, o) => observers?.command(c, i, o),
+    observe: (c, i, o, ms) => observers?.command(c, i, o, ms),
     observeFailure: (c, f) => observers?.commandFailed(c, f),
   });
   const services = await createServices(ctx, { store });

@@ -136,11 +136,19 @@ describe('main services (plain Node, fake-claude)', { timeout: 60_000 }, () => {
     expect(readFileSync(join(repo, 'feature.txt'), 'utf8')).toBe('feature\n');
     const log = await h.call('git.log', { projectId: project.id, ref: 'HEAD', limit: 5 });
     expect(log.some((l) => l.agent === 'Add feature')).toBe(true);
-    // Cleanup "Right away": worktree and branch removed; the agent leaves the Wall for the Archived view.
-    await waitFor(() => !existsSync(ready.worktreePath!) && true, 'worktree removed');
-    expect(git(repo, 'branch', '--list', 'oide/add-feature')).toBe('');
+    // Cleanup "Right away": the agent leaves the Wall for the Archived view when Merge answers; its worktree
+    // and branch are removed after, in the background (a node_modules delete made Merge look stuck).
     expect(await agent(h, a!.id)).toBeUndefined();
-    expect(h.eventsOf('agents.archived').find((e) => e.id === a!.id)?.archived).toMatchObject({ reason: 'merged', mergeCommit: git(repo, 'rev-parse', 'HEAD'), worktreeRemoved: true });
+    const branchGone = () => {
+      try {
+        return git(repo, 'branch', '--list', 'oide/add-feature') === '';
+      } catch {
+        return false; // read while the background `git worktree prune` / `branch -D` still runs
+      }
+    };
+    await waitFor(() => !existsSync(ready.worktreePath!) && branchGone(), 'worktree and branch removed');
+    await waitFor(() => h.eventsOf('agents.archived').filter((e) => e.id === a!.id).at(-1)?.archived?.worktreeRemoved === true, 'archived row updated');
+    expect(h.eventsOf('agents.archived').filter((e) => e.id === a!.id).at(-1)?.archived).toMatchObject({ reason: 'merged', mergeCommit: git(repo, 'rev-parse', 'HEAD'), worktreeRemoved: true });
     expect(h.eventsOf('agents.batch').length).toBeGreaterThan(0);
     const usage = await h.call('usage.summary', undefined);
     expect(usage.projectsOpen).toBe(1);

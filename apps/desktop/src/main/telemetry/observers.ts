@@ -30,7 +30,7 @@ import type { ErrorSource } from './service.js';
 
 /**
  * Turns what main already sees into catalogue events, so screens need no instrumentation:
- * - `command(name, input, output)`: every successful IPC command (IpcRouter `observe`);
+ * - `command(name, input, output, ms)`: every successful IPC command and how long it took (IpcRouter `observe`);
  * - `agentEvent(e)`: every normalized agent event (the `agentEvents` batcher);
  * - `emitted(event, payload)`: every main → renderer event.
  * Only enum-like facts leave this file (model family, mode, counts, buckets); never titles, goals,
@@ -127,7 +127,7 @@ export class TelemetryObservers {
 
   // ---------------------------------------------------------------------------- commands
 
-  command(name: CommandName, input: unknown, output: unknown): void {
+  command(name: CommandName, input: unknown, output: unknown, ms?: number): void {
     switch (name) {
       case 'agents.spawn': {
         const spec = input as AgentSpec;
@@ -196,6 +196,7 @@ export class TelemetryObservers {
         this.sink.track('agent_merged', {
           result: o.ok ? 'merged' : 'conflicts',
           local_changes: !o.autoStash ? 'none' : o.autoStash.restored ? 'stashed_restored' : 'stashed_kept',
+          ...(ms === undefined ? {} : { duration_ms: Math.min(Math.max(0, Math.round(ms)), 86_400_000) }),
         });
       }
         return;

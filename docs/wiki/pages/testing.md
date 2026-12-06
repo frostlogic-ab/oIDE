@@ -122,8 +122,8 @@ repo (non-repo → `not_a_repo`) → spawn (worktree under `<userData>/worktrees
 permission prompt on the summary (wrong id → `not_found`, Always saves `Bash(npm test)` to
 `.oide/permissions.json`) → `submit_for_review` → `git.diff` and tile diff counts → files tree/read and
 path guard (`forbidden_path`) → review comment + `sendFeedback` (one review-feedback message, comments
-marked sent) → second turn → commit in the worktree → `git.mergeLocal` → cleanup "Right away" removes
-worktree, branch and agent; `.oide/setup` runs only after the project is trusted; Bypass refusals;
+marked sent) → second turn → commit in the worktree → `git.mergeLocal` → the agent is archived when Merge
+answers, and cleanup "Right away" removes worktree and branch after, in the background; `.oide/setup` runs only after the project is trusted; Bypass refusals;
 the Max running queue (2 attempts, max 1); resume with `--resume <same session id>` after a simulated
 restart (`--fake-record` argv check); artifacts preview URL resolution, picked-file rule for imports,
 custom model keys stay in the secret store and never appear in `settings.get`.
