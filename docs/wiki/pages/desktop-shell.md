@@ -162,9 +162,11 @@ Behaviour worth knowing:
   project-folder agent → `conflict`. A lead slot `custom:<id>` maps to `spec.customModel`.
 - `review.sendFeedback`: unsent comments → one `review-feedback` message with `path:line` refs,
   delivered first, then marked sent; nothing to send → `invalid_input`.
-- `git.mergeLocal`: then cleanup per Settings (`right-away` removes agent + worktree + branch,
-  `after-7-days` is swept at startup, `never`; a sweep whose worktree removal throws, say on a file
-  Windows holds open, keeps the `merged:<id>` record and tries again on the next start). `git.reconcile`
+- `git.mergeLocal`: then cleanup per Settings (`right-away` archives the agent before Merge answers and
+  removes worktree + branch after, in the background: deleting a worktree's `node_modules` took seconds to
+  minutes on Windows and Merge looked stuck; `after-7-days` is swept at startup, `never`). Both keep a
+  `merged:<id>` record until the worktree is gone, so a delete that a quit or an error interrupted (or a
+  sweep whose removal throws, say on a file Windows holds open) is tried again on the next start. `git.reconcile`
   spawns one agent from the first branch with both branches and the overlapping files in its goal;
   both agents must belong to the given project and be different, on different branches
   (`invalid_input` / `conflict` otherwise). Source control's PR lookups are cached per project and

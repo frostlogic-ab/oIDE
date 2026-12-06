@@ -71,6 +71,8 @@ describe('archived agents (main services, fake-claude)', () => {
     // Off the Wall (no counter sees it), into the Archived view with why and when.
     expect(await agent(h, a!.id)).toBeUndefined();
     expect((await h.call('usage.summary', undefined)).sessions).toBe(0);
+    // Cleanup "Right away" deletes the worktree after Merge answered, in the background.
+    await waitFor(async () => !existsSync(ready.worktreePath!) && (await h.call('agents.getArchived', { agentId: a!.id })).archived?.worktreeRemoved === true, 'worktree removed');
     const page = await h.call('agents.listArchived', { projectId: p.id });
     expect(page.total).toBe(1);
     const arch = page.items[0]!;

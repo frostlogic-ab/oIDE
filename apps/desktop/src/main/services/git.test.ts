@@ -1097,7 +1097,7 @@ describe('GitService one-click git flows (real repositories)', { timeout: 60_000
   };
 
   /** origin (bare), the project's main checkout, and an agent worktree on `oide/a1` (pushed to origin unless `pushed: false`). */
-  function setup(opts: { status?: AgentSummary['status']; pr?: boolean; pushed?: boolean } = {}) {
+  function setup(opts: { status?: AgentSummary['status']; pr?: boolean; pushed?: boolean; cleanup?: 'after-7-days' | 'right-away' | 'never' } = {}) {
     const root = mkdtempSync(join(tmpdir(), 'oide-flow-'));
     dirs.push(root);
     const bare = join(root, 'origin.git');
@@ -1135,18 +1135,20 @@ describe('GitService one-click git flows (real repositories)', { timeout: 60_000
     };
     const kv = new Map<string, unknown>();
     const removeWorktreeOf = vi.fn(async (_id: string) => false);
+    const archiveMerged = vi.fn(async (_id: string, _o: { mergeCommit?: string; deleteWorktree: boolean }) => {});
+    const warnings: unknown[][] = [];
     const project = { id: 'p1', name: 'P', path: main, trusted: true };
     const svc = new GitService({
-      ctx: { log: { debug: () => {}, warn: () => {}, error: () => {} }, emit: () => true } as never,
+      ctx: { log: { debug: () => {}, warn: (...a: unknown[]) => void warnings.push(a), error: () => {} }, emit: () => true } as never,
       store: {
         ui: { kv: { get: (k: string) => kv.get(k), set: (k: string, v: unknown) => void kv.set(k, v), delete: (k: string) => void kv.delete(k), keys: () => [...kv.keys()] } },
         agents: { archivedWorktrees: () => [] },
       } as never,
-      settings: { get: () => ({ agents: { fetchIntervalMinutes: 10, cleanup: 'after-7-days', autoFixPrs: { conflicts: true, ci: true } } }), onChange: () => () => {} } as never,
+      settings: { get: () => ({ agents: { fetchIntervalMinutes: 10, cleanup: opts.cleanup ?? 'after-7-days', autoFixPrs: { conflicts: true, ci: true } } }), onChange: () => () => {} } as never,
       worktrees: {} as never,
       projects: { get: () => project, require: () => project } as never,
       agents: { list: () => [agent], get: () => agent, setDiff: () => {}, setPr: () => {} },
-      archiveMerged: async () => {},
+      archiveMerged,
       removeWorktreeOf,
       gh: gh as never,
     });
@@ -1167,7 +1169,7 @@ describe('GitService one-click git flows (real repositories)', { timeout: 60_000
         return undefined;
       }
     };
-    return { svc, agent, bare, main, wt, created, kv, removeWorktreeOf, pushFromElsewhere, onRemote };
+    return { svc, agent, bare, main, wt, created, kv, removeWorktreeOf, archiveMerged, warnings, pushFromElsewhere, onRemote };
   }
 
   it('Open pull request commits the files the agent left uncommitted, so the PR has the whole reviewed change', async () => {
@@ -1252,6 +1254,37 @@ describe('GitService one-click git flows (real repositories)', { timeout: 60_000
     expect(t.kv.has('merged:a1')).toBe(true);
     t.removeWorktreeOf.mockResolvedValueOnce(true);
     expect(await t.svc.sweepMerged(now)).toEqual(['a1']);
+    expect(t.kv.has('merged:a1')).toBe(false);
+    await t.svc.dispose();
+  });
+
+  it('Clean up "Right away": Merge answers once the agent is archived and deletes its worktree after, in the background', async () => {
+    const t = setup({ cleanup: 'right-away' });
+    writeFileSync(join(t.wt, 'work.txt'), 'agent work\n');
+    let finishDelete: (v: boolean) => void = () => {};
+    t.removeWorktreeOf.mockImplementationOnce(() => new Promise<boolean>((r) => (finishDelete = r)));
+    // A delete of tens of thousands of node_modules files that has not finished yet: Merge does not wait for it.
+    const r = await t.svc.mergeLocal('a1');
+    expect(r.ok).toBe(true);
+    expect(run(t.main, 'show', 'HEAD:work.txt')).toBe('agent work\n');
+    expect(t.archiveMerged).toHaveBeenCalledWith('a1', { mergeCommit: r.sha, deleteWorktree: false });
+    expect(t.removeWorktreeOf).toHaveBeenCalledWith('a1');
+    // Until the folder is gone, the next start's sweep would finish the delete.
+    expect(t.kv.has('merged:a1')).toBe(true);
+    finishDelete(true);
+    await vi.waitFor(() => expect(t.kv.has('merged:a1')).toBe(false));
+    await t.svc.dispose();
+  });
+
+  it('Clean up "Right away": a delete that failed after a merge is finished by the next start', async () => {
+    const t = setup({ cleanup: 'right-away' });
+    writeFileSync(join(t.wt, 'work.txt'), 'agent work\n');
+    t.removeWorktreeOf.mockRejectedValueOnce(new Error('disk gone'));
+    expect((await t.svc.mergeLocal('a1')).ok).toBe(true);
+    await vi.waitFor(() => expect(t.warnings).toHaveLength(1));
+    expect(t.kv.has('merged:a1')).toBe(true);
+    t.removeWorktreeOf.mockResolvedValueOnce(true);
+    expect(await t.svc.sweepMerged()).toEqual(['a1']);
     expect(t.kv.has('merged:a1')).toBe(false);
     await t.svc.dispose();
   });
