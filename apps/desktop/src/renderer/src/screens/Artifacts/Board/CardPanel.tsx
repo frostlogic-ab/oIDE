@@ -814,6 +814,8 @@ function DescriptionField({
             maxLength={50_000}
             onChange={(e) => setDraft(e.target.value)}
             onPaste={(e) => {
+              // Spreadsheet cells come with a picture of them too: text on the clipboard stays a text paste.
+              if (e.clipboardData?.getData?.('text/plain')) return;
               const files = imageFiles(e.clipboardData?.files);
               if (!files.length) return;
               e.preventDefault();

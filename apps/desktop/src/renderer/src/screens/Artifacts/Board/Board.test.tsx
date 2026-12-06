@@ -315,8 +315,9 @@ describe('BoardViewer (ADR 0022)', () => {
 `));
     // A thumbnail while editing.
     expect(within(within(panel).getByRole('list', { name: 'Images in the description' })).getByRole('img', { name: 'Screenshot' })).toBeTruthy();
-    // A plain text paste is left to the text box.
+    // A plain text paste is left to the text box, also when a picture of the text comes with it (spreadsheet cells).
     expect(fireEvent.paste(box, { clipboardData: { files: [] } })).toBe(true);
+    expect(fireEvent.paste(box, { clipboardData: { files: [file], getData: (t: string) => (t === 'text/plain' ? 'A1	B1' : '') } })).toBe(true);
     fireEvent.click(within(panel).getByRole('button', { name: 'Save' }));
     const data = btoa(String.fromCharCode(...bytes));
     await waitFor(() => expect(imageCalls.at(-1)).toEqual([{ path, data }]));
