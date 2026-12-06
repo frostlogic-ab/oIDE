@@ -1268,7 +1268,11 @@ own **Merge** and a push instead of a forge (oIDE's own: main is a row of `Merge
      card not in a closed column (Won't do), a base that is a branch (`baseBranchOf`);
   2. the main checkout must pass `GitService.localMainCheck`, else the project's queue holds
      (`main_dirty`, `main_not_base`, `no_upstream`, `main_behind`, `main_ahead`; `paused` for Pause;
-     `push_refused` after a refused push);
+     `push_refused` after a refused push). Local changes under the project's `.oide/artifacts/` (oIDE's own repo
+     artifacts: the board Autopilot moves cards on, designs, docs) do not count as `main_dirty`: oIDE rewrites
+     them as it works, so a repo board held the queue for good and Autopilot work sat in Ready for review
+     (fixed 2026-12-06). They stay uncommitted (the person's to commit); a merge that would overwrite one is
+     refused by git and fails closed with a warning toast. A merge in progress or a conflicted file there still holds;
   3. main's HEAD not in the branch: `mergeMainIntoBranch`, then the gate's `recheck` at once on the merged
      tree (only main merged in cleanly keeps the reviewer's pass, so only the checks run; `mergedMainOnly` now
      also accepts the local base branch, which may be ahead of `origin`). The queue waits for the gate;
@@ -1298,5 +1302,5 @@ own **Merge** and a push instead of a forge (oIDE's own: main is a row of `Merge
 - **Tests.** `services/local-landing.test.ts` (real repositories, the real GitService and verification gate,
   checks that read the worktree: two agents land in order with the second checked on a tree holding the first; a
   failing check is a gate round and the queue moves on; nothing for another mode, needs-person, Won't do or
-  changed work; holds, no checks; a refused push stops the queue; a pinned commit; Revert), `settings.test.ts`,
+  changed work; holds, a repo board's own changes that do not hold, no checks; a refused push stops the queue; a pinned commit; Revert), `settings.test.ts`,
   `StatusBar.test.tsx`, `stores/ui.test.tsx`, `ProjectLanding.test.tsx`.
