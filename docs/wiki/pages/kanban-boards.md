@@ -512,6 +512,50 @@ person closes or rewrites while its agent works changes what happens to that wor
   ([telemetry](telemetry.md)).
 - Tests: `apps/desktop/src/main/services/card-changes.test.ts`, `git.test.ts` (the landing guard).
 
+## Images
+
+A person shows an agent what they mean with a screenshot in the card's description (the agent reads it
+as an image, not a description of one).
+
+- **Model** (`packages/protocol/src/board-images.ts`): an image is a file of the board artifact,
+  `images/<sha256 of its bytes>.<png|jpg|gif|webp>` (`CARD_IMAGE_DIR`), shown by the body's Markdown
+  `![Screenshot](images/<hash>.png)` (`cardImageMarkdown`). `cardImageRefs(body)` lists the images a body
+  shows, once each, outside code fences; `boardImagePaths(board)` all of them. Types by signature
+  (`cardImageType`: PNG, JPEG, GIF, WebP; never SVG), at most 3.75 MiB each (`CARD_IMAGE_LIMITS.bytes`: its
+  base64 is 5 MiB, the most the model takes for one image). `cardImageProblem(path, bytes)` says why bytes
+  cannot be that path (too large, another type, another hash). `board.json` does not change shape.
+- **The name is the content.** The body names each image by its hash, so the approval hash of the body
+  (ADR 0037) covers the pictures: an image cannot change under an approved card without the text changing.
+- **Card panel** (`CardPanel.tsx`, `Board/cardImages.ts`): while editing the description, paste or drop an
+  image (or **Add image**, a file picker) and its Markdown goes in at the cursor on a line of its own
+  (`insertImageMarkdown`); a larger one is re-encoded as WebP first (`readCardImage`), else refused with a
+  toast. Thumbnails show under the text box; "Paste or drop a screenshot to show it to the agent". Pasted
+  images stay in memory until **Save**. The rendered description shows them framed (at most 480 px high);
+  click one for a dialog with it large. Saved images are read with `artifacts.readFile` and shown as
+  `data:` URLs (the window's CSP allows no other source; `renderMarkdown(source, { images })` resolves only
+  card image paths, others render as before); a missing file shows its alt text in a dashed box.
+- **Saving** (`artifacts.boardApply { …, images? }`, at most 10 per save, `CardImageUpload`): the images
+  go with the batch that saves the text, so text and pictures are one version. Main (store
+  `syncCardImages`, under the board's lock) checks each one (`cardImageProblem`; a bad one refuses the
+  whole batch, nothing written) and adds it only when a card of the new board shows it. Every board
+  version also drops `images/…` files no card shows any more (older versions keep them: History brings
+  them back). Other files of a board folder are left alone. Agents cannot write images: `board_update`
+  carries none, and raw writes of a board are refused.
+- **Versions**: every version is a full snapshot, so an unchanged image is **hard-linked** into the new
+  snapshot (copied where the file system cannot link): 200 kept versions share one file per image.
+- **Agents**: `board_read` with `cardId` lists `images: [{ path, alt }]` and sends each image after the
+  text as MCP image content (at most 10, `CARD_IMAGE_LIMITS.toAgent`); a file that is missing or does not
+  hash to its name (a hand edit or a merge in a repo board) is never shown, with a line in `imageNotes`.
+  `goalForCard` adds "The description shows an image (images/…): board_read returns it so you can look at
+  it." when the body has any. Claude Code, Antigravity and Codex all take image content from MCP tools.
+- **Repo boards**: `images/` sits in the board's folder under `.oide/artifacts/<slug>/`, so screenshots
+  travel with the board through git like the rest of it.
+- **Telemetry**: `board_card_images_added { images: CountBucket }` ([telemetry](telemetry.md)).
+- Tests: `packages/protocol/src/board-images.test.ts`, `packages/store/test/artifacts-board.test.ts`
+  (card images), `packages/mcp-server/src/server.test.ts` (board_read images),
+  `apps/desktop/src/renderer/src/screens/Artifacts/Board/cardImages.test.ts` and `Board.test.tsx` (paste,
+  save, show, enlarge).
+
 ## Acceptance criteria
 
 A light convention, never forced (a new card's description stays empty): a heading

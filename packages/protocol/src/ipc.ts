@@ -3,6 +3,7 @@ import { AGENT_GOAL_MAX, AgentProvider, AgentSpec, AgentStatus, AgentSummary, Co
 import { ArtifactFile, ArtifactFileContent, ArtifactHost, ArtifactHostScope, ArtifactKind, ArtifactMeta, ArtifactPath, ArtifactRepoState, ArtifactUse, ArtifactVersion, ARTIFACT_LIMITS, IMPORT_NEEDS_CONTENT } from './artifacts.js';
 import { BOARD_LIMITS, BoardOps, KanbanBoard } from './board.js';
 import { BOARD_PLAN_LIMITS } from './board-plan.js';
+import { CARD_IMAGE_LIMITS, CardImageUpload } from './board-images.js';
 import { EvidenceId, EvidenceImage } from './evidence.js';
 import { AutopilotStatus } from './autopilot.js';
 import { LocalLandingStatus, LocalMergeId } from './local-landing.js';
@@ -795,6 +796,12 @@ export const Commands = {
         .record(z.string().max(64), ContentHash)
         .refine((r) => Object.keys(r).length <= BOARD_LIMITS.cards, 'Too many cards')
         .optional(),
+      /**
+       * Images pasted into a card's description (kanban-boards.md › Images), saved in the same version
+       * as the text that shows them. Main checks each one's type, size and that it hashes to its name,
+       * and keeps only the ones a card of the new board shows.
+       */
+      images: z.array(CardImageUpload).max(CARD_IMAGE_LIMITS.perSave).optional(),
     }),
     z.object({
       meta: ArtifactMeta,

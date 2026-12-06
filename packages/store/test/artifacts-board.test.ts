@@ -1,7 +1,7 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { parseBoard, serializeBoard, defaultBoard } from '@oide/protocol';
+import { cardImageMarkdown, cardImagePath, parseBoard, serializeBoard, defaultBoard } from '@oide/protocol';
 import { ArtifactError, ArtifactStore, openStore, type ArtifactChange } from '../src/index.js';
 import { cleanup, tempDir } from './helpers.js';
 
@@ -173,5 +173,49 @@ describe('ArtifactStore: kanban boards (ADR 0022)', () => {
     writeFileSync(file, serializeBoard(defaultBoard()));
     const meta = await store.importFile({ filePath: file });
     expect(meta).toMatchObject({ kind: 'board', entry: 'board.json' });
+  });
+});
+
+describe('ArtifactStore: card images (kanban-boards.md › Images)', () => {
+  const png = (n: number) => Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, n, n, n]);
+  const upload = (b: Buffer) => ({ path: cardImagePath(b)!, data: b.toString('base64') });
+
+  it('saves a pasted image with the text that shows it, in one version, and drops it when no card shows it', async () => {
+    const { store, repo, p } = setup();
+    const meta = await store.create({ title: 'Backlog', kind: 'board', projectId: p.id, location: 'repo' });
+    const img = upload(png(1));
+    const unused = upload(png(2));
+    const added = await store.updateBoard(meta.id, [{ op: 'add_card', title: 'Fix header', body: `Like this:
+
+${cardImageMarkdown(img.path)}` }], { author: 'user' }, { images: [img, unused] });
+    expect(added.meta).toMatchObject({ version: 2, fileCount: 2 });
+    const dir = join(repo, '.oide', 'artifacts', 'backlog');
+    expect(readFileSync(join(dir, img.path))).toEqual(png(1));
+    // An image the text does not show is never written.
+    expect(existsSync(join(dir, unused.path))).toBe(false);
+    expect((await store.readFile(meta.id, img.path)).encoding).toBe('base64');
+    // Another change keeps it; the snapshots share the one file rather than copying it each version.
+    const cardId = added.results[0]!.cardId!;
+    await store.updateBoard(meta.id, [{ op: 'move_card', cardId, column: 'In progress' }], { author: 'agent:a1' });
+    const v3 = join(dir, '.versions', '3', ...img.path.split('/'));
+    expect(readFileSync(v3)).toEqual(png(1));
+    expect(statSync(v3).nlink).toBeGreaterThan(1);
+    // The text no longer shows it: the next version drops the file, History keeps it.
+    const gone = await store.updateBoard(meta.id, [{ op: 'update_card', cardId, body: 'No picture' }], { author: 'agent:a1' });
+    expect(gone.meta.fileCount).toBe(1);
+    expect(existsSync(join(dir, img.path))).toBe(false);
+    expect(existsSync(v3)).toBe(true);
+  });
+
+  it('refuses an image that does not hash to its name or is not an image, and writes nothing', async () => {
+    const { store } = setup();
+    const meta = await store.create({ title: 'Backlog', kind: 'board' });
+    const real = upload(png(3));
+    const forged = { path: real.path, data: png(4).toString('base64') };
+    await expect(store.updateBoard(meta.id, [{ op: 'add_card', title: 'X', body: cardImageMarkdown(real.path) }], { author: 'user' }, { images: [forged] })).rejects.toThrow(/does not hold/);
+    const svg = Buffer.from('<svg onload="x()"/>');
+    const asPng = { path: real.path.replace(/[0-9a-f]{64}/, 'f'.repeat(64)), data: svg.toString('base64') };
+    await expect(store.updateBoard(meta.id, [{ op: 'add_card', title: 'X', body: cardImageMarkdown(asPng.path) }], { author: 'user' }, { images: [asPng] })).rejects.toThrow(ArtifactError);
+    expect((await store.readBoard(meta.id)).meta.version).toBe(1);
   });
 });

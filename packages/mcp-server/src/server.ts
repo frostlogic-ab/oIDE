@@ -6,11 +6,11 @@ import { isAbsolute, join } from 'node:path';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { CallToolRequestSchema, ListResourcesRequestSchema, ListToolsRequestSchema, ReadResourceRequestSchema } from '@modelcontextprotocol/sdk/types.js';
-import { AGENT_START_LIMITS, AgentArtifactFileInput, answeredQuestionInput, ASK_USER_QUESTION_TOOL, cleanAgentTitle, ARTIFACT_LIMITS, ArtifactKind, ArtifactPath, boardForAgent, BoardOps, EVIDENCE_LIMITS, loopbackPageUrl, normalizeVerdict, PermissionAnswer, PROPOSE_CARD_LIMITS, ProposeCardInput, REVIEW_LIMITS, ReviewVerdictInput, type ArtifactMeta, type ArtifactUse, type CheckResult, type PermissionRequest } from '@oide/protocol';
+import { AGENT_START_LIMITS, AgentArtifactFileInput, answeredQuestionInput, ASK_USER_QUESTION_TOOL, cleanAgentTitle, ARTIFACT_LIMITS, ArtifactKind, ArtifactPath, boardForAgent, BoardOps, CARD_IMAGE_LIMITS, cardImageMime, cardImageProblem, cardImageRefs, EVIDENCE_LIMITS, loopbackPageUrl, normalizeVerdict, PermissionAnswer, PROPOSE_CARD_LIMITS, ProposeCardInput, REVIEW_LIMITS, ReviewVerdictInput, type ArtifactMeta, type ArtifactUse, type CheckResult, type PermissionRequest } from '@oide/protocol';
 import { z } from 'zod';
 import { AGENT_SECRET_ENV, LAUNCHER_FILE, LAUNCHER_SOURCE, expandKnownPlaceholders, expandPlaceholders, placeholders } from './launcher.js';
 import { suggestRule, summarizeTool } from './rules.js';
-import type { AcpMcpServer, AgentToolHandlers, CaptureBackend, McpServerEntry, OideMcpServerOptions, ProposeCardResult, RegisteredAgent, RegisterOptions, ReviewsBackend, StartAgentRequest } from './types.js';
+import type { AcpMcpServer, AgentToolHandlers, ArtifactContext, CaptureBackend, McpServerEntry, OideMcpServerOptions, ProposeCardResult, RegisteredAgent, RegisterOptions, ReviewsBackend, StartAgentRequest } from './types.js';
 
 /**
  * oIDE's own MCP server (Streamable HTTP on 127.0.0.1, random port). Each agent gets its own endpoint
@@ -1091,7 +1091,12 @@ export class OideMcpServer {
       this.logUse(agent, r.data.id, 'read');
       const view = boardForAgent(board, { ...(r.data.cardId ? { cardId: r.data.cardId } : {}), ...(r.data.column ? { column: r.data.column } : {}) });
       const head = { id: meta.id, title: meta.title, version: meta.version };
-      return text(JSON.stringify(r.data.cardId ? { board: head, card: view } : { ...head, ...(view as object) }));
+      if (!r.data.cardId) return text(JSON.stringify({ ...head, ...(view as object) }));
+      // The card's images (kanban-boards.md › Images) come after the text, as images the model sees.
+      const card = board.cards.find((c) => c.id === r.data.cardId);
+      const images = card ? await this.cardImages(ctx, r.data.id, card.body) : { blocks: [], notes: [] };
+      const out = text(JSON.stringify({ board: head, card: view, ...(images.notes.length ? { imageNotes: images.notes } : {}) }));
+      return { content: [...out.content, ...images.blocks] };
     }
     const r = BoardUpdateInput.safeParse(args);
     if (!r.success) return text(`Invalid input: ${r.error.message}`, true);
@@ -1100,6 +1105,38 @@ export class OideMcpServer {
     const out = await backend.updateBoard!(ctx, r.data.id, r.data.ops);
     this.logUse(agent, r.data.id, 'write');
     return text(JSON.stringify({ ok: true, id: out.meta.id, version: out.meta.version, results: out.results }));
+  }
+
+  /**
+   * The images a card's description shows, as MCP image content (the first `CARD_IMAGE_LIMITS.toAgent`).
+   * A file that is missing, too large or does not hash to its name is left out with a note, never shown.
+   */
+  private async cardImages(ctx: ArtifactContext, boardId: string, body: string): Promise<{ blocks: Array<{ type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string }>; notes: string[] }> {
+    const backend = this.opts.artifacts!;
+    const refs = cardImageRefs(body);
+    const blocks: Array<{ type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string }> = [];
+    const notes: string[] = [];
+    if (!refs.length) return { blocks, notes };
+    if (!backend.readFile) return { blocks, notes: ['The images of this card cannot be read here.'] };
+    for (const [i, ref] of refs.entries()) {
+      if (i >= CARD_IMAGE_LIMITS.toAgent) {
+        notes.push(`${refs.length - i} more image(s) not shown: at most ${CARD_IMAGE_LIMITS.toAgent} per card.`);
+        break;
+      }
+      try {
+        const f = await backend.readFile(ctx, boardId, ref.path);
+        const bytes = f.encoding === 'base64' ? Buffer.from(f.data, 'base64') : Buffer.from(f.data, 'utf8');
+        const problem = cardImageProblem(ref.path, bytes);
+        if (problem) {
+          notes.push(`${ref.path} not shown: ${problem}`);
+          continue;
+        }
+        blocks.push({ type: 'text', text: `Image ${ref.path}${ref.alt ? ` ("${ref.alt}")` : ''}:` }, { type: 'image', data: bytes.toString('base64'), mimeType: cardImageMime(ref.path) });
+      } catch {
+        notes.push(`${ref.path} not shown: the board has no such file.`);
+      }
+    }
+    return { blocks, notes };
   }
 
   /** The card this agent's proposals hang off (main decides: the card it was started for). */

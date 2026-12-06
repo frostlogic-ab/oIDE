@@ -19,9 +19,22 @@ import { BoardMini } from './Board/BoardMini';
 import { HostPromptBar, useHostPrompts } from './HostPrompt';
 import { WhiteboardSvg } from './Whiteboard';
 
-export function MarkdownView({ source, className, viewRef, onClickCapture }: { source: string; className?: string; viewRef?: Ref<HTMLDivElement>; onClickCapture?: (e: React.MouseEvent<HTMLDivElement>) => void }) {
+export function MarkdownView({
+  source,
+  className,
+  viewRef,
+  onClickCapture,
+  images,
+}: {
+  source: string;
+  className?: string;
+  viewRef?: Ref<HTMLDivElement>;
+  onClickCapture?: (e: React.MouseEvent<HTMLDivElement>) => void;
+  /** A kanban card's images by path (data: URLs): `images/<hash>.png` shows the board's file (kanban-boards.md › Images). */
+  images?: Readonly<Record<string, string>>;
+}) {
   // Sanitised by DOMPurify in renderMarkdown.
-  const html = useMemo(() => renderMarkdown(source), [source]);
+  const html = useMemo(() => renderMarkdown(source, images ? { images } : {}), [source, images]);
   return (
     <div
       ref={viewRef}

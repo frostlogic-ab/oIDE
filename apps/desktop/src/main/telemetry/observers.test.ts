@@ -509,6 +509,17 @@ describe('archived agents and the PR lifecycle', () => {
     expect(JSON.stringify(events)).not.toMatch(/Secret|c_secret|c_other|b1/);
   });
 
+  it('board_card_images_added counts the images a save carries, never their names or bytes', () => {
+    const { o, events } = make();
+    const path = `images/${'a'.repeat(64)}.png`;
+    o.command('artifacts.boardApply', { id: 'b1', ops: [{ op: 'update_card', cardId: 'c_secret', body: `![Secret](${path})` }], images: [{ path, data: 'U2VjcmV0' }] }, {});
+    expect(events).toEqual([
+      { name: 'board_changed', props: { by: 'user', area: 'cards', ops: '1' } },
+      { name: 'board_card_images_added', props: { images: '1' } },
+    ]);
+    expect(JSON.stringify(events)).not.toMatch(/Secret|c_secret|aaaa|U2VjcmV0|b1/);
+  });
+
   it('artifact_imported says how it came in, the kind and the format, never the link, title or content', () => {
     const { o, events } = make();
     const url = 'https://claude.ai/artifact/SecretId';
