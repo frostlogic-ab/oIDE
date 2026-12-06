@@ -101,6 +101,36 @@ describe('runShellCommand', () => {
     expect(r.exitCode === 0).toBe(false);
   }, 20_000);
 
+  it('ends when the shell has exited even though a process it left running still holds the pipes', async () => {
+    const dir = tempDir();
+    // A build that leaves a server behind (inheriting our stdout/stderr) and exits with 2.
+    write(
+      dir,
+      'daemon.cjs',
+      [
+        "const { spawn } = require('node:child_process');",
+        "const fs = require('node:fs');",
+        "const gc = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { stdio: 'inherit', detached: true });",
+        'gc.unref();',
+        "fs.writeFileSync(require('node:path').join(__dirname, 'pid.txt'), String(gc.pid));",
+        "console.log('built');",
+        'process.exit(2);',
+      ].join('\n'),
+    );
+    const chunks: string[] = [];
+    const started = Date.now();
+    const r = await runShellCommand(dir, `${node} "${join(dir, 'daemon.cjs')}"`, { onOutput: (c) => chunks.push(c) });
+    try {
+      expect(Date.now() - started).toBeLessThan(15_000);
+      expect(r.exitCode).toBe(2);
+      expect(chunks.join('')).toContain('built');
+    } finally {
+      try {
+        process.kill(grandchildPid(dir));
+      } catch {}
+    }
+  }, 25_000);
+
   it('does not kill a command that finishes before its timeout', async () => {
     const dir = tempDir();
     const r = await runShellCommand(dir, `${node} -e "process.exit(0)"`, { timeoutMs: 30_000 });

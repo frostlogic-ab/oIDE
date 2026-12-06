@@ -419,6 +419,8 @@ export function toGit(repo: Repo): Git {
 
 /** After a kill: how long a process group gets before SIGKILL (and 4× that before oIDE stops waiting for its pipes). */
 const KILL_GRACE_MS = 3000;
+/** After the shell ends: how long oIDE still waits for pipes a process it left running holds open. */
+const EXIT_PIPE_GRACE_MS = 5000;
 
 export interface StreamResult {
   exitCode: number | null;
@@ -475,29 +477,37 @@ export function runShellCommand(
         } catch {}
       }
     };
+    // Stop waiting for the pipes: a grandchild that escaped a kill, or that the shell left running when it
+    // ended (a build server, a daemon), holds them open forever and 'close' would never come.
+    let killed = false;
+    const giveUpPipes = (ms: number) => {
+      forceTimer ??= setTimeout(() => {
+        child.stdout?.destroy();
+        child.stderr?.destroy();
+        finish({ exitCode: child.exitCode, signal: child.signalCode ?? (killed ? 'SIGKILL' : null) });
+      }, ms);
+      forceTimer.unref?.();
+    };
     // Setup and check commands start trees (cmd → npm → node …). On Windows `child.kill()` only ends
     // cmd.exe and the rest keeps running (and keeps the worktree locked), so end the whole tree;
     // elsewhere signal the whole process group, and SIGKILL it if it is still there after a while.
     function kill() {
-      if (child.exitCode !== null || child.signalCode !== null) return;
-      if (isWin && child.pid !== undefined) {
-        try {
-          const tk = spawn(windowsTaskkill(), ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
-          tk.on('error', () => child.kill());
-        } catch {
-          child.kill();
-        }
-      } else if (!isWin) {
-        killGroup('SIGTERM');
-        setTimeout(() => killGroup('SIGKILL'), KILL_GRACE_MS).unref?.();
-      } else child.kill();
-      // A grandchild that escaped the kill can hold the pipes open forever: give up waiting for them.
-      forceTimer ??= setTimeout(() => {
-        child.stdout?.destroy();
-        child.stderr?.destroy();
-        finish({ exitCode: child.exitCode, signal: child.signalCode ?? 'SIGKILL' });
-      }, KILL_GRACE_MS * 4);
-      forceTimer.unref?.();
+      killed = true;
+      if (child.exitCode === null && child.signalCode === null) {
+        if (isWin && child.pid !== undefined) {
+          try {
+            const tk = spawn(windowsTaskkill(), ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
+            tk.on('error', () => child.kill());
+          } catch {
+            child.kill();
+          }
+        } else if (!isWin) {
+          killGroup('SIGTERM');
+          setTimeout(() => killGroup('SIGKILL'), KILL_GRACE_MS).unref?.();
+        } else child.kill();
+      }
+      // Also when the shell has already ended: what still holds the pipes is no longer ours to wait for.
+      giveUpPipes(KILL_GRACE_MS * 4);
     }
     if (opts.timeoutMs && opts.timeoutMs > 0) timer = setTimeout(kill, opts.timeoutMs);
     if (opts.signal?.aborted) kill();
@@ -514,6 +524,9 @@ export function runShellCommand(
       opts.signal?.removeEventListener('abort', kill);
       reject(err);
     });
+    // The shell ended: its output is in the pipes already, so a pipe still open a while later is held by
+    // something it left behind. Give up on it then (else a check or setup run never ends).
+    child.on('exit', () => giveUpPipes(EXIT_PIPE_GRACE_MS));
     child.on('close', (code, signal) => finish({ exitCode: code, signal }));
   });
 }
