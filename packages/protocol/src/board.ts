@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { sha256Hex } from './sha256.js';
+import { cardImageRefs } from './board-images.js';
 
 /**
  * Kanban boards (artifact kind `board`, ADR 0022). A board is one JSON file (`board.json`) in an
@@ -1095,6 +1096,7 @@ export function boardForAgent(b: KanbanBoard, opts: { cardId?: string; column?: 
   if (opts.cardId) {
     const card = findCard(b, opts.cardId);
     const blocks = cardsBlockedBy(b, card);
+    const images = cardImageRefs(card.body);
     return {
       id: card.id,
       title: card.title,
@@ -1104,6 +1106,8 @@ export function boardForAgent(b: KanbanBoard, opts: { cardId?: string; column?: 
       ...(blocks.length ? { blocks: blocks.map((c) => ({ id: c.id, title: c.title })) } : {}),
       ...foundOnView(b, card),
       body: card.body,
+      // Screenshots in the description (kanban-boards.md › Images): board_read sends them after this text.
+      ...(images.length ? { images } : {}),
       comments: card.comments.map((m) => ({ id: m.id, author: commentAuthor(m), ts: new Date(m.ts).toISOString(), text: m.text })),
       agents: card.agents,
       createdAt: new Date(card.createdAt).toISOString(),
@@ -1338,6 +1342,7 @@ export function boardHasWorkRoles(board: KanbanBoard): boolean {
  */
 export function goalForCard(board: KanbanBoard, card: BoardCard, ids: { boardId: string; boardTitle: string }, opts: { approvedOnly?: boolean } = {}): string {
   const approvedOnly = opts.approvedOnly === true;
+  const images = cardImageRefs(card.body).length;
   const props = approvedOnly
     ? []
     : board.properties
@@ -1360,6 +1365,8 @@ export function goalForCard(board: KanbanBoard, card: BoardCard, ids: { boardId:
   const where = approvedOnly ? `an oIDE kanban board (board id ${ids.boardId}, card id ${card.id}); a person approved this card for work` : `the oIDE kanban board "${ids.boardTitle}" (board id ${ids.boardId}, card id ${card.id})`;
   const steps = [
     `This task is a ticket on ${where}. Read the card in full with oIDE's board_read tool {"id":"${ids.boardId}","cardId":"${card.id}"}.`,
+    // Screenshots pasted into the description (kanban-boards.md › Images) reach the agent only through board_read.
+    ...(images ? [`The description shows ${images === 1 ? 'an image' : `${images} images`} (images/…): board_read returns ${images === 1 ? 'it' : 'them'} so you can look at ${images === 1 ? 'it' : 'them'}.`] : []),
     // With work roles, main moves the card and comments on it as the agent works (kanban-boards.md ›
     // Cards follow their agents): no board_update, and no permission prompt for it.
     ...(boardHasWorkRoles(board)

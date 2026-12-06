@@ -179,6 +179,8 @@ interface MockArtifact {
   fileSets?: Record<number, Record<string, ArtifactFileContent>>;
   /** The entry each version had, when it changed from the artifact's first one. */
   entries?: Record<number, string>;
+  /** A board's card images (kanban-boards.md › Images), by path, as base64: kept for every version. */
+  images?: Record<string, string>;
 }
 
 /** Every file of version `v` (a single-file artifact is its entry alone). */
@@ -921,7 +923,7 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
       ctx.emit('artifacts.changed', { id, change: 'renamed', version: a.meta.version });
       return a.meta;
     },
-    'artifacts.boardApply': ({ id, ops, seen }) => {
+    'artifacts.boardApply': ({ id, ops, seen, images }) => {
       const a = getArt(id);
       if (a.meta.kind !== 'board') fail('invalid_input', `${a.meta.title} is not a board.`);
       let out: ReturnType<typeof applyBoardOps>;
@@ -932,6 +934,7 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
         fail('invalid_input', err instanceof BoardOpError ? err.message : String(err));
       }
       const next = a.meta.version + 1;
+      if (images?.length) a.images = { ...a.images, ...Object.fromEntries(images.map((i) => [i.path, i.data])) };
       a.content = serializeBoard(out!.board);
       a.snapshots[next] = a.content;
       a.versions = [ArtifactVersion.parse({ version: next, ts: Date.now(), author: 'user', note: 'Edited the board' }), ...a.versions];
@@ -1037,6 +1040,8 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
     },
     'artifacts.readFile': ({ id, path, version: v }) => {
       const a = getArt(id);
+      const image = a.images?.[path];
+      if (image) return { encoding: 'base64' as const, data: image };
       return filesAt(a, v ?? a.meta.version)[path] ?? fail('not_found', `No file ${path} in v${v ?? a.meta.version}`);
     },
     'artifacts.restore': ({ id, version, baseVersion }) => {
