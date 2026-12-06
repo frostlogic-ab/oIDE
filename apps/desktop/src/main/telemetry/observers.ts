@@ -387,6 +387,9 @@ export class TelemetryObservers {
         // Cards the user put into the queue column (approved by that move, ADR 0037): a count only.
         const approved = (output as { approved?: unknown[] } | undefined)?.approved?.length ?? 0;
         if (approved > 0) this.sink.track('board_card_approved', { via: 'move', cards: countBucket(approved) });
+        // Screenshots pasted into a card's description (kanban-boards.md › Images): a count only.
+        const images = (input as { images?: unknown[] }).images?.length ?? 0;
+        if (images > 0) this.sink.track('board_card_images_added', { images: countBucket(images) });
         return;
       }
       case 'artifacts.boardApprove': {

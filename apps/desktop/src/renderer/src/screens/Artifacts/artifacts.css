@@ -121,3 +121,7 @@
   white-space: nowrap;
 }
 .oide-md-pins li[data-oide-pin]::before { left: -37px; }
+
+/* A kanban card's image (kanban-boards.md › Images): framed, never wider than the panel. */
+.oide-md img[data-card-image] { display: block; max-height: 480px; border: 1px solid var(--color-line-2); border-radius: 8px; background: var(--color-chrome); cursor: zoom-in; }
+.oide-md-image-missing { display: inline-block; padding: 6px 10px; border: 1px dashed var(--color-line-3); border-radius: 6px; color: var(--color-ink-3); font-size: 12px; }

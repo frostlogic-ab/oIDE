@@ -9,7 +9,7 @@
  * changes the board, `artifacts.changed` reloads `detail` and the board follows.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { applyBoardOps, cardContentHash, parseBoard, resolveRoles, serializeBoard, type ArtifactMeta, type BoardOp, type BoardOpResult, type CommandOutput, type KanbanBoard } from '@oide/protocol';
+import { applyBoardOps, cardContentHash, parseBoard, resolveRoles, serializeBoard, type ArtifactMeta, type BoardOp, type CardImageUpload, type BoardOpResult, type CommandOutput, type KanbanBoard } from '@oide/protocol';
 import { Button, Dialog, Icon, Menu } from '@oide/ui';
 import { ipcErrorMessage, oide } from '../../../lib/bridge';
 import { boardFlowLine, plural } from '../../../lib/format';
@@ -177,7 +177,8 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
   );
 
   const apply = useCallback(
-    (ops: BoardOp[]): Promise<BoardOpResult[] | null> => {
+    /** `extra.images`: screenshots pasted into a card's description, saved with the batch that shows them. */
+    (ops: BoardOp[], extra: { images?: CardImageUpload[] } = {}): Promise<BoardOpResult[] | null> => {
       const current = latest.current;
       if (!current) return Promise.resolve(null);
       /** Each existing card this batch moves into the queue, as the screen shows it now (main approves it only if it still reads so). */
@@ -203,7 +204,8 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
       pending.current++;
       const run = queue.current.then(async () => {
         try {
-          const out = await oide.invoke('artifacts.boardApply', { id: meta.id, ops, ...(Object.keys(seen).length ? { seen } : {}) });
+          const images = extra.images?.length ? { images: extra.images } : {};
+          const out = await oide.invoke('artifacts.boardApply', { id: meta.id, ops, ...(Object.keys(seen).length ? { seen } : {}), ...images });
           onSaved(out.meta, serializeBoard(out.board));
           if (out.closed?.length) setClosedCards((list) => mergeClosed(list, out.closed!));
           return out.results as BoardOpResult[];

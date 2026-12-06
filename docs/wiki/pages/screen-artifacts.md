@@ -274,7 +274,10 @@ Model, operations and agent tools: [kanban-boards.md](kanban-boards.md). Code: `
   note when the description changed meanwhile; **Add acceptance criteria** under it while the text has
   no such heading: appends `## Acceptance criteria` and one empty `- [ ] ` item, opens the editor with
   the cursor on the item, and goes away once the heading is there, see
-  [kanban-boards.md](kanban-boards.md#acceptance-criteria)), **Comments** (author, time, text; delete on hover;
+  [kanban-boards.md](kanban-boards.md#acceptance-criteria); paste or drop a screenshot into the text box,
+  or **Add image**, to put a Markdown image of `images/<hash>.png` (alt text `Screenshot`) at the cursor, with thumbnails under the box
+  and the images shown in the rendered text, large in a dialog on click, see
+  [kanban-boards.md](kanban-boards.md#images)), **Comments** (author, time, text; delete on hover;
   Ctrl/Cmd+Enter posts; comments main wrote when the card followed its agent read **oIDE**, see
   [kanban-boards.md](kanban-boards.md#cards-follow-their-agents); the text is always plain text) and Delete card (asks first). Opening another card, closing the card,
   Start an agent or leaving the board with a description being edited or a comment typed asks **Discard what you

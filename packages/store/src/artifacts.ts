@@ -1,9 +1,13 @@
 import { constants, existsSync } from 'node:fs';
-import { copyFile, lstat, mkdir, open, readdir, readFile, rm, rmdir, stat, writeFile } from 'node:fs/promises';
+import { copyFile, link, lstat, mkdir, open, readdir, readFile, rm, rmdir, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, extname, join } from 'node:path';
 import {
   applyBoardOps,
   ARTIFACT_LIMITS,
+  boardImagePaths,
+  cardImageProblem,
+  isCardImagePath,
+  type CardImageUpload,
   isBoardContent,
   ArtifactMeta,
   defaultBoard,
@@ -1043,6 +1047,9 @@ export class ArtifactStore {
         await mkdir(dirname(dest), { recursive: true });
         // A fresh folder of ours, but still exclusive: nothing already there is ever written through.
         if (f.bytes) await writeFile(dest, f.bytes, { flag: 'wx' });
+        // A board's card image is named by its content and never written in place: every snapshot
+        // shares the one file (a board keeps 200 versions), else a copy.
+        else if (kind === 'board' && f.unchanged && isCardImagePath(f.path)) await link(f.from!, dest).catch(() => copyFile(f.from!, dest, constants.COPYFILE_FICLONE | constants.COPYFILE_EXCL));
         else await copyFile(f.from!, dest, constants.COPYFILE_FICLONE | constants.COPYFILE_EXCL);
       }
       await renameReplacing(tmp, final);
@@ -1316,7 +1323,7 @@ export class ArtifactStore {
      * The user's own batch (main's `artifacts.boardApply` only): approve the cards it puts into the
      * queue that the user saw as they are (`seen`: card id → `cardContentHash`), ADR 0037.
      */
-    opts: { approve?: { seen: Readonly<Record<string, string>> } } = {},
+    opts: { approve?: { seen: Readonly<Record<string, string>> }; images?: readonly CardImageUpload[] } = {},
   ): Promise<{ meta: ArtifactMeta; board: KanbanBoard; results: BoardOpResult[]; approved: string[]; before: KanbanBoard; moves: BoardCardMove[] }> {
     return this.withLock(id, async () => (await this.applyBoardLocked(id, () => ops, ctx, opts))!);
   }
@@ -1335,7 +1342,7 @@ export class ArtifactStore {
     id: string,
     make: (board: KanbanBoard) => readonly BoardOp[],
     ctx: BoardOpContext,
-    opts: { approve?: { seen: Readonly<Record<string, string>> }; skipEmpty?: boolean },
+    opts: { approve?: { seen: Readonly<Record<string, string>> }; images?: readonly CardImageUpload[]; skipEmpty?: boolean },
   ): Promise<{ meta: ArtifactMeta; board: KanbanBoard; results: BoardOpResult[]; approved: string[]; before: KanbanBoard; moves: BoardCardMove[] } | null> {
     const cur = this.metaFromIndex(id);
     if (cur.kind !== 'board') throw new ArtifactError(`${cur.title} is a ${cur.kind}, not a board.`, 'invalid_input', 'wrong_kind');
@@ -1356,6 +1363,7 @@ export class ArtifactStore {
     const plan = await this.currentPlan(cur);
     const bytes = Buffer.from(serializeBoard(after.board), 'utf8');
     plan.set(foldPath(entry), { path: entry, size: bytes.length, bytes });
+    syncCardImages(plan, after.board, opts.images ?? []);
     const note = describeBoardOps(before, after.board, ops, after.results);
     const meta = await this.commit(cur, plan, { entry, author: ctx.author, ...(note ? { note } : {}) });
     if (ctx.author.startsWith('agent:')) this.recordUse(id, ctx.author.slice('agent:'.length), 'write');
@@ -1549,4 +1557,22 @@ export class ArtifactStore {
     });
     return next;
   }
+}
+
+/**
+ * A board's card images (kanban-boards.md › Images) in the version about to be written: the new ones
+ * the user pasted (each checked: type, size, and that it hashes to its name) are added when a card of
+ * the new board shows them, and `images/<hash>.<ext>` files no card shows any more are dropped (older
+ * versions keep them, so History brings them back). Other files of the folder are left alone.
+ */
+function syncCardImages(plan: Plan, board: KanbanBoard, uploads: readonly CardImageUpload[]): void {
+  const shown = boardImagePaths(board);
+  for (const up of uploads) {
+    if (!shown.has(up.path) || plan.has(foldPath(up.path))) continue;
+    const bytes = Buffer.from(up.data, 'base64');
+    const problem = cardImageProblem(up.path, bytes);
+    if (problem) throw new ArtifactError(problem, 'invalid_input', 'bad_path');
+    plan.set(foldPath(up.path), { path: up.path, size: bytes.length, bytes });
+  }
+  for (const [key, f] of plan) if (isCardImagePath(f.path) && !shown.has(f.path)) plan.delete(key);
 }
