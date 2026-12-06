@@ -788,7 +788,14 @@ Telling the branch's failures from the base's is the gate's job, not the builder
   old commit main has fixed since), and only the tip's answer is recorded; a base on another branch (a
   release or stacked branch) records nothing. After each background fetch round, and (debounced, 3
   seconds) when the project folder changes or Autopilot evaluates, it looks at the tip again: a new tip, or
-  a record older than 30 minutes, runs those checks once more; passing there clears the record. While it is set, Autopilot holds new starts for that project
+  a record older than 30 minutes, runs those checks once more; passing there clears the record. A record
+  names only what failed on the commit it names: on a new tip every check of the record is asked again, and
+  one the new tip gives no answer for (the setup failed in the base worktree, a busy machine, a missing tool)
+  is dropped too, so a fix on main ends the hold without a restart (the gate records it again if main still
+  fails). On the same tip an unanswered look keeps the record for another 30 minutes rather than running on
+  every look. A check list that is no longer accepted clears it. A base command whose shell has ended while
+  something it left running (a build server, a daemon) still holds its output pipes ends 5 seconds later
+  (`runShellCommand`), so such a run can no longer block every later base run. While it is set, Autopilot holds new starts for that project
   ([autopilot](autopilot.md#the-governor-hard-rule-6), Settings › Agents › Autopilot › Hold starts while
   main fails a check, on by default). Only ids, commits and check names are kept, never output.
 
