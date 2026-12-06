@@ -133,7 +133,6 @@ export function BranchDialog({
       onClose={close}
       dismissOnScrim={!busy}
       width={520}
-      position="top"
       title="Switch branch"
       description={
         <>
@@ -144,6 +143,11 @@ export function BranchDialog({
         </>
       }
       initialFocus={inputRef}
+      footer={
+        <Button variant="secondary" size={32} disabled={!!busy} onClick={close}>
+          Cancel
+        </Button>
+      }
     >
       <TextField
         ref={inputRef}
@@ -161,7 +165,7 @@ export function BranchDialog({
           }
         }}
       />
-      <div className="mt-3 flex flex-col gap-3 max-h-[360px] overflow-auto">
+      <div className="flex flex-col gap-3 max-h-[360px] overflow-auto -mx-2 px-2">
         {!list && !loadError && (
           <div className="flex items-center gap-2 text-[12px] text-ink-3">
             <Spinner size={12} label="Loading branches" /> Loading branches…
@@ -218,15 +222,10 @@ export function BranchDialog({
         ))}
       </div>
       {error && (
-        <p role="alert" className="mt-3 mb-0 text-[12px] text-bad">
+        <p role="alert" className="m-0 text-[12px] text-bad">
           {error}
         </p>
       )}
-      <div className="mt-4 flex justify-end">
-        <Button variant="secondary" size={32} disabled={!!busy} onClick={close}>
-          Cancel
-        </Button>
-      </div>
     </Dialog>
   );
 }
