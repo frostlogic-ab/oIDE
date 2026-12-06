@@ -1726,3 +1726,51 @@ describe('GitService auto-merge through the forge (ADR 0038)', () => {
     await wrong.svc.dispose();
   });
 });
+
+describe('GitService switchBranch', () => {
+  function repoService(agents: AgentSummary[]) {
+    const repo = mkdtempSync(join(tmpdir(), 'oide-git-switch-'));
+    dirs.push(repo);
+    const sh = (...args: string[]) => execFileSync('git', args, { cwd: repo, encoding: 'utf8', env: { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@x', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@x' } });
+    sh('init', '-q', '-b', 'main');
+    writeFileSync(join(repo, 'a.txt'), 'a\n');
+    sh('add', '-A');
+    sh('-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'init');
+    sh('branch', 'feature');
+    const changed: string[] = [];
+    const svc = new GitService({
+      ctx: { log: { debug: () => {}, warn: () => {}, error: () => {} }, emit: (_e: string, p: { projectId: string }) => (changed.push(p.projectId), true) } as never,
+      store: {} as never,
+      settings: {} as never,
+      worktrees: {} as never,
+      projects: { require: () => ({ id: 'p1', name: 'demo', path: repo }) } as never,
+      agents: { list: () => agents, get: () => undefined, setDiff: () => {} } as never,
+      archiveMerged: async () => {},
+      removeWorktreeOf: async () => false,
+      debounceMs: 0,
+    });
+    return { svc, repo, sh, changed };
+  }
+
+  it('switches the main checkout, lists its branches and says it changed', async () => {
+    const { svc, sh, changed } = repoService([]);
+    expect((await svc.branches('p1')).local.map((b) => b.name).sort()).toEqual(['feature', 'main']);
+    const sync = await svc.switchBranch('p1', 'feature', 'local');
+    expect(sync.branch).toBe('feature');
+    expect(sh('branch', '--show-current').trim()).toBe('feature');
+    expect(changed).toContain('p1');
+    await svc.dispose();
+  });
+
+  it('refuses while an agent works in the project folder', async () => {
+    const holder = { id: 'a1', projectId: 'p1', title: 'Folder agent', status: 'running' } as unknown as AgentSummary;
+    const { svc, repo, sh } = repoService([holder]);
+    (holder as { worktreePath?: string }).worktreePath = repo;
+    await expect(svc.switchBranch('p1', 'feature', 'local')).rejects.toThrow(/"Folder agent" works in the project folder/);
+    expect(sh('branch', '--show-current').trim()).toBe('main');
+    // A stopped one does not hold the folder.
+    (holder as { status: string }).status = 'stopped';
+    expect((await svc.switchBranch('p1', 'feature', 'local')).branch).toBe('feature');
+    await svc.dispose();
+  });
+});

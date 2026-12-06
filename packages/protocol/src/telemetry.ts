@@ -595,6 +595,11 @@ export const TELEMETRY_EVENTS = {
     question: 'Do people throw away uncommitted changes in the main checkout from Source control (Revert…), how many files, and all of them or a pick?',
     props: z.object({ files: CountBucket, all: z.boolean() }),
   }),
+  branch_switched: def({
+    from: 'main',
+    question: 'Do people change the branch of the main checkout from Source control, to an existing local branch, a remote one or a new one, and do uncommitted changes come along?',
+    props: z.object({ source: z.enum(['local', 'remote', 'new']), carried: z.boolean() }),
+  }),
   file_changes_discarded: def({
     from: 'main',
     question: 'Do people throw away changes from the Files tree (right click › Discard changes), in the main checkout or an agent worktree, and how many files at once?',
