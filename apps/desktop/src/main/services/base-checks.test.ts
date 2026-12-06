@@ -45,6 +45,7 @@ function harness(opts: { trusted?: boolean; accepted?: boolean; setup?: string; 
   let most = 0;
   const commands: string[] = [];
   const setupExits = [...(opts.setupExits ?? [])];
+  const list = { accepted: opts.accepted ?? true };
   const run = vi.fn(async (cwd: string, command: string) => {
     running++;
     most = Math.max(most, running);
@@ -72,7 +73,7 @@ function harness(opts: { trusted?: boolean; accepted?: boolean; setup?: string; 
   const svc = new BaseChecksService({
     userDataDir: dir,
     project: (id) => (id === 'p1' ? { path: '/repo', trusted: opts.trusted ?? true } : undefined),
-    checks: async () => ({ checks: CHECKS, accepted: opts.accepted ?? true, hash: 'h1' }),
+    checks: async () => ({ checks: CHECKS, accepted: list.accepted, hash: 'h1' }),
     setup: async () => opts.setup,
     git,
     run: runWithOutput,
@@ -88,7 +89,7 @@ function harness(opts: { trusted?: boolean; accepted?: boolean; setup?: string; 
     (git.mergeBase as ReturnType<typeof vi.fn>).mockImplementationOnce(async () => bases.get(agentWt));
     return svc.compare({ projectId: 'p1', worktree: dir, baseRef, checkIds });
   };
-  return { svc, dir, git, run, commands, added, onMainChanged, onTipPasses, tips, on, clock, sleep, compareAs, most: () => most };
+  return { svc, dir, git, run, commands, added, onMainChanged, onTipPasses, tips, on, clock, sleep, compareAs, list, setupExits, most: () => most };
 }
 
 describe('baseResult: what a base command says about main', () => {
@@ -275,6 +276,54 @@ describe('BaseChecksService: what main fails (Autopilot holds on it)', () => {
     h.clock.now += FAILING_TTL_MS;
     await h.svc.refresh('p1');
     expect(h.svc.runs).toBe(2);
+    expect(h.svc.mainFailing('p1')).toBeUndefined();
+  });
+
+  it('a fix on main whose run gives no answer (the setup fails there) still ends the hold', async () => {
+    const h = harness({ setup: 'pnpm install', on: { [SHA_A]: { test: { exit: 1 } }, [SHA_C]: {} } });
+    await h.compareAs('/wt/a1');
+    await h.svc.settled();
+    expect(h.svc.mainFailing('p1')).toBeDefined();
+    h.tips.set('main', SHA_C);
+    h.setupExits.push(1);
+    await h.svc.refresh('p1');
+    expect(h.added).toEqual([SHA_A, SHA_C]);
+    expect(h.svc.mainFailing('p1')).toBeUndefined();
+    expect(h.onMainChanged).toHaveBeenCalledTimes(2);
+  });
+
+  it('a new tip is asked about every check of the record, not only the one that failed last', async () => {
+    const h = harness({ on: { [SHA_A]: { lint: { exit: 1 }, test: { exit: 1 } }, [SHA_C]: { lint: { exit: 1 } } } });
+    await h.compareAs('/wt/a1');
+    await h.svc.settled();
+    expect(h.svc.mainFailing('p1')?.checks.map((c) => c.id)).toEqual(['lint', 'test']);
+    h.tips.set('main', SHA_C);
+    await h.svc.refresh('p1');
+    expect(h.svc.mainFailing('p1')).toMatchObject({ sha: SHA_C, checks: [{ id: 'lint' }] });
+  });
+
+  it('on the same tip an unanswered look keeps the hold, and is not run again on every look', async () => {
+    const h = harness({ setup: 'pnpm install', on: { [SHA_A]: { test: { exit: 1 } } } });
+    await h.compareAs('/wt/a1');
+    await h.svc.settled();
+    h.clock.now += FAILING_TTL_MS;
+    h.setupExits.push(1);
+    await h.svc.refresh('p1');
+    expect(h.svc.runs).toBe(2);
+    expect(h.svc.mainFailing('p1')).toBeDefined();
+    await h.svc.refresh('p1');
+    await h.svc.refresh('p1');
+    expect(h.svc.runs).toBe(2);
+  });
+
+  it('a check list that is no longer accepted ends the hold', async () => {
+    const h = harness();
+    await h.compareAs('/wt/a1');
+    await h.svc.settled();
+    expect(h.svc.mainFailing('p1')).toBeDefined();
+    h.list.accepted = false;
+    h.tips.set('main', SHA_C);
+    await h.svc.refresh('p1');
     expect(h.svc.mainFailing('p1')).toBeUndefined();
   });
 
