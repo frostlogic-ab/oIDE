@@ -2,7 +2,7 @@
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { AgentSummary, applyBoardOps, ArtifactMeta, cardContentHash, defaultBoard, parseBoard, serializeBoard, Settings, TIP_IDS, type BoardOp, type CommandOutput, type KanbanBoard, type OideBridge, type TipId } from '@oide/protocol';
+import { AgentSummary, applyBoardOps, ArtifactMeta, cardContentHash, cardImagePath, defaultBoard, parseBoard, serializeBoard, Settings, TIP_IDS, type BoardOp, type CommandOutput, type KanbanBoard, type OideBridge, type TipId } from '@oide/protocol';
 import { installFallbackBridge } from '../../../lib/bridge';
 import { settings as fxSettings } from '../../../lib/mock/fixtures';
 import { useSettings } from '../../../stores/settings';
@@ -32,6 +32,8 @@ let boardFlow: { shipped: number; medianLeadMs?: number; leadFrom?: 'approval' |
 let autopilot: { enabled: boolean; next?: string; holding?: string; eligible: number; waiting: number; unapproved: number; running: number; startsToday: number };
 const autopilotCalls: unknown[] = [];
 const seenCalls: Array<Record<string, string>> = [];
+/** Images sent with `artifacts.boardApply` (kanban-boards.md › Images). */
+const imageCalls: unknown[] = [];
 /** Main's issue sync of this board (kanban-boards.md › Sources), as `issues.status` returns it; null: not answered. */
 let issueStatus: CommandOutput<'issues.status'> | null;
 const issueCalls: Array<[string, unknown]> = [];
@@ -49,9 +51,10 @@ const detailNow = (): Detail => ({ meta: meta(), content: serializeBoard(board),
 
 const invoke = vi.fn(async (command: string, input: unknown): Promise<unknown> => {
   if (command === 'artifacts.boardApply') {
-    const { ops, seen } = input as { ops: BoardOp[]; seen?: Record<string, string> };
+    const { ops, seen, images } = input as { ops: BoardOp[]; seen?: Record<string, string>; images?: unknown[] };
     calls.push(ops);
     if (seen) seenCalls.push(seen);
+    if (images) imageCalls.push(images);
     if (refuse) throw new Error(`[invalid_input] ${refuse}`);
     const out = applyBoardOps(board, ops, { author: 'user' });
     board = out.board;
@@ -131,6 +134,7 @@ beforeEach(() => {
   calls.length = 0;
   approveCalls.length = 0;
   seenCalls.length = 0;
+  imageCalls.length = 0;
   approvals = {};
   boardFlow = { shipped: 0 };
   autopilot = { enabled: false, eligible: 0, waiting: 0, unapproved: 0, running: 0, startsToday: 0 };
@@ -293,6 +297,39 @@ describe('BoardViewer (ADR 0022)', () => {
     expect(within(panel).queryByRole('button', { name: 'Add acceptance criteria' })).toBeNull();
     // A new card's description stays empty: no template is forced.
     expect(board.cards[1]!.body).toBe('');
+  });
+
+  it('a screenshot pasted into the description goes in as Markdown, is saved with it and shows in the card', async () => {
+    render(<Harness />);
+    fireEvent.click(screen.getByRole('button', { name: 'Fix login' }));
+    const panel = screen.getByRole('complementary', { name: 'Card' });
+    fireEvent.click(within(panel).getByRole('button', { name: 'Edit' }));
+    const box = within(panel).getByRole('textbox', { name: 'Description (Markdown)' }) as HTMLTextAreaElement;
+    box.setSelectionRange(box.value.length, box.value.length);
+    const bytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 7, 7]);
+    const path = cardImagePath(bytes)!;
+    const file = new File([bytes], 'image.png', { type: 'image/png' });
+    fireEvent.paste(box, { clipboardData: { files: [file] } });
+    await waitFor(() => expect(box.value).toBe(`Users are logged out.
+![Screenshot](${path})
+`));
+    // A thumbnail while editing.
+    expect(within(within(panel).getByRole('list', { name: 'Images in the description' })).getByRole('img', { name: 'Screenshot' })).toBeTruthy();
+    // A plain text paste is left to the text box, also when a picture of the text comes with it (spreadsheet cells).
+    expect(fireEvent.paste(box, { clipboardData: { files: [] } })).toBe(true);
+    expect(fireEvent.paste(box, { clipboardData: { files: [file], getData: (t: string) => (t === 'text/plain' ? 'A1	B1' : '') } })).toBe(true);
+    fireEvent.click(within(panel).getByRole('button', { name: 'Save' }));
+    const data = btoa(String.fromCharCode(...bytes));
+    await waitFor(() => expect(imageCalls.at(-1)).toEqual([{ path, data }]));
+    expect(calls.at(-1)).toEqual([{ op: 'update_card', cardId: board.cards[0]!.id, body: `Users are logged out.
+![Screenshot](${path})
+` }]);
+    await waitFor(() => expect(within(panel).queryByRole('textbox', { name: 'Description (Markdown)' })).toBeNull());
+    const img = within(within(panel).getByRole('region', { name: 'Description' })).getByRole('img', { name: 'Screenshot' }) as HTMLImageElement;
+    expect(img.getAttribute('src')).toBe(`data:image/png;base64,${data}`);
+    // Click: the image large, in a dialog.
+    fireEvent.click(img);
+    expect(within(screen.getByRole('dialog', { name: 'Screenshot' })).getByRole('img', { name: 'Screenshot' })).toBeTruthy();
   });
 
   it('teaches Add acceptance criteria once, on a queued card without criteria, when the reviewer is on', async () => {

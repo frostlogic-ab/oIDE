@@ -4,6 +4,7 @@ import type { AgentSummary, OverlapWarning, Project, WorktreeInfo } from '@oide/
 import { openPrPage } from '../../components/PrLink';
 import { OnceTip } from '../../components/OnceTip';
 import { navigate } from '../../stores/router';
+import { BranchDialog } from './BranchDialog';
 import { CommitDialog } from './CommitDialog';
 import { openDiverged } from './DivergedDialog';
 import { RevertDialog } from './RevertDialog';
@@ -27,6 +28,7 @@ export interface ProjectCardProps {
 export function ProjectCard({ project, git, agents, open, onToggle, logOpen, onToggleLog }: ProjectCardProps) {
   const [commitOpen, setCommitOpen] = useState(false);
   const [revertOpen, setRevertOpen] = useState(false);
+  const [branchOpen, setBranchOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const sync = git.sync ? syncView(git.sync) : undefined;
   const dirty = git.sync?.dirtyFiles ?? [];
@@ -63,7 +65,22 @@ export function ProjectCard({ project, git, agents, open, onToggle, logOpen, onT
         </span>
         <div className="flex-1" />
         {git.loading && !git.loadedAt && <Spinner size={12} label={`Loading ${project.name}`} />}
-        <span className="font-mono text-[11.5px] px-2 py-0.5 rounded-sm bg-selected text-ink-2">{branch}</span>
+        {/* The branch chip switches the main checkout's branch (local, remote or a new one). */}
+        <button
+          type="button"
+          onClick={() => setBranchOpen(true)}
+          disabled={!git.sync}
+          aria-haspopup="dialog"
+          aria-label={`Switch branch in ${project.name}, now on ${branch}`}
+          title="Switch branch"
+          className="flex items-center gap-1 font-mono text-[11.5px] px-2 py-0.5 rounded-sm bg-selected text-ink-2 border border-transparent cursor-pointer hover:border-line-3 hover:text-ink focus-visible:border-accent focus-visible:outline-none disabled:cursor-default disabled:hover:border-transparent disabled:hover:text-ink-2 max-w-[260px]"
+        >
+          <Icon name="branch" size={12} className="text-ink-3 shrink-0" />
+          <span className="truncate">{branch}</span>
+          <span aria-hidden="true" className="text-ink-3 text-[10px]">
+            ▾
+          </span>
+        </button>
         {sync ? (
           <>
             <span className="text-[12px]" style={{ color: sync.color }}>
@@ -183,6 +200,14 @@ export function ProjectCard({ project, git, agents, open, onToggle, logOpen, onT
         projectName={project.name}
         branch={branch}
         files={dirty}
+      />
+      <BranchDialog
+        open={branchOpen}
+        onClose={() => setBranchOpen(false)}
+        projectId={project.id}
+        projectName={project.name}
+        branch={branch}
+        dirty={dirty.length}
       />
       <RevertDialog
         open={revertOpen}

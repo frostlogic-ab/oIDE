@@ -597,6 +597,11 @@ export const TELEMETRY_EVENTS = {
     question: 'Do people throw away uncommitted changes in the main checkout from Source control (Revert…), how many files, and all of them or a pick?',
     props: z.object({ files: CountBucket, all: z.boolean() }),
   }),
+  branch_switched: def({
+    from: 'main',
+    question: 'Do people change the branch of the main checkout from Source control, to an existing local branch, a remote one or a new one, and do uncommitted changes come along?',
+    props: z.object({ source: z.enum(['local', 'remote', 'new']), carried: z.boolean() }),
+  }),
   file_changes_discarded: def({
     from: 'main',
     question: 'Do people throw away changes from the Files tree (right click › Discard changes), in the main checkout or an agent worktree, and how many files at once?',
@@ -1048,6 +1053,11 @@ export const TELEMETRY_EVENTS = {
     question:
       'Do people approve kanban cards for agents to pick up (ADR 0037), by moving them into the queue column or with the Approve button (after a change, or on a card already there), and how many at once?',
     props: z.object({ via: z.enum(['move', 'button']), cards: CountBucket }),
+  }),
+  board_card_images_added: def({
+    from: 'main',
+    question: 'Do people paste screenshots into kanban card descriptions to show agents what they mean, and how many at once?',
+    props: z.object({ images: CountBucket }),
   }),
   board_card_followed: def({
     from: 'main',

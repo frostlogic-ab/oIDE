@@ -8,7 +8,9 @@ import { Id } from './agent.js';
  *
  * Why a project's queue holds:
  * - `paused`: Pause in the status bar;
- * - `main_dirty`: the main checkout has local changes (tracked or untracked) or a merge in progress;
+ * - `main_dirty`: the main checkout has local changes (tracked or untracked) or a merge in progress; oIDE's
+ *   own repo artifacts (`REPO_ARTIFACTS_FOLDER`: the board Autopilot moves cards on, designs, docs) do not
+ *   count, since oIDE writes them in the project folder as it works and a merge never includes them;
  * - `main_not_base`: the main checkout is not on the agents' base branch (or on a detached HEAD);
  * - `no_upstream`: push is on and main's branch has no upstream to push to;
  * - `main_behind`: push is on and main is behind its upstream (pull first);
@@ -18,6 +20,13 @@ import { Id } from './agent.js';
  * - `push_refused`: the remote refused the last push (a protected branch, no rights); held until main is
  *   no longer ahead of its upstream (a person pushed) or the setting changes.
  */
+/**
+ * Repo artifacts' folder in the project folder (`<project>/.oide/artifacts/`, forward slashes, relative to the
+ * project folder). Local changes there do not hold the queue: every card Autopilot moves rewrites its board
+ * there, so a project whose board lives in the repo would otherwise never land on its own.
+ */
+export const REPO_ARTIFACTS_FOLDER = '.oide/artifacts/';
+
 export const LOCAL_LANDING_HOLDS = ['paused', 'main_dirty', 'main_not_base', 'no_upstream', 'main_behind', 'main_ahead', 'no_checks', 'push_refused'] as const;
 export const LocalLandingHold = z.enum(LOCAL_LANDING_HOLDS);
 export type LocalLandingHold = z.infer<typeof LocalLandingHold>;

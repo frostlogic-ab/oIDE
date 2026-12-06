@@ -66,12 +66,13 @@ export function registerArtifactHandlers(router: IpcRouter, s: Services, ctx: Ma
   // approval is kept in oIDE's database, never in board.json, and only this path (and boardApprove)
   // writes one. The same move from an agent (board_update) approves nothing.
   // A card that already existed is approved only if it still reads as the screen showed it (`seen`).
-  router.register('artifacts.boardApply', async ({ id, ops, seen }) => {
+  // Images pasted into a card's description travel with the batch that saves it (one version), checked by the store.
+  router.register('artifacts.boardApply', async ({ id, ops, seen, images }) => {
     // Flow (Usage › Flow): an agent the user started from a card (Spawn links it here). The card's
     // approval is read before the change, which may drop it; only one that still holds counts.
     const links = ops.flatMap((op) => (op.op === 'link_agent' ? [{ cardId: op.cardId, agentId: op.agentId }] : []));
     const approvals = links.length ? await a.boardApprovals(id).catch(() => ({}) as Awaited<ReturnType<typeof a.boardApprovals>>) : {};
-    const out = await wrap(a.updateBoard(id, ops, { author: 'user' }, { approve: { seen: seen ?? {} } }));
+    const out = await wrap(a.updateBoard(id, ops, { author: 'user' }, { approve: { seen: seen ?? {} }, ...(images?.length ? { images } : {}) }));
     // The person's own title and description edits: only those can be sent to a card's agent.
     s.cardChanges.noteUserEdit(id, ops, out.board);
     // A card the person closed (Won't do) or deleted while its agent works: the board offers to stop it.

@@ -4,7 +4,7 @@
  * is a board operation, saved at once (text fields when they lose focus or on Enter).
  */
 import { useEffect, useId, useRef, useState } from 'react';
-import { BOARD_LIMITS, blockersOf, cardIssueUrl, cardsBlockedBy, goalForCard, gateLineVerified, hasAcceptanceCriteriaHeading, latestGateComment, resolveRoles, type AgentSummary, type ArtifactMeta, type BoardCard, type BoardOp, type BoardOpResult, type BoardProperty, type BoardValueInput, type KanbanBoard } from '@oide/protocol';
+import { BOARD_LIMITS, CARD_IMAGE_LIMITS, blockersOf, cardImageMarkdown, cardImageRefs, type CardImageUpload, cardIssueUrl, cardsBlockedBy, goalForCard, gateLineVerified, hasAcceptanceCriteriaHeading, latestGateComment, resolveRoles, type AgentSummary, type ArtifactMeta, type BoardCard, type BoardOp, type BoardOpResult, type BoardProperty, type BoardValueInput, type KanbanBoard } from '@oide/protocol';
 import { agentStatusMeta, Button, Checkbox, Dialog, Icon, IconButton, Select, StatusDot, Tooltip, cn } from '@oide/ui';
 import { OnceTip } from '../../../components/OnceTip';
 import { APPROVAL_TIPS } from '../../../lib/badgeTips';
@@ -20,6 +20,7 @@ import { toast } from '../../../stores/ui';
 import { issueLabel } from './issueSync';
 import { CriteriaChecklist } from '../../Review/CriteriaChecklist';
 import { approvalText, blockerCandidates, chipStyle, commentAuthorLabel, withAcceptanceCriteria, type CardApproval } from './boardModel';
+import { imageFiles, insertImageMarkdown, readCardImage, rememberCardImage, useCardImages, type PendingCardImage } from './cardImages';
 
 export interface CardPanelProps {
   meta: ArtifactMeta;
@@ -32,7 +33,8 @@ export interface CardPanelProps {
   onApprove?: (cardId: string) => Promise<boolean>;
   /** Open another card (a blocker, or a card this one blocks). */
   onOpenCard?: (id: string) => void;
-  apply: (ops: BoardOp[]) => Promise<BoardOpResult[] | null>;
+  /** `extra.images`: screenshots pasted into the description, saved with it (kanban-boards.md › Images). */
+  apply: (ops: BoardOp[], extra?: { images?: CardImageUpload[] }) => Promise<BoardOpResult[] | null>;
   announce: (message: string) => void;
   onClose: () => void;
   /** Runs `action` now, or after the user agreed to drop what they typed in the card. */
@@ -185,7 +187,16 @@ export function CardPanel({ meta, board, card, agents, approval, onApprove, onOp
           <p className="m-0 text-[11.5px] text-ink-3 leading-[1.5]">The agent gets the card as its task and keeps it up to date on the board.</p>
         </section>
 
-        <DescriptionField key={`body-${card.id}`} body={card.body} onSave={(body) => update({ body })} onDirty={setDescDirty} criteriaTip={inQueue && reviewerOn} />
+        <DescriptionField
+          key={`body-${card.id}`}
+          boardId={meta.id}
+          version={meta.version}
+          body={card.body}
+          onSave={(body, images) => apply([{ op: 'update_card', cardId: card.id, body }], images.length ? { images } : {})}
+          onDirty={setDescDirty}
+          announce={announce}
+          criteriaTip={inQueue && reviewerOn}
+        />
 
         <Comments card={card} agents={agents} apply={apply} onDirty={setCommentDirty} />
       </div>
@@ -667,9 +678,28 @@ function MultiSelect({ id, property: p, value, onChange }: { id: string; propert
 /**
  * The card's Markdown description: rendered, with Edit (Ctrl/Cmd+Enter saves, Esc cancels).
  * `criteriaTip`: the card is in the queue and the reviewer is on, so teach Add acceptance criteria.
+ * Images (kanban-boards.md › Images): paste or drop a screenshot into the text box, or Add image; each
+ * becomes `![Screenshot](images/<hash>.png)` and goes to main with the save. Click one to see it large.
  */
-function DescriptionField({ body, onSave, onDirty, criteriaTip = false }: { body: string; onSave: (body: string) => Promise<BoardOpResult[] | null>; onDirty: (dirty: boolean) => void; criteriaTip?: boolean }) {
+function DescriptionField({
+  boardId,
+  version,
+  body,
+  onSave,
+  onDirty,
+  announce,
+  criteriaTip = false,
+}: {
+  boardId: string;
+  version: number;
+  body: string;
+  onSave: (body: string, images: CardImageUpload[]) => Promise<BoardOpResult[] | null>;
+  onDirty: (dirty: boolean) => void;
+  announce: (message: string) => void;
+  criteriaTip?: boolean;
+}) {
   const [editing, setEditing] = useState(false);
+  const headingIdBase = useId();
   const [draft, setDraft] = useState(body);
   useEffect(() => onDirty(editing && draft !== startedFrom.current), [editing, draft, onDirty]);
   const [busy, setBusy] = useState(false);
@@ -684,6 +714,7 @@ function DescriptionField({ body, onSave, onDirty, criteriaTip = false }: { body
   const edit = () => {
     startedFrom.current = body;
     setDraft(body);
+    setPending({});
     setEditing(true);
   };
   const textarea = useRef<HTMLTextAreaElement>(null);
@@ -708,11 +739,52 @@ function DescriptionField({ body, onSave, onDirty, criteriaTip = false }: { body
     setEditing(true);
     setCursor(next.cursor);
   };
+  /** Images pasted or dropped since editing began, by path (sent with the save that shows them). */
+  const [pending, setPending] = useState<Record<string, PendingCardImage>>({});
+  const [zoom, setZoom] = useState<{ src: string; alt: string } | null>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const shown = useCardImages(boardId, body, version);
+  const draftSaved = useCardImages(boardId, editing ? draft : '', version);
+  const draftRefs = editing ? cardImageRefs(draft) : [];
+  const urlOf = (path: string) => pending[path]?.url ?? draftSaved[path];
+  /** Read the images and put each one's Markdown where the cursor is. */
+  const addImages = async (files: File[]) => {
+    const el = textarea.current;
+    let text = el?.value ?? draft;
+    let at = el ? el.selectionEnd : text.length;
+    const added: PendingCardImage[] = [];
+    for (const f of files) {
+      const img = await readCardImage(f);
+      if (typeof img === 'string') {
+        toast(img, 'error');
+        continue;
+      }
+      added.push(img);
+      const next = insertImageMarkdown(text, at, cardImageMarkdown(img.path));
+      text = next.text;
+      at = next.cursor;
+    }
+    if (!added.length) return;
+    setPending((p) => ({ ...p, ...Object.fromEntries(added.map((i) => [i.path, i])) }));
+    setDraft(text);
+    setCursor(at);
+    announce(added.length === 1 ? 'Added an image to the description.' : `Added ${added.length} images to the description.`);
+  };
   const save = async () => {
+    // Only the pasted images the text still shows go to main (a removed one is simply dropped).
+    const uploads = cardImageRefs(draft).flatMap((r) => (pending[r.path] ? [{ path: r.path, data: pending[r.path]!.data }] : []));
+    if (uploads.length > CARD_IMAGE_LIMITS.perSave) {
+      toast(`Save at most ${CARD_IMAGE_LIMITS.perSave} new images at once: save, then add the rest.`, 'error');
+      return;
+    }
     setBusy(true);
-    const res = draft === body ? [] : await onSave(draft);
+    for (const u of uploads) rememberCardImage(boardId, u.path, pending[u.path]!.url);
+    const res = draft === body ? [] : await onSave(draft, uploads);
     setBusy(false);
-    if (res) stop();
+    if (res) {
+      setPending({});
+      stop();
+    }
   };
   return (
     <section aria-label="Description" className="flex flex-col gap-2">
@@ -735,11 +807,29 @@ function DescriptionField({ body, onSave, onDirty, criteriaTip = false }: { body
           <textarea
             ref={textarea}
             aria-label="Description (Markdown)"
+            aria-describedby={`${headingIdBase}-images`}
             autoFocus
             value={draft}
             rows={12}
             maxLength={50_000}
             onChange={(e) => setDraft(e.target.value)}
+            onPaste={(e) => {
+              // Spreadsheet cells come with a picture of them too: text on the clipboard stays a text paste.
+              if (e.clipboardData?.getData?.('text/plain')) return;
+              const files = imageFiles(e.clipboardData?.files);
+              if (!files.length) return;
+              e.preventDefault();
+              void addImages(files);
+            }}
+            onDragOver={(e) => {
+              if ([...(e.dataTransfer?.items ?? [])].some((i) => i.kind === 'file' && i.type.startsWith('image/'))) e.preventDefault();
+            }}
+            onDrop={(e) => {
+              const files = imageFiles(e.dataTransfer?.files);
+              if (!files.length) return;
+              e.preventDefault();
+              void addImages(files);
+            }}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
                 e.preventDefault();
@@ -751,6 +841,21 @@ function DescriptionField({ body, onSave, onDirty, criteriaTip = false }: { body
             }}
             className="w-full resize-y rounded-md border border-line-3 bg-card px-2.5 py-2 font-mono text-[12.5px] leading-[1.55] text-ink outline-none focus:border-accent"
           />
+          {draftRefs.length > 0 && (
+            <ul aria-label="Images in the description" className="list-none m-0 p-0 flex flex-wrap gap-2">
+              {draftRefs.map((r) => {
+                const url = urlOf(r.path);
+                return (
+                  <li key={r.path} className="w-[72px] h-[54px] rounded-md border border-line-2 bg-chrome overflow-hidden grid place-items-center">
+                    {url ? <img src={url} alt={r.alt || 'Image'} className="max-w-full max-h-full object-contain" /> : <Icon name="warning" size={14} className="text-ink-3" aria-label="Image not found" />}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          <p id={`${headingIdBase}-images`} className="m-0 text-[11.5px] text-ink-3">
+            Paste or drop a screenshot to show it to the agent (PNG, JPEG, GIF or WebP).
+          </p>
           <div className="flex gap-2">
             <Button size={28} variant="primary" onClick={() => void save()} disabled={busy}>
               {busy ? 'Saving…' : 'Save'}
@@ -758,10 +863,37 @@ function DescriptionField({ body, onSave, onDirty, criteriaTip = false }: { body
             <Button size={28} variant="ghost" onClick={stop}>
               Cancel
             </Button>
+            <span className="flex-1" />
+            <Button size={28} variant="ghost" icon="plus" onClick={() => fileInput.current?.click()} title="Add a screenshot or other image from a file">
+              Add image
+            </Button>
+            <input
+              ref={fileInput}
+              type="file"
+              accept="image/png,image/jpeg,image/gif,image/webp"
+              multiple
+              hidden
+              aria-label="Image to add"
+              onChange={(e) => {
+                const files = imageFiles(e.target.files);
+                e.target.value = '';
+                if (files.length) void addImages(files);
+              }}
+            />
           </div>
         </>
       ) : body.trim() ? (
-        <MarkdownView source={body} className="text-[13px]" />
+        <MarkdownView
+          source={body}
+          images={shown}
+          className="text-[13px]"
+          onClickCapture={(e) => {
+            const img = (e.target as HTMLElement).closest('img[data-card-image]');
+            if (!(img instanceof HTMLImageElement)) return;
+            e.preventDefault();
+            setZoom({ src: img.src, alt: img.alt });
+          }}
+        />
       ) : (
         <button type="button" onClick={edit} className="text-left text-[12.5px] text-ink-3 rounded-md border border-dashed border-line-3 px-3 py-2.5 hover:text-ink-2">
           Add a description: the spec an agent builds from (Markdown).
@@ -777,6 +909,11 @@ function DescriptionField({ body, onSave, onDirty, criteriaTip = false }: { body
       <OnceTip id="board.add-criteria" anchorRef={addCriteriaRef} when={criteriaTip && !hasCriteria} placement="left" title="Tell the reviewer what done means">
         Add acceptance criteria as a checklist: the reviewer checks each one.
       </OnceTip>
+      {zoom && (
+        <Dialog open onClose={() => setZoom(null)} title={zoom.alt || 'Image'} width={1100} showClose>
+          <img src={zoom.src} alt={zoom.alt || 'Image'} className="block max-w-full max-h-[75vh] mx-auto object-contain rounded-md" />
+        </Dialog>
+      )}
     </section>
   );
 }

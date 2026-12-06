@@ -435,6 +435,19 @@ describe('archived agents and the PR lifecycle', () => {
     expect(JSON.stringify(events)).not.toMatch(/secret|plan|p1/);
   });
 
+  it('branch_switched says local, remote or new and whether changes came along, never the branch name', () => {
+    const { o, events } = make();
+    o.command('git.switchBranch', { projectId: 'p1', branch: 'secret-feature', source: 'local' }, { branch: 'secret-feature', ahead: 0, behind: 0, dirtyFiles: [] });
+    o.command('git.switchBranch', { projectId: 'p1', branch: 'origin/secret-x', source: 'remote' }, { branch: 'secret-x', ahead: 0, behind: 0, dirtyFiles: ['plan.md'] });
+    o.command('git.switchBranch', { projectId: 'p1', branch: 'secret/new', source: 'new' }, { branch: 'secret/new', ahead: 0, behind: 0, dirtyFiles: [] });
+    expect(events).toEqual([
+      { name: 'branch_switched', props: { source: 'local', carried: false } },
+      { name: 'branch_switched', props: { source: 'remote', carried: true } },
+      { name: 'branch_switched', props: { source: 'new', carried: false } },
+    ]);
+    expect(JSON.stringify(events)).not.toMatch(/secret|plan|p1/);
+  });
+
   it('file_changes_discarded buckets the files and says main or worktree, never the paths or root', () => {
     const { o, events } = make();
     o.command('files.discardChanges', { root: 'C:/secret/repo', paths: ['secret/plan.md'] }, { reverted: 1, against: 'head' });
@@ -507,6 +520,17 @@ describe('archived agents and the PR lifecycle', () => {
       { name: 'board_card_approved', props: { via: 'button', cards: '1' } },
     ]);
     expect(JSON.stringify(events)).not.toMatch(/Secret|c_secret|c_other|b1/);
+  });
+
+  it('board_card_images_added counts the images a save carries, never their names or bytes', () => {
+    const { o, events } = make();
+    const path = `images/${'a'.repeat(64)}.png`;
+    o.command('artifacts.boardApply', { id: 'b1', ops: [{ op: 'update_card', cardId: 'c_secret', body: `![Secret](${path})` }], images: [{ path, data: 'U2VjcmV0' }] }, {});
+    expect(events).toEqual([
+      { name: 'board_changed', props: { by: 'user', area: 'cards', ops: '1' } },
+      { name: 'board_card_images_added', props: { images: '1' } },
+    ]);
+    expect(JSON.stringify(events)).not.toMatch(/Secret|c_secret|aaaa|U2VjcmV0|b1/);
   });
 
   it('artifact_imported says how it came in, the kind and the format, never the link, title or content', () => {

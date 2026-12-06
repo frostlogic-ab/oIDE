@@ -483,6 +483,46 @@ describe('board tools (ADR 0022)', () => {
     expect(uses.map((u) => u.op)).toEqual(['write', 'read', 'read']);
   });
 
+  it('board_read of one card sends the images its description shows, and never one that does not hash to its name', async () => {
+    const { applyBoardOps, defaultBoard, cardImageMarkdown, cardImagePath } = await import('@oide/protocol');
+    const png = (n: number) => Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, n]);
+    const good = cardImagePath(png(1))!;
+    const forged = cardImagePath(png(2))!;
+    const missing = cardImagePath(png(3))!;
+    const files: Record<string, Buffer> = { [good]: png(1), [forged]: png(9) };
+    const body = ['Header overlaps:', cardImageMarkdown(good, 'Header'), cardImageMarkdown(forged), cardImageMarkdown(missing)].join('\n\n');
+    const { board, results } = applyBoardOps(defaultBoard(), [{ op: 'add_card', title: 'Fix header', body }], { author: 'user' });
+    const meta: ArtifactMeta = { id: 'art-b', slug: 'backlog', title: 'Backlog', kind: 'board', location: 'app-data', version: 1, entry: 'board.json', createdAt: 1, updatedAt: 1 };
+    const backend: ArtifactsBackend = {
+      ...memoryArtifacts(),
+      readBoard: async () => ({ meta, board }),
+      updateBoard: async () => ({ meta, results: [] }),
+      readFile: async (_c, _id, path) => {
+        const f = files[path];
+        if (!f) throw new Error(`Unknown artifact file ${path}`);
+        return { encoding: 'base64', data: f.toString('base64') };
+      },
+    };
+    const server = new OideMcpServer({ appDataDir: mkdtempSync(join(tmpdir(), 'oide-mcp-')), artifacts: backend });
+    servers.push(server);
+    await server.start();
+    const reg = await server.registerAgent('agent-1', recorder().handlers);
+    const client = await connect(reg.url, reg.secret);
+    const out = (await client.callTool({ name: 'board_read', arguments: { id: 'art-b', cardId: results[0]!.cardId } })) as { content: Array<{ type: string; text?: string; data?: string; mimeType?: string }> };
+    const head = JSON.parse(out.content[0]!.text!);
+    expect(head.card.images).toEqual([
+      { path: good, alt: 'Header' },
+      { path: forged, alt: 'Screenshot' },
+      { path: missing, alt: 'Screenshot' },
+    ]);
+    expect(head.imageNotes).toEqual([expect.stringMatching(/not shown: .*does not hold/), expect.stringMatching(/not shown: the board has no such file/)]);
+    const images = out.content.filter((c) => c.type === 'image');
+    expect(images).toEqual([{ type: 'image', data: png(1).toString('base64'), mimeType: 'image/png' }]);
+    // The whole board (no card) carries no images.
+    const all = (await client.callTool({ name: 'board_read', arguments: { id: 'art-b' } })) as { content: Array<{ type: string }> };
+    expect(all.content.map((c) => c.type)).toEqual(['text']);
+  });
+
   it('board_update sets blockers, board_read shows them with the roles, and set_roles is refused (ADR 0037)', async () => {
     const { applyBoardOps, defaultBoard } = await import('@oide/protocol');
     let board = defaultBoard();
