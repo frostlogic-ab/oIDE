@@ -2,7 +2,7 @@
 
 A card's description can now show screenshots, so a person can show an agent what they mean. Paste or
 drop an image while editing the description (or **Add image**): it becomes `images/<sha256>.<ext>` in the
-board's folder, shown by `![Screenshot](images/<hash>.png)`, and is saved with the text in one version
+board's folder, shown by a Markdown image of that path, and is saved with the text in one version
 (`artifacts.boardApply { images }`; main checks type, size and hash, and drops files no card shows).
 Unchanged images are hard-linked into each snapshot, so 200 kept versions share one file. `board_read`
 with a card id sends the card's images to the agent as MCP image content, never one that does not hash

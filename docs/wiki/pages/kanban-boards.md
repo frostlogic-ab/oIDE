@@ -519,7 +519,7 @@ as an image, not a description of one).
 
 - **Model** (`packages/protocol/src/board-images.ts`): an image is a file of the board artifact,
   `images/<sha256 of its bytes>.<png|jpg|gif|webp>` (`CARD_IMAGE_DIR`), shown by the body's Markdown
-  `![Screenshot](images/<hash>.png)` (`cardImageMarkdown`). `cardImageRefs(body)` lists the images a body
+  an image whose target is `images/<hash>.png` (alt text `Screenshot`, `cardImageMarkdown`). `cardImageRefs(body)` lists the images a body
   shows, once each, outside code fences; `boardImagePaths(board)` all of them. Types by signature
   (`cardImageType`: PNG, JPEG, GIF, WebP; never SVG), at most 3.75 MiB each (`CARD_IMAGE_LIMITS.bytes`: its
   base64 is 5 MiB, the most the model takes for one image). `cardImageProblem(path, bytes)` says why bytes
