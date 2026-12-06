@@ -31,8 +31,10 @@ import { CHECK_RUN_ENV, CPU_THRESHOLD, MACHINE_POLL_MS, MAX_MACHINE_WAIT_MS } fr
  * Main's state per project, for Autopilot's hold: a declared check failing on the tip of the project's
  * default branch. A failure on an agent's older merge-base is first checked on the tip; only the tip's
  * answer is recorded. It is looked at again (`refresh`) after each fetch round, and (`poke`, debounced)
- * when the project folder changes or Autopilot evaluates. Only ids, commits and check names; output is
- * matched in memory and never kept.
+ * when the project folder changes or Autopilot evaluates. A record names only what failed on the commit it
+ * names: once the tip moves, a check the new tip does not fail (or gives no answer for) is dropped, so a
+ * fix on main ends the hold without a restart. Only ids, commits and check names; output is matched in
+ * memory and never kept.
  */
 
 export type BaseCheckResult = 'failing' | 'passing' | 'unknown';
@@ -328,14 +330,26 @@ export class BaseChecksService {
   }
 
   /**
-   * Run `checkIds` on `tip` of `ref` and keep the answer as main's state (unknown answers change nothing).
-   * Returns the ids that passed there.
+   * Run `checkIds` on `tip` of `ref` and keep the answer as main's state. Returns the ids that passed there.
+   *
+   * A record only ever names checks found failing on the commit it names: when the tip moved, every check
+   * of the record is asked again there, and one the new tip gives no answer for (`unknown`: the machine,
+   * the setup, a missing tool) is dropped, so a hold never outlives the commit it was found on (the gate
+   * records it again if main still fails). On the same tip an unanswered check stays, believed for
+   * another `FAILING_TTL_MS` (not asked again on every look).
    */
   private async recordTip(projectId: string, projectPath: string, ref: string, tip: string, checkIds: string[]): Promise<string[]> {
     const list = await this.o.checks(projectId).catch(() => undefined);
-    if (!list?.accepted) return [];
-    const wanted = list.checks.filter((c) => checkIds.includes(c.id));
+    if (!list) return [];
     const cur = this.main.get(projectId);
+    if (!list.accepted) {
+      // No accepted list, no gate checks: nothing to hold on.
+      if (cur) this.setMain(projectId, undefined);
+      return [];
+    }
+    const moved = !!cur && cur.sha !== tip;
+    const ids = moved ? [...new Set([...checkIds, ...cur.checks.map((c) => c.id)])] : checkIds;
+    const wanted = list.checks.filter((c) => ids.includes(c.id));
     if (!wanted.length) {
       // The list no longer declares those checks.
       if (cur) this.setMain(projectId, undefined);
@@ -345,11 +359,12 @@ export class BaseChecksService {
     if (this.ctrl.signal.aborted) return [];
     const failing = wanted.filter((c) => results[c.id] === 'failing').map((c) => ({ id: c.id, name: c.name }));
     const passing = new Set(wanted.filter((c) => results[c.id] === 'passing').map((c) => c.id));
-    // Checks of the record this look did not answer stay as they were.
-    const kept = (cur?.checks ?? []).filter((c) => !passing.has(c.id) && !failing.some((f) => f.id === c.id));
+    // Same tip: checks of the record this look did not answer stay. A new tip: only what fails there.
+    const kept = moved ? [] : (cur?.checks ?? []).filter((c) => !passing.has(c.id) && !failing.some((f) => f.id === c.id));
     const all = [...failing, ...kept].slice(0, 20);
     if (!all.length) this.setMain(projectId, undefined);
-    else this.setMain(projectId, { ref, sha: tip, checks: all, at: failing.length ? this.now : (cur?.at ?? this.now) });
+    else this.setMain(projectId, { ref, sha: tip, checks: all, at: this.now });
+    if (moved || !all.length) this.o.log?.debug('base checks: main looked at again', { project: projectId, moved, failing: failing.length, unknown: wanted.length - failing.length - passing.size, holds: all.length > 0 });
     return [...passing];
   }
 
