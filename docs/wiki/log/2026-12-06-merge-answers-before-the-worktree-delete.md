@@ -12,6 +12,16 @@ capped moment for it). The archived row turns to "worktree removed" with an `age
 an interrupted one on the next start. The local landing queue (ADR 0038) goes through the same path, so it
 no longer waits on deletes either. Merged-PR archiving (PR watch) is unchanged: it runs in the background.
 
+Review round 1: archiving before the delete opened a window where Unarchive put the agent back on the Wall
+as resumable while its folder vanished, and the delete then re-archived the row from a stale copy. Now
+`AgentsService.removeWorktreeOf` marks the agent as being deleted before its first await, `unarchive`
+refuses it meanwhile, and the row is re-read after the delete. `removeWorktreeOf` takes `archivedOnly`
+(the after-merge delete and the "Right away" sweep never remove a Wall agent). The startup `sweepMerged`
+no longer blocks the start: it runs in the background, tracked, and stops at dispose. Racing reads and
+writes in the main checkout (`branch --list`, `merge-base`, commits, branch creation) against `worktree
+prune` / `branch -D` failed none of 36 deletes in a standalone script, so the background delete is not
+serialized with other git work.
+
 Telemetry: `agent_merged` gains `duration_ms` (the IPC router now passes each command's handler time to
 observers), to see whether Merge still keeps people waiting.
 

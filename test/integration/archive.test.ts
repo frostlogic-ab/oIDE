@@ -107,6 +107,54 @@ describe('archived agents (main services, fake-claude)', () => {
     expect(h.emitErrors).toEqual([]);
   }, 60_000);
 
+  it('cleanup "Right away": while the merged worktree is still being deleted, Unarchive is refused; a rename then is kept', async () => {
+    const h = await harness();
+    const { project: p } = await project(h, '--fake-scenario commit-work', { agents: { cleanup: 'right-away' } });
+    const [a] = await h.call('agents.spawn', { projectId: p.id, title: 'Add feature', goal: 'Add feature.txt', mode: 'acceptEdits', strategy });
+    const ready = await waitFor(async () => {
+      const s = await agent(h, a!.id);
+      if (s?.status === 'needs-permission' && s.pendingPermission) {
+        await h.call('agents.answerPermission', { agentId: a!.id, answer: { requestId: s.pendingPermission.requestId, behavior: 'allow' } }).catch(() => undefined);
+        return false;
+      }
+      return s?.status === 'ready-for-review' && s.diff?.files === 2 && s;
+    }, 'work submitted', 30_000);
+    // A slow delete (node_modules on Windows): held until the test lets it go.
+    const wt = h.services.worktrees;
+    const realRemove = wt.remove.bind(wt);
+    let release: () => void = () => {};
+    const held = new Promise<void>((r) => (release = r));
+    let started = false;
+    wt.remove = async (...args: Parameters<typeof realRemove>) => {
+      started = true;
+      await held;
+      return realRemove(...args);
+    };
+    try {
+      expect((await h.call('git.mergeLocal', { agentId: a!.id })).ok).toBe(true);
+      expect(await agent(h, a!.id)).toBeUndefined();
+      await waitFor(() => started, 'delete started');
+      expect((await h.call('agents.getArchived', { agentId: a!.id })).archived).toMatchObject({ reason: 'merged', worktreeRemoved: false });
+      // Back on the Wall now, it would be resumable on a folder about to vanish: refused, nothing changes.
+      expect(await h.fails('agents.unarchive', { agentId: a!.id })).toBe('conflict');
+      expect(await agent(h, a!.id)).toBeUndefined();
+      await h.call('agents.rename', { agentId: a!.id, title: 'Renamed while deleting' });
+    } finally {
+      release();
+    }
+    const done = await waitFor(async () => {
+      const s = await h.call('agents.getArchived', { agentId: a!.id });
+      return s.archived?.worktreeRemoved === true && s;
+    }, 'worktree removed');
+    expect(existsSync(ready.worktreePath!)).toBe(false);
+    // The row written after the delete is the current one, not the copy read before it.
+    expect(done.title).toBe('Renamed while deleting');
+    expect(done.resumeBlocked).toMatch(/cannot be resumed/);
+    const back = await h.call('agents.unarchive', { agentId: a!.id });
+    expect(back.resumeBlocked).toMatch(/cannot be resumed/);
+    expect(h.emitErrors).toEqual([]);
+  }, 60_000);
+
   it('archive by hand only when not working; unarchive resumes the same session; discard archives too; Cancel keeps it', async () => {
     const h = await harness();
     const record = join(tempDir('oide-int-rec-'), 'argv.jsonl');

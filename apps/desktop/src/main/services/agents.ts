@@ -30,6 +30,7 @@ const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'edit_
 const ACTIVE: ReadonlySet<AgentStatus> = new Set(['starting', 'running', 'needs-permission']);
 const RESUME_KEY = 'agents:resume-on-start';
 const MCP_DOWN = "oIDE's MCP server is not running, so agents cannot ask for permission. Restart oIDE.";
+const WORKTREE_BEING_DELETED = 'Its worktree is still being deleted after the merge. Try again in a moment.';
 /** Statuses an agent can be archived from by hand: its process is not working on a turn. */
 const ARCHIVABLE: ReadonlySet<AgentStatus> = new Set(['has-question', 'ready-for-review', 'paused', 'stopped', 'rate-limited', 'error', 'done']);
 /** How long after a stop the leftover-process check waits (taskkill /T finishing). */
@@ -157,6 +158,11 @@ export class AgentsService {
   readonly supervisor: Supervisor;
   readonly editing = new EditTracker();
   private readonly rows = new Set<string>();
+  /**
+   * Archived agents whose worktree is being deleted (`removeWorktreeOf`; cleanup "Right away" runs it in
+   * the background after Merge answers). Unarchive refuses them until the folder is gone.
+   */
+  private readonly removing = new Set<string>();
   private readonly lastStatus = new Map<string, AgentStatus>();
   /** Agents whose summary failed the contract (logged once each; repaired or left out of `agents.list`). */
   private readonly contractWarned = new Set<string>();
@@ -1197,6 +1203,8 @@ export class AgentsService {
   /** Back to the Wall. Resumable when its session and worktree still exist; otherwise Resume is blocked. */
   async unarchive(agentId: string): Promise<AgentSummary> {
     if (this.supervisor.get(agentId)) return this.require(agentId);
+    // Back on the Wall as resumable while its folder is being deleted, it would lose its worktree under it.
+    if (this.removing.has(agentId)) throw new IpcError(WORKTREE_BEING_DELETED, 'conflict');
     const r = this.archivedRecord(agentId);
     const p = this.o.projects.get(r.projectId);
     if (!p) throw new IpcError('Its project is not open in oIDE. Open the project first.', 'conflict');
@@ -1224,12 +1232,13 @@ export class AgentsService {
   }
 
   /**
-   * Settings › Agents › Clean up "After 7 days": delete the worktree of a merged agent (archived by
-   * now, or still on the Wall). Returns true when a folder was removed.
+   * Settings › Agents › Clean up: delete the worktree of a merged agent (archived by now, or still on
+   * the Wall; `archivedOnly` leaves a Wall agent alone). Returns true when a folder was removed.
    */
-  async removeWorktreeOf(agentId: string): Promise<boolean> {
+  async removeWorktreeOf(agentId: string, opts: { archivedOnly?: boolean } = {}): Promise<boolean> {
     const live = this.supervisor.get(agentId);
     if (live) {
+      if (opts.archivedOnly) return false;
       if (!live.worktreePath) return false;
       await this.checks?.cancelAndWait(agentId);
       await this.supervisor.remove(agentId, { deleteWorktree: true });
@@ -1238,12 +1247,22 @@ export class AgentsService {
     }
     const r = this.o.store.agents.get(agentId);
     const s = r?.summary;
-    if (!r || !s?.archived || s.archived.worktreeRemoved || !s.worktreePath) return false;
-    const removed = (await this.worktreeProvider().remove!({ agentId, path: s.worktreePath, projectId: r.projectId, ...(s.branch ? { branch: s.branch } : {}) })) !== false;
+    if (!r || !s?.archived || s.archived.worktreeRemoved || !s.worktreePath || this.removing.has(agentId)) return false;
+    // Set before the first await: an Unarchive from now on is refused until the folder is gone.
+    this.removing.add(agentId);
+    let removed: boolean;
+    try {
+      removed = (await this.worktreeProvider().remove!({ agentId, path: s.worktreePath, projectId: r.projectId, ...(s.branch ? { branch: s.branch } : {}) })) !== false;
+    } finally {
+      this.removing.delete(agentId);
+    }
     if (!removed) return false;
-    const next: AgentSummary = { ...s, archived: { ...s.archived, worktreeRemoved: true }, resumeBlocked: WORKTREE_GONE, updatedAt: Date.now() };
-    this.o.store.agents.saveSummary(next);
     this.o.ctx.roots.remove(s.worktreePath);
+    // The row as it is now (renamed, or deleted for good, while the folder went), never the copy read before.
+    const now = this.o.store.agents.get(agentId)?.summary;
+    if (!now?.archived || this.supervisor.get(agentId)) return true;
+    const next: AgentSummary = { ...now, archived: { ...now.archived, worktreeRemoved: true }, resumeBlocked: WORKTREE_GONE, updatedAt: Date.now() };
+    this.o.store.agents.saveSummary(next);
     const safe = this.contractSafe(next);
     if (safe) this.o.ctx.emit('agents.archived', safe);
     return true;

@@ -166,7 +166,10 @@ Behaviour worth knowing:
   removes worktree + branch after, in the background: deleting a worktree's `node_modules` took seconds to
   minutes on Windows and Merge looked stuck; `after-7-days` is swept at startup, `never`). Both keep a
   `merged:<id>` record until the worktree is gone, so a delete that a quit or an error interrupted (or a
-  sweep whose removal throws, say on a file Windows holds open) is tried again on the next start. `git.reconcile`
+  sweep whose removal throws, say on a file Windows holds open) is tried again on the next start. The
+  startup sweep runs in the background (never holds up the start); for "Right away" it only touches agents
+  still archived. While a merged worktree is being deleted, `agents.unarchive` refuses (`conflict`); the
+  row written after the delete is re-read, so a rename made meanwhile is kept. `git.reconcile`
   spawns one agent from the first branch with both branches and the overlapping files in its goal;
   both agents must belong to the given project and be different, on different branches
   (`invalid_input` / `conflict` otherwise). Source control's PR lookups are cached per project and

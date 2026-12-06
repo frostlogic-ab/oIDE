@@ -389,7 +389,7 @@ export class GitService {
        */
       archiveMerged(agentId: string, opts: { mergeCommit?: string; deleteWorktree: boolean }): Promise<void>;
       /** Clean up "After 7 days": delete a merged agent's worktree (archived or not). True when removed. */
-      removeWorktreeOf(agentId: string): Promise<boolean>;
+      removeWorktreeOf(agentId: string, opts?: { archivedOnly?: boolean }): Promise<boolean>;
       watch?: WatchFn | undefined;
       background?: boolean | undefined;
       gh?: GhCli;
@@ -1297,32 +1297,41 @@ export class GitService {
    * Clean up "Right away", after a local merge: delete the archived agent's worktree in the background
    * (the agent row is updated and `agents.archived` emitted when the folder is gone). The `merged:` key
    * stays until the delete settles, so a quit or a failure mid-delete is finished by the next start's sweep.
+   * Called right after the archive, before anything else can run: `removeWorktreeOf` marks the agent as
+   * being deleted before its first await, so Unarchive refuses it until the folder is gone.
    */
   private removeMergedWorktree(agentId: string): void {
     void this.track(() =>
       this.o
-        .removeWorktreeOf(agentId)
+        .removeWorktreeOf(agentId, { archivedOnly: true })
         .then(() => this.o.store.ui.kv.delete(MERGED_KEY(agentId)))
         .catch((err: unknown) => this.o.ctx.log.warn('worktree cleanup after merge failed; trying again on the next start', err)),
     );
   }
 
   /**
-   * Startup sweep: agents merged more than 7 days ago lose their worktree (cleanup "After 7 days"); with
-   * "Right away", a delete that a quit or a failure interrupted after a merge is finished now.
+   * Startup sweep (core runs it in the background, tracked for dispose): agents merged more than 7 days
+   * ago lose their worktree (cleanup "After 7 days"); with "Right away", a delete that a quit or a failure
+   * interrupted after a merge is finished now, for agents still archived (one put back on the Wall stays).
    */
-  async sweepMerged(now = Date.now()): Promise<string[]> {
+  sweepMerged(now = Date.now()): Promise<string[]> {
+    return this.track(() => this.sweepMergedNow(now));
+  }
+
+  private async sweepMergedNow(now: number): Promise<string[]> {
     const cleanup = this.o.settings.get().agents.cleanup;
     if (cleanup === 'never') return [];
-    const keep = cleanup === 'right-away' ? 0 : 7 * DAY;
+    const rightAway = cleanup === 'right-away';
+    const keep = rightAway ? 0 : 7 * DAY;
     const removed: string[] = [];
     for (const key of this.o.store.ui.kv.keys().filter((k) => k.startsWith('merged:'))) {
+      if (this.closed) break;
       const at = this.o.store.ui.kv.get<number>(key);
       const agentId = key.slice('merged:'.length);
       if (typeof at === 'number' && now - at < keep) continue;
       let done: boolean;
       try {
-        done = await this.o.removeWorktreeOf(agentId);
+        done = await this.o.removeWorktreeOf(agentId, rightAway ? { archivedOnly: true } : {});
       } catch (err) {
         // Kept for the next sweep: a file held open (Windows) or a busy disk clears up later.
         this.o.ctx.log.warn('cleanup failed; trying again on the next start', err);

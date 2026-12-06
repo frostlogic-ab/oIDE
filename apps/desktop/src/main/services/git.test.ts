@@ -1268,7 +1268,7 @@ describe('GitService one-click git flows (real repositories)', { timeout: 60_000
     expect(r.ok).toBe(true);
     expect(run(t.main, 'show', 'HEAD:work.txt')).toBe('agent work\n');
     expect(t.archiveMerged).toHaveBeenCalledWith('a1', { mergeCommit: r.sha, deleteWorktree: false });
-    expect(t.removeWorktreeOf).toHaveBeenCalledWith('a1');
+    expect(t.removeWorktreeOf).toHaveBeenCalledWith('a1', { archivedOnly: true });
     // Until the folder is gone, the next start's sweep would finish the delete.
     expect(t.kv.has('merged:a1')).toBe(true);
     finishDelete(true);

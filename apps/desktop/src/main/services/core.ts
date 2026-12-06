@@ -593,7 +593,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     },
     ...(platform.isOnline ? { isOnline: platform.isOnline } : {}),
     archiveMerged: async (id, o) => void (await agents.archiveAgent(id, { reason: 'merged', ...o })),
-    removeWorktreeOf: (id) => agents.removeWorktreeOf(id),
+    removeWorktreeOf: (id, o) => agents.removeWorktreeOf(id, o),
     watch: platform.background ? (opts.watch ?? parcelWatch) : opts.watch,
     background: platform.background,
     ...(opts.gh ? { gh: opts.gh } : {}),
@@ -1594,7 +1594,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   await reviewer.recover().catch((err) => ctx.log.warn('reviewer recovery failed', err));
   // A gate step that was running when oIDE quit has nobody to finish it: handed over with the reason.
   verification.recover();
-  await git.sweepMerged().catch(() => undefined);
+  // In the background: a large worktree delete (one a quit interrupted, cleanup "Right away") must not hold up the start.
+  void git.sweepMerged().catch((err) => ctx.log.warn('merged worktree sweep failed', err));
   // After restore: agents that were running count, and cards they hold are not started again.
   autopilot.start();
   localLanding.start();
