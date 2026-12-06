@@ -38,6 +38,23 @@ async function boot() {
       if (review) useRouter.getState().replace('review', { agentId: review });
       else useRouter.getState().replace('usage', { range: usage as import('@oide/protocol').UsageRange });
     }
+    // `?screen=source-control` opens Source control (dev screenshots).
+    const screenName = q.get('screen');
+    if (screenName === 'source-control') {
+      const { useRouter } = await import('./stores/router');
+      useRouter.getState().replace('source-control');
+    }
+    // `&click=<aria-label>` clicks that button once it renders, e.g. to open a dialog (dev screenshots).
+    const click = q.get('click');
+    if (click) {
+      const started = Date.now();
+      const tick = () => {
+        const el = document.querySelector<HTMLElement>(`button[aria-label="${CSS.escape(click)}"]:not(:disabled)`);
+        if (el) el.click();
+        else if (Date.now() - started < 5000) setTimeout(tick, 100);
+      };
+      setTimeout(tick, 100);
+    }
     // `&scroll=<data-testid>` scrolls that block into view once it renders (dev screenshots).
     const scroll = q.get('scroll');
     if (scroll) {

@@ -21,6 +21,30 @@ export const SyncState = z.object({
 });
 export type SyncState = z.infer<typeof SyncState>;
 
+/** Where `git.switchBranch` finds the branch: a local one, a remote one (`origin/x` → new local `x`), or a new one from HEAD. */
+export const BranchSource = z.enum(['local', 'remote', 'new']);
+export type BranchSource = z.infer<typeof BranchSource>;
+
+/** The branches the main checkout can switch to (`git.branches`). */
+export const BranchList = z.object({
+  /** Undefined when HEAD is detached. */
+  current: z.string().optional(),
+  /** Local branches, newest commit first. */
+  local: z.array(
+    z.object({
+      name: z.string(),
+      current: z.boolean().default(false),
+      upstream: z.string().optional(),
+      /** Folder of another worktree that has this branch checked out: git won't check it out here too. */
+      worktree: z.string().optional(),
+      committedAt: z.number().optional(),
+    }),
+  ),
+  /** Remote branches with no local branch of the same name yet (`name` is `origin/x`, `branch` is `x`). */
+  remote: z.array(z.object({ name: z.string(), remote: z.string(), branch: z.string(), committedAt: z.number().optional() })),
+});
+export type BranchList = z.infer<typeof BranchList>;
+
 export const WorktreeInfo = z.object({
   agentId: Id.optional(),
   projectId: Id,

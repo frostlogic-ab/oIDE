@@ -51,6 +51,13 @@ export const sync: Record<string, SyncState> = {
   'docs-site': SyncState.parse({ branch: 'main', upstream: 'origin/main', ahead: 1, lastFetchAt: ago(2 * MIN) }),
 };
 
+/** Local branches besides the checked-out one, and remote-only branches, per project (Switch branch). */
+export const otherBranches: Record<string, { local: string[]; remote: string[] }> = {
+  oide: { local: ['release/1.1', 'spike/terminal-tabs'], remote: ['origin/fix/windows-paths'] },
+  'billing-api': { local: [], remote: ['origin/feature/invoices'] },
+  'docs-site': { local: ['draft/guide'], remote: [] },
+};
+
 // ---------------------------------------------------------------- worktrees
 
 const wt = (w: Omit<WorktreeInfo, 'orphaned' | 'ahead' | 'behind' | 'changedFiles'> & Partial<WorktreeInfo>) => WorktreeInfo.parse(w);
@@ -674,6 +681,7 @@ export function createScmHandlers({ agents, emit, fallbackDiffs = {}, artifacts 
     comments: structuredClone(reviewComments),
     viewed: structuredClone(viewed),
     leftovers: structuredClone(leftovers),
+    branches: structuredClone(otherBranches),
   };
   let nextId = 100;
   /** Agents asked to resolve their merge conflicts (their prediction is clean afterwards). */
@@ -738,6 +746,36 @@ export function createScmHandlers({ agents, emit, fallbackDiffs = {}, artifacts 
       state.sync[projectId] = { ...s, dirtyFiles: s.dirtyFiles.filter((f) => !reverted.includes(f)) };
       changed(projectId);
       return { reverted: reverted.length };
+    },
+    'git.branches': ({ projectId }) => {
+      const s = syncOf(projectId);
+      const b = state.branches[projectId] ?? { local: [], remote: [] };
+      const agentBranches = (state.worktrees[projectId] ?? []).map((w) => ({ name: w.branch, current: false, worktree: w.path }));
+      return {
+        current: s.branch,
+        local: [{ name: s.branch, current: true, ...(s.upstream ? { upstream: s.upstream } : {}) }, ...b.local.map((name) => ({ name, current: false })), ...agentBranches],
+        remote: b.remote.map((name) => ({ name, remote: 'origin', branch: name.slice('origin/'.length) })),
+      };
+    },
+    'git.switchBranch': ({ projectId, branch, source = 'local' }) => {
+      const s = syncOf(projectId);
+      const b = (state.branches[projectId] ??= { local: [], remote: [] });
+      if ((state.worktrees[projectId] ?? []).some((w) => w.branch === branch)) {
+        throw new Error(`[git_failed] ${branch} is checked out in another worktree, so it can't be checked out here too.`);
+      }
+      let next = branch;
+      if (source === 'new') {
+        if (branch === s.branch || b.local.includes(branch)) throw new Error(`[git_failed] A branch named "${branch}" already exists.`);
+      } else if (source === 'remote') {
+        if (!b.remote.includes(branch)) throw new Error(`[git_failed] No remote branch ${branch}.`);
+        b.remote = b.remote.filter((r) => r !== branch);
+        next = branch.slice('origin/'.length);
+      } else if (!b.local.includes(branch)) throw new Error(`[git_failed] No branch ${branch}.`);
+      b.local = [s.branch, ...b.local.filter((x) => x !== next)];
+      const upstream = source === 'remote' ? branch : source === 'local' && next === 'main' ? 'origin/main' : undefined;
+      const out = (state.sync[projectId] = SyncState.parse({ branch: next, ...(upstream ? { upstream } : {}), dirtyFiles: s.dirtyFiles, lastFetchAt: s.lastFetchAt }));
+      changed(projectId);
+      return out;
     },
     'git.log': ({ projectId, limit }) => (state.commits[projectId] ?? []).slice(0, limit ?? 20),
     'git.worktrees': ({ projectId }) => state.worktrees[projectId] ?? [],

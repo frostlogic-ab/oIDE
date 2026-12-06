@@ -249,6 +249,12 @@ export class TelemetryObservers {
         this.sink.track('changes_reverted', { files: countBucket(o.reverted), all: !i.files });
         return;
       }
+      case 'git.switchBranch': {
+        const i = input as { source?: 'local' | 'remote' | 'new' };
+        const o = output as { dirtyFiles?: string[] };
+        this.sink.track('branch_switched', { source: i.source ?? 'local', carried: (o.dirtyFiles?.length ?? 0) > 0 });
+        return;
+      }
       case 'files.discardChanges': {
         const o = output as { reverted: number; against: 'head' | 'branch' };
         this.sink.track('file_changes_discarded', { files: countBucket(o.reverted), checkout: o.against === 'branch' ? 'worktree' : 'main' });

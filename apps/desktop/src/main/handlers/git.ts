@@ -17,6 +17,8 @@ export function registerGitHandlers(router: IpcRouter, s: Services, _ctx: MainCo
   router.register('git.pullDiverged', ({ projectId, strategy, push }) => g.pullDiverged(projectId, strategy, push));
   router.register('git.commit', ({ projectId, message, files }) => g.commit(projectId, message, files));
   router.register('git.discard', ({ projectId, files }) => g.discard(projectId, files));
+  router.register('git.branches', ({ projectId }) => g.branches(projectId));
+  router.register('git.switchBranch', ({ projectId, branch, source }) => g.switchBranch(projectId, branch, source));
   router.register('git.log', ({ projectId, ref, limit }) => g.log(projectId, ref, limit));
   router.register('git.worktrees', ({ projectId }) => g.worktrees(projectId));
   router.register('git.overlaps', ({ projectId }) => g.overlaps(projectId));

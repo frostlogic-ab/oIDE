@@ -38,6 +38,8 @@ import {
   status as gitStatus,
   syncState,
   toSyncState,
+  listBranches,
+  switchBranch as gitSwitchBranch,
   type DivergedPullResult,
   type DivergedStrategy,
   type BranchRules,
@@ -59,6 +61,8 @@ import {
   type AgentStatus,
   type CiFailureMessage,
   type AgentSummary,
+  type BranchList,
+  type BranchSource,
   type CommitInfo,
   type FileDiff,
   type LocalLandingHold,
@@ -581,6 +585,36 @@ export class GitService {
     } finally {
       this.changed(projectId);
     }
+  }
+
+  /** Branches the main checkout can switch to. */
+  async branches(projectId: string): Promise<BranchList> {
+    const p = this.project(projectId);
+    try {
+      return await listBranches(p.path);
+    } catch (err) {
+      throw new IpcError((err as Error).message, 'git_failed');
+    }
+  }
+
+  /**
+   * Check out another branch in the project's main checkout. Not while an agent works in the project
+   * folder: its files and git commands would switch under it.
+   */
+  async switchBranch(projectId: string, branch: string, source: BranchSource): Promise<SyncState> {
+    const p = this.project(projectId);
+    const holder = this.o.agents
+      .list()
+      .find((a) => a.projectId === p.id && a.worktreePath && samePath(a.worktreePath, p.path) && !['stopped', 'error', 'done'].includes(a.status));
+    if (holder) throw new IpcError(`"${holder.title}" works in the project folder. Stop it or merge its work before switching branches.`, 'conflict');
+    try {
+      await gitSwitchBranch(p.path, { branch, source });
+    } catch (err) {
+      throw new IpcError((err as Error).message, 'git_failed');
+    } finally {
+      this.changed(projectId);
+    }
+    return this.sync(projectId);
   }
 
   log(projectId: string, ref: string, limit: number): Promise<CommitInfo[]> {

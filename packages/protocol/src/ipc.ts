@@ -13,7 +13,7 @@ import { MainCiStatus } from './main-ci.js';
 import { AgentEvent } from './events.js';
 import { CustomServer, ExtensionSettingField, ExtensionSettingValue, ExtensionUpdate, InstalledExtension, MarketplaceEntry } from './extensions.js';
 import { CloneProgress, CloneUrl, FolderName, GithubRepo } from './newProject.js';
-import { AgentLeftovers, CommitInfo, FileChanges, FileDiff, FileNode, MergePrediction, OpenFileRequest, OverlapWarning, Project, ReviewComment, SyncState, WorktreeInfo } from './project.js';
+import { AgentLeftovers, BranchList, BranchSource, CommitInfo, FileChanges, FileDiff, FileNode, MergePrediction, OpenFileRequest, OverlapWarning, Project, ReviewComment, SyncState, WorktreeInfo } from './project.js';
 import { CliInfo, CustomModel, FocusPreset, ProjectCheck, Settings, Technique } from './settings.js';
 import { HUMAN_PATHS_LIMITS, HumanPathPattern } from './human-paths.js';
 import { AccountId, AccountKey, AccountLabel, AccountUsage, ClaudeAccount } from './accounts.js';
@@ -311,6 +311,17 @@ export const Commands = {
    * deleted. `files` limits it to those paths (only paths git reports as changed are touched).
    */
   'git.discard': cmd(z.object({ projectId: Id, files: z.array(z.string().min(1).max(4096)).min(1).optional() }), z.object({ reverted: z.number().int() })),
+  /** Local branches and remote-only branches of the main checkout (the branch chip in Source control). */
+  'git.branches': cmd(z.object({ projectId: Id }), BranchList),
+  /**
+   * Switch the main checkout to another branch: an existing local one, a remote one (creates the local
+   * branch tracking it), or a new one from the current commit. Uncommitted changes come along; when
+   * they clash with the other branch nothing changes. Refused while an agent works in the project folder.
+   */
+  'git.switchBranch': cmd(
+    z.object({ projectId: Id, branch: GitRef, source: BranchSource.default('local') }),
+    SyncState,
+  ),
   'git.log': cmd(z.object({ projectId: Id, ref: GitRef.default('HEAD'), limit: z.number().int().default(20) }), z.array(CommitInfo)),
   'git.worktrees': cmd(z.object({ projectId: Id }), z.array(WorktreeInfo)),
   'git.overlaps': cmd(z.object({ projectId: Id }), z.array(OverlapWarning)),
