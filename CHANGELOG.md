@@ -10,6 +10,25 @@ Conventional Commit titles of merged pull requests, in the release pull request 
 `main`. Do not add entries by hand; give your pull request a good title instead. The pipeline is
 described in [docs/wiki/pages/release-pipeline.md](docs/wiki/pages/release-pipeline.md).
 
+## [1.2.0](https://github.com/frostlogic-ab/oIDE/compare/v1.1.0...v1.2.0) (2026-12-06)
+
+
+### Added
+
+* **boards:** card images in dev:web; text pastes stay text ([f0ffcca](https://github.com/frostlogic-ab/oIDE/commit/f0ffcca8d1c2781d0c0366ea8b32f63fcb59c58c))
+* **boards:** paste screenshots into card descriptions ([9dc44e6](https://github.com/frostlogic-ab/oIDE/commit/9dc44e6db5534e8679df9888ccbf5e99cde32252))
+* **bypass:** Bypass may work in the project folder; built-in techniques off by default ([5662776](https://github.com/frostlogic-ab/oIDE/commit/56627760a125b73beea23d34028ca54d524fe04e))
+* **source-control:** switch branches from the project card's branch chip ([d1c24f8](https://github.com/frostlogic-ab/oIDE/commit/d1c24f8b53735513c506e6aa344ddd042690590a))
+
+
+### Fixed
+
+* **autopilot:** the main-fails hold ends once main is fixed ([7452411](https://github.com/frostlogic-ab/oIDE/commit/745241102639d83bafdb50f98cf0d2a27573b195))
+* **landing:** the repo board no longer holds Merge into main ([60c58fc](https://github.com/frostlogic-ab/oIDE/commit/60c58fcdef0255598fd8359dbcbccaa2e095a798))
+* **merge:** Merge answers before the worktree delete ([3167f00](https://github.com/frostlogic-ab/oIDE/commit/3167f0071532775f3c5e05b53a063d8158318317))
+* **merge:** no Unarchive while a merged worktree is still being deleted ([6bdba14](https://github.com/frostlogic-ab/oIDE/commit/6bdba141e0a9f0fd7cd1682454ba0d8c475c64cb))
+* **source-control:** pad the Switch branch dialog; dev ?screen=source-control&click= for screenshots ([eb62919](https://github.com/frostlogic-ab/oIDE/commit/eb6291983bbfbb4581517babbfedaa8a47f57286))
+
 ## [1.1.0](https://github.com/frostlogic-ab/oIDE/compare/v1.0.0...v1.1.0) (2026-12-03)
 
 
