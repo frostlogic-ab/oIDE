@@ -953,6 +953,15 @@ export const TELEMETRY_EVENTS = {
       reason: z.enum(AUTOPILOT_HOLD_REASONS).optional(),
     }),
   }),
+  autopilot_main_hold: def({
+    from: 'main',
+    question:
+      'Autopilot holding while main fails a check (autopilot.md): how does a hold end (the checks pass on the same tip, main moved, the check list changed) and do people use Check main again, with what answer? Sent when a hold starts, when it ends, and per Check main again; never the project, the check or the commit.',
+    props: z.object({
+      kind: z.enum(['started', 'ended', 'check_again']),
+      outcome: z.enum(['passing', 'tip_moved', 'list_changed', 'failing', 'unknown', 'none']).optional(),
+    }),
+  }),
   autopilot_budget_hit: def({
     from: 'main',
     question:

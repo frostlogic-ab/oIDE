@@ -88,7 +88,7 @@ At most one start per evaluation, only when every line holds; otherwise each boa
 | Signed in | `signed_out` | the Claude Code account is not known to be signed out (an agent on it hit an auth error); opening its sign-in terminal clears that (`AccountsService.signInStarted`). Codex: not known to be signed out (`codex login status`, or an agent's auth error) |
 | Trust | `untrusted` | the board's project is open and trusted |
 | Something to start | `nothing_eligible` | an eligible card |
-| Main passes | `main_failing` | the verification gate has not found one of the project's declared checks failing on main ([verification › Not caused by this branch](verification.md#not-caused-by-this-branch-the-base-comparison), `BaseChecksService.mainFailing`); a new agent would start from a broken base. Setting `agents.autopilot.holdWhileMainFails` (Settings › Agents › Autopilot › Hold starts while main fails a check, on by default). The board line says "Holding: main fails Test", the status bar "Autopilot holding: main fails Test". It clears once those checks pass on a newer tip of main (after a fetch round, or a commit in the project folder) |
+| Main passes | `main_failing` | the verification gate has not found one of the project's declared checks failing on main ([verification › Not caused by this branch](verification.md#not-caused-by-this-branch-the-base-comparison), `BaseChecksService.mainFailing`); a new agent would start from a broken base. Setting `agents.autopilot.holdWhileMainFails` (Settings › Agents › Autopilot › Hold starts while main fails a check, on by default). The board line says "Holding: main fails Test", the status bar "Autopilot holding: main fails Test", both with **Check main again** ("Checking main…" while it runs): fetch main, run the check on its tip now, end the hold when it passes. It clears once those checks pass on main's tip: a commit in the project folder, a fetch round, or the hold's own fetch of the default branch every 90 seconds (also with the background fetch off), where a fix merged on GitHub counts once `origin/main` has it. When oIDE could not run the check on the same tip twice, the tooltip says so and why (the machine, not the code). When the hold ends Autopilot evaluates at once (`onMainChanged` → `poke`). `main.log` has an info line when a hold starts and when it ends ([verification › What main fails](verification.md#not-caused-by-this-branch-the-base-comparison)) |
 | Daily cap | `daily_cap` | fewer than `agents.autopilot.startsPerDay` (20) starts from this board today (local day) |
 | Rate limit | `rate_limited` | no `rateLimitedUntil` ahead for the account, nor less than 2 minutes after it (`AUTOPILOT_RATE_LIMIT_MARGIN_MS`), and no agent on it `rate-limited` |
 | Usage ceiling | `usage_ceiling` | the account's `tightestWindow` below `agents.autopilot.usageCeiling` (0.8); Codex: the highest percent used of the usage windows it reported that have not reset (`codexUtilization`); Antigravity has no windows, so only the other lines apply |
@@ -174,6 +174,8 @@ start, that it runs only while oIDE is open. Declined: `forbidden`, still off.
   unapproved, running, startsToday }`. `usage` (0..1) is the account's tightest plan window, set only
   with `holding: 'usage_ceiling'`, so the board can say "Plan usage 84%, ceiling 80%".
 - `autopilot.setEnabled { boardId, enabled }`, `autopilot.pause { paused }` → the same status.
+- `autopilot.checkMain { boardId }` → `{ status, outcome }`: Check main again for the board's project (trusted
+  only); `outcome.state` is `passing`, `failing`, `unknown` (with `why`) or `none` (nothing held).
 - Event `autopilot.changed` (the status, whenever it differs from the last one sent).
 
 No MCP tool, extension API or file reaches these ([security](security.md#autopilot)).
@@ -347,7 +349,7 @@ jobs that produced no result are simply not reported as failures.
 ## Telemetry
 
 `autopilot_toggled { enabled }`, `autopilot_start { outcome: started | held, reason? }` (a hold once
-per change of reason per board; `main_failing` among the reasons), `autopilot_budget_hit { kind: tokens | time }` (once per hit), `main_ci_watch { outcome: red | green }` (once per change, per
+per change of reason per board; `main_failing` among the reasons), `autopilot_main_hold { kind: started | ended | check_again, outcome? }` (a hold on main starting, ending and why, and each Check main again with its answer), `autopilot_budget_hit { kind: tokens | time }` (once per hit), `main_ci_watch { outcome: red | green }` (once per change, per
 workflow), setting keys `agents.autopilot.*`; from the renderer
 `autopilot_readiness_opened { from, ready }` and `autopilot_readiness_action { station }` ([telemetry](telemetry.md)).
 Builders' proposals count in `card_proposed { by, outcome }`.

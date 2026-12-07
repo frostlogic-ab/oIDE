@@ -94,6 +94,12 @@ const invoke = vi.fn(async (command: string, input: unknown): Promise<unknown> =
   if (command === 'settings.humanPaths') return { builtIn: ['.oide/**', '.claude/**'], global: [], project: ['infra/**'], projectTrusted: true };
   if (command === 'git.mainCi') return { projectId: 'oide', branch: 'main', state: 'green', workflows: [{ name: 'CI', state: 'green' }], holding: false };
   if (command === 'autopilot.status') return { paused: false, boards: [{ boardId: 'art-b', ...autopilot }] };
+  if (command === 'autopilot.checkMain') {
+    autopilotCalls.push({ checkMain: input });
+    autopilot = { ...autopilot, holding: undefined };
+    delete (autopilot as { mainFailing?: string }).mainFailing;
+    return { status: { paused: false, boards: [{ boardId: 'art-b', ...autopilot }] }, outcome: { state: 'passing', sha: 'abc1234def' } };
+  }
   if (command === 'autopilot.setEnabled') {
     autopilotCalls.push(input);
     autopilot = { ...autopilot, enabled: (input as { enabled: boolean }).enabled };
@@ -642,6 +648,21 @@ describe('BoardViewer (ADR 0022)', () => {
     act(() => useAutopilot.getState().apply({ paused: false, boards: [{ boardId: 'art-b', enabled: true, holding: 'nothing_eligible', eligible: 0, waiting: 3, unapproved: 3, running: 0, startsToday: 0 }] }));
     expect(line().textContent).toBe('3 cards are not approved by a person');
     expect(within(column(/^Approved/)).queryByText('Next')).toBeNull();
+  });
+
+  it('Autopilot holding on main: the line says why (the machine, when the check could not run) and Check main again ends it', async () => {
+    const fix = board.cards[0]!;
+    // What main sends while the tip gave no answer for Build twice.
+    autopilot = Object.assign({ ...autopilot, enabled: true, next: fix.id, holding: 'main_failing', eligible: 1 }, { mainFailing: 'Build', mainUnknown: 'missing_tool' });
+    render(<Harness />);
+    const line = () => screen.getByTestId('autopilot-line');
+    await waitFor(() => expect(line().textContent).toBe('Holding: main fails Build'));
+    expect(tipOf(line())).toBe('oIDE could not run Build on main: a tool or module it needs is not installed. The hold is about this machine, not the code. Fix that, then Check main again.');
+    fireEvent.click(screen.getByRole('button', { name: 'Check main again' }));
+    expect(screen.getByRole('button', { name: 'Checking main…' })).toBeTruthy();
+    await waitFor(() => expect(screen.queryByTestId('check-main-again')).toBeNull());
+    expect(autopilotCalls).toContainEqual({ checkMain: { boardId: 'art-b' } });
+    expect(line().textContent).toBe('Next: Fix login · starting');
   });
 
   it('Autopilot cannot be switched on for a board without a queue column', async () => {

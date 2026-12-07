@@ -5,7 +5,7 @@ import { BOARD_LIMITS, BoardOps, KanbanBoard } from './board.js';
 import { BOARD_PLAN_LIMITS } from './board-plan.js';
 import { CARD_IMAGE_LIMITS, CardImageUpload } from './board-images.js';
 import { EvidenceId, EvidenceImage } from './evidence.js';
-import { AutopilotStatus } from './autopilot.js';
+import { AutopilotStatus, MainCheckOutcome } from './autopilot.js';
 import { LocalLandingStatus, LocalMergeId } from './local-landing.js';
 import { ScheduleSaveInput, ScheduleView } from './schedules.js';
 import { IssueSyncStatus } from './issue-sync.js';
@@ -868,6 +868,12 @@ export const Commands = {
   'autopilot.setEnabled': cmd(z.object({ boardId: Id, enabled: z.boolean() }), AutopilotStatus),
   /** Pause (or resume) every Autopilot start, at once. */
   'autopilot.pause': cmd(z.object({ paused: z.boolean() }), AutopilotStatus),
+  /**
+   * Check main again (Autopilot holding: main fails a check): fetch the board's project's default branch,
+   * drop the kept answer for its tip, run the hold's checks there now, and end the hold when they pass.
+   * Then Autopilot evaluates. The user's path only.
+   */
+  'autopilot.checkMain': cmd(z.object({ boardId: Id }), z.object({ status: AutopilotStatus, outcome: MainCheckOutcome })),
   /**
    * Local landing (ADR 0038 amendment 2026-12-02): per project with "Merge Verified work into main on this
    * machine" on, what the merge queue works on, who waits, and why it holds; and the global Pause.

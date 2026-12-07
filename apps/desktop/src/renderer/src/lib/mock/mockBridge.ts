@@ -68,7 +68,10 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
       windows: i === 2 ? [] : [{ window: 'five_hour', status: 'allowed', utilization: [0.42, 0.78, 0.1][i % 3]!, resetsAt: Date.now() + (i + 1) * 3_600_000, seenAt: Date.now() - i * 600_000 }],
       tokensToday: [182_000, 64_500, 0][i % 3]!,
     }));
-  const autopilot = { paused: false, boards: new Set<string>() };
+  // `?autopilot=main-failing`: Autopilot on for the backlog board and holding because main fails Build;
+  // Check main again finds it passing after a moment (the hold's demo).
+  const mainDemo = typeof location !== 'undefined' && new URLSearchParams(location.search).get('autopilot') === 'main-failing';
+  const autopilot = { paused: false, boards: new Set<string>(mainDemo ? ['art-backlog'] : []), mainFailing: mainDemo };
   const autopilotStatus = (boardId?: string) => {
     const ids = new Set(autopilot.boards);
     if (boardId) ids.add(boardId);
@@ -77,8 +80,9 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
       boards: [...ids].map((id) => ({
         boardId: id,
         enabled: autopilot.boards.has(id),
-        ...(autopilot.boards.has(id) ? { holding: autopilot.paused ? ('paused' as const) : ('nothing_eligible' as const) } : {}),
-        eligible: 0,
+        ...(autopilot.boards.has(id) ? { holding: autopilot.paused ? ('paused' as const) : autopilot.mainFailing ? ('main_failing' as const) : ('nothing_eligible' as const) } : {}),
+        ...(autopilot.boards.has(id) && autopilot.mainFailing ? { mainFailing: 'Build' } : {}),
+        eligible: autopilot.boards.has(id) && autopilot.mainFailing ? 1 : 0,
         waiting: 0,
         unapproved: 0,
         running: 0,
@@ -304,6 +308,15 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
       const st = autopilotStatus();
       emit('autopilot.changed', st);
       return st;
+    },
+    // Only `?autopilot=main-failing` holds on main: Check main again finds Build passing after a moment.
+    'autopilot.checkMain': async ({ boardId }) => {
+      if (!autopilot.mainFailing) return { status: autopilotStatus(boardId), outcome: { state: 'none' as const } };
+      await new Promise((r) => setTimeout(r, 1500));
+      autopilot.mainFailing = false;
+      const status = autopilotStatus(boardId);
+      emit('autopilot.changed', status);
+      return { status, outcome: { state: 'passing' as const, sha: '4f2a9c1d07be' } };
     },
     // Local landing (ADR 0038): an idle queue for every project switched on; the mock never merges.
     'landing.status': () => landingStatus(),

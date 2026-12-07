@@ -515,6 +515,26 @@ export class GitService {
     return this.sync(projectId);
   }
 
+  /**
+   * Fetch one branch from origin into `origin/<branch>`, nothing else (Autopilot's hold on main, which looks
+   * at main on its own whatever the fetch interval says): trusted projects with a remote, online. True when
+   * `origin/<branch>` moved.
+   */
+  async fetchBranch(projectId: string, branch: string): Promise<boolean> {
+    const p = this.o.projects.get(projectId);
+    if (this.closed || !p?.trusted || !isSafeRef(branch)) return false;
+    if (this.o.isOnline && !this.o.isOnline()) return false;
+    if (!(await this.hasRemote(projectId))) return false;
+    const git = new Git({ cwd: p.path });
+    const ref = `refs/remotes/origin/${branch}`;
+    const before = await git.revParse(ref).catch(() => undefined);
+    await this.track(() => git.run(['fetch', '--quiet', '--end-of-options', 'origin', `+refs/heads/${branch}:${ref}`], { timeoutMs: 60_000 }));
+    const after = await git.revParse(ref).catch(() => undefined);
+    if (after === before) return false;
+    this.changed(projectId);
+    return true;
+  }
+
   async pull(projectId: string): Promise<SyncState> {
     const p = this.project(projectId);
     await this.remote(() => gitPull(p.path));

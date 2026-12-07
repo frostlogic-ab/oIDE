@@ -7,7 +7,7 @@
  * A tooltip is a list of lines: first the specifics of this badge (round, reason, file count, blockers,
  * a number), then the fixed sentence. Pure: no React, no stores.
  */
-import { AGENT_PROVIDER_LABELS, budgetSpendText, resolutionLine, reviewedByLine, type AgentBudget, type AgentProvider, type AgentVerification, type AutopilotHoldReason, type ReviewVerdict } from '@oide/protocol';
+import { AGENT_PROVIDER_LABELS, budgetSpendText, resolutionLine, reviewedByLine, type AgentBudget, type AgentProvider, type AgentVerification, type AutopilotHoldReason, type MainUnknownWhy, type ReviewVerdict, mainUnknownText } from '@oide/protocol';
 import { roundText } from '../screens/Review/verification';
 
 /** A one-time tip's title and the fixed sentence it shares with the badge's tooltip. */
@@ -159,6 +159,8 @@ export interface HoldNumbers {
   maxRunning?: number;
   /** A check main fails (only with `main_failing`). */
   mainFailing?: string;
+  /** With `main_failing`: oIDE could not run that check on main's tip twice in a row, and why. */
+  mainUnknown?: MainUnknownWhy;
 }
 
 const pct = (n: number) => `${Math.round(n * 100)}%`;
@@ -186,10 +188,16 @@ export const AUTOPILOT_HOLD_TIPS: Record<AutopilotHoldReason, (n: HoldNumbers) =
   nothing_eligible: () => ['No card in the queue is approved, unchanged, unblocked and without a live agent.'],
   untrusted: () => ["The board's project is not trusted, or not open, so nothing starts."],
   signed_out: () => ['The Claude Code CLI is not signed in, so every start would fail.', 'Sign in from Settings › Claude Code.'],
-  main_failing: (n) => [
-    n.mainFailing ? `Main fails ${n.mainFailing}, one of the project's checks.` : "Main fails one of the project's checks.",
-    'A new agent would start from a broken base. Autopilot starts again once main passes (Settings › Agents › Autopilot).',
-  ],
+  main_failing: (n) =>
+    n.mainUnknown
+      ? [
+          `oIDE could not run ${n.mainFailing ?? 'the check'} on main: ${mainUnknownText(n.mainUnknown)}.`,
+          'The hold is about this machine, not the code. Fix that, then Check main again.',
+        ]
+      : [
+          n.mainFailing ? `Main fails ${n.mainFailing}, one of the project's checks.` : "Main fails one of the project's checks.",
+          'A new agent would start from a broken base. oIDE looks at main again every couple of minutes, and Autopilot starts again once it passes (Settings › Agents › Autopilot). Fixed it? Check main again.',
+        ],
 };
 
 // ── Board approvals and blockers (ADR 0037) ──────────────────────────────────
