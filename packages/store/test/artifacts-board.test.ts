@@ -248,6 +248,15 @@ describe('ArtifactStore: designs linked to cards (kanban-boards.md › Designs)'
     await expect(store.updateBoard(meta.id, [{ op: 'update_card', cardId: out.results[0]!.cardId!, designs: [design.id, doc.id] }], { author: 'user' })).rejects.toThrow(/Spec is a doc/);
   });
 
+  it("cardsLinking finds the cards that link a design (the design's On cards)", async () => {
+    const { store, p } = setup();
+    const { meta, cardId } = await boardWithCard(store, p.id);
+    const design = await store.create({ title: 'Login screen', kind: 'design', projectId: p.id, content: html });
+    expect(await store.cardsLinking(design.id)).toEqual([]);
+    await store.updateBoard(meta.id, [{ op: 'link_artifact', cardId, artifactId: design.id }], { author: 'user' });
+    expect(await store.cardsLinking(design.id)).toEqual([{ boardId: meta.id, boardTitle: 'Backlog', cardId, cardTitle: 'Build login' }]);
+  });
+
   it('a deleted design leaves a dangling link: the board still reads, other edits still save, and it can be unlinked', async () => {
     const { store, p } = setup();
     const { meta, cardId } = await boardWithCard(store, p.id);
