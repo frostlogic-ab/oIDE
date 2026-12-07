@@ -6,6 +6,7 @@
 import {
   BOARD_OIDE_AUTHOR,
   BOARD_OIDE_AUTHOR_NAME,
+  MAX_LIVE_ARTIFACT_CONVERSATIONS,
   REACT_DESIGN_ENTRY,
   parseBoard,
   classifyClaudeLink,
@@ -380,17 +381,66 @@ export function fileTree(files: readonly ArtifactFile[]): FileRow[] {
 
 /* ------------------------------------------------------------------ artifact agent */
 
+/** The switcher's New conversation: the panel shows a first-message composer next to the live tabs. */
+export const NEW_CONVERSATION = 'new';
+
+/** The artifact's live conversations and the one the Agent panel shows. */
+export interface ArtifactAgents {
+  /** Live (not archived) conversations whose summary names this artifact, newest first. */
+  live: AgentSummary[];
+  /** The one shown: the selected one while it is live, else the newest; none while composing a new one. */
+  selected?: AgentSummary;
+  /** New conversation was chosen (and there is room for one): the panel shows the first-message composer. */
+  composing: boolean;
+}
+
 /**
- * The artifact's agent (Artifacts › open view › Agent panel): a live (not archived) agent whose
- * summary names this artifact; with several, the newest.
+ * The artifact's conversations (Artifacts › open view › Agent panel; ADR 0017, amendment 2026-12-07: up to
+ * `MAX_LIVE_ARTIFACT_CONVERSATIONS` at once). `selectedId` is the panel's pick for this artifact (the UI
+ * store's): a live conversation, or `NEW_CONVERSATION`. A pick that is no longer live (ended, deleted)
+ * or unknown falls back to the newest; New conversation at the cap does too.
  */
-export function artifactAgentOf(agents: Iterable<AgentSummary>, artifactId: string): AgentSummary | undefined {
-  let best: AgentSummary | undefined;
-  for (const a of agents) {
-    if (a.artifactId !== artifactId || a.archived) continue;
-    if (!best || a.createdAt > best.createdAt) best = a;
-  }
-  return best;
+export function artifactAgentOf(
+  agents: Iterable<AgentSummary>,
+  artifactId: string,
+  selectedId?: string,
+): ArtifactAgents {
+  const live: AgentSummary[] = [];
+  for (const a of agents) if (a.artifactId === artifactId && !a.archived) live.push(a);
+  live.sort((a, b) => b.createdAt - a.createdAt || (b.id < a.id ? -1 : b.id > a.id ? 1 : 0));
+  if (selectedId === NEW_CONVERSATION && live.length < MAX_LIVE_ARTIFACT_CONVERSATIONS)
+    return { live, composing: true };
+  const selected = live.find((a) => a.id === selectedId) ?? live[0];
+  return { live, ...(selected ? { selected } : {}), composing: false };
+}
+
+/** The switcher's tabs, left to right: the oldest first, so a new conversation opens at the right. */
+export function conversationTabs(live: readonly AgentSummary[]): AgentSummary[] {
+  return [...live].reverse();
+}
+
+/**
+ * The conversation next to `currentId` in the switcher (Ctrl/Cmd+Alt+← / →), wrapping around. While
+ * composing a new one (`currentId` not a tab), → goes to the first tab and ← to the last.
+ */
+export function adjacentConversation(
+  tabs: readonly AgentSummary[],
+  currentId: string | undefined,
+  step: 1 | -1,
+): AgentSummary | undefined {
+  if (!tabs.length) return undefined;
+  const at = tabs.findIndex((a) => a.id === currentId);
+  if (at < 0) return step === 1 ? tabs[0] : tabs[tabs.length - 1];
+  return tabs[(at + step + tabs.length) % tabs.length];
+}
+
+/**
+ * Which live conversation to end so another fits (the cap's message): the oldest that is not on a
+ * turn, else the oldest. Main names the same one.
+ */
+export function conversationToEnd(live: readonly AgentSummary[]): AgentSummary | undefined {
+  const oldest = [...live].reverse();
+  return oldest.find((a) => !isAgentWorking(a.status)) ?? oldest[0];
 }
 
 /** Statuses in which the agent is working (or about to): New conversation asks to stop it, Stop is offered. */
@@ -416,15 +466,20 @@ export function conversationVersions(versions: readonly ArtifactVersion[], agent
 }
 
 /**
- * The artifact's conversations for its History, newest first: the live ones and the archived ones
- * (deduplicated by id; a live summary wins, it is the newer).
+ * The artifact's conversations for its History: the live ones at the top, then the archived ones, each
+ * newest first (deduplicated by id; a live summary wins, it is the newer).
  */
 export function artifactConversations(live: Iterable<AgentSummary>, archived: Iterable<AgentSummary>, artifactId: string, versions: readonly ArtifactVersion[]): ConversationRow[] {
   const byId = new Map<string, AgentSummary>();
   for (const a of archived) if (a.artifactId === artifactId && a.archived) byId.set(a.id, a);
   for (const a of live) if (a.artifactId === artifactId && !a.archived) byId.set(a.id, a);
   return [...byId.values()]
-    .sort((a, b) => b.createdAt - a.createdAt || (b.id < a.id ? -1 : b.id > a.id ? 1 : 0))
+    .sort(
+      (a, b) =>
+        Number(!!a.archived) - Number(!!b.archived) ||
+        b.createdAt - a.createdAt ||
+        (b.id < a.id ? -1 : b.id > a.id ? 1 : 0),
+    )
     .map((agent) => {
       const v = conversationVersions(versions, agent.id);
       return { agent, state: agent.archived ? 'ended' : isAgentWorking(agent.status) ? 'live' : 'idle', ...(v ? { versions: v } : {}) };

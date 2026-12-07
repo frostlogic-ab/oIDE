@@ -84,7 +84,7 @@ function CommandBarPanel({ mode, query }: { mode: 'commands' | 'sessions'; query
     if (row.kind === 'agent') {
       close();
       // An artifact agent lives in its artifact's Agent panel (ADR 0017, amendment 2026-12-07).
-      if (row.agent.artifactId) openArtifactAgent(row.agent.artifactId);
+      if (row.agent.artifactId) openArtifactAgent(row.agent.artifactId, row.agent.id);
       else navigate('focus', { agentId: row.agent.id });
       return;
     }

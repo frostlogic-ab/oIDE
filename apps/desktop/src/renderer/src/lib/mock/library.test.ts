@@ -68,21 +68,52 @@ describe('mock artifacts: retrieval and files', () => {
     expect(c.version).toBe(1);
   });
 
-  it('starts an artifact agent that writes a new version, refuses a second one, and asks for a project when there is none', async () => {
-    const doc = await call('artifacts.create', { title: 'Notes', kind: 'doc', projectId: 'oide', location: 'app-data' });
-    const a = await call('artifacts.startAgent', { id: doc.id, text: 'Add a summary', mode: 'acceptEdits', model: { model: 'sonnet', effort: 'low' } });
-    expect(a).toMatchObject({ artifactId: doc.id, workIn: 'artifact-folder', projectId: 'oide', mode: 'acceptEdits', model: 'sonnet', effort: 'low', status: 'running' });
-    await expect(call('artifacts.startAgent', { id: doc.id, text: 'Again' })).rejects.toThrow(/\[busy\]/);
+  it('starts an artifact agent that writes a new version, starts others alongside up to the cap, and asks for a project when there is none', async () => {
+    const doc = await call('artifacts.create', {
+      title: 'Notes',
+      kind: 'doc',
+      projectId: 'oide',
+      location: 'app-data',
+    });
+    const a = await call('artifacts.startAgent', {
+      id: doc.id,
+      text: 'Add a summary',
+      mode: 'acceptEdits',
+      model: { model: 'sonnet', effort: 'low' },
+    });
+    expect(a).toMatchObject({
+      artifactId: doc.id,
+      workIn: 'artifact-folder',
+      projectId: 'oide',
+      mode: 'acceptEdits',
+      model: 'sonnet',
+      effort: 'low',
+      status: 'running',
+    });
+    // Several conversations at once (as main), up to the cap.
+    const again = await call('artifacts.startAgent', { id: doc.id, text: 'Again' });
+    const third = await call('artifacts.startAgent', { id: doc.id, text: 'Third' });
+    await expect(call('artifacts.startAgent', { id: doc.id, text: 'Fourth' })).rejects.toThrow(
+      /\[busy\].*3 live conversations/,
+    );
     await vi.advanceTimersByTimeAsync(4000);
     const { meta, content } = await call('artifacts.get', { id: doc.id });
-    expect(meta.version).toBe(2);
+    // Each conversation wrote its version.
+    expect(meta.version).toBe(4);
     expect(content).toContain('Changed by the artifact agent: Add a summary');
     expect(agents.get(a.id)?.status).toBe('ready-for-review');
     // An app-data artifact is not in a repository: nothing to commit.
-    expect(await call('artifacts.repoState', { id: doc.id })).toMatchObject({ committable: false, changes: 0 });
-    // Archived (gone from the Wall): the next message starts a new one.
+    expect(await call('artifacts.repoState', { id: doc.id })).toMatchObject({
+      committable: false,
+      changes: 0,
+    });
+    // Archived (gone from the panel): there is room again.
     agents.delete(a.id);
-    await expect(call('artifacts.startAgent', { id: doc.id, text: 'Next' })).resolves.toMatchObject({ artifactId: doc.id });
+    agents.delete(again.id);
+    agents.delete(third.id);
+    await expect(call('artifacts.startAgent', { id: doc.id, text: 'Next' })).resolves.toMatchObject({
+      artifactId: doc.id,
+    });
 
     const loose = await call('artifacts.create', { title: 'Loose', kind: 'doc', location: 'app-data' });
     await expect(call('artifacts.startAgent', { id: loose.id, text: 'Hi' })).rejects.toThrow(/\[needs_project\]/);

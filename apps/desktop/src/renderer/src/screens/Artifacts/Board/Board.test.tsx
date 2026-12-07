@@ -13,6 +13,7 @@ import { useAutopilot } from '../../../stores/autopilot';
 import { useProjects } from '../../../stores/projects';
 import { useRouter } from '../../../stores/router';
 import { BoardViewer } from './BoardViewer';
+import { useArtifactFeedback } from '../feedbackStore';
 import { APPROVAL_TIPS, BLOCKED_TIP, NEXT_CHIP_HELD_TIP, NEXT_CHIP_TIP } from '../../../lib/badgeTips';
 import { autopilotLine } from './AutopilotBar';
 import { useReadinessPanel } from './ReadinessPanel';
@@ -1245,11 +1246,28 @@ describe('Plan with an agent (kanban-boards.md)', () => {
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Plan with an agent' })).toBeNull());
   });
 
-  it("a board whose chat is idle plans without a busy error (the chat goes to History); mid-turn the dialog offers Stop and plan", async () => {
-    const chat = (status: AgentSummary['status']) =>
-      AgentSummary.parse({ id: 'chat', projectId: 'oide', title: 'Add a Shipped column', status, mode: 'default', model: 'sonnet', workIn: 'artifact-folder', artifactId: 'art-b', createdAt: now - 1000, updatedAt: now });
+  it('plans alongside an idle or working chat: no busy, both stay live, the Agent panel selects the plan and the dialog says the chat keeps going', async () => {
+    const chat = (
+      id: string,
+      status: AgentSummary['status'],
+      title = 'Add a Shipped column',
+      createdAt = now - 1000,
+    ) =>
+      AgentSummary.parse({
+        id,
+        projectId: 'oide',
+        title,
+        status,
+        mode: 'default',
+        model: 'sonnet',
+        workIn: 'artifact-folder',
+        artifactId: 'art-b',
+        createdAt,
+        updatedAt: now,
+      });
     useUi.setState({ toasts: [] });
-    useAgents.setState({ byId: { chat: chat('ready-for-review') } });
+    useArtifactFeedback.getState().reset();
+    useAgents.setState({ byId: { chat: chat('chat', 'running') } });
     render(<Harness />);
     const openDialog = async () => {
       fireEvent.click(screen.getAllByRole('button', { name: /^Plan with an agent/ }).find((b) => !b.closest('aside'))!);
@@ -1257,23 +1275,50 @@ describe('Plan with an agent (kanban-boards.md)', () => {
       fireEvent.change(within(dialog).getByLabelText('Goal'), { target: { value: 'Add SSO' } });
       return dialog;
     };
-    // Idle: Start planning as usual; main ends the chat, which stays in History.
+    // Working: no Stop and plan, no replace warning; it keeps going.
     let dialog = await openDialog();
-    expect(dialog.textContent).not.toMatch(/still working/);
+    expect(dialog.textContent).toContain(
+      'Add a Shipped column keeps going. Switch between conversations at the top of the Agent panel.',
+    );
+    expect(dialog.textContent).not.toMatch(/still working|Stop and plan/);
     fireEvent.click(within(dialog).getByRole('button', { name: 'Start planning' }));
-    await waitFor(() => expect(planCalls).toEqual([{ id: 'art-b', goal: 'Add SSO', context: [], source: 'header' }]));
-    await waitFor(() => expect(useUi.getState().toasts.some((t) => /The earlier conversation is in History\./.test(t.message))).toBe(true));
-    expect(useAgents.getState().byId.chat).toBeUndefined();
+    await waitFor(() =>
+      expect(planCalls).toEqual([{ id: 'art-b', goal: 'Add SSO', context: [], source: 'header' }]),
+    );
+    await waitFor(() =>
+      expect(useUi.getState().toasts.some((t) => /Your other conversations keep going/.test(t.message))).toBe(
+        true,
+      ),
+    );
+    // Both live; the earlier one keeps its state; the panel selects the planning one.
+    expect(useAgents.getState().byId.chat?.status).toBe('running');
     expect(useAgents.getState().byId['a-plan']).toBeTruthy();
+    expect(useArtifactFeedback.getState().conversation['art-b']).toBe('a-plan');
+    const tabs = await within(screen.getByRole('tablist', { name: 'Conversations' })).findAllByRole('tab');
+    expect(tabs.map((t) => [t.textContent?.replace(/,.*/, ''), t.getAttribute('aria-selected')])).toEqual([
+      ['Add a Shipped column', 'false'],
+      ['Plan: Add SSO', 'true'],
+    ]);
 
-    // Mid-turn: the dialog says so, and its button is Stop and plan (`stop: true`).
+    // At the cap (3 live): the dialog names the cap and one to end before Start, which is off.
     planCalls.length = 0;
-    act(() => useAgents.setState({ byId: { chat: chat('running') } }));
+    act(() =>
+      useAgents.setState({
+        byId: {
+          chat: chat('chat', 'running'),
+          idle: chat('idle', 'ready-for-review', 'Sort the cards', now - 500),
+          'a-plan': chat('a-plan', 'running', 'Plan: Add SSO', now),
+        },
+      }),
+    );
     dialog = await openDialog();
-    expect(dialog.textContent).toMatch(/"Add a Shipped column" is still working on this board\. Stop and plan ends its turn/);
-    expect(within(dialog).queryByRole('button', { name: 'Start planning' })).toBeNull();
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Stop and plan' }));
-    await waitFor(() => expect(planCalls).toEqual([{ id: 'art-b', goal: 'Add SSO', context: [], source: 'header', stop: true }]));
+    expect(dialog.textContent).toMatch(
+      /already has 3 live conversations, the most at once\. End one first \("Sort the cards", for example\)/,
+    );
+    expect(
+      (within(dialog).getByRole('button', { name: 'Start planning' }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+    expect(planCalls).toEqual([]);
   });
 
   it('takes screenshots pasted into the goal (removable; text still pastes) and sends them with the plan', async () => {

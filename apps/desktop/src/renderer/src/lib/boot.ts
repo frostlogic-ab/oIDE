@@ -110,7 +110,7 @@ export function startStores(): () => void {
       // An artifact agent is not on the Wall: its toasts open its artifact's Agent panel.
       (agentId) => {
         const artifactId = useAgents.getState().byId[agentId]?.artifactId;
-        return artifactId ? () => openArtifactAgent(artifactId) : undefined;
+        return artifactId ? () => openArtifactAgent(artifactId, agentId) : undefined;
       },
     ),
     connectArtifactOpenRequests(),

@@ -7,6 +7,8 @@ import { nextPinNumber, type FeedbackPin } from './model';
  *   or closing the Viewer keeps them; sending removes the sent ones.
  * - `panelOpen`: whether the Agent panel is shown or collapsed to its strip (all artifacts).
  * - `view`: Preview or Code, the content pane's last choice for docs and designs.
+ * - `conversation`: per artifact id, the Agent panel's selected conversation (an agent id, or
+ *   `NEW_CONVERSATION` while a new one is being written); `artifactAgentOf` falls back to the newest.
  */
 export type ContentView = 'preview' | 'code';
 
@@ -14,6 +16,9 @@ interface FeedbackState {
   pins: Record<string, FeedbackPin[]>;
   panelOpen: boolean;
   view: ContentView;
+  conversation: Record<string, string>;
+  /** Select a conversation in an artifact's Agent panel (an agent id, or `NEW_CONVERSATION`). */
+  selectConversation: (artifactId: string, agentId: string) => void;
   setPanelOpen: (open: boolean) => void;
   setView: (view: ContentView) => void;
   /** Adds a pin with the next marker number; returns it. */
@@ -30,6 +35,13 @@ export const useArtifactFeedback = create<FeedbackState>((set, get) => ({
   pins: {},
   panelOpen: true,
   view: 'preview',
+  conversation: {},
+  selectConversation: (artifactId, agentId) =>
+    set((s) =>
+      s.conversation[artifactId] === agentId
+        ? s
+        : { conversation: { ...s.conversation, [artifactId]: agentId } },
+    ),
   setPanelOpen: (panelOpen) => set({ panelOpen }),
   setView: (view) => set({ view }),
   add: (artifactId, pin) => {
@@ -53,7 +65,7 @@ export const useArtifactFeedback = create<FeedbackState>((set, get) => ({
       const { [artifactId]: _gone, ...others } = s.pins;
       return { pins: others };
     }),
-  reset: () => set({ pins: {}, panelOpen: true, view: 'preview' }),
+  reset: () => set({ pins: {}, panelOpen: true, view: 'preview', conversation: {} }),
 }));
 
 /** An artifact's pins (a stable empty list when there are none). */
