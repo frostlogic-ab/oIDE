@@ -34,7 +34,7 @@ export async function createServices(ctx: MainContext, opts: { store?: Store } =
   ctx.onQuit(() => terminals.disposeAll(), 'terminals');
   const cpuLoad = e2eCpuLoad();
   const services = await createCoreServices({ ctx, platform: electronPlatform(ctx, terminals), terminals, ...(opts.store ? { store: opts.store } : {}), ...(cpuLoad ? { cpuLoad } : {}) });
-  handleArtifactScheme(services.artifacts, (id) => services.artifactNetwork.cspFor(id));
+  handleArtifactScheme(services.artifacts, (id) => services.artifactNetwork.cspFor(id), { log: ctx.log });
   // ADR 0032: the session's no-network proxy lets exactly the allowed preview hosts through.
   const applyHosts = (hosts: string[]) => void setPreviewHosts(hosts).catch((err: unknown) => ctx.log.warn('preview hosts: proxy update failed', { error: (err as Error).message }));
   applyHosts(services.artifactNetwork.allHosts());

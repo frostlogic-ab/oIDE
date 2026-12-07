@@ -1210,7 +1210,9 @@ describe('Plan with an agent (kanban-boards.md)', () => {
 
   it('Plan with an agent… starts the planning agent with the goal, and says where the cards land', async () => {
     render(<Harness />);
-    fireEvent.click(screen.getByRole('button', { name: 'Plan with an agent…' }));
+    // The header's button (the Agent panel's empty state has one too).
+    const header = screen.getAllByRole('button', { name: 'Plan with an agent…' }).find((b) => !b.closest('aside'))!;
+    fireEvent.click(header);
     const dialog = await screen.findByRole('dialog', { name: 'Plan with an agent' });
     expect(dialog.textContent).toMatch(/adds cards to Proposed/);
     expect(dialog.textContent).toMatch(/Nothing reaches Approved or starts until you move it there/);
@@ -1222,13 +1224,28 @@ describe('Plan with an agent (kanban-boards.md)', () => {
     fireEvent.change(within(dialog).getByLabelText('Goal'), { target: { value: 'Add SSO' } });
     expect(within(dialog).getByRole('button', { name: '+ Artifact or file' })).toBeTruthy();
     fireEvent.click(start);
-    await waitFor(() => expect(planCalls).toEqual([{ id: 'art-b', goal: 'Add SSO', context: [] }]));
+    await waitFor(() => expect(planCalls).toEqual([{ id: 'art-b', goal: 'Add SSO', context: [], source: 'header' }]));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Plan with an agent' })).toBeNull());
+  });
+
+  it("the Agent panel's empty state points whole features to Plan with an agent…, and its button opens the same dialog", async () => {
+    render(<Harness />);
+    const panel = screen.getByRole('complementary', { name: 'Agent' });
+    expect(panel.textContent).toMatch(/Planning a new feature, fix or improvement\? Use Plan with an agent…: it reads the project and adds cards to Proposed/);
+    expect(panel.textContent).toMatch(/For small changes to this board .* type below\./);
+    expect(within(panel).getByLabelText('Message a new agent for this artifact').getAttribute('placeholder')).toBe('A small change to this board…');
+    fireEvent.click(within(panel).getByRole('button', { name: 'Plan with an agent…' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Plan with an agent' });
+    expect(dialog.textContent).toMatch(/adds cards to Proposed/);
+    fireEvent.change(within(dialog).getByLabelText('Goal'), { target: { value: 'Add SSO' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Start planning' }));
+    await waitFor(() => expect(planCalls).toEqual([{ id: 'art-b', goal: 'Add SSO', context: [], source: 'agent_panel' }]));
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Plan with an agent' })).toBeNull());
   });
 
   it('takes screenshots pasted into the goal (removable; text still pastes) and sends them with the plan', async () => {
     render(<Harness />);
-    fireEvent.click(screen.getByRole('button', { name: 'Plan with an agent…' }));
+    fireEvent.click(screen.getAllByRole('button', { name: 'Plan with an agent…' }).find((b) => !b.closest('aside'))!);
     const dialog = await screen.findByRole('dialog', { name: 'Plan with an agent' });
     const goal = within(dialog).getByLabelText('Goal') as HTMLTextAreaElement;
     expect(dialog.textContent).toContain('Paste a screenshot');
@@ -1251,6 +1268,7 @@ describe('Plan with an agent (kanban-boards.md)', () => {
       id: 'art-b',
       goal: 'Fix this layout',
       context: [],
+      source: 'header',
       attachments: [expect.objectContaining({ kind: 'image', mediaType: 'image/png', dataBase64: 'iVBORw0KGgoAAAAN', name: 'b.png' })],
     });
   });

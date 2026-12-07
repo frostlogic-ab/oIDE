@@ -270,10 +270,23 @@ criteria, and [Autopilot](autopilot.md) orders by Priority and Blocked by.
   `label`, as the Agent panel does); each is removable from the tray, and the Goal's hint says "Paste a
   screenshot". It says where the cards land and that
   nothing reaches the queue or starts until the person moves it there. **Start planning** calls
-  `artifacts.planBoard { id, goal, context, attachments?, projectId?, mode?, model? }` (`attachments`:
-  `MessageAttachments`, the limits of `artifacts.startAgent`); on success the Agent panel opens
-  on the planning agent, whose first message shows the screenshots. A board without a project, or where every column is the queue or done, says so
-  and cannot start.
+  `artifacts.planBoard { id, goal, context, attachments?, projectId?, mode?, model?, source? }`
+  (`attachments`: `MessageAttachments`, the limits of `artifacts.startAgent`; `source`: where the
+  dialog was opened, `header` or `agent_panel`, telemetry only, default `header`); on success the Agent
+  panel opens on the planning agent, whose first message shows the screenshots. A board without a
+  project, or where every column is the queue or done, says so and cannot start.
+- **Plan with an agent or the Agent panel**: both talk to an agent about the board, but Plan is for whole
+  features, fixes and improvements (the planning brief, read-only project access, cards only into the
+  plan column), and the Agent panel's chat is for small changes to the board itself. So a board's Agent
+  panel with no conversation (also right after **New conversation**) says so in two paragraphs:
+  "Planning a new feature, fix or improvement? Use **Plan with an agent…**: it reads the project and adds
+  cards to <plan column> with acceptance criteria, priority, effort and blockers." with its own **Plan
+  with an agent…** button (28px, opens the same dialog; `AgentPanel`'s `onPlan`, given by
+  `BoardViewer`), then "For small changes to this board (add, edit, sort or close cards, or change the
+  columns and properties), type below." The column is `boardPlanColumn`, else "the first column". Where
+  Plan can't run (no project, no plan column, the dialog's own checks) the button stays, disabled, its
+  `title` saying why; the chat still works. The board composer's placeholder is "A small change to this
+  board…".
 - **The plan column** (`boardPlanColumn` in `packages/protocol/src/board-plan.ts`): the first column (board
   order) without a role (not the queue, in progress, in review or done): **Proposed** on a new board,
   To do on a board without roles. If every column has a role, the first that is neither the queue nor
@@ -316,7 +329,7 @@ criteria, and [Autopilot](autopilot.md) orders by Priority and Blocked by.
 - After planning, the person reads the cards in Proposed, edits them, and approves the ones they want by
   moving them into the queue ([Approval by a person](#approval-by-a-person)). The planning agent stays the
   board's agent in the Agent panel (messages to it keep the same limits) until it is archived.
-- **Telemetry**: `board_plan_started { context }` and `board_plan_refused { reason }`
+- **Telemetry**: `board_plan_started { context, source }` and `board_plan_refused { reason }`
   ([telemetry](telemetry.md)); never the goal, the cards or the paths.
 
 ## Store and main

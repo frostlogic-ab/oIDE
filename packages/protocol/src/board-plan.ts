@@ -15,6 +15,10 @@ export const BOARD_PLAN_REFUSALS = ['op', 'column', 'not_own', 'board'] as const
 export const BoardPlanRefusal = z.enum(BOARD_PLAN_REFUSALS);
 export type BoardPlanRefusal = z.infer<typeof BoardPlanRefusal>;
 
+/** Where Plan with an agent… was opened: the board header, or the Agent panel's empty state (telemetry `board_plan_started`). */
+export const BoardPlanSource = z.enum(['header', 'agent_panel']);
+export type BoardPlanSource = z.infer<typeof BoardPlanSource>;
+
 /** A planning agent's batch that oIDE refuses; `reason` says which rule it broke. */
 export class BoardPlanError extends BoardOpError {
   constructor(

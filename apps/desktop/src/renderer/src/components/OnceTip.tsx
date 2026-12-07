@@ -142,6 +142,23 @@ export function OnceTip({
     return () => el.removeEventListener('click', onClick, { capture: true });
   }, [visible, closeOnAnchorClick, anchorRef, close]);
 
+  // The anchor stopped showing while the tip is open (a narrow status bar hides Tokens today): the moment
+  // passed, like `when` turning false, so the tip never points at an empty spot in a corner.
+  useEffect(() => {
+    const el = anchorRef.current;
+    if (!visible || !el) return;
+    const check = () => {
+      if (!onScreen(anchorRef.current)) close('gone');
+    };
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(check) : undefined;
+    ro?.observe(el);
+    window.addEventListener('resize', check);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener('resize', check);
+    };
+  }, [visible, anchorRef, close]);
+
   // Unmounted while showing or waiting: free the slot for the next tip.
   useEffect(
     () => () => {

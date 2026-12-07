@@ -144,7 +144,7 @@ describe('ArtifactAgentService.plan (Plan with an agent)', () => {
       { kind: 'file', path: join(realpathSync(project), 'src', 'auth.ts'), title: 'src/auth.ts' },
       { kind: 'artifact', id: 'doc-1', title: 'SSO notes' },
     ]);
-    expect(track).toHaveBeenCalledWith('board_plan_started', { context: '2-5', images: '0' });
+    expect(track).toHaveBeenCalledWith('board_plan_started', { context: '2-5', source: 'header', images: '0' });
     // No images: no attachments and no line about screenshots.
     expect(spec).not.toHaveProperty('attachments');
     expect(spec.goal).not.toMatch(/screenshot/);
@@ -157,7 +157,7 @@ describe('ArtifactAgentService.plan (Plan with an agent)', () => {
     const spec = spawn.mock.calls[0]![0];
     expect(spec.attachments).toEqual([image, { ...image, name: 'error.png' }]);
     expect(spec.goal).toContain('The person attached 2 screenshots with the goal');
-    expect(track).toHaveBeenCalledWith('board_plan_started', { context: '0', images: '2-5' });
+    expect(track).toHaveBeenCalledWith('board_plan_started', { context: '0', source: 'header', images: '2-5' });
   });
 
   it('refuses files outside the project, a busy board, a board with no plan column and other kinds', async () => {

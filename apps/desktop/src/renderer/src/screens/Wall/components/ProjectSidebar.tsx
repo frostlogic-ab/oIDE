@@ -2,7 +2,7 @@ import { memo, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import type { Project } from '@oide/protocol';
 import { ContextMenu, Icon, IconButton, SectionLabel, Spinner, StatusDot, cn } from '@oide/ui';
-import { useAgents } from '../../../stores/agents';
+import { onWall, useAgents } from '../../../stores/agents';
 import { useProjects } from '../../../stores/projects';
 import { openNewProject } from '../../../stores/newProject';
 import { useScope } from '../../../stores/scope';
@@ -29,7 +29,7 @@ export function openProject(): void {
 export function ProjectSidebar() {
   const projects = useProjects((s) => s.list);
   const scope = useScope((s) => s.scope);
-  const total = useAgents((s) => s.order.length);
+  const total = useAgents((s) => s.order.filter((id) => { const a = s.byId[id]; return !!a && onWall(a); }).length);
   // main fetches every project in the background; `behind` from git.sync drives each Pull button.
   useSyncStates(projects.map((p) => p.id));
   // Opened from a project's right-click menu; keeps the project so it outlives its removal.
@@ -94,7 +94,7 @@ function LegendRow({ color, children }: { color: string; children: string }) {
 }
 
 function ProjectGroup({ project, selected, first, onDialog }: { project: Project; selected: boolean; first: boolean; onDialog: (d: ProjectDialog) => void }) {
-  const ids = useAgents(useShallow((s) => s.order.filter((id) => s.byId[id]?.projectId === project.id)));
+  const ids = useAgents(useShallow((s) => s.order.filter((id) => { const a = s.byId[id]; return !!a && a.projectId === project.id && onWall(a); })));
   const [menuAt, setMenuAt] = useState<{ x: number; y: number }>();
   const rowRef = useRef<HTMLButtonElement>(null);
   return (

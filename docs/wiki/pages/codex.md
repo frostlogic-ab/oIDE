@@ -41,7 +41,7 @@ at a path that does not exist, so tests never run the machine's own Codex.
 
 ## Sign-in
 
-Settings › Codex › Sign in (and the status-bar chip when signed out) opens the sign-in dialog with a terminal
+Settings › Codex › Sign in (and the status bar's "Sign in to Codex" chip, shown beside the Agent CLIs chip when signed out; [desktop-shell](desktop-shell.md)) opens the sign-in dialog with a terminal
 running the user's own `codex login`. oIDE never reads `auth.json` in the Codex home, its locks, or the keyring item
 "Codex Auth", and passes no credential; `CODEX_HOME`, `OPENAI_API_KEY` and `CODEX_API_KEY` reach Codex only when the
 user set them (`CODEX_ENV_ALLOW_LIST`). The recorder never calls `account/read` (it answers with the account's
@@ -163,7 +163,7 @@ to be signed out (`signed_out`).
 | Artifact agents, Autopilot starts | yes (Agent CLI picker; Settings › Agents › Agent CLI for new agents) |
 | Stop / resume / restart restore | yes (`turn/interrupt`, `thread/resume`) |
 | Context ring, `/compact` | yes |
-| Plan usage | the plan type and its usage windows (Settings › Codex, the status bar's Codex meter); the governor's usage ceiling reads them for Autopilot and scheduled Codex starts |
+| Plan usage | the plan type and its usage windows (Settings › Codex, the status bar's Codex meter, which never gives way on a narrow bar); the governor's usage ceiling reads them for Autopilot and scheduled Codex starts |
 | Reviewer agents | yes: Codex reviews other agents' work read-only (Settings › Agents › Reviewer `codex`, or first in the order for Another CLI); Claude Code reviews Codex work by default |
 | Work in the project folder, focus presets, routed / subagent strategies, effort control, custom models, Claude Code accounts | no |
 

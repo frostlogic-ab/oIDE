@@ -67,6 +67,19 @@ describe('telemetry catalogue', () => {
     expect(TELEMETRY_EVENT_NAMES).not.toContain('artifact_fetch_with_agent_started');
   });
 
+  it('board_plan_started says where Plan with an agent was opened (header or the Agent panel) and how many screenshots came, from main only', () => {
+    expect(validateTelemetryEvent('board_plan_started', { context: '0', source: 'agent_panel', images: '1', goal: 'Add SSO' })).toEqual({
+      name: 'board_plan_started',
+      props: { context: '0', source: 'agent_panel', images: '1' },
+    });
+    expect(validateTelemetryEvent('board_plan_started', { context: '2-5', source: 'header', images: '0' })).not.toBeNull();
+    expect(validateTelemetryEvent('board_plan_started', { context: '0', source: 'chat', images: '0' })).toBeNull();
+    expect(validateTelemetryEvent('board_plan_started', { context: '0', images: '0' })).toBeNull();
+    expect(validateTelemetryEvent('board_plan_started', { context: '0', source: 'header' })).toBeNull();
+    expect(validateTelemetryEvent('board_plan_started', { context: '0', source: 'header', images: 3 })).toBeNull();
+    expect(validateTelemetryEvent('board_plan_started', { context: '0', source: 'header', images: '0' }, 'renderer')).toBeNull();
+  });
+
   it('lets the renderer report only renderer events', () => {
     expect(validateTelemetryEvent('agent_merged', { result: 'merged' }, 'renderer')).toBeNull();
     expect(validateTelemetryEvent('command_palette_used', { command: 'oide.spawn' }, 'renderer')).toEqual({

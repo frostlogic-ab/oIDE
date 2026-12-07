@@ -3,6 +3,7 @@ import { isLockError, plainFsPromises } from '@oide/git';
 import { removeSync } from './fs-safe.js';
 import { basename, dirname, join } from 'node:path';
 import { describeHolders, type FolderHolder } from './folder-holders.js';
+import { HELPER_EXITED } from './tree-deleter.js';
 
 // Not node:fs: in Electron it treats `*.asar` files as folders and keeps them open (@oide/git plain-fs).
 const { rm } = plainFsPromises;
@@ -39,8 +40,11 @@ export const CLEANUP_INTERVAL_MS = 5 * 60_000;
 /** Backoff cap between background tries of one folder. */
 export const CLEANUP_MAX_BACKOFF_MS = 2 * 60 * 60_000;
 
-/** Errors `fs.rm` retries itself and that may clear up later (a file being written, a running exe). */
-const RETRYABLE_CODES = new Set(['EPERM', 'EACCES', 'ENOTEMPTY', 'EMFILE', 'ENFILE']);
+/**
+ * Errors `fs.rm` retries itself and that may clear up later (a file being written, a running exe),
+ * and a delete the folder-delete helper did not finish because it exited (tree-deleter.ts).
+ */
+const RETRYABLE_CODES = new Set(['EPERM', 'EACCES', 'ENOTEMPTY', 'EMFILE', 'ENFILE', HELPER_EXITED]);
 
 /**
  * A delete that failed because a program holds a file or folder open: `EBUSY`, or Windows'
@@ -153,6 +157,7 @@ export class CleanupQueue {
     const stillLocked: string[] = [];
     const gaveUp: string[] = [];
     // One try per round (fs.rm's own maxRetries compounds per directory level and can hang for minutes).
+    // The app passes the folder-delete helper's in-place delete (tree-deleter.ts), so this never runs in main.
     const del = this.o.rm ?? ((p: string) => rm(p, { recursive: true, force: true, maxRetries: 0 }));
     const now = this.now();
     const outcome = new Map<string, PendingCleanup | null>();

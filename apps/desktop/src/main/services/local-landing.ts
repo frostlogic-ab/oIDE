@@ -34,6 +34,10 @@ import {
  *
  * A fixer of a failing main (Fix main on its own, `fixesMain`) goes first in its project's queue; after each
  * merge `onMerged` lets main's state be looked at again at once.
+ *
+ * Conflicts (main into the branch, or rarely the branch into main) go to the agent on their own as a gated
+ * round (`onConflicts`) when it is under Autopilot or Keep branches current is on; the queue moves on, and the
+ * resolved, Verified-again work is a new fingerprint the queue lands on a later pass. Else a person asks.
  */
 
 /** The agent's turn ended and nothing waits on the user. */
@@ -87,6 +91,13 @@ export interface LocalLandingOptions {
   fixesMain?(agentId: string): boolean;
   /** Verified work was merged into main (then pushed, or not). */
   onMerged?(projectId: string, agentId: string): void;
+  /**
+   * Main and the agent's branch conflict: send the conflicts to the agent as a gated round
+   * (VerificationService.conflictRound with Ask to resolve › keep-current). True when sent; false when the
+   * gate is off, the account is rate-limited, the agent is not settled or is over its budget (a person then
+   * asks it from Review). Asked only for agents under Autopilot or with Keep branches current on.
+   */
+  onConflicts?(agentId: string): Promise<boolean>;
   git: {
     mainCheck(projectId: string, base: string, push: boolean): Promise<MainCheck>;
     branchHas(agentId: string, sha: string): Promise<boolean>;
@@ -104,7 +115,7 @@ export interface LocalLandingOptions {
   isChanged(err: unknown): boolean;
   emit(status: LocalLandingStatus): void;
   notify(n: { level: 'info' | 'warning'; message: string; agentId?: string; revert?: { mergeId: string } }): void;
-  track(outcome: LocalLandingOutcome): void;
+  track(outcome: LocalLandingOutcome, extra?: { gated: boolean }): void;
   log?: { debug(...a: unknown[]): void; warn(...a: unknown[]): void };
   now?: () => number;
   newId?: () => string;
@@ -403,7 +414,8 @@ export class LocalLandingService {
       if (!r.ok) {
         this.current.delete(projectId);
         this.skipped.set(a.id, fp);
-        this.o.track(r.conflicts.length ? 'conflicts' : 'failed');
+        if (r.conflicts.length && (await this.sendConflicts(a, `${base} conflicts with ${a.title}'s branch (${fileList(r.conflicts)})`))) return 'next';
+        this.o.track(r.conflicts.length ? 'conflicts' : 'failed', r.conflicts.length ? { gated: false } : undefined);
         this.o.notify({
           level: 'warning',
           message: r.conflicts.length
@@ -455,7 +467,8 @@ export class LocalLandingService {
     if (!res.ok || !res.sha) {
       this.current.delete(projectId);
       this.skipped.set(a.id, fp);
-      this.o.track(res.conflicts.length ? 'conflicts' : 'failed');
+      if (res.conflicts.length && (await this.sendConflicts(a, `${a.title} conflicts with ${base} (${fileList(res.conflicts)})`))) return 'next';
+      this.o.track(res.conflicts.length ? 'conflicts' : 'failed', res.conflicts.length ? { gated: false } : undefined);
       this.o.notify({
         level: 'warning',
         message: res.conflicts.length ? `${a.title} conflicts with ${base} (${fileList(res.conflicts)}), so oIDE did not merge it. Nothing was changed.` : `oIDE could not merge ${a.title} into ${base}.`,
@@ -496,6 +509,21 @@ export class LocalLandingService {
       revert: { mergeId: rec.id },
     });
     return 'next';
+  }
+
+  /**
+   * Conflicts the agent may resolve on its own (Autopilot, or Keep branches current on): sent as a gated
+   * round. True when sent (said and counted here); false leaves the person's Ask to resolve.
+   */
+  private async sendConflicts(a: AgentSummary, what: string): Promise<boolean> {
+    if (!this.o.onConflicts || this.closed) return false;
+    const now = this.o.agent(a.id) ?? a;
+    if (!now.autopilot && this.o.settings().agents.landing.keepCurrent !== true) return false;
+    if (!SETTLED.has(now.status)) return false;
+    if (!(await this.o.onConflicts(a.id).catch(() => false))) return false;
+    this.o.track('conflicts', { gated: true });
+    this.o.notify({ level: 'info', message: `${what}. ${a.title} is resolving it.`, agentId: a.id });
+    return true;
   }
 
   // ---------------------------------------------------------------- state

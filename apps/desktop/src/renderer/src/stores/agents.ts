@@ -9,6 +9,7 @@ import { invokeOr, ipcErrorMessage, oide } from '../lib/bridge';
  * - `agents.batch` (normalized AgentEvents, one batch per ~16 ms) → `events[agentId]`, a live tail
  *   capped at MAX_EVENTS_PER_AGENT. Full history comes from `agents.events` (paged) in Focus.
  * - `agents.removed` → delete; `agents.archived` → off the Wall (stores/archive.ts lists it)
+ * - Artifact agents live here too, but only their artifact's Agent panel shows them (`onWall`).
  *
  * `load()` (boot, and every reload of the window) retries with backoff and keeps `loadError` set
  * while it fails, so the Wall shows the problem instead of a silent "No agents yet".
@@ -172,13 +173,61 @@ export const useAgents = create<AgentsState>()((set, get) => ({
 
 // ---------- pure selectors ----------
 
-export function agentsInScope(byId: Record<string, AgentSummary>, order: string[], scope: Scope): AgentSummary[] {
+/**
+ * An artifact agent (`artifactId` set: the open view's Agent panel, "Edit …", a board's "Plan: …")
+ * belongs to its artifact, not the Wall (ADR 0017, amendment 2026-12-07). The Wall, its counts and
+ * filters, J / K / N and Focus's agent list are work that lands in a repository. Agents an artifact
+ * agent starts (`agents_start`) work in their own worktrees, carry no `artifactId` and stay on the Wall.
+ */
+export function onWall(a: Pick<AgentSummary, 'artifactId'>): boolean {
+  return !a.artifactId;
+}
+
+/**
+ * The Wall's agents in a scope, in display order (artifact agents left out, see `onWall`). The
+ * Command bar passes `artifactAgents: true`: it still finds them, and opens their artifact.
+ */
+export function agentsInScope(byId: Record<string, AgentSummary>, order: string[], scope: Scope, opts: { artifactAgents?: boolean } = {}): AgentSummary[] {
   const out: AgentSummary[] = [];
   for (const id of order) {
     const a = byId[id];
-    if (a && (scope === 'all' || a.projectId === scope)) out.push(a);
+    if (a && (scope === 'all' || a.projectId === scope) && (opts.artifactAgents || onWall(a))) out.push(a);
   }
   return out;
+}
+
+/** What an artifact's agent is doing, for the mark on the Artifacts list and the rail. */
+export type ArtifactAgentMark = 'needs-you' | 'working';
+
+/** Waits for a permission or an answer: the Artifacts rail item and list mark it "Agent needs you". */
+export function artifactAgentWaits(a: Pick<AgentSummary, 'artifactId' | 'archived' | 'status'>): boolean {
+  return !!a.artifactId && !a.archived && (a.status === 'needs-permission' || a.status === 'has-question');
+}
+
+/**
+ * The mark for each artifact whose live agent works or needs you (needs you wins when an artifact
+ * has several agents). Artifacts with an idle agent, or none, are not in the map.
+ */
+export function artifactAgentMarks(agents: Iterable<AgentSummary>): Map<string, ArtifactAgentMark> {
+  const out = new Map<string, ArtifactAgentMark>();
+  for (const a of agents) {
+    if (!a.artifactId || a.archived) continue;
+    if (artifactAgentWaits(a)) out.set(a.artifactId, 'needs-you');
+    else if ((a.status === 'queued' || a.status === 'starting' || a.status === 'running') && !out.has(a.artifactId)) out.set(a.artifactId, 'working');
+  }
+  return out;
+}
+
+/** How many artifact agents wait for a permission or an answer (the Artifacts rail item's count). */
+export function useArtifactAgentsWaiting(): number {
+  return useAgents((s) => {
+    let n = 0;
+    for (const id of s.order) {
+      const a = s.byId[id];
+      if (a && artifactAgentWaits(a)) n++;
+    }
+    return n;
+  });
 }
 
 /** The agent's turn ended and nothing waits on the user: where the verification gate (ADR 0036) works. */
@@ -325,7 +374,7 @@ export function useAgentEvents(agentId: string | undefined): AgentEvent[] {
   return useAgents((s) => (agentId ? (s.events[agentId] ?? EMPTY) : EMPTY));
 }
 
-/** Agents visible under a project scope, in display order. */
+/** The Wall's agents under a project scope, in display order (no artifact agents). */
 export function useAgentsInScope(scope: Scope): AgentSummary[] {
   const byId = useAgents((s) => s.byId);
   const order = useAgents((s) => s.order);

@@ -2111,7 +2111,9 @@ export class GitService {
   /**
    * Local landing, "keep the branch current": merge main (`sha`, the main checkout's HEAD on `base`) into the
    * agent's worktree. Never under a working agent; leftovers are committed first for the agent, as Merge
-   * does; never a rebase. A conflict aborts the merge and changes nothing. Serialised with Push to PR.
+   * does; never a rebase. A conflict aborts the merge and changes nothing in the worktree, and sets "Conflicts
+   * with main" (`baseConflict`, target the local `base`) so Ask to resolve › keep-current can send it. A clean
+   * merge clears it. Serialised with Push to PR.
    */
   mergeMainIntoBranch(agentId: string, base: string, sha: string): Promise<{ ok: boolean; conflicts: string[]; merged: boolean; error?: string }> {
     return this.serialPush(agentId, async () => {
@@ -2130,7 +2132,14 @@ export class GitService {
           return { ok: true, conflicts: [], merged: true };
         }
         this.noteConflicts(p.id, r.conflicts, false);
-      }
+        // "Conflicts with main", as keep-current sets it: Ask to resolve › keep-current (by a person, or the
+        // gate's conflict round under Autopilot) sends exactly these. Binary files and submodules from merge-tree.
+        const wt = new Git({ cwd: worktree });
+        const head = await wt.revParse('HEAD');
+        const f = head ? await this.mergeTree(wt, head, sha) : undefined;
+        const files = (f?.conflicts && f.files.length ? f.files : r.conflicts).slice(0, 1000);
+        this.o.agents.setBaseConflict?.(a.id, { target: base, targetSha: sha, files, binary: f?.binary ?? [], submodules: f?.submodules ?? [], at: Date.now() });
+      } else if (r.ok) this.o.agents.setBaseConflict?.(a.id, undefined);
       if (r.merged) await this.settleDiff(a.id);
       this.changed(a.projectId);
       return r;
