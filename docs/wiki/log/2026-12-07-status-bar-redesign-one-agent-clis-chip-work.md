@@ -15,3 +15,9 @@ the bell and "projects open". The bar now has priorities ([desktop-shell](../pag
 A detail worth keeping: a `flex-shrink` weight (`shrink-[1000]` on the counts) is not enough to make one item go
 first, because shrink is proportional; the others still lose a fraction of a pixel and show an ellipsis. Putting the
 counts inside the `flex-1` spacer fixes it. E2E: `e2e/status-bar.spec.ts`. dev:web: `?clis=all` / `?clis=problems`.
+
+Review round 1: the e2e now reaches the full bar for real (plan meter, Rate limited, Autopilot holding on "main
+fails", Landing "checking") rather than only switching Autopilot and Landing on. Two things learned on the way: the
+base comparison reads a check's failure as the code's only when its output looks like one (an `AssertionError`), else
+"unknown" on a project without setup; and a rate-limited Claude Code agent stops the gate's send-backs (and so its
+base comparison) for the whole account. A teaching tip open when its anchor hides now closes.
