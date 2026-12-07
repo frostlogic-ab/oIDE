@@ -34,6 +34,12 @@ import {
  * watch runs from the background fetch round (before its PR poll); with the fetch off it says so and
  * never holds.
  *
+ * Red CI on main through the fixer (autopilot.md › Fix main on its own): with `fixer` set (core: MainFixService),
+ * a workflow that turns red is offered to it first. With Settings › Agents › Autopilot › Fix main on its own on
+ * and a board with Autopilot on, it adds (or joins) the fixer card at the top of the queue instead of the card
+ * above; otherwise the card above, as before. After each look the fixer hears which workflows are red (none: CI
+ * is green again).
+ *
  * What oIDE remembers per project (this machine only, never in a repository): each workflow's last state,
  * the last green commit and the card it made.
  */
@@ -81,6 +87,17 @@ export interface MainCiCommit {
   subject: string;
 }
 
+/** A workflow that turned red on main, as the card shows it (MainCiDeps.fixer). */
+export interface MainCiFailure {
+  branch: string;
+  workflow: string;
+  run: GhWorkflowRun;
+  jobs: Array<{ name: string; url?: string }> | undefined;
+  commits: MainCiCommit[] | undefined;
+  greenSha: string | undefined;
+  more: boolean;
+}
+
 export interface MainCiDeps {
   /** Open projects: their folder (gh and git run there) and whether the user trusts them. */
   projects(): Array<{ id: string; path: string; trusted: boolean }>;
@@ -101,6 +118,15 @@ export interface MainCiDeps {
   updateBoardFrom(id: string, make: (board: KanbanBoard) => BoardOp[], ctx: BoardOpContext): Promise<{ board: KanbanBoard; results: ReadonlyArray<{ cardId?: string }> } | null>;
   /** The board has Autopilot on (on this machine). */
   autopilotOn(boardId: string): boolean;
+  /**
+   * Fix main on its own (MainFixService): `failing` is asked first when a workflow turns red; it returns the fixer
+   * card it added or joined, or undefined (the setting is off, no board with Autopilot on, jobs that never ran):
+   * then the card above, as before. `looked` hears every look's red workflows (none: green again).
+   */
+  fixer?: {
+    failing(projectId: string, cwd: string, f: MainCiFailure): Promise<{ boardId: string; cardId: string } | undefined>;
+    looked(projectId: string, cwd: string, red: ReadonlyArray<{ workflow: string; run: GhWorkflowRun }>): Promise<void>;
+  };
   /** Settings › Projects › Hold while main is red, for a project whose auto-merge is on. */
   holdOn(projectId: string): boolean;
   isOnline?: () => boolean;
@@ -141,6 +167,12 @@ function line(s: string, max = 200): string {
     .slice(0, max);
 }
 
+/** A code fence longer than any run of backticks in `text`, so the quoted text cannot end it. */
+export function fence(text: string): string {
+  const longest = Math.max(0, ...[...text.matchAll(/`+/g)].map((m) => m[0].length));
+  return '`'.repeat(Math.max(3, longest + 1));
+}
+
 /** A commit as the card lists it: `#123 title` for a pull request merged on GitHub, else its short sha and subject. */
 export function commitLine(c: MainCiCommit): string {
   const subject = line(c.subject);
@@ -160,6 +192,8 @@ export function mainCiCardBody(o: {
   commits: MainCiCommit[] | undefined;
   greenSha: string | undefined;
   more?: boolean;
+  /** The first part of the failing jobs' log (`gh run view --log-failed`), already cleaned. */
+  log?: string;
 }): string {
   const wf = line(o.workflow);
   const out: string[] = [`The latest run of **${wf}** on \`${o.branch}\` failed.`, ''];
@@ -176,6 +210,10 @@ export function mainCiCardBody(o: {
   else {
     for (const c of o.commits) out.push(`- ${commitLine(c)}`);
     if (o.more) out.push(`- … and more (\`git log --first-parent ${o.greenSha.slice(0, 12)}..${o.run.headSha.slice(0, 12)}\`)`);
+  }
+  if (o.log) {
+    const f = fence(o.log);
+    out.push('', '## Log of the failing jobs (the first 4 KB)', '', `${f}text`, o.log, f);
   }
   out.push('', '## Acceptance criteria', '', `- [ ] ${wf} passes on \`${o.branch}\` again.`);
   return out.join('\n').slice(0, BOARD_LIMITS.body);
@@ -375,7 +413,7 @@ export class MainCiWatcher {
         workflows[name] = { state: 'red', ...base, card: { ...joined, runId: run.id } };
         continue;
       }
-      const made = await this.addCard(p, branch, name, run, greenSha);
+      const made = await this.cardFor(p, branch, name, run, greenSha);
       workflows[name] = { state: 'red', ...base, ...(made ? { card: { ...made, runId: run.id } } : {}) };
     }
     for (const card of greened.values()) {
@@ -384,6 +422,11 @@ export class MainCiWatcher {
     }
     const next: ProjectMemory = { branch, workflows, checkedAt: this.now() };
     this.save(p.id, next);
+    // The fixer hears what is red now (after the save: it reads `isRed`).
+    if (this.d.fixer) {
+      const red = [...latest].filter(([, v]) => v.state === 'red').map(([workflow, v]) => ({ workflow, run: v.run }));
+      await this.d.fixer.looked(p.id, p.path, red).catch((err: unknown) => this.d.log?.('main CI watch: the fixer failed', err instanceof Error ? err.message : err));
+    }
     const after = JSON.stringify({ b: next.branch, w: Object.entries(next.workflows).map(([k, v]) => [k, v.state]) });
     if (after !== before) this.d.changed?.(p.id);
     return this.statusOf(p.id, undefined);
@@ -434,8 +477,35 @@ export class MainCiWatcher {
     }
   }
 
+  /** The card for a workflow that turned red: the fixer's when it takes it, else one of its own. */
+  private async cardFor(p: { id: string; path: string }, branch: string, workflow: string, run: GhWorkflowRun, greenSha: string | undefined): Promise<{ boardId: string; cardId: string } | undefined> {
+    if (this.d.fixer) {
+      const f = await this.failure(p, branch, workflow, run, greenSha);
+      const taken = await this.d.fixer.failing(p.id, p.path, f).catch((err: unknown) => {
+        this.d.log?.('main CI watch: the fixer failed', err instanceof Error ? err.message : err);
+        return undefined;
+      });
+      return taken ?? this.addCard(p, { branch, workflow, run, greenSha }, f);
+    }
+    return this.addCard(p, { branch, workflow, run, greenSha });
+  }
+
+  /** The run's failing jobs and the commits since the last green run (from gh and git). */
+  private async failure(p: { path: string }, branch: string, workflow: string, run: GhWorkflowRun, greenSha: string | undefined): Promise<MainCiFailure> {
+    const jobs = (await this.d.gh.runFailedJobs(p.path, run.id).catch(() => ({ jobs: undefined }))).jobs;
+    let commits: MainCiCommit[] | undefined;
+    if (greenSha) commits = await this.d.commits(p.path, greenSha, run.headSha, MAIN_CI_MAX_COMMITS + 1).catch(() => undefined);
+    const more = !!commits && commits.length > MAIN_CI_MAX_COMMITS;
+    return { branch, workflow, run, jobs, commits: commits?.slice(0, MAIN_CI_MAX_COMMITS), greenSha, more };
+  }
+
   /** One card for a workflow that turned red. Returns where it is, or undefined when no board took it. */
-  private async addCard(p: { id: string; path: string }, branch: string, workflow: string, run: GhWorkflowRun, greenSha: string | undefined): Promise<{ boardId: string; cardId: string } | undefined> {
+  private async addCard(
+    p: { id: string; path: string },
+    o: { branch: string; workflow: string; run: GhWorkflowRun; greenSha: string | undefined },
+    read?: MainCiFailure,
+  ): Promise<{ boardId: string; cardId: string } | undefined> {
+    const { branch, workflow, run, greenSha } = o;
     let metas: ArtifactMeta[];
     try {
       metas = await this.d.boards();
@@ -448,12 +518,10 @@ export class MainCiWatcher {
       this.d.log?.('main CI watch: main is red but the project has no board for the card');
       return undefined;
     }
-    const jobs = (await this.d.gh.runFailedJobs(p.path, run.id).catch(() => ({ jobs: undefined }))).jobs;
-    let commits: MainCiCommit[] | undefined;
-    if (greenSha) commits = await this.d.commits(p.path, greenSha, run.headSha, MAIN_CI_MAX_COMMITS + 1).catch(() => undefined);
-    const more = !!commits && commits.length > MAIN_CI_MAX_COMMITS;
+    // Read from gh and git only once a board takes the card (unless the fixer already read them).
+    const f = read ?? (await this.failure(p, branch, workflow, run, greenSha));
     const title = mainCiCardTitle(branch, line(workflow));
-    const body = mainCiCardBody({ branch, workflow, run, jobs, commits: commits?.slice(0, MAIN_CI_MAX_COMMITS), greenSha, more });
+    const body = mainCiCardBody(f);
     let adopted: string | undefined;
     try {
       const out = await this.d.updateBoardFrom(

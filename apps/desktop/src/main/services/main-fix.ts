@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { GhWorkflowRun, RunJob } from '@oide/git';
 import {
   BOARD_LIMITS,
   BOARD_OIDE_AUTHOR,
@@ -21,7 +22,7 @@ import {
   type Settings,
 } from '@oide/protocol';
 import type { MainFailing } from './base-checks.js';
-import { commitLine, type MainCiCommit } from './main-ci.js';
+import { commitLine, fence, mainCiCardBody, type MainCiCommit, type MainCiFailure } from './main-ci.js';
 
 /**
  * Fix main on its own (wiki autopilot.md › Fix main on its own; ADR 0037 and ADR 0039 amendments 2026-12-07).
@@ -48,6 +49,14 @@ import { commitLine, type MainCiCommit } from './main-ci.js';
  * - **Main passes before it started**: the card gets a comment, leaves the queue for a closed column when the
  *   board has one, and loses its approval.
  *
+ * Red CI on main (MainCiWatcher, `ciFailing` / `ciLooked`) goes through the same path: a workflow that turns red
+ * on main, with the setting on and a board with Autopilot on, adds the fixer card "Fix main: CI fails on 9f5b307"
+ * (the run, its failing jobs, the merges since green and the first 4 KB of `gh run view --log-failed`) instead of
+ * the watcher's own card. One fixer for both signals: a fixer already there for the same tip gets the other
+ * signal as a comment, and ends only once neither is red. A run whose failed jobs never ran (no runner) or were
+ * cancelled starts no fixer (the PR CI rule): the watcher's card, as before. After the fix landed, a red run on
+ * a commit that has the fix (its merge commit or a descendant) fails the fixer; CI green moves its card to Shipped.
+ *
  * Telemetry `main_fix` (outcome only). Never the project, the check, the commit or the agent.
  */
 
@@ -69,6 +78,17 @@ const Ticket = z.object({
   agentTitle: z.string().max(200).optional(),
   /** The tip the fix failed on: no second fixer for it. */
   failedSha: z.string().max(64).optional(),
+  /** Red CI on main this fixer fixes too (or only): the workflows and the run that brought it. */
+  ci: z
+    .object({
+      workflows: z.array(z.string().max(200)).max(20),
+      runId: z.number().int(),
+      url: z.string().max(2000).optional(),
+    })
+    .optional(),
+  /** Once landed: when, and its merge commit when known (a red CI run on a commit with it fails the fixer). */
+  landedAt: z.number().optional(),
+  landedSha: z.string().max(64).optional(),
 });
 export type MainFixTicket = z.infer<typeof Ticket>;
 
@@ -83,6 +103,17 @@ export interface MainFixDeps {
     failing(projectId: string): MainFailing | undefined;
     takeExcerpt(projectId: string, sha: string, checkId: string): string | undefined;
     lastPassing(projectId: string, checkId: string): string | undefined;
+  };
+  /** Red CI on main (MainCiWatcher and the user's own gh). Without it, CI failures never reach the fixer. */
+  ci?: {
+    /** Main's CI is red for the project, as last seen. */
+    red(projectId: string): boolean;
+    /** Every job of a run (`gh run view --json jobs`), undefined when gh cannot tell. */
+    runJobs(cwd: string, runId: number): Promise<RunJob[] | undefined>;
+    /** The first 4 KB of the failed jobs' log (`gh run view --log-failed`). */
+    failedLog(cwd: string, runId: number): Promise<string | undefined>;
+    /** `ancestor` is `sha` or an ancestor of it (git), undefined when git cannot tell. */
+    contains(cwd: string, ancestor: string, sha: string): Promise<boolean | undefined>;
   };
   /** The project's declared checks (their commands). */
   checks(projectId: string): Promise<{ checks: ProjectCheck[] }>;
@@ -109,12 +140,6 @@ function line(s: string, max = 200): string {
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, max);
-}
-
-/** A code fence longer than any run of backticks in `text`, so the quoted output cannot end it. */
-function fence(text: string): string {
-  const longest = Math.max(0, ...[...text.matchAll(/`+/g)].map((m) => m[0].length));
-  return '`'.repeat(Math.max(3, longest + 1));
 }
 
 /** The fixer card's body. */
@@ -161,11 +186,37 @@ export function mainFixCardBody(o: {
 export const MAIN_FIX_GOAL = [
   '## You are fixing main',
   '',
-  "oIDE added this card because main fails a declared check, and the person's setting \"Fix main on its own\" approved it. Every other Autopilot start of this project waits for your fix.",
-  '- Make the failing checks pass on main with the smallest change you can. Run them in your worktree before you submit: for this card they must pass on your branch (oIDE does not accept "it fails on main too").',
+  "oIDE added this card because main fails a declared check or its CI on GitHub, and the person's setting \"Fix main on its own\" approved it. Other work waits for your fix: Autopilot's starts while a declared check fails, the forge's auto-merge while CI is red.",
+  '- Make the failing checks (or CI jobs) pass on main with the smallest change you can. Run them in your worktree before you submit (for a CI job, the commands its log shows): for this card they must pass on your branch (oIDE does not accept "it fails on main too").',
   "- Do not revert other people's work. Only when the failure cannot be fixed otherwise, revert the one merge that broke it (`git revert -m 1 <merge>`), and say in your summary which merge you reverted and why.",
   '- Do not change the checks themselves (`.oide/checks.json`), skip tests or loosen them to make them pass.',
 ].join('\n');
+
+/** What the fixer fixes, for its messages: the first failing check, else the CI workflow. */
+function what(t: MainFixTicket): string {
+  return t.checks[0]?.name ?? t.ci?.workflows[0] ?? 'a check';
+}
+
+/** What waits for the fixer: Autopilot's starts (a declared check fails), else the forge's auto-merge (CI only). */
+function holder(t: MainFixTicket): string {
+  return t.checks.length ? 'Autopilot keeps holding' : 'the auto-merge keeps holding';
+}
+
+/** The comment on a fixer card when red CI on main joins it (one fixer for both signals). */
+export function mainFixCiJoinComment(f: Pick<MainCiFailure, 'branch' | 'workflow' | 'run' | 'jobs'>): string {
+  const jobs = f.jobs?.length ? `: ${f.jobs.slice(0, 5).map((j) => line(j.name, 100)).join(', ')}${f.jobs.length > 5 ? ', …' : ''}` : '';
+  return `CI on \`${line(f.branch, 100)}\` fails on this commit too: ${line(f.workflow, 100)}${jobs}.${f.run.url ? ` ${f.run.url}` : ''} This fixer fixes both.`;
+}
+
+/** The comment on a fixer card when the local checks find main failing on the same commit (one fixer for both). */
+export function mainFixChecksJoinComment(checks: ReadonlyArray<{ name: string }>): string {
+  return `oIDE's declared checks fail on this commit too: ${checks.map((c) => line(c.name, 100)).join(', ')}. This fixer fixes both.`;
+}
+
+/** A fixer that has not ended: its card waits, its agent works, or it waits for a person. */
+function active(t: MainFixTicket | undefined): t is MainFixTicket {
+  return !!t && (t.state === 'queued' || t.state === 'fixing' || t.state === 'waiting_person');
+}
 
 /** A card that is on the board and not in a done column. */
 function openCard(board: KanbanBoard, cardId: string): boolean {
@@ -186,6 +237,8 @@ function topPriority(board: KanbanBoard): Record<string, string> {
 export class MainFixService {
   private readonly busy = new Set<string>();
   private readonly again = new Set<string>();
+  /** One change at a time per project, whichever signal brought it (base checks or CI). */
+  private readonly locks = new Map<string, Promise<void>>();
   private disposed = false;
 
   constructor(private readonly d: MainFixDeps) {}
@@ -211,6 +264,25 @@ export class MainFixService {
     this.disposed = true;
   }
 
+  private async serial<T>(projectId: string, fn: () => Promise<T>): Promise<T> {
+    const prev = this.locks.get(projectId) ?? Promise.resolve();
+    let release!: () => void;
+    const tail = prev.then(() => new Promise<void>((r) => (release = r)));
+    this.locks.set(projectId, tail);
+    await prev;
+    try {
+      return await fn();
+    } finally {
+      release();
+      if (this.locks.get(projectId) === tail) this.locks.delete(projectId);
+    }
+  }
+
+  /** What the fixer fixes is still red: a declared check it was for fails on main, or main's CI. */
+  private stillRed(projectId: string, t: MainFixTicket): boolean {
+    return (t.checks.length > 0 && !!this.d.main.failing(projectId)) || (!!t.ci && !!this.d.ci?.red(projectId));
+  }
+
   /**
    * Autopilot: the fixer card waiting on this board, approved by the setting (queued, the setting on, main
    * still failing). Whether it still reads as oIDE wrote it is Autopilot's check (`hash`), on the board it read.
@@ -218,7 +290,7 @@ export class MainFixService {
   fixerFor(projectId: string, boardId: string): { cardId: string; hash: string; at: number } | undefined {
     const t = this.ticket(projectId);
     if (!t || t.boardId !== boardId || t.state !== 'queued') return undefined;
-    if (!fixMainOn(this.d.settings(), projectId) || !this.d.main.failing(projectId)) return undefined;
+    if (!fixMainOn(this.d.settings(), projectId) || !this.stillRed(projectId, t)) return undefined;
     return { cardId: t.cardId, hash: t.hash, at: t.at };
   }
 
@@ -296,7 +368,7 @@ export class MainFixService {
       if (t.state !== 'waiting_person') {
         this.save(a.projectId, { ...t, state: 'waiting_person' });
         this.d.track('waiting_person');
-        this.d.notify('info', `The fix for main (${t.checks[0]?.name ?? 'a check'}) is Verified and waits for you to land it. Autopilot holds the other cards until it is on main.`, a.id);
+        this.d.notify('info', `The fix for main (${what(t)}) is Verified and waits for you to land it. ${t.checks.length ? 'Autopilot holds the other cards' : 'The auto-merge holds the other work'} until it is on main.`, a.id);
       }
     } else if (t.state === 'waiting_person' && v !== 'verified') this.save(a.projectId, { ...t, state: 'fixing' });
   }
@@ -307,7 +379,8 @@ export class MainFixService {
     const t = this.ticket(a.projectId);
     if (!t || t.agentId !== a.id || (t.state !== 'fixing' && t.state !== 'waiting_person')) return;
     if (a.archived?.reason === 'merged') {
-      this.save(a.projectId, { ...t, state: 'landed' });
+      const landedSha = a.archived.mergeCommit ?? a.pr?.mergeCommit;
+      this.save(a.projectId, { ...t, state: 'landed', landedAt: this.now, ...(landedSha && /^[0-9a-f]{7,64}$/i.test(landedSha) ? { landedSha: landedSha.toLowerCase() } : {}) });
       this.d.track('landed');
       return;
     }
@@ -325,8 +398,8 @@ export class MainFixService {
     const failedSha = sha ?? this.d.main.failing(projectId)?.sha ?? t.sha;
     this.save(projectId, { ...t, state: 'failed', failedSha });
     this.d.track('failed');
-    const check = t.checks[0]?.name ?? 'a check';
-    this.d.notify('warning', `oIDE could not fix main on its own: ${why}. Main still fails ${check}, so Autopilot keeps holding. The card is in review with what the agent did; oIDE starts no second fixer for this failure.`, t.agentId);
+    const check = what(t);
+    this.d.notify('warning', `oIDE could not fix main on its own: ${why}. Main still fails ${check}, so ${holder(t)}. The card is in review with what the agent did; oIDE starts no second fixer for this failure.`, t.agentId);
     void this.d
       .updateBoardFrom(
         t.boardId,
@@ -336,7 +409,7 @@ export class MainFixService {
           const r = resolveRoles(b);
           const ops: BoardOp[] = [];
           if (r.inReview && c.column !== r.inReview && !r.done.includes(c.column)) ops.push({ op: 'move_card', cardId: c.id, column: r.inReview });
-          if (c.comments.length < BOARD_LIMITS.comments) ops.push({ op: 'add_comment', cardId: c.id, text: `The fixer stopped: ${why}. Main still fails ${check}; Autopilot keeps holding until a person fixes it or it passes.` });
+          if (c.comments.length < BOARD_LIMITS.comments) ops.push({ op: 'add_comment', cardId: c.id, text: `The fixer stopped: ${why}. Main still fails ${check}; ${holder(t)} until a person fixes it or it passes.` });
           return ops;
         },
         { author: BOARD_OIDE_AUTHOR, authorName: BOARD_OIDE_AUTHOR_NAME },
@@ -357,7 +430,7 @@ export class MainFixService {
     try {
       do {
         this.again.delete(projectId);
-        await this.handle(projectId).catch((err: unknown) => this.d.log?.('main fix failed', err instanceof Error ? err.message : err));
+        await this.serial(projectId, () => this.handle(projectId)).catch((err: unknown) => this.d.log?.('main fix failed', err instanceof Error ? err.message : err));
       } while (this.again.has(projectId) && !this.disposed);
     } finally {
       this.busy.delete(projectId);
@@ -377,7 +450,9 @@ export class MainFixService {
     const t = this.ticket(projectId);
     if (!rec) {
       if (!t || t.state === 'done' || t.state === 'failed') return;
-      if (t.state === 'queued') await this.obsolete(t);
+      // Main's CI is still red: the fixer goes on for that (it ends once CI is green, `ciLooked`).
+      if (t.ci && this.d.ci?.red(projectId)) return;
+      await this.end(t);
       this.save(projectId, { ...t, state: 'done' });
       return;
     }
@@ -391,7 +466,11 @@ export class MainFixService {
     }
     // One fixer card open per project: queued, working, waiting for a person, or failed (in review with what
     // it did) until a person closes it.
-    if (cur && cur.state !== 'done' && (await this.cardOpen(cur))) return;
+    if (cur && cur.state !== 'done' && (await this.cardOpen(cur))) {
+      // One fixer for both signals: a fixer for red CI on this same commit fixes the failing checks too.
+      if (active(cur) && cur.sha === rec.sha) await this.joinChecks(projectId, cur, rec);
+      return;
+    }
     // No second fixer for the same failure.
     if (cur?.failedSha === rec.sha) return;
     if (!fixMainOn(this.d.settings(), projectId)) return;
@@ -401,6 +480,51 @@ export class MainFixService {
     const checks = rec.checks.filter((c) => !rec.unanswered?.[c.id]);
     if (!checks.length) return;
     await this.addCard(projectId, p.path, rec, checks);
+  }
+
+  /** Nothing the fixer fixes is red any more: a card still queued is obsolete; a landed fix's card is Shipped. */
+  private async end(t: MainFixTicket): Promise<void> {
+    if (t.state === 'queued') await this.obsolete(t);
+    else if (t.state === 'landed') await this.ship(t);
+  }
+
+  /** The fix landed and main is green: its card goes to the board's Shipped column (when it is not done already). */
+  private async ship(t: MainFixTicket): Promise<void> {
+    await this.d
+      .updateBoardFrom(
+        t.boardId,
+        (b) => {
+          const c = b.cards.find((x) => x.id === t.cardId);
+          const r = resolveRoles(b);
+          if (!c || r.done.includes(c.column)) return [];
+          const shipped = b.columns.find((col) => r.done.includes(col.id) && /shipped|done|merged|released/i.test(col.name))?.id ?? r.done[0];
+          return shipped ? [{ op: 'move_card', cardId: c.id, column: shipped }] : [];
+        },
+        { author: BOARD_OIDE_AUTHOR, authorName: BOARD_OIDE_AUTHOR_NAME },
+      )
+      .catch((err: unknown) => this.d.log?.('main fix: could not ship the card', err instanceof Error ? err.message : err));
+  }
+
+  private async comment(t: Pick<MainFixTicket, 'boardId' | 'cardId'>, text: string): Promise<void> {
+    await this.d
+      .updateBoardFrom(
+        t.boardId,
+        (b) => {
+          const c = b.cards.find((x) => x.id === t.cardId);
+          return c && c.comments.length < BOARD_LIMITS.comments ? [{ op: 'add_comment', cardId: c.id, text }] : [];
+        },
+        { author: BOARD_OIDE_AUTHOR, authorName: BOARD_OIDE_AUTHOR_NAME },
+      )
+      .catch((err: unknown) => this.d.log?.('main fix: could not comment on the card', err instanceof Error ? err.message : err));
+  }
+
+  /** The local checks fail on the commit a CI fixer works on: it fixes them too (said once per check). */
+  private async joinChecks(projectId: string, t: MainFixTicket, rec: MainFailing): Promise<void> {
+    const added = rec.checks.filter((c) => !rec.unanswered?.[c.id] && !t.checks.some((x) => x.id === c.id));
+    if (!added.length) return;
+    const checks = [...t.checks, ...added.map((c) => ({ id: c.id.slice(0, 100), name: c.name.slice(0, 200) }))].slice(0, 20);
+    this.save(projectId, { ...t, checks });
+    await this.comment(t, mainFixChecksJoinComment(added));
   }
 
   /** Main passes before the fixer started: say so on the card, and take it out of the queue. */
@@ -425,11 +549,7 @@ export class MainFixService {
   }
 
   private async addCard(projectId: string, projectPath: string, rec: MainFailing, checks: Array<{ id: string; name: string }>): Promise<void> {
-    const metas = await this.d.boards().catch(() => [] as ArtifactMeta[]);
-    // The project's board with Autopilot on (the oldest when several).
-    const meta = metas
-      .filter((m) => m.kind === 'board' && m.projectId === projectId && this.d.autopilotOn(m.id))
-      .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id))[0];
+    const meta = await this.autopilotBoard(projectId);
     if (!meta) return;
     const declared = (await this.d.checks(projectId).catch(() => ({ checks: [] as ProjectCheck[] }))).checks;
     const first = checks[0]!;
@@ -449,10 +569,34 @@ export class MainFixService {
       merges: merges?.slice(0, MAIN_FIX_MAX_MERGES),
       more: !!merges && merges.length > MAIN_FIX_MAX_MERGES,
     });
+    const card = await this.addQueueCard(meta.id, title, body);
+    if (!card) return;
+    this.save(projectId, {
+      boardId: meta.id,
+      cardId: card.id,
+      hash: cardContentHash(card),
+      sha: rec.sha,
+      checks: checks.slice(0, 20).map((c) => ({ id: c.id.slice(0, 100), name: c.name.slice(0, 200) })),
+      at: this.now,
+      state: 'queued',
+    });
+    this.d.log?.('main fix: added the fixer card', { project: projectId, board: meta.id, sha: rec.sha.slice(0, 12) });
+  }
+
+  /** The project's board with Autopilot on (the oldest when several). */
+  private async autopilotBoard(projectId: string): Promise<ArtifactMeta | undefined> {
+    const metas = await this.d.boards().catch(() => [] as ArtifactMeta[]);
+    return metas
+      .filter((m) => m.kind === 'board' && m.projectId === projectId && this.d.autopilotOn(m.id))
+      .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id))[0];
+  }
+
+  /** The fixer card at the top of the queue, author oIDE, Priority first-ranked. Undefined when the board did not take it. */
+  private async addQueueCard(boardId: string, title: string, body: string) {
     let twin = false;
     const out = await this.d
       .updateBoardFrom(
-        meta.id,
+        boardId,
         (b) => {
           const queue = resolveRoles(b).queue;
           if (!queue || b.cards.length >= BOARD_LIMITS.cards) return [];
@@ -471,17 +615,97 @@ export class MainFixService {
       });
     if (twin) this.d.log?.('main fix: an open card already has the fixer card title; none added');
     const cardId = out?.results[0]?.cardId;
-    const card = cardId ? out?.board.cards.find((c) => c.id === cardId) : undefined;
-    if (!card) return;
-    this.save(projectId, {
-      boardId: meta.id,
-      cardId: card.id,
-      hash: cardContentHash(card),
-      sha: rec.sha,
-      checks: checks.slice(0, 20).map((c) => ({ id: c.id.slice(0, 100), name: c.name.slice(0, 200) })),
-      at: this.now,
-      state: 'queued',
+    return cardId ? out?.board.cards.find((c) => c.id === cardId) : undefined;
+  }
+
+  // ---------------------------------------------------------------- red CI on main
+
+  /**
+   * MainCiWatcher: a workflow turned red on main. Returns the fixer card it went to (added, or one already there
+   * for the same commit), or undefined: the watcher adds its own card, as before (the setting is off, no board
+   * with Autopilot on, the failed jobs never ran or were cancelled, or a fixer works on another failure).
+   */
+  async ciFailing(projectId: string, cwd: string, f: MainCiFailure): Promise<{ boardId: string; cardId: string } | undefined> {
+    if (this.disposed || !this.d.ci || !fixMainOn(this.d.settings(), projectId) || !this.d.project(projectId)?.trusted) return undefined;
+    return this.serial(projectId, async () => {
+      // Jobs that never ran (no runner) or were cancelled say nothing about the code: no fixer (the PR CI rule).
+      if (!(await this.ranAndFailed(cwd, f.run))) return undefined;
+      const t = this.ticket(projectId);
+      // One fixer for both signals: the fixer for this same commit (working, landed, or failed and in review) takes it.
+      if (t && t.sha === f.run.headSha && (t.state !== 'done' || t.landedAt !== undefined)) {
+        const workflows = [...new Set([...(t.ci?.workflows ?? []), line(f.workflow)])].slice(0, 20);
+        if (t.state !== 'done') this.save(projectId, { ...t, ci: { workflows, runId: f.run.id, ...(f.run.url ? { url: f.run.url } : {}) } });
+        await this.comment(t, mainFixCiJoinComment(f));
+        return { boardId: t.boardId, cardId: t.cardId };
+      }
+      // One fixer per project: one for another failure is still open (the watcher's card lets a person decide).
+      if (t && t.state !== 'done' && (await this.cardOpen(t))) return undefined;
+      // No second fixer for the same failure.
+      if (t?.failedSha === f.run.headSha) return undefined;
+      const meta = await this.autopilotBoard(projectId);
+      if (!meta) return undefined;
+      const log = await this.d.ci!.failedLog(cwd, f.run.id).catch(() => undefined);
+      const title = mainFixCardTitle(line(f.workflow), f.run.headSha);
+      const card = await this.addQueueCard(meta.id, title, mainCiCardBody({ ...f, ...(log ? { log } : {}) }));
+      if (!card) return undefined;
+      this.save(projectId, {
+        boardId: meta.id,
+        cardId: card.id,
+        hash: cardContentHash(card),
+        sha: f.run.headSha,
+        checks: [],
+        ci: { workflows: [line(f.workflow)], runId: f.run.id, ...(f.run.url ? { url: f.run.url } : {}) },
+        at: this.now,
+        state: 'queued',
+      });
+      this.d.log?.('main fix: added the fixer card for red CI', { project: projectId, board: meta.id, sha: f.run.headSha.slice(0, 12) });
+      return { boardId: meta.id, cardId: card.id };
     });
-    this.d.log?.('main fix: added the fixer card', { project: projectId, board: meta.id, sha: rec.sha.slice(0, 12) });
+  }
+
+  /**
+   * MainCiWatcher, after each look: the workflows red on main now. None: CI is green again, and a fixer for it
+   * ends (Shipped when it landed). Red on a commit that has the landed fix: the fixer failed (no loop of fixers).
+   */
+  async ciLooked(projectId: string, cwd: string, red: ReadonlyArray<{ workflow: string; run: GhWorkflowRun }>): Promise<void> {
+    if (this.disposed) return;
+    let ended = false;
+    await this.serial(projectId, async () => {
+      const t = this.ticket(projectId);
+      if (!t?.ci || t.state === 'done' || t.state === 'failed') return;
+      if (!red.length) {
+        // A declared check it was for still fails: the fixer goes on for that.
+        if (t.checks.length && this.d.main.failing(projectId)) {
+          const { ci: _ci, ...rest } = t;
+          this.save(projectId, rest);
+          return;
+        }
+        await this.end(t);
+        this.save(projectId, { ...t, state: 'done' });
+        ended = true;
+        return;
+      }
+      if (t.state !== 'landed') return;
+      for (const r of red) {
+        if (await this.carriesFix(cwd, t, r.run)) return this.fail(projectId, t, 'CI on main still fails after its fix landed', r.run.headSha);
+      }
+    });
+    // A failing check that waited for this fixer to end gets its own now.
+    if (ended && this.d.main.failing(projectId)) void this.mainChanged(projectId);
+  }
+
+  /** The run failed on the code: a job that ran (it has steps) failed or timed out. A run gh cannot read counts. */
+  private async ranAndFailed(cwd: string, run: GhWorkflowRun): Promise<boolean> {
+    if (run.conclusion === 'startup_failure') return false;
+    const jobs = await this.d.ci!.runJobs(cwd, run.id).catch(() => undefined);
+    if (!jobs) return true;
+    return jobs.some((j) => (j.conclusion === 'failure' || j.conclusion === 'timed_out') && j.steps > 0);
+  }
+
+  /** The run is on a commit that has the landed fix: its merge commit or a descendant (else: a newer commit, run after it landed). */
+  private async carriesFix(cwd: string, t: MainFixTicket, run: GhWorkflowRun): Promise<boolean> {
+    if (t.landedSha) return run.headSha === t.landedSha || (await this.d.ci!.contains(cwd, t.landedSha, run.headSha).catch(() => undefined)) === true;
+    const created = Date.parse(run.createdAt);
+    return run.headSha !== t.sha && t.landedAt !== undefined && Number.isFinite(created) && created >= t.landedAt;
   }
 }

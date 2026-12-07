@@ -973,6 +973,17 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       takeExcerpt: (projectId, sha, checkId) => baseChecks.takeExcerpt(projectId, sha, checkId),
       lastPassing: (projectId, checkId) => baseChecks.lastPassing(projectId, checkId),
     },
+    // Red CI on main goes through the same fixer (MainCiWatcher below hands it over).
+    ci: {
+      red: (projectId) => mainCi.isRed(projectId),
+      runJobs: async (cwd, runId) => (await git.gh.runJobs(cwd, runId)).jobs,
+      failedLog: (cwd, runId) => git.gh.runFailedLog(cwd, runId),
+      contains: async (cwd, ancestor, sha) => {
+        if (!/^[0-9a-f]{7,64}$/.test(ancestor) || !/^[0-9a-f]{7,64}$/.test(sha)) return undefined;
+        const r = await new Git({ cwd }).run(['merge-base', '--is-ancestor', ancestor, sha], { okExitCodes: [0, 1, 128] }).catch(() => undefined);
+        return r?.exitCode === 0 ? true : r?.exitCode === 1 ? false : undefined;
+      },
+    },
     checks: (projectId) => checks.forProject(projectId),
     merges: (cwd, from, to, max) => firstParentCommits(cwd, from, to, max),
     boards: () => artifacts.list({ kind: 'board' }),
@@ -1040,6 +1051,11 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     readBoard: (id) => artifacts.readBoard(id),
     updateBoardFrom: (id, make, c) => artifacts.updateBoardFrom(id, make, c),
     autopilotOn: (id) => autopilot.watches(id),
+    // Fix main on its own: a red workflow goes to the fixer first (its card at the top of the queue).
+    fixer: {
+      failing: (projectId, cwd, f) => mainFix.ciFailing(projectId, cwd, f),
+      looked: (projectId, cwd, red) => mainFix.ciLooked(projectId, cwd, red),
+    },
     holdOn: (projectId) => {
       const st = settings.get();
       return forgeAutoMergeOn(st, projectId) && st.agents.landing.autoMerge[projectId]?.holdWhileMainRed !== false;

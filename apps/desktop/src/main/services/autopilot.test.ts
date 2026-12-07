@@ -16,7 +16,9 @@ import {
   type PermissionMode,
 } from '@oide/protocol';
 import { AUTOPILOT_KV_KEY, AutopilotService, orderQueue, waitsForPerson, type AutopilotDeps, type AutopilotTimers } from './autopilot.js';
+import type { GhWorkflowRun, RunJob } from '@oide/git';
 import { BaseChecksService, type BaseChecksGit, type MainFailing } from './base-checks.js';
+import type { MainCiFailure } from './main-ci.js';
 import { MAIN_FIX_GOAL, MainFixService } from './main-fix.js';
 
 const STRATEGY = { kind: 'single', lead: { model: 'opus' } } as const;
@@ -731,6 +733,14 @@ describe('Fix main on its own (ADR 0039 amendment 2026-12-07)', () => {
     const notices: string[] = [];
     const tracked: string[] = [];
     const kv = new Map<string, unknown>();
+    /** Main's CI as MainCiWatcher last saw it, and what gh and git answer about its runs. */
+    const ci = {
+      red: false,
+      jobs: [{ id: 1, name: 'test', conclusion: 'failure', steps: 4 }] as RunJob[] | undefined,
+      log: 'test	Run tests	AssertionError: expected 1 to be 2' as string | undefined,
+      contains: true as boolean | undefined,
+      calls: [] as string[],
+    };
     const fix = new MainFixService({
       settings: () => h.settings as never,
       kv: {
@@ -740,6 +750,12 @@ describe('Fix main on its own (ADR 0039 amendment 2026-12-07)', () => {
       },
       project: () => ({ path: '/repo', trusted: true }),
       main: { failing: () => rec.current, takeExcerpt: () => 'AssertionError: expected 1 to be 2', lastPassing: () => undefined },
+      ci: {
+        red: () => ci.red,
+        runJobs: async (_cwd, id) => (ci.calls.push(`jobs ${id}`), ci.jobs),
+        failedLog: async (_cwd, id) => (ci.calls.push(`log ${id}`), ci.log),
+        contains: async (_cwd, a, b) => (ci.calls.push(`contains ${a.slice(0, 7)} ${b.slice(0, 7)}`), ci.contains),
+      },
       checks: async () => ({ checks: [{ id: 'build', name: 'Build', command: 'pnpm build', timeoutSec: 600 }] }),
       merges: async () => [],
       boards: () => h.deps.boards(),
@@ -766,7 +782,7 @@ describe('Fix main on its own (ADR 0039 amendment 2026-12-07)', () => {
     };
     const fixerCard = () => h.board.cards.find((c) => c.title.startsWith('Fix main:'));
     const columnOf = (cardId: string) => h.board.columns.find((c) => c.id === h.board.cards.find((x) => x.id === cardId)?.column)?.name;
-    return { h, fix, rec, notices, tracked, fixerCard, columnOf };
+    return { h, fix, rec, ci, notices, tracked, fixerCard, columnOf };
   }
 
   it('main failing Build adds one fixer card at the top of the queue, and Autopilot starts it while the other cards stay held', async () => {
@@ -954,5 +970,167 @@ describe('Fix main on its own (ADR 0039 amendment 2026-12-07)', () => {
     expect(h.board.cards.find((c) => c.id === card.id)!.comments.at(-1)?.text).toBe('Main passes again before a fixer started: nothing to fix.');
     expect(fix.fixerFor('p1', 'board-1')).toBeUndefined();
     expect(fix.approvals('p1', 'board-1', h.board)).toEqual({});
+  });
+
+  // ------------------------------------------------------------ red CI on main (MainCiWatcher hands it over)
+
+  /** The fix's merge commit, and a later commit on main. */
+  const SHA3 = 'fedcba9876543210fedcba9876543210fedcba98';
+  const SHA4 = '00112233445566778899aabbccddeeff00112233';
+  const ciRun = (o: Partial<GhWorkflowRun> = {}): GhWorkflowRun => ({ id: 31, workflow: 'CI', status: 'completed', conclusion: 'failure', url: 'https://github.com/o/r/actions/runs/31', headSha: SHA, event: 'push', createdAt: new Date(T0).toISOString(), ...o });
+  const failure = (run = ciRun()): MainCiFailure => ({
+    branch: 'main',
+    workflow: 'CI',
+    run,
+    jobs: [{ name: 'test', url: 'https://github.com/o/r/actions/runs/31/job/1' }],
+    commits: [{ sha: SHA2, subject: 'feat: the parser (#41)' }],
+    greenSha: SHA2,
+    more: false,
+  });
+  const fixCards = (b: KanbanBoard) => b.cards.filter((c) => c.title.startsWith('Fix main:'));
+  const merged = (mergeCommit: string) => summary('agt-1', { status: 'done', archived: { reason: 'merged', at: 1, mergeCommit } } as never);
+
+  it('red CI on main: one fixer card at the top of the queue (run, jobs, merges, log); Autopilot starts it; Shipped once it landed and CI is green', async () => {
+    const { h, fix, rec, ci, tracked, fixerCard, columnOf } = fixing();
+    // The declared checks pass on main; only its CI is red.
+    rec.current = undefined;
+    ci.red = true;
+    await ready(h);
+    const at = await fix.ciFailing('p1', '/repo', failure());
+    const card = fixerCard()!;
+    expect(at).toEqual({ boardId: 'board-1', cardId: card.id });
+    expect(card.title).toBe('Fix main: CI fails on abcdef1');
+    expect(fixCards(h.board)).toHaveLength(1);
+    expect(h.board.cards.filter((c) => c.column === h.board.roles!.queue)[0]!.id).toBe(card.id);
+    expect(card.body).toContain('- Run: https://github.com/o/r/actions/runs/31');
+    expect(card.body).toContain('- [test](https://github.com/o/r/actions/runs/31/job/1)');
+    expect(card.body).toContain('- #41 feat: the parser');
+    expect(card.body).toContain('## Log of the failing jobs (the first 4 KB)');
+    expect(card.body).toContain('AssertionError: expected 1 to be 2');
+    expect(ci.calls).toEqual(['jobs 31', 'log 31']);
+    expect(fix.approvals('p1', 'board-1', h.board)).toEqual({ [card.id]: { at: T0, state: 'approved', by: 'setting' } });
+
+    await h.svc.evaluate();
+    expect(h.spawned).toHaveLength(1);
+    expect(h.spawned[0]!.autopilot).toEqual({ boardId: 'board-1', cardId: card.id, cardTitle: card.title, mainFix: true });
+    expect(h.spawned[0]!.goal).toContain('main fails a declared check or its CI on GitHub');
+    expect(fix.status('p1')).toMatchObject({ state: 'fixing', agentId: 'agt-1' });
+
+    // Lands as its merge commit; main's declared checks say nothing new: the fixer stays until CI looks again.
+    fix.archived(merged(SHA3));
+    expect(fix.ticket('p1')).toMatchObject({ state: 'landed', landedSha: SHA3 });
+    await fix.mainChanged('p1');
+    expect(fix.ticket('p1')!.state).toBe('landed');
+    // CI is green again: done, and the card is Shipped.
+    ci.red = false;
+    await fix.ciLooked('p1', '/repo', []);
+    expect(fix.ticket('p1')!.state).toBe('done');
+    expect(columnOf(card.id)).toBe('Shipped');
+    expect(tracked).toEqual(['started', 'landed']);
+    expect(fix.status('p1')).toBeUndefined();
+  });
+
+  it('CI still red on a commit that has the landed fix: the fixer failed, and no second one for that failure', async () => {
+    const { h, fix, rec, ci, tracked, notices, fixerCard } = fixing();
+    rec.current = undefined;
+    ci.red = true;
+    await ready(h);
+    await fix.ciFailing('p1', '/repo', failure());
+    await h.svc.evaluate();
+    fix.archived(merged(SHA3));
+    // Still red on a commit without the fix (CI has not run on it yet): nothing.
+    ci.contains = false;
+    await fix.ciLooked('p1', '/repo', [{ workflow: 'CI', run: ciRun({ id: 32, headSha: SHA2 }) }]);
+    expect(fix.ticket('p1')!.state).toBe('landed');
+    // Red on a descendant of the fix's merge commit: failed.
+    ci.contains = true;
+    await fix.ciLooked('p1', '/repo', [{ workflow: 'CI', run: ciRun({ id: 33, headSha: SHA4 }) }]);
+    expect(ci.calls.filter((c) => c.startsWith('contains'))).toEqual(['contains fedcba9 1234567', 'contains fedcba9 0011223']);
+    expect(tracked).toEqual(['started', 'landed', 'failed']);
+    expect(fix.ticket('p1')).toMatchObject({ state: 'failed', failedSha: SHA4 });
+    expect(notices.at(-1)).toContain('CI on main still fails after its fix landed. Main still fails CI, so the auto-merge keeps holding.');
+    // A person closes the card; the same failure again: no second fixer (the watcher adds its own card).
+    h.edit([{ op: 'move_card', cardId: fixerCard()!.id, column: 'Shipped' }]);
+    expect(await fix.ciFailing('p1', '/repo', failure(ciRun({ id: 34, headSha: SHA4 })))).toBeUndefined();
+    expect(fixCards(h.board)).toHaveLength(1);
+  });
+
+  it('one fixer for both signals: the local hold first, then red CI on the same commit joins its card; it ends once both pass', async () => {
+    const { h, fix, rec, ci, fixerCard } = fixing();
+    await ready(h);
+    await fix.mainChanged('p1');
+    const card = fixerCard()!;
+    ci.red = true;
+    expect(await fix.ciFailing('p1', '/repo', failure())).toEqual({ boardId: 'board-1', cardId: card.id });
+    expect(fixCards(h.board)).toHaveLength(1);
+    expect(h.board.cards.find((c) => c.id === card.id)!.comments.at(-1)).toMatchObject({
+      author: 'oide',
+      text: 'CI on `main` fails on this commit too: CI: test. https://github.com/o/r/actions/runs/31 This fixer fixes both.',
+    });
+    // No log read: no card of its own. A comment does not change what the setting approved.
+    expect(ci.calls).toEqual(['jobs 31']);
+    expect(fix.approvals('p1', 'board-1', h.board)[card.id]).toMatchObject({ state: 'approved' });
+    await h.svc.evaluate();
+    expect(h.spawned).toHaveLength(1);
+
+    // Main passes Build; CI is still red: the fixer goes on.
+    rec.current = undefined;
+    await fix.mainChanged('p1');
+    expect(fix.status('p1')).toMatchObject({ state: 'fixing' });
+    fix.archived(merged(SHA3));
+    ci.red = false;
+    await fix.ciLooked('p1', '/repo', []);
+    expect(fix.ticket('p1')!.state).toBe('done');
+    expect(h.spawned).toHaveLength(1);
+  });
+
+  it('one fixer for both signals: red CI first, then the local hold on the same commit joins it (said once)', async () => {
+    const { h, fix, rec, ci, fixerCard } = fixing();
+    const local = rec.current;
+    rec.current = undefined;
+    ci.red = true;
+    await ready(h);
+    await fix.ciFailing('p1', '/repo', failure());
+    const card = fixerCard()!;
+    rec.current = local;
+    await fix.mainChanged('p1');
+    await fix.mainChanged('p1');
+    expect(fixCards(h.board)).toHaveLength(1);
+    expect(h.board.cards.find((c) => c.id === card.id)!.comments.map((c) => c.text)).toEqual(["oIDE's declared checks fail on this commit too: Build. This fixer fixes both."]);
+    expect(fix.ticket('p1')!.checks).toEqual([{ id: 'build', name: 'Build' }]);
+    // CI is green, Build still fails: the fixer goes on for Build.
+    ci.red = false;
+    await fix.ciLooked('p1', '/repo', []);
+    expect(fix.ticket('p1')!.ci).toBeUndefined();
+    expect(fix.fixerFor('p1', 'board-1')).toMatchObject({ cardId: card.id });
+  });
+
+  it('no fixer for red CI with the setting off, for jobs that never ran or were cancelled, or while a fixer works on another commit', async () => {
+    const off = fixing({ fixMain: false });
+    off.rec.current = undefined;
+    off.ci.red = true;
+    await ready(off.h);
+    expect(await off.fix.ciFailing('p1', '/repo', failure())).toBeUndefined();
+    expect(off.fixerCard()).toBeUndefined();
+    expect(off.ci.calls).toEqual([]);
+
+    const { h, fix, rec, ci, fixerCard } = fixing();
+    rec.current = undefined;
+    ci.red = true;
+    await ready(h);
+    // No runner picked the job up; another was cancelled; or the workflow never started.
+    ci.jobs = [
+      { id: 1, name: 'test (macos)', conclusion: 'failure', steps: 0 },
+      { id: 2, name: 'lint', conclusion: 'cancelled', steps: 3 },
+    ];
+    expect(await fix.ciFailing('p1', '/repo', failure())).toBeUndefined();
+    expect(await fix.ciFailing('p1', '/repo', failure(ciRun({ conclusion: 'startup_failure' })))).toBeUndefined();
+    expect(fixerCard()).toBeUndefined();
+    // gh cannot read the jobs: a failure of the code (as for PR CI).
+    ci.jobs = undefined;
+    expect(await fix.ciFailing('p1', '/repo', failure())).toMatchObject({ boardId: 'board-1' });
+    // A fixer works on this commit: red CI on another commit gets the watcher's own card.
+    expect(await fix.ciFailing('p1', '/repo', failure(ciRun({ id: 40, headSha: SHA2 })))).toBeUndefined();
+    expect(fixCards(h.board)).toHaveLength(1);
   });
 });

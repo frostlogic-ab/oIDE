@@ -38,9 +38,27 @@ const MAIN_CHECK = {
 
 const PR_BASE = 71;
 
-/** A fake GitHub behind `gh` (as in autopilot-line.test.ts): pull requests by head branch, read from the bare origin. */
+/** A check that passes on main: only main's CI is red. */
+const PASSING_CHECK = { id: 'main-ok', name: 'Build', command: 'node -e "process.exit(0)"', timeoutSec: 60 };
+
+/**
+ * A fake GitHub behind `gh` (as in autopilot-line.test.ts): pull requests by head branch, read from the bare origin;
+ * workflow runs on main (`gh run list`, `gh run view --json jobs`, `gh run view --log-failed`) as the test sets them.
+ */
 class FakeForge {
   readonly calls: string[][] = [];
+  /** Main's workflow runs, newest first, in `gh run list --json` form. */
+  runs: Array<{ databaseId: number; workflowName: string; status: string; conclusion: string; url: string; headSha: string; event: string; createdAt: string }> = [];
+  /** A failed run's jobs and the log of its failed steps. */
+  jobs: Array<{ databaseId: number; name: string; conclusion: string; url: string; steps: Array<{ name: string }> }> = [];
+  log = '';
+  private runSeq = 100;
+  /** A finished push run of CI on `sha`, newest. */
+  ciRun(sha: string, conclusion: 'success' | 'failure'): number {
+    const id = ++this.runSeq;
+    this.runs.unshift({ databaseId: id, workflowName: 'CI', status: 'completed', conclusion, url: `https://github.com/o/r/actions/runs/${id}`, headSha: sha, event: 'push', createdAt: new Date(Date.now() + id * 1000).toISOString() });
+    return id;
+  }
   private readonly prs = new Map<string, { number: number; state: 'OPEN' | 'MERGED'; base: string; autoMerge?: string; mergeCommit?: string }>();
   private next = PR_BASE;
   constructor(private readonly bare: string) {}
@@ -107,6 +125,10 @@ class FakeForge {
       pr.autoMerge = (['squash', 'merge', 'rebase'].find((m) => args.includes(`--${m}`)) ?? 'merge') as string;
       return ok();
     }
+    // No runs set: `gh run list` fails, as before this fake knew runs (the watcher keeps what it saw).
+    if (a === 'run' && b === 'list') return this.runs.length ? ok(JSON.stringify(this.runs)) : fail('fake gh: no runs');
+    if (a === 'run' && b === 'view' && args.includes('--log-failed')) return ok(this.log);
+    if (a === 'run' && b === 'view' && args.includes('jobs')) return ok(JSON.stringify({ jobs: this.jobs }));
     if (a === 'api') {
       const path = args.at(-1)!;
       if (/\/branches\/[^/]+\/protection$/.test(path)) return ok(JSON.stringify({ required_status_checks: { contexts: ['ci'] }, required_pull_request_reviews: { required_approving_review_count: 1 } }));
@@ -117,12 +139,12 @@ class FakeForge {
 }
 
 /** A trusted project whose main fails Build, the check accepted, a board with Autopilot's clock under the test's control. */
-async function project(landing: 'merge_main' | 'pull_request') {
+async function project(landing: 'merge_main' | 'pull_request', check: typeof MAIN_CHECK = MAIN_CHECK) {
   const repo = makeRepo();
   const bare = tempDir('oide-int-origin-');
   dirs.push(repo, bare);
   mkdirSync(join(repo, '.oide'), { recursive: true });
-  writeFileSync(join(repo, '.oide', 'checks.json'), JSON.stringify({ version: 1, checks: [MAIN_CHECK] }, null, 2));
+  writeFileSync(join(repo, '.oide', 'checks.json'), JSON.stringify({ version: 1, checks: [check] }, null, 2));
   writeFileSync(join(repo, '.oide', 'permissions.json'), JSON.stringify({ version: 1, allow: ['Bash(npm test)', 'Bash(git add:*)'] }, null, 2));
   git(repo, 'add', '-A');
   git(repo, 'commit', '-q', '-m', 'oide config');
@@ -253,6 +275,106 @@ describe('Fix main on its own, end to end (main services, fake-claude)', () => {
       await nextMinute(h, clock);
       return (await autopilotAgents(h)).find((a) => a.autopilot?.cardId === second);
     }, 'the held card starts');
+    expect(h.emitErrors).toEqual([]);
+  }, 150_000);
+});
+
+/**
+ * Red CI on main goes through the same fixer (autopilot.md › Fix main on its own › Red CI on main). MainCiWatcher
+ * reads main's runs from the fake gh; the failed job's log carries fake-claude's fix-checks tag, so the fixer
+ * writes fixed.txt, its gate passes, local landing merges it, and the next run on main is green.
+ */
+describe('Fix main on its own: red CI on main, end to end (fake gh)', () => {
+  const tip = (repo: string) => git(repo, 'rev-parse', 'HEAD');
+  /** CI fails on `sha`: a job that ran and failed, the log of its failed step. */
+  function redCi(forge: FakeForge, sha: string): number {
+    const id = forge.ciRun(sha, 'failure');
+    forge.jobs = [{ databaseId: 7, name: 'test', conclusion: 'failure', url: `https://github.com/o/r/actions/runs/${id}/job/7`, steps: [{ name: 'Run tests' }] }];
+    forge.log = 'test\tRun tests\tAssertionError: fixed.txt is missing [fake-scenario:fix-checks]';
+    return id;
+  }
+  const fixAgents = async (h: Harness) => (await autopilotAgents(h)).filter((a) => a.autopilot?.mainFix);
+
+  it('a red run on main starts one fixer, which lands; the next run is green, the card gets "main is green again" and is Shipped', async () => {
+    const t = await project('merge_main', PASSING_CHECK);
+    const { h, clock, board, forge, repo, project: p } = t;
+    await h.call('autopilot.setEnabled', { boardId: board.id, enabled: true });
+    forge.ciRun(git(repo, 'rev-parse', 'HEAD~1'), 'success');
+    const runId = redCi(forge, tip(repo));
+
+    await h.services.mainCi.poll(p.id);
+    let b = await boardOf(h, board.id);
+    const fixer = b.cards.find((c) => c.title.startsWith('Fix main: CI fails on '))!;
+    expect(fixer).toBeDefined();
+    // Not the watcher's own card in Proposed: one fixer card, at the top of the queue, approved by the setting.
+    expect(b.cards.filter((c) => c.title.includes('is failing:'))).toHaveLength(0);
+    expect(b.cards.filter((c) => c.column === b.roles!.queue)[0]!.id).toBe(fixer.id);
+    expect(fixer.body).toContain(`https://github.com/o/r/actions/runs/${runId}`);
+    expect(fixer.body).toContain(`- [test](https://github.com/o/r/actions/runs/${runId}/job/7)`);
+    expect(fixer.body).toContain('oide config');
+    expect(fixer.body).toContain('AssertionError: fixed.txt is missing');
+    expect(forge.of(['run', 'view', String(runId), '--log-failed'])).toHaveLength(1);
+    expect((await h.call('artifacts.boardApprovals', { id: board.id })).cards[fixer.id]).toMatchObject({ state: 'approved', by: 'setting' });
+    expect((await h.call('git.mainCi', { projectId: p.id })).workflows).toEqual([expect.objectContaining({ name: 'CI', state: 'red', card: { boardId: board.id, cardId: fixer.id } })]);
+
+    // Autopilot starts it; it lands on its own.
+    await nextMinute(h, clock);
+    const fx = await waitFor(async () => (await autopilotAgents(h)).find((a) => a.autopilot?.cardId === fixer.id), 'the fixer agent');
+    expect(fx.autopilot).toMatchObject({ mainFix: true });
+    await waitFor(async () => !(await live(h, fx.id)), 'the fixer merged and archived', 60_000);
+    expect(git(repo, 'show', 'HEAD:fixed.txt')).toContain('fixed');
+
+    // A look while CI on the fix has not run yet: still red on the old commit, the fixer is not failed.
+    await h.services.mainCi.poll(p.id);
+    expect(h.services.mainFix.ticket(p.id)).toMatchObject({ state: 'landed' });
+
+    // CI runs on the fix and passes.
+    forge.ciRun(tip(repo), 'success');
+    await h.services.mainCi.poll(p.id);
+    b = await boardOf(h, board.id);
+    expect(b.cards.find((c) => c.id === fixer.id)!.comments.map((c) => c.text)).toContain('main is green again.');
+    expect(columnOf(b, fixer.id)).toBe('Shipped');
+    expect(h.services.mainFix.ticket(p.id)).toMatchObject({ state: 'done', agentId: fx.id });
+    expect(await fixAgents(h)).toHaveLength(0);
+    expect(b.cards.filter((c) => c.title.startsWith('Fix main:'))).toHaveLength(1);
+    expect(h.emitErrors).toEqual([]);
+  }, 150_000);
+
+  it('a local hold and a red CI run on the same commit share one fixer', async () => {
+    const t = await project('merge_main');
+    const { h, clock, board, forge, repo, project: p } = t;
+    const added = await h.call('artifacts.boardApply', { id: board.id, ops: [{ op: 'add_card', title: 'First card', column: 'Approved', body: 'Add feature.txt. [fake-scenario:review]' }] });
+    const first = added.results[0]!.cardId!;
+    await h.call('autopilot.setEnabled', { boardId: board.id, enabled: true });
+    const a1 = await waitFor(async () => (await autopilotAgents(h)).find((a) => a.autopilot?.cardId === first), 'the first Autopilot agent');
+    await waitFor(async () => (await live(h, a1.id))?.verification?.state === 'base-failing', 'main fails Build (base-failing)', 45_000);
+    const fixer = await waitFor(async () => (await boardOf(h, board.id)).cards.find((c) => c.title.startsWith('Fix main: Build fails on ')), 'the fixer card');
+
+    // CI is red on the same commit: it joins the fixer's card, no second card, no second agent.
+    const runId = redCi(forge, tip(repo));
+    await h.services.mainCi.poll(p.id);
+    let b = await boardOf(h, board.id);
+    expect(b.cards.filter((c) => c.title.startsWith('Fix main:'))).toHaveLength(1);
+    expect(b.cards.filter((c) => c.title.includes('is failing:'))).toHaveLength(0);
+    expect(b.cards.find((c) => c.id === fixer.id)!.comments.map((c) => c.text)).toContain(`CI on \`main\` fails on this commit too: CI: test. https://github.com/o/r/actions/runs/${runId} This fixer fixes both.`);
+    expect((await h.call('git.mainCi', { projectId: p.id })).workflows[0]).toMatchObject({ state: 'red', card: { cardId: fixer.id } });
+    expect((await h.call('artifacts.boardApprovals', { id: board.id })).cards[fixer.id]).toMatchObject({ state: 'approved', by: 'setting' });
+
+    await nextMinute(h, clock);
+    const fx = await waitFor(async () => (await autopilotAgents(h)).find((a) => a.autopilot?.cardId === fixer.id), 'the fixer agent');
+    await waitFor(async () => !(await live(h, fx.id)), 'the fixer merged and archived', 60_000);
+    // Main passes Build again; CI has not run on the fix yet: the fixer is landed, not done.
+    await waitFor(async () => (await status(h, board.id)).holding !== 'main_failing', 'the hold ends', 45_000);
+    expect(h.services.mainFix.ticket(p.id)).toMatchObject({ state: 'landed' });
+
+    forge.ciRun(tip(repo), 'success');
+    await h.services.mainCi.poll(p.id);
+    b = await boardOf(h, board.id);
+    expect(b.cards.find((c) => c.id === fixer.id)!.comments.map((c) => c.text)).toContain('main is green again.');
+    // One fixer for both: the one agent, no other started.
+    expect(h.services.mainFix.ticket(p.id)).toMatchObject({ state: 'done', agentId: fx.id, checks: [{ name: 'Build' }], ci: { workflows: ['CI'] } });
+    expect(await fixAgents(h)).toHaveLength(0);
+    expect(b.cards.filter((c) => c.title.startsWith('Fix main:'))).toHaveLength(1);
     expect(h.emitErrors).toEqual([]);
   }, 150_000);
 });
