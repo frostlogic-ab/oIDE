@@ -53,7 +53,12 @@ export interface RetrievalResult {
 export interface ArtifactsBackend {
   list(ctx: ArtifactContext, filter: { kind?: ArtifactKind; query?: string }): Promise<ArtifactMeta[]>;
   read(ctx: ArtifactContext, id: string): Promise<{ meta: ArtifactMeta; content: string }>;
-  write(ctx: ArtifactContext, id: string, content: string, note?: string): Promise<ArtifactMeta>;
+  /**
+   * `baseVersion`: the version the agent last saw (read, or wrote itself). The backend refuses with
+   * `ArtifactWriteConflict`, writing nothing, when a later version was written by anyone but this agent;
+   * it checks under the artifact's lock, so the check and the write cannot race another save.
+   */
+  write(ctx: ArtifactContext, id: string, content: string, note?: string, opts?: { baseVersion?: number }): Promise<ArtifactMeta>;
   create(
     ctx: ArtifactContext,
     input: { title: string; kind: ArtifactKind; content?: string; location?: 'repo' | 'app-data'; files?: AgentArtifactFileInput[]; entry?: string },
@@ -62,11 +67,11 @@ export interface ArtifactsBackend {
   files?(ctx: ArtifactContext, id: string): Promise<ArtifactFile[]>;
   /** One file of the current version: UTF-8 text or base64. */
   readFile?(ctx: ArtifactContext, id: string, path: string): Promise<ArtifactFileContent>;
-  /** Write and delete files as one new version; `content` replaces the entry file. */
+  /** Write and delete files as one new version; `content` replaces the entry file. `baseVersion` as in `write`. */
   writeFiles?(
     ctx: ArtifactContext,
     id: string,
-    change: { content?: string; files?: AgentArtifactFileInput[]; deletes?: string[]; entry?: string; note?: string },
+    change: { content?: string; files?: AgentArtifactFileInput[]; deletes?: string[]; entry?: string; note?: string; baseVersion?: number },
   ): Promise<ArtifactMeta>;
   /** A board artifact, parsed (ADR 0022). Refused when the agent may not see it. */
   readBoard?(ctx: ArtifactContext, id: string): Promise<{ meta: ArtifactMeta; board: KanbanBoard }>;

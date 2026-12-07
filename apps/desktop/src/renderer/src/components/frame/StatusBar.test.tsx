@@ -14,6 +14,7 @@ import { useProjects } from '../../stores/projects';
 import { useRouter } from '../../stores/router';
 import { useAgy } from '../../stores/agy';
 import { useCodex } from '../../stores/codex';
+import { useTerminals } from '../../stores/terminals';
 import { resetTips } from '../../stores/tips';
 import { trackTipClosed } from '../../lib/telemetry';
 import { StatusBar } from './StatusBar';
@@ -448,18 +449,22 @@ describe('StatusBar: Antigravity (ADR 0030)', () => {
   const agyInfo = (over: Partial<CliInfo> = {}): CliInfo => ({ provider: 'antigravity', found: true, version: '1.5.20', inTestedRange: true, signedIn: 'yes', features: {}, ...over });
   afterEach(() => useAgy.setState({ info: null, detected: false }));
 
-  it('shows agy connected, with its plan in the tooltip', () => {
+  it('shows agy connected in the Agent CLIs chip, with its version and plan in the popover', () => {
     useAgy.setState({ info: agyInfo({ planName: 'Antigravity Starter Quota' }), detected: true });
     render(<StatusBar />);
-    const chip = screen.getByRole('button', { name: 'Antigravity CLI connected' });
-    expect(chip.getAttribute('title')).toBe('agy 1.5.20 · Antigravity Starter Quota');
+    const chip = screen.getByTestId('cli-status');
+    expect(chip.textContent).toBe('2 CLIs');
+    fireEvent.click(chip);
+    const row = within(screen.getByRole('dialog', { name: 'Agent CLIs' })).getAllByTestId('cli-row')[1]!;
+    expect(row.textContent).toBe('Antigravity1.5.20Connected · Antigravity Starter QuotaSettings');
   });
 
   it('shows a used-up quota and when it resets, from main or from a rate-limited Antigravity agent', () => {
     const until = Date.now() + 165 * 3_600_000;
     useAgy.setState({ info: agyInfo({ rateLimitedUntil: until }), detected: true });
     const { unmount } = render(<StatusBar />);
-    expect(screen.getByRole('button', { name: /^Antigravity quota used up · resets in 6 d/ })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /^Antigravity quota used up · resets in 6 d/ }));
+    expect(useRouter.getState().route).toMatchObject({ screen: 'settings', params: { section: 'antigravity' } });
     unmount();
     // An Antigravity agent waiting on the quota is not Claude Code's plan limit: the generic notice stays off.
     useCli.setState({ usage: { sessions: 1, worktrees: 1, subagentsActive: 0, projectsOpen: 1, tokensToday: 0 } });
@@ -472,14 +477,17 @@ describe('StatusBar: Antigravity (ADR 0030)', () => {
   it('follows main only: a quota that reset, or that a turn cleared, shows connected again', () => {
     useAgy.setState({ info: agyInfo({ rateLimitedUntil: Date.now() - 1000 }), detected: true });
     const { unmount } = render(<StatusBar />);
-    expect(screen.getByRole('button', { name: 'Antigravity CLI connected' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /^Antigravity quota/ })).toBeNull();
+    expect(screen.getByTestId('cli-status').textContent).toBe('2 CLIs');
     unmount();
     // An agent still marked rate-limited does not keep the chip amber once main cleared the quota.
     const a = Object.values(useAgents.getState().byId)[0]!;
     useAgents.setState({ byId: { ...useAgents.getState().byId, [a.id]: { ...a, provider: 'antigravity', status: 'rate-limited', rateLimitResetAt: Date.now() + 3_600_000 } } });
     useAgy.setState({ info: agyInfo(), detected: true });
     render(<StatusBar />);
-    expect(screen.getByRole('button', { name: 'Antigravity CLI connected' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /^Antigravity quota/ })).toBeNull();
+    fireEvent.click(screen.getByTestId('cli-status'));
+    expect(within(screen.getByRole('dialog', { name: 'Agent CLIs' })).getAllByTestId('cli-row')[1]!.textContent).toContain('Connected');
   });
 });
 
@@ -492,7 +500,7 @@ describe('StatusBar: Codex (ADR 0040)', () => {
     const resets = Date.now() + 3 * HOUR;
     useCodex.setState({ info: codexInfo({ planName: 'plus', usage: [{ usedPercent: 6.4, windowMinutes: 300, resetsAt: resets }, { usedPercent: 71, windowMinutes: 10080 }] }), detected: true });
     render(<StatusBar />);
-    expect(screen.getByRole('button', { name: 'Codex CLI connected' })).toBeTruthy();
+    expect(screen.getByTestId('cli-status').textContent).toBe('2 CLIs');
     const meter = screen.getByRole('button', { name: 'Codex plan usage: 7 days 71%' });
     expect(meter.textContent).toBe('Codex7d71%');
     expect(within(screen.getByRole('group', { name: 'Usage' })).getByRole('button', { name: /^Codex plan usage/ })).toBe(meter);
@@ -514,5 +522,186 @@ describe('StatusBar: Codex (ADR 0040)', () => {
     render(<StatusBar />);
     expect(screen.getByRole('button', { name: 'Sign in to Codex' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: /^Codex plan usage/ })).toBeNull();
+  });
+});
+
+describe('StatusBar: one Agent CLIs chip, and what gives way on a narrow bar', () => {
+  const claude = (over: Partial<CliInfo> = {}): CliInfo => ({ found: true, version: '2.1.325', inTestedRange: true, signedIn: 'yes', features: {}, ...over });
+  const agy = (over: Partial<CliInfo> = {}): CliInfo => ({ provider: 'antigravity', found: true, version: '1.5.20', inTestedRange: true, signedIn: 'yes', features: {}, ...over });
+  const codex = (over: Partial<CliInfo> = {}): CliInfo => ({ provider: 'codex', found: true, version: '0.172.0', inTestedRange: true, signedIn: 'yes', features: {}, planName: 'plus', ...over });
+  const openSignIn = vi.fn((..._args: unknown[]) => 'term-signin');
+  const realOpenSignIn = useTerminals.getState().openSignIn;
+  beforeEach(() => {
+    openSignIn.mockClear();
+    useTerminals.setState({ openSignIn: openSignIn as unknown as typeof realOpenSignIn });
+    useRouter.setState({ route: { screen: 'wall', params: {} }, back: [], forward: [] });
+  });
+  afterEach(() => {
+    useTerminals.setState({ openSignIn: realOpenSignIn });
+    useCli.setState({ info: null, detected: false });
+    useAgy.setState({ info: null, detected: false });
+    useCodex.setState({ info: null, detected: false });
+  });
+  const warnChips = () => within(screen.getByRole('group', { name: 'Agent CLIs' })).getAllByRole('button').filter((b) => b.dataset.testid !== 'cli-status');
+
+  it('shows the three connected CLIs as one "3 CLIs" chip whose popover lists each one with its version and state, and opens its Settings', () => {
+    useCli.setState({ info: claude(), detected: true });
+    useAgy.setState({ info: agy(), detected: true });
+    useCodex.setState({ info: codex(), detected: true });
+    render(<StatusBar />);
+    const chip = screen.getByTestId('cli-status');
+    expect(chip.textContent).toBe('3 CLIs');
+    expect(warnChips()).toEqual([]);
+    expect(screen.queryByText(/CLI connected/)).toBeNull();
+    // Hover and focus: each CLI's state.
+    expect(document.getElementById(chip.getAttribute('aria-describedby')!)!.textContent).toBe(
+      'Claude Code: connectedAntigravity: connectedCodex: connectedClick for versions and settings.',
+    );
+    for (const [i, name, section] of [
+      [0, 'Claude Code', 'cli'],
+      [1, 'Antigravity', 'antigravity'],
+      [2, 'Codex', 'codex'],
+    ] as const) {
+      fireEvent.click(chip);
+      expect(chip.getAttribute('aria-expanded')).toBe('true');
+      const pop = screen.getByRole('dialog', { name: 'Agent CLIs' });
+      const rows = within(pop).getAllByTestId('cli-row');
+      expect(rows.map((r) => r.textContent)).toEqual([
+        'Claude Code2.1.325ConnectedSettings',
+        'Antigravity1.5.20ConnectedSettings',
+        'Codex0.172.0Connected · Plan: plusSettings',
+      ]);
+      fireEvent.click(within(rows[i]!).getByRole('button', { name: `Open Settings › ${name}` }));
+      expect(screen.queryByRole('dialog', { name: 'Agent CLIs' })).toBeNull();
+      expect(useRouter.getState().route).toMatchObject({ screen: 'settings', params: { section } });
+    }
+    // Keyboard: focus starts on the first control, Esc closes back to the chip.
+    fireEvent.click(chip);
+    const pop = screen.getByRole('dialog', { name: 'Agent CLIs' });
+    expect(document.activeElement).toBe(within(pop).getByRole('button', { name: 'Open Settings › Claude Code' }));
+    fireEvent.keyDown(pop, { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(within(pop).getByRole('button', { name: 'Open Settings › Antigravity' }));
+    fireEvent.keyDown(pop, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.activeElement).toBe(chip);
+  });
+
+  it('names the CLI when only Claude Code is installed', () => {
+    useCli.setState({ info: claude(), detected: true });
+    render(<StatusBar />);
+    expect(screen.getByTestId('cli-status').textContent).toBe('Claude Code');
+  });
+
+  it('Claude Code signed out, not found or untested: its own chip beside the summary, with the action it had', () => {
+    useCli.setState({ info: claude({ signedIn: 'no' }), detected: true });
+    const first = render(<StatusBar />);
+    expect(warnChips().map((b) => b.textContent)).toEqual(['Sign in to Claude Code CLI']);
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in to Claude Code CLI' }));
+    expect(openSignIn).toHaveBeenCalledWith();
+    // The popover has Sign in too.
+    fireEvent.click(screen.getByTestId('cli-status'));
+    expect(within(screen.getByRole('dialog')).getByRole('button', { name: 'Sign in to Claude Code' })).toBeTruthy();
+    first.unmount();
+    useCli.setState({ info: { found: false, inTestedRange: false, signedIn: 'unknown', features: {} }, detected: true });
+    const second = render(<StatusBar />);
+    fireEvent.click(screen.getByRole('button', { name: 'Claude Code CLI not found' }));
+    expect(useRouter.getState().route).toMatchObject({ screen: 'settings', params: { section: 'cli' } });
+    second.unmount();
+    useCli.setState({ info: claude({ version: '3.0.1', inTestedRange: false }), detected: true });
+    render(<StatusBar />);
+    expect(warnChips().map((b) => b.textContent)).toEqual(['Claude Code CLI 3.0.1 (untested version)']);
+  });
+
+  it('Antigravity signed out or out of quota: its own warn chip beside "3 CLIs"', () => {
+    useCli.setState({ info: claude(), detected: true });
+    useCodex.setState({ info: codex(), detected: true });
+    useAgy.setState({ info: agy({ signedIn: 'no' }), detected: true });
+    const first = render(<StatusBar />);
+    expect(screen.getByTestId('cli-status').textContent).toBe('3 CLIs');
+    expect(warnChips().map((b) => b.textContent)).toEqual(['Sign in to Antigravity']);
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in to Antigravity' }));
+    expect(openSignIn).toHaveBeenCalledWith(undefined, 'Antigravity', 'antigravity');
+    first.unmount();
+    useAgy.setState({ info: agy({ rateLimitedUntil: Date.now() + 2 * HOUR }), detected: true });
+    render(<StatusBar />);
+    expect(warnChips().map((b) => b.textContent)).toEqual(['Antigravity quota used up · resets in 2 h']);
+    fireEvent.click(screen.getByTestId('cli-status'));
+    expect(within(screen.getByRole('dialog')).getAllByTestId('cli-row')[1]!.textContent).toContain('Quota used up · resets in 2 h');
+  });
+
+  it('Codex signed out or at its limit: its own warn chip beside "3 CLIs"', () => {
+    useCli.setState({ info: claude(), detected: true });
+    useAgy.setState({ info: agy(), detected: true });
+    useCodex.setState({ info: codex({ signedIn: 'no' }), detected: true });
+    const first = render(<StatusBar />);
+    expect(warnChips().map((b) => b.textContent)).toEqual(['Sign in to Codex']);
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in to Codex' }));
+    expect(openSignIn).toHaveBeenCalledWith(undefined, 'Codex', 'codex');
+    first.unmount();
+    useCodex.setState({ info: codex({ rateLimitedUntil: Date.now() + 3 * HOUR }), detected: true });
+    render(<StatusBar />);
+    const chip = screen.getByRole('button', { name: 'Codex limit reached · resets in 3 h' });
+    expect(document.getElementById(chip.getAttribute('aria-describedby')!)!.textContent).toMatch(/^Codex usage limit reached\. It resets in 3 h/);
+    fireEvent.click(chip);
+    expect(useRouter.getState().route).toMatchObject({ screen: 'settings', params: { section: 'codex' } });
+  });
+
+  it('below the narrow width, Tokens today and "projects open" hide; the Agent CLIs popover still has both and the counts', () => {
+    useCli.setState({ info: claude(), detected: true });
+    render(<StatusBar />);
+    const footer = screen.getByTestId('status-bar');
+    // The rules follow the bar's own width (jsdom has no container queries, so the classes are the contract).
+    expect(footer.className).toContain('@container/status');
+    expect(footer.className).toContain('justify-end');
+    expect(screen.getByTestId('status-projects').className).toContain('@max-[1100px]/status:hidden');
+    expect(screen.getByRole('button', { name: /Tokens today/ }).parentElement!.className).toContain('@max-[1100px]/status:hidden');
+    // The right side never shrinks.
+    expect(screen.getByRole('group', { name: 'Usage' }).className).toContain('shrink-0');
+    expect(screen.getByRole('button', { name: 'Notifications' }).closest('span.shrink-0')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('cli-status'));
+    const extras = within(screen.getByRole('dialog')).getByTestId('cli-popover-extras');
+    const counts = screen.getByTestId('status-counts').textContent!;
+    expect(extras.textContent).toBe(`${counts}1 project openTokens today 1.3M`);
+    fireEvent.click(within(extras).getByRole('button', { name: 'Tokens today 1.3M: open Usage' }));
+    expect(useRouter.getState().route.screen).toBe('usage');
+  });
+
+  it('Autopilot and Landing give way: their lines truncate with the full text on hover and focus, and Pause stays whole and works', async () => {
+    const [a, b] = Object.keys(useAgents.getState().byId);
+    const title = useAgents.getState().byId[a!]!.title;
+    useAutopilot.setState({ paused: false, boards: { x: { boardId: 'x', title: 'Backlog', projectId: 'oide', enabled: true, running: 1, eligible: 2, waiting: 0, unapproved: 0, startsToday: 0 } } });
+    useLanding.setState({ status: { paused: false, projects: [{ projectId: 'p1', push: true, current: { agentId: a!, step: 'checking' }, queued: [b!] }] } });
+    render(<StatusBar />);
+    const autopilot = screen.getByRole('group', { name: 'Autopilot' });
+    const landing = screen.getByRole('group', { name: 'Landing' });
+    for (const g of [autopilot, landing]) {
+      expect(g.className).toContain('min-w-0');
+      expect(g.className).not.toContain('shrink-0');
+    }
+    // Autopilot: the trigger's tooltip (hover and keyboard focus) has the whole line.
+    const trigger = screen.getByTestId('autopilot-status');
+    expect(trigger.querySelector('.truncate')).toBeTruthy();
+    const apTip = document.getElementById(trigger.getAttribute('aria-describedby')!)!;
+    expect(apTip.textContent).toBe('Autopilot · Backlog · 1 running · 2 queuedAutopilot is on for 1 board. Click for every board.');
+    // Landing: the full line and the short one (no card title) for a bar under 1600px; the tooltip has the full line.
+    const line = screen.getByTestId('landing-status');
+    expect(line.getAttribute('tabindex')).toBe('0');
+    const [full, short] = [...line.children] as HTMLElement[];
+    expect(full!.textContent).toBe(`Landing · checking ${title} with main · 1 waiting`);
+    expect(full!.className).toContain('@max-[1600px]/status:hidden');
+    expect(short!.textContent).toBe('Landing · checking · 1 waiting');
+    expect(short!.className).toContain('@max-[1600px]/status:inline');
+    expect(document.getElementById(line.getAttribute('aria-describedby')!)!.textContent).toMatch(new RegExp(`^Landing · checking ${title} with main · 1 waitingMerges Verified work`));
+    // Pause buttons never shrink, and work.
+    const pauseAp = within(autopilot).getByRole('button', { name: 'Pause Autopilot' });
+    const pauseLanding = within(landing).getByRole('button', { name: 'Pause landing' });
+    expect(pauseAp.className).toContain('shrink-0');
+    expect(pauseLanding.className).toContain('shrink-0');
+    invoke.mockImplementationOnce(async () => ({ paused: true, boards: Object.values(useAutopilot.getState().boards) }));
+    await act(async () => fireEvent.click(pauseAp));
+    expect(within(screen.getByRole('group', { name: 'Autopilot' })).getByRole('button', { name: 'Resume Autopilot' })).toBeTruthy();
+    invoke.mockImplementationOnce(async () => ({ paused: true, projects: [{ projectId: 'p1', push: true, queued: [b!], holding: 'paused' }] }));
+    await act(async () => fireEvent.click(pauseLanding));
+    expect(within(screen.getByRole('group', { name: 'Landing' })).getByRole('button', { name: 'Resume landing' })).toBeTruthy();
   });
 });

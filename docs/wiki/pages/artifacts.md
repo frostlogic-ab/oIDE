@@ -100,8 +100,12 @@ for MCP uses), so an open editor can say "Updated by <agent>" without a refetch.
 - `save(id, content, { author, note, baseVersion? })` writes the entry file as the next version and
   keeps every other file. A single-file design follows its content (`designEntryFor`: React source is
   `App.jsx`, HTML `index.html`; the old one goes); a multi-file design keeps its entry. With `baseVersion`
-  it throws `ArtifactError` `conflict` when the artifact has moved on.
-- `writeFiles(id, { files, deletes, entry?, note?, author?, baseVersion? })`: one new version; `files`
+  it throws `ArtifactError` `conflict` when the artifact has moved on. With `seenVersion` (agent writes:
+  `write(id, content, agentId, { seenVersion })`) it throws `conflict` only when a version after it was
+  written by anyone but `author`; the error's `newer` is `{ title, version, author }` of the newest such
+  version. Both checks run under the per-artifact lock, so a check and its write cannot race another save.
+- `writeFiles(id, { files, deletes, entry?, note?, author?, baseVersion?, seenVersion? })` (agents:
+  `writeFilesForAgent`): one new version; `files`
   are `{ path, encoding: 'utf8' | 'base64', data }` (base64 checked strictly); deleting the entry needs a
   new `entry`; an unknown delete is refused.
 - `commitFolder(id, srcDir, { entry?, kind?, title?, note, author, retrieval })`: the files under `srcDir`
@@ -313,6 +317,20 @@ artifact of an untrusted project). Its folder is `<userData>/artifact-agents/<ag
 git); its contract is agent-core's `artifactContract`. When the user asks, it can start ordinary worktree
 agents of its project with `agents_start` (a board agent links them to cards; [ADR 0027](../../adr/0027-agents-start-agents.md)). `artifacts_write` `edits` (search and replace)
 keep its changes small.
+
+**Agent writes never overwrite a version the agent has not read.** The MCP server remembers, per agent
+and artifact, the last version the agent saw (`artifacts_read`, the `oide://artifacts/<id>` resource, or
+its own whole write or `artifacts_create`). A whole write (`content` or `files`) passes it as
+`baseVersion`; main's backend hands it to the store as `seenVersion`, so when the person in the open view
+(or another agent, once an artifact has several conversations) saved after that read, the write is
+refused under the artifact's lock and nothing is written. The agent is told "Pricing changed since you
+read it (v12, by the user). Read it again with artifacts_read, then write." (`by` is the user, the other
+agent's title, oIDE or a reviewer). Versions the agent wrote itself do not count, so it writes on from its
+own versions without reading again. `edits` alone are not checked this way: they apply to the latest
+version and fail on their own when their text is gone. An agent that never read the artifact (in this
+run of oIDE) is not checked. `board_update` is unchanged (its operations apply to the latest board). The
+renderer mock's artifact agent does the same: when the person saved while it worked, it says so and
+changes the latest version.
 
 **Its home is the artifact, not the Wall** (ADR 0017, amendment 2026-12-07). An artifact agent is a live agent
 in the supervisor (permissions, the app icon badge; it takes no Max running slot), but the Wall, its counts and
