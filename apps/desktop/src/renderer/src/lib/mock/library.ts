@@ -765,6 +765,49 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
     if (!committedVersion.has(meta.id)) committedVersion.set(meta.id, meta.version);
     return { committable: true, changes: Math.max(0, meta.version - committedVersion.get(meta.id)!), folder: `.oide/artifacts/${meta.slug}`, branch: 'main' };
   };
+  /** Screenshots the mock's design agents "captured" (agents.capture), by agent and evidence id. */
+  const captures = new Map<string, string>();
+  /**
+   * A phone-width picture of a page (a header, a stacked hero, two cards), drawn on a canvas: the browser mock
+   * cannot render the design itself. Undefined where there is no canvas (jsdom).
+   */
+  const mockCapture = (agentId: string, title: string): string | undefined => {
+    const canvas = typeof document !== 'undefined' ? document.createElement('canvas') : undefined;
+    const g = canvas?.getContext('2d');
+    if (!canvas || !g) return undefined;
+    canvas.width = 390;
+    canvas.height = 844;
+    g.fillStyle = '#F7F5F0';
+    g.fillRect(0, 0, 390, 844);
+    g.fillStyle = '#1B1F24';
+    g.fillRect(0, 0, 390, 64);
+    g.fillStyle = '#FFFFFF';
+    g.font = '600 18px Inter, sans-serif';
+    g.fillText(title.slice(0, 28), 20, 40);
+    g.fillStyle = '#1B1F24';
+    g.font = '700 30px Inter, sans-serif';
+    g.fillText('Ship designs', 20, 130);
+    g.fillText('you can see.', 20, 168);
+    g.fillStyle = '#5B6470';
+    g.font = '16px Inter, sans-serif';
+    g.fillText('Two columns on desktop, one on a phone.', 20, 204);
+    g.fillStyle = '#7AA2F7';
+    g.fillRect(20, 228, 150, 44);
+    g.fillStyle = '#0E1013';
+    g.font = '600 15px Inter, sans-serif';
+    g.fillText('Get started', 50, 256);
+    for (const [i, label] of ['Fast previews', 'Pinned feedback'].entries()) {
+      const y = 310 + i * 230;
+      g.fillStyle = '#E4E0D8';
+      g.fillRect(20, y, 350, 200);
+      g.fillStyle = '#1B1F24';
+      g.font = '600 18px Inter, sans-serif';
+      g.fillText(label, 40, y + 44);
+    }
+    const id = `ev-${Array.from({ length: 24 }, () => Math.floor(Math.random() * 16).toString(16)).join('')}`;
+    captures.set(`${agentId}/${id}`, canvas.toDataURL('image/png').replace(/^data:image\/png;base64,/, ''));
+    return id;
+  };
   const runArtifactAgent = (a: MockArtifact, agentId: string, text: string) => {
     const said = text.replace(/\s+/g, ' ').trim().slice(0, 80);
     /** The version the agent read (artifacts_read) as it started: like main, a whole write only goes on from it. */
@@ -795,12 +838,51 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
           writeVersion(a, set, a.meta.entry, `agent:${agentId}`, said || 'Changed by the artifact agent');
         }
       }
+      // A design's agent looks at what it made (artifact_capture, ADR 0041 amendment 2026-12-08): the
+      // phone-width capture appears under the call in the Agent panel.
+      if (a.meta.kind === 'design') {
+        const shot = mockCapture(agentId, a.meta.title);
+        const toolUseId = newId('tu');
+        ctx.addEvents?.(agentId, [
+          { type: 'tool-use', toolUseId, name: 'mcp__oide__artifact_capture', input: { width: 390, fullPage: true } },
+          shot
+            ? { type: 'tool-result', toolUseId, isError: false, content: `${JSON.stringify({ ok: true, id: shot, width: 390, height: 844 })}\n[image]` }
+            : { type: 'tool-result', toolUseId, isError: true, content: 'Capturing designs is not available here.' },
+        ]);
+      }
       const report = `v${a.meta.version} has the change. Compare it with the version before, or tell me what to adjust.`;
       ctx.addEvents?.(agentId, [{ type: 'assistant-text', text: report }]);
       // Like the real reducer: an artifact agent's turn that asks nothing is ready for review.
       putAgent({ ...(ctx.getAgent?.(agentId) ?? cur), status: 'ready-for-review', lastMessage: report, updatedAt: Date.now() });
     }, 3200);
   };
+
+  /**
+   * `?conversations=design` (dev screenshots of artifact_capture): the oIDE site's agent made the hero two columns
+   * and checked it at phone width; the capture shows under the call in the Agent panel.
+   */
+  if (typeof location !== 'undefined' && new URLSearchParams(location.search).get('conversations') === 'design' && artifacts.has('art-site')) {
+    const agentId = 'conv-design';
+    const now = Date.now();
+    const ask = 'Make the hero two columns and check it on mobile';
+    addConversation('art-site', agentId);
+    const report = 'The hero is two columns on desktop and stacks on a phone; at 390px the heading wrapped badly, so I set a smaller size there. v3 has the change.';
+    ctx.putAgent?.(
+      AgentSummary.parse({ id: agentId, projectId: 'docs-site', title: ask, status: 'ready-for-review', mode: 'acceptEdits', model: 'opus', workIn: 'artifact-folder', artifactId: 'art-site', lastMessage: report, contextUsed: 32_000, createdAt: now - 60_000, updatedAt: now }),
+    );
+    const shot = mockCapture(agentId, 'oIDE site');
+    ctx.addEvents?.(agentId, [
+      { type: 'user-text', text: ask },
+      { type: 'assistant-text', text: "I'll put the hero copy and the screenshot side by side, then check it at phone width." },
+      { type: 'tool-use', toolUseId: 'tu-d1', name: 'mcp__oide__artifacts_write', input: { id: 'art-site', edits: [{ path: 'site.css', oldString: '.hero {', newString: '.hero { display: grid; grid-template-columns: 1fr 1fr;' }] } },
+      { type: 'tool-result', toolUseId: 'tu-d1', isError: false, content: '{"ok":true,"version":3}' },
+      { type: 'tool-use', toolUseId: 'tu-d2', name: 'mcp__oide__artifact_capture', input: { width: 390, fullPage: true } },
+      shot
+        ? { type: 'tool-result', toolUseId: 'tu-d2', isError: false, content: `${JSON.stringify({ ok: true, id: shot, width: 390, height: 844 })}\n[image]` }
+        : { type: 'tool-result', toolUseId: 'tu-d2', isError: true, content: 'Capturing designs is not available here.' },
+      { type: 'assistant-text', text: report },
+    ]);
+  }
 
   /**
    * Plan with an agent, simulated: a planning agent (`boardPlan`) that, a moment later, adds two cards with
@@ -873,6 +955,10 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
       ctx.addEvents?.(agentId, [{ type: 'user-text', text: goal, ...(attachments?.length ? { attachments } : {}) }]);
       runPlanningAgent(a, agentId, goal);
       return summary;
+    },
+    'agents.capture': ({ agentId, id }) => {
+      const data = captures.get(`${agentId}/${id}`) ?? fail('not_found', 'This screenshot is no longer available.');
+      return { mediaType: 'image/png' as const, dataBase64: data, width: 390, height: 844 };
     },
     'artifacts.startAgent': ({ id, projectId, text, mode, model }) => {
       const a = getArt(id);
