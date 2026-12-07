@@ -8,7 +8,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { AgentEvent, AgentSummary, ArtifactMeta, Project, type OideBridge } from '@oide/protocol';
+import { AgentEvent, AgentSummary, ArtifactMeta, Project, defaultBoard, type KanbanBoard, type OideBridge } from '@oide/protocol';
 import { installFallbackBridge } from '../../lib/bridge';
 import { settings as settingsFixture } from '../../lib/mock/fixtures';
 import { useAgents } from '../../stores/agents';
@@ -21,6 +21,7 @@ import { useSettings } from '../../stores/settings';
 import { useUi } from '../../stores/ui';
 import { useArtifactDrafts } from './draftStore';
 import { useArtifactFeedback } from './feedbackStore';
+import { AgentPanel } from './AgentPanel';
 import ArtifactsScreen from './index';
 
 vi.mock('./SourceEditor', () => ({
@@ -208,6 +209,65 @@ describe('Starting the artifact agent', () => {
     await waitFor(() => expect(calls('artifacts.startAgent')).toHaveLength(2));
     expect(calls('artifacts.startAgent')[1]).toMatchObject({ id: 'a-loose', text: 'Add a summary', projectId: 'docs' });
     await waitFor(() => expect(within(panel()).queryByRole('combobox', { name: 'Run the agent under' })).toBeNull());
+  });
+});
+
+describe("A board's empty state (Plan with an agent or the chat)", () => {
+  let n = 0;
+  const board = (): KanbanBoard => defaultBoard((p) => `${p}_${String(++n).padStart(10, '0')}`);
+  const boardMeta = (extra: Partial<ArtifactMeta> = {}) => meta('a-board', 'Backlog', 'board', { entry: 'board.json', ...extra });
+  const renderBoardPanel = (m: ArtifactMeta, b: KanbanBoard | null, onPlan = vi.fn()) => {
+    render(<AgentPanel meta={m} version={3} board={b} onPlan={onPlan} onCollapse={() => undefined} />);
+    return onPlan;
+  };
+  const planButton = () => within(panel()).getByRole('button', { name: 'Plan with an agent…' }) as HTMLButtonElement;
+
+  it('points whole features to Plan with an agent… (naming its column) and keeps the chat for small board changes', () => {
+    const onPlan = renderBoardPanel(boardMeta(), board());
+    expect(panel().textContent).toMatch(/Planning a new feature, fix or improvement\? Use Plan with an agent…: it reads the project and adds cards to Proposed with acceptance criteria, priority, effort and blockers\./);
+    expect(within(panel()).getByText(/For small changes to this board \(add, edit, sort or close cards, or change the columns and properties\), type below\./)).toBeTruthy();
+    expect(within(panel()).queryByText(/Ask it to add, edit, sort or close tickets/)).toBeNull();
+    expect(within(panel()).getByLabelText('Message a new agent for this artifact').getAttribute('placeholder')).toBe('A small change to this board…');
+    expect(planButton().disabled).toBe(false);
+    fireEvent.click(planButton());
+    expect(onPlan).toHaveBeenCalledTimes(1);
+  });
+
+  it('disables the button, saying why, on a board without a project; the chat still works', async () => {
+    const onPlan = renderBoardPanel(boardMeta({ projectId: undefined, location: 'app-data' }), board());
+    expect(planButton().disabled).toBe(true);
+    expect(planButton().title).toMatch(/This board belongs to no project/);
+    fireEvent.click(planButton());
+    expect(onPlan).not.toHaveBeenCalled();
+    expect(within(panel()).getByText(/type below\./)).toBeTruthy();
+    const box = within(panel()).getByLabelText('Message a new agent for this artifact');
+    fireEvent.change(box, { target: { value: 'Close the done cards' } });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    await waitFor(() => expect(calls('artifacts.startAgent')).toHaveLength(1));
+    expect(calls('artifacts.startAgent')[0]).toMatchObject({ id: 'a-board', text: 'Close the done cards' });
+  });
+
+  it('disables the button when every column is the queue or done, and falls back to "the first column"', () => {
+    const b = board();
+    b.columns = b.columns.filter((c) => c.id === b.roles!.queue || b.roles!.done!.includes(c.id));
+    renderBoardPanel(boardMeta(), b);
+    expect(planButton().disabled).toBe(true);
+    expect(planButton().title).toMatch(/Every column is the queue or done/);
+    expect(panel().textContent).toMatch(/adds cards to the first column with/);
+  });
+
+  it('shows the board hint without a Plan button when the viewer gives no onPlan', () => {
+    render(<AgentPanel meta={boardMeta()} version={3} onCollapse={() => undefined} />);
+    expect(within(panel()).getByText('Ask it to add, edit, sort or close tickets, or to change the columns and properties.')).toBeTruthy();
+    expect(within(panel()).queryByRole('button', { name: 'Plan with an agent…' })).toBeNull();
+  });
+
+  it("a doc's panel keeps today's hint and placeholder, with no Plan button", async () => {
+    await open(/Retry design/);
+    expect(within(panel()).getByText('Turn on Comment above the preview to point at what should change.')).toBeTruthy();
+    expect(within(panel()).queryByRole('button', { name: 'Plan with an agent…' })).toBeNull();
+    expect(within(panel()).queryByText(/type below/)).toBeNull();
+    expect(within(panel()).getByLabelText('Message a new agent for this artifact').getAttribute('placeholder')).toBe('What should change?');
   });
 });
 

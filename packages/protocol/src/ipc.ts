@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { AGENT_GOAL_MAX, AgentProvider, AgentSpec, AgentStatus, AgentSummary, ContextChip, Effort, GitRef, Id, MessageAttachments, ModelSlot, PermissionAnswer, PermissionMode, UserMessage } from './agent.js';
 import { ArtifactFile, ArtifactFileContent, ArtifactHost, ArtifactHostScope, ArtifactKind, ArtifactMeta, ArtifactPath, ArtifactRepoState, ArtifactUse, ArtifactVersion, ARTIFACT_LIMITS, IMPORT_NEEDS_CONTENT } from './artifacts.js';
 import { BOARD_LIMITS, BoardOps, KanbanBoard } from './board.js';
-import { BOARD_PLAN_LIMITS } from './board-plan.js';
+import { BOARD_PLAN_LIMITS, BoardPlanSource } from './board-plan.js';
 import { CARD_IMAGE_LIMITS, CardImageUpload } from './board-images.js';
 import { EvidenceId, EvidenceImage } from './evidence.js';
 import { AutopilotStatus, MainCheckOutcome } from './autopilot.js';
@@ -1009,6 +1009,8 @@ export const Commands = {
         .default([]),
       mode: PermissionMode.optional(),
       model: ModelSlot.optional(),
+      /** Where the dialog was opened (telemetry only): the board header, or the Agent panel's empty state. */
+      source: BoardPlanSource.default('header'),
     }),
     AgentSummary,
   ),
