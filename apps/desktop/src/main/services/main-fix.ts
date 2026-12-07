@@ -415,7 +415,9 @@ export class MainFixService {
           if (!c) return [];
           const r = resolveRoles(b);
           const ops: BoardOp[] = [];
-          if (r.inReview && c.column !== r.inReview && !r.done.includes(c.column)) ops.push({ op: 'move_card', cardId: c.id, column: r.inReview });
+          // A landed fix's card was Shipped on its merge (board-follow): back to review, so it stays open until a person
+          // closes it (no second fixer starts while it is open).
+          if (r.inReview && c.column !== r.inReview && (!r.done.includes(c.column) || t.state === 'landed')) ops.push({ op: 'move_card', cardId: c.id, column: r.inReview });
           if (c.comments.length < BOARD_LIMITS.comments) ops.push({ op: 'add_comment', cardId: c.id, text: `The fixer stopped: ${why}. Main still fails ${check}; ${holder(t)} until a person fixes it or it passes.` });
           return ops;
         },
@@ -467,6 +469,8 @@ export class MainFixService {
     if (cur?.state === 'landed') {
       // The fix is on main and main still fails what it was to fix: the fixer failed (never a loop of fixers).
       if (rec.checks.some((c) => cur!.checks.some((x) => x.id === c.id))) return this.fail(projectId, cur, 'main still fails after its fix landed', rec.sha);
+      // A fix for red CI waits for CI's word on it (`ciLooked`): the new failure waits until it is done or failed.
+      if (cur.ci && this.d.ci?.red(projectId)) return;
       // Something else fails now: that fixer is done, and this is a new failure.
       cur = { ...cur, state: 'done' };
       this.save(projectId, cur);
@@ -643,6 +647,13 @@ export class MainFixService {
         const workflows = [...new Set([...(t.ci?.workflows ?? []), line(f.workflow)])].slice(0, 20);
         if (t.state !== 'done') this.save(projectId, { ...t, ci: { workflows, runId: f.run.id, ...(f.run.url ? { url: f.run.url } : {}) } });
         await this.comment(t, mainFixCiJoinComment(f));
+        return { boardId: t.boardId, cardId: t.cardId };
+      }
+      // A fix landed for another commit: a red run on a commit that has it fails that fixer (never a second one, never
+      // a loop); a run on a commit without it waits for CI to run on the fix. Either way the fixer's card takes it.
+      // (Asked before `ciLooked`, and its card may already be Shipped by board-follow.)
+      if (t?.state === 'landed') {
+        if (await this.carriesFix(cwd, t, f.run)) this.fail(projectId, t, 'CI on main still fails after its fix landed', f.run.headSha);
         return { boardId: t.boardId, cardId: t.cardId };
       }
       // One fixer per project: one for another failure is still open (the watcher's card lets a person decide).

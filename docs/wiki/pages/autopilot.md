@@ -149,8 +149,8 @@ also shown under Limits in the [readiness](#setup-readiness) panel.
   at once (`BaseChecksService.lookNow`): the hold ends, the card is Shipped (board-follow), the fixer is done, and
   Autopilot starts the next card, no restart.
 - **When it fails** (gate failed after its rounds, over its budget, an error, discarded or removed, or main still
-  fails the same check after its fix landed): the hold stays, the card waits in In review with a comment "The
-  fixer stopped: …", a warning toast says so, and no second fixer starts for that failure (the same tip). A failure
+  fails the same check after its fix landed): the hold stays, the card waits in In review (moved back there from
+  Shipped when its fix had landed) with a comment "The fixer stopped: …", a warning toast says so, and no second fixer starts for that failure (the same tip). A failure
   on a newer tip starts a new one once the failed card is closed.
 - **Main passes before it started**: the card gets "Main passes again before a fixer started: nothing to fix", moves
   to a closed column (Won't do) when the board has one, and is no longer approved.
@@ -188,7 +188,11 @@ before.
   done column yet. Red on the fix's merge commit or a descendant (`git merge-base --is-ancestor`; without a merge
   commit: a newer commit whose run started after it landed): **failed**, as above, "CI on main still fails after its
   fix landed", and no second fixer for that commit. A red run on an older commit (CI has not run on the fix yet)
-  changes nothing.
+  changes nothing. The watcher asks `ciFailing` before `ciLooked`, and board-follow has already Shipped the card on
+  the merge, so `ciFailing` makes the same check for a landed fixer and returns its card: never a second fixer card.
+  A failed fixer's card goes back to In review even from Shipped, so it stays open (and holds off another fixer)
+  until a person closes it. While a landed CI fixer waits for CI's word, a declared check that starts failing waits
+  too: CI green ends the fixer, and the check then gets its own.
 - **Goal.** The fixer's goal says main fails a declared check or its CI, and asks it to run the failing checks or
   the commands the failing CI job's log shows before it submits.
 

@@ -340,6 +340,44 @@ describe('Fix main on its own: red CI on main, end to end (fake gh)', () => {
     expect(h.emitErrors).toEqual([]);
   }, 150_000);
 
+  it('CI still red on the fix merge commit (its card already Shipped): the fixer failed, back in review, and no second fixer', async () => {
+    const t = await project('merge_main', PASSING_CHECK);
+    const { h, clock, board, forge, repo, project: p } = t;
+    await h.call('autopilot.setEnabled', { boardId: board.id, enabled: true });
+    forge.ciRun(git(repo, 'rev-parse', 'HEAD~1'), 'success');
+    redCi(forge, tip(repo));
+    await h.services.mainCi.poll(p.id);
+    const fixer = (await boardOf(h, board.id)).cards.find((c) => c.title.startsWith('Fix main: CI fails on '))!;
+    await nextMinute(h, clock);
+    const fx = await waitFor(async () => (await autopilotAgents(h)).find((a) => a.autopilot?.cardId === fixer.id), 'the fixer agent');
+    await waitFor(async () => !(await live(h, fx.id)), 'the fixer merged and archived', 60_000);
+    // Board-follow shipped the card on the merge, before CI ran on it.
+    await waitFor(async () => columnOf(await boardOf(h, board.id), fixer.id) === 'Shipped', 'the fixer card Shipped');
+
+    // CI runs on the fix's merge commit and fails: the watcher sees a closed card and a newer run.
+    const merge = tip(repo);
+    const runId = redCi(forge, merge);
+    await h.services.mainCi.poll(p.id);
+    expect(h.services.mainFix.ticket(p.id)).toMatchObject({ state: 'failed', failedSha: merge, agentId: fx.id });
+    const b = await waitFor(async () => {
+      const x = await boardOf(h, board.id);
+      return columnOf(x, fixer.id) === 'In review' && x;
+    }, 'the fixer card back in review');
+    expect(b.cards.filter((c) => c.title.startsWith('Fix main:'))).toHaveLength(1);
+    expect(b.cards.filter((c) => c.title.includes('is failing:'))).toHaveLength(0);
+    expect(b.cards.find((c) => c.id === fixer.id)!.comments.map((c) => c.text).at(-1)).toContain('The fixer stopped: CI on main still fails after its fix landed.');
+    expect((await h.call('git.mainCi', { projectId: p.id })).workflows[0]).toMatchObject({ state: 'red', card: { cardId: fixer.id } });
+    expect(forge.of(['run', 'view', String(runId), '--log-failed'])).toHaveLength(0);
+
+    // Looks again, a minute later: nothing more starts.
+    await h.services.mainCi.poll(p.id);
+    await nextMinute(h, clock);
+    await nextMinute(h, clock);
+    expect(await fixAgents(h)).toHaveLength(0);
+    expect((await boardOf(h, board.id)).cards.filter((c) => c.title.startsWith('Fix main:'))).toHaveLength(1);
+    expect(h.emitErrors).toEqual([]);
+  }, 150_000);
+
   it('a local hold and a red CI run on the same commit share one fixer', async () => {
     const t = await project('merge_main');
     const { h, clock, board, forge, repo, project: p } = t;

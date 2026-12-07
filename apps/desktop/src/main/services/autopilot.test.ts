@@ -1060,6 +1060,78 @@ describe('Fix main on its own (ADR 0039 amendment 2026-12-07)', () => {
     expect(fixCards(h.board)).toHaveLength(1);
   });
 
+  it('the watcher asks ciFailing first (before ciLooked) with the landed fix Shipped: red on its merge commit fails it, no second fixer', async () => {
+    const { h, fix, rec, ci, tracked, notices, fixerCard, columnOf } = fixing();
+    rec.current = undefined;
+    ci.red = true;
+    await ready(h);
+    await fix.ciFailing('p1', '/repo', failure());
+    const card = fixerCard()!;
+    await h.svc.evaluate();
+    fix.archived(merged(SHA3));
+    // Board-follow ships the card on the merge.
+    h.edit([{ op: 'move_card', cardId: card.id, column: 'Shipped' }]);
+
+    // A red run on a commit without the fix (CI has not run on it yet): the fixer's card takes it; nothing else.
+    ci.contains = false;
+    expect(await fix.ciFailing('p1', '/repo', failure(ciRun({ id: 32, headSha: SHA2 })))).toEqual({ boardId: 'board-1', cardId: card.id });
+    expect(fix.ticket('p1')!.state).toBe('landed');
+    // CI runs on the merge commit and fails: the watcher's card is closed and the run is newer, so it asks ciFailing.
+    expect(await fix.ciFailing('p1', '/repo', failure(ciRun({ id: 33, headSha: SHA3 })))).toEqual({ boardId: 'board-1', cardId: card.id });
+    expect(fix.ticket('p1')).toMatchObject({ state: 'failed', failedSha: SHA3 });
+    expect(tracked).toEqual(['started', 'landed', 'failed']);
+    expect(notices.at(-1)).toContain('CI on main still fails after its fix landed');
+    // Back to review (open), so a newer red commit adds no fixer until a person closes it.
+    await vi.waitFor(() => expect(columnOf(card.id)).toBe('In review'));
+    expect(await fix.ciFailing('p1', '/repo', failure(ciRun({ id: 34, headSha: SHA4 })))).toBeUndefined();
+    await fix.ciLooked('p1', '/repo', [{ workflow: 'CI', run: ciRun({ id: 34, headSha: SHA4 }) }]);
+    expect(fixCards(h.board)).toHaveLength(1);
+    expect(tracked).toEqual(['started', 'landed', 'failed']);
+    h.clock.now += 61_000;
+    await h.svc.evaluate();
+    expect(h.spawned).toHaveLength(1);
+  });
+
+  it('a landed CI fixer is not ended by a local check failing later while CI is still red; CI then decides', async () => {
+    const { h, fix, rec, ci, tracked, fixerCard, columnOf } = fixing();
+    const local = rec.current!;
+    rec.current = undefined;
+    ci.red = true;
+    await ready(h);
+    await fix.ciFailing('p1', '/repo', failure());
+    await h.svc.evaluate();
+    fix.archived(merged(SHA3));
+    // Build fails on a later tip: the CI fixer stays landed (no new local fixer yet).
+    rec.current = { ...local, sha: SHA4 };
+    await fix.mainChanged('p1');
+    expect(fix.ticket('p1')).toMatchObject({ state: 'landed', checks: [] });
+    expect(fixCards(h.board)).toHaveLength(1);
+    // CI on the fix's merge commit fails: the CI fixer failed.
+    await fix.ciLooked('p1', '/repo', [{ workflow: 'CI', run: ciRun({ id: 35, headSha: SHA3 }) }]);
+    expect(fix.ticket('p1')).toMatchObject({ state: 'failed', failedSha: SHA3 });
+    expect(tracked).toEqual(['started', 'landed', 'failed']);
+    await vi.waitFor(() => expect(columnOf(fixerCard()!.id)).toBe('In review'));
+  });
+
+  it('a landed CI fixer and a later local failure: CI green ends it (Shipped), then the local failure gets its own fixer', async () => {
+    const { h, fix, rec, ci, fixerCard, columnOf } = fixing();
+    const local = rec.current!;
+    rec.current = undefined;
+    ci.red = true;
+    await ready(h);
+    await fix.ciFailing('p1', '/repo', failure());
+    const card = fixerCard()!;
+    await h.svc.evaluate();
+    fix.archived(merged(SHA3));
+    rec.current = { ...local, sha: SHA4 };
+    await fix.mainChanged('p1');
+    ci.red = false;
+    await fix.ciLooked('p1', '/repo', []);
+    expect(columnOf(card.id)).toBe('Shipped');
+    await vi.waitFor(() => expect(fixCards(h.board).map((c) => c.title)).toContain('Fix main: Build fails on 0011223'));
+    expect(fix.ticket('p1')).toMatchObject({ state: 'queued', sha: SHA4, checks: [{ id: 'build' }] });
+  });
+
   it('one fixer for both signals: the local hold first, then red CI on the same commit joins its card; it ends once both pass', async () => {
     const { h, fix, rec, ci, sources, fixerCard } = fixing();
     await ready(h);
