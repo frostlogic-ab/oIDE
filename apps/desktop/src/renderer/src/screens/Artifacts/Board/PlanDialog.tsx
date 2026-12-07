@@ -1,6 +1,7 @@
 /**
  * Plan with an agent… (kanban-boards.md › Plan with an agent): the board header's dialog. The person
- * gives a goal and, optionally, files of the project or artifacts as context; main starts the board's
+ * gives a goal and, optionally, files of the project or artifacts as context and screenshots (pasted or
+ * dropped into the goal, or Add image), which go with the agent's first message; main starts the board's
  * artifact agent in planning mode (`artifacts.planBoard`) with a brief it builds itself. The agent reads
  * the project read-only and adds cards to the board's first column without a role; nothing reaches the
  * queue or starts until a person moves it there.
@@ -11,6 +12,7 @@
 import { useRef, useState } from 'react';
 import { BOARD_PLAN_LIMITS, boardPlanColumn, resolveRoles, type AgentSummary, type BoardPlanSource, type ArtifactMeta, type ContextChip, type KanbanBoard } from '@oide/protocol';
 import { Button, Dialog, TextArea } from '@oide/ui';
+import { AttachFileButton, AttachmentTray, useAttachments } from '../../../components/Attachments';
 import { ipcErrorCode, ipcErrorMessage, modEnterLabel, oide } from '../../../lib/bridge';
 import { useArtifactAgent } from '../AgentPanel';
 import { isAgentWorking } from '../model';
@@ -34,20 +36,28 @@ export function PlanDialog({ meta, board, source = 'header', onClose, onStarted 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const goalRef = useRef<HTMLTextAreaElement>(null);
+  const atts = useAttachments({ disabled: busy });
   // The board's chat still on a turn: planning stops it first (asked here), it stays in History.
   const live = useArtifactAgent(meta.id);
   const [mustStop, setMustStop] = useState(false);
   const working = (live ? isAgentWorking(live.status) : false) || mustStop;
   const column = boardPlanColumn(board);
   const queue = board.columns.find((c) => c.id === resolveRoles(board).queue);
-  const canStart = !!column && !!meta.projectId && goal.trim() !== '' && !busy;
+  const canStart = !!column && !!meta.projectId && goal.trim() !== '' && !busy && !atts.busy;
 
   const start = async () => {
     if (!canStart) return;
     setBusy(true);
     setError(null);
     try {
-      const agent = await oide.invoke('artifacts.planBoard', { id: meta.id, goal: goal.trim(), context: context.slice(0, BOARD_PLAN_LIMITS.context), source, ...(working ? { stop: true } : {}) });
+      const agent = await oide.invoke('artifacts.planBoard', {
+        id: meta.id,
+        goal: goal.trim(),
+        context: context.slice(0, BOARD_PLAN_LIMITS.context),
+        source,
+        ...(atts.attachments.length ? { attachments: atts.attachments } : {}),
+        ...(working ? { stop: true } : {}),
+      });
       onStarted(agent, live && live.id !== agent.id ? live : undefined);
     } catch (err) {
       // It started working between the dialog's render and Start: say so and offer Stop and plan.
@@ -78,7 +88,7 @@ export function PlanDialog({ meta, board, source = 'header', onClose, onStarted 
             Cancel
           </Button>
           <Button size={32} variant={working ? 'danger' : 'primary'} onClick={() => void start()} disabled={!canStart}>
-            {busy ? 'Starting…' : working ? 'Stop and plan' : 'Start planning'}
+            {busy ? 'Starting…' : atts.busy ? 'Attaching…' : working ? 'Stop and plan' : 'Start planning'}
           </Button>
         </>
       }
@@ -90,23 +100,36 @@ export function PlanDialog({ meta, board, source = 'header', onClose, onStarted 
           void start();
         }}
       >
-        <TextArea
-          ref={goalRef}
-          label="Goal"
-          rows={4}
-          value={goal}
-          maxLength={BOARD_PLAN_LIMITS.goal}
-          placeholder="Add single sign-on with the company's identity provider"
-          hint={`What you want, in a few sentences. ${modEnterLabel()} starts.`}
-          onChange={(e) => setGoal(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
-              e.preventDefault();
-              void start();
-            }
-          }}
-        />
-        {meta.projectId && <ContextChips value={context} onChange={setContext} projectId={meta.projectId} kinds={PLAN_KINDS} tip={false} />}
+        <div className="flex flex-col gap-2" {...atts.dropProps}>
+          <TextArea
+            ref={goalRef}
+            label="Goal"
+            rows={4}
+            value={goal}
+            maxLength={BOARD_PLAN_LIMITS.goal}
+            placeholder={atts.dragging ? 'Drop to attach' : "Add single sign-on with the company's identity provider"}
+            hint={`What you want, in a few sentences. Paste a screenshot to show it. ${modEnterLabel()} starts.`}
+            onChange={(e) => setGoal(e.target.value)}
+            onPaste={atts.onPaste}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+                e.preventDefault();
+                void start();
+              }
+            }}
+          />
+          <AttachmentTray state={atts} />
+        </div>
+        {meta.projectId && (
+          <ContextChips
+            value={context}
+            onChange={setContext}
+            projectId={meta.projectId}
+            kinds={PLAN_KINDS}
+            tip={false}
+            trailing={<AttachFileButton state={atts} variant="pill" label="Add image" disabled={busy} />}
+          />
+        )}
         {!meta.projectId && (
           <p role="alert" className="m-0 text-[12.5px] text-warn">
             This board belongs to no project, so there is no code to read. Create the board in a project to plan with an agent.

@@ -5,6 +5,7 @@
  */
 import { applyBoardOps, BOARD_OIDE_AUTHOR, BOARD_OIDE_AUTHOR_NAME, displayValue, hasAcceptanceCriteriaHeading, MAIN_FIX_APPROVAL_TEXT, resolveRoles, type BoardCard, type BoardCardMove, type BoardOp, type BoardPropertyType, type BoardColor, type BoardProperty, type BoardRole, type KanbanBoard } from '@oide/protocol';
 import { APPROVAL_TIPS } from '../../../lib/badgeTips';
+import { matchesWords, queryWords } from '../../../lib/search';
 
 /**
  * Base hues on the oIDE palette: gray, yellow, green, blue, purple and red are design tokens (ink-3,
@@ -100,16 +101,19 @@ export function cardsByColumn(board: KanbanBoard, cards: readonly BoardCard[] = 
   return m;
 }
 
-/** Cards matching a search: the title, the body and property values (case-insensitive). */
+/**
+ * Cards matching a search: every word of the query, in any order, in the title, the body or the
+ * property values (case-insensitive; `lib/search`).
+ */
 export function filterCards(board: KanbanBoard, query: string): BoardCard[] {
-  const q = query.trim().toLowerCase();
-  if (!q) return board.cards;
+  const words = queryWords(query);
+  if (!words.length) return board.cards;
   return board.cards.filter((c) => {
-    if (c.title.toLowerCase().includes(q) || c.body.toLowerCase().includes(q)) return true;
-    return board.properties.some((p) => {
+    const values = board.properties.map((p) => {
       const v = displayValue(p, c.props[p.id]);
-      return v !== undefined && String(Array.isArray(v) ? v.join(' ') : v).toLowerCase().includes(q);
+      return v === undefined ? '' : String(Array.isArray(v) ? v.join(' ') : v);
     });
+    return matchesWords([c.title, c.body, ...values], words);
   });
 }
 

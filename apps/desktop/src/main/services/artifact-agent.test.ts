@@ -155,7 +155,20 @@ describe('ArtifactAgentService.plan (Plan with an agent)', () => {
       { kind: 'file', path: join(realpathSync(project), 'src', 'auth.ts'), title: 'src/auth.ts' },
       { kind: 'artifact', id: 'doc-1', title: 'SSO notes' },
     ]);
-    expect(track).toHaveBeenCalledWith('board_plan_started', { context: '2-5', source: 'header', replaced: 'none' });
+    expect(track).toHaveBeenCalledWith('board_plan_started', { context: '2-5', source: 'header', images: '0', replaced: 'none' });
+    // No images: no attachments and no line about screenshots.
+    expect(spec).not.toHaveProperty('attachments');
+    expect(spec.goal).not.toMatch(/screenshot/);
+  });
+
+  it('sends screenshots attached to the goal with the first message, and tells the planner to use them', async () => {
+    const { svc, spawn, track } = planner();
+    const image = { kind: 'image' as const, mediaType: 'image/png' as const, dataBase64: 'iVBORw0KGgoAAAAN', name: 'layout.png' };
+    await svc.plan({ id: 'board-1', goal: 'Fix the layout', attachments: [image, { ...image, name: 'error.png' }] });
+    const spec = spawn.mock.calls[0]![0];
+    expect(spec.attachments).toEqual([image, { ...image, name: 'error.png' }]);
+    expect(spec.goal).toContain('The person attached 2 screenshots with the goal');
+    expect(track).toHaveBeenCalledWith('board_plan_started', { context: '0', source: 'header', images: '2-5', replaced: 'none' });
   });
 
   it('refuses files outside the project, a busy board, a board with no plan column and other kinds', async () => {
@@ -183,14 +196,14 @@ describe('ArtifactAgentService.plan (Plan with an agent)', () => {
     expect(out.id).toBe('planner');
     expect(stop).not.toHaveBeenCalled();
     expect(order).toEqual(['archive:chat', 'spawn']);
-    expect(track).toHaveBeenCalledWith('board_plan_started', { context: '0', source: 'header', replaced: 'idle' });
+    expect(track).toHaveBeenCalledWith('board_plan_started', { context: '0', source: 'header', images: '0', replaced: 'idle' });
   });
 
   it('Stop and plan: stops a conversation that is still working, archives it, then plans', async () => {
     const { svc, order, track } = planner({ agents: [agent({ id: 'chat', artifactId: 'board-1', status: 'running' })] });
     await svc.plan({ id: 'board-1', goal: 'Add SSO', stop: true });
     expect(order).toEqual(['stop:chat', 'archive:chat', 'spawn']);
-    expect(track).toHaveBeenCalledWith('board_plan_started', { context: '0', source: 'header', replaced: 'stopped' });
+    expect(track).toHaveBeenCalledWith('board_plan_started', { context: '0', source: 'header', images: '0', replaced: 'stopped' });
   });
 });
 

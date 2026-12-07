@@ -4,6 +4,7 @@
 import { ASK_USER_QUESTION_TOOL, askedQuestions, EXIT_PLAN_TOOL, isOverBudget, type AgentSummary, type PermissionMode, type PermissionRequest, type SubagentInfo } from '@oide/protocol';
 import { modelFamily } from '@oide/ui';
 import { formatDuration } from '../../lib/format';
+import { matchesWords, queryWords } from '../../lib/search';
 import { firstOfLine, isNeedsYou, isReview, isRunning, isVerifying } from '../../stores/agents';
 import type { WallFilter } from './wallState';
 
@@ -20,10 +21,7 @@ export function matchesFilter(a: AgentSummary, filter: WallFilter): boolean {
   }
 }
 
-/** The words of a search query, lower-cased; empty when there is nothing to search for. */
-export function queryWords(query: string): string[] {
-  return query.toLowerCase().split(/\s+/).filter(Boolean);
-}
+export { queryWords };
 
 /** The agent's latest activity line without its marker ("⎿ 0 errors" → "0 errors"). */
 function latestActivity(a: Pick<AgentSummary, 'activity'>): string {
@@ -37,9 +35,7 @@ function latestActivity(a: Pick<AgentSummary, 'activity'>): string {
  */
 export function matchesQuery(a: Pick<AgentSummary, 'title' | 'branch' | 'activity'>, projectName: string, query: string | string[]): boolean {
   const words = typeof query === 'string' ? queryWords(query) : query;
-  if (!words.length) return true;
-  const hay = [a.title, a.branch ?? '', projectName, latestActivity(a)].join(' ').toLowerCase();
-  return words.every((w) => hay.includes(w));
+  return matchesWords([a.title, a.branch ?? '', projectName, latestActivity(a)], words);
 }
 
 export interface FilterCounts {

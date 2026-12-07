@@ -827,7 +827,7 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
   };
 
   return {
-    'artifacts.planBoard': ({ id, projectId, goal, mode, model, stop }) => {
+    'artifacts.planBoard': ({ id, projectId, goal, attachments, mode, model, stop }) => {
       const a = getArt(id);
       if (a.meta.kind !== 'board') fail('invalid_input', `${a.meta.title} is not a kanban board.`);
       const prev = artifactAgents.get(id);
@@ -858,7 +858,7 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
       });
       artifactAgents.set(id, agentId);
       putAgent(summary);
-      ctx.addEvents?.(agentId, [{ type: 'user-text', text: goal }]);
+      ctx.addEvents?.(agentId, [{ type: 'user-text', text: goal, ...(attachments?.length ? { attachments } : {}) }]);
       runPlanningAgent(a, agentId, goal);
       return summary;
     },

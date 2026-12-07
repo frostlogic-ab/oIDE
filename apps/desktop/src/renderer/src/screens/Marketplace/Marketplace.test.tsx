@@ -45,6 +45,16 @@ describe('Marketplace search', () => {
     expect(screen.queryByText('Nothing matches your search')).toBeNull();
   });
 
+  it('matches every word in any order ("themes accent" finds Accent themes)', async () => {
+    render(<MarketplaceScreen />);
+    await screen.findByRole('list', { name: 'Agent tools extensions' });
+    fireEvent.change(screen.getByLabelText('Search extensions'), { target: { value: 'themes accent' } });
+    const list = await screen.findByRole('list', { name: 'Matches in other categories' });
+    expect(within(list).getByText('Accent themes')).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Search extensions'), { target: { value: 'themes zzzz' } });
+    expect(await screen.findByText('Nothing matches your search')).toBeTruthy();
+  });
+
   it('still says nothing matches when no category has a match', async () => {
     render(<MarketplaceScreen />);
     await screen.findByRole('list', { name: 'Agent tools extensions' });

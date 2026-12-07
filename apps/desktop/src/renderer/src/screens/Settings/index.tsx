@@ -3,10 +3,11 @@
  * right. Every control saves on change through `settings.update` (deep-merge patch) or the
  * section's own IPC command; see docs/wiki/pages/screen-settings.md.
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FocusPreset, Technique } from '@oide/protocol';
 import { Spinner, cn } from '@oide/ui';
 import { invokeOr } from '../../lib/bridge';
+import { matchesWords, queryWords } from '../../lib/search';
 import { useProjects } from '../../stores/projects';
 import { settingsAnchorId, useRouter } from '../../stores/router';
 import { useSettings } from '../../stores/settings';
@@ -18,6 +19,7 @@ import { DiagnosticsSection } from './DiagnosticsSection';
 import { KeysSection } from './KeysSection';
 import { AppearanceSection, ArtifactsSection, EditorSection, PrivacySection, ProjectsSection } from './OtherSections';
 import { PermissionsSection } from './PermissionsSection';
+import { useProjectPanels } from './ProjectPanels';
 import { TechniquesSection } from './TechniquesSection';
 import { UpdatesSection } from './UpdatesSection';
 import { ExtensionSettingsSection } from '../../extensions/ExtensionSettingsSection';
@@ -54,7 +56,7 @@ export const SECTIONS: Array<{ id: SectionId; label: string; keywords: string; g
   { id: 'agents', label: 'Agents', group: 'work', keywords: 'max running queue worktree location clean up context amber compact notifications fetch remotes default agent cli checks verification submit verify reviewer independent review send back rounds cross-vendor other cli same cli antigravity claude code' },
   { id: 'tech', label: 'Techniques', group: 'work', keywords: 'techniques prompt adversarial review docs tests quality gates system prompt first message' },
   { id: 'perms', label: 'Permissions', group: 'work', keywords: 'permissions edit files shell commands network allowed denied rules' },
-  { id: 'projects', label: 'Projects', group: 'work', keywords: 'projects trust trusted .oide folder checks commands typecheck lint test build verification accept landing auto-merge merge method pull request merge into main branch rules agent branches worktrees leftover orphan clean up delete merged disk storage' },
+  { id: 'projects', label: 'Projects', group: 'work', keywords: 'projects trust trusted .oide folder checks commands typecheck lint test build verification accept landing auto-merge merge method pull request merge into main push branch rules agent branches worktrees leftover orphan clean up delete merged disk storage' },
   { id: 'artifacts', label: 'Artifacts & claude.ai', group: 'work', keywords: 'artifacts claude.ai import sync designs docs whiteboards' },
   { id: 'ext', label: 'Extensions', group: 'app', keywords: 'extensions extension settings secret token keychain browser preview default url marketplace index url' },
   { id: 'keys', label: 'Keyboard shortcuts', group: 'app', keywords: 'keyboard shortcuts keys bindings' },
@@ -65,6 +67,37 @@ export const SECTIONS: Array<{ id: SectionId; label: string; keywords: string; g
   { id: 'diag', label: 'Diagnostics', group: 'app', keywords: 'diagnostics logs log folder git version gh node keychain database mcp port report troubleshooting' },
 ];
 const isSection = (s: string | undefined): s is SectionId => SECTIONS.some((x) => x.id === s);
+
+/**
+ * Calls `look` once a frame until it returns true, at most about a second (a section can draw a block
+ * only after a load); `last` is true on the final try. Returns the cancel function for an effect.
+ */
+function eachFrame(look: (last: boolean) => boolean): () => void {
+  let frames = 0;
+  let frame = 0;
+  const step = () => {
+    if (!look(frames >= 59) && ++frames < 60) frame = requestAnimationFrame(step);
+  };
+  frame = requestAnimationFrame(step);
+  return () => cancelAnimationFrame(frame);
+}
+
+/** How long a row found by a search keeps its accent outline. */
+export const FOUND_MS = 1600;
+
+/**
+ * The first settings row (`Row` in ui.tsx) whose title or description holds every word, in page order.
+ * A row inside a collapsed Projects panel counts (the caller opens the panel); one hidden otherwise does not.
+ */
+export function findSettingsRow(root: ParentNode, words: string[]): HTMLElement | null {
+  for (const row of root.querySelectorAll<HTMLElement>('[data-settings-row]')) {
+    const hidden = row.closest('[hidden]');
+    if (hidden && !hidden.closest('[data-project-panel]')) continue;
+    const text = [...row.querySelectorAll('[data-row-label]')].filter((el) => el.closest('[data-settings-row]') === row).map((el) => el.textContent ?? '');
+    if (matchesWords(text, words)) return row;
+  }
+  return null;
+}
 
 export default function SettingsScreen() {
   const route = useRouter((s) => s.route);
@@ -77,6 +110,15 @@ export default function SettingsScreen() {
   const settings = useSettings((s) => s.settings);
   const projects = useProjects((s) => s.list);
   const [query, setQuery] = useState('');
+  // A section chosen from a search: the words to look for in its rows once it has drawn them.
+  const [find, setFind] = useState<{ section: SectionId; words: string[] } | null>(null);
+  const mainRef = useRef<HTMLElement>(null);
+  /** Open a section from the nav; with a search, also land on the row it found there. */
+  const choose = (id: SectionId) => {
+    const words = queryWords(query);
+    setFind(words.length ? { section: id, words } : null);
+    go(id);
+  };
   const [builtIns, setBuiltIns] = useState<{ presets: FocusPreset[]; techniques: Technique[] } | null>(null);
   const [loadErrors, setLoadErrors] = useState<LoadError[]>([]);
 
@@ -95,32 +137,61 @@ export default function SettingsScreen() {
   useEffect(() => {
     if (!anchor || !settings) return;
     const id = settingsAnchorId(anchor, anchorProject);
-    let frames = 0;
-    let frame = 0;
-    const look = () => {
+    return eachFrame((last) => {
       const el = document.getElementById(id);
       // A block in a collapsed panel (Settings › Projects) waits until its panel has opened.
-      if ((!el || el.closest('[hidden]')) && ++frames < 60) {
-        frame = requestAnimationFrame(look);
-        return;
-      }
+      if ((!el || el.closest('[hidden]')) && !last) return false;
       if (el) {
         el.scrollIntoView({ block: 'start' });
         el.focus({ preventScroll: true });
       }
       useRouter.getState().replace('settings', { section });
-    };
-    frame = requestAnimationFrame(look);
-    return () => cancelAnimationFrame(frame);
+      return true;
+    });
     // `settings` only gates the first look: a settings change must not look again.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [anchor, anchorProject, !settings, section]);
 
+  // Chosen from a search: scroll to the first row holding the words, open its Projects panel if it is in
+  // a collapsed one, focus it and outline it for a moment. No such row: stay at the top.
+  useEffect(() => {
+    if (!find || find.section !== section || !settings) return;
+    const root = mainRef.current;
+    if (!root) return;
+    let opened = false;
+    return eachFrame((last) => {
+      const row = findSettingsRow(root, find.words);
+      if (!row) {
+        if (last) setFind(null);
+        return false;
+      }
+      if (row.closest('[hidden]')) {
+        const panel = row.closest<HTMLElement>('[data-project-panel]')?.dataset.projectPanel;
+        if (panel && !opened) useProjectPanels.getState().setExpanded([panel], true);
+        opened = true;
+        if (!last) return false;
+        setFind(null);
+        return true;
+      }
+      const still = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      row.scrollIntoView({ block: 'center', behavior: still ? 'auto' : 'smooth' });
+      row.focus({ preventScroll: true });
+      row.setAttribute('data-found', '');
+      // Not cleared on cleanup: `setFind(null)` below runs the cleanup at once (a detached row is harmless).
+      setTimeout(() => row.removeAttribute('data-found'), FOUND_MS);
+      setFind(null);
+      return true;
+    });
+    // `settings` only gates the first look.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [find, section, !settings]);
+
   // Without a query the nav lists top-level sections; a search also finds tabs (Claude Code › Models).
+  // Every word of the query must appear in the section's name or keywords, in any order (`lib/search`).
   const visible = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return SECTIONS.filter((s) => !s.parent);
-    return SECTIONS.filter((s) => `${s.label} ${s.keywords}`.toLowerCase().includes(q));
+    const words = queryWords(query);
+    if (!words.length) return SECTIONS.filter((s) => !s.parent);
+    return SECTIONS.filter((s) => matchesWords([s.label, s.keywords], words));
   }, [query]);
   const current = SECTIONS.find((s) => s.id === section);
   const isCurrent = (id: SectionId) => id === section || (!query.trim() && current?.parent === id);
@@ -138,7 +209,7 @@ export default function SettingsScreen() {
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === 'Enter' && visible[0]) go(visible[0].id);
+            if (e.key === 'Enter' && visible[0]) choose(visible[0].id);
           }}
           className="h-[34px] px-2.5 mb-2.5 rounded-md border border-line-3 bg-card text-ink text-[13px] outline-none focus:border-accent placeholder:text-ink-3"
         />
@@ -156,7 +227,7 @@ export default function SettingsScreen() {
                     key={s.id}
                     type="button"
                     aria-current={isCurrent(s.id) ? 'page' : undefined}
-                    onClick={() => go(s.id)}
+                    onClick={() => choose(s.id)}
                     className={cn('h-8 px-2.5 border-0 rounded-[7px] text-left text-[13px]', isCurrent(s.id) ? 'bg-selected text-ink' : 'bg-transparent text-ink-2 hover:bg-raised')}
                   >
                     {s.label}
@@ -173,7 +244,7 @@ export default function SettingsScreen() {
         </span>
       </ResizableAside>
 
-      <main className="flex-1 min-w-[360px] overflow-y-auto px-8 py-[22px] box-border">
+      <main ref={mainRef} className="flex-1 min-w-[360px] overflow-y-auto px-8 py-[22px] box-border">
         <div className="max-w-[760px] flex flex-col">
           {loadErrors.length > 0 && <LoadErrorsBanner errors={loadErrors} projects={projects.map((p) => ({ id: p.id, name: p.name }))} />}
           {!settings ? (

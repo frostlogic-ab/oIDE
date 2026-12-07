@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { AGENT_TITLE_MAX, AgentSummary, answeredQuestionInput, askedQuestions, cleanAgentTitle, GateProducedBy, gateProducedByLine, repairAgentSummary, shortCliVersion } from './agent.js';
+import { AGENT_TITLE_MAX, ATTACHMENT_LIMITS, AgentSummary, answeredQuestionInput, askedQuestions, cleanAgentTitle, GateProducedBy, gateProducedByLine, repairAgentSummary, shortCliVersion } from './agent.js';
 import { Commands, Events } from './ipc.js';
 
 const base = { id: 'a1', projectId: 'p1', title: 'T', status: 'running', mode: 'auto', model: 'opus', createdAt: 1, updatedAt: 2 };
@@ -122,5 +122,23 @@ describe('gateProducedByLine and shortCliVersion', () => {
   });
   it('the schema refuses a hash that is not one', () => {
     expect(GateProducedBy.safeParse({ oide: '0.42.1', checksList: { hash: '../etc', source: 'checkout', accepted: true } }).success).toBe(false);
+  });
+});
+
+describe('artifacts.planBoard attachments', () => {
+  const image = { kind: 'image', mediaType: 'image/png', dataBase64: 'iVBORw0KGgoAAAAN', name: 'layout.png' };
+  const plan = (attachments: unknown) => Commands['artifacts.planBoard'].input.safeParse({ id: 'board-1', goal: 'Fix the layout', attachments });
+
+  it('accepts screenshots with the goal, as artifacts.startAgent does', () => {
+    const r = plan([image, { ...image, name: 'error.png' }]);
+    expect(r.success).toBe(true);
+    expect(r.data?.attachments).toHaveLength(2);
+    expect(Commands['artifacts.planBoard'].input.safeParse({ id: 'board-1', goal: 'x' }).success).toBe(true);
+  });
+
+  it('refuses more than the MessageAttachments limit and a malformed image', () => {
+    expect(plan(Array.from({ length: ATTACHMENT_LIMITS.count }, () => image)).success).toBe(true);
+    expect(plan(Array.from({ length: ATTACHMENT_LIMITS.count + 1 }, () => image)).success).toBe(false);
+    expect(plan([{ ...image, dataBase64: 'not base64!' }]).success).toBe(false);
   });
 });

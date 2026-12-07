@@ -72,6 +72,22 @@ async function boot() {
       };
       setTimeout(tick, 100);
     }
+    // `&settingsSearch=<query>` types a query in Search settings and presses Enter (dev screenshots).
+    const settingsSearch = q.get('settingsSearch');
+    if (settingsSearch) {
+      const started = Date.now();
+      const tick = () => {
+        const el = document.querySelector<HTMLInputElement>('#sset');
+        if (!el) {
+          if (Date.now() - started < 5000) setTimeout(tick, 100);
+          return;
+        }
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(el, settingsSearch);
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        setTimeout(() => el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })), 50);
+      };
+      setTimeout(tick, 100);
+    }
   }
   // Web mode: shortcuts follow the browser's OS (a Mac user on a Linux server keeps Cmd), not the server's.
   keymap.setPlatform(isWebMode() ? /Mac|iPhone|iPad/i.test(navigator.platform) : oide.platform === 'darwin');
