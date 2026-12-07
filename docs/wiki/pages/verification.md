@@ -746,7 +746,10 @@ Telling the branch's failures from the base's is the gate's job, not the builder
   same rules as [Overloaded machine](#overloaded-machine-capacity-before-a-run-retries-and-the-line-alarm)), or a base run that could not run at all (the
   worktree, the setup) is "unknown": the failure counts as the branch's, as before. A tool or module that
   is not installed in the base worktree (exit 127, "command not found", "Cannot find module", pnpm's
-  "node_modules missing") is "unknown" too. The base worktree gets dependencies only from the project's
+  "node_modules missing") is "unknown" too. So is a type error that only says types or modules are not
+  installed (TS2688, TS2307 on a package, not on a relative `./x`) when no other code failure is left, and
+  any output with pnpm's node_modules-missing warning, whatever else it says: that is not main failing
+  (a base worktree without `node_modules` once held Autopilot on a `TS2688` for `deno`). The base worktree gets dependencies only from the project's
   `.oide/setup`; without one, only a recognisable code failure (an assertion, a type error, lint errors)
   counts as main failing, so a project that installs nothing there never parks the branch's own failures.
   "unknown" is never kept (the next request tries again), and "failing" only for 30 minutes
