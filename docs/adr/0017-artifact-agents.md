@@ -48,3 +48,27 @@ would be told to commit and merge, could change the repo, and costs a `git workt
   MCP. Large binary files go through `files` with base64 or `fromFile` (inside its own folder).
 - The picker script is part of every served HTML page; the artifact CSP still blocks all network
   access, and the page can post the parent only data the user sees before anything is sent.
+
+## Amendment (2026-12-07): off the Wall, the artifact's Agent panel is their home
+
+The first Consequence ("Artifact agents appear on the Wall like any agent") mixed a chat about a design or board
+with real work in worktrees: it showed up in the Wall's counts, filters, J / K / N triage and Needs you, an idle board
+chat stayed there for good, New conversation sent it to the Wall's Archived view ("Archived …", Undo "…is back on the
+Wall"), and Wall tiles grew Open artifact and Commit just for it. An artifact agent (`artifactId` set,
+`workIn: 'artifact-folder'`) now belongs to its artifact; that consequence is replaced by these:
+
+- **Not on the Wall.** The Wall's tiles, its filter counts and Needs you, the Projects sidebar, J / K / N (on the
+  Wall, in Focus and the Next-that-needs-you command), Focus's agent list and the Archived view
+  (`agents.listArchived`) all leave artifact agents out (renderer `onWall`; the store's `listArchived` with
+  `artifactAgents: false`). The Wall is work that lands in a repository. Review never shows one: it does not submit
+  for review (Decision 3). Agents an artifact agent *starts* (`agents_start`, Autopilot, fixers) work in their own
+  worktrees without `artifactId` and stay on the Wall.
+- **The Command bar** still finds one by title and opens its artifact (with the Agent panel showing), not Focus.
+- **Attention still reaches the person.** A desktop notification about one (needs permission, a question,
+  finished, error) opens its artifact with the Agent panel showing: main sends `artifacts.openRequested` to the
+  window used last. The rail's Artifacts item shows how many artifact agents wait for a permission or an answer, and
+  a click then opens the first one's artifact. Each artifact card shows a dot while its agent works ("Agent
+  working") or waits ("Agent needs you"). Away from that artifact, its needs-you toast shows with Open. The app icon
+  badge counts it as before.
+- **New conversation** archives the agent without "Archived" or "the Wall": "New conversation. The earlier one is in
+  History", with Undo bringing it back into the panel.
