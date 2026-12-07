@@ -21,6 +21,7 @@ import { issueLabel } from './issueSync';
 import { CriteriaChecklist } from '../../Review/CriteriaChecklist';
 import { approvalText, blockerCandidates, chipStyle, commentAuthorLabel, withAcceptanceCriteria, type CardApproval } from './boardModel';
 import { imageFiles, insertImageMarkdown, readCardImage, rememberCardImage, useCardImages, type PendingCardImage } from './cardImages';
+import { DeleteCardDialog } from './DeleteCardDialog';
 
 export interface CardPanelProps {
   meta: ArtifactMeta;
@@ -201,35 +202,19 @@ export function CardPanel({ meta, board, card, agents, approval, onApprove, onOp
         <Comments card={card} agents={agents} apply={apply} onDirty={setCommentDirty} />
       </div>
       {confirmDelete && (
-        <Dialog
-          open
-          onClose={() => setConfirmDelete(false)}
-          title={`Delete ${card.title}?`}
-          width={420}
-          description="The card, its description and comments go. Restore an older version from History to get it back."
-          footer={
-            <>
-              <Button size={32} variant="ghost" onClick={() => setConfirmDelete(false)}>
-                Cancel
-              </Button>
-              <Button
-                size={32}
-                variant="danger"
-                onClick={() => {
-                  setConfirmDelete(false);
-                  void apply([{ op: 'delete_card', cardId: card.id }]).then((r) => {
-                    if (!r) return;
-                    announce(`Deleted ${card.title}.`);
-                    // The card is gone: nothing typed in it is left to keep.
-                    onDirtyChange(false);
-                    onClose();
-                  });
-                }}
-              >
-                Delete card
-              </Button>
-            </>
-          }
+        <DeleteCardDialog
+          title={card.title}
+          onCancel={() => setConfirmDelete(false)}
+          onConfirm={() => {
+            setConfirmDelete(false);
+            void apply([{ op: 'delete_card', cardId: card.id }]).then((r) => {
+              if (!r) return;
+              announce(`Deleted ${card.title}.`);
+              // The card is gone: nothing typed in it is left to keep.
+              onDirtyChange(false);
+              onClose();
+            });
+          }}
         />
       )}
     </ResizableAside>
