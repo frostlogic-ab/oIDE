@@ -55,11 +55,11 @@ afterEach(() => {
 });
 
 describe('StatusBar', () => {
-  it('Autopilot shows only while a board has it on: running and waiting, with Pause and Resume (ADR 0039)', async () => {
+  it('Autopilot shows only while a board has it on: the board or the number of boards, running and queued, with Pause and Resume (ADR 0039)', async () => {
     render(<StatusBar />);
     expect(screen.queryByRole('group', { name: 'Autopilot' })).toBeNull();
     cleanup();
-    const board = (id: string, enabled: boolean, running: number, eligible: number) => ({ boardId: id, enabled, running, eligible, waiting: 0, unapproved: 0, startsToday: 0 });
+    const board = (id: string, enabled: boolean, running: number, eligible: number) => ({ boardId: id, title: `Board ${id}`, projectId: 'oide', enabled, running, eligible, waiting: 0, unapproved: 0, startsToday: 0 });
     useAutopilot.setState({ paused: false, boards: { a: board('a', true, 2, 3), b: board('b', true, 0, 1), c: board('c', false, 5, 5) } });
     invoke.mockImplementationOnce(async (command: string, input: unknown) => {
       expect(command).toBe('autopilot.pause');
@@ -68,57 +68,131 @@ describe('StatusBar', () => {
     });
     render(<StatusBar />);
     const group = screen.getByRole('group', { name: 'Autopilot' });
-    expect(group.textContent).toContain('Autopilot · 2 running · 4 waiting');
+    // Several boards, nothing holds: the number of boards, and "queued" (not the board's "waiting").
+    expect(screen.getByTestId('autopilot-status').textContent).toBe('Autopilot · 2 boards · 2 running · 4 queued');
+    expect(group.textContent).not.toContain('waiting');
+    expect(within(group).getByRole('button', { name: 'Pause Autopilot' }).title).toBe('Pauses every board');
     await act(async () => fireEvent.click(within(group).getByRole('button', { name: 'Pause Autopilot' })));
     expect(within(screen.getByRole('group', { name: 'Autopilot' })).getByRole('button', { name: 'Resume Autopilot' })).toBeTruthy();
-    expect(screen.getByRole('group', { name: 'Autopilot' }).textContent).toContain('Autopilot paused');
-  });
-
-  it('Autopilot holding: main fails Test (the gate found a declared check failing on main)', () => {
-    const board = { boardId: 'a', enabled: true, running: 1, eligible: 2, waiting: 0, unapproved: 0, startsToday: 0, holding: 'main_failing' as const, mainFailing: 'Test' };
-    useAutopilot.setState({ paused: false, boards: { a: board } });
-    render(<StatusBar />);
-    const group = screen.getByRole('group', { name: 'Autopilot' });
-    expect(group.textContent).toContain('Autopilot holding: main fails Test · 1 running · 2 waiting');
+    expect(screen.getByTestId('autopilot-status').textContent).toBe('Autopilot paused · 2 boards · 2 running');
     cleanup();
-    // Paused says paused.
-    useAutopilot.setState({ paused: true, boards: { a: board } });
+    // One board: named, almost as before.
+    useAutopilot.setState({ paused: false, boards: { a: board('a', true, 1, 3) } });
     render(<StatusBar />);
-    expect(screen.getByRole('group', { name: 'Autopilot' }).textContent).toContain('Autopilot paused · 1 running');
+    expect(screen.getByTestId('autopilot-status').textContent).toBe('Autopilot · Board a · 1 running · 3 queued');
   });
 
-  it('Fix main on its own: "· fixing (agent)" opens the agent; "· fix waiting for you" without an agent link', () => {
-    const board = { boardId: 'a', enabled: true, running: 1, eligible: 2, waiting: 0, unapproved: 0, startsToday: 0, holding: 'main_failing' as const, mainFailing: 'Build', mainFix: { state: 'fixing' as const, cardId: 'c1', agentId: 'agt-fix', agentTitle: 'Fix main: Build fails on 9f5b307' } };
-    useAutopilot.setState({ paused: false, boards: { a: board } });
+  it('several boards on with nothing holding: the popover lists every board by project, opens one, and Esc returns to the bar', async () => {
+    useProjects.setState({ list: projects.slice(0, 2), loaded: true });
+    const b = (id: string, projectId: string, extra: object = {}) => ({ boardId: id, title: `Board ${id}`, projectId, enabled: true, running: 0, eligible: 0, waiting: 0, unapproved: 0, startsToday: 0, ...extra });
+    useAutopilot.setState({
+      paused: false,
+      boards: {
+        a: b('a', 'oide', { running: 1, eligible: 2, next: 'c1', nextTitle: 'Fix the parser', queueName: 'Queue' }),
+        b: b('b', 'oide', { holding: 'nothing_eligible' as const, unapproved: 2, waiting: 2, queueName: 'Queue' }),
+        c: b('c', 'billing-api', { holding: 'usage_ceiling' as const, usage: 0.84, next: 'c9', nextTitle: 'Retry webhooks', eligible: 1 }),
+      },
+    });
     useRouter.setState({ route: { screen: 'wall', params: {} }, back: [], forward: [] });
     render(<StatusBar />);
-    const group = screen.getByRole('group', { name: 'Autopilot' });
-    const open = within(group).getByRole('button', { name: /Autopilot holding: main fails Build · fixing \(Fix main: Build fails on 9f5b307\) · 1 running · 2 waiting/ });
-    fireEvent.click(open);
-    expect(useRouter.getState().route).toMatchObject({ screen: 'focus', params: { agentId: 'agt-fix' } });
-    cleanup();
-    useAutopilot.setState({ paused: false, boards: { a: { ...board, mainFix: { state: 'waiting_person' as const, cardId: 'c1' } } } });
-    render(<StatusBar />);
-    expect(screen.getByRole('group', { name: 'Autopilot' }).textContent).toContain('Autopilot holding: main fails Build · fix waiting for you · 1 running');
+    const trigger = screen.getByTestId('autopilot-status');
+    // A per-board hold (plan usage) stays in the popover: the bar is not warn-coloured and names no reason.
+    expect(trigger.textContent).toBe('Autopilot · 3 boards · 1 running · 3 queued');
+    expect(trigger.className).not.toContain('text-warn');
+    expect(trigger.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.keyDown(trigger, { key: 'ArrowUp' });
+    const pop = screen.getByRole('dialog', { name: 'Autopilot on for 3 boards' });
+    expect(trigger.getAttribute('aria-expanded')).toBe('true');
+    expect(within(pop).getByRole('button', { name: 'Pause all boards' }).title).toBe('Pauses every board');
+    const sections = within(pop).getAllByRole('region');
+    expect(sections.map((r) => r.getAttribute('aria-labelledby') && within(r).getByRole('heading').textContent)).toEqual(['billing-api', 'oide']);
+    const rows = within(pop).getAllByTestId('autopilot-board');
+    // Held first in billing-api; in oide the running board before the idle one.
+    expect(rows.map((r) => r.textContent)).toEqual([
+      'Board c0 running · 1 queuedHolding: plan usage above 80%',
+      'Board a1 running · 2 queuedNext: Fix the parser · starting',
+      'Board b0 running · 0 queued2 cards are not approved by a person',
+    ]);
+    // Focus starts on Pause all boards; arrows move between the rows.
+    expect(document.activeElement).toBe(within(pop).getByRole('button', { name: 'Pause all boards' }));
+    fireEvent.keyDown(pop, { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(rows[0]);
+    fireEvent.keyDown(pop, { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(rows[1]);
+    fireEvent.keyDown(pop, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+    // Clicking a board row opens that board.
+    fireEvent.click(trigger);
+    fireEvent.click(within(screen.getByRole('dialog')).getAllByTestId('autopilot-board')[1]!);
+    expect(useRouter.getState().route).toMatchObject({ screen: 'artifacts', params: { artifactId: 'a', open: true } });
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 
-  it('Check main again on the hold: "Checking main…" while it runs, then what the checks said', async () => {
-    const board = { boardId: 'a', enabled: true, running: 0, eligible: 1, waiting: 0, unapproved: 0, startsToday: 0, holding: 'main_failing' as const, mainFailing: 'Build' };
-    useAutopilot.setState({ paused: false, boards: { a: board } });
+  it('one held project among two: the bar names the project; paused says paused', () => {
+    useProjects.setState({ list: projects.slice(0, 2), loaded: true });
+    const held = { boardId: 'a', title: 'Backlog', projectId: 'oide', enabled: true, running: 1, eligible: 2, waiting: 0, unapproved: 0, startsToday: 0, holding: 'main_failing' as const, mainFailing: 'Test' };
+    const other = { boardId: 'b', title: 'Billing', projectId: 'billing-api', enabled: true, running: 0, eligible: 3, waiting: 0, unapproved: 0, startsToday: 0 };
+    useAutopilot.setState({ paused: false, boards: { a: held, b: other } });
+    render(<StatusBar />);
+    const trigger = screen.getByTestId('autopilot-status');
+    expect(trigger.textContent).toBe('Autopilot · oide: main fails Test');
+    expect(trigger.className).toContain('text-warn');
+    cleanup();
+    useAutopilot.setState({ paused: true, boards: { a: held, b: other } });
+    render(<StatusBar />);
+    expect(screen.getByTestId('autopilot-status').textContent).toBe('Autopilot paused · 2 boards · 1 running');
+  });
+
+  it('two projects holding: "2 projects holding", and each Check main again acts only on its own project', async () => {
+    useProjects.setState({ list: projects.slice(0, 2), loaded: true });
+    const hold = (id: string, projectId: string, check: string) => ({ boardId: id, title: `Board ${id}`, projectId, enabled: true, running: 1, eligible: 2, waiting: 0, unapproved: 0, startsToday: 0, holding: 'main_failing' as const, mainFailing: check });
+    const boards = { a: hold('a', 'oide', 'Build'), b: hold('b', 'billing-api', 'Test') };
+    useAutopilot.setState({ paused: false, boards });
     let done: (v: unknown) => void = () => {};
     invoke.mockImplementationOnce(async (command: string) => {
       expect(command).toBe('autopilot.checkMain');
       return new Promise((r) => (done = r));
     });
     render(<StatusBar />);
-    const group = screen.getByRole('group', { name: 'Autopilot' });
-    await act(async () => fireEvent.click(within(group).getByRole('button', { name: 'Check main again' })));
+    const trigger = screen.getByTestId('autopilot-status');
+    expect(trigger.textContent).toBe('Autopilot · 2 projects holding · 2 running · 4 queued');
+    fireEvent.click(trigger);
+    const pop = screen.getByRole('dialog');
+    const holds = within(pop).getAllByTestId('autopilot-hold');
+    expect(holds.map((h) => h.textContent?.split('Check main')[0])).toEqual(['main fails Test', 'main fails Build']);
+    expect(holds[1]!.textContent).toContain("Main fails Build, one of the project's checks.");
+    await act(async () => fireEvent.click(within(pop).getByRole('button', { name: 'Check main of oide again' })));
     expect(invoke).toHaveBeenLastCalledWith('autopilot.checkMain', { boardId: 'a' });
-    const busy = within(group).getByRole('button', { name: 'Checking main…' }) as HTMLButtonElement;
+    // Only that project's button says it is checking.
+    const busy = within(pop).getByRole('button', { name: 'Checking main of oide…' }) as HTMLButtonElement;
     expect(busy.disabled).toBe(true);
-    await act(async () => done({ status: { paused: false, boards: [{ ...board, holding: undefined }] }, outcome: { state: 'passing', sha: 'abc1234def' } }));
-    expect(screen.getByRole('group', { name: 'Autopilot' }).textContent).toContain('Autopilot · 0 running · 1 waiting');
-    expect(within(screen.getByRole('group', { name: 'Autopilot' })).queryByRole('button', { name: /main/ })).toBeNull();
+    expect((within(pop).getByRole('button', { name: 'Check main of billing-api again' }) as HTMLButtonElement).disabled).toBe(false);
+    await act(async () => done({ status: { paused: false, boards: [{ ...boards.a, holding: undefined, mainFailing: undefined }, boards.b] }, outcome: { state: 'passing', sha: 'abc1234def' } }));
+    expect(screen.getByTestId('autopilot-status').textContent).toBe('Autopilot · billing-api: main fails Test');
+    expect(within(screen.getByRole('dialog')).queryByRole('button', { name: /Check main of oide/ })).toBeNull();
+  });
+
+  it('two boards of one held project: one hold row for the project, "(2 boards)", and Open fixer opens the fixer agent', () => {
+    const fix = { state: 'fixing' as const, cardId: 'c1', agentId: 'agt-fix', agentTitle: 'Fix main: Build fails on 9f5b307' };
+    const hold = (id: string) => ({ boardId: id, title: `Board ${id}`, projectId: 'oide', enabled: true, running: 0, eligible: 1, waiting: 0, unapproved: 0, startsToday: 0, holding: 'main_failing' as const, mainFailing: 'Build', mainFix: fix });
+    useAutopilot.setState({ paused: false, boards: { a: hold('a'), b: hold('b') } });
+    useRouter.setState({ route: { screen: 'wall', params: {} }, back: [], forward: [] });
+    render(<StatusBar />);
+    expect(screen.getByTestId('autopilot-status').textContent).toBe('Autopilot · oide: main fails Build (2 boards) · fixing (Fix main: Build fails on 9f5b307)');
+    fireEvent.click(screen.getByTestId('autopilot-status'));
+    const pop = screen.getByRole('dialog');
+    expect(within(pop).getAllByTestId('autopilot-hold')).toHaveLength(1);
+    expect(within(pop).getAllByTestId('autopilot-board')).toHaveLength(2);
+    fireEvent.click(within(pop).getByRole('button', { name: 'Open the agent fixing main of oide' }));
+    expect(useRouter.getState().route).toMatchObject({ screen: 'focus', params: { agentId: 'agt-fix' } });
+    cleanup();
+    // The fix waits for the person: no agent link.
+    useAutopilot.setState({ paused: false, boards: { a: { ...hold('a'), mainFix: { state: 'waiting_person' as const, cardId: 'c1' } } } });
+    render(<StatusBar />);
+    expect(screen.getByTestId('autopilot-status').textContent).toBe('Autopilot · oide: main fails Build · fix waiting for you');
+    fireEvent.click(screen.getByTestId('autopilot-status'));
+    expect(within(screen.getByRole('dialog')).queryByRole('button', { name: /Open the agent/ })).toBeNull();
   });
 
   it('Landing shows only while a project merges Verified work locally: the step, who waits, a hold, and Pause (ADR 0038)', async () => {
@@ -147,7 +221,7 @@ describe('StatusBar', () => {
   });
 
   describe('status.autopilot tip', () => {
-    const board = { boardId: 'a', enabled: true, running: 1, eligible: 2, waiting: 0, unapproved: 0, startsToday: 0 };
+    const board = { boardId: 'a', title: 'Backlog', projectId: 'oide', enabled: true, running: 1, eligible: 2, waiting: 0, unapproved: 0, startsToday: 0 };
     const base = invoke.getMockImplementation()!;
     afterEach(() => void invoke.mockImplementation(base));
     beforeEach(() => {

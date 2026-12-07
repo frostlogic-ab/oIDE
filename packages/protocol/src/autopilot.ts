@@ -86,9 +86,16 @@ export const MAIN_FIX_APPROVAL_TEXT = 'Approved by setting: Fix main on its own'
 /** One board's Autopilot state, for its header, its queue column and the status bar. */
 export const AutopilotBoardStatus = z.object({
   boardId: z.string().min(1).max(128),
+  /** The board's title and project, so the status bar can name the board (and group by project) without loading it. */
+  title: z.string().max(200).optional(),
+  projectId: z.string().max(128).optional(),
   enabled: z.boolean(),
   /** The card that starts first when the governor allows it. */
   next: z.string().max(64).optional(),
+  /** That card's title, for the status bar's popover ("Next: <title> · starting"). */
+  nextTitle: z.string().max(200).optional(),
+  /** The name of the board's queue column ("Nothing to start: approve cards into <name>"). */
+  queueName: z.string().max(200).optional(),
   /** Why nothing starts right now (unset while a start can go ahead). */
   holding: AutopilotHoldReason.optional(),
   /** With `holding: 'usage_ceiling'`: the account's tightest plan window (0..1), for "Plan usage 84%, ceiling 80%". */

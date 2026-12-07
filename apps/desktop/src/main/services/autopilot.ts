@@ -453,7 +453,17 @@ export class AutopilotService {
 
   /** The board's status (without the governor's global lines) and its eligible cards in order. */
   private async evalBoard(meta: ArtifactMeta, enabled: boolean): Promise<BoardEval> {
-    const base: AutopilotBoardStatus = { boardId: meta.id, enabled, eligible: 0, waiting: 0, unapproved: 0, running: 0, startsToday: this.startsToday(meta.id) };
+    const base: AutopilotBoardStatus = {
+      boardId: meta.id,
+      title: meta.title.slice(0, 200),
+      ...(meta.projectId ? { projectId: meta.projectId } : {}),
+      enabled,
+      eligible: 0,
+      waiting: 0,
+      unapproved: 0,
+      running: 0,
+      startsToday: this.startsToday(meta.id),
+    };
     const live = this.d.agents();
     base.running = live.filter((a) => this.d.spec(a.id)?.autopilot?.boardId === meta.id && WORKING.has(a.status)).length;
     const project = meta.projectId ? this.d.project(meta.projectId) : undefined;
@@ -467,6 +477,8 @@ export class AutopilotService {
       return { meta, status: { ...base, holding: 'nothing_eligible' }, eligible: [] };
     }
     const queue = resolveRoles(board).queue;
+    const queueName = board.columns.find((c) => c.id === queue)?.name;
+    if (queueName) base.queueName = queueName.slice(0, 200);
     const inQueue = queue ? board.cards.filter((c) => c.column === queue) : [];
     const liveIds = new Set(live.map((a) => a.id));
     const autopilotCards = new Set(live.flatMap((a) => {
@@ -508,7 +520,7 @@ export class AutopilotService {
       unapproved,
       blocked,
       busy: withAgent,
-      ...(all[0] ? { next: all[0].id } : {}),
+      ...(all[0] ? { next: all[0].id, nextTitle: all[0].title.slice(0, 200) } : {}),
       ...(fixStatus ? { mainFix: fixStatus } : {}),
     };
     const holdOn = this.d.settings().agents.autopilot.holdWhileMainFails !== false;
