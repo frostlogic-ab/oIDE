@@ -310,6 +310,21 @@ git); its contract is agent-core's `artifactContract`. When the user asks, it ca
 agents of its project with `agents_start` (a board agent links them to cards; [ADR 0027](../../adr/0027-agents-start-agents.md)). `artifacts_write` `edits` (search and replace)
 keep its changes small.
 
+**Its project's folder, read-only.** An artifact agent runs under the artifact's own project, else the
+one it was started from (`ArtifactAgentService.projectFor`); the supervisor passes that project's folder
+and name to the launch (`projectPath`, `projectName`), as for a board's planning agent. Its contract
+then says where the code is ("The project "web" is in /repos/web. Read its code there with Read, Grep
+and Glob, and read-only git ...") and that it never edits, commits or makes branches or worktrees there;
+the rule that it changes only its artifact stays. Claude Code gets `--add-dir <project folder>`, so
+Read, Grep and Glob there need no prompt, and deny rules for `Edit`, `Write`, `MultiEdit` and
+`NotebookEdit` on the folder (`projectReadOnlyRules`: `//` and POSIX form, `C:\repos\web` →
+`Edit(//c/repos/web/**)`), passed in `--settings` so a space in the path cannot split them. Deny rules
+win in every mode, Bypass included; its writes to the artifact go through `artifacts_write`, which they
+do not touch. A folder a rule cannot name exactly (relative, UNC, a drive root, or with glob characters
+`*?[]{}()!,`) is not added and the sentence is left out, with a warning on the agent. Without a
+project folder the contract is as before. Antigravity and Codex artifact agents are not told the folder
+yet: oIDE has no read-only rule for them there.
+
 Tests: `packages/store/test/artifacts-multifile.test.ts`, `packages/store/test/artifacts-editing.test.ts`,
 `packages/store/test/secrets-artifacts.test.ts`, `packages/protocol/src/artifacts.test.ts`,
 `apps/desktop/src/main/services/artifact-retrieval.test.ts`,

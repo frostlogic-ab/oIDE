@@ -53,6 +53,8 @@ export interface EventSink {
 
 export interface ProjectInfo {
   path: string;
+  /** The project's name in oIDE (an artifact agent's contract names it). */
+  name?: string;
   trusted: boolean;
   /** `.oide/permissions.json`. */
   rules?: { allow: string[]; ask?: string[]; deny: string[] };
