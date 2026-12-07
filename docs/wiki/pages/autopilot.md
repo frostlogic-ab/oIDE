@@ -88,7 +88,7 @@ At most one start per evaluation, only when every line holds; otherwise each boa
 | Signed in | `signed_out` | the Claude Code account is not known to be signed out (an agent on it hit an auth error); opening its sign-in terminal clears that (`AccountsService.signInStarted`). Codex: not known to be signed out (`codex login status`, or an agent's auth error) |
 | Trust | `untrusted` | the board's project is open and trusted |
 | Something to start | `nothing_eligible` | an eligible card |
-| Main passes | `main_failing` | the verification gate has not found one of the project's declared checks failing on main ([verification › Not caused by this branch](verification.md#not-caused-by-this-branch-the-base-comparison), `BaseChecksService.mainFailing`); a new agent would start from a broken base. Setting `agents.autopilot.holdWhileMainFails` (Settings › Agents › Autopilot › Hold starts while main fails a check, on by default). The board line says "Holding: main fails Test", the status bar "Autopilot holding: main fails Test", both with **Check main again** ("Checking main…" while it runs): fetch main, run the check on its tip now, end the hold when it passes. It clears once those checks pass on main's tip: a commit in the project folder, a fetch round, or the hold's own fetch of the default branch every 90 seconds (also with the background fetch off), where a fix merged on GitHub counts once `origin/main` has it. When oIDE could not run the check on the same tip twice, the tooltip says so and why (the machine, not the code). When the hold ends Autopilot evaluates at once (`onMainChanged` → `poke`). `main.log` has an info line when a hold starts and when it ends ([verification › What main fails](verification.md#not-caused-by-this-branch-the-base-comparison)). With [Fix main on its own](#fix-main-on-its-own), oIDE's fixer card starts despite this line (the only card that does), and the hold says "· fixing (agent)" |
+| Main passes | `main_failing` | the verification gate has not found one of the project's declared checks failing on main ([verification › Not caused by this branch](verification.md#not-caused-by-this-branch-the-base-comparison), `BaseChecksService.mainFailing`); a new agent would start from a broken base. Setting `agents.autopilot.holdWhileMainFails` (Settings › Agents › Autopilot › Hold starts while main fails a check, on by default). The board line says "Holding: main fails Test", the status bar "Autopilot · <project>: main fails Test" (Check main again in its popover), both with **Check main again** ("Checking main…" while it runs): fetch main, run the check on its tip now, end the hold when it passes. It clears once those checks pass on main's tip: a commit in the project folder, a fetch round, or the hold's own fetch of the default branch every 90 seconds (also with the background fetch off), where a fix merged on GitHub counts once `origin/main` has it. When oIDE could not run the check on the same tip twice, the tooltip says so and why (the machine, not the code). When the hold ends Autopilot evaluates at once (`onMainChanged` → `poke`). `main.log` has an info line when a hold starts and when it ends ([verification › What main fails](verification.md#not-caused-by-this-branch-the-base-comparison)). With [Fix main on its own](#fix-main-on-its-own), oIDE's fixer card starts despite this line (the only card that does), and the hold says "· fixing (agent)" |
 | Daily cap | `daily_cap` | fewer than `agents.autopilot.startsPerDay` (20) starts from this board today (local day) |
 | Rate limit | `rate_limited` | no `rateLimitedUntil` ahead for the account, nor less than 2 minutes after it (`AUTOPILOT_RATE_LIMIT_MARGIN_MS`), and no agent on it `rate-limited` |
 | Usage ceiling | `usage_ceiling` | the account's `tightestWindow` below `agents.autopilot.usageCeiling` (0.8); Codex: the highest percent used of the usage windows it reported that have not reset (`codexUtilization`); Antigravity has no windows, so only the other lines apply |
@@ -144,7 +144,7 @@ also shown under Limits in the [readiness](#setup-readiness) panel.
 - **Landing.** The project's landing mode. Local landing merges it before older Verified work; the forge's
   auto-merge is asked for it even while main's CI is red ([Main stays green](#main-stays-green)). Landing through a
   person (Manual, or Pull request without auto-merge): it waits Verified in In review, the status bar says
-  "Autopilot holding: main fails Build · fix waiting for you", and the person is told once.
+  "Autopilot · <project>: main fails Build · fix waiting for you", and the person is told once.
 - **Resume.** Any merge into main (local landing, Merge, a PR merged on the forge) fetches main and looks at its tip
   at once (`BaseChecksService.lookNow`): the hold ends, the card is Shipped (board-follow), the fixer is done, and
   Autopilot starts the next card, no restart.
@@ -154,8 +154,8 @@ also shown under Limits in the [readiness](#setup-readiness) panel.
   on a newer tip starts a new one once the failed card is closed.
 - **Main passes before it started**: the card gets "Main passes again before a fixer started: nothing to fix", moves
   to a closed column (Won't do) when the board has one, and is no longer approved.
-- **Status bar.** "Autopilot holding: main fails Build · fixing (Fix main: Build fails on 9f5b307)": a button that
-  opens the agent (`AutopilotBoardStatus.mainFix`).
+- **Status bar.** "Autopilot · <project>: main fails Build · fixing (Fix main: Build fails on 9f5b307)"; its popover's
+  hold row has **Open fixer**, which opens the agent (`AutopilotBoardStatus.mainFix`).
 
 ### Red CI on main
 
@@ -286,8 +286,30 @@ No MCP tool, extension API or file reaches these ([security](security.md#autopil
   keyboard-reachable tooltip (`nextChipTip`): it promises a start only while nothing, a slot or the plan
   holds the card; paused, untrusted, signed out, the day's starts or the review limit point at the
   state line instead. Empty, the queue says "Move a card here to approve it for an agent."
-- **Status bar** (`StatusBar.tsx` › `AutopilotStatus`): "Autopilot · 2 running · 4 waiting" (Autopilot
-  agents working; eligible cards) with Pause / Resume, only while a board has it on.
+- **Status bar** (`AutopilotStatus.tsx`), only while a board has it on. The line always says which board or project
+  it is about; "queued" counts eligible cards (approved, ready to start), unlike the board line's "waiting" (cards
+  that cannot start):
+
+  | Situation | Status bar |
+  |---|---|
+  | One board on, nothing holds | `Autopilot · <Board> · 1 running · 3 queued` |
+  | Several boards on, nothing holds | `Autopilot · 3 boards · 2 running · 5 queued` |
+  | One project's main fails (one or more of its boards) | `Autopilot · <Project>: main fails Build · fixing (…)`, with "(2 boards)" when more than one holds |
+  | Several projects' mains fail | `Autopilot · 2 projects holding · 2 running · 5 queued` |
+  | Paused | `Autopilot paused · 3 boards · 2 running` |
+
+  Only main failing (grouped by project: main fails per project, every board of it holds) and Pause turn it amber;
+  a board's own holds (a slot, the plan's usage…) stay in the popover. Beside it, **Pause / Resume** (tooltip
+  "Pauses every board"): global, like before. Clicking the line opens a popover (`role="dialog"`): a header
+  "Autopilot on for 3 boards" with Pause / Resume all boards; then one section per project (held projects first).
+  A held project has one hold row: "main fails Build" + `mainFixText`, **Check main again** for that project only
+  (`checkMain` with one of its boards; "Checking main…"), **Open fixer** while the fixer agent exists
+  (`navigate('focus')`), and the hold's tooltip text (`AUTOPILOT_HOLD_TIPS.main_failing`, `mainUnknown` included).
+  Then a row per board (held, then running, then by title): its title (opens the board), its line
+  (`autopilotLineFromStatus`, the board header's `autopilotLine` from main's `nextTitle` and `queueName`) and
+  "n running · n queued". Arrow keys, Home / End and Tab move between the controls, Enter acts, Esc closes back to
+  the line. `AutopilotBoardStatus` carries the board's `title` and `projectId` for this; project names come from
+  the projects store.
 - **Wall tile**: a "Started by Autopilot" badge (tooltip: the card it was started for); **Focus header**: "Started by Autopilot · <card title>".
 - **Settings › Agents › Autopilot**: the usage ceiling (%), starts per board per day, the review limit,
   and the [budget per card](#budget-per-card) (tokens, working time, hand-started agents)
