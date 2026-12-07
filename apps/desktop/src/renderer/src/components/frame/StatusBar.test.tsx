@@ -87,6 +87,25 @@ describe('StatusBar', () => {
     expect(screen.getByRole('group', { name: 'Autopilot' }).textContent).toContain('Autopilot paused · 1 running');
   });
 
+  it('Check main again on the hold: "Checking main…" while it runs, then what the checks said', async () => {
+    const board = { boardId: 'a', enabled: true, running: 0, eligible: 1, waiting: 0, unapproved: 0, startsToday: 0, holding: 'main_failing' as const, mainFailing: 'Build' };
+    useAutopilot.setState({ paused: false, boards: { a: board } });
+    let done: (v: unknown) => void = () => {};
+    invoke.mockImplementationOnce(async (command: string) => {
+      expect(command).toBe('autopilot.checkMain');
+      return new Promise((r) => (done = r));
+    });
+    render(<StatusBar />);
+    const group = screen.getByRole('group', { name: 'Autopilot' });
+    await act(async () => fireEvent.click(within(group).getByRole('button', { name: 'Check main again' })));
+    expect(invoke).toHaveBeenLastCalledWith('autopilot.checkMain', { boardId: 'a' });
+    const busy = within(group).getByRole('button', { name: 'Checking main…' }) as HTMLButtonElement;
+    expect(busy.disabled).toBe(true);
+    await act(async () => done({ status: { paused: false, boards: [{ ...board, holding: undefined }] }, outcome: { state: 'passing', sha: 'abc1234def' } }));
+    expect(screen.getByRole('group', { name: 'Autopilot' }).textContent).toContain('Autopilot · 0 running · 1 waiting');
+    expect(within(screen.getByRole('group', { name: 'Autopilot' })).queryByRole('button', { name: /main/ })).toBeNull();
+  });
+
   it('Landing shows only while a project merges Verified work locally: the step, who waits, a hold, and Pause (ADR 0038)', async () => {
     render(<StatusBar />);
     expect(screen.queryByRole('group', { name: 'Landing' })).toBeNull();

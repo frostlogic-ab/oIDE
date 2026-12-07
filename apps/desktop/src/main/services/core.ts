@@ -629,7 +629,11 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     setup: async (projectPath) => (await settings.forProject(projectPath, { trusted: true })).setup,
     // Base commands wait for the CPU like gate check runs (a run cut short by load says nothing about main).
     machine: { cpuLoad },
+    // A hold that starts or ends: Autopilot evaluates at once (the next approved card starts, no restart).
     onMainChanged: () => late.autopilot?.poke(),
+    // While a project holds: only its default branch, every HOLD_LOOK_MS, also with the background fetch off.
+    fetchMain: (projectId, branch) => git.fetchBranch(projectId, branch),
+    onHold: (e) => ctx.telemetry?.service.track('autopilot_main_hold', e.kind === 'started' ? { kind: 'started' } : { kind: 'ended', outcome: e.why }),
     // Main's tip already passes what failed on an agent's older base: bring its `base-failing` work back now
     // (merge main in and gate again, as when main moves), not only once main moves again.
     onTipPasses: (projectId, baseSha) => {
@@ -909,8 +913,9 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     // Also a (debounced) look at main's tip, so a hold never outlives a fix with the background fetch off.
     mainFailing: (projectId) => {
       baseChecks.poke(projectId);
-      return baseChecks.mainFailing(projectId)?.checks[0]?.name;
+      return baseChecks.mainHold(projectId);
     },
+    checkMain: (projectId) => baseChecks.checkNow(projectId),
     defaults: agentDefaults,
     defaultTechniques: async (projectId) => {
       const p = projects.require(projectId);

@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ProjectCheck } from '@oide/protocol';
-import { BaseChecksService, FAILING_TTL_MS, baseResult, hasMissingDependency, type BaseChecksGit } from './base-checks.js';
+import { BaseChecksService, FAILING_TTL_MS, baseAnswer, baseResult, hasMissingDependency, type BaseChecksGit } from './base-checks.js';
 
 const SHA_A = 'a'.repeat(40);
 const SHA_B = 'b'.repeat(40);
@@ -21,7 +21,7 @@ afterEach(() => {
 /** What a command does on a commit: exit 1 with this output, or pass. */
 type Outcome = { exit: number; output?: string };
 
-function harness(opts: { trusted?: boolean; accepted?: boolean; setup?: string; setupExits?: number[]; on?: Record<string, Record<string, Outcome>>; defaultBranch?: string; cpu?: Array<number | undefined> } = {}) {
+function harness(opts: { trusted?: boolean; accepted?: boolean; setup?: string; setupExits?: number[]; on?: Record<string, Record<string, Outcome>>; defaultBranch?: string; cpu?: Array<number | undefined>; holdLookMs?: number } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'oide-base-'));
   dirs.push(dir);
   // Which commit each agent's worktree starts from, and each ref's tip.
@@ -30,11 +30,15 @@ function harness(opts: { trusted?: boolean; accepted?: boolean; setup?: string; 
   /** sha → check id → outcome (default: Test fails on A with an assertion). */
   const on = new Map(Object.entries(opts.on ?? { [SHA_A]: { test: { exit: 1, output: 'AssertionError: expected 1 to be 2' } } }));
   const added: string[] = [];
+  /** `a..b`: a is an ancestor of b. */
+  const ancestors = new Set<string>([`${SHA_A}..${SHA_C}`]);
   const shaOf = new Map<string, string>();
   const git: BaseChecksGit = {
     mergeBase: vi.fn(async (wt: string) => bases.get(wt)),
-    resolve: vi.fn(async (_p: string, ref: string) => tips.get(ref.replace(/^origin\//, ''))),
+    // `origin/<b>` is the local branch's tip unless a test sets it on its own.
+    resolve: vi.fn(async (_p: string, ref: string) => tips.get(ref) ?? tips.get(ref.replace(/^origin\//, ''))),
     defaultBranch: vi.fn(async () => opts.defaultBranch ?? 'main'),
+    isAncestor: vi.fn(async (_p: string, a: string, b: string) => ancestors.has(`${a}..${b}`)),
     add: vi.fn(async (_p: string, path: string, sha: string) => {
       added.push(sha);
       shaOf.set(path, sha);
@@ -67,6 +71,14 @@ function harness(opts: { trusted?: boolean; accepted?: boolean; setup?: string; 
   }) as never;
   const onMainChanged = vi.fn();
   const onTipPasses = vi.fn();
+  const onHold = vi.fn();
+  const fetched: string[] = [];
+  const logs: Array<{ level: string; msg: string; data: unknown }> = [];
+  const log = {
+    debug: (msg: string, data?: unknown) => void logs.push({ level: 'debug', msg, data }),
+    info: (msg: string, data?: unknown) => void logs.push({ level: 'info', msg, data }),
+    warn: (msg: string, data?: unknown) => void logs.push({ level: 'warn', msg, data }),
+  };
   const clock = { now: 1_000_000 };
   const cpu = [...(opts.cpu ?? [])];
   const sleep = vi.fn(async (_ms: number) => void (clock.now += 5_000));
@@ -79,6 +91,10 @@ function harness(opts: { trusted?: boolean; accepted?: boolean; setup?: string; 
     run: runWithOutput,
     onMainChanged,
     onTipPasses,
+    onHold,
+    fetchMain: async (_id: string, branch: string) => void fetched.push(branch),
+    log,
+    ...(opts.holdLookMs ? { holdLookMs: opts.holdLookMs } : {}),
     now: () => clock.now,
     sleep,
     pokeDelayMs: 1,
@@ -89,7 +105,7 @@ function harness(opts: { trusted?: boolean; accepted?: boolean; setup?: string; 
     (git.mergeBase as ReturnType<typeof vi.fn>).mockImplementationOnce(async () => bases.get(agentWt));
     return svc.compare({ projectId: 'p1', worktree: dir, baseRef, checkIds });
   };
-  return { svc, dir, git, run, commands, added, onMainChanged, onTipPasses, tips, on, clock, sleep, compareAs, list, setupExits, most: () => most };
+  return { svc, dir, git, run, commands, added, onMainChanged, onTipPasses, onHold, fetched, logs, ancestors, tips, on, clock, sleep, compareAs, list, setupExits, most: () => most };
 }
 
 describe('baseResult: what a base command says about main', () => {
@@ -109,6 +125,14 @@ describe('baseResult: what a base command says about main', () => {
     expect(baseResult({ exitCode: 1, timedOut: false, output: "'vitest' is not recognized as an internal or external command," })).toBe('unknown');
     expect(baseResult({ exitCode: 1, timedOut: false, output: ' WARN  Local package.json exists, but node_modules missing, did you mean to install?' })).toBe('unknown');
     expect(hasMissingDependency('src/a.test.ts > adds\nAssertionError: expected 1 to be 2')).toBe(false);
+  });
+
+  it('says why a command gave no answer', () => {
+    expect(baseAnswer({ exitCode: null, timedOut: true, output: '' })).toEqual({ r: 'unknown', why: 'timeout' });
+    expect(baseAnswer({ exitCode: 127, timedOut: false, output: '' })).toEqual({ r: 'unknown', why: 'missing_tool' });
+    expect(baseAnswer({ exitCode: 1, timedOut: false, output: 'Error: EPERM: operation not permitted, rmdir' })).toEqual({ r: 'unknown', why: 'machine' });
+    expect(baseAnswer({ exitCode: 1, timedOut: false, output: 'something broke' }, { setup: false })).toEqual({ r: 'unknown', why: 'no_setup' });
+    expect(baseAnswer({ exitCode: 1, timedOut: false, output: 'something broke' })).toEqual({ r: 'failing' });
   });
 
   it('without a setup, only a recognisable code failure counts as main failing', () => {
@@ -338,7 +362,114 @@ describe('BaseChecksService: what main fails (Autopilot holds on it)', () => {
     h.tips.set('main', SHA_C);
     for (let i = 0; i < 5; i++) h.svc.poke('p1');
     await new Promise((r) => setTimeout(r, 50));
-    expect(h.git.resolve).toHaveBeenCalledTimes(1);
+    // One look: `main` and `origin/main`.
+    expect(h.git.resolve).toHaveBeenCalledTimes(2);
     await vi.waitFor(() => expect(h.svc.mainFailing('p1')).toBeUndefined());
+  });
+});
+
+describe('BaseChecksService: the hold ends once main is fixed, without a restart', () => {
+  /** Main (A) fails Test; recorded by the gate. */
+  async function held(o: Parameters<typeof harness>[0] = {}) {
+    const h = harness({ on: { [SHA_A]: { test: { exit: 1 } }, [SHA_C]: {} }, ...o });
+    await h.compareAs('/wt/a1');
+    await h.svc.settled();
+    expect(h.svc.mainFailing('p1')).toMatchObject({ ref: 'main', sha: SHA_A });
+    return h;
+  }
+
+  it('a fix merged on GitHub only (origin/main ahead of the local main): the hold fetches main on its own and ends', async () => {
+    const h = await held();
+    h.tips.set('origin/main', SHA_C);
+    await h.svc.lookWhileHolding();
+    expect(h.fetched).toEqual(['main']);
+    expect(h.added).toEqual([SHA_A, SHA_C]);
+    expect(h.svc.mainFailing('p1')).toBeUndefined();
+    expect(h.logs).toContainEqual({ level: 'info', msg: 'Autopilot hold ended', data: { project: 'p1', ref: 'main', tipRef: 'origin/main', sha: SHA_A.slice(0, 12), checks: 'Test', why: 'tip_moved' } });
+  });
+
+  it('while it holds, the look runs on its own timer (whatever the background fetch says), and stops with the hold', async () => {
+    const h = await held({ holdLookMs: 5 });
+    h.tips.set('origin/main', SHA_C);
+    await vi.waitFor(() => expect(h.svc.mainFailing('p1')).toBeUndefined());
+    expect(h.fetched.length).toBeGreaterThan(0);
+    const n = h.fetched.length;
+    await new Promise((r) => setTimeout(r, 30));
+    expect(h.fetched.length).toBe(n);
+    await h.svc.dispose();
+  });
+
+  it('a record on origin/main ends with a local commit that fixes it, before it is pushed', async () => {
+    const h = harness({ on: { [SHA_A]: { test: { exit: 1 } }, [SHA_C]: {} } });
+    await h.compareAs('/wt/a1', ['test'], 'origin/main');
+    await h.svc.settled();
+    expect(h.svc.mainFailing('p1')).toMatchObject({ ref: 'origin/main', sha: SHA_A });
+    h.tips.set('origin/main', SHA_A);
+    h.tips.set('main', SHA_C);
+    await h.svc.refresh('p1');
+    expect(h.svc.mainFailing('p1')).toBeUndefined();
+  });
+
+  it('branches that went apart: the record’s own ref is the tip', async () => {
+    const h = await held();
+    h.tips.set('origin/main', SHA_B);
+    h.clock.now += FAILING_TTL_MS;
+    await h.svc.refresh('p1');
+    expect(h.svc.mainFailing('p1')).toMatchObject({ sha: SHA_A });
+  });
+
+  it('Check main again: a fix outside git (same tip) ends the hold at once; a plain look keeps the kept answer', async () => {
+    const h = await held();
+    h.on.set(SHA_A, {});
+    await h.svc.refresh('p1');
+    expect(h.svc.mainFailing('p1')).toBeDefined();
+    expect(await h.svc.checkNow('p1')).toEqual({ state: 'passing', sha: SHA_A.slice(0, 12) });
+    expect(h.fetched).toEqual(['main']);
+    expect(h.svc.mainFailing('p1')).toBeUndefined();
+    expect(h.onHold).toHaveBeenLastCalledWith({ kind: 'ended', why: 'passing' });
+    expect(await h.svc.checkNow('p1')).toEqual({ state: 'none' });
+  });
+
+  it('Check main again keeps the hold while main still fails, and two clicks run once', async () => {
+    const h = await held();
+    const [a, b] = await Promise.all([h.svc.checkNow('p1'), h.svc.checkNow('p1')]);
+    expect(a).toEqual({ state: 'failing', check: 'Test', sha: SHA_A.slice(0, 12) });
+    expect(b).toBe(a);
+    expect(h.svc.runs).toBe(2);
+    expect(h.svc.mainFailing('p1')).toBeDefined();
+  });
+
+  it('no answer on the same tip twice: the hold says oIDE could not run the check, and why', async () => {
+    const h = await held({ setup: 'pnpm install' });
+    h.setupExits.push(1);
+    expect(await h.svc.checkNow('p1')).toEqual({ state: 'unknown', check: 'Test', sha: SHA_A.slice(0, 12), why: 'setup' });
+    expect(h.svc.mainHold('p1')).toEqual({ check: 'Test' });
+    const changes = h.onMainChanged.mock.calls.length;
+    h.setupExits.push(1);
+    await h.svc.checkNow('p1');
+    expect(h.svc.mainHold('p1')).toEqual({ check: 'Test', unknown: 'setup' });
+    // Autopilot shows it: main changed for it.
+    expect(h.onMainChanged.mock.calls.length).toBe(changes + 1);
+    // An answer resets the count.
+    await h.svc.checkNow('p1');
+    expect(h.svc.mainHold('p1')).toEqual({ check: 'Test' });
+  });
+
+  it('main.log has a line at info when a hold starts and when it ends, with no output', async () => {
+    const h = await held();
+    expect(h.logs).toContainEqual({ level: 'info', msg: 'Autopilot hold started: main fails a check', data: { project: 'p1', ref: 'main', sha: SHA_A.slice(0, 12), checks: 'Test' } });
+    expect(h.onHold).toHaveBeenCalledWith({ kind: 'started' });
+    h.tips.set('main', SHA_C);
+    await h.svc.refresh('p1');
+    expect(h.logs.filter((l) => l.level === 'info').map((l) => l.msg)).toEqual(['Autopilot hold started: main fails a check', 'Autopilot hold ended']);
+    expect(JSON.stringify(h.logs)).not.toContain('AssertionError');
+  });
+
+  it('a check the list no longer declares ends the hold as "list changed"', async () => {
+    const h = await held();
+    h.list.accepted = false;
+    await h.svc.checkNow('p1');
+    expect(h.svc.mainFailing('p1')).toBeUndefined();
+    expect(h.onHold).toHaveBeenLastCalledWith({ kind: 'ended', why: 'list_changed' });
   });
 });

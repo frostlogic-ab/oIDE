@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 import { mkdir, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Git, defaultBranch as gitDefaultBranch, isSafeRef, removeTree, runShellCommand } from '@oide/git';
-import type { ProjectCheck } from '@oide/protocol';
+import type { MainCheckOutcome, MainUnknownWhy, ProjectCheck } from '@oide/protocol';
 import { hasCodeFailure, hasLoadSymptom } from './check-failures.js';
 import { CHECK_RUN_ENV, CPU_THRESHOLD, MACHINE_POLL_MS, MAX_MACHINE_WAIT_MS } from './checks.js';
 
@@ -30,14 +30,25 @@ import { CHECK_RUN_ENV, CPU_THRESHOLD, MACHINE_POLL_MS, MAX_MACHINE_WAIT_MS } fr
  *
  * Main's state per project, for Autopilot's hold: a declared check failing on the tip of the project's
  * default branch. A failure on an agent's older merge-base is first checked on the tip; only the tip's
- * answer is recorded. It is looked at again (`refresh`) after each fetch round, and (`poke`, debounced)
- * when the project folder changes or Autopilot evaluates. A record names only what failed on the commit it
- * names: once the tip moves, a check the new tip does not fail (or gives no answer for) is dropped, so a
- * fix on main ends the hold without a restart. Only ids, commits and check names; output is matched in
- * memory and never kept.
+ * answer is recorded. "The tip" is the newer of the local branch and `origin/<branch>` when one contains the
+ * other (`tipOf`): a fix merged on GitHub counts once fetched, a fix committed locally before it is pushed.
+ * It is looked at again (`refresh`) after each fetch round, (`poke`, debounced) when the project folder
+ * changes or Autopilot evaluates, and while a project holds, every `HOLD_LOOK_MS` after fetching only its
+ * default branch (whatever the background fetch interval says, also when it is off). **Check main again**
+ * (`checkNow`) fetches, drops the kept answer for the tip and runs the checks at once. A record names only
+ * what failed on the commit it names: once the tip moves, a check the new tip does not fail (or gives no
+ * answer for) is dropped, so a fix on main ends the hold without a restart. A hold's start and end are
+ * logged at info (project, ref, commit, check names, why it ended). Only ids, commits and check names;
+ * output is matched in memory and never kept.
  */
 
 export type BaseCheckResult = 'failing' | 'passing' | 'unknown';
+
+/** A base command's answer, and with `unknown` why it gave none. */
+export interface BaseAnswer {
+  r: BaseCheckResult;
+  why?: MainUnknownWhy;
+}
 
 export interface BaseComparison {
   /** The merge-base commit the checks ran on. */
@@ -55,7 +66,12 @@ export interface MainFailing {
   checks: Array<{ id: string; name: string }>;
   /** When it was found failing (a record older than `FAILING_TTL_MS` is checked again). */
   at: number;
+  /** Checks of the record the same tip gave no answer for, in a row since it was found failing, and why. */
+  unanswered?: Record<string, { why: MainUnknownWhy; times: number }>;
 }
+
+/** Why a hold ended (the info log line and telemetry). */
+export type MainHoldEnd = 'passing' | 'tip_moved' | 'list_changed';
 
 export interface BaseChecksGit {
   /** `git merge-base HEAD <ref>` in the agent's worktree. */
@@ -64,6 +80,8 @@ export interface BaseChecksGit {
   resolve(projectPath: string, ref: string): Promise<string | undefined>;
   /** The project's default branch name (`main`). */
   defaultBranch(projectPath: string): Promise<string | undefined>;
+  /** `ancestor` is an ancestor of `descendant` (`git merge-base --is-ancestor`). */
+  isAncestor?(projectPath: string, ancestor: string, descendant: string): Promise<boolean>;
   /** `git worktree add --detach <path> <sha>`. */
   add(projectPath: string, path: string, sha: string): Promise<void>;
   /** Delete the folder and `git worktree prune`. */
@@ -89,13 +107,22 @@ export interface BaseChecksOptions {
    * on `baseSha` can come back now (main merged in), not only once main moves again.
    */
   onTipPasses?(projectId: string, baseSha: string, checkIds: string[]): void;
-  log?: { debug(...a: unknown[]): void; warn(...a: unknown[]): void };
+  /**
+   * Fetch only `branch` from origin into `origin/<branch>` (a trusted project with a remote, online), for a
+   * project that holds. Whatever the background fetch interval says.
+   */
+  fetchMain?(projectId: string, branch: string): Promise<unknown>;
+  /** A hold started or ended (telemetry: no project, check or commit). */
+  onHold?(e: { kind: 'started' } | { kind: 'ended'; why: MainHoldEnd }): void;
+  log?: { debug(...a: unknown[]): void; info?(...a: unknown[]): void; warn(...a: unknown[]): void };
   /** Results kept at most (oldest go first). */
   maxEntries?: number;
   /** Tests. */
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
   pokeDelayMs?: number;
+  /** While a project holds, how often it fetches its default branch and looks at it again. */
+  holdLookMs?: number;
 }
 
 const SETUP_TIMEOUT_MS = 30 * 60_000;
@@ -104,6 +131,13 @@ const DEFAULT_MAX_ENTRIES = 500;
 export const FAILING_TTL_MS = 30 * 60_000;
 /** Quiet time before a poke looks at main again (a burst of file changes is one look). */
 export const POKE_DELAY_MS = 3_000;
+/**
+ * While a project holds: fetch its default branch and look at the tip again this often, so a fix that lands
+ * on `origin/main` only ends the hold within about this long plus the checks' run (also with fetch off).
+ */
+export const HOLD_LOOK_MS = 90_000;
+/** The same tip gave no answer this many times in a row: the hold says oIDE could not run the check. */
+export const UNANSWERED_SAY_AFTER = 2;
 /** Output kept in memory per base command, to tell load from a code failure. */
 const OUTPUT_KEEP = 64 * 1024;
 const SHA = /^[0-9a-f]{7,64}$/i;
@@ -134,14 +168,19 @@ export function hasMissingDependency(output: string): boolean {
  * `setup`: the project's `.oide/setup` ran in the base worktree first (else it has no dependencies).
  */
 export function baseResult(r: { exitCode: number | null; timedOut: boolean; output: string }, opts: { setup: boolean } = { setup: true }): BaseCheckResult {
-  if (r.timedOut) return 'unknown';
-  if (r.exitCode === 0) return 'passing';
+  return baseAnswer(r, opts).r;
+}
+
+/** `baseResult`, and with `unknown` why the command said nothing about main. */
+export function baseAnswer(r: { exitCode: number | null; timedOut: boolean; output: string }, opts: { setup: boolean } = { setup: true }): BaseAnswer {
+  if (r.timedOut) return { r: 'unknown', why: 'timeout' };
+  if (r.exitCode === 0) return { r: 'passing' };
   const code = hasCodeFailure(r.output);
-  if (r.exitCode === 127 || (hasMissingDependency(r.output) && !code)) return 'unknown';
-  if (hasLoadSymptom(r.output) && !code) return 'unknown';
+  if (r.exitCode === 127 || (hasMissingDependency(r.output) && !code)) return { r: 'unknown', why: 'missing_tool' };
+  if (hasLoadSymptom(r.output) && !code) return { r: 'unknown', why: 'machine' };
   // No setup: a failure that is not recognisably the code's may be the missing dependencies.
-  if (!opts.setup && !code) return 'unknown';
-  return 'failing';
+  if (!opts.setup && !code) return { r: 'unknown', why: 'no_setup' };
+  return { r: 'failing' };
 }
 
 /** The real git operations (tests inject their own). */
@@ -159,6 +198,11 @@ export const realBaseChecksGit: BaseChecksGit = {
   async defaultBranch(projectPath) {
     return gitDefaultBranch(new Git({ cwd: projectPath })).catch(() => undefined);
   },
+  async isAncestor(projectPath, ancestor, descendant) {
+    if (!SHA.test(ancestor) || !SHA.test(descendant)) return false;
+    const r = await new Git({ cwd: projectPath }).run(['merge-base', '--is-ancestor', ancestor, descendant], { okExitCodes: [0, 1, 128], env: { GIT_OPTIONAL_LOCKS: '0' } }).catch(() => undefined);
+    return r?.exitCode === 0;
+  },
   async add(projectPath, path, sha) {
     if (!SHA.test(sha)) throw new Error('Not a commit');
     await new Git({ cwd: projectPath }).run(['worktree', 'add', '--detach', '--', path, sha], { timeoutMs: 10 * 60_000 });
@@ -172,9 +216,14 @@ export const realBaseChecksGit: BaseChecksGit = {
 
 export class BaseChecksService {
   private readonly results = new Map<string, { r: Exclude<BaseCheckResult, 'unknown'>; at: number }>();
-  private readonly pending = new Map<string, Promise<BaseCheckResult>>();
+  private readonly pending = new Map<string, Promise<BaseAnswer>>();
   private readonly main = new Map<string, MainFailing>();
   private readonly pokes = new Map<string, ReturnType<typeof setTimeout>>();
+  /** While a project holds: the look every `HOLD_LOOK_MS` (`lookWhileHolding`). */
+  private holdTimer: ReturnType<typeof setInterval> | undefined;
+  private holdLooking: Promise<void> | undefined;
+  /** Check main again, per project, while it runs (a second click joins it). */
+  private readonly checking = new Map<string, Promise<MainCheckOutcome>>();
   /** The one base run at a time. */
   private chain: Promise<unknown> = Promise.resolve();
   /** Main-state work started by `compare` (not awaited by the gate). */
@@ -220,7 +269,7 @@ export class BaseChecksService {
     if (!sha) return undefined;
     const wanted = list.checks.filter((c) => req.checkIds.includes(c.id));
     if (!wanted.length) return undefined;
-    const results = await this.resultsAt(req.projectId, p.path, sha, list.hash, wanted);
+    const { results } = await this.resultsAt(req.projectId, p.path, sha, list.hash, wanted);
     // Main's state: only for the default branch, and only from its tip (not awaited by the gate).
     const failing = wanted.filter((c) => results[c.id] === 'failing');
     if (failing.length) this.mainWork = this.mainWork.then(() => this.checkMainTip(req.projectId, req.baseRef, sha, failing)).catch(() => undefined);
@@ -230,6 +279,109 @@ export class BaseChecksService {
   /** What main fails in this project, as far as the gate knows. */
   mainFailing(projectId: string): MainFailing | undefined {
     return this.main.get(projectId);
+  }
+
+  /**
+   * Autopilot's hold for a project, in its words: the check to name, and, when the tip gave no answer for it
+   * `UNANSWERED_SAY_AFTER` times in a row, why (the hold is about this machine, not the code).
+   */
+  mainHold(projectId: string): { check: string; unknown?: MainUnknownWhy } | undefined {
+    const rec = this.main.get(projectId);
+    const first = rec?.checks[0];
+    if (!rec || !first) return undefined;
+    const u = rec.unanswered?.[first.id];
+    return { check: first.name, ...(u && u.times >= UNANSWERED_SAY_AFTER ? { unknown: u.why } : {}) };
+  }
+
+  /** Check main again is running for this project. */
+  isChecking(projectId: string): boolean {
+    return this.checking.has(projectId);
+  }
+
+  /**
+   * Check main again: fetch the default branch, drop the kept answer for its tip, run the hold's checks
+   * there now and keep what they say (the hold ends when they pass). `none` when nothing holds.
+   */
+  checkNow(projectId: string): Promise<MainCheckOutcome> {
+    const running = this.checking.get(projectId);
+    if (running) return running;
+    const run = this.checkNowOnce(projectId).finally(() => this.checking.delete(projectId));
+    this.checking.set(projectId, run);
+    return run;
+  }
+
+  private async checkNowOnce(projectId: string): Promise<MainCheckOutcome> {
+    const rec = this.main.get(projectId);
+    if (!rec || this.ctrl.signal.aborted) return { state: 'none' };
+    const p = this.o.project(projectId);
+    if (!p?.trusted) {
+      this.setMain(projectId, undefined, 'list_changed');
+      return { state: 'none' };
+    }
+    await this.fetchMain(projectId, rec.ref, true);
+    const tip = await this.tipOf(p.path, rec.ref);
+    if (!tip) return { state: 'failing', check: rec.checks[0]?.name ?? '', sha: rec.sha.slice(0, 12) };
+    const list = await this.o.checks(projectId).catch(() => undefined);
+    // A failing answer for this tip is not believed any more: the person says something changed.
+    if (list) for (const c of rec.checks) this.results.delete(this.key(projectId, tip.sha, list.hash, c.id));
+    const ids = rec.checks.map((c) => c.id);
+    await this.recordTip(projectId, p.path, rec.ref, tip, ids);
+    const now = this.main.get(projectId);
+    if (!now) return { state: 'passing', sha: tip.sha.slice(0, 12) };
+    const first = now.checks[0]!;
+    const u = now.unanswered?.[first.id];
+    if (u && now.sha === tip.sha) return { state: 'unknown', check: first.name, sha: tip.sha.slice(0, 12), why: u.why };
+    return { state: 'failing', check: first.name, sha: now.sha.slice(0, 12) };
+  }
+
+  /**
+   * While a project holds: fetch only its default branch (throttled by the timer, whatever the background
+   * fetch interval says), then look at the tip again. One look at a time.
+   */
+  lookWhileHolding(): Promise<void> {
+    if (this.holdLooking) return this.holdLooking;
+    const run = (async () => {
+      for (const [id, rec] of [...this.main]) {
+        if (this.ctrl.signal.aborted) return;
+        // Check main again is on it already.
+        if (this.checking.has(id)) continue;
+        await this.fetchMain(id, rec.ref, false);
+        await this.refresh(id).catch((err: unknown) => this.o.log?.debug('base checks: looking at main again failed', { project: id, error: err instanceof Error ? err.message.slice(0, 200) : 'error' }));
+      }
+    })().finally(() => (this.holdLooking = undefined));
+    this.holdLooking = run;
+    return run;
+  }
+
+  private async fetchMain(projectId: string, ref: string, asked: boolean): Promise<void> {
+    if (!this.o.fetchMain) return;
+    const branch = ref.replace(/^origin\//, '');
+    if (!isSafeRef(branch)) return;
+    await this.o.fetchMain(projectId, branch).catch((err: unknown) => this.o.log?.debug('base checks: could not fetch main', { project: projectId, asked, error: err instanceof Error ? err.message.slice(0, 200) : 'error' }));
+  }
+
+  /**
+   * The tip to judge `ref` by: the newer of the local branch and `origin/<branch>` when one contains the
+   * other (a fix merged on GitHub and fetched, or committed here and not pushed yet), else `ref`'s own.
+   */
+  private async tipOf(projectPath: string, ref: string): Promise<{ ref: string; sha: string } | undefined> {
+    const label = ref.replace(/^origin\//, '');
+    const other = ref.startsWith('origin/') ? label : `origin/${label}`;
+    const [own, theirs] = await Promise.all([this.git.resolve(projectPath, ref).catch(() => undefined), this.git.resolve(projectPath, other).catch(() => undefined)]);
+    if (!own) return undefined;
+    if (!theirs || theirs === own || !this.git.isAncestor) return { ref, sha: own };
+    const newer = await this.git.isAncestor(projectPath, own, theirs).catch(() => false);
+    return newer ? { ref: other, sha: theirs } : { ref, sha: own };
+  }
+
+  private armHoldLook(): void {
+    if (this.main.size && !this.holdTimer && !this.ctrl.signal.aborted) {
+      this.holdTimer = setInterval(() => void this.lookWhileHolding().catch(() => undefined), this.o.holdLookMs ?? HOLD_LOOK_MS);
+      (this.holdTimer as { unref?: () => void }).unref?.();
+    } else if (!this.main.size && this.holdTimer) {
+      clearInterval(this.holdTimer);
+      this.holdTimer = undefined;
+    }
   }
 
   /** Tests: the main-state work `compare` started has finished. */
@@ -265,11 +417,11 @@ export class BaseChecksService {
       if (this.ctrl.signal.aborted) return;
       const p = this.o.project(id);
       if (!p?.trusted) {
-        this.setMain(id, undefined);
+        this.setMain(id, undefined, 'list_changed');
         continue;
       }
-      const tip = await this.git.resolve(p.path, rec.ref).catch(() => undefined);
-      if (!tip || (tip === rec.sha && this.now - rec.at < FAILING_TTL_MS)) continue;
+      const tip = await this.tipOf(p.path, rec.ref);
+      if (!tip || (tip.sha === rec.sha && this.now - rec.at < FAILING_TTL_MS)) continue;
       await this.recordTip(id, p.path, rec.ref, tip, rec.checks.map((c) => c.id));
     }
   }
@@ -302,6 +454,8 @@ export class BaseChecksService {
     this.ctrl.abort();
     for (const t of this.pokes.values()) clearTimeout(t);
     this.pokes.clear();
+    if (this.holdTimer) clearInterval(this.holdTimer);
+    this.holdTimer = undefined;
     await Promise.race([Promise.all([this.chain, this.mainWork].map((p) => p.catch(() => undefined))), new Promise((r) => setTimeout(r, 15_000).unref?.())]);
   }
 
@@ -318,11 +472,11 @@ export class BaseChecksService {
     const def = await this.git.defaultBranch(p.path).catch(() => undefined);
     // A stacked or release branch failing says nothing about main.
     if (!def || def !== label) return;
-    const tip = await this.git.resolve(p.path, baseRef).catch(() => undefined);
+    const tip = await this.tipOf(p.path, baseRef);
     if (!tip) return;
     const passing = await this.recordTip(projectId, p.path, baseRef, tip, failing.map((c) => c.id));
     // The base was an older commit, and main has fixed what failed there: its `base-failing` work can come back.
-    if (tip !== baseSha && passing.length) {
+    if (tip.sha !== baseSha && passing.length) {
       try {
         this.o.onTipPasses?.(projectId, baseSha, passing);
       } catch {}
@@ -330,50 +484,81 @@ export class BaseChecksService {
   }
 
   /**
-   * Run `checkIds` on `tip` of `ref` and keep the answer as main's state. Returns the ids that passed there.
+   * Run `checkIds` on `tip` (the tip `ref` is judged by, `tipOf`) and keep the answer as main's state.
+   * Returns the ids that passed there.
    *
    * A record only ever names checks found failing on the commit it names: when the tip moved, every check
    * of the record is asked again there, and one the new tip gives no answer for (`unknown`: the machine,
    * the setup, a missing tool) is dropped, so a hold never outlives the commit it was found on (the gate
    * records it again if main still fails). On the same tip an unanswered check stays, believed for
-   * another `FAILING_TTL_MS` (not asked again on every look).
+   * another `FAILING_TTL_MS` (not asked again on every look), and counted: twice in a row, the hold says
+   * oIDE could not run it (`mainHold`).
    */
-  private async recordTip(projectId: string, projectPath: string, ref: string, tip: string, checkIds: string[]): Promise<string[]> {
+  private async recordTip(projectId: string, projectPath: string, ref: string, tip: { ref: string; sha: string }, checkIds: string[]): Promise<string[]> {
     const list = await this.o.checks(projectId).catch(() => undefined);
     if (!list) return [];
     const cur = this.main.get(projectId);
     if (!list.accepted) {
       // No accepted list, no gate checks: nothing to hold on.
-      if (cur) this.setMain(projectId, undefined);
+      if (cur) this.setMain(projectId, undefined, 'list_changed');
       return [];
     }
-    const moved = !!cur && cur.sha !== tip;
+    const moved = !!cur && cur.sha !== tip.sha;
     const ids = moved ? [...new Set([...checkIds, ...cur.checks.map((c) => c.id)])] : checkIds;
     const wanted = list.checks.filter((c) => ids.includes(c.id));
     if (!wanted.length) {
       // The list no longer declares those checks.
-      if (cur) this.setMain(projectId, undefined);
+      if (cur) this.setMain(projectId, undefined, 'list_changed');
       return [];
     }
-    const results = await this.resultsAt(projectId, projectPath, tip, list.hash, wanted);
+    const { results, why } = await this.resultsAt(projectId, projectPath, tip.sha, list.hash, wanted);
     if (this.ctrl.signal.aborted) return [];
     const failing = wanted.filter((c) => results[c.id] === 'failing').map((c) => ({ id: c.id, name: c.name }));
     const passing = new Set(wanted.filter((c) => results[c.id] === 'passing').map((c) => c.id));
-    // Same tip: checks of the record this look did not answer stay. A new tip: only what fails there.
-    const kept = moved ? [] : (cur?.checks ?? []).filter((c) => !passing.has(c.id) && !failing.some((f) => f.id === c.id));
+    // Same tip: checks of the record this look did not answer stay (while the list still declares them). A new tip: only what fails there.
+    const kept = moved ? [] : (cur?.checks ?? []).filter((c) => wanted.some((w) => w.id === c.id) && !passing.has(c.id) && !failing.some((f) => f.id === c.id));
     const all = [...failing, ...kept].slice(0, 20);
-    if (!all.length) this.setMain(projectId, undefined);
-    else this.setMain(projectId, { ref, sha: tip, checks: all, at: this.now });
+    const unanswered: NonNullable<MainFailing['unanswered']> = {};
+    for (const c of kept) {
+      if (results[c.id] !== 'unknown') continue;
+      unanswered[c.id] = { why: why[c.id] ?? 'error', times: (cur?.unanswered?.[c.id]?.times ?? 0) + 1 };
+    }
+    const declared = !!cur && cur.checks.every((c) => list.checks.some((l) => l.id === c.id));
+    if (!all.length) this.setMain(projectId, undefined, moved ? 'tip_moved' : declared ? 'passing' : 'list_changed', tip.ref);
+    else this.setMain(projectId, { ref, sha: tip.sha, checks: all, at: this.now, ...(Object.keys(unanswered).length ? { unanswered } : {}) }, undefined, tip.ref);
     if (moved || !all.length) this.o.log?.debug('base checks: main looked at again', { project: projectId, moved, failing: failing.length, unknown: wanted.length - failing.length - passing.size, holds: all.length > 0 });
     return [...passing];
   }
 
-  private setMain(projectId: string, rec: MainFailing | undefined): void {
+  private setMain(projectId: string, rec: MainFailing | undefined, ended?: MainHoldEnd, tipRef?: string): void {
     const before = this.main.get(projectId);
     if (rec) this.main.set(projectId, rec);
     else this.main.delete(projectId);
+    this.armHoldLook();
     const key = (m: MainFailing | undefined) => (m ? `${m.ref}|${m.sha}|${m.checks.map((c) => c.id).join(',')}` : '');
-    if (key(before) === key(rec)) return;
+    // What Autopilot shows: the check it names, and whether oIDE could not run it (`mainHold`).
+    const shown = (m: MainFailing | undefined) => {
+      const u = m?.checks[0] && m.unanswered?.[m.checks[0].id];
+      return `${key(m)}|${u && u.times >= UNANSWERED_SAY_AFTER ? u.why : ''}`;
+    };
+    if (shown(before) === shown(rec)) return;
+    if (key(before) === key(rec)) {
+      try {
+        this.o.onMainChanged?.(projectId);
+      } catch {}
+      return;
+    }
+    // main.log: why Autopilot holds, and why it stopped (never the output).
+    const names = (m: MainFailing) => m.checks.map((c) => c.name).join(', ');
+    const info = (msg: string, d: Record<string, unknown>) => (this.o.log?.info ?? this.o.log?.debug)?.call(this.o.log, msg, d);
+    const lookedAt = tipRef && rec && tipRef !== rec.ref ? { tipRef } : {};
+    if (!before && rec) info('Autopilot hold started: main fails a check', { project: projectId, ref: rec.ref, ...lookedAt, sha: rec.sha.slice(0, 12), checks: names(rec) });
+    else if (before && !rec) info('Autopilot hold ended', { project: projectId, ref: before.ref, ...(tipRef && tipRef !== before.ref ? { tipRef } : {}), sha: before.sha.slice(0, 12), checks: names(before), why: ended ?? 'passing' });
+    else if (before && rec) info('Autopilot hold goes on: main still fails a check', { project: projectId, ref: rec.ref, ...lookedAt, sha: rec.sha.slice(0, 12), checks: names(rec), was: before.sha.slice(0, 12) });
+    try {
+      if (!before && rec) this.o.onHold?.({ kind: 'started' });
+      else if (before && !rec) this.o.onHold?.({ kind: 'ended', why: ended ?? 'passing' });
+    } catch {}
     try {
       this.o.onMainChanged?.(projectId);
     } catch {}
@@ -396,8 +581,13 @@ export class BaseChecksService {
   }
 
   /** Each check's result on `sha`: kept, being run by another request, or run now (one job for the rest). */
-  private async resultsAt(projectId: string, projectPath: string, sha: string, hash: string, wanted: ProjectCheck[]): Promise<Record<string, BaseCheckResult>> {
+  private async resultsAt(projectId: string, projectPath: string, sha: string, hash: string, wanted: ProjectCheck[]): Promise<{ results: Record<string, BaseCheckResult>; why: Record<string, MainUnknownWhy> }> {
     const out: Record<string, BaseCheckResult> = {};
+    const why: Record<string, MainUnknownWhy> = {};
+    const set = (id: string, a: BaseAnswer) => {
+      out[id] = a.r;
+      if (a.r === 'unknown') why[id] = a.why ?? 'error';
+    };
     const waits: Array<Promise<void>> = [];
     const missing: ProjectCheck[] = [];
     for (const c of wanted) {
@@ -405,7 +595,7 @@ export class BaseChecksService {
       const known = this.known(k);
       const running = this.pending.get(k);
       if (known) out[c.id] = known;
-      else if (running) waits.push(running.then((r) => void (out[c.id] = r)));
+      else if (running) waits.push(running.then((a) => set(c.id, a)));
       else missing.push(c);
     }
     if (missing.length) {
@@ -413,22 +603,22 @@ export class BaseChecksService {
       for (const c of missing) {
         const k = this.key(projectId, sha, hash, c.id);
         const one = job.then(
-          (m) => m.get(c.id) ?? 'unknown',
-          () => 'unknown' as const,
+          (m): BaseAnswer => m.get(c.id) ?? { r: 'unknown', why: 'error' },
+          (): BaseAnswer => ({ r: 'unknown', why: 'error' }),
         );
         this.pending.set(k, one);
         waits.push(
-          one.then((r) => {
+          one.then((a) => {
             this.pending.delete(k);
             // `unknown` (it could not tell: the machine, the setup, a quit) is never kept: the next request tries again.
-            if (r !== 'unknown') this.keep(k, r);
-            out[c.id] = r;
+            if (a.r !== 'unknown') this.keep(k, a.r);
+            set(c.id, a);
           }),
         );
       }
     }
     await Promise.all(waits);
-    return out;
+    return { results: out, why };
   }
 
   private keep(k: string, r: Exclude<BaseCheckResult, 'unknown'>): void {
@@ -490,8 +680,8 @@ export class BaseChecksService {
   }
 
   /** One base run: a throwaway worktree at `sha`, the setup, each check, then the worktree goes. */
-  private async runAt(projectId: string, projectPath: string, sha: string, checks: ProjectCheck[]): Promise<Map<string, BaseCheckResult>> {
-    const out = new Map<string, BaseCheckResult>();
+  private async runAt(projectId: string, projectPath: string, sha: string, checks: ProjectCheck[]): Promise<Map<string, BaseAnswer>> {
+    const out = new Map<string, BaseAnswer>();
     const signal = this.ctrl.signal;
     if (signal.aborted) return out;
     const p = this.o.project(projectId);
@@ -510,6 +700,7 @@ export class BaseChecksService {
         const r = await this.runCommand(dir, setup, SETUP_TIMEOUT_MS, signal);
         if (r.exitCode !== 0) {
           this.o.log?.debug('base checks: the setup failed on the base', { project: projectId, exitCode: r.exitCode, timedOut: r.timedOut });
+          for (const c of checks) out.set(c.id, { r: 'unknown', why: 'setup' });
           return out;
         }
       }
@@ -518,9 +709,9 @@ export class BaseChecksService {
         if (signal.aborted) break;
         const r = await this.runCommand(dir, c.command, c.timeoutSec * 1000, signal);
         if (signal.aborted) break;
-        out.set(c.id, baseResult(r, { setup: hadSetup }));
+        out.set(c.id, baseAnswer(r, { setup: hadSetup }));
       }
-      this.o.log?.debug('base checks ran', { project: projectId, checks: checks.length, failing: [...out.values()].filter((r) => r === 'failing').length, unknown: [...out.values()].filter((r) => r === 'unknown').length, ms: this.now - started });
+      this.o.log?.debug('base checks ran', { project: projectId, checks: checks.length, failing: [...out.values()].filter((a) => a.r === 'failing').length, unknown: [...out.values()].filter((a) => a.r === 'unknown').length, ms: this.now - started });
     } catch (err) {
       this.o.log?.debug('base checks could not run', { project: projectId, error: err instanceof Error ? err.message.slice(0, 200) : 'error' });
     } finally {

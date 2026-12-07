@@ -305,6 +305,8 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
       emit('autopilot.changed', st);
       return st;
     },
+    // The mock never holds on main.
+    'autopilot.checkMain': ({ boardId }) => ({ status: autopilotStatus(boardId), outcome: { state: 'none' as const } }),
     // Local landing (ADR 0038): an idle queue for every project switched on; the mock never merges.
     'landing.status': () => landingStatus(),
     'landing.pause': ({ paused }) => {

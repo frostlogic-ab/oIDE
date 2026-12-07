@@ -20,4 +20,5 @@ export function registerAutopilotHandlers(router: IpcRouter, s: Services, _ctx: 
   router.register('autopilot.status', (input) => wrap(s.autopilot.status(input?.boardId)));
   router.register('autopilot.setEnabled', ({ boardId, enabled }) => wrap(s.autopilot.setEnabled(boardId, enabled)));
   router.register('autopilot.pause', ({ paused }) => wrap(s.autopilot.setPaused(paused)));
+  router.register('autopilot.checkMain', ({ boardId }) => wrap(s.autopilot.checkMain(boardId)));
 }

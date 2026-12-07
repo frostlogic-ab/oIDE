@@ -30,6 +30,16 @@ export const AUTOPILOT_PACE_MS = 60_000;
 /** The safety-net evaluation interval (ms); every other evaluation is event-driven. */
 export const AUTOPILOT_TICK_MS = 60_000;
 
+/**
+ * Why a check gave no answer on main's tip (BaseChecksService): it ran past its time limit, a tool or module
+ * it needs is not installed, the machine was too busy, the project's `.oide/setup` failed, the project has no
+ * `.oide/setup` (so no dependencies) and the failure was not recognisably the code's, or the throwaway
+ * worktree could not be made (or oIDE was quitting).
+ */
+export const MAIN_UNKNOWN_WHY = ['timeout', 'missing_tool', 'machine', 'setup', 'no_setup', 'error'] as const;
+export const MainUnknownWhy = z.enum(MAIN_UNKNOWN_WHY);
+export type MainUnknownWhy = z.infer<typeof MainUnknownWhy>;
+
 /** One board's Autopilot state, for its header, its queue column and the status bar. */
 export const AutopilotBoardStatus = z.object({
   boardId: z.string().min(1).max(128),
@@ -42,6 +52,11 @@ export const AutopilotBoardStatus = z.object({
   usage: z.number().min(0).max(1).optional(),
   /** With `holding: 'main_failing'`: the name of a declared check that fails on main ("Test"). */
   mainFailing: z.string().max(100).optional(),
+  /**
+   * With `holding: 'main_failing'`: oIDE could not run that check on main's tip twice in a row (the hold is
+   * about this machine, not the code), and why.
+   */
+  mainUnknown: MainUnknownWhy.optional(),
   /** Cards that would start (approved, unchanged, unblocked, no live agent). */
   eligible: z.number().int().nonnegative(),
   /** Cards in the queue column that wait for something else: not approved by a person, changed since, or blocked. */
@@ -64,6 +79,37 @@ export const AutopilotStatus = z.object({
   boards: z.array(AutopilotBoardStatus),
 });
 export type AutopilotStatus = z.infer<typeof AutopilotStatus>;
+
+/** "oIDE could not run Build on main: <this>." */
+export function mainUnknownText(why: MainUnknownWhy): string {
+  switch (why) {
+    case 'timeout':
+      return 'it ran past its time limit';
+    case 'missing_tool':
+      return 'a tool or module it needs is not installed';
+    case 'machine':
+      return 'the machine was too busy';
+    case 'setup':
+      return "the project's setup (.oide/setup) failed";
+    case 'no_setup':
+      return 'the project has no .oide/setup, so its dependencies were not installed';
+    case 'error':
+      return 'its throwaway worktree could not be made';
+  }
+}
+
+/**
+ * Check main again (the hold's action): what the declared checks of the hold said on main's tip just now.
+ * `none`: nothing held for that project (any more). `check` is the check named in the answer, `sha` the
+ * tip (short), `why` set with `unknown`.
+ */
+export const MainCheckOutcome = z.object({
+  state: z.enum(['passing', 'failing', 'unknown', 'none']),
+  check: z.string().max(100).optional(),
+  sha: z.string().max(64).optional(),
+  why: MainUnknownWhy.optional(),
+});
+export type MainCheckOutcome = z.infer<typeof MainCheckOutcome>;
 
 /** What the board header says about a hold, in plain words. */
 export function autopilotHoldText(reason: AutopilotHoldReason, opts: { usageCeiling?: number; mainFailing?: string } = {}): string {
