@@ -1,12 +1,14 @@
 import { memo, type MouseEvent } from 'react';
 import DOMPurify from 'dompurify';
 import { marked } from 'marked';
-import { invokeOr } from '../../../lib/bridge';
+import { invokeOr, ipcErrorMessage } from '../../../lib/bridge';
+import { toast } from '../../../stores/ui';
 
 /**
  * Assistant markdown: `marked` (GFM) → DOMPurify → innerHTML. Never injects unsanitized HTML.
  * Results are cached by text (assistant blocks never change once complete). Link clicks never
- * navigate the window: https links open in the system browser through `shell.openExternal`.
+ * navigate the window: http(s) links open in the system browser through `shell.openLink` (main asks
+ * first for a site off its allow-list).
  */
 const cache = new Map<string, string>();
 const MAX_CACHE = 800;
@@ -32,7 +34,8 @@ function onLinkClick(e: MouseEvent<HTMLDivElement>) {
   if (!a) return;
   e.preventDefault();
   const href = a.getAttribute('href') ?? '';
-  if (/^https:\/\//i.test(href)) void invokeOr('shell.openExternal', { url: href }, { ok: true as const }).catch(() => {});
+  if (!/^https?:\/\//i.test(href)) return;
+  void invokeOr('shell.openLink', { url: href }, { opened: false, asked: false }).catch((err: unknown) => toast(`Could not open ${href}: ${ipcErrorMessage(err)}`, 'error'));
 }
 
 export const Markdown = memo(function Markdown({ text, className }: { text: string; className?: string }) {
