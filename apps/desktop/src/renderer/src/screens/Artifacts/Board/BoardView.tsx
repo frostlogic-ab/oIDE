@@ -2,7 +2,8 @@
  * The columns of a kanban board (ADR 0022). Cards drag between and within columns (HTML drag and
  * drop); every move also works from the keyboard (Alt+arrows on a card, or its "Move" menu), and
  * columns reorder by dragging their header or from the column menu. Every change is a board operation
- * (`apply`), the same ones agents send with board_update.
+ * (`apply`), the same ones agents send with board_update. A column can collapse to a narrow strip: a
+ * person's view preference kept on this computer (collapsedColumns.ts), never in the board file.
  */
 import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type KeyboardEvent } from 'react';
 import { BOARD_COLORS, acceptanceCriteria, blockersOf, type AutopilotHoldReason, isBlocked, resolveRoles, type AgentSummary, type BoardCard, type BoardColumn, type BoardOp, type BoardOpResult, type KanbanBoard } from '@oide/protocol';
@@ -11,6 +12,9 @@ import { plural } from '../../../lib/format';
 import { isImeComposing } from '../../../lib/ime';
 import { cardChips, cardStyle, chipStyle, COLOR_LABEL, dropIndex, laneStyle, type CardApproval } from './boardModel';
 import { OnceTip } from '../../../components/OnceTip';
+import { trackBoardColumnCollapsed } from '../../../lib/telemetry';
+import { DeleteCardDialog } from './DeleteCardDialog';
+import { useCollapsedColumns, useCollapsedOf } from './collapsedColumns';
 import { TIP_TRIGGER, TipLines } from '../../../components/TipLines';
 import { APPROVAL_TIPS, BLOCKED_TIP, NEXT_CHIP_TIP, NO_CRITERIA_TIP, approvalTip, blockedTip, nextChipTip } from '../../../lib/badgeTips';
 
@@ -18,6 +22,8 @@ const CARD_TYPE = 'application/x-oide-board-card';
 const COLUMN_TYPE = 'application/x-oide-board-column';
 
 export interface BoardViewProps {
+  /** The board artifact's id: which columns this person collapsed is kept per board. */
+  boardId: string;
   board: KanbanBoard;
   /** Cards to show (a search narrows them); drag and drop is off while searching. */
   cards: readonly BoardCard[];
@@ -42,7 +48,7 @@ export interface BoardViewProps {
 
 type Drag = { kind: 'card'; id: string } | { kind: 'column'; id: string } | null;
 
-export function BoardView({ board, cards, searching, pendingIds, selectedCardId, agents, approvals = null, nextCardId, nextStarts = false, nextHolding, onOpenCard, apply, announce }: BoardViewProps) {
+export function BoardView({ boardId, board, cards, searching, pendingIds, selectedCardId, agents, approvals = null, nextCardId, nextStarts = false, nextHolding, onOpenCard, apply, announce }: BoardViewProps) {
   const queue = resolveRoles(board).queue;
   const [drag, setDrag] = useState<Drag>(null);
   /** Where a dragged card would land: column and index among the other cards. */
@@ -50,14 +56,18 @@ export function BoardView({ board, cards, searching, pendingIds, selectedCardId,
   const [columnTarget, setColumnTarget] = useState<number | null>(null);
   const [adding, setAdding] = useState<string | null>(null);
   const [newColumn, setNewColumn] = useState<string | null>(null);
-  /** The card to focus after it moved (keyboard moves re-render it in another list). */
+  /** The card whose tile menu asked to delete it: the confirm dialog is open. */
+  const [deleting, setDeleting] = useState<BoardCard | null>(null);
+  const collapsedIds = useCollapsedOf(boardId);
+  const collapsed = new Set(collapsedIds);
+  /** What to focus after the next render (a selector): a card moved by keyboard re-renders in another list. */
   const focusAfter = useRef<string | null>(null);
   const root = useRef<HTMLDivElement>(null);
 
   useLayoutEffect(() => {
-    const id = focusAfter.current;
-    if (!id) return;
-    const el = root.current?.querySelector<HTMLElement>(`[data-card-open="${CSS.escape(id)}"]`);
+    const selector = focusAfter.current;
+    if (!selector) return;
+    const el = root.current?.querySelector<HTMLElement>(selector);
     if (el) {
       el.focus();
       focusAfter.current = null;
@@ -70,10 +80,30 @@ export function BoardView({ board, cards, searching, pendingIds, selectedCardId,
   for (const c of board.cards) allByColumn.get(c.column)?.push(c);
   const columnName = (id: string) => board.columns.find((c) => c.id === id)?.name ?? '';
 
+  const setCollapsed = (col: BoardColumn, value: boolean) => {
+    useCollapsedColumns.getState().setCollapsed(boardId, col.id, value);
+    // Focus stays on the column: its Expand button, or its Collapse button once it is back.
+    focusAfter.current = value ? expandSelector(col.id) : `[data-column-collapse="${CSS.escape(col.id)}"]`;
+    announce(value ? `Collapsed ${col.name}.` : `Expanded ${col.name}.`);
+    if (value) trackBoardColumnCollapsed(columnRole(board, col.id), allByColumn.get(col.id)?.length ?? 0);
+  };
+
   const move = async (card: BoardCard, column: string, index: number | undefined, viaKeyboard = false) => {
-    if (viaKeyboard) focusAfter.current = card.id;
+    // A card moved into a collapsed column is not shown: focus that column's strip instead.
+    const into = collapsed.has(column);
+    if (viaKeyboard) focusAfter.current = into ? expandSelector(column) : cardSelector(card.id);
     const res = await apply([{ op: 'move_card', cardId: card.id, column, ...(index !== undefined ? { index } : {}) }]);
-    if (res) announce(`Moved ${card.title} to ${columnName(column)}${index !== undefined ? `, position ${index + 1}` : ''}.`);
+    if (res) announce(`Moved ${card.title} to ${columnName(column)}${index !== undefined ? `, position ${index + 1}` : ''}.${into ? ' The column is collapsed.' : ''}`);
+  };
+
+  /** Deletes the card the tile menu asked about, once confirmed; focus goes to its neighbour (or the column's New card button). */
+  const confirmDelete = (card: BoardCard) => {
+    setDeleting(null);
+    const shown = byColumn.get(card.column) ?? [];
+    const i = shown.indexOf(card);
+    const next = shown[i + 1] ?? shown[i - 1];
+    focusAfter.current = next ? cardSelector(next.id) : `[data-new-card="${CSS.escape(card.column)}"]`;
+    void apply([{ op: 'delete_card', cardId: card.id }]).then((r) => r && announce(`Deleted ${card.title}.`));
   };
 
   /** Alt+arrows on a card: left / right to the next column (at the bottom), up / down within the column. */
@@ -105,6 +135,11 @@ export function BoardView({ board, cards, searching, pendingIds, selectedCardId,
       setColumnTarget(e.clientX < box.left + box.width / 2 ? colIndex : colIndex + 1);
       return;
     }
+    // A collapsed column shows no cards: a card dropped on its strip goes to the bottom (index -1 here).
+    if (collapsed.has(col.id)) {
+      setTarget((t) => (t && t.column === col.id ? t : { column: col.id, index: -1 }));
+      return;
+    }
     const items = [...e.currentTarget.querySelectorAll<HTMLElement>('[data-card-id]')].filter((el) => el.dataset.cardId !== drag.id);
     const index = dropIndex(
       e.clientY,
@@ -132,7 +167,7 @@ export function BoardView({ board, cards, searching, pendingIds, selectedCardId,
     }
     const card = board.cards.find((c) => c.id === d.id);
     if (!card) return;
-    const index = t?.column === col.id ? t.index : undefined;
+    const index = t?.column === col.id && t.index >= 0 ? t.index : undefined;
     // Dropped where it already was (the index counts the other cards): nothing to save.
     const current = allByColumn.get(col.id) ?? [];
     if (card.column === col.id && (index ?? current.length - 1) === current.indexOf(card)) return;
@@ -146,12 +181,14 @@ export function BoardView({ board, cards, searching, pendingIds, selectedCardId,
           const list = byColumn.get(col.id) ?? [];
           const total = allByColumn.get(col.id)?.length ?? 0;
           const dropHere = drag?.kind === 'card' && target?.column === col.id;
+          const isCollapsed = collapsed.has(col.id);
           return (
             <li
               key={col.id}
-              aria-label={`${col.name}, ${plural(total, 'card')}`}
+              aria-label={`${col.name}, ${plural(total, 'card')}${isCollapsed ? ', collapsed' : ''}`}
               className={cn(
-                'relative shrink-0 w-[280px] h-full min-h-0 flex flex-col rounded-xl border border-transparent',
+                'relative shrink-0 h-full min-h-0 flex flex-col rounded-xl border border-transparent',
+                isCollapsed ? 'w-10' : 'w-[280px]',
                 dropHere && 'border-accent/60',
                 drag?.kind === 'column' && drag.id === col.id && 'opacity-50',
               )}
@@ -168,9 +205,15 @@ export function BoardView({ board, cards, searching, pendingIds, selectedCardId,
                 column={col}
                 index={ci}
                 count={total}
+                matches={searching ? list.length : null}
+                collapsed={isCollapsed}
+                onCollapsedChange={(value) => setCollapsed(col, value)}
                 apply={apply}
                 announce={announce}
-                onAdd={() => setAdding(col.id)}
+                onAdd={() => {
+                  if (isCollapsed) setCollapsed(col, false);
+                  setAdding(col.id);
+                }}
                 draggable={!searching}
                 onDragStart={(e) => {
                   e.dataTransfer.setData(COLUMN_TYPE, col.id);
@@ -179,74 +222,79 @@ export function BoardView({ board, cards, searching, pendingIds, selectedCardId,
                 }}
                 onDragEnd={endDrag}
               />
-              <ol aria-label={`${col.name} cards`} className="list-none m-0 px-2 pb-2 flex-1 min-h-[40px] overflow-y-auto flex flex-col gap-2">
-                {list.map((card, i) => (
-                  <li key={card.id} data-card-id={card.id} className="relative" aria-busy={pendingIds.has(card.id) || undefined}>
-                    {dropHere && target.index === i && drag.id !== card.id && <DropLine />}
-                    <CardTile
-                      board={board}
-                      card={card}
-                      column={col}
-                      selected={selectedCardId === card.id}
-                      dragging={drag?.kind === 'card' && drag.id === card.id}
-                      draggable={!searching && !pendingIds.has(card.id)}
-                      pending={pendingIds.has(card.id)}
-                      agents={agents}
-                      next={col.id === queue && nextCardId === card.id}
-                      nextStarts={nextStarts}
-                      nextHolding={nextHolding}
-                      notApproved={!!approvals && col.id === queue && approvals[card.id]?.state !== 'approved' ? (approvals[card.id]?.state === 'changed' ? 'changed' : 'none') : null}
-                      noCriteria={col.id === queue && acceptanceCriteria(card.body).length === 0}
-                      onOpen={() => onOpenCard(card.id)}
-                      onKeyDown={(e) => onCardKey(e, card)}
-                      onDragStart={(e) => {
-                        e.dataTransfer.setData(CARD_TYPE, card.id);
-                        e.dataTransfer.effectAllowed = 'move';
-                        setDrag({ kind: 'card', id: card.id });
-                      }}
-                      onDragEnd={endDrag}
-                      menu={cardMenu(board, card, (allByColumn.get(col.id) ?? []).indexOf(card), allByColumn.get(col.id)?.length ?? 0, searching, {
-                        open: () => onOpenCard(card.id),
-                        move: (column, index) => void move(card, column, index, true),
-                        remove: () => void apply([{ op: 'delete_card', cardId: card.id }]).then((r) => r && announce(`Deleted ${card.title}.`)),
-                      })}
-                    />
-                  </li>
-                ))}
-                {dropHere && target.index >= list.filter((c) => c.id !== drag.id).length && (
-                  <li aria-hidden="true" className="relative h-1">
-                    <DropLine />
-                  </li>
-                )}
-                {list.length === 0 && !dropHere && (
-                  <li className="text-[12px] text-ink-4 px-1 py-2">
-                    {searching && total ? 'No matching cards' : col.id === queue ? <span className="text-ink-3">Move a card here to approve it for an agent.</span> : 'No cards'}
-                  </li>
-                )}
-              </ol>
-              <div className="px-2 pb-2 shrink-0">
-                {adding === col.id ? (
-                  <NewCardInput
-                    columnName={col.name}
-                    onCancel={() => setAdding(null)}
-                    onCreate={async (title, again) => {
-                      const res = await apply([{ op: 'add_card', title, column: col.id }]);
-                      if (res) announce(`Added ${title} to ${col.name}.`);
-                      if (!again) setAdding(null);
-                      return res !== null;
-                    }}
-                  />
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => setAdding(col.id)}
-                    className="w-full h-8 flex items-center gap-1.5 px-2 rounded-md text-[12.5px] text-ink-3 hover:bg-raised hover:text-ink-2"
-                  >
-                    <Icon name="plus" size={14} />
-                    New card<span className="sr-only"> in {col.name}</span>
-                  </button>
-                )}
-              </div>
+              {!isCollapsed && (
+                <>
+                  <ol aria-label={`${col.name} cards`} className="list-none m-0 px-2 pb-2 flex-1 min-h-[40px] overflow-y-auto flex flex-col gap-2">
+                    {list.map((card, i) => (
+                      <li key={card.id} data-card-id={card.id} className="relative" aria-busy={pendingIds.has(card.id) || undefined}>
+                        {dropHere && target.index === i && drag.id !== card.id && <DropLine />}
+                        <CardTile
+                          board={board}
+                          card={card}
+                          column={col}
+                          selected={selectedCardId === card.id}
+                          dragging={drag?.kind === 'card' && drag.id === card.id}
+                          draggable={!searching && !pendingIds.has(card.id)}
+                          pending={pendingIds.has(card.id)}
+                          agents={agents}
+                          next={col.id === queue && nextCardId === card.id}
+                          nextStarts={nextStarts}
+                          nextHolding={nextHolding}
+                          notApproved={!!approvals && col.id === queue && approvals[card.id]?.state !== 'approved' ? (approvals[card.id]?.state === 'changed' ? 'changed' : 'none') : null}
+                          noCriteria={col.id === queue && acceptanceCriteria(card.body).length === 0}
+                          onOpen={() => onOpenCard(card.id)}
+                          onKeyDown={(e) => onCardKey(e, card)}
+                          onDragStart={(e) => {
+                            e.dataTransfer.setData(CARD_TYPE, card.id);
+                            e.dataTransfer.effectAllowed = 'move';
+                            setDrag({ kind: 'card', id: card.id });
+                          }}
+                          onDragEnd={endDrag}
+                          menu={cardMenu(board, card, (allByColumn.get(col.id) ?? []).indexOf(card), allByColumn.get(col.id)?.length ?? 0, searching, {
+                            open: () => onOpenCard(card.id),
+                            move: (column, index) => void move(card, column, index, true),
+                            remove: () => setDeleting(card),
+                          })}
+                        />
+                      </li>
+                    ))}
+                    {dropHere && target.index >= list.filter((c) => c.id !== drag.id).length && (
+                      <li aria-hidden="true" className="relative h-1">
+                        <DropLine />
+                      </li>
+                    )}
+                    {list.length === 0 && !dropHere && (
+                      <li className="text-[12px] text-ink-4 px-1 py-2">
+                        {searching && total ? 'No matching cards' : col.id === queue ? <span className="text-ink-3">Move a card here to approve it for an agent.</span> : 'No cards'}
+                      </li>
+                    )}
+                  </ol>
+                  <div className="px-2 pb-2 shrink-0">
+                    {adding === col.id ? (
+                      <NewCardInput
+                        columnName={col.name}
+                        onCancel={() => setAdding(null)}
+                        onCreate={async (title, again) => {
+                          const res = await apply([{ op: 'add_card', title, column: col.id }]);
+                          if (res) announce(`Added ${title} to ${col.name}.`);
+                          if (!again) setAdding(null);
+                          return res !== null;
+                        }}
+                      />
+                    ) : (
+                      <button
+                        type="button"
+                        data-new-card={col.id}
+                        onClick={() => setAdding(col.id)}
+                        className="w-full h-8 flex items-center gap-1.5 px-2 rounded-md text-[12.5px] text-ink-3 hover:bg-raised hover:text-ink-2"
+                      >
+                        <Icon name="plus" size={14} />
+                        New card<span className="sr-only"> in {col.name}</span>
+                      </button>
+                    )}
+                  </div>
+                </>
+              )}
             </li>
           );
         })}
@@ -303,8 +351,21 @@ export function BoardView({ board, cards, searching, pendingIds, selectedCardId,
           )}
         </li>
       </ol>
+      {deleting && <DeleteCardDialog title={deleting.title} onCancel={() => setDeleting(null)} onConfirm={() => confirmDelete(deleting)} />}
     </div>
   );
+}
+
+const cardSelector = (id: string) => `[data-card-open="${CSS.escape(id)}"]`;
+const expandSelector = (columnId: string) => `[data-column-expand="${CSS.escape(columnId)}"]`;
+
+/** A column's role, for telemetry only (never its name). */
+function columnRole(board: KanbanBoard, columnId: string): 'queue' | 'in_progress' | 'in_review' | 'done' | 'none' {
+  const r = resolveRoles(board);
+  if (r.queue === columnId) return 'queue';
+  if (r.inProgress === columnId) return 'in_progress';
+  if (r.inReview === columnId) return 'in_review';
+  return r.done.includes(columnId) ? 'done' : 'none';
 }
 
 function DropLine() {
@@ -573,6 +634,11 @@ interface ColumnHeaderProps {
   column: BoardColumn;
   index: number;
   count: number;
+  /** While searching: how many of its cards match (shown on a collapsed strip); null otherwise. */
+  matches: number | null;
+  /** Shown as a narrow strip (kanban-boards.md › Collapsing columns). */
+  collapsed: boolean;
+  onCollapsedChange: (collapsed: boolean) => void;
   draggable: boolean;
   apply: (ops: BoardOp[]) => Promise<BoardOpResult[] | null>;
   announce: (message: string) => void;
@@ -581,7 +647,7 @@ interface ColumnHeaderProps {
   onDragEnd: () => void;
 }
 
-function ColumnHeader({ board, column, index, count, draggable, apply, announce, onAdd, onDragStart, onDragEnd }: ColumnHeaderProps) {
+function ColumnHeader({ board, column, index, count, matches, collapsed, onCollapsedChange, draggable, apply, announce, onAdd, onDragStart, onDragEnd }: ColumnHeaderProps) {
   const [renaming, setRenaming] = useState(false);
   const [name, setName] = useState(column.name);
   const [deleting, setDeleting] = useState(false);
@@ -596,13 +662,55 @@ function ColumnHeader({ board, column, index, count, draggable, apply, announce,
   };
   const last = board.columns.length - 1;
   const items: MenuItem[] = [
-    { id: 'rename', label: 'Rename', icon: 'pencil', onSelect: () => setRenaming(true) },
+    collapsed
+      ? { id: 'expand', label: 'Expand', icon: 'chevron-right', onSelect: () => onCollapsedChange(false) }
+      : { id: 'collapse', label: 'Collapse', icon: 'chevron-left', onSelect: () => onCollapsedChange(true) },
+    ...(collapsed ? [] : [{ id: 'rename', label: 'Rename', icon: 'pencil' as const, onSelect: () => setRenaming(true) }]),
     { id: 'add', label: 'New card', icon: 'plus', onSelect: onAdd },
     ...(index > 0 ? [{ id: 'left', label: 'Move left', onSelect: () => void apply([{ op: 'move_column', column: column.id, index: index - 1 }]).then((r) => r && announce(`Moved column ${column.name} left.`)) }] : []),
     ...(index < last ? [{ id: 'right', label: 'Move right', onSelect: () => void apply([{ op: 'move_column', column: column.id, index: index + 1 }]).then((r) => r && announce(`Moved column ${column.name} right.`)) }] : []),
     ...BOARD_COLORS.map((c) => ({ id: `color-${c}`, label: `${COLOR_LABEL[c]}`, checked: column.color === c, onSelect: () => void apply([{ op: 'update_column', column: column.id, color: c }]) })),
     ...(board.columns.length > 1 ? [{ id: 'delete', label: 'Delete column', icon: 'trash' as const, danger: true, onSelect: () => setDeleting(true) }] : []),
   ];
+  const menu = <Menu label={`Column ${column.name} actions`} align={collapsed ? 'start' : 'end'} portal trigger={<Icon name="more" size={14} />} triggerClassName="h-6 w-6 rounded-md text-ink-3 hover:bg-raised hover:text-ink" items={items} />;
+  const deleteDialog = deleting && <DeleteColumnDialog board={board} column={column} count={count} apply={apply} announce={announce} onClose={() => setDeleting(false)} />;
+  if (collapsed) {
+    return (
+      <div draggable={draggable} onDragStart={onDragStart} onDragEnd={onDragEnd} className="flex-1 min-h-0 flex flex-col items-center gap-2 py-2 cursor-grab active:cursor-grabbing">
+        <button
+          type="button"
+          data-column-expand={column.id}
+          aria-label={`Expand ${column.name}`}
+          aria-expanded={false}
+          title="Expand"
+          onClick={() => onCollapsedChange(false)}
+          className="h-6 w-6 grid place-items-center rounded-md text-ink-3 hover:bg-raised hover:text-ink"
+        >
+          <Icon name="chevron-right" size={14} />
+        </button>
+        <span className="text-[12px] text-ink-3" aria-hidden="true">
+          {count}
+        </span>
+        {matches !== null && matches > 0 && (
+          <span
+            data-testid="column-matches"
+            className="min-w-[20px] h-5 px-1 rounded-[4px] border border-accent/40 bg-accent/15 text-accent text-[11px] leading-[18px] text-center"
+            title={`${matches} ${matches === 1 ? 'card matches' : 'cards match'} the search`}
+          >
+            {matches}
+            <span className="sr-only"> {matches === 1 ? 'card matches' : 'cards match'} the search</span>
+          </span>
+        )}
+        <h3 className="m-0 min-h-0 flex-1 overflow-hidden">
+          <span className="block max-h-full truncate rounded-[5px] border py-1.5 text-[12px] leading-[20px] font-semibold [writing-mode:vertical-rl]" style={chipStyle(column.color)}>
+            {column.name}
+          </span>
+        </h3>
+        {menu}
+        {deleteDialog}
+      </div>
+    );
+  }
   return (
     <div draggable={draggable && !renaming} onDragStart={onDragStart} onDragEnd={onDragEnd} className="flex items-center gap-1.5 px-2 pt-2 pb-1.5 shrink-0 cursor-grab active:cursor-grabbing">
       {renaming ? (
@@ -638,8 +746,19 @@ function ColumnHeader({ board, column, index, count, draggable, apply, announce,
       <button type="button" aria-label={`New card in ${column.name}`} title="New card" onClick={onAdd} className="h-6 w-6 grid place-items-center rounded-md text-ink-3 hover:bg-raised hover:text-ink">
         <Icon name="plus" size={14} />
       </button>
-      <Menu label={`Column ${column.name} actions`} align="end" portal trigger={<Icon name="more" size={14} />} triggerClassName="h-6 w-6 rounded-md text-ink-3 hover:bg-raised hover:text-ink" items={items} />
-      {deleting && <DeleteColumnDialog board={board} column={column} count={count} apply={apply} announce={announce} onClose={() => setDeleting(false)} />}
+      <button
+        type="button"
+        data-column-collapse={column.id}
+        aria-label={`Collapse ${column.name}`}
+        aria-expanded={true}
+        title="Collapse"
+        onClick={() => onCollapsedChange(true)}
+        className="h-6 w-6 grid place-items-center rounded-md text-ink-3 hover:bg-raised hover:text-ink"
+      >
+        <Icon name="chevron-left" size={14} />
+      </button>
+      {menu}
+      {deleteDialog}
     </div>
   );
 }

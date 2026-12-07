@@ -44,7 +44,7 @@ async function boot() {
       const { useRouter } = await import('./stores/router');
       useRouter.getState().replace('source-control');
     }
-    // `?artifact=<id>` opens that artifact's view, e.g. `art-backlog` for the mock board (dev screenshots).
+    // `?artifact=<id>` opens that artifact (a board, say) in Artifacts (dev screenshots).
     const artifactId = q.get('artifact');
     if (artifactId) {
       const { useRouter } = await import('./stores/router');
