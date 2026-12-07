@@ -1,5 +1,5 @@
-import { Suspense, lazy, useEffect, useRef, type KeyboardEvent } from 'react';
-import { Button, EmptyState, Icon, IconButton, Spinner } from '@oide/ui';
+import { Suspense, lazy, useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { Button, Dialog, EmptyState, Icon, IconButton, Spinner } from '@oide/ui';
 import { useTerminals, type TermSession } from '../../stores/terminals';
 
 /** xterm loads with the first terminal shown. */
@@ -45,13 +45,14 @@ export function TerminalTabs({ group, label, newCwd, newContext, autoStart, visi
 
   const newButtonRef = useRef<HTMLButtonElement | null>(null);
 
+  /** A running script or install whose close button was used: "Stop … ?" asks before it dies. */
+  const [stopping, setStopping] = useState<TermSession>();
+
   /** Closes a tab, then keeps keyboard focus in the strip: on the neighbour tab (next, else previous), or the New terminal button. */
-  const closeTab = (i: number) => {
+  const closeNow = (key: string) => {
+    const i = list.findIndex((s) => s.key === key);
     const closing = list[i];
     if (!closing) return;
-    // A running script or install (a dev server, a long build) dies with its tab: one stray click or
-    // Delete must not cost its output. An idle shell closes without asking, as in VS Code.
-    if (closing.kind !== 'shell' && closing.status === 'running' && !window.confirm(`${closing.title} is still running. Stop it and close the tab?`)) return;
     const neighbour = list[i + 1] ?? list[i - 1];
     // Closing a background tab leaves the active one alone; closing the active one hands over to its neighbour.
     const target = closing.key === active?.key ? neighbour : active;
@@ -60,6 +61,15 @@ export function TerminalTabs({ group, label, newCwd, newContext, autoStart, visi
     requestAnimationFrame(() => {
       (target ? document.getElementById(`term-tab-${target.key}`) : newButtonRef.current)?.focus();
     });
+  };
+
+  const closeTab = (i: number) => {
+    const closing = list[i];
+    if (!closing) return;
+    // A running script or install (a dev server, a long build) dies with its tab: one stray click or
+    // Delete must not cost its output, so it asks first. An idle shell closes without asking, as in VS Code.
+    if (closing.kind !== 'shell' && closing.status === 'running') setStopping(closing);
+    else closeNow(closing.key);
   };
 
   const onTabKey = (e: KeyboardEvent, i: number) => {
@@ -138,6 +148,30 @@ export function TerminalTabs({ group, label, newCwd, newContext, autoStart, visi
           />
         )}
       </div>
+      <Dialog
+        open={!!stopping}
+        onClose={() => setStopping(undefined)}
+        title={`Stop ${stopping?.title ?? ''}?`}
+        description="Its process stops and the output in this tab is lost."
+        footer={
+          <>
+            <Button size={32} variant="secondary" onClick={() => setStopping(undefined)}>
+              Cancel
+            </Button>
+            <Button
+              size={32}
+              variant="danger"
+              onClick={() => {
+                const key = stopping?.key;
+                setStopping(undefined);
+                if (key) closeNow(key);
+              }}
+            >
+              Stop and close
+            </Button>
+          </>
+        }
+      />
     </section>
   );
 }
