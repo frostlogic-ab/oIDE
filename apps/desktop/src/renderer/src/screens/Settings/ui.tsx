@@ -24,9 +24,9 @@ export function H1({ children }: { children: ReactNode }) {
   return <h1 className="m-0 mb-1.5 text-[20px] font-semibold">{children}</h1>;
 }
 
-export function Rd({ children, className, id }: { children: ReactNode; className?: string; id?: string }) {
+export function Rd({ children, className, id, 'data-row-label': rowLabel }: { children: ReactNode; className?: string; id?: string; 'data-row-label'?: boolean }) {
   return (
-    <span id={id} className={cn('text-[12.5px] text-ink-3 leading-[1.45]', className)}>
+    <span id={id} data-row-label={rowLabel || undefined} className={cn('text-[12.5px] text-ink-3 leading-[1.45]', className)}>
       {children}
     </span>
   );
@@ -108,12 +108,22 @@ export function Row({
   const descId = desc ? `${base}-d` : undefined;
   const errorId = error ? `${base}-e` : undefined;
   const titleEl = (
-    <span id={titleId} className="font-semibold">
+    <span id={titleId} data-row-label className="font-semibold">
       {title}
     </span>
   );
   return (
-    <div className={cn('flex items-center gap-4 py-3.5 border-b border-line-6 flex-wrap', className)}>
+    <div
+      data-settings-row
+      tabIndex={-1}
+      className={cn(
+        'flex items-center gap-4 py-3.5 border-b border-line-6 flex-wrap scroll-mt-4 rounded-md outline-hidden',
+        // Landed on by Search settings: the accent outline for a moment (index.tsx `FOUND_MS`), fading
+        // out unless the person prefers reduced motion.
+        'outline-offset-2 transition-[outline-color] duration-500 motion-reduce:transition-none data-found:outline-2 data-found:outline-solid data-found:outline-accent',
+        className,
+      )}
+    >
       <div className="flex-1 min-w-[260px] flex flex-col gap-[3px]">
         {info ? (
           <span className="flex items-center gap-1.5">
@@ -123,7 +133,11 @@ export function Row({
         ) : (
           titleEl
         )}
-        {desc && <Rd id={descId}>{desc}</Rd>}
+        {desc && (
+          <Rd id={descId} data-row-label>
+            {desc}
+          </Rd>
+        )}
         {error && (
           <span id={errorId} role="alert" className="text-[12px] text-bad">
             {error}

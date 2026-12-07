@@ -36,6 +36,23 @@ describe('board helpers', () => {
     expect(filterCards(b, '  ')).toHaveLength(2);
   });
 
+  it('filterCards matches every word in any order, across title, body and properties', () => {
+    let n = 0;
+    const newId = (p: string) => `${p}_${++n}`;
+    const { board } = applyBoardOps(
+      defaultBoard(newId),
+      [
+        { op: 'add_card', title: 'Flaky checks: hold the gate', props: { Priority: 'P2' } },
+        { op: 'add_card', title: 'Gate the release', body: 'Nothing flaky here? It is.' },
+        { op: 'add_card', title: 'Dark mode' },
+      ],
+      { author: 'user', newId },
+    );
+    expect(filterCards(board, 'gate flaky').map((c) => c.title)).toEqual(['Flaky checks: hold the gate', 'Gate the release']);
+    expect(filterCards(board, 'gate p2').map((c) => c.title)).toEqual(['Flaky checks: hold the gate']);
+    expect(filterCards(board, 'gate billing')).toEqual([]);
+  });
+
   it('goalForCard: the ticket, then how to read the card; on a board with roles nothing about moving it', () => {
     const b = sample();
     const goal = goalForCard(b, b.cards[0]!, { boardId: 'art-b', boardTitle: 'Backlog' });

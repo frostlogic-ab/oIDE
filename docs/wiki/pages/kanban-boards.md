@@ -619,6 +619,9 @@ code fences (``` or ~~~) is never read, so a heading inside an example is not th
 ## UI
 
 [screen-artifacts.md](screen-artifacts.md) › Boards. Code: `apps/desktop/src/renderer/src/screens/Artifacts/Board/`.
+Search cards (`boardModel.ts` `filterCards`) matches every word of the query in any order across a card's
+title, description and property values ("gate flaky" finds "Flaky checks: … the gate"), through the shared
+`lib/search.ts` the Wall, Settings and the Marketplace use.
 
 Tests: `packages/protocol/src/board.test.ts`, `packages/store/test/artifacts-board.test.ts`,
 `packages/store/test/board-approvals.test.ts`, `packages/mcp-server/src/server.test.ts` (board tools),

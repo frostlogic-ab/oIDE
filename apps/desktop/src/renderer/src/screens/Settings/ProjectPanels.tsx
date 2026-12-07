@@ -296,6 +296,7 @@ function ProjectPanel({
     <section
       aria-labelledby={nameId}
       id={settingsAnchorId('project', p.id)}
+      data-project-panel={p.id}
       tabIndex={-1}
       className="rounded-[10px] border border-line-3 bg-card outline-none scroll-mt-4 focus-visible:border-accent"
     >

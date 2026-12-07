@@ -221,8 +221,9 @@ Model, operations and agent tools: [kanban-boards.md](kanban-boards.md). Code: `
   New artifact (create) offers **Board** (and Files detects a `board.json`); a claude.ai link never
   makes a board.
 - **Open (`BoardViewer.tsx`)** in place of the Viewer: back button, title, "Board · project · vN ·
-  N cards · last change by <you / agent> <time>", **Search cards** (title, description and property
-  values; drag and drop is off while searching), **Columns and properties**, **New card** (adds
+  N cards · last change by <you / agent> <time>", **Search cards** (`filterCards`: every word of the query, in
+  any order, in the title, description or property values, `-` and `_` read as spaces, `lib/search.ts`;
+  drag and drop is off while searching), **Columns and properties**, **New card** (adds
   "Untitled" at the top of the first column and opens it), and More actions (Rename, Delete). Below:
   the Agent panel (the board's artifact agent; its hint says what it can do with tickets), the
   columns (`BoardView.tsx`) and, when a card is open, the card panel (`CardPanel.tsx`, a
