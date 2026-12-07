@@ -7,7 +7,9 @@
  * queue or starts until a person moves it there.
  *
  * The board's current conversation (its Agent panel) ends when planning starts and stays in the panel's
- * History. While it is still mid-turn the dialog says so and offers Stop and plan (`stop: true`).
+ * History. The dialog says so before Start: an idle one makes the button Start new conversation; one
+ * still mid-turn (or a `busy` answer: it started a turn after the dialog opened) makes it Stop and plan
+ * (`stop: true`, main stops it and waits for its turn to end).
  */
 import { useRef, useState } from 'react';
 import { BOARD_PLAN_LIMITS, boardPlanColumn, resolveRoles, type AgentSummary, type BoardPlanSource, type ArtifactMeta, type ContextChip, type KanbanBoard } from '@oide/protocol';
@@ -88,7 +90,7 @@ export function PlanDialog({ meta, board, source = 'header', onClose, onStarted 
             Cancel
           </Button>
           <Button size={32} variant={working ? 'danger' : 'primary'} onClick={() => void start()} disabled={!canStart}>
-            {busy ? 'Starting…' : atts.busy ? 'Attaching…' : working ? 'Stop and plan' : 'Start planning'}
+            {busy ? 'Starting…' : atts.busy ? 'Attaching…' : working ? 'Stop and plan' : live ? 'Start new conversation' : 'Start planning'}
           </Button>
         </>
       }
@@ -140,9 +142,12 @@ export function PlanDialog({ meta, board, source = 'header', onClose, onStarted 
             Every column is the queue or done. Add a column for proposed cards first (Columns and properties).
           </p>
         )}
-        {working && (
-          <p role="alert" className="m-0 text-[12.5px] text-warn">
-            {live ? `"${live.title}"` : "The board's agent"} is still working on this board. Stop and plan ends its turn; the conversation stays in the Agent panel&apos;s History.
+        {(working || live) && (
+          <p role="status" className="m-0 text-[12.5px] text-ink-2">
+            {live ? <strong className="font-semibold">{live.title}</strong> : "The board's current conversation"}
+            {working
+              ? ' is working now. Stop and plan ends its turn and starts a new conversation. The earlier one stays in History.'
+              : " is this board's current conversation. Starting planning ends it and starts a new one. The earlier one stays in History."}
           </p>
         )}
         {error && (
