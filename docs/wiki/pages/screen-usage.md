@@ -72,9 +72,11 @@ a table everyone appends to, a registry, a changelog. Whatever the range; its ow
 other flow. From `UsageStats.conflictHotspots` (`conflict-hotspots.ts`, kv `merge.conflictFiles`); local
 only, never sent.
 
-The **board header** (`BoardViewer`) shows one quiet line for the board's cards, "Last 30 days: 14
+The **board header** (`BoardViewer`, at the right end of its status strip: [screen-artifacts › Header](screen-artifacts.md#header-artifactheadertsx))
+shows one quiet line for the board's cards, "Last 30 days: 14
 shipped · median 5 h from approval to merge" (`from start` when none had an approval, `from approval or
-start` when some did), and nothing when none shipped. It reloads when the board changes and when an
+start` when some did), and nothing when none shipped. On a narrow header it gives way first, to an info
+icon whose tooltip is the same line. It reloads when the board changes and when an
 agent is archived.
 
 Known limits: a pull request merged on GitHub counts from when oIDE noticed it (its next PR poll, or the

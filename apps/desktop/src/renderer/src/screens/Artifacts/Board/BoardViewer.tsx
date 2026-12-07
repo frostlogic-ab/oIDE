@@ -10,7 +10,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { applyBoardOps, cardContentHash, parseBoard, resolveRoles, serializeBoard, type ArtifactMeta, type BoardOp, type CardImageUpload, type BoardOpResult, type BoardPlanSource, type CommandOutput, type KanbanBoard } from '@oide/protocol';
-import { Button, Dialog, Icon, Menu } from '@oide/ui';
+import { Button, Dialog, Icon, IconButton, Menu, Tooltip } from '@oide/ui';
 import { ipcErrorMessage, oide } from '../../../lib/bridge';
 import { boardFlowLine, plural } from '../../../lib/format';
 import { useKeymapScope } from '../../../lib/useKeymap';
@@ -18,6 +18,7 @@ import { useAgents } from '../../../stores/agents';
 import { useAutopilot } from '../../../stores/autopilot';
 import { toast } from '../../../stores/ui';
 import { AgentPanel, AgentPanelStrip } from '../AgentPanel';
+import { ArtifactHeader, ArtifactHeaderStrip } from '../ArtifactHeader';
 import { useArtifactFeedback } from '../feedbackStore';
 import { authorLabel, relativeTime } from '../model';
 import { AutopilotBar } from './AutopilotBar';
@@ -259,63 +260,66 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
   const card = board && openCard ? board.cards.find((c) => c.id === openCard) : undefined;
   const last = detail.versions[0];
 
+  const metaLine = [
+    'Board',
+    projectName || 'Personal',
+    `v${meta.version}`,
+    ...(board ? [plural(board.cards.length, 'card')] : []),
+    ...(last ? [`last change by ${authorLabel(last.author, agentTitle)} ${relativeTime(last.ts)}`] : []),
+  ].join(' · ');
+  const hasSync = !!issues.status?.sources;
+  // Boards of a project (Autopilot), boards that read GitHub issues, and boards that shipped cards get the strip.
+  const showStrip = !!meta.projectId || hasSync || !!flowLine;
+
   return (
     <section aria-label={`${meta.title} (open)`} className="flex-1 min-w-0 flex flex-col">
-      <div className="flex items-center gap-3 px-5 py-3 border-b border-line bg-panel flex-wrap">
-        <Button size={32} icon="chevron-left" onClick={close}>
-          Artifacts
-        </Button>
-        <div className="flex flex-col gap-0.5 min-w-0">
-          <h2 tabIndex={-1} className="m-0 text-[16px] font-semibold outline-none truncate">
-            {meta.title}
-          </h2>
-          <span className="text-[12px] text-ink-3">
-            Board · {projectName || 'Personal'} · v{meta.version}
-            {board && ` · ${plural(board.cards.length, 'card')}`}
-            {last && ` · last change by ${authorLabel(last.author, agentTitle)} ${relativeTime(last.ts)}`}
-          </span>
-          {flowLine && (
-            <span className="text-[12px] text-ink-3" data-testid="board-flow">
-              {flowLine}
-            </span>
-          )}
-        </div>
-        <div className="flex-1" />
-        <AutopilotBar meta={meta} board={'board' in saved ? saved.board : null} onOpenSettings={() => setSettings('columns')} readiness={readiness.stations} onOpenReadiness={openReadiness} />
-        <IssueSyncBar issues={issues} />
-        <label className="flex items-center gap-1.5 h-8 px-2.5 rounded-md border border-line-3 bg-card text-ink-3 focus-within:border-accent">
-          <Icon name="search" size={14} />
-          <span className="sr-only">Search cards</span>
-          <input
-            type="search"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search cards"
-            className="w-[180px] bg-transparent border-0 outline-none text-ink text-[12.5px] placeholder:text-ink-3"
-          />
-        </label>
-        <Button size={32} icon="settings" onClick={() => setSettings('properties')} disabled={!board}>
-          Columns and properties
-        </Button>
-        <Button size={32} icon="agents" onClick={() => setPlanning('header')} disabled={!board}>
-          Plan with an agent…
-        </Button>
-        <Button size={32} variant="primary" icon="plus" onClick={() => void addCard()} disabled={!board}>
-          New card
-        </Button>
-        <Menu
-          label={`More actions for ${meta.title}`}
-          align="end"
-          trigger={<Icon name="more" size={16} />}
-          triggerClassName="h-8 w-8 rounded-md border border-line-3 text-ink-2 hover:bg-raised"
-          items={[
-            { id: 'sources', label: 'Sources (GitHub issues)', onSelect: () => setSettings('sources') },
-            ...(meta.projectId ? [{ id: 'readiness', label: 'Autopilot readiness', onSelect: () => openReadiness('menu') }] : []),
-            { id: 'rename', label: 'Rename', onSelect: onRename },
-            { id: 'delete', label: 'Delete', danger: true, icon: 'trash', onSelect: onDelete },
-          ]}
-        />
-      </div>
+      <ArtifactHeader
+        title={meta.title}
+        meta={metaLine}
+        metaTitle={metaLine}
+        onBack={close}
+        actions={
+          <>
+            <BoardSearch query={query} onQuery={setQuery} />
+            <Tooltip content="Plan with an agent…" placement="bottom" className="@min-[900px]:hidden!">
+              <Button size={32} icon="agents" onClick={() => setPlanning('header')} disabled={!board} aria-label="Plan with an agent…" className="@max-[900px]:w-8 @max-[900px]:px-0">
+                <span className="@max-[900px]:sr-only">Plan with an agent…</span>
+              </Button>
+            </Tooltip>
+            <Button size={32} variant="primary" icon="plus" onClick={() => void addCard()} disabled={!board}>
+              New card
+            </Button>
+            <Tooltip content="Columns and properties" placement="bottom-end">
+              <IconButton size={32} variant="outline" icon="settings" aria-label="Columns and properties" onClick={() => setSettings('properties')} disabled={!board} />
+            </Tooltip>
+            <Menu
+              label={`More actions for ${meta.title}`}
+              align="end"
+              trigger={<Icon name="more" size={16} />}
+              triggerClassName="h-8 w-8 rounded-md border border-line-3 text-ink-2 hover:bg-raised"
+              items={[
+                { id: 'sources', label: 'Sources (GitHub issues)', onSelect: () => setSettings('sources') },
+                ...(meta.projectId ? [{ id: 'readiness', label: 'Autopilot readiness', onSelect: () => openReadiness('menu') }] : []),
+                { id: 'rename', label: 'Rename', onSelect: onRename },
+                { id: 'delete', label: 'Delete', danger: true, icon: 'trash', onSelect: onDelete },
+              ]}
+            />
+          </>
+        }
+        strip={
+          showStrip && (
+            <ArtifactHeaderStrip label="Board status">
+              {meta.projectId && <AutopilotBar meta={meta} board={'board' in saved ? saved.board : null} onOpenSettings={() => setSettings('columns')} readiness={readiness.stations} onOpenReadiness={openReadiness} />}
+              {/* The Autopilot side keeps its width; this side takes what is left (basis 0), so its lines give way
+                  first: the flow line, then the sync line. Sync now (and the flow icon) always keep their room. */}
+              <div className={`flex-1 basis-0 flex items-center justify-end gap-2 ${hasSync ? (flowLine ? 'min-w-[128px]' : 'min-w-[96px]') : 'min-w-6'}`}>
+                <IssueSyncBar issues={issues} />
+                {flowLine && <FlowLine line={flowLine} />}
+              </div>
+            </ArtifactHeaderStrip>
+          )
+        }
+      />
       <div role="status" aria-live="polite" className="sr-only">
         {message}
       </div>
@@ -447,8 +451,73 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
 }
 
 /**
- * The board header's issue line (kanban-boards.md › Sources): Sync now and "12 issues · synced 3m ago",
- * or why the board does not sync. Nothing for a board without a source.
+ * Search cards, in row 1 of the header: a 200px field, or below 760px of header width an icon button
+ * that opens it. "/" (`board.search`) focuses it either way. With text in it, the field stays open.
+ */
+function BoardSearch({ query, onQuery }: { query: string; onQuery: (q: string) => void }) {
+  const input = useRef<HTMLInputElement>(null);
+  /** Narrow header: the field is open (its button or "/" opened it). */
+  const [open, setOpen] = useState(false);
+  const [focusTick, setFocusTick] = useState(0);
+  useEffect(() => {
+    if (!focusTick) return;
+    input.current?.focus();
+    input.current?.select();
+  }, [focusTick]);
+  const reveal = () => {
+    setOpen(true);
+    setFocusTick((n) => n + 1);
+  };
+  useKeymapScope('board-search', { 'board.search': reveal });
+  const expanded = open || query !== '';
+  return (
+    <>
+      {!expanded && (
+        <Tooltip content="Search cards" placement="bottom" anchorClassName="hidden! @max-[760px]:inline-flex!">
+          <IconButton size={32} variant="outline" icon="search" aria-label="Search cards" onClick={reveal} />
+        </Tooltip>
+      )}
+      <label className={`flex items-center gap-1.5 h-8 w-[200px] px-2.5 rounded-md border border-line-3 bg-card text-ink-3 focus-within:border-accent box-border${expanded ? '' : ' @max-[760px]:hidden'}`}>
+        <Icon name="search" size={14} />
+        <span className="sr-only">Search cards</span>
+        <input
+          ref={input}
+          type="search"
+          value={query}
+          onChange={(e) => onQuery(e.target.value)}
+          onBlur={() => {
+            if (!query) setOpen(false);
+          }}
+          placeholder="Search cards"
+          className="flex-1 min-w-0 bg-transparent border-0 outline-none text-ink text-[12.5px] placeholder:text-ink-3"
+        />
+      </label>
+    </>
+  );
+}
+
+/**
+ * The quiet flow line, at the strip's right end. Below 1040px of header width it gives way to an info
+ * icon whose tooltip (and accessible name) is the same line.
+ */
+function FlowLine({ line }: { line: string }) {
+  return (
+    <>
+      <span className="ml-2 min-w-0 shrink-[10000] truncate text-ink-3 @max-[1040px]:hidden" title={line} data-testid="board-flow">
+        {line}
+      </span>
+      <span role="img" tabIndex={0} aria-label={line} title={line} className="hidden! @max-[1040px]:inline-flex! ml-2 shrink-0 text-ink-3 rounded-sm">
+        <Icon name="info" size={14} />
+      </span>
+    </>
+  );
+}
+
+/**
+ * The strip's issue line (kanban-boards.md › Sources): "12 issues · synced 3m ago" or why the board does
+ * not sync, then Sync now. Below 820px of header width the line hides and Sync now's tooltip says it
+ * (amber when it is a warning).
+ * Nothing for a board without a source.
  */
 function IssueSyncBar({ issues }: { issues: IssueSync }) {
   const s = issues.status;
@@ -469,16 +538,18 @@ function IssueSyncBar({ issues }: { issues: IssueSync }) {
   if (!s?.sources) return null;
   const line = issueSyncLine(s, now);
   const blocked = !!s.reason || s.syncing || (!!s.nextAt && s.nextAt > now);
+  const why = syncNowTitle(s, now);
+  const warn = !!s.reason || s.last?.outcome === 'error';
   return (
-    <div className="flex items-center gap-2 min-w-0">
-      <Button size={32} icon="refresh" onClick={() => void issues.syncNow()} disabled={blocked} title={syncNowTitle(s, now)}>
-        Sync now
-      </Button>
+    <>
       {line && (
-        <span role="status" className={`text-[12px] truncate max-w-[300px] ${s.reason || s.last?.outcome === 'error' ? 'text-warn' : 'text-ink-3'}`} title={line}>
+        <span role="status" className={`min-w-0 truncate @max-[820px]:hidden ${warn ? 'text-warn' : 'text-ink-3'}`} title={line}>
           {line}
         </span>
       )}
-    </div>
+      <Button size={28} icon="refresh" className={`shrink-0${warn ? ' @max-[820px]:border-warn-line @max-[820px]:text-warn' : ''}`} onClick={() => void issues.syncNow()} disabled={blocked} title={line ? `${line}. ${why}` : why}>
+        Sync now
+      </Button>
+    </>
   );
 }

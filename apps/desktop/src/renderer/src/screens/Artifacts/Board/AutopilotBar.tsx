@@ -1,6 +1,7 @@
 /**
- * The board header's Autopilot switch and state line (ADR 0039). On or off is kept by main on this
- * machine only; the first switch-on asks in a native dialog (main's), so a click here can be declined
+ * The board header's Autopilot switch and state line (ADR 0039), on the left of the header's strip
+ * (ArtifactHeader.tsx), where the line takes the room there is and is cut short when it must (its full
+ * text then shows in its tooltip). On or off is kept by main on this machine only; the first switch-on asks in a native dialog (main's), so a click here can be declined
  * there. The line says what Autopilot does next: "Next: <card> · waiting for a free slot",
  * "Holding: plan usage above 80%", "3 cards are not approved by a person".
  *
@@ -10,7 +11,7 @@
  * "Ready: 7 of 9" opens the Autopilot readiness panel (ReadinessPanel.tsx). Switching Autopilot on while a
  * station is missing opens that panel too, once main's first-time dialog has closed (whatever the answer).
  */
-import { useEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { autopilotHoldText, resolveRoles, type AutopilotBoardStatus, type ArtifactMeta, type KanbanBoard } from '@oide/protocol';
 import { Toggle, Tooltip } from '@oide/ui';
 import { TIP_TRIGGER, TipLines } from '../../../components/TipLines';
@@ -124,6 +125,29 @@ export function autopilotHolding(status: AutopilotBoardStatus, board: KanbanBoar
   return !!status.next && board.cards.some((c) => c.id === status.next);
 }
 
+/**
+ * Whether the element's text is cut short (an ellipsis shows): measured after each change of `text` and
+ * whenever the element's size changes. A held line's tooltip gives the reason, not the line; cut short,
+ * the line goes first in it so its full text can still be read.
+ */
+function useCutShort(ref: RefObject<HTMLElement | null>, text: string | undefined): boolean {
+  const [cut, setCut] = useState(false);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) {
+      setCut(false);
+      return;
+    }
+    const measure = () => setCut(el.scrollWidth > el.clientWidth + 1);
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [ref, text]);
+  return cut;
+}
+
 export function AutopilotBar({
   meta,
   board,
@@ -167,6 +191,7 @@ export function AutopilotBar({
   const holding = enabled && !!status && !!board && autopilotHolding(status, board, paused);
   const line = enabled && status && board ? autopilotLine(status, board, { paused, ...(ceiling !== undefined ? { usageCeiling: ceiling } : {}) }) : undefined;
   const holdTip = line && status ? autopilotLineTip(status, { paused, usageCeiling: ceiling, startsPerDay: limits?.startsPerDay, reviewWip: limits?.reviewWip, maxRunning }) : [];
+  const cut = useCutShort(lineRef, line);
   // The fix shows while the switch can't go on, and while Autopilot is on but holds on that same reason.
   const fix = off ? blocker?.fix : enabled && status?.holding === 'untrusted' ? 'trust' : undefined;
   const tip = off
@@ -176,10 +201,10 @@ export function AutopilotBar({
       : 'Start agents for cards you approve into the queue, on their own.';
   const label = <span className="text-[12.5px] text-ink-2">Autopilot</span>;
   return (
-    <div className="flex items-center gap-2 min-w-0">
+    <div className="flex-initial min-w-0 flex items-center gap-2">
       {/* One switch in every state, so focus stays on it when the reason comes or goes. aria-disabled (not
           disabled) keeps it focusable: the reason shows on hover and on keyboard focus. */}
-      <Tooltip content={tip} placement="bottom" portal className="whitespace-normal! w-max max-w-[300px]">
+      <Tooltip content={tip} placement="bottom" portal anchorClassName="shrink-0" className="whitespace-normal! w-max max-w-[300px]">
         <Toggle
           checked={enabled}
           {...(off ? { 'aria-disabled': true } : {})}
@@ -204,13 +229,13 @@ export function AutopilotBar({
         // One element whether or not Autopilot holds, so focus and the live region survive a hold
         // starting or ending. While it holds, the tooltip (and accessible description) says why, with
         // its number; otherwise a plain title shows a line cut short in full.
-        <Tooltip content={<TipLines lines={holdTip} />} disabled={!holdTip.length} placement="bottom-start" portal>
+        <Tooltip content={<TipLines lines={cut ? [line, ...holdTip] : holdTip} />} disabled={!holdTip.length} placement="bottom-start" portal anchorClassName="min-w-0">
           <span
             ref={lineRef}
             role="status"
             tabIndex={0}
             title={holdTip.length ? undefined : line}
-            className={`${TIP_TRIGGER} text-[12px] text-ink-3 truncate max-w-[340px] rounded-sm`}
+            className={`${TIP_TRIGGER} min-w-0 text-[12px] text-ink-3 truncate rounded-sm`}
             data-testid="autopilot-line"
           >
             {line}
