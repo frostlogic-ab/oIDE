@@ -5,7 +5,8 @@ import { launchApp, type LaunchedApp } from './app';
 
 /**
  * Artifact editors in the built app (production CSP, file:// renderer, lazy chunks): edit a doc in
- * Monaco and save version 2; open a whiteboard in the embedded Excalidraw with its bundled fonts.
+ * Monaco and save version 2; open a whiteboard in the embedded Excalidraw with its bundled fonts;
+ * draw a Sketch from a design's Agent panel and attach it as an image.
  */
 
 let ctx: LaunchedApp;
@@ -251,6 +252,64 @@ test('point and comment: pick an element in the design preview and queue the com
   await page.getByRole('button', { name: 'Add', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Send 1 to agent' })).toBeVisible();
   await page.screenshot({ path: join(shots, 'artifact-point-and-comment.png') });
+});
+
+test('Sketch from the Agent panel of a design: draw a rectangle and attach it as an image, with no CSP violations', async () => {
+  const { page } = ctx;
+  const violations: string[] = [];
+  page.on('console', (m) => /Content Security Policy|esm\.sh/.test(m.text()) && violations.push(m.text()));
+  const failed: string[] = [];
+  page.on('requestfailed', (r) => failed.push(`${r.url()} ${r.failure()?.errorText ?? ''}`));
+
+  await openArtifacts(page);
+  await page.evaluate(async () => {
+    const oide = (window as unknown as { oide: { invoke: Invoke } }).oide;
+    await oide.invoke('artifacts.create', { title: 'E2E sketch target', kind: 'design', location: 'app-data', content: '<!doctype html><html><body><h1>Settings</h1></body></html>' });
+  });
+  await page.getByRole('button', { name: /E2E sketch target/ }).first().dblclick();
+  const viewer = page.getByRole('region', { name: 'E2E sketch target (open)' });
+  const panel = viewer.getByRole('complementary', { name: /agent/i }).first();
+  await expect(panel).toBeVisible();
+  await panel.getByRole('button', { name: 'Sketch' }).click();
+
+  // The lazy chunk loads Excalidraw in a large dialog.
+  const dialog = page.getByRole('dialog', { name: 'Sketch' });
+  await expect(dialog.locator('.excalidraw canvas').first()).toBeVisible({ timeout: 20_000 });
+  await expect(dialog.getByRole('button', { name: /Attach sketch/ })).toBeDisabled();
+  await expect(dialog.getByText('Draw something first.')).toBeVisible();
+
+  const box = (await dialog.locator('.excalidraw').boundingBox())!;
+  await page.keyboard.press('r');
+  await page.mouse.move(box.x + box.width / 2 - 120, box.y + box.height / 2 - 60);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2 + 120, box.y + box.height / 2 + 60, { steps: 6 });
+  await page.mouse.up();
+  await expect(dialog.getByRole('button', { name: /Attach sketch/ })).toBeEnabled();
+  mkdirSync(shots, { recursive: true });
+  await page.screenshot({ path: join(shots, 'sketch-dialog.png') });
+  await dialog.getByRole('button', { name: /Attach sketch/ }).click();
+  await expect(dialog).toHaveCount(0);
+
+  // The tray shows the sketch with its thumbnail (a real PNG) and Edit sketch.
+  const tray = panel.getByRole('list', { name: 'Attachments' });
+  await expect(tray).toContainText('sketch.png');
+  const thumb = tray.getByRole('button', { name: 'Edit sketch.png' }).locator('img');
+  await expect(thumb).toHaveAttribute('src', /^data:image\/png;base64,/);
+  expect(await thumb.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(100);
+  await expect(tray.getByRole('button', { name: 'Edit sketch' })).toBeVisible();
+  await page.screenshot({ path: join(shots, 'sketch-attached.png') });
+
+  const fonts = await page.evaluate(async () => {
+    await document.fonts.ready;
+    return [...document.fonts].filter((f) => (f.family === 'Excalifont' || f.family === 'Assistant') && f.status === 'error').length;
+  });
+  expect(fonts).toBe(0);
+  expect(violations).toEqual([]);
+  expect(failed.filter((f) => /woff2|esm\.sh/.test(f))).toEqual([]);
+
+  // Leave the panel empty for the tests after this one.
+  await tray.getByRole('button', { name: 'Remove sketch.png' }).click();
+  await expect(tray).toHaveCount(0);
 });
 
 test('the preview asks before loading from a site: Allow once, Always allow, and the CSP that follows (ADR 0032)', async () => {
