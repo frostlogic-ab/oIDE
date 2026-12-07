@@ -17,7 +17,8 @@ would be told to commit and merge, could change the repo, and costs a `git workt
 1. **An artifact agent** is an ordinary oIDE agent (the user's own unmodified `claude` CLI, not
    queued behind Max running (amended 2026-12-07, below), on the Wall, asking for permissions) with `AgentSpec.artifactId` and
    `workIn: 'artifact-folder'`. Only main makes one (`artifacts.startAgent`); `agents.spawn` refuses
-   both fields. One live agent per artifact (`busy` otherwise).
+   both fields. One live agent per artifact (`busy` otherwise; amended 2026-12-07, below: up to three live
+   conversations at once).
 2. **It works in an empty scratch folder** `<userData>/artifact-agents/<agentId>`: no repo, no
    branch, no `.oide/setup`, no git watching or diff. Archiving with "delete worktree" deletes the
    folder. The project (the artifact's own, or one the user picks for a personal artifact) still
@@ -92,3 +93,30 @@ Wall"), and Wall tiles grew Open artifact and Commit just for it. An artifact ag
   badge counts it as before.
 - **New conversation** archives the agent without "Archived" or "the Wall": "New conversation. The earlier one is in
   History", with Undo bringing it back into the panel.
+
+## Amendment (2026-12-07): several conversations at once on one artifact
+
+Decision 1's "one live agent per artifact" made a person choose: keep chatting with a board's agent about
+small edits, or plan a goal with a planning agent (planning ended the chat, which went to History), and two
+plans could never run side by side. Ending a conversation, or waiting for its turn to end, got in the way.
+Artifact conversations take no Max running slot (the first amendment), so a cap per artifact keeps them in
+check instead.
+
+- **Up to `MAX_LIVE_ARTIFACT_CONVERSATIONS` (3, protocol) live conversations per artifact.** `artifacts.startAgent`
+  and `artifacts.planBoard` start a new one alongside the live ones and refuse with `busy` only at the cap,
+  with a message naming it, one conversation to end (the oldest not on a turn, else the oldest) and how (its
+  tab's menu in the Agent panel › End conversation). `agents.unarchive` applies the same cap to an artifact
+  conversation (Continue, Undo). `planBoard` no longer ends a live conversation, and its `stop` input
+  (Stop and plan) is gone. `liveArtifactAgent` becomes `liveArtifactAgents` (all live ones, newest first).
+- **The write guard keeps them from overwriting each other.** Each conversation's whole `artifacts_write`
+  carries the version it last read as `baseVersion` (the MCP server's per-agent `seen` map), so one never
+  replaces a version another wrote since: it is told to read again. Edits (`edits`) apply to the latest
+  version by their own text; board changes go through `board_update` operations under the artifact's lock.
+  `commit` already waits until no live conversation of the artifact is on a turn.
+- **The person ends conversations.** Nothing ends one on its own any more: the Agent panel's switcher lists
+  the live ones (an ARIA tablist with title, status and a needs-you mark on one that waits while not
+  selected; Ctrl/Cmd+Alt+← / → switch), New conversation starts another alongside, and End conversation
+  (the selected tab's menu) archives one to History with Undo. The selection is kept per artifact and falls
+  back to the newest; a notification about one opens the artifact with it selected.
+- **Telemetry**: `board_plan_started` replaces `replaced` with `alongside` (how many were live), and
+  `artifact_agent_started` gains `alongside`.

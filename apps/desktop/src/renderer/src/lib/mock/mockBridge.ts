@@ -30,7 +30,7 @@ import { focusDiffs, focusEvents, focusHandlers, patchFocusAgent, startFocusDemo
 import { libraryHandlers, seedLibrarySettings } from './library';
 import { createScmHandlers } from './scm';
 import { mockUsageStats } from './usage';
-import { seedAgents, seedArchived, seedArtifactConversations, seedProjects, wallHandlers, wallMockMode } from './wall';
+import { seedAgents, seedArchived, seedArtifactConversations, seedLiveArtifactConversations, seedProjects, wallHandlers, wallMockMode } from './wall';
 
 type Listener = (payload: unknown) => void;
 
@@ -46,6 +46,7 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
   // `?wall=states|empty|no-projects` in the dev URL switches the Wall fixtures (see ./wall.ts).
   const wallMode = wallMockMode();
   const agents = new Map<string, AgentSummary>(seedAgents(fx.agents, wallMode).map((a) => [a.id, structuredClone(patchFocusAgent(a))]));
+  for (const a of seedLiveArtifactConversations(typeof location !== 'undefined' ? location.search : '')) agents.set(a.id, a);
   // `?prfix=held`: a-webhook's PR conflicts with main and it is over its budget, so PR auto-fix could not send it the conflicts (Review).
   const webhook = agents.get('a-webhook');
   if (typeof location !== 'undefined' && new URLSearchParams(location.search).get('prfix') === 'held' && webhook) {

@@ -374,7 +374,7 @@ placeholders marked `PLACEHOLDER` (the Wall placeholder lists agents with the sh
 
 `lib/keymap.ts` holds every shortcut in one rebindable map (`DEFAULT_BINDINGS`, which is `DEFAULT_KEYBINDINGS` from `@oide/protocol` so main's macOS menu bar shows the same keys, see [app-menu](app-menu.md)): J next agent,
 K previous, N next that needs you, Y allow, D deny, Esc back, Mod+K command bar, Mod+Enter send,
-Shift+Tab switch mode, Alt+←/→ history, Mod+Shift+N new window, Mod+Shift+F search in files and Mod+Shift+V Markdown preview / edit (Files screen scope), Mod+Shift+H the artifact Agent panel's History (Artifacts open view). `Mod` is Cmd on macOS, Ctrl elsewhere. It listens on the
+Shift+Tab switch mode, Alt+←/→ history, Mod+Shift+N new window, Mod+Shift+F search in files and Mod+Shift+V Markdown preview / edit (Files screen scope), Mod+Shift+H the artifact Agent panel's History and Mod+Alt+←/→ its previous / next conversation (Artifacts open view). `Mod` is Cmd on macOS, Ctrl elsewhere. It listens on the
 renderer window only (never OS-global). The mouse's back / forward side buttons (`MouseEvent.button`
 3 / 4, `MOUSE_NAV_ACTIONS`) run `nav.back` / `nav.forward` through the same scopes, so they step
 through the router history like Alt+←/→ (also inside inputs and editors), and a modal scope blocks

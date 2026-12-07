@@ -219,8 +219,9 @@ retrieval first), `import` (pasted content or one picked file), `uses`, `readVer
   link. Also fixes old `brokenImport` artifacts.
 - `startAgent { id, projectId?, text, attachments?, mode?, model? } → AgentSummary` (ADR 0017,
   `services/artifact-agent.ts`): the artifact's agent, with `text` as its first message. It runs under
-  the artifact's own project, else `projectId`, else `needs_project`; `busy` while the artifact has a
-  live agent or is being retrieved. Mode and strategy default to what Spawn uses for the project. Its
+  the artifact's own project, else `projectId`, else `needs_project`. It starts alongside the artifact's
+  live conversations; `busy` when there are already `MAX_LIVE_ARTIFACT_CONVERSATIONS` (3, protocol) of them
+  (main's message names the cap and one to end) or the artifact is being retrieved. Mode and strategy default to what Spawn uses for the project. Its
   title is the first line of `text`, at most 60 characters ("Add a Shipped column…",
   `artifactAgentTitle`), so the artifact's conversations tell apart in its History; "Edit <title>" when
   the message has no words.
@@ -373,20 +374,57 @@ Tests: `packages/store/test/artifacts-multifile.test.ts`, `packages/store/test/a
 [screen-artifacts.md](screen-artifacts.md): editors per kind, the Files panel, the retrieval states
 (Retrieving, Failed with Retry and Delete, Update on a linked artifact), history, rename and delete.
 
-The Agent panel's empty state (no conversation yet, or right after **New conversation**) names what the
+The Agent panel's empty state (no conversation yet, or **New conversation** chosen) names what the
 chat is for per kind: docs and designs point to Comment above the preview, whiteboards say to describe
 the change in words, and a board points whole features, fixes and improvements to **Plan with an
 agent…** (a button in the panel that opens the board's Plan dialog, disabled with the reason where Plan
 can't run) and keeps the chat for small changes to the board itself; its composer reads "A small change
 to this board…" ([kanban-boards](kanban-boards.md#plan-with-an-agent)).
 
+### Several conversations at once
+
+An artifact has up to `MAX_LIVE_ARTIFACT_CONVERSATIONS` (3) live conversations at once ([ADR 0017](../../adr/0017-artifact-agents.md),
+amendment 2026-12-07: several conversations): keep chatting with a board's agent about small edits while
+a planning agent works through a goal, or run two plans side by side. They take no Max running slot, so
+the cap per artifact keeps them in check. `artifacts.startAgent`, `artifacts.planBoard` and
+`agents.unarchive` (Continue, Undo) refuse a fourth with `busy`; the message names the cap and the
+conversation to end first (the oldest not on a turn, else the oldest: `assertArtifactConversationRoom`).
+Their writes never replace a version they have not read (the MCP server's write guard: a whole
+`artifacts_write` carries the version the agent saw as `baseVersion`), and Commit waits for every one of
+them.
+
+The panel's switcher, a row under its header (`ConversationSwitcher` in `AgentPanel.tsx`):
+
+- an ARIA tablist ("Conversations") of the live ones, oldest at the left (`conversationTabs`), each with its
+  title (its first message, or "Plan: …") and status dot. One that waits for a permission or an answer
+  while another is selected carries the amber needs-you mark ("!", and ", needs you" for screen
+  readers). ← / → / Home / End move between tabs; **Ctrl/Cmd+Alt+← / →**
+  (`artifacts.agentPrevConversation` / `artifacts.agentNextConversation`, named in each tab's tooltip)
+  switch from anywhere in the open view, wrapping around (`adjacentConversation`);
+- the selected conversation's menu (⋯): **End conversation** (`endArtifactConversation`, stores/archive.ts):
+  archived, so it goes to History; one still on a turn asks "Stop it and end the conversation?" first.
+  Toast `Ended "<title>". It is in History` with Undo, which brings it back as a live tab;
+- **New conversation** (plus icon): a "New conversation" tab with the first-message composer, next to the
+  live ones, which keep going. Disabled at the cap, its tooltip saying which one to end.
+
+The selection is kept per artifact in the open view's UI store (`feedbackStore`'s `conversation`, an agent id
+or `NEW_CONVERSATION`), and `artifactAgentOf(agents, artifactId, selected)` (model.ts) gives the live ones
+(newest first) plus the selected one, falling back to the newest when the pick ended or is unknown. A first
+message, Plan with an agent and Continue select the conversation they start. A desktop notification
+(`artifacts.openRequested { id, agentId }`), a toast's Open, the rail's Artifacts item and the Command bar
+open the artifact with the conversation they are about selected (`openArtifactAgent(artifactId, agentId)`).
+Everything below the switcher (status, settings, Commit, transcript, permission prompt, composer, and the
+Feedback tray's "Send N to agent") belongs to the selected conversation. The collapsed strip shows the dot
+of one that waits, else the selected one's.
+
 ### History: earlier conversations
 
-An artifact can have had many conversations, one live at a time. The panel header's **History** button
+An artifact can have had many conversations. The panel header's **History** button
 (clock icon, `artifacts.agentHistory`, Ctrl/Cmd+Shift+H, named in its tooltip) opens a list over the
-panel (`AgentHistory.tsx`): the live conversation from the agents store plus the ended ones from
+panel (`AgentHistory.tsx`): the live conversations from the agents store plus the ended ones from
 `agents.listArchived { artifactId, limit: 200 }` (held in `stores/archive.ts`'s `byId`, never in the Wall's
-Archived list or count), newest first (`artifactConversations` in `model.ts`). Each row:
+Archived list or count), live ones at the top, each group newest first (`artifactConversations` in
+`model.ts`). Each row:
 
 - the title (its first message; planning conversations "Plan: …"), its status (Live while on a turn, Idle,
   Ended), when it started and was last active ("2h ago"), and its model;
@@ -399,14 +437,8 @@ Archived list or count), newest first (`artifactConversations` in `model.ts`). E
 Keyboard: Up / Down / Home / End move between rows (the conversation shown has focus first), Enter opens
 one, Esc closes and returns focus to the button.
 
-Opening an ended conversation shows its transcript read-only (`agents.events`), with **Back** and
-**Continue this conversation** (`continueConversation`): the artifact's current conversation ends first
-(stopped when it works, after "Stop it and continue this conversation?"; archived, so it is in History),
-then `agents.unarchive` brings this one back and the CLI resumes its session (`--resume`) in the same
-scratch folder on the next message. Toast `Continuing "<title>". "<current>" is in History` with Undo
-(which swaps back).
-
-**New conversation** (plus icon, next to History) works at any time: while the agent works it asks "Stop
-it and start a new conversation?" (Stop, then archive); otherwise it archives at once. Toast "New
-conversation. The earlier one is in History" with Undo (continues it again). Retention follows the
-archive's rules.
+Opening a live conversation selects its tab. Opening an ended one shows its transcript read-only
+(`agents.events`), with **Back** and **Continue this conversation** (`continueConversation`):
+`agents.unarchive` brings it back as a live tab next to the others (nothing ends) and the CLI resumes its
+session (`--resume`) in the same scratch folder on the next message; toast `Continuing "<title>"`. At the cap
+Continue is off and the panel says which conversation to end first. Retention follows the archive's rules.

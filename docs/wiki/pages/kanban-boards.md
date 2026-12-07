@@ -273,16 +273,19 @@ criteria, and [Autopilot](autopilot.md) orders by Priority and Blocked by.
   `artifacts.planBoard { id, goal, context, attachments?, projectId?, mode?, model?, source? }`
   (`attachments`: `MessageAttachments`, the limits of `artifacts.startAgent`; `source`: where the
   dialog was opened, `header` or `agent_panel`, telemetry only, default `header`); on success the Agent
-  panel opens on the planning agent, whose first message shows the screenshots. When the board's chat (its
-  live artifact agent) is still mid-turn, the dialog says so ("<title> is still working on this board.
-  Stop and plan ends its turn; the conversation stays in the Agent panel's History.") and its button is
-  **Stop and plan** (`stop: true`); a `busy` answer (it started working meanwhile) switches the dialog to
-  that too. A board without a project, or where every column is the queue or done, says so and cannot
-  start.
+  panel opens with the planning agent selected, whose first message shows the screenshots. It starts
+  alongside the board's live conversations ([artifacts](artifacts.md#several-conversations-at-once)): with
+  any, the dialog says "**<title>** keeps going. Switch between conversations at the top of the Agent
+  panel." (two: "**A** and **B** keep going.", oldest first), and the success toast adds "Your other
+  conversations keep going: switch at the top of the Agent panel." At `MAX_LIVE_ARTIFACT_CONVERSATIONS` (3)
+  it says before Start, which is off, that the board already has 3 live conversations and which one to end
+  first (the oldest not on a turn) and how (its tab's menu › End conversation); a `busy` answer (another
+  started meanwhile) shows main's message. A board without a project, or where every column is the queue or
+  done, says so and cannot start.
 - **Plan with an agent or the Agent panel**: both talk to an agent about the board, but Plan is for whole
   features, fixes and improvements (the planning brief, read-only project access, cards only into the
   plan column), and the Agent panel's chat is for small changes to the board itself. So a board's Agent
-  panel with no conversation (also right after **New conversation**) says so in two paragraphs:
+  panel with no conversation (also with **New conversation** chosen) says so in two paragraphs:
   "Planning a new feature, fix or improvement? Use **Plan with an agent…**: it reads the project and adds
   cards to <plan column> with acceptance criteria, priority, effort and blockers." with its own **Plan
   with an agent…** button (28px, opens the same dialog; `AgentPanel`'s `onPlan`, given by
@@ -298,11 +301,10 @@ criteria, and [Autopilot](autopilot.md) orders by Priority and Blocked by.
 - **Main starts it** (`ArtifactAgentService.plan`): the board's artifact agent (`workIn:
   'artifact-folder'`, `artifactId` = the board) with `AgentSpec.boardPlan: true`, titled "Plan: <start of
   the goal>", on Claude Code only, in the project's default mode **capped at Auto** (never Bypass), no
-  techniques or extensions. A live artifact agent of the board (its chat) never blocks planning: once
-  every check passed, main ends it (`agents.archive`; stopped first with `stop: true`) and it stays in the
-  Agent panel's History ([artifacts](artifacts.md#history-earlier-conversations)), where it can be
-  continued; the toast adds "The earlier conversation is in History." Only a chat still mid-turn without
-  `stop` is refused with `busy`, which the dialog turns into Stop and plan. Context files
+  techniques or extensions. The board's live conversations (its chat, other plans) never block planning
+  and keep going: the planning agent starts alongside them (ADR 0017, amendment 2026-12-07). Only a board
+  that already has `MAX_LIVE_ARTIFACT_CONVERSATIONS` live ones is refused with `busy`, naming the cap and
+  one to end. Their writes never replace a board version they have not read. Context files
   must be relative paths inside the project (`assertInside`, links followed); they reach the agent as
   absolute paths. Attachments go to `spawn` with the first message, checked by `validateAttachments`
   as for any agent. `boardPlan` is set only by main: Spawn, agents and extensions are refused (`forbidden`).
@@ -335,11 +337,11 @@ criteria, and [Autopilot](autopilot.md) orders by Priority and Blocked by.
   a person moves one of its cards out of the plan column (approves it), the card is theirs. A refused
   batch writes nothing. The board's other artifact agents keep their usual rights.
 - After planning, the person reads the cards in Proposed, edits them, and approves the ones they want by
-  moving them into the queue ([Approval by a person](#approval-by-a-person)). The planning agent stays the
-  board's agent in the Agent panel (messages to it keep the same limits) until New conversation, another
-  plan or Continue on an earlier conversation ends it (it stays in History).
-- **Telemetry**: `board_plan_started { context, source, images, replaced }` (`replaced`: none, idle, or stopped
-  with Stop and plan) and `board_plan_refused { reason }`
+  moving them into the queue ([Approval by a person](#approval-by-a-person)). The planning conversation
+  stays a tab in the board's Agent panel (messages to it keep the same limits) until the person ends it
+  (its tab's menu › End conversation; it stays in History).
+- **Telemetry**: `board_plan_started { context, source, images, alongside }` (`alongside`: how many of the
+  board's conversations were live, a count bucket) and `board_plan_refused { reason }`
   ([telemetry](telemetry.md)); never the goal, the cards or the paths.
 
 ## Store and main
