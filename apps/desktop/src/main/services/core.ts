@@ -1487,6 +1487,9 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     // A fixer of a failing main merges first; any merge has main looked at again at once (the hold may end).
     fixesMain: (id) => MainFixService.isFixer(agents.supervisor.spec(id)),
     onMerged: (projectId) => void baseChecks.lookNow(projectId).catch(() => undefined),
+    // Conflicts with main go to the agent as a gated round, the way keep-current sends them ("Conflicts with
+    // main", set by mergeMainIntoBranch); the rare conflict of the final merge goes as Merge's own conflicts.
+    onConflicts: (id) => verification.conflictRound(id, () => git.askToResolve(id, agents.supervisor.get(id)?.baseConflict ? 'keep-current' : 'merge')),
     // "Checks pass" means the project's own checks, declared and accepted here, pass on the merged tree.
     hasChecks: async (projectId) => {
       const c = await checks.forProject(projectId);
@@ -1508,7 +1511,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     isChanged: (err) => err instanceof LandingChanged,
     emit: (status) => void ctx.emit('landing.changed', status),
     notify: (n) => void ctx.emit('notify', n),
-    track: (outcome) => void ctx.telemetry?.service.track('local_landing', { outcome }),
+    track: (outcome, extra) => void ctx.telemetry?.service.track('local_landing', { outcome, ...extra }),
     log: ctx.log,
   });
   late.localLanding = localLanding;

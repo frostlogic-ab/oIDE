@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -1147,7 +1147,17 @@ describe('GitService one-click git flows (real repositories)', { timeout: 60_000
       settings: { get: () => ({ agents: { fetchIntervalMinutes: 10, cleanup: opts.cleanup ?? 'after-7-days', autoFixPrs: { conflicts: true, ci: true } } }), onChange: () => () => {} } as never,
       worktrees: {} as never,
       projects: { get: () => project, require: () => project } as never,
-      agents: { list: () => [agent], get: () => agent, setDiff: () => {}, setPr: () => {} },
+      agents: {
+        list: () => [agent],
+        get: () => agent,
+        setDiff: () => {},
+        setPr: () => {},
+        setBaseConflict: (_id, c) => {
+          if (c) agent.baseConflict = c;
+          else delete agent.baseConflict;
+        },
+        setKeptBoth: () => {},
+      },
       archiveMerged,
       removeWorktreeOf,
       gh: gh as never,
@@ -1264,6 +1274,45 @@ describe('GitService one-click git flows (real repositories)', { timeout: 60_000
     expect(t.onRemote('done.txt')).toBe('committed\n');
     expect(t.onRemote('wip.txt')).toBeUndefined();
     expect(run(t.wt, 'status', '--porcelain')).toContain('wip.txt');
+    await t.svc.dispose();
+  });
+
+  it('mergeMainIntoBranch (local landing): a real conflict aborts the merge, leaves the worktree as it was and sets Conflicts with main', async () => {
+    const t = setup({ pushed: false });
+    writeFileSync(join(t.wt, 'f.txt'), 'the branch says this\n');
+    run(t.wt, 'add', '-A');
+    run(t.wt, 'commit', '-q', '-m', 'branch edit');
+    const head = run(t.wt, 'rev-parse', 'HEAD').trim();
+    writeFileSync(join(t.main, 'f.txt'), 'main says that\n');
+    run(t.main, 'add', '-A');
+    run(t.main, 'commit', '-q', '-m', 'main edit');
+    const sha = run(t.main, 'rev-parse', 'HEAD').trim();
+    const r = await t.svc.mergeMainIntoBranch('a1', 'main', sha);
+    expect(r).toMatchObject({ ok: false, conflicts: ['f.txt'], merged: false });
+    expect(run(t.wt, 'rev-parse', 'HEAD').trim()).toBe(head);
+    expect(run(t.wt, 'status', '--porcelain').trim()).toBe('');
+    expect(readFileSync(join(t.wt, 'f.txt'), 'utf8')).toBe('the branch says this\n');
+    // What Ask to resolve › keep-current sends: the local base branch at that commit, and the files.
+    expect(t.agent.baseConflict).toMatchObject({ target: 'main', targetSha: sha, files: ['f.txt'], binary: [], submodules: [] });
+    // Once main comes in cleanly (here: the person resolved it by hand), it is cleared.
+    run(t.wt, 'merge', '-q', '-X', 'ours', '--no-edit', sha);
+    expect(await t.svc.mergeMainIntoBranch('a1', 'main', sha)).toMatchObject({ ok: true, merged: false });
+    expect(t.agent.baseConflict).toBeUndefined();
+    await t.svc.dispose();
+  });
+
+  it('mergeMainIntoBranch (local landing): an add/add conflict with keep-both on is resolved and sets no Conflicts with main', async () => {
+    const t = setup({ pushed: false });
+    writeFileSync(join(t.wt, 'f.txt'), 'base\nrow from the agent\n');
+    run(t.wt, 'add', '-A');
+    run(t.wt, 'commit', '-q', '-m', 'branch row');
+    writeFileSync(join(t.main, 'f.txt'), 'base\nrow from main\n');
+    run(t.main, 'add', '-A');
+    run(t.main, 'commit', '-q', '-m', 'main row');
+    const sha = run(t.main, 'rev-parse', 'HEAD').trim();
+    expect(await t.svc.mergeMainIntoBranch('a1', 'main', sha)).toEqual({ ok: true, conflicts: [], merged: true });
+    expect(readFileSync(join(t.wt, 'f.txt'), 'utf8')).toBe('base\nrow from main\nrow from the agent\n');
+    expect(t.agent.baseConflict).toBeUndefined();
     await t.svc.dispose();
   });
 

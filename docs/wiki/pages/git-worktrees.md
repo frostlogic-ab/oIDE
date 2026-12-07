@@ -152,7 +152,10 @@ holders ([reliability](reliability.md#windows)).
   `localMainCheck(projectId, base, push)` says whether the main checkout may take a merge (on `base`, no
   local changes tracked or untracked, no merge/revert/cherry-pick in progress; with push an upstream, not
   behind, nothing unpushed) or names the hold; `branchHas(agentId, sha)`; `mergeMainIntoBranch` (under the
-  agent's `serialPush`, leftovers committed first, `mergeRefInto`); `mergeLocal(agentId, { autoStash: false,
+  agent's `serialPush`, leftovers committed first, `mergeRefInto`; a conflict keep-both did not resolve aborts the
+  merge and sets the agent's `baseConflict` (target the local `base`, `targetSha` main's HEAD, files, binary and
+  submodules from `merge-tree`) as `mergeLandsOn` does, so Ask to resolve › keep-current, by a person or the
+  gate's conflict round under Autopilot, can send it; a clean merge clears it); `mergeLocal(agentId, { autoStash: false,
   beforeMerge })`: with `beforeMerge` the commit of leftovers, the check, and the merge run in one
   serialised section, and the merge takes the branch commit pinned before the check (a branch that moved
   meanwhile, or anything left uncommitted, throws `LandingChanged`); `pushMain` (plain `git push`, never
