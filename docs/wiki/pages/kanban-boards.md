@@ -325,7 +325,10 @@ criteria, and [Autopilot](autopilot.md) orders by Priority and Blocked by.
 - Every agent's contract mentions boards and the two tools; a board context chip is described with
   them (`describeArtifact`, kind from `resolveArtifact`). A board's artifact agent (Agent panel) gets
   `boardArtifactContract`: change it only with `board_update`, close a ticket by moving it to the done
-  (or won't do) column, never rewrite the file.
+  (or won't do) column, never rewrite the file. Its contract names the project's folder (Claude Code):
+  it reads the code there with Read, Grep, Glob and read-only git, without a prompt, so "check the
+  codebase and create cards" needs no search for the repository; its edit tools are denied in that
+  folder ([Artifacts › MCP tools and agents](artifacts.md#mcp-tools-and-agents)).
 - **Start an agent** (card panel) opens Spawn with the board's project, the board as a context chip
   and the goal `goalForCard` (in `@oide/protocol`, so main builds the same text for
   [Autopilot](autopilot.md), which passes `approvedOnly`: title and body only, columns by id): the

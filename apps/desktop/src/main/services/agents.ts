@@ -544,7 +544,7 @@ export class AgentsService {
         const p = o.projects.get(projectId);
         if (!p) return undefined;
         const eff = await o.settings.forProject(p.path, { trusted: p.trusted });
-        return { path: p.path, trusted: p.trusted, rules: { allow: eff.permissions.allow, ask: eff.permissions.ask, deny: eff.permissions.deny } };
+        return { path: p.path, name: p.name, trusted: p.trusted, rules: { allow: eff.permissions.allow, ask: eff.permissions.ask, deny: eff.permissions.deny } };
       },
       extensionTools: async (spec, agentId) => (this.extensions ? (await this.extensions.agentConfig(spec, agentId)).tools : []),
       extraMcpServers: async (spec, agentId) => (this.extensions ? (await this.extensions.agentConfig(spec, agentId)).servers : {}),
