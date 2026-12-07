@@ -109,13 +109,20 @@ export function snapshotArtifactPage(url: string): Promise<SnapshotOutcome> {
   return new Promise((resolve) => {
     const win = new BrowserWindow({
       ...SNAPSHOT_PAGE,
+      useContentSize: true,
       show: false,
       skipTaskbar: true,
       focusable: false,
       paintWhenInitiallyHidden: true,
+      enableLargerThanScreen: true,
       // The same hardened preferences as the capture window (page-capture-window.ts), on the default session.
       webPreferences: { ...HIDDEN_PAGE_PREFERENCES },
     });
+    // Windows shrinks a new window to fit the display (`enableLargerThanScreen` is macOS only), so on a
+    // 1024x768 or 1366x768 screen the design would render narrower than its 1280px page; a resize after
+    // creation is not clamped.
+    const [contentWidth, contentHeight] = win.getContentSize();
+    if (contentWidth !== SNAPSHOT_PAGE.width || contentHeight !== SNAPSHOT_PAGE.height) win.setContentSize(SNAPSHOT_PAGE.width, SNAPSHOT_PAGE.height);
     snapshotWindows.add(win);
     let done = false;
     const finish = (r: SnapshotOutcome) => {

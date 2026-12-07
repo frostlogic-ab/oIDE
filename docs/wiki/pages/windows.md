@@ -21,6 +21,11 @@ when it is; it wraps to the top-left of that display's work area when the step w
 saved bounds (`window-state.json`); every window saves its bounds when moved, resized or closed, so
 the last one wins.
 
+On a display smaller than the window (the CI runners: 1024x768 on Windows) the OS shrinks
+the new window toward the screen, down to the 1100x720 minimum, and the step never fits, so it opens at
+the work area's corner. `e2e/windows.spec.ts` checks the position with `cascadePosition` on the real
+work areas, and the size only on a display with room for the step.
+
 ## One process, one profile
 
 The single-instance lock is per userData folder. A second start on the same profile asks the

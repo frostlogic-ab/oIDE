@@ -280,8 +280,9 @@ whiteboard read whole, each time the screen opened. `artifacts.thumbnail` (`Arti
 each card only what it needs:
 
 - **design**: a JPEG of the page's first screen. Main loads `previewUrlOf(meta)` in a hidden, offscreen
-  window (`Platform.snapshotPage` = `snapshotArtifactPage`, 1280x800, ~0.9 s settle after load for React
-  and fonts, 15 s timeout), resizes the capture to 640px wide and writes
+  window (`Platform.snapshotPage` = `snapshotArtifactPage`, 1280x800 content, ~0.9 s settle after load for React
+  and fonts, 15 s timeout; the window is resized to 1280x800 right after creation, because Windows
+  shrinks a new window to fit a smaller screen and a later resize is not clamped), resizes the capture to 640px wide and writes
   `<userData>/artifact-thumbnails/<sha256(id)[:20]>-<version>-<updatedAt>.jpg`, removing the
   artifact's older files (and all of them on delete; at most 500 files, oldest first). Snapshots run
   one at a time; cards asking for the same one share it; one that fails or times out is not retried for
