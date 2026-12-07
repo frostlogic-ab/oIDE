@@ -1096,6 +1096,9 @@ describe('Plan with an agent (kanban-boards.md)', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Plan with an agent' });
     expect(dialog.textContent).toMatch(/adds cards to Proposed/);
     expect(dialog.textContent).toMatch(/Nothing reaches Approved or starts until you move it there/);
+    // A top dialog's body has no padding: the form brings the description's px-5 inset and space above and below.
+    const form = within(dialog).getByLabelText('Goal').closest('form')!;
+    expect(form.className.split(' ')).toEqual(expect.arrayContaining(['px-5', 'pt-4', 'pb-5']));
     const start = within(dialog).getByRole('button', { name: 'Start planning' });
     expect((start as HTMLButtonElement).disabled).toBe(true);
     fireEvent.change(within(dialog).getByLabelText('Goal'), { target: { value: 'Add SSO' } });
