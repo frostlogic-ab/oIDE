@@ -106,7 +106,8 @@ A disabled `Button` / `IconButton` keeps pointer events (not-allowed cursor, no 
 `title` shows on hover: give a disabled button a `title` that says why ("Choose a location first.").
 Text cut off with `truncate` / `line-clamp` carries the full value as its `title`. A `Dialog` leaves
 focus on a field that took it with `autoFocus`; otherwise it focuses `initialFocus` or the first
-focusable element. A list that fails to load says so with a Try again, never an empty state or an
+focusable element. A `Dialog` body scrolls when the window is short, so a popover inside one must
+portal out (`Menu portal`, `Tooltip`) or it is clipped. A list that fails to load says so with a Try again, never an empty state or an
 endless "Loading…".
 
 A dialog whose action is in flight (delete, rename, restart) stays open until it finishes: Esc, the
@@ -167,7 +168,7 @@ colours come from `agentStatusMeta(status)` / `subagentStatusMeta(status)` (`lab
 | `Badge` | "not reviewed", "Bypass", "read only", "asks first", "edited" | tones `neutral`, `warn`, `ok`, `bad`, `review`, `accent`, `violet` |
 | `DiffStat` | "7 files · +214 −37" | U+2212 minus |
 | `Kbd` | Ctrl K, J, K, N, Esc | tones `default`, `on-fill`, `warn` |
-| `Dialog` | Compact this session?, Spawn | `role="dialog"` + `aria-modal`, focus trap, Esc, focus restore; `position` `center` / `top`; `icon`, `footer` |
+| `Dialog` | Compact this session?, Spawn | `role="dialog"` + `aria-modal`, focus trap, Esc, focus restore; `position` `center` / `top`; `icon`, `footer`; both variants cap the height at the window and scroll the body, so the header and footer actions stay on screen in a short window |
 | `Menu` | dropdowns | menu button, `role="menu"`, arrow keys, Esc; `checked` makes pick-one items `menuitemradio` with a tick; `portal` renders the list in `document.body` for triggers inside clipping boxes (closes on window resize or when a box holding the trigger scrolls); pick-one menus open on the checked item; `triggerTitle` is a native hover hint; the item under the pointer or keyboard focus gets `bg-selected` |
 | `ContextMenu` | right-click menus (Files tree) | `role="menu"` at a viewport point in `document.body`, kept inside the window; entries are `MenuItem`s or `{ id, separator: true }`; first item focused, arrow keys / Home / End, Enter picks, Esc / Tab close and refocus the opener; closes on a click outside, scroll, resize or window blur; the item under the pointer or keyboard focus gets `bg-selected` |
 | `Tooltip` | `.tip` bubbles | light bubble, hover and keyboard focus, sets `aria-describedby`; `portal` renders it fixed in `document.body` for triggers inside scroll boxes (kept 8px inside the window, measured again while open; a press closes it and the focus a click gives does not reopen it; Escape closes it wherever focus is, and still reaches other Escape handlers); `disabled` drops the bubble and `aria-describedby` but keeps the trigger mounted |

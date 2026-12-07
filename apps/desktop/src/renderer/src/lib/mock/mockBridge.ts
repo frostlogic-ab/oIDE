@@ -97,6 +97,7 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
       })),
     };
   };
+  let telemetryPrompt = typeof location !== 'undefined' && new URLSearchParams(location.search).get('telemetry') === 'prompt';
   let landingPaused = false;
   // `?landing=demo`: local landing on for a project with an agent ready for review, being checked with main.
   const landingDemo = typeof location !== 'undefined' && new URLSearchParams(location.search).get('landing') === 'demo';
@@ -150,6 +151,12 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
     // Source control, Review, Files (git.*, review.*, files.*): see ./scm.ts. Later keys override.
     ...createScmHandlers({ agents, emit, fallbackDiffs: { ...fx.diffs, ...focusDiffs }, artifacts: fx.artifacts }),
     'app.info': () => ({ version: '0.1.0-mock', platform: 'browser', userData: '/mock/userData' }),
+    // `?telemetry=prompt`: the first-run telemetry question opens (dev screenshots of a tall center dialog).
+    'telemetry.status': () => ({ available: true, usageAnalytics: false, errorReports: false, showPrompt: telemetryPrompt }),
+    'telemetry.consent': ({ choice }) => {
+      if (choice !== 'shown') telemetryPrompt = false;
+      return { available: true, usageAnalytics: choice === 'accept', errorReports: choice === 'accept', showPrompt: telemetryPrompt };
+    },
     'app.diagnostics': () => {
       const checks = [
         { id: 'cli', label: 'Claude Code CLI', status: 'ok' as const, value: '2.1.325 · ~/.local/bin/claude', detail: 'In the tested range.' },

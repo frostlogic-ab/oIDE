@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
+import { Children, useEffect, useId, useRef, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { cn } from './cn.js';
 import { IconButton } from './Button.js';
 
@@ -17,7 +17,10 @@ export interface DialogProps {
   footer?: ReactNode;
   /** 440 (confirm), 560, 720 (Spawn). */
   width?: number;
-  /** `center` for confirms, `top` (64px from top) for large forms like Spawn. */
+  /**
+   * `center` for confirms, `top` (64px from top) for large forms like Spawn. Both cap the height at the
+   * window and scroll the body, so popovers inside must portal out (`Menu portal`) or they are clipped.
+   */
   position?: 'center' | 'top';
   /** Show the close (×) button in the header. Default true for `top`, false for `center`. */
   showClose?: boolean;
@@ -129,7 +132,7 @@ export function Dialog({
       >
         {position === 'center' ? (
           <>
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-3 shrink-0">
               {icon}
               <div className="flex flex-col gap-[3px] flex-1 min-w-0">
                 <h2 id={titleId} className="m-0 text-[15px] font-semibold">
@@ -144,8 +147,15 @@ export function Dialog({
               {headerActions}
               {close && <IconButton icon="close" aria-label="Close" size={32} onClick={onClose} />}
             </div>
-            {children}
-            {footer && <div className="flex flex-wrap justify-end gap-2">{footer}</div>}
+            {/* The body takes what the header and footer leave of the capped height and scrolls, so a tall
+                dialog on a short window keeps its footer actions on screen. It bleeds into the dialog's
+                padding (-mx-5 px-5, -my-2 py-2) so focus rings and small overhangs are not clipped. */}
+            {Children.toArray(children).length > 0 && (
+              <div className="flex flex-col gap-3.5 min-h-0 min-w-0 -mx-5 px-5 -my-2 py-2 overflow-y-auto overflow-x-hidden">
+                {children}
+              </div>
+            )}
+            {footer && <div className="flex flex-wrap justify-end gap-2 shrink-0">{footer}</div>}
           </>
         ) : (
           <>
