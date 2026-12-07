@@ -88,7 +88,7 @@ At most one start per evaluation, only when every line holds; otherwise each boa
 | Signed in | `signed_out` | the Claude Code account is not known to be signed out (an agent on it hit an auth error); opening its sign-in terminal clears that (`AccountsService.signInStarted`). Codex: not known to be signed out (`codex login status`, or an agent's auth error) |
 | Trust | `untrusted` | the board's project is open and trusted |
 | Something to start | `nothing_eligible` | an eligible card |
-| Main passes | `main_failing` | the verification gate has not found one of the project's declared checks failing on main ([verification › Not caused by this branch](verification.md#not-caused-by-this-branch-the-base-comparison), `BaseChecksService.mainFailing`); a new agent would start from a broken base. Setting `agents.autopilot.holdWhileMainFails` (Settings › Agents › Autopilot › Hold starts while main fails a check, on by default). The board line says "Holding: main fails Test", the status bar "Autopilot holding: main fails Test", both with **Check main again** ("Checking main…" while it runs): fetch main, run the check on its tip now, end the hold when it passes. It clears once those checks pass on main's tip: a commit in the project folder, a fetch round, or the hold's own fetch of the default branch every 90 seconds (also with the background fetch off), where a fix merged on GitHub counts once `origin/main` has it. When oIDE could not run the check on the same tip twice, the tooltip says so and why (the machine, not the code). When the hold ends Autopilot evaluates at once (`onMainChanged` → `poke`). `main.log` has an info line when a hold starts and when it ends ([verification › What main fails](verification.md#not-caused-by-this-branch-the-base-comparison)). With [Fix main on its own](#fix-main-on-its-own), oIDE's fixer card starts despite this line (the only card that does), and the hold says "· fixing (agent)" |
+| Main passes | `main_failing` | the verification gate has not found one of the project's declared checks failing on main ([verification › Not caused by this branch](verification.md#not-caused-by-this-branch-the-base-comparison), `BaseChecksService.mainFailing`); a new agent would start from a broken base. Setting `agents.autopilot.holdWhileMainFails` (Settings › Agents › Autopilot › Hold starts while main fails a check, on by default). The board line says "Holding: main fails Test", the status bar "Autopilot · <project>: main fails Test" (Check main again in its popover), both with **Check main again** ("Checking main…" while it runs): fetch main, run the check on its tip now, end the hold when it passes. It clears once those checks pass on main's tip: a commit in the project folder, a fetch round, or the hold's own fetch of the default branch every 90 seconds (also with the background fetch off), where a fix merged on GitHub counts once `origin/main` has it. When oIDE could not run the check on the same tip twice, the tooltip says so and why (the machine, not the code). When the hold ends Autopilot evaluates at once (`onMainChanged` → `poke`). `main.log` has an info line when a hold starts and when it ends ([verification › What main fails](verification.md#not-caused-by-this-branch-the-base-comparison)). With [Fix main on its own](#fix-main-on-its-own), oIDE's fixer card starts despite this line (the only card that does), and the hold says "· fixing (agent)" |
 | Daily cap | `daily_cap` | fewer than `agents.autopilot.startsPerDay` (20) starts from this board today (local day) |
 | Rate limit | `rate_limited` | no `rateLimitedUntil` ahead for the account, nor less than 2 minutes after it (`AUTOPILOT_RATE_LIMIT_MARGIN_MS`), and no agent on it `rate-limited` |
 | Usage ceiling | `usage_ceiling` | the account's `tightestWindow` below `agents.autopilot.usageCeiling` (0.8); Codex: the highest percent used of the usage windows it reported that have not reset (`codexUtilization`); Antigravity has no windows, so only the other lines apply |
@@ -144,7 +144,7 @@ also shown under Limits in the [readiness](#setup-readiness) panel.
 - **Landing.** The project's landing mode. Local landing merges it before older Verified work; the forge's
   auto-merge is asked for it even while main's CI is red ([Main stays green](#main-stays-green)). Landing through a
   person (Manual, or Pull request without auto-merge): it waits Verified in In review, the status bar says
-  "Autopilot holding: main fails Build · fix waiting for you", and the person is told once.
+  "Autopilot · <project>: main fails Build · fix waiting for you", and the person is told once.
 - **Resume.** Any merge into main (local landing, Merge, a PR merged on the forge) fetches main and looks at its tip
   at once (`BaseChecksService.lookNow`): the hold ends, the card is Shipped (board-follow), the fixer is done, and
   Autopilot starts the next card, no restart.
@@ -154,8 +154,8 @@ also shown under Limits in the [readiness](#setup-readiness) panel.
   on a newer tip starts a new one once the failed card is closed.
 - **Main passes before it started**: the card gets "Main passes again before a fixer started: nothing to fix", moves
   to a closed column (Won't do) when the board has one, and is no longer approved.
-- **Status bar.** "Autopilot holding: main fails Build · fixing (Fix main: Build fails on 9f5b307)": a button that
-  opens the agent (`AutopilotBoardStatus.mainFix`).
+- **Status bar.** "Autopilot · <project>: main fails Build · fixing (Fix main: Build fails on 9f5b307)"; its popover's
+  hold row has **Open fixer**, which opens the agent (`AutopilotBoardStatus.mainFix`).
 
 ### Red CI on main
 
@@ -173,7 +173,8 @@ before.
   acceptance criteria. The watcher records the fixer card as that workflow's card, so another workflow failing
   meanwhile joins it ("… is failing too") and "`main` is green again." lands on it.
 - **No fixer** (the watcher's card, as before): the setting off or no board with Autopilot on; a run whose failed
-  jobs never ran (no steps: no runner) or were cancelled, or a `startup_failure` (the [PR CI rule](#ci-that-did-not-run-no-runner-knock-on-cancels);
+  jobs were cancelled, or a `startup_failure` (a run that failed only on jobs no runner took never reaches the
+  fixer: the watcher passes over it, [Main stays green](#main-stays-green)) (the [PR CI rule](#ci-that-did-not-run-no-runner-knock-on-cancels);
   a run gh cannot read counts as a code failure); a fixer for another commit still open; a fixer that already
   failed on this commit.
 - **One fixer for both signals.** A fixer already there for the same commit (queued, working, waiting, landed, or
@@ -286,8 +287,30 @@ No MCP tool, extension API or file reaches these ([security](security.md#autopil
   keyboard-reachable tooltip (`nextChipTip`): it promises a start only while nothing, a slot or the plan
   holds the card; paused, untrusted, signed out, the day's starts or the review limit point at the
   state line instead. Empty, the queue says "Move a card here to approve it for an agent."
-- **Status bar** (`StatusBar.tsx` › `AutopilotStatus`): "Autopilot · 2 running · 4 waiting" (Autopilot
-  agents working; eligible cards) with Pause / Resume, only while a board has it on.
+- **Status bar** (`AutopilotStatus.tsx`), only while a board has it on. The line always says which board or project
+  it is about; "queued" counts eligible cards (approved, ready to start), unlike the board line's "waiting" (cards
+  that cannot start):
+
+  | Situation | Status bar |
+  |---|---|
+  | One board on, nothing holds | `Autopilot · <Board> · 1 running · 3 queued` |
+  | Several boards on, nothing holds | `Autopilot · 3 boards · 2 running · 5 queued` |
+  | One project's main fails (one or more of its boards) | `Autopilot · <Project>: main fails Build · fixing (…)`, with "(2 boards)" when more than one holds |
+  | Several projects' mains fail | `Autopilot · 2 projects holding · 2 running · 5 queued` |
+  | Paused | `Autopilot paused · 3 boards · 2 running` |
+
+  Only main failing (grouped by project: main fails per project, every board of it holds) and Pause turn it amber;
+  a board's own holds (a slot, the plan's usage…) stay in the popover. Beside it, **Pause / Resume** (tooltip
+  "Pauses every board"): global, like before. Clicking the line opens a popover (`role="dialog"`): a header
+  "Autopilot on for 3 boards" with Pause / Resume all boards; then one section per project (held projects first).
+  A held project has one hold row: "main fails Build" + `mainFixText`, **Check main again** for that project only
+  (`checkMain` with one of its boards; "Checking main…"), **Open fixer** while the fixer agent exists
+  (`navigate('focus')`), and the hold's tooltip text (`AUTOPILOT_HOLD_TIPS.main_failing`, `mainUnknown` included).
+  Then a row per board (held, then running, then by title): its title (opens the board), its line
+  (`autopilotLineFromStatus`, the board header's `autopilotLine` from main's `nextTitle` and `queueName`) and
+  "n running · n queued". Arrow keys, Home / End and Tab move between the controls, Enter acts, Esc closes back to
+  the line. `AutopilotBoardStatus` carries the board's `title` and `projectId` for this; project names come from
+  the projects store.
 - **Wall tile**: a "Started by Autopilot" badge (tooltip: the card it was started for); **Focus header**: "Started by Autopilot · <card title>".
 - **Settings › Agents › Autopilot**: the usage ceiling (%), starts per board per day, the review limit,
   and the [budget per card](#budget-per-card) (tokens, working time, hand-started agents)
@@ -364,7 +387,15 @@ agents nobody watches main's CI, so oIDE does (`MainCiWatcher`, `apps/desktop/sr
   (`GhCli.runList`), the default branch being `origin/HEAD` else the main checkout's branch
   (`GitService.defaultBranch`). Per workflow, the latest **finished, decisive** run counts
   (`latestPerWorkflow`): `failure`, `timed_out`, `startup_failure` are red, `success` green; cancelled,
-  skipped and neutral runs and pull request events say nothing. Only the workflows a look returned are
+  skipped and neutral runs and pull request events say nothing. So does a run that failed **only on jobs no
+  runner took** (`failedOnlyWithoutRunner`: every job that did not pass has no steps, "not acquired by
+  Runner", the `no-runner` of the [PR CI rule](#ci-that-did-not-run-no-runner-knock-on-cancels)): the watcher
+  reads the jobs of each workflow's latest red run (`gh run view <id> --json jobs`, `GhCli.runJobs`) and passes
+  over such a run, so the run before it decides: no card, no hold, no fixer for a runner GitHub never gave.
+  Not asked: a `startup_failure` (the workflow file itself) and the red run the last look already counted; at
+  most 10 runs a look (`MAIN_CI_MAX_JOB_LOOKS`; the rest count as red); jobs gh cannot read count as red. A
+  run passed over is asked again on each look, since `ci-rerun.yml` re-runs its jobs under the same run id
+  and the re-run's result decides. Only the workflows a look returned are
   kept: one that left the 30-run window (renamed, deleted, rarely run) is forgotten, so it can neither
   hold the auto-merge nor read as failing.
 - **Red.** A workflow that turns red (or is red the first time oIDE looks) adds **one** card, author
@@ -425,8 +456,8 @@ jobs that produced no result are simply not reported as failures.
 - **Any code failure.** The builder is woken as before (`ci-failure`), listing only the code failures;
   `failedCount` leaves out the checks that did not run.
 - With Settings › Agents › Fix pull requests › CI off, nothing is sent or commented; the badge still says
-  "did not run". Main's own CI watch ([Main stays green](#main-stays-green)) is unchanged: it already
-  leaves cancelled jobs out.
+  "did not run". Main's own CI watch ([Main stays green](#main-stays-green)) leaves cancelled runs out and
+  passes over a run that failed only on jobs no runner took.
 - **Tests.** `packages/git/test/gh.test.ts` (sorting failed PR checks), `services/git.test.ts` (PR
   auto-fix: no runner, mixed failures, sort cache), `services/pr-watch.test.ts`, `PrLink.test.tsx`.
 
@@ -492,7 +523,8 @@ The Playwright e2e `apps/desktop/e2e/autopilot-line.spec.ts` walks the happy pat
 accounts and store: eligibility, order, every governor line, reasons, the switch, restart),
 `apps/desktop/src/main/services/main-ci.test.ts` (main stays green: one card, one card for two broken
 workflows, a later failure joining it, green comment, closed cards, adoption, the board, a red workflow
-leaving the run window, fetch off, stale memory, untrusted/offline/no gh, back-off, the hold), the
+leaving the run window, a run that failed only on jobs no runner took, fetch off, stale memory,
+untrusted/offline/no gh, back-off, the hold), the
 `main stays green` cases in `git.test.ts` (auto-merge held while red; the watch runs before the round's PR
 poll), `readiness.test.ts`,
 `test/integration/autopilot.test.ts` (fake-claude `review` scenario: two cards with Max running 1, a

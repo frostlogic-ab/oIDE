@@ -76,13 +76,28 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
   const mainDemo = apParam === 'main-failing' || !!fixDemo;
   const fixer = fx.agents[0];
   const autopilot = { paused: false, boards: new Set<string>(mainDemo ? ['art-backlog'] : []), mainFailing: mainDemo };
+  // `?autopilot=boards`: Autopilot on for three boards in two projects, nothing holds; `?autopilot=projects`: two
+  // projects' mains fail, one of them with two boards (the status bar's popover).
+  const multi = apParam === 'boards' || apParam === 'projects' ? apParam : undefined;
+  const base = { waiting: 0, unapproved: 0, startsToday: 0, enabled: true };
+  const multiBoards = () => {
+    const held = multi === 'projects' && !autopilot.paused;
+    const hold = (check: string) => (held ? { holding: 'main_failing' as const, mainFailing: check } : {});
+    return [
+      { ...base, boardId: 'art-backlog', title: 'Product Backlog', projectId: 'oide', running: 1, eligible: 2, next: 'c1', nextTitle: 'Split the status bar line by project', queueName: 'Approved', ...hold('Build'), ...(held && fixer ? { mainFix: { state: 'fixing' as const, cardId: 'card-fix-main', agentId: fixer.id, agentTitle: 'Fix main: Build fails on 9f5b307' } } : {}) },
+      { ...base, boardId: 'art-mock-bugs', title: 'Bugs', projectId: 'oide', running: 0, eligible: 0, unapproved: 2, waiting: 2, queueName: 'Queue', ...(held ? hold('Build') : { holding: 'nothing_eligible' as const }) },
+      { ...base, boardId: 'art-mock-billing', title: 'Billing roadmap', projectId: 'billing-api', running: 1, eligible: 3, next: 'c9', nextTitle: 'Retry failed webhooks', queueName: 'Ready', ...(held ? hold('Test') : { holding: 'usage_ceiling' as const, usage: 0.84 }) },
+    ];
+  };
   const autopilotStatus = (boardId?: string) => {
+    if (multi) return { paused: autopilot.paused, boards: multiBoards() };
     const ids = new Set(autopilot.boards);
     if (boardId) ids.add(boardId);
     return {
       paused: autopilot.paused,
       boards: [...ids].map((id) => ({
         boardId: id,
+        ...(id === 'art-backlog' ? { title: 'Product Backlog', projectId: 'oide' } : {}),
         enabled: autopilot.boards.has(id),
         ...(autopilot.boards.has(id) ? { holding: autopilot.paused ? ('paused' as const) : autopilot.mainFailing ? ('main_failing' as const) : ('nothing_eligible' as const) } : {}),
         ...(autopilot.boards.has(id) && autopilot.mainFailing ? { mainFailing: 'Build' } : {}),
