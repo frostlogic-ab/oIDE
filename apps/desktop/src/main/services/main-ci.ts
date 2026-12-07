@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { GhWorkflowRun, RunListResult } from '@oide/git';
+import type { GhWorkflowRun, RunJob, RunListResult } from '@oide/git';
 import {
   BOARD_LIMITS,
   BOARD_OIDE_AUTHOR,
@@ -24,7 +24,10 @@ import {
  * after errors.
  *
  * Per workflow, the latest finished run decides (a cancelled or skipped run says nothing; pull request
- * runs are not main's); a workflow the latest look did not return is forgotten. When a workflow turns red,
+ * runs are not main's); a workflow the latest look did not return is forgotten. A run that failed only on
+ * jobs no runner took (no steps: "not acquired by Runner") says nothing about the code either: oIDE reads its
+ * jobs (`gh run view --json jobs`) and passes over it like a cancelled run, so it adds no card and holds no
+ * auto-merge (ci-rerun.yml runs those jobs again; the re-run's result decides). When a workflow turns red,
  * oIDE adds one card, author `oide`, to the project's board with Autopilot on (else its first board), in
  * the first column that is not the queue (a person approves the fix like any other card): the run, the
  * failing jobs and the commits since the last green run. While that card is open, no other card is added:
@@ -53,6 +56,8 @@ export const MAIN_CI_MAX_COMMITS = 30;
 const MAX_WORKFLOWS = 50;
 /** A look older than this never holds the auto-merge (well past the longest back-off, MAIN_CI_MAX_BACKOFF_MS). */
 export const MAIN_CI_STALE_MS = 24 * 60 * 60_000;
+/** Red runs whose jobs one look reads at most (to tell a failure of the code from jobs no runner took). */
+export const MAIN_CI_MAX_JOB_LOOKS = 10;
 
 const RED = new Set(['failure', 'timed_out', 'startup_failure']);
 const GREEN = new Set(['success']);
@@ -108,6 +113,8 @@ export interface MainCiDeps {
   gh: {
     available(): Promise<boolean>;
     runList(cwd: string, branch: string): Promise<RunListResult>;
+    /** Every job of a run, with how many steps it has (none: no runner took it). */
+    runJobs(cwd: string, runId: number): Promise<{ jobs?: RunJob[]; error?: string; unavailable?: boolean }>;
     runFailedJobs(cwd: string, runId: number): Promise<{ jobs?: Array<{ name: string; url?: string }>; error?: string; unavailable?: boolean }>;
   };
   /** First-parent commits after `from` up to `to` (newest first; `from` undefined: none), undefined when git cannot tell. */
@@ -120,7 +127,7 @@ export interface MainCiDeps {
   autopilotOn(boardId: string): boolean;
   /**
    * Fix main on its own (MainFixService): `failing` is asked first when a workflow turns red; it returns the fixer
-   * card it added or joined, or undefined (the setting is off, no board with Autopilot on, jobs that never ran):
+   * card it added or joined, or undefined (the setting is off, no board with Autopilot on, a startup failure):
    * then the card above, as before. `looked` hears every look's red workflows (none: green again).
    */
   fixer?: {
@@ -141,13 +148,16 @@ export interface MainCiDeps {
   now?(): number;
 }
 
-/** The latest decisive run per workflow (newest first in `runs`), and the latest green commit per workflow. */
-export function latestPerWorkflow(runs: readonly GhWorkflowRun[]): Map<string, { run: GhWorkflowRun; state: 'green' | 'red'; greenSha?: string }> {
+/**
+ * The latest decisive run per workflow (newest first in `runs`), and the latest green commit per workflow.
+ * `pass`: runs that say nothing about the code (they failed only on jobs no runner took), passed over like cancelled ones.
+ */
+export function latestPerWorkflow(runs: readonly GhWorkflowRun[], pass?: ReadonlySet<number>): Map<string, { run: GhWorkflowRun; state: 'green' | 'red'; greenSha?: string }> {
   const out = new Map<string, { run: GhWorkflowRun; state: 'green' | 'red'; greenSha?: string }>();
   const ordered = [...runs].sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || '') || b.id - a.id);
   for (const run of ordered) {
     // A pull request's runs are its branch's, not main's.
-    if (run.event.startsWith('pull_request') || run.status !== 'completed') continue;
+    if (run.event.startsWith('pull_request') || run.status !== 'completed' || pass?.has(run.id)) continue;
     const state = RED.has(run.conclusion) ? 'red' : GREEN.has(run.conclusion) ? 'green' : undefined;
     if (!state) continue; // cancelled, skipped, neutral: says nothing about main
     const seen = out.get(run.workflow);
@@ -155,6 +165,18 @@ export function latestPerWorkflow(runs: readonly GhWorkflowRun[]): Map<string, {
     else if (!seen.greenSha && state === 'green') seen.greenSha = run.headSha;
   }
   return out;
+}
+
+const NOT_FAILED = new Set(['success', 'skipped', 'neutral', '']);
+
+/**
+ * A finished run's jobs say its failure was not the code's: every job that did not pass has no steps (no runner
+ * ever took it: "not acquired by Runner"; the `no-runner` of `sortCiFailures`). Unreadable jobs (undefined) or a
+ * run with no such job: false (it counts as red, as before).
+ */
+export function failedOnlyWithoutRunner(jobs: readonly RunJob[] | undefined): boolean {
+  const failed = (jobs ?? []).filter((j) => !NOT_FAILED.has(j.conclusion));
+  return failed.length > 0 && failed.every((j) => j.steps === 0);
 }
 
 /** One line of untrusted text for a card: no control characters, no line breaks, cut. */
@@ -241,6 +263,8 @@ export class MainCiWatcher {
   private readonly running = new Set<string>();
   private readonly failures = new Map<string, number>();
   private readonly backoffUntil = new Map<string, number>();
+  /** Runs already logged as passed over (each is logged once). */
+  private readonly passedOver = new Set<number>();
 
   constructor(private readonly d: MainCiDeps) {}
 
@@ -375,7 +399,7 @@ export class MainCiWatcher {
     const before = JSON.stringify({ b: m.branch, w: Object.entries(m.workflows).map(([k, v]) => [k, v.state]) });
     // Only the workflows this look returned are kept: one that left the run window (renamed, deleted, or not run
     // for a long time) says nothing about main now, so it can neither hold the auto-merge nor stay "failing".
-    const latest = latestPerWorkflow(r.runs);
+    const latest = latestPerWorkflow(r.runs, await this.withoutRunner(p.path, r.runs, m.workflows));
     const workflows: Record<string, WorkflowMemory> = {};
     /** Cards whose workflow passed again in this look: each gets "green again" once none of its workflows is red. */
     const greened = new Map<string, { boardId: string; cardId: string }>();
@@ -430,6 +454,38 @@ export class MainCiWatcher {
     const after = JSON.stringify({ b: next.branch, w: Object.entries(next.workflows).map(([k, v]) => [k, v.state]) });
     if (after !== before) this.d.changed?.(p.id);
     return this.statusOf(p.id, undefined);
+  }
+
+  /**
+   * The red runs that failed only on jobs no runner took (`failedOnlyWithoutRunner`): passed over, so the run before
+   * decides. Asked per workflow for its latest red run, then for the run before that one when it was passed over, at
+   * most MAIN_CI_MAX_JOB_LOOKS runs a look. Not asked: a startup failure (the workflow file itself) and the red run the
+   * last look already counted. A run passed over is asked again on the next look: a re-run of its jobs keeps its id.
+   */
+  private async withoutRunner(cwd: string, runs: readonly GhWorkflowRun[], before: Readonly<Record<string, WorkflowMemory>>): Promise<Set<number>> {
+    const pass = new Set<number>();
+    const asked = new Set<number>();
+    for (;;) {
+      const ask = [...latestPerWorkflow(runs, pass).values()]
+        .filter((v) => v.state === 'red' && v.run.conclusion !== 'startup_failure' && !asked.has(v.run.id))
+        .filter((v) => !(before[v.run.workflow]?.state === 'red' && before[v.run.workflow]?.runId === v.run.id))
+        .map((v) => v.run);
+      let passed = false;
+      for (const run of ask) {
+        if (asked.size >= MAIN_CI_MAX_JOB_LOOKS) return pass;
+        asked.add(run.id);
+        const jobs = (await this.d.gh.runJobs(cwd, run.id).catch(() => ({ jobs: undefined }))).jobs;
+        if (!failedOnlyWithoutRunner(jobs)) continue;
+        pass.add(run.id);
+        passed = true;
+        if (!this.passedOver.has(run.id)) {
+          if (this.passedOver.size >= MAX_WORKFLOWS) this.passedOver.clear();
+          this.passedOver.add(run.id);
+          this.d.log?.('main CI watch: a run failed only on jobs no runner took; it says nothing about the code', { run: run.id });
+        }
+      }
+      if (!passed) return pass;
+    }
   }
 
   /**

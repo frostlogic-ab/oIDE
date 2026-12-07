@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import type { GhWorkflowRun } from '@oide/git';
+import type { GhWorkflowRun, RunJob } from '@oide/git';
 import { applyBoardOps, BOARD_OIDE_AUTHOR, defaultBoard, resolveRoles, type ArtifactMeta, type BoardOp, type BoardOpContext, type KanbanBoard } from '@oide/protocol';
-import { commitLine, latestPerWorkflow, mainCiCardBody, MAIN_CI_MAX_COMMITS, MAIN_CI_STALE_MS, MainCiWatcher, pickBoard, type MainCiCommit, type MainCiDeps, type MainCiFailure } from './main-ci.js';
+import { commitLine, failedOnlyWithoutRunner, latestPerWorkflow, MAIN_CI_MAX_JOB_LOOKS, mainCiCardBody, MAIN_CI_MAX_COMMITS, MAIN_CI_STALE_MS, MainCiWatcher, pickBoard, type MainCiCommit, type MainCiDeps, type MainCiFailure } from './main-ci.js';
 
 const sha = (n: number) => String(n).padStart(40, '0');
 let runSeq = 0;
@@ -23,6 +23,8 @@ function setup(opts: { trusted?: boolean; boards?: number; autopilotOn?: string;
   let t = 1_000_000;
   const kv = new Map<string, unknown>();
   const gh = { available: true, runs: [] as GhWorkflowRun[], fail: undefined as string | undefined, jobs: [{ name: 'test', url: 'https://github.com/o/r/actions/runs/1/job/2' }], calls: [] as string[] };
+  /** Every job of a run, by run id (`runJobs`); a run not listed: one job that ran and failed. */
+  const runJobs = new Map<number, RunJob[] | undefined>();
   const writes: Array<{ board: string; ops: BoardOp[]; ctx: BoardOpContext }> = [];
   const tracked: string[] = [];
   const changed: string[] = [];
@@ -48,6 +50,10 @@ function setup(opts: { trusted?: boolean; boards?: number; autopilotOn?: string;
       runFailedJobs: async (_cwd, id) => {
         gh.calls.push(`jobs ${id}`);
         return { jobs: gh.jobs };
+      },
+      runJobs: async (_cwd, id) => {
+        gh.calls.push(`all jobs ${id}`);
+        return { jobs: runJobs.has(id) ? runJobs.get(id) : [{ name: 'test', conclusion: 'failure', steps: 4 }] };
       },
     },
     commits: async (_cwd, from, to) => {
@@ -87,6 +93,7 @@ function setup(opts: { trusted?: boolean; boards?: number; autopilotOn?: string;
   return {
     w,
     gh,
+    runJobs,
     writes,
     tracked,
     changed,
@@ -114,6 +121,23 @@ describe('latestPerWorkflow', () => {
     const m = latestPerWorkflow(runs);
     expect(m.get('CI')).toMatchObject({ state: 'red', run: { id: 7 }, greenSha: sha(600) });
     expect(m.get('Docs')).toMatchObject({ state: 'green', run: { id: 4 } });
+    // A run passed over (it failed only on jobs no runner took): the run before decides.
+    expect(latestPerWorkflow(runs, new Set([7])).get('CI')).toMatchObject({ state: 'green', run: { id: 6 }, greenSha: sha(600) });
+  });
+});
+
+describe('failedOnlyWithoutRunner', () => {
+  const job = (conclusion: string, steps: number): RunJob => ({ name: 'j', conclusion, steps });
+  it('is true only when every job that did not pass has no steps (no runner took it)', () => {
+    expect(failedOnlyWithoutRunner([job('success', 5), job('cancelled', 0)])).toBe(true);
+    expect(failedOnlyWithoutRunner([job('failure', 0), job('skipped', 0), job('cancelled', 0)])).toBe(true);
+    // A job that ran and failed, or timed out: the code.
+    expect(failedOnlyWithoutRunner([job('failure', 3), job('cancelled', 0)])).toBe(false);
+    expect(failedOnlyWithoutRunner([job('timed_out', 2)])).toBe(false);
+    // Nothing failed, no jobs, or jobs gh could not read: not passed over.
+    expect(failedOnlyWithoutRunner([job('success', 5)])).toBe(false);
+    expect(failedOnlyWithoutRunner([])).toBe(false);
+    expect(failedOnlyWithoutRunner(undefined)).toBe(false);
   });
 });
 
@@ -335,6 +359,67 @@ describe('MainCiWatcher (main stays green)', () => {
     expect(s.w.holding('p1', 'main')).toBe(false);
   });
 
+  it('a run that failed only on jobs no runner took: no card, no hold, and the run before decides; its re-run failing on the code adds the card', async () => {
+    const s = setup();
+    s.runJobs.set(3, [
+      { name: 'Unit tests (ubuntu-latest)', conclusion: 'success', steps: 9 },
+      { name: 'Unit tests (macos-latest)', conclusion: 'cancelled', steps: 0 },
+    ]);
+    s.gh.runs = [run({ id: 3, conclusion: 'failure', n: 200 }), run({ id: 2, n: 100 })];
+    const st = await s.w.poll('p1');
+    expect(s.writes).toEqual([]);
+    expect(s.tracked).toEqual([]);
+    expect(st).toMatchObject({ state: 'green', holding: false, workflows: [{ name: 'CI', state: 'green' }] });
+    expect(s.w.holding('p1', 'main')).toBe(false);
+    // Already green and the same run passed over: asked again (a re-run keeps the run id), still nothing.
+    await s.w.poll('p1');
+    expect(s.gh.calls.filter((c) => c.startsWith('all jobs '))).toEqual(['all jobs 3', 'all jobs 3']);
+    expect(s.writes).toEqual([]);
+    // The re-run took a runner and failed on the code: red, one card, held.
+    s.runJobs.set(3, [{ name: 'Unit tests (macos-latest)', conclusion: 'failure', steps: 7 }]);
+    await s.w.poll('p1');
+    expect(s.board().cards.map((c) => c.title)).toEqual(['main is failing: CI']);
+    expect(s.w.holding('p1', 'main')).toBe(true);
+    expect(s.tracked).toEqual(['red']);
+    // The same red run on the next look: not asked again.
+    s.gh.calls.length = 0;
+    await s.w.poll('p1');
+    expect(s.gh.calls.filter((c) => c.startsWith('all jobs '))).toEqual([]);
+  });
+
+  it('while main is red, a newer run without a runner keeps it red on the run before (the card stays, the fixer still hears it)', async () => {
+    const s = setup();
+    s.gh.runs = [run({ id: 3, conclusion: 'failure', n: 200 }), run({ id: 2, n: 100 })];
+    await s.w.poll('p1');
+    expect(s.board().cards).toHaveLength(1);
+    s.runJobs.set(4, [{ name: 'Unit tests (macos-latest)', conclusion: 'cancelled', steps: 0 }]);
+    s.gh.runs = [run({ id: 4, conclusion: 'failure', n: 300 }), ...s.gh.runs];
+    const st = await s.w.poll('p1');
+    expect(st).toMatchObject({ state: 'red', holding: true });
+    expect(s.board().cards).toHaveLength(1);
+    expect(s.board().cards[0]!.comments).toEqual([]);
+    // A startup failure (the workflow file itself) is the code's: its jobs are never asked.
+    const t = setup();
+    t.gh.runs = [run({ id: 9, conclusion: 'startup_failure', n: 900 })];
+    await t.w.poll('p1');
+    expect(t.gh.calls.filter((c) => c.startsWith('all jobs '))).toEqual([]);
+    expect(t.board().cards).toHaveLength(1);
+  });
+
+  it('reads the jobs of at most MAIN_CI_MAX_JOB_LOOKS runs a look', async () => {
+    const s = setup();
+    const runs: GhWorkflowRun[] = [];
+    for (let i = 1; i <= MAIN_CI_MAX_JOB_LOOKS + 5; i++) {
+      s.runJobs.set(100 + i, [{ name: 'macos', conclusion: 'cancelled', steps: 0 }]);
+      runs.push(run({ id: 100 + i, conclusion: 'failure', createdAt: `2026-12-01T09:${String(i).padStart(2, '0')}:00Z` }));
+    }
+    s.gh.runs = runs;
+    await s.w.poll('p1');
+    expect(s.gh.calls.filter((c) => c.startsWith('all jobs '))).toHaveLength(MAIN_CI_MAX_JOB_LOOKS);
+    // The runs it could not ask about count as red, as before.
+    expect(s.w.isRed('p1')).toBe(true);
+  });
+
   it('one card per failure: two workflows broken together share one card; green again once both pass', async () => {
     const s = setup();
     s.gh.runs = [
@@ -413,7 +498,7 @@ describe('MainCiWatcher and the fixer (Fix main on its own, red CI on main)', ()
     expect(s.board().cards[0]!.comments.map((c) => c.text)).toEqual(['main is green again.']);
   });
 
-  it('the fixer declines (setting off, no Autopilot board, jobs that never ran): the card in Proposed, as before, gh asked once', async () => {
+  it('the fixer declines (setting off, no Autopilot board, a startup failure): the card in Proposed, as before, gh asked once', async () => {
     const { s, heard } = withFixer();
     s.gh.runs = [run({ id: 3, conclusion: 'failure', n: 200 }), run({ id: 2, n: 100 })];
     await s.w.poll('p1');
