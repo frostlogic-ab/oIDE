@@ -299,6 +299,10 @@ No MCP tool, extension API or file reaches these ([security](security.md#autopil
   | Several projects' mains fail | `Autopilot · 2 projects holding · 2 running · 5 queued` |
   | Paused | `Autopilot paused · 3 boards · 2 running` |
 
+  On a narrow bar the line gives way first ([desktop-shell › Status bar layout](desktop-shell.md)): it truncates, with
+  the full line and "Click for every board" in a tooltip on hover and keyboard focus, while the chevron and Pause stay
+  whole.
+
   Only main failing (grouped by project: main fails per project, every board of it holds) and Pause turn it amber;
   a board's own holds (a slot, the plan's usage…) stay in the popover. Beside it, **Pause / Resume** (tooltip
   "Pauses every board"): global, like before. Clicking the line opens a popover (`role="dialog"`): a header

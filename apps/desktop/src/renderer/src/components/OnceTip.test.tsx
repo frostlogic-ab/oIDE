@@ -313,6 +313,37 @@ describe('OnceTip', () => {
     expect(screen.getByRole('dialog', { name: 'Late tip' })).toBeTruthy();
   });
 
+  it('closes when its anchor stops being displayed while it shows (a narrow status bar hides it)', async () => {
+    function Hiding({ shown }: { shown: boolean }) {
+      const ref = useRef<HTMLButtonElement>(null);
+      return (
+        <>
+          <div style={{ display: shown ? 'block' : 'none' }}>
+            <button ref={ref} type="button">
+              Anchor
+            </button>
+          </div>
+          <OnceTip id="status.usage" anchorRef={ref} title="Hiding tip">
+            Body
+          </OnceTip>
+        </>
+      );
+    }
+    const view = render(<Hiding shown />);
+    await advance(TIP_DELAY_MS);
+    expect(screen.getByRole('dialog', { name: 'Hiding tip' })).toBeTruthy();
+    // A resize that keeps the anchor on screen leaves the tip open.
+    act(() => void window.dispatchEvent(new Event('resize')));
+    expect(screen.getByRole('dialog', { name: 'Hiding tip' })).toBeTruthy();
+    view.rerender(<Hiding shown={false} />);
+    act(() => void window.dispatchEvent(new Event('resize')));
+    expect(screen.queryByRole('dialog', { name: 'Hiding tip' })).toBeNull();
+    // It does not come back in this window when the anchor shows again.
+    view.rerender(<Hiding shown />);
+    await advance(TIP_DELAY_MS * 3);
+    expect(screen.queryByRole('dialog', { name: 'Hiding tip' })).toBeNull();
+  });
+
   it('an inDialog tip shows over the dialog that holds its anchor, and waits for a dialog on top of it', async () => {
     function InDialog({ nested }: { nested: boolean }) {
       const ref = useRef<HTMLButtonElement>(null);
