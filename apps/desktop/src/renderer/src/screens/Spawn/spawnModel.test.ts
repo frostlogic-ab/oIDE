@@ -208,6 +208,13 @@ describe('accounts', () => {
     expect(!gone.ok && gone.errors.account).toMatch(/removed/);
   });
 
+  it('runs on the default account when the last extra account was removed (Spawn hides the picker then)', () => {
+    const none = { defaultLabel: 'Personal', list: [] };
+    const res = buildSpec(form({ account: 'acc-work01' }), { allowBypass: true, accounts: none });
+    expect(res.ok).toBe(true);
+    expect(res.ok && res.spec.accountId).toBeUndefined();
+  });
+
   it('labels options with sign-in state, rate limits and the tightest live window', () => {
     const now = 1_000_000;
     const opts = accountOptions(accounts, [
