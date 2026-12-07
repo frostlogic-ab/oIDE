@@ -262,6 +262,18 @@ export class GhCli {
     return jobs ? { jobs } : { error: 'gh run view returned something oIDE could not read' };
   }
 
+  /**
+   * The log of a workflow run's failed steps (`gh run view <id> --log-failed`), cut to its first `max` bytes
+   * (`cleanLog`). Undefined when gh is unavailable, fails, or prints nothing.
+   */
+  async runFailedLog(cwd: string, runId: number, max = RUN_LOG_MAX): Promise<string | undefined> {
+    if (!Number.isSafeInteger(runId) || runId <= 0) return undefined;
+    if (!(await this.available())) return undefined;
+    const r = await this.run(['run', 'view', String(runId), '--log-failed'], cwd);
+    if (r.code !== 0) return undefined;
+    return cleanLog(r.stdout, max) || undefined;
+  }
+
   /** One issue by its URL (Refresh from issue); `cwd` is where gh runs. */
   async issueView(cwd: string, url: string): Promise<{ issue?: GhIssue; error?: string; unavailable?: boolean }> {
     if (!parseIssueUrl(url)) return { error: 'Not a GitHub issue link' };
@@ -562,6 +574,32 @@ export function parseRunList(json: string): GhWorkflowRun[] | undefined {
     });
   }
   return out;
+}
+
+/** How much of a failed run's log `runFailedLog` keeps by default (the first 4 KB). */
+export const RUN_LOG_MAX = 4096;
+
+/**
+ * A CI log as text to quote: colour codes and other control characters (but line breaks and tabs) removed,
+ * CRLF made LF, trimmed, then cut to its first `max` bytes of UTF-8 (never in the middle of a character).
+ */
+export function cleanLog(text: string, max = RUN_LOG_MAX): string {
+  const plain = [
+    ...text
+      .replace(/\r\n?/g, '\n')
+      // eslint-disable-next-line no-control-regex
+      .replace(/\x1b\[[0-9;?]*[A-Za-z]/g, ''),
+  ]
+    .map((ch) => {
+      const c = ch.charCodeAt(0);
+      return ch === '\n' || ch === '\t' || (c >= 32 && c !== 127) ? ch : '';
+    })
+    .join('')
+    .trim();
+  const bytes = Buffer.from(plain, 'utf8');
+  if (bytes.length <= max) return plain;
+  // Cut at a byte limit, then drop a partial character at the end.
+  return bytes.subarray(0, max).toString('utf8').replace(/�+$/, '');
 }
 
 /** `gh run view <id> --json jobs` → the jobs that failed (name and page), at most MAX_FAILING. Undefined when unreadable. */
