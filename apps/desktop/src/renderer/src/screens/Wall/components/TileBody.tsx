@@ -8,11 +8,10 @@ import { archiveAgent } from '../../../stores/archive';
 import { navigate } from '../../../stores/router';
 import { freshnessText, useMergePrediction } from '../../../stores/mergePrediction';
 import { useSetting } from '../../../stores/settings';
-import { repoStateText, useArtifactRepoState } from '../../../components/ArtifactCommit';
 import { AttachFileButton, AttachmentTray, useAttachments } from '../../../components/Attachments';
 import { PrButton, PrStatus } from '../../../components/PrLink';
 import { answerPermission, resumeAgent, sendReply, type PermissionChoice } from '../actions';
-import { CommitArtifactAction, OpenArtifactLink, PrActions, ReviewDiffLink } from './ReviewActions';
+import { PrActions, ReviewDiffLink } from './ReviewActions';
 import { isPlanApproval } from '../../Focus/model/focus';
 import { checksRunLine, type ChecksTone } from '../../Review/checks';
 import { verificationSteps, type StepTone } from '../../Review/verification';
@@ -118,8 +117,9 @@ export function TileBody({ agent }: { agent: AgentSummary }) {
         </div>
       );
     }
+    // An artifact agent never reaches the Wall (its artifact's Agent panel shows its turn).
     case 'artifact-review':
-      return <ArtifactReviewBody agent={agent} />;
+      return null;
     case 'queued':
       return <QueuedBody />;
     case 'rate-limited':
@@ -186,22 +186,6 @@ function MergeFreshness({ agent }: { agent: AgentSummary }) {
     <span className={`truncate ${prediction?.status === 'conflicts' ? 'text-warn' : 'text-ink-3'}`} title={freshnessText(prediction)}>
       {text}
     </span>
-  );
-}
-
-/** An artifact agent's report of its turn, and (repo artifacts) what is still uncommitted. */
-function ArtifactReviewBody({ agent }: { agent: AgentSummary }) {
-  const { state } = useArtifactRepoState(agent.artifactId, agent.projectId);
-  const repo = repoStateText(state);
-  return (
-    <div className={`${BOX} p-2.5 flex flex-col gap-1.5 text-[12px] text-ink-2`}>
-      <span className="line-clamp-3">{agent.lastMessage ?? 'Its changes are new versions of the artifact.'}</span>
-      {repo && (
-        <span className={`truncate text-[11.5px] ${state?.changes ? 'text-review' : 'text-ink-3'}`} title={state?.folder ? `${repo} (${state.folder})` : repo}>
-          {repo}
-        </span>
-      )}
-    </div>
   );
 }
 
@@ -322,7 +306,7 @@ export function TileFooter({ agent, projectName, focused }: { agent: AgentSummar
         </div>
       );
     case 'artifact-review':
-      return <ArtifactReviewActions agent={agent} />;
+      return null;
     case 'rate-limited':
     case 'error':
       return (
@@ -375,22 +359,6 @@ export function TileFooter({ agent, projectName, focused }: { agent: AgentSummar
   }
 }
 
-/**
- * An artifact agent that finished a turn: open the artifact (its versions, compare, restore, the
- * agent panel to go on), commit a repo artifact's changes, or archive it.
- */
-function ArtifactReviewActions({ agent }: { agent: AgentSummary }) {
-  return (
-    <div className={FOOTER}>
-      <OpenArtifactLink artifactId={agent.artifactId!} />
-      {/* The body (ArtifactReviewBody) asks main and follows changes; the footer reads the same state. */}
-      <CommitArtifactAction agent={agent} />
-      <div className={TRAILING}>
-        <ArchiveButton agent={agent} />
-      </div>
-    </div>
-  );
-}
 
 function Diff({ agent }: { agent: AgentSummary }) {
   const d = agent.diff!;

@@ -277,7 +277,7 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
     'agents.listArchived': ({ projectId, query, limit = 50, cursor }) => {
       const q = query?.trim().toLowerCase();
       const all = [...archived.values()]
-        .filter((a) => (!projectId || a.projectId === projectId) && (!q || a.title.toLowerCase().includes(q)))
+        .filter((a) => !a.artifactId && (!projectId || a.projectId === projectId) && (!q || a.title.toLowerCase().includes(q)))
         .sort((a, b) => b.archived!.at - a.archived!.at || (b.id < a.id ? -1 : 1));
       const start = cursor ? all.findIndex((a) => a.id === cursor.id) + 1 : 0;
       const items = all.slice(start, start + limit);

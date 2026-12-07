@@ -10,10 +10,10 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import type { ArtifactMeta, ArtifactUse, ArtifactVersion, CommandOutput } from '@oide/protocol';
-import { Badge, Button, EmptyState, Icon, IconButton, LinkButton, Spinner, agentStatusMeta, cn } from '@oide/ui';
+import { Badge, Button, EmptyState, Icon, IconButton, LinkButton, Spinner, StatusDot, agentStatusMeta, cn } from '@oide/ui';
 import { HeaderSlot } from '../../components/frame/HeaderSlot';
 import { invokeOr, ipcErrorMessage, isNotImplemented, oide } from '../../lib/bridge';
-import { useAgents } from '../../stores/agents';
+import { artifactAgentMarks, useAgents, type ArtifactAgentMark } from '../../stores/agents';
 import { projectName as nameOf, useProjects } from '../../stores/projects';
 import { navigate, useRouter } from '../../stores/router';
 import { useScope } from '../../stores/scope';
@@ -111,6 +111,8 @@ export default function ArtifactsScreen() {
   const setScope = useScope((s) => s.setScope);
   const projects = useProjects((s) => s.list);
   const agents = useAgents((s) => s.byId);
+  // Artifact agents are not on the Wall: the card says when one works or needs you (ADR 0017, amendment 2026-12-07).
+  const marks = useMemo(() => artifactAgentMarks(Object.values(agents)), [agents]);
   const { list, loaded, uses, error: listError, reload: reloadList } = useLibrary();
   const [kind, setKind] = useState<KindTab>('all');
   const [query, setQuery] = useState('');
@@ -366,6 +368,7 @@ export default function ArtifactsScreen() {
                   <div className="flex flex-col gap-[3px] px-3 py-2.5 w-full box-border">
                     <span className="flex items-center gap-1.5 min-w-0">
                       <span className="font-semibold truncate" title={a.title}>{a.title}</span>
+                      {marks.has(a.id) && <AgentMark mark={marks.get(a.id)!} />}
                       {hasDraft.has(a.id) && <Badge tone="warn">Unsaved</Badge>}
                     </span>
                     <span className="text-[12px] text-ink-3">
@@ -424,6 +427,21 @@ export default function ArtifactsScreen() {
 function withSaved(d: Detail, meta: ArtifactMeta, content: string): Detail {
   const versions = d.versions.some((v) => v.version === meta.version) ? d.versions : [{ version: meta.version, ts: meta.updatedAt, author: 'user', note: 'Edited by you' }, ...d.versions];
   return { ...d, meta, content, versions };
+}
+
+const AGENT_MARK: Record<ArtifactAgentMark, { label: string; color: string }> = {
+  'needs-you': { label: 'Agent needs you', color: 'var(--color-warn)' },
+  working: { label: 'Agent working', color: 'var(--color-ok)' },
+};
+
+/** The dot on a card whose agent works or waits for a permission or an answer. */
+function AgentMark({ mark }: { mark: ArtifactAgentMark }) {
+  const { label, color } = AGENT_MARK[mark];
+  return (
+    <span role="img" aria-label={label} title={label} data-mark={mark} className="inline-flex items-center shrink-0 h-3">
+      <StatusDot color={color} size={7} />
+    </span>
+  );
 }
 
 function KindTabs({ value, onChange }: { value: KindTab; onChange: (k: KindTab) => void }) {

@@ -3,6 +3,7 @@
  * Page: docs/wiki/pages/screen-wall.md.
  *
  * Projects sidebar (scope switcher) · Active / Archived (N) · filter chips · one tile per agent ·
+ * (work that lands in a repository: artifact agents live in their artifact's Agent panel, `onWall`) ·
  * search box · Artifacts / Marketplace teasers. Archived shows finished, merged and discarded agents as a list.
  * Keys: J / K move between tiles, N jumps to the next tile that needs you, / searches, Enter opens
  * Focus, Y / D answer the focused tile's permission prompt, Esc clears the selection.
@@ -16,7 +17,7 @@ import type { AgentSummary } from '@oide/protocol';
 import { Button, EmptyState, FilterChip, Icon, SegmentedControl, TextField, cn } from '@oide/ui';
 import { trackWallSearch } from '../../lib/telemetry';
 import { useKeymapScope } from '../../lib/useKeymap';
-import { nextNeedsYou, stepAgent, useAgents } from '../../stores/agents';
+import { nextNeedsYou, onWall, stepAgent, useAgents } from '../../stores/agents';
 import { useArchive } from '../../stores/archive';
 import { projectName, useProjects } from '../../stores/projects';
 import { navigate } from '../../stores/router';
@@ -56,7 +57,7 @@ export function focusTile(agentId: string): void {
   }
 }
 
-/** Visible agents in display order (scope + filter + search), read at call time for key handlers. */
+/** Visible agents in display order (scope + filter + search), read at call time for key handlers. Artifact agents are never on the Wall. */
 function visibleAgents(): AgentSummary[] {
   const { byId, order } = useAgents.getState();
   const scope = useScope.getState().scope;
@@ -66,7 +67,7 @@ function visibleAgents(): AgentSummary[] {
   const out: AgentSummary[] = [];
   for (const id of order) {
     const a = byId[id];
-    if (a && (scope === 'all' || a.projectId === scope) && matchesFilter(a, filter) && matchesQuery(a, projectName(projects, a.projectId), words)) out.push(a);
+    if (a && onWall(a) && (scope === 'all' || a.projectId === scope) && matchesFilter(a, filter) && matchesQuery(a, projectName(projects, a.projectId), words)) out.push(a);
   }
   return out;
 }
@@ -105,7 +106,7 @@ export default function WallScreen() {
     useShallow((s) =>
       s.order.filter((id) => {
         const a = s.byId[id];
-        return !!a && (scope === 'all' || a.projectId === scope) && matchesFilter(a, filter) && matchesQuery(a, projectName(projects, a.projectId), words);
+        return !!a && onWall(a) && (scope === 'all' || a.projectId === scope) && matchesFilter(a, filter) && matchesQuery(a, projectName(projects, a.projectId), words);
       }),
     ),
   );
@@ -122,7 +123,7 @@ export default function WallScreen() {
   };
   const archiveSearchRef = useRef<HTMLInputElement>(null);
   const counts = useAgents(
-    useShallow((s) => filterCounts(s.order.map((id) => s.byId[id]!).filter((a) => a && (scope === 'all' || a.projectId === scope)))),
+    useShallow((s) => filterCounts(s.order.map((id) => s.byId[id]!).filter((a) => a && onWall(a) && (scope === 'all' || a.projectId === scope)))),
   );
   const firstHighlighted = useWall((s) => Object.keys(s.highlighted)[0]);
 

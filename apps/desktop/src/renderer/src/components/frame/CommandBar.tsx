@@ -7,6 +7,7 @@ import { trackCommand } from '../../lib/telemetry';
 import { useKeymapScope } from '../../lib/useKeymap';
 import { useFiles } from '../../screens/Files/filesStore';
 import { agentsInScope, useAgents } from '../../stores/agents';
+import { openArtifactAgent } from '../../screens/Artifacts/openArtifactAgent';
 import { projectName, useProjects } from '../../stores/projects';
 import { navigate } from '../../stores/router';
 import { isImeComposing } from '../../lib/ime';
@@ -60,7 +61,8 @@ function CommandBarPanel({ mode, query }: { mode: 'commands' | 'sessions'; query
 
   const rows: Row[] = useMemo(() => {
     void version;
-    const agents = agentsInScope(byId, order, 'all');
+    // Artifact agents too: not on the Wall, but still found by title (Enter opens their artifact).
+    const agents = agentsInScope(byId, order, 'all', { artifactAgents: true });
     const agentRows = (list: AgentSummary[]): Row[] => list.map((agent) => ({ kind: 'agent', id: `agent:${agent.id}`, agent, group: 'Sessions' }));
     if (mode === 'sessions') return agentRows(fuzzyFilter(agents, query, (a) => `${a.title} ${projectName(projects, a.projectId)}`));
     // File results belong to the query they were fetched for (an older answer is not shown).
@@ -74,14 +76,16 @@ function CommandBarPanel({ mode, query }: { mode: 'commands' | 'sessions'; query
   // A file search applies to this query but its (debounced) answer has not arrived yet.
   const searching = mode === 'commands' && !commandOnly && roots.length > 0 && parseQuickOpenQuery(query).query !== '' && found.query !== query;
   // Sessions mode with no agents at all: say how to get one rather than "No matches".
-  const noSessions = mode === 'sessions' && rows.length === 0 && agentsInScope(byId, order, 'all').length === 0;
+  const noSessions = mode === 'sessions' && rows.length === 0 && agentsInScope(byId, order, 'all', { artifactAgents: true }).length === 0;
   const emptyText = searching ? 'Searching files…' : noSessions ? 'No sessions yet. Spawn an agent to start one.' : 'No matches';
 
   const runRow = async (row: Row | undefined) => {
     if (!row) return;
     if (row.kind === 'agent') {
       close();
-      navigate('focus', { agentId: row.agent.id });
+      // An artifact agent lives in its artifact's Agent panel (ADR 0017, amendment 2026-12-07).
+      if (row.agent.artifactId) openArtifactAgent(row.agent.artifactId);
+      else navigate('focus', { agentId: row.agent.id });
       return;
     }
     if (row.kind === 'file') {
