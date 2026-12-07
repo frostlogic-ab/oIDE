@@ -149,6 +149,7 @@ export function StatusBar() {
 export function AutopilotStatus() {
   const boards = useAutopilot((s) => s.boards);
   const paused = useAutopilot((s) => s.paused);
+  const checkingMain = useAutopilot((s) => s.checkingMain);
   const pauseRef = useRef<HTMLButtonElement>(null);
   const on = enabledBoards(boards);
   if (!on.length) return null;
@@ -156,15 +157,29 @@ export function AutopilotStatus() {
   const waiting = on.reduce((n, b) => n + b.eligible, 0);
   // Main fails a declared check (the gate's base comparison): "Autopilot holding: main fails Test".
   const mainHold = paused ? undefined : on.find((b) => b.holding === 'main_failing');
+  const checking = !!mainHold && !!checkingMain[mainHold.boardId];
   const toggle = () => void useAutopilot.getState().setPaused(!paused).catch(() => undefined);
   return (
     <div role="group" aria-label="Autopilot" className="h-[22px] flex items-center gap-1 shrink-0">
       <span
         className={paused || mainHold ? 'text-warn' : 'text-ink-2'}
-        title={mainHold ? AUTOPILOT_HOLD_TIPS.main_failing({ ...(mainHold.mainFailing ? { mainFailing: mainHold.mainFailing } : {}) }).join(' ') : `Autopilot is on for ${plural(on.length, 'board')}${paused ? ' and paused' : ''}`}
+        title={mainHold ? AUTOPILOT_HOLD_TIPS.main_failing({ ...(mainHold.mainFailing ? { mainFailing: mainHold.mainFailing } : {}), ...(mainHold.mainUnknown ? { mainUnknown: mainHold.mainUnknown } : {}) }).join(' ') : `Autopilot is on for ${plural(on.length, 'board')}${paused ? ' and paused' : ''}`}
       >
         {mainHold ? `Autopilot holding: ${autopilotHoldText('main_failing', mainHold.mainFailing ? { mainFailing: mainHold.mainFailing } : {})}` : `Autopilot${paused ? ' paused' : ''}`} · {running} running · {waiting} waiting
       </span>
+      {mainHold && (
+        // Fetch main, run the hold's checks on its tip now, end the hold when they pass.
+        <button
+          type="button"
+          onClick={() => void useAutopilot.getState().checkMain(mainHold.boardId)}
+          disabled={checking}
+          aria-busy={checking}
+          className="h-[22px] px-2 border-0 rounded-[5px] bg-transparent text-ink-3 text-[11.5px] hover:bg-selected hover:text-ink focus-visible:bg-selected disabled:opacity-70 disabled:hover:bg-transparent"
+          title="Fetch main, run the failing check on it now, and start again if it passes"
+        >
+          {checking ? 'Checking main…' : 'Check main again'}
+        </button>
+      )}
       <button
         ref={pauseRef}
         type="button"

@@ -53,6 +53,8 @@ export class IpcError extends Error {
 
 export interface Logger {
   debug(...args: unknown[]): void;
+  /** main.log at info (the default level): lines a person reading the log needs (LogManager has it). */
+  info?(...args: unknown[]): void;
   warn(...args: unknown[]): void;
   error(...args: unknown[]): void;
 }

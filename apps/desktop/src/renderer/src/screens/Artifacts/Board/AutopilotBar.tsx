@@ -92,7 +92,7 @@ export function autopilotLineTip(
   const reason = opts.paused ? 'paused' : status.holding;
   if (!reason) return [];
   const { usageCeiling, startsPerDay, reviewWip, maxRunning } = opts;
-  return AUTOPILOT_HOLD_TIPS[reason]({ usageCeiling, startsPerDay, reviewWip, maxRunning, usage: status.usage, startsToday: status.startsToday, mainFailing: status.mainFailing });
+  return AUTOPILOT_HOLD_TIPS[reason]({ usageCeiling, startsPerDay, reviewWip, maxRunning, usage: status.usage, startsToday: status.startsToday, mainFailing: status.mainFailing, mainUnknown: status.mainUnknown });
 }
 
 /**
@@ -122,6 +122,7 @@ export function AutopilotBar({
 }) {
   const status = useAutopilot((s) => s.boards[meta.id]);
   const paused = useAutopilot((s) => s.paused);
+  const checkingMain = useAutopilot((s) => !!s.checkingMain[meta.id]);
   const limits = useSettings((s) => s.settings?.agents.autopilot);
   const maxRunning = useSettings((s) => s.settings?.agents.maxRunning);
   const ceiling = limits?.usageCeiling;
@@ -197,6 +198,12 @@ export function AutopilotBar({
             {line}
           </span>
         </Tooltip>
+      )}
+      {enabled && !paused && status?.holding === 'main_failing' && (
+        // The hold on main: fetch it, run the failing check on its tip now, end the hold when it passes.
+        <button type="button" className={`${LINK} disabled:opacity-70 disabled:no-underline disabled:cursor-default`} onClick={() => void useAutopilot.getState().checkMain(meta.id)} disabled={checkingMain} aria-busy={checkingMain} data-testid="check-main-again">
+          {checkingMain ? 'Checking main…' : 'Check main again'}
+        </button>
       )}
       {counts && onOpenReadiness && (
         <button

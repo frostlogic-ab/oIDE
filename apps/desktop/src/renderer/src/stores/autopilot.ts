@@ -1,6 +1,7 @@
 import { create } from 'zustand';
-import type { AutopilotBoardStatus, AutopilotStatus } from '@oide/protocol';
-import { invokeOr, oide } from '../lib/bridge';
+import { mainUnknownText, type AutopilotBoardStatus, type AutopilotStatus, type MainCheckOutcome } from '@oide/protocol';
+import { invokeOr, ipcErrorMessage, oide } from '../lib/bridge';
+import { toast } from './ui';
 
 /**
  * Autopilot (ADR 0039): which boards have it on (on this machine), what each one starts next or why it
@@ -14,6 +15,24 @@ interface AutopilotState {
   refresh(boardId?: string): Promise<void>;
   setEnabled(boardId: string, enabled: boolean): Promise<void>;
   setPaused(paused: boolean): Promise<void>;
+  /** Boards whose Check main again runs now ("Checking main…"). */
+  checkingMain: Record<string, true>;
+  /** Check main again for a board's project (the hold on main): says what the checks said in a toast. */
+  checkMain(boardId: string): Promise<void>;
+}
+
+/** What Check main again found, in a toast. */
+export function mainCheckText(o: MainCheckOutcome): string {
+  switch (o.state) {
+    case 'passing':
+      return `Main passes its checks now${o.sha ? ` (${o.sha.slice(0, 7)})` : ''}. Autopilot starts again.`;
+    case 'failing':
+      return `Main still fails ${o.check || 'a check'}${o.sha ? ` on ${o.sha.slice(0, 7)}` : ''}. Autopilot keeps holding.`;
+    case 'unknown':
+      return `oIDE could not run ${o.check || 'the check'} on main: ${mainUnknownText(o.why ?? 'error')}. Autopilot keeps holding.`;
+    case 'none':
+      return 'Main is not held any more.';
+  }
 }
 
 export const useAutopilot = create<AutopilotState>()((set, get) => ({
@@ -30,6 +49,23 @@ export const useAutopilot = create<AutopilotState>()((set, get) => ({
   },
   setEnabled: async (boardId, enabled) => get().apply(await oide.invoke('autopilot.setEnabled', { boardId, enabled })),
   setPaused: async (paused) => get().apply(await oide.invoke('autopilot.pause', { paused })),
+  checkingMain: {},
+  checkMain: async (boardId) => {
+    if (get().checkingMain[boardId]) return;
+    set((s) => ({ checkingMain: { ...s.checkingMain, [boardId]: true } }));
+    try {
+      const { status, outcome } = await oide.invoke('autopilot.checkMain', { boardId });
+      get().apply(status);
+      toast(mainCheckText(outcome), outcome.state === 'passing' || outcome.state === 'none' ? 'success' : 'warning');
+    } catch (err) {
+      toast(`Could not check main again: ${ipcErrorMessage(err)}`, 'error');
+    } finally {
+      set((s) => {
+        const { [boardId]: _, ...rest } = s.checkingMain;
+        return { checkingMain: rest };
+      });
+    }
+  },
 }));
 
 /** Boards with Autopilot on. */

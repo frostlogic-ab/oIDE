@@ -1,4 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   applyBoardOps,
   cardContentHash,
@@ -13,6 +16,7 @@ import {
   type PermissionMode,
 } from '@oide/protocol';
 import { AUTOPILOT_KV_KEY, AutopilotService, orderQueue, waitsForPerson, type AutopilotDeps, type AutopilotTimers } from './autopilot.js';
+import { BaseChecksService, type BaseChecksGit } from './base-checks.js';
 
 const STRATEGY = { kind: 'single', lead: { model: 'opus' } } as const;
 const T0 = new Date(2026, 11, 1, 10, 0, 0).getTime();
@@ -63,6 +67,8 @@ interface Opts {
   confirm?: boolean;
   /** A check the gate found failing on main. */
   mainFailing?: string;
+  /** With `mainFailing`: oIDE could not run it on main's tip twice in a row. */
+  mainUnknown?: 'setup';
 }
 
 function harness(o: Opts = {}) {
@@ -90,7 +96,7 @@ function harness(o: Opts = {}) {
   };
   const usage: AccountUsage[] = [{ accountId: 'acc-second', label: 'Second', signedIn: 'yes', windows: [], tokensToday: 0 }];
   const limits = new Map<string, number>();
-  const main = { failing: o.mainFailing };
+  const main: { failing: string | undefined; unknown?: 'setup' } = { failing: o.mainFailing, ...(o.mainUnknown ? { unknown: o.mainUnknown } : {}) };
   let n = 0;
   const deps: AutopilotDeps = {
     settings: () => settings as never,
@@ -133,7 +139,7 @@ function harness(o: Opts = {}) {
     accounts: () => usage,
     rateLimitedUntil: (account) => limits.get(account),
     agyFound: () => true,
-    mainFailing: () => main.failing,
+    mainFailing: () => (main.failing ? { check: main.failing, ...(main.unknown ? { unknown: main.unknown } : {}) } : undefined),
     defaults: async () => ({ mode: o.defaultMode ?? 'acceptEdits', strategy: STRATEGY }),
     defaultTechniques: async () => ['review'],
     spawn: async (spec) => {
@@ -425,6 +431,12 @@ describe('AutopilotService (ADR 0039)', () => {
     expect(h.spawned).toHaveLength(1);
   });
 
+  it('says when oIDE could not run the check on main (the machine, not the code)', async () => {
+    const h = harness({ mainFailing: 'Build', mainUnknown: 'setup' });
+    await ready(h, 'First');
+    expect(await h.status()).toMatchObject({ holding: 'main_failing', mainFailing: 'Build', mainUnknown: 'setup' });
+  });
+
   it('the hold is a setting: off, main failing holds nothing', async () => {
     const h = harness({ mainFailing: 'Test' });
     h.settings.agents.autopilot.holdWhileMainFails = false;
@@ -583,5 +595,124 @@ describe('AutopilotService (ADR 0039)', () => {
     h.deps.boards = async () => [];
     await h.svc.evaluate();
     expect(h.svc.watches('board-1')).toBe(false);
+  });
+});
+
+// ── The hold ends: a real BaseChecksService wired as core.ts does (onMainChanged → autopilot.poke) ─────────
+
+const SHA_A = 'a'.repeat(40);
+const SHA_C = 'c'.repeat(40);
+const tmp: string[] = [];
+afterEach(() => {
+  for (const d of tmp.splice(0)) rmSync(d, { recursive: true, force: true });
+});
+
+/** Main fails Build on A; `pass` holds the commits Build passes on (and `env` passes everywhere once fixed). */
+function mainHold(h: ReturnType<typeof harness>) {
+  const dir = mkdtempSync(join(tmpdir(), 'oide-hold-'));
+  tmp.push(dir);
+  const tips = new Map<string, string>([['main', SHA_A]]);
+  const pass = new Set<string>();
+  const env = { fixed: false };
+  const shaOf = new Map<string, string>();
+  const fetched: string[] = [];
+  const git: BaseChecksGit = {
+    mergeBase: async () => SHA_A,
+    resolve: async (_p, ref) => tips.get(ref),
+    defaultBranch: async () => 'main',
+    isAncestor: async (_p, a, b) => a === SHA_A && b === SHA_C,
+    add: async (_p, path, sha) => void shaOf.set(path, sha),
+    remove: async () => undefined,
+  };
+  const run = (async (cwd: string, command: string, o: { onOutput?: (c: string, s: 'stdout') => void }) => {
+    if (command === 'pnpm install') return { exitCode: 0, signal: null };
+    const ok = env.fixed || pass.has(shaOf.get(cwd) ?? '');
+    if (!ok) o.onOutput?.("src/a.ts(3,1): error TS2304: Cannot find name 'x'.", 'stdout');
+    return { exitCode: ok ? 0 : 2, signal: null };
+  }) as never;
+  const base = new BaseChecksService({
+    userDataDir: dir,
+    project: (id) => (id === 'p1' ? { path: '/repo', trusted: true } : undefined),
+    checks: async () => ({ checks: [{ id: 'build', name: 'Build', command: 'pnpm build', timeoutSec: 60 }], accepted: true, hash: 'h1' }),
+    setup: async () => 'pnpm install',
+    git,
+    run,
+    fetchMain: async (_id, branch) => void fetched.push(branch),
+    // As core.ts wires it.
+    onMainChanged: () => h.svc.poke(),
+    pokeDelayMs: 60_000,
+  });
+  h.deps.mainFailing = (id) => base.mainHold(id);
+  h.deps.checkMain = (id) => base.checkNow(id);
+  /** The gate found Build failing on an agent's base: main's tip is recorded. */
+  const record = async () => {
+    await base.compare({ projectId: 'p1', worktree: dir, baseRef: 'main', checkIds: ['build'] });
+    await base.settled();
+  };
+  return { base, tips, pass, env, fetched, record };
+}
+
+/** Run Autopilot's pending poke (the 250 ms timer), as the event loop would. */
+async function firePoke(h: ReturnType<typeof harness>) {
+  const t = h.timers.items.find((i) => !i.every);
+  expect(t).toBeDefined();
+  h.timers.clearTimeout(t!.id);
+  t!.fn();
+}
+
+describe('Autopilot and the hold on main (BaseChecksService)', () => {
+  it('a local commit on main that fixes the check ends the hold, and Autopilot starts the next card at once (no restart)', async () => {
+    const h = harness();
+    const m = mainHold(h);
+    await m.record();
+    await ready(h, 'First');
+    expect(h.spawned).toHaveLength(0);
+    expect(await h.status()).toMatchObject({ holding: 'main_failing', mainFailing: 'Build' });
+    m.tips.set('main', SHA_C);
+    m.pass.add(SHA_C);
+    // The project folder changed (core.ts: onCheckoutChange → poke → refresh).
+    await m.base.refresh('p1');
+    expect(m.base.mainFailing('p1')).toBeUndefined();
+    // onMainChanged poked Autopilot: its evaluation starts the card, nobody calls evaluate().
+    await firePoke(h);
+    await vi.waitFor(() => expect(h.spawned).toHaveLength(1));
+  });
+
+  it('a fix merged on GitHub only (origin/main ahead of the local main) ends the hold after the hold’s own fetch', async () => {
+    const h = harness();
+    const m = mainHold(h);
+    await m.record();
+    await ready(h, 'First');
+    m.tips.set('origin/main', SHA_C);
+    m.pass.add(SHA_C);
+    await m.base.lookWhileHolding();
+    expect(m.fetched).toEqual(['main']);
+    expect(m.base.mainFailing('p1')).toBeUndefined();
+    await firePoke(h);
+    await vi.waitFor(() => expect(h.spawned).toHaveLength(1));
+  });
+
+  it('Check main again: a fix outside git (same tip) ends the hold at once and the card starts', async () => {
+    const h = harness();
+    const m = mainHold(h);
+    await m.record();
+    await ready(h, 'First');
+    m.env.fixed = true;
+    const out = await h.svc.checkMain('board-1');
+    expect(out.outcome).toMatchObject({ state: 'passing' });
+    expect(m.fetched).toEqual(['main']);
+    expect(h.spawned).toHaveLength(1);
+    expect(h.events).toContainEqual({ name: 'autopilot_main_hold', props: { kind: 'check_again', outcome: 'passing' } });
+  });
+
+  it('Check main again keeps the hold, with the check and the commit, while main still fails', async () => {
+    const h = harness();
+    const m = mainHold(h);
+    await m.record();
+    await ready(h, 'First');
+    const out = await h.svc.checkMain('board-1');
+    expect(out.outcome).toEqual({ state: 'failing', check: 'Build', sha: SHA_A.slice(0, 12) });
+    expect(h.spawned).toHaveLength(0);
+    expect(out.status.boards[0]).toMatchObject({ holding: 'main_failing', mainFailing: 'Build' });
   });
 });
