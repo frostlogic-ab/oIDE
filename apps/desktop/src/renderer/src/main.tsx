@@ -44,6 +44,12 @@ async function boot() {
       const { useRouter } = await import('./stores/router');
       useRouter.getState().replace('source-control');
     }
+    // `?artifact=<id>` opens that artifact's view, e.g. `art-backlog` for the mock board (dev screenshots).
+    const artifactId = q.get('artifact');
+    if (artifactId) {
+      const { useRouter } = await import('./stores/router');
+      useRouter.getState().replace('artifacts', { artifactId, open: true });
+    }
     // `&click=<aria-label>` clicks that button once it renders, e.g. to open a dialog (dev screenshots).
     const click = q.get('click');
     if (click) {
