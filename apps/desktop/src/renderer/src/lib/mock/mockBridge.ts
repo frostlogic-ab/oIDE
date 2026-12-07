@@ -30,7 +30,7 @@ import { focusDiffs, focusEvents, focusHandlers, patchFocusAgent, startFocusDemo
 import { libraryHandlers, seedLibrarySettings } from './library';
 import { createScmHandlers } from './scm';
 import { mockUsageStats } from './usage';
-import { seedAgents, seedArchived, seedProjects, wallHandlers, wallMockMode } from './wall';
+import { seedAgents, seedArchived, seedArtifactConversations, seedProjects, wallHandlers, wallMockMode } from './wall';
 
 type Listener = (payload: unknown) => void;
 
@@ -48,7 +48,7 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
   const agents = new Map<string, AgentSummary>(seedAgents(fx.agents, wallMode).map((a) => [a.id, structuredClone(patchFocusAgent(a))]));
   const events = new Map<string, AgentEvent[]>(Object.entries({ ...fx.events, ...focusEvents }).map(([k, v]) => [k, [...v]]));
   // Wall › Archived: a few finished agents (dev:web), newest first.
-  const archived = new Map<string, AgentSummary>(seedArchived(fx.agents).map((a) => [a.id, a]));
+  const archived = new Map<string, AgentSummary>([...seedArchived(fx.agents), ...seedArtifactConversations()].map((a) => [a.id, a]));
   let scope: Scope = 'all';
   // A browser preview shows the teaching tips (the shared fixture marks them seen for unit tests).
   let settings = seedLibrarySettings({ ...structuredClone(fx.settings), ui: { ...fx.settings.ui, tipsSeen: [] } });

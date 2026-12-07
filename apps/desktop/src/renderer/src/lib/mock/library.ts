@@ -324,6 +324,11 @@ const artifactSeed: MockArtifact[] = [
   ]),
   art({ id: 'art-webhook', title: 'Webhook retry design', kind: 'doc', projectId: 'billing-api', location: 'repo', version: 1, updatedAt: 0 }, WEBHOOK_MD, [
     ['user', 300],
+    // Earlier conversations of its Agent panel (wall.ts seedArtifactConversations): its History.
+    ['agent:arc-wh-limits', 260, 'Added retry limits'],
+    ['agent:arc-wh-limits', 250, 'Tightened the backoff table'],
+    ['user', 200, 'Edited by you'],
+    ['agent:arc-wh-summary', 140, 'Added a summary'],
     ['agent:a-webhook', 62, 'Documented the dead-letter queue'],
   ]),
   art({ id: 'art-invoice', title: 'Invoice page', kind: 'design', projectId: 'billing-api', location: 'app-data', version: 1, updatedAt: 0 }, INVOICE_HTML, [['user', 2000]]),
