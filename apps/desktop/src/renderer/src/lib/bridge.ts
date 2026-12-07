@@ -107,3 +107,6 @@ export async function invokeOr<K extends CommandName, F = CommandOutput<K>>(
 }
 
 export const isMac = (): boolean => oide.platform === 'darwin';
+
+/** "⌘ Enter" on macOS, "Ctrl+Enter" elsewhere: the hint for fields that send or save on Mod+Enter. */
+export const modEnterLabel = (): string => (isMac() ? '⌘ Enter' : 'Ctrl+Enter');
