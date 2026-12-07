@@ -170,6 +170,7 @@ export function createWebBridge(marker: WebMarker, opts: { fetch?: typeof fetch;
       }
       const value = await call(command, input);
       if (command === 'shell.openExternal') openTab((input as { url: string }).url);
+      if (command === 'shell.openLink' && (value as { opened?: boolean } | undefined)?.opened) openTab((input as { url: string }).url);
       return value as never;
     },
     on(event, listener) {

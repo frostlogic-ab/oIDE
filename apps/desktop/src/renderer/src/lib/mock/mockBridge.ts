@@ -379,6 +379,10 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
       window.open(url, '_blank', 'noopener');
       return { ok: true as const };
     },
+    'shell.openLink': ({ url }) => {
+      window.open(url, '_blank', 'noopener');
+      return { opened: true, asked: false };
+    },
     'dialog.pickFolder': () => null,
     // Files opened from outside the app: the browser mock has no file manager or disk.
     'files.takeOpenRequests': () => [],

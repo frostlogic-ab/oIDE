@@ -94,7 +94,7 @@ async function start(): Promise<void> {
 
   const router = new IpcRouter({ log, validateOutput: true });
   registerDomainHandlers(router, services, ctx);
-  registerWebHandlers(router, { broker, browseRoot: config.browseRoot, startPath: config.startPath });
+  registerWebHandlers(router, { broker, browseRoot: config.browseRoot, startPath: config.startPath, ctx });
 
   web = createWebServer({
     router,
