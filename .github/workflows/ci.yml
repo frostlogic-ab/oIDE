@@ -16,6 +16,8 @@ name: CI
 # OSes because path handling (worktrees, junctions, PATHEXT, /private/var realpaths) is core to oIDE
 # and differs per OS. Windows and macOS e2e are the slowest, flakiest jobs and run on main only.
 # A PR that touches only docs (docs/**, root *.md) skips typecheck, lint, tests and e2e.
+# A job on main that GitHub gave no runner (macOS, now and then) is re-run by ci-rerun.yml, which `ok`
+# dispatches when it fails on main.
 
 on:
   push:
@@ -189,6 +191,8 @@ jobs:
     name: CI ok
     needs: [changes, checks, test, e2e]
     if: always()
+    permissions:
+      actions: write # dispatch ci-rerun.yml
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -204,3 +208,13 @@ jobs:
               exit 1
             fi
           done
+
+      # No hosted runner took a job ("not acquired by Runner", macOS arm64 now and then): ci-rerun.yml
+      # waits for this run to end and re-runs those jobs. It checks the jobs itself, so a real failure
+      # only costs it a look. Main only: pull request runs are re-run by hand.
+      - name: Re-run jobs no runner picked up (main)
+        if: failure() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run ci-rerun.yml --repo "$GITHUB_REPOSITORY" --ref main -f run_id="$GITHUB_RUN_ID"
