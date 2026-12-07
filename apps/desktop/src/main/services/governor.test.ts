@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CliInfo, Settings, type AccountUsage } from '@oide/protocol';
+import { CliInfo, Settings, takesRunningSlot, type AccountUsage, type AgentSummary } from '@oide/protocol';
 import { AccountGovernor, codexUtilization, type GovernorDeps } from './governor.js';
 
 const NOW = 1_000_000;
@@ -51,5 +51,31 @@ describe('AccountGovernor: Codex lines (ADR 0039, ADR 0040)', () => {
     expect(codexUtilization(undefined, NOW)).toBeUndefined();
     expect(codexUtilization({ usage: [] }, NOW)).toBeUndefined();
     expect(codexUtilization({ usage: [{ usedPercent: 12.5, windowMinutes: 300 }, { usedPercent: 60 }] }, NOW)).toBe(0.6);
+  });
+});
+
+describe('AccountGovernor: artifact agents take no slot (ADR 0017 §1)', () => {
+  const one = Settings.parse({ claude: {}, models: {}, agents: { maxRunning: 1, notifications: {}, autopilot: {} }, permissions: {}, ui: {} });
+  const agent = (id: string, status: AgentSummary['status'], workIn: AgentSummary['workIn']) => ({ id, status, workIn }) as AgentSummary;
+  // As supervisor.runningCount counts: live agents that take a slot.
+  const counting = (live: AgentSummary[]) => () => live.filter((a) => takesRunningSlot(a) && ['starting', 'running', 'needs-permission'].includes(a.status)).length;
+
+  it('with Max running 1, an artifact agent mid-turn (or one that waits to start) does not hold Autopilot back', () => {
+    const live = [agent('chat', 'running', 'artifact-folder'), agent('doc', 'queued', 'artifact-folder')];
+    const g = governor({ settings: () => one, agents: () => live, runningCount: counting(live) });
+    expect(g.check('default', 'claude', NOW)).toEqual({});
+  });
+
+  it('a builder still holds the slot, and a queued builder still holds the next start', () => {
+    const running = [agent('chat', 'running', 'artifact-folder'), agent('builder', 'running', 'worktree-from-main')];
+    expect(governor({ settings: () => one, agents: () => running, runningCount: counting(running) }).check('default', 'claude', NOW)).toEqual({ hold: 'no_slot' });
+    const queued = [agent('next', 'queued', 'worktree-from-main')];
+    const g = governor({ agents: () => queued, runningCount: counting(queued) });
+    expect(g.check('default', 'claude', NOW)).toEqual({ hold: 'no_slot' });
+  });
+
+  it('a rate-limited artifact agent still holds the account', () => {
+    const live = [agent('chat', 'rate-limited', 'artifact-folder')];
+    expect(governor({ agents: () => live, runningCount: counting(live) }).check('default', 'claude', NOW)).toEqual({ hold: 'rate_limited' });
   });
 });
