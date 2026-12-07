@@ -332,6 +332,7 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
         <main aria-label={`${meta.title} board`} className="flex-1 min-w-[360px] min-h-0 flex flex-col p-4">
           {board ? (
             <BoardView
+              boardId={meta.id}
               board={board}
               cards={cards}
               searching={query.trim() !== ''}

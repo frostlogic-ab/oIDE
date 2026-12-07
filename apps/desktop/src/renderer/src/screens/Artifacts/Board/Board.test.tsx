@@ -16,6 +16,7 @@ import { APPROVAL_TIPS, BLOCKED_TIP, NEXT_CHIP_HELD_TIP, NEXT_CHIP_TIP } from '.
 import { autopilotLine } from './AutopilotBar';
 import { useReadinessPanel } from './ReadinessPanel';
 import { keymap } from '../../../lib/keymap';
+import { COLLAPSED_COLUMNS_KEY, readCollapsedColumns, useCollapsedColumns } from './collapsedColumns';
 
 type Detail = CommandOutput<'artifacts.get'>;
 const now = Date.now();
@@ -161,6 +162,8 @@ beforeEach(() => {
   useSettings.setState({ settings: null });
   useProjects.setState({ list: [], loaded: false });
   resetTips();
+  localStorage.removeItem(COLLAPSED_COLUMNS_KEY);
+  useCollapsedColumns.setState({ byBoard: {} });
   useRouter.setState({ route: { screen: 'artifacts', params: { artifactId: 'art-b' } }, back: [], forward: [] });
 });
 afterEach(cleanup);
@@ -434,6 +437,123 @@ describe('BoardViewer (ADR 0022)', () => {
     const menu = await screen.findByRole('menu');
     expect(within(menu).queryByRole('menuitem', { name: /Move up/ })).toBeNull();
     expect(within(menu).getByRole('menuitem', { name: 'Move to Shipped' })).toBeTruthy();
+  });
+
+  it('Delete card in a tile menu asks first: Cancel keeps the card; Delete card removes it, says so and focuses the next card', async () => {
+    render(<Harness />);
+    const fixId = board.cards.find((c) => c.title === 'Fix login')!.id;
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for Fix login' }));
+    fireEvent.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'Delete card' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Delete Fix login?' });
+    expect(dialog.textContent).toMatch(/its description and comments go/);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(calls).toEqual([]);
+    expect(within(column(/^Approved, 2 cards/)).getByRole('button', { name: 'Fix login' })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for Fix login' }));
+    fireEvent.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'Delete card' }));
+    fireEvent.click(within(await screen.findByRole('dialog', { name: 'Delete Fix login?' })).getByRole('button', { name: 'Delete card' }));
+    await waitFor(() => expect(calls).toEqual([[{ op: 'delete_card', cardId: fixId }]]));
+    await waitFor(() => expect(within(column(/^Approved, 1 card/)).queryByRole('button', { name: 'Fix login' })).toBeNull());
+    await waitFor(() => expect(screen.getByRole('status').textContent).toBe('Deleted Fix login.'));
+    expect(document.activeElement?.textContent).toBe('Dark mode');
+  });
+
+  it('Delete in the open card asks with the same dialog', async () => {
+    render(<Harness />);
+    const darkId = board.cards.find((c) => c.title === 'Dark mode')!.id;
+    fireEvent.click(screen.getByRole('button', { name: 'Dark mode' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete Dark mode' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Delete Dark mode?' });
+    expect(dialog.textContent).toMatch(/its description and comments go/);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete card' }));
+    await waitFor(() => expect(calls).toEqual([[{ op: 'delete_card', cardId: darkId }]]));
+    expect(board.cards.map((c) => c.title)).toEqual(['Fix login']);
+  });
+
+  it('a column collapses to a strip and expands from its header button and its menu; the state is kept on this computer, not in the board', async () => {
+    const { unmount } = render(<Harness />);
+    const collapse = screen.getByRole('button', { name: 'Collapse Approved' });
+    expect(collapse.getAttribute('aria-expanded')).toBe('true');
+    fireEvent.click(collapse);
+    const strip = column(/^Approved, 2 cards, collapsed/);
+    expect(within(strip).queryByRole('button', { name: 'Fix login' })).toBeNull();
+    expect(within(strip).getByRole('heading', { name: 'Approved' })).toBeTruthy();
+    expect(within(strip).getByText('2')).toBeTruthy();
+    const expand = within(strip).getByRole('button', { name: 'Expand Approved' });
+    expect(expand.getAttribute('aria-expanded')).toBe('false');
+    await waitFor(() => expect(document.activeElement).toBe(expand));
+    expect(screen.getByRole('status').textContent).toBe('Collapsed Approved.');
+    // A view preference: nothing goes to the board file, its version stays.
+    expect(calls).toEqual([]);
+    expect(version).toBe(3);
+    expect(Object.values(JSON.parse(localStorage.getItem(COLLAPSED_COLUMNS_KEY)!))).toEqual([[board.columns[1]!.id]]);
+
+    // Closing and reopening the board, and a restart (the store read again from localStorage), keep it.
+    unmount();
+    useCollapsedColumns.setState({ byBoard: readCollapsedColumns() });
+    render(<Harness />);
+    expect(column(/^Approved, 2 cards, collapsed/)).toBeTruthy();
+
+    // Expand from the strip's menu; collapse again from the column menu.
+    fireEvent.click(screen.getByRole('button', { name: 'Column Approved actions' }));
+    fireEvent.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'Expand' }));
+    expect(within(column(/^Approved, 2 cards$/)).getByRole('button', { name: 'Fix login' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Column Approved actions' }));
+    fireEvent.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'Collapse' }));
+    expect(column(/^Approved, 2 cards, collapsed/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Expand Approved' }));
+    expect(column(/^Approved, 2 cards$/)).toBeTruthy();
+    expect(localStorage.getItem(COLLAPSED_COLUMNS_KEY)).toBe('{}');
+    expect(calls).toEqual([]);
+  });
+
+  it('a search shows how many cards of a collapsed column match on its strip', () => {
+    render(<Harness />);
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse Approved' }));
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search cards' }), { target: { value: 'dark' } });
+    expect(within(column(/^Approved, 2 cards, collapsed/)).getByTestId('column-matches').textContent).toBe('1 card matches the search');
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search cards' }), { target: { value: 'o' } });
+    expect(within(column(/^Approved, 2 cards, collapsed/)).getByTestId('column-matches').textContent).toBe('2 cards match the search');
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search cards' }), { target: { value: 'nothing like it' } });
+    expect(within(column(/^Approved, 2 cards, collapsed/)).queryByTestId('column-matches')).toBeNull();
+  });
+
+  it('a card dropped on a collapsed column goes to its bottom', async () => {
+    board = applyBoardOps(board, [{ op: 'add_card', title: 'Old work', column: 'Shipped' }], { author: 'user' }).board;
+    render(<Harness />);
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse Shipped' }));
+    const fixId = board.cards.find((c) => c.title === 'Fix login')!.id;
+    const dataTransfer = { setData: vi.fn(), getData: vi.fn(), effectAllowed: 'all', dropEffect: 'none' };
+    const tile = screen.getByRole('button', { name: 'Fix login' }).closest<HTMLElement>('[draggable="true"]')!;
+    fireEvent.dragStart(tile, { dataTransfer });
+    const strip = column(/^Shipped, 1 card, collapsed/);
+    fireEvent.dragOver(strip, { dataTransfer });
+    fireEvent.drop(strip, { dataTransfer });
+    await waitFor(() => expect(calls).toEqual([[{ op: 'move_card', cardId: fixId, column: board.columns[4]!.id }]]));
+    const shipped = board.columns[4]!.id;
+    expect(board.cards.filter((c) => c.column === shipped).map((c) => c.title)).toEqual(['Old work', 'Fix login']);
+    expect(column(/^Shipped, 2 cards, collapsed/)).toBeTruthy();
+  });
+
+  it('Alt+ArrowRight and Move to … move a card into a collapsed column; focus goes to its strip', async () => {
+    render(<Harness />);
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse In progress' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse Shipped' }));
+    const [fix, dark] = board.cards as [KanbanBoard['cards'][number], KanbanBoard['cards'][number]];
+    const card = screen.getByRole('button', { name: 'Fix login' });
+    card.focus();
+    fireEvent.keyDown(card, { key: 'ArrowRight', altKey: true });
+    await waitFor(() => expect(column(/^In progress, 1 card, collapsed/)).toBeTruthy());
+    expect(calls[0]).toEqual([{ op: 'move_card', cardId: fix.id, column: board.columns[2]!.id }]);
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Expand In progress' })));
+    expect(screen.getByRole('status').textContent).toBe('Moved Fix login to In progress. The column is collapsed.');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for Dark mode' }));
+    fireEvent.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'Move to Shipped' }));
+    await waitFor(() => expect(column(/^Shipped, 1 card, collapsed/)).toBeTruthy());
+    expect(calls[1]).toEqual([{ op: 'move_card', cardId: dark.id, column: board.columns[4]!.id }]);
   });
 
   it('in the queue column, cards without a valid approval show "Not approved"; blocked cards show "Blocked"', async () => {

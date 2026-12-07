@@ -886,7 +886,7 @@ export const TELEMETRY_EVENTS = {
   }),
   language_server_install: def({
     from: 'renderer',
-    question: 'When a language server is not installed, do people let oIDE install it (from the prompt or the server menu), or say No?',
+    question: "When a language server is not installed, do people let oIDE install it (from the prompt or the server menu), or say Don't ask again?",
     props: z.object({ choice: z.enum(['install', 'declined']), via: z.enum(['prompt', 'menu']) }),
   }),
   artifact_created: def({
@@ -1071,6 +1071,12 @@ export const TELEMETRY_EVENTS = {
       area: z.enum(['cards', 'comments', 'columns', 'properties', 'agent_link', 'roles', 'blockers', 'sources', 'mixed']),
       ops: CountBucket,
     }),
+  }),
+  board_column_collapsed: def({
+    from: 'renderer',
+    question:
+      'Do long columns crowd kanban boards: do people collapse columns to a strip (kanban-boards.md › Collapsing columns), which kind of column (its role: queue, in progress, in review, done, or none) and how many cards it holds? Never the board, the column name or its cards.',
+    props: z.object({ role: z.enum(['queue', 'in_progress', 'in_review', 'done', 'none']), cards: CountBucket }),
   }),
   board_card_approved: def({
     from: 'main',

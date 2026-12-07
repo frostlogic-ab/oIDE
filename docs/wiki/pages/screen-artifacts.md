@@ -266,9 +266,12 @@ Model, operations and agent tools: [kanban-boards.md](kanban-boards.md). Code: `
   #7 in owner/repo", opened in the browser), a note when the issue changed on GitHub, and **Refresh from
   issue** for cards oIDE imported (`issueSync.ts`, `useIssueSync`).
 - **Columns**: 280px lanes tinted with the column colour, a header with the coloured name chip and
-  count (an `h3`), **+** (new card) and a menu (Rename inline, New card, Move left / right, the nine
-  colours as a pick-one list, Delete column; delete asks where its cards go). Headers drag to
-  reorder; an accent bar shows where the column lands. **Add column** at the end.
+  count (an `h3`), **+** (new card), a **Collapse** chevron and a menu (Collapse, Rename inline, New card,
+  Move left / right, the nine colours as a pick-one list, Delete column; delete asks where its cards go).
+  Headers drag to reorder; an accent bar shows where the column lands. **Add column** at the end. A
+  collapsed column is a 40px strip in its colour: **Expand** (chevron), the card count, while searching
+  the number of its cards that match (accent), the name written vertically, and the column menu (Expand
+  instead of Collapse, no Rename); see [kanban-boards](kanban-boards.md#collapsing-columns).
 - **Cards**: the column's tint over the card surface, the title as a `<button>` (opens the card), the
   chips of the properties shown on cards (option colours; text, numbers and dates plain), the
   comment count and up to two linked agents with their status dot. Above the property chips, a
@@ -277,7 +280,8 @@ Model, operations and agent tools: [kanban-boards.md](kanban-boards.md). Code: `
   (amber) on cards without a person's valid approval ([kanban-boards](kanban-boards.md#approval-by-a-person));
   no approval chip shows until the approvals have loaded. Moving a card into the queue here shows it
   approved at once. A hover / focus menu: Open, Move
-  up / down, Move to <column>, Delete card. Cards drag within and between columns (an accent line
+  up / down, Move to <column>, Delete card (asks first, the same dialog as the card panel's Delete;
+  see [kanban-boards](kanban-boards.md#deleting-cards)). Cards drag within and between columns (an accent line
   shows the drop point; a drop where it was saves nothing). **Keyboard**: Alt+←/→ move the card to
   the previous / next column (bottom), Alt+↑/↓ within the column; focus follows the card.
   **+ New card** at the bottom of each column takes titles one after another (Enter adds, Esc ends).

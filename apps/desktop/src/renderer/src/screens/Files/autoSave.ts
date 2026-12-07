@@ -57,15 +57,21 @@ export interface Saver<E extends SaveState> {
    * Writes an entry's model to its file, after any write already queued for it. `auto`: an auto
    * save, silent unless it fails (then toasted once, until a write works again), skipped when there
    * is nothing to write by the time it runs, and stopped when the file changed on disk. Resolves
-   * whether the file now holds what the model held.
+   * whether the file now holds what the model held. `report`: a failed write is passed here instead
+   * of toasted (the unsaved changes dialog shows it).
    */
-  write(e: E, auto: boolean): Promise<boolean>;
+  write(e: E, auto: boolean, report?: (message: string) => void): Promise<boolean>;
   /** (Re)starts the entry's auto save timer after an edit, when the setting is on and there is something to write. */
   schedule(e: E): void;
   /** Holds the auto saves of files at or under `paths` (see filesStore `setPendingSavesHolder`); resolves to the release. */
   hold(root: string, paths: readonly string[]): Promise<() => void>;
   /** Tabs about to close: writes their pending auto saves now (and waits for writes in flight). */
   flush(ids: readonly string[]): Promise<void>;
+  /**
+   * Save in the unsaved changes dialog: writes these tabs now, as Ctrl/Cmd+S does. Resolves to the
+   * tabs that could not be written, with why (none: every listed file now holds its tab's text).
+   */
+  save(ids: readonly string[]): Promise<Map<string, string>>;
   /** Called when a write starts or ends for a tab (the status bar's "Saving…"). */
   onWriteState: (tabId: string) => void;
 }
@@ -79,7 +85,7 @@ export function createSaver<E extends SaveState>(entries: Map<string, E>): Saver
 
   const saver: Saver<E> = {
     onWriteState: () => {},
-    write(e, auto) {
+    write(e, auto, report) {
       e.pending = (e.pending ?? 0) + 1;
       const run = async (): Promise<boolean> => {
         const id = idOf(e);
@@ -123,7 +129,8 @@ export function createSaver<E extends SaveState>(entries: Map<string, E>): Saver
           if (now) useFiles.getState().setDirty(now, isDirty(e));
           return true;
         } catch (err) {
-          if (!auto || !e.autoSaveFailed) toast(`Couldn't save ${path}: ${ipcErrorMessage(err)}`, 'error');
+          if (report && !auto) report(ipcErrorMessage(err));
+          else if (!auto || !e.autoSaveFailed) toast(`Couldn't save ${path}: ${ipcErrorMessage(err)}`, 'error');
           if (auto) e.autoSaveFailed = true;
           return false;
         }
@@ -168,6 +175,22 @@ export function createSaver<E extends SaveState>(entries: Map<string, E>): Saver
           return isDirty(e) ? saver.write(e, true) : (e.writing ?? Promise.resolve(true));
         }),
       );
+    },
+    async save(ids) {
+      const failed = new Map<string, string>();
+      await Promise.all(
+        ids.map(async (id) => {
+          const e = entries.get(id);
+          // No model (the editor never loaded it): no edits to write.
+          if (!e || e.model.isDisposed()) return;
+          if (e.readOnly) return void failed.set(id, 'the file is read-only');
+          cancelAutoSave(e);
+          const ok = await saver.write(e, false, (message) => failed.set(id, message));
+          // Skipped, not failed: a rename, move, delete or Discard changes of it is running.
+          if (!ok && !failed.has(id)) failed.set(id, 'it is being renamed, moved or deleted; try again in a moment');
+        }),
+      );
+      return failed;
     },
   };
   return saver;

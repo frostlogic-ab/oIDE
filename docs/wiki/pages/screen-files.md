@@ -44,8 +44,8 @@ Code: `apps/desktop/src/renderer/src/screens/Files/`. Shares the git store with
   At most one tab is a preview; tabs are not kept across launches.
 - Tab menu: right-click a tab (or Menu key / Shift+F10 on it) for Keep open (preview tab only), Close, Close all to the right
   (disabled on the last tab) and Close all. Middle click closes a tab. With Auto save on, closing first
-  writes the tabs' pending saves (`flushPendingSaves`); closing several tabs asks once when any still
-  has unsaved changes; `useFiles.closeTabs` keeps the active tab if it stays, else
+  writes the tabs' pending saves (`flushPendingSaves`); closing tabs that still have unsaved changes
+  asks once in the in-app [unsaved changes dialog](#closing-tabs-with-unsaved-changes); `useFiles.closeTabs` keeps the active tab if it stays, else
   picks the kept tab nearest its place (Close all to the right makes the clicked tab active).
 - Right ("File activity"): Problems (the open file's diagnostics, when it has any), This file's history,
   Mentioned in, the language-servers note.
@@ -167,7 +167,9 @@ Like the VS Code explorer's git decorations, each shown checkout marks what it c
   renderer never sends a command line (SEC-05). Telemetry: `script_run { runner }`.
 - Terminal panel (`TerminalDock.tsx` → `components/terminal/TerminalTabs.tsx`): one tab per session
   (play icon for scripts, "project › Terminal N" for shells, "exited N" / "failed" once over), a
-  close × per tab that kills its process (Delete on a focused tab), ←/→/Home/End between tabs,
+  close × per tab that kills its process (Delete on a focused tab; a running script or install asks
+  first in an in-app dialog, "Stop {title}?" with Stop and close (danger) and Cancel, Esc = Cancel and
+  focus back where it was; an idle shell or a finished script closes without asking), ←/→/Home/End between tabs,
   "New terminal" (in the active file's checkout, else the first project's), and Hide (terminals keep
   running). A checkout whose worktree is gone (its agent merged, discarded or cleaned up while one of
   its files stayed open, or the tree still showed it) falls back to the project folder once git's
@@ -327,9 +329,13 @@ ADR [0019](../../adr/0019-language-servers-in-main-with-a-monaco-bridge.md). Mai
   server runs. A usable workspace TypeScript still wins; the extension's own init options win key by
   key over oIDE's.
 - Missing servers: the first time a document's server is "not installed" (and it has an install
-  command), a sticky toast asks "<server> is not installed. Install it now? It runs: <command>" with
-  Install and No (`lspInstall.ts`, once per language per run). No is remembered per language
-  (`localStorage` `oide.lsp.installDeclined`) and that language is never asked about again.
+  command), a sticky toast asks "<server> is not installed. Install it now? It runs: <command>.
+  Later: click "<server> not installed" in the tab bar." with Install, Don't ask again and Dismiss (×)
+  (`lspInstall.ts`, once per language per run). Don't ask again is remembered per language
+  (`localStorage` `oide.lsp.installDeclined`) and that language is never asked about again. Dismiss
+  only closes the toast: nothing is stored or counted, so the next run asks again. (Toasts keep
+  Dismiss after their buttons whenever they are sticky, even with a second answer; only a second
+  answer on a toast that times out takes Dismiss's place, `components/frame/Toasts.tsx`.)
   Install opens a terminal in the Files panel ("Install <server>", download icon) through
   `lsp.install { root, path }`: only the document goes over IPC; main takes the install command
   from the extension's manifest (SEC-05), types it into a new interactive shell in the checkout, and
@@ -378,9 +384,9 @@ ADR [0019](../../adr/0019-language-servers-in-main-with-a-monaco-bridge.md). Mai
   the server: a dot (green running, grey starting, amber not installed, red failed, dim when off)
   and its name; the tooltip explains the state. Its menu has Restart language server (or Try again)
   and, when the command was not found, Install (the same terminal as the toast's Install; offered
-  even after No).
+  even after Don't ask again).
 - Telemetry: `language_server_started { language, outcome }` per start attempt;
-  `language_server_install { choice, via }` for Install / No (toast) and Install (menu).
+  `language_server_install { choice, via }` for Install / Don't ask again (toast, `declined`) and Install (menu); Dismiss sends nothing.
   `files_problem_fix { via, severity, problems }` when Fix with an agent opens Spawn.
 
 ## Dependency versions
@@ -499,6 +505,19 @@ A file double-clicked in the file manager, passed on the command line or picked 
 one, else alone as a loose tab (`external`) that reads and saves but has no tree, git, history,
 agents or language server. See [file associations](file-associations.md).
 
+## Closing tabs with unsaved changes
+- `UnsavedChangesDialog.tsx` (`Dialog` from `@oide/ui`), opened by `closeTabs` in `index.tsx`, which
+  awaits the answer (no `window.confirm`). It asks when a closing tab is still dirty after the pending
+  auto saves were written: Auto save off, or its write failed or stopped.
+- Title "Save changes before closing?"; lists the unsaved files by project-relative path (JetBrains
+  Mono; with the project·checkout when they come from more than one), at most 8, then "and N more".
+- **Save** (primary, focused on open): writes every listed file through the editor's saver
+  (`saveTabs` → `setTabsSaver` → `Saver.save` in `autoSave.ts`, the same write as Ctrl/Cmd+S), then
+  closes the tabs. When a write fails nothing closes: the dialog stays, names each failed file with
+  why ("Couldn't save: …", shown even past the first eight) and an alert line; Save again, Don't save
+  or Cancel. **Don't save** (danger) closes without writing. **Cancel**, Esc or a scrim click keep the
+  tabs open. Focus is trapped while it is open and returns to where it was.
+
 ## Unsaved edits and load errors
 - Each tab's unsaved state lives in the `useFiles` store (`dirty`, `setDirty`), and `EditorPane` reports
   it again from its models when it mounts and when it shows a tab. The tab dot, the Save button and the
@@ -519,7 +538,10 @@ Ctrl+Shift+V, forgotten on close, Edit when jumping to a line, linked files open
 files; an SVG opens on its image with "SVG view", a raster image has no toggle or Changes view); the Changes view (changed files open unified, Split / File per tab, the last layout for the
 next changed file, none for unchanged files, Markdown leaves it through Preview); search (sections, highlight, regex error, open at a match)
 and replace (one match through the preview, stale refusal after an outside change); `visibleRows` /
-`ancestorDirs` model. `markdownLinks.test.ts` (Markdown extensions, link resolution, checkout
+`ancestorDirs` model; the unsaved changes dialog (Save writes and closes, Don't save, Cancel / Esc, several
+files listed with "and N more", a failed write keeps the tabs open and names why). `autoSave.test.ts`
+covers `Saver.save`; `components/terminal/TerminalTabs.test.tsx` the "Stop {title}?" dialog (Cancel
+keeps the script running, an idle shell closes without asking). `markdownLinks.test.ts` (Markdown extensions, link resolution, checkout
 escape, heading slugs) and `MarkdownPreview.test.tsx` (sanitising, task boxes, link routing).
 `ImageViewer.test.tsx` (raster image read and size, zoom, resize with the aspect kept, Save copy, a
 taken name refused, Replace original confirmation; Optimize for web and the ICO cap; numeric crop with
