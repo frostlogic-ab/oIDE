@@ -58,6 +58,14 @@ interface Opts {
   hasChecks?: boolean;
   /** Agents that fix a failing main (Fix main on its own). */
   fixers?: string[];
+  /** Agents under Autopilot (a board card). */
+  autopilot?: string[];
+  /** Settings › Agents › Keep branches current with main. */
+  keepCurrent?: boolean;
+  /** The verification gate is on (default true). */
+  gate?: boolean;
+  /** `onConflicts` as core wires it (the gate's conflict round with Ask to resolve › keep-current); a function replaces it. */
+  onConflicts?: 'gate' | ((id: string) => Promise<boolean>);
 }
 
 async function setup(opts: Opts = {}) {
@@ -85,7 +93,8 @@ async function setup(opts: Opts = {}) {
     run(wt, 'commit', '-q', '-m', `${id} work`);
     const fingerprint = (await worktreeFingerprint(wt)).slice(0, 100);
     const verification: AgentVerification = { state: 'verified', round: 0, maxRounds: 3, checks: 'passed', reviewer: 'off', fingerprint, startedAt: t, finishedAt: ++t };
-    live.set(id, { id, projectId: 'p1', title: `Agent ${id}`, status: 'ready-for-review', mode: 'auto', model: 'opus', workIn: 'worktree-from-main', branch: `oide/${id}`, baseRef: 'main', worktreePath: wt, verification } as AgentSummary);
+    const autopilot = (opts.autopilot ?? []).includes(id) ? { autopilot: { boardId: 'b1', cardId: `c-${id}` } } : {};
+    live.set(id, { id, projectId: 'p1', title: `Agent ${id}`, status: 'ready-for-review', mode: 'auto', model: 'opus', workIn: 'worktree-from-main', branch: `oide/${id}`, baseRef: 'main', worktreePath: wt, verification, ...autopilot } as AgentSummary);
   }
 
   const settings = {
@@ -93,8 +102,8 @@ async function setup(opts: Opts = {}) {
       fetchIntervalMinutes: 10,
       cleanup: 'after-7-days',
       autoFixPrs: { conflicts: true, ci: true },
-      verification: { checks: true, reviewer: false, maxRounds: 3, reviewerCli: 'other' },
-      landing: { mode: (opts.on ?? true) ? { p1: 'merge_main' } : {}, autoMerge: {}, localMerge: { p1: { push: opts.push ?? false } } },
+      verification: { checks: opts.gate ?? true, reviewer: false, maxRounds: 3, reviewerCli: 'other' },
+      landing: { mode: (opts.on ?? true) ? { p1: 'merge_main' } : {}, autoMerge: {}, localMerge: { p1: { push: opts.push ?? false } }, keepCurrent: opts.keepCurrent ?? false },
     },
   } as unknown as Settings;
   const project = { id: 'p1', name: 'P', path: main, trusted: true };
@@ -102,6 +111,7 @@ async function setup(opts: Opts = {}) {
   const kvApi = { get: <T>(k: string) => kv.get(k) as T | undefined, set: (k: string, v: unknown) => void kv.set(k, v), delete: (k: string) => void kv.delete(k), keys: () => [...kv.keys()] };
   const notices: Array<{ level: string; message: string; agentId?: string; revert?: { mergeId: string } }> = [];
   const tracked: LocalLandingOutcome[] = [];
+  const trackedGated: Array<boolean | undefined> = [];
   const sent: Array<{ id: string; msg: UserMessage }> = [];
   /** Per agent: whether each check run saw every earlier agent's file (the tree it ran on). */
   const checkedTrees: Array<{ agent: string; files: string[] }> = [];
@@ -119,6 +129,10 @@ async function setup(opts: Opts = {}) {
         const a = live.get(id);
         if (a) live.set(id, { ...a, diff: d } as AgentSummary);
       },
+      setBaseConflict: (id, c) => update(id, { baseConflict: c }),
+      setMergeConflict: (id, m) => update(id, { mergeConflict: m }),
+      setKeptBoth: (id, k) => update(id, { keptBoth: k }),
+      send: async (id, msg) => void sent.push({ id, msg }),
     },
     archiveMerged: async (id) => {
       merged.push(id);
@@ -129,6 +143,16 @@ async function setup(opts: Opts = {}) {
     gh: { available: async () => false } as never,
   });
 
+  /** A summary change, as the supervisor publishes it (undefined removes the key). */
+  const update = (id: string, patch: Partial<AgentSummary>) => {
+    const a = live.get(id);
+    if (!a) return;
+    const next = { ...a, ...patch } as AgentSummary;
+    for (const [k, v] of Object.entries(patch)) if (v === undefined) delete (next as Record<string, unknown>)[k];
+    live.set(id, next);
+    verification.noteSummary(next);
+    landing.poke();
+  };
   const files = (wt: string) => ['a1', 'a2', 'a3'].filter((f) => existsSync(join(wt, `${f}.txt`)));
   const verification: VerificationService = new VerificationService({
     settings: { get: () => settings },
@@ -195,6 +219,11 @@ async function setup(opts: Opts = {}) {
     hasChecks: async () => opts.hasChecks ?? true,
     fixesMain: (id) => (opts.fixers ?? []).includes(id),
     onMerged: (_projectId, agentId) => void mergedHook.push(agentId),
+    ...(opts.onConflicts === 'gate'
+      ? { onConflicts: (id: string) => verification.conflictRound(id, () => git.askToResolve(id, live.get(id)?.baseConflict ? 'keep-current' : 'merge')) }
+      : opts.onConflicts
+        ? { onConflicts: opts.onConflicts }
+        : {}),
     git: {
       mainCheck: (projectId, base, push) => git.localMainCheck(projectId, base, push),
       branchHas: (id, sha) => git.branchHas(id, sha),
@@ -211,7 +240,10 @@ async function setup(opts: Opts = {}) {
     isChanged: (err) => err instanceof LandingChanged,
     emit: (s) => void statuses.push(s),
     notify: (n) => void notices.push(n),
-    track: (o) => void tracked.push(o),
+    track: (o, extra) => {
+      tracked.push(o);
+      trackedGated.push(extra?.gated);
+    },
     tickMs: 0,
   });
 
@@ -233,7 +265,18 @@ async function setup(opts: Opts = {}) {
     await git.dispose();
   };
   disposers.push(dispose);
-  return { root, main, bare, git, live, merged, settings, landing, verification, notices, tracked, sent, checkedTrees, statuses, mainLog, onOrigin, mergedHook, dispose };
+  return { root, main, bare, git, live, merged, settings, landing, verification, notices, tracked, trackedGated, sent, checkedTrees, statuses, mainLog, onOrigin, mergedHook, update, dispose };
+}
+
+/** `id` also writes a1.txt, differently: merging main (once a1 landed) into it conflicts. Its Verified fingerprint follows. */
+async function conflictOnA1(t: Awaited<ReturnType<typeof setup>>, id: string): Promise<string> {
+  const wt = t.live.get(id)!.worktreePath!;
+  writeFileSync(join(wt, 'a1.txt'), `${id} says otherwise\n`);
+  run(wt, 'add', '-A');
+  run(wt, 'commit', '-q', '-m', `${id} touches a1.txt`);
+  const a = t.live.get(id)!;
+  t.live.set(id, { ...a, verification: { ...a.verification!, fingerprint: (await worktreeFingerprint(wt)).slice(0, 100) } } as AgentSummary);
+  return wt;
 }
 
 describe('LocalLandingService (local landing, ADR 0038)', { timeout: 360_000 }, () => {
@@ -446,6 +489,92 @@ describe('LocalLandingService (local landing, ADR 0038)', { timeout: 360_000 }, 
     // Skipped until its work changes: the next look does not try again.
     await t.landing.evaluate();
     expect(t.tracked).toEqual(['merged', 'conflicts']);
+    await t.dispose();
+  });
+
+  it('under Autopilot, main that conflicts with a branch goes to the agent once per fingerprint and the queue moves on', async () => {
+    const onConflicts = vi.fn(async () => true);
+    const t = await setup({ agents: ['a1', 'a2', 'a3'], autopilot: ['a2'], onConflicts });
+    await conflictOnA1(t, 'a2');
+    t.landing.start();
+    await vi.waitFor(() => expect(t.tracked).toEqual(['merged', 'conflicts', 'merged']), WAIT);
+    // a2 was sent its conflicts (once); a3 landed after it, the queue did not stop.
+    expect(onConflicts).toHaveBeenCalledTimes(1);
+    expect(onConflicts).toHaveBeenCalledWith('a2');
+    expect(t.merged).toEqual(['a1', 'a3']);
+    expect(t.trackedGated).toEqual([undefined, true, undefined]);
+    expect(t.notices.find((n) => n.agentId === 'a2')?.message).toBe("main conflicts with Agent a2's branch (a1.txt). Agent a2 is resolving it.");
+    // Conflicts with main is set (what keep-current's Ask to resolve sends).
+    expect(t.live.get('a2')?.baseConflict).toMatchObject({ target: 'main', files: ['a1.txt'] });
+    // The same fingerprint is not tried again.
+    await t.landing.evaluate();
+    expect(onConflicts).toHaveBeenCalledTimes(1);
+    await t.dispose();
+  });
+
+  it('conflicts the hook could not send (gate off, rate-limited, ...) keep the person\'s Ask to resolve', async () => {
+    const onConflicts = vi.fn(async () => false);
+    const t = await setup({ agents: ['a1', 'a2'], keepCurrent: true, onConflicts });
+    await conflictOnA1(t, 'a2');
+    t.landing.start();
+    await vi.waitFor(() => expect(t.tracked).toEqual(['merged', 'conflicts']), WAIT);
+    expect(onConflicts).toHaveBeenCalledWith('a2');
+    expect(t.trackedGated).toEqual([undefined, false]);
+    expect(t.notices[1]?.message).toMatch(/main conflicts with Agent a2's branch \(a1\.txt\).*Ask it to resolve the conflicts from Review\./);
+    await t.dispose();
+  });
+
+  it('neither Autopilot nor Keep branches current: the conflicts are not sent, a person asks', async () => {
+    const onConflicts = vi.fn(async () => true);
+    const t = await setup({ agents: ['a1', 'a2'], onConflicts });
+    await conflictOnA1(t, 'a2');
+    t.landing.start();
+    await vi.waitFor(() => expect(t.tracked).toEqual(['merged', 'conflicts']), WAIT);
+    expect(onConflicts).not.toHaveBeenCalled();
+    expect(t.notices[1]?.message).toMatch(/Ask it to resolve the conflicts from Review/);
+    await t.dispose();
+  });
+
+  it('gate off: nothing is sent to the agent, and the person still gets Ask to resolve', async () => {
+    const t = await setup({ agents: ['a1', 'a2'], autopilot: ['a2'], onConflicts: 'gate', gate: false });
+    // With the gate off nothing re-verifies; a2 is still Verified from before.
+    await conflictOnA1(t, 'a2');
+    t.landing.start();
+    await vi.waitFor(() => expect(t.tracked).toEqual(['merged', 'conflicts']), WAIT);
+    expect(t.sent).toEqual([]);
+    expect(t.trackedGated).toEqual([undefined, false]);
+    expect(t.notices[1]?.message).toMatch(/Ask it to resolve the conflicts from Review/);
+    expect(t.live.get('a2')?.baseConflict).toMatchObject({ target: 'main', files: ['a1.txt'] });
+    await t.dispose();
+  });
+
+  it('acceptance: the gate sends the conflicts as a round; once the agent resolves and the gate verifies it, the queue merges it with no click', async () => {
+    const t = await setup({ agents: ['a1', 'a2'], autopilot: ['a2'], onConflicts: 'gate' });
+    const wt2 = await conflictOnA1(t, 'a2');
+    t.landing.start();
+    await vi.waitFor(() => expect(t.sent.map((s) => s.msg.kind)).toEqual(['merge-conflicts']), WAIT);
+    expect(t.merged).toEqual(['a1']);
+    expect(t.sent[0]).toEqual({ id: 'a2', msg: expect.objectContaining({ kind: 'merge-conflicts', target: 'main', files: ['a1.txt'], keepCurrent: true }) });
+    expect(t.live.get('a2')?.verification).toMatchObject({ state: 'fixing', fixing: 'conflicts', round: 1 });
+    expect(t.notices[1]?.message).toBe("main conflicts with Agent a2's branch (a1.txt). Agent a2 is resolving it.");
+    // The agent works: merges main in its worktree, resolves, commits and submits.
+    t.update('a2', { status: 'running' });
+    try {
+      run(wt2, 'merge', '--no-edit', 'main');
+    } catch {
+      // The conflict the agent was told about.
+    }
+    writeFileSync(join(wt2, 'a1.txt'), 'a1 work\na2 says otherwise\n');
+    run(wt2, 'add', '-A');
+    run(wt2, 'commit', '-q', '--no-edit');
+    expect(t.verification.noteSubmitted('a2')).toBe(true);
+    t.update('a2', { status: 'ready-for-review', mergeConflict: undefined, baseConflict: undefined });
+    t.verification.noteTurnEnded('a2');
+    // The gate verifies the resolved work; the queue lands it on its own.
+    await vi.waitFor(() => expect(t.merged).toEqual(['a1', 'a2']), WAIT);
+    expect(t.tracked).toEqual(['merged', 'conflicts', 'merged']);
+    expect(t.trackedGated).toEqual([undefined, true, undefined]);
+    expect(t.mainLog()[0]).toBe('Merge oide/a2 (Agent a2)');
     await t.dispose();
   });
 
