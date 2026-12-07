@@ -263,7 +263,7 @@ them by hand. The line's quality depends on that input: the gate's reviewer judg
 criteria, and [Autopilot](autopilot.md) orders by Priority and Blocked by.
 
 - **Dialog** (`Board/PlanDialog.tsx`): the board header's **Plan with an agent…** opens it: the **Goal**
-  (up to 8000 characters; Ctrl+Enter starts) and context chips (Spawn's `ContextChips`, offering
+  (up to 8000 characters; Ctrl+Enter, ⌘ Enter on macOS, starts; the hint names the platform's keys through `modEnterLabel()` in `lib/bridge.ts`) and context chips (Spawn's `ContextChips`, offering
   **Artifact** and **File** only: the agent does not browse). It says where the cards land and that
   nothing reaches the queue or starts until the person moves it there. **Start planning** calls
   `artifacts.planBoard { id, goal, context, projectId?, mode?, model? }`; on success the Agent panel opens
