@@ -9,6 +9,7 @@ import { CallToolRequestSchema, ListResourcesRequestSchema, ListToolsRequestSche
 import { AGENT_START_LIMITS, AgentArtifactFileInput, answeredQuestionInput, ASK_USER_QUESTION_TOOL, cleanAgentTitle, ARTIFACT_LIMITS, ArtifactKind, ArtifactPath, boardForAgent, BoardOps, CARD_IMAGE_LIMITS, cardImageMime, cardImageProblem, cardImageRefs, EVIDENCE_LIMITS, loopbackPageUrl, normalizeVerdict, PermissionAnswer, PROPOSE_CARD_LIMITS, ProposeCardInput, REVIEW_LIMITS, ReviewVerdictInput, type ArtifactMeta, type ArtifactUse, type CheckResult, type PermissionRequest } from '@oide/protocol';
 import { z } from 'zod';
 import { AGENT_SECRET_ENV, LAUNCHER_FILE, LAUNCHER_SOURCE, expandKnownPlaceholders, expandPlaceholders, placeholders } from './launcher.js';
+import { artifactChangedMessage, ArtifactWriteConflict } from './conflict.js';
 import { suggestRule, summarizeTool } from './rules.js';
 import type { AcpMcpServer, AgentToolHandlers, ArtifactContext, CaptureBackend, McpServerEntry, OideMcpServerOptions, ProposeCardResult, RegisteredAgent, RegisterOptions, ReviewsBackend, StartAgentRequest } from './types.js';
 
@@ -261,7 +262,7 @@ const TOOLS = {
   artifacts_write: {
     name: 'artifacts_write',
     description:
-      'Write a new version of an oIDE artifact. `content` replaces the entry file; `files` add or replace files (text as content, binary as base64, or fromFile for a file in your working folder); `edits` changes text files in place with exact search and replace ({ path (default: the entry file), oldString, newString, replaceAll }; each oldString must be unique in the file unless replaceAll); `deletes` removes files; `entry` moves the entry. Everything in one call becomes one version. A design opens on HTML or React component source (JSX, export default).',
+      'Write a new version of an oIDE artifact. `content` replaces the entry file; `files` add or replace files (text as content, binary as base64, or fromFile for a file in your working folder); `edits` changes text files in place with exact search and replace ({ path (default: the entry file), oldString, newString, replaceAll }; each oldString must be unique in the file unless replaceAll); `deletes` removes files; `entry` moves the entry. Everything in one call becomes one version. `content` or `files` are refused when someone else wrote a version after the one you last read: read it again with artifacts_read, then write (edits alone go on the latest version). A design opens on HTML or React component source (JSX, export default).',
     inputSchema: {
       type: 'object',
       properties: {
@@ -602,6 +603,12 @@ export class OideMcpServer {
   private closing = false;
   /** Proposals each agent made (`propose_card`), capped at PROPOSE_CARD_LIMITS.perAgent. */
   private readonly proposals = new Map<string, number>();
+  /**
+   * Per agent, per artifact: the last version the agent saw (an `artifacts_read` or resource read, or
+   * its own whole write or create). A whole `artifacts_write` passes it as `baseVersion`, so it never
+   * replaces a version someone else wrote since.
+   */
+  private readonly seen = new Map<string, Map<string, number>>();
   /** Reviewer agents whose verdict was accepted: a second one is refused (ADR 0034). */
   private readonly verdicts = new Set<string>();
 
@@ -713,6 +720,7 @@ export class OideMcpServer {
     this.agents.delete(agentId);
     this.verdicts.delete(agentId);
     this.proposals.delete(agentId);
+    this.seen.delete(agentId);
     if (entry) await rm(entry.mcpConfigPath, { force: true }).catch(() => undefined);
     // The whole per-agent folder (<app-data>/agents/<id>/) goes with the agent. The id is ours, but
     // never let one that looks like a path reach rm.
@@ -966,6 +974,7 @@ export class OideMcpServer {
         if (!id) throw new Error('Unknown resource');
         const r = await backend.read(this.ctx(agent), id);
         this.logUse(agent, id, 'read');
+        this.saw(agent, id, r.meta.version);
         return { contents: [{ uri: req.params.uri, mimeType: mimeFor(r.meta.kind), text: r.content }] };
       });
     }
@@ -982,6 +991,14 @@ export class OideMcpServer {
     } catch (err) {
       this.opts.log?.('onArtifactUse threw', err);
     }
+  }
+
+  /** Remember that the agent saw (or wrote) this version of the artifact. Version 0 has nothing to see. */
+  private saw(agent: AgentEntry, artifactId: string, version: number): void {
+    if (version < 1) return;
+    let mine = this.seen.get(agent.agentId);
+    if (!mine) this.seen.set(agent.agentId, (mine = new Map()));
+    mine.set(artifactId, version);
   }
 
   private async artifactTool(agent: AgentEntry, name: string, args: unknown): Promise<ToolResult> {
@@ -1019,6 +1036,7 @@ export class OideMcpServer {
         }
         const out = await backend.read(ctx, r.data.id);
         this.logUse(agent, r.data.id, 'read');
+        if (!out.meta.brokenImport) this.saw(agent, r.data.id, out.meta.version);
         if (out.meta.version === 0) {
           const status = out.meta.retrieval?.status === 'failed' ? 'retrieval-failed' : 'retrieving';
           return text(JSON.stringify({ meta: out.meta, content: null, status, message: noFilesYetMessage(out.meta) }));
@@ -1061,12 +1079,23 @@ export class OideMcpServer {
           }
           files = [...(files ?? []), ...changed];
         }
+        // A whole write (content or files) replaces what is there: only from the version the agent saw.
+        // Edits alone are checked by their own text, so they go on the latest version.
+        const whole = content !== undefined || !!r.data.files?.length;
+        const seen = whole ? this.seen.get(agent.agentId)?.get(id) : undefined;
+        const base = seen !== undefined ? { baseVersion: seen } : {};
         let meta: ArtifactMeta;
-        if (files?.length || deletes?.length || entry !== undefined) {
-          if (!backend.writeFiles) return text('Writing files is not available', true);
-          meta = await backend.writeFiles(ctx, id, { ...(content !== undefined ? { content } : {}), ...(files ? { files } : {}), ...(deletes ? { deletes } : {}), ...(entry ? { entry } : {}), ...(note ? { note } : {}) });
-        } else meta = await backend.write(ctx, id, content!, note);
+        try {
+          if (files?.length || deletes?.length || entry !== undefined) {
+            if (!backend.writeFiles) return text('Writing files is not available', true);
+            meta = await backend.writeFiles(ctx, id, { ...(content !== undefined ? { content } : {}), ...(files ? { files } : {}), ...(deletes ? { deletes } : {}), ...(entry ? { entry } : {}), ...(note ? { note } : {}), ...base });
+          } else meta = await backend.write(ctx, id, content!, note, base);
+        } catch (err) {
+          if (err instanceof ArtifactWriteConflict) return text(artifactChangedMessage(err), true);
+          throw err;
+        }
         this.logUse(agent, id, 'write');
+        if (whole) this.saw(agent, id, meta.version);
         return text(JSON.stringify({ ok: true, id: meta.id, version: meta.version, entry: meta.entry, ...(meta.fileCount !== undefined ? { files: meta.fileCount } : {}) }));
       }
       default: {
@@ -1075,6 +1104,7 @@ export class OideMcpServer {
         const { title, kind, content, files, entry, shared } = r.data;
         const meta = await backend.create(ctx, { title, kind, ...(content !== undefined ? { content } : {}), ...(files?.length ? { files } : {}), ...(entry ? { entry } : {}), location: shared ? 'repo' : 'app-data' });
         this.logUse(agent, meta.id, 'create');
+        this.saw(agent, meta.id, meta.version);
         return text(JSON.stringify({ ok: true, id: meta.id, version: meta.version, entry: meta.entry }));
       }
     }
