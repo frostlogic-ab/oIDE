@@ -8,7 +8,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { AGENT_GOAL_MAX, type AgentSummary, type ModelSlot } from '@oide/protocol';
 import { Button, TextArea, modelFamily } from '@oide/ui';
 import { ModelPickers } from '../../../components/ModelPickers';
-import { ipcErrorCode, ipcErrorMessage, isMac, oide } from '../../../lib/bridge';
+import { ipcErrorCode, ipcErrorMessage, modEnterLabel, oide } from '../../../lib/bridge';
 import { useAgents } from '../../../stores/agents';
 import { toast } from '../../../stores/ui';
 
@@ -184,7 +184,7 @@ export function QueuedGoal({ agent }: Props) {
             className="max-h-[50vh] text-[13px]"
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
-            hint={`${isMac() ? '⌘ Enter' : 'Ctrl+Enter'} saves, Esc cancels. Files attached at Spawn stay attached.`}
+            hint={`${modEnterLabel()} saves, Esc cancels. Files attached at Spawn stay attached.`}
           />
           <div className="flex items-center justify-end gap-2">
             <Button size={28} variant="ghost" onClick={close} disabled={saving}>

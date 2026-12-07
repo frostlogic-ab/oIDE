@@ -8,7 +8,7 @@
 import { useRef, useState } from 'react';
 import { BOARD_PLAN_LIMITS, boardPlanColumn, resolveRoles, type AgentSummary, type ArtifactMeta, type ContextChip, type KanbanBoard } from '@oide/protocol';
 import { Button, Dialog, TextArea } from '@oide/ui';
-import { ipcErrorMessage, oide } from '../../../lib/bridge';
+import { ipcErrorMessage, modEnterLabel, oide } from '../../../lib/bridge';
 import { ContextChips } from '../../Spawn/components/ContextChips';
 
 export interface PlanDialogProps {
@@ -84,7 +84,7 @@ export function PlanDialog({ meta, board, onClose, onStarted }: PlanDialogProps)
           value={goal}
           maxLength={BOARD_PLAN_LIMITS.goal}
           placeholder="Add single sign-on with the company's identity provider"
-          hint="What you want, in a few sentences. Ctrl+Enter starts."
+          hint={`What you want, in a few sentences. ${modEnterLabel()} starts.`}
           onChange={(e) => setGoal(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {

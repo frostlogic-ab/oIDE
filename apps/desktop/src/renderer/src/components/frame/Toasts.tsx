@@ -1,5 +1,5 @@
 import { buttonClass, cn, Icon, IconButton, type ButtonVariant, type IconName } from '@oide/ui';
-import { useUi, type ToastLevel } from '../../stores/ui';
+import { durationOf, useUi, type ToastLevel } from '../../stores/ui';
 
 /**
  * How each level looks: a status icon in the level's colour and a border tinted to match, the same
@@ -20,7 +20,8 @@ const LEVEL: Readonly<
  * Bottom-left, just right of the rail and above the status bar, so they never sit over a screen's
  * action column (Review's Merge / Open pull request, tile buttons, the Focus composer). At most 3
  * (stores/ui.ts `MAX_TOASTS`); info and success leave after 5 s, warnings after 10 s, errors stay
- * until dismissed. Hover or focus holds a toast. The region is polite; errors announce assertively
+ * until dismissed. A toast with a second answer drops Dismiss (×) only when it times out: a sticky
+ * one keeps it after its buttons, so closing it is never the same as answering. Hover or focus holds a toast. The region is polite; errors announce assertively
  * (`role="alert"`).
  */
 export function Toasts() {
@@ -92,7 +93,7 @@ export function Toasts() {
                 )}
               </span>
             )}
-            {!t.secondary && (
+            {(!t.secondary || durationOf(t) === 0) && (
               <IconButton icon="close" iconSize={14} aria-label={`Dismiss: ${t.message}`} title="Dismiss" onClick={() => dismiss(t.id)} />
             )}
           </div>
