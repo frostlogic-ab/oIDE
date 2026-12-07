@@ -8,7 +8,7 @@ import { useUi } from '../../stores/ui';
 import { useRouter } from '../../stores/router';
 import { useSettings } from '../../stores/settings';
 import { setupMockApp } from '../SourceControl/testing';
-import { ancestorDirs, setPendingSavesFlusher, tabId, useFiles, visibleRows } from './filesStore';
+import { ancestorDirs, setPendingSavesFlusher, setTabsSaver, tabId, useFiles, visibleRows } from './filesStore';
 import FilesScreen from './index';
 import { useSearch } from './searchStore';
 import { useChanges } from './changesStore';
@@ -335,20 +335,18 @@ describe('Files editor tabs', () => {
     const tab = await screen.findByRole('tab', { name: /invoice\.ts/ });
     expect(within(tab).getByLabelText('unsaved changes')).toBeTruthy();
 
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
-    try {
-      // Auto save is on, but nothing could write the edit (no editor here): it asks.
-      fireEvent.click(screen.getByRole('button', { name: 'Close invoice.ts' }));
-      await waitFor(() => expect(confirm).toHaveBeenCalledWith('src/invoices/invoice.ts has unsaved changes. Close it anyway?'));
-      expect(useFiles.getState().tabs).toHaveLength(1);
+    // Auto save is on, but nothing could write the edit (no editor here): it asks.
+    fireEvent.click(screen.getByRole('button', { name: 'Close invoice.ts' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Save changes before closing?' });
+    expect(within(dialog).getByRole('list', { name: 'Unsaved files' }).textContent).toBe('src/invoices/invoice.ts');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(useFiles.getState().tabs).toHaveLength(1);
 
-      confirm.mockReturnValue(true);
-      fireEvent.click(screen.getByRole('button', { name: 'Close invoice.ts' }));
-      await waitFor(() => expect(useFiles.getState().tabs).toHaveLength(0));
-      expect(useFiles.getState().dirty).toEqual({});
-    } finally {
-      confirm.mockRestore();
-    }
+    fireEvent.click(screen.getByRole('button', { name: 'Close invoice.ts' }));
+    fireEvent.click(await screen.findByRole('button', { name: "Don't save" }));
+    await waitFor(() => expect(useFiles.getState().tabs).toHaveLength(0));
+    expect(useFiles.getState().dirty).toEqual({});
   });
 
   it('right-click on a tab offers Close, Close all to the right and Close all; middle click closes', async () => {
@@ -384,18 +382,17 @@ describe('Files editor tabs', () => {
     s.openFile('billing-api', root, 'c.ts');
     s.setDirty(useFiles.getState().tabs[0]!.id, true);
     s.setDirty(useFiles.getState().tabs[1]!.id, true);
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
-    try {
-      fireEvent.click(within(await menuFor(/a\.ts/)).getByRole('menuitem', { name: 'Close all' }));
-      await waitFor(() => expect(confirm).toHaveBeenCalledWith('2 files have unsaved changes. Close them anyway?'));
-      expect(names()).toEqual(['a.ts', 'c.ts']);
-      confirm.mockReturnValue(true);
-      fireEvent.click(within(await menuFor(/a\.ts/)).getByRole('menuitem', { name: 'Close all' }));
-      await waitFor(() => expect(names()).toEqual([]));
-      expect(useFiles.getState().dirty).toEqual({});
-    } finally {
-      confirm.mockRestore();
-    }
+    fireEvent.click(within(await menuFor(/a\.ts/)).getByRole('menuitem', { name: 'Close all' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Save changes before closing?' });
+    const listed = within(within(dialog).getByRole('list', { name: 'Unsaved files' })).getAllByRole('listitem');
+    expect(listed.map((li) => li.textContent)).toEqual(['a.ts', 'c.ts']);
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(names()).toEqual(['a.ts', 'c.ts']);
+    fireEvent.click(within(await menuFor(/a\.ts/)).getByRole('menuitem', { name: 'Close all' }));
+    fireEvent.click(await screen.findByRole('button', { name: "Don't save" }));
+    await waitFor(() => expect(names()).toEqual([]));
+    expect(useFiles.getState().dirty).toEqual({});
   });
 });
 
@@ -461,24 +458,114 @@ describe('Files auto save', () => {
       for (const id of ids) useFiles.getState().setDirty(id, false);
     });
     onTestFinished(() => setPendingSavesFlusher(async () => {}));
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
-    try {
-      fireEvent.click(screen.getByRole('button', { name: 'Close a.ts' }));
-      await waitFor(() => expect(useFiles.getState().tabs).toEqual([]));
-      expect(flushed).toEqual([[tabId(root, 'a.ts')]]);
-      expect(confirm).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Close a.ts' }));
+    await waitFor(() => expect(useFiles.getState().tabs).toEqual([]));
+    expect(flushed).toEqual([[tabId(root, 'a.ts')]]);
+    expect(screen.queryByRole('dialog')).toBeNull();
 
-      // Auto save off: nothing is written for you, closing asks.
-      autoSave(false);
-      useFiles.getState().openFile('billing-api', root, 'a.ts');
-      fireEvent.click(await screen.findByRole('button', { name: 'Type in a.ts' }));
-      fireEvent.click(screen.getByRole('button', { name: 'Close a.ts' }));
-      expect(confirm).toHaveBeenCalledWith('a.ts has unsaved changes. Close it anyway?');
-      expect(flushed).toHaveLength(1);
-      expect(useFiles.getState().tabs).toHaveLength(1);
-    } finally {
-      confirm.mockRestore();
-    }
+    // Auto save off: nothing is written for you, closing asks.
+    autoSave(false);
+    useFiles.getState().openFile('billing-api', root, 'a.ts');
+    fireEvent.click(await screen.findByRole('button', { name: 'Type in a.ts' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Close a.ts' }));
+    expect(await screen.findByRole('dialog', { name: 'Save changes before closing?' })).toBeTruthy();
+    expect(flushed).toHaveLength(1);
+    expect(useFiles.getState().tabs).toHaveLength(1);
+  });
+});
+
+describe('Files unsaved changes dialog', () => {
+  /** Stands in for the editor's Save: records what it was asked to write; `fail` names tabs that cannot be written. */
+  function stubSave(fail: Record<string, string> = {}) {
+    const saved: string[][] = [];
+    setTabsSaver(async (ids) => {
+      saved.push([...ids]);
+      const failed = new Map(ids.filter((id) => fail[id]).map((id) => [id, fail[id]!]));
+      for (const id of ids) if (!failed.has(id)) useFiles.getState().setDirty(id, false);
+      return failed;
+    });
+    onTestFinished(() => setTabsSaver(async () => new Map()));
+    return saved;
+  }
+
+  it('Auto save off: Save writes the file and closes its tab; focus is on Save and traps in the dialog', async () => {
+    await setupMockApp({ screen: 'files', params: {} });
+    await useSettings.getState().load();
+    autoSave(false);
+    const root = '/Users/you/code/billing-api';
+    useFiles.getState().openFile('billing-api', root, 'src/a.ts');
+    render(<FilesScreen />);
+    const saved = stubSave();
+    fireEvent.click(await screen.findByRole('button', { name: 'Type in src/a.ts' }));
+    const close = screen.getByRole('button', { name: 'Close a.ts' });
+    close.focus();
+    fireEvent.click(close);
+
+    const dialog = await screen.findByRole('dialog', { name: 'Save changes before closing?' });
+    expect(within(dialog).getByRole('list', { name: 'Unsaved files' }).textContent).toBe('src/a.ts');
+    const save = within(dialog).getByRole('button', { name: 'Save' });
+    await waitFor(() => expect(document.activeElement).toBe(save));
+    // Tab stays in the dialog (Dialog's focus trap; jsdom has no layout, so the cycle order is tested in @oide/ui).
+    fireEvent.keyDown(dialog, { key: 'Tab' });
+    expect(dialog.contains(document.activeElement)).toBe(true);
+
+    // Cancel: focus goes back to the close button, nothing written.
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(document.activeElement).toBe(close);
+    expect(saved).toEqual([]);
+    expect(useFiles.getState().tabs).toHaveLength(1);
+
+    fireEvent.click(close);
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(useFiles.getState().tabs).toEqual([]));
+    expect(saved).toEqual([[tabId(root, 'src/a.ts')]]);
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it("Don't save closes without writing", async () => {
+    await setupMockApp({ screen: 'files', params: {} });
+    await useSettings.getState().load();
+    autoSave(false);
+    useFiles.getState().openFile('billing-api', '/Users/you/code/billing-api', 'a.ts');
+    render(<FilesScreen />);
+    const saved = stubSave();
+    fireEvent.click(await screen.findByRole('button', { name: 'Type in a.ts' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Close a.ts' }));
+    fireEvent.click(await screen.findByRole('button', { name: "Don't save" }));
+    await waitFor(() => expect(useFiles.getState().tabs).toEqual([]));
+    expect(saved).toEqual([]);
+  });
+
+  it('lists every unsaved file (eight, then "and N more"); a failed write keeps the tabs open and shows why', async () => {
+    await setupMockApp({ screen: 'files', params: {} });
+    await useSettings.getState().load();
+    autoSave(false);
+    const root = '/Users/you/code/billing-api';
+    const paths = Array.from({ length: 10 }, (_, i) => `src/f${i}.ts`);
+    const s = useFiles.getState();
+    for (const p of paths) s.openFile('billing-api', root, p, { preview: false });
+    for (const t of useFiles.getState().tabs) s.setDirty(t.id, true);
+    // One more, saved: it closes with the rest and is not listed.
+    s.openFile('billing-api', root, 'clean.ts', { preview: false });
+    render(<FilesScreen />);
+    const saved = stubSave({ [tabId(root, 'src/f9.ts')]: 'disk full' });
+
+    fireEvent.contextMenu(await screen.findByRole('tab', { name: /f0\.ts/ }));
+    fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: 'Close all' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Save changes before closing?' });
+    const items = () => within(within(dialog).getByRole('list', { name: 'Unsaved files' })).getAllByRole('listitem').map((li) => li.textContent);
+    expect(items()).toEqual([...paths.slice(0, 8), 'and 2 more']);
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    expect((await within(dialog).findByRole('alert')).textContent).toMatch(/A file could not be saved, so nothing was closed/);
+    expect(saved).toEqual([paths.map((p) => tabId(root, p))]);
+    // The failing file is named with its error, even past the first eight.
+    expect(items()).toEqual([...paths.slice(0, 8), "src/f9.tsCouldn't save: disk full", 'and 1 more']);
+    expect(useFiles.getState().tabs).toHaveLength(11);
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(useFiles.getState().tabs).toHaveLength(11);
+    expect(Object.keys(useFiles.getState().dirty)).toEqual([tabId(root, 'src/f9.ts')]);
   });
 });
 

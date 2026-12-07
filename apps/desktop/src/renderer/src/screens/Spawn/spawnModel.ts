@@ -495,14 +495,18 @@ export function buildSpec(form: SpawnForm, ctx: BuildContext): BuildResult {
     if (!bypassOk) errors.mode = `Bypass is off. Turn on Settings › ${name} › Allow Bypass to use it.`;
   }
   if (form.attempts > 1 && form.workIn === 'project-folder') errors.workIn = 'Parallel attempts need their own worktrees. Pick a new worktree, or run one attempt.';
-  const account = other || form.account === DEFAULT_ACCOUNT || !ctx.accounts ? undefined : ctx.accounts.list.find((a) => a.id === form.account)?.id;
-  if (!other && form.account !== DEFAULT_ACCOUNT && ctx.accounts && ctx.accounts.list.length > 0 && !account) errors.account = 'That account was removed in Settings. Pick another one.';
+  // A custom model ("Your models") has no Claude plan, so no account: Spawn hides the Account select for it,
+  // and a removed account must not block the spawn with an error that shows nowhere. The same holds once the
+  // last extra account is removed: the select is hidden and the agent runs on the default account.
+  const customLead = !other && form.slots.lead.model.startsWith(CUSTOM_PREFIX);
+  const account = other || customLead || form.account === DEFAULT_ACCOUNT || !ctx.accounts ? undefined : ctx.accounts.list.find((a) => a.id === form.account)?.id;
+  if (!other && !customLead && form.account !== DEFAULT_ACCOUNT && ctx.accounts && ctx.accounts.list.length > 0 && !account) errors.account = 'That account was removed in Settings. Pick another one.';
   if (Object.keys(errors).length) return { ok: false, errors };
 
   // Custom models ("Your models") only apply to the lead; the supervisor sets their env per agent.
   const slots: Slots = { ...form.slots };
   let customModel: { id: string } | undefined;
-  if (!other && slots.lead.model.startsWith(CUSTOM_PREFIX)) {
+  if (customLead) {
     const id = slots.lead.model.slice(CUSTOM_PREFIX.length);
     const cm = ctx.customModels?.find((c) => c.id === id);
     customModel = { id };
@@ -536,7 +540,7 @@ export function buildSpec(form: SpawnForm, ctx: BuildContext): BuildResult {
           : toStrategy(form.kind, slots),
     ...(customModel ? { customModel } : {}),
     // A custom model does not run on a Claude plan, so it has no account.
-    ...(account && !customModel ? { accountId: account } : {}),
+    ...(account ? { accountId: account } : {}),
     techniques,
     extensions,
     attempts,

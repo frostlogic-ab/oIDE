@@ -104,6 +104,16 @@ export function setPendingSavesFlusher(fn: (ids: readonly string[]) => Promise<v
 export const flushPendingSaves = (ids: readonly string[]): Promise<void> => flushSaves(ids);
 
 /**
+ * Save in the unsaved changes dialog: writes these tabs now and resolves to the ones that could
+ * not be written, with why. Set by the editor chunk; until it loads there is no edited model to write.
+ */
+let saveNow: (ids: readonly string[]) => Promise<Map<string, string>> = async () => new Map();
+export function setTabsSaver(fn: (ids: readonly string[]) => Promise<Map<string, string>>): void {
+  saveNow = fn;
+}
+export const saveTabs = (ids: readonly string[]): Promise<Map<string, string>> => saveNow(ids);
+
+/**
  * Holds the auto saves of open files at or under `paths` of `root` while a rename, move, delete or
  * Discard changes runs (a write meanwhile would land on the old path, recreate a deleted file or
  * undo the discard). Resolves, once their writes in flight are done, to the release.
