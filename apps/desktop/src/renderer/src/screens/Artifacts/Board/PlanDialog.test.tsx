@@ -18,11 +18,11 @@ afterEach(cleanup);
 describe('PlanDialog Goal hint', () => {
   it('names ⌘ Enter on macOS', () => {
     renderOn('darwin');
-    expect(screen.getByText('What you want, in a few sentences. ⌘ Enter starts.')).toBeTruthy();
+    expect(screen.getByText('What you want, in a few sentences. Paste a screenshot to show it. ⌘ Enter starts.')).toBeTruthy();
   });
 
   it.each(['win32', 'linux'])('names Ctrl+Enter on %s', (platform) => {
     renderOn(platform);
-    expect(screen.getByText('What you want, in a few sentences. Ctrl+Enter starts.')).toBeTruthy();
+    expect(screen.getByText('What you want, in a few sentences. Paste a screenshot to show it. Ctrl+Enter starts.')).toBeTruthy();
   });
 });

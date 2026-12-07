@@ -1243,6 +1243,36 @@ describe('Plan with an agent (kanban-boards.md)', () => {
     await waitFor(() => expect(planCalls).toEqual([{ id: 'art-b', goal: 'Add SSO', context: [], source: 'agent_panel' }]));
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Plan with an agent' })).toBeNull());
   });
+
+  it('takes screenshots pasted into the goal (removable; text still pastes) and sends them with the plan', async () => {
+    render(<Harness />);
+    fireEvent.click(screen.getAllByRole('button', { name: 'Plan with an agent…' }).find((b) => !b.closest('aside'))!);
+    const dialog = await screen.findByRole('dialog', { name: 'Plan with an agent' });
+    const goal = within(dialog).getByLabelText('Goal') as HTMLTextAreaElement;
+    expect(dialog.textContent).toContain('Paste a screenshot');
+    expect(within(dialog).getByRole('button', { name: 'Add image' })).toBeTruthy();
+    // Plain text: the paste is not taken over, so the text box inserts it.
+    expect(fireEvent.paste(goal, { clipboardData: { files: [], types: ['text/plain'], getData: () => 'Fix this' } })).toBe(true);
+    const png = (name: string) => new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13])], name, { type: 'image/png' });
+    expect(fireEvent.paste(goal, { clipboardData: { files: [png('a.png')], types: ['Files'] } })).toBe(false);
+    const tray = await within(dialog).findByRole('list', { name: 'Attachments' });
+    expect(tray.textContent).toContain('a.png');
+    // Removable.
+    fireEvent.click(within(tray).getByRole('button', { name: 'Remove a.png' }));
+    await waitFor(() => expect(within(dialog).queryByRole('list', { name: 'Attachments' })).toBeNull());
+    fireEvent.paste(goal, { clipboardData: { files: [png('b.png')], types: ['Files'] } });
+    await within(dialog).findByRole('list', { name: 'Attachments' });
+    fireEvent.change(goal, { target: { value: 'Fix this layout' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Start planning' }));
+    await waitFor(() => expect(planCalls).toHaveLength(1));
+    expect(planCalls[0]).toEqual({
+      id: 'art-b',
+      goal: 'Fix this layout',
+      context: [],
+      source: 'header',
+      attachments: [expect.objectContaining({ kind: 'image', mediaType: 'image/png', dataBase64: 'iVBORw0KGgoAAAAN', name: 'b.png' })],
+    });
+  });
 });
 describe('The board header (kanban-boards.md › The header)', () => {
   /** The same board, not in a project (a personal board): no Autopilot, no sync. */

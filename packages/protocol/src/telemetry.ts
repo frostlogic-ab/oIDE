@@ -1109,8 +1109,8 @@ export const TELEMETRY_EVENTS = {
   board_plan_started: def({
     from: 'main',
     question:
-      "Do people turn a goal into cards with Plan with an agent (kanban boards), how many files or docs do they give it as context, and does the board Agent panel's pointer to Plan send people there (where the dialog was opened: header or agent_panel)?",
-    props: z.object({ context: CountBucket, source: BoardPlanSource }),
+      "Do people turn a goal into cards with Plan with an agent (kanban boards), how many files or docs do they give it as context, does the board Agent panel's pointer to Plan send people there (where the dialog was opened: header or agent_panel), and how many screenshots do they paste or attach to the goal?",
+    props: z.object({ context: CountBucket, source: BoardPlanSource, images: CountBucket }),
   }),
   card_proposed: def({
     from: 'main',

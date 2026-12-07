@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import type { ArtifactMeta, ContextChip } from '@oide/protocol';
 import { Button, Chip, SegmentedControl, fieldClass } from '@oide/ui';
 import { AttachFileButton, useImagePreview, type AttachmentsState } from '../../../components/Attachments';
@@ -34,6 +34,7 @@ export function ContextChips({
   attachments,
   kinds = ['artifact', 'file', 'url'],
   tip = true,
+  trailing,
 }: {
   value: ContextChip[];
   onChange: (next: ContextChip[]) => void;
@@ -43,6 +44,8 @@ export function ContextChips({
   kinds?: readonly Kind[];
   /** Spawn's one-time tip on the trigger. */
   tip?: boolean;
+  /** More controls at the end of the row (Plan with an agent: its "Add image" button). */
+  trailing?: ReactNode;
 }) {
   const [adding, setAdding] = useState(false);
   const preview = useImagePreview(attachments);
@@ -99,6 +102,7 @@ export function ContextChips({
           {addLabel(kinds)}
         </button>
         {attachments && <AttachFileButton state={attachments} variant="pill" />}
+        {trailing}
       </div>
       {tip && (
         <OnceTip id="spawn.context" anchorRef={triggerRef} inDialog placement="bottom" delayMs={CONTEXT_TIP_DELAY_MS} title="Give it what it needs">
