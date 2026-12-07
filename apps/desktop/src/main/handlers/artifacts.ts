@@ -1,4 +1,4 @@
-import { classifyClaudeLink, type ArtifactMeta } from '@oide/protocol';
+import { classifyDesignLink, type ArtifactMeta } from '@oide/protocol';
 import type { MainContext } from '../context.js';
 import { IpcError, type IpcRouter } from '../ipc/router.js';
 import { previewUrlOf } from '../services/artifact-preview.js';
@@ -114,8 +114,8 @@ export function registerArtifactHandlers(router: IpcRouter, s: Services, ctx: Ma
   router.register('artifacts.restore', ({ id, version, baseVersion }) => wrap(a.restore(id, version, { author: 'user', ...(baseVersion !== undefined ? { baseVersion } : {}) })));
   router.register('artifacts.readVersion', async ({ id, version }) => ({ content: await wrap(a.readVersion(id, version)) }));
   // A file import must be a file the user picked with dialog.pickFile or dropped (never an arbitrary
-  // renderer path). Main never fetches the link: claude.ai has no public content API and oIDE never uses
-  // the user's claude.ai sign-in, so pasted content comes from the user; a link alone goes through
+  // renderer path). Main never fetches the link: claude.ai has no public content API, oIDE never uses
+  // the user's claude.ai sign-in or a Figma token, so pasted content comes from the user; a link alone goes through
   // artifacts.importLink (an agent retrieves it, ADR 0014).
   router.register('artifacts.import', async ({ url, content, filePath, title, kind, projectId, location }) => {
     if (projectId) s.projects.require(projectId);
@@ -164,7 +164,7 @@ export function registerArtifactHandlers(router: IpcRouter, s: Services, ctx: Ma
   // A link becomes an artifact at version 0 and an agent (the user's own CLI) retrieves its files.
   // Main never downloads it. The link is checked before anything is created.
   router.register('artifacts.importLink', async ({ url, title, kind, projectId, location }) => {
-    const link = classifyClaudeLink(url);
+    const link = classifyDesignLink(url);
     if (!link.ok) throw new IpcError(link.reason, 'invalid_input', 'bad_link');
     s.projects.require(projectId);
     const meta = await wrap(a.createLinked({ url: link.url, ...(title ? { title } : {}), ...(kind ? { kind } : {}), projectId, location }));
@@ -181,7 +181,7 @@ export function registerArtifactHandlers(router: IpcRouter, s: Services, ctx: Ma
   // also how an old link-only import (brokenImport) gets its content.
   router.register('artifacts.refresh', async ({ id, projectId }) => {
     const meta = metaOf(id);
-    if (!meta.importedFrom || !classifyClaudeLink(meta.importedFrom).ok) throw new IpcError('This artifact has no claude.ai link to retrieve it from.', 'invalid_input', 'needs_link');
+    if (!meta.importedFrom || !classifyDesignLink(meta.importedFrom).ok) throw new IpcError('This artifact has no claude.ai or Figma link to retrieve it from.', 'invalid_input', 'needs_link');
     if (meta.retrieval?.status === 'retrieving') throw new IpcError(`${meta.title} is already being retrieved.`, 'busy');
     const where = (meta.projectId && s.projects.get(meta.projectId) ? meta.projectId : undefined) ?? projectId;
     if (!where) throw new IpcError('Choose the project the retrieval agent works in.', 'needs_project');

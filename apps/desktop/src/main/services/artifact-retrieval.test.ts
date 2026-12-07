@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import type { AgentSpecInput, AgentStatus, AgentSummary } from '@oide/protocol';
 import { ArtifactStore, openStore } from '@oide/store';
-import { AGENT_STOPPED, ArtifactRetrievalService, readAgentFile, retrievalGoal, type RetrievalAgents } from './artifact-retrieval.js';
+import { AGENT_STOPPED, ArtifactRetrievalService, FIGMA_NO_TOOL, figmaRetrievalGoal, readAgentFile, retrievalGoal, type RetrievalAgents } from './artifact-retrieval.js';
 
 const made: string[] = [];
 const temp = (p: string) => {
@@ -17,6 +17,7 @@ afterAll(() => {
 });
 
 const LINK = 'https://claude.ai/artifact/NFaggV4JC9X6prTgKhobKm';
+const FIGMA = 'https://www.figma.com/design/AbCdEf0123456789xyz/Marketing-site?node-id=12-345';
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]).toString('base64');
 
 /** A fake agent service: spawned agents are summaries whose status the test drives. */
@@ -107,10 +108,57 @@ describe('ArtifactRetrievalService', () => {
     expect(svc.isRetrievalAgent('agt-1')).toBe(true);
     // Not branch work: left out of the Usage screen's flow numbers.
     expect(fake.noFlow).toEqual(['agt-1']);
-    expect(events).toEqual([{ name: 'artifact_retrieval_started', props: { trigger: 'import', kind: 'design' } }]);
+    expect(events).toEqual([{ name: 'artifact_retrieval_started', props: { trigger: 'import', kind: 'design', source: 'claude' } }]);
     await expect(svc.start(art.id, 'retry', projectId)).rejects.toMatchObject({ code: 'busy' });
     const noLink = await artifacts.create({ title: 'Local', kind: 'doc', content: 'x' });
     await expect(svc.start(noLink.id, 'update', projectId)).rejects.toMatchObject({ code: 'invalid_input' });
+  });
+
+  it('a Figma frame link starts an agent with the Figma goal (ADR 0047)', async () => {
+    const { artifacts, fake, svc, events, projectId } = setup();
+    await svc.recover();
+    const art = await artifacts.createLinked({ url: FIGMA, projectId });
+    expect(art).toMatchObject({ title: 'Imported from Figma', importedFrom: FIGMA, version: 0 });
+    await svc.start(art.id, 'import', projectId);
+    const goal = fake.spawned[0]!.goal;
+    expect(goal).toBe(figmaRetrievalGoal({ url: FIGMA, artifactId: art.id, title: 'Imported from Figma' }));
+    expect(goal).toContain(FIGMA);
+    expect(goal).toMatch(/only with the Figma tools from your connectors/);
+    expect(goal).toMatch(/never call the Figma REST API or look for a Figma token/);
+    expect(goal).toMatch(/reference\.png/);
+    expect(goal).toMatch(/tokens\.md/);
+    expect(goal).toContain(FIGMA_NO_TOOL);
+    expect(goal).toContain('index.html');
+    expect(goal).not.toMatch(/claude\.ai tools/);
+    expect(events).toEqual([{ name: 'artifact_retrieval_started', props: { trigger: 'import', kind: 'design', source: 'figma' } }]);
+    // Asked for React (in the title), the agent writes App.jsx.
+    const react = await artifacts.createLinked({ url: FIGMA, title: 'Pricing (React)', projectId });
+    await svc.start(react.id, 'import', projectId);
+    expect(fake.spawned[1]!.goal).toMatch(/Write App\.jsx/);
+  });
+
+  it('a Figma retrieval that finishes not ok keeps the reason; ok keeps reference.png and says Figma', async () => {
+    const { artifacts, fake, svc, events, projectId } = setup();
+    await svc.recover();
+    const art = await artifacts.createLinked({ url: FIGMA, projectId });
+    await svc.start(art.id, 'import', projectId);
+    fake.setStatus('agt-1', 'running');
+    expect(await svc.finish('agt-1', art.id, { ok: false, reason: FIGMA_NO_TOOL })).toEqual({ status: 'failed', version: 0, error: FIGMA_NO_TOOL });
+    expect(artifacts.metaOf(art.id)).toMatchObject({ version: 0, retrieval: { status: 'failed', error: FIGMA_NO_TOOL } });
+    expect(events.at(-1)).toMatchObject({ name: 'artifact_retrieval_finished', props: { outcome: 'failed' } });
+    // Retry, now with the connector: the page, its screenshot and its tokens become version 1.
+    await svc.start(art.id, 'retry', projectId);
+    fake.setStatus('agt-2', 'running');
+    await svc.addFiles('agt-2', art.id, [
+      { path: 'index.html', content: '<!doctype html><img src="assets/logo.png">' },
+      { path: 'assets/logo.png', base64: PNG },
+      { path: 'reference.png', base64: PNG },
+      { path: 'tokens.md', content: '| name | value |\n|---|---|\n| color/brand | #7AA2F7 |\n' },
+    ]);
+    expect(await svc.finish('agt-2', art.id, { ok: true, entry: 'index.html', title: 'Hero', kind: 'design' })).toMatchObject({ status: 'ready', version: 1 });
+    expect(artifacts.metaOf(art.id)).toMatchObject({ title: 'Hero', fileCount: 4, importedFrom: FIGMA });
+    expect((await artifacts.readFile(art.id, 'reference.png')).encoding).toBe('base64');
+    expect((await artifacts.versions(art.id))[0]).toMatchObject({ note: 'Retrieved from Figma' });
   });
 
   it('add files + finish ok: one new version replacing the set, staging gone, agent archived once its turn ends', async () => {

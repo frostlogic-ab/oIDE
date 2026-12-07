@@ -919,8 +919,8 @@ export const TELEMETRY_EVENTS = {
   }),
   artifact_retrieval_started: def({
     from: 'main',
-    question: 'How often do people have an agent retrieve a linked claude.ai artifact (a new link, Update, Retry), and of which kind?',
-    props: z.object({ trigger: z.enum(['import', 'update', 'retry']), kind: ArtifactKind }),
+    question: 'How often do people have an agent retrieve a linked artifact (a new link, Update, Retry), of which kind, and from where (a claude.ai link or a Figma frame, ADR 0047)?',
+    props: z.object({ trigger: z.enum(['import', 'update', 'retry']), kind: ArtifactKind, source: z.enum(['claude', 'figma']) }),
   }),
   artifact_retrieval_finished: def({
     from: 'main',

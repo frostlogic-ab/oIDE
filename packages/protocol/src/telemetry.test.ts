@@ -55,14 +55,17 @@ describe('telemetry catalogue', () => {
   });
 
   it('artifact retrieval events take enums and buckets only, from main only (ADR 0014)', () => {
-    expect(validateTelemetryEvent('artifact_retrieval_started', { trigger: 'import', kind: 'design', url: 'https://claude.ai/artifact/x' })).toEqual({
+    expect(validateTelemetryEvent('artifact_retrieval_started', { trigger: 'import', kind: 'design', source: 'claude', url: 'https://claude.ai/artifact/x' })).toEqual({
       name: 'artifact_retrieval_started',
-      props: { trigger: 'import', kind: 'design' },
+      props: { trigger: 'import', kind: 'design', source: 'claude' },
     });
+    // ADR 0047: a Figma frame is a source; never the link itself.
+    expect(validateTelemetryEvent('artifact_retrieval_started', { trigger: 'retry', kind: 'design', source: 'figma' })).not.toBeNull();
+    expect(validateTelemetryEvent('artifact_retrieval_started', { trigger: 'import', kind: 'design', source: 'https://www.figma.com/design/abc' })).toBeNull();
     expect(validateTelemetryEvent('artifact_retrieval_finished', { trigger: 'update', outcome: 'agent_stopped', kind: 'doc', files: '2-5' })).not.toBeNull();
     expect(validateTelemetryEvent('artifact_retrieval_finished', { trigger: 'update', outcome: 'No tool can read it', kind: 'doc', files: '2-5' })).toBeNull();
     expect(validateTelemetryEvent('artifact_retrieval_finished', { trigger: 'update', outcome: 'ready', kind: 'doc', files: 12 })).toBeNull();
-    expect(validateTelemetryEvent('artifact_retrieval_started', { trigger: 'import', kind: 'design' }, 'renderer')).toBeNull();
+    expect(validateTelemetryEvent('artifact_retrieval_started', { trigger: 'import', kind: 'design', source: 'claude' }, 'renderer')).toBeNull();
     expect(validateTelemetryEvent('artifact_imported', { source: 'folder', kind: 'design', linked: false, format: 'html', files: '21-100' })).not.toBeNull();
     expect(TELEMETRY_EVENT_NAMES).not.toContain('artifact_fetch_with_agent_started');
   });

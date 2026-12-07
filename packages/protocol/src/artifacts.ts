@@ -402,6 +402,91 @@ export function classifyClaudeLink(raw: string): ClaudeLinkInfo {
   return { ok: false, reason: "This isn't a claude.ai artifact link." };
 }
 
+/** Where a linked artifact comes from: a claude.ai link (ADR 0014) or a Figma frame (ADR 0047). */
+export type DesignLinkSource = 'claude' | 'figma';
+
+/** How the UI names a link source ("Open in Figma", "Retrieved from claude.ai"). */
+export const DESIGN_LINK_SOURCE_LABELS: Record<DesignLinkSource, string> = { claude: 'claude.ai', figma: 'Figma' };
+
+export type FigmaLinkInfo = { ok: true; url: string; type: 'figma'; fileKey: string; nodeId: string } | { ok: false; reason: string };
+
+/** Figma's own host, exactly (`figma.com` redirects there). Look-alikes such as `figma.com.evil.io` never match. */
+const FIGMA_HOSTS: ReadonlySet<string> = new Set(['www.figma.com', 'figma.com']);
+/** A Figma file key: letters and digits. */
+const FIGMA_KEY = /^[A-Za-z0-9]{10,128}$/;
+/** A node id as Figma writes it in links: `12-34` (or `12:34`, and `I1:2;3:4` inside instances). */
+const FIGMA_NODE_ID = /^[A-Za-z0-9:;-]{1,200}$/;
+export const FIGMA_NEEDS_FRAME = 'Copy a link to a frame: right-click it › Copy link.';
+
+/** True when the link's host is Figma's (any path): the link is then checked as a Figma link. */
+export function isFigmaHost(raw: string): boolean {
+  try {
+    return FIGMA_HOSTS.has(new URL(raw.trim()).hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Checks a Figma link before anything is imported: https on figma.com only, no user name or password,
+ * a design or file link (`/design/<key>/…`, `/file/<key>/…`), and a `node-id` naming the frame. A link
+ * to a whole file is refused with how to copy a frame's link. oIDE never opens the link itself: an
+ * agent reads the frame with the Figma tools of the user's own CLI (ADR 0047).
+ */
+export function classifyFigmaLink(raw: string): FigmaLinkInfo {
+  if (raw.length > 2048) return { ok: false, reason: 'The link is too long.' };
+  let u: URL;
+  try {
+    u = new URL(raw.trim());
+  } catch {
+    return { ok: false, reason: 'Not a valid link.' };
+  }
+  if (u.protocol !== 'https:' || !FIGMA_HOSTS.has(u.hostname.toLowerCase()) || u.port) return { ok: false, reason: 'Only https links on figma.com can be imported.' };
+  if (u.username || u.password) return { ok: false, reason: 'The link must not contain a user name or password.' };
+  const parts = u.pathname.split('/').filter(Boolean);
+  if ((parts[0] !== 'design' && parts[0] !== 'file') || !parts[1] || !FIGMA_KEY.test(parts[1])) {
+    return { ok: false, reason: "This isn't a link to a Figma design. Open the design in Figma and copy a frame's link." };
+  }
+  const nodeId = u.searchParams.get('node-id');
+  if (!nodeId) return { ok: false, reason: FIGMA_NEEDS_FRAME };
+  if (!FIGMA_NODE_ID.test(nodeId)) return { ok: false, reason: "The link's node-id isn't a Figma frame id. Copy the frame's link again." };
+  // Stored as www.figma.com (where figma.com redirects): Open in Figma allows that host only.
+  u.hostname = 'www.figma.com';
+  return { ok: true, url: u.toString(), type: 'figma', fileKey: parts[1], nodeId };
+}
+
+export type DesignLinkInfo =
+  | ({ source: 'claude' } & Extract<ClaudeLinkInfo, { ok: true }>)
+  | ({ source: 'figma' } & Extract<FigmaLinkInfo, { ok: true }>)
+  | { ok: false; reason: string };
+
+/**
+ * Checks a link an agent can retrieve into an artifact: a claude.ai link (`classifyClaudeLink`) or a
+ * Figma frame link (`classifyFigmaLink`). Anything else is refused with a reason the user can act on.
+ */
+export function classifyDesignLink(raw: string): DesignLinkInfo {
+  if (isFigmaHost(raw)) {
+    const f = classifyFigmaLink(raw);
+    return f.ok ? { source: 'figma', ...f } : f;
+  }
+  const c = classifyClaudeLink(raw);
+  if (c.ok) return { source: 'claude', ...c };
+  if (c.reason === 'Only https links on claude.ai can be imported.') return { ok: false, reason: 'Only https links on claude.ai or figma.com can be imported.' };
+  return c;
+}
+
+/** The source of a stored link (host only), or undefined for another host. */
+export function designLinkSource(url: string | undefined): DesignLinkSource | undefined {
+  if (!url) return undefined;
+  if (isFigmaHost(url)) return 'figma';
+  try {
+    const u = new URL(url);
+    return u.protocol === 'https:' && (CLAUDE_AI_HOST.test(u.hostname) || CLAUDE_SITE_HOST.test(u.hostname)) ? 'claude' : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * Kind of pasted content: an HTML page or fragment → design, Excalidraw JSON → whiteboard, anything
  * else → doc. Markdown that opens with HTML (a README's centred `<div>` banner) stays a doc.

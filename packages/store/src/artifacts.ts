@@ -22,7 +22,9 @@ import {
   type KanbanBoard,
   ArtifactUse,
   ArtifactVersion,
-  classifyClaudeLink,
+  classifyDesignLink,
+  DESIGN_LINK_SOURCE_LABELS,
+  designLinkSource,
   designEntryFor,
   HTML_DESIGN_ENTRY,
   IMPORT_NEEDS_CONTENT,
@@ -286,11 +288,12 @@ function validateContent(kind: ArtifactKind, content: string): void {
 }
 
 /**
- * A claude.ai / claude.site artifact link, normalised; anything else (another host, a chat link, a
- * page that is not an artifact) is refused (`invalid_input`) with the reason from classifyClaudeLink.
+ * A claude.ai / claude.site artifact link or a Figma frame link (ADR 0047), normalised; anything else
+ * (another host, a chat link, a Figma file without a frame) is refused (`invalid_input`) with the
+ * reason from classifyDesignLink.
  */
-export function claudeImportUrl(raw: string): string {
-  const link = classifyClaudeLink(raw);
+export function importLinkUrl(raw: string): string {
+  const link = classifyDesignLink(raw);
   if (!link.ok) throw new ArtifactError(link.reason, 'invalid_input', 'bad_link');
   return link.url;
 }
@@ -856,12 +859,12 @@ export class ArtifactStore {
    * first retrieval.
    */
   async createLinked(input: { url: string; title?: string; kind?: ArtifactKind; projectId?: string; location?: 'repo' | 'app-data' }, author = 'user'): Promise<ArtifactMeta> {
-    const importedFrom = claudeImportUrl(input.url);
+    const importedFrom = importLinkUrl(input.url);
     const title = cleanTitle(input.title);
     const kind = input.kind ?? 'design';
     const internal: Internal = { ...(title ? {} : { autoTitle: true }), ...(input.kind ? {} : { autoKind: true }) };
     const { dir, meta } = await this.newFolder(
-      { title: title ?? 'Imported from claude.ai', kind, importedFrom, ...(input.projectId ? { projectId: input.projectId } : {}), ...(input.location ? { location: input.location } : {}) },
+      { title: title ?? `Imported from ${DESIGN_LINK_SOURCE_LABELS[designLinkSource(importedFrom) ?? 'claude']}`, kind, importedFrom, ...(input.projectId ? { projectId: input.projectId } : {}), ...(input.location ? { location: input.location } : {}) },
       internal,
     );
     this.index(meta, dir);
@@ -1220,7 +1223,7 @@ export class ArtifactStore {
     author = 'user',
   ): Promise<ArtifactMeta> {
     // Without a link the pasted code is imported with no origin (an old import's link may no longer pass).
-    const url = input.url !== undefined ? claudeImportUrl(input.url) : undefined;
+    const url = input.url !== undefined ? importLinkUrl(input.url) : undefined;
     if (input.content === undefined || !input.content.trim()) throw new ArtifactError(IMPORT_NEEDS_CONTENT, 'invalid_input', 'no_content');
     const pasted = stripBom(input.content);
     checkImportSize(pasted);
@@ -1239,7 +1242,7 @@ export class ArtifactStore {
     input: { filePath: string; url?: string; title?: string; kind?: ArtifactKind; projectId?: string; location?: 'repo' | 'app-data' },
     author = 'user',
   ): Promise<ArtifactMeta> {
-    const importedFrom = input.url ? claudeImportUrl(input.url) : undefined;
+    const importedFrom = input.url ? importLinkUrl(input.url) : undefined;
     const st = await stat(input.filePath);
     if (!st.isFile()) throw new Error('Not a file.');
     if (st.size > MAX_IMPORT_BYTES) throw new ArtifactError('The file is larger than 10 MB.', 'invalid_input', 'too_large');
@@ -1266,7 +1269,7 @@ export class ArtifactStore {
     input: { filePaths?: string[]; folderPath?: string; entry?: string; url?: string; title?: string; kind?: ArtifactKind; projectId?: string; location?: 'repo' | 'app-data' },
     author = 'user',
   ): Promise<ArtifactMeta> {
-    const importedFrom = input.url ? claudeImportUrl(input.url) : undefined;
+    const importedFrom = input.url ? importLinkUrl(input.url) : undefined;
     const where = { ...(input.projectId ? { projectId: input.projectId } : {}), ...(input.location ? { location: input.location } : {}) };
     const filePaths = input.filePaths ?? [];
     if (!input.folderPath && filePaths.length === 1 && !input.entry && inferKind(filePaths[0]!)) {
