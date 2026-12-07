@@ -67,6 +67,14 @@ describe('boardPlanBrief', () => {
     expect(text).toMatch(/blockedBy/);
   });
 
+  it('tells the planner about screenshots attached to the goal, only when there are some', () => {
+    const input = { board: plainBoard(), boardId: 'b1', boardTitle: 'Todo', goal: 'Fix it', projectPath: '/p' };
+    expect(boardPlanBrief(input)).not.toMatch(/screenshot/);
+    expect(boardPlanBrief({ ...input, images: 0 })).not.toMatch(/screenshot/);
+    expect(boardPlanBrief({ ...input, images: 1 })).toContain('## The goal\n\nFix it\n\nThe person attached a screenshot with the goal');
+    expect(boardPlanBrief({ ...input, images: 3 })).toContain('The person attached 3 screenshots with the goal');
+  });
+
   it('leaves properties out on a board without Priority or Effort', () => {
     expect(boardPlanBrief({ board: plainBoard(), boardId: 'b1', boardTitle: 'Todo', goal: 'x', projectPath: '/p' })).toContain('props: leave them out');
   });

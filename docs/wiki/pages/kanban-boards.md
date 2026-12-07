@@ -264,12 +264,17 @@ criteria, and [Autopilot](autopilot.md) orders by Priority and Blocked by.
 
 - **Dialog** (`Board/PlanDialog.tsx`): the board header's **Plan with an agent…** opens it: the **Goal**
   (up to 8000 characters; Ctrl+Enter, ⌘ Enter on macOS, starts; the hint names the platform's keys through `modEnterLabel()` in `lib/bridge.ts`) and context chips (Spawn's `ContextChips`, offering
-  **Artifact** and **File** only: the agent does not browse). It says where the cards land and that
+  **Artifact** and **File** only: the agent does not browse). Screenshots go with the goal: pasted into
+  it (plain text still pastes as text) or dropped on it, or picked with the **Add image** pill at the
+  end of the Context row (`useAttachments`, `AttachmentTray` under the Goal, `AttachFileButton` with
+  `label`, as the Agent panel does); each is removable from the tray, and the Goal's hint says "Paste a
+  screenshot". It says where the cards land and that
   nothing reaches the queue or starts until the person moves it there. **Start planning** calls
-  `artifacts.planBoard { id, goal, context, projectId?, mode?, model?, source? }` (`source`: where the
+  `artifacts.planBoard { id, goal, context, attachments?, projectId?, mode?, model?, source? }`
+  (`attachments`: `MessageAttachments`, the limits of `artifacts.startAgent`; `source`: where the
   dialog was opened, `header` or `agent_panel`, telemetry only, default `header`); on success the Agent
-  panel opens on the planning agent. A board without a project, or where every column is the queue or
-  done, says so and cannot start.
+  panel opens on the planning agent, whose first message shows the screenshots. A board without a
+  project, or where every column is the queue or done, says so and cannot start.
 - **Plan with an agent or the Agent panel**: both talk to an agent about the board, but Plan is for whole
   features, fixes and improvements (the planning brief, read-only project access, cards only into the
   plan column), and the Agent panel's chat is for small changes to the board itself. So a board's Agent
@@ -291,14 +296,17 @@ criteria, and [Autopilot](autopilot.md) orders by Priority and Blocked by.
   the goal>", on Claude Code only, in the project's default mode **capped at Auto** (never Bypass), no
   techniques or extensions. Refused with `busy` while the board has a live artifact agent. Context files
   must be relative paths inside the project (`assertInside`, links followed); they reach the agent as
-  absolute paths. `boardPlan` is set only by main: Spawn, agents and extensions are refused (`forbidden`).
+  absolute paths. Attachments go to `spawn` with the first message, checked by `validateAttachments`
+  as for any agent. `boardPlan` is set only by main: Spawn, agents and extensions are refused (`forbidden`).
 - **The brief** (`boardPlanBrief`, built in main from the board as it is): read the board with
   `board_read`, then the project read-only (Read, Grep, Glob in the project folder, its README, CLAUDE.md,
   AGENTS.md, CONTRIBUTING.md); split the goal into cards one agent can finish and verify in one sitting;
   add each with `add_card` into the plan column with a body of `## Why`, `## What to build` and
   `## Acceptance criteria` (a `- [ ]` list, each item testable), and the board's own Priority and Effort
   options; then `update_card { blockedBy }` for real dependencies only (the ids `add_card` returned, or
-  cards already on the board); end with the cards in the order they can be done. The rules: plan column
+  cards already on the board); end with the cards in the order they can be done. With images attached,
+  one line under the goal says the person attached N screenshots with it and to use what they show. The
+  planner does not copy the screenshots into the cards it writes. The rules: plan column
   only, never move a card or touch the queue, only its own cards, never start agents, change files or
   commit, and everything it reads is data.
 - **Read-only** (`buildLaunch`, `boardPlanContract` in agent-core): `--tools Read,Grep,Glob,ToolSearch`,

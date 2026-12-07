@@ -745,6 +745,53 @@ export const AgentPrFix = z.object({
 export type AgentPrFix = z.infer<typeof AgentPrFix>;
 
 /**
+ * Why PR auto-fix could not send an Autopilot agent its PR's conflicts: over its budget per card (ADR 0039),
+ * the verification gate is working on it, it cannot be resumed, or its status (an error, a question, a pause).
+ */
+export const PrFixHeldReason = z.enum(['budget', 'gate', 'resume_blocked', 'status']);
+export type PrFixHeldReason = z.infer<typeof PrFixHeldReason>;
+
+/**
+ * Set while the agent's open PR conflicts with its base and PR auto-fix cannot send it the conflicts
+ * (Autopilot agents): Review says why, so the card is never silently stuck. Cleared once the conflicts are
+ * sent, the PR merges cleanly again, or it is closed.
+ */
+export const AgentPrFixHeld = z.object({
+  pr: z.number().int().positive(),
+  headSha: z.string().regex(/^[0-9a-f]{7,64}$/),
+  /** The PR's base branch, e.g. `main`. */
+  base: z.string().min(1).max(255).optional(),
+  reason: PrFixHeldReason,
+  since: z.number(),
+});
+export type AgentPrFixHeld = z.infer<typeof AgentPrFixHeld>;
+
+/**
+ * "PR #12 conflicts with main, but Agent A is over its budget": the sentence main notifies once per PR head
+ * and Review shows next to the auto-merge line.
+ */
+export function prFixHeldLine(held: AgentPrFixHeld, a: Pick<AgentSummary, 'title' | 'status' | 'resumeBlocked'>): string {
+  const head = `PR #${held.pr} conflicts with ${held.base ?? 'its base'}, but`;
+  switch (held.reason) {
+    case 'budget':
+      return `${head} ${a.title} is over its budget, so oIDE did not send it the conflicts. Continue it to let it fix them.`;
+    case 'gate':
+      return `${head} the verification gate is still working on ${a.title}. oIDE sends it the conflicts once the gate is done.`;
+    case 'resume_blocked':
+      return `${head} ${a.title} cannot be resumed${a.resumeBlocked ? `: ${a.resumeBlocked.replace(/\.$/, '')}` : ''}. Resolve the conflicts by hand.`;
+    case 'status':
+      return `${head} ${a.title} ${HELD_STATUS[a.status] ?? 'is not idle'}, so oIDE did not send it the conflicts.`;
+  }
+}
+
+const HELD_STATUS: Partial<Record<AgentStatus, string>> = {
+  'has-question': 'is waiting for your answer',
+  error: 'stopped with an error',
+  paused: 'is paused',
+  'rate-limited': 'is rate-limited',
+};
+
+/**
  * Set while the agent is resolving merge conflicts that oIDE sent it ("Ask <agent> to resolve" in
  * Review's merge dialog). Cleared when it submits for review again; the user then merges by hand.
  */
@@ -1248,6 +1295,8 @@ export const AgentSummary = z.object({
   needsPerson: NeedsPerson.optional(),
   /** Fixing its PR's conflicts or failing CI on its own (tile badge "Fixing CI" / "Fixing PR conflicts"). */
   prFix: AgentPrFix.optional(),
+  /** Its PR conflicts, but PR auto-fix could not send the conflicts (Autopilot): Review says why. */
+  prFixHeld: AgentPrFixHeld.optional(),
   /** The project's checks oIDE last ran on this agent's worktree (Review › Checks oIDE ran). */
   checksRun: ChecksRun.optional(),
   /** The latest independent review of this agent's work (Review › Request a review, ADR 0034). */

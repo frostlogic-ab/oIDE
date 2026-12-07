@@ -994,7 +994,8 @@ export const Commands = {
    * planning mode with a brief main builds from `goal` and the board. It reads the project read-only
    * and may only add cards to the board's first column without a role and set what they wait for
    * (main checks every board_update it makes). `context`: files of the project (relative paths, checked
-   * inside the project) and artifacts. Claude Code only. Refused with `busy` while the board already
+   * inside the project) and artifacts. `attachments`: as for `artifacts.startAgent` (main re-checks
+   * them when it spawns). Claude Code only. Refused with `busy` while the board already
    * has a live agent, `needs_project` without a project, `conflict` when the board has no column for
    * proposed cards.
    */
@@ -1007,6 +1008,8 @@ export const Commands = {
         .array(ContextChip.refine((c) => c.kind !== 'url', 'Give files of the project or artifacts: the planning agent does not browse.'))
         .max(BOARD_PLAN_LIMITS.context)
         .default([]),
+      /** Screenshots (and files) pasted, dropped or picked with the goal: they go with the planning agent's first message. */
+      attachments: MessageAttachments.optional(),
       mode: PermissionMode.optional(),
       model: ModelSlot.optional(),
       /** Where the dialog was opened (telemetry only): the board header, or the Agent panel's empty state. */

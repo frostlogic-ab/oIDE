@@ -642,12 +642,14 @@ export const TELEMETRY_EVENTS = {
   pr_autofix: def({
     from: 'main',
     question:
-      "When an agent's pull request conflicts with its base or fails CI, how often does oIDE hand it back to the agent on its own, does the fix get pushed, how often does oIDE give up after repeated tries, and how often did CI fail only on jobs that never ran (no runner, cancelled by another job's failure)?",
+      "When an agent's pull request conflicts with its base or fails CI, how often does oIDE hand it back to the agent on its own, does the fix get pushed, how often does oIDE give up after repeated tries, how often did CI fail only on jobs that never ran (no runner, cancelled by another job's failure), and how often, and why, could an Autopilot agent's PR conflicts not be sent?",
     props: z.object({
       kind: z.enum(['conflicts', 'ci']),
       /** `not_run` (kind `ci`): every failed check produced no result about the code; no agent turn, one PR comment. */
-      outcome: z.enum(['sent', 'pushed', 'push_failed', 'gave_up', 'not_run']),
+      outcome: z.enum(['sent', 'pushed', 'push_failed', 'gave_up', 'not_run', 'held']),
       attempt: CountBucket,
+      /** On `held` (kind `conflicts`, Autopilot agents): why the conflicts could not be sent; once per PR head and reason. */
+      reason: z.enum(['budget', 'gate', 'resume_blocked', 'status']).optional(),
       /** On `pushed`: the fix was Verified first (false: a conflict fix pushed before its reviewer, or no gate). */
       verified: z.boolean().optional(),
     }),
@@ -1107,8 +1109,8 @@ export const TELEMETRY_EVENTS = {
   board_plan_started: def({
     from: 'main',
     question:
-      "Do people turn a goal into cards with Plan with an agent (kanban boards), how many files or docs do they give it as context, and does the board Agent panel's pointer to Plan send people there (where the dialog was opened: header or agent_panel)?",
-    props: z.object({ context: CountBucket, source: BoardPlanSource }),
+      "Do people turn a goal into cards with Plan with an agent (kanban boards), how many files or docs do they give it as context, does the board Agent panel's pointer to Plan send people there (where the dialog was opened: header or agent_panel), and how many screenshots do they paste or attach to the goal?",
+    props: z.object({ context: CountBucket, source: BoardPlanSource, images: CountBucket }),
   }),
   card_proposed: def({
     from: 'main',
