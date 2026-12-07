@@ -16,8 +16,18 @@ the design's `.row` / `.rl` / `.rt` / `.rd` / `.sec` / `.inp` styles (`ui.tsx`: 
 section calls `replace('settings', { section })`. Ids: `cli`, `models`, `antigravity`, `codex`, `agents`, `tech`, `perms`,
 `projects`, `artifacts`, `ext`, `keys`, `look`, `privacy`, `updates`, `diag`. `models` is a tab of Claude Code
 (`parent: 'cli'`): the nav marks Claude Code current for it, and only a search lists it (as "Claude Code ›
-Models"). Search filters the list by section label plus the words of its rows (`SECTIONS[].keywords`);
-Enter opens the first match.
+Models"). Search filters the list by section label plus the words of its rows (`SECTIONS[].keywords`):
+every word of the query must appear, in any order, case-insensitive, with `-` and `_` read as spaces
+(`lib/search.ts`, shared with the Wall, board cards and the Marketplace), so "reviewer rounds" finds Agents
+and "auto merge" finds Projects. Enter opens the first match; a click opens that one. With a search, the
+section then lands on the first row (`Row` in `ui.tsx`, marked `data-settings-row`) whose title or
+description holds every word (`findSettingsRow`): it opens the collapsed Settings › Projects panel the row
+sits in (`data-project-panel`, `useProjectPanels`), scrolls it to the middle (smoothly unless
+`prefers-reduced-motion`), focuses it and outlines it in the accent for 1.6 s (`data-found`, a fading
+outline, no fade under reduced motion). It looks once a frame for about a second, as the anchor links do,
+since a section can draw its rows after a load; no matching row leaves the section at the top. In the dev mock,
+`?settings=cli&landing=demo&settingsSearch=main%20push` types the query and presses Enter (billing-api's
+panel opens on "And push main").
 
 `settings.loadErrors` (bad JSON or schema errors in the settings document or a project's `.oide/*.json`)
 shows as an amber banner at the top of every section, and per project under Projects.

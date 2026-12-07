@@ -4,6 +4,7 @@
  */
 import type { CustomServer, ExtensionUpdate, InstalledExtension, MarketplaceEntry, ToolRisk } from '@oide/protocol';
 import { MARKETPLACE_CATEGORIES } from '@oide/protocol';
+import { matchesWords, queryWords } from '../../lib/search';
 
 export type CategoryId = (typeof MARKETPLACE_CATEGORIES)[number]['id'] | 'installed' | 'custom' | 'updates';
 
@@ -210,9 +211,9 @@ export function inCategory(item: ListItem, cat: CategoryId): boolean {
 
 export type SortId = 'installs' | 'updated' | 'name';
 
+/** Every word of the query, in any order, in the name, publisher, description or tool names (`lib/search`). */
 export function matchesQuery(item: ListItem, query: string): boolean {
-  const q = query.trim().toLowerCase();
-  return !q || [item.displayName, item.name, item.publisher, item.description, ...item.tools.map((t) => t.name)].some((s) => s.toLowerCase().includes(q));
+  return matchesWords([item.displayName, item.name, item.publisher, item.description, ...item.tools.map((t) => t.name)], queryWords(query));
 }
 
 /** `cat` of `'all'` matches every item (search across categories). */

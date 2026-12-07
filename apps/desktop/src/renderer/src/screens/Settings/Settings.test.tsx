@@ -11,6 +11,7 @@ import { useCli } from '../../stores/cli';
 import { useTerminals } from '../../stores/terminals';
 import { useUi } from '../../stores/ui';
 import SettingsScreen from './index';
+import { useProjectPanels } from './ProjectPanels';
 
 function deepMerge(base: unknown, patch: unknown): unknown {
   if (!patch || typeof patch !== 'object' || Array.isArray(patch) || !base || typeof base !== 'object') return patch;
@@ -267,6 +268,81 @@ describe('Settings screen', () => {
     expect(updates()).toContainEqual({ ui: { panelWidths: null } });
     expect(current.ui.panelWidths).toEqual({});
     await waitFor(() => expect((screen.getByRole('button', { name: 'Reset sidebar widths' }) as HTMLButtonElement).disabled).toBe(true));
+  });
+});
+
+describe('Settings / Search settings', () => {
+  const navLabels = () => [...screen.getByRole('navigation', { name: 'Settings' }).querySelectorAll('button')].map((b) => b.textContent);
+  const search = (q: string) => fireEvent.change(screen.getByLabelText('Search settings'), { target: { value: q } });
+  const frames = (n: number) =>
+    act(async () => {
+      for (let i = 0; i < n; i++) await new Promise((r) => requestAnimationFrame(() => r(undefined)));
+    });
+
+  it('matches every word in any order, with "-" read as a space', () => {
+    open('cli');
+    search('reviewer rounds');
+    expect(navLabels()).toEqual(['Agents']);
+    search('rounds reviewer');
+    expect(navLabels()).toEqual(['Agents']);
+    search('auto merge');
+    expect(navLabels()).toEqual(['Projects']);
+    search('reviewer billing');
+    expect(navLabels()).toEqual([]);
+    expect(screen.getByText('No settings match "reviewer billing".')).toBeTruthy();
+  });
+
+  it('Enter opens the section, opens the collapsed Projects panel holding the matching row, scrolls to it and focuses it', async () => {
+    const scrolled: Element[] = [];
+    Element.prototype.scrollIntoView = function (this: Element) {
+      scrolled.push(this);
+    };
+    useProjects.setState({
+      list: [
+        { id: 'a', name: 'Alpha', path: '/p/a', trusted: true, createdAt: 1 },
+        { id: 'b', name: 'Beta', path: '/p/b', trusted: true, createdAt: 1 },
+      ],
+      loaded: true,
+    });
+    current = Settings.parse({ ...current, agents: { ...current.agents, landing: { ...current.agents.landing, mode: { b: 'merge_main' } } } });
+    useSettings.setState({ settings: current });
+    act(() => useProjectPanels.setState({ expanded: {} }));
+    open('cli');
+    search('main push');
+    expect(navLabels()).toEqual(['Projects']);
+    fireEvent.keyDown(screen.getByLabelText('Search settings'), { key: 'Enter' });
+    expect(useRouter.getState().route).toMatchObject({ screen: 'settings', params: { section: 'projects' } });
+
+    await waitFor(() => expect(document.activeElement?.hasAttribute('data-settings-row')).toBe(true));
+    const row = document.activeElement as HTMLElement;
+    expect(row.textContent).toContain('And push main');
+    expect(scrolled).toEqual([row]);
+    expect(row.closest('[hidden]')).toBeNull();
+    expect(row.closest('[data-project-panel]')?.getAttribute('data-project-panel')).toBe('b');
+    expect(row.hasAttribute('data-found')).toBe(true);
+    // Two projects start collapsed: the search opened Beta's panel, and only Beta's.
+    expect(useProjectPanels.getState().expanded).toEqual({ b: true });
+  });
+
+  it('a click on a section found by a search lands on its first matching row; with no matching row it stays at the top', async () => {
+    const scrolled: Element[] = [];
+    Element.prototype.scrollIntoView = function (this: Element) {
+      scrolled.push(this);
+    };
+    open('cli');
+    search('tips teaching');
+    fireEvent.click(screen.getByRole('button', { name: 'Appearance' }));
+    await waitFor(() => expect(document.activeElement?.hasAttribute('data-settings-row')).toBe(true));
+    expect(document.activeElement?.textContent).toContain('Teaching tips');
+
+    // "onboarding" finds Appearance by its keywords, but no row there says it.
+    (document.activeElement as HTMLElement).blur();
+    scrolled.length = 0;
+    search('onboarding');
+    fireEvent.click(screen.getByRole('button', { name: 'Appearance' }));
+    await frames(70);
+    expect(scrolled).toEqual([]);
+    expect(document.activeElement?.hasAttribute('data-settings-row')).toBe(false);
   });
 });
 

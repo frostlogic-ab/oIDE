@@ -13,14 +13,15 @@ flow, Add custom services, loopback proxy) are on [marketplace.md](marketplace.m
 | `AddCustomDialog.tsx` | The Add custom dialog (four routes plus an Edit mode for an existing custom server); `Capabilities` block |
 | `parts.tsx` | `CheckButton` (the design's 18px checkbox), `RiskPill`, `ToolRows` (editable tool list), `Monogram`, `SaveFields` (Name / Save it in / Turn on for), `ModalShell` (accessible 720px dialog) |
 | `model.ts` | Pure helpers: `buildItems` (index + installed + custom → one `ListItem`), `filterItems` (category or `'all'`, search, sort), `matchesQuery`, `matchesElsewhere` (matches a category-scoped search hides), `riskFromHints`, `monogram`/`tintFor`, `qualifiedToolName`, `splitCommandLine`, `parsePastedJson`, `enabledIn` |
-| `*.test.ts(x)` | `model.test.ts` (pure helpers), `AddCustomDialog.test.tsx` (URL probe flow, risk label editing, header token never rendered, scrim press closes only a pristine form and never one that started inside the dialog, env row removal, the drop box opens nothing and says so), `Marketplace.test.tsx` (search falls back to matches in other categories) |
+| `*.test.ts(x)` | `model.test.ts` (pure helpers), `AddCustomDialog.test.tsx` (URL probe flow, risk label editing, header token never rendered, scrim press closes only a pristine form and never one that started inside the dialog, env row removal, the drop box opens nothing and says so), `Marketplace.test.tsx` (search matches words in any order and falls back to matches in other categories) |
 
 ## Layout (as designed)
 
 - **Categories aside** (220px, `panel`): BROWSE = `MARKETPLACE_CATEGORIES` ("MCP" hint on Agent tools);
   YOURS = Installed / Custom / Updates with counts; dashed "+ Add custom"; the "Extensions are open
   source…" note at the bottom. Categories are buttons with `aria-current="page"`.
-- **List** (`main`): 36px search (scoped to the category; when it finds nothing there but matches
+- **List** (`main`): 36px search (`matchesQuery`: every word of the query, in any order, in the
+  name, publisher, description or tool names, `-` and `_` read as spaces, `lib/search.ts`; scoped to the category; when it finds nothing there but matches
   elsewhere, the list shows those with a status line "No matches in <category>. Showing N matches
   from other categories." in an always-mounted `role="status"` line, and "Nothing matches your search" only when no category matches), Sort select (Most installed = `downloads`, Recently updated =
   `MarketplaceEntry.updatedAt`, Name), accent "+ Add custom"; `h1` = category; one row per item: 40px

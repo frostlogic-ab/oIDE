@@ -246,7 +246,8 @@ Model, operations and agent tools: [kanban-boards.md](kanban-boards.md). Code: `
   makes a board.
 - **Open (`BoardViewer.tsx`)** in place of the Viewer, under the shared header (below). Row 1: back
   button, title, "Board · project · vN · N cards · last change by <you / agent> <time>", then
-  **Search cards** (200px; title, description and property values; drag and drop is off while
+  **Search cards** (200px; `filterCards`: every word of the query, in any order, in the title,
+  description or property values, `-` and `_` read as spaces, `lib/search.ts`; drag and drop is off while
   searching; `/` focuses it, action `board.search`), **Plan with an agent…**, **New card** (primary;
   adds "Untitled" at the top of the first column and opens it), a gear icon button **Columns and
   properties** (its name and tooltip), and More actions (Sources, Autopilot readiness, Rename,

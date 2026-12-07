@@ -655,6 +655,9 @@ wraps and nothing moves when a status comes or goes:
   A board with no project, no source and no shipped cards shows row 1 only.
 
 Code: `apps/desktop/src/renderer/src/screens/Artifacts/Board/`.
+Search cards (`boardModel.ts` `filterCards`) matches every word of the query in any order across a card's
+title, description and property values ("gate flaky" finds "Flaky checks: … the gate"), through the shared
+`lib/search.ts` the Wall, Settings and the Marketplace use.
 
 ### Deleting cards
 
