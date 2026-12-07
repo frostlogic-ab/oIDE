@@ -6,7 +6,7 @@
  * queue or starts until a person moves it there.
  */
 import { useRef, useState } from 'react';
-import { BOARD_PLAN_LIMITS, boardPlanColumn, resolveRoles, type AgentSummary, type ArtifactMeta, type ContextChip, type KanbanBoard } from '@oide/protocol';
+import { BOARD_PLAN_LIMITS, boardPlanColumn, resolveRoles, type AgentSummary, type BoardPlanSource, type ArtifactMeta, type ContextChip, type KanbanBoard } from '@oide/protocol';
 import { Button, Dialog, TextArea } from '@oide/ui';
 import { ipcErrorMessage, oide } from '../../../lib/bridge';
 import { ContextChips } from '../../Spawn/components/ContextChips';
@@ -14,6 +14,8 @@ import { ContextChips } from '../../Spawn/components/ContextChips';
 export interface PlanDialogProps {
   meta: ArtifactMeta;
   board: KanbanBoard;
+  /** Where it was opened: the board header (default) or the Agent panel's empty state (telemetry only). */
+  source?: BoardPlanSource;
   onClose: () => void;
   /** The planning agent started (the board's Agent panel shows it). */
   onStarted: (agent: AgentSummary) => void;
@@ -21,7 +23,7 @@ export interface PlanDialogProps {
 
 const PLAN_KINDS = ['artifact', 'file'] as const;
 
-export function PlanDialog({ meta, board, onClose, onStarted }: PlanDialogProps) {
+export function PlanDialog({ meta, board, source = 'header', onClose, onStarted }: PlanDialogProps) {
   const [goal, setGoal] = useState('');
   const [context, setContext] = useState<ContextChip[]>([]);
   const [busy, setBusy] = useState(false);
@@ -36,7 +38,7 @@ export function PlanDialog({ meta, board, onClose, onStarted }: PlanDialogProps)
     setBusy(true);
     setError(null);
     try {
-      const agent = await oide.invoke('artifacts.planBoard', { id: meta.id, goal: goal.trim(), context: context.slice(0, BOARD_PLAN_LIMITS.context) });
+      const agent = await oide.invoke('artifacts.planBoard', { id: meta.id, goal: goal.trim(), context: context.slice(0, BOARD_PLAN_LIMITS.context), source });
       onStarted(agent);
     } catch (err) {
       setError(ipcErrorMessage(err));

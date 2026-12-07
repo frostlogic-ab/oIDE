@@ -224,7 +224,9 @@ Model, operations and agent tools: [kanban-boards.md](kanban-boards.md). Code: `
   N cards · last change by <you / agent> <time>", **Search cards** (title, description and property
   values; drag and drop is off while searching), **Columns and properties**, **New card** (adds
   "Untitled" at the top of the first column and opens it), and More actions (Rename, Delete). Below:
-  the Agent panel (the board's artifact agent; its hint says what it can do with tickets), the
+  the Agent panel (the board's artifact agent; with no conversation it points whole features to **Plan
+  with an agent…**, with its own button, and keeps the chat for small board changes:
+  [kanban-boards](kanban-boards.md#plan-with-an-agent)), the
   columns (`BoardView.tsx`) and, when a card is open, the card panel (`CardPanel.tsx`, a
   `ResizableAside`, panel `artifacts.board-card`, 420px, 320 to 760). Esc closes the card, then the
   board. A `role="status"` live region says what moved.

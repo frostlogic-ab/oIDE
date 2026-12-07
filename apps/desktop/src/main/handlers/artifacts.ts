@@ -195,8 +195,8 @@ export function registerArtifactHandlers(router: IpcRouter, s: Services, ctx: Ma
     s.artifactAgents.start({ id, text, ...(projectId ? { projectId } : {}), ...(attachments?.length ? { attachments } : {}), ...(mode ? { mode } : {}), ...(model ? { model } : {}), ...(provider ? { provider } : {}) }),
   );
   // Plan with an agent: the board's artifact agent in planning mode, with a brief main builds (services/artifact-agent.ts).
-  router.register('artifacts.planBoard', ({ id, projectId, goal, context, mode, model }) =>
-    s.artifactAgents.plan({ id, goal, context, ...(projectId ? { projectId } : {}), ...(mode ? { mode } : {}), ...(model ? { model } : {}) }),
+  router.register('artifacts.planBoard', ({ id, projectId, goal, context, mode, model, source }) =>
+    s.artifactAgents.plan({ id, goal, context, source, ...(projectId ? { projectId } : {}), ...(mode ? { mode } : {}), ...(model ? { model } : {}) }),
   );
   router.register('artifacts.repoState', ({ id }) => s.artifactAgents.repoState(id));
   router.register('artifacts.commit', ({ id, agentId, message }) => s.artifactAgents.commit({ id, ...(agentId ? { agentId } : {}), ...(message ? { message } : {}) }));

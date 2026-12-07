@@ -3,6 +3,7 @@ import {
   boardPlanBrief,
   boardPlanColumn,
   countBucket,
+  type BoardPlanSource,
   type ContextChip,
   type KanbanBoard,
   type AgentProvider,
@@ -101,6 +102,8 @@ export interface PlanBoardInput {
   context?: ContextChip[];
   mode?: PermissionMode;
   model?: ModelSlot;
+  /** Where Plan with an agent… was opened (telemetry only); the board header when not given. */
+  source?: BoardPlanSource;
 }
 
 /** A planning agent's title: "Plan: " and the start of the goal. */
@@ -214,7 +217,7 @@ export class ArtifactAgentService {
       extensions: [],
     });
     if (!agent) throw new IpcError('The planning agent could not be started.', 'internal');
-    this.d.track?.('board_plan_started', { context: countBucket(context.length) });
+    this.d.track?.('board_plan_started', { context: countBucket(context.length), source: input.source ?? 'header' });
     return agent;
   }
 

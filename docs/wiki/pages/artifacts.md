@@ -341,3 +341,10 @@ Tests: `packages/store/test/artifacts-multifile.test.ts`, `packages/store/test/a
 
 [screen-artifacts.md](screen-artifacts.md): editors per kind, the Files panel, the retrieval states
 (Retrieving, Failed with Retry and Delete, Update on a linked artifact), history, rename and delete.
+
+The Agent panel's empty state (no conversation yet, or right after **New conversation**) names what the
+chat is for per kind: docs and designs point to Comment above the preview, whiteboards say to describe
+the change in words, and a board points whole features, fixes and improvements to **Plan with an
+agent…** (a button in the panel that opens the board's Plan dialog, disabled with the reason where Plan
+can't run) and keeps the chat for small changes to the board itself; its composer reads "A small change
+to this board…" ([kanban-boards](kanban-boards.md#plan-with-an-agent)).

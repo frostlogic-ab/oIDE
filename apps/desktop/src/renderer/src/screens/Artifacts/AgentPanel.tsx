@@ -4,7 +4,9 @@
  * change it makes is a new version the Viewer picks up like any agent write.
  *
  * - No agent yet: a short intro, mode / model / effort pickers and a composer; the first message
- *   starts it (`artifacts.startAgent`; `needs_project` asks which project it runs under).
+ *   starts it (`artifacts.startAgent`; `needs_project` asks which project it runs under). On a board
+ *   (with `onPlan`) the intro points whole features to Plan with an agent… and keeps the chat for
+ *   small changes to the board itself (kanban-boards.md › Plan with an agent or the Agent panel).
  * - With an agent (the newest live summary whose `artifactId` is this artifact): status, the context
  *   ring with Compact, model / effort (`agents.setModel`, from the next message), mode, Stop, Open in
  *   Focus and New conversation (archives it, so the next message starts a fresh one), Commit for a
@@ -13,7 +15,7 @@
  * - Feedback: the preview comments (point and comment), sent together with "Send N to agent".
  */
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
-import { AGENT_PROVIDER_LABELS, AGY_DEFAULT_MODEL as AGY_DEFAULT, CODEX_DEFAULT_MODEL, type AgentProvider, type AgentSummary, type ArtifactMeta, type ModelSlot, type PermissionMode, type Settings, type SubagentInfo, type UserMessage } from '@oide/protocol';
+import { AGENT_PROVIDER_LABELS, AGY_DEFAULT_MODEL as AGY_DEFAULT, boardPlanColumn, CODEX_DEFAULT_MODEL, type AgentProvider, type AgentSummary, type ArtifactMeta, type KanbanBoard, type ModelSlot, type PermissionMode, type Settings, type SubagentInfo, type UserMessage } from '@oide/protocol';
 import { Button, Checkbox, ContextRingButton, IconButton, Menu, Icon, Select, StatusDot, StatusLabel, agentStatusMeta, contextFraction, contextTooltip, modelFamily, cn } from '@oide/ui';
 import { CommitArtifactButton, repoStateText, useArtifactRepoState } from '../../components/ArtifactCommit';
 import { MODEL_HINT, ModelPickers, SELECT } from '../../components/ModelPickers';
@@ -224,13 +226,24 @@ export interface AgentPanelProps {
   /** The version shown (the feedback message names it). */
   version: number;
   onCollapse: () => void;
+  /**
+   * A board's Plan with an agent… (opens the board's PlanDialog). Given, the empty state of a board's
+   * panel points whole features there, with its own button; other viewers leave it out.
+   */
+  onPlan?: () => void;
+  /** The board shown (a board's panel only): names the column Plan adds cards to. */
+  board?: KanbanBoard | null;
 }
 
-export function AgentPanel({ meta, version, onCollapse }: AgentPanelProps) {
+export function AgentPanel({ meta, version, onCollapse, onPlan, board }: AgentPanelProps) {
   const agent = useArtifactAgent(meta.id);
   return (
     <ResizableAside panel={PANELS.artifactsAgent} aria-label="Agent" className="@container min-h-0 flex flex-col bg-panel border-r border-line box-border">
-      {agent ? <AgentSession key={agent.id} agent={agent} meta={meta} version={version} onCollapse={onCollapse} /> : <StartAgent meta={meta} version={version} onCollapse={onCollapse} />}
+      {agent ? (
+        <AgentSession key={agent.id} agent={agent} meta={meta} version={version} onCollapse={onCollapse} />
+      ) : (
+        <StartAgent meta={meta} version={version} onCollapse={onCollapse} {...(onPlan ? { plan: { onPlan, board: board ?? null } } : {})} />
+      )}
     </ResizableAside>
   );
 }
@@ -439,8 +452,41 @@ function AgentSession({ agent, meta, version, onCollapse }: { agent: AgentSummar
   );
 }
 
+/**
+ * Why a board's Plan with an agent… can't run (the checks PlanDialog makes), or undefined when it can.
+ */
+function boardPlanBlocked(meta: ArtifactMeta, board: KanbanBoard | null): string | undefined {
+  if (!meta.projectId) return 'This board belongs to no project, so there is no code to read. Create the board in a project to plan with an agent.';
+  if (!board) return 'The board is still loading.';
+  if (!boardPlanColumn(board)) return 'Every column is the queue or done. Add a column for proposed cards first (Columns and properties).';
+  return undefined;
+}
+
+/**
+ * A board's empty state: whole features go to Plan with an agent… (it reads the project and adds
+ * cards to the plan column only); the chat is for small changes to the board itself.
+ */
+function BoardIntro({ meta, board, onPlan }: { meta: ArtifactMeta; board: KanbanBoard | null; onPlan: () => void }) {
+  const column = board ? boardPlanColumn(board) : undefined;
+  const blocked = boardPlanBlocked(meta, board);
+  return (
+    <>
+      <div className="flex flex-col items-start gap-2">
+        <p className="m-0 text-[12px] text-ink-3 leading-[1.5]">
+          Planning a new feature, fix or improvement? Use <strong className="text-ink-2 font-semibold">Plan with an agent…</strong>: it reads the project and adds cards to{' '}
+          {column ? <strong className="text-ink-2 font-semibold">{column.name}</strong> : 'the first column'} with acceptance criteria, priority, effort and blockers.
+        </p>
+        <Button size={28} icon="agents" onClick={onPlan} disabled={blocked !== undefined} title={blocked}>
+          Plan with an agent…
+        </Button>
+      </div>
+      <p className="m-0 text-[12px] text-ink-3 leading-[1.5]">For small changes to this board (add, edit, sort or close cards, or change the columns and properties), type below.</p>
+    </>
+  );
+}
+
 /** No agent yet: intro, mode / model / effort and the first message (`artifacts.startAgent`). */
-function StartAgent({ meta, version, onCollapse }: { meta: ArtifactMeta; version: number; onCollapse: () => void }) {
+function StartAgent({ meta, version, onCollapse, plan }: { meta: ArtifactMeta; version: number; onCollapse: () => void; plan?: { onPlan: () => void; board: KanbanBoard | null } }) {
   const settings = useSettings((s) => s.settings);
   const projects = useProjects((s) => s.list);
   const agyFound = useAgy((s) => Boolean(s.info?.found));
@@ -549,13 +595,17 @@ function StartAgent({ meta, version, onCollapse }: { meta: ArtifactMeta; version
       <PanelHeader onCollapse={onCollapse} />
       <div className="flex-1 min-h-0 overflow-auto px-4 py-4 flex flex-col gap-3">
         <p className="m-0 text-[12.5px] text-ink-2 leading-[1.55]">{AGENT_INTRO}</p>
-        <p className="m-0 text-[12px] text-ink-3 leading-[1.5]">
-          {meta.kind === 'board'
-            ? 'Ask it to add, edit, sort or close tickets, or to change the columns and properties.'
-            : meta.kind === 'whiteboard'
-              ? 'Describe the change in words.'
-              : 'Turn on Comment above the preview to point at what should change.'}
-        </p>
+        {meta.kind === 'board' && plan ? (
+          <BoardIntro meta={meta} board={plan.board} onPlan={plan.onPlan} />
+        ) : (
+          <p className="m-0 text-[12px] text-ink-3 leading-[1.5]">
+            {meta.kind === 'board'
+              ? 'Ask it to add, edit, sort or close tickets, or to change the columns and properties.'
+              : meta.kind === 'whiteboard'
+                ? 'Describe the change in words.'
+                : 'Turn on Comment above the preview to point at what should change.'}
+          </p>
+        )}
         {meta.location === 'repo' && <UncommittedWork meta={meta} />}
       </div>
       <div className="flex flex-col gap-2 px-3 pb-3 pt-1 shrink-0">
@@ -636,7 +686,7 @@ function StartAgent({ meta, version, onCollapse }: { meta: ArtifactMeta; version
                 rows={2}
                 value={text}
                 disabled={busy !== null}
-                placeholder={atts.dragging ? 'Drop to attach' : 'What should change?'}
+                placeholder={atts.dragging ? 'Drop to attach' : meta.kind === 'board' ? 'A small change to this board…' : 'What should change?'}
                 onChange={(e) => setText(e.target.value)}
                 onPaste={atts.onPaste}
                 onKeyDown={(e) => {
