@@ -5,7 +5,8 @@
  * can reopen it, and goes when the attachment is removed or the message is sent.
  *
  * - Excalidraw as in WhiteboardEditor.tsx: dark theme on the oIDE tokens, bundled fonts
- *   (excalidraw-env.ts), no AI, embeds, file open/save, image export or library.
+ *   (excalidraw-env.ts), no AI, embeds, file open/save or image export; the library trigger is hidden
+ *   too (excalidraw-theme.css: a throwaway sketch has nothing to keep there).
  * - Attach sketch (Ctrl/Cmd+Enter) exports every element on white (lines read best on light for the
  *   model), at most `SKETCH_MAX_SIDE` px and within `ATTACHMENT_LIMITS.imageBytes` (lib/sketch.ts),
  *   through `exportToBlob` (canvas PNG, no WebAssembly).
@@ -203,7 +204,7 @@ export default function SketchDialog({ state, editKey, surface, onClose }: Sketc
         }
       >
         <div
-          className="oide-whiteboard relative w-full flex-1 min-h-[320px] h-[calc(90vh-150px)] rounded-[8px] overflow-hidden border border-line-3"
+          className="oide-whiteboard oide-sketch relative w-full shrink-0 min-h-[320px] h-[calc(90vh-150px)] rounded-[8px] overflow-hidden border border-line-3"
           onKeyDownCapture={onCanvasKeyDownCapture}
           onKeyDown={keepKeysInEditor}
         >

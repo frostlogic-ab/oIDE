@@ -46,3 +46,6 @@
   --shadow-island: 0 0 0 1px var(--color-line-2);
 }
 .oide-whiteboard .excalidraw .Island { border-radius: 10px; }
+
+/* Sketch (components/SketchDialog.tsx): a throwaway drawing, so no library. */
+.oide-sketch .excalidraw .default-sidebar-trigger { display: none; }

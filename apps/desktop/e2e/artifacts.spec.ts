@@ -295,8 +295,22 @@ test('Sketch from the Agent panel of a design: draw a rectangle and attach it as
   await expect(tray).toContainText('sketch.png');
   const thumb = tray.getByRole('button', { name: 'Edit sketch.png' }).locator('img');
   await expect(thumb).toHaveAttribute('src', /^data:image\/png;base64,/);
-  expect(await thumb.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(100);
-  await expect(tray.getByRole('button', { name: 'Edit sketch' })).toBeVisible();
+  // Dark lines on white (the model reads them best on light), whatever the canvas theme.
+  const pixels = await thumb.evaluate((img: HTMLImageElement) => {
+    const c = document.createElement('canvas');
+    c.width = img.naturalWidth;
+    c.height = img.naturalHeight;
+    const g = c.getContext('2d')!;
+    g.drawImage(img, 0, 0);
+    const d = g.getImageData(0, 0, c.width, c.height).data;
+    let dark = 0;
+    for (let i = 0; i < d.length; i += 4) if (d[i]! < 80 && d[i + 1]! < 80 && d[i + 2]! < 80) dark++;
+    return { width: c.width, corner: [d[0], d[1], d[2]], dark };
+  });
+  expect(pixels.width).toBeGreaterThan(100);
+  expect(pixels.corner).toEqual([255, 255, 255]);
+  expect(pixels.dark).toBeGreaterThan(100);
+  await expect(tray.getByRole('button', { name: 'Edit sketch', exact: true })).toBeVisible();
   await page.screenshot({ path: join(shots, 'sketch-attached.png') });
 
   const fonts = await page.evaluate(async () => {
