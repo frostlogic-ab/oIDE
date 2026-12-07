@@ -14,6 +14,7 @@ import { describeHolders, primaryCategory, type FindHoldersOptions, type HolderR
 import type { Redactor } from '../reliability/redact.js';
 import { BufferedWriter, StorageErrorReporter } from '../reliability/storage-errors.js';
 import { titleFromGoal } from './agent-starter.js';
+import { assertArtifactConversationRoom, liveArtifactAgents } from './artifact-agent.js';
 import { copyAttachments, validateAttachments } from './attachments.js';
 import type { AccountsService } from './accounts.js';
 import type { ChecksService } from './checks.js';
@@ -1219,6 +1220,8 @@ export class AgentsService {
     const p = this.o.projects.get(r.projectId);
     if (!p) throw new IpcError('Its project is not open in oIDE. Open the project first.', 'conflict');
     const summary = r.summary!;
+    // An artifact conversation comes back alongside the artifact's live ones, up to the cap (ADR 0017).
+    if (summary.artifactId) assertArtifactConversationRoom(liveArtifactAgents(this.list(), summary.artifactId));
     const wt = summary.worktreePath;
     const gone = Boolean(summary.archived?.worktreeRemoved) || (wt !== undefined && !existsSync(wt));
     const noSession = !summary.sessionId;
