@@ -163,6 +163,10 @@ function renderOnce(ses: Session, first: URL, req: CaptureRequest, signal?: Abor
       enableLargerThanScreen: true,
       webPreferences: { ...HIDDEN_PAGE_PREFERENCES, session: ses },
     });
+    // Windows shrinks a new window to fit the display (`enableLargerThanScreen` is macOS only), so on a
+    // small screen the page would render narrower than asked; a resize after creation is not clamped.
+    const [contentWidth, contentHeight] = win.getContentSize();
+    if (contentWidth !== req.width || contentHeight !== req.height) win.setContentSize(req.width, req.height);
     captureWindows.add(win);
     const wc = win.webContents;
     let done = false;

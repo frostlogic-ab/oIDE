@@ -12,8 +12,10 @@ type Handler = (...args: unknown[]) => unknown;
 const state = vi.hoisted(() => ({
   partitions: [] as Array<{ name: string; opts: unknown }>,
   sessions: [] as Array<Record<string, unknown>>,
-  windows: [] as Array<{ opts: { webPreferences: Record<string, unknown> } & Record<string, unknown>; wc: Record<string, unknown>; handlers: Map<string, Handler[]>; destroyed: boolean; url?: string }>,
+  windows: [] as Array<{ opts: { webPreferences: Record<string, unknown> } & Record<string, unknown>; wc: Record<string, unknown>; handlers: Map<string, Handler[]>; destroyed: boolean; url?: string; contentSize: [number, number] }>,
   created: [] as Handler[],
+  /** Windows shrinks a new window to fit this display (a resize after creation is not clamped). */
+  screen: { width: 1024, height: 768 },
 }));
 
 vi.mock('electron', () => {
@@ -49,13 +51,20 @@ vi.mock('electron', () => {
         setWebRTCIPHandlingPolicy: () => undefined,
       };
       this.webContents = wc;
-      this.rec = { opts, wc, handlers, destroyed: false };
+      const size = (k: 'width' | 'height') => Math.min(Number(opts[k] ?? 800), state.screen[k]);
+      this.rec = { opts, wc, handlers, destroyed: false, contentSize: [size('width'), size('height')] };
       state.windows.push(this.rec);
       for (const fn of state.created) fn({}, wc);
     }
     loadURL(url: string) {
       this.rec.url = url;
       return Promise.resolve();
+    }
+    getContentSize() {
+      return [...this.rec.contentSize];
+    }
+    setContentSize(width: number, height: number) {
+      this.rec.contentSize = [width, height];
     }
     isDestroyed() {
       return this.rec.destroyed;
@@ -110,6 +119,8 @@ describe('capture window hardening (ADR 0041)', () => {
     // No alert / confirm / prompt box, whatever the page's CSP.
     expect(wp.disableDialogs).toBe(true);
     expect(w.url).toBe('http://localhost:3000/settings');
+    // The page renders at the size asked for, even on a display smaller than that.
+    expect(w.contentSize).toEqual([1280, 800]);
     fire(w, 'did-fail-load', {}, -102, 'refused', 'http://localhost:3000/settings', true);
     await expect(p).resolves.toMatchObject({ ok: false, reason: 'error', message: expect.stringMatching(/Nothing answered/) });
     expect(w.destroyed).toBe(true);

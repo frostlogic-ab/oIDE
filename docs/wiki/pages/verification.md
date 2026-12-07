@@ -1164,6 +1164,11 @@ looks at the image it gets back, and passes the screens that show its change to 
 `evidence: [{ id, caption }]` (at most 10). The oIDE contract asks for this when the task changes what a
 user sees and a local dev server can run (only where the tool is offered).
 
+The page renders at the size asked for (default 1280x800) whatever the display: Windows shrinks a new
+window to fit the screen (`enableLargerThanScreen` is macOS only), so the capture window is resized to
+the requested content size right after it is created, which Windows does not clamp. The CI runners have
+small displays (1024x768 on Windows), and `e2e/evidence.spec.ts` checks the 1280x800 size there.
+
 - Review shows them under the checks ([screen-review](screen-review.md#evidence)); the Wall tile says
   "3 screenshots".
 - The reviewer agent gets them as images on its first message (`ReviewerService.start`, up to the

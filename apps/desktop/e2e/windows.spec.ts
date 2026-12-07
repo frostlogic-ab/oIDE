@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
+import { CASCADE_STEP, cascadePosition } from '../src/main/windows';
 import { launchApp, type LaunchedApp } from './app';
 
 /** Several windows on one profile (docs/wiki/pages/windows.md, ADR 0019). */
@@ -25,10 +26,16 @@ test.afterAll(async () => {
 test('Ctrl/Cmd+Shift+N opens a second window on the same profile, cascaded from the first', async () => {
   const { app, page } = ctx;
   const first = await app.browserWindow(page);
-  await first.evaluate((w) => {
+  // CI runners have small displays (1024x768 on Windows): too small to cascade a 1200x760
+  // window, so the expected place comes from the real work areas.
+  const areas = await app.evaluate(({ screen }) => screen.getAllDisplays().map((d) => d.workArea));
+  const area = areas[0]!;
+  const roomy = area.width >= 40 + CASCADE_STEP + 1200 && area.height >= 40 + CASCADE_STEP + 760;
+  const from = await first.evaluate((w, a) => {
     w.unmaximize();
-    w.setBounds({ x: 40, y: 40, width: 1200, height: 760 });
-  });
+    w.setBounds({ x: a.x + 40, y: a.y + 40, width: 1200, height: 760 });
+    return w.getNormalBounds();
+  }, area);
   const opened = app.waitForEvent('window');
   await page.bringToFront();
   await page.keyboard.press(process.platform === 'darwin' ? 'Meta+Shift+N' : 'Control+Shift+N');
@@ -39,7 +46,10 @@ test('Ctrl/Cmd+Shift+N opens a second window on the same profile, cascaded from 
   expect(await windowCount()).toBe(2);
 
   const bounds = await (await app.browserWindow(second)).evaluate((w) => w.getBounds());
-  expect(bounds).toMatchObject({ x: 68, y: 68, width: 1200, height: 760 });
+  // One step down and right of the first, or back at the work area's corner when that would leave the display.
+  expect(bounds).toMatchObject(cascadePosition(from, from, areas));
+  // The first window's size; on a small display the OS shrinks a new window toward it, so only checked with room.
+  if (roomy) expect(bounds).toMatchObject({ x: area.x + 40 + CASCADE_STEP, y: area.y + 40 + CASCADE_STEP, width: 1200, height: 760 });
 
   // One profile: a settings change made in the new window reaches the first one as an event.
   const changed = page.evaluate(
