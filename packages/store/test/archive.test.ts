@@ -88,6 +88,19 @@ describe('archived agents repository', () => {
     expect(s.agents.usedBranches(q.id).sort()).toEqual(['oide/a1', 'oide/a3', 'oide/a5']);
   });
 
+  it('leaves artifact agents out when asked (the Archived view of the Wall); a spec that is not JSON does not fail the query', () => {
+    const { s, p } = setup();
+    s.agents.insert({ id: 'work', projectId: p.id, spec: spec(p.id), status: 'stopped' });
+    s.agents.insert({ id: 'chat', projectId: p.id, spec: { ...spec(p.id, 'Edit Site'), workIn: 'artifact-folder', artifactId: 'art-site' }, status: 'stopped' });
+    s.agents.insert({ id: 'broken', projectId: p.id, spec: spec(p.id), status: 'stopped' });
+    for (const [i, id] of ['work', 'chat', 'broken'].entries()) s.agents.saveSummary(summary(id, p.id, { archived: { at: 100 + i, reason: 'archived-by-user', worktreeRemoved: false } }));
+    s.database.db.prepare("UPDATE agents SET spec = '{not json' WHERE id = 'broken'").run();
+    expect(s.agents.listArchived().total).toBe(3);
+    const wall = s.agents.listArchived({ artifactAgents: false });
+    expect(wall.total).toBe(2);
+    expect(wall.records.map((r) => r.id)).toEqual(['work']);
+  });
+
   it('skips a row it cannot read and repairs a stale summary instead of failing the whole list', () => {
     const { s, p } = setup();
     s.agents.insert({ id: 'good', projectId: p.id, spec: spec(p.id), status: 'running' });

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { AgentProvider, ArchiveReason, Effort, PermissionMode, WorkIn } from './agent.js';
 import { ArtifactKind } from './artifacts.js';
+import { BoardPlanSource } from './board-plan.js';
 import { AUTOPILOT_HOLD_REASONS } from './autopilot.js';
 import { ScriptRunner } from './scripts.js';
 import { UpdateChannel, UpdateInstallTrigger, WhatsNewClose } from './updates.js';
@@ -702,9 +703,11 @@ export const TELEMETRY_EVENTS = {
   local_landing: def({
     from: 'main',
     question:
-      'With Settings › Projects › Merge Verified work into main on this machine on, how often does the queue merge (and push) verified work, how often do the checks fail on main merged in, how often does main conflict or a push fail, and how often does a person revert a merge?',
+      'With Settings › Projects › Merge Verified work into main on this machine on, how often does the queue merge (and push) verified work, how often do the checks fail on main merged in, how often does main conflict (and how often the agent is sent the conflicts on its own) or a push fail, and how often does a person revert a merge?',
     props: z.object({
       outcome: z.enum(['merged', 'pushed', 'push_failed', 'checks_failed', 'conflicts', 'failed', 'reverted']),
+      /** Conflicts only: the verification gate sent them to the agent as a round (else Ask to resolve is offered). */
+      gated: z.boolean().optional(),
     }),
   }),
   checks_run: def({
@@ -1105,8 +1108,9 @@ export const TELEMETRY_EVENTS = {
   }),
   board_plan_started: def({
     from: 'main',
-    question: 'Do people turn a goal into cards with Plan with an agent (kanban boards), and how many files or docs do they give it as context?',
-    props: z.object({ context: CountBucket }),
+    question:
+      "Do people turn a goal into cards with Plan with an agent (kanban boards), how many files or docs do they give it as context, and does the board Agent panel's pointer to Plan send people there (where the dialog was opened: header or agent_panel)?",
+    props: z.object({ context: CountBucket, source: BoardPlanSource }),
   }),
   card_proposed: def({
     from: 'main',

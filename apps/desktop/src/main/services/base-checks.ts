@@ -104,6 +104,12 @@ export interface BaseChecksOptions {
   /** The machine's CPU use (0..1, undefined while not known): base commands wait while it is busy. */
   machine?: { cpuLoad(): number | undefined };
   git?: BaseChecksGit;
+  /**
+   * Deletes a base worktree folder (default `removeTree` in this process). The app passes the
+   * folder-delete helper's (reliability/tree-deleter.ts): a base worktree with `node_modules` must not
+   * block the main process's file reads while it goes.
+   */
+  deleteTree?: (path: string, opts: { retries: number; delayMs: number }) => Promise<void>;
   run?: typeof runShellCommand;
   /** Main's state for a project changed (it fails a check now, or no longer). */
   onMainChanged?(projectId: string): void;
@@ -215,11 +221,16 @@ export const realBaseChecksGit: BaseChecksGit = {
     await new Git({ cwd: projectPath }).run(['worktree', 'add', '--detach', '--', path, sha], { timeoutMs: 10 * 60_000 });
   },
   async remove(projectPath, path) {
-    // Never `git worktree remove`: on Windows it follows node_modules junctions (WorktreeManager.remove).
-    await removeTree(path, { retries: 5, delayMs: 300 }).catch(() => undefined);
-    await new Git({ cwd: projectPath }).run(['worktree', 'prune']).catch(() => undefined);
+    await removeBaseWorktree(projectPath, path, (p, o) => removeTree(p, o));
   },
 };
+
+/** Delete the folder, then `git worktree prune`. */
+async function removeBaseWorktree(projectPath: string, path: string, deleteTree: NonNullable<BaseChecksOptions['deleteTree']>): Promise<void> {
+  // Never `git worktree remove`: on Windows it follows node_modules junctions (WorktreeManager.remove).
+  await deleteTree(path, { retries: 5, delayMs: 300 }).catch(() => undefined);
+  await new Git({ cwd: projectPath }).run(['worktree', 'prune']).catch(() => undefined);
+}
 
 export class BaseChecksService {
   private readonly results = new Map<string, { r: Exclude<BaseCheckResult, 'unknown'>; at: number }>();
@@ -241,13 +252,16 @@ export class BaseChecksService {
   private mainWork: Promise<unknown> = Promise.resolve();
   private readonly ctrl = new AbortController();
   private readonly git: BaseChecksGit;
+  private readonly deleteTree: NonNullable<BaseChecksOptions['deleteTree']>;
   private readonly run: typeof runShellCommand;
   private readonly maxEntries: number;
   /** Base runs started (tests, logs). */
   runs = 0;
 
   constructor(private readonly o: BaseChecksOptions) {
-    this.git = o.git ?? realBaseChecksGit;
+    const deleteTree = o.deleteTree;
+    this.deleteTree = deleteTree ?? ((p, opts) => removeTree(p, opts));
+    this.git = o.git ?? (deleteTree ? { ...realBaseChecksGit, remove: (projectPath, path) => removeBaseWorktree(projectPath, path, deleteTree) } : realBaseChecksGit);
     this.run = o.run ?? runShellCommand;
     this.maxEntries = Math.max(10, o.maxEntries ?? DEFAULT_MAX_ENTRIES);
   }
@@ -475,10 +489,10 @@ export class BaseChecksService {
     for (const folder of folders) {
       const dir = join(this.root, folder);
       for (const sha of await readdir(dir).catch(() => [] as string[])) {
-        await removeTree(join(dir, sha), { retries: 5, delayMs: 300 }).catch(() => undefined);
+        await this.deleteTree(join(dir, sha), { retries: 5, delayMs: 300 }).catch(() => undefined);
         removed++;
       }
-      await removeTree(dir, { retries: 2, delayMs: 100 }).catch(() => undefined);
+      await this.deleteTree(dir, { retries: 2, delayMs: 100 }).catch(() => undefined);
       const projectPath = byFolder.get(folder);
       // `remove` deletes the (now absent) folder and runs `git worktree prune`.
       if (projectPath) await this.git.remove(projectPath, dir).catch(() => undefined);

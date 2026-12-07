@@ -146,6 +146,8 @@ export interface ToastView {
   scope: string;
   /** The agent's project, when the agent is known. */
   projectId?: string;
+  /** Set for an artifact agent: its prompt shows only in that artifact's Agent panel, never on the Wall. */
+  artifactId?: string;
 }
 
 /**
@@ -159,9 +161,11 @@ export function artifactReportOnScreen(artifactId: string | undefined, v: Pick<T
 /**
  * True when the agent's permission prompt is already on screen: its tile on the Wall (in scope) or
  * its own Focus view. A toast would only repeat it, and at small sizes it covered the tile's buttons.
+ * An artifact agent's prompt is in its artifact's Agent panel only (it has no tile).
  */
 export function promptOnScreen(agentId: string, v: ToastView): boolean {
   if (v.route.screen === 'focus') return v.route.params?.agentId === agentId;
+  if (v.artifactId !== undefined) return artifactReportOnScreen(v.artifactId, v);
   if (v.route.screen === 'wall') return v.scope === 'all' || (v.projectId !== undefined && v.scope === v.projectId);
   return false;
 }
@@ -170,18 +174,25 @@ export function promptOnScreen(agentId: string, v: ToastView): boolean {
  * Render main's `notify` events as toasts. One needs-permission toast per agent (a newer prompt
  * replaces it); none while that prompt is already on screen (`onScreen`), and no ready-for-review or
  * question toast while the turn it announces is on screen (`reviewOnScreen`: an artifact agent's own
- * open view, whose Agent panel shows it).
+ * open view, whose Agent panel shows it). `openFor` gives an agent's toasts an Open action: an
+ * artifact agent has no tile on the Wall, so Open is the way to its artifact's Agent panel.
  */
-export function connectNotifications(onScreen: (agentId: string) => boolean = () => false, reviewOnScreen: (agentId: string) => boolean = () => false): () => void {
+export function connectNotifications(
+  onScreen: (agentId: string) => boolean = () => false,
+  reviewOnScreen: (agentId: string) => boolean = () => false,
+  openFor: (agentId: string) => (() => void) | undefined = () => undefined,
+): () => void {
   return oide.on('notify', ({ level, message, agentId, kind, requestId, url, revert }) => {
     if ((kind === 'needs-permission' || kind === 'has-question') && agentId && onScreen(agentId)) return;
     if ((kind === 'ready-for-review' || kind === 'has-question') && agentId && reviewOnScreen(agentId)) return;
+    const open = kind && agentId ? openFor(agentId) : undefined;
     useUi.getState().pushToast({
       level,
       message,
       ...(agentId ? { agentId } : {}),
       ...(kind ? { kind } : {}),
       ...(requestId ? { requestId } : {}),
+      ...(open ? { action: { label: 'Open', run: open } } : {}),
       // A pull request page (landing, ADR 0038): View opens it in the system browser.
       ...(url ? { action: { label: 'View', run: () => void oide.invoke('shell.openExternal', { url }).catch(() => undefined) } } : {}),
       // A merge the local merge queue made (ADR 0038): undone with a revert commit, never a reset.

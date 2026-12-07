@@ -20,15 +20,8 @@ import { trackWallSearch } from '../../lib/telemetry';
 
 vi.mock('../../lib/telemetry', async (orig) => ({ ...(await orig<typeof import('../../lib/telemetry')>()), trackWallSearch: vi.fn() }));
 
-/** What `artifacts.repoState` answers (the artifact agent tile's Commit). */
-let repoChanges = 2;
 const invoke = vi.fn(async (command: string, _input?: unknown): Promise<unknown> => {
   if (command === 'agents.answerPermission' || command === 'agents.send' || command === 'agents.compact' || command === 'agents.resume') return { ok: true };
-  if (command === 'artifacts.repoState') return { committable: true, changes: repoChanges, folder: '.oide/artifacts/site', branch: 'main' };
-  if (command === 'artifacts.commit') {
-    repoChanges = 0;
-    return { commit: { sha: 'abc1234def', message: 'Update the Site artifact', author: 'You', ts: 1 }, state: { committable: true, changes: 0, folder: '.oide/artifacts/site', branch: 'main' } };
-  }
   throw new Error(`[not_implemented] ${command}`);
 });
 installFallbackBridge({ invoke: invoke as unknown as OideBridge['invoke'], on: () => () => {}, platform: 'win32' });
@@ -70,46 +63,6 @@ afterEach(() => {
 const tipOf = (el: Element) => document.getElementById(el.getAttribute('aria-describedby') ?? '')?.textContent;
 
 describe('Wall tiles', () => {
-  it('an artifact agent that finished its turn is ready for review, opens its artifact and commits a repo artifact', async () => {
-    repoChanges = 2;
-    const base = structuredClone(agents[0]!);
-    const art = {
-      ...base,
-      id: 'a-art',
-      title: 'Edit Site',
-      status: 'ready-for-review' as const,
-      artifactId: 'art-site',
-      workIn: 'artifact-folder' as const,
-      branch: undefined,
-      lastMessage: 'Added the team server and the Discord link to every page.',
-      pendingPermission: undefined,
-      subagents: [],
-      review: undefined,
-      pr: undefined,
-      diff: undefined,
-    };
-    useAgents.setState((s) => ({ byId: { ...s.byId, [art.id]: art }, order: [...s.order, art.id] }));
-    render(<WallScreen />);
-    const t = tile('a-art');
-    expect(within(t).getByText('Ready for review')).toBeTruthy();
-    expect(within(t).queryByText('Has a question')).toBeNull();
-    expect(within(t).getByText(/· artifact$/)).toBeTruthy();
-    expect(within(t).getByText(/Discord link/)).toBeTruthy();
-    // No branch: no diff review, no PR, no reply box.
-    expect(within(t).queryByText('Review diff')).toBeNull();
-    expect(within(t).queryByText('Open PR')).toBeNull();
-    expect(within(t).queryByPlaceholderText('Reply…')).toBeNull();
-    expect(await within(t).findByText('2 uncommitted files · main')).toBeTruthy();
-
-    fireEvent.click(within(t).getByRole('button', { name: /^Commit Edit Site/ }));
-    await waitFor(() => expect(invoke).toHaveBeenCalledWith('artifacts.commit', { id: 'art-site', agentId: 'a-art' }));
-    expect(await within(t).findByText('All changes committed')).toBeTruthy();
-    expect(within(t).queryByRole('button', { name: /^Commit Edit Site/ })).toBeNull();
-
-    fireEvent.click(within(t).getByText('Open artifact'));
-    expect(useRouter.getState().route).toMatchObject({ screen: 'artifacts', params: { artifactId: 'art-site', open: true } });
-  });
-
   it('an agent that worked in the project folder offers Review diff but no Open PR (no branch of its own)', () => {
     const base = structuredClone(agents[0]!);
     const local = { ...base, id: 'a-local', title: 'Fix in place', status: 'ready-for-review' as const, workIn: 'project-folder' as const, branch: undefined, pendingPermission: undefined, subagents: [], pr: undefined };
@@ -383,6 +336,74 @@ describe('permission answers', () => {
       fireEvent.click(within(dialog).getByRole('button', { name: 'Compact' }));
     });
     expect(invoke).toHaveBeenCalledWith('agents.compact', { agentId: 'a-invoice' });
+  });
+});
+
+/** An artifact agent (the Agent panel of the `art-site` design): its home is the artifact, never the Wall. */
+function artifactAgent(over: Partial<(typeof agents)[number]> = {}) {
+  const base = structuredClone(agents[0]!);
+  return {
+    ...base,
+    id: 'a-art',
+    title: 'Edit Site',
+    status: 'needs-permission' as const,
+    artifactId: 'art-site',
+    workIn: 'artifact-folder' as const,
+    branch: undefined,
+    worktreePath: undefined,
+    subagents: [],
+    review: undefined,
+    pr: undefined,
+    diff: undefined,
+    ...over,
+  };
+}
+
+describe('Artifact agents are not on the Wall (ADR 0017, amendment 2026-12-07)', () => {
+  const add = (...list: Array<ReturnType<typeof artifactAgent>>) =>
+    useAgents.setState((s) => ({ byId: { ...s.byId, ...Object.fromEntries(list.map((a) => [a.id, a])) }, order: [...s.order, ...list.map((a) => a.id)] }));
+
+  it('no tile, and the counts and filters leave it out (also while it waits for a permission)', () => {
+    render(<WallScreen />);
+    const all = agents.length;
+    const needs = screen.getByRole('button', { name: /^Needs you · \d+$/ }).textContent;
+    cleanup();
+    add(artifactAgent(), artifactAgent({ id: 'a-art-2', title: 'Edit Site again', status: 'running', artifactId: 'art-docs' }));
+    render(<WallScreen />);
+    expect(tile('a-art')).toBeNull();
+    expect(tile('a-art-2')).toBeNull();
+    expect(screen.queryByText('Edit Site')).toBeNull();
+    expect(screen.getByRole('button', { name: `All · ${all}` })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /^Needs you · \d+$/ }).textContent).toBe(needs);
+    fireEvent.click(screen.getByRole('button', { name: /^Needs you · / }));
+    expect(tile('a-art')).toBeNull();
+  });
+
+  it('J / K and N never land on it', () => {
+    add(artifactAgent());
+    render(<WallScreen />);
+    const seen = new Set<string>();
+    for (let i = 0; i < agents.length + 2; i++) {
+      press('j');
+      seen.add(useWall.getState().focusedId!);
+    }
+    expect(seen.has('a-art')).toBe(false);
+    expect(seen.size).toBe(agents.length);
+    useWall.getState().setFocused(null);
+    for (let i = 0; i < 4; i++) {
+      press('n');
+      expect(useWall.getState().focusedId).not.toBe('a-art');
+    }
+  });
+
+  it('a worktree agent an artifact agent started (agents_start from a board) stays on the Wall', () => {
+    const started = { ...structuredClone(agents[0]!), id: 'a-started', title: 'Card: fix the footer', status: 'running' as const, startedBy: 'a-art', pendingPermission: undefined, subagents: [] };
+    add(artifactAgent());
+    useAgents.setState((s) => ({ byId: { ...s.byId, [started.id]: started }, order: [...s.order, started.id] }));
+    render(<WallScreen />);
+    expect(tile('a-started')).toBeTruthy();
+    expect(tile('a-art')).toBeNull();
+    expect(screen.getByRole('button', { name: `All · ${agents.length + 1}` })).toBeTruthy();
   });
 });
 

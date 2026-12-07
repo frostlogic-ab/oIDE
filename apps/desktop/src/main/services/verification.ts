@@ -841,6 +841,8 @@ export class VerificationService {
     if (this.closed || this.gates.has(agentId) || !this.applies(agentId)) return false;
     const a = this.o.agents.get(agentId);
     if (!a || a.archived || !SETTLED.has(a.status) || a.mergeConflict || a.prFix || a.resumeBlocked) return false;
+    // Over its card's budget: held for the person (Continue); nothing of oIDE's runs on it.
+    if (budgetHeld(a)) return false;
     if (this.o.accountLimited?.(agentId)) return false;
     const s = this.settings;
     const prev = a.verification;

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { applyBoardOps, defaultBoard, type KanbanBoard } from './board.js';
 import { BoardPlanError, boardPlanBrief, boardPlanColumn, checkPlanningOps } from './board-plan.js';
+import { Commands } from './ipc.js';
 
 let n = 0;
 const ids = (prefix: string) => `${prefix}_${String(++n).padStart(10, '0')}`;
@@ -68,5 +69,18 @@ describe('boardPlanBrief', () => {
 
   it('leaves properties out on a board without Priority or Effort', () => {
     expect(boardPlanBrief({ board: plainBoard(), boardId: 'b1', boardTitle: 'Todo', goal: 'x', projectPath: '/p' })).toContain('props: leave them out');
+  });
+});
+
+describe('artifacts.planBoard input', () => {
+  const input = Commands['artifacts.planBoard'].input;
+
+  it('takes where the dialog was opened, the board header when not given', () => {
+    expect(input.parse({ id: 'board-1', goal: 'Add SSO' })).toMatchObject({ source: 'header', context: [] });
+    expect(input.parse({ id: 'board-1', goal: 'Add SSO', source: 'agent_panel' })).toMatchObject({ source: 'agent_panel' });
+  });
+
+  it('refuses any other source', () => {
+    expect(input.safeParse({ id: 'board-1', goal: 'Add SSO', source: 'chat' }).success).toBe(false);
   });
 });

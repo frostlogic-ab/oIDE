@@ -72,6 +72,8 @@ export default defineConfig({
           index: resolve(root, 'src/main/index.ts'),
           // Extension host code runs in its own utility process per extension (out/main/host-process.js).
           'host-process': resolve(root, '../../packages/extension-host/src/host-process.ts'),
+          // Worktree folders are deleted in a utility process (out/main/tree-delete.js; src/main/reliability/tree-deleter.ts).
+          'tree-delete': resolve(root, '../../packages/git/src/tree-delete-worker.ts'),
         },
       },
     },

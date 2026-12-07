@@ -30,20 +30,56 @@ security (trust and bypass rules; `security.md` once written), [architecture.md]
 
 ## Worktrees (`worktrees.ts`)
 
-`new WorktreeManager({ appDataDir, location?: 'app-data' | 'sibling', gitBinary?, timeoutMs? })`
+`new WorktreeManager({ appDataDir, location?: 'app-data' | 'sibling', gitBinary?, timeoutMs?, sleep?, deleteTree? })`: `deleteTree(path, { retries, delayMs })` replaces the in-process `removeTree` (the app's runs in a helper process: [How a worktree is deleted](#how-a-worktree-is-deleted)).
 
 | Method | What it does |
 | --- | --- |
 | `create({ projectPath, projectId, agentSlug, base, location?, avoidBranches? })` | `git worktree add -b oide/<slug> <path> <base>`. `base`: `'main'` (default branch: `origin/HEAD`, else `main`, `master`, `init.defaultBranch`; local if present, else `origin/<name>`), `'current'` (main checkout's branch, or HEAD sha when detached) or any ref. Slug is `slugify()`d and made unique (`-2`, `-3`) against branches, folders, registered worktrees and `avoidBranches` (every branch name an agent of the project had, `store.agents.usedBranches`: a deleted branch's merged PR is still found by its name, so a reused name handed a new agent that old PR and archived it, 2026-12-03). Returns `{ path, branch, slug, baseRef, baseSha }`; store `baseRef` for later diffs. Refuses repos without commits and unsafe project ids. |
 | `root(projectId, projectPath, location)` | `<app-data>/worktrees/<project-id>` or `<repo>/../<repo>.worktrees` |
 | `list(projectPath)` | `git worktree list --porcelain -z` → `WorktreeEntry[]` (first is the main checkout) |
-| `remove(projectPath, path, { force, deleteBranch, retries=5, delayMs=300 })` | Without `force`, the checks `git worktree remove` makes first: a locked worktree, or one with modified or untracked files (`git status --porcelain --ignore-submodules=none`; ignored files such as `node_modules` do not count), is refused with a `GitError` and left untouched. Then oIDE deletes the folder itself with `removeTree` (`fs.rm`, never following junctions; the whole tree retried `retries` times, linear `delayMs`, on `EBUSY`/`EPERM`/`ENOTEMPTY`), unlocks a locked worktree when forced, and runs `git worktree prune`. Not `git worktree remove`: see below. Refuses the main checkout. `isLockError(err)` tells a held file (`EBUSY`, "being used by another process") from the rest. |
+| `remove(projectPath, path, { force, deleteBranch, retries=5, delayMs=300 })` | Without `force`, the checks `git worktree remove` makes first: a locked worktree, or one with modified or untracked files (`git status --porcelain --ignore-submodules=none`; ignored files such as `node_modules` do not count), is refused with a `GitError` and left untouched. Then oIDE deletes the folder itself with the injected `deleteTree`, else `removeTree` (`fs.rm`, never following junctions; the whole tree retried `retries` times, linear `delayMs`, on `EBUSY`/`EPERM`/`ENOTEMPTY`; a walk-and-unlink fallback when `fs.rm` silently left a non-ASCII path), unlocks a locked worktree when forced, and runs `git worktree prune`. Not `git worktree remove`: see below. Refuses the main checkout. `isLockError(err)` tells a held file (`EBUSY`, "being used by another process") from the rest. |
 | `prune(projectPath)` | `git worktree prune -v` (startup sweep) |
 | `orphans(projectPath, projectId, knownPaths)` | Worktrees under our two roots that no known agent owns, plus leftover folders git no longer lists (`registered: false`) |
 | `runSetup(path, command, opts)` | Streams the setup command's output |
 | `aheadBehind(cwd, branch, base)` | `rev-list --left-right --count base...branch` |
 | `info({ projectId, path, branch, baseRef, agentId? })` | A protocol `WorktreeInfo` (ahead/behind, `DiffStat`, changed files, `unpushed`/`uncommitted` from `pushState`; `orphaned` when the folder is gone) |
 | `pushState(cwd, branch)` | What Push to PR would send: `unpushed` = commits on HEAD that the branch's own remote branch lacks (upstream when it carries the branch name, else `origin/<branch>`; absent if never pushed), `uncommitted` = `git status` entries |
+
+### How a worktree is deleted
+
+Not in Electron's main process ([ADR 0045](../../adr/0045-worktree-folders-are-deleted-in-a-helper-process.md)). A recursive delete of a worktree with a full
+`node_modules` sends tens of thousands of `unlink` / `rmdir` / `lstat` calls through libuv's thread
+pool (4 threads, shared by everything in the process; `worker_threads` too). In main, every other
+file read waited behind them: no artifact preview opened until the delete finished. Measured in plain
+Node with a 45,000-file tree, a preview-sized `readFile` took 4.3 to 7.6 s in the same process, and
+under 11 ms with the delete in a helper process.
+
+`TreeDeleter` (`apps/desktop/src/main/reliability/tree-deleter.ts`) is the `deleteTree` the app gives
+`WorktreeManager`, the cleanup queue (`deleteInPlace`, one try per round) and base checks:
+
+1. **Move into the trash.** It renames the folder into `<userData>/worktree-trash/<name>~<id>`. On the
+   same volume that is instant, so the worktree path is gone at once and `remove` goes on to
+   `git worktree prune` and the branch delete. Removing an agent no longer waits for the delete.
+2. **Delete in the helper.** The trash folder is deleted in the background by the folder-delete helper:
+   one Electron `utilityProcess` (`out/main/tree-delete.js`, built from
+   `packages/git/src/tree-delete-worker.ts`, only `node:` imports and `remove-tree.ts`). It starts on
+   the first delete and stops after 60 s without work. It runs the same `removeTree`: `plainFs` (no
+   asar), junctions removed without being followed, long paths, whole-tree retries, and the non-ASCII
+   fallback.
+3. **Rename failed** (another drive with `sibling` worktrees, a program with its current directory in
+   the folder, the folder already gone): the folder is deleted in place in the helper, and `remove`
+   waits for it. Errors come back with their errno `code`, so `isLockError` and
+   `isRetryableDeleteError` work as before: a held folder lands in `pending-cleanup.json` with its
+   holders named (below).
+4. **Failures.** A trash folder that cannot be deleted is queued in `pending-cleanup.json` (no
+   "Finished removing" notice when it goes: its worktree was already gone). If the helper exits
+   mid-delete (a crash, a kill), the delete rejects with code `EOIDEHELPEREXIT` instead of hanging,
+   and the cleanup queue retries the folder. A trash folder left by a quit is deleted at the next start
+   (`sweepTrash`, skipping queued ones).
+
+Without a helper (plain-Node tests, web mode) the delete runs in-process, in place, as before. Debug
+log lines: `tree delete (helper process)` / `(main process)` with the time it took, and `slow artifact
+preview read` for a preview request that took 100 ms or more.
 
 ### Leftover agent branches and worktrees
 
@@ -152,7 +188,10 @@ holders ([reliability](reliability.md#windows)).
   `localMainCheck(projectId, base, push)` says whether the main checkout may take a merge (on `base`, no
   local changes tracked or untracked, no merge/revert/cherry-pick in progress; with push an upstream, not
   behind, nothing unpushed) or names the hold; `branchHas(agentId, sha)`; `mergeMainIntoBranch` (under the
-  agent's `serialPush`, leftovers committed first, `mergeRefInto`); `mergeLocal(agentId, { autoStash: false,
+  agent's `serialPush`, leftovers committed first, `mergeRefInto`; a conflict keep-both did not resolve aborts the
+  merge and sets the agent's `baseConflict` (target the local `base`, `targetSha` main's HEAD, files, binary and
+  submodules from `merge-tree`) as `mergeLandsOn` does, so Ask to resolve › keep-current, by a person or the
+  gate's conflict round under Autopilot, can send it; a clean merge clears it); `mergeLocal(agentId, { autoStash: false,
   beforeMerge })`: with `beforeMerge` the commit of leftovers, the check, and the merge run in one
   serialised section, and the merge takes the branch commit pinned before the check (a branch that moved
   meanwhile, or anything left uncommitted, throws `LandingChanged`); `pushMain` (plain `git push`, never

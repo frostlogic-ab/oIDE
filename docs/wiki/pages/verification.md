@@ -1331,8 +1331,22 @@ own **Merge** and a push instead of a forge (oIDE's own: main is a row of `Merge
      verified fingerprint, main's HEAD unchanged and in the branch, main still clean), then `pushMain` with push on.
 - **When it does not merge.** Failed checks on the merged tree are a normal gate round: the `check-failure` goes
   to the agent (state `fixing`), one info toast says so, and the queue moves on; the agent comes back once it is
-  Verified again. A conflict merging main in aborts that merge, toasts once and skips the agent until its
-  verified fingerprint changes. A gate that does not run again, or a merge git refuses, is one warning toast.
+  Verified again. A conflict merging main in aborts that merge (the worktree as it was), sets "Conflicts with
+  main" (`baseConflict`, target the local base branch at main's HEAD, as keep-current does) and skips the agent
+  until its verified fingerprint changes. A gate that does not run again, or a merge git refuses, is one warning
+  toast.
+- **Conflicts go to the agent on their own** (2026-12-07). For an agent under Autopilot, or with Keep branches
+  current on (the rule `retryGateFailed` uses), the queue calls `onConflicts(agentId)`, wired in core to the path
+  keep-current uses: `VerificationService.conflictRound(id, () => git.askToResolve(id, 'keep-current'))` (the rare
+  conflict of the final merge into main goes as Merge's own conflicts, `'merge'`, when no `baseConflict` is set).
+  It is a gated round: state `fixing` (`conflicts`), round 1 of `maxRounds`; the agent merges main in its
+  worktree, resolves, commits and submits; the gate runs; the new fingerprint is Verified, so the skip no longer
+  matches and the queue lands it on its next pass with no click. The queue does not wait: it moves on to the next
+  agent at once. Toast: "main conflicts with <title>'s branch (files). <title> is resolving it." When the round is
+  not sent (the gate off, the account rate-limited, the agent not settled, over its card's budget,
+  `conflictRound` now refuses that too, or neither Autopilot nor Keep branches current), the warning toast is as
+  before: "… Ask it to resolve the conflicts from Review." Never for untrusted projects (the queue runs only in
+  trusted ones), never while the agent works.
 - **After a merge.** The agent is archived as merged (as by the button). An info toast "Merged <title> into
   main (and pushed it) (verified)." offers **Revert this merge** (`landing.revert { mergeId }`): main keeps the
   last 20 merges it made (`local-landing:merges`), so the renderer names one of those, never a commit. A push
@@ -1343,7 +1357,7 @@ own **Merge** and a push instead of a forge (oIDE's own: main is a row of `Merge
   into, merging, pushing), the hold in words, Pause / Resume (`landing.pause`, kept in `ui_state`). IPC:
   `landing.status`, `landing.pause`, `landing.revert`; event `landing.changed`.
 - **Telemetry.** `local_landing { outcome: merged | pushed | push_failed | checks_failed | conflicts | failed |
-  reverted }` and the setting key `agents.landing.localMerge` ([telemetry](telemetry.md)).
+  reverted, gated? }` (`gated` on conflicts only: true when sent to the agent as a round) and the setting key `agents.landing.localMerge` ([telemetry](telemetry.md)).
 - **Relation to "Keep waiting branches current with main"** (`agents.landing.keepCurrent`). That setting keeps
   every waiting branch current after each fetch round and after each local merge, the queue's included. The queue
   does not depend on it: it merges main into the one agent at its head itself (`mergeMainIntoBranch`), right before
@@ -1353,5 +1367,5 @@ own **Merge** and a push instead of a forge (oIDE's own: main is a row of `Merge
 - **Tests.** `services/local-landing.test.ts` (real repositories, the real GitService and verification gate,
   checks that read the worktree: two agents land in order with the second checked on a tree holding the first; a
   failing check is a gate round and the queue moves on; nothing for another mode, needs-person, Won't do or
-  changed work; holds, a repo board's own changes that do not hold, no checks; a refused push stops the queue; a pinned commit; Revert), `settings.test.ts`,
+  changed work; holds, a repo board's own changes that do not hold, no checks; a refused push stops the queue; a pinned commit; Revert; conflicts sent to an Autopilot agent once per fingerprint while the queue moves on, the old toast when the hook says no or neither Autopilot nor Keep branches current, nothing sent with the gate off, and the full loop: the round is sent, the agent resolves and submits, the gate verifies it and the queue merges it with no click), `git.test.ts` (`mergeMainIntoBranch` sets `baseConflict` on a real conflict with the worktree unchanged; an add/add conflict kept both sets none), `settings.test.ts`,
   `StatusBar.test.tsx`, `stores/ui.test.tsx`, `ProjectLanding.test.tsx`.

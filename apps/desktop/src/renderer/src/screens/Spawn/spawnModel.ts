@@ -458,7 +458,11 @@ export interface BuildContext {
   /** Settings › Codex › Allow Bypass permissions. */
   codexAllowBypass?: boolean;
   customModels?: CustomModel[];
-  /** Configured Claude Code accounts; a picked account that is gone is an error, never a silent fallback. */
+  /**
+   * Configured Claude Code accounts; a picked account that is gone is an error, never a silent fallback,
+   * while another extra account is left to pick. With none left there is no choice (Spawn hides the picker),
+   * so the agent runs on the default account.
+   */
   accounts?: AccountsSettings;
   /** Technique order from Settings (ids). Selected ids are emitted in this order. */
   techniqueOrder?: string[];
@@ -492,10 +496,11 @@ export function buildSpec(form: SpawnForm, ctx: BuildContext): BuildResult {
   }
   if (form.attempts > 1 && form.workIn === 'project-folder') errors.workIn = 'Parallel attempts need their own worktrees. Pick a new worktree, or run one attempt.';
   // A custom model ("Your models") has no Claude plan, so no account: Spawn hides the Account select for it,
-  // and a removed account must not block the spawn with an error that shows nowhere.
+  // and a removed account must not block the spawn with an error that shows nowhere. The same holds once the
+  // last extra account is removed: the select is hidden and the agent runs on the default account.
   const customLead = !other && form.slots.lead.model.startsWith(CUSTOM_PREFIX);
   const account = other || customLead || form.account === DEFAULT_ACCOUNT || !ctx.accounts ? undefined : ctx.accounts.list.find((a) => a.id === form.account)?.id;
-  if (!other && !customLead && form.account !== DEFAULT_ACCOUNT && ctx.accounts && !account) errors.account = 'That account was removed in Settings. Pick another one.';
+  if (!other && !customLead && form.account !== DEFAULT_ACCOUNT && ctx.accounts && ctx.accounts.list.length > 0 && !account) errors.account = 'That account was removed in Settings. Pick another one.';
   if (Object.keys(errors).length) return { ok: false, errors };
 
   // Custom models ("Your models") only apply to the lead; the supervisor sets their env per agent.

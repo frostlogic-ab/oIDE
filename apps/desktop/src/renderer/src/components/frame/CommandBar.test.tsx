@@ -123,6 +123,18 @@ describe('command bar: usability details', () => {
     expect(within(bar()).queryByText(/No sessions yet/)).toBeNull();
   });
 
+  it('finds an artifact agent by title (it is not on the Wall) and opens its artifact, not Focus', async () => {
+    await setupMockApp({ screen: 'wall', params: {} });
+    const base = Object.values(useAgents.getState().byId)[0]!;
+    const art = { ...base, id: 'a-art', title: 'Edit Site', artifactId: 'art-site', workIn: 'artifact-folder' as const, branch: undefined, worktreePath: undefined };
+    useAgents.setState((s) => ({ byId: { ...s.byId, [art.id]: art }, order: [...s.order, art.id] }));
+    useUi.getState().openCommandBar('sessions', 'Edit Site');
+    render(<CommandBar />);
+    expect(within(bar()).getByRole('option', { name: /Edit Site/ })).toBeTruthy();
+    fireEvent.keyDown(within(bar()).getByRole('combobox'), { key: 'Enter' });
+    expect(useRouter.getState().route).toEqual({ screen: 'artifacts', params: { artifactId: 'art-site', open: true } });
+  });
+
   it('gives a command row and a file row a tooltip with the full title and path', async () => {
     await setupMockApp({ screen: 'wall', params: {} });
     useUi.getState().openCommandBar('commands');
