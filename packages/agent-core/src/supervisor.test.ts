@@ -996,6 +996,95 @@ describe('model and effort changes, artifact agents', () => {
   }, 30_000);
 });
 
+describe('artifact agents take no Max running slot (ADR 0017 §1)', () => {
+  const artifact = (patch: Partial<AgentSpecInput> = {}) => spec({ title: 'Board chat', artifactId: 'art-1', workIn: 'artifact-folder', ...patch });
+  // An artifact agent's turn that asks nothing ends ready for review (reducer).
+  const idle = (h: Harness, id: string) => status(h, id, 'ready-for-review');
+  const statuses = (h: Harness, id: string) => h.events.filter((e) => e.agentId === id && e.type === 'status').map((e) => (e as { status: string }).status);
+
+  /** Max running 1, held by a worktree agent waiting on a permission prompt (it keeps its slot). */
+  async function fullLine() {
+    const h = await harness({ extraFlags: '--fake-scenario permission', maxRunning: 1 });
+    const [builder] = await h.sup.spawn(spec({ title: 'Builder' }));
+    const prompt = await status(h, builder!.id, 'needs-permission');
+    h.settings.claude.extraFlags = '--fake-scenario basic';
+    return { h, builder: builder!, prompt };
+  }
+
+  it('runningCount skips artifact agents, and one starts at once while the line is full, never queued', async () => {
+    const { h, builder } = await fullLine();
+    expect(h.sup.runningCount()).toBe(1);
+    const [a] = await h.sup.spawn(artifact());
+    expect(a!.status).toBe('starting');
+    await waitFor(() => h.get(a!.id).status === 'running' || h.get(a!.id).status === 'ready-for-review', 10_000, 'artifact agent started');
+    // Working or not, it never counts against the line.
+    expect(h.sup.runningCount()).toBe(1);
+    expect(h.sup.runningCount('default')).toBe(1);
+    await idle(h, a!.id);
+    expect(statuses(h, a!.id)).not.toContain('queued');
+    expect(statuses(h, a!.id)).toContain('starting');
+    expect(h.get(builder.id).status).toBe('needs-permission');
+  }, 30_000);
+
+  it('pump starts a queued artifact agent (restored after a restart) while the line is full', async () => {
+    const first = await harness({ extraFlags: '--fake-scenario basic' });
+    const [a] = await first.sup.spawn(artifact({ goal: 'Queued chat.' }));
+    await idle(first, a!.id);
+    const { h } = await fullLine();
+    h.sup.restore([{ spec: first.sup.spec(a!.id)!, summary: { ...first.get(a!.id), status: 'queued' }, lastSeq: 3 }]);
+    await idle(h, a!.id);
+    expect(h.events.some((e) => e.agentId === a!.id && e.type === 'user-text' && e.text === 'Queued chat.')).toBe(true);
+    expect(h.sup.runningCount()).toBe(1);
+  }, 30_000);
+
+  it('wake hands an idle artifact agent its messages at once while the line is full, in the same process', async () => {
+    const { h } = await fullLine();
+    const [a] = await h.sup.spawn(artifact());
+    await idle(h, a!.id);
+    const results = () => h.events.filter((e) => e.agentId === a!.id && e.type === 'result').length;
+    const before = results();
+    const mark = h.events.length;
+    h.sup.send(a!.id, { kind: 'text', text: 'go on' });
+    h.sup.send(a!.id, { kind: 'text', text: 'and this' });
+    await waitFor(() => results() > before, 10_000, 'the artifact agent answered');
+    const after = h.events.slice(mark).filter((e) => e.agentId === a!.id);
+    expect(after.some((e) => e.type === 'status' && e.status === 'queued')).toBe(false);
+    expect(after.some((e) => e.type === 'exit')).toBe(false);
+    const texts = after.filter((e) => e.type === 'user-text').map((e) => (e as { text: string }).text);
+    expect(texts.slice(0, 2)).toEqual(['go on', 'and this']);
+  }, 30_000);
+
+  it('a worktree agent waiting in the queue does not start because an artifact agent finished', async () => {
+    const { h, builder, prompt } = await fullLine();
+    h.settings.claude.extraFlags = '--fake-scenario permission';
+    const [waiting] = await h.sup.spawn(spec({ title: 'Next builder' }));
+    expect(h.get(waiting!.id).status).toBe('queued');
+    h.settings.claude.extraFlags = '--fake-scenario basic';
+    const [a] = await h.sup.spawn(artifact());
+    await idle(h, a!.id);
+    h.sup.send(a!.id, { kind: 'text', text: 'one more' });
+    await waitFor(() => h.events.filter((e) => e.agentId === a!.id && e.type === 'result').length >= 2, 10_000, 'second turn');
+    await h.sup.stop(a!.id);
+    await new Promise((r) => setTimeout(r, 200));
+    expect(h.get(waiting!.id).status).toBe('queued');
+    // The builder's slot is what frees it.
+    await h.sup.answerPermission(builder.id, { requestId: prompt.pendingPermission!.requestId, behavior: 'allow', always: false });
+    await status(h, waiting!.id, 'has-question', 20_000);
+  }, 30_000);
+
+  it('a rate-limited artifact agent stops as rate-limited and is not retried, as before', async () => {
+    const { h } = await fullLine();
+    h.settings.claude.extraFlags = '--fake-scenario rate-limit';
+    const [a] = await h.sup.spawn(artifact());
+    const r = await status(h, a!.id, 'rate-limited');
+    expect(r.rateLimitResetAt).toBeGreaterThan(Date.now());
+    await waitFor(() => h.events.some((e) => e.agentId === a!.id && e.type === 'result'), 5000, 'limit result');
+    await new Promise((res) => setTimeout(res, 300));
+    expect(h.get(a!.id).status).toBe('rate-limited');
+    expect(h.events.filter((e) => e.agentId === a!.id && e.type === 'init')).toHaveLength(1);
+  }, 30_000);
+});
+
 describe('ownArtifactWrite', () => {
   const rec = (mode: 'default' | 'acceptEdits' | 'auto' | 'plan' | 'bypassPermissions', artifactId: string | undefined = 'a1') => ({ spec: { artifactId }, reducer: { summary: { mode } } });
   const write = (id: string) => ({ toolName: 'mcp__oide__artifacts_write', input: { id, content: 'x' } });
