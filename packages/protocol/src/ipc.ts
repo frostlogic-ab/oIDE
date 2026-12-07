@@ -976,10 +976,10 @@ export const Commands = {
   /**
    * The artifact agent (Artifacts › open view): starts an agent that edits this artifact's files (and
    * only this artifact's) through oIDE's MCP artifact tools, with the user's first direction. It works
-   * in an empty scratch folder of its own, never in a repo, and is queued behind Max running like any
-   * agent. `projectId` is the project whose settings it runs under when the artifact has none
-   * (`needs_project` otherwise). Refused with `busy` while the artifact already has a live agent:
-   * send that one a message instead.
+   * in an empty scratch folder of its own, never in a repo, and takes no Max running slot (ADR 0017).
+   * `projectId` is the project whose settings it runs under when the artifact has none
+   * (`needs_project` otherwise). It starts alongside the artifact's other live conversations; refused
+   * with `busy` when the artifact already has `MAX_LIVE_ARTIFACT_CONVERSATIONS` live ones.
    */
   'artifacts.startAgent': cmd(
     z.object({
@@ -1001,17 +1001,14 @@ export const Commands = {
    * (main checks every board_update it makes). `context`: files of the project (relative paths, checked
    * inside the project) and artifacts. `attachments`: as for `artifacts.startAgent` (main re-checks
    * them when it spawns). Claude Code only. Refused with `needs_project` without a project, `conflict`
-   * when the board has no column for proposed cards. A live conversation of the board that is idle ends
-   * first (archived: it stays in the Agent panel's History); one still mid-turn is refused with `busy`
-   * unless `stop` (the dialog's Stop and plan) stops it first.
+   * when the board has no column for proposed cards. It starts alongside the board's live conversations
+   * (they keep going); refused with `busy` when the board already has `MAX_LIVE_ARTIFACT_CONVERSATIONS`.
    */
   'artifacts.planBoard': cmd(
     z.object({
       id: Id,
       projectId: Id.optional(),
       goal: z.string().trim().min(1).max(BOARD_PLAN_LIMITS.goal),
-      /** Stop the board's conversation that is still working, then plan (it stays in History). */
-      stop: z.boolean().optional(),
       context: z
         .array(ContextChip.refine((c) => c.kind !== 'url', 'Give files of the project or artifacts: the planning agent does not browse.'))
         .max(BOARD_PLAN_LIMITS.context)

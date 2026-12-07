@@ -1,11 +1,13 @@
 // @vitest-environment jsdom
-/**
- * Plan with an agent (PlanDialog.tsx): the Goal hint's platform keys, and what the dialog says before
- * Start about the board's current conversation (none, idle, working) and after a `busy` answer.
- */
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { AgentSummary, ArtifactMeta, defaultBoard, type OideBridge } from '@oide/protocol';
+import {
+  AgentSummary,
+  ArtifactMeta,
+  defaultBoard,
+  MAX_LIVE_ARTIFACT_CONVERSATIONS,
+  type OideBridge,
+} from '@oide/protocol';
 import { installFallbackBridge } from '../../../lib/bridge';
 import { useAgents } from '../../../stores/agents';
 import { PlanDialog } from './PlanDialog';
@@ -13,42 +15,12 @@ import { PlanDialog } from './PlanDialog';
 const now = Date.UTC(2026, 11, 7);
 const meta = ArtifactMeta.parse({ id: 'art-b', slug: 'backlog', title: 'Backlog', kind: 'board', projectId: 'p1', location: 'repo', version: 1, entry: 'board.json', createdAt: now, updatedAt: now });
 
-const agent = (extra: Partial<AgentSummary> = {}) =>
-  AgentSummary.parse({
-    id: 'ag-chat',
-    projectId: 'p1',
-    title: 'Sort the backlog',
-    status: 'done',
-    mode: 'acceptEdits',
-    model: 'opus',
-    effort: 'high',
-    workIn: 'artifact-folder',
-    artifactId: meta.id,
-    createdAt: now,
-    updatedAt: now,
-    ...extra,
-  });
-const planner = agent({ id: 'ag-plan', title: 'Plan: Add SSO', status: 'running', createdAt: now + 1 });
-
-function renderOn(platform: string, invoke: (command: string, input: unknown) => Promise<unknown> = async () => []) {
-  installFallbackBridge({ invoke, on: () => () => {}, platform } as unknown as OideBridge);
-  const onStarted = vi.fn();
-  render(<PlanDialog meta={meta} board={defaultBoard()} onClose={() => {}} onStarted={onStarted} />);
-  return onStarted;
+function renderOn(platform: string) {
+  installFallbackBridge({ invoke: async () => [], on: () => () => {}, platform } as unknown as OideBridge);
+  render(<PlanDialog meta={meta} board={defaultBoard()} onClose={() => {}} onStarted={() => {}} />);
 }
 
-function withLive(a: AgentSummary | null) {
-  act(() => useAgents.setState({ byId: a ? { [a.id]: a } : {}, order: a ? [a.id] : [] }));
-}
-
-function typeGoal() {
-  fireEvent.change(screen.getByLabelText('Goal'), { target: { value: 'Add SSO' } });
-}
-
-const IDLE_NOTICE = " is this board's current conversation. Starting planning ends it and starts a new one. The earlier one stays in History.";
-const WORKING_NOTICE = ' is working now. Stop and plan ends its turn and starts a new conversation. The earlier one stays in History.';
-
-beforeEach(() => withLive(null));
+beforeEach(() => useAgents.setState({ byId: {}, order: [] }));
 afterEach(cleanup);
 
 describe('PlanDialog Goal hint', () => {
@@ -63,66 +35,116 @@ describe('PlanDialog Goal hint', () => {
   });
 });
 
-describe("PlanDialog and the board's current conversation", () => {
-  it('without one: no notice, Start planning', () => {
-    renderOn('win32');
-    expect(screen.queryByRole('status')).toBeNull();
-    expect(screen.getByRole('button', { name: 'Start planning' })).toBeTruthy();
-  });
-
-  it('an archived conversation is not current', () => {
-    withLive(agent({ archived: { at: now, reason: 'archived-by-user', worktreeRemoved: false } }));
-    renderOn('win32');
-    expect(screen.queryByRole('status')).toBeNull();
-    expect(screen.getByRole('button', { name: 'Start planning' })).toBeTruthy();
-  });
-
-  it('idle: names it, says it ends and stays in History, and starts a new conversation without stop', async () => {
-    const live = agent();
-    withLive(live);
-    const invoke = vi.fn(async () => planner);
-    const onStarted = renderOn('win32', invoke);
-    const note = screen.getByRole('status');
-    expect(note.textContent).toBe(`Sort the backlog${IDLE_NOTICE}`);
-    expect(note.querySelector('strong')?.textContent).toBe('Sort the backlog');
-    expect(note.className).toContain('text-ink-2');
-    expect(screen.queryByRole('alert')).toBeNull();
-    typeGoal();
-    fireEvent.click(screen.getByRole('button', { name: 'Start new conversation' }));
-    await waitFor(() => expect(onStarted).toHaveBeenCalledWith(planner, live));
-    expect(invoke).toHaveBeenCalledTimes(1);
-    expect(invoke).toHaveBeenCalledWith('artifacts.planBoard', expect.not.objectContaining({ stop: true }));
-  });
-
-  it.each(['running', 'needs-permission'] as const)('%s: says it is working and Stop and plan sends stop', async (status) => {
-    const live = agent({ status });
-    withLive(live);
-    const invoke = vi.fn(async () => planner);
-    const onStarted = renderOn('win32', invoke);
-    expect(screen.getByRole('status').textContent).toBe(`Sort the backlog${WORKING_NOTICE}`);
-    expect(screen.queryByRole('button', { name: 'Start new conversation' })).toBeNull();
-    typeGoal();
-    fireEvent.click(screen.getByRole('button', { name: 'Stop and plan' }));
-    await waitFor(() => expect(onStarted).toHaveBeenCalledWith(planner, live));
-    expect(invoke).toHaveBeenCalledWith('artifacts.planBoard', expect.objectContaining({ id: meta.id, goal: 'Add SSO', stop: true }));
-  });
-
-  it('a busy answer (it started a turn after the dialog opened) shows the working notice, not the raw error', async () => {
-    withLive(agent());
-    const raw = '[busy] Sort the backlog is still working on this artifact. Stop it first.';
-    const invoke = vi.fn(async (_c: string, input: unknown) => {
-      if ((input as { stop?: boolean }).stop) return planner;
-      throw new Error(raw);
+describe('PlanDialog next to live conversations', () => {
+  const conversation = (id: string, title: string, status: AgentSummary['status'], createdAt: number) =>
+    AgentSummary.parse({
+      id,
+      projectId: 'p1',
+      title,
+      status,
+      mode: 'default',
+      model: 'sonnet',
+      workIn: 'artifact-folder',
+      artifactId: 'art-b',
+      createdAt,
+      updatedAt: now,
     });
-    const onStarted = renderOn('win32', invoke);
-    typeGoal();
-    fireEvent.click(screen.getByRole('button', { name: 'Start new conversation' }));
-    await screen.findByRole('button', { name: 'Stop and plan' });
-    expect(screen.getByRole('status').textContent).toBe(`Sort the backlog${WORKING_NOTICE}`);
-    expect(screen.queryByRole('alert')).toBeNull();
-    expect(screen.queryByText(/Stop it first/)).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Stop and plan' }));
-    await waitFor(() => expect(onStarted).toHaveBeenCalledTimes(1));
-    expect(invoke).toHaveBeenLastCalledWith('artifacts.planBoard', expect.objectContaining({ stop: true }));
+  const live = (...list: AgentSummary[]) =>
+    useAgents.setState({
+      byId: Object.fromEntries(list.map((a) => [a.id, a])),
+      order: list.map((a) => a.id),
+    });
+  const planned = AgentSummary.parse({
+    id: 'plan',
+    projectId: 'p1',
+    title: 'Plan: Add SSO',
+    status: 'running',
+    mode: 'auto',
+    model: 'opus',
+    workIn: 'artifact-folder',
+    artifactId: 'art-b',
+    boardPlan: true,
+    createdAt: now,
+    updatedAt: now,
+  });
+
+  function open() {
+    const invoke = vi.fn(async () => planned);
+    const onStarted = vi.fn();
+    installFallbackBridge({ invoke, on: () => () => {}, platform: 'win32' } as unknown as OideBridge);
+    render(<PlanDialog meta={meta} board={defaultBoard()} onClose={() => {}} onStarted={onStarted} />);
+    const dialog = screen.getByRole('dialog', { name: 'Plan with an agent' });
+    fireEvent.change(within(dialog).getByLabelText('Goal'), { target: { value: 'Add SSO' } });
+    return { dialog, invoke, onStarted };
+  }
+
+  it('says nothing about other conversations when there are none, and an ended one does not count', () => {
+    live(
+      AgentSummary.parse({
+        ...conversation('old', 'Ended chat', 'done', 1),
+        archived: { at: now, reason: 'archived-by-user', worktreeRemoved: false },
+      }),
+    );
+    const { dialog } = open();
+    expect(dialog.textContent).not.toMatch(/keeps? going|live conversations/);
+    expect(within(dialog).queryByRole('status')).toBeNull();
+    expect(within(dialog).getByRole('button', { name: 'Start planning' })).toBeTruthy();
+  });
+
+  it('says a working conversation keeps going (no Stop and plan) and starts alongside it', async () => {
+    const chat = conversation('chat', 'Add a Shipped column', 'running', now - 1000);
+    live(chat);
+    const { dialog, invoke, onStarted } = open();
+    const note = within(dialog).getByRole('status');
+    expect(note.textContent).toBe(
+      'Add a Shipped column keeps going. Switch between conversations at the top of the Agent panel.',
+    );
+    expect(note.querySelector('strong')?.textContent).toBe('Add a Shipped column');
+    expect(note.className).toContain('text-ink-2');
+    expect(within(dialog).queryByRole('button', { name: 'Stop and plan' })).toBeNull();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Start planning' }));
+    await waitFor(() => expect(onStarted).toHaveBeenCalledWith(planned, [chat]));
+    expect(invoke).toHaveBeenCalledWith('artifacts.planBoard', {
+      id: 'art-b',
+      goal: 'Add SSO',
+      context: [],
+      source: 'header',
+    });
+  });
+
+  it('names two conversations that keep going, oldest first', () => {
+    live(
+      conversation('b', 'Sort the cards', 'ready-for-review', now - 500),
+      conversation('a', 'Add a Shipped column', 'running', now - 1000),
+    );
+    const { dialog } = open();
+    expect(dialog.textContent).toContain('Add a Shipped column and Sort the cards keep going.');
+  });
+
+  it(`at ${MAX_LIVE_ARTIFACT_CONVERSATIONS} live conversations says which one to end first, before Start (which is off)`, () => {
+    live(
+      conversation('a', 'Oldest, working', 'running', 1),
+      conversation('b', 'Idle one', 'ready-for-review', 2),
+      conversation('c', 'Newest', 'running', 3),
+    );
+    const { dialog, invoke } = open();
+    expect(within(dialog).getByRole('alert').textContent).toMatch(
+      /already has 3 live conversations, the most at once\. End one first \("Idle one", for example\): its tab's menu at the top of the Agent panel › End conversation/,
+    );
+    const start = within(dialog).getByRole('button', { name: 'Start planning' }) as HTMLButtonElement;
+    expect(start.disabled).toBe(true);
+    fireEvent.click(start);
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
+  it("shows main's busy message when another conversation started in the meantime", async () => {
+    live(conversation('a', 'Chat', 'running', 1));
+    const { dialog, invoke, onStarted } = open();
+    invoke.mockRejectedValueOnce(
+      new Error('[busy] This artifact already has 3 live conversations, the most at once.'),
+    );
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Start planning' }));
+    expect(await within(dialog).findByText(/already has 3 live conversations/)).toBeTruthy();
+    expect(onStarted).not.toHaveBeenCalled();
   });
 });

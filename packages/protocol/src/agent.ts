@@ -64,6 +64,19 @@ export function takesRunningSlot(x: { workIn?: string | undefined } | undefined)
   return x?.workIn !== 'artifact-folder';
 }
 
+/**
+ * The most live (not archived) conversations one artifact has at once (ADR 0017, amendment 2026-12-07:
+ * several conversations): a board's chat next to a planning agent, or two plans side by side. They take
+ * no Max running slot, so this cap keeps them in check. A start, a plan or a Continue beyond it is `busy`.
+ */
+export const MAX_LIVE_ARTIFACT_CONVERSATIONS = 3;
+
+/** Why another conversation can't start on an artifact that has `MAX_LIVE_ARTIFACT_CONVERSATIONS` live ones. */
+export function artifactConversationCapMessage(endFirst?: string): string {
+  const which = endFirst ? `End one first ("${endFirst}", for example)` : 'End one first';
+  return `This artifact already has ${MAX_LIVE_ARTIFACT_CONVERSATIONS} live conversations, the most at once. ${which}: its tab's menu at the top of the Agent panel › End conversation. It stays in History.`;
+}
+
 export const Effort = z.enum(['low', 'medium', 'high', 'xhigh', 'max']);
 export type Effort = z.infer<typeof Effort>;
 

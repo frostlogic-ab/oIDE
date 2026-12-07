@@ -420,14 +420,17 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
           board={board}
           source={planning}
           onClose={() => setPlanning(false)}
-          onStarted={(agent, ended) => {
+          onStarted={(agent, alongside) => {
             setPlanning(false);
-            // The planning agent is the board's artifact agent: its panel shows what it reads and adds.
-            // The conversation it replaced was archived by main: it is in the panel's History.
-            if (ended) useAgents.getState().remove(ended.id);
+            // The planning agent is one of the board's conversations: the Agent panel selects it and shows
+            // what it reads and adds. The others keep going in their tabs.
             useAgents.getState().applySummary(agent);
+            useArtifactFeedback.getState().selectConversation(meta.id, agent.id);
             useArtifactFeedback.getState().setPanelOpen(true);
-            toast(`The planning agent is reading the project. Its cards appear here as it adds them.${ended ? ' The earlier conversation is in History.' : ''}`, 'success');
+            toast(
+              `The planning agent is reading the project. Its cards appear here as it adds them.${alongside.length ? ' Your other conversations keep going: switch at the top of the Agent panel.' : ''}`,
+              'success',
+            );
           }}
         />
       )}

@@ -1,6 +1,8 @@
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import {
+  artifactConversationCapMessage,
   boardPlanBrief,
+  MAX_LIVE_ARTIFACT_CONVERSATIONS,
   boardPlanColumn,
   countBucket,
   type BoardPlanSource,
@@ -34,6 +36,11 @@ import { assertInside } from '../security/paths.js';
  * Its changes to a repo artifact (`<repo>/.oide/artifacts/<slug>`) land in the project folder as
  * uncommitted files. oIDE never commits them on its own: `commit` does it when the user asks (the
  * agent's tile or panel), with only that folder in the commit.
+ *
+ * An artifact has up to `MAX_LIVE_ARTIFACT_CONVERSATIONS` live conversations at once (ADR 0017,
+ * amendment 2026-12-07: several conversations): a board's chat next to a planning agent, or two plans.
+ * A new one starts alongside the others; the person ends one in the Agent panel. Their writes never
+ * replace a version they have not read (the MCP server's write guard), and `commit` waits for all of them.
  */
 
 /** The git calls `repoState` and `commit` need (the `@oide/git` functions, in the project folder). */
@@ -52,12 +59,6 @@ export interface ArtifactAgentDeps {
   /** Live agents (the Wall). */
   agents(): AgentSummary[];
   spawn(spec: AgentSpecInput): Promise<AgentSummary[]>;
-  /**
-   * End a conversation so a new one can start (Plan with an agent): stop it when it works (`agents.stop`),
-   * then archive it. It stays in the artifact's History and can be continued from there.
-   */
-  stop?(agentId: string): Promise<void>;
-  archive?(agentId: string): Promise<AgentSummary>;
   /** Projects that exist (the artifact's own project may have been removed). */
   hasProject(projectId: string): boolean;
   /** What Spawn would use for this project and agent CLI: the default permission mode and model strategy. */
@@ -113,8 +114,6 @@ export interface PlanBoardInput {
   model?: ModelSlot;
   /** Where Plan with an agent… was opened (telemetry only); the board header when not given. */
   source?: BoardPlanSource;
-  /** Stop the board's conversation when it is still working (the dialog's Stop and plan). */
-  stop?: boolean;
 }
 
 /** A planning agent's title: "Plan: " and the start of the goal. */
@@ -138,9 +137,20 @@ export function artifactAgentTitle(meta: Pick<ArtifactMeta, 'title'>, firstMessa
   return chars.length > ARTIFACT_AGENT_TITLE_MAX ? `${chars.slice(0, ARTIFACT_AGENT_TITLE_MAX - 1).join('').trimEnd()}…` : line;
 }
 
-/** The live (not archived) agent of an artifact, newest first. */
-export function liveArtifactAgent(agents: AgentSummary[], artifactId: string): AgentSummary | undefined {
-  return agents.filter((a) => a.artifactId === artifactId && !a.archived).sort((a, b) => b.createdAt - a.createdAt)[0];
+/** The live (not archived) conversations of an artifact, newest first. */
+export function liveArtifactAgents(agents: readonly AgentSummary[], artifactId: string): AgentSummary[] {
+  return agents.filter((a) => a.artifactId === artifactId && !a.archived).sort((a, b) => b.createdAt - a.createdAt);
+}
+
+/**
+ * Refuse another live conversation on an artifact that has the most at once (`busy`), naming one to end:
+ * the oldest that is not on a turn, else the oldest.
+ */
+export function assertArtifactConversationRoom(live: readonly AgentSummary[]): void {
+  if (live.length < MAX_LIVE_ARTIFACT_CONVERSATIONS) return;
+  const oldest = [...live].reverse();
+  const end = oldest.find((a) => !WORKING.has(a.status)) ?? oldest[0];
+  throw new IpcError(artifactConversationCapMessage(end?.title), 'busy');
 }
 
 export class ArtifactAgentService {
@@ -149,13 +159,14 @@ export class ArtifactAgentService {
   /**
    * Start the artifact's agent with the user's first direction (its first message, as typed). The
    * project gives it settings, permissions and the trust rules: the artifact's own, else `projectId`
-   * (`needs_project` when neither). Refused with `busy` while the artifact already has a live agent.
+   * (`needs_project` when neither). It starts alongside the artifact's live conversations; refused with
+   * `busy` when there are already `MAX_LIVE_ARTIFACT_CONVERSATIONS` of them.
    */
   async start(input: StartArtifactAgentInput): Promise<AgentSummary> {
     const meta = this.meta(input.id);
     if (meta.retrieval?.status === 'retrieving') throw new IpcError(`${meta.title} is still being retrieved. Start its agent when the files are in.`, 'busy');
-    const live = liveArtifactAgent(this.d.agents(), meta.id);
-    if (live) throw new IpcError(`${live.title} already works on this artifact. Send it a message instead.`, 'busy');
+    const live = liveArtifactAgents(this.d.agents(), meta.id);
+    assertArtifactConversationRoom(live);
     const projectId = this.projectFor(meta, input.projectId);
     const defaults = await this.d.defaults(projectId, input.provider);
     const mode = input.mode ?? defaults.mode;
@@ -175,7 +186,7 @@ export class ArtifactAgentService {
       ...(input.attachments?.length ? { attachments: input.attachments } : {}),
     });
     if (!agent) throw new IpcError('The artifact agent could not be started.', 'internal');
-    this.d.track?.('artifact_agent_started', { kind: meta.kind, mode });
+    this.d.track?.('artifact_agent_started', { kind: meta.kind, mode, alongside: countBucket(live.length) });
     return agent;
   }
 
@@ -186,17 +197,16 @@ export class ArtifactAgentService {
    * Bypass, and reads the project folder; main checks every board_update it makes (`checkPlanningOps`).
    * Context files must be inside the project; they reach the agent as absolute paths it can read.
    * Attachments (screenshots pasted into the goal) go with the first message, checked by spawn
-   * (`validateAttachments`) as for any agent.
+   * (`validateAttachments`) as for any agent. It starts alongside the board's live conversations (they
+   * keep their transcripts and turns); refused with `busy` at `MAX_LIVE_ARTIFACT_CONVERSATIONS`.
    */
   async plan(input: PlanBoardInput): Promise<AgentSummary> {
     const meta = this.meta(input.id);
     if (meta.kind !== 'board') throw new IpcError(`${meta.title} is a ${meta.kind}, not a kanban board.`, 'invalid_input');
     const plan = this.d.plan;
     if (!plan) throw new IpcError('Planning is not available here.', 'unavailable');
-    const live = liveArtifactAgent(this.d.agents(), meta.id);
-    if (live && WORKING.has(live.status) && !input.stop) {
-      throw new IpcError(`${live.title} is still working on this board. Stop it and plan, or wait until its turn ends.`, 'busy');
-    }
+    const live = liveArtifactAgents(this.d.agents(), meta.id);
+    assertArtifactConversationRoom(live);
     const projectId = this.projectFor(meta, input.projectId);
     const projectPath = plan.projectPath(projectId);
     if (!projectPath) throw new IpcError("The board's project is not open in oIDE.", 'needs_project');
@@ -230,8 +240,6 @@ export class ArtifactAgentService {
     const strategy: ModelStrategy = input.model ? { kind: 'single', lead: input.model } : defaults.strategy;
     const attachments = input.attachments ?? [];
     const images = attachments.filter((a) => a.kind === 'image').length;
-    // Every check passed: the board's current conversation ends (it stays in History) so the planning one is its agent.
-    if (live) await this.endConversation(live);
     const [agent] = await this.d.spawn({
       projectId,
       title: boardPlanTitle(input.goal),
@@ -251,23 +259,9 @@ export class ArtifactAgentService {
       context: countBucket(context.length),
       source: input.source ?? 'header',
       images: countBucket(images),
-      replaced: !live ? 'none' : WORKING.has(live.status) ? 'stopped' : 'idle',
+      alongside: countBucket(live.length),
     });
     return agent;
-  }
-
-  /** Stop (when it works) and archive an artifact's conversation: it stays in the artifact's History. */
-  private async endConversation(agent: AgentSummary): Promise<void> {
-    if (!this.d.archive) throw new IpcError(`${agent.title} still works on this artifact. Archive it, then try again.`, 'busy');
-    if (WORKING.has(agent.status)) {
-      if (!this.d.stop) throw new IpcError(`${agent.title} is still working on this artifact. Stop it first.`, 'busy');
-      await this.d.stop(agent.id);
-    }
-    try {
-      await this.d.archive(agent.id);
-    } catch (err) {
-      throw new IpcError(`Couldn't end ${agent.title}: ${(err as Error).message}`, 'busy');
-    }
   }
 
   /** The project an artifact agent runs under: the artifact's own, else `fallback` (`needs_project` when neither is open). */

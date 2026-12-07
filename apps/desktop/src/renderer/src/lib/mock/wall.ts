@@ -175,6 +175,29 @@ export function seedArtifactConversations(now = Date.now()): AgentSummary[] {
   ];
 }
 
+/**
+ * `?conversations=demo` (dev screenshots of the Agent panel's switcher): the sample board has two live
+ * conversations: a planning agent that waits for a permission and a newer idle chat, selected, so the plan's
+ * tab carries the needs-you mark (ADR 0017, several at once).
+ */
+export function seedLiveArtifactConversations(search: string, now = Date.now()): AgentSummary[] {
+  if (new URLSearchParams(search).get('conversations') !== 'demo') return [];
+  const base = { projectId: 'oide', mode: 'auto', model: 'claude-opus-5-5', workIn: 'artifact-folder', artifactId: 'art-backlog', contextUsed: 24_000, contextWindow: 200_000 } as const;
+  return [
+    AgentSummary.parse({ ...base, id: 'conv-chat', title: 'Sort Proposed by priority', status: 'ready-for-review', sessionId: 'sess-conv-chat', createdAt: now - 3 * 60_000, updatedAt: now - 2 * 60_000 }),
+    AgentSummary.parse({
+      ...base,
+      id: 'conv-plan',
+      title: 'Plan: Add single sign-on with the company identity provider',
+      status: 'needs-permission',
+      boardPlan: true,
+      createdAt: now - 40 * 60_000,
+      updatedAt: now - 60_000,
+      pendingPermission: { requestId: 'perm-conv-plan', agentId: 'conv-plan', toolName: 'Read', input: { file_path: 'src/auth/session.ts' }, summary: 'Read src/auth/session.ts', createdAt: now - 60_000 },
+    }),
+  ];
+}
+
 export function seedProjects(base: Project[], mode: WallMockMode): Project[] {
   return mode === 'no-projects' ? [] : base;
 }
