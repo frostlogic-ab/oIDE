@@ -72,8 +72,8 @@ export function checkPlanningOps(board: KanbanBoard, ops: readonly BoardOp[], ct
         }
         return { ...op, column: column.id };
       }
-      case 'update_card':
       // Linking a design to a card it added (kanban-boards.md › Designs): main checks the design itself.
+      case 'update_card':
       case 'link_artifact':
       case 'unlink_artifact': {
         if (!own.has(op.cardId)) {

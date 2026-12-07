@@ -207,7 +207,7 @@ const BACKLOG_BOARD = (() => {
   const ops = [
     { op: 'add_card', title: 'Database backups with point-in-time restore', column: 'Proposed', props: { Priority: 'P0', Effort: 'M', Type: 'Build' } },
     { op: 'add_card', title: 'Envelope auto-approval fails open on three failed reads', column: 'Proposed', props: { Priority: 'P1', Effort: 'S', Type: 'Fix' } },
-    { op: 'add_card', title: 'Create virtual metric dialog: label Formula and Sampling rate', column: 'Approved', props: { Priority: 'P2', Effort: 'S', Type: 'Fix' }, body: '## Why\n\nThe dialog mixes two fields.\n\n## Acceptance criteria\n\n- [ ] Labels read Formula and Sampling rate\n- [ ] Tab leaves Formula' },
+    { op: 'add_card', title: 'Create virtual metric dialog: label Formula and Sampling rate', column: 'Approved', props: { Priority: 'P2', Effort: 'S', Type: 'Fix' }, designs: ['art-main-v2'], body: '## Why\n\nThe dialog mixes two fields.\n\n## Acceptance criteria\n\n- [ ] Labels read Formula and Sampling rate\n- [ ] Tab leaves Formula' },
     { op: 'add_card', title: 'Split oversized files and merge copy-pasted UI code', column: 'In progress', props: { Priority: 'P2', Effort: 'L', Type: 'Tech debt' } },
     { op: 'add_card', title: 'Tenant language and data storage live only on the Tenants page', column: 'In review', props: { Priority: 'P2', Effort: 'S', Type: 'Improve' } },
     { op: 'add_card', title: 'Signed-in users get 502 Bad Gateway: proxy header limit too small', column: 'Shipped', props: { Priority: 'P0', Effort: 'M', Type: 'Fix' } },
