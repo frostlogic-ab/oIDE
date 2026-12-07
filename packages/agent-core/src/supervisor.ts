@@ -1332,6 +1332,18 @@ export class Supervisor {
     this.publishSummary(rec);
   }
 
+  /** Its PR conflicts but PR auto-fix could not send the conflicts (main sets and clears it). Publishes only on a change. */
+  setPrFixHeld(agentId: string, held: AgentSummary['prFixHeld']): void {
+    const rec = this.agents.get(agentId);
+    if (!rec) return;
+    const cur = rec.reducer.summary.prFixHeld;
+    if (!held && !cur) return;
+    if (held && cur && cur.pr === held.pr && cur.headSha === held.headSha && cur.reason === held.reason && cur.base === held.base) return;
+    if (held) rec.reducer.summary.prFixHeld = held;
+    else delete rec.reducer.summary.prFixHeld;
+    this.publishSummary(rec);
+  }
+
   /** Why oIDE stopped it: the person closed or deleted its card (main, `agents.stopForCard`). Cleared on resume or a message. */
   setStoppedFor(agentId: string, info: AgentSummary['stoppedFor']): void {
     const rec = this.agents.get(agentId);
