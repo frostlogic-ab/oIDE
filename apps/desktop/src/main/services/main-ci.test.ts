@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { GhWorkflowRun } from '@oide/git';
 import { applyBoardOps, BOARD_OIDE_AUTHOR, defaultBoard, resolveRoles, type ArtifactMeta, type BoardOp, type BoardOpContext, type KanbanBoard } from '@oide/protocol';
-import { commitLine, latestPerWorkflow, MAIN_CI_MAX_COMMITS, MAIN_CI_STALE_MS, MainCiWatcher, pickBoard, type MainCiCommit, type MainCiDeps } from './main-ci.js';
+import { commitLine, latestPerWorkflow, mainCiCardBody, MAIN_CI_MAX_COMMITS, MAIN_CI_STALE_MS, MainCiWatcher, pickBoard, type MainCiCommit, type MainCiDeps, type MainCiFailure } from './main-ci.js';
 
 const sha = (n: number) => String(n).padStart(40, '0');
 let runSeq = 0;
@@ -10,7 +10,7 @@ const run = (over: Partial<GhWorkflowRun> & { n?: number } = {}): GhWorkflowRun 
   return { id, workflow: 'CI', status: 'completed', conclusion: 'success', url: `https://github.com/o/r/actions/runs/${id}`, headSha: sha(over.n ?? id), event: 'push', createdAt: `2026-12-01T10:${String(id % 60).padStart(2, '0')}:00Z`, ...over };
 };
 
-function setup(opts: { trusted?: boolean; boards?: number; autopilotOn?: string; hold?: boolean } = {}) {
+function setup(opts: { trusted?: boolean; boards?: number; autopilotOn?: string; hold?: boolean; fixer?: MainCiDeps['fixer'] } = {}) {
   let n = 0;
   const newId = (p: string) => `${p}_${++n}`;
   const boards = new Map<string, KanbanBoard>();
@@ -67,6 +67,7 @@ function setup(opts: { trusted?: boolean; boards?: number; autopilotOn?: string;
     },
     autopilotOn: (id) => id === opts.autopilotOn,
     holdOn: () => opts.hold ?? true,
+    ...(opts.fixer ? { fixer: opts.fixer } : {}),
     isOnline: () => online,
     intervalMinutes: () => interval,
     kv: {
@@ -368,5 +369,67 @@ describe('MainCiWatcher (main stays green)', () => {
     await s.w.poll('p1');
     expect(s.board().cards).toHaveLength(1);
     expect(s.board().cards[0]!.comments.map((c) => c.text)).toEqual(['Docs is failing too: https://github.com/o/r/actions/runs/11']);
+  });
+});
+
+describe('MainCiWatcher and the fixer (Fix main on its own, red CI on main)', () => {
+  /** A fixer that takes failures while `take` is set (as MainFixService does with the setting on), and records what it heard. */
+  function withFixer() {
+    const heard: { failing: MainCiFailure[]; looked: string[][] } = { failing: [], looked: [] };
+    const state = { take: undefined as { boardId: string; cardId: string } | undefined };
+    const fixer: NonNullable<MainCiDeps['fixer']> = {
+      failing: async (_p, _cwd, f) => {
+        heard.failing.push(f);
+        return state.take;
+      },
+      looked: async (_p, _cwd, red) => void heard.looked.push(red.map((r) => r.workflow)),
+    };
+    return { s: setup({ fixer }), heard, state };
+  }
+
+  it('a workflow turning red goes to the fixer first, with the run, its failing jobs and the merges since green; no card of its own', async () => {
+    const { s, heard, state } = withFixer();
+    // The fixer's card, in the queue (MainFixService adds it there).
+    const added = applyBoardOps(s.board(), [{ op: 'add_card', title: 'Fix main: CI fails on 0000200', column: resolveRoles(s.board()).queue! }], { author: BOARD_OIDE_AUTHOR, newId: () => 'c_fix' });
+    s.setBoard('b1', added.board);
+    state.take = { boardId: 'b1', cardId: 'c_fix' };
+    s.gh.runs = [run({ id: 3, conclusion: 'failure', n: 200 }), run({ id: 2, n: 100 })];
+    const st = await s.w.poll('p1');
+    expect(heard.failing).toHaveLength(1);
+    expect(heard.failing[0]).toMatchObject({ branch: 'main', workflow: 'CI', run: { id: 3 }, jobs: [{ name: 'test' }], greenSha: sha(100), more: false });
+    expect(heard.failing[0]!.commits).toHaveLength(3);
+    expect(s.board().cards.map((c) => c.id)).toEqual(['c_fix']);
+    expect(st.workflows).toEqual([expect.objectContaining({ name: 'CI', state: 'red', card: { boardId: 'b1', cardId: 'c_fix' } })]);
+    expect(heard.looked).toEqual([['CI']]);
+    // Still red on a newer run: the fixer's card follows it; nothing asked again.
+    s.gh.runs = [run({ id: 4, conclusion: 'failure', n: 300 }), ...s.gh.runs];
+    await s.w.poll('p1');
+    expect(heard.failing).toHaveLength(1);
+    expect(heard.looked.at(-1)).toEqual(['CI']);
+    // Green again: "main is green again" on the fixer's card, and the fixer hears it (no red workflow).
+    s.gh.runs = [run({ id: 5, n: 400 }), ...s.gh.runs];
+    await s.w.poll('p1');
+    expect(heard.looked.at(-1)).toEqual([]);
+    expect(s.board().cards[0]!.comments.map((c) => c.text)).toEqual(['main is green again.']);
+  });
+
+  it('the fixer declines (setting off, no Autopilot board, jobs that never ran): the card in Proposed, as before, gh asked once', async () => {
+    const { s, heard } = withFixer();
+    s.gh.runs = [run({ id: 3, conclusion: 'failure', n: 200 }), run({ id: 2, n: 100 })];
+    await s.w.poll('p1');
+    expect(heard.failing).toHaveLength(1);
+    const card = s.board().cards[0]!;
+    expect(card.title).toBe('main is failing: CI');
+    expect(s.board().columns.find((c) => c.id === card.column)?.name).toBe('Proposed');
+    expect(card.body).toContain('- [test](https://github.com/o/r/actions/runs/1/job/2)');
+    expect(s.gh.calls.filter((c) => c.startsWith('jobs '))).toEqual(['jobs 3']);
+    expect(s.commitCalls).toEqual(['100..200']);
+  });
+
+  it('mainCiCardBody quotes the log in a fence the log cannot end', () => {
+    const log = 'FAIL ```\nexpected 1';
+    const body = mainCiCardBody({ branch: 'main', workflow: 'CI', run: { url: 'https://github.com/o/r/actions/runs/3', headSha: sha(200) }, jobs: [], commits: [], greenSha: undefined, log });
+    expect(body).toContain(`## Log of the failing jobs (the first 4 KB)\n\n\`\`\`\`text\n${log}\n\`\`\`\``);
+    expect(body.indexOf('## Log of the failing jobs')).toBeLessThan(body.indexOf('## Acceptance criteria'));
   });
 });

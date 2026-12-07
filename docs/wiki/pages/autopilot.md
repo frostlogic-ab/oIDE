@@ -149,13 +149,52 @@ also shown under Limits in the [readiness](#setup-readiness) panel.
   at once (`BaseChecksService.lookNow`): the hold ends, the card is Shipped (board-follow), the fixer is done, and
   Autopilot starts the next card, no restart.
 - **When it fails** (gate failed after its rounds, over its budget, an error, discarded or removed, or main still
-  fails the same check after its fix landed): the hold stays, the card waits in In review with a comment "The
-  fixer stopped: …", a warning toast says so, and no second fixer starts for that failure (the same tip). A failure
+  fails the same check after its fix landed): the hold stays, the card waits in In review (moved back there from
+  Shipped when its fix had landed) with a comment "The fixer stopped: …", a warning toast says so, and no second fixer starts for that failure (the same tip). A failure
   on a newer tip starts a new one once the failed card is closed.
 - **Main passes before it started**: the card gets "Main passes again before a fixer started: nothing to fix", moves
   to a closed column (Won't do) when the board has one, and is no longer approved.
 - **Status bar.** "Autopilot holding: main fails Build · fixing (Fix main: Build fails on 9f5b307)": a button that
   opens the agent (`AutopilotBoardStatus.mainFix`).
+
+### Red CI on main
+
+The other "main is red" signal, GitHub CI on the default branch ([Main stays green](#main-stays-green)), goes
+through the same fixer. `MainCiWatcher` offers a workflow that turns red to `MainFixService.ciFailing` first
+(`MainCiDeps.fixer`); only when it declines does the watcher add its own card in the first non-queue column, as
+before.
+
+- **The card.** With the setting on and a board with Autopilot on: **Fix main: CI fails on 9f5b307** at the top
+  of the queue, the same approval by setting, dispatch exemptions (first, past `main_failing`, the daily cap and the
+  review limit) and landing exemptions (merged first by local landing; the forge's auto-merge asked for it while
+  main's CI is red). Its body is the watcher's: the run link and commit, the failing jobs, the merges since the
+  last green run, then the first 4 KB of the failed jobs' log (`gh run view <id> --log-failed`,
+  `GhCli.runFailedLog`: colour codes and control characters removed, in a code fence it cannot end), and the
+  acceptance criteria. The watcher records the fixer card as that workflow's card, so another workflow failing
+  meanwhile joins it ("… is failing too") and "`main` is green again." lands on it.
+- **No fixer** (the watcher's card, as before): the setting off or no board with Autopilot on; a run whose failed
+  jobs never ran (no steps: no runner) or were cancelled, or a `startup_failure` (the [PR CI rule](#ci-that-did-not-run-no-runner-knock-on-cancels);
+  a run gh cannot read counts as a code failure); a fixer for another commit still open; a fixer that already
+  failed on this commit.
+- **One fixer for both signals.** A fixer already there for the same commit (queued, working, waiting, landed, or
+  failed and in review) takes the CI failure as a comment "CI on `main` fails on this commit too: CI: test. <run>
+  This fixer fixes both." and no second card or agent. The other way round, a declared check failing on the commit
+  a CI fixer works on joins it with "oIDE's declared checks fail on this commit too: Build. …" (once per check).
+  The fixer stays approved while either signal is red (`stillRed`), and ends only once neither is: main passing
+  its checks while CI is still red leaves it on, CI green while a check it took still fails drops only its CI part.
+  Both entries run one at a time per project.
+- **Landed and green.** After its fix lands (its merge commit is remembered), the watcher's next looks tell the
+  fixer which workflows are red (`ciLooked`). None: it is done, and its card moves to Shipped if it is not in a
+  done column yet. Red on the fix's merge commit or a descendant (`git merge-base --is-ancestor`; without a merge
+  commit: a newer commit whose run started after it landed): **failed**, as above, "CI on main still fails after its
+  fix landed", and no second fixer for that commit. A red run on an older commit (CI has not run on the fix yet)
+  changes nothing. The watcher asks `ciFailing` before `ciLooked`, and board-follow has already Shipped the card on
+  the merge, so `ciFailing` makes the same check for a landed fixer and returns its card: never a second fixer card.
+  A failed fixer's card goes back to In review even from Shipped, so it stays open (and holds off another fixer)
+  until a person closes it. While a landed CI fixer waits for CI's word, a declared check that starts failing waits
+  too: CI green ends the fixer, and the check then gets its own.
+- **Goal.** The fixer's goal says main fails a declared check or its CI, and asks it to run the failing checks or
+  the commands the failing CI job's log shows before it submits.
 
 ## Budget per card
 
@@ -343,7 +382,10 @@ agents nobody watches main's CI, so oIDE does (`MainCiWatcher`, `apps/desktop/sr
   latest red run. Closed or deleted while still red: only a failing run newer than the last one seen while
   it was open adds a new card. No board: nothing written; a newer failing run tries again.
 - **Green again.** Once none of the card's workflows is red, one oIDE comment, `<branch> is green again.`
-  (the card does not move: a person or the card's agent closes it).
+  (the card does not move: a person or the card's agent closes it; a fixer card whose fix landed moves to Shipped).
+- **Through the fixer.** With [Fix main on its own](#red-ci-on-main) on and a board with Autopilot on, a workflow
+  that turns red goes to the fixer card at the top of the queue instead of this card (unless its failed jobs never
+  ran or were cancelled).
 - **Hold.** Settings › Projects › Ask the forge to merge › **Hold while main is red**
   (`agents.landing.autoMerge[project].holdWhileMainRed`, on by default): while a workflow is red, the
   auto-merge (`GitService.autoMergePrNow`, through `git.mainCiHold`) asks GitHub for nothing new into
@@ -391,7 +433,7 @@ jobs that produced no result are simply not reported as failures.
 ## Telemetry
 
 `autopilot_toggled { enabled }`, `autopilot_start { outcome: started | held, reason? }` (a hold once
-per change of reason per board; `main_failing` among the reasons), `autopilot_main_hold { kind: started | ended | check_again, outcome? }` (a hold on main starting, ending and why, and each Check main again with its answer), `autopilot_budget_hit { kind: tokens | time }` (once per hit), `main_fix { outcome: started | landed | failed | waiting_person }` ([Fix main on its own](#fix-main-on-its-own), once per step per fixer), `main_ci_watch { outcome: red | green }` (once per change, per
+per change of reason per board; `main_failing` among the reasons), `autopilot_main_hold { kind: started | ended | check_again, outcome? }` (a hold on main starting, ending and why, and each Check main again with its answer), `autopilot_budget_hit { kind: tokens | time }` (once per hit), `main_fix { outcome: started | landed | failed | waiting_person, source: checks | ci | both }` ([Fix main on its own](#fix-main-on-its-own), once per step per fixer; `source`: what was red, a declared check, main's CI or both), `main_ci_watch { outcome: red | green }` (once per change, per
 workflow), setting keys `agents.autopilot.*`; from the renderer
 `autopilot_readiness_opened { from, ready }` and `autopilot_readiness_action { station }` ([telemetry](telemetry.md)).
 Builders' proposals count in `card_proposed { by, outcome }`.
@@ -464,6 +506,12 @@ the setting off, a failing fixer and no second one, landing and the next card, w
 first), `base-checks.test.ts` (the excerpt handed over once, the last passing commit, `lookNow`), `verification.test.ts`
 (never `base-failing`), `local-landing.test.ts` (merges first), and `test/integration/autopilot-fix-main.test.ts`
 (end to end with fake-claude: local landing, and the forge's auto-merge while main's CI is red).
+Red CI on main: the CI cases in the same `autopilot.test.ts` block (the card with the run, jobs, merges and log;
+Shipped once landed and green; failed when red on a commit with the fix; one fixer for both signals, either order;
+no fixer with the setting off, for jobs that never ran or were cancelled, or while another fixer works),
+`main-ci.test.ts` (the watcher asks the fixer first, falls back to its own card), `packages/git/test/gh.test.ts`
+(`runFailedLog`, `cleanLog`), and the fake-gh cases in `test/integration/autopilot-fix-main.test.ts` (a red run
+starts one fixer that lands and turns CI green; a local hold and a red run on the same commit share one fixer).
 Budget per card: `services/card-budget.test.ts` (fake clock: pause after the turn, never in it; reviewer
 tokens; working time; who has a budget; Continue), `test/integration/card-budget.test.ts` (fake-claude:
 an Autopilot card over its token cap is paused after its turn and continues only on the person's Resume;

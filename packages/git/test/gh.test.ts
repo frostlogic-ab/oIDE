@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { GhCli, ISSUE_LIST_MAX, MAX_FAILING, MERGE_METHODS, actionsJobIds, parseAutoMerge, parseBranchRulesets, parseIssueList, parsePrView, parseProtection, parseRepoUrl, parseRunJobs, sortCiFailures, summarizeChecks, type RunJob } from '../src/gh.js';
+import { GhCli, ISSUE_LIST_MAX, RUN_LOG_MAX, cleanLog, MAX_FAILING, MERGE_METHODS, actionsJobIds, parseAutoMerge, parseBranchRulesets, parseIssueList, parsePrView, parseProtection, parseRepoUrl, parseRunJobs, sortCiFailures, summarizeChecks, type RunJob } from '../src/gh.js';
 
 /** CI checks on a PR (`statusCheckRollup` from `gh pr view --json`), counted for the tile's CI indicator. */
 
@@ -345,6 +345,23 @@ describe('workflow runs on a branch (main stays green)', () => {
     expect(await cli.runFailedJobs('/repo', 7)).toEqual({ jobs: [{ name: 'test (ubuntu)', url: 'https://github.com/o/r/actions/runs/1/job/9' }, { name: 'build' }] });
     expect(calls.at(-1)).toEqual(['run', 'view', '7', '--json', 'jobs']);
     expect(await cli.runFailedJobs('/repo', -1)).toEqual({ error: 'not a run id' });
+  });
+
+  it('runFailedLog: the first 4 KB of `gh run view --log-failed`, without colour codes or control characters', async () => {
+    const log = `build\tRun tests\t\x1b[31mFAIL\x1b[0m src/a.test.ts\r\nbuild\tRun tests\tAssertionError\x07: expected 1\n${'x'.repeat(RUN_LOG_MAX * 2)}`;
+    const { cli, calls } = fake(() => ({ stdout: log }));
+    const out = (await cli.runFailedLog('/repo', 7))!;
+    expect(calls.at(-1)).toEqual(['run', 'view', '7', '--log-failed']);
+    expect(out.startsWith('build\tRun tests\tFAIL src/a.test.ts\nbuild\tRun tests\tAssertionError: expected 1\n')).toBe(true);
+    expect(Buffer.byteLength(out)).toBe(RUN_LOG_MAX);
+    expect(await cli.runFailedLog('/repo', -1)).toBeUndefined();
+    expect(await fake(() => ({ code: 1, stderr: 'HTTP 404' })).cli.runFailedLog('/repo', 7)).toBeUndefined();
+    expect(await fake(() => ({ stdout: '  \n' })).cli.runFailedLog('/repo', 7)).toBeUndefined();
+  });
+
+  it('cleanLog never cuts a character in half', () => {
+    expect(cleanLog('abé', 3)).toBe('ab');
+    expect(cleanLog('abé', 4)).toBe('abé');
   });
 });
 

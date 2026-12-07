@@ -217,3 +217,13 @@ a person fixes main. With a full queue, that person is the line's bottleneck.
 everything that lands through them. A fixer that cannot fix main costs at most one budget per card per failing
 tip. Telemetry: `main_fix { outcome: started | landed | failed | waiting_person }` and the setting key
 `agents.autopilot.fixMain`; never the project, the check, the commit or the agent.
+
+**Red CI on main (2026-12-07, same amendment).** GitHub CI on the default branch (`MainCiWatcher`, "Main stays
+green") is the second "main is red" signal and goes through the same fixer: with the setting on and a board with
+Autopilot on, a workflow that turns red adds `Fix main: <workflow> fails on <sha7>` at the top of the queue (the run,
+its failing jobs, the merges since green, the first 4 KB of `gh run view --log-failed`) instead of the watcher's own
+card in the first non-queue column, with the same approval, dispatch and landing exemptions. A run whose failed jobs
+never ran (no runner) or were cancelled starts no fixer (the PR CI rule). One fixer for both signals: a fixer for the
+same commit takes the other signal as a comment and ends only once neither is red. CI green again ends it (its card
+to Shipped once it landed); red on a commit that has the landed fix fails it, with no second fixer. With the setting
+off, the watcher's card as before. Telemetry: `main_fix` gains `source: checks | ci | both`.
