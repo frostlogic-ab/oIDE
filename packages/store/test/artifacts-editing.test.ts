@@ -99,6 +99,41 @@ describe('ArtifactStore editing (rename, delete, conflicts, change events)', () 
     expect((await store.read(a.id)).meta.version).toBe(2);
   });
 
+  it('agent writes with seenVersion: refused when someone else wrote since, not for its own versions', async () => {
+    const { store } = setup();
+    const a = await store.create({ title: 'Webhook retry design', kind: 'doc', content: '# v1\n' });
+    // agent-7 read v1, the person saves v2.
+    await store.save(a.id, '# person v2\n', { author: 'user' });
+    const err = await store.write(a.id, '# agent\n', 'agent-7', { seenVersion: 1 }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ArtifactError);
+    expect(err).toMatchObject({ code: 'conflict', newer: { title: 'Webhook retry design', version: 2, author: 'user' } });
+    expect((await store.read(a.id)).content).toBe('# person v2\n');
+    // Read again: the write goes on as v3; its own v3 then needs no new read, by save or by files.
+    expect((await store.write(a.id, '# agent v3\n', 'agent-7', { seenVersion: 2 })).version).toBe(3);
+    expect((await store.writeFilesForAgent(a.id, { files: [{ path: 'doc.md', encoding: 'utf8', data: '# agent v4\n' }], seenVersion: 2 }, 'agent-7')).version).toBe(4);
+    // Another agent's version counts as someone else's.
+    await store.write(a.id, '# other v5\n', 'agent-8');
+    const other = await store.writeFilesForAgent(a.id, { files: [{ path: 'doc.md', encoding: 'utf8', data: '# agent\n' }], seenVersion: 4 }, 'agent-7').catch((e: unknown) => e);
+    expect(other).toMatchObject({ code: 'conflict', newer: { version: 5, author: 'agent:agent-8' } });
+    expect((await store.read(a.id)).meta.version).toBe(5);
+  });
+
+  it('agent writes from the same seen version, at once: the check runs under the lock, one wins, one gets a conflict', async () => {
+    const { store } = setup();
+    const a = await store.create({ title: 'Notes', kind: 'doc', content: '# v1\n' });
+    const results = await Promise.allSettled([
+      store.write(a.id, '# from agent-1\n', 'agent-1', { seenVersion: 1 }),
+      store.writeFilesForAgent(a.id, { files: [{ path: 'doc.md', encoding: 'utf8', data: '# from agent-2\n' }], seenVersion: 1 }, 'agent-2'),
+    ]);
+    expect(results.map((r) => r.status).sort()).toEqual(['fulfilled', 'rejected']);
+    const lost = results.find((r): r is PromiseRejectedResult => r.status === 'rejected')!.reason as ArtifactError;
+    expect(lost).toBeInstanceOf(ArtifactError);
+    expect(lost.code).toBe('conflict');
+    expect(lost.newer?.version).toBe(2);
+    expect((await store.read(a.id)).meta.version).toBe(2);
+    expect(await store.versions(a.id)).toHaveLength(2);
+  });
+
   it('delete removes the folder, the index row and the uses, and emits deleted', async () => {
     const { store, s, appData, events } = setup();
     const a = await store.create({ title: 'Scratch', kind: 'doc' });

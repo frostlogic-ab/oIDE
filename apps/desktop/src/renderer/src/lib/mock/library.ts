@@ -746,6 +746,8 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
   };
   const runArtifactAgent = (a: MockArtifact, agentId: string, text: string) => {
     const said = text.replace(/\s+/g, ' ').trim().slice(0, 80);
+    /** The version the agent read (artifacts_read) as it started: like main, a whole write only goes on from it. */
+    const seen = a.meta.version;
     setTimeout(() => {
       const cur = ctx.getAgent?.(agentId) ?? agentFor.get(agentId);
       if (!cur) return;
@@ -755,6 +757,13 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
     setTimeout(() => {
       const cur = ctx.getAgent?.(agentId) ?? agentFor.get(agentId);
       if (!cur || artifacts.get(a.meta.id) !== a) return;
+      // Someone else (the person in the open view) saved after the agent read: the write is refused
+      // ("changed since you read it"), so the agent reads the latest version again and changes that.
+      const newer = a.versions.find((v) => v.version > seen && v.author !== `agent:${agentId}`);
+      if (newer) {
+        const by = newer.author === 'user' ? 'the user' : newer.author.startsWith('agent:') ? 'another agent' : 'someone else';
+        ctx.addEvents?.(agentId, [{ type: 'assistant-text', text: `${a.meta.title} changed since I read it (v${newer.version}, by ${by}). Reading it again and changing the latest version.` }]);
+      }
       const set = { ...filesAt(a, a.meta.version) };
       const entry = set[a.meta.entry];
       if (entry?.encoding === 'utf8') {
