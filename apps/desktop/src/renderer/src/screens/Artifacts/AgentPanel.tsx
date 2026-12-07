@@ -7,7 +7,7 @@
  *   starts it (`artifacts.startAgent`; `needs_project` asks which project it runs under).
  * - With an agent (the newest live summary whose `artifactId` is this artifact): status, the context
  *   ring with Compact, model / effort (`agents.setModel`, from the next message), mode, Stop, Open in
- *   Focus and New conversation (archives it, so the next message starts a fresh one), Commit for a
+ *   Focus and New conversation (archives it, never to the Wall: the next message starts a fresh one), Commit for a
  *   repo artifact with uncommitted files (only its folder, in the project folder), then Focus's
  *   own transcript, permission prompt and composer.
  * - Feedback: the preview comments (point and comment), sent together with "Send N to agent".
@@ -24,7 +24,7 @@ import { plural } from '../../lib/format';
 import { PANELS } from '../../lib/panels';
 import { trackArtifactAgentMessage } from '../../lib/telemetry';
 import { useAgents } from '../../stores/agents';
-import { archiveAgent } from '../../stores/archive';
+import { startNewConversation } from '../../stores/archive';
 import { useAgy } from '../../stores/agy';
 import { useCodex } from '../../stores/codex';
 import { useCli } from '../../stores/cli';
@@ -380,8 +380,8 @@ function AgentSession({ agent, meta, version, onCollapse }: { agent: AgentSummar
               label: 'New conversation',
               icon: 'plus',
               disabled: working,
-              title: working ? 'Stop the agent first, or wait until it is done.' : 'Archives this agent; your next message starts a new one.',
-              onSelect: () => void archiveAgent(agent.id, agent.title).then((ok) => ok && useAgents.getState().remove(agent.id)),
+              title: working ? 'Stop the agent first, or wait until it is done.' : 'Your next message starts a new conversation; this one stays in History.',
+              onSelect: () => void startNewConversation(agent.id, () => useAgents.getState().remove(agent.id)),
             },
           ]}
         />

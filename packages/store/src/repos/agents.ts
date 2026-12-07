@@ -188,11 +188,15 @@ export class AgentsRepo {
 
   /**
    * Archived agents, most recently archived first. `query` matches the title (case-insensitive for
-   * ASCII); `cursor` is the last item of the previous page.
+   * ASCII); `cursor` is the last item of the previous page. `artifactAgents: false` leaves out agents
+   * that worked on an artifact (`spec.artifactId`): the Wall's Archived view never lists them (ADR 0017,
+   * amendment 2026-12-07).
    */
-  listArchived(opts: { projectId?: string; query?: string; limit?: number; cursor?: { at: number; id: string } } = {}): ArchivedPage {
+  listArchived(opts: { projectId?: string; query?: string; limit?: number; cursor?: { at: number; id: string }; artifactAgents?: boolean } = {}): ArchivedPage {
     const where = ['archived_at IS NOT NULL'];
     const args: Array<string | number> = [];
+    // CASE: a row whose spec is not JSON stays in (the reader skips it) instead of failing the query.
+    if (opts.artifactAgents === false) where.push("(CASE WHEN json_valid(spec) THEN json_extract(spec, '$.artifactId') END) IS NULL");
     if (opts.projectId) {
       where.push('project_id = ?');
       args.push(opts.projectId);

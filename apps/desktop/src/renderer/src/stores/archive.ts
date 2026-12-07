@@ -5,7 +5,8 @@ import { toast } from './ui';
 
 /**
  * Archived agents (Wall › Archived, docs/wiki/pages/screen-wall.md#archived-agents): finished,
- * merged, discarded or archived by hand. They are not Wall agents, so they never reach
+ * merged, discarded or archived by hand. Never an artifact agent's earlier conversation: those belong
+ * to the artifact (`agents.listArchived` leaves them out). They are not Wall agents, so they never reach
  * stores/agents.ts and no counter sees them. Main pages them (`agents.listArchived`, newest first);
  * this store holds the pages loaded for one scope and query, plus `count` for the "Archived (N)" tab.
  *
@@ -121,6 +122,12 @@ export const useArchive = create<ArchiveState>()((set, get) => ({
   upsert: (summary) => {
     if (!summary.archived) return;
     const s = get();
+    // An artifact agent's earlier conversation: held for Focus, never listed or counted (main's
+    // `agents.listArchived` leaves them out too; ADR 0017, amendment 2026-12-07).
+    if (summary.artifactId) {
+      set({ byId: { ...s.byId, [summary.id]: summary } });
+      return;
+    }
     const known = s.items.some((a) => a.id === summary.id);
     const byId = { ...s.byId, [summary.id]: summary };
     const fits = inScope(summary, s.scope) && matches(summary, s.query);
@@ -185,6 +192,37 @@ export async function unarchiveAgent(agentId: string, title: string): Promise<Ag
     return s;
   } catch (err) {
     toast(`Could not unarchive: ${ipcErrorMessage(err)}`, 'error');
+    return undefined;
+  }
+}
+
+/**
+ * The artifact Agent panel's New conversation: the agent is archived (main keeps it; the artifact's
+ * History lists it), so the panel's next message starts a new one. Never on the Wall or in its
+ * Archived view. Undo brings it back into the panel. `onArchived` takes it out of the live agents.
+ */
+export async function startNewConversation(agentId: string, onArchived: () => void): Promise<boolean> {
+  try {
+    const s = await oide.invoke('agents.archive', { agentId });
+    useArchive.getState().upsert(s);
+    onArchived();
+    toast('New conversation. The earlier one is in History', 'info', { action: { label: 'Undo', run: () => void resumeConversation(agentId) } });
+    return true;
+  } catch (err) {
+    toast(`Could not start a new conversation: ${ipcErrorMessage(err)}`, 'error');
+    return false;
+  }
+}
+
+/** Undo of New conversation: the earlier conversation is the artifact's agent again (its Agent panel shows it). */
+export async function resumeConversation(agentId: string): Promise<AgentSummary | undefined> {
+  try {
+    const s = await oide.invoke('agents.unarchive', { agentId });
+    useArchive.getState().drop(agentId);
+    toast(s.resumeBlocked ? 'The earlier conversation is back. It cannot be resumed.' : 'The earlier conversation is back', 'info');
+    return s;
+  } catch (err) {
+    toast(`Could not bring the conversation back: ${ipcErrorMessage(err)}`, 'error');
     return undefined;
   }
 }

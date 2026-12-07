@@ -72,6 +72,10 @@ const invoke = vi.fn(async (command: string, input: unknown): Promise<unknown> =
       return startAgent(i);
     case 'agents.events':
       return events;
+    case 'agents.archive':
+      return agentSummary({ status: 'done', archived: { at: now, reason: 'archived-by-user', worktreeRemoved: false } });
+    case 'agents.unarchive':
+      return agentSummary({ status: 'stopped' });
     case 'agents.send':
     case 'agents.setModel':
     case 'agents.setMode':
@@ -253,6 +257,27 @@ describe('With an agent', () => {
     expect(within(panel()).getByText('my-local-llama')).toBeTruthy();
     fireEvent.click(within(panel()).getByRole('button', { name: 'Stop' }));
     await waitFor(() => expect(calls('agents.stop')).toEqual([{ agentId: 'ag-art' }]));
+  });
+});
+
+describe("New conversation (the agent is the artifact's, never the Wall's)", () => {
+  it('starts a new conversation without saying Archived; Undo brings the earlier one back into the panel', async () => {
+    withAgent({ status: 'done' });
+    await open(/Pricing page/);
+    fireEvent.click(within(panel()).getByRole('button', { name: 'More agent actions' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: /New conversation/ }));
+    await waitFor(() => expect(calls('agents.archive')).toEqual([{ agentId: 'ag-art' }]));
+    await waitFor(() => expect(useAgents.getState().byId['ag-art']).toBeUndefined());
+    const t = useUi.getState().toasts.find((x) => x.message === 'New conversation. The earlier one is in History');
+    expect(t?.action?.label).toBe('Undo');
+    expect(useUi.getState().toasts.some((x) => /Archived|on the Wall/.test(x.message))).toBe(false);
+    // The panel is ready for a new one.
+    expect(within(panel()).getByRole('textbox')).toBeTruthy();
+
+    await act(async () => t!.action!.run());
+    await waitFor(() => expect(calls('agents.unarchive')).toEqual([{ agentId: 'ag-art' }]));
+    await waitFor(() => expect(useUi.getState().toasts.some((x) => x.message === 'The earlier conversation is back')).toBe(true));
+    expect(useUi.getState().toasts.some((x) => /on the Wall/.test(x.message))).toBe(false);
   });
 });
 

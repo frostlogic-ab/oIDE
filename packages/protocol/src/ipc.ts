@@ -1174,6 +1174,12 @@ export const Events = {
     /** A merge the local merge queue made: the toast offers Revert this merge (`landing.revert`). */
     revert: z.object({ mergeId: LocalMergeId }).optional(),
   }),
+  /**
+   * The user clicked a desktop notification about an artifact agent (needs permission, a question,
+   * finished, error): the window opens the artifact `id` with its Agent panel showing (ADR 0017,
+   * amendment 2026-12-07). Sent to the window the user used last.
+   */
+  'artifacts.openRequested': z.object({ id: Id, agentId: Id }),
   'command.invoke': z.object({ commandId: z.string() }),
   /** A macOS menu bar item was chosen; sent to the window the user used last (main/app-menu.ts). */
   'menu.run': z.object({ item: AppMenuWindowItem }),

@@ -33,6 +33,10 @@ Code: `apps/desktop/src/renderer/src/screens/Artifacts/`.
   files yet) or "Update failed" (the current version stays). A **broken import**
   (`meta.brokenImport`: a link-only import made by an older oIDE) shows a red `Import has no
   content` badge. Icon plus text everywhere, never colour alone. Selected card = accent border.
+  A dot after the title marks an artifact whose agent works (green, "Agent working": queued, starting,
+  running) or waits for a permission or an answer (amber, "Agent needs you"); the reason is its tooltip
+  and accessible name (`artifactAgentMarks` in `stores/agents.ts`). Artifact agents are not on the Wall,
+  so this, the rail and notifications are where the person sees them (see *Where artifact agents live*).
   Double-click opens it. Dropping files on the grid opens New artifact on the Files import with
   them chosen.
 - **Detail pane** (320–380px, `panel`): 190px live preview, title with Rename and Delete (trash
@@ -176,7 +180,9 @@ Code: `apps/desktop/src/renderer/src/screens/Artifacts/`.
     here."
   - *With an agent*: status (dot and label), **Open in Focus** (icon button) and a "More agent
     actions" menu with **New conversation** (archives the agent so the next message starts a new
-    one; disabled while it works). A settings row: the context ring button (Focus's
+    one; disabled while it works; toast "New conversation. The earlier one is in History" with Undo,
+    which unarchives it back into this panel; never "Archived" or "the Wall", and it is not in the
+    Wall's Archived view; `startNewConversation` in `stores/archive.ts`). A settings row: the context ring button (Focus's
     `ContextRingButton`, warn / danger from `agents.contextWarnAt` / `agents.contextSuggestCompactAt`;
     opens Focus's `CompactDialog` → `agents.compact`), **Model** and **Effort** selects (the families
     Spawn offers; efforts gated by the CLI's `effort` / `effort:<level>` features; "Model and effort
@@ -325,15 +331,34 @@ Model, operations and agent tools: [kanban-boards.md](kanban-boards.md). Code: `
 | New artifact › Import from a claude.ai link | `artifacts.importLink({ url, title?, kind?, projectId, location })`. Main creates the artifact at version 0 with `retrieval.status: 'retrieving'` and starts an ordinary agent in the project (on the Wall, queued behind Max running); oIDE never downloads claude.ai content itself. The dialog closes, the new artifact is selected and shows its retrieving state, and a toast says "Retrieving <title> with an agent. You can follow it on the Wall." |
 | New artifact › Import from files | `dialog.pickArtifactFiles({ folder: false })` (several files, any type) or `({ folder: true })` (one folder); main registers the picks. Dropped files go through the preload drop bridge (`window.oide.attachDropped`, `drop.ts`, at most 50): non-image files come back by path (main registers them as picked); images come back inline with no path, so they are added right after the import with `artifacts.writeFiles({ id, files: [{ path: name, encoding: 'base64', data }], baseVersion, note: 'Added the dropped images' })`; a dropped folder is refused ("Use Choose a folder… instead"). Then `artifacts.importFiles({ filePaths, folderPath?, entry? (Opens on, when there are several pages), url? (Came from), title?, kind?, projectId?, location })`. Outside the desktop app (dev mock) a drop says "Dropping files needs the desktop app. Use Choose files… instead." |
 | New artifact › Create | `artifacts.create({ title, kind, projectId?, location })` |
-| Agent panel | The agent from the agents store (`summary.artifactId`). First message → `artifacts.startAgent({ id, text, mode, model: { model, effort? }, projectId? (after needs_project), attachments? })` → the `AgentSummary` (applied to the store at once; `agents.summary` follows). Main starts it with `workIn: 'artifact-folder'`, title "Edit <title>", queued behind Max running; it edits only this artifact through oIDE's MCP artifact tools, so each change is a new version that reaches the Viewer as an ordinary agent write (`artifacts.changed`). Errors: `needs_project` (inline project select), `busy` (it already has a live agent, or a retrieval is writing it), `not_found`. Later messages: Focus's `Composer` → `agents.send`. Transcript: `agents.events` (500 newest, older on scroll) plus the live tail. Model / effort → `agents.setModel({ agentId, model, effort? })` (applies from the next message; main emits `model-changed`, so the summary's `model` / `effort` update at once; `conflict` for a custom model). Mode → `agents.setMode`. Compact → `agents.compact`. Stop → `agents.stop`. Commit (repo artifacts with uncommitted files, disabled while the agent works) → `artifacts.commit({ id, agentId })`, state from `artifacts.repoState` ([ADR 0026](../../adr/0026-artifact-agents-end-ready-for-review.md)). New conversation → `agents.archive` (`archiveAgent`). Open in Focus → `navigate('focus', { agentId })` |
+| Agent panel | The agent from the agents store (`summary.artifactId`). First message → `artifacts.startAgent({ id, text, mode, model: { model, effort? }, projectId? (after needs_project), attachments? })` → the `AgentSummary` (applied to the store at once; `agents.summary` follows). Main starts it with `workIn: 'artifact-folder'`, title "Edit <title>", queued behind Max running; it edits only this artifact through oIDE's MCP artifact tools, so each change is a new version that reaches the Viewer as an ordinary agent write (`artifacts.changed`). Errors: `needs_project` (inline project select), `busy` (it already has a live agent, or a retrieval is writing it), `not_found`. Later messages: Focus's `Composer` → `agents.send`. Transcript: `agents.events` (500 newest, older on scroll) plus the live tail. Model / effort → `agents.setModel({ agentId, model, effort? })` (applies from the next message; main emits `model-changed`, so the summary's `model` / `effort` update at once; `conflict` for a custom model). Mode → `agents.setMode`. Compact → `agents.compact`. Stop → `agents.stop`. Commit (repo artifacts with uncommitted files, disabled while the agent works) → `artifacts.commit({ id, agentId })`, state from `artifacts.repoState` ([ADR 0026](../../adr/0026-artifact-agents-end-ready-for-review.md)). New conversation → `agents.archive` (`startNewConversation`), Undo → `agents.unarchive`. Open in Focus → `navigate('focus', { agentId })` |
 | Point and comment (design) | Every HTML page main serves loads `/__oide/picker.js`. Screen → frame, `contentWindow.postMessage(msg, '*')` (the frame is an opaque origin): `{ type: 'oide-pick-mode', on }` and `{ type: 'oide-pins', pins: [{ n, selector }] }` (that page's pins, at most 100, selectors at most 500 characters). Frame → screen: `oide-picked` (selector, tag, text, page, rect, viewport), `oide-pick-cancel` (Esc), `oide-picker-ready` (each load; the screen sends mode and pins again). A message counts only when `event.source` is the preview frame's own window and it parses with `PreviewPickerMessage` (`@oide/protocol`); its text only fills the note the user writes and chooses to send |
 | Feedback message | `buildFeedbackMessage` (`model.ts`): "Feedback on the preview of <title> (v5):", a blank line, the ticked pins in marker order numbered 1..N ("1. index.html › \`main > h2\` ("Pricing that scales"): Make this heading smaller."; docs 'Under "Limits" › list item ("Five attempts"): Say three.'), the composer's text, then "Change the artifact to address each point." (one pin: "this point"). Plain text: comments and snippets are sent as written, quotes in snippets become apostrophes and backticks in selectors too. With an agent `agents.send({ kind: 'text' })` and the composer draft is cleared; without, `artifacts.startAgent` |
 
 The Project select is the shared project scope (`useScope`): choosing a project here also scopes the
 Wall, Files and Source control, and a scope chosen there filters this grid. Selection lives in the
 route (`artifacts.artifactId`, via `replace`); such a route only selects the card. **Open artifact**
-(Wall tile, Focus suggestions, Review) adds `open: true`: once the list has loaded the screen opens that
+(Focus suggestions, the Command bar, a notification, the rail's needs-you mark) adds `open: true`: once the list has loaded the screen opens that
 artifact's Viewer and replaces the route without the flag, so closing the Viewer stays on the grid.
+
+### Where artifact agents live
+
+An artifact agent (`AgentSummary.artifactId`, `workIn: 'artifact-folder'`: the Agent panel's agent, "Edit
+<artifact>", a board's "Plan: …") belongs to its artifact, not the Wall ([ADR 0017](../../adr/0017-artifact-agents.md),
+amendment 2026-12-07; [screen-wall](screen-wall.md)). The open view's Agent panel is where you see it, talk to it
+and end it. Every way to it goes through `openArtifactAgent(artifactId)` (`screens/Artifacts/openArtifactAgent.ts`):
+it shows the Agent panel (`useArtifactFeedback.setPanelOpen(true)`) and navigates to the artifact with `open: true`.
+
+| Way in | What it does |
+| --- | --- |
+| Command bar (sessions and commands) | Finds the agent by title (`agentsInScope(…, { artifactAgents: true })`); Enter opens its artifact, not Focus |
+| Desktop notification (needs permission, a question, finished, error) | Main's click handler (`showAgentFromNotification`) brings the window forward and sends `artifacts.openRequested { id, agentId }` to the window used last; the renderer opens the artifact (`connectArtifactOpenRequests`) |
+| Rail › Artifacts | An amber count of artifact agents waiting for a permission or an answer (`useArtifactAgentsWaiting`; accessible name "Artifacts: an artifact agent needs you"); a click then opens the first waiting agent's artifact, else the grid |
+| Toast | Its needs-permission / question toast shows unless the person is on that artifact (`promptOnScreen` with `artifactId`), with **Open** (`connectNotifications`' `openFor`) |
+| Grid card | The working / needs-you dot above |
+
+Review never shows one (it does not submit for review): a review route with an artifact agent's id says the agent
+is gone. Agents an artifact agent starts (`agents_start` from a board, Autopilot) are worktree agents on the Wall.
 
 ## Protocol additions (this screen)
 
@@ -347,7 +372,8 @@ artifact's Viewer and replaces the route without the flag, so closing the Viewer
 `artifacts.import` and `dialog.pickFile` are no longer used by this screen. The artifact agent
 added `artifacts.startAgent`, `agents.setModel` (and the `model-changed` event), `artifactId` and
 `effort` on `AgentSummary`, `workIn: 'artifact-folder'` and `PreviewPickerMessage` (main side and
-the picker script: [artifacts.md](artifacts.md)). Telemetry ([telemetry.md](telemetry.md)):
+the picker script: [artifacts.md](artifacts.md)); moving artifact agents off the Wall added the
+`artifacts.openRequested` event (main → the window used last). Telemetry ([telemetry.md](telemetry.md)):
 retrieval and `artifact_agent_started` are observed in main; the renderer reports
 `artifact_agent_message` (`lib/telemetry.ts` `trackArtifactAgentMessage`) for each message to an
 artifact agent from this panel: `kind`, `feedback` (number of comments sent with it, 0 for a plain
@@ -411,7 +437,8 @@ picked, `artifacts.startAgent` with text, mode and model, the panel switching to
 `artifact_agent_message` with `feedback: 0`), `needs_project` answered with "Run the agent under";
 with an agent: the transcript region and its `agents.events` page, Compact through the dialog,
 model and effort through `agents.setModel`, mode through `agents.setMode`, Bypass only when Settings
-allow it, no model picker for a custom model, Stop; point and comment: a pick from the frame's own
+allow it, no model picker for a custom model, Stop, New conversation (no "Archived" or "Wall", Undo
+brings it back); point and comment: a pick from the frame's own
 window opens the form while picks from another source or malformed messages are ignored, two pins
 with one unticked send a text with only the ticked one (exact text), the frame gets the pick mode
 and the markers and gets them again on `oide-picker-ready`, the unsent pin stays, comments start an
@@ -428,7 +455,11 @@ and resumes on the next good load, drafts of deleted artifacts are pruned, a cha
 drops the draft with a notice (on resume and on reopening from the card), a route change while a Viewer
 is open never sets `lastOpenId` to an unseen artifact, Save / Discard / Use theirs clear it, an agent write while away opens
 the conflict banner, whiteboard drafts. `Artifacts.test.tsx` "draft store subscription": no
-re-render per keystroke. `Dialogs.test.tsx`: New artifact closes on a scrim press only while untouched (a typed title, a changed
+re-render per keystroke; "Artifact agents live in their artifact": the working / needs-you dots (none for an
+idle or archived agent, or a worktree agent) and `artifacts.openRequested` opening the artifact with the
+panel showing. `components/frame/Rail.test.tsx`: the rail's needs-you count and its click;
+`CommandBar.test.tsx`: an artifact agent found by title opens its artifact; `stores/ui.test.tsx`: Open on
+its toasts and `promptOnScreen` for it; main `agents-notify.test.ts`: the notification click route. `Dialogs.test.tsx`: New artifact closes on a scrim press only while untouched (a typed title, a changed
 project, a typed link or a dropped file keep it open; Esc, × and Cancel still close).
 `model.test.ts` (filters, use lines, reads/writes grouping, version labels, claude.ai host check and
 `importLinkError`, `kindFromFiles`, `entryCandidates`, `baseName`, `activeRetrieval` /
