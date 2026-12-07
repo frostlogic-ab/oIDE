@@ -640,7 +640,22 @@ code fences (``` or ~~~) is never read, so a heading inside an example is not th
 
 ## UI
 
-[screen-artifacts.md](screen-artifacts.md) › Boards. Code: `apps/desktop/src/renderer/src/screens/Artifacts/Board/`.
+[screen-artifacts.md](screen-artifacts.md) › Boards.
+
+**The header** (`BoardViewer.tsx` in the shared `ArtifactHeader.tsx`,
+[screen-artifacts › Header](screen-artifacts.md#header-artifactheadertsx)) has two fixed rows, so nothing
+wraps and nothing moves when a status comes or goes:
+
+- **Row 1, identity and the main actions** (one line): Back to Artifacts, the title with one meta line
+  ("Board · oide · v522 · 96 cards · last change by you 1m ago"), then Search cards (`/`), Plan with an
+  agent…, **New card**, the gear for Columns and properties, and ⋯ (Sources, Autopilot readiness, Rename,
+  Delete).
+- **Row 2, the status strip**: the Autopilot switch, its state line, its fix (Trust this project…, Set a
+  Queue column…, Check main again) and Ready: x of y on the left; the GitHub sync line, Sync now and the
+  flow line on the right. The right side gives way first on a narrow header (flow line, then sync line).
+  A board with no project, no source and no shipped cards shows row 1 only.
+
+Code: `apps/desktop/src/renderer/src/screens/Artifacts/Board/`.
 
 ### Deleting cards
 

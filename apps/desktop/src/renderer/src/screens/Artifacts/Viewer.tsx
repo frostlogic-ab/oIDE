@@ -31,6 +31,7 @@ import { ExtensionArtifactView } from '../../extensions/ExtensionArtifactView';
 import { artifactTypeOf } from '../../extensions/model';
 import { useExtensions } from '../../extensions/store';
 import { AgentPanel, AgentPanelStrip } from './AgentPanel';
+import { ArtifactHeader } from './ArtifactHeader';
 import { CommentToggle, DesignCommentPreview, DocCommentPreview } from './Comments';
 import { FilesPanel, useArtifactFile, type ArtifactFileState } from './FilesPanel';
 import { useArtifactDrafts } from './draftStore';
@@ -352,6 +353,12 @@ export function Viewer({
   const noFiles = meta.version === 0;
   const fileMode = otherPath !== null;
   const canSave = fileMode ? file.dirty && !file.saving : dirty && !saving;
+  const metaLine = [
+    extType ? `${extType.label} (${extType.displayName})` : KIND_LABEL[kind],
+    projectName || 'Personal',
+    noFiles ? 'no files yet' : `v${base.version}`,
+    ...(multi ? [`${meta.fileCount} files`] : []),
+  ].join(' · ');
 
   return (
     <section
@@ -367,37 +374,33 @@ export function Viewer({
         void (fileMode ? file.save() : save());
       }}
     >
-      <div className="flex items-center gap-3 px-5 py-3 border-b border-line bg-panel flex-wrap">
-        <Button size={32} icon="chevron-left" onClick={requestClose}>
-          Artifacts
-        </Button>
-        <div className="flex flex-col gap-0.5 min-w-0">
-          <h2 ref={headingRef} tabIndex={-1} className="m-0 text-[16px] font-semibold outline-none truncate" title={meta.title}>
-            {meta.title}
-          </h2>
-          <span className="text-[12px] text-ink-3">
-            {extType ? `${extType.label} (${extType.displayName})` : KIND_LABEL[kind]} · {projectName || 'Personal'} · {noFiles ? 'no files yet' : `v${base.version}`}
-            {multi && ` · ${meta.fileCount} files`}
-          </span>
-        </div>
-        {anyDirty && <Badge tone="warn">Unsaved changes</Badge>}
-        <div className="flex-1" />
-        {!meta.brokenImport && !noFiles && (
-          <Button size={32} variant="primary" onClick={() => void (fileMode ? file.save() : save())} disabled={!canSave}>
-            {(fileMode ? file.saving : saving) ? 'Saving…' : 'Save'}
-          </Button>
-        )}
-        <Menu
-          label={`More actions for ${meta.title}`}
-          align="end"
-          trigger={<Icon name="more" size={16} />}
-          triggerClassName="h-8 w-8 rounded-md border border-line-3 text-ink-2 hover:bg-raised"
-          items={[
-            { id: 'rename', label: 'Rename', onSelect: onRename },
-            { id: 'delete', label: 'Delete', danger: true, icon: 'trash', onSelect: onDelete },
-          ]}
-        />
-      </div>
+      <ArtifactHeader
+        title={meta.title}
+        meta={metaLine}
+        metaTitle={metaLine}
+        onBack={requestClose}
+        headingRef={headingRef}
+        badge={anyDirty && <Badge tone="warn">Unsaved changes</Badge>}
+        actions={
+          <>
+            {!meta.brokenImport && !noFiles && (
+              <Button size={32} variant="primary" onClick={() => void (fileMode ? file.save() : save())} disabled={!canSave}>
+                {(fileMode ? file.saving : saving) ? 'Saving…' : 'Save'}
+              </Button>
+            )}
+            <Menu
+              label={`More actions for ${meta.title}`}
+              align="end"
+              trigger={<Icon name="more" size={16} />}
+              triggerClassName="h-8 w-8 rounded-md border border-line-3 text-ink-2 hover:bg-raised"
+              items={[
+                { id: 'rename', label: 'Rename', onSelect: onRename },
+                { id: 'delete', label: 'Delete', danger: true, icon: 'trash', onSelect: onDelete },
+              ]}
+            />
+          </>
+        }
+      />
 
       {!fileMode && conflict && (
         <Banner tone="warn" role="alert">
