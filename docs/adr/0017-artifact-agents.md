@@ -14,8 +14,8 @@ store (ADR 0004, ADR 0014), not files of a repository, so a worktree is the wron
 would be told to commit and merge, could change the repo, and costs a `git worktree add` for nothing.
 
 ## Decision
-1. **An artifact agent** is an ordinary oIDE agent (the user's own unmodified `claude` CLI, queued
-   behind Max running, on the Wall, asking for permissions) with `AgentSpec.artifactId` and
+1. **An artifact agent** is an ordinary oIDE agent (the user's own unmodified `claude` CLI, not
+   queued behind Max running (amended 2026-12-07, below), on the Wall, asking for permissions) with `AgentSpec.artifactId` and
    `workIn: 'artifact-folder'`. Only main makes one (`artifacts.startAgent`); `agents.spawn` refuses
    both fields. One live agent per artifact (`busy` otherwise).
 2. **It works in an empty scratch folder** `<userData>/artifact-agents/<agentId>`: no repo, no
@@ -48,3 +48,23 @@ would be told to commit and merge, could change the repo, and costs a `git workt
   MCP. Large binary files go through `files` with base64 or `fromFile` (inside its own folder).
 - The picker script is part of every served HTML page; the artifact CSP still blocks all network
   access, and the page can post the parent only data the user sees before anything is sent.
+
+## Amendment (2026-12-07): artifact agents take no Max running slot
+Max running protects the machine and the plan from parallel *builders* (worktrees, checks, the gate).
+A chat in a scratch folder making MCP edits is not that load, yet it queued behind builders (a message
+to a board's agent waited an hour for an Autopilot builder) and, mid-turn, held a slot that kept the
+Autopilot governor from starting the next card.
+
+- `Supervisor.runningCount` skips agents whose spec has `workIn: 'artifact-folder'` (protocol
+  `takesRunningSlot`): they neither take nor free a slot, so a queued worktree agent never starts early
+  because an artifact agent finished.
+- `spawn` makes an artifact agent `starting`, not `queued`, and launches it at once; a resume (`enqueueResume`)
+  and `wake()` start it or hand its idle process its messages at once too, whoever waits on the same
+  account. `pump()` skips the slot check for one that still sits in the queue (restored queued, or resumed
+  while its cancelled launch unwinds).
+- The governor's "an agent on the account is queued" line ignores artifact agents, so they never cause a
+  `no_slot` hold for Autopilot or Schedules.
+- Rate limits and sign-in still apply as before: a rate-limited artifact agent stops `rate-limited` and is
+  not retried, and a rate-limited agent (artifact or not) still holds the account in the governor.
+- The artifact agent panel no longer disables its composer and feedback tray with "Queued…"; the status
+  shows "Starting…" during the launch. Settings › Agents › Max running says artifact agents don't count.
