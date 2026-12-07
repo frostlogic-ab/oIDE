@@ -44,11 +44,12 @@ async function boot() {
       const { useRouter } = await import('./stores/router');
       useRouter.getState().replace('source-control');
     }
-    // `?artifact=<id>` opens that artifact (a board, say) in Artifacts (dev screenshots).
+    // `?artifact=<id>` opens that artifact (a board, say) in Artifacts; `&open=0` selects it in the grid
+    // with its detail pane instead (dev screenshots).
     const artifactId = q.get('artifact');
     if (artifactId) {
       const { useRouter } = await import('./stores/router');
-      useRouter.getState().replace('artifacts', { artifactId, open: true });
+      useRouter.getState().replace('artifacts', { artifactId, open: q.get('open') !== '0' });
     }
     // `&click=<aria-label>` clicks that button once it renders, e.g. to open a dialog (dev screenshots).
     const click = q.get('click');
