@@ -28,6 +28,7 @@ const invoke = vi.fn(async (command: string, input?: unknown): Promise<unknown> 
     const i = input as { spec: unknown; rule: unknown; enabled: boolean };
     return { id: 'sch-1', spec: i.spec, rule: i.rule, enabled: i.enabled, anchorAt: 1, createdAt: 1, updatedAt: 1 };
   }
+  if (command === 'dialog.pickFiles') return { attachments: [{ kind: 'file', path: '/tmp/spec.pdf', name: 'spec.pdf', size: 2048 }], rejected: [] };
   if (command === 'settings.forProject') {
     const d = projectDefaults[(input as { projectId: string }).projectId];
     if (d) return { ...d, techniques: [] };
@@ -142,6 +143,67 @@ describe('Spawn', () => {
     });
     expect(spawnCall()).toBeUndefined();
     expect(screen.getByText('Describe what the agent should do.')).toBeTruthy();
+    // The goal gets focus, marked invalid and described by its error.
+    const goal = screen.getByLabelText('Goal');
+    expect(document.activeElement).toBe(goal);
+    expect(goal.getAttribute('aria-invalid')).toBe('true');
+    expect(document.getElementById(goal.getAttribute('aria-describedby')!)?.textContent).toBe('Describe what the agent should do.');
+  });
+
+  describe('takes the person to the first error', () => {
+    let scrolled: Element[];
+    beforeEach(() => {
+      // jsdom has no layout, so no scrollIntoView: record what was brought into view instead.
+      scrolled = [];
+      const proto = Element.prototype as { scrollIntoView?: (arg?: unknown) => void };
+      const had = Object.prototype.hasOwnProperty.call(proto, 'scrollIntoView');
+      const prev = proto.scrollIntoView;
+      proto.scrollIntoView = function (this: Element) {
+        scrolled.push(this);
+      };
+      onTestFinished(() => {
+        if (had) proto.scrollIntoView = prev;
+        else delete proto.scrollIntoView;
+      });
+    });
+
+    it('Save as schedule… with Bypass focuses the Mode control, which its error describes', () => {
+      render(<SpawnScreen />);
+      fireEvent.change(screen.getByLabelText('Goal'), { target: { value: 'Bump the dependencies.' } });
+      fireEvent.click(screen.getByRole('radio', { name: /Bypass permissions/ }));
+      fireEvent.click(screen.getByRole('button', { name: 'Save as schedule…' }));
+      const error = screen.getByText(/A schedule never runs in Bypass/);
+      expect(document.activeElement).toBe(screen.getByRole('radio', { name: /Bypass permissions/ }));
+      const group = screen.getByRole('radiogroup', { name: 'Mode' });
+      expect(group.getAttribute('aria-invalid')).toBe('true');
+      expect(document.getElementById(group.getAttribute('aria-describedby')!)).toBe(error);
+      expect(scrolled.some((el) => el.contains(error))).toBe(true);
+      // Picking another mode clears the error and its link.
+      fireEvent.click(screen.getByRole('radio', { name: /^Auto/ }));
+      expect(group.getAttribute('aria-invalid')).toBeNull();
+      expect(group.getAttribute('aria-describedby')).toBeNull();
+    });
+
+    it('a form-level error (attachments on a schedule) is an alert scrolled into view; focus stays put', async () => {
+      render(<SpawnScreen />);
+      fireEvent.change(screen.getByLabelText('Goal'), { target: { value: 'Read the spec.' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Attach file' }));
+      await screen.findByRole('button', { name: 'Remove spec.pdf' });
+      const button = screen.getByRole('button', { name: 'Save as schedule…' });
+      button.focus();
+      fireEvent.click(button);
+      const alert = screen.getAllByRole('alert').find((a) => /Attachments are not saved with a schedule/.test(a.textContent ?? ''));
+      expect(alert).toBeTruthy();
+      expect(scrolled).toContain(alert);
+      expect(document.activeElement).toBe(button);
+    });
+
+    it('the first field in form order wins (goal before mode)', () => {
+      render(<SpawnScreen />);
+      fireEvent.click(screen.getByRole('radio', { name: /Bypass permissions/ }));
+      fireEvent.click(screen.getByRole('button', { name: 'Save as schedule…' }));
+      expect(document.activeElement).toBe(screen.getByLabelText('Goal'));
+    });
   });
 
   it('offers Bypass together with the project folder, and warns that it edits the checkout (ADR 0043)', () => {
