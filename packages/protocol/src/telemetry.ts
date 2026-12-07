@@ -966,8 +966,8 @@ export const TELEMETRY_EVENTS = {
   main_fix: def({
     from: 'main',
     question:
-      'Main fails: does Autopilot fix main on its own (autopilot.md › Fix main on its own)? How often does oIDE start a fixer agent, does its fix land, does it fail (the gate gave up, its budget ran out, it errored or was discarded), or does it wait for a person to land it? Sent once per step of a fixer; never the project, the check, the commit or the agent.',
-    props: z.object({ outcome: z.enum(['started', 'landed', 'failed', 'waiting_person']) }),
+      'Main fails: does Autopilot fix main on its own (autopilot.md › Fix main on its own)? How often does oIDE start a fixer agent, does its fix land, does it fail (the gate gave up, its budget ran out, it errored or was discarded), or does it wait for a person to land it? And which red signal brought it (a declared check failing on main, red CI on main, or both on the same commit): does fixing red CI work as well? Sent once per step of a fixer; never the project, the check, the workflow, the commit or the agent.',
+    props: z.object({ outcome: z.enum(['started', 'landed', 'failed', 'waiting_person']), source: z.enum(['checks', 'ci', 'both']) }),
   }),
   autopilot_budget_hit: def({
     from: 'main',

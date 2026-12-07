@@ -239,16 +239,22 @@ else its first board, in the first column that is not the queue: the run, the fa
 since the last green run and acceptance criteria. Never into the queue, so a person approves the fix.
 While it is open no second card is added: another workflow that fails meanwhile joins it with the comment
 `<workflow> is failing too: <run link>`. Once none of its workflows is red, it gets the oIDE comment
-`<branch> is green again.` Details: [autopilot](autopilot.md#main-stays-green).
+`<branch> is green again.` With Fix main on its own on and the board's Autopilot on, the failure becomes a
+[fixer card](#fixer-cards) at the top of the queue instead (not for jobs that never ran or were cancelled).
+Details: [autopilot](autopilot.md#main-stays-green).
 
 ## Fixer cards
 
-When the verification gate finds one of a project's declared checks failing on main, and the project's board has
-Autopilot on with Fix main on its own on, main adds one card (author `oide`) **at the top of the queue**:
-`Fix main: <check> fails on <sha7>`, with the failing checks and their commands, the commit, the merges since the
-check last passed, the failing part of its output and acceptance criteria. Unlike a Main CI card it goes into
+When the verification gate finds one of a project's declared checks failing on main, or GitHub CI on main turns
+red, and the project's board has Autopilot on with Fix main on its own on, main adds one card (author `oide`)
+**at the top of the queue**: `Fix main: <check> fails on <sha7>` (or `Fix main: <workflow> fails on <sha7>`), with
+the failing checks and their commands (or the run link and failing jobs), the commit, the merges since it last
+passed, the failing part of its output (for CI: the first 4 KB of the failed jobs' log) and acceptance criteria.
+One fixer for both signals: when the other one fails on the same commit, it is added to the card as an oIDE
+comment instead of a second card. Unlike a Main CI card it goes into
 the queue, approved by the setting, and Autopilot starts it despite its hold on main; it follows its agent like
-any card (In progress, In review, Shipped). Details: [autopilot › Fix main on its own](autopilot.md#fix-main-on-its-own).
+any card (In progress, In review, Shipped). Details: [autopilot › Fix main on its own](autopilot.md#fix-main-on-its-own)
+and [Red CI on main](autopilot.md#red-ci-on-main).
 
 ## Plan with an agent
 
