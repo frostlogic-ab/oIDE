@@ -47,6 +47,7 @@ export const ACTION_LABELS: Readonly<Record<string, string>> = {
   'nav.forward': 'Go forward',
   'app.newWindow': 'Open a new window',
   'wall.search': 'Wall: search agents',
+  'board.search': 'Board: search cards',
   'shortcuts.show': 'Show keyboard shortcuts',
   'files.search': 'Files: search in files',
   'files.terminal': 'Files: show or hide the terminal panel',

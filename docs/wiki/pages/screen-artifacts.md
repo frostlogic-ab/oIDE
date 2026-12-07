@@ -95,9 +95,9 @@ Code: `apps/desktop/src/renderer/src/screens/Artifacts/`.
   - Shared, at the bottom: Project and "Where it lives" ("In the project's repo", `.oide/artifacts/`,
     needs a project; or "Personal"). Default: the repo for a new artifact with a project, Personal
     for an import, until the user picks.
-- **Open (Viewer.tsx)**: back button, title, "Kind · project · vN" (plus "· 9 files" for several
-  files, "no files yet" at version 0), Unsaved changes badge, Save, and a "More actions" menu
-  (Rename, Delete). Below it, left to right: the **Agent panel** (`AgentPanel.tsx`, below), the
+- **Open (Viewer.tsx)**: the shared header (below): back button, title, "Kind · project · vN" (plus
+  "· 9 files" for several files, "no files yet" at version 0), Unsaved changes badge, Save, and a
+  "More actions" menu (Rename, Delete). Below it, left to right: the **Agent panel** (`AgentPanel.tsx`, below), the
   Files panel when there are several files, and one content pane (a `<main>`). The pane's toolbar
   has a **View** switch, the shared `SegmentedControl` (a radio group: roving tabindex, arrow keys,
   Home / End): docs and designs **Preview | Code | Compare**, whiteboards **Board | Compare**; and,
@@ -217,6 +217,24 @@ Code: `apps/desktop/src/renderer/src/screens/Artifacts/`.
   read-only Monaco diff (`VersionDiff.tsx`, same theme as the Review split view) with a "+N −M
   lines" count. Whiteboard JSON is pretty-printed first so the diff is per property.
 
+### Header (`ArtifactHeader.tsx`)
+
+Every open artifact (doc, design, whiteboard, board) uses one header shell, so Back and the title sit
+in the same place and row 1 has the same height (56px, `h-14`) for every kind. Row 1 never wraps
+(`items-center`, no `flex-wrap`): **Artifacts** (back), the title (`h2`, cut short, full title in
+`title`) over one meta line (also cut short, full text in its `title`), an optional badge after the
+title ("Unsaved changes"), and the actions on the right. An optional **strip** (`ArtifactHeaderStrip`,
+32px, `bg-panel`, `border-b`) sits under it for status that comes and goes, so a hold reason or a sync
+warning never moves the actions or changes the height of row 1. Only boards use the strip today.
+
+The wrapper is a container (`@container`), and its parts give way by the header's own width (container
+queries, as `AgentPanel.tsx` uses), never the window's. For a board: below 1040px the flow line becomes
+an info icon; below 900px **Plan with an agent…** shows its icon only (name and tooltip keep the
+label); below 820px the sync line hides; below 760px **Search cards** becomes an icon button that opens
+the field (`/` opens and focuses it too; it closes again when empty and it loses focus). The open
+artifact's canvas ([Artifacts.dc.html](../raw/design/Artifacts.dc.html)) draws only the library, not an
+open artifact's header, so this layout adds to the design rather than departing from it.
+
 ### Boards (kanban, [ADR 0022](../../adr/0022-kanban-boards.md))
 
 Model, operations and agent tools: [kanban-boards.md](kanban-boards.md). Code: `Board/`.
@@ -226,10 +244,20 @@ Model, operations and agent tools: [kanban-boards.md](kanban-boards.md). Code: `
   `role="img"` "Board: <title>, N columns, M cards"); `KindThumb` draws four lanes for version 0.
   New artifact (create) offers **Board** (and Files detects a `board.json`); a claude.ai link never
   makes a board.
-- **Open (`BoardViewer.tsx`)** in place of the Viewer: back button, title, "Board · project · vN ·
-  N cards · last change by <you / agent> <time>", **Search cards** (title, description and property
-  values; drag and drop is off while searching), **Columns and properties**, **New card** (adds
-  "Untitled" at the top of the first column and opens it), and More actions (Rename, Delete). Below:
+- **Open (`BoardViewer.tsx`)** in place of the Viewer, under the shared header (below). Row 1: back
+  button, title, "Board · project · vN · N cards · last change by <you / agent> <time>", then
+  **Search cards** (200px; title, description and property values; drag and drop is off while
+  searching; `/` focuses it, action `board.search`), **Plan with an agent…**, **New card** (primary;
+  adds "Untitled" at the top of the first column and opens it), a gear icon button **Columns and
+  properties** (its name and tooltip), and More actions (Sources, Autopilot readiness, Rename,
+  Delete). The **status strip** under it (`role="group"` "Board status"): on the left the Autopilot
+  switch, its state line (cut short, full text in its tooltip), Trust this project… / Set a Queue
+  column… / Check main again when they apply, and "Ready: 7 of 9"; on the right the sync line, **Sync
+  now** (28px) and the flow line ([screen-usage](screen-usage.md)). The right side only takes the room
+  the Autopilot side leaves, so its lines give way first (the flow line, then the sync line); below
+  1040px of header width the flow line becomes an info icon with the line as its tooltip, below 820px
+  the sync line hides (Sync now's tooltip says it, and turns Sync now amber for a warning). A board
+  with no project, no source and nothing shipped has no strip. Below:
   the Agent panel (the board's artifact agent; with no conversation it points whole features to **Plan
   with an agent…**, with its own button, and keeps the chat for small board changes:
   [kanban-boards](kanban-boards.md#plan-with-an-agent)), the
@@ -239,8 +267,8 @@ Model, operations and agent tools: [kanban-boards.md](kanban-boards.md). Code: `
 - **GitHub issues** ([kanban-boards](kanban-boards.md#sources-github-issues)): Columns and properties has a
   **Sources** tab (also More actions › Sources): add a GitHub Issues source (label, default `oide`; target
   column, never the queue), change its column, remove it; the last sync's result; the form is disabled with the
-  reason when gh is missing, the project is not trusted or the board has no project. With a source, the header
-  shows **Sync now** (disabled with the reason, or until the 2-minute limit passes; never by the back-off after
+  reason when gh is missing, the project is not trusted or the board has no project. With a source, the header's
+  strip shows **Sync now** (disabled with the reason, or until the 2-minute limit passes; never by the back-off after
   gh errors) and "12 issues · synced 3m
   ago" (or why it does not sync, or the last error). The card panel shows the **Issue** link ("Imported from
   #7 in owner/repo", opened in the browser), a note when the issue changed on GitHub, and **Refresh from
@@ -496,7 +524,12 @@ reason, a claude.ai/design link becomes nine files, `busy`, `needs_project`, can
 written, `conflict`), `excalidraw-env.test.ts` (asset path, CDN sources dropped). E2E
 `apps/desktop/e2e/artifacts.spec.ts`: the dialog opens on create, a chat link is refused in the
 claude.ai link import, then back on create it makes a doc that is edited in Monaco and saved as v2; draw on a whiteboard in the
-packaged-CSP build and save v2 with bundled fonts and no CSP violations.
+packaged-CSP build and save v2 with bundled fonts and no CSP violations. E2E `apps/desktop/e2e/board-header.spec.ts`
+(1280×800, Agent panel open): a board's header is two rows, every row-1 control on the row's vertical
+centre (±2px), the strip right under it; Autopilot's line and an open card panel change neither row 1
+nor the header's height; `/` focuses Search cards; a doc's header has the same row height with Back and
+the title in the same place. `Board.test.tsx` › The board header: what sits in row 1 and in the strip,
+the gear's name and tooltip, no strip for a board with no project, `/` and the narrow search button.
 
 ## Gaps
 

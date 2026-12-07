@@ -3,10 +3,10 @@ import { rmdir } from 'node:fs/promises';
 import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { AGY_DEFAULT_MODEL, CODEX_DEFAULT_MODEL, type AgentDriver, type detectAntigravity, type detectCodex } from '@oide/agent-core';
 import { Git, WorktreeManager, commit as gitCommit, isInside, mergedInOnly, onlyBaseMergedIn, resolvedBaseMerge, resolveTool, samePath, setRepoTrustResolver, status as gitStatus, worktreeFingerprint, type GhCli } from '@oide/git';
-import { OideMcpServer, type ArtifactsBackend as McpArtifactsBackend } from '@oide/mcp-server';
+import { ArtifactWriteConflict, OideMcpServer, type ArtifactsBackend as McpArtifactsBackend } from '@oide/mcp-server';
 import { z } from 'zod';
 import { forgeAutoMergeOn, landingModeOf, migrateLandingModes, appVersionValue, FLOW_CHECKS_HASH_LENGTH, shortCliVersion, BOARD_OIDE_AUTHOR, BOARD_OIDE_AUTHOR_NAME, BoardPlanError, boardOpsArea, checkPlanningOps, planProposal, type ProposalPlan, type ProposedBy, type BoardPlanRefusal, countBucket, DEFAULT_ACCOUNT, reachCommands, parseBoard, PERMISSION_MODE_LABELS, providerOf, resolveModel, serializeBoard, type AgentArtifactFileInput, type ArtifactMeta, type BoardOp, type AgentProvider, type ModelStrategy, type PermissionMode } from '@oide/protocol';
-import { ArtifactStore, SqliteSecretStore, openStore, readOideFile, type Store } from '@oide/store';
+import { ArtifactError, ArtifactStore, SqliteSecretStore, openStore, readOideFile, type Store } from '@oide/store';
 import type { MainContext } from '../context.js';
 import { CleanupQueue, CleanupScheduler, folderName, isLockedFileError, isRetryableDeleteError } from '../reliability/cleanup-queue.js';
 import { TreeDeleter } from '../reliability/tree-deleter.js';
@@ -265,6 +265,26 @@ export function mcpArtifacts(store: ArtifactStore, trusted: (projectId: string) 
     }
     return serializeBoard(board);
   };
+  /** A version's author in words an agent can repeat (`changed since you read it (v4, by ...)`). */
+  const authorName = (author: string): string => {
+    if (author === 'user') return 'the user';
+    if (author.startsWith('agent:')) {
+      const title = extras.agentTitle?.(author.slice('agent:'.length));
+      return title ? `agent "${title}"` : 'another agent';
+    }
+    if (author === 'oide') return 'oIDE';
+    if (author === 'reviewer') return 'a reviewer';
+    return 'someone else';
+  };
+  /** A whole write from a version the agent saw: the store's `seenVersion` conflict, named for the agent. */
+  const fromSeen = async (write: () => Promise<ArtifactMeta>): Promise<ArtifactMeta> => {
+    try {
+      return await write();
+    } catch (e) {
+      if (e instanceof ArtifactError && e.newer) throw new ArtifactWriteConflict({ title: e.newer.title, version: e.newer.version, by: authorName(e.newer.author) });
+      throw e;
+    }
+  };
   return {
     files: async (ctx, id) => {
       requireVisible(ctx, id);
@@ -280,7 +300,8 @@ export function mcpArtifacts(store: ArtifactStore, trusted: (projectId: string) 
       refuseBoardWrite(m);
       const files = await decode(ctx.agentId, change.files);
       if (change.content !== undefined) files.push({ path: change.entry ?? m.entry, encoding: 'base64', data: Buffer.from(change.content, 'utf8').toString('base64') });
-      return store.writeFilesForAgent(id, { files, ...(change.deletes ? { deletes: change.deletes } : {}), ...(change.entry ? { entry: change.entry } : {}), ...(change.note ? { note: change.note } : {}) }, ctx.agentId);
+      const seen = change.baseVersion !== undefined ? { seenVersion: change.baseVersion } : {};
+      return fromSeen(() => store.writeFilesForAgent(id, { files, ...(change.deletes ? { deletes: change.deletes } : {}), ...(change.entry ? { entry: change.entry } : {}), ...(change.note ? { note: change.note } : {}), ...seen }, ctx.agentId));
     },
     isRetrievalAgent: (agentId) => extras.retrieval?.()?.isRetrievalAgent(agentId) ?? false,
     retrievalAddFiles: (ctx, id, files) => retrieval().addFiles(ctx.agentId, id, files),
@@ -296,12 +317,12 @@ export function mcpArtifacts(store: ArtifactStore, trusted: (projectId: string) 
       store.recordUse(id, ctx.agentId, 'read');
       return r;
     },
-    write: async (ctx, id, content) => {
+    write: async (ctx, id, content, _note, opts) => {
       requireWritable(ctx.agentId, id);
       const m = (await store.read(id)).meta;
       if (!visible(ctx, m)) throw new Error(hidden(id));
       refuseBoardWrite(m);
-      return store.write(id, content, ctx.agentId);
+      return fromSeen(() => store.write(id, content, ctx.agentId, opts?.baseVersion !== undefined ? { seenVersion: opts.baseVersion } : {}));
     },
     readBoard: async (ctx, id) => {
       requireVisible(ctx, id);
