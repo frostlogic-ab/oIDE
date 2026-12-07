@@ -47,7 +47,7 @@ describe('artifact agent (main services, fake-claude)', () => {
     expect(await h.fails('artifacts.startAgent', { id: 'nope', text: 'Hi' })).toBe('not_found');
 
     const a = await h.call('artifacts.startAgent', { id: art.id, text: 'Make the heading bigger.', mode: 'acceptEdits' });
-    expect(a).toMatchObject({ artifactId: art.id, workIn: 'artifact-folder', title: 'Edit Landing page', projectId: p.id, mode: 'acceptEdits' });
+    expect(a).toMatchObject({ artifactId: art.id, workIn: 'artifact-folder', title: 'Make the heading bigger.', projectId: p.id, mode: 'acceptEdits' });
     expect(await h.fails('artifacts.startAgent', { id: art.id, text: 'Again' })).toBe('busy');
 
     const idle = await waitFor(async () => {
@@ -130,7 +130,7 @@ describe('artifact agent (main services, fake-claude)', () => {
     expect(await h.fails('artifacts.commit', { id: art.id, agentId: 'not-its-agent' })).toBe('invalid_input');
 
     const out = await h.call('artifacts.commit', { id: art.id, agentId: asked.id });
-    expect(out.commit).toMatchObject({ message: 'Update the Site artifact', agent: 'Edit Site' });
+    expect(out.commit).toMatchObject({ message: 'Update the Site artifact', agent: 'Which colour should the heading be?' });
     expect(out.state).toMatchObject({ committable: true, changes: 0 });
     const files = git(p.path, 'show', '--name-only', '--format=', 'HEAD').trim().split('\n');
     expect(files.length).toBeGreaterThan(0);

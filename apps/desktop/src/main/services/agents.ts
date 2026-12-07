@@ -1174,9 +1174,10 @@ export class AgentsService {
     return this.contractSafe(s);
   }
 
-  listArchived(input: { projectId?: string; query?: string; limit: number; cursor?: { at: number; id: string } }): ArchivedPage {
-    // The Wall's Archived view: an artifact agent's earlier conversations belong to its artifact (ADR 0017, amendment 2026-12-07).
-    const page = this.o.store.agents.listArchived({ ...input, artifactAgents: false });
+  listArchived(input: { projectId?: string; artifactId?: string; query?: string; limit: number; cursor?: { at: number; id: string } }): ArchivedPage {
+    // The Wall's Archived view: an artifact agent's earlier conversations belong to its artifact (ADR 0017,
+    // amendment 2026-12-07); with `artifactId`, only those (the artifact's Agent panel › History).
+    const page = this.o.store.agents.listArchived(input.artifactId ? input : { ...input, artifactAgents: false });
     for (const sk of this.o.store.agents.skipped) this.o.ctx.log.warn('archived agent row unreadable; left out', sk);
     const items = page.records.flatMap((r) => (this.o.projects.get(r.projectId) ? (this.archivedSummary(r) ?? []) : []));
     for (const r of page.records) {

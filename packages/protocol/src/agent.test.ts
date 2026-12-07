@@ -43,6 +43,12 @@ describe('archive contract', () => {
     expect(() => AgentSummary.parse({ ...base, archived: { at: 5, reason: 'lost' } })).toThrow();
     expect(Commands['agents.listArchived'].input.parse({})).toEqual({ limit: 50 });
     expect(() => Commands['agents.listArchived'].input.parse({ limit: 1000 })).toThrow();
+    // The artifact Agent panel's History filters by artifact.
+    expect(Commands['agents.listArchived'].input.parse({ artifactId: 'art-1' })).toEqual({ artifactId: 'art-1', limit: 50 });
+    expect(() => Commands['agents.listArchived'].input.parse({ artifactId: '' })).toThrow();
+    // Plan with an agent: Stop and plan.
+    expect(Commands['artifacts.planBoard'].input.parse({ id: 'b1', goal: 'Add SSO', stop: true })).toMatchObject({ stop: true, context: [] });
+    expect(() => Commands['artifacts.planBoard'].input.parse({ id: 'b1', goal: 'Add SSO', stop: 'yes' })).toThrow();
     expect(Commands['agents.deletePermanently'].output.parse({ deleted: true })).toEqual({ deleted: true });
     expect(Events['agents.archived'].parse(s).archived?.reason).toBe('merged');
   });

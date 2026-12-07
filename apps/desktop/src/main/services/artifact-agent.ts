@@ -52,6 +52,12 @@ export interface ArtifactAgentDeps {
   /** Live agents (the Wall). */
   agents(): AgentSummary[];
   spawn(spec: AgentSpecInput): Promise<AgentSummary[]>;
+  /**
+   * End a conversation so a new one can start (Plan with an agent): stop it when it works (`agents.stop`),
+   * then archive it. It stays in the artifact's History and can be continued from there.
+   */
+  stop?(agentId: string): Promise<void>;
+  archive?(agentId: string): Promise<AgentSummary>;
   /** Projects that exist (the artifact's own project may have been removed). */
   hasProject(projectId: string): boolean;
   /** What Spawn would use for this project and agent CLI: the default permission mode and model strategy. */
@@ -105,6 +111,8 @@ export interface PlanBoardInput {
   model?: ModelSlot;
   /** Where Plan with an agent… was opened (telemetry only); the board header when not given. */
   source?: BoardPlanSource;
+  /** Stop the board's conversation when it is still working (the dialog's Stop and plan). */
+  stop?: boolean;
 }
 
 /** A planning agent's title: "Plan: " and the start of the goal. */
@@ -113,9 +121,19 @@ export function boardPlanTitle(goal: string): string {
   return `Plan: ${line.length > 60 ? `${line.slice(0, 59)}…` : line}`;
 }
 
-/** The agent's title in the panel, Focus and the Command bar. */
-export function artifactAgentTitle(meta: Pick<ArtifactMeta, 'title'>): string {
-  return `Edit ${meta.title}`.replace(/\s+/g, ' ').trim().slice(0, 200);
+/** The longest title an artifact conversation gets from its first message. */
+export const ARTIFACT_AGENT_TITLE_MAX = 60;
+
+/**
+ * The agent's title in the panel's History, Focus and the Command bar: the first line of its first
+ * message ("Add a Shipped column…", at most 60 characters), so the artifact's conversations tell
+ * apart. "Edit <artifact>" when the message has no words (only attachments).
+ */
+export function artifactAgentTitle(meta: Pick<ArtifactMeta, 'title'>, firstMessage = ''): string {
+  const line = (firstMessage.split(/\r?\n/).find((l) => l.trim()) ?? '').replace(/\s+/g, ' ').trim();
+  if (!line) return `Edit ${meta.title}`.replace(/\s+/g, ' ').trim().slice(0, 200);
+  const chars = [...line];
+  return chars.length > ARTIFACT_AGENT_TITLE_MAX ? `${chars.slice(0, ARTIFACT_AGENT_TITLE_MAX - 1).join('').trimEnd()}…` : line;
 }
 
 /** The live (not archived) agent of an artifact, newest first. */
@@ -143,7 +161,7 @@ export class ArtifactAgentService {
     const [agent] = await this.d.spawn({
       ...(input.provider && input.provider !== 'claude' ? { provider: input.provider } : {}),
       projectId,
-      title: artifactAgentTitle(meta),
+      title: artifactAgentTitle(meta, input.text),
       goal: input.text,
       workIn: 'artifact-folder',
       artifactId: meta.id,
@@ -172,7 +190,9 @@ export class ArtifactAgentService {
     const plan = this.d.plan;
     if (!plan) throw new IpcError('Planning is not available here.', 'unavailable');
     const live = liveArtifactAgent(this.d.agents(), meta.id);
-    if (live) throw new IpcError(`${live.title} already works on this board. Wait for it to finish, or archive it, then plan again.`, 'busy');
+    if (live && WORKING.has(live.status) && !input.stop) {
+      throw new IpcError(`${live.title} is still working on this board. Stop it and plan, or wait until its turn ends.`, 'busy');
+    }
     const projectId = this.projectFor(meta, input.projectId);
     const projectPath = plan.projectPath(projectId);
     if (!projectPath) throw new IpcError("The board's project is not open in oIDE.", 'needs_project');
@@ -204,6 +224,8 @@ export class ArtifactAgentService {
     const wanted = input.mode ?? defaults.mode;
     const mode: PermissionMode = wanted === 'bypassPermissions' ? 'auto' : wanted;
     const strategy: ModelStrategy = input.model ? { kind: 'single', lead: input.model } : defaults.strategy;
+    // Every check passed: the board's current conversation ends (it stays in History) so the planning one is its agent.
+    if (live) await this.endConversation(live);
     const [agent] = await this.d.spawn({
       projectId,
       title: boardPlanTitle(input.goal),
@@ -220,6 +242,20 @@ export class ArtifactAgentService {
     if (!agent) throw new IpcError('The planning agent could not be started.', 'internal');
     this.d.track?.('board_plan_started', { context: countBucket(context.length), source: input.source ?? 'header' });
     return agent;
+  }
+
+  /** Stop (when it works) and archive an artifact's conversation: it stays in the artifact's History. */
+  private async endConversation(agent: AgentSummary): Promise<void> {
+    if (!this.d.archive) throw new IpcError(`${agent.title} still works on this artifact. Archive it, then try again.`, 'busy');
+    if (WORKING.has(agent.status)) {
+      if (!this.d.stop) throw new IpcError(`${agent.title} is still working on this artifact. Stop it first.`, 'busy');
+      await this.d.stop(agent.id);
+    }
+    try {
+      await this.d.archive(agent.id);
+    } catch (err) {
+      throw new IpcError(`Couldn't end ${agent.title}: ${(err as Error).message}`, 'busy');
+    }
   }
 
   /** The project an artifact agent runs under: the artifact's own, else `fallback` (`needs_project` when neither is open). */

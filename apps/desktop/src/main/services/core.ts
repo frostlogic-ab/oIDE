@@ -771,6 +771,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     metaOf: (id) => artifacts.metaOf(id),
     agents: () => agents.list(),
     spawn: (spec) => agents.spawn(spec, { artifactAgent: true }),
+    stop: (id) => agents.supervisor.stop(id),
+    archive: (id) => agents.archive(id),
     hasProject: (id) => !!projects.get(id),
     defaults: agentDefaults,
     track: (name, props) => void ctx.telemetry?.service.track(name, props),
