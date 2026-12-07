@@ -153,6 +153,11 @@ export function registerArtifactHandlers(router: IpcRouter, s: Services, ctx: Ma
     s.artifactNetwork.forgetOnce(id);
     return OK;
   });
+  // A design's "On cards" (kanban-boards.md › Designs): the board cards that link it.
+  router.register('artifacts.designCards', ({ id }) => {
+    metaOf(id);
+    return wrap(a.cardsLinking(id));
+  });
   // Grid cards: a cached snapshot of a design, the start of a doc (artifact-thumbnails.ts).
   router.register('artifacts.thumbnail', ({ id }) => {
     metaOf(id);

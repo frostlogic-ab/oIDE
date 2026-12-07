@@ -32,6 +32,7 @@ import { artifactTypeOf } from '../../extensions/model';
 import { useExtensions } from '../../extensions/store';
 import { AgentPanel, AgentPanelStrip } from './AgentPanel';
 import { ArtifactHeader } from './ArtifactHeader';
+import { DesignCardsStrip } from './DesignCards';
 import { CommentToggle, DesignCommentPreview, DocCommentPreview } from './Comments';
 import { FilesPanel, useArtifactFile, type ArtifactFileState } from './FilesPanel';
 import { useArtifactDrafts } from './draftStore';
@@ -381,6 +382,7 @@ export function Viewer({
         onBack={requestClose}
         headingRef={headingRef}
         badge={anyDirty && <Badge tone="warn">Unsaved changes</Badge>}
+        strip={<DesignCardsStrip meta={meta} />}
         actions={
           <>
             {!meta.brokenImport && !noFiles && (

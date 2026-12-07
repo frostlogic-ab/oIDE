@@ -22,6 +22,7 @@ import { CriteriaChecklist } from '../../Review/CriteriaChecklist';
 import { approvalText, blockerCandidates, chipStyle, commentAuthorLabel, withAcceptanceCriteria, type CardApproval } from './boardModel';
 import { imageFiles, insertImageMarkdown, readCardImage, rememberCardImage, useCardImages, type PendingCardImage } from './cardImages';
 import { DeleteCardDialog } from './DeleteCardDialog';
+import { CardDesigns, designsForBuilder, useLinkableDesigns } from './CardDesigns';
 
 export interface CardPanelProps {
   meta: ArtifactMeta;
@@ -71,15 +72,19 @@ export function CardPanel({ meta, board, card, agents, approval, onApprove, onOp
   const update = (patch: Omit<Extract<BoardOp, { op: 'update_card' }>, 'op' | 'cardId'>) => apply([{ op: 'update_card', cardId: card.id, ...patch }]);
   const setProp = (p: BoardProperty, v: BoardValueInput) => update({ props: { [p.id]: v } });
 
+  // Linked designs (kanban-boards.md › Designs): shown here, and given to the agent Start an agent opens.
+  const linkable = useLinkableDesigns(meta.projectId);
   const startAgent = () =>
-    guard(() =>
-    useRouter.getState().navigate('spawn', {
-      ...(meta.projectId ? { projectId: meta.projectId } : {}),
-      goal: goalForCard(board, card, { boardId: meta.id, boardTitle: meta.title }),
-      context: [{ kind: 'artifact', id: meta.id, title: meta.title }],
-      card: { boardId: meta.id, cardId: card.id },
-    }),
-    );
+    guard(() => {
+      const designs = designsForBuilder(card, meta.projectId, linkable);
+      useRouter.getState().navigate('spawn', {
+        ...(meta.projectId ? { projectId: meta.projectId } : {}),
+        goal: goalForCard(board, card, { boardId: meta.id, boardTitle: meta.title }, { designs }),
+        context: [{ kind: 'artifact', id: meta.id, title: meta.title }, ...designs.map((d) => ({ kind: 'artifact' as const, id: d.id, title: d.title }))],
+        card: { boardId: meta.id, cardId: card.id },
+      });
+    });
+  const openDesign = (id: string) => guard(() => useRouter.getState().navigate('artifacts', { artifactId: id, open: true }));
 
   return (
     <ResizableAside panel={PANELS.boardCard} aria-labelledby={headingId} className="min-h-0 flex flex-col bg-panel border-l border-line box-border">
@@ -137,6 +142,8 @@ export function CardPanel({ meta, board, card, agents, approval, onApprove, onOp
         <BlockersField board={board} card={card} apply={apply} announce={announce} onOpenCard={onOpenCard} />
 
         <FoundOnTheWay board={board} card={card} onOpenCard={onOpenCard} />
+
+        <CardDesigns card={card} linkable={linkable} apply={apply} announce={announce} onOpenDesign={openDesign} />
 
         <section aria-label="Agents" className="flex flex-col gap-2">
           <h4 className="m-0 text-[11px] font-semibold text-ink-3 uppercase tracking-[0.04em]">Agents</h4>

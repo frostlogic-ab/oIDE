@@ -918,6 +918,19 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
       const truncated = a.meta.kind === 'doc' && a.content.length > 6144;
       return { type: 'text' as const, content: truncated ? a.content.slice(0, 6144) : a.content, truncated, version: a.meta.version };
     },
+    'artifacts.designCards': ({ id }) => {
+      getArt(id);
+      const out: Array<{ boardId: string; boardTitle: string; cardId: string; cardTitle: string }> = [];
+      for (const a of artifacts.values()) {
+        if (a.meta.kind !== 'board' || a.meta.version === 0) continue;
+        try {
+          for (const c of parseBoard(a.content).cards) if (c.designs?.includes(id)) out.push({ boardId: a.meta.id, boardTitle: a.meta.title, cardId: c.id, cardTitle: c.title });
+        } catch {
+          // not a board that reads
+        }
+      }
+      return out.slice(0, 50);
+    },
     'artifacts.uses': ({ ids }) => Object.fromEntries(ids.map((id) => [id, uses.filter((u) => u.artifactId === id)])),
     'artifacts.readVersion': ({ id, version: v }) => {
       const a = getArt(id);

@@ -1417,6 +1417,32 @@ export class ArtifactStore {
   }
 
   /**
+   * The cards that link a design (kanban-boards.md › Designs: the design's "On cards"), newest board
+   * first: the boards of the design's project (any board for a design of no project, the only boards
+   * that could link it). A board that does not read is skipped. At most `limit` cards.
+   */
+  async cardsLinking(id: string, limit = 50): Promise<Array<{ boardId: string; boardTitle: string; cardId: string; cardTitle: string }>> {
+    const design = this.metaFromIndex(id);
+    const boards = (await this.list({ kind: 'board', ...(design.projectId ? { projectId: design.projectId } : {}) })).slice(0, 200);
+    const out: Array<{ boardId: string; boardTitle: string; cardId: string; cardTitle: string }> = [];
+    for (const b of boards) {
+      if (b.version === 0) continue;
+      let board: KanbanBoard;
+      try {
+        board = (await this.readBoard(b.id)).board;
+      } catch {
+        continue;
+      }
+      for (const c of board.cards) {
+        if (!c.designs?.includes(id)) continue;
+        out.push({ boardId: b.id, boardTitle: b.title, cardId: c.id, cardTitle: c.title });
+        if (out.length >= limit) return out;
+      }
+    }
+    return out;
+  }
+
+  /**
    * Every design a batch newly links to a card (kanban-boards.md › Designs) must be a design or
    * whiteboard the board's project may see (SEC-26): no project, or the board's own project, and never
    * a repo artifact of an untrusted project. Refused with a reason (`BoardOpError`) otherwise. Links
