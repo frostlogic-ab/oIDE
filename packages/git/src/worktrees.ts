@@ -5,10 +5,13 @@ import { diffSummary } from './diff.js';
 import { status } from './status.js';
 import { Git, GitError, isSafeRef, runShellCommand, toGit, type Repo, type StreamResult } from './git.js';
 import { fromGitPath, isInside, pathKey, samePath, worktreeRoot } from './paths.js';
+import { removeTree } from './remove-tree.js';
+
+export { removeTree, type RemoveTreeOptions } from './remove-tree.js';
 
 // Not node:fs: in Electron it treats `*.asar` files as folders and keeps them open (plain-fs.ts).
 const { existsSync } = plainFs;
-const { mkdir, readdir, rm } = plainFsPromises;
+const { mkdir, readdir } = plainFsPromises;
 
 /** Branch prefix for every agent branch. */
 export const BRANCH_PREFIX = 'oide/';
@@ -70,6 +73,13 @@ export interface WorktreeManagerOptions {
    * paths and junctions no longer cost any (git's errors used to be backed off for ~9 s).
    */
   sleep?: (ms: number) => Promise<void>;
+  /**
+   * Deletes a worktree folder (default: `removeTree` in this process, with `retries` / `delayMs` and
+   * `sleep`). The app passes one that runs `removeTree` in a helper process, after moving the folder
+   * into a trash folder when it can (apps/desktop `TreeDeleter`), so the delete never blocks the main
+   * process's file reads. It must reject with the delete error (its errno `code` kept: `isLockError`).
+   */
+  deleteTree?: (path: string, opts: { retries: number; delayMs: number }) => Promise<void>;
 }
 
 /** Parse `git worktree list --porcelain -z`. */
@@ -124,37 +134,13 @@ export function isLockError(err: unknown): boolean {
   return /\bEBUSY\b|resource busy|being used by another process|sharing violation/i.test(`${String(e?.message ?? err)} ${String(e?.stderr ?? '')}`);
 }
 
-const RETRY_DELETE_CODES = new Set(['EBUSY', 'EPERM', 'EACCES', 'ENOTEMPTY', 'EMFILE', 'ENFILE']);
-
-/**
- * `fs.rm(recursive)` of a folder tree, retried as a whole `retries` times (linear `delayMs`) on
- * errors that may clear (a held file, a running exe, a file being written). Not `fs.rm`'s own
- * `maxRetries`: it retries per directory level, so one held folder deep in a pnpm tree multiplied
- * the waits and the delete hung for minutes. `fs.rm` removes junctions and symlinks without
- * following them, and handles paths over 260 characters.
- */
-export async function removeTree(path: string, opts: { retries?: number; delayMs?: number; sleep?: (ms: number) => Promise<void> } = {}): Promise<void> {
-  const retries = opts.retries ?? 5;
-  const delay = opts.delayMs ?? 300;
-  const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
-  for (let attempt = 0; ; attempt++) {
-    try {
-      await rm(path, { recursive: true, force: true, maxRetries: 0 });
-      return;
-    } catch (err) {
-      const code = (err as NodeJS.ErrnoException).code;
-      if (attempt >= retries || !code || !RETRY_DELETE_CODES.has(code)) throw err;
-      await sleep(delay * (attempt + 1));
-    }
-  }
-}
-
 export class WorktreeManager {
   private readonly appDataDir: string;
   private readonly gitBinary: string | undefined;
   private readonly timeoutMs: number | undefined;
   private readonly defaultLocation: 'app-data' | 'sibling';
   private readonly sleep: (ms: number) => Promise<void>;
+  private readonly deleteTree: ((path: string, opts: { retries: number; delayMs: number }) => Promise<void>) | undefined;
   /**
    * One `create` at a time per project: picking a free slug and `git worktree add` are not atomic, so
    * parallel attempts whose titles slug the same (long titles cut the `#1` / `#2` suffix) raced and
@@ -168,6 +154,7 @@ export class WorktreeManager {
     this.timeoutMs = opts.timeoutMs;
     this.defaultLocation = opts.location ?? 'app-data';
     this.sleep = opts.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
+    this.deleteTree = opts.deleteTree;
   }
 
   git(cwd: string): Git {
@@ -250,7 +237,8 @@ export class WorktreeManager {
    * folder's files deleted; and it fails on paths over 260 characters ("Filename too long") or
    * leaves "Directory not empty" behind. `removeTree` (`fs.rm`) removes junctions without following
    * them, handles long paths, and retries `EBUSY`/`EPERM`/`ENOTEMPTY` (`retries` × linear `delayMs`,
-   * through the injected `sleep`).
+   * through the injected `sleep`). An injected `deleteTree` replaces `removeTree` (the app's runs it
+   * in a helper process); git's prune and the branch delete follow once it resolves.
    *
    * Without `force`, the checks `git worktree remove` makes before it deletes anything still apply:
    * a locked worktree, or one with modified or untracked files (`git status --porcelain
@@ -264,7 +252,7 @@ export class WorktreeManager {
     if (entry?.main) throw new Error('Refusing to remove the main checkout.');
     const retries = opts.retries ?? 5;
     const delay = opts.delayMs ?? 300;
-    const del = (p: string) => removeTree(p, { retries, delayMs: delay, sleep: this.sleep });
+    const del = (p: string) => (this.deleteTree ? this.deleteTree(p, { retries, delayMs: delay }) : removeTree(p, { retries, delayMs: delay, sleep: this.sleep }));
     if (entry) {
       if (existsSync(entry.path)) {
         if (!opts.force) await this.assertRemovable(entry);

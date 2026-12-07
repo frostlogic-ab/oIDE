@@ -9,7 +9,9 @@ import { useRouter } from '../../stores/router';
 import { useScope } from '../../stores/scope';
 import { useUi } from '../../stores/ui';
 import { draftIdsKey, useArtifactDrafts } from './draftStore';
+import { useArtifactFeedback } from './feedbackStore';
 import ArtifactsScreen from './index';
+import { connectArtifactOpenRequests } from './openArtifactAgent';
 
 const now = Date.now();
 const meta = (id: string, title: string, kind: ArtifactMeta['kind'], projectId: string | undefined, extra: Partial<ArtifactMeta> = {}) =>
@@ -159,6 +161,46 @@ describe('Artifacts screen', () => {
     expect(screen.queryByRole('button', { name: 'Update from claude.ai' })).toBeNull();
     await waitFor(() => expect(document.querySelector('.oide-md h1')?.textContent).toBe('Retry'));
     expect(document.querySelector('.oide-md script')).toBeNull();
+  });
+});
+
+describe('Artifact agents live in their artifact (ADR 0017, amendment 2026-12-07)', () => {
+  const art = (id: string, artifactId: string, status: AgentSummary['status'], extra: Partial<AgentSummary> = {}) =>
+    agent(id, status, { title: `Edit ${artifactId}`, artifactId, workIn: 'artifact-folder', ...extra });
+
+  it('marks the cards whose agent works or needs you, with the reason as text', async () => {
+    const agents = [
+      art('ag-wait', 'a-design', 'needs-permission'),
+      art('ag-run', 'a-doc', 'running'),
+      // Idle (its turn ended) or archived: no mark.
+      art('ag-idle', 'a-board', 'ready-for-review'),
+      art('ag-old', 'a-board', 'needs-permission', { archived: { at: now, reason: 'archived-by-user', worktreeRemoved: false } }),
+      // A worktree agent (also one an artifact agent started) marks nothing here.
+      agent('ag-work', 'needs-permission', { startedBy: 'ag-run' }),
+    ];
+    useAgents.setState({ byId: Object.fromEntries(agents.map((a) => [a.id, a])), order: agents.map((a) => a.id), loaded: true });
+    render(<ArtifactsScreen />);
+    const design = await cardOf(/Main window v2/);
+    const mark = within(design).getByRole('img', { name: 'Agent needs you' });
+    expect(mark.getAttribute('title')).toBe('Agent needs you');
+    expect(within(await cardOf(/Webhook retry design/)).getByRole('img', { name: 'Agent working' })).toBeTruthy();
+    expect(within(await cardOf(/Session lifecycle/)).queryByRole('img', { name: /^Agent / })).toBeNull();
+
+    // It finishes its turn: the mark goes.
+    act(() => useAgents.setState((s) => ({ byId: { ...s.byId, 'ag-run': { ...s.byId['ag-run']!, status: 'ready-for-review' } } })));
+    expect(within(await cardOf(/Webhook retry design/)).queryByRole('img', { name: /^Agent / })).toBeNull();
+  });
+
+  it('a desktop notification about an artifact agent opens that artifact with its Agent panel showing', async () => {
+    useArtifactFeedback.getState().setPanelOpen(false);
+    useRouter.setState({ route: { screen: 'wall', params: {} }, back: [], forward: [] });
+    const off = connectArtifactOpenRequests();
+    emit('artifacts.openRequested', { id: 'a-doc', agentId: 'ag-wait' });
+    off();
+    expect(useRouter.getState().route).toEqual({ screen: 'artifacts', params: { artifactId: 'a-doc', open: true } });
+    expect(useArtifactFeedback.getState().panelOpen).toBe(true);
+    render(<ArtifactsScreen />);
+    expect(await screen.findByRole('region', { name: /Webhook retry design \(open\)/ })).toBeTruthy();
   });
 });
 

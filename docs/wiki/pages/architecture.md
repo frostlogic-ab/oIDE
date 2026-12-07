@@ -12,6 +12,7 @@ Main process (Node services)
    ├─ Agent supervisor ──stdin/stdout stream-json──▶ claude CLI × N (cwd = agent worktree)
    ├─ oIDE MCP server  ◀──MCP (HTTP, loopback, per-agent secret)── each CLI
    ├─ Worktree manager ──▶ git worktrees on disk, one per agent and branch
+   │    └─ folder deletes ──▶ Folder-delete helper (utility process; ADR 0045, git-worktrees.md)
    ├─ Store (node:sqlite): sessions, events, usage, settings, review, artifacts index
    ├─ Usage and alerts: context ring, token usage, desktop notifications
    ├─ Terminals (node-pty): Raw terminal, sign-in terminal

@@ -129,15 +129,15 @@ describe('Review screen for an agent that is not on the Wall', () => {
     expect(screen.queryByRole('button', { name: 'Open in Focus' })).toBeNull();
   });
 
-  it('an artifact agent has nothing to merge: Review sends the user to its artifact instead of PR and merge', async () => {
+  it('never reviews an artifact agent: it does not submit for review, so Review knows nothing of it (no diff, PR or merge)', async () => {
     await setupMockApp({ screen: 'review', params: { agentId: 'a-webhook' } });
     const a = useAgents.getState().byId['a-webhook']!;
     useAgents.setState((s) => ({ byId: { ...s.byId, [a.id]: { ...a, artifactId: 'art-site', branch: undefined, worktreePath: undefined } } }));
+    useArchive.setState({ byId: {} });
     render(<ReviewScreen />);
-    expect(await screen.findByText(/works on an artifact/)).toBeTruthy();
+    expect(await screen.findByText('This agent is gone')).toBeTruthy();
     expect(screen.queryByText(/Open pull request/)).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Open artifact' }));
-    expect(useRouter.getState().route).toMatchObject({ screen: 'artifacts', params: { artifactId: 'art-site', open: true } });
+    expect(screen.queryByRole('button', { name: 'Open artifact' })).toBeNull();
   });
 });
 

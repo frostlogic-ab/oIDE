@@ -5,6 +5,7 @@ import { app, BrowserWindow, dialog, net, Notification, powerMonitor, protocol, 
 import { utilityProcessFork } from '@oide/extension-host';
 import type { ArtifactStore } from '@oide/store';
 import type { MainContext } from '../context.js';
+import { utilityProcessDeleteHelper } from '../reliability/tree-deleter.js';
 import { TRUST_DETAIL, trustPromptText } from '../security/confirm.js';
 import { blockExternalOpen } from '../security/hardening.js';
 import { windowsHidden } from '../hidden-windows.js';
@@ -65,16 +66,23 @@ export function artifactRuntimeFile(): string {
  * access except the web hosts the user allowed for that artifact (`cspFor`, ADR 0032). The renderer
  * shows it in `<iframe sandbox="allow-scripts">`.
  */
-export function handleArtifactScheme(artifacts: ArtifactStore, cspFor: (id: string) => string, runtimeFile: string = artifactRuntimeFile()): void {
+/** A preview file that took longer than this to read is logged (debug): a stalled disk queue in main shows up here. */
+const SLOW_PREVIEW_READ_MS = 100;
+
+export function handleArtifactScheme(artifacts: ArtifactStore, cspFor: (id: string) => string, opts: { runtimeFile?: string; log?: { debug(...a: unknown[]): void } } = {}): void {
+  const runtimeFile = opts.runtimeFile ?? artifactRuntimeFile();
   const cspOf = (url: string) => {
     const id = artifactIdOfUrl(url);
     return id ? cspFor(id) : ARTIFACT_CSP;
   };
   protocol.handle(ARTIFACT_SCHEME, async (req) => {
     if (req.method !== 'GET') return new Response('Method not allowed', { status: 405 });
+    const started = performance.now();
     const hit = await resolveArtifactRequest(artifacts, req.url, existsSync(runtimeFile) ? runtimeFile : undefined);
     if (!hit) return new Response('Not found', { status: 404, headers: { 'content-type': 'text/plain' } });
     const body = 'body' in hit ? hit.body : await readFile(hit.file);
+    const ms = Math.round(performance.now() - started);
+    if (ms >= SLOW_PREVIEW_READ_MS) opts.log?.debug('slow artifact preview read', { ms });
     return new Response(body, {
       status: 200,
       headers: {
@@ -266,6 +274,8 @@ export function electronPlatform(ctx: MainContext, terminals: TerminalService): 
     trashItem: (path) => shell.trashItem(path),
     forkHost: utilityProcessFork(utilityProcess),
     hostEntry: join(import.meta.dirname, 'host-process.js'),
+    // Worktree deletes run in their own utility process (reliability/tree-deleter.ts, ADR 0045).
+    forkTreeDelete: utilityProcessDeleteHelper(utilityProcess, join(import.meta.dirname, 'tree-delete.js')),
     builtinExtensionDirs: app.isPackaged ? [join(process.resourcesPath, 'extensions')] : [join(repoRoot, 'extensions')],
     languageServerDirs: app.isPackaged ? [join(process.resourcesPath, 'language-servers', 'node_modules')] : [join(repoRoot, 'node_modules')],
     bundledIndexPath: app.isPackaged ? join(process.resourcesPath, 'marketplace', 'index.json') : join(repoRoot, 'tools', 'marketplace-index', 'bundled', 'index.json'),

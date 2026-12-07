@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { DEFAULT_ACCOUNT, localLandingHoldText, providerOf, type LocalLandingStep } from '@oide/protocol';
 import { StatusDot, Tooltip } from '@oide/ui';
-import { cliHealth, useCli } from '../../stores/cli';
+import { useCli } from '../../stores/cli';
 import { countAgents, useAgents } from '../../stores/agents';
 import { useProjects } from '../../stores/projects';
 import { navigate } from '../../stores/router';
-import { formatResetIn, formatResetTime, formatTokens, plural } from '../../lib/format';
+import { formatResetTime, formatTokens, plural } from '../../lib/format';
 import { meterWindows } from '../../lib/planWindows';
 import { PlanUsageMeter, latestPlanUsage } from './PlanUsage';
 import { CodexUsageMeter } from './CodexUsage';
@@ -14,12 +14,11 @@ import { NotificationsMenu } from './NotificationsMenu';
 import { SpawnDockTab } from './SpawnDockTab';
 import { useAccounts } from '../../stores/accounts';
 import { useLanding } from '../../stores/landing';
-import { useTerminals } from '../../stores/terminals';
-import { useAgy } from '../../stores/agy';
 import { useCodex } from '../../stores/codex';
 import { useSettings } from '../../stores/settings';
 import { OnceTip } from '../OnceTip';
 import { AutopilotStatus } from './AutopilotStatus';
+import { AgentClis } from './CliStatus';
 
 /**
  * 26px status bar. The plan meters (Session and Week) show only the utilization the CLI reported in
@@ -30,10 +29,16 @@ import { AutopilotStatus } from './AutopilotStatus';
  * rate-limit event. With two or more Claude Code accounts (ADR 0021), the plan meter and the
  * rate-limit notice are per account instead (AccountsUsage.tsx). Codex's own plan has its meter beside
  * them (CodexUsage.tsx). A minimized Spawn dialog docks here as a tab (SpawnDockTab.tsx).
+ *
+ * Layout, by priority. Left: one Agent CLIs chip, plus a warn chip for any CLI that needs the person
+ * (CliStatus.tsx). Middle: work in flight (Autopilot, Landing) shrinks and truncates, its Pause staying whole;
+ * the sessions count goes first. Right: the meters, Rate limited and the bell never shrink; below 1100px of bar,
+ * Tokens today and "N projects open" hide (both stay in the Agent CLIs popover, tokens on the Usage screen).
  */
+/** Below this bar width (the footer's container query), Tokens today and "N projects open" hide. */
+const NARROW_HIDDEN = '@max-[1100px]/status:hidden';
+
 export function StatusBar() {
-  const info = useCli((s) => s.info);
-  const detected = useCli((s) => s.detected);
   const usage = useCli((s) => s.usage);
   const byId = useAgents((s) => s.byId);
   const projects = useProjects((s) => s.list);
@@ -59,7 +64,7 @@ export function StatusBar() {
       sessions: list.length,
       worktrees: list.filter((a) => a.worktreePath || a.branch).length,
       subagentsActive: countAgents(list).subagentsActive,
-      // Claude Code's plan limit; an Antigravity quota shows on the Antigravity chip (AgyStatus).
+      // Claude Code's plan limit; an Antigravity quota or a Codex limit shows on its own CLI chip (CliStatus.tsx).
       rateLimitResetAt: list.map((a) => (providerOf(a) !== 'claude' ? 0 : (a.rateLimitResetAt ?? 0))).reduce((m, x) => Math.max(m, x), 0) || undefined,
       planUsage: latestPlanUsage(list),
     };
@@ -77,18 +82,24 @@ export function StatusBar() {
   const limitRef = useRef<HTMLButtonElement>(null);
   const bellRef = useRef<HTMLSpanElement>(null);
   const meterShown = perAccount || singleHasWindows || !!derived.planUsage;
+  const countsText = `${plural(sessions, 'session')} · ${plural(worktrees, 'worktree')} · ${subagents} ${subagents === 1 ? 'subagent' : 'subagents'} active`;
+  const projectsText = `${plural(projectsOpen, 'project')} open`;
 
   return (
-    <footer className="h-status shrink-0 flex items-center gap-4 px-3.5 bg-chrome border-t border-line text-ink-3 text-[11.5px] whitespace-nowrap overflow-hidden">
-      <CliStatus health={cliHealth(info, detected)} version={info?.version} />
-      <AgyStatus now={now} />
-      <CodexStatus now={now} />
+    // `@container/status`: what gives way follows the bar's own width. `justify-end`: should the bar ever be too
+    // narrow for what cannot shrink, it is cut at the left, never at the right (limits and the bell stay).
+    <footer
+      className="@container/status h-status shrink-0 flex items-center justify-end gap-4 px-3.5 bg-chrome border-t border-line text-ink-3 text-[11.5px] whitespace-nowrap overflow-hidden"
+      data-testid="status-bar"
+    >
+      <AgentClis now={now} extras={{ counts: countsText, projects: projectsText, ...(usage ? { tokensToday: usage.tokensToday } : {}) }} />
       <SpawnDockTab />
-      {/* The left text gives way first when the bar is narrow (1100px with a rate limit). */}
-      <span className="min-w-0 truncate" data-testid="status-counts">
-        {plural(sessions, 'session')} · {plural(worktrees, 'worktree')} · {subagents} {subagents === 1 ? 'subagent' : 'subagents'} active
-      </span>
-      <div className="flex-1" />
+      {/* The first thing to go: the counts live in the spacer, so they only ever use room nothing else needs. */}
+      <div className="flex-1 min-w-0 flex">
+        <span className="min-w-0 truncate" data-testid="status-counts" title={`${countsText} · ${projectsText}`}>
+          {countsText}
+        </span>
+      </div>
       <AutopilotStatus />
       <LandingStatus />
       <div role="group" aria-label="Usage" className="h-[22px] flex items-center gap-1 shrink-0">
@@ -103,8 +114,9 @@ export function StatusBar() {
           )}
         </span>
         <CodexUsageMeter info={codexInfo} now={now} />
+        {/* Hidden on a narrow bar: the Usage screen and the Agent CLIs popover still have it. */}
         {usage && (
-          <Tooltip content="Tokens used by oIDE agents today (cache included). Open Usage for charts and stats." placement="top-end" portal>
+          <Tooltip content="Tokens used by oIDE agents today (cache included). Open Usage for charts and stats." placement="top-end" portal anchorClassName={NARROW_HIDDEN}>
             <button ref={tokensRef} type="button" onClick={() => navigate('usage', {})} className="h-[22px] flex items-center gap-1.5 px-2 border-0 rounded-[5px] bg-transparent text-ink-3 text-[11.5px] hover:bg-selected hover:text-ink focus-visible:bg-selected">
               Tokens today <span className="text-ink font-mono text-[11px]">{formatTokens(usage.tokensToday)}</span>
             </button>
@@ -122,7 +134,9 @@ export function StatusBar() {
       <span ref={bellRef} className="inline-flex shrink-0">
         <NotificationsMenu />
       </span>
-      <span className="shrink-0">{plural(projectsOpen, 'project')} open</span>
+      <span className={`shrink-0 ${NARROW_HIDDEN}`} data-testid="status-projects">
+        {projectsText}
+      </span>
       <OnceTip id="status.plan-meter" anchorRef={meterRef} when={meterShown} placement="top" title="Your plan's limits">
         How much of your Claude plan's session and weekly limits your agents have used, as the Claude Code CLI reports
         them. Hover the meter for when each one resets.
@@ -148,10 +162,15 @@ const LANDING_STEP: Record<LocalLandingStep, (title: string) => string> = {
   pushing: (t) => `pushing ${t}`,
 };
 
+/** Below this bar width the Landing line names the step without the card's title ("Landing · checking · 2 waiting"). */
+const LANDING_FULL = '@max-[1600px]/status:hidden';
+const LANDING_SHORT = 'hidden @max-[1600px]/status:inline';
+
 /**
  * "Landing · merging <title> · 2 waiting" with Pause / Resume (ADR 0038 amendment 2026-12-02), shown only
  * while a project has "Merge Verified work into main on this machine" on. Pause stops the queue's next step
- * at once; a merge or push already running finishes.
+ * at once; a merge or push already running finishes. On a bar under 1600px the line drops the title
+ * ("Landing · checking · 2 waiting"), and it truncates when space is shorter still; the tooltip has the full line.
  */
 export function LandingStatus() {
   const status = useLanding((s) => s.status);
@@ -162,157 +181,42 @@ export function LandingStatus() {
   const waiting = status.projects.reduce((n, p) => n + p.queued.length, 0);
   const hold = status.projects.find((p) => p.holding && p.holding !== 'paused')?.holding;
   const title = cur ? (byId[cur.agentId]?.title ?? 'an agent') : '';
-  const parts = [paused ? 'Landing paused' : 'Landing', ...(cur ? [LANDING_STEP[cur.step](title)] : []), `${waiting} waiting`];
-  const tip = [
-    `Merges Verified work into main on this machine for ${plural(status.projects.length, 'project')}, oldest first, after checking it again with main merged in.`,
-    ...(hold && !paused ? [`Holding: ${localLandingHoldText(hold)}.`] : []),
-  ].join(' ');
+  const line = (step?: string) =>
+    [paused ? 'Landing paused' : 'Landing', ...(step ? [step] : []), `${waiting} waiting`, ...(hold && !paused ? [localLandingHoldText(hold)] : [])].join(' · ');
+  const full = line(cur ? LANDING_STEP[cur.step](title) : undefined);
+  const short = cur ? line(cur.step) : full;
+  const tip = (
+    <>
+      <span className="block">{full}</span>
+      <span className="block mt-1 font-normal">
+        Merges Verified work into main on this machine for {plural(status.projects.length, 'project')}, oldest first, after checking it again with main
+        merged in.{hold && !paused ? ` Holding: ${localLandingHoldText(hold)}.` : ''}
+      </span>
+    </>
+  );
   const toggle = () => void useLanding.getState().setPaused(!paused).catch(() => undefined);
   return (
-    <div role="group" aria-label="Landing" className="h-[22px] flex items-center gap-1 shrink-0 min-w-0">
-      <Tooltip content={tip} placement="top-end" portal>
-        <span tabIndex={0} className={`truncate max-w-[340px] ${paused || hold ? 'text-warn' : 'text-ink-2'}`} data-testid="landing-status">
-          {parts.join(' · ')}
-          {hold && !paused ? ` · ${localLandingHoldText(hold)}` : ''}
+    <div role="group" aria-label="Landing" className="h-[22px] flex items-center gap-1 min-w-0 shrink">
+      <Tooltip content={tip} placement="top-end" portal className="whitespace-normal! w-max max-w-[420px]">
+        <span tabIndex={0} className={`truncate max-w-[420px] ${paused || hold ? 'text-warn' : 'text-ink-2'}`} data-testid="landing-status">
+          {short === full ? (
+            full
+          ) : (
+            <>
+              <span className={LANDING_FULL}>{full}</span>
+              <span className={LANDING_SHORT}>{short}</span>
+            </>
+          )}
         </span>
       </Tooltip>
       <button
         type="button"
         onClick={toggle}
-        className="h-[22px] px-2 border-0 rounded-[5px] bg-transparent text-ink-3 text-[11.5px] hover:bg-selected hover:text-ink focus-visible:bg-selected"
+        className="shrink-0 h-[22px] px-2 border-0 rounded-[5px] bg-transparent text-ink-3 text-[11.5px] hover:bg-selected hover:text-ink focus-visible:bg-selected"
         aria-label={paused ? 'Resume landing' : 'Pause landing'}
       >
         {paused ? 'Resume' : 'Pause'}
       </button>
     </div>
-  );
-}
-
-function CliStatus({ health, version }: { health: ReturnType<typeof cliHealth>; version?: string }) {
-  const openSignIn = useTerminals((s) => s.openSignIn);
-  if (health === 'sign-in') {
-    return (
-      <button
-        type="button"
-        onClick={() => openSignIn()}
-        className="flex items-center gap-1.5 shrink-0 border-0 bg-transparent p-0 text-warn text-[11.5px] hover:underline"
-      >
-        <StatusDot color="var(--color-warn)" size={6} />
-        Sign in to Claude Code CLI
-      </button>
-    );
-  }
-  const meta = {
-    connected: { color: 'var(--color-ok)', text: 'Claude Code CLI connected' },
-    untested: { color: 'var(--color-warn)', text: `Claude Code CLI ${version ?? ''} (untested version)` },
-    missing: { color: 'var(--color-bad)', text: 'Claude Code CLI not found' },
-    checking: { color: 'var(--color-ink-4)', text: 'Checking Claude Code CLI…' },
-    unknown: { color: 'var(--color-ink-4)', text: 'Claude Code CLI status unknown' },
-  }[health];
-  if (health === 'missing' || health === 'untested') {
-    return (
-      <button
-        type="button"
-        onClick={() => navigate('settings', { section: 'cli' })}
-        title="Set the Claude Code CLI path in Settings"
-        className="flex items-center gap-1.5 shrink-0 border-0 bg-transparent p-0 text-ink-3 text-[11.5px] hover:underline"
-      >
-        <StatusDot color={meta.color} size={6} />
-        {meta.text}
-      </button>
-    );
-  }
-  return (
-    <span className="flex items-center gap-1.5 shrink-0" title={version ? `claude ${version}` : undefined}>
-      <StatusDot color={meta.color} size={6} />
-      {meta.text}
-    </span>
-  );
-}
-
-/**
- * Antigravity's `agy` (ADR 0030), only once it is installed: connected, a sign-in link when an agent
- * reported that agy is signed out, or its used-up quota. agy reports no usage meters over ACP, only its
- * plan's name when a session starts and a notice when the quota is used up, with its reset time, so
- * this chip shows that rather than a Session / Week meter. Opens Settings › Antigravity.
- */
-function AgyStatus({ now }: { now: number }) {
-  const info = useAgy((s) => s.info);
-  const openSignIn = useTerminals((s) => s.openSignIn);
-  if (!info?.found) return null;
-  // Main's state: set by agy's notice (and at start from agents still waiting on it), cleared by a turn that went through.
-  const until = info.rateLimitedUntil ?? 0;
-  if (until > now) {
-    return (
-      <Tooltip
-        content={`${info.planName ? `${info.planName}: ` : ''}quota used up. It resets ${formatResetIn(until, now)} (${formatResetTime(until, now)}). Antigravity agents wait; oIDE does not retry.`}
-        placement="top-start"
-        portal
-      >
-        <button type="button" onClick={() => navigate('settings', { section: 'antigravity' })} className="flex items-center gap-1.5 shrink-0 border-0 bg-transparent p-0 text-warn text-[11.5px] hover:underline">
-          <StatusDot color="var(--color-warn)" size={6} />
-          Antigravity quota used up · resets {formatResetIn(until, now)}
-        </button>
-      </Tooltip>
-    );
-  }
-  if (info.signedIn === 'no') {
-    return (
-      <button type="button" onClick={() => openSignIn(undefined, 'Antigravity', 'antigravity')} className="flex items-center gap-1.5 shrink-0 border-0 bg-transparent p-0 text-warn text-[11.5px] hover:underline">
-        <StatusDot color="var(--color-warn)" size={6} />
-        Sign in to Antigravity
-      </button>
-    );
-  }
-  return (
-    <button
-      type="button"
-      onClick={() => navigate('settings', { section: 'antigravity' })}
-      title={[info.version ? `agy ${info.version}` : undefined, info.planName].filter(Boolean).join(' · ') || undefined}
-      className="flex items-center gap-1.5 shrink-0 border-0 bg-transparent p-0 text-ink-3 text-[11.5px] hover:underline"
-    >
-      <StatusDot color={info.inTestedRange ? 'var(--color-ok)' : 'var(--color-warn)'} size={6} />
-      {info.inTestedRange ? 'Antigravity CLI connected' : `Antigravity CLI ${info.version ?? ''} (untested version)`}
-    </button>
-  );
-}
-/**
- * Codex's `codex` (ADR 0040), only once it is installed: connected (its usage meter sits with the others), a sign-in link
- * when Codex says it is signed out (`codex login status`, or an agent's auth error), or a reached usage limit with
- * its reset time. Opens Settings › Codex.
- */
-function CodexStatus({ now }: { now: number }) {
-  const info = useCodex((s) => s.info);
-  const openSignIn = useTerminals((s) => s.openSignIn);
-  if (!info?.found) return null;
-  const until = info.rateLimitedUntil ?? 0;
-  if (until > now) {
-    return (
-      <Tooltip content={`Codex usage limit reached. It resets ${formatResetIn(until, now)} (${formatResetTime(until, now)}). Codex agents wait; oIDE does not retry.`} placement="top-start" portal>
-        <button type="button" onClick={() => navigate('settings', { section: 'codex' })} className="flex items-center gap-1.5 shrink-0 border-0 bg-transparent p-0 text-warn text-[11.5px] hover:underline">
-          <StatusDot color="var(--color-warn)" size={6} />
-          Codex limit reached · resets {formatResetIn(until, now)}
-        </button>
-      </Tooltip>
-    );
-  }
-  if (info.signedIn === 'no') {
-    return (
-      <button type="button" onClick={() => openSignIn(undefined, 'Codex', 'codex')} className="flex items-center gap-1.5 shrink-0 border-0 bg-transparent p-0 text-warn text-[11.5px] hover:underline">
-        <StatusDot color="var(--color-warn)" size={6} />
-        Sign in to Codex
-      </button>
-    );
-  }
-  return (
-    <button
-      type="button"
-      onClick={() => navigate('settings', { section: 'codex' })}
-      title={[info.version ? `codex ${info.version}` : undefined, info.planName ? `Plan: ${info.planName}` : undefined].filter(Boolean).join(' · ') || undefined}
-      className="flex items-center gap-1.5 shrink-0 border-0 bg-transparent p-0 text-ink-3 text-[11.5px] hover:underline"
-    >
-      <StatusDot color={info.inTestedRange ? 'var(--color-ok)' : 'var(--color-warn)'} size={6} />
-      {info.inTestedRange ? 'Codex CLI connected' : `Codex CLI ${info.version ?? ''} (untested version)`}
-    </button>
   );
 }

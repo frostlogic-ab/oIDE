@@ -128,6 +128,40 @@ describe('ready-for-review toasts of artifact agents', () => {
   });
 });
 
+describe('needs-you toasts of artifact agents (not on the Wall)', () => {
+  it('promptOnScreen: only the open view of its artifact shows the prompt, never the Wall', async () => {
+    const { promptOnScreen } = await import('./ui');
+    expect(promptOnScreen('a1', { route: { screen: 'wall', params: {} }, scope: 'all', projectId: 'p1', artifactId: 'art-1' })).toBe(false);
+    expect(promptOnScreen('a1', { route: { screen: 'artifacts', params: { artifactId: 'art-1' } }, scope: 'all', artifactId: 'art-1' })).toBe(true);
+    expect(promptOnScreen('a1', { route: { screen: 'artifacts', params: { artifactId: 'art-2' } }, scope: 'all', artifactId: 'art-1' })).toBe(false);
+  });
+
+  it('an agent toast gets Open when `openFor` gives one (an artifact agent), none otherwise', async () => {
+    const bridge = await import('../lib/bridge');
+    let handler: ((p: { level: 'warning'; message: string; agentId?: string; kind?: 'needs-permission'; requestId?: string }) => void) | undefined;
+    const on = vi.spyOn(bridge.oide, 'on').mockImplementation(((_e: string, fn: typeof handler) => {
+      handler = fn;
+      return () => {};
+    }) as never);
+    const opened: string[] = [];
+    const { connectNotifications } = await import('./ui');
+    const off = connectNotifications(
+      () => false,
+      () => false,
+      (agentId) => (agentId === 'a-art' ? () => void opened.push(agentId) : undefined),
+    );
+    handler!({ level: 'warning', message: 'Edit Site needs permission: Write', agentId: 'a-art', kind: 'needs-permission', requestId: 'r1' });
+    handler!({ level: 'warning', message: 'Fix the footer needs permission: Bash', agentId: 'a-work', kind: 'needs-permission', requestId: 'r2' });
+    const art = useUi.getState().toasts.find((x) => x.agentId === 'a-art');
+    expect(art?.action?.label).toBe('Open');
+    art!.action!.run();
+    expect(opened).toEqual(['a-art']);
+    expect(useUi.getState().toasts.find((x) => x.agentId === 'a-work')?.action).toBeUndefined();
+    off();
+    on.mockRestore();
+  });
+});
+
 describe('notify with a pull request page (landing, ADR 0038)', () => {
   it('offers View, which opens the page in the system browser', async () => {
     const bridge = await import('../lib/bridge');

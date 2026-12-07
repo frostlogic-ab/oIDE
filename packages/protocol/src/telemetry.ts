@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { AgentProvider, ArchiveReason, Effort, PermissionMode, WorkIn } from './agent.js';
 import { ArtifactKind } from './artifacts.js';
+import { BoardPlanSource } from './board-plan.js';
 import { AUTOPILOT_HOLD_REASONS } from './autopilot.js';
 import { ScriptRunner } from './scripts.js';
 import { UpdateChannel, UpdateInstallTrigger, WhatsNewClose } from './updates.js';
@@ -1103,8 +1104,9 @@ export const TELEMETRY_EVENTS = {
   }),
   board_plan_started: def({
     from: 'main',
-    question: 'Do people turn a goal into cards with Plan with an agent (kanban boards), and how many files or docs do they give it as context?',
-    props: z.object({ context: CountBucket }),
+    question:
+      "Do people turn a goal into cards with Plan with an agent (kanban boards), how many files or docs do they give it as context, and does the board Agent panel's pointer to Plan send people there (where the dialog was opened: header or agent_panel)?",
+    props: z.object({ context: CountBucket, source: BoardPlanSource }),
   }),
   card_proposed: def({
     from: 'main',
