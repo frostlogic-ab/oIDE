@@ -1,0 +1,51 @@
+name: CI re-run (no runner)
+
+# Re-runs CI jobs on main that GitHub never gave a runner. Now and then no hosted macOS (arm64) runner
+# takes a job: after about 15 minutes it ends "cancelled" (or "abandoned") with no steps and the
+# annotation "The job was not acquired by Runner of type hosted even after multiple attempts". That
+# says nothing about the code but turns `CI ok` red and leaves the commit without a macOS result.
+#
+# `CI ok` (ci.yml) dispatches this with its run id when it fails on main. tools/ci-rerun/rerun-no-runner.mjs
+# waits for that run to end, then re-runs the failed jobs when every one of them went without a runner,
+# or only one such job (and `CI ok`) when another job failed on its own, so a real failure is neither
+# hidden nor retried. At most two automatic re-runs per run (attempt 3 stays as it ends). Pull requests
+# are not covered: their CI is re-run by hand (or by the next push).
+# docs/wiki/pages/packaging.md#ci-and-release-workflows
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Id of the CI run on main to look at
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-rerun-${{ inputs.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  rerun:
+    name: Re-run jobs no runner picked up
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      actions: write # re-run jobs, read runs and jobs
+      checks: read # the jobs' annotations
+      contents: read
+    steps:
+      # Only tools/ci-rerun, from main: plain Node, no install.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          sparse-checkout: tools/ci-rerun
+          persist-credentials: false
+
+      - name: Re-run jobs no runner picked up
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.run_id }}
+        run: node tools/ci-rerun/rerun-no-runner.mjs --run "$RUN_ID"

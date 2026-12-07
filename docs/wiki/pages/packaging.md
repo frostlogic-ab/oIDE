@@ -170,6 +170,15 @@ header Update button ([desktop-shell](desktop-shell.md)).
   `docs/` or is a root `*.md`, except `docs/wiki/pages/telemetry.md` (read by
   `test/telemetry-docs.test.ts`). A new push to a PR cancels its older run; runs on main are never
   cancelled (one concurrency group per commit), so every commit on main gets a full result.
+  A job on main that GitHub gives no runner (hosted macOS arm64, now and then: after about 15
+  minutes it ends `cancelled` or `abandoned` with no steps and the annotation "The job was not
+  acquired by Runner of type hosted even after multiple attempts") is re-run on its own: when `CI ok`
+  fails on main it dispatches `ci-rerun.yml` with its run id, and
+  `tools/ci-rerun/rerun-no-runner.mjs` waits for the run to end, then re-runs the failed jobs when
+  each of them went without a runner, or only one such job (and `CI ok`) when another job failed on
+  its own, so a real failure is neither hidden nor retried. At most two automatic re-runs per run;
+  pull requests are re-run by hand. (The dispatch, not `workflow_run`, which
+  `test/security/round2-workflows.test.ts` forbids.)
   Playwright output is uploaded on failure. `codeql.yml` (security-extended, no build) runs on PRs
   except docs-only ones, on every push to main (the baseline PR alerts are compared against, also
   never cancelled) and weekly.
