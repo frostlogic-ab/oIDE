@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { JSDOM } from 'jsdom';
+import { createRequire } from 'node:module';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import { PreviewPickerMessage } from '@oide/protocol';
 import type { ArtifactMeta } from '@oide/protocol';
@@ -129,15 +129,35 @@ describe('point-and-comment picker', () => {
  * is posted to it; messages "from the host" are message events whose source is that stand-in. Boxes
  * come from `data-rect` (jsdom lays nothing out).
  */
+interface PageEvent {
+  defaultPrevented: boolean;
+}
+interface PageElement {
+  getAttribute(name: string): string | null;
+  dispatchEvent(e: PageEvent): boolean;
+  textContent: string | null;
+}
+/** The slice of a jsdom window these tests use (main's tsconfig has no DOM lib, and jsdom no types). */
+interface PageWindow {
+  eval(src: string): void;
+  dispatchEvent(e: PageEvent): boolean;
+  document: { querySelector(s: string): PageElement | null; querySelectorAll(s: string): ArrayLike<PageElement>; body: PageElement };
+  HTMLElement: { prototype: { getBoundingClientRect: (this: PageElement) => object } };
+  Event: new (type: string) => PageEvent;
+  MouseEvent: new (type: string, init: object) => PageEvent;
+  KeyboardEvent: new (type: string, init: object) => PageEvent;
+}
+const { JSDOM } = createRequire(import.meta.url)('jsdom') as { JSDOM: new (html: string, opts: object) => { window: PageWindow } };
+
 function pickerPage(body: string) {
   const dom = new JSDOM(`<!doctype html><html><head><style>h2 { font-size: 24px; color: #7AA2F7; }</style></head><body>${body}</body></html>`, { runScripts: 'outside-only', pretendToBeVisual: true });
   const win = dom.window;
   const posted: unknown[] = [];
   const host = { postMessage: vi.fn((m: unknown) => void posted.push(m)) };
   Object.defineProperty(win, 'parent', { value: host });
-  win.HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+  win.HTMLElement.prototype.getBoundingClientRect = function (this: PageElement) {
     const [x, y, w, h] = (this.getAttribute('data-rect') ?? '0,0,0,0').split(',').map(Number) as [number, number, number, number];
-    return { x, y, left: x, top: y, width: w, height: h, right: x + w, bottom: y + h, toJSON: () => ({}) } as DOMRect;
+    return { x, y, left: x, top: y, width: w, height: h, right: x + w, bottom: y + h, toJSON: () => ({}) };
   };
   win.eval(PICKER_SOURCE);
   const doc = win.document;
@@ -208,7 +228,7 @@ describe('picker: Select tool and measure', () => {
     });
     expect(PreviewPickerMessage.safeParse(m).success).toBe(true);
     // The size label under the selection.
-    expect([...p.doc.querySelectorAll('[data-oide-picker]')].some((d) => d.textContent === '320 \u00d7 48')).toBe(true);
+    expect(Array.from(p.doc.querySelectorAll('[data-oide-picker]')).some((d) => d.textContent === '320 \u00d7 48')).toBe(true);
 
     // The parent: flex props and gap; a gradient is reported, an image URL never is.
     p.key('Enter', { shiftKey: true });
@@ -252,7 +272,7 @@ describe('picker: Select tool and measure', () => {
     p.move('p', true);
     expect(p.last('oide-measure')).toEqual({ type: 'oide-measure', tag: 'p', distances: { bottom: 24 } });
     // Red lines and their values are drawn in the page.
-    expect([...p.doc.querySelectorAll('[data-oide-picker]')].some((d) => d.textContent === '24')).toBe(true);
+    expect(Array.from(p.doc.querySelectorAll('[data-oide-picker]')).some((d) => d.textContent === '24')).toBe(true);
     p.move('main', true);
     expect(p.last('oide-measure')).toEqual({ type: 'oide-measure', tag: 'main', distances: { top: 8, right: 464, bottom: 344, left: 16 } });
     p.key('Alt', {}, 'keyup');

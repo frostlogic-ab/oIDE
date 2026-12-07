@@ -882,3 +882,156 @@ describe('Point and comment', () => {
     invoke.mockImplementation(base);
   });
 });
+
+describe('Select and Design panel', () => {
+  const selected = (extra: Record<string, unknown> = {}) => ({
+    type: 'oide-selected',
+    selector: 'main.hero > h2.title',
+    tag: 'h2',
+    text: 'Pricing that scales',
+    page: 'index.html',
+    rect: { x: 16, y: 8, w: 320, h: 48 },
+    viewport: { w: 1000, h: 700 },
+    box: { margin: { top: 4, right: 0, bottom: 6, left: 0 }, padding: { top: 0, right: 0, bottom: 0, left: 0 }, border: { top: 0, right: 0, bottom: 0, left: 0 } },
+    style: { display: 'block', fontFamily: 'Inter, sans-serif', fontSize: '24px', fontWeight: '600', lineHeight: '32px', letterSpacing: 'normal', textAlign: 'start', color: 'rgb(122, 162, 247)', backgroundColor: 'rgba(0, 0, 0, 0)', borderRadius: '10px', boxShadow: 'none', opacity: '1' },
+    path: [
+      { tag: 'body', label: '' },
+      { tag: 'main', label: '.hero' },
+    ],
+    nav: { parent: true, child: false, prev: false, next: true },
+    ...extra,
+  });
+  const post = (data: unknown, source: Window | null) => act(() => void window.dispatchEvent(new MessageEvent('message', { data, source })));
+  const designPanel = () => screen.queryByRole('complementary', { name: 'Design' });
+
+  async function selectOnDesign() {
+    const viewer = await open(/Pricing page/);
+    const frame = await waitFor(() => {
+      const f = viewer.querySelector('iframe');
+      if (!f?.getAttribute('src')) throw new Error('no frame yet');
+      return f;
+    });
+    const toFrame = vi.spyOn(frame.contentWindow!, 'postMessage');
+    const select = within(viewer).getByRole('button', { name: 'Select' });
+    await waitFor(() => expect((select as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(select);
+    expect(select.getAttribute('aria-pressed')).toBe('true');
+    await waitFor(() => expect(toFrame).toHaveBeenCalledWith({ type: 'oide-select-mode', on: true }, '*'));
+    return { viewer, frame, toFrame };
+  }
+
+  it("shows the selection from the preview's own frame in the Design panel, and ignores other sources and bad messages", async () => {
+    const { frame } = await selectOnDesign();
+    expect(within(designPanel()!).getByText(/Click an element in the preview/)).toBeTruthy();
+    post(selected(), window);
+    post(selected(), null);
+    post({ ...selected(), rect: { x: 0, y: 0, w: -5, h: 1 } }, frame.contentWindow);
+    post({ ...selected(), style: { fontSize: 'x'.repeat(400) } }, frame.contentWindow);
+    post({ type: 'oide-selected', selector: 'h2' }, frame.contentWindow);
+    expect(within(designPanel()!).getByText(/Click an element in the preview/)).toBeTruthy();
+
+    post(selected(), frame.contentWindow);
+    const panelEl = designPanel()!;
+    const value = (label: string) => within(panelEl).getByText(label, { selector: 'dt' }).nextElementSibling?.textContent;
+    expect(value('W')).toBe('320');
+    expect(value('H')).toBe('48');
+    expect(value('Size')).toBe('24px');
+    expect(value('Weight')).toBe('600');
+    expect(within(panelEl).getByText('#7AA2F7')).toBeTruthy();
+    expect(within(panelEl).getByRole('img', { name: 'Box model: margin 4 0 6 0, border 0 0 0 0, padding 0 0 0 0, content 320 × 48' })).toBeTruthy();
+    expect(calls('telemetry.track')).toContainEqual({ type: 'event', name: 'design_select_used', props: { action: 'select' } });
+
+    // Alt over another element: the distances, until Alt goes up.
+    post({ type: 'oide-measure', tag: 'p', distances: { bottom: 24 } }, frame.contentWindow);
+    const distance = within(panelEl).getByRole('region', { name: 'Distance to p' });
+    expect(within(distance).getByText('24px')).toBeTruthy();
+    expect(calls('telemetry.track')).toContainEqual({ type: 'event', name: 'design_select_used', props: { action: 'measure' } });
+    post({ type: 'oide-measure-end' }, frame.contentWindow);
+    expect(within(panelEl).queryByRole('region', { name: 'Distance to p' })).toBeNull();
+  });
+
+  it('moves the selection from the panel: Shift+Enter selects the parent, the breadcrumb an ancestor', async () => {
+    const { frame, toFrame } = await selectOnDesign();
+    post(selected(), frame.contentWindow);
+    const header = within(designPanel()!).getByRole('group', { name: 'Selected: h2, 320 × 48' });
+    fireEvent.keyDown(header, { key: 'Enter', shiftKey: true });
+    expect(toFrame).toHaveBeenCalledWith({ type: 'oide-select-nav', to: 'parent' }, '*');
+    // Tab goes to the next sibling; there is no child or previous one, so Enter and Shift+Tab are left alone.
+    expect(fireEvent.keyDown(header, { key: 'Tab' })).toBe(false);
+    expect(toFrame).toHaveBeenCalledWith({ type: 'oide-select-nav', to: 'next' }, '*');
+    toFrame.mockClear();
+    expect(fireEvent.keyDown(header, { key: 'Enter' })).toBe(true);
+    expect(fireEvent.keyDown(header, { key: 'Tab', shiftKey: true })).toBe(true);
+    expect(toFrame).not.toHaveBeenCalled();
+    const crumbs = within(designPanel()!).getByRole('navigation', { name: 'Ancestors' });
+    fireEvent.click(within(crumbs).getByRole('button', { name: 'body' }));
+    expect(toFrame).toHaveBeenCalledWith({ type: 'oide-select-nav', to: 'up', levels: 2 }, '*');
+  });
+
+  it('Copy CSS and Copy as Tailwind put the selection on the clipboard', async () => {
+    const writeText = vi.fn(async () => undefined);
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    const { frame } = await selectOnDesign();
+    post(selected(), frame.contentWindow);
+    fireEvent.click(within(designPanel()!).getByRole('button', { name: 'Copy CSS' }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+    expect(writeText).toHaveBeenLastCalledWith(
+      ['/* main.hero > h2.title */', 'width: 320px;', 'height: 48px;', 'margin: 4px 0 6px;', 'font-family: Inter, sans-serif;', 'font-size: 24px;', 'font-weight: 600;', 'line-height: 32px;', 'color: #7AA2F7;', 'border-radius: 10px;'].join('\n'),
+    );
+    fireEvent.click(within(designPanel()!).getByRole('button', { name: 'Copy as Tailwind' }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(2));
+    expect(writeText).toHaveBeenLastCalledWith("w-80 h-12 mt-1 mb-1.5 font-['Inter'] text-2xl font-semibold leading-8 text-[#7AA2F7] rounded-[10px]");
+    expect(calls('telemetry.track')).toContainEqual({ type: 'event', name: 'design_select_used', props: { action: 'copy_css' } });
+    expect(calls('telemetry.track')).toContainEqual({ type: 'event', name: 'design_select_used', props: { action: 'copy_tailwind' } });
+  });
+
+  it('Comment and Select are one switch: at most one is on, and Esc leaves either', async () => {
+    const { viewer, frame, toFrame } = await selectOnDesign();
+    const detach = keymap.attach(window);
+    try {
+      const selectBtn = within(viewer).getByRole('button', { name: 'Select' });
+      const commentBtn = within(viewer).getByRole('button', { name: 'Comment' });
+      post(selected(), frame.contentWindow);
+      toFrame.mockClear();
+      fireEvent.click(commentBtn);
+      expect(commentBtn.getAttribute('aria-pressed')).toBe('true');
+      expect(selectBtn.getAttribute('aria-pressed')).toBe('false');
+      expect(designPanel()).toBeNull();
+      expect(toFrame.mock.calls.map((c) => c[0])).toEqual([
+        { type: 'oide-select-mode', on: false },
+        { type: 'oide-pick-mode', on: true },
+      ]);
+      // A selection while commenting is ignored.
+      fireEvent.keyDown(document.body, { key: 'Escape' });
+      expect(commentBtn.getAttribute('aria-pressed')).toBe('false');
+      expect(within(viewer).getByRole('heading', { name: 'Pricing page' })).toBeTruthy();
+
+      // V and C from the keyboard, and from inside the frame.
+      fireEvent.keyDown(document.body, { key: 'v' });
+      expect(selectBtn.getAttribute('aria-pressed')).toBe('true');
+      post({ type: 'oide-tool', tool: 'comment' }, frame.contentWindow);
+      expect(commentBtn.getAttribute('aria-pressed')).toBe('true');
+      fireEvent.keyDown(document.body, { key: 'v' });
+      expect(selectBtn.getAttribute('aria-pressed')).toBe('true');
+      expect(commentBtn.getAttribute('aria-pressed')).toBe('false');
+      fireEvent.keyDown(document.body, { key: 'Escape' });
+      expect(selectBtn.getAttribute('aria-pressed')).toBe('false');
+      // Esc pressed inside the frame leaves Select too.
+      fireEvent.keyDown(document.body, { key: 'v' });
+      post({ type: 'oide-pick-cancel' }, frame.contentWindow);
+      expect(selectBtn.getAttribute('aria-pressed')).toBe('false');
+      expect(designPanel()).toBeNull();
+      // Off: a selection from the frame shows nothing.
+      post(selected(), frame.contentWindow);
+      expect(designPanel()).toBeNull();
+    } finally {
+      detach();
+    }
+  });
+
+  it('is offered for designs only', async () => {
+    const viewer = await open(/Retry design/);
+    expect(within(viewer).getByRole('button', { name: 'Comment' })).toBeTruthy();
+    expect(within(viewer).queryByRole('button', { name: 'Select' })).toBeNull();
+  });
+});

@@ -1,0 +1,288 @@
+/**
+ * The Design panel (Artifacts › open view › Preview › Select): the properties of the element selected
+ * in a design's preview, read-only, as a Figma user expects them. Sections Layout (W, H, display,
+ * direction, gap, the box model as a diagram), Text, Fill, Stroke, Radius, Effects and Opacity; above
+ * them the ancestors (click to select one) and below them the distances while Alt measures. Copy CSS
+ * and Copy as Tailwind put the selection's styles on the clipboard (designInspect.ts).
+ *
+ * Everything shown comes from the sandboxed frame (`oide-selected`, parsed with PreviewPickerMessage),
+ * so it is only ever text: a swatch is painted only from a parsed hex colour, never from the frame's
+ * string.
+ */
+import { useId, type KeyboardEvent, type ReactNode } from 'react';
+import type { PreviewMeasure, PreviewSelected } from '@oide/protocol';
+import { Button, cn } from '@oide/ui';
+import { ResizableAside } from '../../components/ResizableAside';
+import { PANELS } from '../../lib/panels';
+import { trackDesignSelect } from '../../lib/telemetry';
+import { toast } from '../../stores/ui';
+import { borderOf, colourLabel, cssHex, gapOf, isTransparent, selectionCss, selectionTailwind, sizeLabel } from './designInspect';
+
+/** Where the Select tool can step from the selection (`up` takes `levels`, for the breadcrumb). */
+export type SelectNav = 'parent' | 'child' | 'next' | 'prev' | 'up';
+
+export interface DesignPanelProps {
+  selection: PreviewSelected | null;
+  measure: PreviewMeasure | null;
+  onNav: (to: SelectNav, levels?: number) => void;
+}
+
+const round = (n: number) => String(Math.round(n * 100) / 100);
+
+function Section({ title, children }: { title: string; children: ReactNode }) {
+  const id = useId();
+  return (
+    <section aria-labelledby={id} className="px-3 py-2.5 border-b border-line flex flex-col gap-1.5">
+      <h3 id={id} className="m-0 text-[11.5px] font-semibold text-ink-2 uppercase tracking-[0.04em]">
+        {title}
+      </h3>
+      {children}
+    </section>
+  );
+}
+
+/** Label / value pairs, two per row. */
+function Props({ items }: { items: Array<[string, ReactNode] | null | false | undefined | ''> }) {
+  const rows = items.filter((x): x is [string, ReactNode] => !!x);
+  if (!rows.length) return null;
+  return (
+    <dl className="m-0 grid grid-cols-[auto_1fr_auto_1fr] gap-x-2 gap-y-1 text-[12px] items-baseline">
+      {rows.map(([k, v]) => (
+        <div key={k} className="contents">
+          <dt className="text-ink-3">{k}</dt>
+          <dd className="m-0 text-ink font-mono text-[11.5px] truncate" title={typeof v === 'string' ? v : undefined}>
+            {v}
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+/** One wide label / value row (long values: font family, gradients, shadows). */
+function Wide({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="flex items-baseline gap-2 text-[12px] min-w-0">
+      <span className="text-ink-3 shrink-0">{label}</span>
+      <span className="text-ink font-mono text-[11.5px] min-w-0 break-words">{children}</span>
+    </div>
+  );
+}
+
+/** A colour: swatch (from the parsed hex only) and its hex, or the computed string. */
+function Colour({ value }: { value: string | undefined }) {
+  const hex = cssHex(value);
+  return (
+    <span className="inline-flex items-center gap-1.5 min-w-0">
+      <span aria-hidden className={cn('w-3.5 h-3.5 shrink-0 rounded-[3px] border border-line-3', !hex && 'bg-[repeating-linear-gradient(45deg,#343A44_0_2px,transparent_2px_4px)]')} style={hex ? { background: hex } : undefined} />
+      <span className="font-mono text-[11.5px] text-ink truncate">{colourLabel(value)}</span>
+    </span>
+  );
+}
+
+/** Margin › border › padding › content, as in the browser's DevTools. */
+function BoxDiagram({ sel }: { sel: PreviewSelected }) {
+  const { margin: m, border: b, padding: p } = sel.box;
+  const ring = (label: string, s: typeof m, cls: string, inner: ReactNode) => (
+    <div className={cn('relative rounded-[6px] border px-6 py-4 text-center', cls)}>
+      <span className="absolute left-1.5 top-0.5 text-[10px] text-ink-3">{label}</span>
+      <span className="absolute left-1/2 -translate-x-1/2 top-0.5 text-[10.5px] font-mono">{round(s.top)}</span>
+      <span className="absolute left-1/2 -translate-x-1/2 bottom-0.5 text-[10.5px] font-mono">{round(s.bottom)}</span>
+      <span className="absolute left-1.5 top-1/2 -translate-y-1/2 text-[10.5px] font-mono">{round(s.left)}</span>
+      <span className="absolute right-1.5 top-1/2 -translate-y-1/2 text-[10.5px] font-mono">{round(s.right)}</span>
+      {inner}
+    </div>
+  );
+  const sides = (s: typeof m) => `${round(s.top)} ${round(s.right)} ${round(s.bottom)} ${round(s.left)}`;
+  return (
+    <div role="img" aria-label={`Box model: margin ${sides(m)}, border ${sides(b)}, padding ${sides(p)}, content ${sizeLabel(sel)}`} className="text-ink-2 select-none">
+      {ring(
+        'margin',
+        m,
+        'border-dashed border-line-3',
+        ring('border', b, 'border-line-3 bg-card', ring('padding', p, 'border-line-3 border-dashed bg-raised', <div className="rounded-[4px] bg-selected px-2 py-1 font-mono text-[11px] text-ink">{sizeLabel(sel)}</div>)),
+      )}
+    </div>
+  );
+}
+
+const MEASURE_SIDES = [
+  ['top', 'Up'],
+  ['right', 'Right'],
+  ['bottom', 'Down'],
+  ['left', 'Left'],
+] as const;
+
+export function DesignPanel({ selection: sel, measure, onNav }: DesignPanelProps) {
+  const headingId = useId();
+  const hintId = useId();
+
+  const copy = async (what: 'css' | 'tailwind') => {
+    if (!sel) return;
+    const text = what === 'css' ? selectionCss(sel) : selectionTailwind(sel);
+    try {
+      await navigator.clipboard.writeText(text);
+      trackDesignSelect(what === 'css' ? 'copy_css' : 'copy_tailwind');
+      toast(what === 'css' ? 'Copied the CSS' : 'Copied the Tailwind classes', 'success');
+    } catch {
+      toast('Could not copy to the clipboard', 'warning');
+    }
+  };
+
+  // Keyboard on the selection's header, as in the frame: Enter / Shift+Enter, Tab / Shift+Tab. Only
+  // when there is somewhere to go, so Tab still moves focus on from the last sibling.
+  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (!sel || e.target !== e.currentTarget || e.ctrlKey || e.metaKey || e.altKey) return;
+    const to: SelectNav | null = e.key === 'Enter' ? (e.shiftKey ? 'parent' : 'child') : e.key === 'Tab' ? (e.shiftKey ? 'prev' : 'next') : null;
+    if (!to || !sel.nav[to as 'parent' | 'child' | 'next' | 'prev']) return;
+    e.preventDefault();
+    onNav(to);
+  };
+
+  const s = sel?.style;
+  const flex = !!s?.display && /flex/.test(s.display);
+  const grid = !!s?.display && /grid/.test(s.display);
+  const gap = sel ? gapOf(sel) : null;
+  const border = sel ? borderOf(sel) : null;
+
+  return (
+    <ResizableAside panel={PANELS.artifactsDesign} aria-labelledby={headingId} className="min-h-0 flex flex-col rounded-xl border border-line-2 bg-panel box-border overflow-hidden">
+      <div className="h-10 shrink-0 px-3 flex items-center border-b border-line">
+        <h2 id={headingId} className="m-0 text-[12.5px] font-semibold text-ink">
+          Design
+        </h2>
+      </div>
+      {!sel ? (
+        <p className="m-0 p-3 text-[12.5px] text-ink-3 leading-[1.5]">
+          Click an element in the preview to see its size, layout, type and colours. With one selected, hold Alt over another to measure the distance between them.
+        </p>
+      ) : (
+        <div className="flex-1 min-h-0 overflow-auto">
+          {sel.path.length > 0 && (
+            <nav aria-label="Ancestors" className="px-3 pt-2.5">
+              <ol className="m-0 p-0 list-none flex flex-wrap items-center gap-x-1 gap-y-0.5 text-[11.5px] font-mono">
+                {sel.path.map((c, i) => (
+                  <li key={i} className="flex items-center gap-1">
+                    <button type="button" className="text-link hover:underline rounded-[4px] px-0.5" onClick={() => onNav('up', sel.path.length - i)}>
+                      {c.tag}
+                      {c.label}
+                    </button>
+                    <span aria-hidden className="text-ink-4">
+                      ›
+                    </span>
+                  </li>
+                ))}
+                <li aria-current="location" className="text-ink px-0.5">
+                  {sel.tag}
+                </li>
+              </ol>
+            </nav>
+          )}
+          <div
+            tabIndex={0}
+            role="group"
+            aria-label={`Selected: ${sel.tag}, ${sizeLabel(sel)}`}
+            aria-describedby={hintId}
+            onKeyDown={onKeyDown}
+            className="mx-3 mt-2 mb-2.5 px-2 py-1.5 rounded-md border border-accent bg-selected flex flex-col gap-0.5 outline-none focus-visible:ring-2 focus-visible:ring-accent"
+          >
+            <span className="font-mono text-[11.5px] text-ink truncate" title={sel.selector}>
+              {sel.selector}
+            </span>
+            {sel.text && <span className="text-[12px] text-ink-2 truncate">&ldquo;{sel.text}&rdquo;</span>}
+            <span id={hintId} className="sr-only">
+              Enter selects the first child, Shift+Enter the parent, Tab and Shift+Tab the next and previous sibling. Escape stops selecting.
+            </span>
+          </div>
+
+          <Section title="Layout">
+            <Props
+              items={[
+                ['W', round(sel.rect.w)],
+                ['H', round(sel.rect.h)],
+                s?.display && ['Display', s.display],
+                s?.position && s.position !== 'static' && ['Position', s.position],
+                flex && s?.flexDirection && ['Direction', s.flexDirection],
+                flex && s?.flexWrap && s.flexWrap !== 'nowrap' && ['Wrap', s.flexWrap],
+                (flex || grid) && s?.justifyContent && s.justifyContent !== 'normal' && ['Justify', s.justifyContent],
+                (flex || grid) && s?.alignItems && s.alignItems !== 'normal' && ['Align', s.alignItems],
+                (flex || grid) && gap && ['Gap', gap.row === gap.column ? gap.row : `${gap.row} ${gap.column}`],
+              ]}
+            />
+            {grid && s?.gridTemplateColumns && s.gridTemplateColumns !== 'none' && <Wide label="Columns">{s.gridTemplateColumns}</Wide>}
+            {grid && s?.gridTemplateRows && s.gridTemplateRows !== 'none' && <Wide label="Rows">{s.gridTemplateRows}</Wide>}
+            <BoxDiagram sel={sel} />
+          </Section>
+
+          {sel.text && (
+            <Section title="Text">
+              {s?.fontFamily && <Wide label="Font">{s.fontFamily}</Wide>}
+              <Props
+                items={[
+                  s?.fontSize && ['Size', s.fontSize],
+                  s?.fontWeight && ['Weight', s.fontWeight],
+                  s?.lineHeight && ['Line height', s.lineHeight],
+                  s?.letterSpacing && ['Letter spacing', s.letterSpacing],
+                  s?.textAlign && ['Align', s.textAlign],
+                ]}
+              />
+              {s?.color && (
+                <Wide label="Colour">
+                  <Colour value={s.color} />
+                </Wide>
+              )}
+            </Section>
+          )}
+
+          <Section title="Fill">
+            {!isTransparent(s?.backgroundColor) && <Colour value={s?.backgroundColor} />}
+            {s?.backgroundImage && <Wide label="Gradient">{s.backgroundImage}</Wide>}
+            {isTransparent(s?.backgroundColor) && !s?.backgroundImage && <span className="text-[12px] text-ink-3">None</span>}
+          </Section>
+
+          <Section title="Stroke">
+            {border ? (
+              <>
+                <Props
+                  items={[
+                    ['Width', border.uniform ? `${round(border.widths.top)}px` : `${round(border.widths.top)} ${round(border.widths.right)} ${round(border.widths.bottom)} ${round(border.widths.left)}`],
+                    ['Style', border.style],
+                  ]}
+                />
+                <Colour value={s?.borderColor} />
+              </>
+            ) : (
+              <span className="text-[12px] text-ink-3">None</span>
+            )}
+          </Section>
+
+          <Section title="Radius">
+            <span className="font-mono text-[11.5px] text-ink">{s?.borderRadius && s.borderRadius !== '0px' ? s.borderRadius : '0'}</span>
+          </Section>
+
+          <Section title="Effects">
+            {s?.boxShadow && s.boxShadow !== 'none' ? <Wide label="Shadow">{s.boxShadow}</Wide> : <span className="text-[12px] text-ink-3">None</span>}
+          </Section>
+
+          <Section title="Opacity">
+            <span className="font-mono text-[11.5px] text-ink">{s?.opacity ? `${Math.round(Number(s.opacity) * 100)}%` : '100%'}</span>
+          </Section>
+
+          {measure && (
+            <Section title={`Distance to ${measure.tag}`}>
+              <Props items={MEASURE_SIDES.map(([k, label]) => measure.distances[k] !== undefined && [label, `${round(measure.distances[k]!)}px`])} />
+            </Section>
+          )}
+        </div>
+      )}
+      <div className="shrink-0 p-3 border-t border-line flex flex-wrap gap-2">
+        <Button size={28} icon="copy" disabled={!sel} onClick={() => void copy('css')}>
+          Copy CSS
+        </Button>
+        <Button size={28} icon="copy" disabled={!sel} onClick={() => void copy('tailwind')}>
+          Copy as Tailwind
+        </Button>
+      </div>
+    </ResizableAside>
+  );
+}
