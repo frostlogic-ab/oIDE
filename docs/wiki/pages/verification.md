@@ -1196,7 +1196,7 @@ reviewer's earlier pass was kept; `base_failing`: a failed check failed on main 
 `agents.verification.reviewer`, `agents.verification.maxRounds` and `agents.verification.rerunFailedChecks`
 ([telemetry](telemetry.md)). `checks_run.flaky` counts the checks that passed only on the rerun; `checks_run.file_reruns` the checks
 rerun by their failing test files only. Never
-titles, check names, commands, output, findings or paths. `page_captured { outcome }` per capture and
+titles, check names, commands, output, findings or paths. `page_captured { outcome, source }` per capture and
 `review_agent_run.evidence` (how many screenshots the reviewer was shown); never a URL, caption or image.
 
 ### Flow numbers

@@ -68,6 +68,13 @@ wrote, in a hidden window (`services/page-capture-window.ts`), treated as hostil
   the worktree; it goes with the agent. `submit_for_review` refuses evidence ids the agent did not
   capture; `review.evidence` serves only an id on that agent's own review. Nothing is uploaded; URLs,
   captions and images never reach telemetry or logs. Test: `test/security/capture-window.test.ts`.
+- **Design captures** (`artifact_capture`, ADR 0041 amendment 2026-12-08): a design's artifact agent
+  names only a page path (`isSafeArtifactPath` in the MCP server); main builds `oide-artifact://<own id>/<page>`
+  from the agent's spec, for an `.html`/`.svg` file of the current version only, so no agent captures another
+  artifact, a past version or `artifact.json`. `captureArtifactPage` uses the same hidden-window preferences on
+  the default session (the artifact's own `cspFor(id)` CSP, as in the preview: no new network), refuses any other
+  scheme, and blocks navigation, redirects, `window.open`, webviews and the system browser. `agents.capture`
+  serves a capture only from the named agent's own evidence folder (checked as PNG) for its transcript.
 
 ## Board sources (GitHub issues)
 

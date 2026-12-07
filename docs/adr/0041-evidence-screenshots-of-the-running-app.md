@@ -95,3 +95,41 @@ the decision to the CLI, as for any other MCP tool.
 - A page may still render anything it likes inside its own pixels, including text written to look
   like instructions. The reviewer's first message labels the captions as data, and the rubric asks
   only whether the screenshots show what the goal asks for.
+
+## Amendment (2026-12-08): a design's agent sees its own design (`artifact_capture`)
+
+A design's artifact agent ([ADR 0017](0017-artifact-agents.md)) wrote HTML and JSX blind: broken
+layouts, overflowing text, poor contrast and missing images reached the person, who pointed them out
+pin by pin. `capture_page` did not help: it opens only loopback dev-server URLs, and the artifact
+contract never mentioned it.
+
+oIDE's MCP server gains `artifact_capture { page?, width?, height?, fullPage? }`, listed only for the
+artifact agent of a **design**, on the desktop (main's `CaptureBackend.ownsDesign`; never for doc,
+whiteboard or board agents, a board's planning agent, worktree agents, reviewers, retrieval agents or
+in web mode).
+
+- **The agent names a page, never an artifact or a URL.** `page` is a file path of the design's
+  current version (the entry when left out), checked with `isSafeArtifactPath` on the server (so
+  `../x`, `.versions/1/index.html` and `artifact.json` are refused with a reason). Main finds the
+  artifact from the agent's own spec (`artifactId`, set by main when it started the agent), checks the
+  page is an `.html` or `.svg` file of the current version (`ownDesignPageUrl`,
+  `apps/desktop/src/main/services/artifact-capture.ts`) and builds `oide-artifact://<own id>/<page>`
+  (`previewUrlOf` for the entry, so a React design opens on its generated page). An agent cannot
+  capture another artifact, a past version or oIDE's own files.
+- **Rendered like a design thumbnail.** `captureArtifactPage` (`page-capture-window.ts`) uses the same
+  hardened hidden window (`HIDDEN_PAGE_PREFERENCES`) on the default session, so the page is served by
+  the `oide-artifact://` handler with the artifact's own CSP (`cspFor(id)`: no network but the hosts
+  the user allowed for it, `sandbox allow-scripts`). It may not navigate, redirect, open windows or
+  attach a webview, and it refuses any URL that is not `oide-artifact:`. No new network access.
+- **Same limits and storage as `capture_page`.** `PageCaptureService.captureArtifact` shares the
+  per-turn cap (`EVIDENCE_LIMITS.perTurn`, counted across both tools), the size limits, the PNG check
+  and the agent's evidence folder; the tool returns the PNG as MCP image content. The transcript shows
+  the image under the call (`agents.capture`, from that agent's own folder).
+- **Pre-allowed.** Unlike `capture_page`, it runs no project code and reaches nothing new: it renders
+  the design the user is already looking at in the preview, with the same CSP. It joins the oIDE
+  tools that never ask (`OIDE_READ_TOOLS`, and agy's and Codex's auto-allow lists).
+- **The contract asks for it.** The design artifact contract (only where captures are offered) asks the
+  agent, after a visual change, to capture each changed page at desktop width and at 390px, look at
+  the images and fix what is wrong before it ends its turn.
+- Telemetry: `page_captured` gains `source` (`dev-server` or `artifact`); still never a path, page,
+  URL or image.
