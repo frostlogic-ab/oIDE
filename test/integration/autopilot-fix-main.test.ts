@@ -211,7 +211,7 @@ describe('Fix main on its own, end to end (main services, fake-claude)', () => {
 
     // Its gate passes on its branch (never base-failing), local landing merges it, the hold ends.
     await waitFor(async () => !(await live(h, fx.id)), 'the fixer merged and archived', 60_000);
-    expect(await h.call('agents.getArchived', { agentId: fx.id })).toMatchObject({ archived: { reason: 'merged' }, verification: { state: 'verified' } });
+    expect(await h.call('agents.getArchived', { agentId: fx.id })).toMatchObject({ autopilot: { mainFix: true }, archived: { reason: 'merged' }, verification: { state: 'verified' } });
     expect(git(repo, 'show', 'HEAD:fixed.txt')).toContain('fixed');
     await waitFor(async () => !(await status(h, board.id)).mainFix && (await status(h, board.id)).holding !== 'main_failing', 'the hold ends', 45_000);
     await waitFor(async () => columnOf(await boardOf(h, board.id), fixer.id) === 'Shipped', 'the fixer card Shipped');

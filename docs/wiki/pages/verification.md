@@ -783,6 +783,17 @@ Telling the branch's failures from the base's is the gate's job, not the builder
   (`onTipPasses`), that retry starts at once. A no-change answer that hands over comes back the same way
   (cause `no-change`). A look at work already `base-failing` writes no new `not_branch` flow event: the
   builder was not involved.
+- **A fixer of a failing main** ([autopilot › Fix main on its own](autopilot.md#fix-main-on-its-own), `autopilot.mainFix`)
+  has no base comparison (`VerificationOptions.fixesMain`): its failed checks are always its own and go back to
+  it, so it never ends `base-failing`; for that card the failing check must pass on its branch. A no-change
+  answer hands it over saying so.
+- **For the fixer card.** A base run keeps, in memory only, the first 4 KB of the failing part of a check's
+  output (`failingExcerpt`: from the line before the first assertion or error, colours and control characters
+  removed) until the fixer card takes it (`takeExcerpt`, once; at most 20 kept), and the last commit each check
+  passed on (`lastPassing`), for the merges listed on the card. Nothing else of the output is kept.
+- **After a merge.** Any merge into main (local landing's `onMerged`, the Merge button or a PR merged on the
+  forge through `archiveMerged`) has a project that holds fetch its default branch and look at the tip at once
+  (`lookNow`), so a fix ends the hold without waiting for the debounce or the 90-second look.
 - **What main fails.** `BaseChecksService` keeps, per project, the declared checks that fail on the tip of
   the project's default branch. A failure on an agent's base is first run on that tip (the base may be an
   old commit main has fixed since), and only the tip's answer is recorded; a base on another branch (a

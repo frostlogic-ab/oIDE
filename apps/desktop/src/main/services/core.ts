@@ -985,8 +985,9 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     log: (m, d) => ctx.log.warn(m, d ?? ''),
   });
   late.mainFix = mainFix;
-  agents.supervisor.on('summary', (s) => mainFix.observe(s));
-  agents.supervisor.on('archived', (s) => mainFix.archived(s));
+  // Only a fixer's summaries matter (they come often): its mark is on the summary.
+  agents.supervisor.on('summary', (s) => s.autopilot?.mainFix && mainFix.observe(s));
+  agents.supervisor.on('archived', (s) => s.autopilot?.mainFix && mainFix.archived(s));
   agents.supervisor.on('removed', (id) => {
     for (const p of projects.list()) mainFix.removed(id, p.id);
   });
