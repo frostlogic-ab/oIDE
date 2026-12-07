@@ -240,10 +240,8 @@ function AutopilotPopover({
             </h3>
             {first && (
               <div className="mx-2 mb-1 px-2 py-1.5 rounded-md bg-selected" data-testid="autopilot-hold">
-                <div className="flex items-center gap-2 min-w-0">
-                  <span className="flex-1 min-w-0 truncate text-warn" title={holdText(g, true)}>
-                    {holdText(g, true)}
-                  </span>
+                <p className="m-0 text-warn whitespace-normal">{holdText(g, true)}</p>
+                <div className="flex items-center gap-3 mt-1">
                   <button
                     type="button"
                     data-ap-item
