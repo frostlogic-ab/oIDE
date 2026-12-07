@@ -2,13 +2,16 @@
  * Language servers that are not installed (ADR 0019): instead of leaving the user to copy an
  * install command, the Files screen asks once, in a toast, whether to install the server. Install
  * opens a terminal in the Files panel that runs the command (main picks the command from the
- * extension's manifest, `lsp.install`) and main starts the server once it shows up on PATH. No
- * means "don't ask again" for that language; the tab bar's server menu still offers Install.
+ * extension's manifest, `lsp.install`) and main starts the server once it shows up on PATH. Don't
+ * ask again is remembered for that language across runs; Dismiss (×) only closes the toast, so the
+ * next run asks again. Either way the tab bar's server menu ("<server> not installed") still offers
+ * Install, and the toast says so.
  */
 import type { LspStatus } from '@oide/protocol';
 import { trackLanguageServerInstall } from '../../lib/telemetry';
 import { useTerminals } from '../../stores/terminals';
 import { toast } from '../../stores/ui';
+import { statusText } from './LspStatus';
 import { useLsp } from './lspStore';
 
 const DECLINED_KEY = 'oide.lsp.installDeclined';
@@ -43,19 +46,24 @@ export function installLanguageServer(root: string, path: string, status: LspSta
   trackLanguageServerInstall('install', via);
 }
 
-/** The toast for one document whose server is missing, unless asked already or declined for good. */
+/**
+ * The toast for one document whose server is missing, unless asked already in this run or declined
+ * for good. Sticky, so it keeps Dismiss (×) next to Install and Don't ask again; dismissing is not
+ * declining (nothing is stored or counted).
+ */
 export function promptInstall(root: string, path: string, status: LspStatus): void {
   if (status.state !== 'not-installed' || !status.install) return;
   const key = promptKey(status);
   if (!key || asked.has(key) || declined().includes(key)) return;
   asked.add(key);
   const name = status.server ?? status.language ?? 'The language server';
-  toast(`${name} is not installed. Install it now? It runs: ${status.install}`, 'info', {
+  const later = `Later: click "${statusText(status).label}" in the tab bar.`;
+  toast(`${name} is not installed. Install it now? It runs: ${status.install}. ${later}`, 'info', {
     key: `lsp-install:${key}`,
     duration: 0,
     action: { label: 'Install', run: () => installLanguageServer(root, path, status, 'prompt') },
     secondary: {
-      label: 'No',
+      label: "Don't ask again",
       run: () => {
         decline(key);
         trackLanguageServerInstall('declined', 'prompt');

@@ -213,10 +213,36 @@ describe('install prompt for a missing language server', () => {
     expect(useUi.getState().toasts).toEqual([]);
   });
 
-  it('No: never asked again for that language, even in a new run', async () => {
+  it('offers Install, Don’t ask again and Dismiss, and says where to install it later', async () => {
     render(<Toasts />);
     promptInstall(ROOT, 'src/app.py', missing);
-    fireEvent.click(within(await screen.findByRole('status')).getByRole('button', { name: 'No' }));
+    const t = await screen.findByRole('status');
+    expect(within(t).getAllByRole('button').map((b) => b.textContent || b.getAttribute('aria-label'))).toEqual([
+      'Install',
+      "Don't ask again",
+      expect.stringMatching(/^Dismiss: Pyright is not installed/),
+    ]);
+    expect(t.textContent).toContain('Later: click "Pyright not installed" in the tab bar.');
+  });
+
+  it('Dismiss only closes it: nothing is remembered, so the next run asks again', async () => {
+    render(<Toasts />);
+    promptInstall(ROOT, 'src/app.py', missing);
+    fireEvent.click(within(await screen.findByRole('status')).getByRole('button', { name: /^Dismiss/ }));
+    expect(useUi.getState().toasts).toEqual([]);
+    expect(useTerminals.getState().sessions).toEqual({});
+    expect(localStorage.getItem('oide.lsp.installDeclined')).toBeNull();
+    promptInstall(ROOT, 'src/app.py', missing); // same run: asked already
+    expect(useUi.getState().toasts).toEqual([]);
+    resetInstallPrompts(); // a new run (app restart)
+    promptInstall(ROOT, 'src/app.py', missing);
+    expect(useUi.getState().toasts).toHaveLength(1);
+  });
+
+  it("Don't ask again: never asked again for that language, even in a new run", async () => {
+    render(<Toasts />);
+    promptInstall(ROOT, 'src/app.py', missing);
+    fireEvent.click(within(await screen.findByRole('status')).getByRole('button', { name: "Don't ask again" }));
     expect(useUi.getState().toasts).toEqual([]);
     expect(useTerminals.getState().sessions).toEqual({});
     resetInstallPrompts();

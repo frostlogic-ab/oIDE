@@ -156,7 +156,7 @@ export function trackImageEdited(props: {
   send({ type: 'event', name: 'files_image_edited', props });
 }
 
-/** Install or No for a language server that is not installed (the Files toast, or the tab bar's server menu). Never the server or its command. */
+/** Install or Don't ask again (`declined`; a dismissed prompt sends nothing) for a language server that is not installed (the Files toast, or the tab bar's server menu). Never the server or its command. */
 export function trackLanguageServerInstall(choice: 'install' | 'declined', via: 'prompt' | 'menu'): void {
   if (!usageOn()) return;
   send({ type: 'event', name: 'language_server_install', props: { choice, via } });
