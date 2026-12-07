@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { AgentSummary, ArtifactMeta, ArtifactUse, Project, type OideBridge } from '@oide/protocol';
 import { installFallbackBridge } from '../../lib/bridge';
@@ -162,6 +162,18 @@ describe('Artifacts screen', () => {
     await waitFor(() => expect(document.querySelector('.oide-md h1')?.textContent).toBe('Retry'));
     expect(document.querySelector('.oide-md script')).toBeNull();
   });
+
+  it('shows Open in Figma and Update for a design imported from a Figma frame (ADR 0047)', async () => {
+    list.push(meta('a-figma', 'Pricing hero', 'design', 'oide', { importedFrom: 'https://www.figma.com/design/AbCdEf0123456789xyz/Site?node-id=12-345', version: 1 }));
+    onTestFinished(() => void list.pop());
+    render(<ArtifactsScreen />);
+    fireEvent.click(await screen.findByRole('button', { name: /Pricing hero/ }));
+    await screen.findByRole('heading', { name: 'Pricing hero', level: 2 });
+    expect(screen.queryByRole('button', { name: 'Open in claude.ai' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Update from Figma' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Open in Figma' }));
+    expect(invoke).toHaveBeenCalledWith('shell.openExternal', { url: 'https://www.figma.com/design/AbCdEf0123456789xyz/Site?node-id=12-345' });
+  });
 });
 
 describe('Artifact agents live in their artifact (ADR 0017, amendment 2026-12-07)', () => {
@@ -217,7 +229,7 @@ describe('New artifact dialog', () => {
   const repo = () => screen.getByRole('radio', { name: /In the project's repo/ }) as HTMLInputElement;
   const personal = () => screen.getByRole('radio', { name: /Personal/ }) as HTMLInputElement;
   /** Import is the secondary path: a quiet button under the create form, then a radio between sources. */
-  const importFrom = (name: 'A claude.ai link' | 'Files') => fireEvent.click(screen.queryByRole('button', { name }) ?? screen.getByRole('radio', { name }));
+  const importFrom = (name: 'A claude.ai or Figma link' | 'Files') => fireEvent.click(screen.queryByRole('button', { name }) ?? screen.getByRole('radio', { name }));
   const button = (name: string) => screen.getByRole('button', { name }) as HTMLButtonElement;
   const linkField = () => screen.getByRole('textbox', { name: 'Link' }) as HTMLInputElement;
   /** The primary button is disabled with its reason as its description. */
@@ -256,11 +268,11 @@ describe('New artifact dialog', () => {
     expect(screen.getByText('Already have one? Import it from')).toBeTruthy();
     expect(button('Create')).toBeTruthy();
 
-    fireEvent.click(button('A claude.ai link'));
+    fireEvent.click(button('A claude.ai or Figma link'));
     await waitFor(() => expect(document.activeElement).toBe(linkField()));
     const group = screen.getByRole('radiogroup', { name: 'Import from' });
-    expect(within(group).getAllByRole('radio').map((r) => r.textContent)).toEqual(['A claude.ai link', 'Files']);
-    expect(within(group).getByRole('radio', { name: 'A claude.ai link' }).getAttribute('aria-checked')).toBe('true');
+    expect(within(group).getAllByRole('radio').map((r) => r.textContent)).toEqual(['A claude.ai or Figma link', 'Files']);
+    expect(within(group).getByRole('radio', { name: 'A claude.ai or Figma link' }).getAttribute('aria-checked')).toBe('true');
     fireEvent.keyDown(group, { key: 'ArrowRight' });
     expect(within(group).getByRole('radio', { name: 'Files' }).getAttribute('aria-checked')).toBe('true');
     expect(document.activeElement).toBe(within(group).getByRole('radio', { name: 'Files' }));
@@ -273,9 +285,9 @@ describe('New artifact dialog', () => {
 
   it('A link: checks the link live and starts an agent in the project, with no paste box or steps', async () => {
     const { onCreated } = await open();
-    importFrom('A claude.ai link');
+    importFrom('A claude.ai or Figma link');
     await waitFor(() => expect(document.activeElement).toBe(linkField()));
-    expectReason('Retrieve', 'Paste a claude.ai link first.');
+    expectReason('Retrieve', 'Paste a claude.ai or Figma link first.');
     expect(screen.getByText(/An agent opens the link with your Claude Code CLI and copies its files here/)).toBeTruthy();
     expect(screen.getByText('The agent runs in this project.')).toBeTruthy();
     expect(screen.queryAllByRole('listitem')).toEqual([]);
@@ -297,9 +309,9 @@ describe('New artifact dialog', () => {
 
   it('A link: refuses other hosts, needs a project, and sends a chosen title and kind', async () => {
     const { onCreated } = await open({ defaultProjectId: undefined });
-    importFrom('A claude.ai link');
+    importFrom('A claude.ai or Figma link');
     fireEvent.change(linkField(), { target: { value: 'https://example.com/a' } });
-    expect(screen.getByRole('alert').textContent).toBe('Only https links on claude.ai can be imported.');
+    expect(screen.getByRole('alert').textContent).toBe('Only https links on claude.ai or figma.com can be imported.');
     fireEvent.change(linkField(), { target: { value: url } });
     expectReason('Retrieve', 'Choose the project the agent runs in.');
     fireEvent.change(screen.getByRole('combobox', { name: 'Project' }), { target: { value: 'billing-api' } });
@@ -311,9 +323,25 @@ describe('New artifact dialog', () => {
     expect(invoke).toHaveBeenCalledWith('artifacts.importLink', { url, title: 'Pricing', kind: 'doc', projectId: 'billing-api', location: 'repo' });
   });
 
+  it('A link: takes a Figma frame link as a design and refuses a whole Figma file with how to copy a frame (ADR 0047)', async () => {
+    const { onCreated } = await open();
+    importFrom('A claude.ai or Figma link');
+    fireEvent.change(linkField(), { target: { value: 'https://www.figma.com/design/AbCdEf0123456789xyz/Site' } });
+    expect(screen.getByRole('alert').textContent).toBe('Copy a link to a frame: right-click it › Copy link.');
+    expectReason('Retrieve', 'Fix the link first.');
+    const frame = 'https://www.figma.com/design/AbCdEf0123456789xyz/Site?node-id=12-345';
+    fireEvent.change(linkField(), { target: { value: frame } });
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByText(/reads the frame with the Figma connector of your Claude Code CLI/)).toBeTruthy();
+    expect((screen.getByRole('combobox', { name: 'Kind' }) as HTMLSelectElement).disabled).toBe(true);
+    fireEvent.click(button('Retrieve'));
+    await waitFor(() => expect(onCreated).toHaveBeenCalled());
+    expect(invoke).toHaveBeenCalledWith('artifacts.importLink', { url: frame, kind: 'design', projectId: 'oide', location: 'app-data' });
+  });
+
   it('A link: says to add a project when there is none', async () => {
     await open({ defaultProjectId: undefined, projects: [] });
-    importFrom('A claude.ai link');
+    importFrom('A claude.ai or Figma link');
     fireEvent.change(linkField(), { target: { value: url } });
     expectReason('Retrieve', 'Add a project first: the agent runs in one.');
   });

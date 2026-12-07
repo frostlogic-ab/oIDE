@@ -34,6 +34,11 @@ export const CREDENTIAL_PATTERNS: Array<{ name: string; re: RegExp }> = [
   { name: 'Codex sign-in file', re: new RegExp('(?:^|[\\\\/\'"`\\s])auth' + DOT + 'json', 'i') },
   { name: 'path into the Codex home sign-in', re: new RegExp('[\\\\/]' + DOT + 'codex[\\\\/][^\\n\'"`]*(auth|credential|token)', 'i') },
   { name: 'keyring item for Codex', re: new RegExp('Codex' + ' Auth\\b') },
+  // Figma (ADR 0047): an agent reads a frame with the Figma connector of the user's own CLI. oIDE never
+  // holds a Figma token (the personal-access-token header or the usual env names) and never calls the API.
+  { name: 'Figma token header', re: new RegExp('X-' + 'Figma-Token', 'i') },
+  { name: 'Figma token env var', re: new RegExp('\\bFIGMA_(?:ACCESS_TOKEN|API_KEY|TOKEN|PAT)\\b') },
+  { name: 'Figma REST API host', re: new RegExp('api' + DOT + 'figma' + DOT + 'com', 'i') },
 ];
 
 function* walk(dir: string): Generator<string> {
@@ -68,12 +73,17 @@ describe('no Claude credentials in source', () => {
       `join(codexHome, '${'auth' + '.json'}')`,
       ['C:', 'Users', 'u', '.codex', 'auth' + '.lock'].join('\\'),
       `keyring.get('${'Codex' + ' Auth'}')`,
+      `headers: { '${'X-' + 'Figma-Token'}': t }`,
+      `process.env.${'FIGMA_' + 'ACCESS_TOKEN'}`,
+      `fetch('https://${'api' + '.figma.com'}/v1/files/x')`,
     ];
     for (const s of samples) expect(findCredentialReferences(s).length, s).toBeGreaterThan(0);
     expect(findCredentialReferences('const home = os.homedir(); // ~/.claude.json is the CLI config')).toEqual([]);
     // Codex's project layer and its own config file are not its sign-in.
     expect(findCredentialReferences("const files = ['.codex']; // .codex/config.toml, .codex/hooks.json")).toEqual([]);
     expect(findCredentialReferences('oauth.json and author.json are other files')).toEqual([]);
+    // A frame's variables file and Figma's own site are not a token or the API.
+    expect(findCredentialReferences("const FIGMA_TOKENS_MD = ''; open('https://www.figma.com/design/x')")).toEqual([]);
   });
 
   it('finds none under apps/, packages/, extensions/ and tools/', () => {

@@ -25,12 +25,14 @@ import {
   authorLabel,
   baseName,
   canOpenClaudeLink,
+  canOpenFigmaLink,
   canUpdateFromLink,
   contentForDiff,
   entryCandidates,
   fileTree,
   filterArtifacts,
   imageDataUrl,
+  openLinkOf,
   importLinkError,
   isClaudeLink,
   isImagePath,
@@ -102,8 +104,22 @@ describe('artifacts model', () => {
   it('explains why a link cannot be imported', () => {
     expect(importLinkError('https://claude.ai/artifact/MyEmjmATV3mpUv6SZmFj4T')).toBeUndefined();
     expect(importLinkError('https://claude.ai/chat/0b6c3f2a-1111-4222-8333-444455556666')).toMatch(/chat link/);
-    expect(importLinkError('https://example.com/a')).toBe('Only https links on claude.ai can be imported.');
+    expect(importLinkError('https://example.com/a')).toBe('Only https links on claude.ai or figma.com can be imported.');
     expect(importLinkError('nope')).toBe('Not a valid link.');
+    // Figma (ADR 0047): a frame link passes, a whole file says how to copy a frame's link.
+    expect(importLinkError('https://www.figma.com/design/AbCdEf0123456789xyz/Site?node-id=1-2')).toBeUndefined();
+    expect(importLinkError('https://www.figma.com/file/AbCdEf0123456789xyz/Site')).toBe('Copy a link to a frame: right-click it › Copy link.');
+  });
+
+  it('opens claude.ai links in claude.ai and Figma frames in Figma (www.figma.com only)', () => {
+    expect(openLinkOf('https://claude.ai/design/p/x')).toEqual({ url: 'https://claude.ai/design/p/x', label: 'claude.ai' });
+    const frame = 'https://www.figma.com/design/AbCdEf0123456789xyz/Site?node-id=1-2';
+    expect(openLinkOf(frame)).toEqual({ url: frame, label: 'Figma' });
+    expect(canOpenFigmaLink(frame)).toBe(true);
+    expect(canOpenFigmaLink('https://figma.com/design/AbCdEf0123456789xyz/Site?node-id=1-2')).toBe(false);
+    expect(canOpenFigmaLink('https://www.figma.com.evil.io/design/AbCdEf0123456789xyz/Site?node-id=1-2')).toBe(false);
+    expect(openLinkOf('https://claude.site/artifacts/x')).toBeUndefined();
+    expect(openLinkOf(undefined)).toBeUndefined();
   });
 
   it('detects the kind a set of files makes, like main', () => {
@@ -132,6 +148,7 @@ describe('artifacts model', () => {
     expect(retrievalLine(meta('a', 'design', 'p', { retrieval: retrieval('ready') }))).toBeNull();
     expect(canUpdateFromLink(meta('a', 'design', 'p', { importedFrom: 'https://claude.ai/design/p/x' }))).toBe(true);
     expect(canUpdateFromLink(meta('a', 'design', 'p', { importedFrom: 'https://claude.site/artifacts/x' }))).toBe(false);
+    expect(canUpdateFromLink(meta('a', 'design', 'p', { importedFrom: 'https://www.figma.com/design/AbCdEf0123456789xyz/Site?node-id=1-2' }))).toBe(true);
     expect(canUpdateFromLink(meta('a', 'design'))).toBe(false);
   });
 

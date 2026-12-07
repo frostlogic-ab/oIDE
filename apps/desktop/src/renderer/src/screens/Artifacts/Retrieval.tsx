@@ -1,6 +1,7 @@
 /**
- * Retrieval of a linked artifact by an agent (ADR 0014): oIDE never downloads claude.ai content; an
- * agent (the user's own `claude` CLI) reads the link with its claude.ai tools and hands the files back.
+ * Retrieval of a linked artifact by an agent (ADR 0014): oIDE never downloads claude.ai or Figma content;
+ * an agent (the user's own `claude` CLI) reads the link with its claude.ai tools, or a Figma frame with
+ * its Figma connector (ADR 0047), and hands the files back.
  *
  * - `useRetrieval`: Update / Retry (`artifacts.refresh`, asking for a project inline when main answers
  *   `needs_project`) and Cancel (`artifacts.cancelRetrieval`).
@@ -10,7 +11,7 @@
  * - `RetrievalCardLine`: the grid card's line (animated dot or alert icon, always with text).
  */
 import { useId, useState } from 'react';
-import type { ArtifactMeta } from '@oide/protocol';
+import { DESIGN_LINK_SOURCE_LABELS, designLinkSource, type ArtifactMeta } from '@oide/protocol';
 import { Button, Icon, Select, StatusDot, agentStatusMeta, cn } from '@oide/ui';
 import { ipcErrorCode, ipcErrorMessage, oide } from '../../lib/bridge';
 import { useAgents } from '../../stores/agents';
@@ -142,11 +143,13 @@ export function RetrievalStatus({ meta, actions, onDelete, className }: Retrieva
         <div className="flex items-center gap-2">
           <StatusDot color="var(--color-ok)" size={8} className="motion-safe:animate-pulse" />
           <h3 id={titleId} className="m-0 text-[13px] font-semibold text-ink">
-            Retrieving from claude.ai
+            Retrieving from {DESIGN_LINK_SOURCE_LABELS[designLinkSource(meta.importedFrom) ?? 'claude']}
           </h3>
         </div>
         <p className="m-0 text-[12.5px] text-ink-2 leading-[1.5]">
-          An agent is opening the link with your Claude Code CLI and copying its files here.
+          {designLinkSource(meta.importedFrom) === 'figma'
+            ? 'An agent is reading the frame with the Figma connector of your Claude Code CLI and writing it as a design here.'
+            : 'An agent is opening the link with your Claude Code CLI and copying its files here.'}
           {meta.version > 0 ? ` You're seeing v${meta.version} until it's done.` : ' The artifact fills in when it is done.'}
         </p>
         <div role="status" aria-live="polite" className="flex flex-col gap-0.5 rounded-md bg-chrome border border-line-2 px-2.5 py-2 text-[12px]">

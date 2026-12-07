@@ -4,9 +4,10 @@
  * Artifacts are mostly made in oIDE, so the dialog opens on creating one (`artifacts.create`): a
  * title, a kind, where it lives. Importing is the secondary path, behind "Import it from" at the
  * bottom, with two sources:
- * - A claude.ai link: oIDE never downloads claude.ai content. `artifacts.importLink` creates the artifact with
- *   no files yet and starts an agent (the user's own `claude` CLI, in the chosen project) that reads
- *   the link with its claude.ai tools and hands the files back (ADR 0014).
+ * - A claude.ai or Figma link: oIDE never downloads claude.ai or Figma content. `artifacts.importLink`
+ *   creates the artifact with no files yet and starts an agent (the user's own `claude` CLI, in the
+ *   chosen project) that reads the link with its claude.ai tools (ADR 0014), or a Figma frame with
+ *   the Figma tools of its connectors (ADR 0047), and hands the files back. A Figma frame is a design.
  * - Files: picked files or a folder (`dialog.pickArtifactFiles`) or dropped files, through
  *   `artifacts.importFiles`; dropped images (the drop bridge gives no path for them) are added with
  *   `artifacts.writeFiles` right after. Files dropped on the dialog (or the grid) open the import.
@@ -14,7 +15,7 @@
  * `aria-describedby`.
  */
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { classifyClaudeLink, type ArtifactKind, type ArtifactMeta, type Project } from '@oide/protocol';
+import { classifyDesignLink, type ArtifactKind, type ArtifactMeta, type Project } from '@oide/protocol';
 import { Button, Dialog, IconButton, SegmentedControl, Select, TextField } from '@oide/ui';
 import { ipcErrorMessage, oide } from '../../lib/bridge';
 import { toast } from '../../stores/ui';
@@ -27,11 +28,11 @@ export type StartFrom = 'link' | 'files' | 'blank';
 type ImportFrom = Exclude<StartFrom, 'blank'>;
 
 const IMPORT_OPTIONS: ReadonlyArray<{ value: ImportFrom; label: string }> = [
-  { value: 'link', label: 'A claude.ai link' },
+  { value: 'link', label: 'A claude.ai or Figma link' },
   { value: 'files', label: 'Files' },
 ];
 const KIND_OPTIONS = (['design', 'doc', 'whiteboard', 'board'] as const).map((k) => ({ value: k, label: KIND_LABEL[k] }));
-/** A claude.ai link is never a kanban board (boards are oIDE's own, ADR 0022). */
+/** A link is never a kanban board (boards are oIDE's own, ADR 0022). */
 const LINK_KIND_OPTIONS = KIND_OPTIONS.filter((o) => o.value !== 'board');
 
 /** Where a new artifact lives unless the user picks: a blank one in the project's repo, others personal. */
@@ -84,14 +85,16 @@ function withFiles(c: Chosen, files: Chosen['files'], images: DroppedImage[] = [
   return { folder: null, files: [...c.files, ...newFiles], images: [...c.images, ...newImages] };
 }
 
-/** A claude.ai link checked live: the classifier's reason once it parses (or after blur), else nothing. */
+/** A claude.ai or Figma link checked live: the classifier's reason once it parses (or after blur), else nothing. */
 function useLinkCheck(raw: string, touched: boolean) {
   const link = raw.trim();
-  const info = useMemo(() => (link ? classifyClaudeLink(link) : null), [link]);
+  const info = useMemo(() => (link ? classifyDesignLink(link) : null), [link]);
   const error = info && !info.ok ? info.reason : undefined;
   // A half-typed link is not an error yet; one that parses but is not an artifact link is.
   const shown = error !== undefined && (touched || error !== 'Not a valid link.') ? error : undefined;
-  return { link, error, shown };
+  /** A Figma frame (ADR 0047): always a design. */
+  const figma = Boolean(info?.ok && info.source === 'figma');
+  return { link, error, shown, figma };
 }
 
 export interface NewArtifactDialogProps {
@@ -211,7 +214,7 @@ export function NewArtifactDialog({ open, onClose, projects, defaultProjectId, o
   const reason: string | undefined =
     from === 'link'
       ? !linkCheck.link
-        ? 'Paste a claude.ai link first.'
+        ? 'Paste a claude.ai or Figma link first.'
         : linkCheck.error
           ? 'Fix the link first.'
           : !projectId
@@ -266,7 +269,8 @@ export function NewArtifactDialog({ open, onClose, projects, defaultProjectId, o
     try {
       let meta: ArtifactMeta;
       if (from === 'link') {
-        meta = await oide.invoke('artifacts.importLink', { url: linkCheck.link, ...titled, ...(kind ? { kind } : {}), projectId, location: location_ });
+        const linkKind = linkCheck.figma ? 'design' : kind;
+        meta = await oide.invoke('artifacts.importLink', { url: linkCheck.link, ...titled, ...(linkKind ? { kind: linkKind } : {}), projectId, location: location_ });
         toast(`Retrieving ${meta.title} with an agent. You can follow it on the Wall.`, 'info');
       } else if (from === 'files') {
         meta = await oide.invoke('artifacts.importFiles', {
@@ -349,7 +353,7 @@ export function NewArtifactDialog({ open, onClose, projects, defaultProjectId, o
       onClose={close}
       title="New artifact"
       description={
-        importing ? 'Bring in a design, doc or whiteboard you already have, from claude.ai or from files.' : 'A design, doc, whiteboard or kanban board that you and your agents can read and edit.'
+        importing ? 'Bring in a design, doc or whiteboard you already have, from claude.ai, Figma or files.' : 'A design, doc, whiteboard or kanban board that you and your agents can read and edit.'
       }
       width={560}
       showClose
@@ -405,13 +409,21 @@ export function NewArtifactDialog({ open, onClose, projects, defaultProjectId, o
                 setError(null);
               }}
               onBlur={() => url && setUrlTouched(true)}
-              placeholder="https://claude.ai/…"
+              placeholder="https://claude.ai/… or https://www.figma.com/design/…"
               error={linkCheck.shown ? <span role="alert">{linkCheck.shown}</span> : undefined}
-              hint="An agent opens the link with your Claude Code CLI and copies its files here. You can follow it on the Wall; the artifact fills in when it's done."
+              hint={
+                linkCheck.figma
+                  ? "An agent reads the frame with the Figma connector of your Claude Code CLI and writes it as a design here, with the frame's screenshot and variables. You can follow it on the Wall."
+                  : "An agent opens the link with your Claude Code CLI and copies its files here. You can follow it on the Wall; the artifact fills in when it's done."
+              }
             />
             <div className="grid grid-cols-2 gap-3">
-              <TextField label="Title (optional)" value={title} maxLength={200} onChange={(e) => setTitle(e.target.value)} placeholder="Uses the artifact's own title" />
-              <Select label="Kind" options={[{ value: '', label: 'Detect' }, ...LINK_KIND_OPTIONS]} value={kind} onChange={(e) => setKind(e.target.value as ArtifactKind | '')} />
+              <TextField label="Title (optional)" value={title} maxLength={200} onChange={(e) => setTitle(e.target.value)} placeholder={linkCheck.figma ? "Uses the frame's name" : "Uses the artifact's own title"} />
+              {linkCheck.figma ? (
+                <Select label="Kind" options={KIND_OPTIONS.filter((o) => o.value === 'design')} value="design" disabled onChange={() => undefined} />
+              ) : (
+                <Select label="Kind" options={[{ value: '', label: 'Detect' }, ...LINK_KIND_OPTIONS]} value={kind} onChange={(e) => setKind(e.target.value as ArtifactKind | '')} />
+              )}
             </div>
           </>
         )}
@@ -465,9 +477,9 @@ export function NewArtifactDialog({ open, onClose, projects, defaultProjectId, o
               value={cameFrom}
               onChange={(e) => setCameFrom(e.target.value)}
               onBlur={() => cameFrom && setCameFromTouched(true)}
-              placeholder="https://claude.ai/…"
+              placeholder="https://claude.ai/… or https://www.figma.com/design/…"
               error={cameFromCheck.shown ? <span role="alert">{cameFromCheck.shown}</span> : undefined}
-              hint="The claude.ai link these files came from: Open in claude.ai and Update use it."
+              hint="The claude.ai or Figma link these files came from: Open in claude.ai (or Figma) and Update use it."
             />
           </>
         )}
@@ -516,7 +528,7 @@ function ModeSwitch({ importing, disabled, onChange }: { importing: boolean; dis
         <>
           <span className="text-[12px] text-ink-3 mr-1">Already have one? Import it from</span>
           <Button variant="ghost" size={28} icon="link" disabled={disabled} onClick={() => onChange('link')}>
-            A claude.ai link
+            A claude.ai or Figma link
           </Button>
           <Button variant="ghost" size={28} icon="file" disabled={disabled} onClick={() => onChange('files')}>
             Files

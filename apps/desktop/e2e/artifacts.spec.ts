@@ -48,8 +48,8 @@ test('edit a doc artifact in Monaco and save it as version 2', async () => {
   const dialog = page.getByRole('dialog', { name: 'New artifact' });
   // It opens on creating a new artifact; importing from a link or files is the secondary path.
   await expect(dialog.getByLabel('Title', { exact: true })).toBeFocused();
-  await dialog.getByRole('button', { name: 'A claude.ai link' }).click();
-  await expect(dialog.getByRole('radio', { name: 'A claude.ai link' })).toHaveAttribute('aria-checked', 'true');
+  await dialog.getByRole('button', { name: 'A claude.ai or Figma link' }).click();
+  await expect(dialog.getByRole('radio', { name: 'A claude.ai or Figma link' })).toHaveAttribute('aria-checked', 'true');
   await dialog.getByRole('textbox', { name: 'Link' }).fill('https://claude.ai/chat/0f8fad5b-d9cb-469f-a165-70867728950e');
   await expect(dialog.getByRole('alert')).toContainText('chat link, not an artifact link');
   await expect(dialog.getByRole('button', { name: 'Retrieve' })).toBeDisabled();
