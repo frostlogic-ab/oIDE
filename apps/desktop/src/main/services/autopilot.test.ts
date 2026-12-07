@@ -577,6 +577,14 @@ describe('AutopilotService (ADR 0039)', () => {
     expect(st.boards.find((b) => b.boardId === 'board-1')).toMatchObject({ enabled: true, next: h.cardOf('First') });
   });
 
+  it("names the board, its project, the next card and the queue column, for the status bar's popover", async () => {
+    const h = harness();
+    h.approve(h.cardOf('First'));
+    h.kvStore.set(AUTOPILOT_KV_KEY, { boards: ['board-1'], confirmed: ['board-1'], paused: false, starts: {}, lastStart: {} });
+    const st = await new AutopilotService(h.deps).status('board-1');
+    expect(st.boards.find((b) => b.boardId === 'board-1')).toMatchObject({ title: 'Backlog', projectId: 'p1', nextTitle: 'First', queueName: 'Approved' });
+  });
+
   it('a live Autopilot agent for a card keeps it from starting again even when the link was lost', async () => {
     const h = harness();
     h.approve(h.cardOf('First'));
