@@ -467,7 +467,13 @@ export function Viewer({
       ) : (
       <div className="flex-1 min-h-0 flex">
         {panelOpen ? (
-          <AgentPanel meta={meta} version={base.version} onCollapse={() => useArtifactFeedback.getState().setPanelOpen(false)} />
+          <AgentPanel
+            meta={meta}
+            version={base.version}
+            versions={detail.versions}
+            onCompare={(from, to) => openCompare({ from, to })}
+            onCollapse={() => useArtifactFeedback.getState().setPanelOpen(false)}
+          />
         ) : (
           <AgentPanelStrip meta={meta} onExpand={() => useArtifactFeedback.getState().setPanelOpen(true)} />
         )}

@@ -11,7 +11,9 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { AgentEvent, AgentSummary, ArtifactMeta, Project, defaultBoard, type KanbanBoard, type OideBridge } from '@oide/protocol';
 import { installFallbackBridge } from '../../lib/bridge';
 import { settings as settingsFixture } from '../../lib/mock/fixtures';
+import { keymap } from '../../lib/keymap';
 import { useAgents } from '../../stores/agents';
+import { useArchive } from '../../stores/archive';
 import { useFocusHistory } from '../Focus/model/history';
 import { resetDrafts } from '../Focus/composerDrafts';
 import { useProjects } from '../../stores/projects';
@@ -37,6 +39,10 @@ const arts: Record<string, { meta: ArtifactMeta; content: string }> = {};
 let listeners: Map<string, Set<(p: unknown) => void>>;
 let startAgent: (input: Record<string, unknown>) => unknown;
 let events: AgentEvent[];
+/** The artifact's earlier conversations main holds (`agents.listArchived { artifactId }`). */
+let archivedList: AgentSummary[];
+/** `artifacts.get`'s versions, newest first. */
+let versions: Array<{ version: number; ts: number; author: string }>;
 
 const agentSummary = (extra: Partial<AgentSummary> = {}) =>
   AgentSummary.parse({
@@ -65,18 +71,33 @@ const invoke = vi.fn(async (command: string, input: unknown): Promise<unknown> =
       return {};
     case 'artifacts.get': {
       const a = arts[i.id]!;
-      return { meta: a.meta, content: a.content, uses: [], versions: [{ version: 3, ts: now, author: 'user' }] };
+      return { meta: a.meta, content: a.content, uses: [], versions };
     }
+    case 'artifacts.readVersion':
+      return { content: `content of v${String(i.version)}` };
+    case 'agents.listArchived': {
+      const items = archivedList.filter((a) => !i.artifactId || a.artifactId === i.artifactId);
+      return { items, total: items.length };
+    }
+    case 'agents.getArchived':
+      return archivedList.find((a) => a.id === i.agentId);
+    case 'agents.deletePermanently':
+      return { deleted: true };
     case 'artifacts.previewUrl':
       return { url: `oide-artifact://${i.id}/index.html` };
     case 'artifacts.startAgent':
       return startAgent(i);
     case 'agents.events':
       return events;
-    case 'agents.archive':
-      return agentSummary({ status: 'done', archived: { at: now, reason: 'archived-by-user', worktreeRemoved: false } });
-    case 'agents.unarchive':
-      return agentSummary({ status: 'stopped' });
+    case 'agents.archive': {
+      const live = useAgents.getState().byId[i.agentId as string] ?? agentSummary();
+      return AgentSummary.parse({ ...live, status: live.status === 'running' ? 'stopped' : live.status, archived: { at: now, reason: 'archived-by-user', worktreeRemoved: false } });
+    }
+    case 'agents.unarchive': {
+      const held = archivedList.find((a) => a.id === i.agentId) ?? agentSummary();
+      const { archived: _gone, ...rest } = held;
+      return AgentSummary.parse({ ...rest, status: 'stopped' });
+    }
     case 'agents.send':
     case 'agents.setModel':
     case 'agents.setMode':
@@ -95,6 +116,9 @@ beforeEach(() => {
   arts['a-doc'] = { meta: meta('a-doc', 'Retry design', 'doc'), content: DOC };
   arts['a-loose'] = { meta: meta('a-loose', 'Loose notes', 'doc', { projectId: undefined, location: 'app-data' }), content: '# Notes' };
   events = [];
+  archivedList = [];
+  versions = [{ version: 3, ts: now, author: 'user' }];
+  useArchive.setState({ byId: {}, items: [], total: 0, count: 0, countScope: null });
   startAgent = () => agentSummary({ status: 'running' });
   listeners = new Map();
   const bridge: OideBridge = {
@@ -324,9 +348,9 @@ describe("New conversation (the agent is the artifact's, never the Wall's)", () 
   it('starts a new conversation without saying Archived; Undo brings the earlier one back into the panel', async () => {
     withAgent({ status: 'done' });
     await open(/Pricing page/);
-    fireEvent.click(within(panel()).getByRole('button', { name: 'More agent actions' }));
-    fireEvent.click(await screen.findByRole('menuitem', { name: /New conversation/ }));
+    fireEvent.click(within(panel()).getByRole('button', { name: 'New conversation' }));
     await waitFor(() => expect(calls('agents.archive')).toEqual([{ agentId: 'ag-art' }]));
+    expect(calls('agents.stop')).toEqual([]);
     await waitFor(() => expect(useAgents.getState().byId['ag-art']).toBeUndefined());
     const t = useUi.getState().toasts.find((x) => x.message === 'New conversation. The earlier one is in History');
     expect(t?.action?.label).toBe('Undo');
@@ -338,6 +362,168 @@ describe("New conversation (the agent is the artifact's, never the Wall's)", () 
     await waitFor(() => expect(calls('agents.unarchive')).toEqual([{ agentId: 'ag-art' }]));
     await waitFor(() => expect(useUi.getState().toasts.some((x) => x.message === 'The earlier conversation is back')).toBe(true));
     expect(useUi.getState().toasts.some((x) => /on the Wall/.test(x.message))).toBe(false);
+  });
+
+  it('while the agent works: asks to stop it, then stops it and starts fresh; the old one is in History', async () => {
+    withAgent({ status: 'running', title: 'Make the prices bigger' });
+    await open(/Pricing page/);
+    fireEvent.click(within(panel()).getByRole('button', { name: 'New conversation' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Stop it and start a new conversation?' });
+    // Nothing happens until the person says so.
+    expect(calls('agents.stop')).toEqual([]);
+    expect(calls('agents.archive')).toEqual([]);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Stop and start a new conversation' }));
+    await waitFor(() => expect(calls('agents.archive')).toEqual([{ agentId: 'ag-art' }]));
+    expect(calls('agents.stop')).toEqual([{ agentId: 'ag-art' }]);
+    const order = invoke.mock.calls.map((c) => c[0]).filter((c) => c === 'agents.stop' || c === 'agents.archive');
+    expect(order).toEqual(['agents.stop', 'agents.archive']);
+    expect(await within(panel()).findByLabelText('Message a new agent for this artifact')).toBeTruthy();
+    // The earlier one is in History, ended.
+    fireEvent.click(within(panel()).getByRole('button', { name: 'Conversation history' }));
+    const list = await within(panel()).findByRole('region', { name: 'Conversation history' });
+    const rows = await within(list).findAllByRole('button', { name: /started/ });
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.textContent).toMatch(/Make the prices bigger.*Ended/);
+  });
+});
+
+describe('History (the artifact\'s conversations)', () => {
+  const H = 3_600_000;
+  const ended = (id: string, title: string, at: number) =>
+    agentSummary({ id, title, artifactId: 'a-doc', status: 'done', createdAt: at, updatedAt: at + 60_000, archived: { at: at + 120_000, reason: 'completed', worktreeRemoved: false } });
+  const setup = () => {
+    archivedList = [ended('c1', 'Add a summary', now - 3 * H), ended('c3', 'Fix the limits list', now - 1 * H), ended('c2', 'Shorten the intro', now - 2 * H)];
+    versions = [
+      { version: 7, ts: now, author: 'agent:c3' },
+      { version: 6, ts: now, author: 'agent:c3' },
+      { version: 5, ts: now, author: 'user' },
+      { version: 4, ts: now, author: 'agent:c2' },
+      { version: 3, ts: now, author: 'agent:c1' },
+      { version: 2, ts: now, author: 'agent:c1' },
+      { version: 1, ts: now, author: 'user' },
+    ];
+    arts['a-doc'] = { meta: meta('a-doc', 'Retry design', 'doc', { version: 7 }), content: DOC };
+  };
+  const rowsOf = async () => within(await within(panel()).findByRole('region', { name: 'Conversation history' })).findAllByRole('button', { name: /started/ });
+
+  it('lists every conversation newest first, titled from its first message, with the versions it wrote; keyboard only', async () => {
+    setup();
+    const detach = keymap.attach(window);
+    try {
+      await open(/Retry design/);
+      const button = within(panel()).getByRole('button', { name: 'Conversation history' });
+      expect(button.getAttribute('title')).toMatch(/^Conversation history \(.*Shift.*H\)$/);
+      // The shortcut opens it (from anywhere in the view, the composer too).
+      fireEvent.keyDown(window, { key: 'H', ctrlKey: true, shiftKey: true });
+      const rows = await rowsOf();
+      expect(calls('agents.listArchived')).toContainEqual({ artifactId: 'a-doc', limit: 200 });
+      expect(rows.map((r) => r.querySelector('[title]')?.textContent)).toEqual(['Fix the limits list', 'Shorten the intro', 'Add a summary']);
+      expect(rows[0]!.textContent).toContain('Wrote v6–v7');
+      expect(rows[1]!.textContent).toContain('Wrote v4');
+      expect(rows[2]!.textContent).toContain('Wrote v2–v3');
+      expect(rows[0]!.textContent).toMatch(/Ended · started 1h ago · active 58m ago · Opus/);
+      // Arrow keys, Home / End move between rows; the newest has focus first.
+      await waitFor(() => expect(document.activeElement).toBe(rows[0]));
+      fireEvent.keyDown(rows[0]!, { key: 'ArrowDown' });
+      expect(document.activeElement).toBe(rows[1]);
+      fireEvent.keyDown(rows[1]!, { key: 'End' });
+      expect(document.activeElement).toBe(rows[2]);
+      fireEvent.keyDown(rows[2]!, { key: 'ArrowUp' });
+      expect(document.activeElement).toBe(rows[1]);
+      fireEvent.keyDown(rows[1]!, { key: 'Home' });
+      expect(document.activeElement).toBe(rows[0]);
+      // Esc closes it and gives focus back to the button; the view stays open.
+      fireEvent.keyDown(rows[0]!, { key: 'Escape' });
+      await waitFor(() => expect(within(panel()).queryByRole('region', { name: 'Conversation history' })).toBeNull());
+      await waitFor(() => expect(document.activeElement).toBe(button));
+      expect(screen.getByRole('region', { name: /\(open\)/ })).toBeTruthy();
+      // The shortcut toggles it.
+      fireEvent.keyDown(window, { key: 'H', ctrlKey: true, shiftKey: true });
+      await rowsOf();
+      fireEvent.keyDown(window, { key: 'H', ctrlKey: true, shiftKey: true });
+      await waitFor(() => expect(within(panel()).queryByRole('region', { name: 'Conversation history' })).toBeNull());
+    } finally {
+      detach();
+    }
+  });
+
+  it('opens an earlier conversation read-only; Continue ends the current one, resumes it, and the next message goes to it', async () => {
+    setup();
+    withAgent({ id: 'live', title: 'Make it shorter', artifactId: 'a-doc', status: 'ready-for-review', createdAt: now });
+    await open(/Retry design/);
+    fireEvent.click(within(panel()).getByRole('button', { name: 'Conversation history' }));
+    const rows = await rowsOf();
+    expect(rows).toHaveLength(4);
+    expect(rows[0]!.textContent).toMatch(/Make it shorter.*Idle/);
+    expect(rows[0]!.getAttribute('aria-current')).toBe('true');
+    fireEvent.click(rows[2]!);
+    // Its transcript, read-only (no composer).
+    expect(await within(panel()).findByRole('region', { name: 'Earlier conversation transcript' })).toBeTruthy();
+    await waitFor(() => expect(calls('agents.events')).toContainEqual(expect.objectContaining({ agentId: 'c2' })));
+    expect(within(panel()).getByRole('heading', { name: 'Shorten the intro' })).toBeTruthy();
+    expect(within(panel()).queryByLabelText('Message this agent')).toBeNull();
+
+    fireEvent.click(within(panel()).getByRole('button', { name: 'Continue this conversation' }));
+    await waitFor(() => expect(calls('agents.unarchive')).toEqual([{ agentId: 'c2' }]));
+    // The live one (idle) ended first, without a stop; it is in History.
+    expect(calls('agents.stop')).toEqual([]);
+    expect(invoke.mock.calls.map((c) => c[0]).filter((c) => c === 'agents.archive' || c === 'agents.unarchive')).toEqual(['agents.archive', 'agents.unarchive']);
+    expect(calls('agents.archive')).toEqual([{ agentId: 'live' }]);
+    const t = await waitFor(() => {
+      const found = useUi.getState().toasts.find((x) => x.message === 'Continuing "Shorten the intro". "Make it shorter" is in History');
+      expect(found).toBeTruthy();
+      return found!;
+    });
+    expect(t.action?.label).toBe('Undo');
+
+    // The panel shows it live: the next message goes to that same agent (its CLI session).
+    const box = await within(panel()).findByLabelText('Message this agent');
+    fireEvent.change(box, { target: { value: 'Also shorten the limits' } });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    await waitFor(() => expect(calls('agents.send')).toHaveLength(1));
+    expect(calls('agents.send')[0]).toMatchObject({ agentId: 'c2', message: { kind: 'text', text: 'Also shorten the limits' } });
+  });
+
+  it('Continue while the current one works asks to stop it first', async () => {
+    setup();
+    withAgent({ id: 'live', title: 'Make it shorter', artifactId: 'a-doc', status: 'running', createdAt: now });
+    await open(/Retry design/);
+    fireEvent.click(within(panel()).getByRole('button', { name: 'Conversation history' }));
+    fireEvent.click((await rowsOf())[1]!);
+    fireEvent.click(await within(panel()).findByRole('button', { name: 'Continue this conversation' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Stop it and continue this conversation?' });
+    expect(calls('agents.unarchive')).toEqual([]);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Stop and continue this conversation' }));
+    await waitFor(() => expect(calls('agents.unarchive')).toEqual([{ agentId: 'c3' }]));
+    expect(calls('agents.stop')).toEqual([{ agentId: 'live' }]);
+  });
+
+  it("Compare on a row opens the view's Compare between the version before the conversation and its last one", async () => {
+    setup();
+    await open(/Retry design/);
+    fireEvent.click(within(panel()).getByRole('button', { name: 'Conversation history' }));
+    await rowsOf();
+    fireEvent.click(within(panel()).getByRole('button', { name: 'Compare v3 with v4 (Shorten the intro)' }));
+    const viewer = screen.getByRole('region', { name: /\(open\)/ });
+    await waitFor(() => expect(within(viewer).getByRole('radio', { name: 'Compare' }).getAttribute('aria-checked')).toBe('true'));
+    // Compare is a lazy chunk.
+    expect(((await within(viewer).findByRole('combobox', { name: 'From' }, { timeout: 5000 })) as HTMLSelectElement).value).toBe('3');
+    expect((within(viewer).getByRole('combobox', { name: 'To' }) as HTMLSelectElement).value).toBe('4');
+    expect(within(panel()).queryByRole('region', { name: 'Conversation history' })).toBeNull();
+    // A conversation that wrote from v2 compares v1 with its last.
+    fireEvent.click(within(panel()).getByRole('button', { name: 'Conversation history' }));
+    await rowsOf();
+    expect(within(panel()).getByRole('button', { name: 'Compare v1 with v3 (Add a summary)' })).toBeTruthy();
+  });
+
+  it('Delete on an ended row deletes it permanently (main asks natively)', async () => {
+    setup();
+    await open(/Retry design/);
+    fireEvent.click(within(panel()).getByRole('button', { name: 'Conversation history' }));
+    await rowsOf();
+    fireEvent.click(within(panel()).getByRole('button', { name: 'Delete Add a summary' }));
+    await waitFor(() => expect(calls('agents.deletePermanently')).toEqual([{ agentId: 'c1' }]));
+    await waitFor(async () => expect(await rowsOf()).toHaveLength(2));
   });
 });
 

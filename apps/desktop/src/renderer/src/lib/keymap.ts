@@ -52,6 +52,7 @@ export const ACTION_LABELS: Readonly<Record<string, string>> = {
   'files.terminal': 'Files: show or hide the terminal panel',
   'files.togglePreview': 'Files: switch a Markdown file between preview and edit',
   'focus.find': 'Focus: find in transcript',
+  'artifacts.agentHistory': "Artifacts: the Agent panel's conversation history",
   'review.nextFile': 'Review: next file',
   'review.prevFile': 'Review: previous file',
   'review.nextHunk': 'Review: next change',

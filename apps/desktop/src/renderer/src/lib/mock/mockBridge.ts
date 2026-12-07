@@ -451,6 +451,15 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
         emit('agents.summary', a);
       },
       getAgent: (id) => agents.get(id),
+      endAgent: (id) => {
+        const a = agents.get(id);
+        if (!a) return;
+        const working = ['running', 'starting', 'needs-permission', 'queued'].includes(a.status);
+        const s: AgentSummary = { ...a, status: working ? 'stopped' : a.status, archived: { at: Date.now(), reason: 'archived-by-user', worktreeRemoved: false }, updatedAt: Date.now() };
+        agents.delete(id);
+        archived.set(id, s);
+        emit('agents.archived', s);
+      },
       addEvents: (agentId, raw) => {
         const list = events.get(agentId) ?? [];
         const parsed = raw.map((e, i) => AgentEvent.parse({ ...e, agentId, seq: (list[list.length - 1]?.seq ?? -1) + 1 + i, ts: Date.now() }));

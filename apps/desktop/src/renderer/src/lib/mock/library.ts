@@ -68,6 +68,8 @@ export interface LibraryMockContext {
   getAgent?: (id: string) => AgentSummary | undefined;
   /** Appends events to an agent's transcript (and emits them). */
   addEvents?: (agentId: string, events: Array<Record<string, unknown>>) => void;
+  /** Ends an artifact conversation (stopped if it works, then archived): Plan with an agent replaces it. */
+  endAgent?: (id: string) => void;
 }
 
 const MIN = 60_000;
@@ -811,14 +813,17 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
   };
 
   return {
-    'artifacts.planBoard': ({ id, projectId, goal, mode, model }) => {
+    'artifacts.planBoard': ({ id, projectId, goal, mode, model, stop }) => {
       const a = getArt(id);
       if (a.meta.kind !== 'board') fail('invalid_input', `${a.meta.title} is not a kanban board.`);
       const prev = artifactAgents.get(id);
-      if (prev && (ctx.getAgent ? ctx.getAgent(prev) : agentFor.get(prev))) fail('busy', 'This board already has an agent. Wait for it to finish, or archive it, then plan again.');
+      const live = prev ? (ctx.getAgent ? ctx.getAgent(prev) : agentFor.get(prev)) : undefined;
+      // As main: an idle conversation ends (it stays in History); one mid-turn only with Stop and plan.
+      if (live && ['queued', 'starting', 'running', 'needs-permission'].includes(live.status) && !stop) fail('busy', `${live.title} is still working on this board. Stop it and plan, or wait until its turn ends.`);
       const runIn = a.meta.projectId ?? projectId;
       if (!runIn) fail('needs_project', 'Choose the project the artifact agent runs under.');
       if (!boardPlanColumn(parseBoard(a.content))) fail('conflict', 'This board has no column for proposed cards.');
+      if (live) ctx.endAgent?.(live.id);
       const agentId = newId('a-plan');
       const now = Date.now();
       const line = goal.replace(/\s+/g, ' ').trim();
@@ -851,10 +856,12 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
       if (!runIn) fail('needs_project', 'Pick the project whose settings the agent runs under.');
       const agentId = newId('a-artifact');
       const now = Date.now();
+      // As main (artifactAgentTitle): the first line of the first message, at most 60 characters.
+      const first = (text.split(/\r?\n/).find((l) => l.trim()) ?? '').replace(/\s+/g, ' ').trim();
       const summary = AgentSummary.parse({
         id: agentId,
         projectId: runIn,
-        title: `Edit ${a.meta.title}`,
+        title: first ? (first.length > 60 ? `${first.slice(0, 59)}…` : first) : `Edit ${a.meta.title}`,
         status: 'running',
         mode: mode ?? 'acceptEdits',
         model: model?.model ?? 'opus',
