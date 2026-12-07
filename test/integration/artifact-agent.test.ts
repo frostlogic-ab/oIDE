@@ -36,7 +36,7 @@ async function project(h: Harness) {
 const agentOf = async (h: Harness, id: string): Promise<AgentSummary | undefined> => (await h.call('agents.list', undefined)).find((a) => a.id === id);
 
 describe('artifact agent (main services, fake-claude)', () => {
-  it('starts in its own empty folder, bound to the artifact; one at a time; Spawn cannot make one', async () => {
+  it('starts in its own empty folder, bound to the artifact; up to three at a time; Spawn cannot make one', async () => {
     const h = await harness();
     const p = await project(h);
     const art = await h.call('artifacts.create', { title: 'Landing page', kind: 'design', projectId: p.id, location: 'app-data', content: '<h1>Hi</h1>' });
@@ -48,7 +48,21 @@ describe('artifact agent (main services, fake-claude)', () => {
 
     const a = await h.call('artifacts.startAgent', { id: art.id, text: 'Make the heading bigger.', mode: 'acceptEdits' });
     expect(a).toMatchObject({ artifactId: art.id, workIn: 'artifact-folder', title: 'Make the heading bigger.', projectId: p.id, mode: 'acceptEdits' });
+    // Several conversations at once (ADR 0017, amendment 2026-12-07): two more start alongside, a fourth is busy.
+    const second = await h.call('artifacts.startAgent', { id: art.id, text: 'Also a subtitle.', mode: 'acceptEdits' });
+    const third = await h.call('artifacts.startAgent', { id: art.id, text: 'And a footer.', mode: 'acceptEdits' });
+    expect([second.artifactId, third.artifactId]).toEqual([art.id, art.id]);
     expect(await h.fails('artifacts.startAgent', { id: art.id, text: 'Again' })).toBe('busy');
+    for (const extra of [second, third]) {
+      await waitFor(async () => {
+        const s = await agentOf(h, extra.id);
+        return s && s.status === 'ready-for-review' && s;
+      }, 'extra conversation idle');
+      await h.call('agents.archive', { agentId: extra.id });
+    }
+    // One ended: there is room again for Continue (agents.unarchive applies the same cap).
+    expect((await h.call('agents.unarchive', { agentId: third.id })).artifactId).toBe(art.id);
+    await h.call('agents.archive', { agentId: third.id });
 
     const idle = await waitFor(async () => {
       const s = await agentOf(h, a.id);
@@ -80,7 +94,8 @@ describe('artifact agent (main services, fake-claude)', () => {
     await h.call('agents.setModel', { agentId: a.id, model: 'opus', effort: 'high' });
     expect(await agentOf(h, a.id)).toMatchObject({ model: 'opus', effort: 'high' });
     expect(h.services.store.agents.get(a.id)?.spec.strategy.lead).toEqual({ model: 'opus', effort: 'high' });
-    expect(readdirSync(root)).toHaveLength(1);
+    // One folder per conversation (an ended one keeps its folder, so Continue resumes there).
+    expect(readdirSync(root).sort()).toEqual([a.id, second.id, third.id].sort());
 
     // Deleting the artifact archives its agent and deletes the agent's folder.
     await h.call('artifacts.delete', { id: art.id });
