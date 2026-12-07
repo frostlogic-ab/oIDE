@@ -206,6 +206,13 @@ describe('accounts', () => {
     const gone = buildSpec(form({ account: 'acc-gone01' }), { allowBypass: true, accounts });
     expect(gone.ok).toBe(false);
     expect(!gone.ok && gone.errors.account).toMatch(/removed/);
+    // The Account select is hidden for a custom model, so a removed account must not block it.
+    const customGone = form({ account: 'acc-gone01' });
+    customGone.slots = { ...customGone.slots, lead: { model: 'custom:cm' } };
+    const cg = buildSpec(customGone, { allowBypass: true, accounts, customModels: [{ id: 'cm', name: 'Local', provider: 'local', model: 'qwen', hasKey: false, extraEnv: {} }] });
+    expect(cg.ok).toBe(true);
+    expect(cg.ok && cg.spec.accountId).toBeUndefined();
+    expect(cg.ok && cg.spec.customModel).toEqual({ id: 'cm' });
   });
 
   it('labels options with sign-in state, rate limits and the tightest live window', () => {
