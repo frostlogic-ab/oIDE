@@ -370,7 +370,9 @@ the user's plan without a click, so:
   limits are global settings only. Only the user's IPC path (`autopilot.setEnabled`, `autopilot.pause`)
   changes it; the first switch-on per board asks in a native dialog in main. No MCP tool, extension API
   or file reaches the switch, the Pause or the limits (`test/security/autopilot.test.ts` also scans the
-  MCP server and extension packages).
+  MCP server and extension packages). Check main again (`autopilot.checkMain`) is on the user's path only as well: trusted
+  projects, the accepted check list, run in a throwaway base worktree like every base run; its fetch is
+  one branch of the project's own `origin`.
 - **Trusted projects only**: switching on is refused (`forbidden`) for an untrusted project, and a board
   whose project loses its trust starts nothing (`untrusted`).
 - **Only what a person approved**: an approved, unchanged card (ADR 0037). The approval is spent under

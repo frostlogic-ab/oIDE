@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AgentPrInfo, AgentSummary, UserMessage } from '@oide/protocol';
 import { FOCUS_FETCH_MS, GitService, MAX_AUTO_FIXES, ciNotRunComment, ciOnlyNotRun } from './git.js';
@@ -1171,6 +1171,28 @@ describe('GitService one-click git flows (real repositories)', { timeout: 60_000
     };
     return { svc, agent, bare, main, wt, created, kv, removeWorktreeOf, archiveMerged, warnings, pushFromElsewhere, onRemote };
   }
+
+  it('fetchBranch (Autopilot holding on main): fetches only that branch into origin/<b>; the local main stays', async () => {
+    const t = setup({ pushed: false });
+    const local = run(t.main, 'rev-parse', 'main').trim();
+    // A fix merged on GitHub, and another branch pushed there.
+    const other = join(dirname(t.bare), 'other-main');
+    run(dirname(t.bare), 'clone', '-q', '-b', 'main', t.bare, other);
+    configure(other);
+    writeFileSync(join(other, 'fix.txt'), 'fixed\n');
+    run(other, 'add', '-A');
+    run(other, 'commit', '-q', '-m', 'fix');
+    run(other, 'push', '-q', 'origin', 'main');
+    run(other, 'push', '-q', 'origin', 'main:oide/elsewhere');
+    const fixed = run(other, 'rev-parse', 'HEAD').trim();
+    expect(await t.svc.fetchBranch('p1', 'main')).toBe(true);
+    expect(run(t.main, 'rev-parse', 'origin/main').trim()).toBe(fixed);
+    expect(run(t.main, 'rev-parse', 'main').trim()).toBe(local);
+    expect(() => run(t.main, 'rev-parse', '--verify', '--quiet', 'refs/remotes/origin/oide/elsewhere')).toThrow();
+    // Nothing new: false.
+    expect(await t.svc.fetchBranch('p1', 'main')).toBe(false);
+    expect(await t.svc.fetchBranch('p1', '-bad')).toBe(false);
+  });
 
   it('Open pull request commits the files the agent left uncommitted, so the PR has the whole reviewed change', async () => {
     const t = setup({ pushed: false });

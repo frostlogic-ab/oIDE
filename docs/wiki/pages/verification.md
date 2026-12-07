@@ -786,14 +786,33 @@ Telling the branch's failures from the base's is the gate's job, not the builder
 - **What main fails.** `BaseChecksService` keeps, per project, the declared checks that fail on the tip of
   the project's default branch. A failure on an agent's base is first run on that tip (the base may be an
   old commit main has fixed since), and only the tip's answer is recorded; a base on another branch (a
-  release or stacked branch) records nothing. After each background fetch round, and (debounced, 3
-  seconds) when the project folder changes or Autopilot evaluates, it looks at the tip again: a new tip, or
-  a record older than 30 minutes, runs those checks once more; passing there clears the record. A record
+  release or stacked branch) records nothing. **The tip** is the newer of the local branch and
+  `origin/<branch>` when one contains the other (`tipOf`): a fix merged on GitHub counts once fetched,
+  although the local `main` stays behind until someone pulls; a fix committed locally counts before it is
+  pushed; when the two went apart, the record's own ref is the tip. After each background fetch round, and
+  (debounced, 3 seconds) when the project folder changes or Autopilot evaluates, it looks at the tip again:
+  a new tip, or a record older than 30 minutes, runs those checks once more; passing there clears the
+  record. **While a project holds**, it also fetches only that project's default branch
+  (`GitService.fetchBranch`: `git fetch origin +refs/heads/<b>:refs/remotes/origin/<b>`, trusted projects
+  with a remote, online) and looks again every 90 seconds (`HOLD_LOOK_MS`), whatever Settings › Agents ›
+  fetch interval says, also when it is 0; so a fix that lands on `origin/main` only ends the hold within
+  about two minutes plus the checks' run. The timer runs only while some project holds. **Check main
+  again** (the hold's action in the status bar and on the board's Autopilot line, `autopilot.checkMain`,
+  `BaseChecksService.checkNow`) fetches, drops the kept answer for the tip (a fix outside git: a tool
+  installed, `.oide/setup` fixed, a lock released), runs the record's checks at once and keeps what they
+  say; the hold ends when they pass, and Autopilot evaluates at once. While it runs the button reads
+  "Checking main…"; a toast says what the checks said ("Main still fails Build on abc1234", "oIDE could not
+  run Build on main: …"). A second click joins the running one. A record
   names only what failed on the commit it names: on a new tip every check of the record is asked again, and
   one the new tip gives no answer for (the setup failed in the base worktree, a busy machine, a missing tool)
   is dropped too, so a fix on main ends the hold without a restart (the gate records it again if main still
   fails). On the same tip an unanswered look keeps the record for another 30 minutes rather than running on
-  every look. A check list that is no longer accepted clears it. A base command whose shell has ended while
+  every look, and is counted: twice in a row (a timed look and Check main again, say), the hold's tooltip
+  says "oIDE could not run Build on main: <why>" (the setup failed, a tool is not installed, it timed out,
+  the machine was busy, no `.oide/setup`, the worktree could not be made: `MainUnknownWhy`), so a person
+  knows the hold is about the machine, not the code. A hold's start and end are written to `main.log` at
+  info: project, ref (and the ref the tip came from when it is the other one), commit, check names, and
+  why it ended (`passing` on the same tip, `tip_moved`, `list_changed`); never the output. A check list that is no longer accepted clears it. A base command whose shell has ended while
   something it left running (a build server, a daemon) still holds its output pipes ends 5 seconds later
   (`runShellCommand`), so such a run can no longer block every later base run. While it is set, Autopilot holds new starts for that project
   ([autopilot](autopilot.md#the-governor-hard-rule-6), Settings › Agents › Autopilot › Hold starts while

@@ -21,6 +21,8 @@ import {
   type BoardCard,
   type BoardOp,
   type KanbanBoard,
+  type MainCheckOutcome,
+  type MainUnknownWhy,
   type ModelStrategy,
   type PermissionMode,
   type Settings,
@@ -108,9 +110,12 @@ export interface AutopilotDeps {
   codexFound?(): boolean;
   /**
    * A declared check the verification gate found failing on the project's main (BaseChecksService): its
-   * name. Undefined while main passes, or nobody looked.
+   * name, and why when oIDE could not run it on main's tip twice in a row. Undefined while main passes, or
+   * nobody looked.
    */
-  mainFailing?(projectId: string): string | undefined;
+  mainFailing?(projectId: string): { check: string; unknown?: MainUnknownWhy } | undefined;
+  /** Check main again (BaseChecksService.checkNow): `none` when nothing holds. */
+  checkMain?(projectId: string): Promise<MainCheckOutcome>;
   /** What Spawn starts with for this project and CLI: the default mode and model strategy. */
   defaults(projectId: string, provider: AgentProvider): Promise<{ mode: PermissionMode; strategy: ModelStrategy }>;
   defaultTechniques(projectId: string): Promise<string[]>;
@@ -358,6 +363,20 @@ export class AutopilotService {
     return this.status(undefined, true);
   }
 
+  /**
+   * Check main again for a board's project (the hold's action): run the hold's checks on main's tip now,
+   * then evaluate at once (a hold that ended starts the next card), and say what they said.
+   */
+  async checkMain(boardId: string): Promise<{ status: AutopilotStatus; outcome: MainCheckOutcome }> {
+    const meta = this.d.metaOf(boardId);
+    if (!meta || meta.kind !== 'board' || !meta.projectId) throw new AutopilotError('Autopilot runs on boards of an open project only.', 'invalid_input');
+    const project = this.d.project(meta.projectId);
+    if (!project?.trusted) throw new AutopilotError('Autopilot runs only on boards of trusted projects. Trust the project first.', 'forbidden');
+    const outcome = this.d.checkMain ? await this.d.checkMain(meta.projectId) : ({ state: 'none' } as const);
+    this.d.track?.('autopilot_main_hold', { kind: 'check_again', outcome: outcome.state });
+    return { status: await this.status(boardId, true), outcome };
+  }
+
   /** A board is gone (deleted): forget it. */
   forget(boardId: string): void {
     if (!this.state.boards.includes(boardId) && !this.state.confirmed.includes(boardId) && !this.state.starts[boardId]) return;
@@ -459,7 +478,8 @@ export class AutopilotService {
     else if (mainFailing) {
       // The gate found one of the project's checks failing on main: a new agent would start from a broken base.
       status.holding = 'main_failing';
-      status.mainFailing = mainFailing.slice(0, 100);
+      status.mainFailing = mainFailing.check.slice(0, 100);
+      if (mainFailing.unknown) status.mainUnknown = mainFailing.unknown;
     }
     const approvedAt = Object.fromEntries(ordered.flatMap((c) => (approvals[c.id]?.at !== undefined ? [[c.id, approvals[c.id]!.at!]] : [])));
     return { meta, board, status, eligible: project?.trusted ? ordered : [], approvedAt };

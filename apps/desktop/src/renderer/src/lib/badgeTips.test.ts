@@ -51,6 +51,11 @@ describe('badge tooltips: one source of wording', () => {
     expect(AUTOPILOT_HOLD_TIPS.review_wip({ reviewWip: 5 })[0]).toBe('5 or more Autopilot agents wait for you.');
     expect(AUTOPILOT_HOLD_TIPS.no_slot({ maxRunning: 3 })[0]).toContain('Max running 3');
     expect(AUTOPILOT_HOLD_TIPS.main_failing({ mainFailing: 'Test' })[0]).toBe("Main fails Test, one of the project's checks.");
+    // No answer on main's tip twice: the hold is about the machine, not the code.
+    expect(AUTOPILOT_HOLD_TIPS.main_failing({ mainFailing: 'Build', mainUnknown: 'setup' })).toEqual([
+      "oIDE could not run Build on main: the project's setup (.oide/setup) failed.",
+      'The hold is about this machine, not the code. Fix that, then Check main again.',
+    ]);
   });
 
   it('the Next chip promises a start only while a slot or the plan holds it', () => {
